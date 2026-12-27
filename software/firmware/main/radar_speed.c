@@ -28,6 +28,13 @@ void radar_speed_start(radar_speed_t *s)
     *s = (radar_speed_t){ 0 };
 }
 
+/* A bin with its centre in the band. */
+static bool in_band(const radar_speed_params_t *p, size_t k)
+{
+    const float mps = (float)k * BIN_MPS;
+    return mps >= p->min_mps && mps <= p->max_mps;
+}
+
 bool radar_speed_block(radar_speed_t *s, const radar_speed_params_t *p, const float *power, const float *floor,
                        bool blanked)
 {
@@ -44,8 +51,7 @@ bool radar_speed_block(radar_speed_t *s, const radar_speed_params_t *p, const fl
         return done;
     }
     for (size_t k = 1; k <= K_MAX; k++) {
-        const float mps = (float)k * BIN_MPS;
-        if (!(mps >= p->min_mps && mps <= p->max_mps)) {
+        if (!in_band(p, k)) {
             continue;
         }
         const size_t b = negative ? V1_FFT_N - k : k;
@@ -69,7 +75,15 @@ bool radar_speed_get(const radar_speed_t *s, const radar_speed_params_t *p, floa
         return false;
     }
     const float v = BIN_MPS * s->moment / signal;
-    if (!(v >= p->min_mps && v <= p->max_mps)) {
+    /* A strong signal outside the band has a part of its power in the first or the last bin of the band. */
+    size_t first = 0, last = 0;
+    for (size_t k = 1; k <= K_MAX; k++) {
+        if (in_band(p, k)) {
+            first = first == 0 ? k : first;
+            last = k;
+        }
+    }
+    if (!(v > ((float)first + 0.5f) * BIN_MPS && v < ((float)last - 0.5f) * BIN_MPS)) {
         return false;
     }
     *mps = v;
@@ -127,5 +141,5 @@ const radar_flash_row_t *radar_flash_select(float club_mps, uint32_t ball_width_
     }
     const radar_flash_row_t *row = &radar_flash_table[r];
     return sequence_ok(row->ball_count, ball_width_us, row->ball_period_us) &&
-           sequence_ok(club_count, club_width_us, row->club_period_us) ? row : NULL;
+           (club_count == 0 || sequence_ok(club_count, club_width_us, row->club_period_us)) ? row : NULL;
 }

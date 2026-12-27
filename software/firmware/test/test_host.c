@@ -3378,6 +3378,123 @@ static void test_speed_no_value(void)
     CHECK(speed_run(&s, &p, 6, 0) == 5 && s.used == 2 && radar_speed_get(&s, &p, &v));
 }
 
+/* The spectrum of a tone in each block, as detector v1 makes it (Hann window, 240 frames and 16 zeros), on a floor of
+ * 1e-6 in each bin. The power of the tone is 1e-2: 40 dB more than one bin of the floor. */
+static void speed_tone(float mps)
+{
+    static radar_det_state_t st;
+    const double w = -2.0 * M_PI * (double)mps * RADAR_SPEED_HZ_PER_MPS / RADAR_FS_HZ;
+    radar_detector_v1.reset(&st);
+    for (int b = 0; b < 6; b++) {
+        float *re = s_speed.power[b], im[V1_FFT_N] = { 0 };
+        double mean_re = 0.0, mean_im = 0.0, sum = 0.0;
+        for (int n = 0; n < RADAR_BLOCK_FRAMES; n++) {
+            mean_re += cos(w * (b * RADAR_BLOCK_FRAMES + n)) / RADAR_BLOCK_FRAMES;
+            mean_im += sin(w * (b * RADAR_BLOCK_FRAMES + n)) / RADAR_BLOCK_FRAMES;
+        }
+        memset(re, 0, sizeof(s_speed.power[b]));
+        for (int n = 0; n < RADAR_BLOCK_FRAMES; n++) {
+            const double hann = 0.5 - 0.5 * cos(2.0 * M_PI * (n + 0.5) / RADAR_BLOCK_FRAMES);
+            re[n] = (float)(0.1 * hann * (cos(w * (b * RADAR_BLOCK_FRAMES + n)) - mean_re));
+            im[n] = (float)(0.1 * hann * (sin(w * (b * RADAR_BLOCK_FRAMES + n)) - mean_im));
+            sum += hann * hann;
+        }
+        radar_v1_fft(&st, re, im);
+        for (int k = 0; k < V1_FFT_N; k++) {
+            re[k] = (re[k] * re[k] + im[k] * im[k]) / (float)(V1_FFT_N * sum) + 1e-6f;
+            s_speed.floor[b][k] = 1e-6f;
+        }
+    }
+}
+
+static void test_speed_band_edge(void)
+{
+    radar_speed_params_t p, wide;
+    radar_speed_t s;
+    float v;
+    radar_speed_defaults(&p);
+    /* A tone in the band: the correct speed. */
+    for (float mps = 6.0f; mps <= 58.0f; mps += 0.5f) {
+        speed_tone(mps);
+        speed_run(&s, &p, 6, 0);
+        CHECK(radar_speed_get(&s, &p, &v) && fabsf(v - mps) < 0.05f);
+    }
+    /* A strong tone outside the band: its power in the first or the last bin of the band gives no value. */
+    for (float mps = 0.0f; mps <= 4.0f; mps += 0.25f) {
+        speed_tone(mps);
+        speed_run(&s, &p, 6, 0);
+        CHECK(!radar_speed_get(&s, &p, &v) && v == 0.0f);
+    }
+    for (float mps = 60.0f; mps <= 80.0f; mps += 0.5f) {
+        speed_tone(mps);
+        speed_run(&s, &p, 6, 0);
+        CHECK(!radar_speed_get(&s, &p, &v) && v == 0.0f);
+    }
+    /* These tones have sufficient power in the band: only the rule of the first and the last bin stops them. */
+    const float out[] = { 3.0f, 61.0f };
+    for (size_t k = 0; k < 2; k++) {
+        speed_tone(out[k]);
+        speed_run(&s, &p, 6, 0);
+        CHECK(s.used == 4 && s.power > p.min_ratio * s.floor);
+        CHECK(!radar_speed_get(&s, &p, &v));
+    }
+    /* The rule uses the bins of the band in the parameters: with a wider band, 3.0 m/s is a value. */
+    wide = p;
+    wide.min_mps = 1.0f;
+    speed_tone(3.0f);
+    speed_run(&s, &wide, 6, 0);
+    CHECK(radar_speed_get(&s, &wide, &v) && fabsf(v - 3.0f) < 0.05f);
+}
+
+/* Detector v1 detects again each 15 ms in one swing. Only the first detection can start the measurement. */
+static void test_speed_repeated_detections(void)
+{
+    radar_speed_params_t p;
+    radar_speed_t first, each;
+    v1_run_t *t = &s_v1;
+    float v;
+    int n_det = 0, first_det = 0, first_done = 0, each_done = 0;
+    radar_speed_defaults(&p);
+    speed_input(1e-3f, -11, 0);     /* the spectrum of a club at 12.8 m/s, the same for each block */
+    v1_quiet(t);
+    t->p.extra[V1_DIRECTION] = -1.0f;
+    t->p.threshold = 6.0f;
+    t->p.blocks = 3;
+    radar_speed_start(&first);
+    radar_speed_start(&each);
+    /* 14 blocks (70 ms) with the club, then noise. Block b ends b x 5 ms after the start of the club signal. */
+    for (int b = 1; b <= 30; b++) {
+        const bool detected = v1_block(t, -11.0f * V1_BIN_HZ, b <= 14 ? 60000.0f : 0.0f, 0, 0, false);
+        const bool measures = n_det > 0;
+        n_det += detected ? 1 : 0;
+        if (measures && first_done == 0 &&
+            radar_speed_block(&first, &p, s_speed.power[0], s_speed.floor[0], false)) {
+            first_done = b;
+        }
+        if (detected) {
+            first_det = first_det == 0 ? b : first_det;
+            radar_speed_start(&each);        /* the wrong caller: a new start at each detection */
+        } else if (measures && each_done == 0 &&
+                   radar_speed_block(&each, &p, s_speed.power[0], s_speed.floor[0], false)) {
+            each_done = b;
+        }
+        if (first_done == b) {
+            /* The correct caller has the value 30 ms after the first detection. The wrong caller has no value. */
+            CHECK(radar_speed_get(&first, &p, &v) && fabsf(v - 11.0f * V1_BIN_HZ / RADAR_SPEED_HZ_PER_MPS) < 0.01f);
+            CHECK(!radar_speed_get(&each, &p, &v));
+        }
+    }
+    CHECK(n_det == 4 && first_det == 3);
+    CHECK((first_done - first_det) * RADAR_BLOCK_US == 30000);
+    /* 3 more detections x 15 ms + 30 ms: later than the predicted impact of this club (60 ms). */
+    radar_impact_params_t ip;
+    uint32_t impact_us = 0;
+    radar_impact_defaults(&ip);
+    CHECK((each_done - first_det) * RADAR_BLOCK_US == 75000);
+    CHECK(radar_speed_get(&first, &p, &v) && radar_impact_time(&ip, v, &impact_us));
+    CHECK(impact_us > 30000 && impact_us < 75000);
+}
+
 static void test_impact_time(void)
 {
     radar_impact_params_t p;
@@ -3425,8 +3542,13 @@ static void test_flash_select(void)
         CHECK(radar_flash_select(bad[k], 20, 16, 20) == NULL);
     }
     CHECK(radar_flash_select(20.0f, 0, 16, 20) == NULL && radar_flash_select(20.0f, 41, 16, 20) == NULL);
-    CHECK(radar_flash_select(20.0f, 20, 0, 20) == NULL && radar_flash_select(20.0f, 20, 17, 20) == NULL);
-    CHECK(radar_flash_select(20.0f, 20, 16, 41) == NULL);
+    CHECK(radar_flash_select(20.0f, 20, 17, 20) == NULL && radar_flash_select(20.0f, 20, 16, 41) == NULL);
+    CHECK(radar_flash_select(20.0f, 20, 1, 0) == NULL);
+    /* No club flashes (club_flash_count 0): the row, for each club width. The ball flashes and the speed count. */
+    CHECK(radar_flash_select(5.0f, 20, 0, 20) == &t[0] && radar_flash_select(20.0f, 20, 0, 20) == &t[1] &&
+          radar_flash_select(40.0f, 20, 0, 20) == &t[2]);
+    CHECK(radar_flash_select(20.0f, 20, 0, 0) == &t[1] && radar_flash_select(20.0f, 20, 0, 41) == &t[1]);
+    CHECK(radar_flash_select(20.0f, 41, 0, 20) == NULL && radar_flash_select(60.1f, 20, 0, 20) == NULL);
 }
 
 /* The values come from 'radar_speed_replay.py --golden', the copy in Python that runs on the recorded data. */
@@ -3539,6 +3661,8 @@ int main(int argc, char **argv)
     test_v1_params();
     test_speed_value();
     test_speed_no_value();
+    test_speed_band_edge();
+    test_speed_repeated_detections();
     test_impact_time();
     test_flash_select();
     test_speed_golden();

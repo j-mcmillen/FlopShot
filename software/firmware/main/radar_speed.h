@@ -15,7 +15,10 @@
  *     speed = sum of (P - F) x v / sum of (P - F). The noise floor is subtracted with its sign: with a weak
  *     signal, noise alone would move the mean to the middle of the band (32 m/s).
  *  4. There is no value if fewer than min_blocks blocks count, or if (sum of P) is not more than min_ratio x
- *     (sum of F), or if the result is outside the band.
+ *     (sum of F), or if the result is in the first or the last bin of the band (less than half a bin from the
+ *     centre of that bin, or outside it). A strong signal outside the band has a part of its power in these bins:
+ *     without this rule a tone of 3.0 m/s gives 4.67 m/s. With the first values, the band has the bins 4 to 51, and
+ *     the result is more than 5.24 m/s and less than 58.8 m/s.
  *
  * The speed is the speed along the line of sight of the radar, 10 ms to 30 ms after the detection. IT IS NOT THE
  * SPEED OF THE CLUB AT THE IMPACT: that speed is higher.
@@ -50,7 +53,10 @@ typedef struct {
 /* direction -1, 4 to 60 m/s, 10 ms to 30 ms, 3 x the floor, 2 blocks. */
 void radar_speed_defaults(radar_speed_params_t *p);
 
-/* A detection: starts a new measurement. */
+/* Starts a new measurement. CALL IT ONLY AT THE FIRST DETECTION OF A SWING. Ignore the later detections of the same
+ * swing until the shot ends. Detector v1 sets its count to 0 after a detection, thus it detects again each 15 ms in the
+ * same swing (4 to 6 detections for each of the 19 hits), and the window needs 30 ms. With a new start at each
+ * detection, the value comes 75 ms to 105 ms after the first detection. The impact is at 53 ms to 101 ms. */
 void radar_speed_start(radar_speed_t *s);
 
 /* The next block of 5 ms. power and floor have V1_FFT_N values. A blanked block, or a block with a NULL pointer,
@@ -63,8 +69,8 @@ bool radar_speed_get(const radar_speed_t *s, const radar_speed_params_t *p, floa
 
 /* The time from the detection to the impact: t = a + b / speed. */
 typedef struct {
-    float a_ms;
-    float b;                     /* ms x m/s */
+    float a_ms;                  /* a and b are not the fit of the method of this file: see section 10.2 of the */
+    float b;                     /* bench document. b: ms x m/s */
     float min_mps, max_mps;      /* a speed outside these limits gives no value */
     float min_ms, max_ms;        /* a time outside these limits gives no value */
 } radar_impact_params_t;
@@ -93,6 +99,8 @@ extern const radar_flash_row_t radar_flash_table[RADAR_FLASH_ROWS];
  * NULL: no value. This is the result for a speed that is 0 or less, above the last limit or not a number, and
  * also if the ball flashes or the club flashes would not obey the limits of strobe_check_sequence() and
  * count x period <= 500 ms. The caller then uses its settings, never the slowest row.
+ * club_count 0: no club flashes. The function then does not check the club flashes (club_width_us has no effect) and
+ * gives the row for the ball flashes.
  */
 const radar_flash_row_t *radar_flash_select(float club_mps, uint32_t ball_width_us, uint32_t club_count,
                                             uint32_t club_width_us);

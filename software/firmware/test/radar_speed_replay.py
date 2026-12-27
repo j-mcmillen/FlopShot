@@ -151,7 +151,10 @@ def speed_get(power, floor, from_us=FROM_US, to_us=TO_US, direction=-1, blanked=
     if not s_power > MIN_RATIO * s_floor or not signal > 0:
         return None
     v = bin_mps * s_moment / signal
-    return v if MIN_MPS <= v <= MAX_MPS else None
+    # No value in the first or the last bin of the band: possibly a strong signal outside the band.
+    band = [k for k in range(1, N // 2) if MIN_MPS <= F(k) * bin_mps <= MAX_MPS]
+    low, high = (F(band[0]) + F(0.5)) * bin_mps, (F(band[-1]) - F(0.5)) * bin_mps
+    return v if low < v < high else None
 
 
 def impact_ms(mps):

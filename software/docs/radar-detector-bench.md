@@ -10,7 +10,7 @@ The bench runs the C code of the club detectors on a computer. It needs no board
 
 ## 2. Status
 
-**Status: draft.** No person ran a detector on a board with a radar. **The data of the generator is a model. It is not a measurement of a real swing.** A result of the bench does not prove that a detector operates on the board.
+**Status: draft.** Sections 3 to 8 are about the bench and its model data. **The data of the generator is a model. It is not a measurement of a real swing.** A result of the bench does not prove that a detector operates on the board. After the bench was made, detector v1 ran on a rev N board with a test firmware that is not in `main` (27 December 2026, issues #413 and #504). Section 10 uses 19 recorded ball hits of that day.
 
 Detection v0 ([firmware README](../firmware/README.md)) stays the detector of the firmware and the default. The bench changes no behaviour of a shot. The firmware does not use the detector interface of section 3 at this time: `radar.c` calls v0 directly.
 
@@ -20,7 +20,7 @@ The file `software/firmware/main/radar_detector.h` is the interface. The comment
 
 - A detector is a `radar_detector_t`: a name, the description of its parameters, `reset()` and `step()`.
 - One call of `step()` is one block of 240 frames (5 ms at 48 kHz), with the channel Q and the channel I as 24-bit values. The blocks come in sequence.
-- The complex signal is `z = Q + jI`. In the synthetic data, a reflector that comes nearer to the radar gives a positive frequency. The sign of the real module (K-LC2) is not known. Thus a detector that uses the direction has a parameter for the sign.
+- The complex signal is `z = Q + jI`. In the synthetic data, a reflector that comes nearer to the radar gives a positive frequency. On the rev N board with the real module (K-LC2) the sign is the opposite: a club that comes nearer gives a negative frequency (measured on 27 December 2026, issue #413). Thus a detector that uses the direction has a parameter for the sign.
 - The parameters of a step are `threshold` and `blocks` (the firmware settings `radar_threshold` and `radar_blocks`) and a maximum of 6 extra parameters that the detector describes (name, unit, default, range).
 - `warmup_blocks` of the descriptor is the number of blocks after `reset()` in which the detector cannot give a detection, because it has no noise floor yet (v0: 1; v1: 20). The first possible detection after a reset is at block `warmup_blocks` + `blocks`, counted from 1. A blanked block does not count.
 - The result of a block is: `detected`, `value` (the value that the detector compares with `threshold`), `freq_hz` (the frequency with its sign, 0 if the detector measures none) and `aux` (one more value for the reports).
@@ -260,12 +260,12 @@ The defaults of each detector, 800 swing runs and 101 cases that are not a swing
 
   Seed 1 is the best seed, and the default was selected with it. Six seeds give 9 % to 20 % `in_time`. The 8 phases of one case are not independent: in 78 of 100 swings (seed 1) and 80 of 100 swings (seed 2), all 8 phases have the same class. Thus the sample is approximately 100 swings for each seed, not 800. The advantage of 1500 Hz in `in_time` is almost zero, and its cost is approximately 6 % more `missed` runs. Its real advantage is the margin against faster movements that are not a swing (the table of the waggle speeds).
 - **The track rule** has no advantage on this data: with the rule off there is no false detection to remove. With `track_hz` 800 the `late` and `after_impact` runs decrease (seed 1: 24 to 8 and 9 to 0), but the `missed` runs increase (112 to 158), because the frequency of an accelerating club changes from block to block.
-- **The direction.** The build agent of v1 measured: with `direction` -1 on this data (the wrong sign), v1 gives no detection before the impact in the downswing. The second reviewer measured that 27 of the 800 runs of each of the seeds 1 and 2 are then `false`: v1 detects the backswing. `direction` 0 also gives 27 `false` runs for each of these seeds. Thus the sign of the real module must be measured before v1 is used on a board.
+- **The direction.** The build agent of v1 measured: with `direction` -1 on this data (the wrong sign), v1 gives no detection before the impact in the downswing. The second reviewer measured that 27 of the 800 runs of each of the seeds 1 and 2 are then `false`: v1 detects the backswing. `direction` 0 also gives 27 `false` runs for each of these seeds. The sign of the real module was measured after this comparison: the rev N board needs `direction` -1 (issue #413). The default of v1 is 1, the sign of the model data.
 - **The best point of the grid** for v1 on seed 1 is threshold 30 with 1 block (217 runs `in_time`, 154 `missed`, 0 of 101 other cases). It comes from the amplitudes of the model, which are first values. It is not a recommendation.
 
 ## 9. Not done
 
-- No detector ran on a board, and there is no radar data of a real swing. The thresholds from real swings are a later task.
+- The bench and the comparison of section 8 use no real swing. There are recordings of real swings (section 10), but only short swings of one person, and they are not in the repository. The thresholds from real swings are a later task.
 - The firmware has no setting that selects v1, and `main/CMakeLists.txt` does not have `radar_detector.c` and `radar_det_v1.c`. When they are added, add the two files at the same time.
 
 ## 10. The club speed after a detection
@@ -275,9 +275,11 @@ Issue #286. The files `software/firmware/main/radar_speed.h` and `radar_speed.c`
 ### 10.1 Method
 
 - Input: the power spectrum `P` and the noise floor `F` of each 5 ms block after the detection, as detector v1 makes them (256 bins of 187.5 Hz), and the direction. -1 is the measured case of the rev N board: a club that comes nearer gives a negative frequency of `Q + jI`.
+- Start: **only the first detection of a swing starts a measurement** (`radar_speed_start()`). The caller ignores the later detections of the same swing until the shot ends. Detector v1 sets its count to 0 after a detection, thus it detects again each 15 ms in the same swing: 4 to 6 detections for each of the 19 hits of 10.2. The window needs 30 ms. With a new start at each detection, the value comes 75 ms to 105 ms after the first detection, and the impact is at 53 ms to 101 ms (numbers of the review of pull request #508). A host test shows this with 4 detections: 30 ms with the rule, 75 ms without it.
 - Window: the blocks that are complete between 10 ms and 30 ms after the detection (4 blocks). The time of the detection is the end of the block that completes it.
 - Speed: the mean of the speed over the bins from 4 m/s to 60 m/s of the approaching side, weighted with `P - F`. 161 Hz is 1 m/s along the line of sight. The bins in the band have their centres from 4.7 m/s to 59.4 m/s.
-- No value: fewer than 2 blocks that are not blanked, power of 3 times the floor or less, a direction of 0, or a window that is not complete.
+- No value: fewer than 2 blocks that are not blanked, power of 3 times the floor or less, a direction of 0, a window that is not complete, or a result in the first or the last bin of the band.
+- The rule of the first and the last bin: a strong signal outside the band has a part of its power in the bins at the edge of the band. Without the rule, a tone of 3.0 m/s gives 4.67 m/s and a tone of 61 m/s gives 59.4 m/s. A result less than half a bin from the centre of the first or the last bin thus gives no value: the possible results are 5.24 m/s to 58.8 m/s. The rule does not stop each signal: a tone outside the band that is approximately 60 dB or more above the floor of one bin can also have sufficient power in the bins after the first one (synthetic data, Python copy).
 - Time from the detection to the impact: `t_ms = 7 + 676 / speed`. No value for a speed out of 4 m/s to 60 m/s, or for a time out of 30 ms to 180 ms. The speed is known 30 ms after the detection, thus a shorter time is in the past. **A speed of more than 29.4 m/s thus gives no time.**
 
 The table of the flash periods is for the speed of the club **at the impact**:
@@ -288,11 +290,15 @@ The table of the flash periods is for the speed of the club **at the impact**:
 | 12 m/s to 25 m/s | 7, 4400 us apart | 3500 us |
 | 25 m/s to 60 m/s | 8, 1750 us apart (today) | 1750 us |
 
-The ball columns are `opt1-t3x4` of the [flash pattern study](vision-flash-pattern-study.md) (synthetic images). No study gives the club periods: the bench of 27 December 2026 used 3500 us, and with this table the club moves 88 mm or less between two flashes up to 50 m/s. With no speed, or with a count or a width that does not obey the strobe limits, the function gives no row: the caller uses its settings, never the slowest row.
+The ball columns are `opt1-t3x4` of the [flash pattern study](vision-flash-pattern-study.md) (synthetic images). No study gives the club periods: the bench of 27 December 2026 used 3500 us, and with this table the club moves 88 mm or less between two flashes up to 50 m/s. With no speed, or with a count or a width that does not obey the strobe limits, the function gives no row: the caller uses its settings, never the slowest row. With a club flash count of 0 (no club flashes) the function does not check the club flashes and gives the row for the ball flashes.
+
+**The exposure.** The row 8 x 8500 us has 59.5 ms between its first and its last flash. It needs a camera exposure of 2^-4 s, 4 times the ambient light of today (2^-6 s). The app sets the exposure before the shot, thus the longest row that the firmware can select sets the exposure for each shot.
 
 ### 10.2 Result on 19 recorded ball hits
 
 The data: missed-shot dumps of the rev N board, 27 December 2026, one person, short swings. The recordings are not in the repository. Detector v1 with threshold 6, 3 blocks, `min_hz` 1500, `direction` -1; the first detection of each dump.
+
+**The selection of the hits.** There are 23 dumps of the series `wedge`, `six`, `rad` and `neg`. A dump is in the table if its radar data is complete, v1 has a detection and the microphone has an edge. 4 dumps are not in the table: `rad_2`, `rad_3` and `neg_2` have detections of v1 but no microphone edge, thus they have no real time; the radar data of `six_6` is not complete.
 
 **The numbers come from a copy of the C code in Python** (`software/firmware/test/radar_speed_replay.py`), because the computer with the recordings has no C compiler. A host test compares the C code with values of the copy on synthetic data: the speed, and the first detection of v1 with its value.
 
@@ -329,6 +335,24 @@ The data: missed-shot dumps of the rev N board, 27 December 2026, one person, sh
 
 The correlation of the speed with the real time is -0.93. **Use the column with 8 block phases.** The block phase (the sample at which the first block starts) is random on the board, and the phase of the first column is a good one. The 8 phases of one hit are not independent: the sample is 19 hits. With another phase the first detection of one hit came 24 ms earlier, and its error was 21 ms.
 
+**The origin of a = 7 and b = 676.** These values are not the fit of the method of 10.1. They come from the first analysis in #504 (an 8192-point FFT over one piece of 20 ms). The fit of the method that is in the code, on the same hits, is a = 1.3 and b = 764 (1 block phase), or a = -3.8 and b = 826 (8 block phases). The constants in the code did not change: they are first values, and new values need more data and a decision of the owner.
+
+- **The bias.** With 7 / 676 the prediction is too early: the mean error is -1.4 ms to -2.7 ms in each of the 8 block phases.
+- The range of the fit is large. A bootstrap of the review (pull request #508) gives 95 % ranges of -14 to 19 for a and 522 to 951 for b.
+- The difference between the values is small at normal speeds and large for a slow swing:
+
+| Speed | 7 / 676 | 1.3 / 764 | -3.8 / 826 |
+| --- | --- | --- | --- |
+| 4.7 m/s | 151 ms | 164 ms | 172 ms |
+| 7.7 m/s | 95 ms | 101 ms | 103 ms |
+| 25 m/s | 34 ms | 32 ms | 29 ms |
+
+The first row shows only the formula: a speed of 4.7 m/s is in the first bin of the band and gives no value.
+
+**What the result proves: the model separates slow swings from normal swings.** Most of the improvement against "no model" comes from the 4 slower swings (`wedge_1`, `six_2`, `rad_4`, `neg_7`). The other 15 hits are between 11.7 m/s and 14.4 m/s. For them, the leave-one-out rms is 3.7 ms with the model and 4.0 ms with only their mean time (1 block phase), and the correlation is -0.46, not -0.93. The data does not prove that the model is better than a constant time for swings of almost the same speed.
+
+The numbers of the last two parts come from the review of pull request #508. The correction of the pull request measured them again with the recordings, but not the bootstrap. The "no model" rows of the table above use the mean of all hits. A strict leave-one-out gives 13.2 ms, not 12.5 ms (1 block phase).
+
 ### 10.3 Comparison of methods
 
 - **The noise floor.** On the 19 hits the subtraction changes nothing (leave-one-out rms 4.5 ms and 5.2 ms with it and without it): the power in the window was 115 to 840 times the floor. The subtraction is for a weak signal. Host test with synthetic noise, a peak at 10.5 m/s and a total power of approximately 5 times the floor, 200 cases: mean 10.48 m/s with the subtraction, 14.65 m/s without it.
@@ -343,12 +367,15 @@ The correlation of the speed with the real time is -0.93. **Use the column with 
 | 20 to 40 ms | 6.0 | 7.0 |
 | 0 to 30 ms | 5.0 | 5.6 |
 
+`radar_speed_replay.py` does not print the column "8 phases" of this table. With `--phases 8` it gives the rms of all 152 rows with one fit for all phases (5.2 ms for 10 to 30 ms, the number in 10.2). The table has the mean of the 8 rms values with one fit for each phase (5.4 ms). To make the column again, use the script with one phase at a time: this needs a change of the script.
+
 **The window was selected on the same 19 hits that measure it.** The main session compared several windows and selected the best one, and this comparison also uses the same data. A new data set can give a larger error.
 
 ### 10.4 Limits
 
+- **The start.** The caller must start a measurement only at the first detection of a swing and must ignore the later detections until the shot ends (10.1). The code of `radar_speed.c` cannot know this: it is a task of the caller.
 - One person, one club, one position of the radar, one very slow swing (7.7 m/s) and no full swing. The other speeds are 9.3 m/s to 14.4 m/s. Out of this range the time model is an extrapolation.
-- **The value is not the club speed at the impact.** In the recordings the radar speed increases to 10 m/s to 15 m/s and then decreases before the impact, although the bench measured balls of up to 25 m/s to 29 m/s (rough values, #286). A probable cause is the angle between the path of the club and the line of sight of the radar. This was not measured. Thus the radar speed must not go directly into the table of 10.1: it would select a step that is too slow. A relation between the two speeds is necessary first.
+- **The value is not the club speed at the impact.** In the recordings the radar speed increases to 10 m/s to 15 m/s (in `neg_7` only to 8.4 m/s or less, measured by the review) and then decreases before the impact, although the bench measured balls of up to 25 m/s to 29 m/s (rough values, #286). A probable cause is the angle between the path of the club and the line of sight of the radar. This was not measured. Thus the radar speed must not go directly into the table of 10.1: it would select a step that is too slow. A relation between the two speeds is necessary first.
 - The noise floor and the detection of v1 must come from the same blocks. The firmware needs a function that gives `P` and `F` of the last block of v1. It does not exist at this time.
 - A flash in the window blanks its blocks. Thus the first club flash must come 30 ms or more after the detection, or the value has fewer blocks. In the recordings the first flash was after the window for the detection of the first column.
 - Nobody ran this code on a controller, and its time there is not measured.
