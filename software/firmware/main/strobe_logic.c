@@ -237,7 +237,7 @@ uint32_t strobe_shot_in_window(const int64_t *shot_start_us, uint32_t shot_n, in
 /* The refusal text of strobe_check_shot_flash() names these limits. strobe_check_shot_flash() counts all the flashes
  * of the sequence in one interval, so the longest sequence must not be longer than the interval. */
 _Static_assert(STROBE_SHOT_WINDOW_MAX == 32 && STROBE_SHOT_WINDOW_US == 500000,
-               "strobe_check_shot_flash: the text names 32 flashes in 500 ms");
+               "strobe_check_shot_flash, and 'status' in main.c: the texts name 32 flashes in 500 ms");
 _Static_assert(STROBE_SEQUENCE_MAX_US <= STROBE_SHOT_WINDOW_US, "R15: one sequence is in one interval");
 _Static_assert(STROBE_COUNT_MAX <= STROBE_SHOT_WINDOW_MAX, "R15: one sequence alone never breaks the rule");
 
