@@ -1,6 +1,6 @@
 idf_component_register(SRCS "main.c" "board.c" "strobe.c" "strobe_logic.c"
                             "blank.c" "settings.c" "settings_logic.c" "jsonw.c" "link.c" "link_fmt.c"
-                            "radar.c" "radar_dsp.c" "mic.c" "camera.c" "shot.c" "shot_logic.c"
+                            "radar.c" "radar_dsp.c" "radar_detector.c" "radar_det_v1.c" "mic.c" "camera.c" "shot.c" "shot_logic.c"
                             "evring.c" "cmdreq.c" "cmdline.c" "dump.c" "radar_ring.c"
                             "watch_logic.c" "blank_logic.c" "cal_logic.c"
                        INCLUDE_DIRS "."

@@ -17,6 +17,7 @@
 #include "soc/gpio_sig_map.h"
 #include "board.h"
 #include "blank.h"
+#include "radar_det_v1.h"
 
 static const char *TAG = "radar";
 
@@ -41,7 +42,9 @@ static uint32_t s_dma[RADAR_BLOCK_FRAMES * 2];   /* one DMA buffer: L, R, L, R .
 static uint64_t s_n_total;
 static int64_t s_off_us = INT64_MAX;
 static uint32_t s_ovf_seen;
-static radar_det_t s_det;
+static radar_det_t s_det;               /* v0: only the values of the status and of the records */
+static radar_det_state_t s_v1;           /* bench test: v1 decides the detection */
+static radar_det_params_t s_v1_par;
 static StaticTask_t s_reader_tcb;
 static StackType_t s_reader_stack[READER_STACK];
 
@@ -111,7 +114,12 @@ static void process_block(int64_t t_read)
 
     /* Blank the detector, not the recording: start-up of the clocks and each flash (+1.5 ms). */
     bool blanked = (t0 < clocks + RADAR_START_BLANK_US) || blank_overlaps(t0, t1);
-    bool det = radar_det_step(&s_det, bs.power, thr, need, blanked);
+    (void)radar_det_step(&s_det, bs.power, thr, need, blanked);   /* keeps the floor of v0 */
+    s_v1_par.threshold = thr;
+    s_v1_par.blocks = need;
+    radar_det_result_t v1;
+    radar_detector_v1.step(&s_v1, b->q, b->i, RADAR_BLOCK_FRAMES, &s_v1_par, blanked, &v1);
+    bool det = v1.detected;
 
     TaskHandle_t notify = NULL;
     uint32_t bit = 0;
@@ -153,6 +161,7 @@ static void do_restart(void)
     s_n_total += (uint64_t)rring_us_to_samples_floor(t1 - t0);   /* keep the count near the time */
     s_off_us = INT64_MAX;
     radar_det_reset(&s_det);
+    radar_detector_v1.reset(&s_v1);
     portENTER_CRITICAL(&s_mux);
     s_st.clocks_start_us = t1;
     s_st.running = (err == ESP_OK);
@@ -188,6 +197,8 @@ esp_err_t radar_init(void)
         return ESP_ERR_INVALID_STATE;
     }
     radar_det_reset(&s_det);
+    radar_detector_defaults(&radar_detector_v1, &s_v1_par);
+    radar_detector_v1.reset(&s_v1);
     s_restart_done = xSemaphoreCreateBinaryStatic(&s_restart_done_buf);
     /* The only allocations of the radar: one time, in PSRAM. */
     s_ring = heap_caps_calloc(RADAR_RING_BLOCKS, sizeof(radar_block_t), MALLOC_CAP_SPIRAM);

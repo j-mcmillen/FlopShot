@@ -46,7 +46,7 @@
 #include "cmdreq.h"
 
 #define FW_NAME    "FlopShot firmware"
-#define FW_VERSION "0.9.0"
+#define FW_VERSION "0.9.99"
 
 /* 0.9.0: the parts whose start failed (link_part_bit()). app_main() writes it before it starts the console; after
  * that, only the console task reads it (cmd_info()). */
