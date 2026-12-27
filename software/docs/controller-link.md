@@ -463,7 +463,7 @@ Settings for more than one frame (plan for a test, shot record format, section 5
 | `frame_period_us` | 10000 (first value) | 5000 to 100000 | us | From one camera trigger to the next. It must be more than the minimum frame time of the camera. |
 | `flash_offsets_us` | empty | - | us | Optional list, for example `0,1200,3000`: the start of each flash after the first flash, in place of `flash_period_us`. Different intervals show the sequence of the images. |
 
-The strobe rules of version 1 apply to all the flashes of one shot together: a maximum of 16 flashes, a maximum of 500 ms from the first flash to the last flash, and 400 us or more from the end of one flash to the start of the next.
+The strobe rules apply to each flash sequence: a maximum of 16 flashes, a maximum of 500 ms from the first flash to the last flash, and 400 us or more from the end of one flash to the start of the next. From firmware 0.10.0, the flashes of all the sequences together are also 32 or less in each interval of 500 ms (rule R15, [the firmware README](../firmware/README.md), section "Strobe rules in the firmware"). Thus a shot can have two sequences: 16 flashes for the club and 16 flashes for the ball.
 
 **CAUTION: MORE FLASHES FOR EACH SHOT GIVE MORE INFRARED RADIATION. BEFORE THE FIRST USE OF MORE THAN ONE FRAME, DO THE EXPOSURE CALCULATION OF [THE SAFETY DOCUMENT](../../docs/safety.md) AGAIN FOR THE NEW FLASH PATTERN.**
 

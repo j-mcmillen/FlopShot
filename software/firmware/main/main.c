@@ -14,7 +14,7 @@
  * 0.9.0 adds the health to the 'hello' record: the reset reason and the parts that did not start (issue #429).
  * 0.10.0 adds the limit of 32 shot flashes in each 500 ms to the strobe module (R15, issue #506): strobe_logic.c, strobe.c.
  * It never starts Wi-Fi or Bluetooth (the radar module is approximately 10 mm from the antenna).
- * Nobody has run this version on hardware.
+ * Rule R15 of this version ran on a rev N board on 27 December 2026 (README.md, section "Status").
  */
 #include <stdio.h>
 #include <string.h>

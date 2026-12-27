@@ -3,8 +3,9 @@
  *
  * This is safety-related code. A fault that keeps the emitters on is an eye hazard.
  * The hardware has its own limiter (about 47 us per flash, about 300 us hold-off, ARM gate), but this module
- * must be correct on its own. Each rule R1 to R11 and R14 (README.md, "Strobe rules in the firmware") is marked where
- * it is enforced (R11, the watch flash, since 0.5.0; R14, the calibration flashes, since 0.8.0).
+ * must be correct on its own. Each rule R1 to R11, R14 and R15 (README.md, "Strobe rules in the firmware") is marked
+ * where it is enforced (R11, the watch flash, since 0.5.0; R14, the calibration flashes, since 0.8.0; R15, the shot
+ * flashes, since 0.10.0).
  *
  * Structure
  * - One mutex (s_lock) protects all state. Every public function takes it. A flash sequence holds it from start
@@ -19,6 +20,9 @@
  * - 0.8.0: strobe_cal_flash() gives the flashes of one calibration frame (R14, controller-link.md section 11.2). It
  *   is the only new function that can flash. The decision is strobe_check_cal_flash() (strobe_logic.c), under the
  *   mutex. The start times of R14 are never cleared: a disarm and a new arm do not give a new budget.
+ * - 0.10.0: strobe_flash() gives 32 flashes or less in each interval of 500 ms (R15). No new function can flash. The
+ *   decision is strobe_check_shot_flash() (strobe_logic.c), under the mutex. The start times of R15 are never cleared:
+ *   a disarm and a new arm do not give a new budget.
  * - The pulses come from the RMT peripheral (hardware timing), not from software delays (R2, R3).
  *
  * R10: how GPIO8 stays low outside a commanded pulse

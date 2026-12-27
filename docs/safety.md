@@ -289,7 +289,7 @@ The rules of the firmware:
 - The shot flashes of all the sequences are 32 or less in each interval of 500 milliseconds (rule R15). The strobe module counts them itself. The settings cannot change this limit. `stop`, `disarm` and a new arm do not clear the count. Only a restart of the controller clears it. After a restart, the user must arm the strobe again.
 - A sequence that would break the rule gives no flash.
 - Before firmware 0.10.0, only the shot sequence limited the number of flashes for each shot. The strobe module had no limit for the rate of the shots.
-- The watch flashes (rule R11) and the calibration flashes (rule R14) do not count for rule R15. The command `flashtest` and the hold test also do not count. A person gives these commands on the bench. The rows below do not include them.
+- The watch flashes (rule R11) and the calibration flashes (rule R14) do not count for rule R15. The command `flashtest` and the hold test also do not count. A person gives these commands on the bench. The rows below do not include them. One `flashtest` holds the lock of the strobe module for more than 5 milliseconds, thus its rate is below 200 flashes per second: the cornea exposure is less than 34.4 W/m2 at 100 mm and 58.0 W/m2 at 77 mm, and with the shots at the limit of rule R15 in addition less than 45.4 W/m2 and 76.5 W/m2, of 100 W/m2.
 
 The calculation uses the method and the worst-case values of section 2.2: each flash is 52 microseconds (the hardware limit), the current is 2.9 A (the worst corner), and the emitter is the brightest part. The file `hardware/timing-strobe-board/generator/eye_safety_revJ.py` gives the calculation (the lines "rule R15").
 
@@ -345,11 +345,22 @@ The calculation agrees with the measurement for 40 microseconds (2 %). For short
 | 32 flashes in 500 milliseconds, 16.1 milliseconds apart | 13.5 V (13.3 V; 13.3 V) | 14.4 V (14.3 V; 14.2 V) | 14.6 V (14.6 V; 14.5 V) |
 
 - The first value is with the nominal bank and the typical current. The first value in the parentheses is the worst case (a bank of 1600 microfarad and a current of 2.9 A). The second one uses the measured decrease for each flash. It does not include that the current decreases with the voltage, thus the real voltage is higher.
-- **32 flashes of 40 microseconds stay above 13.0 V only if they are spread over approximately 500 milliseconds.** With the patterns that a shot needs, the voltage decreases to approximately 9 V to 11 V. The voltage is below 13.0 V for approximately 0.1 second (a maximum of 0.13 second).
-- With 12 microseconds (the default), the lowest voltage is approximately 13 V. In the worst case, or with the measured decrease, it is below 13.0 V.
-- The limit of 13.0 V is the limit for a normal arm (rule R6). It is not a limit during an arm. The low-voltage fault (rule R8) needs less than 12.0 V for more than 1 second. The longest time below 12.0 V in these patterns is 0.08 second. If the bank charges to 13.0 V only, it is 0.16 second. Thus these patterns do not cause the fault. The calculation did not examine all the patterns that the firmware permits.
+- **32 flashes of 40 microseconds stay above 13.0 V only if they are spread over approximately 320 milliseconds or more (worst case: approximately 400 milliseconds).** This is a scan with equal spacing and the bank at 14.8 V: 317 milliseconds from the first flash to the last flash with the nominal bank and the typical current, and 404 milliseconds with 1600 microfarad and 2.9 A. With the patterns that a shot needs, the voltage decreases to approximately 9 V to 11 V. The voltage is below 13.0 V for approximately 0.1 second (a maximum of 0.13 second).
+- With 12 microseconds (the default), the lowest voltage of the three patterns that a shot needs is 12.5 V to 13.2 V. In the worst case it is 11.6 V to 12.7 V, and with the measured decrease 11.2 V to 12.3 V.
+- The limit of 13.0 V is the limit for a normal arm (rule R6). It is not a limit during an arm. The low-voltage fault (rule R8) needs less than 12.0 V for more than 1 second. The longest time below 12.0 V in these patterns is 0.08 second. If the bank charges to 13.0 V only, it is 0.16 second. Thus one shot with these patterns does not cause the fault. The calculation did not examine all the patterns that the firmware permits.
+- **Flashes of 40 microseconds at the limit of rule R15 without a stop can cause the low-voltage fault (rule R8) if the bank charges to approximately 13.0 V only.** The table below gives the calculation. The fault is a failed function: the strobe disarms and gives no more flashes. It does not give more exposure.
 - The last flashes give less light than the first flash. The model of the current is an extrapolation below 70 % of the current of flash 1 (section 2.5).
 - A low bank voltage does not increase the exposure. The calculation of the radiation does not use the decrease.
+
+Shots without a stop at the limit of rule R15: flashes of 40 microseconds, 15.7 milliseconds apart, for 4 seconds, with a current of 2.9 A. The lowest bank voltage, and in parentheses the longest time below 12.0 V:
+
+| The bank charges to | 1600 microfarad | 2000 microfarad (nominal) | 2400 microfarad |
+| --- | --- | --- | --- |
+| 13.0 V | 11.69 V (15 ms) | 11.73 V (**3759 ms: fault**) | 11.75 V (**3777 ms: fault**) |
+| 13.2 V | 11.86 V (6 ms) | 11.90 V (6 ms) | 11.92 V (5 ms) |
+| 14.8 V | 13.23 V (0 ms) | 13.28 V (0 ms) | 13.30 V (0 ms) |
+
+With the typical current (2.46 A), the longest time below 12.0 V is 4 milliseconds in all these cases. A larger bank does not help: the charge current through R2 and R3 sets the mean voltage. The voltage of a larger bank changes less around this mean, thus it stays below 12.0 V between the flashes.
 
 ## 3. Electrical energy
 

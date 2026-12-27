@@ -1,6 +1,6 @@
 # Changelog of the controller firmware
 
-This file gives the versions of the controller firmware (`FW_VERSION` in `main/main.c`). The newest version is the first one. The date is the day on which the version came into `main`. **No version has a release on GitHub, and nobody has run version 0.2.0 to 0.5.0, 0.6.1, 0.7.0, 0.8.0 or 0.9.0 on hardware. Nobody has run version 0.10.0 on hardware.** [The README](README.md), section "Status", tells what ran on hardware.
+This file gives the versions of the controller firmware (`FW_VERSION` in `main/main.c`). The newest version is the first one. The date is the day on which the version came into `main`. **No version has a release on GitHub, and nobody has run version 0.2.0 to 0.5.0, 0.6.1, 0.7.0, 0.8.0 or 0.9.0 on hardware. Rule R15 of version 0.10.0 ran on a rev N board on 27 December 2026; its other functions have no recorded test on hardware.** [The README](README.md), section "Status", tells what ran on hardware.
 
 Each pull request that changes the behaviour of the firmware adds a line here. A change of `FW_VERSION` or of the protocol version also changes [the compatibility table](../docs/compatibility.md).
 
