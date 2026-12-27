@@ -43,7 +43,7 @@ is in one place, ``_cal_flash``: each calibration sequence passes it. The comman
 never changes the end of the arm time and never opens the ball gate. The simulators of the
 older protocols do not know the command and do not have its settings and records.
 
-Protocol 7 (firmware 0.9.0, issue #429, controller link section 12) adds the health to
+Protocol 7 (from firmware 0.9.0, issue #429, controller link section 12) adds the health to
 ``hello``: ``reset`` and ``failed``. The attributes ``reset_reason`` and ``health_failed`` give
 the values. They change only the record: a part in ``health_failed`` still operates here.
 Firmware 0.11.0 (issue #413, section 12.4) keeps protocol 7 and adds the six settings of the

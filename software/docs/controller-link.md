@@ -1,6 +1,6 @@
 # FlopShot controller link, protocol versions 1, 2, 3, 4, 5, 6 and 7
 
-Applies to: controller firmware 0.3.0 (protocol version 1, sections 2 to 6), controller firmware 0.4.0 (protocol version 2, sections 2 to 7), controller firmware 0.5.0 (protocol version 3, sections 2 to 8), controller firmware 0.6.0 and 0.6.1 (protocol version 4, sections 2 to 9; section 9.5 gives the changes of 0.6.1), controller firmware 0.7.0 (protocol version 5, sections 2 to 10), controller firmware 0.8.0 (protocol version 6, sections 2 to 11) and controller firmware 0.9.0 (protocol version 7, sections 2 to 12).
+Applies to: controller firmware 0.3.0 (protocol version 1, sections 2 to 6), controller firmware 0.4.0 (protocol version 2, sections 2 to 7), controller firmware 0.5.0 (protocol version 3, sections 2 to 8), controller firmware 0.6.0 and 0.6.1 (protocol version 4, sections 2 to 9; section 9.5 gives the changes of 0.6.1), controller firmware 0.7.0 (protocol version 5, sections 2 to 10), controller firmware 0.8.0 (protocol version 6, sections 2 to 11) and controller firmware 0.9.0 and 0.11.0 (protocol version 7, sections 2 to 12; section 12.4 gives the changes of 0.11.0).
 
 ## 1. About this document
 
@@ -353,7 +353,7 @@ Rule R5 of the firmware README and section 4 of [the hardware interface document
 ### 7.5 Longer radar history and trigger history
 
 - The radar ring buffer keeps 16 s of data (version 1: 3 s). This is 3200 blocks of 5 ms, approximately 6.2 MB of the 8 MB PSRAM. With the two window buffers (0.6 MB), the PSRAM use is approximately 6.8 MB.
-- The firmware keeps the detector value of each 5 ms block for the same 16 s. The detector value is the block power divided by the noise floor. This is the value that the firmware compares with `radar_threshold`.
+- The firmware keeps the detector value of each 5 ms block for the same 16 s. The detector value is the block power divided by the noise floor. This is the value that the firmware compares with `radar_threshold`. Firmware 0.11.0: the value is the value of the selected detector (section 12.4).
 - The firmware keeps the times of the last 64 microphone events. A microphone event is a falling edge on GPIO18. After each event, the firmware ignores the pin for 20 ms (first value). Then it listens again. Thus one impact gives one event, and the interrupt stays off for most of the time. The firmware records the events also when the sequencer is in IDLE. It does not record the edges during the blanking time of the flashes. Firmware 0.6.0 records a mark for some of these edges (section 9.3).
 - The firmware keeps the times of the last 64 triggers that it ignored (during a shot or during the lock-out), with the source (`radar` or `mic`).
 
@@ -1163,3 +1163,29 @@ Examples:
 
 - Nobody saw the two fields on a board. The firmware README has the bench test (section "Bench test of protocol version 7").
 - A check that finds a disconnected radar, microphone or camera at the start does not exist.
+
+### 12.4 Firmware 0.11.0: the settings of the club detector
+
+**Status: implemented in firmware 0.11.0, not run on hardware.** Issue #413 is the source. CI builds it with ESP-IDF 5.5.6 with no compiler warnings, and the host tests pass. Detector v1 with fixed parameters ran on a board in a bench build ([the test bench document](radar-detector-bench.md), section 8.4).
+
+Firmware 0.11.0 keeps protocol version 7: `hello` has `fw` `"0.11.0"` and `proto` `7`. It adds six settings, as firmware 0.6.1 added a setting to version 4 (section 9.5). No record, no field outside `settings` and `ranges`, and no command is new. An app that knows version 7 reads the names and the ranges from the answer to `get`. A new protocol version would make such an app refuse the controller, with no advantage.
+
+| Name | Default | Range | Unit | Function |
+| --- | --- | --- | --- | --- |
+| `radar_detector` | 1 | 0 or 1 | - | The club detector: 0: v0 (block power). 1: v1 (speed band and direction). |
+| `radar_min_hz` | 1500 | 200 to 5000 | Hz | v1: low limit of the speed band. 161 Hz is 1 m/s. |
+| `radar_max_hz` | 10000 | 1000 to 23800 | Hz | v1: high limit of the speed band |
+| `radar_dir_ratio` | 2.0 | 0.0 to 100.0 | - | v1: the minimum of the approaching power divided by the receding power |
+| `radar_direction` | -1 | -1 to 1 | - | v1: the sign of the frequency of a club that comes nearer. 0: the two sides. |
+| `radar_track_hz` | 0 | 0 to 10000 | Hz | v1: the largest step of the peak between two consecutive blocks. 0: off. |
+
+- `radar_direction` is the first setting with a negative value. The value and the low limit in `ranges` are JSON integers with a `-`. `set` accepts one `-` before the digits, and no `+`.
+- The six settings change only while the sequencer is IDLE and the strobe is disarmed. The text of the refusal is `change the radar detector settings while the strobe is disarmed.` After `stop`, a `set` waits up to 2.5 s for IDLE, as for the watch settings (section 8.1). Thus the `ack` can be late by the same time.
+- `radar_max_hz` must be `radar_min_hz` plus 200 Hz or more. The firmware examines the rule at each `set` with the current value of the other setting: the sequence of the two commands is important.
+- A changed value starts the detector again. v1 gives no detection for the first 20 blocks (100 ms) after that.
+- `radar_threshold` and `radar_blocks` apply to the two detectors, and they change at any time as before.
+- The values of `shot_det` and `dump_det` are the values of the selected detector. A block that the firmware ignores (a flash, the first 5 s after the start-up) has the value 0. Before 0.11.0 it had the value of v0.
+- The `settings` objects have the six settings at the end. The list `ignored` of the `dump` record has a maximum of 24 entries (0.8.0 and 0.9.0: 28), so that the line has less than 4000 characters.
+- Worst lines with the line end (host test): `dump` 3968 characters, `shot` 3726, `ack` of `get` 1945.
+- The simulated controller has the six settings (`fw` `"0.11.0-sim"`). It keeps the values only: its detector values and its shots do not depend on them.
+- The step time of v1 on the board is not measured. The command `radar` shows it.

@@ -10,9 +10,9 @@ The bench runs the C code of the club detectors on a computer. It needs no board
 
 ## 2. Status
 
-**Status: draft.** No person ran a detector on a board with a radar. **The data of the generator is a model. It is not a measurement of a real swing.** A result of the bench does not prove that a detector operates on the board.
+**Status: draft.** Detector v1 ran on a board with a radar on 27 December 2026, in a bench build (section 8.4). The firmware has it from version 0.11.0. Nobody has run version 0.11.0 on a board. **The data of the generator is a model. It is not a measurement of a real swing.** A result of the bench does not prove that a detector operates on the board.
 
-Detection v0 ([firmware README](../firmware/README.md)) stays the detector of the firmware and the default. The bench changes no behaviour of a shot. The firmware does not use the detector interface of section 3 at this time: `radar.c` calls v0 directly.
+The setting `radar_detector` of the firmware selects the detector: 0 is v0, 1 is v1 (the default). [The controller link](controller-link.md), section 12.4, gives the settings of v1. The firmware runs the two detectors through the interface of section 3 (`radar_run.c`). The bench changes no behaviour of a shot.
 
 ## 3. The interface of a detector (C)
 
@@ -20,7 +20,7 @@ The file `software/firmware/main/radar_detector.h` is the interface. The comment
 
 - A detector is a `radar_detector_t`: a name, the description of its parameters, `reset()` and `step()`.
 - One call of `step()` is one block of 240 frames (5 ms at 48 kHz), with the channel Q and the channel I as 24-bit values. The blocks come in sequence.
-- The complex signal is `z = Q + jI`. In the synthetic data, a reflector that comes nearer to the radar gives a positive frequency. The sign of the real module (K-LC2) is not known. Thus a detector that uses the direction has a parameter for the sign.
+- The complex signal is `z = Q + jI`. In the synthetic data, a reflector that comes nearer to the radar gives a positive frequency. The real module (K-LC2, rev N board) gives a **negative** frequency (measured on 27 December 2026, section 8.4). Thus a detector that uses the direction has a parameter for the sign. The default of the firmware setting `radar_direction` is -1. The default of the descriptor of v1, which the bench uses, stays 1, because it is the sign of the synthetic data.
 - The parameters of a step are `threshold` and `blocks` (the firmware settings `radar_threshold` and `radar_blocks`) and a maximum of 6 extra parameters that the detector describes (name, unit, default, range).
 - `warmup_blocks` of the descriptor is the number of blocks after `reset()` in which the detector cannot give a detection, because it has no noise floor yet (v0: 1; v1: 20). The first possible detection after a reset is at block `warmup_blocks` + `blocks`, counted from 1. A blanked block does not count.
 - The result of a block is: `detected`, `value` (the value that the detector compares with `threshold`), `freq_hz` (the frequency with its sign, 0 if the detector measures none) and `aux` (one more value for the reports).
@@ -28,7 +28,7 @@ The file `software/firmware/main/radar_detector.h` is the interface. The comment
 - A blanked block (a flash, the start of the clocks) gives no detection, does not change a noise floor and starts the count of consecutive blocks again.
 - A detector is pure code: no hardware access, no allocation, no lock, no static data that changes. The caller owns the state (`radar_det_state_t`, 8192 bytes maximum).
 
-The file `radar_detector.c` has the list of the detectors (`radar_detector_count`, `radar_detector_get`, `radar_detector_find`) and detection v0 behind the interface (`radar_detector_v0`). The adapter of v0 does the same floating-point operations in the same sequence as `radar.c`: `radar_block_stats`, `radar_det_value`, then `radar_det_step`.
+The file `radar_detector.c` has the list of the detectors (`radar_detector_count`, `radar_detector_get`, `radar_detector_find`) and detection v0 behind the interface (`radar_detector_v0`). The adapter of v0 does the same floating-point operations in the same sequence as `radar.c` before 0.11.0: `radar_block_stats`, `radar_det_value`, then `radar_det_step`.
 
 A new detector is one file pair `radar_det_<name>.c` and `radar_det_<name>.h` in `software/firmware/main`, which exports `const radar_detector_t radar_detector_<name>`, and one line in the list of `radar_detector.c`.
 
@@ -260,10 +260,28 @@ The defaults of each detector, 800 swing runs and 101 cases that are not a swing
 
   Seed 1 is the best seed, and the default was selected with it. Six seeds give 9 % to 20 % `in_time`. The 8 phases of one case are not independent: in 78 of 100 swings (seed 1) and 80 of 100 swings (seed 2), all 8 phases have the same class. Thus the sample is approximately 100 swings for each seed, not 800. The advantage of 1500 Hz in `in_time` is almost zero, and its cost is approximately 6 % more `missed` runs. Its real advantage is the margin against faster movements that are not a swing (the table of the waggle speeds).
 - **The track rule** has no advantage on this data: with the rule off there is no false detection to remove. With `track_hz` 800 the `late` and `after_impact` runs decrease (seed 1: 24 to 8 and 9 to 0), but the `missed` runs increase (112 to 158), because the frequency of an accelerating club changes from block to block.
-- **The direction.** The build agent of v1 measured: with `direction` -1 on this data (the wrong sign), v1 gives no detection before the impact in the downswing. The second reviewer measured that 27 of the 800 runs of each of the seeds 1 and 2 are then `false`: v1 detects the backswing. `direction` 0 also gives 27 `false` runs for each of these seeds. Thus the sign of the real module must be measured before v1 is used on a board.
+- **The direction.** The build agent of v1 measured: with `direction` -1 on this data (the wrong sign), v1 gives no detection before the impact in the downswing. The second reviewer measured that 27 of the 800 runs of each of the seeds 1 and 2 are then `false`: v1 detects the backswing. `direction` 0 also gives 27 `false` runs for each of these seeds. Thus the sign of the real module is important. Section 8.4 gives the measurement: -1.
 - **The best point of the grid** for v1 on seed 1 is threshold 30 with 1 block (217 runs `in_time`, 154 `missed`, 0 of 101 other cases). It comes from the amplitudes of the model, which are first values. It is not a recommendation.
+
+### 8.4 First real swings, 27 December 2026
+
+The source is the comments of 27 December 2026 on issue #413. The board was revision N. All swings were short wedge swings of one person with one club in one position. The first microphone edge is not the exact time of the impact: in some shots it was approximately 15 ms early.
+
+**Recorded data** (firmware 0.9.0, the microphone started the shots). The replay used a Python copy of the method of v1, not the C code, with the defaults of v1 and `direction` -1.
+
+- A club that comes nearer gives a negative frequency with `z = Q + jI`.
+- v0 detected 1206 ms before the impact on the first hit (threshold 6, 3 blocks). This is the backswing or the movement before it.
+- v1 detected 55 ms to 87 ms before the first microphone edge in the 12 hits with complete data. In the first 6 of these hits, it gave no earlier detection.
+
+**Live test with `direction` 1** (bench build 0.9.99): 8 shots, and no shot had pictures of the impact. The detector started on the club that moved away, or after the impact.
+
+**Live test with `direction` -1** (bench build 0.9.98): v1 detected 8 of 8 swings. For the 7 swings with a ball, the detection came 47 ms to 106 ms before the first microphone edge. The 106 ms were a swing that was slow on purpose. In 6 of these 7 shots, the two cameras recorded the club before the impact and the ball after it. A period of approximately 40 s with walking and club waggle gave no detection.
+
+These numbers do not show that the target of no detection in 20 of 20 other movements is reached.
 
 ## 9. Not done
 
-- No detector ran on a board, and there is no radar data of a real swing. The thresholds from real swings are a later task.
-- The firmware has no setting that selects v1, and `main/CMakeLists.txt` does not have `radar_detector.c` and `radar_det_v1.c`. When they are added, add the two files at the same time.
+- There is no radar data of a full swing, of a different club or of a different person. The thresholds from such swings are a later task.
+- The test with 20 movements that are not a swing was not done.
+- The time of a step of v1 on the ESP32-S3 is not measured. The command `radar` of firmware 0.11.0 shows it.
+- The recorded swings are not a bench set in the repository, and the C code did not replay them.
