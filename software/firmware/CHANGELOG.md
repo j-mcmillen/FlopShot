@@ -1,8 +1,17 @@
 # Changelog of the controller firmware
 
-This file gives the versions of the controller firmware (`FW_VERSION` in `main/main.c`). The newest version is the first one. The date is the day on which the version came into `main`. **No version has a release on GitHub, and nobody has run version 0.2.0 to 0.5.0, 0.6.1, 0.7.0, 0.8.0 or 0.11.0 on hardware.** [The README](README.md), section "Status", tells what ran on hardware.
+This file gives the versions of the controller firmware (`FW_VERSION` in `main/main.c`). The newest version is the first one. The date is the day on which the version came into `main`. **No version has a release on GitHub, and nobody has run version 0.2.0 to 0.5.0, 0.6.1, 0.7.0, 0.8.0, 0.11.0 or 0.12.0 on hardware.** [The README](README.md), section "Status", tells what ran on hardware.
 
 Each pull request that changes the behaviour of the firmware adds a line here. A change of `FW_VERSION` or of the protocol version also changes [the compatibility table](../docs/compatibility.md).
+
+## [0.12.0] - not merged yet
+
+- Protocol version 8.
+- New: club flashes. The radar detection starts them, and the first microphone edge stops them and starts the ball flashes. New settings `club_flash_count` (default 0: off), `club_flash_period_us` and `club_delay_us`. They change only while the strobe is disarmed (#504).
+- With club flashes, a shot with no microphone edge in `mic_wait_ms` has no ball flash. `flash_error` tells it (#504).
+- The `shot` record has the new fields `club_flash_us` and `club_flash_error` (#504).
+- With `camera_sync delay`, the flag `flashes_in_exposure` of the `shot` and `calframe` records is `null` (not known) (#504).
+- A line of the link has less than 5000 characters (before: 4000) (#504).
 
 ## [0.11.0] - not merged yet
 

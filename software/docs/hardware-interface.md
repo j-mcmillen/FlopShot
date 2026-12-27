@@ -167,7 +167,7 @@ No person measured these values on a board.
 - Use the change from high to low as the time when the shutter opens. This change is fast (a few microseconds).
 - The change from low to high comes late when the shutter closes (some tens of microseconds). Do not use it for accurate timing.
 - The strobe signal does not start a flash. The firmware gives the flash command while the two signals are low.
-- The firmware has a setting for tests with no camera (`camera_sync delay`). With this setting, the firmware gives the flashes after a fixed time and does not use the two signals. Do not use this setting for shots.
+- The firmware has the setting `camera_sync delay`. With this setting, the firmware gives the flashes after a fixed time and does not use the two signals. Use it only for tests with no camera and for cameras in the stream mode (issue #502). Do not use it for cameras in the trigger mode. The firmware cannot do the check of the next item with this setting ([the controller link](controller-link.md), section 13.3).
 - After each shot, make sure that all flashes were between the high-to-low change and the low-to-high change of the two cameras.
 
 ### 5.3 Bank voltage (GPIO10)
