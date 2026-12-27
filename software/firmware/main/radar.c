@@ -335,8 +335,12 @@ void radar_get_stats(radar_stats_t *st)
     *st = s_st;
     st->detect_armed = s_armed;
     portEXIT_CRITICAL(&s_mux);
-    /* The scan of the stack is slow: not in the critical section. The task never ends. */
-    st->stack_free = s_reader != NULL ? (uint32_t)uxTaskGetStackHighWaterMark(s_reader) : 0u;
+}
+
+uint32_t radar_stack_free(void)
+{
+    /* The task never ends. */
+    return s_reader != NULL ? (uint32_t)uxTaskGetStackHighWaterMark(s_reader) : 0u;
 }
 
 int64_t radar_newest_end_us(void)

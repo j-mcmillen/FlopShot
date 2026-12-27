@@ -25,7 +25,7 @@ typedef struct {
     uint32_t shutter_open_level;  /* level of GPIO15/GPIO16 while the shutter is open */
     uint32_t trigger_high_us;     /* time the camera trigger pins stay high */
     uint32_t radar_enable;        /* 1: the radar detection can start a shot */
-    float radar_threshold;        /* block power / noise floor */
+    float radar_threshold;        /* limit of the detector value: a power / its noise floor */
     uint32_t radar_blocks;        /* consecutive blocks above the threshold */
     uint32_t mic_enable;          /* 1: the microphone can start a shot */
     uint32_t mic_wait_ms;         /* after a radar start: longest wait for the microphone */

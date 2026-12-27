@@ -157,7 +157,7 @@ The folder [radar-detector-bench/v0-seed1](radar-detector-bench/v0-seed1) has th
 
 ### 8.2 Detector v1
 
-Detector v1 (`radar_det_v1.c`; the method text is in `radar_det_v1.h`) is a candidate. **The firmware does not use it**, and it is not in the firmware build.
+Detector v1 (`radar_det_v1.c`; the method text is in `radar_det_v1.h`) was a candidate when this section was written. Since firmware 0.11.0 it is in the firmware build, and it is the default detector (the setting `radar_detector`).
 
 The method, for each block of 240 frames:
 
@@ -283,5 +283,5 @@ These numbers do not show that the target of no detection in 20 of 20 other move
 
 - There is no radar data of a full swing, of a different club or of a different person. The thresholds from such swings are a later task.
 - The test with 20 movements that are not a swing was not done.
-- The time of a step of v1 on the ESP32-S3 is not measured. The command `radar` of firmware 0.11.0 shows it.
+- The time of a step of v1 on the ESP32-S3 was measured one time, with one board ([the firmware README](../firmware/README.md), section "The club detector").
 - The recorded swings are not a bench set in the repository, and the C code did not replay them.

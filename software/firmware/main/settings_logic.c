@@ -56,7 +56,7 @@ static const sdesc_t DESC[] = {
     U32(trigger_high_us, 10, 100000, "us", "camera trigger high time"),
     U32(radar_enable, 0, 1, "", "1: the radar detection starts a shot"),
     { "radar_threshold", T_FLOAT, offsetof(settings_t, radar_threshold), 0, 0, 1.5f, 1000.0f, "",
-      "block power / noise floor (first value)" },
+      "power / noise floor; v0: the block, v1: approaching side of the band (first value)" },
     U32(radar_blocks, 1, 40, "", "consecutive 5 ms blocks above the threshold (first value)"),
     U32(mic_enable, 0, 1, "", "1: the microphone starts a shot"),
     U32(mic_wait_ms, 0, 1000, "ms", "after a radar start: longest wait for the microphone"),

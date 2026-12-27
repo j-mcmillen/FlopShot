@@ -191,3 +191,31 @@ for v_sup in (14.8, 13.0):
             real = bank_run(starts, w * 1e-6, C_BANK, I_NOM, v_sup, drop=drop * math.exp(5e-3 / (R_CHARGE * C_BANK)))
             print('%2d us, %-61s lowest %.1f V (worst case %.1f V; with the measured decrease for each flash %.1f V); %sbelow 12.0 V %.0f ms (worst case %.0f ms)'
                   % (w, name, typ[0], bad[0], real[0], '' if typ[1] is None else 'below 13.0 V %.0f ms (worst case %.0f ms), ' % (1e3 * typ[1], 1e3 * bad[1]), 1e3 * typ[2], 1e3 * bad[2]))
+
+# --- shots at the limit of rule R15 without a stop, and the low-voltage fault (rule R8: less than 12.0 V for more than 1 s) ---
+# 256 flashes, 15.7 ms apart (4 s). The bank does not always charge to 14.8 V: a normal arm is permitted from 13.0 V (R6).
+# The mean charge current gives the mean voltage, so a larger bank does not increase it. A larger bank only makes the
+# changes around the mean smaller. Thus its voltage can stay below 12.0 V between the flashes: 1600 uF is not the worst case here.
+print('\n=== the bank: shots at the limit of rule R15 without a stop, 40 us, 15.7 ms apart, 4 s ===')
+ENDLESS = [k * 15.7e-3 for k in range(256)]
+for v_sup in (13.0, 13.2, 14.8):
+    for c in (0.8 * C_BANK, C_BANK, 1.2 * C_BANK):
+        for i0 in (I_NOM, I_HIGH):
+            low, _, below12 = bank_run(ENDLESS, 40e-6, c, i0, v_sup)
+            print('bank charges to %.1f V, %4.0f uF, %.2f A: lowest %.2f V, longest time below 12.0 V %4.0f ms%s'
+                  % (v_sup, 1e6 * c, i0, low, 1e3 * below12, ' (R8: low-voltage fault)' if below12 > 1 else ''))
+
+# --- the shortest span of 32 flashes of 40 us, equal spacing, that stays above 13.0 V (bank 14.8 V at the start) ---
+print('\n=== the bank: the span of 32 flashes of 40 us, equal spacing, that stays above 13.0 V ===')
+for name, c, i0 in (('nominal bank, 2.46 A', C_BANK, I_NOM), ('worst case, 1600 uF, 2.9 A', 0.8 * C_BANK, I_HIGH)):
+    # A scan in steps of 1 ms, from the first flash to the last flash.
+    span = next(ms for ms in range(14, 500) if bank_run([k * ms * 1e-3 / 31 for k in range(32)], 40e-6, c, i0, 14.8)[0] >= 13.0)
+    print('%-28s %d ms or more' % (name, span))
+
+# --- the bench command 'flashtest' (it does not count for rule R15) ---
+# One flashtest holds the lock of the strobe module for more than 5 ms (FLASH_TEST_DELAY_US), so the rate is below 200 per second.
+print("\n=== 'flashtest' without a stop (bound: 200 per second), each flash 52 us, 2.9 A, brightest part: cornea, long exposure ===")
+for name, rate in (("'flashtest' only", 200.0), ("'flashtest' and shots at the limit of rule R15", 200.0 + R15_MAX / R15_WINDOW)):
+    for d in (0.1, 0.077):
+        E = N * IE_WORST * rate * T_FLASH / d ** 2
+        print('%3.0f mm, %-47s %.1f W/m2 of 100 (%.0f%% of the failure case)' % (d * 1e3, name, E, 100 * E / (N * I_AVG_FAULT / d ** 2)))
