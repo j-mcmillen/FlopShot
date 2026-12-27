@@ -198,6 +198,7 @@ esp_err_t radar_init(void)
     }
     radar_det_reset(&s_det);
     radar_detector_defaults(&radar_detector_v1, &s_v1_par);
+    s_v1_par.extra[V1_DIRECTION] = -1.0f;   /* bench data of 27 December 2026: a club that comes nearer is negative */
     radar_detector_v1.reset(&s_v1);
     s_restart_done = xSemaphoreCreateBinaryStatic(&s_restart_done_buf);
     /* The only allocations of the radar: one time, in PSRAM. */
