@@ -12,6 +12,7 @@
 #include "strobe_logic.h"
 #include "watch_logic.h"
 #include "blank_logic.h"
+#include "club_logic.h"
 
 typedef enum { T_U32, T_I32, T_FLOAT, T_SYNC } stype_t;
 
@@ -34,6 +35,8 @@ typedef struct {
 _Static_assert(STROBE_GAP_MIN_US == 400, "DESC flash_period_us: the help names width + 400 us");
 _Static_assert(STROBE_SEQUENCE_MAX_US == 500000, "DESC flash_period_us: the help names 500000 us");
 _Static_assert(WATCH_LIT_SPACING_MIN_US == 101000, "DESC watch_flash_div: the help names 101000 us");
+_Static_assert(STROBE_GAP_MIN_US + CLUB_GAP_MARGIN_US == 420,
+               "DESC club_flash_period_us and settings_check: the texts name 420 us");
 _Static_assert(RADAR_BAND_MIN_HZ == 200, "DESC radar_max_hz and settings_check: the texts name 200 Hz");
 
 /*
@@ -93,9 +96,11 @@ static const sdesc_t DESC[] = {
     U32(radar_track_hz, 0, 10000, "Hz", "v1: largest step of the peak between two blocks; 0: off"),
     /* 0.12.0, controller-link.md section 13.1 (issue #504). Only in IDLE (settings_check_when). First values. */
     U32(club_flash_count, 0, STROBE_COUNT_MAX, "", "club flashes after a radar start, before the impact; 0: off"),
-    U32(club_flash_period_us, STROBE_WIDTH_MIN_US + STROBE_GAP_MIN_US, STROBE_PERIOD_MAX_US, "us",
-        "start to start, club flashes; the rules of flash_period_us"),
+    U32(club_flash_period_us, STROBE_WIDTH_MIN_US + STROBE_GAP_MIN_US + CLUB_GAP_MARGIN_US, STROBE_PERIOD_MAX_US, "us",
+        "start to start, club flashes; at least flash_width_us + 420 us"),
     U32(club_delay_us, 0, 200000, "us", "radar detection to the first club flash (first value)"),
+    U32(ball_predict_us, 0, STROBE_SEQUENCE_MAX_US, "us",
+        "radar detection to the ball flashes if no microphone edge came; 0: off (first value)"),
 };
 #define N_DESC (sizeof(DESC) / sizeof(DESC[0]))
 
@@ -138,8 +143,12 @@ void settings_defaults(settings_t *s)
         .radar_direction = -1,           /* measured on the rev N board on 27 December 2026 */
         .radar_track_hz = 0,
         .club_flash_count = 0,           /* 0.12.0 (issue #504): off until the bench test */
-        .club_flash_period_us = 5000,    /* first value: 16 flashes from 30 ms cover the impacts at 47 ms to 106 ms */
+        .club_flash_period_us = 5000,    /* first value: 16 flashes are from 30 ms to 105 ms after the detection. The
+                                          * shot waits for the edge only until mic_wait_ms. The default of mic_wait_ms
+                                          * (50) is too short for that: club_wait_warning() */
         .club_delay_us = 30000,          /* first value */
+        .ball_predict_us = 62000,        /* first value: the median of the measured times to the microphone edge. No
+                                          * effect with the default mic_wait_ms (club_predicts()) */
     };
 }
 
@@ -253,7 +262,11 @@ const char *settings_check(const settings_t *s)
         return "radar_max_hz must be radar_min_hz plus 200 Hz or more.";
     }
     /* 0.12.0: the club flashes as one pattern, the same check (R2, R3, R4). Each club flash is a sequence of one flash,
-     * and the strobe module checks each of them again. With club_flash_count 0 the period must still be correct. */
+     * and the strobe module checks each of them again. With club_flash_count 0 the period must still be correct.
+     * The next club flash comes CLUB_GAP_MARGIN_US after the gap of R3 or later: a shorter period is not possible. */
+    if (s->club_flash_period_us < s->flash_width_us + STROBE_GAP_MIN_US + CLUB_GAP_MARGIN_US) {
+        return "club_flash_period_us must be flash_width_us plus 420 us or more.";
+    }
     why = strobe_check_sequence(s->club_flash_count > 0 ? s->club_flash_count : 1, s->flash_width_us,
                                 s->club_flash_period_us);
     if (why != NULL) {
@@ -279,7 +292,9 @@ const char *settings_check_when(const char *name, bool seq_idle, bool strobe_arm
 
 bool settings_is_club(const char *name)
 {
-    static const char *const CLUB_NAMES[] = { "club_flash_count", "club_flash_period_us", "club_delay_us" };
+    static const char *const CLUB_NAMES[] = {
+        "club_flash_count", "club_flash_period_us", "club_delay_us", "ball_predict_us",
+    };
     for (size_t k = 0; name != NULL && k < sizeof(CLUB_NAMES) / sizeof(CLUB_NAMES[0]); k++) {
         if (strcmp(CLUB_NAMES[k], name) == 0) {
             return true;

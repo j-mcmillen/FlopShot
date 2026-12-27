@@ -61,6 +61,7 @@ STROBE_SETTINGS: tuple[str, ...] = (
     "club_flash_count",
     "club_flash_period_us",
     "club_delay_us",
+    "ball_predict_us",
 )
 #: The controller settings that a profile can contain: the settings of ``get`` (controller link
 #: sections 7.3, 8, 9, 11, 12.4 and 13.1). A new setting of the firmware needs an entry here.

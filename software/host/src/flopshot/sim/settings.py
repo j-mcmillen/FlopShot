@@ -13,12 +13,13 @@ firmware (3 flashes, 1500 us apart: ``OLD_PATTERN``). Protocol 5 (firmware 0.7.0
 settings of protocol 4. Protocol 6 (firmware 0.8.0, issue #132, section 11) adds the three
 settings of the calibration flashes (``CAL_SPECS``). Firmware 0.11.0 (protocol 7, issue #413,
 section 12.4) adds the six settings of the radar club detector (``RADAR_SPECS``). Protocol 8
-(firmware 0.12.0, issue #504, section 13.1) adds the three club flash settings (``CLUB_SPECS``).
+(firmware 0.12.0, issue #504, section 13.1) adds the four club flash settings (``CLUB_SPECS``).
 """
 
 from __future__ import annotations
 
 import struct
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -39,6 +40,14 @@ NOT_DECIMAL = "The value must be a decimal number in the range that 'get' shows.
 NOT_SYNC = "camera_sync must be strobe or delay."
 BAD_COUNT = "The count must be from 1 to 16."
 BAD_GAP = "The period must be at least the width plus 400 us."
+#: Protocol 8 (club_logic.h): the gap of R3 and the margin after a club flash.
+CLUB_GAP_US = 400 + 20  # STROBE_GAP_MIN_US + CLUB_GAP_MARGIN_US
+BAD_CLUB_GAP = "club_flash_period_us must be flash_width_us plus 420 us or more."
+#: club_logic.h ``CLUB_TEXT_SHORT_WAIT``.
+CLUB_SHORT_WAIT = (
+    "Warning: mic_wait_ms is shorter than the club flashes. With no microphone edge in this time, "
+    "a shot has no ball flash."
+)
 BAD_LENGTH = (
     "The sequence is longer than 500 ms: (count - 1) x period + width must be 500000 us or less."
 )
@@ -354,9 +363,9 @@ CLUB_SPECS: tuple[SettingSpec, ...] = (
         "club_flash_period_us",
         5000,
         int,
-        (401, 100_000),
+        (421, 100_000),
         unit="us",
-        help="start to start, club flashes; the rules of flash_period_us",
+        help="start to start, club flashes; at least flash_width_us + 420 us",
     ),
     SettingSpec(
         "club_delay_us",
@@ -365,6 +374,14 @@ CLUB_SPECS: tuple[SettingSpec, ...] = (
         (0, 200_000),
         unit="us",
         help="radar detection to the first club flash (first value)",
+    ),
+    SettingSpec(
+        "ball_predict_us",
+        62_000,
+        int,
+        (0, 500_000),
+        unit="us",
+        help="radar detection to the ball flashes if no microphone edge came; 0: off (first value)",
     ),
 )
 CLUB_NAMES = frozenset(s.name for s in CLUB_SPECS)
@@ -421,6 +438,31 @@ def check_flash_pattern(count: int, width_us: int, period_us: int) -> None:
         raise ValueError(BAD_LENGTH)
 
 
+def check_club_pattern(count: int, width_us: int, period_us: int) -> None:
+    """The club flashes as one pattern (``settings_check``). ``count`` 0 (off): the period must
+    still be correct. Raises ValueError."""
+    if period_us < width_us + CLUB_GAP_US:
+        raise ValueError(BAD_CLUB_GAP)
+    check_flash_pattern(max(count, 1), width_us, period_us)
+
+
+def club_predicts(settings: Mapping[str, Any]) -> bool:
+    """A shot with club flashes and no microphone edge gets the predicted ball flashes
+    (``club_predicts`` in club_logic.c)."""
+    return 0 < settings.get("ball_predict_us", 0) <= settings["mic_wait_ms"] * 1000
+
+
+def club_wait_warning(settings: Mapping[str, Any]) -> str | None:
+    """The warning of ``set club_flash_count`` and ``set mic_wait_ms`` (``club_wait_warning`` in
+    club_logic.c)."""
+    count = settings.get("club_flash_count", 0)
+    if not count or club_predicts(settings):
+        return None
+    pattern = (count - 1) * settings["club_flash_period_us"] + settings["flash_width_us"]
+    short = settings["mic_wait_ms"] * 1000 < settings["club_delay_us"] + pattern
+    return CLUB_SHORT_WAIT if short else None
+
+
 def check_watch_rate(watch_hz: int, flash_div: int) -> None:
     """The watch flash rate rule (contract 2.1 and 7): less than 10 watch flashes each
     second, with slack."""
@@ -457,7 +499,7 @@ def apply_setting(settings: dict[str, Any], name: str, text: str) -> int | float
     check_flash_pattern(trial["flash_count"], trial["flash_width_us"], trial["flash_period_us"])
     if "club_flash_count" in trial:
         count, period = trial["club_flash_count"], trial["club_flash_period_us"]
-        check_flash_pattern(max(count, 1), trial["flash_width_us"], period)
+        check_club_pattern(count, trial["flash_width_us"], period)
     if "cal_flash_count" in trial:
         check_flash_pattern(*(trial[n] for n in CAL_NAMES))
     settings[name] = value

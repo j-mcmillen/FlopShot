@@ -90,7 +90,7 @@ EXPRESSIONS: dict[str, float] = {
     "STROBE_TAIL_TICKS / STROBE_TICKS_PER_US": records.TAIL_US,
     "RADAR_BLOCK_FRAMES * 1000000 / RADAR_FS_HZ": 5000,
     # club_logic.h, 0.12.0 (issue #504)
-    "STROBE_GAP_MIN_US + CLUB_GAP_MARGIN_US": records.CLUB_GAP_US,
+    "STROBE_GAP_MIN_US + CLUB_GAP_MARGIN_US": cfg.CLUB_GAP_US,
 }
 STRING_DEFINES = {
     "FW_VERSION": controller.FW_VERSION.removesuffix("-sim"),
@@ -99,6 +99,7 @@ STRING_DEFINES = {
     "CLUB_SETTING_REFUSAL": cfg.CLUB_IDLE_ONLY.removeprefix("Refused: "),
     "CLUB_TEXT_NO_EDGE": records.CLUB_NO_EDGE,
     "CLUB_TEXT_MIC_OFF": records.CLUB_MIC_OFF,
+    "CLUB_TEXT_SHORT_WAIT": cfg.CLUB_SHORT_WAIT,
 }
 #: Texts of the simulator that are complete string literals of the firmware.
 TEXT_LITERALS = [
@@ -108,6 +109,7 @@ TEXT_LITERALS = [
     cfg.NOT_SYNC,
     cfg.BAD_COUNT,
     cfg.BAD_GAP,
+    cfg.BAD_CLUB_GAP,
     cfg.BAD_LENGTH,
     cfg.BAD_WATCH_RATE,
     cfg.BAD_BAND,
@@ -526,8 +528,8 @@ def _changed(file: str, old: str, new: str) -> FirmwareSource:
          "radar detector settings"),
         ("settings_logic.c", ".club_flash_count = 0,", ".club_flash_count = 8,",
          "setting club_flash_count"),
-        ("settings_logic.c", '"club_flash_period_us", "club_delay_us" }',
-         '"club_flash_period_us" }', "club flash settings"),
+        ("settings_logic.c", '"club_delay_us", "ball_predict_us",', '"club_delay_us",',
+         "club flash settings"),
         ("club_logic.h", "CLUB_GAP_MARGIN_US   20", "CLUB_GAP_MARGIN_US   30",
          "STROBE_GAP_MIN_US + CLUB_GAP_MARGIN_US"),
         ("club_logic.h", "No microphone edge came", "No edge came", "CLUB_TEXT_NO_EDGE"),

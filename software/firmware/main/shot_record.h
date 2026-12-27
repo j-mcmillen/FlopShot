@@ -13,6 +13,9 @@
 
 typedef enum { TRIG_NONE = 0, TRIG_RADAR, TRIG_MIC, TRIG_MANUAL } trig_source_t;
 
+/* 0.12.0: what started the ball flashes of a shot with club flashes. NONE: no ball flash, or no club flashes. */
+typedef enum { BALL_START_NONE = 0, BALL_START_MIC, BALL_START_PREDICTED } ball_start_t;
+
 typedef struct {
     int64_t t_us;
     uint8_t level;      /* the pin level after the edge: 0 or 1 */
@@ -47,6 +50,7 @@ typedef struct {
     uint32_t n_club;
     int64_t club_flash_us[STROBE_COUNT_MAX];
     const char *club_flash_error;       /* NULL, or the reason why the strobe module refused a club flash */
+    ball_start_t ball_start;            /* the microphone edge or the predicted time (ball_predict_us) */
 
     int bank_mv;                /* bank voltage before the shot (last measurement in READY), -1 if unknown */
     int64_t bank_t_us;          /* time of that measurement */
@@ -68,3 +72,5 @@ typedef struct {
 } shot_record_t;
 
 const char *shot_trigger_name(trig_source_t t);
+/* 0.12.0: "mic", "predicted", or NULL for BALL_START_NONE. */
+const char *shot_ball_start_name(ball_start_t b);

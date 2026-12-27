@@ -99,7 +99,7 @@ def test_the_settings_of_protocol_6() -> None:
     rig = Rig(arm=None)
     ack = rig.ask("get")
     names = ["cal_flash_count", "cal_flash_width_us", "cal_flash_period_us"]
-    assert list(ack["settings"])[-12:-9] == list(ack["ranges"])[-12:-9] == names
+    assert list(ack["settings"])[-13:-10] == list(ack["ranges"])[-13:-10] == names
     assert [ack["settings"][n] for n in names] == [8, 40, 1500]
     assert [ack["ranges"][n] for n in names] == [[1, 16], [1, 40], [401, 100_000]]
     for n, m in zip(names, ("flash_count", "flash_width_us", "flash_period_us"), strict=True):

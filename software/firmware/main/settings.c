@@ -10,6 +10,7 @@
 #include "esp_console.h"
 #include "cmdline.h"
 #include "shot.h"
+#include "club_logic.h"
 #include "radar.h"
 #include "strobe.h"
 #include "watch_logic.h"
@@ -151,6 +152,11 @@ static int cmd_set(int argc, char **argv)
         cmd_printf("The value applies from the next command 'calframes'.\n");
     } else {
         cmd_printf("The value applies from the next shot.\n");
+    }
+    /* 0.12.0, section 13.1: the shot does not wait until the end of the club flashes. */
+    if (strcmp(argv[1], "club_flash_count") == 0 || strcmp(argv[1], "mic_wait_ms") == 0) {
+        const char *warning = club_wait_warning(&s);
+        if (warning != NULL) cmd_printf("%s\n", warning);
     }
     return 0;
 }

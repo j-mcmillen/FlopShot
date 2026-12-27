@@ -11,6 +11,7 @@ import pytest
 from flopshot.core.core import setting_ranges
 from flopshot.core.settings_rules import (
     CAL_RULE,
+    CLUB_RULE,
     NO_RANGE_TEXT,
     NOT_KNOWN_TEXT,
     is_number,
@@ -186,6 +187,8 @@ def test_the_order_has_no_step_that_the_firmware_refuses() -> None:
             values["cal_flash_count"] = rng.choice([1, 2, 6, 16, rng.randint(1, 16)])
             values["cal_flash_width_us"] = rng.choice([1, 40, rng.randint(1, 40)])
             values["cal_flash_period_us"] = rng.choice([401, 440, 33_333, 99_960, 100_000])
+            values["club_flash_count"] = rng.choice([0, 1, 6, 16])
+            values["club_flash_period_us"] = rng.choice([421, 460, 33_330, 99_960, 100_000])
             values["watch_hz"] = rng.choice([0, 9, 19, 20])
             values["watch_flash_div"] = rng.choice([0, 1, 2, 3])
             values["radar_min_hz"] = rng.choice([200, 800, 1500, 5000])
@@ -195,6 +198,7 @@ def test_the_order_has_no_step_that_the_firmware_refuses() -> None:
                     values["flash_count"], values["flash_width_us"], values["flash_period_us"]
                 )
                 cfg.check_flash_pattern(*(values[n] for n in CAL_RULE))
+                cfg.check_club_pattern(*(values[n] for n in CLUB_RULE))
                 cfg.check_watch_rate(values["watch_hz"], values["watch_flash_div"])
                 cfg.check_radar_band(values["radar_min_hz"], values["radar_max_hz"])
             except ValueError:

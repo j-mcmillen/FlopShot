@@ -79,7 +79,9 @@ RADAR_DETECTOR_SETTINGS = frozenset(
     }
 )
 #: Firmware 0.12.0 (section 13.1): the club flash settings have the same wait.
-CLUB_SETTINGS = frozenset({"club_flash_count", "club_flash_period_us", "club_delay_us"})
+CLUB_SETTINGS = frozenset(
+    {"club_flash_count", "club_flash_period_us", "club_delay_us", "ball_predict_us"}
+)
 #: The settings that change only in IDLE.
 IDLE_SETTINGS = WATCH_SETTINGS | RADAR_DETECTOR_SETTINGS | CLUB_SETTINGS
 WATCH_SET_ACK_S = 2.5 + FAST_ACK_S

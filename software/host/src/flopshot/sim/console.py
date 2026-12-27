@@ -79,6 +79,7 @@ SHOT_FORMATS = {
     "flashes": "Flashes              %u x %u us, period %u us, delay %u us, camera_sync %s",
     "one_flash": "  flash %2u            %d us (%+d us)",
     "no_flash": "No flash: %s",
+    "ball_start": "Flashes started by   %s",
     "club": "Club flashes         %u of %u, period %u us, delay %u us",
     "one_club": "  club flash %2u       %d us (%+d us)",
     "club_error": "Club flash refused: %s",
@@ -286,6 +287,8 @@ def shot_lines(state: str, ignored: int, record: Mapping[str, Any] | None) -> li
         lines.append(f["one_flash"] % (k, t, t - ref))
     if record.get("flash_error") is not None:
         lines.append(f["no_flash"] % record["flash_error"])
+    if record.get("ball_start") is not None:  # firmware 0.12.0: only with club flashes
+        lines.append(f["ball_start"] % record["ball_start"])
     if "club_flash_us" in record:  # firmware 0.12.0 and later
         club, s = record["club_flash_us"], record["settings"]
         names = ("club_flash_count", "club_flash_period_us", "club_delay_us")

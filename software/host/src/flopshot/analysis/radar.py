@@ -640,13 +640,16 @@ def _finite(value: object) -> float | None:
 
 def _record_blanks(record: ShotRecord) -> list[tuple[float, float]]:
     """The flashes of the record as (start_us, width_us): ``record_flashes`` (the frames), and
-    also each time of ``flash_us`` and ``frame_flash_us`` of the controller record that the
-    frames do not have (a missing frame must not remove a blank)."""
+    also each time of ``flash_us``, ``frame_flash_us`` and ``club_flash_us`` of the controller
+    record that the frames do not have (a missing frame must not remove a blank). The club flashes
+    (controller link 13) come before the impact, where the club speed is measured. A window needs
+    ``window_samples`` (2 ms) of free data: club flashes less than approximately 3.5 ms apart
+    leave no window between them, and the club speed then comes only from the data around them."""
     out = [(float(f.start_us), float(f.width_us)) for f in record_flashes(record)]
     width = max((w for _, w in out), default=FALLBACK_WIDTH_US)
     known = {round(a) for a, _ in out}
     rec = record.controller_record if isinstance(record.controller_record, Mapping) else {}
-    lists = [rec.get("flash_us")]
+    lists = [rec.get("flash_us"), rec.get("club_flash_us")]
     frame_lists = rec.get("frame_flash_us")
     if isinstance(frame_lists, list):
         lists.extend(frame_lists)

@@ -55,10 +55,12 @@ radar club detector. They change only in IDLE. The simulator keeps the values on
 values are always those of detection v0, and its shots do not depend on the detector.
 
 Protocol 8 (firmware 0.12.0, issue #504, controller link section 13) adds the club flashes of a shot
-that the radar started: three settings (only in IDLE), and the fields ``club_flash_us`` and
-``club_flash_error`` of the ``shot`` record (``flopshot.sim.records``). The default is off.
+that the radar started: four settings (only in IDLE), and the fields ``club_flash_us``,
+``club_flash_error`` and ``ball_start`` of the ``shot`` record (``flopshot.sim.records``). The
+default is off.
 With club flashes, the simulated microphone edge comes ``CLUB_MIC_DELAY_US`` after the radar
-detection, as on the bench: with the default ``mic_wait_ms`` (50) it comes too late. The flag
+detection, as on the bench: with the default ``mic_wait_ms`` (50) it comes too late. The attribute
+``club_mic_delay_us`` changes this time; None: a shot with no microphone edge. The flag
 ``flashes_in_exposure`` is ``null`` with ``camera_sync`` ``delay``.
 
 The test methods (``inject_shot``, ``inject_swing``, ``inject_fault``, ``restart``,
@@ -415,6 +417,9 @@ class SimController:
         self.fw = fw_version(proto)
         self.reset_reason = reset_reason
         self.health_failed = tuple(health_failed)
+        #: With club flashes: the time from the radar detection to the microphone edge. None: no
+        #: edge comes (no sound), so the shot has the predicted ball flashes or no ball flash.
+        self.club_mic_delay_us: int | None = CLUB_MIC_DELAY_US
         self.on_watch_frame = on_watch_frame
         self.on_cal_frame = on_cal_frame
         self.watch_late_us = watch_late_us
@@ -1517,7 +1522,11 @@ class SimController:
             applies = SET_APPLIES_RADAR
         elif args[0] in cfg.CAL_NAMES:
             applies = SET_APPLIES_CAL
-        return _Result(True, f"{self._setting_line(args[0])}\n{applies}")
+        text = f"{self._setting_line(args[0])}\n{applies}"
+        if args[0] in ("club_flash_count", "mic_wait_ms"):
+            warning = cfg.club_wait_warning(self.settings)
+            text += f"\n{warning}" if warning else ""
+        return _Result(True, text)
 
     def _cmd_clock(self, args: list[str]) -> _Result:
         if args:
@@ -1580,7 +1589,8 @@ class SimController:
             mic_us = None
         club = self.proto >= 8 and int(self.settings["club_flash_count"]) > 0
         if club and trigger == "radar" and mic_us is not None:
-            mic_us = now + CLUB_MIC_DELAY_US
+            delay = self.club_mic_delay_us
+            mic_us = None if delay is None else now + delay
         if mic_us is not None:
             self._mic_events.append(mic_us)
             if club and mic_us > now + int(self.settings["mic_wait_ms"]) * 1000:

@@ -20,6 +20,21 @@ bool club_applies(const settings_t *s, trig_source_t trigger)
     return trigger == TRIG_RADAR && s->club_flash_count > 0;
 }
 
+bool club_predicts(const settings_t *s)
+{
+    return s->ball_predict_us > 0 && s->ball_predict_us <= (int64_t)s->mic_wait_ms * 1000;
+}
+
+const char *club_wait_warning(const settings_t *s)
+{
+    if (s->club_flash_count == 0 || club_predicts(s)) {
+        return NULL;
+    }
+    int64_t pattern_us = (int64_t)s->club_delay_us + (int64_t)(s->club_flash_count - 1) * s->club_flash_period_us
+                         + s->flash_width_us;
+    return (int64_t)s->mic_wait_ms * 1000 < pattern_us ? CLUB_TEXT_SHORT_WAIT : NULL;
+}
+
 void club_begin(club_plan_t *p, const settings_t *s, int64_t t_radar_us, int64_t earliest_us)
 {
     *p = (club_plan_t){
@@ -30,6 +45,8 @@ void club_begin(club_plan_t *p, const settings_t *s, int64_t t_radar_us, int64_t
         .earliest_us = earliest_us,
         .first_us = later(t_radar_us + (int64_t)s->club_delay_us, earliest_us),
         .deadline_us = t_radar_us + (int64_t)s->mic_wait_ms * 1000,
+        .predict = club_predicts(s),
+        .predict_us = t_radar_us + (int64_t)s->ball_predict_us,
         .last_end_us = INT64_MIN,
     };
 }
@@ -40,21 +57,28 @@ club_act_t club_next(const club_plan_t *p, int64_t now_us, bool stop, bool edge,
     if (stop) {
         return CLUB_STOP;
     }
-    if (p->mic && edge && edge_us <= p->deadline_us) {
+    if (p->mic && edge && edge_us <= (p->predict ? p->predict_us : p->deadline_us)) {
         return CLUB_BALL;
+    }
+    if (p->predict && now_us >= p->predict_us) {
+        return CLUB_PREDICTED;
     }
     if (now_us > p->deadline_us) {
         return CLUB_END;
     }
     if (!p->refused && p->given < p->count) {
         int64_t next = next_flash_us(p);
-        if (next <= p->deadline_us) {
+        if (next <= p->deadline_us && (!p->predict || next < p->predict_us)) {
             if (now_us >= next) {
                 return CLUB_FLASH;
             }
             *until_us = next;
             return CLUB_WAIT;
         }
+    }
+    if (p->predict) {
+        *until_us = p->predict_us;
+        return CLUB_WAIT;
     }
     if (!p->mic) {
         return CLUB_END;   /* no edge can come: no wait after the last club flash */

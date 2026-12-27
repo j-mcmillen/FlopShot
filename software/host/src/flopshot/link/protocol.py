@@ -199,6 +199,10 @@ class Shot(Record):
     #: the reason why the strobe module refused a club flash. An older protocol: empty and None.
     club_flash_us: list[int] = field(default_factory=list)
     club_flash_error: str | None = None
+    #: Version 8: what started the ball flashes of a shot with club flashes: "mic" or "predicted"
+    #: (no microphone edge until ``ball_predict_us``). None: no ball flash, no club flashes, or an
+    #: older protocol.
+    ball_start: str | None = None
 
     @property
     def radar_chunks(self) -> int | None:
@@ -518,6 +522,7 @@ def _make_shot(raw: JsonDict) -> Record:
         mic_blanked=_int(raw, "mic_blanked"),
         club_flash_us=_int_list(raw, "club_flash_us"),
         club_flash_error=_str(raw, "club_flash_error"),
+        ball_start=_str(raw, "ball_start"),
     )
 
 

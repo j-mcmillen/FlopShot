@@ -124,6 +124,7 @@ SHOT_KEYS = frozenset(
         "gate",
         "mic_blanked",
         "club_flash_error",
+        "ball_start",
     }
 )
 SHUTTER_KEYS = frozenset({"open_us", "close_us", "edges", "edge_us", "edge_level"})
@@ -615,9 +616,11 @@ class SessionPlayer:
                     if proto >= 8:
                         r.setdefault("club_flash_us", [])
                         r.setdefault("club_flash_error", None)
+                        r.setdefault("ball_start", None)
                     else:
                         r.pop("club_flash_us", None)
                         r.pop("club_flash_error", None)
+                        r.pop("ball_start", None)
                 records.append(r)
             shot = PlayedShot(shot_id, src, offset, tuple(records))
             self._next += 1

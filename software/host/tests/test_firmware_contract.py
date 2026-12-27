@@ -240,6 +240,7 @@ SHOTS: dict[int, Json] = {
         "settings": cfg.default_settings(),
         "camera_trigger_us": [123456790], "frame_flash_us": [[]], "gate": None,
         "mic_blank_us": None, "mic_blanked": 0, "club_flash_us": [], "club_flash_error": None,
+        "ball_start": None,
     },
     9: {
         "t": "shot", "id": 9, "trigger": "mic", "trigger_us": 50000100, "radar_us": 50000200,
@@ -263,6 +264,7 @@ SHOTS: dict[int, Json] = {
         "camera_trigger_us": [50000400], "frame_flash_us": [[50003000, 50004234]],
         "gate": "open", "mic_blank_us": 50000250, "mic_blanked": 13,
         "club_flash_us": [49990000, 49995000], "club_flash_error": "The strobe is disarmed.",
+        "ball_start": "mic",
     },
 }  # fmt: skip
 
@@ -519,12 +521,15 @@ class L:
 
 @dataclass(frozen=True)
 class D:
-    """A refusal whose text is a ``#define`` of the firmware."""
+    """A text that is a ``#define`` of the firmware: a refusal, or with ``refused`` False a line
+    of an answer."""
 
     name: str
+    refused: bool = True
 
     def text(self, fw: FirmwareSource) -> str:
-        return f"Refused: {fw.string_define(self.name)}"
+        text = fw.string_define(self.name)
+        return f"Refused: {text}" if self.refused else text
 
 
 RUN, LINE = "static void run(", "static void line_done("
@@ -589,7 +594,15 @@ CASES: list[Case] = [
     ((), "set watch_hz 5", True,
      [L("watch_hz", 5), T("settings.c", SET, "The value applies from the next arm")]),
     ((), "set club_flash_count 16", True,
-     [L("club_flash_count", 16), T("settings.c", SET, "The value applies from the next arm")]),
+     [L("club_flash_count", 16), T("settings.c", SET, "The value applies from the next arm"),
+      D("CLUB_TEXT_SHORT_WAIT", refused=False)]),
+    ((), "set club_flash_count 4", True,
+     [L("club_flash_count", 4), T("settings.c", SET, "The value applies from the next arm")]),
+    (("set club_flash_count 16",), "set mic_wait_ms 61", True,
+     [L("mic_wait_ms", 61), NEXT_SHOT, D("CLUB_TEXT_SHORT_WAIT", refused=False)]),
+    (("set club_flash_count 16",), "set mic_wait_ms 62", True, [L("mic_wait_ms", 62), NEXT_SHOT]),
+    ((), "set club_flash_period_us 431", False,
+     [R("settings_logic.c", CHECK, "club_flash_period_us must")]),
     ((), "set cal_flash_count 4", True,
      [L("cal_flash_count", 4), T("settings.c", SET, "The value applies from the next command")]),
     ((), "set radar_direction 1", True,

@@ -1079,10 +1079,11 @@ static void club_wait(int64_t until_us)
 }
 
 /*
- * 0.12.0 (club_logic.h): the club flashes, until the microphone edge, the end of mic_wait_ms or 'stop'. Returns the time
- * of the first ball flash, or INT64_MIN if there are no ball flashes (flash_error has the reason; NULL after 'stop').
+ * 0.12.0 (club_logic.h): the club flashes, until the microphone edge, the predicted time, the end of mic_wait_ms or
+ * 'stop'. Returns the time of the first ball flash and what starts it (*start), or INT64_MIN if there are no ball flashes
+ * (flash_error has the reason; NULL after 'stop').
  */
-static int64_t club_flashes(shot_record_t *r, int64_t earliest_us)
+static int64_t club_flashes(shot_record_t *r, int64_t earliest_us, ball_start_t *start)
 {
     club_plan_t p;
     club_begin(&p, &r->set, r->t_radar_us, earliest_us);
@@ -1111,6 +1112,11 @@ static int64_t club_flashes(shot_record_t *r, int64_t earliest_us)
             s_pend &= ~BIT_MIC;
             r->t_mic_us = edge_us;
             r->mic_seen = true;
+            *start = BALL_START_MIC;
+            return club_ball_us(&p, esp_timer_get_time());
+        case CLUB_PREDICTED:
+            /* A later edge does not start the ball flashes. COLLECT still takes its time for the record. */
+            *start = BALL_START_PREDICTED;
             return club_ball_us(&p, esp_timer_get_time());
         case CLUB_END:
             r->flash_error = club_end_text(&p);
@@ -1188,9 +1194,11 @@ static void run_shot(uint32_t src_bit, bool gate_open)
     /* 0.12.0: the club flashes, if the radar started the shot and club_flash_count is not 0. camera_delay_us has no
      * effect then: club_delay_us and the microphone edge give the times. */
     bool club = club_applies(s, r->trigger);
+    ball_start_t start = BALL_START_NONE;
     if (club && flash_at != INT64_MIN && !(s_pend & BIT_STOP)) {
         set_state(SQ_FLASH);
-        flash_at = club_flashes(r, s->camera_sync == CAMERA_SYNC_STROBE ? flash_at : esp_timer_get_time());
+        flash_at = club_flashes(r, s->camera_sync == CAMERA_SYNC_STROBE ? flash_at : esp_timer_get_time(),
+                                &start);
     }
 
     /* FLASH: only through strobe_flash() (H1). */
@@ -1203,6 +1211,7 @@ static void run_shot(uint32_t src_bit, bool gate_open)
                 r->flash_error = why;
             } else {
                 r->n_flash = sr.count;
+                r->ball_start = start;
                 for (uint32_t k = 0; k < sr.count && k < STROBE_COUNT_MAX; k++) {
                     r->flash_us[k] = sr.first_start_us + sr.start_offset_us[k];
                 }
@@ -1220,8 +1229,10 @@ static void run_shot(uint32_t src_bit, bool gate_open)
                          ? last_flash_end : r->t_camera_us + s->shutter_timeout_us) + CLOSE_EXTRA_US;
     int64_t radar_end = r->t_trigger_us + (int64_t)s->radar_post_ms * 1000;
     /* With club flashes, the wait for the microphone is over (club_flashes()). If the shutters did not open, there was no
-     * wait, so the shot waits here. */
-    bool mic_done = (r->trigger != TRIG_RADAR || !s->mic_enable || r->mic_seen || (club && !r->shutter_timeout));
+     * wait, so the shot waits here. After the predicted start, the shot waits here for the time of a later edge. */
+    bool predicted = (start == BALL_START_PREDICTED);
+    bool mic_done = (r->trigger != TRIG_RADAR || !s->mic_enable || r->mic_seen
+                     || (club && !r->shutter_timeout && !predicted));
     bool close_done = false, radar_done = false;
     while (!(mic_done && close_done && radar_done)) {
         absorb(pdMS_TO_TICKS(1));
@@ -1231,7 +1242,8 @@ static void run_shot(uint32_t src_bit, bool gate_open)
             break;
         }
         if (!mic_done) {
-            if (s_pend & BIT_MIC) {
+            /* 0.12.0: with predicted ball flashes, an edge after mic_wait_ms is not of this shot. */
+            if ((s_pend & BIT_MIC) && (!predicted || mic_edge_us() <= mic_end)) {
                 s_pend &= ~BIT_MIC;
                 r->t_mic_us = mic_edge_us();
                 r->mic_seen = true;
@@ -1803,6 +1815,7 @@ static int cmd_shot(int argc, char **argv)
                (long long)(r.flash_us[k] - ref));
     }
     if (r.flash_error != NULL) cmd_printf("No flash: %s\n", r.flash_error);
+    if (r.ball_start != BALL_START_NONE) cmd_printf("Flashes started by   %s\n", shot_ball_start_name(r.ball_start));
     cmd_printf("Club flashes         %u of %u, period %u us, delay %u us\n", (unsigned)r.n_club,
                (unsigned)r.set.club_flash_count, (unsigned)r.set.club_flash_period_us, (unsigned)r.set.club_delay_us);
     for (uint32_t k = 0; k < r.n_club; k++) {

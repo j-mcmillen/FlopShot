@@ -88,7 +88,8 @@ _Static_assert(FITS(WATCH_STOP_LINE_MAX), "the watch stop and tick records must 
          "\"shutter_a_seen\":false,\"shutter_b_seen\":false,\"mic_seen\":false,\"aborted\":false," \
          "\"radar_ok\":false},\"ignored_triggers\":,\"radar\":{\"fs\":48000,\"first_us\":,\"n\":,\"missing\":," \
          "\"chunks\":,\"det_chunks\":},\"settings\":,\"camera_trigger_us\":[],\"frame_flash_us\":[[]]," \
-         "\"gate\":\"closed\",\"mic_blank_us\":,\"mic_blanked\":,\"club_flash_us\":[],\"club_flash_error\":\"\"}") \
+         "\"gate\":\"closed\",\"mic_blank_us\":,\"mic_blanked\":,\"club_flash_us\":[],\"club_flash_error\":\"\"," \
+         "\"ball_start\":\"predicted\"}") \
      + U32 + I64 + U32 /* 0.6.0 */ + 4u * I64 + 2u * SHUTTER_MAX + STROBE_COUNT_MAX * (I64 + 1u) + LINK_REASON_MAX + 4u * U32 \
      + 3u * U32 + I64 + I64 + U32 + (I64 + 4u * U32) + SETTINGS_JSON_MAX + I64 + STROBE_COUNT_MAX * (I64 + 1u) \
      + STROBE_COUNT_MAX * (I64 + 1u) + LINK_REASON_MAX /* 0.12.0: the club flashes */)
@@ -134,6 +135,11 @@ const char *link_gate_name(link_gate_t g)
 static void str_or_null(jsonw_t *w, const char *text)
 {
     if (text != NULL) jsonw_str(w, text); else jsonw_null(w);
+}
+
+const char *shot_ball_start_name(ball_start_t b)
+{
+    return b == BALL_START_MIC ? "mic" : b == BALL_START_PREDICTED ? "predicted" : NULL;
 }
 
 const char *shot_trigger_name(trig_source_t t)
@@ -324,6 +330,9 @@ void linkf_shot(jsonw_t *w, const shot_record_t *r, uint32_t chunks, uint32_t de
     put_times(w, r->club_flash_us, r->n_club);
     jsonw_key(w, "club_flash_error");
     if (r->club_flash_error != NULL) jsonw_str_cap(w, r->club_flash_error, LINK_REASON_MAX); else jsonw_null(w);
+    const char *start = shot_ball_start_name(r->ball_start);
+    jsonw_key(w, "ball_start");
+    if (start != NULL) jsonw_str(w, start); else jsonw_null(w);
 }
 
 void linkf_radar(jsonw_t *w, const char *type, const char *id_key, uint32_t id, uint32_t seq, uint32_t of,
