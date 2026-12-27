@@ -10,6 +10,7 @@
 #include "esp_console.h"
 #include "cmdline.h"
 #include "shot.h"
+#include "radar.h"
 #include "strobe.h"
 #include "watch_logic.h"
 #include "esp_timer.h"
@@ -41,9 +42,9 @@ void settings_get(settings_t *out)
 
 const char *settings_set(const char *name, const char *value)
 {
-    /* 0.5.0, section 8.1: the watch settings only in IDLE with the strobe disarmed. The console is the only task
-     * that starts an arm ('ready', 'arm'), and it also runs this function, so the state cannot change between the
-     * check and the store. */
+    /* 0.5.0, section 8.1: the watch settings (0.11.0: also the radar detector settings) only in IDLE with
+     * the strobe disarmed. The console is the only task that starts an arm ('ready', 'arm'), and it also runs this
+     * function, so the state cannot change between the check and the store. */
     bool idle = shot_is_idle();
     bool armed = strobe_is_armed();
     if (settings_check_when(name, idle, armed) != NULL && !armed) {
@@ -69,6 +70,9 @@ const char *settings_set(const char *name, const char *value)
         portENTER_CRITICAL(&s_mux);
         s_cur = c;
         portEXIT_CRITICAL(&s_mux);
+        if (settings_is_radar_detector(name)) {
+            radar_detect_config(&c);   /* 0.11.0: at once, so that the noise floor is ready before the next arm */
+        }
     }
     return why;
 }
@@ -140,6 +144,9 @@ static int cmd_set(int argc, char **argv)
     print_one(&s, (size_t)settings_index(argv[1]));
     if (watch_is_watch_setting(argv[1])) {
         cmd_printf("The value applies from the next arm.\n");
+    } else if (settings_is_radar_detector(argv[1])) {   /* 0.11.0, section 12.4 */
+        cmd_printf("The value applies now. The radar detector starts again if it uses this value and the value "
+                   "changed.\n");
     } else if (strncmp(argv[1], "cal_flash_", strlen("cal_flash_")) == 0) {   /* 0.8.0, section 11.1 */
         cmd_printf("The value applies from the next command 'calframes'.\n");
     } else {

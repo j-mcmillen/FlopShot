@@ -7,9 +7,9 @@ Read [the hardware interface document](../docs/hardware-interface.md) before you
 
 ## Status
 
-The firmware is version 0.10.0. Version 0.10.0 adds a limit to the strobe module: 32 shot flashes or less in each interval of 500 ms (rule R15, section "Strobe rules in the firmware"). The protocol version does not change. Version 0.9.0 added the health of the controller to the `hello` record: the reason of the last reset and the parts that did not start ([controller link](../docs/controller-link.md), section 12). Version 0.8.0 added the command `calframes`: calibration frames with calibration flashes for the session calibration (rule R14, [controller link](../docs/controller-link.md), section 11). Version 0.7.0 added the command `ready extend`: it extends a normal arm and never starts an arm ([controller link](../docs/controller-link.md), section 10). Version 0.6.1 added the setting `mic_blank` and changed three defaults (section 9.5 of the same document). The other texts of this file about 0.6.0, 0.6.1, 0.7.0, 0.8.0 and 0.9.0 apply to 0.10.0. It operates the strobe, the cameras, the microphone trigger and the radar for one shot. It sends the record of each shot to the computer. It has protocol version 7 of [the controller link](../docs/controller-link.md) (section 12).
+The firmware is version 0.11.0. Version 0.11.0 adds the club detector v1 of the radar and the settings that select it (section "The club detector", [controller link](../docs/controller-link.md), section 12.4). Version 0.10.0 added a limit to the strobe module: 32 shot flashes or less in each interval of 500 ms (rule R15, section "Strobe rules in the firmware"). Version 0.9.0 added the health of the controller to the `hello` record: the reason of the last reset and the parts that did not start ([controller link](../docs/controller-link.md), section 12). Version 0.8.0 added the command `calframes`: calibration frames with calibration flashes for the session calibration (rule R14, [controller link](../docs/controller-link.md), section 11). Version 0.7.0 added the command `ready extend`: it extends a normal arm and never starts an arm ([controller link](../docs/controller-link.md), section 10). Version 0.6.1 added the setting `mic_blank` and changed three defaults (section 9.5 of the same document). The other texts of this file about 0.6.0, 0.6.1, 0.7.0, 0.8.0, 0.9.0 and 0.10.0 apply to 0.11.0. It operates the strobe, the cameras, the microphone trigger and the radar for one shot. It sends the record of each shot to the computer. It has protocol version 7 of [the controller link](../docs/controller-link.md) (section 12).
 
-**Rule R15 of version 0.10.0 ran on a rev N board on 27 December 2026 (section "Bench test of rule R15", "Result"). The other functions of version 0.10.0 have no recorded test on hardware.** The flash count with a logic analyser, the lowest bank voltage during the flashes, and the light of the first and the last flash were not measured. **Nobody has run version 0.9.0, 0.8.0, 0.7.0 or 0.6.1 on hardware. Version 0.6.0 ran on the controller board alone on 12 December 2026: the start, the console and the link (section "First run on hardware"). Nobody has run the strobe functions, the camera functions, the microphone or the radar of version 0.6.0, 0.6.1, 0.7.0, 0.8.0 or 0.9.0 on hardware.** CI built version 0.10.0 with ESP-IDF 5.5.6: the build has no errors and no compiler warnings (run 52153982332, 27 December 2026, `flopshot.bin` 0x5c220 bytes). CI built version 0.9.0 with ESP-IDF 5.5.6: the build has no errors and no compiler warnings (section "Builds from CI"; run 51787373386, 25 December 2026, `flopshot.bin` 0x5c050 bytes). CI built version 0.8.0 with ESP-IDF 5.5.6: the build has no errors and no compiler warnings (section "Builds from CI"; commit 452dbde, 25 December 2026, `flopshot.bin` 0x5bd10 bytes). The builds of version 0.7.0, 0.6.1, 0.6.0 and 0.5.0 also had no errors and no compiler warnings. The unit tests of the logic pass on a computer (section "Tests on a computer"). No person did a test of the camera functions or the radar on a board. The test of rule R15 is the only recorded test of the strobe functions.
+**The club detector of version 0.11.0 ran on the same board on that day with no flash and no swing: the step time, the free stack, the settings and the `dump` command (section "The club detector"). No swing ran with version 0.11.0. Rule R15 of version 0.10.0 ran on a rev N board on 27 December 2026 (section "Bench test of rule R15", "Result"). The other functions of version 0.11.0 and 0.10.0 have no recorded test on hardware.** Also on 27 December 2026, version 0.9.0 and bench builds from it (0.9.99 and 0.9.98, with detector v1 and no settings for it) ran on a rev N board with the radar, the microphone, the strobe and two cameras: real swings started shots with flashes and images ([the test bench for the club detection](../docs/radar-detector-bench.md), section 8.4). No other function of 0.9.0 has a record of a test here. **Nobody has run version 0.8.0, 0.7.0 or 0.6.1 on hardware. Version 0.6.0 ran on the controller board alone on 12 December 2026: the start, the console and the link (section "First run on hardware"). Nobody has run the strobe functions, the camera functions, the microphone or the radar of version 0.6.0, 0.6.1, 0.7.0 or 0.8.0 on hardware.** CI built version 0.11.0 with ESP-IDF 5.5.6: the build has no errors and no compiler warnings (run 52165750657, 27 December 2026, `flopshot.bin` 0x5e880 bytes). CI built version 0.10.0 with ESP-IDF 5.5.6: the build has no errors and no compiler warnings (run 52153982332, 27 December 2026, `flopshot.bin` 0x5c220 bytes). CI built version 0.9.0 with ESP-IDF 5.5.6: the build has no errors and no compiler warnings (section "Builds from CI"; run 51787373386, 25 December 2026, `flopshot.bin` 0x5c050 bytes). CI built version 0.8.0 with ESP-IDF 5.5.6: the build has no errors and no compiler warnings (section "Builds from CI"; commit 452dbde, 25 December 2026, `flopshot.bin` 0x5bd10 bytes). The builds of version 0.7.0, 0.6.1, 0.6.0 and 0.5.0 also had no errors and no compiler warnings. The unit tests of the logic pass on a computer (section "Tests on a computer").
 
 - It sets the flash command (GPIO8) and ARM (GPIO9) to low before all other work.
 - It reports the chip, the flash size, the PSRAM size and the reset reason.
@@ -31,7 +31,7 @@ The firmware is version 0.10.0. Version 0.10.0 adds a limit to the strobe module
 - It ignores the microphone only near each flash of a shot, and the shot record shows the first ignored edge (0.6.0, issue #162, section "The shot sequence"). 0.6.1: only with the setting `mic_blank` 1. The default is 0: the firmware does not ignore the microphone.
 - It does not start Wi-Fi or Bluetooth.
 
-The radar detection (version 0) is a **placeholder**. It finds more signal power than usual. It does not find a club. Do not use it to decide that the club detection operates.
+The radar has two club detectors (section "The club detector"). Detector v1 is the default (0.11.0). Detector v0 is a **placeholder**: it finds more signal power than usual, it does not find a club. Do not use v0 to decide that the club detection operates.
 
 The owner loaded the bring-up build (0.1.0) on the controller board on 6 December 2026. The command `info` reported an ESP32-S3 (revision 0.2), 16 MB of flash and 8 MB of octal PSRAM. This is the N16R8 module that the board design assumes.
 
@@ -188,7 +188,7 @@ The lamp IR ON (D8) of revision N comes on while the emitters have current. Duri
 ## Settings
 
 The settings are not kept after a restart. After each start-up the default values apply.
-A changed setting applies from the next shot. A change of a radar setting or a microphone setting applies in READY within 50 ms.
+A changed setting applies from the next shot. A change of a radar setting or a microphone setting applies in READY within 50 ms. The settings of the club detector (0.11.0) are an exception: they change only in IDLE.
 
 Values with "first value" are estimates. Measure them on the first board, then change them.
 
@@ -204,7 +204,7 @@ Values with "first value" are estimates. Measure them on the first board, then c
 | `shutter_open_level` | 0 | 0 or 1 | - | Level of GPIO15 and GPIO16 while the shutter is open. Nobody measured it. |
 | `trigger_high_us` | 1000 (first value) | 10 to 100000 | us | Time that the camera trigger pins stay high |
 | `radar_enable` | 1 | 0 or 1 | - | 1: a radar detection starts a shot |
-| `radar_threshold` | 6.0 (first value) | 1.5 to 1000.0 | - | Block power divided by the noise floor |
+| `radar_threshold` | 6.0 (first value) | 1.5 to 1000.0 | - | The limit for the detector value. The value is a power divided by its noise floor. v0: the power of the block. v1: the power of the approaching side of the speed band. |
 | `radar_blocks` | 3 (first value) | 1 to 40 | - | Consecutive 5 ms blocks above the threshold |
 | `mic_enable` | 1 | 0 or 1 | - | 1: the microphone starts a shot |
 | `mic_wait_ms` | 50 (first value) | 0 to 1000 | ms | After a radar start: maximum wait for the microphone |
@@ -222,12 +222,33 @@ Values with "first value" are estimates. Measure them on the first board, then c
 | `cal_flash_count` | 8 | 1 to 16 | - | 0.8.0. Calibration flashes in one calibration frame |
 | `cal_flash_width_us` | 40 | 1 to 40 | us | 0.8.0. Time of one calibration flash |
 | `cal_flash_period_us` | 1500 | 401 to 100000 | us | 0.8.0. Start of one calibration flash to the start of the next. The rules of `flash_period_us` apply to the three values. |
+| `radar_detector` | 1 | 0 or 1 | - | 0.11.0. The club detector: 0: v0 (block power, a placeholder). 1: v1 (speed band and direction). |
+| `radar_min_hz` | 1500 (first value) | 200 to 5000 | Hz | 0.11.0. v1: low limit of the speed band. 161 Hz is 1 m/s. |
+| `radar_max_hz` | 10000 (first value) | 1000 to 23800 | Hz | 0.11.0. v1: high limit of the speed band |
+| `radar_dir_ratio` | 2.0 (first value) | 0.0 to 100.0 | - | 0.11.0. v1: the minimum of the approaching power divided by the receding power. 0: no test. |
+| `radar_direction` | -1 | -1, 0 or 1 | - | 0.11.0. v1: the sign of the frequency of a club that comes nearer. 0: the two sides. The value -1 is measured with one module and one board (rev N). |
+| `radar_track_hz` | 0 | 0 to 10000 | Hz | 0.11.0. v1: the largest step of the peak between two consecutive blocks. 0: off. |
 
 The three settings `cal_flash_...` (0.8.0) change at any time. They apply from the next command `calframes`: all the frames of one command use the values of the time of the command.
+
+The six settings of the club detector (0.11.0) change only while the sequencer is IDLE and the strobe is disarmed, with the same wait of 2.5 s after `stop` as the watch settings (below). `radar_max_hz` must be `radar_min_hz` plus 200 Hz or more. The firmware refuses a `set` that breaks this rule with the current value of the other setting. After a change that the selected detector uses, the detector starts again: v1 gives no detection for its first 20 blocks (100 ms). A `set` to the present value, or a change of a setting of v1 while v0 is selected, does not start it again.
 
 The five settings of 0.5.0 change only while the sequencer is IDLE and the strobe is disarmed. They apply from the next arm. If `watch_hz` and `watch_flash_div` are both more than 0, `watch_flash_div` x `period_us` (`period_us` = 1000000 / `watch_hz`) must be 101000 us or more. Thus the lit frames are more than 100 ms apart. Exactly 10 watch flashes per second (for example `watch_hz` 20 and `watch_flash_div` 2) is refused. The app uses `watch_hz` 19 and `watch_flash_div` 2 (9.5 watch flashes per second). The firmware refuses a `set` that breaks this rule with the current value of the other setting. Lower the rate first. After `stop`, a `set` of a watch setting waits up to 2.5 s until the sequencer is IDLE (the sequencer sends its last records first). Thus the `ack` of such a `set` can come up to 2.5 s after the command. The console does not read commands during this wait. Nothing can arm in this time. The default values switch the functions off. Firmware 0.5.0 with the default values operates as firmware 0.4.0.
 
 The strobe module checks the flash values again before each flash. The settings cannot hold a flash sequence that the strobe module refuses.
+
+## The club detector
+
+Each 5 ms block of radar data goes through one detector. The setting `radar_detector` selects it. The task that reads the radar data runs the detector and owns its state (`main/radar_run.c`). A change of a setting that the detector uses starts it again at the next block.
+
+- **v0** compares the power of the block with a noise floor. It has no speed and no direction. On the bench, it detected 1206 ms before the impact, from the backswing or the movement before it.
+- **v1** calculates a spectrum of 256 points for each block. It compares the power in the band `radar_min_hz` to `radar_max_hz`, on the side of the approaching club, with a noise floor. It also compares the approaching side with the receding side (`radar_dir_ratio`). [The test bench document](../docs/radar-detector-bench.md) gives the method and the results.
+
+`radar_threshold` and `radar_blocks` apply to the two detectors. The detector values of the records `shot_det` and `dump_det` are the values of the selected detector. A block that the firmware ignores (a flash, the first 5 s) has the value 0 (before 0.11.0: the value of v0).
+
+The command `radar` shows the detector, its last value and frequency, the longest and the mean time of a detector step, and the stack of the reader task that was never used. The times start again when the detector starts again. An ignored block does not count.
+
+The time of a step was measured on one board (rev N), one time, on 27 December 2026. v1: 630 us mean and 816 us longest in 999 steps; 699 us mean and 970 us longest after 5144 steps with two `dump 10`. v0: 97 us mean and 117 us longest in 1728 steps. One block is 5000 us. With v1, 3160 bytes of the 4096 bytes of the stack of the reader task were never used, and 3080 bytes after the dumps. The DMA buffers hold 40 ms of data. The time of a detection is the end of the block, but the trigger comes later by the time of the step.
 
 ## The shot sequence
 
@@ -355,10 +376,10 @@ The file `main/dump.c` has the command `dump [seconds]` ([controller link](../do
 - The dump stops with `complete` `false` if: the strobe monitor finds a fault; new radar data overwrites data that the dump did not send; one line takes more than 500 ms to write (first value), or no computer is connected; the link lock stays busy for 2 s.
 - The other records (`fault`, `state`, the shot records, `ack`) wait a maximum of 600 ms for the link lock. This is longer than one line of the dump can hold the lock (500 ms). Thus a slow line of the dump does not cause the firmware to drop them. A static assert in `main/dump.c` keeps the two values in this order. A line of the dump that stalls does not cause the next record to drop.
 - The lists in the `dump` record have limits, so that the line has less than 4000 characters: `mic_us` 64 (all events of the ring), `ignored` 32 (the newest in the window), `shots` 24 (the newest in the window). The worst line is 3979 characters (host test; 3846 in 0.4.0: the settings of 0.5.0 make it longer).
-- 0.6.0: `mic_us` and `mic_blank_us` together have a maximum of 64 entries (one ring). `ignored` has a maximum of 31 entries, because the new setting makes the line longer. The worst line is 3987 characters (host test). 0.6.1: `ignored` has a maximum of 30 entries, because of the setting `mic_blank`. The worst line is 3968 characters (host test). 0.8.0: `ignored` has a maximum of 28 entries, because of the three settings `cal_flash_...`. The worst line is 3978 characters (host test).
+- 0.6.0: `mic_us` and `mic_blank_us` together have a maximum of 64 entries (one ring). `ignored` has a maximum of 31 entries, because the new setting makes the line longer. The worst line is 3987 characters (host test). 0.6.1: `ignored` has a maximum of 30 entries, because of the setting `mic_blank`. The worst line is 3968 characters (host test). 0.8.0: `ignored` has a maximum of 28 entries, because of the three settings `cal_flash_...`. The worst line is 3978 characters (host test). 0.11.0: `ignored` has a maximum of 24 entries, because of the six settings of the club detector. The worst line is 3968 characters (host test).
 - A window that starts before the start-up of the controller starts at the first sample.
 
-PSRAM use: ring buffer 3200 blocks of 1944 bytes (6 220 800 bytes), two window buffers (579 840 bytes), dump detector buffers (24 012 bytes). Total 6 824 652 bytes, approximately 6.5 MiB of the 8 MiB. Firmware 0.5.0 does not change the PSRAM use. It uses approximately 3.9 kB more internal RAM (static data: the ring of the gated triggers, the gated triggers of the dump, the receive buffers of the console).
+PSRAM use: ring buffer 3200 blocks of 1944 bytes (6 220 800 bytes), two window buffers (579 840 bytes), dump detector buffers (24 012 bytes). Total 6 824 652 bytes, approximately 6.5 MiB of the 8 MiB. Firmware 0.5.0 does not change the PSRAM use. It uses approximately 3.9 kB more internal RAM (static data: the ring of the gated triggers, the gated triggers of the dump, the receive buffers of the console). Firmware 0.11.0 does not change the PSRAM use. The club detector and its state (`radar_run_t`, static data) use 8232 bytes of internal RAM.
 
 0.5.0: after the `dump_det` records and before `dump_end`, the dump task sends one `dump_gated` record with the gated triggers of the window (all that are in the ring of 64, the oldest first, also an empty list). Its worst line is 2081 characters (host test).
 
@@ -373,7 +394,7 @@ Do this test only on a controller board without the timing and strobe board. Do 
 5. Type `@5 dump 10`, and immediately after it `@6 dump 1`. Result: the second dump is refused (`"ok":false`). `dump_end` of the first dump has `radar_chunks` 1067 if the radar runs. Record `send_ms`: it gives the speed of the link.
 6. During a third `dump 10`, type `stop`. Result: the console shows "Disarmed" immediately. The dump continues.
 7. Type `ready bench 60`. Then type `@7 ready 60`. Result: `"ok":false`. A bench arm cannot be extended. Type `stop`. Result: a `state` record with `"fault":false`.
-8. Type `info`. Result: a `hello` record with `"proto":7` (firmware 0.9.0; firmware 0.8.0 gave 6, firmware 0.7.0 gave 5, firmware 0.6.0 and 0.6.1 gave 4, firmware 0.5.0 gave 3, firmware 0.4.0 gave 2), `now_us`, `boot` and `"ring_s":16`. Push the reset button and type `info` again. `boot` must have a different value.
+8. Type `info`. Result: a `hello` record with `"proto":7` (firmware 0.9.0, 0.10.0 and 0.11.0; firmware 0.8.0 gave 6, firmware 0.7.0 gave 5, firmware 0.6.0 and 0.6.1 gave 4, firmware 0.5.0 gave 3, firmware 0.4.0 gave 2), `now_us`, `boot` and `"ring_s":16`. Push the reset button and type `info` again. `boot` must have a different value.
 9. Optional, for the extension rules: replace the jumper on GPIO10 with a voltage divider from 3V3 (10 kOhm from 3V3 to GPIO10, 12 kOhm from GPIO10 to GND). The firmware then reads a bank voltage of approximately 13.8 V. Type `@8 ready 30`, then `@9 ready auto 60`, then `@10 ready 20`. Each extension gives a `state` record with the new `seconds`. Type `@11 set auto_limit_s 5`, wait 6 s, type `@12 ready auto 30`. Result: `"ok":false`. Type `stop`.
 10. Dump during a shot with the largest radar window. Type `set radar_pre_ms 500` and `set radar_post_ms 1000`. Type `ready bench 60`. Type `@13 dump 10`, and immediately after it `trig`. Result: the lines of the shot (`shot`, 160 `radar` records and 2 `shot_det` records if the radar runs, and `shot_end`) and the lines of the dump come in mixed order. No line of the shot is missing: `shot_end` gives the numbers of records. The dump ends with `"complete":true`. If the link is slow, the shot can hold the link for more than 2 s. Then the dump ends with `"complete":false` and the reason "The link was busy for more than 2 s.". This result is permitted. Record `send_ms` and the reason. Type `stop`. Type `set radar_pre_ms 50` and `set radar_post_ms 100` (the default values).
 
@@ -389,7 +410,7 @@ Do this test only on a controller board without the timing and strobe board. The
 6. Type `@7 ball present`. Result: `"ok":false`, "Refused: The sequencer is IDLE. The ball gate is only in a normal arm.".
 7. Type `@8 ball absent`. Result: `"ok":true`, "The ball gate was not open.".
 8. Type `@9 ball`. Result: `"ok":true`. The text shows "Ball gate none", "Watch frames not running (settings: watch_hz 19, watch_flash_div 2, ball_gate 1)" and the counts.
-9. Type `info`. Result: a `hello` record with `"fw":"0.10.0"` and `"proto":7` (firmware 0.5.0 gave `"fw":"0.5.0"` and `"proto":3`).
+9. Type `info`. Result: a `hello` record with `"fw":"0.11.0"` and `"proto":7` (firmware 0.5.0 gave `"fw":"0.5.0"` and `"proto":3`).
 10. Type `@10 set watch_hz 0`, `@11 set watch_flash_div 0` and `@12 set ball_gate 0`. Result: `"ok":true` for each. The settings are the default values again.
 
 Optional, for the watch frames. Do these steps only on a controller board without the timing and strobe board. Install the voltage divider of step 9 of the test of protocol version 2 (approximately 13.8 V). Do the steps 1 to 5 of the bench procedure with nothing attached. Connect a logic analyser to GPIO8, GPIO17 and GPIO11.
@@ -521,13 +542,28 @@ The bank voltage from the command `bank`:
 
 Not measured: the flash count with a logic analyser, the lowest bank voltage during the flashes (it needs an oscilloscope at TP1), and the light of the first and the last flash (step 7).
 
+
+### Bench test of the club detector (0.11.0)
+
+Steps 1 to 4 ran on 27 December 2026 (section "The club detector"). Nobody has done steps 5 and 6. Steps 1 to 5 do not arm the strobe.
+
+1. Connect the radar. Wait 6 s after the start-up. Type `radar`. Result: the detector is v1. Record the longest and the mean step time, and the free stack. A step must be much shorter than 5 ms.
+2. Type `set radar_detector 0`, then `radar`. Result: the detector is v0, and the step times are shorter. Type `set radar_detector 1`.
+3. Type `set radar_max_hz 1600`. Result: refused (the band is less than 200 Hz).
+4. Type `dump 10` two times. Result: `complete` is `true`, and `radar` shows 0 dropped blocks and 0 read errors.
+5. Move a hand toward the radar and away from it. Type `dump 10`. The detector values must not be all 0.
+6. With the strobe set up as [the safety document](../../docs/safety.md) tells, do swings, walks and waggles. Record the time from each detection to the microphone edge. The target is no detection in 20 of 20 movements that are not a swing.
+
 ## Known limits
 
+- 0.11.0: with the default settings, a radar start gives no images of the ball, and usually no microphone time. The flashes come immediately after the detection and end after approximately 12.5 ms, and the firmware waits only 50 ms (`mic_wait_ms`) for the microphone. The measured times from the detection to the first microphone edge are 47 ms to 106 ms (issue #413). The edge then comes during the shot or its lock-out, so the microphone cannot start a second shot. Until issue #504 is done, use the microphone start (`radar_enable` 0), or set `camera_delay_us` (it applies only with `camera_sync` `delay`), the `flash_...` settings and `mic_wait_ms` for a radar start.
+- 0.11.0: the first 20 blocks (100 ms) that the firmware does not ignore after a start of v1 make its noise floor, with no check of their power. A strong movement in this time makes v1 insensitive: in a computer test, the first detection came 1 s to 6 s later. A changed setting of the detector, `radar restart` and the end of the 5 s after the start of the radar clocks can cause this. Do not move in front of the radar at these times.
+- 0.11.0: the step time and the free stack are from one measurement with one board, with no flash (section "The club detector"). The settings of v1 are first values, from the short swings of one person with one club. No full swing was measured. The test with 20 movements that are not a swing was not done.
 - 0.10.0: rule R15 ran on a rev N board on 27 December 2026 (section "Bench test of rule R15"). The flash count with a logic analyser, the lowest bank voltage and the light of the first and the last flash were not measured. 32 flashes of 40 us that are near together decrease the bank voltage below 13.0 V (calculated, [the safety document](../../docs/safety.md), section 2.6).
 - 0.10.0: flashes of 40 us at the limit of rule R15 without a stop can cause the low-voltage fault (rule R8) if the bank charges to approximately 13.0 V only (calculated, section 2.6 of the safety document).
 - 0.9.0: `failed` does not find a part that is disconnected (section "The health in the hello record"). Nobody has seen a start failure on a board.
 - 0.8.0: nobody ran the calibration frames on a board. The light that the fixture needs is not known. The 5 ms to the first frame, the 255 ms between the frames, the limit of 62.5 ms for a late frame and the wait of 5 ms at most before a sequence are first values.
-- Nobody has run version 0.9.0, 0.8.0, 0.7.0 or 0.6.1 on hardware. Only the start, the console and the link of version 0.6.0 ran on hardware (section "First run on hardware"). Nobody has run the camera functions, the microphone or the radar on hardware. Of the strobe functions, only the test of rule R15 with version 0.10.0 is recorded.
+- Nobody has run version 0.8.0, 0.7.0 or 0.6.1 on hardware. Only the start, the console and the link of version 0.6.0 ran on hardware (section "First run on hardware"). The section "Status" tells what ran with version 0.9.0, 0.10.0 and 0.11.0.
 - 0.5.0: the watch frames, the watch flashes and the ball gate were not run on a board. The jitter of the frame times and the time from `ball present` to the `ack` are not measured.
 - 0.5.0: a watch frame that is late by a quarter period or less comes late. The firmware skips a frame that is late by more. Frames are late only if the work of a frame takes longer than one period, for example `shutter_timeout_us` near `period_us`, or a slow link when the sequencer sends a `state` or `watch` record.
 - 0.5.0: the sequencer finds the end of the arm time within 50 ms. A trigger in this time with the gate open starts a shot that has no flash (as 0.4.0).
@@ -541,10 +577,10 @@ Not measured: the flash count with a logic analyser, the lowest bank voltage dur
 - The microphone records no events in the first 5 s after start-up.
 - The output of `help` does not go into the `text` of an `ack` record.
 - The `boot` number comes from the hardware random number generator with Wi-Fi and Bluetooth off. ESP-IDF uses the internal 8 MHz oscillator as the noise source in this condition. The number is not certified as random. It is sufficient to find a restart.
-- The detector value of a block before the noise floor exists (the first block after a start or a restart of the clocks) is 0.
+- The detector value of a block before the noise floor exists is 0. v0: the first block after a start of the detector. v1: the first 20 blocks that the firmware does not ignore.
 - If samples are missing in a window, the times of the detector values after the gap can be wrong (the records give the time of the first block of each chunk only).
 - The ring counter has 32 bits. After 248 days without a restart, the slots of the ring are not correct for 16 s. Restart the controller before 248 days.
-- The radar detection (version 0) is a placeholder. Its threshold and block count are first values.
+- The radar detector v0 is a placeholder. The threshold and the block count of the two detectors are first values.
 - All times marked "first value" are estimates. Measure them on the first board.
 - The camera trigger delay is not known. The firmware cannot use it.
 - The level of the shutter signal is not known. It is the setting `shutter_open_level`.
@@ -567,7 +603,7 @@ Not measured: the flash count with a logic analyser, the lowest bank voltage dur
 2. Go to this folder.
 3. Do the command `idf.py set-target esp32s3`.
 4. Do the command `idf.py build`.
-5. Do the command `idf.py merge-bin -o flopshot-firmware-0.10.0-esp32s3.bin`. This makes one file in the folder `build/`.
+5. Do the command `idf.py merge-bin -o flopshot-firmware-0.11.0-esp32s3.bin`. This makes one file in the folder `build/`.
 
 The version of the firmware is in one place: the line `#define FW_VERSION "x.y.z"` in `main/main.c`. The `hello` record sends it. `CMakeLists.txt` reads the same line and sets `PROJECT_VER`, so the application description of the image (`esp_app_desc_t`) has the same version. Without this, ESP-IDF takes the version from `git describe` (a commit hash). The capture app compares the two versions after an update. Keep the line in this form: `CMakeLists.txt` and the CI build read it. When `main/main.c` changes, the build configures the project again.
 
@@ -596,7 +632,7 @@ The job "Build" keeps one artifact for 30 days. Its name is `flopshot-firmware-<
 To get the files: open the run on the page Actions of the repository, then download the artifact at the bottom of the page (you must be signed in to GitHub). The artifact is a zip file. Before you load the merged file, compare its SHA-256 with the `.sha256` file. In PowerShell, in the folder of the files, this command shows `True` if the checksum agrees and `False` if it does not:
 
 ```powershell
-(Get-FileHash .\flopshot-firmware-0.10.0-esp32s3.bin).Hash -eq (Get-Content .\flopshot-firmware-0.10.0-esp32s3.bin.sha256).Split(' ')[0]
+(Get-FileHash .\flopshot-firmware-0.11.0-esp32s3.bin).Hash -eq (Get-Content .\flopshot-firmware-0.11.0-esp32s3.bin.sha256).Split(' ')[0]
 ```
 
 Do not load the file if the result is `False`.
@@ -633,6 +669,8 @@ The run after the review of version 0.7.0 (25 December 2026, issue #50): 1695 ch
 The run for version 0.8.0 on a computer (25 December 2026, issue #132, after the corrections of the review): 1839 checks pass (1695 of version 0.7.0 after its review, and 144 new). The new 144 checks are for the calibration frames: each refusal of rule R14 and of the command `calframes`, all combinations of the conditions, the limit of 250 ms and of 16 sequences in 60 s, a model that asks for a sequence each 1 ms for 10 minutes, a model of the schedule with frames that are 0 to 60 ms late and shutter times that vary (no refusal; with a fixed schedule or with 250 ms: refusals), the wait before a sequence, frame 0 that is never too late, the distance of the camera triggers around a command to the watch frames, the three settings, and the new records.
 
 The run for version 0.9.0 on a computer (25 December 2026, issue #429, after the corrections of the review): 2415 checks pass. The new checks are for the health in `hello`: the exact text with no failure, with all parts failed, with two parts failed and with a firmware version that is too long (it is cut at 32 characters), and the worst line (232 characters).
+
+The run for version 0.11.0 (CI, 27 December 2026, issue #413): 5379 checks pass. The new checks are for the six settings of the club detector (default, range, the band rule, the IDLE rule, the number parser with a sign, the JSON), and for the selection of the detector: the same results as a direct call of each detector, the restart after a change, the blanked blocks and the step times.
 
 The run for version 0.10.0 (CI, 27 December 2026, issue #506): 2535 checks pass. The new checks are for rule R15: 32 flashes are permitted and 33 are refused; the edge at 500 ms (1 us before it: refused); the window that moves with the flashes of the sequence; a sequence is refused as a whole, also if only its first flash or only a flash in its middle breaks the rule; a time that goes back gives no new limit; the list keeps the newest 32 times; and a model with random sequences up to 20000 flashes (a slow count finds never more than 32 real flashes in 500 ms).
 
@@ -698,6 +736,9 @@ The settings are not kept after a restart (section "Settings"): an update loses 
 | `main/settings.h`, `main/settings.c` | Settings of the shot sequence: the store, commands `set` and `get`, the limits `RADAR_PRE_MS_MAX` and `RADAR_POST_MS_MAX` (`radar.h` asserts them against the radar window buffer) |
 | `main/settings_logic.c` | The table of the settings, checks, settings and ranges as JSON, the number parser `settings_parse_u32()` (also for the console arguments). These functions do not use the hardware. |
 | `main/radar.h`, `main/radar.c` | I2S reception from the radar converter, ring buffer, detection, `radar restart` |
+| `main/radar_run.h`, `main/radar_run.c` | 0.11.0. Runs the selected club detector, starts it again after a change, and keeps the step times. These functions do not use the hardware. |
+| `main/radar_detector.h`, `main/radar_detector.c` | The interface of the club detectors, the list of the detectors, and v0 behind the interface. These functions do not use the hardware. |
+| `main/radar_det_v1.h`, `main/radar_det_v1.c` | Club detector v1: spectrum, speed band and direction. These functions do not use the hardware. |
 | `main/radar_ring.h`, `main/radar_ring.c` | Readers of the ring buffer for a shot and for a dump, with the overwrite check. These functions do not use the hardware. |
 | `main/radar_dsp.h`, `main/radar_dsp.c` | Radar block calculations (detection version 0) and the detector value. These functions do not use the hardware. |
 | `main/mic.h`, `main/mic.c` | Microphone trigger (GPIO18), microphone events and the hold-off |

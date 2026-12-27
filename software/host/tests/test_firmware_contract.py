@@ -528,6 +528,7 @@ class D:
 
 RUN, LINE = "static void run(", "static void line_done("
 APPLY = "const char *settings_apply("
+CHECK = "const char *settings_check("
 READY, EXTEND = "static int cmd_ready(", "static int extend("
 PARSE, DECIDE = "const char *strobe_ready_parse(", "strobe_ready_action_t strobe_ready_decide("
 CHECK_EXTEND, CHECK_ARM = "const char *strobe_check_extend(", "const char *strobe_check_arm("
@@ -588,6 +589,10 @@ CASES: list[Case] = [
      [L("watch_hz", 5), T("settings.c", SET, "The value applies from the next arm")]),
     ((), "set cal_flash_count 4", True,
      [L("cal_flash_count", 4), T("settings.c", SET, "The value applies from the next command")]),
+    ((), "set radar_direction 1", True,
+     [L("radar_direction", 1), T("settings.c", SET, "The value applies now")]),
+    ((), "set radar_direction -2", False, [NOT_WHOLE]),
+    ((), "set radar_max_hz 1699", False, [R("settings_logic.c", CHECK, "radar_max_hz must")]),
     ((), "set flash_count 17", False, [NOT_WHOLE]),
     ((), "set flash_count x", False, [NOT_WHOLE]),
     ((), "set radar_threshold x", False,
@@ -652,6 +657,7 @@ CASES: list[Case] = [
     ((*GATE_ARM, "ball present", "trig"), "ball present", False,
      [R("watch_logic.c", PRESENT, "A shot or")]),
     (NORMAL_ARM, "set watch_hz 5", False, [D("WATCH_SETTING_REFUSAL")]),
+    (NORMAL_ARM, "set radar_detector 0", False, [D("RADAR_SETTING_REFUSAL")]),
     # calframes
     ((), "calframes 1", False, [R("cal_logic.c", CAL, "The sequencer is IDLE")]),
     ((), "calframes 9", False, [R("cal_logic.c", CAL, "The number of")]),

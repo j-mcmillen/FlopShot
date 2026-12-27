@@ -60,7 +60,7 @@ STROBE_SETTINGS: tuple[str, ...] = (
     "cal_flash_period_us",
 )
 #: The controller settings that a profile can contain: the settings of ``get`` (controller link
-#: sections 7.3, 8, 9 and 11). A new setting of the firmware needs an entry here.
+#: sections 7.3, 8, 9, 11 and 12.4). A new setting of the firmware needs an entry here.
 PROFILE_SETTINGS: tuple[str, ...] = (
     *STROBE_SETTINGS,
     "camera_sync",
@@ -81,6 +81,12 @@ PROFILE_SETTINGS: tuple[str, ...] = (
     "ball_hold_s",
     "mic_blank_after_us",
     "mic_blank",
+    "radar_detector",
+    "radar_min_hz",
+    "radar_max_hz",
+    "radar_dir_ratio",
+    "radar_direction",
+    "radar_track_hz",
 )
 #: The camera controls that a profile can contain. Focus is not one of them: its flag gives the
 #: mode of the camera (cameras/models.py).
@@ -323,6 +329,8 @@ def firmware_defaults(firmware: object) -> dict[str, SettingValue] | None:
     ``tests/test_ui_profiles.py`` compares it with the simulated controller, and
     ``tests/test_sim_firmware_agree.py`` compares that one with the firmware source."""
     version = str(firmware or "").removesuffix("-sim")
+    if version == "0.11.0":  # the settings of the radar detector (controller link 12.4)
+        return default_settings(7)
     if version in ("0.10.0", "0.9.0", "0.8.0"):  # 0.8.0: with the calibration flashes
         # (controller link 11.1). 0.9.0 (controller link 12) and 0.10.0 changed no setting.
         return default_settings(6)

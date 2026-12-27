@@ -42,6 +42,7 @@ from flopshot.sim import cli as sim_cli
 from flopshot.sim import controller as sim_controller
 from flopshot.sim import output as sim_output
 from flopshot.sim.output import LOCK_WAIT_S, SimFaults, SimOutput
+from flopshot.sim.settings import RADAR_NAMES
 
 #: The time-out of the app for each of these commands before issue #429.
 OLD_S = 0.5
@@ -105,6 +106,9 @@ def test_the_times_follow_the_firmware_source() -> None:
     for name in TEE_SETTINGS:
         assert ack_timeout(f"set {name} 1") * 1000 == pytest.approx(idle + text + record + margin)
     assert ack_timeout("set watch_hz 0") == TEE_ACK_S
+    assert link.RADAR_DETECTOR_SETTINGS == RADAR_NAMES  # firmware 0.11.0: the same wait for IDLE
+    for name in RADAR_NAMES:
+        assert ack_timeout(f"set {name} 1") == TEE_ACK_S
     assert _define_ms("LINK_LOCK_WAIT_MS") == LOCK_WAIT_S * 1000
 
 

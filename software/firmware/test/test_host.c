@@ -17,6 +17,7 @@
 #include "radar_ring.h"
 #include "radar_detector.h"
 #include "radar_det_v1.h"
+#include "radar_run.h"
 #include "watch_logic.h"
 #include "blank_logic.h"
 #include "cal_logic.h"
@@ -515,7 +516,8 @@ static void test_settings(void)
                      "\"radar_post_ms\":100,\"lockout_ms\":500,\"auto_limit_s\":3600,\"watch_hz\":0,"
                      "\"watch_flash_div\":0,\"watch_flash_width_us\":12,\"ball_gate\":0,\"ball_hold_s\":120,"
                      "\"mic_blank_after_us\":0,\"mic_blank\":0,\"cal_flash_count\":8,\"cal_flash_width_us\":40,"
-                     "\"cal_flash_period_us\":1500}");
+                     "\"cal_flash_period_us\":1500,\"radar_detector\":1,\"radar_min_hz\":1500,"
+                     "\"radar_max_hz\":10000,\"radar_dir_ratio\":2.0,\"radar_direction\":-1,\"radar_track_hz\":0}");
     jsonw_init(&w, s_buf, sizeof(s_buf));
     settings_ranges_json(&w);
     CHECK(strstr(s_buf, "\"flash_count\":[1,16]") != NULL);
@@ -525,7 +527,9 @@ static void test_settings(void)
     CHECK(strstr(s_buf, "\"watch_hz\":[0,20],\"watch_flash_div\":[0,20],\"watch_flash_width_us\":[1,40],"
                         "\"ball_gate\":[0,1],\"ball_hold_s\":[10,600]") != NULL);
     CHECK(strstr(s_buf, "\"ball_hold_s\":[10,600],\"mic_blank_after_us\":[0,20000],\"mic_blank\":[0,1],"
-                        "\"cal_flash_count\":[1,16],\"cal_flash_width_us\":[1,40],\"cal_flash_period_us\":[401,100000]}") != NULL);   /* 0.8.0 */
+                        "\"cal_flash_count\":[1,16],\"cal_flash_width_us\":[1,40],\"cal_flash_period_us\":[401,100000],") != NULL);   /* 0.8.0 */
+    CHECK(strstr(s_buf, "\"radar_detector\":[0,1],\"radar_min_hz\":[200,5000],\"radar_max_hz\":[1000,23800],"
+                        "\"radar_dir_ratio\":[0.0,100.0],\"radar_direction\":[-1,1],\"radar_track_hz\":[0,10000]}") != NULL);
     /* The ranges of radar_pre_ms and radar_post_ms are RADAR_PRE_MS_MAX and RADAR_POST_MS_MAX (radar.h asserts
      * them against the window buffer). */
     char range[64];
@@ -1717,7 +1721,7 @@ static void test_cal_settings(void)
     /* after the last setting of 0.7.0, in this sequence, at the end of the list */
     int first = settings_index("mic_blank") + 1;
     CHECK(settings_index("cal_flash_count") == first && settings_index("cal_flash_width_us") == first + 1 &&
-          settings_index("cal_flash_period_us") == first + 2 && settings_count() == (size_t)first + 3);
+          settings_index("cal_flash_period_us") == first + 2 && settings_count() >= (size_t)first + 3);
     /* the ranges */
     CHECK(settings_apply(&s, "cal_flash_count", "0") != NULL && settings_apply(&s, "cal_flash_count", "17") != NULL);
     CHECK(settings_apply(&s, "cal_flash_width_us", "0") != NULL && settings_apply(&s, "cal_flash_width_us", "41") != NULL);
@@ -1741,6 +1745,74 @@ static void test_cal_settings(void)
     CHECK(settings_check_when("cal_flash_count", false, true) == NULL &&
           settings_check_when("cal_flash_width_us", false, true) == NULL &&
           settings_check_when("cal_flash_period_us", false, true) == NULL);
+}
+
+/* 0.11.0 (issue #413, controller-link.md section 12.4): the settings of the radar detector. */
+static void test_radar_settings(void)
+{
+    static const char *const names[] = { "radar_detector", "radar_min_hz", "radar_max_hz", "radar_dir_ratio",
+                                         "radar_direction", "radar_track_hz" };
+    settings_t s;
+    settings_defaults(&s);
+    CHECK(s.radar_detector == 1 && s.radar_min_hz == 1500 && s.radar_max_hz == 10000 && s.radar_dir_ratio == 2.0f &&
+          s.radar_direction == -1 && s.radar_track_hz == 0);
+    CHECK(settings_check(&s) == NULL);
+    int first = settings_index("cal_flash_period_us") + 1;
+    for (int k = 0; k < 6; k++) {
+        CHECK(settings_index(names[k]) == first + k && settings_is_radar_detector(names[k]));
+        /* only in IDLE with the strobe disarmed */
+        CHECK(settings_check_when(names[k], true, false) == NULL);
+        CHECK_STR(STR0(settings_check_when(names[k], false, false)), RADAR_SETTING_REFUSAL);
+        CHECK_STR(STR0(settings_check_when(names[k], true, true)), RADAR_SETTING_REFUSAL);
+        CHECK_STR(STR0(settings_check_when(names[k], false, true)), RADAR_SETTING_REFUSAL);
+    }
+    CHECK(settings_check_when("radar_threshold", false, true) == NULL && settings_check_when("radar_blocks", false, true) == NULL);
+    CHECK(settings_check_when(NULL, false, true) == NULL && !settings_is_radar_detector("radar_enable"));
+    CHECK_STR(STR0(settings_check_when("watch_hz", false, true)), WATCH_SETTING_REFUSAL);
+    /* the ranges */
+    const struct { const char *name, *low, *high, *under, *over; } range[] = {
+        { "radar_detector", "0", "1", "-1", "2" },          { "radar_min_hz", "200", "5000", "199", "5001" },
+        { "radar_max_hz", "1000", "23800", "999", "23801" }, { "radar_dir_ratio", "0", "100", "-1", "100.1" },
+        { "radar_direction", "-1", "1", "-2", "2" },         { "radar_track_hz", "0", "10000", "-1", "10001" },
+    };
+    for (size_t k = 0; k < sizeof(range) / sizeof(range[0]); k++) {
+        settings_defaults(&s);
+        if (strcmp(range[k].name, "radar_max_hz") == 0) s.radar_min_hz = 200;   /* the band rule permits 1000 Hz */
+        const settings_t before = s;
+        CHECK(settings_apply(&s, range[k].name, range[k].under) != NULL);
+        CHECK(settings_apply(&s, range[k].name, range[k].over) != NULL);
+        CHECK(memcmp(&s, &before, sizeof(s)) == 0);
+        CHECK(settings_apply(&s, range[k].name, range[k].low) == NULL);
+        CHECK(settings_apply(&s, range[k].name, range[k].high) == NULL);
+    }
+    /* the signed value: text, value, JSON, table line */
+    settings_defaults(&s);
+    char v[24], line[200];
+    CHECK(settings_apply(&s, "radar_direction", "1") == NULL && s.radar_direction == 1);
+    CHECK(settings_apply(&s, "radar_direction", "0") == NULL && s.radar_direction == 0);
+    CHECK(settings_apply(&s, "radar_direction", "-1") == NULL && s.radar_direction == -1);
+    CHECK(settings_format(&s, "radar_direction", v, sizeof(v)));
+    CHECK_STR(v, "-1");
+    CHECK(settings_line(&s, (size_t)settings_index("radar_direction"), line, sizeof(line)));
+    CHECK(strstr(line, "radar_direction      -1 ") == line && strstr(line, "(-1 to 1)") != NULL);
+    static const char *const bad[] = { "", "-", "--1", "+1", " 1", "1 ", "-x", "1.0", "-1.0", "2147483649", "-4294967295" };
+    int32_t out = 7;
+    for (size_t k = 0; k < sizeof(bad) / sizeof(bad[0]); k++) {
+        CHECK(!settings_parse_i32(bad[k], -1, 1, &out) && out == 7);
+    }
+    CHECK(!settings_parse_i32(NULL, -1, 1, &out) && out == 7);
+    CHECK(settings_parse_i32("-0", -1, 1, &out) && out == 0);
+    CHECK(settings_parse_i32("-999999999", INT32_MIN, INT32_MAX, &out) && out == -999999999);
+    s.radar_direction = -2;
+    CHECK(settings_check(&s) != NULL);
+    s.radar_direction = 2;
+    CHECK(settings_check(&s) != NULL);
+    /* the band: 200 Hz or more */
+    settings_defaults(&s);
+    CHECK(settings_apply(&s, "radar_max_hz", "1700") == NULL && s.radar_max_hz == 1700);
+    CHECK_STR(STR0(settings_apply(&s, "radar_max_hz", "1699")), "radar_max_hz must be radar_min_hz plus 200 Hz or more.");
+    CHECK_STR(STR0(settings_apply(&s, "radar_min_hz", "1501")), "radar_max_hz must be radar_min_hz plus 200 Hz or more.");
+    CHECK(s.radar_max_hz == 1700 && s.radar_min_hz == 1500);
 }
 
 /* The exact text of the new records (the report and controller-link.md section 8 use these). */
@@ -3077,6 +3149,220 @@ static void test_v1_params(void)
 }
 
 /* ---------------------------------------------------------------------------------------------------------- */
+/* 0.11.0: the detector of the reader task (radar_run.h)                                                       */
+
+static radar_run_t s_run;
+
+/* One block of noise and a tone through the runner. */
+static radar_det_result_t run_block(v1_run_t *t, const radar_run_cfg_t *c, float hz, float amp, bool blanked)
+{
+    int32_t q[RADAR_BLOCK_FRAMES], i[RADAR_BLOCK_FRAMES];
+    for (size_t k = 0; k < RADAR_BLOCK_FRAMES; k++) {
+        const double a = 2.0 * M_PI * (double)hz * (double)t->frame++ / RADAR_FS_HZ;
+        q[k] = (int32_t)lrint(V1_SIGMA * v1_noise(&t->rnd) + amp * cos(a));
+        i[k] = (int32_t)lrint(V1_SIGMA * v1_noise(&t->rnd) + amp * sin(a));
+    }
+    radar_det_result_t r = { true, NAN, NAN, NAN };
+    radar_run_prepare(&s_run, c);
+    radar_run_step(&s_run, q, i, RADAR_BLOCK_FRAMES, blanked, &r);
+    return r;
+}
+
+/* Noise, then n blocks with a tone: the number of detections in the tone. */
+static uint32_t run_tone(const radar_run_cfg_t *c, float hz, float amp, int n)
+{
+    v1_run_t *t = &s_v1;
+    t->rnd = 9;
+    t->frame = 0;
+    radar_run_reset(&s_run);
+    uint32_t detections = 0;
+    for (int k = 0; k < V1_QUIET; k++) {
+        CHECK(!run_block(t, c, 0.0f, 0.0f, false).detected);
+    }
+    for (int k = 0; k < n; k++) {
+        detections += run_block(t, c, hz, amp, false).detected ? 1u : 0u;
+    }
+    return detections;
+}
+
+/* The runner gives the same results as a direct call of each detector: the same random blocks (noise, sometimes a tone
+ * of a club that comes nearer or moves away), some of them blanked. A reset and a new threshold come between blocks. */
+static void test_radar_run_direct(void)
+{
+    static radar_det_state_t direct;
+    for (uint32_t d = 0; d < 2; d++) {
+        const radar_detector_t *det = radar_detector_get(d);
+        settings_t s;
+        radar_run_cfg_t c;
+        radar_det_params_t p;
+        settings_defaults(&s);
+        s.radar_detector = d;
+        radar_run_config(&s, &c);
+        radar_detector_defaults(det, &p);
+        if (d == 1) p.extra[V1_DIRECTION] = -1.0f;   /* the one default of the firmware that is different */
+        memset(&s_run, 0xA5, sizeof(s_run));
+        memset(&direct, 0x5A, sizeof(direct));
+        radar_run_reset(&s_run);
+        det->reset(&direct);
+        uint32_t rnd = 21, frame = 0, bad = 0, detections = 0, blanks = 0, values = 0, tones = 0;
+        float hz = 0.0f, amp = 0.0f;
+        for (int b = 0; b < 3000; b++) {
+            if (b == 1500) {
+                radar_run_reset(&s_run);
+                det->reset(&direct);
+            }
+            if (b % 500 == 0) {
+                c.p.threshold = p.threshold = b % 1000 == 0 ? 6.0f : 3.0f;
+                c.p.blocks = p.blocks = 1 + (uint32_t)(b / 500) % 3;
+            }
+            if (b % 8 == 0) {   /* groups of 8 blocks; the top bits of the generator are the random ones */
+                rnd = rnd * 1664525u + 1013904223u;
+                amp = (rnd >> 30) == 0 ? 5000.0f : 0.0f;
+                hz = ((rnd >> 29) & 1u) != 0 ? -4000.0f : 4000.0f;
+            }
+            rnd = rnd * 1664525u + 1013904223u;
+            const bool blanked = (rnd >> 28) == 0;
+            int32_t q[RADAR_BLOCK_FRAMES], i[RADAR_BLOCK_FRAMES];
+            for (size_t k = 0; k < RADAR_BLOCK_FRAMES; k++) {
+                const double a = 2.0 * M_PI * (double)hz * (double)frame++ / RADAR_FS_HZ;
+                q[k] = (int32_t)lrint(15000.0 + V1_SIGMA * v1_noise(&rnd) + amp * cos(a));
+                i[k] = (int32_t)lrint(-9000.0 + V1_SIGMA * v1_noise(&rnd) + amp * sin(a));
+            }
+            radar_det_result_t r = { true, NAN, NAN, NAN }, e = { false, NAN, NAN, NAN };
+            radar_run_prepare(&s_run, &c);
+            radar_run_step(&s_run, q, i, RADAR_BLOCK_FRAMES, blanked, &r);
+            det->step(&direct, q, i, RADAR_BLOCK_FRAMES, &p, blanked, &e);
+            if (r.detected != e.detected || r.value != e.value || r.freq_hz != e.freq_hz || r.aux != e.aux) {
+                bad++;   /* also if a field is not set (NAN) */
+            }
+            detections += e.detected ? 1u : 0u;
+            blanks += blanked ? 1u : 0u;
+            values += e.value > 0.0f ? 1u : 0u;
+            tones += e.freq_hz != 0.0f && e.aux != 0.0f ? 1u : 0u;
+        }
+        CHECK(s_run.det == det && bad == 0);
+        CHECK(detections > 20 && blanks > 100 && values > 2000);   /* the data examines each part */
+        CHECK(d == 0 ? tones == 0 : tones > 1000);
+    }
+}
+
+static void test_radar_run(void)
+{
+    settings_t s;
+    radar_run_cfg_t c, c2;
+    settings_defaults(&s);
+    radar_run_config(&s, &c);
+    CHECK(c.detector == 1 && c.p.threshold == 6.0f && c.p.blocks == 3);
+    CHECK(c.p.extra[V1_MIN_HZ] == 1500.0f && c.p.extra[V1_MAX_HZ] == 10000.0f && c.p.extra[V1_DIR_RATIO] == 2.0f &&
+          c.p.extra[V1_DIRECTION] == -1.0f && c.p.extra[V1_TRACK_HZ] == 0.0f && c.p.extra[5] == 0.0f);
+    /* the settings and the descriptor of v1 have the same ranges, and the same defaults but for the direction */
+    static const char *const names[] = { "radar_min_hz", "radar_max_hz", "radar_dir_ratio", "radar_direction",
+                                         "radar_track_hz" };
+    radar_det_params_t def;
+    radar_detector_defaults(&radar_detector_v1, &def);
+    CHECK(sizeof(names) / sizeof(names[0]) == radar_detector_v1.n_extra);
+    for (size_t k = 0; k < radar_detector_v1.n_extra; k++) {
+        const radar_det_extra_t *e = &radar_detector_v1.extra[k];
+        char text[32];
+        CHECK(strcmp(names[k] + strlen("radar_"), e->name) == 0);
+        CHECK(k == V1_DIRECTION || c.p.extra[k] == def.extra[k]);
+        settings_t r = s;
+        if (k == V1_MAX_HZ) r.radar_min_hz = 200;
+        snprintf(text, sizeof(text), "%d", (int)e->min);
+        CHECK(settings_apply(&r, names[k], text) == NULL);
+        snprintf(text, sizeof(text), "%d", (int)e->min - 1);
+        CHECK(settings_apply(&r, names[k], text) != NULL);
+        snprintf(text, sizeof(text), "%d", (int)e->max);
+        CHECK(settings_apply(&r, names[k], text) == NULL);
+        snprintf(text, sizeof(text), "%d", (int)e->max + 1);
+        CHECK(settings_apply(&r, names[k], text) != NULL);
+    }
+
+    /* The defaults of the firmware: a club that comes nearer has a negative frequency. v0 detects the two directions
+     * and a slow movement. */
+    CHECK(run_tone(&c, -4000.0f, 5000.0f, 3) == 1 && s_run.det == &radar_detector_v1);
+    CHECK(run_tone(&c, 4000.0f, 5000.0f, 9) == 0);
+    s.radar_detector = 0;
+    radar_run_config(&s, &c2);
+    CHECK(c2.detector == 0 && c2.p.extra[V1_MIN_HZ] == 0.0f && c2.p.extra[V1_DIRECTION] == 0.0f);
+    CHECK(run_tone(&c2, 4000.0f, 5000.0f, 3) == 1 && s_run.det == &radar_detector_v0);
+    CHECK(run_tone(&c2, 300.0f, 5000.0f, 3) == 1);
+    CHECK(run_tone(&c, 300.0f, 5000.0f, 9) == 0);
+
+    /* prepare: it starts the detector one time after a reset, and at a change of the detector or of an extra
+     * parameter; not at a change of the threshold or of the block count. */
+    radar_run_reset(&s_run);
+    CHECK(radar_run_prepare(&s_run, &c) && !radar_run_prepare(&s_run, &c));
+    c.p.threshold = 9.0f;
+    c.p.blocks = 5;
+    CHECK(!radar_run_prepare(&s_run, &c) && s_run.cfg.p.threshold == 9.0f && s_run.cfg.p.blocks == 5);
+    for (size_t k = 0; k < V1_N_EXTRA; k++) {
+        c.p.extra[k] += 1.0f;
+        CHECK(radar_run_prepare(&s_run, &c) && !radar_run_prepare(&s_run, &c));
+    }
+    CHECK(radar_run_prepare(&s_run, &c2) && s_run.det == &radar_detector_v0 && !radar_run_prepare(&s_run, &c2));
+    CHECK(radar_run_prepare(&s_run, &c) && s_run.det == &radar_detector_v1);
+    c.detector = 99;   /* not in the list: v0 */
+    CHECK(radar_run_prepare(&s_run, &c) && s_run.det == &radar_detector_v0 && !radar_run_prepare(&s_run, &c));
+
+    /* A change of a parameter starts the warm-up again: no detection in the first V1_WARMUP blocks, also with a tone
+     * that gave one before. A change of the block count applies in the middle of a run. */
+    settings_defaults(&s);
+    radar_run_config(&s, &c);
+    CHECK(run_tone(&c, -4000.0f, 5000.0f, 3) == 1);
+    c.p.blocks = 1;
+    CHECK(run_block(&s_v1, &c, -4000.0f, 5000.0f, false).detected);
+    s.radar_max_hz = 9000;
+    radar_run_config(&s, &c);
+    c.p.blocks = 1;
+    for (int k = 0; k < V1_WARMUP; k++) {
+        const radar_det_result_t r = run_block(&s_v1, &c, -4000.0f, 5000.0f, false);
+        CHECK(!r.detected && r.value == 0.0f);
+    }
+    CHECK(run_block(&s_v1, &c, -4000.0f, 5000.0f, false).value > 0.0f);
+
+    /* A blanked block: value 0 and no detection, for the two detectors. */
+    for (uint32_t d = 0; d < 2; d++) {
+        settings_defaults(&s);
+        s.radar_detector = d;
+        radar_run_config(&s, &c);
+        CHECK(run_tone(&c, -4000.0f, 5000.0f, 2) == 0);
+        const radar_det_result_t r = run_block(&s_v1, &c, -4000.0f, 5000.0f, true);
+        CHECK(!r.detected && r.value == 0.0f);
+        CHECK(!run_block(&s_v1, &c, -4000.0f, 5000.0f, false).detected);   /* the count started again */
+    }
+
+    /* The power spectrum of the last block (radar_v1_power): the peak is at the bin of the tone; a blanked block
+     * keeps it; a start of the detector clears it. */
+    CHECK(s_run.det == &radar_detector_v1);
+    for (int blanked = 0; blanked < 2; blanked++) {
+        run_block(&s_v1, &c, blanked ? 9000.0f : -4500.0f, 50000.0f, blanked != 0);
+        const float *p = radar_v1_power(&s_run.state);
+        size_t best = 0;
+        for (size_t k = 1; k < V1_FFT_N; k++) {
+            if (p[k] > p[best]) best = k;
+        }
+        CHECK(best == V1_FFT_N - 24);   /* -4500 Hz / 187.5 Hz */
+    }
+    radar_run_reset(&s_run);
+    radar_run_prepare(&s_run, &c);
+    for (size_t k = 0; k < V1_FFT_N; k++) {
+        CHECK(radar_v1_power(&s_run.state)[k] == 0.0f);
+    }
+
+    /* The time of the steps. */
+    radar_step_time_t t = { 0 };
+    CHECK(radar_step_time_mean(&t) == 0);
+    radar_step_time_add(&t, 300);
+    radar_step_time_add(&t, 401);
+    CHECK(t.steps == 2 && t.max_us == 401 && radar_step_time_mean(&t) == 351);
+    radar_step_time_add(&t, -5);
+    CHECK(t.steps == 3 && t.max_us == 401 && t.sum_us == 701);
+    radar_step_time_add(&t, INT64_MAX);
+    CHECK(t.max_us == UINT32_MAX && t.sum_us == 701ull + UINT32_MAX);
+}
+
+/* ---------------------------------------------------------------------------------------------------------- */
 /* Issue #429: lines with usual values for the contract test of the app                                        */
 /* (software/host/tests/test_firmware_contract.py). That test has the expected values: change the two together. */
 
@@ -3379,6 +3665,7 @@ int main(int argc, char **argv)
     test_cal_near_watch();
     test_cal_schedule();
     test_cal_settings();
+    test_radar_settings();
     test_gate();
     test_schedule();
     test_watch_settings();
@@ -3405,6 +3692,8 @@ int main(int argc, char **argv)
     test_v1_params();
     test_shot_budget();
     test_shot_budget_model();
+    test_radar_run();
+    test_radar_run_direct();
     if (s_lines != NULL) fclose(s_lines);
     printf("%d checks passed, %d failed\n", s_pass, s_fail);
     return s_fail == 0 ? 0 : 1;

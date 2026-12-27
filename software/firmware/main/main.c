@@ -1,5 +1,5 @@
 /*
- * FlopShot controller firmware 0.10.0: the capture pipeline with controller link protocol version 7.
+ * FlopShot controller firmware 0.11.0: the capture pipeline with controller link protocol version 7.
  *
  * This build puts the board pins in their safe condition, reports the controller board, gives a console
  * (cmdline.c: requests with a number and ack records), operates the strobe (strobe.c), and runs the shot
@@ -13,6 +13,7 @@
  * 0.8.0 adds 'calframes': calibration frames with calibration flashes (R14, issue #132): shot.c, cal_logic.c, strobe.c.
  * 0.9.0 adds the health to the 'hello' record: the reset reason and the parts that did not start (issue #429).
  * 0.10.0 adds the limit of 32 shot flashes in each 500 ms to the strobe module (R15, issue #506): strobe_logic.c, strobe.c.
+ * 0.11.0 adds the club detector v1 and the settings that select it (issue #413): radar.c, radar_run.c, radar_det_v1.c.
  * It never starts Wi-Fi or Bluetooth (the radar module is approximately 10 mm from the antenna).
  * Rule R15 of this version ran on a rev N board on 27 December 2026 (README.md, section "Status").
  */
@@ -47,7 +48,7 @@
 #include "cmdreq.h"
 
 #define FW_NAME    "FlopShot firmware"
-#define FW_VERSION "0.10.0"
+#define FW_VERSION "0.11.0"
 
 /* 0.9.0: the parts whose start failed (link_part_bit()). app_main() writes it before it starts the console; after
  * that, only the console task reads it (cmd_info()). */

@@ -1,6 +1,5 @@
 /*
- * FlopShot radar: I2S reception, ring buffer, detection v0. See radar.h.
- * DETECTION v0 IS A PLACEHOLDER (radar_dsp.h).
+ * FlopShot radar: I2S reception, ring buffer, club detection. See radar.h.
  */
 #include "radar.h"
 #include <string.h>
@@ -17,6 +16,7 @@
 #include "soc/gpio_sig_map.h"
 #include "board.h"
 #include "blank.h"
+#include "radar_run.h"
 
 static const char *TAG = "radar";
 
@@ -41,9 +41,10 @@ static uint32_t s_dma[RADAR_BLOCK_FRAMES * 2];   /* one DMA buffer: L, R, L, R .
 static uint64_t s_n_total;
 static int64_t s_off_us = INT64_MAX;
 static uint32_t s_ovf_seen;
-static radar_det_t s_det;
+static radar_run_t s_run;                       /* 0.11.0: the detector and its state */
 static StaticTask_t s_reader_tcb;
 static StackType_t s_reader_stack[READER_STACK];
+static TaskHandle_t s_reader;                    /* written one time, by radar_init() */
 
 /* Written in the I2S interrupt. */
 static volatile uint32_t s_ovf_isr;
@@ -57,8 +58,7 @@ static esp_err_t s_restart_err;
 /* Shared: protected by s_mux. */
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static radar_stats_t s_st;
-static float s_thr = 6.0f;
-static uint32_t s_blocks_needed = 3;
+static radar_run_cfg_t s_cfg;                    /* 0.11.0: what the settings select; radar_init() fills it */
 static bool s_armed;
 static int64_t s_det_us = INT64_MIN;
 static TaskHandle_t s_notify_task;
@@ -96,22 +96,28 @@ static void process_block(int64_t t_read)
     }
     radar_block_stats_t bs;
     radar_block_stats(b->q, b->i, RADAR_BLOCK_FRAMES, &bs);
-    b->det = radar_det_value(&s_det, bs.power);   /* before radar_det_step(): the floor of the comparison */
     b->n_first = n_first;
     b->t_us = s_off_us + radar_sample_offset_us(n_first) - RADAR_FILTER_DELAY_US;
-    atomic_store_explicit(&s_head, h + 1, memory_order_release);
 
     int64_t t0 = b->t_us, t1 = b->t_us + RADAR_BLOCK_US;
 
     portENTER_CRITICAL(&s_mux);
-    float thr = s_thr;
-    uint32_t need = s_blocks_needed;
+    radar_run_cfg_t cfg = s_cfg;
     int64_t clocks = s_st.clocks_start_us;
     portEXIT_CRITICAL(&s_mux);
 
     /* Blank the detector, not the recording: start-up of the clocks and each flash (+1.5 ms). */
     bool blanked = (t0 < clocks + RADAR_START_BLANK_US) || blank_overlaps(t0, t1);
-    bool det = radar_det_step(&s_det, bs.power, thr, need, blanked);
+    bool started = radar_run_prepare(&s_run, &cfg);   /* a new detector or parameter: starts the detector again */
+    radar_det_result_t res;
+    int64_t t_step = esp_timer_get_time();
+    radar_run_step(&s_run, b->q, b->i, RADAR_BLOCK_FRAMES, blanked, &res);
+    int64_t step_us = esp_timer_get_time() - t_step;
+    bool det = res.detected;
+
+    /* The block goes to the readers of the ring with its detector value, thus after the step. */
+    b->det = res.value;
+    atomic_store_explicit(&s_head, h + 1, memory_order_release);
 
     TaskHandle_t notify = NULL;
     uint32_t bit = 0;
@@ -119,7 +125,15 @@ static void process_block(int64_t t_read)
     s_st.rms_q = bs.rms_q;
     s_st.rms_i = bs.rms_i;
     s_st.power = bs.power;
-    s_st.floor = s_det.floor;
+    s_st.detector = s_run.det->name;
+    s_st.det_value = res.value;
+    s_st.det_freq_hz = res.freq_hz;
+    if (started) {
+        s_st.step = (radar_step_time_t){ 0 };
+    }
+    if (!blanked) {
+        radar_step_time_add(&s_st.step, step_us);
+    }
     s_st.blocks++;
     s_st.dropped += lost;
     if (det) {
@@ -152,7 +166,7 @@ static void do_restart(void)
     int64_t t1 = esp_timer_get_time();
     s_n_total += (uint64_t)rring_us_to_samples_floor(t1 - t0);   /* keep the count near the time */
     s_off_us = INT64_MAX;
-    radar_det_reset(&s_det);
+    radar_run_reset(&s_run);
     portENTER_CRITICAL(&s_mux);
     s_st.clocks_start_us = t1;
     s_st.running = (err == ESP_OK);
@@ -187,7 +201,10 @@ esp_err_t radar_init(void)
     if (s_ring != NULL) {
         return ESP_ERR_INVALID_STATE;
     }
-    radar_det_reset(&s_det);
+    settings_t set;
+    settings_get(&set);
+    radar_detect_config(&set);   /* the reader task does not run yet */
+    radar_run_reset(&s_run);
     s_restart_done = xSemaphoreCreateBinaryStatic(&s_restart_done_buf);
     /* The only allocations of the radar: one time, in PSRAM. */
     s_ring = heap_caps_calloc(RADAR_RING_BLOCKS, sizeof(radar_block_t), MALLOC_CAP_SPIRAM);
@@ -243,6 +260,7 @@ esp_err_t radar_init(void)
         portEXIT_CRITICAL(&s_mux);
         return ESP_FAIL;
     }
+    s_reader = t;
     return ESP_OK;
 }
 
@@ -257,8 +275,8 @@ void radar_set_notify(TaskHandle_t task, uint32_t bit)
 void radar_detect_arm(float threshold, uint32_t blocks)
 {
     portENTER_CRITICAL(&s_mux);
-    s_thr = threshold;
-    s_blocks_needed = blocks;
+    s_cfg.p.threshold = threshold;
+    s_cfg.p.blocks = blocks;
     s_det_us = INT64_MIN;
     s_armed = true;
     portEXIT_CRITICAL(&s_mux);
@@ -274,8 +292,17 @@ void radar_detect_disarm(void)
 void radar_detect_params(float threshold, uint32_t blocks)
 {
     portENTER_CRITICAL(&s_mux);
-    s_thr = threshold;
-    s_blocks_needed = blocks;
+    s_cfg.p.threshold = threshold;
+    s_cfg.p.blocks = blocks;
+    portEXIT_CRITICAL(&s_mux);
+}
+
+void radar_detect_config(const settings_t *s)
+{
+    radar_run_cfg_t c;
+    radar_run_config(s, &c);
+    portENTER_CRITICAL(&s_mux);
+    s_cfg = c;
     portEXIT_CRITICAL(&s_mux);
 }
 
@@ -308,6 +335,12 @@ void radar_get_stats(radar_stats_t *st)
     *st = s_st;
     st->detect_armed = s_armed;
     portEXIT_CRITICAL(&s_mux);
+}
+
+uint32_t radar_stack_free(void)
+{
+    /* The task never ends. */
+    return s_reader != NULL ? (uint32_t)uxTaskGetStackHighWaterMark(s_reader) : 0u;
 }
 
 int64_t radar_newest_end_us(void)

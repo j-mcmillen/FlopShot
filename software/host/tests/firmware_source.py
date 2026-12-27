@@ -32,7 +32,7 @@ class Setting:
     """One line of the table ``DESC`` with its default."""
 
     name: str
-    kind: str  # "u32", "float" or "sync"
+    kind: str  # "u32", "i32", "float" or "sync"
     low: float
     high: float
     default: float | str
@@ -166,10 +166,10 @@ class FirmwareSource:
         )
         out: list[Setting] = []
         for entry in _split(self.body("settings_logic.c", "sdesc_t DESC[]")):
-            macro = re.fullmatch(r"U32\((.*)\)", entry, re.S)
+            macro = re.fullmatch(r"([UI]32)\((.*)\)", entry, re.S)
             if macro:
-                name, low, high, unit, text = _split(macro.group(1))
-                kind, default = "u32", self.number(defaults[name])
+                name, low, high, unit, text = _split(macro.group(2))
+                kind, default = macro.group(1).lower(), self.number(defaults[name])
                 limits = (self.number(low), self.number(high))
                 out.append(Setting(name, kind, *limits, default, strings(unit), strings(text)))
                 continue

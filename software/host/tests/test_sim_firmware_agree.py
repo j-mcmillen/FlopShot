@@ -77,6 +77,8 @@ CONSTANTS: dict[str, float] = {
     "RADAR_BLOCK_FRAMES": radar.BLOCK,
     # cmdreq.h
     "CMDREQ_LINE_MAX": controller.MAX_LINE,
+    # settings.h, 0.11.0 (issue #413)
+    "RADAR_BAND_MIN_HZ": cfg.MIN_BAND_HZ,
     "CMDREQ_TEXT_MAX": controller.MAX_ACK_TEXT,
     "CMDREQ_REQ_MIN": protocol.REQUEST_MIN,
     "CMDREQ_REQ_MAX": protocol.REQUEST_MAX,
@@ -91,6 +93,7 @@ EXPRESSIONS: dict[str, float] = {
 STRING_DEFINES = {
     "FW_VERSION": controller.FW_VERSION.removesuffix("-sim"),
     "WATCH_SETTING_REFUSAL": cfg.WATCH_IDLE_ONLY.removeprefix("Refused: "),
+    "RADAR_SETTING_REFUSAL": cfg.RADAR_IDLE_ONLY.removeprefix("Refused: "),
 }
 #: Texts of the simulator that are complete string literals of the firmware.
 TEXT_LITERALS = [
@@ -102,6 +105,7 @@ TEXT_LITERALS = [
     cfg.BAD_GAP,
     cfg.BAD_LENGTH,
     cfg.BAD_WATCH_RATE,
+    cfg.BAD_BAND,
     "Refused: Use: set <name> <value>.\n",
     "Use: ball, ball present or ball absent.",
     "The command 'status' has no arguments.",
@@ -211,7 +215,7 @@ def _settings(specs: tuple[cfg.SettingSpec, ...]) -> list[Setting]:
             out.append(Setting(s.name, "sync", 0, 1, str(s.default), s.unit, s.help))
         else:
             assert s.limits is not None
-            kind = "u32" if s.kind is int else "float"
+            kind = "float" if s.kind is not int else "i32" if s.limits[0] < 0 else "u32"
             out.append(Setting(s.name, kind, *s.limits, s.default, s.unit, s.help))
     return out
 
@@ -368,6 +372,8 @@ def differences(fw: FirmwareSource) -> list[str]:
         compare(f"setting {a.name}", a, b)
     names = re.findall(r'"(\w+)"', fw.body("watch_logic.c", "NAMES[]"))
     compare("watch settings", set(names), set(cfg.WATCH_NAMES))
+    names = re.findall(r'"(\w+)"', fw.body("settings_logic.c", "RADAR_NAMES[]"))
+    compare("radar detector settings", set(names), set(cfg.RADAR_NAMES))
     for name, value in CONSTANTS.items():
         compare(name, fw.define(name), value)
     for expression, value in EXPRESSIONS.items():
@@ -486,7 +492,7 @@ def _changed(file: str, old: str, new: str) -> FirmwareSource:
 @pytest.mark.parametrize(
     ("file", "old", "new", "found"),
     [
-        ("link_fmt.h", "DUMP_IGNORED_MAX    28", "DUMP_IGNORED_MAX    29", "DUMP_IGNORED_MAX"),
+        ("link_fmt.h", "DUMP_IGNORED_MAX    24", "DUMP_IGNORED_MAX    25", "DUMP_IGNORED_MAX"),
         ("link_fmt.h", f"LINK_PROTO          {controller.PROTO}",
          f"LINK_PROTO          {controller.PROTO + 1}", "LINK_PROTO"),
         ("evring.h", "EVRING_N   64u", "EVRING_N   128u", "EVRING_N"),
@@ -503,6 +509,14 @@ def _changed(file: str, old: str, new: str) -> FirmwareSource:
         ("settings_logic.c", ".camera_sync = CAMERA_SYNC_STROBE,",
          ".camera_sync = CAMERA_SYNC_DELAY,", "setting camera_sync"),
         ("settings_logic.c", "U32(mic_enable,", "U32(mic_on,", None),
+        ("settings_logic.c", ".radar_direction = -1,", ".radar_direction = 1,",
+         "setting radar_direction"),
+        ("settings_logic.c", "I32(radar_direction, -1, 1,", "I32(radar_direction, -2, 1,",
+         "setting radar_direction"),
+        ("settings_logic.c", '"radar_direction", "radar_track_hz",', '"radar_direction",',
+         "radar detector settings"),
+        ("settings.h", "RADAR_BAND_MIN_HZ         200u", "RADAR_BAND_MIN_HZ         300u",
+         "RADAR_BAND_MIN_HZ"),
         ("settings_logic.c", "strlen(text) > 12", "strlen(text) > 10", "longest number texts"),
         ("strobe.c", 'st->state = "armed"', 'st->state = "ARMED"', "names of the strobe states"),
         ("strobe.c", 'st->state = "not started"', 'st->state = "off"',
@@ -600,7 +614,7 @@ def _changed(file: str, old: str, new: str) -> FirmwareSource:
          "FW_VERSION"),
         # Issue #429: the lines of 'get' and 'set'.
         ("settings_logic.c", '"flashes per shot"', '"flashes for one shot"', "setting flash_count"),
-        ("settings_logic.c", '"block power / noise floor (first value)"', '"block power"',
+        ("settings_logic.c", '"power / noise floor; v0: the block, ', '"power; v0: the block, ',
          "setting radar_threshold"),
     ],
 )  # fmt: skip
@@ -665,7 +679,7 @@ def test_a_name_with_two_values_is_an_error(new: str) -> None:
 
 def test_a_define_with_a_space_after_the_sign_is_read() -> None:
     changed = _changed(
-        "link_fmt.h", "#define DUMP_IGNORED_MAX    28", "# define DUMP_IGNORED_MAX 27"
+        "link_fmt.h", "#define DUMP_IGNORED_MAX    24", "# define DUMP_IGNORED_MAX 23"
     )
     assert any(t.startswith("DUMP_IGNORED_MAX:") for t in differences(changed))
 

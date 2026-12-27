@@ -25,7 +25,7 @@ typedef struct {
     uint32_t shutter_open_level;  /* level of GPIO15/GPIO16 while the shutter is open */
     uint32_t trigger_high_us;     /* time the camera trigger pins stay high */
     uint32_t radar_enable;        /* 1: the radar detection can start a shot */
-    float radar_threshold;        /* block power / noise floor */
+    float radar_threshold;        /* limit of the detector value: a power / its noise floor */
     uint32_t radar_blocks;        /* consecutive blocks above the threshold */
     uint32_t mic_enable;          /* 1: the microphone can start a shot */
     uint32_t mic_wait_ms;         /* after a radar start: longest wait for the microphone */
@@ -52,12 +52,26 @@ typedef struct {
     uint32_t cal_flash_count;
     uint32_t cal_flash_width_us;
     uint32_t cal_flash_period_us; /* start to start */
+    /* 0.11.0 (controller-link.md section 12.4, issue #413): the club detector of the radar. They change only while the
+     * sequencer is IDLE and the strobe is disarmed (settings_set()). A change starts the detector again. The last
+     * five are the parameters of detector v1 (radar_det_v1.h); v0 does not use them. */
+    uint32_t radar_detector;      /* 0: v0 (block power), 1: v1 (speed band and direction) */
+    uint32_t radar_min_hz;        /* limits of the speed band; 161 Hz is 1 m/s along the line of sight */
+    uint32_t radar_max_hz;
+    float radar_dir_ratio;        /* the approaching band must have more than this x the receding power */
+    int32_t radar_direction;      /* sign of the frequency of a club that comes nearer; 0: the two sides */
+    uint32_t radar_track_hz;      /* largest step of the peak between two over-blocks; 0: off */
 } settings_t;
 
 /* Upper limits of radar_pre_ms and radar_post_ms in the settings table. radar.h asserts that the radar window
  * buffer (RADAR_WINDOW_MAX_MS) holds the two together. */
 #define RADAR_PRE_MS_MAX          500u
 #define RADAR_POST_MS_MAX         1000u
+/* 0.11.0: radar_max_hz - radar_min_hz must be this or more, so that the band has one bin of v1 (187.5 Hz) or more.
+ * radar_run.c asserts it. */
+#define RADAR_BAND_MIN_HZ         200u
+/* 0.11.0: the reason of the refusal of a detector setting outside IDLE. */
+#define RADAR_SETTING_REFUSAL     "change the radar detector settings while the strobe is disarmed."
 
 /* Pure functions (no hardware, no lock): settings_logic.c. */
 void settings_defaults(settings_t *s);
@@ -69,6 +83,8 @@ const char *settings_apply(settings_t *s, const char *name, const char *value);
 bool settings_format(const settings_t *s, const char *name, char *buf, unsigned len);
 /* Digits only, no sign, at most 9 digits, min <= value <= max. */
 bool settings_parse_u32(const char *text, uint32_t min, uint32_t max, uint32_t *out);
+/* 0.11.0: as settings_parse_u32(), with one optional '-' before the digits. */
+bool settings_parse_i32(const char *text, int32_t min, int32_t max, int32_t *out);
 /* Number of settings, and the name of setting k (NULL if k is too large). */
 size_t settings_count(void);
 const char *settings_name(size_t k);
@@ -87,21 +103,28 @@ void settings_ranges_json(jsonw_t *w);
  * 0.6.0: 655 (was 625) for mic_blank_after_us; DUMP_IGNORED_MAX is 31 (was 32), so that the dump record keeps
  * less than 4000 characters.
  * 0.6.1: 680 (was 655) for mic_blank; DUMP_IGNORED_MAX is 30 (was 31), for the same reason.
- * 0.8.0: 775 (was 680) for the three calibration settings; DUMP_IGNORED_MAX is 28 (was 30), for the same reason. */
-#define SETTINGS_JSON_MAX         775u
-#define SETTINGS_RANGES_JSON_MAX  800u
+ * 0.8.0: 775 (was 680) for the three calibration settings; DUMP_IGNORED_MAX is 28 (was 30), for the same reason.
+ * 0.11.0: 935 (was 775) for the six settings of the radar detector, and 960 (was 800) for their ranges;
+ * DUMP_IGNORED_MAX is 24 (was 28), for the same reason. */
+#define SETTINGS_JSON_MAX         935u
+#define SETTINGS_RANGES_JSON_MAX  960u
 
 /*
  * 0.5.0, section 8.1: the five watch settings change only while the sequencer is IDLE and the strobe is
  * disarmed. Pure: returns NULL if the change of 'name' is permitted, otherwise the reason
- * (WATCH_SETTING_REFUSAL). Other settings: always NULL.
+ * (WATCH_SETTING_REFUSAL). 0.11.0: the same for the settings of the radar detector (RADAR_SETTING_REFUSAL). Other
+ * settings: always NULL.
  */
 const char *settings_check_when(const char *name, bool seq_idle, bool strobe_armed);
+
+/* 0.11.0: true if 'name' is one of the six settings of the radar detector (radar_detector to radar_track_hz). */
+bool settings_is_radar_detector(const char *name);
 
 /* Run-time store. */
 void settings_init(void);
 void settings_get(settings_t *out);
-/* 0.5.0: refuses a watch setting outside IDLE (settings_check_when()). */
+/* 0.5.0: refuses a watch setting outside IDLE (settings_check_when()). 0.11.0: also a setting of the radar detector;
+ * it gives the new values to the radar module. */
 const char *settings_set(const char *name, const char *value);
 /* Console commands 'set' and 'get'. */
 void settings_register_commands(void);
