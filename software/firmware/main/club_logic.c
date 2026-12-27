@@ -2,6 +2,7 @@
  * FlopShot shot sequencer: the club flashes of a shot. Pure decisions, see club_logic.h.
  */
 #include "club_logic.h"
+#include "radar_speed.h"
 
 static int64_t later(int64_t a, int64_t b)
 {
@@ -17,7 +18,12 @@ static int64_t next_flash_us(const club_plan_t *p)
 
 bool club_applies(const settings_t *s, trig_source_t trigger)
 {
-    return trigger == TRIG_RADAR && s->club_flash_count > 0;
+    return trigger == TRIG_RADAR && (s->club_flash_count > 0 || club_auto_applies(s));
+}
+
+bool club_auto_applies(const settings_t *s)
+{
+    return s->club_auto != 0 && s->radar_detector == 1;
 }
 
 bool club_predicts(const settings_t *s)
@@ -27,6 +33,9 @@ bool club_predicts(const settings_t *s)
 
 const char *club_wait_warning(const settings_t *s)
 {
+    if (club_auto_applies(s) && s->mic_wait_ms < CLUB_AUTO_WAIT_MS) {
+        return CLUB_TEXT_AUTO_WAIT;
+    }
     if (s->club_flash_count == 0 || club_predicts(s)) {
         return NULL;
     }
@@ -48,7 +57,42 @@ void club_begin(club_plan_t *p, const settings_t *s, int64_t t_radar_us, int64_t
         .predict = club_predicts(s),
         .predict_us = t_radar_us + (int64_t)s->ball_predict_us,
         .last_end_us = INT64_MIN,
+        .t_radar_us = t_radar_us,
+        .speed_wait = club_auto_applies(s),
+        .speed_until_us = t_radar_us + CLUB_SPEED_WAIT_US,
+        .impact_us = INT64_MIN,
+        .ball_count = s->flash_count,
+        .ball_period_us = s->flash_period_us,
     };
+}
+
+void club_speed(club_plan_t *p, const settings_t *s, float mps, int64_t now_us)
+{
+    p->speed_wait = false;
+    p->speed_mps = mps > 0.0f ? mps : 0.0f;
+    /* The schedule starts now or later, so that the first two club flashes keep their period. */
+    const int64_t earliest = later(p->earliest_us, now_us);
+    p->first_us = later(p->first_us, earliest);
+    radar_impact_params_t ip;
+    uint32_t impact_us;
+    radar_impact_defaults(&ip);
+    if (!radar_impact_time(&ip, p->speed_mps, &impact_us)) {
+        return;
+    }
+    /* The ratio is only for the table: radar_impact_time() uses the speed of the radar. */
+    const float club_mps = RADAR_CLUB_RATIO * p->speed_mps;
+    const radar_flash_row_t *row = radar_flash_select(club_mps, p->width_us, p->count, p->width_us);
+    if (row == NULL) {
+        return;
+    }
+    p->impact_us = p->t_radar_us + (int64_t)impact_us;
+    p->period_us = row->club_period_us;
+    p->first_us = later(p->impact_us - (int64_t)p->count * p->period_us, earliest);
+    p->ball_count = row->ball_count < s->flash_count ? row->ball_count : s->flash_count;
+    p->ball_period_us = row->ball_period_us;
+    /* As club_predicts(): 0 is off, and no predicted start after the end of the wait. */
+    p->predict = s->ball_predict_us > 0 && p->impact_us <= p->deadline_us;
+    p->predict_us = p->impact_us;
 }
 
 club_act_t club_next(const club_plan_t *p, int64_t now_us, bool stop, bool edge, int64_t edge_us, int64_t *until_us)
@@ -57,8 +101,12 @@ club_act_t club_next(const club_plan_t *p, int64_t now_us, bool stop, bool edge,
     if (stop) {
         return CLUB_STOP;
     }
-    if (p->mic && edge && edge_us <= (p->predict ? p->predict_us : p->deadline_us)) {
+    if (p->mic && edge && edge_us <= (p->predict && !p->speed_wait ? p->predict_us : p->deadline_us)) {
         return CLUB_BALL;
+    }
+    if (p->speed_wait && now_us <= p->deadline_us) {
+        *until_us = p->speed_until_us <= p->deadline_us ? p->speed_until_us : p->deadline_us + 1;
+        return CLUB_WAIT;
     }
     if (p->predict && now_us >= p->predict_us) {
         return CLUB_PREDICTED;

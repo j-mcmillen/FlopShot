@@ -55,3 +55,7 @@ void radar_v1_fft(const radar_det_state_t *s, float *re, float *im);
  * pointer is into the state: read it in the task that calls step(), before the next step. A blanked block does not
  * change it: the caller knows from its own 'blanked' that the values are old. */
 const float *radar_v1_power(const radar_det_state_t *s);
+
+/* 0.13.0: the noise floor F[k] of each of the V1_FFT_N bins (step 3) after the last block, all 0 after reset(). The same
+ * sequence of the bins and the same rules as radar_v1_power(). A blanked block does not change it. */
+const float *radar_v1_floor(const radar_det_state_t *s);

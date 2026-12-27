@@ -14,6 +14,7 @@
  * 0.12.0: the club flashes of a shot that the radar started, before the impact. Each of them is one call of
  * strobe_flash() with one flash. The first microphone edge stops them and starts the ball flashes. With no edge
  * until ball_predict_us after the detection, the ball flashes start at that time. The decisions are in club_logic.c.
+ * 0.13.0: with club_auto 1, the club speed from the radar gives the times of these flashes.
  *
  * Shared state: s_state and the last record are protected by one mutex (s_mx), held only for short copies.
  * Only the console moves IDLE -> READY (in the command 'ready'); every other change is made by the task.

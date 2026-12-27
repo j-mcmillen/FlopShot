@@ -101,6 +101,8 @@ static const sdesc_t DESC[] = {
     U32(club_delay_us, 0, 200000, "us", "radar detection to the first club flash (first value)"),
     U32(ball_predict_us, 0, STROBE_SEQUENCE_MAX_US, "us",
         "radar detection to the ball flashes if no microphone edge came; 0: off (first value)"),
+    /* 0.13.0, controller-link.md section 14.1 (issue #286). Only in IDLE (settings_check_when). */
+    U32(club_auto, 0, 1, "", "1: the club speed gives the times of the flashes after a radar start (detector v1)"),
 };
 #define N_DESC (sizeof(DESC) / sizeof(DESC[0]))
 
@@ -149,6 +151,7 @@ void settings_defaults(settings_t *s)
         .club_delay_us = 30000,          /* first value */
         .ball_predict_us = 62000,        /* first value: the median of the measured times to the microphone edge. No
                                           * effect with the default mic_wait_ms (club_predicts()) */
+        .club_auto = 0,                  /* 0.13.0 (issue #286): off until the bench test */
     };
 }
 
@@ -293,7 +296,7 @@ const char *settings_check_when(const char *name, bool seq_idle, bool strobe_arm
 bool settings_is_club(const char *name)
 {
     static const char *const CLUB_NAMES[] = {
-        "club_flash_count", "club_flash_period_us", "club_delay_us", "ball_predict_us",
+        "club_flash_count", "club_flash_period_us", "club_delay_us", "ball_predict_us", "club_auto",
     };
     for (size_t k = 0; name != NULL && k < sizeof(CLUB_NAMES) / sizeof(CLUB_NAMES[0]); k++) {
         if (strcmp(CLUB_NAMES[k], name) == 0) {

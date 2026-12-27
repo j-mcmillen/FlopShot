@@ -52,6 +52,12 @@ typedef struct {
     const char *club_flash_error;       /* NULL, or the reason why the strobe module refused a club flash */
     ball_start_t ball_start;            /* the microphone edge or the predicted time (ball_predict_us) */
 
+    /* 0.13.0 (issue #286): the values from the club speed (club_auto 1, club_logic.h). */
+    float club_speed_mps;               /* the speed that the radar measured, 0: no value */
+    int64_t impact_pred_us;             /* the predicted time of the impact, or INT64_MIN: the settings gave the times */
+    uint32_t auto_count;                /* the ball flashes that the speed selected, 0: flash_count and flash_period_us */
+    uint32_t auto_period_us;
+
     int bank_mv;                /* bank voltage before the shot (last measurement in READY), -1 if unknown */
     int64_t bank_t_us;          /* time of that measurement */
 

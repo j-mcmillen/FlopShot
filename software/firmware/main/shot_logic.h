@@ -21,5 +21,9 @@ bool shot_flashes_in_exposure(const shot_record_t *r);
  */
 bool shot_exposure_known(const shot_record_t *r);
 
+/* 0.13.0: the planned ball flashes of the shot: the values from the club speed (auto_count), else the settings. */
+uint32_t shot_ball_count(const shot_record_t *r);
+uint32_t shot_ball_period_us(const shot_record_t *r);
+
 /* Latest of the two open times, or INT64_MIN if a camera has no open time. */
 int64_t shot_both_open_us(const shot_record_t *r);

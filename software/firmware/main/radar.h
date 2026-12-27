@@ -68,8 +68,9 @@ typedef struct {
 /* Allocates the ring (PSRAM, one time), starts I2S and the reader task. If it fails, the radar is off. */
 esp_err_t radar_init(void);
 
-/* The task to notify with 'bit' (eSetBits) at a detection while armed. */
-void radar_set_notify(TaskHandle_t task, uint32_t bit);
+/* The task to notify with 'bit' (eSetBits) at a detection while armed. 0.13.0: with 'speed_bit' at the end of a
+ * measurement of the club speed (radar_club_speed()). */
+void radar_set_notify(TaskHandle_t task, uint32_t bit, uint32_t speed_bit);
 
 /* Arms the detector for one detection; then it disarms itself. */
 void radar_detect_arm(float threshold, uint32_t blocks);
@@ -77,10 +78,18 @@ void radar_detect_disarm(void);
 /* Changes the threshold and the block count without a change of the armed state. */
 void radar_detect_params(float threshold, uint32_t blocks);
 /* 0.11.0: selects the detector and gives it its parameters (the settings radar_...). If the detector or a parameter
- * of v1 changes, the reader task starts the detector again before the next block. Do not call it while armed. */
+ * of v1 changes, the reader task starts the detector again before the next block. 0.13.0: also club_auto, which does not
+ * start it again. Do not call it while armed. */
 void radar_detect_config(const settings_t *s);
 /* Time of the last detection while armed (end of the last block), INT64_MIN if none since the last arm. */
 int64_t radar_detection_us(void);
+
+/*
+ * 0.13.0 (issue #286): the club speed after the last detection while armed. The reader task measures it with club_auto 1
+ * and detector v1 (radar_measure_block()); the value is ready approximately 31 ms after the detection. Return: false
+ * while the measurement runs, then true. *mps: the speed, or 0: no value (also with no measurement).
+ */
+bool radar_club_speed(float *mps);
 
 /* Stops and starts the clocks again (MCLK, then BCLK and WS). Use it after the radar supply changes. */
 const char *radar_restart(void);

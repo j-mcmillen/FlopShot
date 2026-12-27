@@ -89,10 +89,11 @@ _Static_assert(FITS(WATCH_STOP_LINE_MAX), "the watch stop and tick records must 
          "\"radar_ok\":false},\"ignored_triggers\":,\"radar\":{\"fs\":48000,\"first_us\":,\"n\":,\"missing\":," \
          "\"chunks\":,\"det_chunks\":},\"settings\":,\"camera_trigger_us\":[],\"frame_flash_us\":[[]]," \
          "\"gate\":\"closed\",\"mic_blank_us\":,\"mic_blanked\":,\"club_flash_us\":[],\"club_flash_error\":\"\"," \
-         "\"ball_start\":\"predicted\"}") \
+         "\"ball_start\":\"predicted\",\"club_speed_mps\":,\"impact_pred_us\":}") \
      + U32 + I64 + U32 /* 0.6.0 */ + 4u * I64 + 2u * SHUTTER_MAX + STROBE_COUNT_MAX * (I64 + 1u) + LINK_REASON_MAX + 4u * U32 \
      + 3u * U32 + I64 + I64 + U32 + (I64 + 4u * U32) + SETTINGS_JSON_MAX + I64 + STROBE_COUNT_MAX * (I64 + 1u) \
-     + STROBE_COUNT_MAX * (I64 + 1u) + LINK_REASON_MAX /* 0.12.0: the club flashes */)
+     + STROBE_COUNT_MAX * (I64 + 1u) + LINK_REASON_MAX /* 0.12.0: the club flashes */ \
+     + 2u * I64 /* 0.13.0: the club speed (less than I64) and the predicted time */)
 _Static_assert(FITS(SHOT_LINE_MAX), "the shot record must fit in one line");
 
 /* 0.8.0 (section 11.4): cal start, cal end, calframe. */
@@ -274,9 +275,9 @@ void linkf_shot(jsonw_t *w, const shot_record_t *r, uint32_t chunks, uint32_t de
     if (r->flash_error != NULL) jsonw_str_cap(w, r->flash_error, LINK_REASON_MAX); else jsonw_null(w);
     jsonw_key(w, "flash");
     jsonw_begin_obj(w);
-    jsonw_key(w, "count");     jsonw_u32(w, r->set.flash_count);
+    jsonw_key(w, "count");     jsonw_u32(w, shot_ball_count(r));       /* 0.13.0: also from the club speed */
     jsonw_key(w, "width_us");  jsonw_u32(w, r->set.flash_width_us);
-    jsonw_key(w, "period_us"); jsonw_u32(w, r->set.flash_period_us);
+    jsonw_key(w, "period_us"); jsonw_u32(w, shot_ball_period_us(r));
     jsonw_key(w, "delay_us");  jsonw_u32(w, r->set.flash_delay_us);
     jsonw_end_obj(w);
     jsonw_key(w, "camera_sync");        jsonw_str(w, r->set.camera_sync == CAMERA_SYNC_DELAY ? "delay" : "strobe");
@@ -333,6 +334,10 @@ void linkf_shot(jsonw_t *w, const shot_record_t *r, uint32_t chunks, uint32_t de
     const char *start = shot_ball_start_name(r->ball_start);
     jsonw_key(w, "ball_start");
     if (start != NULL) jsonw_str(w, start); else jsonw_null(w);
+    /* 0.13.0 (protocol 9, section 14.2): the club speed from the radar and the predicted time of the impact. */
+    jsonw_key(w, "club_speed_mps");
+    if (r->club_speed_mps > 0.0f) jsonw_fixed2(w, r->club_speed_mps); else jsonw_null(w);
+    jsonw_key(w, "impact_pred_us"); jsonw_time(w, r->impact_pred_us);
 }
 
 void linkf_radar(jsonw_t *w, const char *type, const char *id_key, uint32_t id, uint32_t seq, uint32_t of,

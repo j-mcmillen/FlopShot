@@ -42,6 +42,7 @@ static uint64_t s_n_total;
 static int64_t s_off_us = INT64_MAX;
 static uint32_t s_ovf_seen;
 static radar_run_t s_run;                       /* 0.11.0: the detector and its state */
+static radar_measure_t s_meas;                  /* 0.13.0: the club speed after a detection */
 static StaticTask_t s_reader_tcb;
 static StackType_t s_reader_stack[READER_STACK];
 static TaskHandle_t s_reader;                    /* written one time, by radar_init() */
@@ -63,6 +64,9 @@ static bool s_armed;
 static int64_t s_det_us = INT64_MIN;
 static TaskHandle_t s_notify_task;
 static uint32_t s_notify_bit;
+static uint32_t s_speed_bit;
+static bool s_speed_known = true;                /* 0.13.0: false while a measurement of the club speed runs */
+static float s_speed_mps;                        /* 0: no value */
 
 static bool IRAM_ATTR ovf_cb(i2s_chan_handle_t h, i2s_event_data_t *e, void *ctx)
 {
@@ -114,6 +118,8 @@ static void process_block(int64_t t_read)
     radar_run_step(&s_run, b->q, b->i, RADAR_BLOCK_FRAMES, blanked, &res);
     int64_t step_us = esp_timer_get_time() - t_step;
     bool det = res.detected;
+    float mps;
+    bool speed_end = radar_measure_block(&s_meas, &s_run, started, lost, blanked, &mps);   /* 0.13.0 */
 
     /* The block goes to the readers of the ring with its detector value, thus after the step. */
     b->det = res.value;
@@ -136,13 +142,22 @@ static void process_block(int64_t t_read)
     }
     s_st.blocks++;
     s_st.dropped += lost;
+    if (speed_end) {
+        s_speed_known = true;
+        s_speed_mps = mps;
+        notify = s_notify_task;
+        bit = s_speed_bit;
+    }
     if (det) {
         s_st.detections++;
         if (s_armed) {
             s_armed = false;     /* one detection per arm */
             s_det_us = t1;
+            /* 0.13.0: only this detection starts a measurement: the next arm comes after the shot. */
+            s_speed_known = !radar_measure_start(&s_meas, &cfg);
+            s_speed_mps = 0.0f;
             notify = s_notify_task;
-            bit = s_notify_bit;
+            bit |= s_notify_bit;
         }
     }
     portEXIT_CRITICAL(&s_mux);
@@ -264,11 +279,12 @@ esp_err_t radar_init(void)
     return ESP_OK;
 }
 
-void radar_set_notify(TaskHandle_t task, uint32_t bit)
+void radar_set_notify(TaskHandle_t task, uint32_t bit, uint32_t speed_bit)
 {
     portENTER_CRITICAL(&s_mux);
     s_notify_task = task;
     s_notify_bit = bit;
+    s_speed_bit = speed_bit;
     portEXIT_CRITICAL(&s_mux);
 }
 
@@ -312,6 +328,15 @@ int64_t radar_detection_us(void)
     int64_t t = s_det_us;
     portEXIT_CRITICAL(&s_mux);
     return t;
+}
+
+bool radar_club_speed(float *mps)
+{
+    portENTER_CRITICAL(&s_mux);
+    bool known = s_speed_known;
+    *mps = s_speed_mps;
+    portEXIT_CRITICAL(&s_mux);
+    return known;
 }
 
 const char *radar_restart(void)
