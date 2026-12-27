@@ -791,6 +791,7 @@ The settings are not kept after a restart (section "Settings"): an update loses 
 | `main/radar_det_v1.h`, `main/radar_det_v1.c` | Club detector v1: spectrum, speed band and direction. These functions do not use the hardware. |
 | `main/radar_ring.h`, `main/radar_ring.c` | Readers of the ring buffer for a shot and for a dump, with the overwrite check. These functions do not use the hardware. |
 | `main/radar_dsp.h`, `main/radar_dsp.c` | Radar block calculations (detection version 0) and the detector value. These functions do not use the hardware. |
+| `main/radar_speed.h`, `main/radar_speed.c` | The club speed from the radar, the time to the impact and the flash periods (#286). No part of the firmware calls these functions at this time. They do not use the hardware. |
 | `main/mic.h`, `main/mic.c` | Microphone trigger (GPIO18), microphone events and the hold-off |
 | `main/evring.h`, `main/evring.c` | Ring of time-stamped events (microphone events, ignored triggers, shot starts). These functions do not use the hardware. |
 | `main/camera.h`, `main/camera.c` | Camera triggers (GPIO17, GPIO11) and shutter signals (GPIO15, GPIO16) |
@@ -806,6 +807,7 @@ The settings are not kept after a restart (section "Settings"): an update loses 
 | `main/dump.h`, `main/dump.c` | Command `dump` and the dump task |
 | `main/main.c` | Report, start-up, commands of the strobe, `clock`; one function for the count, width and period arguments |
 | `test/run_host_tests.sh`, `test/test_host.c` | Unit tests of the functions that do not use the hardware (gcc on a computer) |
+| `test/radar_speed_replay.py` | A copy of `main/radar_speed.c` and of detector v1 in Python, for the dumps of the board ([test bench](../docs/radar-detector-bench.md), section 10) |
 | `test/stubs/hal/rmt_types.h` | Replacement of the ESP-IDF header `hal/rmt_types.h` for the unit tests on a computer |
 | `CMakeLists.txt`, `main/CMakeLists.txt` | Build files of the ESP-IDF project. `CMakeLists.txt` takes the version from `FW_VERSION` (section "Build"). |
 | `sdkconfig.defaults` | Settings of the project |
