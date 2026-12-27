@@ -360,7 +360,7 @@ Shots without a stop at the limit of rule R15: flashes of 40 microseconds, 15.7 
 | 13.2 V | 11.86 V (6 ms) | 11.90 V (6 ms) | 11.92 V (5 ms) |
 | 14.8 V | 13.23 V (0 ms) | 13.28 V (0 ms) | 13.30 V (0 ms) |
 
-With the typical current (2.46 A), the longest time below 12.0 V is 4 milliseconds in all these cases. A larger bank does not help: the charge current through R2 and R3 sets the mean voltage. The voltage of a larger bank changes less around this mean, thus it stays below 12.0 V between the flashes.
+With the typical current (2.46 A), the longest time below 12.0 V is not more than 4 milliseconds in each of these cases. A larger bank does not help: the charge current through R2 and R3 sets the mean voltage. The voltage of a larger bank changes less around this mean, thus it stays below 12.0 V between the flashes.
 
 ## 3. Electrical energy
 
