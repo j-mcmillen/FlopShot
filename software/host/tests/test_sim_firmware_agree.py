@@ -83,6 +83,12 @@ CONSTANTS: dict[str, float] = {
     "CMDREQ_REQ_MIN": protocol.REQUEST_MIN,
     "CMDREQ_REQ_MAX": protocol.REQUEST_MAX,
 }
+#: Protocol 9 (issue #286).
+CONSTANTS |= {
+    "CLUB_AUTO_WAIT_MS": cfg.CLUB_AUTO_WAIT_MS,
+    "CLUB_SPEED_WAIT_US": records.CLUB_SPEED_WAIT_US,
+    "RADAR_CLUB_RATIO": records.CLUB_RATIO,
+}
 #: Constants of the host in a different unit: the expression of the firmware.
 EXPRESSIONS: dict[str, float] = {
     "READY_POLL_MS * 1000": records.LOCKOUT_POLL_US,
@@ -100,6 +106,7 @@ STRING_DEFINES = {
     "CLUB_TEXT_NO_EDGE": records.CLUB_NO_EDGE,
     "CLUB_TEXT_MIC_OFF": records.CLUB_MIC_OFF,
     "CLUB_TEXT_SHORT_WAIT": cfg.CLUB_SHORT_WAIT,
+    "CLUB_TEXT_AUTO_WAIT": cfg.CLUB_AUTO_WAIT,
 }
 #: Texts of the simulator that are complete string literals of the firmware.
 TEXT_LITERALS = [
@@ -383,6 +390,21 @@ def differences(fw: FirmwareSource) -> list[str]:
     compare("radar detector settings", set(names), set(cfg.RADAR_NAMES))
     names = re.findall(r'"(\w+)"', fw.body("settings_logic.c", "CLUB_NAMES[]"))
     compare("club flash settings", set(names), set(cfg.CLUB_NAMES))
+    table = re.findall(
+        r"\{\s*([\d.]+)f, (\d+), (\d+), (\d+)\s*\}",
+        fw.body("radar_speed.c", "radar_flash_table[RADAR_FLASH_ROWS] ="),
+    )
+    rows_c = tuple((float(v), int(n), int(ball), int(club)) for v, n, ball, club in table)
+    compare("flash table", rows_c, records.FLASH_TABLE)
+    impact = re.findall(
+        r"p->(\w+) = ([\d.]+)f;", fw.body("radar_speed.c", "void radar_impact_defaults")
+    )
+    keys = ("a_ms", "b", "min_mps", "max_mps", "min_ms", "max_ms")
+    compare(
+        "impact time",
+        {name: float(value) for name, value in impact},
+        dict(zip(keys, records.IMPACT, strict=True)),
+    )
     for name, value in CONSTANTS.items():
         compare(name, fw.define(name), value)
     for expression, value in EXPRESSIONS.items():
@@ -532,6 +554,12 @@ def _changed(file: str, old: str, new: str) -> FirmwareSource:
          "club flash settings"),
         ("club_logic.h", "CLUB_GAP_MARGIN_US   20", "CLUB_GAP_MARGIN_US   30",
          "STROBE_GAP_MIN_US + CLUB_GAP_MARGIN_US"),
+        ("club_logic.h", "CLUB_AUTO_WAIT_MS    140", "CLUB_AUTO_WAIT_MS    150",
+         "CLUB_AUTO_WAIT_MS"),
+        ("radar_speed.h", "RADAR_CLUB_RATIO   1.7f", "RADAR_CLUB_RATIO   1.6f",
+         "RADAR_CLUB_RATIO"),
+        ("radar_speed.c", "{ 25.0f, 7, 4400, 3500 }", "{ 25.0f, 7, 4300, 3500 }", "flash table"),
+        ("radar_speed.c", "p->b = 676.0f;", "p->b = 700.0f;", "impact time"),
         ("club_logic.h", "No microphone edge came", "No edge came", "CLUB_TEXT_NO_EDGE"),
         ("shot.c", '? "not known"', '? "none"', "exposure of 'shot'"),
         ("settings.h", "RADAR_BAND_MIN_HZ         200u", "RADAR_BAND_MIN_HZ         300u",

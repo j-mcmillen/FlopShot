@@ -62,9 +62,10 @@ STROBE_SETTINGS: tuple[str, ...] = (
     "club_flash_period_us",
     "club_delay_us",
     "ball_predict_us",
+    "club_auto",
 )
 #: The controller settings that a profile can contain: the settings of ``get`` (controller link
-#: sections 7.3, 8, 9, 11, 12.4 and 13.1). A new setting of the firmware needs an entry here.
+#: sections 7.3, 8, 9, 11, 12.4, 13.1 and 14.1). A new setting of the firmware needs an entry here.
 PROFILE_SETTINGS: tuple[str, ...] = (
     *STROBE_SETTINGS,
     "camera_sync",
@@ -333,6 +334,8 @@ def firmware_defaults(firmware: object) -> dict[str, SettingValue] | None:
     ``tests/test_ui_profiles.py`` compares it with the simulated controller, and
     ``tests/test_sim_firmware_agree.py`` compares that one with the firmware source."""
     version = str(firmware or "").removesuffix("-sim")
+    if version == "0.13.0":  # club_auto (controller link 14.1)
+        return default_settings(9)
     if version == "0.12.0":  # the club flash settings (controller link 13.1)
         return default_settings(8)
     if version == "0.11.0":  # the settings of the radar detector (controller link 12.4)

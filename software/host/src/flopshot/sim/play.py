@@ -94,7 +94,15 @@ from flopshot.sim.records import Halt, apply_halt, halt_fate
 SHOT_LINE_TYPES = ("shot", "radar", "shot_det", "shot_end")
 #: Times (controller us) of the ``shot`` record. ``camera_delay_us`` and ``trigger_high_us``
 #: are durations: they do not move.
-SHOT_TIME_KEYS = ("trigger_us", "radar_us", "mic_us", "camera_us", "bank_t_us", "mic_blank_us")
+SHOT_TIME_KEYS = (
+    "trigger_us",
+    "radar_us",
+    "mic_us",
+    "camera_us",
+    "bank_t_us",
+    "mic_blank_us",
+    "impact_pred_us",
+)
 #: Lists of times of the ``shot`` record.
 SHOT_TIME_LISTS = ("flash_us", "camera_trigger_us", "club_flash_us")
 #: All keys of a ``shot`` record that the player knows (``flopshot.sim.records``,
@@ -125,6 +133,7 @@ SHOT_KEYS = frozenset(
         "mic_blanked",
         "club_flash_error",
         "ball_start",
+        "club_speed_mps",
     }
 )
 SHUTTER_KEYS = frozenset({"open_us", "close_us", "edges", "edge_us", "edge_level"})
@@ -621,6 +630,12 @@ class SessionPlayer:
                         r.pop("club_flash_us", None)
                         r.pop("club_flash_error", None)
                         r.pop("ball_start", None)
+                    # Protocol 9 (section 14): the club speed of the source, or none.
+                    for key in ("club_speed_mps", "impact_pred_us"):
+                        if proto >= 9:
+                            r.setdefault(key, None)
+                        else:
+                            r.pop(key, None)
                 records.append(r)
             shot = PlayedShot(shot_id, src, offset, tuple(records))
             self._next += 1

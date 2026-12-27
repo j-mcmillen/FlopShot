@@ -1,11 +1,12 @@
-"""Records of the controller link, protocol versions 1 to 8.
+"""Records of the controller link, protocol versions 1 to 9.
 
 The specification is software/docs/controller-link.md (version 1: sections 2 to 6,
 version 2: section 7, version 3: section 8, the tee watcher of issues #53 and #54, version 4:
 section 9, the microphone blank of issue #162, version 5: section 10, no new record, version 6:
 section 11, the calibration frames of issue #132: the records ``cal`` and ``calframe``,
 version 7: section 12, the health of the controller in ``hello``, issue #429, version 8:
-section 13, the club flashes of a shot, issue #504).
+section 13, the club flashes of a shot, issue #504, version 9: section 14, the club speed and
+the predicted time of the impact, issue #286).
 This module only converts text: it does no I/O.
 
 Rules that this module follows:
@@ -30,7 +31,7 @@ from typing import Any
 import numpy as np
 
 #: The protocol versions that this module knows.
-KNOWN_PROTOCOLS = (1, 2, 3, 4, 5, 6, 7, 8)
+KNOWN_PROTOCOLS = (1, 2, 3, 4, 5, 6, 7, 8, 9)
 
 #: Version 7: the names in ``failed`` of ``hello``, in the sequence of the firmware.
 CONTROLLER_PARTS = ("adc", "strobe", "link", "camera", "mic", "radar", "sequencer", "dump")
@@ -203,6 +204,12 @@ class Shot(Record):
     #: (no microphone edge until ``ball_predict_us``). None: no ball flash, no club flashes, or an
     #: older protocol.
     ball_start: str | None = None
+    #: Version 9, setting ``club_auto`` 1: the club speed that the radar measured (m/s), and the
+    #: predicted time of the impact (controller us). It is a number only if the speed gave the times
+    #: of the flashes: ``flash`` then has the count and the period that the table selected, not the
+    #: settings. None: no value, ``club_auto`` 0, or an older protocol.
+    club_speed_mps: float | None = None
+    impact_pred_us: int | None = None
 
     @property
     def radar_chunks(self) -> int | None:
@@ -523,6 +530,8 @@ def _make_shot(raw: JsonDict) -> Record:
         club_flash_us=_int_list(raw, "club_flash_us"),
         club_flash_error=_str(raw, "club_flash_error"),
         ball_start=_str(raw, "ball_start"),
+        club_speed_mps=_num(raw, "club_speed_mps"),
+        impact_pred_us=_int(raw, "impact_pred_us"),
     )
 
 

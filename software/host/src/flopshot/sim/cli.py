@@ -63,9 +63,9 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="flopshot-sim",
         description="Simulated FlopShot controller on a TCP port. "
-        "NOT THE FIRMWARE: it follows controller-link.md (protocol version 8, firmware "
-        "0.12.0; --proto 7 for firmware 0.11.0, --proto 6 for firmware 0.8.0, --proto 5 for "
-        "firmware 0.7.0, --proto 4 for firmware 0.6.1, --proto 3 for "
+        "NOT THE FIRMWARE: it follows controller-link.md (protocol version 9, firmware "
+        "0.13.0; --proto 8 for firmware 0.12.0, --proto 7 for firmware 0.11.0, --proto 6 for "
+        "firmware 0.8.0, --proto 5 for firmware 0.7.0, --proto 4 for firmware 0.6.1, --proto 3 for "
         "firmware 0.5.0, --proto 2 for firmware 0.4.0).",
     )
     p.add_argument("--host", default="127.0.0.1", help="address to listen on (default 127.0.0.1)")
@@ -85,9 +85,9 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         choices=PROTOS,
         default=PROTO,
-        help="protocol version: 8 (firmware 0.12.0, default), 7 (firmware 0.11.0), 6 "
-        "(firmware 0.8.0), 5 (firmware 0.7.0), 4 (firmware 0.6.1), 3 (firmware "
-        "0.5.0) or 2 (firmware 0.4.0)",
+        help="protocol version: 9 (firmware 0.13.0, default), 8 (firmware 0.12.0), 7 "
+        "(firmware 0.11.0), 6 (firmware 0.8.0), 5 (firmware 0.7.0), 4 (firmware 0.6.1), 3 "
+        "(firmware 0.5.0) or 2 (firmware 0.4.0)",
     )
     p.add_argument(
         "--reset-on-connect",
@@ -156,13 +156,13 @@ def build_parser() -> argparse.ArgumentParser:
         default=(),
         metavar="PART[,PART]",
         help="the hello record reports a start failure of these parts, for example radar,mic "
-        "(protocol 7 and 8; the parts still operate)",
+        "(protocol 7 to 9; the parts still operate)",
     )
     g.add_argument(
         "--reset-reason",
         choices=RESET_REASONS,
         default="power_on",
-        help="the reset reason in the hello record (protocol 7 and 8, default power_on)",
+        help="the reset reason in the hello record (protocol 7 to 9, default power_on)",
     )
     silent = g.add_mutually_exclusive_group()
     silent.add_argument(
@@ -206,7 +206,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.silent_for is not None and not args.silent and args.silent_after is None:
         parser.error("--silent-for needs --silent or --silent-after")
     if args.proto < 7 and (args.health_fail or args.reset_reason != "power_on"):
-        parser.error("--health-fail and --reset-reason need --proto 7 or 8")
+        parser.error("--health-fail and --reset-reason need --proto 7, 8 or 9")
     if args.replay is not None:
         replay = ReplayServer(args.replay, args.host, args.port, speed=args.speed)
         replay.start()
