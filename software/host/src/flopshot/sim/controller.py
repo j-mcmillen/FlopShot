@@ -1,4 +1,4 @@
-"""The simulated controller: a model of firmware 0.9.0 (protocol version 7), of firmware 0.8.0
+"""The simulated controller: a model of firmware 0.11.0 (protocol version 7), of firmware 0.8.0
 (protocol version 6) with ``proto=6``, of firmware 0.7.0 (protocol version 5) with
 ``proto=5``, of firmware 0.6.1 (protocol version 4) with ``proto=4``, of firmware 0.5.0
 (protocol version 3) with ``proto=3``, or of firmware 0.4.0 (protocol version 2) with
@@ -46,6 +46,9 @@ older protocols do not know the command and do not have its settings and records
 Protocol 7 (firmware 0.9.0, issue #429, controller link section 12) adds the health to
 ``hello``: ``reset`` and ``failed``. The attributes ``reset_reason`` and ``health_failed`` give
 the values. They change only the record: a part in ``health_failed`` still operates here.
+Firmware 0.11.0 (issue #413, section 12.4) keeps protocol 7 and adds the six settings of the
+radar club detector. They change only in IDLE. The simulator keeps the values only: its detector
+values are always those of detection v0, and its shots do not depend on the detector.
 
 The test methods (``inject_shot``, ``inject_swing``, ``inject_fault``, ``restart``,
 ``test_ready``), the hooks ``on_camera_trigger``, ``on_watch_frame``, ``on_cal_frame``,
@@ -119,7 +122,7 @@ from flopshot.sim.records import (
 if TYPE_CHECKING:
     from flopshot.sim.play import SessionPlayer
 
-FW_VERSION = "0.9.0-sim"
+FW_VERSION = "0.11.0-sim"
 PROTO = 7
 #: The firmware version of the protocol 6 simulator (``proto=6``: firmware 0.8.0).
 FW_VERSION_6 = "0.8.0-sim"
@@ -186,10 +189,12 @@ DUMP_OVERWRITTEN = "New radar data overwrote data that the firmware did not send
 EVENT_RING = 64
 #: The limits of the lists of the ``dump`` and ``dump_gated`` records (link_fmt.h): with more
 #: events in the window, the firmware sends the newest. ``DUMP_IGNORED_MAX`` is the value of
-#: firmware 0.8.0; firmware 0.7.0 and 0.6.1 have ``DUMP_IGNORED_MAX_4``, firmware 0.5.0 and 0.4.0
-#: have ``DUMP_IGNORED_MAX_OLD`` (controller link 7.6).
+#: firmware 0.11.0; firmware 0.9.0 and 0.8.0 have ``DUMP_IGNORED_MAX_6``, firmware 0.7.0 and 0.6.1
+#: have ``DUMP_IGNORED_MAX_4``, firmware 0.5.0 and 0.4.0 have ``DUMP_IGNORED_MAX_OLD``
+#: (controller link 7.6).
 DUMP_MIC_MAX = 64
-DUMP_IGNORED_MAX = 28
+DUMP_IGNORED_MAX = 24
+DUMP_IGNORED_MAX_6 = 28  # protocol 6
 DUMP_IGNORED_MAX_4 = 30  # protocol 4 and 5
 DUMP_IGNORED_MAX_OLD = 32
 DUMP_SHOTS_MAX = 24
@@ -249,6 +254,7 @@ TRIG_OK = "Manual trigger."
 SET_APPLIES = "The value applies from the next shot."
 SET_APPLIES_WATCH = "The value applies from the next arm."
 SET_APPLIES_CAL = "The value applies from the next command 'calframes'."
+SET_APPLIES_RADAR = "The value applies now. The radar detector started again."
 
 REASON_STOP = "The command 'stop' was given."
 #: Firmware shot.c (task loop): the reason after a ``stop`` during a shot.
@@ -345,9 +351,10 @@ class SimController:
         ``cameras`` only): the controller time of its camera trigger, its index from 0 and
         the number of the command (the fields ``frame`` and ``cal`` of the record).
 
-        ``proto``: 7 (firmware 0.9.0, the default), 6 (firmware 0.8.0: no ``reset`` and no
-        ``failed`` in ``hello``), 5 (firmware 0.7.0: also no ``calframes``, no
-        settings of the calibration flashes), 4 (firmware 0.6.1: also no
+        ``proto``: 7 (firmware 0.11.0, the default), 6 (firmware 0.8.0: no ``reset`` and no
+        ``failed`` in ``hello``, no settings of the radar detector), 5
+        (firmware 0.7.0: also no ``calframes``, no settings of the calibration flashes), 4
+        (firmware 0.6.1: also no
         ``ready extend``), 3 (firmware 0.5.0: also no ``mic_blank_after_us``, no
         ``mic_blank_us`` fields) or 2 (firmware 0.4.0: also no watch settings, no ``ball``
         commands, no new fields).
@@ -1447,15 +1454,16 @@ class SimController:
     def _cmd_set(self, args: list[str]) -> _Result:
         if len(args) != 2:
             return _Result(False, "Refused: Use: set <name> <value>.")
-        watch = args[0] in cfg.WATCH_NAMES and args[0] in self.settings
-        if watch and self.armed:
-            return _Result(False, cfg.WATCH_IDLE_ONLY)
-        if watch and self.seq != "idle":
+        idle_only = args[0] in cfg.WATCH_NAMES | cfg.RADAR_NAMES and args[0] in self.settings
+        refusal = cfg.RADAR_IDLE_ONLY if args[0] in cfg.RADAR_NAMES else cfg.WATCH_IDLE_ONLY
+        if idle_only and self.armed:
+            return _Result(False, refusal)
+        if idle_only and self.seq != "idle":
             # Firmware settings.c settings_set: the strobe is disarmed (stop, disarm, a fault or
             # the end of the arm time) and the sequencer is not IDLE yet: wait for IDLE.
             def later() -> _Result:
                 if self.seq != "idle" or self.armed:
-                    return _Result(False, cfg.WATCH_IDLE_ONLY)
+                    return _Result(False, refusal)
                 return self._apply_set(args)
 
             return _Result(True, "", then=later, wait_s=SET_IDLE_WAIT_S, until_idle=True)
@@ -1469,6 +1477,8 @@ class SimController:
         applies = SET_APPLIES
         if args[0] in cfg.WATCH_NAMES:
             applies = SET_APPLIES_WATCH
+        elif args[0] in cfg.RADAR_NAMES:
+            applies = SET_APPLIES_RADAR
         elif args[0] in cfg.CAL_NAMES:
             applies = SET_APPLIES_CAL
         return _Result(True, f"{self._setting_line(args[0])}\n{applies}")
@@ -1733,7 +1743,9 @@ class SimController:
             return gen != self._boot_gen or self._stop.is_set()
 
         max_ignored = DUMP_IGNORED_MAX
-        if self.proto < 6:
+        if self.proto == 6:
+            max_ignored = DUMP_IGNORED_MAX_6
+        elif self.proto < 6:
             max_ignored = DUMP_IGNORED_MAX_4 if self.proto >= 4 else DUMP_IGNORED_MAX_OLD
 
         def in_window(t: int) -> bool:

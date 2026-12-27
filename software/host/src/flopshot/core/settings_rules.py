@@ -9,8 +9,9 @@ A value must obey two types of rules:
 
 - its own range, as ``get`` gives it (controller link 7.3);
 - the rules that use more than one setting: the flash sequence (period, count and width), the
-  sequence of the calibration flashes (the same rule, controller link 11.1) and the rate of
-  the watch flashes. ``flopshot.sim.settings`` has these rules, and a test compares
+  sequence of the calibration flashes (the same rule, controller link 11.1), the rate of the
+  watch flashes and the speed band of the radar detector (controller link 12.4).
+  ``flopshot.sim.settings`` has these rules, and a test compares
   that module with the source of the firmware (tests/test_sim_firmware_agree.py). The firmware
   examines them at EACH ``set``. For this reason the order of the commands is important:
   ``next_setting`` selects an order in which each step obeys the rules.
@@ -23,7 +24,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from flopshot.sim.settings import check_flash_pattern, check_watch_rate
+from flopshot.sim.settings import check_flash_pattern, check_radar_band, check_watch_rate
 
 SettingValue = int | float | str
 
@@ -35,12 +36,14 @@ NO_RANGE_TEXT = "the controller gives no range for it"
 FLASH_RULE = ("flash_count", "flash_width_us", "flash_period_us")
 CAL_RULE = ("cal_flash_count", "cal_flash_width_us", "cal_flash_period_us")
 WATCH_RULE = ("watch_hz", "watch_flash_div")
+BAND_RULE = ("radar_min_hz", "radar_max_hz")
 #: Each rule with its check. The firmware uses the same check for the flashes of a shot and for
 #: the calibration flashes (``settings_check`` in settings_logic.c).
 RULES: tuple[tuple[tuple[str, ...], Callable[..., None]], ...] = (
     (FLASH_RULE, check_flash_pattern),
     (CAL_RULE, check_flash_pattern),
     (WATCH_RULE, check_watch_rate),
+    (BAND_RULE, check_radar_band),
 )
 
 

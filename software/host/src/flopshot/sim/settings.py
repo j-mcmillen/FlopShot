@@ -11,7 +11,8 @@ not have them. Protocol 4 (firmware 0.6.0, issue #162) adds ``mic_blank_after_us
 ``mic_blank_after_us`` 0. The simulators of protocol 3 and 2 keep the flash pattern of their
 firmware (3 flashes, 1500 us apart: ``OLD_PATTERN``). Protocol 5 (firmware 0.7.0) has the
 settings of protocol 4. Protocol 6 (firmware 0.8.0, issue #132, section 11) adds the three
-settings of the calibration flashes (``CAL_SPECS``).
+settings of the calibration flashes (``CAL_SPECS``). Firmware 0.11.0 (protocol 7, issue #413,
+section 12.4) adds the six settings of the radar club detector (``RADAR_SPECS``).
 """
 
 from __future__ import annotations
@@ -46,12 +47,24 @@ BAD_WATCH_RATE = (
 )
 
 
+BAD_BAND = "radar_max_hz must be radar_min_hz plus 200 Hz or more."
+
+
 def parse_u32(text: str, low: int, high: int) -> int | None:
     """A whole number as the firmware reads it (``settings_parse_u32``): the digits 0 to 9
     only, no sign, 9 characters or less, in the range. Else None."""
     if not 0 < len(text) <= MAX_U32_TEXT or not _DIGITS.issuperset(text):
         return None
     value = int(text)
+    return value if low <= value <= high else None
+
+
+def parse_i32(text: str, low: int, high: int) -> int | None:
+    """As ``parse_u32``, with one optional ``-`` before the digits (``settings_parse_i32``)."""
+    digits = parse_u32(text.removeprefix("-"), 0, 999_999_999)
+    if digits is None:
+        return None
+    value = -digits if text.startswith("-") else digits
     return value if low <= value <= high else None
 
 
@@ -98,7 +111,7 @@ class SettingSpec:
         assert self.limits is not None
         lo, hi = self.limits
         if self.kind is int:
-            whole = parse_u32(text, int(lo), int(hi))
+            whole = (parse_i32 if lo < 0 else parse_u32)(text, int(lo), int(hi))
             if whole is None:
                 raise ValueError(NOT_WHOLE)
             return whole
@@ -272,15 +285,70 @@ CAL_SPECS: tuple[SettingSpec, ...] = (
     ),
 )
 CAL_NAMES = tuple(s.name for s in CAL_SPECS)
+#: Firmware 0.11.0 (protocol 7, issue #413): the club detector of the radar. The simulator only
+#: keeps the values: its detector values and its shots do not depend on them.
+RADAR_SPECS: tuple[SettingSpec, ...] = (
+    SettingSpec(
+        "radar_detector",
+        1,
+        int,
+        (0, 1),
+        help="club detector: 0: v0 (block power), 1: v1 (speed band and direction)",
+    ),
+    SettingSpec(
+        "radar_min_hz",
+        1500,
+        int,
+        (200, 5000),
+        unit="Hz",
+        help="v1: low limit of the speed band; 161 Hz is 1 m/s (first value)",
+    ),
+    SettingSpec(
+        "radar_max_hz",
+        10_000,
+        int,
+        (1000, 23_800),
+        unit="Hz",
+        help="v1: high limit of the speed band; at least radar_min_hz + 200 Hz (first value)",
+    ),
+    SettingSpec(
+        "radar_dir_ratio",
+        2.0,
+        float,
+        (0.0, 100.0),
+        help="v1: approaching power / receding power (first value)",
+    ),
+    SettingSpec(
+        "radar_direction",
+        -1,
+        int,
+        (-1, 1),
+        help="v1: sign of the frequency of a club that comes nearer; 0: the two sides",
+    ),
+    SettingSpec(
+        "radar_track_hz",
+        0,
+        int,
+        (0, 10_000),
+        unit="Hz",
+        help="v1: largest step of the peak between two blocks; 0: off",
+    ),
+)
+RADAR_NAMES = frozenset(s.name for s in RADAR_SPECS)
+#: The smallest speed band (settings.h ``RADAR_BAND_MIN_HZ``).
+MIN_BAND_HZ = 200
 #: The latest protocol version (``controller.PROTO``).
 LATEST = 7
 #: Rule R11 with slack (contract section 7): watch_flash_div x period_us must be 101000 us or
 #: more (period_us = 1000000 / watch_hz, an integer). Exactly 10 flashes each second is refused.
 MIN_FLASH_SPACING_US = 101_000
 WATCH_IDLE_ONLY = "Refused: change the watch settings while the strobe is disarmed."
+RADAR_IDLE_ONLY = "Refused: change the radar detector settings while the strobe is disarmed."
 
 
 def specs(proto: int = LATEST) -> tuple[SettingSpec, ...]:
+    if proto >= 7:
+        return SPECS + WATCH_SPECS + MIC_BLANK_SPECS + CAL_SPECS + RADAR_SPECS
     if proto >= 6:
         return SPECS + WATCH_SPECS + MIC_BLANK_SPECS + CAL_SPECS
     if proto >= 4:
@@ -328,6 +396,12 @@ def check_watch_rate(watch_hz: int, flash_div: int) -> None:
         raise ValueError(BAD_WATCH_RATE)
 
 
+def check_radar_band(min_hz: int, max_hz: int) -> None:
+    """The speed band of detector v1 has 200 Hz or more (``settings_check``)."""
+    if max_hz < min_hz + MIN_BAND_HZ:
+        raise ValueError(BAD_BAND)
+
+
 def apply_setting(settings: dict[str, Any], name: str, text: str) -> int | float | str:
     """Change one setting in ``settings``. Raises ValueError with the refusal of the
     firmware (``settings_apply``).
@@ -342,6 +416,8 @@ def apply_setting(settings: dict[str, Any], name: str, text: str) -> int | float
     trial[name] = value
     if "watch_hz" in trial:
         check_watch_rate(int(trial["watch_hz"]), int(trial["watch_flash_div"]))
+    if "radar_min_hz" in trial:
+        check_radar_band(trial["radar_min_hz"], trial["radar_max_hz"])
     check_flash_pattern(trial["flash_count"], trial["flash_width_us"], trial["flash_period_us"])
     if "cal_flash_count" in trial:
         check_flash_pattern(*(trial[n] for n in CAL_NAMES))
