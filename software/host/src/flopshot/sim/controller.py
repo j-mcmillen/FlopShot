@@ -208,9 +208,9 @@ DUMP_OVERWRITTEN = "New radar data overwrote data that the firmware did not send
 EVENT_RING = 64
 #: The limits of the lists of the ``dump`` and ``dump_gated`` records (link_fmt.h): with more
 #: events in the window, the firmware sends the newest. ``DUMP_IGNORED_MAX`` is the value of
-#: firmware 0.12.0 and 0.11.0; firmware 0.8.0 to 0.10.0 have ``DUMP_IGNORED_MAX_6``, firmware 0.7.0 and 0.6.1
-#: have ``DUMP_IGNORED_MAX_4``, firmware 0.5.0 and 0.4.0 have ``DUMP_IGNORED_MAX_OLD``
-#: (controller link 7.6).
+#: firmware 0.12.0 and 0.11.0; firmware 0.8.0 to 0.10.0 have ``DUMP_IGNORED_MAX_6``, firmware
+#: 0.7.0 and 0.6.1 have ``DUMP_IGNORED_MAX_4``, firmware 0.5.0 and 0.4.0 have
+#: ``DUMP_IGNORED_MAX_OLD`` (controller link 7.6).
 DUMP_MIC_MAX = 64
 DUMP_IGNORED_MAX = 24
 DUMP_IGNORED_MAX_6 = 28  # protocol 6
