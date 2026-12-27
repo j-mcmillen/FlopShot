@@ -283,5 +283,5 @@ These numbers do not show that the target of no detection in 20 of 20 other move
 
 - There is no radar data of a full swing, of a different club or of a different person. The thresholds from such swings are a later task.
 - The test with 20 movements that are not a swing was not done.
-- The time of a step of v1 on the ESP32-S3 is not measured. The command `radar` of firmware 0.11.0 shows it.
+- The time of a step of v1 on the ESP32-S3 was measured one time, with one board ([the firmware README](../firmware/README.md), section "The club detector").
 - The recorded swings are not a bench set in the repository, and the C code did not replay them.

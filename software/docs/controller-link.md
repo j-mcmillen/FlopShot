@@ -538,7 +538,7 @@ History (section 7.5):
 
 - The firmware records no microphone events in the first 5 s after start-up.
 - The list of ignored triggers does not have the command `trig`. The firmware counts an ignored `trig` in `ignored_triggers` only.
-- The detector value of a 5 ms block is 0 until the noise floor exists (the first block after the start or a restart of the radar clocks).
+- The detector value of a 5 ms block is 0 until the noise floor exists (the first block after the start or a restart of the radar clocks). Firmware 0.11.0 with detector v1: the first 20 blocks that the firmware does not ignore (section 12.4).
 
 Dump (section 7.6):
 
@@ -1182,10 +1182,12 @@ Firmware 0.11.0 keeps protocol version 7: `hello` has `fw` `"0.11.0"` and `proto
 - `radar_direction` is the first setting with a negative value. The value and the low limit in `ranges` are JSON integers with a `-`. `set` accepts one `-` before the digits, and no `+`.
 - The six settings change only while the sequencer is IDLE and the strobe is disarmed. The text of the refusal is `change the radar detector settings while the strobe is disarmed.` After `stop`, a `set` waits up to 2.5 s for IDLE, as for the watch settings (section 8.1). Thus the `ack` can be late by the same time.
 - `radar_max_hz` must be `radar_min_hz` plus 200 Hz or more. The firmware examines the rule at each `set` with the current value of the other setting: the sequence of the two commands is important.
-- A changed value starts the detector again. v1 gives no detection for the first 20 blocks (100 ms) after that.
+- A changed value that the selected detector uses starts the detector again. A `set` to the present value, or a change of a setting of v1 while `radar_detector` is 0, does not. v1 gives no detection for the first 20 blocks (100 ms) after a start.
+- Known limit: with the default settings, a radar start gives no images of the ball, and usually no microphone time. The flashes come immediately after the detection and end after approximately 12.5 ms, and the firmware waits only 50 ms (`mic_wait_ms`) for the microphone. The measured times from the detection to the first microphone edge are 47 ms to 106 ms (issue #413). The edge then comes during the shot or its lock-out, so the microphone cannot start a second shot. Until issue #504 is done, use the microphone start (`radar_enable` 0), or set `camera_delay_us` (it applies only with `camera_sync` `delay`), the `flash_...` settings and `mic_wait_ms` for a radar start.
+- Known limit: the first 20 blocks (100 ms) that the firmware does not ignore after a start of v1 make its noise floor, with no check of their power. A strong movement in this time makes v1 insensitive: in a computer test, the first detection came 1 s to 6 s later. A changed setting of the detector, `radar restart` and the end of the 5 s after the start of the radar clocks can cause this. Do not move in front of the radar at these times.
 - `radar_threshold` and `radar_blocks` apply to the two detectors, and they change at any time as before.
 - The values of `shot_det` and `dump_det` are the values of the selected detector. A block that the firmware ignores (a flash, the first 5 s after the start-up) has the value 0. Before 0.11.0 it had the value of v0.
-- The `settings` objects have the six settings at the end. The list `ignored` of the `dump` record has a maximum of 24 entries (0.8.0 and 0.9.0: 28), so that the line has less than 4000 characters.
+- The `settings` objects have the six settings at the end. The list `ignored` of the `dump` record has a maximum of 24 entries (0.8.0 to 0.10.0: 28), so that the line has less than 4000 characters.
 - Worst lines with the line end (host test): `dump` 3968 characters, `shot` 3726, `ack` of `get` 1945.
 - The simulated controller has the six settings (`fw` `"0.11.0-sim"`). It keeps the values only: its detector values and its shots do not depend on them.
-- The step time of v1 on the board is not measured. The command `radar` shows it.
+- The command `radar` shows the step time of the detector. [The firmware README](../firmware/README.md), section "The club detector", has the first measurement.

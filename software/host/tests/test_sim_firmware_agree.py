@@ -614,7 +614,7 @@ def _changed(file: str, old: str, new: str) -> FirmwareSource:
          "FW_VERSION"),
         # Issue #429: the lines of 'get' and 'set'.
         ("settings_logic.c", '"flashes per shot"', '"flashes for one shot"', "setting flash_count"),
-        ("settings_logic.c", '"block power / noise floor (first value)"', '"block power"',
+        ("settings_logic.c", '"power / noise floor; v0: the block, ', '"power; v0: the block, ',
          "setting radar_threshold"),
     ],
 )  # fmt: skip

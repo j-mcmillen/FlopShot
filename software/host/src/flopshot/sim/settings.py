@@ -186,7 +186,11 @@ SPECS: tuple[SettingSpec, ...] = (
     ),
     SettingSpec("radar_enable", 1, int, (0, 1), help="1: the radar detection starts a shot"),
     SettingSpec(
-        "radar_threshold", 6.0, float, (1.5, 1000.0), help="block power / noise floor (first value)"
+        "radar_threshold",
+        6.0,
+        float,
+        (1.5, 1000.0),
+        help="power / noise floor; v0: the block, v1: approaching side of the band (first value)",
     ),
     SettingSpec(
         "radar_blocks",

@@ -196,7 +196,7 @@ DUMP_OVERWRITTEN = "New radar data overwrote data that the firmware did not send
 EVENT_RING = 64
 #: The limits of the lists of the ``dump`` and ``dump_gated`` records (link_fmt.h): with more
 #: events in the window, the firmware sends the newest. ``DUMP_IGNORED_MAX`` is the value of
-#: firmware 0.11.0; firmware 0.9.0 and 0.8.0 have ``DUMP_IGNORED_MAX_6``, firmware 0.7.0 and 0.6.1
+#: firmware 0.11.0; firmware 0.8.0 to 0.10.0 have ``DUMP_IGNORED_MAX_6``, firmware 0.7.0 and 0.6.1
 #: have ``DUMP_IGNORED_MAX_4``, firmware 0.5.0 and 0.4.0 have ``DUMP_IGNORED_MAX_OLD``
 #: (controller link 7.6).
 DUMP_MIC_MAX = 64
@@ -261,7 +261,10 @@ TRIG_OK = "Manual trigger."
 SET_APPLIES = "The value applies from the next shot."
 SET_APPLIES_WATCH = "The value applies from the next arm."
 SET_APPLIES_CAL = "The value applies from the next command 'calframes'."
-SET_APPLIES_RADAR = "The value applies now. The radar detector started again."
+SET_APPLIES_RADAR = (
+    "The value applies now. The radar detector starts again if it uses this value and the value "
+    "changed."
+)
 
 REASON_STOP = "The command 'stop' was given."
 #: Firmware shot.c (task loop): the reason after a ``stop`` during a shot.
