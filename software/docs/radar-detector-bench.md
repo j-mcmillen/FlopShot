@@ -267,3 +267,88 @@ The defaults of each detector, 800 swing runs and 101 cases that are not a swing
 
 - No detector ran on a board, and there is no radar data of a real swing. The thresholds from real swings are a later task.
 - The firmware has no setting that selects v1, and `main/CMakeLists.txt` does not have `radar_detector.c` and `radar_det_v1.c`. When they are added, add the two files at the same time.
+
+## 10. The club speed after a detection
+
+Issue #286. The files `software/firmware/main/radar_speed.h` and `radar_speed.c` are pure code. **The firmware does not call them at this time.** All values are first values.
+
+### 10.1 Method
+
+- Input: the power spectrum `P` and the noise floor `F` of each 5 ms block after the detection, as detector v1 makes them (256 bins of 187.5 Hz), and the direction. -1 is the measured case of the rev N board: a club that comes nearer gives a negative frequency of `Q + jI`.
+- Window: the blocks that are complete between 10 ms and 30 ms after the detection (4 blocks). The time of the detection is the end of the block that completes it.
+- Speed: the mean of the speed over the bins from 4 m/s to 60 m/s of the approaching side, weighted with `P - F`. 161 Hz is 1 m/s along the line of sight. The bins in the band have their centres from 4.7 m/s to 59.4 m/s.
+- No value: fewer than 2 blocks that are not blanked, power of 3 times the floor or less, a direction of 0, or a window that is not complete.
+- Time from the detection to the impact: `t_ms = 7 + 676 / speed`. No value for a speed out of 4 m/s to 60 m/s, or for a time out of 30 ms to 180 ms. The speed is known 30 ms after the detection, thus a shorter time is in the past. **A speed of more than 29.4 m/s thus gives no time.**
+
+The table of the flash periods is for the speed of the club **at the impact**:
+
+| Club speed at the impact | Ball flashes | Club period |
+| --- | --- | --- |
+| Below 12 m/s | 8, 8500 us apart | 5000 us |
+| 12 m/s to 25 m/s | 7, 4400 us apart | 3500 us |
+| 25 m/s to 60 m/s | 8, 1750 us apart (today) | 1750 us |
+
+The ball columns are `opt1-t3x4` of the [flash pattern study](vision-flash-pattern-study.md) (synthetic images). No study gives the club periods: the bench of 27 December 2026 used 3500 us, and with this table the club moves 88 mm or less between two flashes up to 50 m/s. With no speed, or with a count or a width that does not obey the strobe limits, the function gives no row: the caller uses its settings, never the slowest row.
+
+### 10.2 Result on 19 recorded ball hits
+
+The data: missed-shot dumps of the rev N board, 27 December 2026, one person, short swings. The recordings are not in the repository. Detector v1 with threshold 6, 3 blocks, `min_hz` 1500, `direction` -1; the first detection of each dump.
+
+**The numbers come from a copy of the C code in Python** (`software/firmware/test/radar_speed_replay.py`), because the computer with the recordings has no C compiler. A host test compares the C code with values of the copy on synthetic data: the speed, and the first detection of v1 with its value.
+
+"Real" is the time from the detection to the first microphone edge. This is not an exact impact time. "Error" is the predicted time minus the real time, with a = 7 and b = 676. "Leave one out" uses a and b from the other 18 hits.
+
+| Hit | Detection in the dump (ms) | Speed (m/s) | Predicted (ms) | Real (ms) | Error (ms) | Leave one out (ms) |
+| --- | --- | --- | --- | --- | --- | --- |
+| wedge_1 | 1900 | 9.8 | 75.8 | 86.5 | -10.7 | -8.5 |
+| six_1 | 2020 | 12.7 | 60.0 | 57.4 | +2.7 | +4.1 |
+| six_2 | 1955 | 9.3 | 79.5 | 75.2 | +4.2 | +9.5 |
+| six_3 | 2025 | 12.7 | 60.4 | 65.6 | -5.2 | -4.2 |
+| six_4 | 1990 | 12.8 | 59.8 | 64.0 | -4.2 | -3.2 |
+| six_5 | 2005 | 13.0 | 58.9 | 64.6 | -5.7 | -5.0 |
+| rad_4 | 2605 | 9.3 | 80.0 | 86.9 | -6.9 | -3.8 |
+| rad_5 | 2705 | 11.7 | 64.8 | 63.8 | +1.0 | +2.9 |
+| rad_6 | 1875 | 13.2 | 58.0 | 59.1 | -1.1 | -0.2 |
+| rad_7 | 1895 | 12.7 | 60.2 | 58.0 | +2.3 | +3.7 |
+| rad_8 | 1870 | 14.2 | 54.7 | 54.9 | -0.2 | +0.3 |
+| rad_9 | 1920 | 13.0 | 59.1 | 60.5 | -1.4 | -0.3 |
+| neg_3 | 1990 | 13.2 | 58.1 | 57.2 | +0.9 | +1.9 |
+| neg_4 | 1915 | 12.8 | 59.6 | 63.5 | -3.9 | -3.0 |
+| neg_5 | 1985 | 13.2 | 58.0 | 55.9 | +2.1 | +3.2 |
+| neg_6 | 1980 | 12.9 | 59.5 | 52.9 | +6.6 | +8.2 |
+| neg_7 | 1970 | 7.7 | 95.4 | 101.3 | -5.9 | -0.4 |
+| neg_8 | 1975 | 14.4 | 54.0 | 58.9 | -4.9 | -5.0 |
+| neg_9 | 1975 | 12.7 | 60.1 | 61.9 | -1.8 | -0.7 |
+
+| Error | 1 block phase (19 rows) | 8 block phases (152 rows) |
+| --- | --- | --- |
+| a = 7, b = 676: rms / largest | 4.6 ms / 10.7 ms | 5.7 ms / 17.2 ms |
+| Leave one hit out: rms / largest | 4.5 ms / 9.5 ms | 5.2 ms / 20.7 ms |
+| Leave one hit out: more than 10 ms | 0 of 19 | 9 of 152 |
+| No model, the mean time: rms / largest | 12.5 ms / 35.6 ms | 13.6 ms / 39.7 ms |
+
+The correlation of the speed with the real time is -0.93. **Use the column with 8 block phases.** The block phase (the sample at which the first block starts) is random on the board, and the phase of the first column is a good one. The 8 phases of one hit are not independent: the sample is 19 hits. With another phase the first detection of one hit came 24 ms earlier, and its error was 21 ms.
+
+### 10.3 Comparison of methods
+
+- **The noise floor.** On the 19 hits the subtraction changes nothing (leave-one-out rms 4.5 ms and 5.2 ms with it and without it): the power in the window was 115 to 840 times the floor. The subtraction is for a weak signal. Host test with synthetic noise, a peak at 10.5 m/s and a total power of approximately 5 times the floor, 200 cases: mean 10.48 m/s with the subtraction, 14.65 m/s without it.
+- **The window.** Leave-one-out rms with 1 phase / mean of the rms of 8 phases, a and b made again for each window:
+
+| Window after the detection | 1 phase (ms) | 8 phases (ms) |
+| --- | --- | --- |
+| 0 to 20 ms | 10.1 | 10.0 |
+| 5 to 25 ms | 6.8 | 7.0 |
+| **10 to 30 ms** | 4.5 | 5.4 |
+| 15 to 30 ms | 4.8 | 6.0 |
+| 20 to 40 ms | 6.0 | 7.0 |
+| 0 to 30 ms | 5.0 | 5.6 |
+
+**The window was selected on the same 19 hits that measure it.** The main session compared several windows and selected the best one, and this comparison also uses the same data. A new data set can give a larger error.
+
+### 10.4 Limits
+
+- One person, one club, one position of the radar, one very slow swing (7.7 m/s) and no full swing. The other speeds are 9.3 m/s to 14.4 m/s. Out of this range the time model is an extrapolation.
+- **The value is not the club speed at the impact.** In the recordings the radar speed increases to 10 m/s to 15 m/s and then decreases before the impact, although the bench measured balls of up to 25 m/s to 29 m/s (rough values, #286). A probable cause is the angle between the path of the club and the line of sight of the radar. This was not measured. Thus the radar speed must not go directly into the table of 10.1: it would select a step that is too slow. A relation between the two speeds is necessary first.
+- The noise floor and the detection of v1 must come from the same blocks. The firmware needs a function that gives `P` and `F` of the last block of v1. It does not exist at this time.
+- A flash in the window blanks its blocks. Thus the first club flash must come 30 ms or more after the detection, or the value has fewer blocks. In the recordings the first flash was after the window for the detection of the first column.
+- Nobody ran this code on a controller, and its time there is not measured.

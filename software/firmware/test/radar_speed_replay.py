@@ -266,8 +266,8 @@ def main():
     if args.phases > 1:
         print("(only the rows with a leave-one-out error of more than 12 ms)")
     b, a = np.polyfit(1.0 / speed, lead, 1)
-    print(f"rows {len(rows)}, hits {len(set(hit))}; speed {speed.min():.1f} to {speed.max():.1f} m/s; "
-          f"correlation {np.corrcoef(speed, lead)[0, 1]:.2f}; fit on all rows: a {a:.1f}, b {b:.0f}")
+    print(f"rows {len(rows)}, hits {len(set(hit))}; speed {speed.min():.1f} to {speed.max():.1f} m/s")
+    print(f"correlation {np.corrcoef(speed, lead)[0, 1]:.2f}; fit on all rows: a {a:.1f}, b {b:.0f}")
     mean = lead - lead.mean()
     for name, e in (("a 7, b 676", fixed), ("leave one hit out", err), ("no model (mean)", mean)):
         e = e[~np.isnan(e)]
