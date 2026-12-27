@@ -1922,7 +1922,7 @@ static int cmd_radar(int argc, char **argv)
     cmd_printf("Detector step        %u us longest, %u us mean, %u steps (one block is %d us)\n",
                (unsigned)st.step.max_us, (unsigned)radar_step_time_mean(&st.step), (unsigned)st.step.steps,
                RADAR_BLOCK_US);
-    cmd_printf("Reader stack         %u bytes never used\n", (unsigned)st.stack_free);
+    cmd_printf("Reader stack         %u bytes never used\n", (unsigned)radar_stack_free());
     cmd_printf("Detections           %u (detector %s)\n", (unsigned)st.detections, st.detect_armed ? "armed" : "not armed");
     cmd_printf("Blocks               %u received, %u dropped, %u read errors\n",
            (unsigned)st.blocks, (unsigned)st.dropped, (unsigned)st.read_errors);

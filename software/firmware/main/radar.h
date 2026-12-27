@@ -57,7 +57,6 @@ typedef struct {
     float det_value;          /* its value for the last block (radar_det_result_t) */
     float det_freq_hz;        /* its frequency for the last block, with the sign; 0: none */
     radar_step_time_t step;   /* the time of its steps, from its last start */
-    uint32_t stack_free;      /* bytes of the stack of the reader task that were never used */
     uint32_t detections;      /* since start-up, armed or not */
     uint32_t blocks;          /* blocks received */
     uint32_t dropped;         /* DMA buffers lost (the reader was late) */
@@ -87,6 +86,10 @@ int64_t radar_detection_us(void);
 const char *radar_restart(void);
 
 void radar_get_stats(radar_stats_t *st);
+
+/* 0.11.0: bytes of the stack of the reader task that were never used, 0 if the task does not run. It scans the stack
+ * and is slow: only for the command 'radar'. */
+uint32_t radar_stack_free(void);
 
 /* End time of the newest block, INT64_MIN if none. */
 int64_t radar_newest_end_us(void);
