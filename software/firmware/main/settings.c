@@ -42,9 +42,9 @@ void settings_get(settings_t *out)
 
 const char *settings_set(const char *name, const char *value)
 {
-    /* 0.5.0, section 8.1: the watch settings (0.11.0: also the radar detector settings) only in IDLE with the strobe disarmed. The console is the only task
-     * that starts an arm ('ready', 'arm'), and it also runs this function, so the state cannot change between the
-     * check and the store. */
+    /* 0.5.0, section 8.1: the watch settings (0.11.0: also the radar detector settings) only in IDLE with
+     * the strobe disarmed. The console is the only task that starts an arm ('ready', 'arm'), and it also runs this
+     * function, so the state cannot change between the check and the store. */
     bool idle = shot_is_idle();
     bool armed = strobe_is_armed();
     if (settings_check_when(name, idle, armed) != NULL && !armed) {
