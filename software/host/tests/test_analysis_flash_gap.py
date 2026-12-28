@@ -16,7 +16,7 @@ from stream_split import split_record
 
 from flopshot.analysis import analyse_record, record_input
 from flopshot.analysis import frames as fr
-from flopshot.analysis.associate import associate
+from flopshot.analysis.associate import _same_ball_range, associate
 from flopshot.analysis.detect import ClassicDetector
 from flopshot.analysis.quality import FLAG_NAMES, NOT_EXPOSED_FLAG
 from flopshot.analysis.result import to_json
@@ -149,6 +149,17 @@ def test_a_lost_flash_after_the_ball_at_rest_leaves_the_count_open() -> None:
     assert both.flashes_at_rest_range == (2, 3)
 
 
+def test_a_lost_flash_in_the_frame_of_the_ball_at_rest() -> None:
+    """Camera A does not have flash 1, between flash 0 (at rest) and flash 2 (moving): its light
+    tells one flash, and the count of the shot is 1 or 2. Camera B tells that it is 2."""
+    shot = replace(SHOT, first_after_us=1500.0)
+    a = cut(4, 4, lost=(1,))
+    kind, wrong, result, _ = run(shot, a, cut(4, 4))
+    assert (kind, wrong) == ("correct", []) and result.flashes_at_rest_range == (2, 2)
+    _, _, both, _ = run(shot, a, a)  # the list of the flashes then does not have flash 1
+    assert both.flashes_at_rest == 1
+
+
 def test_the_club_images_get_the_flashes_of_their_frame() -> None:
     t, flashes, cal, _ = rig.truth(SHOT)
     dets, _, own = rig.split_perfect(t, cal, {"a": cut(4, 4), "b": cut(4, 4)})
@@ -202,9 +213,11 @@ class Cached(ClassicDetector):
         )
 
 
-def _shot(root: Path, distance: float, index: int) -> tuple[Any, dict[str, Any], Any, Any]:
+def _shot(
+    root: Path, distance: float, index: int, name: str = "full-irons"
+) -> tuple[Any, dict[str, Any], Any, Any]:
     (job,) = jobs(
-        sets=["full-irons"], profiles=["study"], distances=[distance], size="full", count=index + 1
+        sets=[name], profiles=["study"], distances=[distance], size="full", count=index + 1
     )
     session = read_session(write_job(job, root).folder)
     ref = session.records[index]
@@ -268,6 +281,35 @@ def test_a_divided_shot_gives_the_values_of_one_frame(shot: Any, name: str) -> N
 @pytest.mark.parametrize("a", [cut(4, 4), cut(4, 4, lost=(3,))], ids=["all", "flash-3-missing"])
 def test_the_shot_of_the_review(reviewed: Any, a: Any) -> None:
     check(reviewed, a, cut(3, 4, 1))
+
+
+def test_a_saturated_ball_at_rest_alone_in_a_frame(tmp_path: Path) -> None:
+    """One flash saturates the ball at rest of this shot, and not the moving images. The frame
+    with flash 0 alone tells the light of one flash: in the next frame, one more is at rest."""
+    data = _shot(tmp_path, 0.5, 0, "full-driver")
+    res = check(data, cut(1, 7), cut(1, 7))
+    assert res.association.at_rest["a"].obs.saturated_fraction > 0.5
+    assert res.association.flashes_at_rest_range == (2, 2) and not res.association.ambiguous
+
+
+@pytest.mark.parametrize(
+    ("now", "saturated", "want"),
+    [
+        (100.0, 0.0, (1, 1)),
+        (200.0, 0.0, (2, 2)),
+        (230.0, 0.7, (1, 1)),  # the same light
+        (252.0, 0.95, (2, None)),  # more light: the count has no upper limit
+    ],
+)
+def test_the_light_of_the_same_ball_in_two_frames(now: float, saturated: float, want: Any) -> None:
+    _, _, result, _ = run(SHOT, cut(1, 7), cut(1, 7))
+    rest = result.at_rest["a"].obs
+    level = 100.0 if saturated == 0.0 else 230.0
+    before = replace(rest, brightness=level, saturated_fraction=0.7 if saturated else 0.0)
+    after = replace(rest, brightness=now, saturated_fraction=saturated)
+    lo, hi = _same_ball_range(after, before, 1)
+    assert int(np.ceil(lo)) == want[0]
+    assert (None if hi == np.inf else int(np.floor(hi))) == want[1]
 
 
 def test_a_flash_of_one_camera_gives_a_position_of_one_camera(shot: Any) -> None:
