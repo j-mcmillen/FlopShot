@@ -101,6 +101,7 @@ Flag                             Step          Severity
                                                flag then tells that no flash number is known, not
                                                that no camera shows the ball
 ``saturated``                    exposure      warning (limits only a spin that is not measured)
+``flash_not_exposed``            exposure      warning (a flash between two frames of a stream)
 ``club_overlap``                 ball_found    warning
 ``few_ball_images``              association   fail if the flash numbers limit the values, else
                                                warning. Fail of the step "fit" (its first cause)
@@ -202,6 +203,7 @@ FLAG_RULES: Mapping[str, tuple[str, frozenset[str]]] = {
     "few_ball_images": (m.ASSOCIATION, _ALL),
     "club_overlap": (m.BALL_FOUND, _NONE),
     "saturated": (m.EXPOSURE, _NONE),
+    "flash_not_exposed": (m.EXPOSURE, _NONE),
     "fit_rejected": (m.FIT, _ALL),
     "no_session_calibration": (m.CALIBRATION, frozenset({_VLA, _HLA})),
     "unit_moved": (m.CALIBRATION, frozenset({_VLA, _HLA})),

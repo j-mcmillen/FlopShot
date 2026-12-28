@@ -7,7 +7,8 @@ Task V4-T4 (issue #86). ``analyse_record(inp, detector=None)`` runs the steps on
    flash, ``flopshot.analysis.frames``) with the detector (default: the first
    detector ``classic``). The radius range comes from the calibrations (section 11.2).
 2. Associate (section 8.2), with the hints of the input: the tee zones, the impact time of the
-   microphone and the radar ball speed. As the boxes that can hide a ball image it gets the
+   microphone and the radar ball speed, and with the flash list of each frame of a stream window
+   (``_flash_frames``, issue #515). As the boxes that can hide a ball image it gets the
    ``occluders`` of the detector (the rule of detector 1.2.0, ``_associate_input``); its club
    images are the club observations of ``club_confidence_min`` or more (``_with_club_images``).
 3. Position (section 8.3).
@@ -63,8 +64,12 @@ from typing import Any
 import numpy as np
 
 from flopshot.acoustics import SPEED_OF_SOUND_M_S
-from flopshot.analysis.associate import _club_images as club_images
-from flopshot.analysis.associate import associate, impact_from_microphone, record_flashes
+from flopshot.analysis.associate import (
+    associate,
+    club_images,
+    impact_from_microphone,
+    record_flashes,
+)
 from flopshot.analysis.calibration import (
     CalibrationProvider,
     CameraCalibration,
@@ -80,8 +85,11 @@ from flopshot.analysis.detect import ClassicDetector, DetectContext, Detector
 from flopshot.analysis.fit import fit, nominal_r_unit_fixture
 from flopshot.analysis.frames import (
     ball_record,
+    flashes_of_frames,
+    flashes_without_frame,
     frame_flash_counts,
     frame_image,
+    image_flashes,
     join_ball_frames,
 )
 from flopshot.analysis.position import camera_lenses, position
@@ -89,6 +97,7 @@ from flopshot.analysis.quality import (
     ambiguity_reasons,
     club_cause_applies,
     club_overlap_flashes,
+    examined_flags,
     flags_of,
     quality,
     rival_check,
@@ -152,7 +161,10 @@ log = logging.getLogger(__name__)
 #: 0.11.0). The other values are those of 0.12.0.
 #: 0.14.0: the frames of a stream window (issue #512, ``flopshot.analysis.frames``). A record
 #: with one frame for each camera trigger gives the results of 0.13.0.
-ANALYSIS_VERSION = "0.14.0"
+#: 0.15.0: the associate step uses the flash list of each frame of a stream window and accepts a
+#: flash that a camera did not expose; the flag ``flash_not_exposed`` (issue #515). A record
+#: with one frame for each camera trigger gives the results of 0.14.0.
+ANALYSIS_VERSION = "0.15.0"
 
 #: The most worker threads for parallel frame detection (issue #253; owner limit <= 4).
 _DETECT_WORKERS_MAX = 4
@@ -386,11 +398,53 @@ def _associate_input(detections: list[FrameDetections]) -> list[FrameDetections]
     return out
 
 
+def _flash_frames(
+    record: ShotRecord, detections: list[FrameDetections]
+) -> dict[Camera, dict[int, tuple[int, ...]]]:
+    """The flash lists for the associate step (``frames.image_flashes``, issue #515), for each
+    camera with confirmed lists. Only the frames that the detector could examine: a flash in an
+    unusable or dark frame has no image."""
+    usable = {(d.camera, d.frame) for d in detections if d.status == "ok"}
+    out: dict[Camera, dict[int, tuple[int, ...]]] = {}
+    for cam in CAMERAS:
+        lists = image_flashes(record, cam)
+        if lists is not None:
+            out[cam] = {n: flashes for n, flashes in lists.items() if (cam, n) in usable}
+    return out
+
+
+def _not_exposed(
+    record: ShotRecord, cam: Camera, lists: Mapping[int, tuple[int, ...]]
+) -> tuple[tuple[int, ...], tuple[int, ...]]:
+    """The numbers of the ball flashes that give no image in ``cam``: the flashes that are in no
+    saved frame, and the flashes of the frames that the detector could not examine (``lists``: the
+    flash lists of the frames that it could, ``_flash_frames``)."""
+    outside = {f.flash for f in flashes_without_frame(record, cam, "ball")}
+    unusable = flashes_of_frames(record, cam) - outside - {n for g in lists.values() for n in g}
+    return tuple(sorted(outside)), tuple(sorted(unusable))
+
+
+def _not_exposed_notes(
+    notes: dict[Camera, str],
+    not_exposed: Mapping[Camera, tuple[tuple[int, ...], tuple[int, ...]]],
+) -> dict[Camera, str]:
+    """The notes of each camera with ball flashes that are in none of its frames, or in a frame
+    that is not usable (``_not_exposed``)."""
+    out = dict(notes)
+    for cam, lost in not_exposed.items():
+        for start, numbers in zip(("No frame has", "No usable frame has"), lost, strict=True):
+            if numbers:
+                text = f"{start} ball flash {', '.join(str(n) for n in numbers)}."
+                out[cam] = f"{out[cam]} {text}" if out.get(cam) else text
+    return out
+
+
 def _with_club_images(
     association: Association,
     detections: list[FrameDetections],
     flashes: tuple[Flash, ...],
     settings: AnalysisSettings,
+    flash_frames: Mapping[Camera, Mapping[int, tuple[int, ...]]],
 ) -> Association:
     """The association with its club images (section 8.2 step 8) made from the club
     observations of the detector with a confidence of ``club_confidence_min`` or more (the
@@ -411,7 +465,7 @@ def _with_club_images(
             if det is None or det.status != "ok":
                 continue
             clubs = [c for c in det.clubs if _finite_number(c.confidence) and c.confidence >= floor]
-            club[cam].extend(club_images(clubs, frame_flashes))
+            club[cam].extend(club_images(clubs, frame_flashes, flash_frames.get(cam)))
     return replace(association, club={c: tuple(club[c]) for c in CAMERAS})
 
 
@@ -746,6 +800,10 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
     notes.update(stream_notes)
     # The detections for the steps that need one flash list for the two cameras.
     joined = detections if record is None else join_ball_frames(record, detections)
+    flash_frames = {} if record is None else _flash_frames(record, detections)
+    not_exposed = (
+        {} if record is None else {c: _not_exposed(record, c, v) for c, v in flash_frames.items()}
+    )
 
     radar = _radar(inp)
     impact = impact_from_microphone(record, inp.sound_delay_us) if record is not None else None
@@ -767,8 +825,12 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         settings=settings,
         radar_ball_speed_sigma_mps=radar_sigma,
         session_calibration=session_cal,
+        flash_frames=flash_frames,
     )
-    association = _with_club_images(association, joined, flashes, settings)
+    association = _with_club_images(association, joined, flashes, settings, flash_frames)
+    association = replace(
+        association, not_exposed={c: tuple(sorted((*a, *b))) for c, (a, b) in not_exposed.items()}
+    )
     positions = position(association, camera_cal, session_cal, image_sizes=sizes, settings=settings)
     level = None if session_cal is None else session_cal.R_unit_fixture[:, 2]
     # Without a session calibration: the designed mounting of the unit from the pose of camera
@@ -873,7 +935,7 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         rival_check=rivals,
         spin=spin,
     )
-    q = with_flags(q, flags)
+    q = with_flags(q, flags, examined_flags(association))
     club_result = club_differences(club_result, q, ball_fit, radar)
 
     cameras_used: tuple[Camera, ...] = ()
@@ -901,8 +963,9 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         club=club_result,
         spin=spin,
         cameras_used=cameras_used,
-        camera_text=_club_notes(
-            _notes(notes, detections, association, positions, ball_fit), club_result
+        camera_text=_not_exposed_notes(
+            _club_notes(_notes(notes, detections, association, positions, ball_fit), club_result),
+            not_exposed,
         ),
         ambiguous=association.ambiguous or bool(reasons),
         ambiguous_reasons=reasons,

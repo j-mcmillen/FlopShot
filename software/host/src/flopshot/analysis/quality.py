@@ -610,6 +610,10 @@ FLAG_NAMES: tuple[str, ...] = (
     "club_not_found",
     "spin_few_flashes",
 )
+#: The flag of a ball flash that a camera did not expose, or whose frame is missing or not usable
+#: (issue #515). Only a record with a
+#: stream window and with confirmed flash lists can examine it (``examined_flags``).
+NOT_EXPOSED_FLAG = "flash_not_exposed"
 
 #: A confidence of this value or more is a "good confidence" (section 10.4, first value). The
 #: condition of issue #87: on the difficult sets no value with a good confidence has an error
@@ -1064,15 +1068,47 @@ def flags_of(
             )
 
     order = {n: i for i, n in enumerate(FLAG_NAMES)}
-    return tuple(sorted(out, key=lambda f: order[f.name]))
+    lost = _not_exposed_flag(association)
+    return (*sorted(out, key=lambda f: order[f.name]), *(() if lost is None else (lost,)))
 
 
 _RANK: Mapping[str, int] = {"none": 0, "estimated": 1, "measured": 2}
 
 
-def with_flags(q: Quality, flags: tuple[FlagResult, ...]) -> Quality:
+def examined_flags(association: Association | None) -> tuple[str, ...]:
+    """The names of the flags that ``flags_of`` examined: ``FLAG_NAMES``, and
+    ``NOT_EXPOSED_FLAG`` if the flash lists of a camera are known (``not_exposed``)."""
+    if association is None or not association.not_exposed:
+        return FLAG_NAMES
+    return (*FLAG_NAMES, NOT_EXPOSED_FLAG)
+
+
+def _not_exposed_flag(association: Association | None) -> FlagResult | None:
+    """The flag of the ball flashes without a usable frame in a camera. It limits no value: the
+    uncertainty and the number of positions already tell what the lost image changes."""
+    lost = {} if association is None else association.not_exposed
+    parts = [
+        f"camera {cam.upper()}: {', '.join(str(n) for n in lost[cam])}"
+        for cam in sorted(lost)
+        if lost[cam]
+    ]
+    if not parts:
+        return None
+    return FlagResult(
+        NOT_EXPOSED_FLAG,
+        sum(len(v) for v in lost.values()),
+        f"Ball flashes that are in no usable frame of a camera ({'; '.join(parts)}).",
+        {},
+        _factors((BS, VLA, HLA), 1.0),
+    )
+
+
+def with_flags(
+    q: Quality, flags: tuple[FlagResult, ...], examined: tuple[str, ...] = FLAG_NAMES
+) -> Quality:
     """``q`` with the flags (section 10.1): the best status of each flag (section 10.3, rules
-    1 and 3) and the factors of the confidence (section 10.4). ``examined`` is ``FLAG_NAMES``.
+    1 and 3) and the factors of the confidence (section 10.4). ``examined``: the names of the
+    flags that were examined (``examined_flags``).
 
     The status of a value can only go down: the best status of a flag that is ``estimated``
     changes ``measured`` to ``estimated``; ``none`` removes the value. The confidence of a
@@ -1111,7 +1147,7 @@ def with_flags(q: Quality, flags: tuple[FlagResult, ...]) -> Quality:
     return replace(
         q,
         flags=tuple(f.flag() for f in flags),
-        examined=FLAG_NAMES,
+        examined=examined,
         values=values,
         result=result_word(values),  # type: ignore[arg-type]
     )
@@ -1131,6 +1167,7 @@ __all__ = [
     "count_independent",
     "flags_of",
     "with_flags",
+    "examined_flags",
     "quality",
     "result_word",
     "rival_check",

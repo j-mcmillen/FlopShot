@@ -11,6 +11,9 @@ This module is the one place that tells the steps which frame to use:
 - ``frame_flash_counts(record)``: the number of ball flashes of each frame.
 - ``flashes_without_frame(record, camera, kind)``: the flashes that the camera did not record,
   with the reason.
+- ``flashes_of_frames(record, camera)``: the ball flashes in the frames of the camera, also of a
+  frame that is not usable.
+- ``image_flashes(record, camera)``: the flash numbers that an image of each ball frame can have.
 - ``frame_image(frame, record_dir)``: the pixels of a frame.
 
 How the ball steps use a stream window. The two cameras are not synchronized: ball flash 3 can
@@ -21,8 +24,10 @@ as if one exposure had all the ball flashes: its frame number is ``SHOT_FRAME``,
 numbers are the indexes of ``controller_record.flash_us``. Each observation keeps the number of
 the saved frame that has its image: ``BallObservation.real_frame``.
 
-Not done here: the rule that an image can only have a flash number of its own frame, and that
-a flash without a frame gives no image (issue #515).
+The associate step also gets the flash lists (``image_flashes``, issue #515): an image can only
+have a flash number of its own frame, and a flash without a frame gives no image. An object that
+does not move keeps its observation of each frame (``BallObservation.other_frames``): the light
+of the ball at rest in a frame comes from the flashes of that frame only.
 """
 
 from __future__ import annotations
@@ -157,6 +162,30 @@ def flashes_without_frame(
     return list(cam.stream.ball_outside if kind == "ball" else cam.stream.club_outside)
 
 
+def flashes_of_frames(record: ShotRecord, camera: Camera) -> set[int]:
+    """The numbers of the ball flashes in the frames of a stream window of ``camera``, also of a
+    frame that is missing or that has no usable image. Empty without a stream window."""
+    cam = _camera(record, camera)
+    if cam is None or cam.stream is None:
+        return set()
+    return {b.flash for f in cam.frames for b in f.ball_flashes}
+
+
+def image_flashes(record: ShotRecord, camera: Camera) -> dict[int, tuple[int, ...]] | None:
+    """The numbers of the ball flashes of each ball frame of ``camera``, by the number of the
+    saved frame: an image in that frame can only have one of these numbers (issue #515).
+
+    ``None``: the lists are not known, or they are a guess. This is a camera without a stream
+    window or without shutter times, and a window in which the light did not confirm the
+    relation of the frames and the flashes (``StreamInfo.delay_source`` is not ``"light"``)."""
+    cam = _camera(record, camera)
+    if cam is None or cam.stream is None:
+        return None
+    if cam.stream.shutter_source == "none" or cam.stream.delay_source != "light":
+        return None
+    return {f.frame: tuple(b.flash for b in f.ball_flashes) for f in ball_frames(record, camera)}
+
+
 def shot_ball_flashes(record: ShotRecord) -> list[FrameFlash]:
     """The ball flashes of a record with a stream window that are in a ball frame of a camera or
     more (``ball_frames``), by number. The numbers are the indexes of
@@ -256,7 +285,7 @@ def join_ball_frames(
     the other cameras do not change.
 
     An object that does not move (a mark, a ball at rest) is in each frame. It stays one time:
-    the observation with the best confidence."""
+    the observation with the best confidence, with the others in ``other_frames``."""
     out = [d for d in detections if not is_stream(record, d.camera)]
     for camera in CAMERAS:
         mine = sorted((d for d in detections if d.camera == camera), key=lambda d: d.frame)
@@ -299,8 +328,11 @@ def _one_of_each(frames: Sequence[Sequence[BallObservation]]) -> tuple[BallObser
             ]
             if not same:
                 kept.append(b)
-            elif b.confidence > kept[same[0]].confidence:
-                kept[same[0]] = b
+                continue
+            old = kept[same[0]]
+            best, rest = (b, old) if b.confidence > old.confidence else (old, b)
+            others = (*old.other_frames, replace(rest, other_frames=()))
+            kept[same[0]] = replace(best, other_frames=others)
     return tuple(kept)
 
 
@@ -311,10 +343,12 @@ __all__ = [
     "ball_frames",
     "ball_record",
     "club_frames",
+    "flashes_of_frames",
     "flashes_without_frame",
     "frame_flash_counts",
     "frame_image",
     "grey",
+    "image_flashes",
     "is_stream",
     "join_ball_frames",
     "shot_ball_flashes",
