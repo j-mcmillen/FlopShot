@@ -102,17 +102,16 @@ _AFTER_STEP = (
     "6. Push Stop (Esc) before you go to the fixture. Move, point or remove the fixture only "
     "when the strobe is not armed."
 )
-#: The instructions of the session tab for a controller with the command for calibration
-#: frames (firmware 0.8.0 or later, protocol 6; issue #79). Step 5: each sentence is a sentence
+#: The instructions of the session tab (issues #79 and #527). Step 5: each sentence is a sentence
 #: of docs/safety.md, section 2.5, word for word (do not change them only here), except the
 #: sentence "Keep hands and eyes clear of the strobe emitters.", which is a text of the app.
 #: The sentence about children and animals is a sentence of the CAUTION of that section, which
 #: has capital letters.
 CALIBRATION_FRAMES_TEXT = (
     _FIXTURE_STEP
-    + "2. The cameras must be in the trigger mode (start option --camera-mode trigger). "
-    "The session calibration needs the calibration frames of the trigger mode. The stream "
-    "mode (the default) gives no calibration frames.\n"
+    + "2. The cameras must be in the stream mode (the default). The session calibration does not "
+    "operate in the trigger mode (start option --camera-mode trigger). The controller needs the "
+    "firmware 0.8.0 or later.\n"
     + _ARM_STEP
     + "4. Push 'Run session calibration'. The controller gives 8 calibration frames with "
     "calibration flashes (approximately 2 s).\n"
@@ -125,29 +124,16 @@ CALIBRATION_FRAMES_TEXT = (
     "blinks approximately 4 times per second. A continuous light still shows a fault (section "
     "2.1). Disconnect the USB-C power supply immediately.\n" + _AFTER_STEP
 )
-#: The instructions for a controller without the command (protocol 5 or less).
-WATCH_FRAMES_TEXT = (
-    _FIXTURE_STEP
-    + "2. The cameras must be in the trigger mode (start option --camera-mode trigger). "
-    "The session calibration needs the lit watch frames of the trigger mode. The stream "
-    "mode (the default) gives no lit watch frames.\n"
-    + _ARM_STEP
-    + "4. Push 'Run session calibration'. The session calibration uses the lit watch frames "
-    "(watch flashes) of the last 3 s. The app sends no command to the controller for it: the "
-    "firmware of the controller is older than 0.8.0 and has no calibration flashes.\n"
-    "5. Safety (docs/safety.md): Keep children and animals away from the unit during the "
-    "session calibration. Keep hands and eyes clear of the strobe emitters.\n" + _AFTER_STEP
-)
 
 
 #: What the state "session calibration" waits for, and how to leave it (review F6 of #202,
 #: calibration-fixture-spec.md section 14.6).
 GATE_LOCKED_TEXT = (
-    "Locked (session calibration state). The state ends when 10 lit watch frames of each "
-    "camera in 2 s do not show the fixture: remove the fixture with the strobe not armed, "
-    "then switch the tee watch on and arm the strobe. With the tee watch off, the strobe not "
-    "armed, or dark frames (presence 'unknown'), the state stays. To leave it without this "
-    "check: remove the fixture, then push 'Leave calibration state'."
+    "Locked (session calibration state). To leave the state: push Stop (Esc), remove the "
+    "fixture, then arm the strobe again (R) with the tee watcher and its watch flashes on. The "
+    "state ends when 10 lit watch frames of each camera in 2 s do not show the fixture. Without "
+    "watch flashes, push 'Leave calibration state'. Do the same if the state does not end: the app "
+    "possibly did not see the fixture in the watch flashes before."
 )
 
 
@@ -156,8 +142,7 @@ LEAVE_CONFIRM_TEXT = (
     "Is the calibration fixture off the mat?\n\n"
     "When you leave the calibration state, the ball gate opens again with the rules of the "
     "tee watch: the tee watch can see the ball B1 of the fixture as a ball on the tee. Remove "
-    "the fixture first (with the strobe not armed). Normally the state ends without this "
-    "button, when 10 lit watch frames in 2 s do not show the fixture."
+    "the fixture first (with the strobe not armed)."
 )
 
 
@@ -591,7 +576,7 @@ class CalibrationWindow(QDialog):
 
         notice = QLabel(CALIBRATION_FRAMES_TEXT)
         notice.setWordWrap(True)
-        #: The instructions of the session tab (review F6 of #202; ``_show_instructions``).
+        #: The instructions of the session tab (review F6 of #202).
         self.session_notice = notice
         layout.addWidget(notice)
 
@@ -1023,15 +1008,6 @@ class CalibrationWindow(QDialog):
         self.sess_camera_label.setText(text)
         self.sess_camera_label.setStyleSheet(f"color: {color};")
 
-    def _show_instructions(self, event: Any) -> None:
-        """The instructions of the session tab for the controller (issue #79): the calibration
-        frames of the controller, or the lit watch frames with firmware older than 0.8.0.
-        Before the window knows the controller: the calibration frames."""
-        # None: no hello yet (the controller is not known). False: protocol 5 or less.
-        frames = getattr(event, "calibration_frames", None)
-        watch = frames is False
-        self.session_notice.setText(WATCH_FRAMES_TEXT if watch else CALIBRATION_FRAMES_TEXT)
-
     def on_calibration_status(self, event: Any) -> None:
         running = self.proxy.running
         self.lock_gate_btn.setEnabled(running)
@@ -1039,7 +1015,6 @@ class CalibrationWindow(QDialog):
         self._run_answered()
         self.unlock_gate_btn.setEnabled(running)
         self._show_camera_state(event)
-        self._show_instructions(event)
         if event is None:
             self.sess_status_label.setText("Not run")
             self.sess_id_label.setText("-")

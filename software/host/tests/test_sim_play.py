@@ -40,7 +40,7 @@ from flopshot.sim.play import (
 from flopshot.storage.model import tee_of
 from flopshot.storage.reader import load_frame_image, read_link_lines, read_session, read_shot
 from flopshot.synth.cli import main as synth_main
-from flopshot.synth.replay import calibration_frames, replay_scene, watch_images
+from flopshot.synth.replay import replay_scene, watch_images
 from flopshot.synth.truth import read_truth
 from flopshot.teewatch.types import TeeWatchConfig, TeeZone
 
@@ -340,42 +340,6 @@ def test_shots_come_only_while_armed_and_stop_after_the_last_record(
         assert not ctl.inject_shot("radar")  # no third shot
         assert ctl.shot_id == 2
     finally:
-        s.close()
-
-
-def test_the_calibration_frames_come_through_the_test_cameras(
-    source: Path, make_client: Any
-) -> None:
-    """The command ``calframes`` of the simulated controller: the test cameras give the
-    calibration frames of the player. The player has 2 frames, the command asks for 3: the
-    index is modulo the number of frames of the player."""
-    player = SessionPlayer(load_source(source), watch=False, calibration_frames=2)
-    s = simulate.make_sim_setup(seed=3, player=player)
-    try:
-        want = calibration_frames(
-            replay_scene(read_truth(source / "records" / "0001_shot")), frames=2
-        )
-        for layer in s.layers.values():
-            layer.open()
-            layer.set_mode("trigger")
-        client = make_client(s.server)
-        assert client.request("set ball_gate 1").ok  # the gate stays closed: no shot starts
-        s.server.controller.test_ready()
-        reply = client.request("calframes 3")
-        assert reply.ok, reply.text
-        for k in range(3):
-            for c, layer in s.layers.items():
-                frame = layer.read(3.0)
-                assert frame is not None
-                assert np.array_equal(frame.payload, want[k % 2].images[c])  # type: ignore[arg-type]
-        assert not np.array_equal(want[0].images["a"], want[1].images["a"])
-        for layer in s.layers.values():
-            assert layer.read(0.4) is None  # no frame 4
-            assert layer.source.tags["calibration"] == 3  # type: ignore[attr-defined]
-        assert player.started == 0
-    finally:
-        for layer in s.layers.values():
-            layer.close()
         s.close()
 
 

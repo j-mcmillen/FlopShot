@@ -160,7 +160,7 @@ def test_core_session_calibration_gate_and_movement_warning(
     assert rig.core.tee_may_open() != ""
 
     # 2. Fewer than 10 lit frames (short burst) does NOT clear session_cal_active.
-    t0 = rig.clock.now_ns()
+    t0 = _see_the_fixture(rig, fix_fr)
     rig.core.on_lit_watch_images(
         (("a", t0, shot_absent.images["a"]), ("b", t0, shot_absent.images["b"]))
     )
@@ -213,6 +213,18 @@ def _write_test_fixture(root: Path) -> Path:
     path = root / "fixture.json"
     path.write_text(json.dumps(DEFAULT_FIXTURE_DEFINITION), encoding="utf-8")
     return path
+
+
+def _see_the_fixture(rig: core_rig.Rig, fixture: object) -> int:
+    """10 lit watch frames with the fixture: only after them, frames without it end the state.
+    Returns a time after the window of these frames."""
+    t0, images = rig.clock.now_ns(), fixture.images  # type: ignore[attr-defined]
+    for k in range(10):
+        tk = t0 + k * (S // 20)
+        rig.core.on_lit_watch_images((("a", tk, images["a"]), ("b", tk, images["b"])))
+    rig.run_jobs()
+    assert rig.core.calibration.session_cal_active is True
+    return t0 + 5 * S
 
 
 def _fixture_scene() -> tuple[object, object, object]:
@@ -296,7 +308,7 @@ def test_without_a_fixture_file_the_core_writes_a_failed_session_calibration(
     assert rig.core.calibration.movement_status.movement == "not_run"
     # The way out: 10 lit frames without the fixture in 2 s end the state.
     absent = _absent_frames(p)
-    t0 = rig.clock.now_ns()
+    t0 = _see_the_fixture(rig, fix_fr)
     for k in range(10):
         tk = t0 + k * 100_000_000
         rig.core.on_lit_watch_images((("a", tk, absent["a"]), ("b", tk, absent["b"])))
@@ -394,15 +406,14 @@ def _absent_frames(p: object) -> dict[str, np.ndarray]:
 
 
 def test_a_refused_session_calibration_leaves_the_gate_as_it_was(tmp_path: Path) -> None:
-    """Review F6 of #202: no lit frames, or frames of another size, refuse the session
+    """Review F6 of #202: no strobe that is armed, or frames of another size, refuse the session
     calibration before the ball gate is locked; no command goes to the controller."""
     rig, p, fix_fr = _calibrated_rig(tmp_path)
     sent_before = list(rig.link.commands)
-    rig.core.handle(cmd.RunSessionCalibration(level_reference="mat"))  # no watch frames
+    rig.core.handle(cmd.RunSessionCalibration(level_reference="mat"))
     rig.run_jobs()
     assert rig.core.calibration.session_cal_active is False
-    assert any("no lit watch frames" in m for m in rig.messages("warning"))
-    assert any("must be in the trigger mode" in m for m in rig.messages("warning"))
+    assert any("calibration not started" in m for m in rig.messages("warning"))
     small = np.zeros((100, 160), dtype=np.uint8)
     rig.core.handle(
         cmd.RunSessionCalibration(level_reference="mat", frames_a=(small,), frames_b=(small,))
@@ -426,7 +437,7 @@ def test_the_state_ends_only_with_10_lit_frames_in_2_s(tmp_path: Path) -> None:
     rig.run_jobs()
     assert rig.core.calibration.session_cal_active is True
     absent = _absent_frames(p)
-    t0 = rig.clock.now_ns()
+    t0 = _see_the_fixture(rig, fix_fr)
     for k in range(10):
         tk = t0 + k * 240_000_000  # 10 frames in 2.16 s
         rig.core.on_lit_watch_images((("a", tk, absent["a"]), ("b", tk, absent["b"])))
@@ -440,13 +451,12 @@ def test_the_state_ends_only_with_10_lit_frames_in_2_s(tmp_path: Path) -> None:
     assert rig.core.calibration.session_cal_active is False
 
 
-def test_the_calibration_record_has_the_frame_times_link_lines_and_the_result_fields(
+def test_the_calibration_record_has_the_link_lines_and_the_result_fields(
     tmp_path: Path,
 ) -> None:
-    """Review F4 of #202: the frames of a session calibration from the watch frames have
-    their own frame times (no trigger time, no flash times), link.txt has the watch lines and
-    the state line, the record has the clock relation, and the result has the fields of spec
-    14.5."""
+    """Review F4 of #202: link.txt has the watch lines and the state line, the record has the
+    clock relation, and the result has the fields of spec 14.5. The frames of the command have no
+    times."""
     from core_rig import dumps_record
 
     rig, p, fix_fr = _calibrated_rig(tmp_path)
@@ -455,11 +465,10 @@ def test_the_calibration_record_has_the_frame_times_link_lines_and_the_result_fi
     rig.feed([dumps_record(start)])
     rig.at(30.0)
     rig.state_ready()
-    t0 = rig.clock.now_ns()
-    times = [t0 + k * 105_000_000 for k in range(3)]
-    for t in times:
-        rig.core.on_lit_watch_images((("a", t, fix_fr.images["a"]), ("b", t, fix_fr.images["b"])))
-    rig.core.handle(cmd.RunSessionCalibration(level_reference="mat"))
+    a, b = (fix_fr.images[c] for c in ("a", "b"))
+    rig.core.handle(
+        cmd.RunSessionCalibration(level_reference="mat", frames_a=(a,) * 3, frames_b=(b,) * 3)
+    )
     rig.run_jobs()
     rig.writer.flush()
 
@@ -467,7 +476,7 @@ def test_the_calibration_record_has_the_frame_times_link_lines_and_the_result_fi
     rec = json.loads((folder / "calibration.json").read_text(encoding="utf-8"))
     for cam in ("a", "b"):
         frames = rec["cameras"][cam]["frames"]
-        assert [f["frame_utc"] for f in frames] == [rig.clock.utc_text(t) for t in times]
+        assert len(frames) == 3 and all(f["frame_utc"] is None for f in frames)
         assert all(f["trigger_utc"] is None and f["flash_us"] == [] for f in frames)
     assert rec["clock"] is not None
     assert rec["settings"]["controller"] is not None
@@ -629,58 +638,26 @@ def test_the_window_tells_what_the_state_waits_for(tmp_path: Path) -> None:
         )
     )
     text = win.sess_gate_label.text()
+    assert "push Stop (Esc), remove the fixture, then arm the strobe again (R)" in text
+    assert "Without watch flashes, push 'Leave calibration state'" in text
     assert "10 lit watch frames" in text and "2 s" in text
-    assert "tee watch" in text and "armed" in text and "unknown" in text
-    assert "Leave calibration state" in text
+    # Review of pull request 529: the state does not end by itself then.
+    assert "possibly did not see the fixture in the watch flashes before" in text
     win.close()
     rig.close()
 
 
 @pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
-def test_the_window_shows_the_instructions_for_the_controller(tmp_path: Path) -> None:
-    """Issue #79: the calibration frames and their safety text (docs/safety.md section 2.5), or
-    the lit watch frames for a controller without the command."""
-    from types import SimpleNamespace
-
+def test_the_window_shows_the_instructions(tmp_path: Path) -> None:
+    """Issue #79: the calibration frames and their safety text (docs/safety.md section 2.5)."""
     from ui_rig import UiRig
 
-    from flopshot.core.outputs import CalibrationStatusEvent
-    from flopshot.ui.calibration_window import (
-        CALIBRATION_FRAMES_TEXT,
-        WATCH_FRAMES_TEXT,
-        CalibrationWindow,
-    )
-
-    def event(**fields: object) -> SimpleNamespace:
-        base = CalibrationStatusEvent(
-            t_ns=1,
-            camera_calibration_id=None,
-            session_cal_active=False,
-            session_calibration_id=None,
-            status=None,
-        )
-        names = [f.name for f in dataclasses.fields(base) if f.name != "calibration_frames"]
-        return SimpleNamespace(**{n: getattr(base, n) for n in names}, **fields)
+    from flopshot.ui.calibration_window import CALIBRATION_FRAMES_TEXT, CalibrationWindow
 
     rig = UiRig(tmp_path / "ui")
     win = CalibrationWindow(rig.proxy, calibration_root=tmp_path / "store")
-    notice = win.session_notice
-    assert notice.wordWrap()
-    # Before the window knows the controller, and an event without the field.
-    win.on_calibration_status(None)
-    assert notice.text() == CALIBRATION_FRAMES_TEXT
-    # The text follows each event.
-    win.on_calibration_status(event(calibration_frames=False))
-    assert notice.text() == WATCH_FRAMES_TEXT
-    win.on_calibration_status(event(calibration_frames=True))
-    assert notice.text() == CALIBRATION_FRAMES_TEXT
-    win.on_calibration_status(event(calibration_frames=False))
-    win.on_calibration_status(event())
-    assert notice.text() == CALIBRATION_FRAMES_TEXT
-    # None: the core has no hello yet (the controller is not known).
-    win.on_calibration_status(event(calibration_frames=False))
-    win.on_calibration_status(event(calibration_frames=None))
-    assert notice.text() == CALIBRATION_FRAMES_TEXT
+    assert win.session_notice.wordWrap()
+    assert win.session_notice.text() == CALIBRATION_FRAMES_TEXT
     win.close()
     rig.close()
 
@@ -697,16 +674,11 @@ def test_the_window_shows_the_instructions_for_the_controller(tmp_path: Path) ->
         "Move, point or remove the fixture only when the strobe is not armed.",
     ):
         assert part in CALIBRATION_FRAMES_TEXT
-    assert "lit watch frames" in WATCH_FRAMES_TEXT and "older than 0.8.0" in WATCH_FRAMES_TEXT
-    assert "no command to the controller" in WATCH_FRAMES_TEXT
-    # Issue #422: the frames of the session calibration need the trigger mode; the default
-    # mode gives none.
-    assert "needs the lit watch frames of the trigger mode" in WATCH_FRAMES_TEXT
-    assert "stream mode (the default) gives no lit watch frames" in WATCH_FRAMES_TEXT
-    assert "needs the calibration frames of the trigger mode" in CALIBRATION_FRAMES_TEXT
-    assert "stream mode (the default) gives no calibration frames" in CALIBRATION_FRAMES_TEXT
-    for text in (CALIBRATION_FRAMES_TEXT, WATCH_FRAMES_TEXT):
-        assert "only when the strobe is not armed" in text and "#" not in text
+    # Issue #527: only the stream mode, and no old firmware.
+    assert "must be in the stream mode (the default)" in CALIBRATION_FRAMES_TEXT
+    assert "does not operate in the trigger mode" in CALIBRATION_FRAMES_TEXT
+    assert "firmware 0.8.0 or later" in CALIBRATION_FRAMES_TEXT
+    assert "#" not in CALIBRATION_FRAMES_TEXT
 
 
 #: The sentences of the window that are in docs/safety.md, section 2.5, word for word (finding
@@ -732,36 +704,33 @@ APP_SENTENCE = "Keep hands and eyes clear of the strobe emitters."
 def test_the_window_has_each_safety_sentence_of_the_safety_document() -> None:
     """Finding S1 of #471: the safety step has the sentence about children and animals, the
     sentences of docs/safety.md section 2.5 (the copy above), and no other sentence."""
-    from flopshot.ui.calibration_window import CALIBRATION_FRAMES_TEXT, WATCH_FRAMES_TEXT
+    from flopshot.ui.calibration_window import CALIBRATION_FRAMES_TEXT
 
     step = next(ln for ln in CALIBRATION_FRAMES_TEXT.splitlines() if ln.startswith("5. "))
     want = " ".join((CAUTION_SENTENCE, APP_SENTENCE, *SAFETY_SENTENCES))
     assert step == f"5. Safety (docs/safety.md, section 2.5): {want}"
-    step = next(ln for ln in WATCH_FRAMES_TEXT.splitlines() if ln.startswith("5. "))
-    assert step == f"5. Safety (docs/safety.md): {CAUTION_SENTENCE} {APP_SENTENCE}"
 
 
 def test_the_instructions_have_the_safe_sequence() -> None:
     """Finding S3 of #471: the strobe is not armed while a person is at the fixture. The
     fixture, the camera mode, the arm at the computer, the button, the safety, Stop."""
-    from flopshot.ui.calibration_window import CALIBRATION_FRAMES_TEXT, WATCH_FRAMES_TEXT
+    from flopshot.ui.calibration_window import CALIBRATION_FRAMES_TEXT
 
-    for text in (CALIBRATION_FRAMES_TEXT, WATCH_FRAMES_TEXT):
-        first, *steps = text.splitlines()
-        assert first == "Read all the steps before you start."
-        assert [ln[:3] for ln in steps] == [f"{n}. " for n in range(1, 7)]
-        assert steps[0].startswith(
-            "1. The strobe must not be armed while you put, point or move the fixture. If the "
-            "strobe is armed, push Stop (Esc) first. Put the 4-ball calibration fixture"
-        )
-        assert "--camera-mode trigger" in steps[1]
-        assert steps[2].startswith("3. Go to the computer. Switch the tee watch on and arm")
-        assert steps[3].startswith("4. Push 'Run session calibration'.")
-        assert steps[4].startswith("5. Safety (docs/safety.md")
-        assert steps[5] == (
-            "6. Push Stop (Esc) before you go to the fixture. Move, point or remove the fixture "
-            "only when the strobe is not armed."
-        )
+    first, *steps = CALIBRATION_FRAMES_TEXT.splitlines()
+    assert first == "Read all the steps before you start."
+    assert [ln[:3] for ln in steps] == [f"{n}. " for n in range(1, 7)]
+    assert steps[0].startswith(
+        "1. The strobe must not be armed while you put, point or move the fixture. If the "
+        "strobe is armed, push Stop (Esc) first. Put the 4-ball calibration fixture"
+    )
+    assert "--camera-mode trigger" in steps[1]
+    assert steps[2].startswith("3. Go to the computer. Switch the tee watch on and arm")
+    assert steps[3].startswith("4. Push 'Run session calibration'.")
+    assert steps[4].startswith("5. Safety (docs/safety.md")
+    assert steps[5] == (
+        "6. Push Stop (Esc) before you go to the fixture. Move, point or remove the fixture "
+        "only when the strobe is not armed."
+    )
 
 
 @pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")

@@ -67,7 +67,7 @@ from flopshot.core.arm import NOT_SENT_ERRORS
 from flopshot.core.clock import delay_ms
 from flopshot.core.jobs import JobDone
 from flopshot.core.shots import link_lines
-from flopshot.core.tee import CAL_MARGIN_NS, CAL_MAX_DELAY_NS, common_delay
+from flopshot.core.stream import brightness, mean_level
 from flopshot.link.client import Reply
 from flopshot.link.clock import ClockRelation
 from flopshot.link.protocol import Cal, CalFrame, Watch
@@ -102,8 +102,14 @@ CAL_TAGS = frozenset({TAG_CAL_SOLVE, TAG_CAL_PRESENCE, TAG_CAL_MOVE, TAG_CAL_SHO
 #: The presence check of spec section 14.6: 10 frames with strobe light of each camera in the
 #: last 2 seconds (review F6 of #202: the code had 2.5 s).
 PRESENCE_MIN_FRAMES = 10
+#: The fixture was never in the watch light of this state, and now the check finds no fixture.
+NOT_SEEN_TEXT = (
+    "The app finds no fixture in the light of the watch flashes, but it also did not see the "
+    "fixture there before in this calibration state. Thus it cannot know if the fixture is gone, "
+    "and the ball gate stays locked. Remove the fixture, then push 'Leave calibration state' in "
+    "the calibration window."
+)
 PRESENCE_WINDOW_NS = 2_000_000_000
-WATCH_FRESH_NS = 3_000_000_000
 #: link.txt of a calibration record: the `watch` and `state` lines from this time before the
 #: first frame (and the last `watch` `start` line before them).
 LINK_LINES_BEFORE_NS = 1_000_000_000
@@ -113,6 +119,14 @@ WATCH_MOVE_INTERVAL_NS = 1_000_000_000
 # --- The calibration frames of the controller (protocol 6, controller link section 11) ---
 #: The frames of one session calibration (owner decision of 24 December 2026).
 CAL_FRAMES = 8
+#: The fewest good pictures of each camera for a solve. The solver uses the mean of the pictures of
+#: a camera, thus one picture is sufficient for it; fewer than half of the frames tells that
+#: something is wrong with the light or the cameras.
+CAL_FRAMES_MIN = 4
+#: The brightest stream frame of a flash sequence is a good picture if its mean level is this much
+#: (grey levels) above the dark frames around it, and if ``brightness`` tells that it is lit. In
+#: the trial with the real cameras (issue #527), the weakest lit frame had 6 levels.
+CAL_LIGHT_MIN = 3.0
 #: The time between two camera triggers if the start record does not give it.
 CAL_PERIOD_NS = 255_000_000
 #: The time limits: the closed ball gate; the answer and the start record; the end record, after
@@ -141,9 +155,16 @@ STILL_FLASHES = (
 #: An end record with one of these reasons: the record of a stop, a fault or a disarm that
 #: follows it must come first (then there is no result).
 END_SETTLE_NS = 250_000_000
-#: An image can arrive this much later than the camera delay tells (it can be CAL_MARGIN_NS
-#: earlier). The first watch trigger after the frames comes 18 ms or more after the last frame.
-CAL_LATE_NS = 9_000_000
+NEEDS_STREAM = (
+    "The session calibration needs the two cameras in the stream mode, and this session has "
+    "another camera mode. Start the app without '--camera-mode trigger' (the stream mode is the "
+    "default)."
+)
+#: The possible causes of too few good pictures, for the user.
+NO_LIGHT_CAUSES = (
+    "Look at the lenses (a cover, an object in front of a camera), the camera exposure and gain, "
+    "and the strobe."
+)
 
 
 def movement_task_number(name: str | None) -> int | None:
@@ -185,25 +206,31 @@ def _lower(text: str) -> str:
 
 @dataclass(slots=True)
 class _FrameSlot:
-    """One calibration frame: its record and the frame of each camera."""
+    """One calibration frame: its record, and the stream frames of each camera that can have the
+    light of its flashes. ``picked`` is the result: the brightest of them, or None."""
 
     rec: CalFrame
-    frames: dict[CameraId, Frame] = field(default_factory=dict)
-    closed: set[CameraId] = field(default_factory=set)  # no frame came in the time limit
-    #: The cameras whose image is possibly not of this camera trigger, and why.
-    wrong: dict[CameraId, str] = field(default_factory=dict)
-    #: The cameras whose image came, but at a time where it cannot be used.
-    absent: dict[CameraId, str] = field(default_factory=dict)
+    #: By the number of the frame: the frame and its mean level.
+    stream: dict[CameraId, dict[int, tuple[Frame, float | None]]] = field(default_factory=dict)
+    seen: dict[CameraId, int] = field(default_factory=dict)  # the number of these frames
+    picked: dict[CameraId, Frame | None] = field(default_factory=dict)
+    levels: dict[CameraId, float] = field(default_factory=dict)  # the mean level of ``picked``
+    #: How much the brightest frame is above the dark frames (grey levels).
+    above: dict[CameraId, float] = field(default_factory=dict)
 
-    def problem(self) -> str:
-        """Why the pair cannot be used (empty: it can)."""
+    def problem(self, camera: CameraId) -> str:
+        """Why the camera has no good picture of this calibration frame (empty: it has one)."""
         if self.rec.flash_error or not self.rec.flash_us:
-            return f"Frame {self.rec.frame}: {self.rec.flash_error or 'no calibration flash.'}"
-        missing = [c for c in CAMERA_IDS if c not in self.frames]
-        if missing:
-            text = f"no frame of camera {missing[0].upper()}."
-            return f"Frame {self.rec.frame}: {self.absent.get(missing[0], text)}"
-        return next((f"Frame {self.rec.frame}: {text}" for text in self.wrong.values()), "")
+            return self.rec.flash_error or "no calibration flash."
+        if self.picked.get(camera) is not None:
+            return ""
+        if not self.seen.get(camera):
+            return f"no frame of camera {camera.upper()}."
+        return (
+            f"no frame of camera {camera.upper()} has the light of the flashes (the brightest one "
+            f"is {self.above.get(camera, 0.0):.1f} grey levels above the dark frames, "
+            f"{CAL_LIGHT_MIN:.0f} are necessary)."
+        )
 
 
 @dataclass(slots=True)
@@ -227,7 +254,6 @@ class _FrameRun:
     #: "gate" (the ball gate closes), "asked" (the command), "frames" (after the start record),
     #: "end" (after the end record: the last camera frames).
     phase: Literal["gate", "asked", "frames", "end"] = "gate"
-    asked_ns: int = 0
     answered: bool = False
     cal: int | None = None
     start_lost: bool = False  # a later record of the command came, but not the start record
@@ -235,13 +261,15 @@ class _FrameRun:
     slots: dict[int, _FrameSlot] = field(default_factory=dict)
     end: Cal | None = None
     settle_ns: int = 0
-    exposure_warned: bool = False
-    #: The camera delay (ns) that the windows of the frames used.
-    delay: dict[CameraId, float] = field(default_factory=dict)
 
     @property
     def collected(self) -> bool:
-        return all(len(s.closed | s.frames.keys()) == len(CAMERA_IDS) for s in self.slots.values())
+        return all(len(s.picked) == len(CAMERA_IDS) for s in self.slots.values())
+
+    def good(self, camera: CameraId) -> list[Frame]:
+        """The good pictures of a camera, in sequence."""
+        slots = (s for _, s in sorted(self.slots.items()))
+        return [f for s in slots if not s.problem(camera) and (f := s.picked[camera]) is not None]
 
 
 def movement_detail(res: MovementCheckResult) -> dict[str, Any]:
@@ -444,9 +472,6 @@ class CalibrationManager:
         #: The device of the last connect of each camera (issue #422). Another device can
         #: connect during a session; ``session.json`` keeps the device of the first connect.
         self._devices: dict[str, CameraDevice | None] = {}
-        # The settings of each camera at the last ``on_camera_settings``: a change (for example of
-        # the exposure) can change the camera delay.
-        self._controls: dict[str, dict[str, Any] | None] = {}
         #: The calibration is not used yet: the first camera is on the USB port of the other
         #: camera, and the check waits for the second camera (``_link_if_checked``).
         self.camera_waiting = False
@@ -483,15 +508,20 @@ class CalibrationManager:
         self._state_cam_cal: CameraCalibration | None = None
         self._state_fdef: FixtureDefinition | None = None
         self._state_entered_ns: int = self.core.clock.now_ns()
+        # Review of pull request 529: "absent" ends the state only after the presence check gave
+        # "present" in the same state (one start of the state to its end, also with more than one
+        # session calibration). Else the watch light is possibly too dim for the fixture.
+        self._fixture_seen = False
+        self._not_seen_told = False
         # The calibration numbers of the solve jobs of this epoch that did not end. While
         # one is in flight, no presence job starts and no presence result is used.
         self._pending_solves: set[int] = set()
         # The solve jobs that did not end (each epoch): calibration number -> input.
         self._solve_inputs: dict[int, _SolveInput] = {}
         # The input of the session calibration that applies, for a repeated solve with a new
-        # camera calibration (owner decision of 25 December 2026). In the memory only: the lit
-        # watch frames of the calibration, at most 16 images of each camera, or its calibration
-        # frames, at most CAL_FRAMES of each camera. The next session calibration replaces it.
+        # camera calibration (owner decision of 25 December 2026). In the memory only: the
+        # calibration pictures, at most CAL_FRAMES of each camera. The next session calibration
+        # replaces it.
         # None: none, a failed one, or one that was read from the disk.
         self._solved_input: _SolveInput | None = None
         # The earlier session calibrations with the same reference images as the present one (a
@@ -507,8 +537,8 @@ class CalibrationManager:
         self.reference_geometry: dict[str, dict[str, int]] = {}
         self.movement_status: MovementStatus = MovementStatus("not_run")
         self._lit_watch: dict[CameraId, deque[tuple[int, np.ndarray]]] = {
-            "a": deque(maxlen=16),
-            "b": deque(maxlen=16),
+            "a": deque(maxlen=1),
+            "b": deque(maxlen=1),
         }
         # Only lit watch frames that arrive while the current calibration state is active go into
         # the presence check: pre-lock empty frames must not clear a newly locked gate.
@@ -639,9 +669,10 @@ class CalibrationManager:
             self.core.warn(
                 "calibration",
                 "The session calibration state of this session is active (session.json): the "
-                "ball gate stays locked until the fixture is not in the image (10 lit watch "
-                "frames without it in 2 s), or until you leave the state in the calibration "
-                "window.",
+                "ball gate stays locked. If the fixture is off the mat, push 'Leave calibration "
+                "state' in the calibration window. If it is on the mat, arm with the watch flashes "
+                "on: when the app saw the fixture and then 10 lit watch frames without it in 2 s, "
+                "the state ends.",
             )
 
     def publish(self, text: str = "") -> None:
@@ -669,9 +700,6 @@ class CalibrationManager:
                 camera_waiting=self.camera_waiting,
                 aim_deg=None if sc is None else _angle_deg(sc.R_unit_fixture[:, 0], (1, 0, 0)),
                 level_deg=None if sc is None else _angle_deg(sc.R_unit_fixture[:, 2], (0, -1, 0)),
-                calibration_frames=None
-                if self.core.hello is None
-                else self.core.arm.has_calibration_frames,
                 frames_running=self._run is not None,
             )
         )
@@ -712,6 +740,8 @@ class CalibrationManager:
         self._pending_solves.clear()
         self._presence_watch["a"].clear()
         self._presence_watch["b"].clear()
+        if not active or changed:
+            self._fixture_seen = self._not_seen_told = False
         if active:
             self._state_entered_ns = self.core.clock.now_ns()
         if active and (self.core.tee.gate == "open" or self.core.arm.gate_open_out):
@@ -842,10 +872,6 @@ class CalibrationManager:
         check of the rotation and of the cameras again. A new problem gives a warning; the
         session is linked to the calibration when the check passes."""
         before, waited = self.camera_problem, self.camera_waiting
-        for camera, settings in self.core._camera_settings.items():
-            if camera in self._controls and self._controls[camera] != settings:
-                self.core.tee.on_camera_controls(camera)
-            self._controls[camera] = None if settings is None else dict(settings)
         self.check_cameras()
         if self.camera_problem and self.camera_problem != before:
             self.core.warn("calibration", self._problem_warning())
@@ -1053,37 +1079,19 @@ class CalibrationManager:
         if not fixture_ok:
             return False
 
-        with_frames = command.frames_a is not None and command.frames_b is not None
-        if not with_frames and self.core.arm.has_calibration_frames:
+        if command.frames_a is None or command.frames_b is None:
             return self._start_frame_run(command, cam_cal, fdef)
 
         # Review F6 of #202: each check that can refuse runs before the ball gate is locked.
         # A refusal leaves the state of the gate as it was.
         now_ns = self.core.clock.now_ns()
-        # The frames of each camera with their frame time (app clock, ns), or None when the
-        # time is not known (frames of the command, for the tests and the tools).
-        timed: dict[str, list[tuple[int | None, np.ndarray]]] = {"a": [], "b": []}
-        if command.frames_a is not None and command.frames_b is not None:
-            for cam_name, items in (("a", command.frames_a), ("b", command.frames_b)):
-                for item in items:
-                    img = _decode_payload_u8(item)
-                    if img is not None:
-                        timed[cam_name].append((None, img))
-        else:
-            cutoff = now_ns - WATCH_FRESH_NS
-            for cam_name in ("a", "b"):
-                timed[cam_name] = [(t, im) for t, im in self._lit_watch[cam_name] if t >= cutoff]
-        fa = [im for _, im in timed["a"]]
-        fb = [im for _, im in timed["b"]]
-
+        # The frames of the command are for the tests and the tools: their times are not known.
+        fa, fb = (
+            [im for item in items if (im := _decode_payload_u8(item)) is not None]
+            for items in (command.frames_a, command.frames_b)
+        )
         if not fa or not fb:
-            text = (
-                "Session calibration not started: no lit watch frames of the last 3 s. The "
-                "session calibration uses the watch frames with watch flashes of the tee watch: "
-                "the cameras must be in the trigger mode (the stream mode gives none), the tee "
-                "watch must be on and the strobe armed (Ready key), with the fixture on the mat. "
-                "The app sends no command to the controller for it."
-            )
+            text = "Session calibration not started: the images of the command cannot be read."
             self.core.warn("calibration", text)
             self.publish(text)
             return False
@@ -1115,40 +1123,23 @@ class CalibrationManager:
         self._pending_solves.add(cal_num)
         if fdef is None:
             self._warn_no_fixture(command)
-        if not with_frames:
-            self.core.info(
-                "calibration",
-                f"Session calibration #{cal_num}: {len(fa)} lit watch frames of camera A and "
-                f"{len(fb)} of camera B.",
-            )
-
-        # Review F4 of #202: each frame has its own frame time (the watch frame time of the
-        # app clock); the trigger time and the flash times of a watch frame are not known to
-        # the core (null and an empty list). The record has the relation of the clocks, the
-        # controller settings (the watch flash settings included) and the watch lines.
         cam_records: dict[str, CameraRecord] = {}
-        for cam_name in ("a", "b"):
-            frame_recs: list[FrameRecord] = []
-            for idx, (t_ns, img) in enumerate(timed[cam_name]):
-                h, w = img.shape[:2]
-                frame_recs.append(
-                    FrameRecord(
-                        frame=idx,
-                        status="ok",
-                        encoding=names.PNG_GRAY8,
-                        width=w,
-                        height=h,
-                        trigger_utc=None,
-                        frame_utc=None if t_ns is None else self.core.utc_text(t_ns),
-                        image=img,
-                    )
+        for cam_name, images in (("a", fa), ("b", fb)):
+            frame_recs = [
+                FrameRecord(
+                    frame=idx,
+                    status="ok",
+                    encoding=names.PNG_GRAY8,
+                    width=img.shape[1],
+                    height=img.shape[0],
+                    image=img,
                 )
+                for idx, img in enumerate(images)
+            ]
             cam_records[cam_name] = CameraRecord("ok", self._device(cam_name), frame_recs)
-        times = [t for cam in ("a", "b") for t, _ in timed[cam] if t is not None]
-        first_ns = min(times) if times else now_ns - WATCH_FRESH_NS
         created_dt = datetime.now(UTC)
         self._write_record(
-            command, cal_num, created_dt, created_dt, cam_cal, fdef, cam_records, first_ns
+            command, cal_num, created_dt, created_dt, cam_cal, fdef, cam_records, now_ns
         )
         self._submit_solve(
             _SolveInput(
@@ -1299,12 +1290,6 @@ class CalibrationManager:
         run = self._run
         return run is not None and run.phase == "asked"
 
-    def frames_asked_ns(self) -> int | None:
-        """The app time from which a camera frame can be a calibration frame whose records did
-        not come yet (None: no command for calibration frames is out)."""
-        run = self._run
-        return run.asked_ns if run is not None and run.phase == "asked" else None
-
     def _refuse(self, text: str) -> None:
         self.core.warn("calibration", text)
         self.publish(text)
@@ -1320,6 +1305,10 @@ class CalibrationManager:
         after a refusal; True: it started."""
         arm = self.core.arm
         reason = arm.calibration_reason()
+        modes = self.core.session_camera_modes
+        # Without ``has_calibration_frames`` the reason is the firmware or the link.
+        if arm.has_calibration_frames and any(modes.get(c) != "stream" for c in CAMERA_IDS):
+            reason = NEEDS_STREAM
         if reason:
             self._refuse(f"Session calibration not started: {_lower(reason)}")
             return False
@@ -1350,8 +1339,8 @@ class CalibrationManager:
         return True
 
     def poll(self) -> None:
-        """The next step of the calibration frames: each tick, frame and record. An error ends
-        the session calibration (it must not stay in progress)."""
+        """The next step of the calibration frames: each tick and record. An error ends the session
+        calibration (it must not stay in progress)."""
         run = self._run
         if run is None:
             return
@@ -1385,8 +1374,8 @@ class CalibrationManager:
         if run.phase == "gate":
             closed = not self.core.tee.calibration_frames_reason(True)
             if closed and not arm.gate_open_out and not arm.gate_close_out:
-                run.phase, run.asked_ns = "asked", now
-                run.deadline_ns = now + START_WAIT_NS
+                # The arm set ``camera_sync`` for the cameras in stream mode (``tee_fw``).
+                run.phase, run.deadline_ns = "asked", now + START_WAIT_NS
                 reason = arm.calibration_frames(CAL_FRAMES)
                 if reason:
                     self._end_frame_run(run, reason, solve=False)
@@ -1476,11 +1465,9 @@ class CalibrationManager:
         now = self.core.clock.now_ns()
         if isinstance(rec, CalFrame):
             index = rec.frame
-            if run.phase == "frames" and rec.cal == run.cal and index is not None:
-                if 0 <= index < CAL_FRAMES and index not in run.slots:
-                    run.slots[index] = _FrameSlot(rec)
-                if rec.flash_us and rec.flags.get("flashes_in_exposure") is False:
-                    self._warn_exposure(run)
+            of_run = run.phase == "frames" and rec.cal == run.cal
+            if of_run and index is not None and 0 <= index < CAL_FRAMES:
+                run.slots.setdefault(index, _FrameSlot(rec))
         elif rec.ev == "start" and run.phase == "asked" and rec.cal is not None:
             run.phase, run.cal = "frames", rec.cal
             if rec.period_us is not None and rec.period_us > 0:
@@ -1496,149 +1483,87 @@ class CalibrationManager:
             self._end_frame_run(run, _lower(rec.reason or "no frame."), solve=False)
         self.poll()
 
-    def _warn_exposure(self, run: _FrameRun) -> None:
-        if run.exposure_warned:
-            return
-        run.exposure_warned = True
-        self.core.warn(
-            "calibration",
-            "The calibration flashes were not all in the camera exposure. Make the camera "
-            "exposure longer or the calibration flash sequence shorter.",
-        )
+    # ----- the pictures
 
     def _take_frames(self, run: _FrameRun, now: int) -> None:
-        """The camera frames of the ``calframe`` records, by time: the first frame from the
-        camera trigger plus the camera delay (less a margin) to the start of the trigger window
-        of the next calibration frame (20 ms before its camera trigger). The windows do not
-        overlap, so the two frames of a pair are of the same calibration frame. No window starts
-        before its camera trigger. ``TeeManager.cal_limits``: no watch frame before or after
-        them. While the tee watcher does not know the camera delay, the frames wait."""
+        """The stream frames of each calibration frame. The cameras are not synchronized with the
+        flashes, thus the flashes of one sequence are in two or three frames, and the app uses the
+        brightest one. The time window is only a rough one (from the camera trigger of the record
+        to ``stream_delay_max_ms`` after the last flash, and not after the next camera trigger).
+        The window of sequence 0 can also have the frame of a watch flash that came just before
+        the sequence. That has no bad effect: the fixture does not move, thus that frame shows
+        the same fixture, and the frames of the sequence are brighter."""
         relation = self.core.relation(run.boot_id)
         if relation is None:
             return
         margin = round(self.core.config.frame_delivery_margin_s * 1e9)
-        for camera in CAMERA_IDS:
-            known = self.core.tee.cal_delay(camera)
-            if known is not None and run.delay.get(camera) != known:
-                # The images of the command showed another delay: the windows move, and an image
-                # that did not come in the old window is possibly in the new one.
-                run.delay[camera] = known
-                for slot in run.slots.values():
-                    slot.closed.discard(camera)
+        delay = round(self.core.config.stream_delay_max_ms * 1e6)
         for index in sorted(run.slots):
             slot = run.slots[index]
-            if slot.rec.camera_us is None:
-                slot.closed.update(CAMERA_IDS)
+            rec = slot.rec
+            if rec.camera_us is None or not rec.flash_us or rec.flash_error:
+                slot.picked = dict.fromkeys(CAMERA_IDS)
                 continue
-            t = relation.to_app_ns(slot.rec.camera_us)
+            start = relation.to_app_ns(rec.camera_us)
+            end = min(relation.to_app_ns(rec.flash_us[-1]) + delay, start + run.period_ns - 1)
             for camera in CAMERA_IDS:
-                delay = self.core.tee.cal_delay(camera)
-                if camera in slot.frames or camera in slot.closed or delay is None:
+                if camera in slot.picked:
                     continue
-                first, _ = self.core.tee.cal_limits(camera)
-                start = max(t, t + round(delay) - CAL_MARGIN_NS, first or 0)
-                end = self._window_end(run, camera, t)
-                frame = None
-                if end > start:
-                    frame = self.core.frames.take_first_between(camera, start, end - 1)
-                if frame is not None:
-                    slot.frames[camera] = frame
-                    self.core.tee.on_cal_image(camera, frame.t_ns)
-                    self._frame_sizes[camera] = (frame.width, frame.height)
-                elif now >= end + margin:
-                    slot.closed.add(camera)
+                # The ring drops its oldest frames first: keep them from the first call on. The
+                # level of a JPEG frame takes approximately 2 ms: each tick does only new frames.
+                kept = slot.stream.setdefault(camera, {})
+                for frame in self.core.frames.between(camera, start, end):
+                    if frame.sequence not in kept:
+                        kept[frame.sequence] = frame, mean_level(frame.payload)
+                if now >= end + margin:
+                    self._pick(slot, camera)
 
-    def _window_end(self, run: _FrameRun, camera: CameraId, trigger_ns: int) -> int:
-        window = self.core.config.trigger_window_ms
-        before, after = round(window[0] * 1e6), round(window[1] * 1e6)
-        end = trigger_ns + min(after, run.period_ns + before)
-        _, limit = self.core.tee.cal_limits(camera)
-        return end if limit is None else min(end, limit)
-
-    def _check_times(self, run: _FrameRun) -> list[str]:
-        """A second protection, which does not use the limits of the tee watcher: the images of
-        a camera must all have the same time after their camera triggers (``common_delay``; with
-        one image: the delay of the tee watcher), and one image for each trigger. A pair with
-        another image is not used: it can be a watch image. Returns the reasons that are not of
-        one frame."""
-        relation = self.core.relation(run.boot_id)
-        problems: list[str] = []
-        for camera in CAMERA_IDS if relation is not None and run.slots else ():
-            assert relation is not None
-            name = f"camera {camera.upper()}"
-            self._images_not_used(run, camera, relation)
-            if self.core.tee.cal_delay(camera) is None:
-                problems.append(
-                    f"The time from the camera trigger to the image of {name} is not known, so "
-                    "its images were not used."
-                )
-                continue
-            times: dict[int, tuple[int, int]] = {}
-            for index, slot in run.slots.items():
-                if camera in slot.frames and slot.rec.camera_us is not None:
-                    trigger = relation.to_app_ns(slot.rec.camera_us)
-                    times[index] = trigger, slot.frames[camera].t_ns
-            delay = common_delay([t for t, _ in times.values()], [x for _, x in times.values()])
-            if delay is None and len(times) == 1:
-                delay = self.core.tee.cal_delay(camera)
-            for index, (trigger, image) in times.items():
-                late = None if delay is None else image - trigger - delay
-                if image < trigger or late is None or not -CAL_MARGIN_NS <= late <= CAL_LATE_NS:
-                    text = (
-                        f"the time of the image of {name} does not agree with its camera trigger."
-                    )
-                    run.slots[index].wrong[camera] = text
-                elif index < max(run.slots):  # after the last frame, watch images can follow
-                    end = self._window_end(run, camera, trigger)
-                    if self.core.frames.first_between(camera, image + 1, end - 1) is not None:
-                        text = f"two images of {name} came for one camera trigger."
-                        run.slots[index].wrong[camera] = text
-        return problems
-
-    def _images_not_used(self, run: _FrameRun, camera: CameraId, relation: ClockRelation) -> None:
-        """The frames without an image of a camera, although an image came after their camera
-        trigger: the message tells the time, not "no frame"."""
-        used = {s.frames[camera].t_ns for s in run.slots.values() if camera in s.frames}
-        images = [t for t in self.core.tee.cal_images(camera) if t not in used]
-        delay = self.core.tee.cal_delay(camera)
-        for slot in run.slots.values():
-            if camera in slot.frames or slot.rec.camera_us is None:
-                continue
-            trigger = relation.to_app_ns(slot.rec.camera_us)
-            came = [t for t in images if trigger <= t < trigger + CAL_MAX_DELAY_NS]
-            if not came:
-                continue
-            text = f"an image of camera {camera.upper()} came"
-            if delay is None:
-                slot.absent[camera] = f"{text}, but the camera delay is not known."
-            else:
-                near = min(came, key=lambda t: abs(t - trigger - delay)) - trigger
-                slot.absent[camera] = (
-                    f"{text}, but not at the expected time: {near / 1e6:.1f} ms after the camera "
-                    f"trigger, not {delay / 1e6:.1f} ms."
-                )
+    def _pick(self, slot: _FrameSlot, camera: CameraId) -> None:
+        """The brightest frame of the window, if it has clearly the light of flashes (the light
+        measure of the shots, ``flopshot.core.stream``)."""
+        found = sorted(slot.stream.pop(camera).values(), key=lambda item: item[0].t_ns)
+        frames, levels = [f for f, _ in found], [level for _, level in found]
+        above, lit = brightness(range(len(frames)), levels)
+        slot.picked[camera], slot.seen[camera] = None, len(frames)
+        if frames:
+            best = int(above.argmax())
+            slot.above[camera] = float(above[best])
+            if lit[best] and above[best] >= CAL_LIGHT_MIN:
+                slot.picked[camera], slot.levels[camera] = frames[best], levels[best] or 0.0
+                self._frame_sizes[camera] = (frames[best].width, frames[best].height)
 
     def _end_frame_run(self, run: _FrameRun, reason: str, *, solve: bool) -> None:
-        """The end in each case: the calibration record, and the solve job if ``solve`` and one
-        pair or more can be used. ``reason``: why it ended early (empty: it did not)."""
+        """The end in each case: the calibration record, and the solve job if ``solve`` and each
+        camera has ``CAL_FRAMES_MIN`` good pictures or more. The solver uses the mean of the
+        pictures of each camera, thus the two cameras can have different numbers of them.
+        ``reason``: why it ended early (empty: it did not)."""
         self._run = None
         self.core.arm.drop_calibration_frames()  # a queued command does not go
         problems = [reason] if reason else []
-        if solve:
-            problems += self._check_times(run)
-            for camera in CAMERA_IDS:
-                if run.slots and not any(camera in s.frames for s in run.slots.values()):
-                    # No image with it: it can be old. The next command measures it again.
-                    self.core.tee.forget_cal_delay(camera)
-        used = [s for _, s in sorted(run.slots.items()) if not s.problem()]
-        if solve and len(used) < CAL_FRAMES:
-            problems.append(f"{len(used)} of {CAL_FRAMES} calibration frames can be used.")
-            first = next((p for _, s in sorted(run.slots.items()) if (p := s.problem())), "")
-            problems += [first] if first else []
+        good = {c: run.good(c) for c in CAMERA_IDS}
+        fewest = min(len(frames) for frames in good.values())
+        if solve and fewest < CAL_FRAMES:
+            problems.append(
+                f"Good pictures: {len(good['a'])} of {CAL_FRAMES} of camera A, {len(good['b'])} of "
+                f"{CAL_FRAMES} of camera B."
+            )
+            problems += next(
+                (
+                    [f"Frame {k}: {text}"]
+                    for k, s in sorted(run.slots.items())
+                    for c in CAMERA_IDS
+                    if (text := s.problem(c))
+                ),
+                [],
+            )
+            if fewest < CAL_FRAMES_MIN:
+                problems.append(f"Each camera needs {CAL_FRAMES_MIN} or more.")
+                if any(s.rec.flash_us for s in run.slots.values()):
+                    problems.append(NO_LIGHT_CAUSES)
+                solve = False
         cam_cal = run.camera_calibration
-        if solve and used:
-            frames = used[0].frames
-            sizes = {c: (frames[c].width, frames[c].height) for c in CAMERA_IDS}
+        if solve:
+            sizes = {c: (good[c][0].width, good[c][0].height) for c in CAMERA_IDS}
             try:
                 cam_cal = self.checked_camera_calibration(dict(sizes)) or cam_cal
             except CalibrationMismatch as exc:
@@ -1647,9 +1572,8 @@ class CalibrationManager:
                     f"frames: {exc}"
                 )
                 solve = False
-        solve = solve and bool(used)
         error = " ".join(problems) or None
-        status = "ok" if error is None else "partial" if used else "failed"
+        status = "ok" if error is None else "partial" if any(good.values()) else "failed"
         self._write_record(
             run.command,
             run.number,
@@ -1668,15 +1592,15 @@ class CalibrationManager:
             self._refuse(f"Session calibration #{run.number} not done: {error}")
             self._end_without_solve()
             return
-        text = f"Session calibration #{run.number}: {len(used)} calibration frames"
+        text = f"Session calibration #{run.number}"
         if error is None:
-            self.core.info("calibration", f"{text} with calibration flashes of each camera.")
+            self.core.info("calibration", f"{text}: {CAL_FRAMES} good pictures of each camera.")
         else:
             self.core.warn("calibration", f"{text}: {error}")
-        self.publish(f"{len(used)} calibration frames: the app calculates the result.")
+        self.publish("The pictures of the fixture are complete: the app calculates the result.")
         self._submit_solve(
             _SolveInput(
-                frames={c: [s.frames[c].payload for s in used] for c in CAMERA_IDS},
+                frames={c: [f.payload for f in good[c]] for c in CAMERA_IDS},
                 sizes=dict(sizes),
                 fixture=run.fixture,
                 level_reference=run.command.level_reference,
@@ -1690,7 +1614,7 @@ class CalibrationManager:
         )
 
     def _camera_record(self, run: _FrameRun, camera: CameraId) -> CameraRecord:
-        """The frames of a camera for the calibration record, as those of a shot record."""
+        """The pictures of a camera for the calibration record: one for each calibration frame."""
         clock, relation = self.core.clock, self.core.relation(run.boot_id)
         records: list[FrameRecord] = []
         triggered = 0 if run.end is None else run.end.frames or 0
@@ -1701,7 +1625,7 @@ class CalibrationManager:
                 error = "the controller record of this frame did not come"
                 records.append(FrameRecord(index, "missing", error=error))
                 continue
-            us, frame = slot.rec.camera_us, slot.frames.get(camera)
+            us, frame = slot.rec.camera_us, slot.picked.get(camera)
             trigger_ns = None if us is None or relation is None else relation.to_app_ns(us)
             record = FrameRecord(
                 index,
@@ -1709,9 +1633,7 @@ class CalibrationManager:
                 trigger_us=us,
                 trigger_utc=None if trigger_ns is None else self.core.utc_text(trigger_ns),
                 flash_us=list(slot.rec.flash_us),
-                error=None
-                if frame is not None
-                else slot.absent.get(camera, "no frame in the time limit").rstrip("."),
+                error=None if frame is not None else slot.problem(camera).rstrip("."),
             )
             if frame is not None:
                 record.encoding, record.image = frame.encoding, frame.payload
@@ -1721,6 +1643,7 @@ class CalibrationManager:
                     record.frame_delay_ms = delay_ms(
                         clock.utc_us(frame.t_ns), clock.utc_us(trigger_ns)
                     )
+                record.level = round(slot.levels[camera], 2)
             records.append(record)
         ok = sum(r.status == "ok" for r in records)
         status = "missing" if not ok else "ok" if ok == len(records) else "partial"
@@ -1731,7 +1654,7 @@ class CalibrationManager:
 
     def on_controller(self) -> None:
         """The link is ready or lost, or the controller restarted: calibration frames that run
-        end, and the window gets an event for the instruction of this firmware."""
+        end."""
         self.poll()
         self.publish(self._text)  # the last message stays
 
@@ -2152,7 +2075,16 @@ class CalibrationManager:
                 # A result of an earlier state or of an earlier session calibration (review
                 # F5 c and R1-N1 of #202), or a solve job of this state is in flight.
                 return
-            if presence == "absent" and self.session_cal_active:
+            if not self.session_cal_active:
+                return
+            if presence == "present":
+                self._fixture_seen = True
+            elif presence == "absent" and not self._fixture_seen:
+                if not self._not_seen_told:
+                    self._not_seen_told = True
+                    self.core.warn("calibration", NOT_SEEN_TEXT)
+                    self.publish(NOT_SEEN_TEXT)
+            elif presence == "absent":
                 self._change_state(False)
                 self.core.info(
                     "calibration",

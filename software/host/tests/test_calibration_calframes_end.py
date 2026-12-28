@@ -35,7 +35,7 @@ def test_no_solve_when_the_idle_line_does_not_come(t: CalRig, reason: str, frame
     t.wait(1.5)
     assert t.solves == []
     rec = t.calibration_record()
-    assert reason[1:] in rec["error"] and "can be used" not in rec["error"]
+    assert reason[1:] in rec["error"] and "Good pictures" not in rec["error"]
 
 
 @pytest.mark.parametrize("reason", [END_LATE, END_REFUSED])
@@ -54,12 +54,12 @@ def test_an_idle_line_after_the_end_record_gives_no_solve(t: CalRig, reason: str
 @pytest.mark.parametrize("reason", [END_LATE, END_REFUSED])
 def test_the_arm_continues(t: CalRig, reason: str) -> None:
     t.run()
-    t.frames(t.start(), 3)
-    t.end(3, reason)
+    t.frames(t.start(), 5)
+    t.end(5, reason)
     t.wait(0.2)
     assert t.solves == []
     t.wait(0.1)
-    assert t.solves == [(1, [0, 1, 2], [0, 1, 2])]
+    assert t.solves == [(1, list(range(5)), list(range(5)))]
 
 
 def test_an_end_record_with_no_reason_and_all_the_frames(t: CalRig) -> None:

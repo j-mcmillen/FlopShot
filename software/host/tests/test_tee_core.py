@@ -133,8 +133,16 @@ def test_firmware_plan_order() -> None:
     plan = firmware_plan(True, True, "trigger", {"watch_hz": 0})
     assert plan[0] == ("watch_flash_div", 2)  # watch_hz 0 only if a change
     assert firmware_plan(True, False, "trigger", {"watch_hz": 0})[0] == ("watch_flash_div", 0)
-    stream = firmware_plan(True, True, "stream", {"watch_hz": 0})
-    assert ("watch_hz", 0) in stream and ("watch_flash_div", 0) in stream
+    # Stream mode: the same rate, and a longer watch flash (issue #527).
+    assert firmware_plan(True, True, "stream", {"watch_hz": 0}) == [
+        ("watch_flash_div", 2),
+        ("watch_hz", 19),
+        ("watch_flash_width_us", 40),
+        ("ball_gate", 1),
+        ("ball_hold_s", 120),
+    ]
+    raw = firmware_plan(True, False, "stream", {"watch_hz": 0})
+    assert ("watch_hz", 0) in raw and ("watch_flash_div", 0) in raw
     assert firmware_plan(False, True, "trigger", None) == [
         ("ball_gate", 0),
         ("watch_hz", 0),
@@ -614,8 +622,9 @@ def test_restart_ends_the_watch(tmp_path: Path) -> None:
 
 
 def test_stream_mode_feeds_and_present_absent(tmp_path: Path) -> None:
+    """Stream mode with the watch flashes switched off."""
     t = TeeRig(tmp_path, mode="stream")
-    t.enable()
+    t.enable(lit=False)
     t.tick(1.1)
     assert "set watch_hz 0" in t.sent() or "set watch_flash_div 0" in t.sent()
     t.arm()

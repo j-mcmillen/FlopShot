@@ -1,16 +1,19 @@
-"""The complete session calibration with the calibration frames (issue #79): the real core with its
+"""The complete session calibration in stream mode (issues #79 and #527): the real core with its
 threads, the real tee watcher and the real fixture solver, the simulated controller and the test
-cameras of ``make_sim_setup`` with a session player. The user arms with the Ready key.
+cameras of ``make_sim_setup(stream=...)``. The user arms with the Ready key.
 
-The frames are synthetic (``flopshot.synth.replay``), at the full size: the fixture of the example
-definition at 0.6 m. The simulated controller is not the firmware: these tests do not examine a
-board. ``tests/test_calibration_calframes_sim.py`` has the same flow without the solver.
+The picture of the fixture is synthetic (``flopshot.synth.replay``), at the full size: the fixture
+of the example definition at 0.6 m. The test cameras give stream frames all the time; the
+calibration flashes of the simulated controller light the picture, and one sequence is in one or two
+frames. The simulated controller is not the firmware, and it gives calibration frames without
+shutter signals, as the trial of issue #527 with the real cameras.
 """
 
 from __future__ import annotations
 
 import json
 import math
+import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,7 +23,7 @@ import numpy as np
 import pytest
 from core_set import read_png
 from integration_rig import Events, start_app
-from test_calibration_calframes import ALL, CAL_PERIOD_S, CalRig, cal_image
+from test_calibration_calframes import SYNC, SYNC_BACK
 from test_calibration_integration import _write_test_fixture
 from test_core_arm_sim import push_ready
 from test_core_safety import is_arm_command
@@ -31,11 +34,13 @@ from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core.app import CaptureApp
 from flopshot.runner.simulate import SimSetup, make_sim_setup
-from flopshot.sim.play import SessionPlayer, load_source
+from flopshot.sim.play import load_source
+from flopshot.sim.stream import StreamShutters
 from flopshot.synth.calibration import synthetic_camera_calibration
 from flopshot.synth.camcal import exact_result
 from flopshot.synth.cli import main as synth_main
-from flopshot.synth.replay import ReplayScene, replay_scene
+from flopshot.synth.objects.watch import WatchSettings
+from flopshot.synth.replay import ReplayScene, calibration_frames, replay_scene, watch_images
 from flopshot.teewatch.types import TeeWatchConfig, TeeZone
 
 CALFRAMES = "calframes 8"
@@ -43,19 +48,20 @@ CALFRAMES = "calframes 8"
 LIMIT_DEG = 0.1
 LIMIT_MM = 5.0
 Images = dict[str, np.ndarray]
+#: Slower than the real cameras (8 ms), for the computer of the tests: a sequence of 10.5 ms is in
+#: one or two exposures.
+SHUTTERS = StreamShutters(
+    period_us=15_000, exposure_us=14_300, phase_us={"a": 1000, "b": 8500}, delay_us=30_000
+)
 
 
 @dataclass(frozen=True)
 class Source:
-    """A synthetic session (one record) and the frames that its player made."""
+    """A synthetic shot, and the fixture at the place of its ball."""
 
-    session: Any
     truth: dict[str, Any]
     scene: ReplayScene
-    ball: dict[bool, Images]  # the watch frames, lit (True) and unlit: the ball on the tee
-    empty: dict[bool, Images]  # no ball
-    #: The 8 calibration frames. Pixel (0, 0) of frame k has the value 100 + k.
-    calibration: tuple[Images, ...]
+    fixture: Images
 
 
 @pytest.fixture(scope="module")
@@ -64,27 +70,16 @@ def source(tmp_path_factory: pytest.TempPathFactory) -> Source:
     args = ["sets", str(out_dir), "--size", "ci", "--set", "full-driver", "--distance", "0.6"]
     assert synth_main([*args, "--scale", "1.0", "--count", "1"]) == 0
     (folder,) = (out_dir / "study" / "full-driver" / "0.60m").iterdir()
-    session = load_source(folder)
-    # One render of the fixture (8 renders are 35 s; they differ only in the noise).
-    player = SessionPlayer(session, calibration_frames=1)
-    frames = []
-    for k in range(8):
-        images = {c: im.copy() for c, im in player.calibration[0].items()}
-        for im in images.values():
-            im[0, 0] = 100 + k
-        frames.append(images)
-    truth = session.records[0].truth
+    truth = load_source(folder).records[0].truth
     assert truth is not None
-    watch = player._watch
-    return Source(
-        session, truth, replay_scene(truth), watch.on_tee[0], watch.absent[0], tuple(frames)
-    )
+    scene = replay_scene(truth)
+    (frame,) = calibration_frames(scene)
+    return Source(truth, scene, dict(frame.images))
 
 
 @dataclass
 class Rig:
     s: SimSetup
-    player: SessionPlayer
     source: Source
     app: CaptureApp
     events: Events
@@ -99,28 +94,15 @@ class Rig:
         assert self.app.core is not None
         return self.app.core.calibration
 
-    def watch(self, frames: dict[bool, Images]) -> None:
-        """The scene of the watch frames from now (the fixture, the ball, or no object)."""
-        self.player._watch.on_tee[:] = [frames]
-
-    @property
-    def fixture_frames(self) -> dict[bool, Images]:
-        return {True: self.source.calibration[0], False: self.source.empty[False]}
-
     def arm(self) -> None:
-        """The Ready key; then the tee watch gives lit frames of the two cameras."""
+        """The Ready key, with the ball gate closed."""
         push_ready(self.app)
         _wait(lambda: self.ctl.armed and self.app.core.arm.controller == "armed", what="the arm")
-        self.wait_lit(3)
+        _wait(lambda: self.app.core.tee.gate == "closed", what="the closed gate")
 
-    def wait_lit(self, n: int) -> None:
-        """``n`` more lit watch frames of each camera came to the calibration manager."""
-        now = self.app.clock.now_ns()
-        queues = self.cal._lit_watch.values()
-        _wait(
-            lambda: all(sum(t > now for t, _ in list(q)) >= n for q in queues),
-            what=f"{n} lit watch frames",
-        )
+    def synced(self) -> None:
+        """``camera_sync`` of the controller stays that of the session in stream mode."""
+        assert self.ctl.settings["camera_sync"] == "delay"
 
     def tee_watch(self, on: bool) -> None:
         ball = self.source.truth["ball_at_rest"]["cameras"]
@@ -175,28 +157,27 @@ def _store(root: Path, source: Source) -> Path:
     return store
 
 
-def _setup(source: Source, proto: int) -> tuple[SimSetup, SessionPlayer]:
-    # The first shot of the session is due after 1 h: no shot in these tests.
-    player = SessionPlayer(source.session, watch=False, first_s=3600.0)
-    player.calibration = source.calibration
-    player._watch.on_tee.append(source.ball)
-    player._watch.absent.append(source.empty)
-    return make_sim_setup(seed=13, player=player, proto=proto), player
+def _setup(source: Source, proto: int, dark: str = "") -> SimSetup:
+    images = {c: im for c, im in source.fixture.items() if c not in dark}
+    s = make_sim_setup(seed=13, stream=SHUTTERS, calibration_images=images, proto=proto)
+    for camera in dark:
+        s.layers[camera].source.LIGHT = 0  # type: ignore[attr-defined]
+    return s
 
 
 @pytest.fixture
 def start(tmp_path: Path, source: Source) -> Iterator[Start]:
     made: list[Rig] = []
 
-    def make(proto: int = 6, *, tee_watch: bool = True) -> Rig:
-        s, player = _setup(source, proto)
+    def make(proto: int = 9, *, tee_watch: bool = True, dark: str = "") -> Rig:
+        s = _setup(source, proto, dark)
         try:
             _store(tmp_path, source)
             app, events = start_app(tmp_path, s)
         except BaseException:
             s.close()
             raise
-        rig = Rig(s, player, source, app, events)
+        rig = Rig(s, source, app, events)
         made.append(rig)
         if tee_watch:
             rig.tee_watch(True)
@@ -229,41 +210,39 @@ def _result_file(rig: Rig, record: dict[str, Any]) -> Path:
 
 
 def test_the_session_records_its_aim_its_level_and_its_distance(start: Start) -> None:
-    """The complete flow. The fixture is on the mat: the watch frames show it too."""
+    """The complete flow, from the Ready key to the result."""
     rig = start()
     ctl, cal, events = rig.ctl, rig.cal, rig.events
-    rig.watch(rig.fixture_frames)
-    rig.app.command(cmd.SetSessionCalibrationState(True))  # "Lock ball gate (fixture on mat)"
     rig.arm()
     end_us = ctl._arm_end_us
     rig.run()
     _wait(lambda: ctl._cal is not None and ctl._cal.triggered >= 2, what="calibration frame 2")
     assert cal.session_cal_active and rig.app.core.tee_may_open() != ""  # the lock
+    assert ctl.settings["camera_sync"] == "delay"
     (event,) = rig.results()
     assert event.session_cal_active is True
     assert abs(event.distance_m - 0.6) * 1000.0 < LIMIT_MM
-    # The watch frames come again and show the fixture: the state stays, the gate is locked.
-    rig.wait_lit(12)
-    assert cal.session_cal_active and not ctl.gate_open
-    assert ctl.armed and ctl._arm_end_us == end_us  # the arm time did not change
-    # The fixture is not in the image any more: the state ends, the result stays.
-    rig.watch(rig.source.empty)
+    rig.synced()
+    assert ctl.armed and ctl._arm_end_us == end_us and not ctl.gate_open
+    # The fixture stays on the mat: the user ends the state.
+    rig.app.command(cmd.SetSessionCalibrationState(False))
     _wait(lambda: not cal.session_cal_active, what="the end of the state")
     assert events.of(out.CalibrationStatusEvent)[-1].status == "ok"
-    assert ctl._arm_end_us == end_us
-    assert events.of(out.TeeEvent, lambda e: e.gate == "open") == []
     assert events.of(out.FaultRaised) == []
     rig.end()
 
     assert rig.arm_lines() == ["ready 300", CALFRAMES]
-    for camera in ("a", "b"):
-        assert rig.s.layers[camera].source.tags["calibration"] == 8  # type: ignore[attr-defined]
+    sent = _sent(rig.app)
+    assert sent.index(SYNC) < sent.index("ready 300") < sent.index(CALFRAMES)
+    assert sent.index(CALFRAMES) < sent.index(SYNC_BACK)  # the session end
+    assert sent.count(SYNC) == sent.count(SYNC_BACK) == 1 and sent[-1] == "stop"
 
     record = rig.record(1)
     folder = rig.folder() / "calibrations" / "0001_calibration"
     assert record["status"] == "ok" and record["error"] is None
     lines = [json.loads(ln[1:]) for ln in (folder / "link.txt").read_text("utf-8").splitlines()]
-    assert [(r["ev"], r["frames"]) for r in lines if r["t"] == "cal"] == [("start", 8), ("end", 8)]
+    (end,) = [r for r in lines if r["t"] == "cal" and r["ev"] == "end"]
+    assert (end["frames"], end["flashes"], end["complete"]) == (8, 64, True)
     calframes = [r for r in lines if r["t"] == "calframe"]
     assert [r["frame"] for r in calframes] == list(range(8))
     for camera in ("a", "b"):
@@ -271,17 +250,12 @@ def test_the_session_records_its_aim_its_level_and_its_distance(start: Start) ->
         assert [f["status"] for f in frames] == ["ok"] * 8
         assert [f["trigger_us"] for f in frames] == [r["camera_us"] for r in calframes]
         assert [f["flash_us"] for f in frames] == [r["flash_us"] for r in calframes]
-        assert all(len(f["flash_us"]) == 8 and f["trigger_utc"] for f in frames)
-        # The images of the 8 frames, in their sequence.
+        assert all(f["level"] > 2 for f in frames)
+        # The brightest stream frame of the sequence: half of the 8 flashes or more.
+        full = rig.source.fixture[camera]
         for k in range(8):
-            image = read_png(folder / f"cam_{camera}_{k}.png")
-            assert np.array_equal(image, rig.source.calibration[k][camera])
-    settings = record["settings"]["controller"]
-    assert {k: v for k, v in settings.items() if k.startswith("cal_flash_")} == {
-        "cal_flash_count": 8,
-        "cal_flash_width_us": 40,
-        "cal_flash_period_us": 1500,
-    }
+            assert read_png(folder / f"cam_{camera}_{k}.png").mean() > 0.7 * full.mean()
+    assert record["settings"]["controller"]["camera_sync"] == "delay"
 
     _check_result(rig, json.loads(_result_file(rig, record).read_text("utf-8")))
     session = json.loads((rig.folder() / "session.json").read_text("utf-8"))
@@ -291,108 +265,103 @@ def test_the_session_records_its_aim_its_level_and_its_distance(start: Start) ->
     _check_result(rig, entry)
 
 
-def test_the_result_comes_before_the_presence_check_ends_the_state(start: Start) -> None:
-    """A played session: the watch frames show the ball on the tee and never the fixture. The
-    presence check gives "absent", but not before the solve job ends (calibration-fixture-spec.md
-    section 14.6): the result is not lost. Then the tee watcher opens the gate for the ball."""
+def test_calibration_tee_watcher_and_shot_in_one_stream_session(start: Start) -> None:
+    """Issue #527: no change of the camera mode and no "Leave calibration state". The watch flashes
+    show the app that the fixture is gone, then a ball on the tee opens the gate."""
     rig = start()
-    rig.app.command(cmd.SetSessionCalibrationState(True))
-    rig.arm()
-    rig.run()
-    (result,) = rig.results()
-    assert result.session_cal_active is True
-    _wait(lambda: not rig.cal.session_cal_active, what="the end of the state")
-    rig.events.wait(out.TeeEvent, pred=lambda e: e.gate == "open")
-    last = rig.events.of(out.CalibrationStatusEvent)[-1]
-    assert last.status == "ok" and last.session_calibration_id == result.session_calibration_id
-    assert last.movement != "moved"
-    rig.end()
-    assert rig.record(1)["status"] == "ok"
-    assert rig.arm_lines() == ["ready 300", CALFRAMES, "ball present"]
-    _check_result(rig, json.loads(_result_file(rig, rig.record(1)).read_text("utf-8")))
+    ctl, cal, events = rig.ctl, rig.cal, rig.events
+    scenes = rig.s.stream_scenes
+    assert scenes is not None
 
+    def show(state: Any) -> None:
+        images = watch_images(rig.source.scene, state, watch=WatchSettings(watch_flash_width_us=40))
+        for camera, image in images[True].items():
+            scenes[camera].watch = image
 
-def test_an_open_gate_closes_before_the_frames(start: Start) -> None:
-    """The user did not lock the gate and the tee watcher opened it. The session calibration
-    closes it first; the frames then come, with the same arm."""
-    rig = start()
+    for camera, image in rig.source.fixture.items():  # one flash: less light than the sequence
+        scenes[camera].watch = (image * 0.7).astype(np.uint8)
     rig.arm()
-    rig.events.wait(out.TeeEvent, pred=lambda e: e.gate == "open")
-    end_us = rig.ctl._arm_end_us
-    rig.watch(rig.fixture_frames)
+    _wait(lambda: rig.app.core.tee.flash_ok is True, what="the light of a watch flash")
     rig.run()
     rig.results()
-    assert not rig.ctl.gate_open and rig.ctl._arm_end_us == end_us
+    time.sleep(3.0)  # the fixture stays on the mat: the state stays
+    assert cal.session_cal_active and rig.app.core.tee.gate == "closed"
+    show("absent")
+    _wait(lambda: not cal.session_cal_active, timeout=10, what="the end of the state")
+    time.sleep(1.0)
+    assert not ctl.gate_open  # an empty mat
+    show("on_tee")
+    _wait(lambda: ctl.gate_open, timeout=10, what="the open gate")
+    assert ctl.inject_shot("radar")
+    show("absent")
+    (done,) = events.wait(out.RecordCompleted, pred=lambda e: e.kind == "shot", timeout=10)
+    gone = events.wait(
+        out.LabelsChanged, pred=lambda e: e.labels.tee is not None and e.labels.tee.gone, timeout=10
+    )[0]
+    assert gone.labels.tee.gone == "gone", gone.labels.tee.gone_reason
+    assert not gone.labels.false_trigger
+    assert events.of(out.FaultRaised) == []
+    results = {r["name"]: r for r in done.record.checks["results"]}
+    assert results["flashes_in_exposure"]["pass"]
+    assert done.record.controller_record["flash_us"] != []
+    assert done.record.tee.gate == "open" and done.record.tee.lit is True
     rig.end()
-    assert rig.arm_lines() == ["ready 300", "ball present", CALFRAMES]
-    sent = _sent(rig.app)
-    assert sent.index("ball present") < sent.index("ball absent") < sent.index(CALFRAMES)
-    assert rig.record(1)["status"] == "ok"
+    # One arm of the user for all of it (after the shot comes the usual new arm time).
+    lines = [c for c in rig.arm_lines() if c != "ball present"]
+    assert lines == ["ready 300", CALFRAMES, "ready auto 300"]
 
 
-@pytest.mark.parametrize("known", [True, False])
-def test_a_watch_run_of_one_frame_before_the_calibration_frames(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, known: bool
-) -> None:
-    """The times of ``test_an_open_gate_closes_before_the_frames`` without threads: ``ball
-    absent`` starts a new watch run, and ``calframes`` stops it after its frame 0. The ``cal``
-    start record comes 32.5 ms after that trigger: after the image of camera A (30 ms) and
-    before that of camera B (34 ms). ``known``: the camera delays are known from before."""
-    t = CalRig(tmp_path, monkeypatch)
-    if known:
-        t.core.tee._stored = {"a": 30e6, "b": 34e6}
-    t.gap_s = 0.0375
-    t.watch_stop("ball present")
-    t.state(gate="open", watch=False)
-    fed = t.w.count("feed")
-    begin = t.now + 0.5
-    t.rig.clock.set_ns(round(begin * 1e9))
-    t.watch_start(begin)
-    t.state(gate="closed", watch=True)
-    t.frame_i = 1
-    t.run()
-    t.push("a", begin + 0.030, cal_image("a", 99))  # the images of the watch frame
-    first = t.start()
-    t.push("b", begin + 0.034, cal_image("b", 99))
-    t.frames(first, 7)
-    last = first + 7 * CAL_PERIOD_S
-    t.frame(7, last, cameras="")
-    t.end()
-    t.state(gate="closed", watch=True)
-    t.watch_start(last + 0.020)
-    t.push("a", last + 0.030, cal_image("a", 7))
-    t.push("b", last + 0.034, cal_image("b", 7))
-    t.wait(0.3)
-    assert t.solves == [ALL]
-    assert t.w.count("feed") == fed + 2  # the two watch images, no calibration frame
-
-
-def test_protocol_5_uses_the_lit_watch_frames(start: Start) -> None:
-    """Firmware 0.7.0: the flow with the lit watch frames, no command, a correct result."""
-    rig = start(5)
-    rig.watch(rig.fixture_frames)
-    rig.app.command(cmd.SetSessionCalibrationState(True))
+@pytest.mark.parametrize("light", [0.1, 0.2, 0.3])
+def test_a_fixture_in_dim_watch_light_keeps_the_gate_closed(start: Start, light: float) -> None:
+    """Review of pull request 529: the ball finder does not find the fixture in dim watch flashes.
+    With 0.2 of the light, the state ended and the ball gate opened with the fixture on the mat."""
+    rig = start()
+    scenes = rig.s.stream_scenes
+    assert scenes is not None
+    for camera, image in rig.source.fixture.items():  # + 4: for the search of the lit frame
+        scenes[camera].watch = (image * light + 4.0).clip(0, 255).astype(np.uint8)
     rig.arm()
+    _wait(lambda: rig.app.core.tee.flash_ok is True, what="the light of a watch flash")
     rig.run()
     rig.results()
-    assert "lit watch frames of camera A" in rig.message("Session calibration #1: ")
+    end = time.monotonic() + 5.0
+    while time.monotonic() < end:
+        assert rig.cal.session_cal_active and not rig.ctl.gate_open
+        time.sleep(0.02)
     rig.end()
-    assert rig.arm_lines() == ["ready 300"]
-    assert not [c for c in _sent(rig.app) if "calframes" in c]
+    assert "ball present" not in _sent(rig.app)
+
+
+def test_a_camera_with_no_light(start: Start) -> None:
+    """The flashes of the controller are complete, but camera B sees none of them."""
+    rig = start(dark="b")
+    rig.arm()
+    rig.run()
+    text = rig.message("Session calibration #1 not done: ")
+    assert "Good pictures: 8 of 8 of camera A, 0 of 8 of camera B." in text
+    assert "Each camera needs 4 or more." in text
+    rig.synced()
+    rig.end()
     record = rig.record(1)
-    assert record["status"] == "ok"
-    for camera in ("a", "b"):
-        frames = record["cameras"][camera]["frames"]
-        assert frames and all(f["trigger_us"] is None and f["flash_us"] == [] for f in frames)
-        assert "calibration" not in rig.s.layers[camera].source.tags  # type: ignore[attr-defined]
-    _check_result(rig, json.loads(_result_file(rig, record).read_text("utf-8")))
+    assert record["status"] == "partial"
+    assert [record["cameras"][c]["status"] for c in ("a", "b")] == ["ok", "missing"]
+    assert not _result_file(rig, record).exists()
+
+
+def test_the_app_refuses_camera_sync_strobe(start: Start) -> None:
+    """Issue #527: with ``strobe`` the controller gives no flash for cameras in stream mode."""
+    rig = start()
+    rig.arm()
+    rig.app.command(cmd.ChangeSetting("camera_sync", "strobe"))
+    assert "With 'strobe' the strobe gives no flash." in rig.message("camera_sync not changed.")
+    rig.run()
+    rig.results()
+    rig.synced()
 
 
 def test_stop_ends_the_frames_and_the_next_arm_calibrates(start: Start) -> None:
     rig = start()
     ctl = rig.ctl
-    rig.watch(rig.fixture_frames)
-    rig.app.command(cmd.SetSessionCalibrationState(True))
     rig.arm()
     rig.run()
     _wait(lambda: ctl._cal is not None and ctl._cal.triggered >= 2, what="calibration frame 2")
@@ -400,6 +369,7 @@ def test_stop_ends_the_frames_and_the_next_arm_calibrates(start: Start) -> None:
     text = rig.message("Session calibration #1 not done: ")
     assert "the strobe was stopped (Stop)." in text
     _wait(lambda: not ctl.armed and ctl._cal is None, what="disarmed")
+    rig.synced()
     first = len(ctl._cal_starts)
     assert 1 <= first < 8
     record = rig.record(1)
@@ -425,12 +395,22 @@ def test_stop_ends_the_frames_and_the_next_arm_calibrates(start: Start) -> None:
     assert entry["calibration_number"] == 2
 
 
+def test_the_session_end_during_the_frames_sets_camera_sync_back(start: Start) -> None:
+    rig = start()
+    rig.arm()
+    rig.run()
+    _wait(lambda: rig.ctl._cal is not None and rig.ctl._cal.triggered >= 1, what="frame 0")
+    rig.end()
+    assert rig.ctl.settings["camera_sync"] == "strobe" and not rig.ctl.armed
+    sent = _sent(rig.app)
+    k = sent.index(SYNC_BACK)
+    assert sent[k - 1] == "stop" and sent[-1] == "stop"
+
+
 def test_the_controller_refuses_the_third_command_in_60_s(start: Start) -> None:
     """16 calibration frames in each 60 s (rule R14): the user gets the text of the controller,
     and the app does not send the command again."""
     rig = start()
-    rig.watch(rig.fixture_frames)
-    rig.app.command(cmd.SetSessionCalibrationState(True))
     rig.arm()
     for n in (1, 2):
         rig.run()
@@ -440,7 +420,7 @@ def test_the_controller_refuses_the_third_command_in_60_s(start: Start) -> None:
     assert "No more calibration frames are permitted in this 60 s (16 in each 60 s)." in text
     assert len(rig.ctl._cal_starts) == 16
     assert rig.ctl.armed and rig.cal.session_cal_active and not rig.ctl.gate_open
-    rig.wait_lit(12)  # the app does nothing more by itself
+    rig.synced()
     assert rig.cal._run is None
     assert rig.events.of(out.CalibrationStatusEvent)[-1].status == "ok"  # the result of #2
     rig.end()
@@ -452,16 +432,17 @@ def test_the_controller_refuses_the_third_command_in_60_s(start: Start) -> None:
     ("case", "text", "arm"),
     [
         ("no arm", "the strobe is not armed. Arm the strobe (Ready key)", []),
+        ("old firmware", "needs the controller firmware 0.8.0 or later", ["ready 300"]),
         ("no tee watch", "the tee watch does not operate for this arm.", ["ready 300"]),
         ("bench arm", "a bench arm has no calibration frames.", ["ready bench 300"]),
     ],
 )
 def test_a_refusal_sends_nothing(start: Start, case: str, text: str, arm: list[str]) -> None:
-    rig = start(tee_watch=case != "no tee watch")
+    rig = start(5 if case == "old firmware" else 9, tee_watch=case != "no tee watch")
     if case == "bench arm":
         rig.app.command(cmd.BenchArm(seconds=300, confirmed=True))
         _wait(lambda: rig.app.core.arm.controller == "bench", what="the bench arm")
-    elif case == "no tee watch":
+    elif arm:
         push_ready(rig.app)
         _wait(lambda: rig.app.core.arm.controller == "armed", what="the arm")
     rig.run()
@@ -473,25 +454,19 @@ def test_a_refusal_sends_nothing(start: Start, case: str, text: str, arm: list[s
 
 
 @pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
-@pytest.mark.parametrize("proto", [6, 5])
-def test_the_window_shows_the_text_for_the_controller(
-    tmp_path: Path, source: Source, proto: int
-) -> None:
-    """The calibration window with the real core: the instructions of the session tab after the
-    link is ready, and the refusal of a session calibration without an arm."""
+@pytest.mark.parametrize("proto", [9, 5])
+def test_the_window_shows_the_refusal(tmp_path: Path, source: Source, proto: int) -> None:
+    """The calibration window with the real core: the refusal of a session calibration without an
+    arm, and with an old controller."""
     from ui_rig import process_events, qapp
 
     from flopshot.core.app import SessionParams
     from flopshot.link.transport import TcpTransport
     from flopshot.ui.bridge import AppProxy
-    from flopshot.ui.calibration_window import (
-        CALIBRATION_FRAMES_TEXT,
-        WATCH_FRAMES_TEXT,
-        CalibrationWindow,
-    )
+    from flopshot.ui.calibration_window import CalibrationWindow
 
     qapp()
-    s, _player = _setup(source, proto)
+    s = _setup(source, proto)
     store = _store(tmp_path, source)
 
     def factory(params: Any, listeners: Any) -> CaptureApp:
@@ -511,19 +486,13 @@ def test_the_window_shows_the_text_for_the_controller(
         return check
 
     try:
-        assert win.session_notice.text() == CALIBRATION_FRAMES_TEXT  # no controller yet
         assert proxy.start_session(SessionParams("window", tmp_path, players=["Jordan"]))
         _wait(
             shows(lambda: proxy.running and getattr(proxy.link_status, "ready", False)),
             what="the link",
         )
-        want = CALIBRATION_FRAMES_TEXT if proto == 6 else WATCH_FRAMES_TEXT
-        known = lambda: getattr(proxy.calibration_status, "calibration_frames", None)  # noqa: E731
-        _wait(shows(lambda: known() is not None), what="the event of the controller")
-        assert known() is (proto == 6)
-        assert win.session_notice.text() == want
         win.run_session_calibration()  # the button, without an arm
-        refusal = "The strobe is not armed" if proto == 6 else "no lit watch frames"
+        refusal = "The strobe is not armed" if proto == 9 else "firmware 0.8.0 or later"
 
         def refused() -> bool:
             text = win.sess_reasons_label.text().lower()
@@ -532,7 +501,6 @@ def test_the_window_shows_the_text_for_the_controller(
             return refusal.lower() in text
 
         _wait(shows(refused), what="the refusal")
-        assert win.session_notice.text() == want
     finally:
         proxy.end_session()
         proxy.wait_worker(30.0)

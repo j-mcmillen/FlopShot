@@ -478,6 +478,8 @@ class ArmManager:
         hello = host.hello
         if hello is None or (hello.proto or 0) < 2:
             return "The controller has protocol version 1. Load firmware 0.4.0 or later."
+        if problem := getattr(host, "stream_problem", ""):
+            return problem
         if self.preview_open:
             return "The setup preview is open."
         if host.no_arm:
@@ -770,13 +772,16 @@ class ArmManager:
         """Why no calibration frames can go now, in words for the user (empty: they can).
         ``at_send`` False: without the ball gate (a session calibration closes it first).
         Any thread: reads the state only."""
+        if self._host.hello is not None and not self.has_calibration_frames:
+            return (
+                "The session calibration needs the controller firmware 0.8.0 or later. Write the "
+                "newer firmware to the controller."
+            )
         if self.controller == "bench":
             return "A bench arm has no calibration frames. Push Stop, then Ready."
         reason = self.block_reason()
         if reason:
             return reason
-        if not self.has_calibration_frames:
-            return "The controller firmware is older than 0.8.0: it has no calibration frames."
         if self.stop_pending or self._stops_out:
             return "A stop waits for the confirmation of the controller."
         if self.controller != "armed":

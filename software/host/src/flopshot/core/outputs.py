@@ -131,6 +131,14 @@ class FaultCleared:
 
 
 @dataclass(frozen=True, slots=True)
+class AppSetting:
+    """A controller setting that the app sets for the session: its value, and why."""
+
+    value: object
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
 class ControllerSettings:
     """The answer of ``get`` (controller link 7.3): the settings and their ranges.
 
@@ -138,6 +146,8 @@ class ControllerSettings:
     (the permitted values), from the ``[minimum, maximum]`` or the list of the firmware.
     ``text``: the firmware answer of the last ``set`` (empty after ``ReadSettings``).
     ``request``: the number of the ``ReadSettings`` that this event answers (0: none).
+    ``app_settings``: the settings that the app sets for the session: the user
+    cannot change them (``camera_sync`` with cameras in stream mode).
     """
 
     t_ns: int
@@ -145,6 +155,7 @@ class ControllerSettings:
     ranges: dict[str, dict]
     text: str
     request: int = 0
+    app_settings: dict[str, AppSetting] = field(default_factory=dict)
 
 
 #: "set": the controller has the value. "refused": the controller did not take it. "not_sent":
@@ -522,10 +533,6 @@ class CalibrationStatusEvent:
     #: the level (column 3) from the up direction of camera A (-Y). None without a result.
     aim_deg: float | None = None
     level_deg: float | None = None
-    #: The controller has the command for calibration frames (``hello`` with protocol 6 or
-    #: later): the session calibration uses it. False: older firmware, the lit watch frames.
-    #: None: no ``hello`` yet.
-    calibration_frames: bool | None = None
     #: A session calibration with calibration frames is in work: from the accepted request
     #: until its frames ended (with a solve job or without). The window disables the button
     #: "Run session calibration" in this time.

@@ -83,6 +83,7 @@ from flopshot.core.exposure import (
     format_us,
     is_log2_s_unit,
 )
+from flopshot.core.outputs import AppSetting
 from flopshot.ui import firmware_view
 from flopshot.ui import tee_settings as tee
 from flopshot.ui.firmware_panel import FirmwareTab, FirmwareUpdateControl
@@ -453,8 +454,15 @@ class ControllerTab(QWidget):
         self.status.setText("Waiting for the controller settings.")
         return True
 
-    def show_settings(self, values: Mapping[str, object], ranges: Mapping[str, object]) -> None:
-        """Show the controller values. An edit that the user did not send stays (the value
+    def show_settings(
+        self,
+        values: Mapping[str, object],
+        ranges: Mapping[str, object],
+        app_settings: Mapping[str, AppSetting] | None = None,
+    ) -> None:
+        """Show the controller values. The app sets the ``app_settings`` itself for the session: the
+        user can read them and the reason, but not change them. An edit that the user did not send
+        stays (the value
         becomes its new baseline); the values of the last Apply come from the controller."""
         self.ranges = dict(ranges)
         sent, self.sent_names = self.sent_names, set()
@@ -467,7 +475,14 @@ class ControllerTab(QWidget):
                 editor.rebase(value)
             else:
                 editor.set_value(value)
+            own = (app_settings or {}).get(name)
+            reason = "" if own is None else own.reason
+            self.editors[name].widget.setEnabled(not reason)
+            self.labels[name].setToolTip(reason)
+            self.range_labels[name].setToolTip(reason)
             self._update_row(name)
+            if reason:
+                self.range_labels[name].setText("set by the app for the cameras in stream mode")
 
     def _add_row(self, name: str, value: object, rng: Range | None) -> None:
         old = self.editors.pop(name, None)
@@ -1425,7 +1440,7 @@ class SettingsWindow(QDialog):
     def on_controller_settings(self, event: Any) -> None:
         values = dict(getattr(event, "values", {}) or {})
         ranges = dict(getattr(event, "ranges", {}) or {})
-        self.controller_tab.show_settings(values, ranges)
+        self.controller_tab.show_settings(values, ranges, getattr(event, "app_settings", None))
         self.cameras_tab.set_controller_settings(values)
         text = getattr(event, "text", "") or ""
         self.controller_tab.status.setText(text or "Values from the controller.")

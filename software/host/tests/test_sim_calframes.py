@@ -12,6 +12,7 @@ import random
 import time
 from typing import Any
 
+import numpy as np
 import pytest
 from test_sim_stop import FakeClock, Lines
 
@@ -20,6 +21,7 @@ from flopshot.sim import controller
 from flopshot.sim import settings as cfg
 from flopshot.sim.controller import REASON_DISARM, REASON_GATE, REASON_STOP, SimController
 from flopshot.sim.records import ARM_ENDED, FAULT_LATCHED, SHUTTER_TIMEOUT_TEXT
+from flopshot.sim.stream import StreamScene, StreamShutters
 
 ANSWER_8 = "Calibration frames: 8, 8 flashes of 40 us, 1500 us apart."
 WATCH = ("watch_flash_div 2", "watch_hz 19")
@@ -972,3 +974,49 @@ def test_the_records_of_a_fault_come_at_the_end_of_the_frame() -> None:
     assert kinds(records) == ["fault", "ack", "ack", "calframe", "cal end", "state idle"]
     assert records[-1]["fault"] is True and records[-1]["reason"] == "FAULT: test"
     assert records[3]["shutter_b"]["close_us"] <= end
+
+
+# --- the cameras in stream mode (issue #527) --------------------------------------------------
+
+
+@pytest.mark.parametrize("sync", ["strobe", "delay"])
+def test_the_stream_mode_gives_flashes_only_with_delay(sync: str) -> None:
+    """The result of the trial with the real cameras (firmware 0.13.0): no shutter signal. All the
+    frames come; ``strobe`` waits for the shutters and gives no flash."""
+    shown: list[tuple[list[int], int]] = []
+    rig = Rig(
+        f"camera_sync {sync}",
+        stream=StreamShutters(),
+        on_cal_flashes=lambda starts, width: shown.append((list(starts), width)),
+    )
+    end = rig.finish(8)
+    flashes = sync == "delay"
+    assert (end["frames"], end["reason"]) == (8, None)
+    assert (end["flashes"], end["complete"]) == ((64, True) if flashes else (0, False))
+    frames = of(rig.out.records(), "calframe")
+    assert len(frames) == 8
+    for r in frames:
+        assert r["camera_sync"] == sync and len(r["flash_us"]) == (8 if flashes else 0)
+        assert r["flash_error"] == (None if flashes else SHUTTER_TIMEOUT_TEXT)
+        assert r["flags"]["flashes_in_exposure"] is (None if flashes else False)
+        assert r["flags"]["shutter_timeout"] is not flashes
+        assert not r["flags"]["shutter_a_seen"] and not r["flags"]["shutter_b_seen"]
+    assert shown == [(r["flash_us"], 40) for r in frames if flashes]
+
+
+def test_the_test_cameras_show_the_calibration_flashes() -> None:
+    """A sequence over the end of an exposure: each frame has the light of its own flashes."""
+    shutters = StreamShutters(period_us=8000, exposure_us=7800, phase_us={"a": 0, "b": 0})
+    picture = np.full((800, 1280), 200, dtype=np.uint8)
+    scene = StreamScene(shutters, calibration=picture)
+    dark = StreamScene(shutters)
+    flash_us = [4000 + k * 1500 for k in range(8)]  # 3 flashes, then 5, in the exposures 0 and 1
+    for s in (scene, dark):
+        s.add_calibration([t * 1000 for t in flash_us])
+
+    def level(s: StreamScene, k: int) -> float:
+        image, *_ = s.image(0, (shutters.open_us("a", k) + shutters.delay_us) * 1000)
+        return float(np.asarray(image).mean())
+
+    assert [level(scene, k) for k in range(-1, 3)] == [2.0, 120.0, 200.0, 2.0]
+    assert [level(dark, k) for k in range(-1, 3)] == [2.0, 20.0, 32.0, 2.0]

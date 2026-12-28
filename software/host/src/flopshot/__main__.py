@@ -77,13 +77,6 @@ def build_parser() -> argparse.ArgumentParser:
         default=1.0,
         help="--play: divide the time between two shots of the session by this (default 1)",
     )
-    p.add_argument(
-        "--play-calibration",
-        type=int,
-        default=0,
-        metavar="N",
-        help="--play: make N calibration frames for the test cameras (session calibration)",
-    )
     p.add_argument("--seed", type=int, help="--sim: random seed of the simulator")
     p.add_argument(
         "--data-root", type=Path, help="data root (default %%USERPROFILE%%\\FlopShot\\data)"
@@ -96,8 +89,10 @@ def build_parser() -> argparse.ArgumentParser:
         action=_StoreCameraMode,
         choices=("stream", "trigger"),
         default="stream",
-        help="mode of the real cameras (default stream). trigger: the controller triggers "
-        "the cameras (watch frames and watch flashes of the tee watcher; stream mode has none)",
+        help="mode of the real cameras (default stream). stream: the cameras make frames all the "
+        "time, and the session calibration operates. trigger: the controller triggers the cameras "
+        "(they need the hardware trigger). The watch flashes of the tee watcher operate in the two "
+        "modes",
     )
     p.add_argument(
         "--camera-stream-focus",
@@ -161,17 +156,8 @@ def ignored_options(args: argparse.Namespace) -> list[str]:
         ]
         if unused:
             out.append(f"--sim uses the test cameras: {', '.join(unused)} is ignored.")
-        if args.play is None:
-            unused = [
-                name
-                for name, given in (
-                    ("--speed", args.speed != 1.0),
-                    ("--play-calibration", args.play_calibration != 0),
-                )
-                if given
-            ]
-            if unused:
-                out.append(f"{', '.join(unused)} is ignored without --play.")
+        if args.play is None and args.speed != 1.0:
+            out.append("--speed is ignored without --play.")
     elif args.port is not None or args.tcp is not None:
         unused = [
             name
@@ -201,7 +187,7 @@ def ignored_options(args: argparse.Namespace) -> list[str]:
             ),
             (
                 "is ignored without --play",
-                (("--speed", args.speed != 1.0), ("--play-calibration", args.play_calibration)),
+                (("--speed", args.speed != 1.0),),
             ),
         ):
             unused = [name for name, given in options if given]
@@ -244,8 +230,6 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--every must be more than 0")
     if args.speed <= 0:
         parser.error("--speed must be more than 0")
-    if args.play_calibration < 0:
-        parser.error("--play-calibration must be 0 or more")
     if args.tcp is not None:  # an empty text is refused by the rule
         from flopshot.link.transport import parse_host_port
 
@@ -285,7 +269,6 @@ def main(argv: list[str] | None = None) -> int:
         play=args.play,
         play_every=args.every,
         speed=args.speed,
-        play_calibration=args.play_calibration,
         opengolfsim=args.opengolfsim,
         opengolfsim_host=args.opengolfsim_host,
         opengolfsim_port=args.opengolfsim_port,

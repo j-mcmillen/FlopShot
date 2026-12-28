@@ -53,10 +53,10 @@ def _wait(proxy: AppProxy, condition: Any, timeout: float = 15.0) -> None:
 def test_main_passes_the_play_options(source: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     got: list[ui_app.AppOptions] = []
     monkeypatch.setattr(ui_app, "run_app", lambda options: got.append(options) or 0)
-    assert main(["--sim", "--play", str(source), "--speed", "2", "--play-calibration", "1"]) == 0
+    assert main(["--sim", "--play", str(source), "--speed", "2"]) == 0
     o = got[0]
     assert o.play == source and o.play_every is None and o.speed == 2.0
-    assert o.play_calibration == 1 and o.every == 15.0
+    assert o.every == 15.0
     assert main(["--sim", "--play", str(source), "--every", "3"]) == 0
     assert got[1].play_every == 3.0
 

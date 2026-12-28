@@ -4,6 +4,7 @@ and test_recheck_club.py)."""
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from collections.abc import Callable
 from pathlib import Path
@@ -129,7 +130,7 @@ def test_the_takeaway_does_not_close_the_gate_in_stream_mode(tmp_path: Path) -> 
     rig.at(1.0)
     rig.ready(proto=3)
     rig.run_jobs()
-    rig.core.handle(cmd.SetTeeWatch(True, CONFIG))
+    rig.core.handle(cmd.SetTeeWatch(True, dataclasses.replace(CONFIG, lit=False)))
     rig.run_jobs()
     rig.at(1.1)
     rig.run_jobs()

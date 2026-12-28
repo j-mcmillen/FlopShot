@@ -5,6 +5,7 @@ The window uses the real commands and outputs of the core; a fake proxy records 
 
 from __future__ import annotations
 
+import dataclasses
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -34,7 +35,7 @@ from test_camera_service_opencv import make_layer
 
 from flopshot.cameras.windows.dshow import FLAG_MANUAL
 from flopshot.core import commands, outputs
-from flopshot.core.outputs import CameraStatus, Message, SessionEnded
+from flopshot.core.outputs import AppSetting, CameraStatus, Message, SessionEnded
 from flopshot.sim.settings import default_settings, ranges
 from flopshot.ui import settings_window as sw
 
@@ -179,6 +180,21 @@ def test_controller_settings_fill_the_editors_with_ranges(
     assert window.controller_tab.range_labels["flash_period_us"].text() == "401 to 100000"
     assert window.controller_tab.range_labels["camera_sync"].text() == "strobe, delay"
     assert window.controller_tab.changes() == {}
+
+
+def test_a_setting_of_the_app_cannot_be_edited(parent: QWidget, proxy: FakeProxy) -> None:
+    """``camera_sync`` with the cameras in stream mode (issue #527): value and reason, no edit."""
+    window = open_window(parent, proxy)
+    event = make_settings(default_settings(), {"camera_sync": {"values": ["strobe", "delay"]}})
+    own = {"camera_sync": AppSetting("delay", "The cameras are in stream mode.")}
+    proxy.events.controller_settings.emit(dataclasses.replace(event, app_settings=own))
+    tab = window.controller_tab
+    assert not tab.editors["camera_sync"].widget.isEnabled()
+    assert tab.range_labels["camera_sync"].text() == "set by the app for the cameras in stream mode"
+    assert "stream mode" in tab.labels["camera_sync"].toolTip()
+    assert tab.editors["flash_count"].widget.isEnabled()
+    proxy.events.controller_settings.emit(event)  # the next session has trigger mode
+    assert tab.editors["camera_sync"].widget.isEnabled()
 
 
 def test_setting_without_a_range_gets_a_text_editor(parent: QWidget, proxy: FakeProxy) -> None:

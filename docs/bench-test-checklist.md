@@ -76,6 +76,10 @@ A new item goes into this page when an issue or a pull request tells that a valu
 | --- | --- | --- | --- |
 | [ ] | Camera calibration of each camera with the real board. | The first real calibration. All speeds and angles in metres need it. | #119, #476 |
 | [ ] | Session calibration with the fixture, with the sequence that the app gives. | If the app sequence and the documents agree. | #119, #79, #474 |
+| [ ] | The same session calibration, app in stream mode (the default), firmware 0.13.0. Write down the numbers of good pictures, the levels in `calibration.json` and the largest pixel of the pictures. `camera_sync` must be `delay` during the session, and it must have its old value after the session. | If the brightest stream frame of each flash sequence is a good picture of the real fixture: not too dark, not too bright, and the solver finds the 4 balls. | #527 |
+| [ ] | After it: Esc, leave the fixture on the mat, arm, and wait 30 s. Then Esc, remove the fixture, and arm again. Do this with the finder of issue #530. | If the state "session calibration" stays while the fixture is on the mat, and ends by itself in some seconds after the removal. | #527, #530 |
+| [ ] | The same session, no change of the camera mode: put a ball on the tee, wait for "TEE READY", and hit it. Read the lamp, the messages and the record. | If the tee watcher finds the ball in the dim light of one watch flash of 40 µs (the limits of the detector are first values), if there is no wrong fault "Watch flash not seen", and if the shot has its flashes with `camera_sync` `delay`. | #527 |
+| [ ] | The same session: turn the unit by approximately 1 degree with the strobe not armed, then arm. | If the movement check finds the movement in stream mode, and gives no wrong alarm before it. | #527 |
 | [ ] | Scale and position check with the fixture. | The error of a known distance. | #120 |
 | [ ] | Calibration frames: look at the noise of the calibration pictures. | The calibration code has the same noise fault as the detector had (found in pull request 521). | #119 |
 

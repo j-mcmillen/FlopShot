@@ -1,8 +1,9 @@
-"""The session calibration with the calibration frames of the controller (issue #79, protocol 6;
-controller link section 11) without threads: the tee rig of ``test_tee_core.py``, records and
-camera frames with the times of the controller (the frames are 255 ms apart, the camera delay is
-30 ms; ``CalRig.gap_s``: the time from the last watch trigger to frame 0). The fake detector sees a
-still ball, so only the lock of the state "session calibration" stops ``ball present``."""
+"""The session calibration with the calibration frames of the controller in stream mode (issues #79
+and #527, protocol 6; controller link section 11) without threads: the tee rig of
+``test_tee_core.py``, records and stream frames with the times of the controller. The calibration
+frames are 255 ms apart, the stream frames 8 ms, and the 8 flashes of a sequence are in three
+stream frames, as in the trial with the real cameras. The fake detector sees a still ball, so only
+the lock of the state "session calibration" stops ``ball present``."""
 
 from __future__ import annotations
 
@@ -18,14 +19,18 @@ from core_rig import BOOT, Rig, S, make_hello, relation, reply
 from live_calibration_rig import changed_camera_result
 from test_calibration_integration import _write_test_fixture
 from test_core_safety import is_arm_command
-from test_tee_core import DELAY_S, PERIOD_US, TeeRig
+from test_tee_core import TeeRig
 
 from flopshot.calibration.store import save_camera_calibration
-from flopshot.cameras.interface import Frame
 from flopshot.cameras.service import CameraEvent
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
-from flopshot.core.calibration import CAL_FRAMES, CalibrationManager
+from flopshot.core.calibration import (
+    CAL_FRAMES,
+    CAL_FRAMES_MIN,
+    NEEDS_STREAM,
+    CalibrationManager,
+)
 from flopshot.link.client import ControllerRestart, LinkDisconnected, LinkReady, RequestTimeout
 from flopshot.link.protocol import dumps_record
 from flopshot.synth.arrangement import Arrangement, place
@@ -33,25 +38,29 @@ from flopshot.synth.calibration import synthetic_camera_calibration
 from flopshot.synth.camcal import exact_result
 
 CALFRAMES = "calframes 8"
+SYNC, SYNC_BACK = "set camera_sync delay", "set camera_sync strobe"
 CAL_PERIOD_S = 0.255
+#: The stream frames of one calibration frame: the arrival after the camera trigger (s), and the
+#: number of flashes in the exposure.
+STREAM_S = 0.008
+LIGHTS = {3: 2, 4: 5, 5: 1}
+STREAM_FRAMES = 18
 RUN = cmd.RunSessionCalibration(level_reference="mat")
 BUDGET = "Refused: Only 3 more calibration frames are permitted in this 60 s (16 in each 60 s)."
 
 
 def cal_image(camera: str, index: int) -> np.ndarray:
-    """A frame of the size of the camera calibration with its camera and its index."""
-    image = np.zeros((800, 1280), dtype=np.uint8)
+    """The brightest stream frame of calibration frame ``index`` (5 flashes): a flat image of the
+    size of the camera calibration with its camera and its index."""
+    image = np.full((800, 1280), 30, dtype=np.uint8)
     image[0, 0], image[0, 1] = 100 + index, ord(camera)
     return image
 
 
 class CalRig(TeeRig):
-    """Armed by the user, the tee watch on, the watch frames run. ``solves``: the solve jobs
-    that the calibration manager started (without the solver): (number, marks of a, of b).
-    ``gap_s``: the time from the last watch trigger to frame 0. The shortest one: 5 ms after the
-    end of the watch frame. Later firmware waits one watch period."""
-
-    gap_s = 0.009
+    """Armed by the user, the tee watch on (stream mode: no watch frames). ``solves``: the solve
+    jobs that the calibration manager started (without the solver): (number, marks of a, of b).
+    ``lights``: which stream frames of a sequence have how many flashes."""
 
     def __init__(
         self,
@@ -60,7 +69,8 @@ class CalRig(TeeRig):
         proto: int = 6,
         arm: bool = True,
     ) -> None:
-        super().__init__(tmp_path, proto=proto)
+        super().__init__(tmp_path, mode="stream", proto=proto)
+        self.lights = dict(LIGHTS)
         store = tmp_path / "calibrations"
         p = place(Arrangement(0.25, "toed"), 0.60)
         cam_cal = exact_result(synthetic_camera_calibration(p.rig, calibration_id="cam-exact"))
@@ -77,10 +87,6 @@ class CalRig(TeeRig):
         self.tick(1.1)
         if arm:
             self.arm()
-            self.watch_start(2.0)
-            self.state(gate="closed", watch=True)
-            self.watch_frames(0.5)
-            self.now = self.rig.clock.now_ns() / S
             assert self.sent()[-1] == "ready 300"
 
     def _solve(self, given: Any, cam_cal: Any, number: int, created: Any) -> None:
@@ -98,17 +104,9 @@ class CalRig(TeeRig):
     def record(self, t: str, **fields: Any) -> None:
         self.rig.feed([dumps_record({"t": t, **fields})])
 
-    def last_watch_s(self) -> float:
-        return (self.start_us + (self.frame_i - 1) * PERIOD_US) / 1e6
-
     def start(self, cal: int = 1) -> float:
-        """The records after the ``ack``: watch stop, state, cal start. Returns the time (s) of
-        frame 0: ``gap_s`` after the camera trigger of the last watch frame."""
-        first = self.last_watch_s() + self.gap_s
-        self.now = max(self.now, first - 0.005)
-        self.rig.clock.set_ns(round(self.now * S))
-        self.watch_stop("calibration")
-        self.state(gate="closed", watch=False)
+        """The ``cal`` start record. Returns the time (s) of frame 0."""
+        first = self.now + 0.005
         self.record(
             "cal",
             ev="start",
@@ -132,25 +130,39 @@ class CalRig(TeeRig):
         cameras: str = "ab",
         flash: bool = True,
         cal: int = 1,
-        inside: bool = True,
+        dark: str = "",
     ) -> None:
-        """Calibration frame ``k``: its record 14 ms after the trigger, its images after 30 ms."""
+        """Calibration frame ``k``: its record 14 ms after the trigger, the stream frames of
+        ``cameras``, and a tick after the end of its time window. ``dark``: the cameras that see
+        no light."""
         us = round(trigger_s * 1e6)
-        self.now = max(self.now, trigger_s + 0.014)
-        self.rig.clock.set_ns(round(self.now * S))
-        self.record(
-            "calframe",
-            cal=cal,
-            frame=k,
-            of=8,
-            camera_us=us,
-            flash_us=[us + 2200 + i * 1500 for i in range(8)] if flash else [],
-            flash_error=None if flash else "The shutters did not open in time.",
-            flags={"flashes_in_exposure": inside and flash},
-        )
-        for camera in cameras:
-            self.push(camera, trigger_s + DELAY_S, self.image(camera, k))
-        self.rig.run_jobs()
+        error = "The two shutters were not open within shutter_timeout_us. No flash was given."
+        sent = False
+        for i in range(STREAM_FRAMES):
+            at = trigger_s + i * STREAM_S
+            if at >= trigger_s + 0.014 and not sent:
+                sent = True
+                self.now = max(self.now, at)
+                self.rig.clock.set_ns(round(self.now * S))
+                self.record(
+                    "calframe",
+                    cal=cal,
+                    frame=k,
+                    of=8,
+                    camera_us=us,
+                    flash_us=[us + 2200 + n * 1500 for n in range(8)] if flash else [],
+                    flash_error=None if flash else error,
+                    flags={"flashes_in_exposure": None},
+                )
+            for camera in cameras:
+                flashes = self.lights.get(i, 0) if flash and camera not in dark else 0
+                self.push(camera, at, self.stream_image(camera, k, flashes))
+        self.wait(trigger_s + 0.17 - self.now)
+
+    def stream_image(self, camera: str, k: int, flashes: int) -> np.ndarray:
+        """5 flashes: ``image``. Fewer: the same image with less light."""
+        image = self.image(camera, k)
+        return image if flashes == 5 else (image * (flashes / 5.0)).astype(np.uint8)
 
     def frames(self, first: float, n: int = 8) -> None:
         for k in range(n):
@@ -188,6 +200,13 @@ class CalRig(TeeRig):
         assert self.solves == [] and self.cal._run is None and not self.cal._pending_solves
         assert not self.core.arm.calibration_frames_out
 
+    def synced(self) -> None:
+        """The controller has ``camera_sync`` ``delay`` for the session, set one time before the
+        arm: the calibration frames do not change it."""
+        settings = self.core.controller_settings
+        assert settings is not None and settings["camera_sync"] == "delay"
+        assert [c for c in self.sent() if "camera_sync" in c] == [SYNC]
+
 
 ALL = (1, list(range(8)), list(range(8)))
 
@@ -203,7 +222,8 @@ def t(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> CalRig:
 def test_the_complete_flow(t: CalRig) -> None:
     arms = [c for c in t.sent() if is_arm_command(c)]
     t.run()
-    assert t.number() == 1 and t.cal.session_cal_active and t.core.tee_may_open() != ""
+    assert t.sent()[-1] == CALFRAMES
+    assert t.cal.session_cal_active and t.core.tee_may_open() != ""
     assert "requested" in t.text()
     first = t.start()
     end_ns = t.core.arm.arm_end_ns
@@ -211,8 +231,10 @@ def test_the_complete_flow(t: CalRig) -> None:
     assert t.solves == []  # the end record did not come
     t.end()
     assert t.solves == [ALL]
-    assert "8 calibration frames" in t.text()
-    assert any("8 calibration frames with calibration flashes" in m for m in t.rig.messages("info"))
+    assert "the app calculates the result" in t.text()
+    assert any("8 good pictures of each camera" in m for m in t.rig.messages("info"))
+    t.wait(0.05)
+    t.synced()
     # Only the one command: no arm, no extension, no ball gate.
     assert [c for c in t.sent() if is_arm_command(c)] == [*arms, CALFRAMES]
     assert t.core.arm.arm_end_ns == end_ns
@@ -225,12 +247,13 @@ def test_the_complete_flow(t: CalRig) -> None:
         times = [round((first + k * CAL_PERIOD_S) * 1e6) for k in range(8)]
         assert [f["trigger_us"] for f in frames] == times
         assert all(f["status"] == "ok" and len(f["flash_us"]) == 8 for f in frames)
-        assert all(f["frame_delay_ms"] == pytest.approx(30.0, abs=0.01) for f in frames)
+        assert all(f["frame_delay_ms"] == pytest.approx(32.0, abs=0.01) for f in frames)
+        assert all(f["level"] == pytest.approx(30.0, abs=0.1) for f in frames)
         assert all(f["trigger_utc"] and f["frame_utc"] and f["file"] for f in frames)
+    assert rec["settings"]["controller"]["camera_sync"] == "delay"  # as for the frames
     lines = (t.folder() / "link.txt").read_text("utf-8").splitlines()
     kinds = [(r["t"], r.get("ev")) for r in (json.loads(x[1:]) for x in lines)]
     assert kinds[-10:] == [("cal", "start"), *[("calframe", None)] * 8, ("cal", "end")]
-    assert ("watch", "stop") in kinds and ("state", None) in kinds
 
 
 def test_the_result_with_the_real_solver(tmp_path: Path) -> None:
@@ -295,35 +318,107 @@ def test_a_gate_that_does_not_close_ends_the_calibration(t: CalRig) -> None:
     assert t.number() == 1
 
 
-# ====================================================================== partial results
+# ====================================================================== the pictures
 
 
-def test_frames_that_cannot_be_used(t: CalRig) -> None:
-    """Frame 2 has no flash, frame 5 has no image of camera B: 6 pairs. The image of camera B
-    of frame 6 does not go to frame 5."""
+@pytest.mark.parametrize("lights", [{4: 5, 5: 3}, {3: 1, 4: 5, 5: 2}, {4: 5}, {0: 5}, {13: 5}])
+def test_the_brightest_frame_of_each_sequence(t: CalRig, lights: dict[int, int]) -> None:
+    """The flashes are in one, two or three stream frames, soon or late after the trigger."""
+    t.lights = lights
+    t.run()
+    t.frames(t.start())
+    t.end()
+    assert t.solves == [ALL]
+    frames = t.calibration_record()["cameras"]["b"]["frames"]
+    at = next(i for i, n in lights.items() if n == 5) * STREAM_S * 1000
+    assert all(f["frame_delay_ms"] == pytest.approx(at, abs=0.01) for f in frames)
+
+
+def test_the_cameras_can_have_different_pictures(t: CalRig) -> None:
+    """Frame 2 has no flash, camera B has no frame for 5 and no light for 6. The fixture does not
+    move: each camera keeps its own good pictures."""
     t.run()
     first = t.start()
     for k in range(8):
-        t.frame(k, first + k * CAL_PERIOD_S, cameras="a" if k == 5 else "ab", flash=k != 2)
+        cameras, dark = "a" if k == 5 else "ab", "b" if k == 6 else ""
+        t.frame(k, first + k * CAL_PERIOD_S, cameras=cameras, flash=k != 2, dark=dark)
     t.end()
-    assert t.solves == [(1, [0, 1, 3, 4, 6, 7], [0, 1, 3, 4, 6, 7])]
+    assert t.solves == [(1, [0, 1, 3, 4, 5, 6, 7], [0, 1, 3, 4, 7])]
     rec = t.calibration_record()
-    assert rec["status"] == "partial" and "6 of 8" in rec["error"]
-    a, b = rec["cameras"]["a"], rec["cameras"]["b"]
-    assert a["status"] == "ok" and b["status"] == "partial"
-    assert a["frames"][2]["flash_us"] == [] and b["frames"][5]["status"] == "missing"
-    assert any("6 calibration frames" in m for m in t.rig.messages("warning"))
+    assert rec["status"] == "partial"
+    assert "Good pictures: 7 of 8 of camera A, 5 of 8 of camera B." in rec["error"]
+    a, b = rec["cameras"]["a"]["frames"], rec["cameras"]["b"]["frames"]
+    assert [f["status"] for f in b] == [
+        "ok",
+        "ok",
+        "missing",
+        "ok",
+        "ok",
+        "missing",
+        "missing",
+        "ok",
+    ]
+    assert a[2]["flash_us"] == [] and "No flash was given" in a[2]["error"]
+    assert b[5]["error"] == "no frame of camera B"
+    assert "no frame of camera B has the light of the flashes" in b[6]["error"]
+    assert any("7 of 8 of camera A" in m for m in t.rig.messages("warning"))
 
 
-def test_the_last_image_that_does_not_come(t: CalRig) -> None:
+@pytest.mark.parametrize("good", [CAL_FRAMES_MIN, CAL_FRAMES_MIN - 1])
+def test_the_fewest_good_pictures(t: CalRig, good: int) -> None:
+    t.run()
+    first = t.start()
+    for k in range(8):
+        t.frame(k, first + k * CAL_PERIOD_S, dark="" if k < good else "b")
+    t.end()
+    if good == CAL_FRAMES_MIN:
+        assert t.solves == [(1, list(range(8)), list(range(good)))]
+        return
+    t.failed(
+        "Good pictures: 8 of 8 of camera A, 3 of 8 of camera B.",
+        "Each camera needs 4 or more.",
+        "Look at the lenses",
+    )
+    t.wait(0.05)
+    t.synced()
+
+
+def test_a_camera_with_no_light(t: CalRig) -> None:
+    """Also with a change of the level that is too small for a flash."""
+    t.run()
+    first = t.start()
+    base = t.image
+    t.image = lambda camera, k: base(camera, k) if camera == "a" else base(camera, k) // 12
+    t.frames(first)
+    t.end()
+    t.failed("0 of 8 of camera B", "Frame 0: no frame of camera B has the light", "3 are necessary")
+    rec = t.calibration_record()
+    assert rec["status"] == "partial" and rec["cameras"]["b"]["status"] == "missing"
+
+
+def test_the_last_pictures_come_after_the_end_record(t: CalRig) -> None:
     t.run()
     first = t.start()
     t.frames(first, 7)
-    t.frame(7, first + 7 * CAL_PERIOD_S, cameras="b")
+    last = first + 7 * CAL_PERIOD_S
+    us = round(last * 1e6)
+    t.now = last + 0.014
+    t.rig.clock.set_ns(round(t.now * S))
+    flash_us = [us + 2200 + n * 1500 for n in range(8)]
+    t.record("calframe", cal=1, frame=7, of=8, camera_us=us, flash_us=flash_us, flags={})
     t.end()
     assert t.solves == []
-    t.wait(0.4)
-    assert t.solves == [(1, list(range(7)), list(range(7)))]
+    for i in range(STREAM_FRAMES):
+        for camera in "ab":
+            image = t.stream_image(camera, 7, LIGHTS.get(i, 0))
+            t.push(camera, last + i * STREAM_S, image)
+        t.core.tick()
+    assert t.solves == []  # the margin for a late frame
+    t.wait(0.04)
+    assert t.solves == [ALL]
+
+
+# ====================================================================== partial results
 
 
 def test_a_record_that_does_not_come(t: CalRig) -> None:
@@ -340,11 +435,11 @@ def test_a_record_that_does_not_come(t: CalRig) -> None:
 
 def test_an_early_end_with_a_reason_uses_the_frames_that_came(t: CalRig) -> None:
     t.run()
-    t.frames(t.start(), 3)
-    t.end(3, "A calibration frame was more than 62500 us late.")
+    t.frames(t.start(), 5)
+    t.end(5, "A calibration frame was more than 62500 us late.")
     assert t.solves == []  # the record of a stop or a fault can follow
     t.wait(0.3)
-    assert t.solves == [(1, [0, 1, 2], [0, 1, 2])]
+    assert t.solves == [(1, list(range(5)), list(range(5)))]
     rec = t.calibration_record()
     assert rec["status"] == "partial" and "62500 us late" in rec["error"]
 
@@ -356,18 +451,8 @@ def test_no_frame_with_a_flash_gives_no_result(t: CalRig) -> None:
     t.wait(0.3)
     t.failed("the strobe module refused the calibration flashes")
     rec = t.calibration_record()
-    assert rec["status"] == "failed" and rec["cameras"]["a"]["frames"][0]["status"] == "ok"
+    assert rec["status"] == "failed" and rec["cameras"]["a"]["frames"][0]["status"] == "missing"
     assert t.cal.session_cal_active  # the fixture is still there: the gate stays locked
-
-
-def test_flashes_out_of_the_exposure_give_one_warning(t: CalRig) -> None:
-    t.run()
-    first = t.start()
-    for k in range(8):
-        t.frame(k, first + k * CAL_PERIOD_S, inside=k < 3)
-    t.end()
-    assert t.solves == [ALL]
-    assert sum("not all in the camera exposure" in m for m in t.rig.messages("warning")) == 1
 
 
 def test_no_end_record_uses_the_frames_at_the_time_limit(t: CalRig) -> None:
@@ -378,114 +463,6 @@ def test_no_end_record_uses_the_frames_at_the_time_limit(t: CalRig) -> None:
     t.wait(3.0)
     assert t.solves == [ALL]
     assert "time limit" in t.calibration_record()["error"]
-
-
-def test_the_times_of_the_images_must_agree(t: CalRig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The second protection: the limits of the tee watcher are wrong (as before the
-    correction: 0 ms for camera B), and the image of the last watch frame comes 1 ms after the
-    camera trigger of frame 0. It is taken as frame 0, but it does not go to the solver."""
-    tee = t.core.tee
-    t.run()
-    first = t.start()
-    assert tee._cal is not None
-    tee._cal.delay["b"], tee._cal.from_ns["b"] = 0.0, 0
-    t.push("b", first + 0.001, cal_image("b", 90))
-    t.frames(first)
-    t.end()
-    t.wait(1.0)
-    assert t.solves == [(1, list(range(1, 8)), list(range(1, 8)))]
-    rec = t.calibration_record()
-    assert rec["status"] == "partial" and "7 of 8" in rec["error"]
-    text = "Frame 0: the time of the image of camera B does not agree with its camera trigger."
-    assert text in rec["error"] and any(text in m for m in t.rig.messages("warning"))
-
-
-def test_an_image_before_its_camera_trigger_is_never_taken(t: CalRig) -> None:
-    """With each limit of the tee watcher wrong. The next image is the image of the frame."""
-    t.run()
-    first = t.start()
-    cal = t.core.tee._cal
-    assert cal is not None
-    for camera in "ab":
-        cal.delay[camera] = 0.0  # type: ignore[index]
-        cal.from_ns[camera] = 0  # type: ignore[index]
-        t.rig.frames.push(_frame(t, camera, first - 0.0035))
-    t.frames(first)
-    t.end()
-    t.wait(1.0)
-    assert t.solves == [ALL]
-
-
-def _frame(t: CalRig, camera: str, t_s: float) -> Any:
-    """A camera frame for the ring only (the core does not know it yet)."""
-    return Frame(camera, 10_000, round(t_s * S), cal_image(camera, 90), "png-gray8", 1280, 800)  # type: ignore[arg-type]
-
-
-def test_two_images_for_one_camera_trigger(t: CalRig) -> None:
-    """The last watch image comes so late that it is at the place of frame 0: the time does not
-    show it, but there is one image too many. The pair is not used."""
-    t.run()
-    first = t.start()
-    t.frame(0, first, cameras="a")
-    t.push("b", first + DELAY_S - 0.002, cal_image("b", 90))
-    t.push("b", first + DELAY_S, cal_image("b", 0))
-    for k in range(1, 8):
-        t.frame(k, first + k * CAL_PERIOD_S)
-    t.end()
-    assert t.solves == [(1, list(range(1, 8)), list(range(1, 8)))]
-    assert "Frame 0: two images of camera B came for one camera" in t.calibration_record()["error"]
-
-
-@pytest.mark.parametrize("late_s", [0.008, 0.02])
-def test_a_late_image(t: CalRig, late_s: float) -> None:
-    """An image can arrive some milliseconds late. Later than that, it is not used."""
-    t.run()
-    first = t.start()
-    for k in range(8):
-        t.frame(k, first + k * CAL_PERIOD_S, cameras="a" if k == 3 else "ab")
-        if k == 3:
-            t.push("b", first + k * CAL_PERIOD_S + DELAY_S + late_s, cal_image("b", 3))
-    t.end()
-    used = [k for k in range(8) if k != 3 or late_s < 0.009]
-    assert t.solves == [(1, used, used)]
-
-
-def test_images_that_never_agree_give_no_result(t: CalRig) -> None:
-    t.run()
-    first = t.start()
-    for k in range(8):
-        t.frame(k, first + k * CAL_PERIOD_S, cameras="a")
-        t.push("b", first + k * (CAL_PERIOD_S + 0.012) + DELAY_S, cal_image("b", k))
-    t.end()
-    t.failed("the time of the image of camera B does not agree with its camera trigger")
-
-
-@pytest.mark.parametrize("known", [True, False])
-def test_one_calibration_frame_needs_a_known_delay(t: CalRig, known: bool) -> None:
-    """The frames end after frame 0. Without a known camera delay, its image can be a watch
-    image: it is not used, no other part takes it, and the user gets the cause."""
-    if not known:
-        t.core.tee.runs.clear()
-        t.watch_start(t.now + 0.1)
-        t.frame_i = 1
-        for camera in "ab":
-            t.push(camera, t.last_watch_s() + DELAY_S, np.zeros((100, 160), dtype=np.uint8))
-    t.run()
-    first = t.start()
-    t.frame(0, first)
-    feeds = t.w.count("feed")
-    t.end(1, "A calibration frame was more than 62500 us late.")
-    t.state(gate="closed", watch=True)
-    t.watch_start(first + 0.02)
-    t.wait(1.1)
-    if known:
-        assert t.solves == [(1, [0], [0])]
-    else:
-        t.failed(
-            "The time from the camera trigger to the image of camera A is not known",
-            "0 of 8 calibration frames can be used",
-        )
-    assert t.w.count("feed") == feeds
 
 
 # ====================================================================== it does not start
@@ -503,8 +480,14 @@ def test_no_start_record(t: CalRig) -> None:
     assert t.number() == 2
 
 
-def test_a_queued_command_does_not_go_after_the_time_limit(t: CalRig) -> None:
+def queue_command(t: CalRig) -> None:
+    """The user starts a session calibration: the command for the frames waits in the queue."""
     t.core.handle(RUN)
+    assert t.cal._run is not None and t.cal._run.phase == "asked"
+
+
+def test_a_queued_command_does_not_go_after_the_time_limit(t: CalRig) -> None:
+    queue_command(t)
     assert [tag for tag, *_ in t.rig.arm_jobs.queued] == ["cal_frames"]
     t.now += 2.1
     t.rig.clock.set_ns(round(t.now * S))
@@ -545,7 +528,7 @@ REFUSALS = {
     "not armed": "the strobe is not armed. Arm the strobe (Ready key) with the tee watch on",
     "other arm": "the app did not start this arm",
     "tee watch off": "the tee watch does not operate",
-    "stream": "trigger mode",
+    "trigger mode": "the session calibration needs the two cameras in the stream mode",
     "record": "a shot record is in progress",
 }
 
@@ -562,8 +545,8 @@ def test_a_refusal_before_the_state(
         t.state(gate="closed", watch=False)
     elif why != "not armed":
         t.arm()
-    if why == "stream":
-        t.core.session_camera_modes["b"] = "stream"
+    if why == "trigger mode":
+        t.core.session_camera_modes["b"] = "trigger"
     if why == "record":
         monkeypatch.setattr(t.core, "record_in_progress", lambda: True)
     t.run()
@@ -571,6 +554,23 @@ def test_a_refusal_before_the_state(
     assert REFUSALS[why] in t.text()
     assert t.number() == 0 and not t.cal.session_cal_active and t.cal._run is None
     assert not (t.rig.session.folder / "calibrations").exists()
+
+
+def test_a_session_in_trigger_mode_is_refused_first(tmp_path: Path) -> None:
+    """The user reads about the camera mode before the strobe is armed, not after it."""
+    t = CalRig(tmp_path, arm=False)
+    t.core.session_camera_modes.update(a="trigger", b="trigger")
+    t.run()
+    assert NEEDS_STREAM[1:] in t.text() and "--camera-mode trigger" in t.text()
+
+
+@pytest.mark.parametrize("arm", [True, False])
+def test_an_old_controller_is_refused(tmp_path: Path, arm: bool) -> None:
+    t = CalRig(tmp_path, proto=5, arm=arm)
+    before = t.sent()
+    t.run()
+    assert "the session calibration needs the controller firmware 0.8.0 or later" in t.text()
+    assert t.sent() == before and t.cal._run is None and not t.cal.session_cal_active
 
 
 def test_a_disk_error_leaves_the_gate_as_it_was(t: CalRig, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -599,7 +599,7 @@ def test_a_second_calibration_after_the_first(t: CalRig) -> None:
     t.end()
     t.run()
     assert t.number() == 2
-    again = first + 8 * CAL_PERIOD_S
+    again = max(first + 8 * CAL_PERIOD_S, t.now + 0.005)
     t.record("cal", ev="start", cal=2, frames=8, start_us=round(again * 1e6), period_us=255_000)
     for k in range(8):
         t.frame(k, again + k * CAL_PERIOD_S, cal=2)
@@ -663,8 +663,8 @@ def test_the_end_of_the_arm_ends_the_calibration(t: CalRig, why: str, phase: str
     """Nothing goes to the controller for it, and the frames that came are not solved."""
     do, text = ENDS[why]
     sent = 0 if phase == "queue" else 1
-    t.core.handle(RUN)
-    if phase != "queue":
+    queue_command(t)
+    if phase in ("asked", "frames"):
         t.rig.run_jobs()
     if phase == "frames":
         t.frames(t.start(), 3)
@@ -680,6 +680,11 @@ def test_the_end_of_the_arm_ends_the_calibration(t: CalRig, why: str, phase: str
     assert t.cal.session_cal_active
     t.wait(5.0)
     assert t.number() == sent
+    if "lost" in why and "back" not in why or why == "no answer":
+        now = t.rig.clock.now_ns()
+        t.core.handle(LinkReady(now, make_hello(BOOT, "0.8.0", 6), relation(BOOT, 0, now)))
+        t.wait(0.05)
+    t.synced()
 
 
 def test_the_user_leaves_the_state(t: CalRig) -> None:
@@ -688,13 +693,15 @@ def test_the_user_leaves_the_state(t: CalRig) -> None:
     t.core.handle(cmd.SetSessionCalibrationState(False))
     assert not t.cal.session_cal_active and t.solves == [] and t.cal._run is None
     assert any("the user ended the state" in m for m in t.rig.messages("warning"))
+    t.wait(0.05)
+    t.synced()
     t.frame(3, t.now)
     t.end()
     assert t.solves == []
 
 
 def test_leaving_the_state_drops_the_queued_command(t: CalRig) -> None:
-    t.core.handle(RUN)
+    queue_command(t)
     t.core.handle(cmd.SetSessionCalibrationState(False))
     t.rig.run_jobs()
     assert t.number() == 0
@@ -702,14 +709,10 @@ def test_leaving_the_state_drops_the_queued_command(t: CalRig) -> None:
 
 def test_stop_after_all_the_frames_keeps_the_result(t: CalRig) -> None:
     t.run()
-    first = t.start()
-    t.frames(first, 7)
-    t.frame(7, first + 7 * CAL_PERIOD_S, cameras="")
+    t.frames(t.start())
     t.end()
     _stop(t)
     t.rig.run_jobs()
-    for camera in "ab":
-        t.push(camera, first + 7 * CAL_PERIOD_S + DELAY_S, cal_image(camera, 7))
     assert t.solves == [ALL]
 
 
@@ -717,7 +720,8 @@ def test_the_session_end_during_the_frames(t: CalRig) -> None:
     t.run()
     t.frames(t.start(), 2)
     t.core.handle(cmd.EndSession())
-    assert t.solves == [] and t.cal._run is None and t.sent()[-1] == "stop"
+    assert t.solves == [] and t.cal._run is None
+    assert t.sent()[-3:] == ["stop", SYNC_BACK, "stop"]  # stop goes first, and is the last one
     rec = t.calibration_record()
     assert rec["status"] == "partial" and "the session ended" in rec["error"]
 
@@ -729,6 +733,8 @@ def test_an_error_in_the_flow_ends_it(t: CalRig, monkeypatch: pytest.MonkeyPatch
     t.wait(0.05)
     assert t.cal._run is None and not t.cal._pending_solves
     assert any("ZeroDivisionError" in m for m in t.rig.messages("error"))
+    t.wait(0.05)
+    t.synced()
 
 
 # ============================================ the live analysis and the cameras (#411, #422)
@@ -812,6 +818,7 @@ def test_a_new_camera_calibration_during_the_frames(lt: LiveRig) -> None:
     lt.select(lt.second)
     assert lt.cal.live_camera_state().solving and not lt.cal._solve_inputs
     assert any("is in work" in m for m in lt.rig.messages("info"))
+    lt.rig.run_jobs()
     first = lt.now + 0.3
     lt.record("cal", ev="start", cal=2, frames=8, start_us=round(first * 1e6), period_us=255_000)
     for k in range(8):
@@ -841,48 +848,19 @@ def test_a_new_camera_calibration_and_frames_that_end_with_stop(lt: LiveRig) -> 
     assert lt.changed[-1] is False
 
 
-# ====================================================================== older firmware, the event
+# ====================================================================== the event
 
 
-def test_protocol_5_uses_the_lit_watch_frames_and_sends_nothing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    t = CalRig(tmp_path, monkeypatch, proto=5)
-    before = t.sent()
-    lit = {c: [im for _, im in t.cal._lit_watch[c]] for c in ("a", "b")}
-    assert lit["a"] and lit["b"]
-    monkeypatch.setattr(t.cal, "checked_camera_calibration", lambda sizes: None)
-    given: list[Any] = []
-    monkeypatch.setattr(
-        t.cal, "_submit_solve", lambda g, *a: given.append(tuple(g.frames.values()))
-    )
-    t.run()
-    assert t.sent() == before and t.cal._run is None and t.cal.session_cal_active
-    ((a, b),) = given
-    assert [id(x) for x in a] == [id(x) for x in lit["a"]] and len(b) == len(lit["b"])
-    assert t.calibration_record()["cameras"]["a"]["frames"][0]["trigger_us"] is None
-    assert any("lit watch frames" in m for m in t.rig.messages("info"))
-
-
-def test_the_event_follows_the_controller(tmp_path: Path) -> None:
+def test_the_last_text_stays_when_the_controller_changes(tmp_path: Path) -> None:
     rig = Rig(tmp_path)
-
-    def last() -> tuple[bool | None, str]:
-        event = rig.of(out.CalibrationStatusEvent)[-1]
-        return event.calibration_frames, event.text
-
     rig.core.calibration.publish("a message")
-    assert last() == (None, "a message")  # no hello yet
-    rig.ready(1, proto=5)
-    assert last() == (False, "a message")
+    rig.ready(1, proto=6)
     now = rig.clock.now_ns()
     rig.core.handle(ControllerRestart(now, 1, 2, make_hello(2, "0.8.0", 6), 1))
-    assert last() == (True, "a message")
     n = len(rig.of(out.CalibrationStatusEvent))
     rig.core.handle(LinkDisconnected(now, "sim", "unplugged"))
-    assert len(rig.of(out.CalibrationStatusEvent)) == n + 1
-    rig.ready(3, proto=2)
-    assert last() == (False, "a message")
+    events = rig.of(out.CalibrationStatusEvent)
+    assert len(events) == n + 1 and events[-1].text == "a message"
 
 
 def test_the_number_of_frames_is_the_decision_of_the_owner() -> None:

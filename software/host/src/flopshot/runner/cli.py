@@ -96,13 +96,6 @@ def build_parser() -> argparse.ArgumentParser:
         default=1.0,
         help="--play: divide the time between two shots of the session by this (default 1)",
     )
-    p.add_argument(
-        "--play-calibration",
-        type=int,
-        default=0,
-        metavar="N",
-        help="--play: make N calibration frames for the test cameras (session calibration)",
-    )
     p.add_argument("--seed", type=int, help="--sim: random seed of the simulator")
     p.add_argument(
         "--data-root", type=Path, help="data root (default %%USERPROFILE%%\\FlopShot\\data)"
@@ -350,8 +343,6 @@ def main(argv: list[str] | None = None, keys: Any = None) -> int:
         parser.error("--play needs a new session: not with --continue")
     if args.speed <= 0:
         parser.error("--speed must be more than 0")
-    if args.play_calibration < 0:
-        parser.error("--play-calibration must be 0 or more")
     if args.tcp is not None:  # an empty text is refused by the rule
         from flopshot.link.transport import parse_host_port
 
@@ -389,7 +380,6 @@ def main(argv: list[str] | None = None, keys: Any = None) -> int:
                 args.play,
                 every_s=args.every,
                 speed=args.speed,
-                calibration_frames=args.play_calibration,
                 progress=lambda text: print(f"play    {text}", flush=True),
             )
         except PlayError as exc:
