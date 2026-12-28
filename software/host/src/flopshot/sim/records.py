@@ -57,6 +57,7 @@ import numpy as np
 from flopshot.link.protocol import decode_s24le_b64, encode_s24le_b64
 from flopshot.sim.radar import BLOCK, FS, SyntheticRadar, sample_index, sample_us
 from flopshot.sim.settings import CLUB_GAP_US, club_applies, club_auto_applies, club_predicts
+from flopshot.sim.stream import StreamShutters
 
 CHUNK = 450  # radar samples for each record (section 4.4)
 DET_CHUNK = 200  # detector values for each record (section 7.7)
@@ -461,6 +462,8 @@ class ShotRun:
     club_budget: int | None = None
     #: Protocol 9, ``club_auto`` 1: the club speed that the radar measures, None: no value.
     club_speed_mps: float | None = None
+    #: Cameras in stream mode (``flopshot.sim.stream``). None: one exposure for the trigger.
+    stream: StreamShutters | None = None
 
     @property
     def has_club(self) -> bool:
@@ -714,6 +717,11 @@ def _head(
         }
 
     sh_a, sh_b = shutter(open_a, 0), shutter(open_b, 12)
+    if run.stream is not None and cameras:
+        # The flash times of the plan do not change: only the edges are those of the stream.
+        edges_end = run.trigger_us + int(s["radar_post_ms"]) * 1000
+        sh_a = run.stream.edges("a", camera_us, edges_end, level)
+        sh_b = run.stream.edges("b", camera_us, edges_end, level)
     record: dict[str, Any] = {
         "t": "shot",
         "id": run.id,
@@ -741,8 +749,8 @@ def _head(
         "flags": {
             "flashes_in_exposure": in_exposure(flash_us, width, (sh_a, sh_b)),
             "shutter_timeout": plan.shutter_timeout,
-            "shutter_a_seen": open_a is not None,
-            "shutter_b_seen": open_b is not None,
+            "shutter_a_seen": sh_a["open_us"] is not None,
+            "shutter_b_seen": sh_b["open_us"] is not None,
             "mic_seen": run.mic_us is not None,
             "aborted": False,
             "radar_ok": n > 0,

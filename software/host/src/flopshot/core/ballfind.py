@@ -125,7 +125,7 @@ def decode_image(data: np.ndarray | bytes | bytearray | memoryview) -> np.ndarra
     return None
 
 
-def _distinct(points: Iterable[tuple[float, float]]) -> list[tuple[float, float]]:
+def distinct_positions(points: Iterable[tuple[float, float]]) -> list[tuple[float, float]]:
     """Greedy merge: keep a point only if it is far enough from all kept points.
 
     Stops after BALL_MAX_POSITIONS + 1 points: more is "too many" in all cases, and the stop
@@ -179,4 +179,4 @@ def find_balls(image: np.ndarray) -> BallFindResult:
             if moment_ratio(labels, stats[i + 1], i + 1) >= BALL_MIN_MOMENT_RATIO:
                 yield (float(centroids[i + 1, 0]), float(centroids[i + 1, 1]))
 
-    return BallFindResult(tuple(_distinct(round_points())), n - 1, len(idx), threshold)
+    return BallFindResult(tuple(distinct_positions(round_points())), n - 1, len(idx), threshold)

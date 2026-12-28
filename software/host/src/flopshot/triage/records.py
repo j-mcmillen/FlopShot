@@ -393,6 +393,12 @@ def _camera(cam: str, record: ShotRecord, times: m.Times, data: Mapping[str, Any
     rec = record.cameras.get(cam)
     frames = [] if rec is None else rec.frames
     good = [f for f in frames if f.status == "ok"]
+    expected = len(times.camera_trigger_us) or None
+    shown = good
+    if rec is not None and rec.stream is not None:
+        # A stream window: the frames of the window, and the images of those with a flash.
+        expected = len(good) + rec.stream.frames_missing or None
+        shown = [f for f in rec.frames_to_examine() if f.status == "ok"]
     found = _map(_map(data.get("cameras")).get(cam))
     circle = _map(_map(_map(data.get("ball_at_rest")).get("cameras")).get(cam))
     xyr = [_num(circle.get(k)) for k in ("x", "y", "r")]
@@ -405,9 +411,9 @@ def _camera(cam: str, record: ShotRecord, times: m.Times, data: Mapping[str, Any
     return m.CameraFacts(
         camera=cam,
         status=None if rec is None else rec.status,
-        frames_expected=len(times.camera_trigger_us) or None,
+        frames_expected=expected,
         frames_ok=len(good),
-        frame_files=tuple(f.file for f in good if f.file),
+        frame_files=tuple(f.file for f in shown if f.file),
         flash_us=tuple(t for f in frames for t in _ints(f.flash_us)),
         ball_images=_int(found.get("ball_images")) if examined else None,
         club_images=_int(found.get("club_images")) if examined else None,
@@ -695,7 +701,7 @@ class _ShotJudge(_Judge):
         those that are not an image: the frame arrived, but nobody can examine it now."""
         rec = self.record.cameras.get(cam)
         gone, damaged = 0, []
-        for frame in rec.frames if rec is not None else ():
+        for frame in rec.frames_to_examine() if rec is not None else ():
             if frame.status != "ok":
                 continue
             image, problem = frame_image(self.dir, frame)

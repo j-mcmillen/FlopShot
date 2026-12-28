@@ -27,15 +27,20 @@ test cameras too, one time for each calibration frame that the controller trigge
   ball.
 - The default images: the three bright balls, as for each other trigger.
 
+With ``stream`` (a ``StreamShutters``, issue #512) the test cameras are in stream mode: they
+give frames all the time, and the flashes of a shot are in different frames (``StreamScene``).
+
 The image does not depend on the flashes of the frame: the hook comes at the camera trigger,
 before the controller knows if the flashes occur (``flash_error`` of the ``calframe`` record).
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from flopshot.cameras.interface import CameraMode
 from flopshot.cameras.test_layer import (
     SyntheticImages,
     TeeScene,
@@ -44,6 +49,7 @@ from flopshot.cameras.test_layer import (
 )
 from flopshot.core.app import CameraSetup
 from flopshot.sim import SimServer
+from flopshot.sim.stream import StreamScene, StreamShutters
 
 #: Time from the camera trigger to the frame of the test cameras (first value; the camera
 #: probe of issue #26 measures the real one).
@@ -58,10 +64,11 @@ class SimSetup:
     scenes: dict[str, TeeScene] | None = None
     #: The session player (``player`` only).
     player: Any = None
+    mode: CameraMode = "trigger"
 
     @property
     def cameras(self) -> dict[str, CameraSetup]:
-        return {c: CameraSetup(layer, "trigger") for c, layer in self.layers.items()}
+        return {c: CameraSetup(layer, self.mode) for c, layer in self.layers.items()}
 
     def close(self) -> None:
         self.server.close()
@@ -95,12 +102,17 @@ def make_sim_setup(
     *,
     tee_scene: bool = False,
     player: Any = None,
+    stream: StreamShutters | None = None,
     **sim_args: Any,
 ) -> SimSetup:
     """A started simulated controller on a free TCP port and two test cameras.
 
     ``player``: a ``SessionPlayer``: the controller plays its session (not with
-    ``tee_scene``)."""
+    ``tee_scene``). ``stream``: the cameras are in stream mode (not with the two others)."""
+    if stream is not None:
+        if player is not None or tee_scene:
+            raise ValueError("give stream, a player or a tee scene, not two of them")
+        return _stream_setup(stream, seed, port, sim_args)
     scenes: dict[str, TeeScene] | None = None
     if player is not None:
         if tee_scene:
@@ -130,3 +142,34 @@ def make_sim_setup(
     )
     server.start()
     return SimSetup(server, layers, scenes, player)
+
+
+def _stream_setup(
+    stream: StreamShutters, seed: int | None, port: int, sim_args: dict[str, Any]
+) -> SimSetup:
+    """The set-up with two cameras in stream mode."""
+    server = SimServer(port=port, seed=seed, stream=stream, **sim_args)
+    clock = server.controller.clock
+    scenes = {"a": StreamScene(stream, 380), "b": StreamScene(stream, 420)}
+    width_us = int(server.controller.settings["flash_width_us"])
+
+    def due(camera: str) -> Callable[[int], int]:
+        return lambda after_ns: clock.to_perf_ns(
+            stream.next_arrival_us(camera, clock.from_perf_ns(after_ns))
+        )
+
+    def flashes(ball_us: Sequence[int], club_us: Sequence[int]) -> None:
+        ball, club = (
+            [clock.to_perf_ns(t + width_us // 2) for t in times] for times in (ball_us, club_us)
+        )
+        for scene in scenes.values():
+            scene.add_flashes(ball, club)
+
+    # The exposure of the settings: 2^-7 s is 7.81 ms, as the real cameras at 120 fps.
+    layers = {
+        c: TestCameraLayer(scenes[c], fps=1e6 / stream.period_us, exposure=-7.0, stream_due=due(c))
+        for c in ("a", "b")
+    }
+    server.controller.on_shot_flashes = flashes
+    server.start()
+    return SimSetup(server, layers, mode="stream")

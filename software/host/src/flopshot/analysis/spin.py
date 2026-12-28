@@ -721,7 +721,11 @@ def measure_spin(
         for bi in moving:
             if bi.flash is None or bi.t_us is None:
                 continue
-            frame = flash_frame.get(bi.flash, bi.obs.frame)
+            # The frame that shows the image. With a stream window, the flashes of the shot are
+            # in different frames of the camera (``flopshot.analysis.frames``).
+            frame = bi.obs.real_frame
+            if (cam, frame) not in images:
+                frame = flash_frame.get(bi.flash, frame)
             imgs.append(_Img(len(imgs), bi, cam, frame, bi.flash, float(bi.t_us) * 1e-6))
 
     # The line of sight and the cone of each circle, for each camera in one call.

@@ -1,0 +1,321 @@
+"""The frames of a shot for the steps of the analysis (issue #512; shot record format,
+sections 5.4 and 5.7).
+
+A camera gives one frame for each camera trigger (trigger mode, and all the records of format
+version 1), or the frames of a time window (stream mode: ``CameraRecord.stream`` is not None).
+This module is the one place that tells the steps which frame to use:
+
+- ``ball_frames(record, camera)``: the frames with a ball flash.
+- ``club_frames(record, camera)``: the frames with a club flash (stream mode only).
+- ``background_frame(record, camera)``: the last frame before the first flash of the shot.
+- ``frame_flash_counts(record)``: the number of ball flashes of each frame.
+- ``flashes_without_frame(record, camera, kind)``: the flashes that the camera did not record,
+  with the reason.
+- ``frame_image(frame, record_dir)``: the pixels of a frame.
+
+How the ball steps use a stream window. The two cameras are not synchronized: ball flash 3 can
+be in frame 9 of camera A and in frame 10 of camera B. The associate step needs one list of
+flashes for the two cameras. Thus ``ball_record`` keeps only the ball frames for the detect
+step, and ``join_ball_frames`` puts the detections of the ball frames of one camera together,
+as if one exposure had all the ball flashes: its frame number is ``SHOT_FRAME``, and its flash
+numbers are the indexes of ``controller_record.flash_us``. Each observation keeps the number of
+the saved frame that has its image: ``BallObservation.real_frame``.
+
+Not done here: the rule that an image can only have a flash number of its own frame, and that
+a flash without a frame gives no image (issue #515).
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Mapping, Sequence
+from dataclasses import replace
+from pathlib import Path
+from typing import Any, Literal
+
+import cv2
+import numpy as np
+
+from flopshot.analysis.types import (
+    CAMERAS,
+    BallObservation,
+    Camera,
+    ClubObservation,
+    FrameDetections,
+)
+from flopshot.storage.model import (
+    CameraRecord,
+    FrameFlash,
+    FrameRecord,
+    OutsideFlash,
+    ShotRecord,
+)
+from flopshot.storage.reader import FormatError, load_frame_image
+
+log = logging.getLogger(__name__)
+
+#: The frame number of the ball flashes of a shot with a stream window: ``Flash.frame``.
+SHOT_FRAME = 0
+#: The smallest image that the analysis gives to a detector (px). A smaller image cannot show a
+#: ball image of the permitted distance (section 6.2) and is treated as a missing frame.
+IMAGE_MIN_PX = 16
+#: Two observations of successive frames of one camera nearer than this part of the radius are
+#: one object that does not move. Between two flashes, a ball at 10 m/s moves 0.8 radius.
+SAME_PLACE_RADII = 0.25
+
+NO_BALL_FLASH = "No saved frame of this camera has a ball flash."
+AGAINST_LIGHT = (
+    "The light does not agree with the flash times of the frames of this camera: "
+    "the dark frames are not used."
+)
+NO_SHUTTER_TIMES = "The shutter times of this camera are not known: no frame has a flash time."
+
+
+def _camera(record: object, camera: str) -> CameraRecord | None:
+    cameras = getattr(record, "cameras", None)
+    cam = cameras.get(camera) if isinstance(cameras, Mapping) else None
+    return cam if isinstance(cam, CameraRecord) and isinstance(cam.frames, list | tuple) else None
+
+
+def is_stream(record: object, camera: str | None = None) -> bool:
+    """True if ``camera`` (None: a camera) of the record has the frames of a stream window."""
+    names = CAMERAS if camera is None else (camera,)
+    return any((c := _camera(record, n)) is not None and c.stream is not None for n in names)
+
+
+def _good(cam: CameraRecord | None) -> list[FrameRecord]:
+    return [] if cam is None else [f for f in cam.frames if f.status == "ok"]
+
+
+def ball_frames(record: ShotRecord, camera: Camera) -> list[FrameRecord]:
+    """The usable frames with a ball flash, in the sequence of the time. The flashes of a frame
+    are in ``FrameRecord.ball_flashes`` (number and time; only for a stream window) and in
+    ``FrameRecord.flash_us`` (the times). A camera without a stream window: all its frames.
+
+    If the light did not confirm the relation of the frames and the flashes
+    (``StreamInfo.delay_source`` is not ``"light"``), a frame that is dark while other frames of
+    the window are lit (``FrameRecord.light`` False) is left out: its flashes are not in it."""
+    cam = _camera(record, camera)
+    if cam is None or cam.stream is None:
+        return _good(cam)
+    return [f for f in _good(cam) if f.ball_flashes and not _against_light(cam, f)]
+
+
+def _against_light(cam: CameraRecord, frame: FrameRecord) -> bool:
+    """True if the frame has a flash list from an unconfirmed relation, but no light."""
+    return (
+        cam.stream is not None
+        and cam.stream.delay_source != "light"
+        and frame.light is False
+        and bool(frame.ball_flashes or frame.club_flashes)
+    )
+
+
+def club_frames(record: ShotRecord, camera: Camera) -> list[FrameRecord]:
+    """The usable frames with a club flash (``FrameRecord.club_flashes``), in the sequence of
+    the time. A frame can also have ball flashes. Empty for a camera without a stream window:
+    the record does not tell which club flashes are in its frame."""
+    return [f for f in _good(_camera(record, camera)) if f.club_flashes]
+
+
+def background_frame(record: ShotRecord, camera: Camera) -> FrameRecord | None:
+    """The last usable frame that closed before the first flash of the shot, club or ball. None
+    for a camera without a stream window, without shutter times, or without such a frame.
+
+    It shows the scene immediately before the flashes: the ball at rest and the player. It has
+    NO light of the strobe, only the light of the room through the filter of the camera."""
+    cam = _camera(record, camera)
+    if cam is None or cam.stream is None:
+        return None
+    starts = [
+        f.start_us
+        for source in (
+            *(fr.ball_flashes for fr in cam.frames),
+            *(fr.club_flashes for fr in cam.frames),
+            cam.stream.ball_outside,
+            cam.stream.club_outside,
+        )
+        for f in source
+    ]
+    first = min(starts, default=None)
+    dark = [
+        f
+        for f in _good(cam)
+        if f.close_us is not None and not f.lit and (first is None or f.close_us <= first)
+    ]
+    return max(dark, key=lambda f: f.close_us or 0, default=None)
+
+
+def flashes_without_frame(
+    record: ShotRecord, camera: Camera, kind: Literal["ball", "club"]
+) -> list[OutsideFlash]:
+    """The flashes of the shot that are in no saved frame of ``camera``, with the reason
+    (``between_exposures`` or ``no_frame``). Empty without a stream window."""
+    cam = _camera(record, camera)
+    if cam is None or cam.stream is None:
+        return []
+    return list(cam.stream.ball_outside if kind == "ball" else cam.stream.club_outside)
+
+
+def shot_ball_flashes(record: ShotRecord) -> list[FrameFlash]:
+    """The ball flashes of a record with a stream window that are in a ball frame of a camera or
+    more (``ball_frames``), by number. The numbers are the indexes of
+    ``controller_record.flash_us``."""
+    found: dict[int, FrameFlash] = {}
+    for camera in CAMERAS:
+        cam = _camera(record, camera)
+        for frame in ball_frames(record, camera):
+            if cam is not None and cam.stream is None:  # the other camera is in trigger mode
+                flashes: Sequence[FrameFlash] = [
+                    FrameFlash(k, t) for k, t in enumerate(frame.flash_us)
+                ]
+            else:
+                flashes = frame.ball_flashes
+            for f in flashes:
+                found.setdefault(f.flash, f)
+    return [found[n] for n in sorted(found)]
+
+
+def frame_flash_counts(record: ShotRecord) -> dict[tuple[Camera, int], int]:
+    """The number of ball flashes of each usable frame of the cameras with a stream window."""
+    return {
+        (camera, f.frame): len(f.ball_flashes)
+        for camera in CAMERAS
+        if is_stream(record, camera)
+        for f in _good(_camera(record, camera))
+    }
+
+
+# ---------------------------------------------------------------- the pixels
+
+
+def grey(payload: Any) -> np.ndarray | None:
+    """A frame as a 2-D ``uint8`` array, or ``None`` if it is not a usable image. A JPEG frame
+    is decoded (section 7.1)."""
+    if isinstance(payload, bytes | bytearray | memoryview):
+        try:
+            data = np.frombuffer(bytes(payload), dtype=np.uint8)
+            image = cv2.imdecode(data, cv2.IMREAD_GRAYSCALE) if data.size else None
+        except cv2.error:
+            return None
+    elif isinstance(payload, np.ndarray):
+        image = payload
+    else:
+        return None
+    if image is None or image.ndim != 2 or image.dtype != np.uint8:
+        return None
+    h, w = image.shape
+    if h < IMAGE_MIN_PX or w < IMAGE_MIN_PX:
+        return None
+    return image
+
+
+def frame_image(frame: Any, record_dir: Path | None) -> np.ndarray | None:
+    """The pixels of a frame (2-D ``uint8``): from the memory, else from its file in
+    ``record_dir``. ``None`` if there is no usable image. Do not change the array."""
+    payload = getattr(frame, "image", None)
+    if payload is None and record_dir is not None and getattr(frame, "file", None):
+        try:
+            payload = load_frame_image(record_dir, frame)
+        except (OSError, FormatError, ValueError) as exc:
+            log.warning("cannot read the frame %s: %s", getattr(frame, "file", "?"), exc)
+            return None
+    return grey(payload)
+
+
+# ---------------------------------------------------------------- the ball steps
+
+
+def ball_record(record: ShotRecord) -> tuple[ShotRecord, dict[Camera, str]]:
+    """The record with only the frames that the detect step of the ball needs, and a note for
+    each camera with a stream window but without such a frame. A record without a stream window
+    comes back as it is."""
+    if not is_stream(record):
+        return record, {}
+    cameras: dict[str, Any] = dict(record.cameras)
+    notes: dict[Camera, str] = {}
+    for camera in CAMERAS:
+        cam = _camera(record, camera)
+        if cam is None or cam.stream is None:
+            continue
+        frames = ball_frames(record, camera)
+        cameras[camera] = replace(cam, frames=frames)
+        if any(f.ball_flashes and _against_light(cam, f) for f in _good(cam)):
+            notes[camera] = AGAINST_LIGHT
+        elif not frames and cam.frames:
+            unknown = cam.stream.shutter_source == "none"
+            notes[camera] = NO_SHUTTER_TIMES if unknown else NO_BALL_FLASH
+    return replace(record, cameras=cameras), notes
+
+
+def join_ball_frames(
+    record: ShotRecord, detections: Sequence[FrameDetections]
+) -> list[FrameDetections]:
+    """The detections for the associate step: one for each camera with a stream window, with the
+    frame number ``SHOT_FRAME`` and the observations of all its ball frames. The detections of
+    the other cameras do not change.
+
+    An object that does not move (a mark, a ball at rest) is in each frame. It stays one time:
+    the observation with the best confidence."""
+    out = [d for d in detections if not is_stream(record, d.camera)]
+    for camera in CAMERAS:
+        mine = sorted((d for d in detections if d.camera == camera), key=lambda d: d.frame)
+        if not mine or not is_stream(record, camera):
+            continue
+        ok = [d for d in mine if d.status == "ok"]
+        status = "ok" if ok else ("dark" if any(d.status == "dark" for d in mine) else "no_image")
+        occluders = None
+        if any(d.occluders is not None for d in ok):
+            occluders = tuple(
+                _joined(o) for d in ok for o in (d.clubs if d.occluders is None else d.occluders)
+            )
+        first = (ok or mine)[0]
+        out.append(
+            replace(
+                first,
+                frame=SHOT_FRAME,
+                status=status,
+                balls=_one_of_each([[_joined(b) for b in d.balls] for d in ok]),
+                clubs=tuple(_joined(c) for d in ok for c in d.clubs),
+                occluders=occluders,
+            )
+        )
+    return out
+
+
+def _joined[T: (BallObservation, ClubObservation)](obs: T) -> T:
+    return replace(obs, frame=SHOT_FRAME, image_frame=obs.frame)
+
+
+def _one_of_each(frames: Sequence[Sequence[BallObservation]]) -> tuple[BallObservation, ...]:
+    kept: list[BallObservation] = []
+    for balls in frames:
+        for b in balls:
+            same = [
+                i
+                for i, k in enumerate(kept)
+                if k.real_frame != b.real_frame
+                and (k.x - b.x) ** 2 + (k.y - b.y) ** 2 <= (SAME_PLACE_RADII * min(k.r, b.r)) ** 2
+            ]
+            if not same:
+                kept.append(b)
+            elif b.confidence > kept[same[0]].confidence:
+                kept[same[0]] = b
+    return tuple(kept)
+
+
+__all__ = [
+    "IMAGE_MIN_PX",
+    "SHOT_FRAME",
+    "background_frame",
+    "ball_frames",
+    "ball_record",
+    "club_frames",
+    "flashes_without_frame",
+    "frame_flash_counts",
+    "frame_image",
+    "grey",
+    "is_stream",
+    "join_ball_frames",
+    "shot_ball_flashes",
+]

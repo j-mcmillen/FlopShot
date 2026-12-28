@@ -11,7 +11,7 @@ from core_rig import BOOT, Rig, make_hello, relation
 
 from flopshot.cameras.service import FrameExpired
 from flopshot.core import outputs as out
-from flopshot.core.config import STREAM_WINDOW_MS, TRIGGER_WINDOW_MS, CoreConfig
+from flopshot.core.config import TRIGGER_WINDOW_MS, CoreConfig
 from flopshot.core.shots import NO_RELATION
 from flopshot.link.client import ClockMeasured, ControllerRestart
 from flopshot.link.protocol import dumps_record, parse_line
@@ -31,11 +31,11 @@ def records(rig: Rig) -> list[ShotRecord]:
 
 def test_window_constants_are_the_design_values() -> None:
     assert TRIGGER_WINDOW_MS == (-20.0, 1000.0)
-    assert STREAM_WINDOW_MS == (0.0, 1000.0)
     cfg = CoreConfig()
     assert cfg.frame_wait_s == 2.0 and cfg.shot_end_timeout_s == 3.0
     assert cfg.lost_shot_wait_s == 3.0 and cfg.dump_timeout_s == 30.0
-    assert cfg.window_ms("stream") == STREAM_WINDOW_MS
+    # Stream mode (decision of the owner, issue #512).
+    assert (cfg.stream_before_ms, cfg.stream_after_ms) == (50.0, 150.0)
 
 
 def test_first_frame_in_the_window_is_used(tmp_path: Any) -> None:
@@ -195,19 +195,6 @@ def test_frame_with_no_shot_trigger_mode_orphan_stream_mode_dropped(tmp_path: An
     rig.at(9.0)  # stream frames leave the ring without a report
     assert len(rig.frames.rings["b"]) == 0
     assert [o.camera for o in rig.writer.orphans] == ["a"]
-
-
-def test_stream_mode_window_starts_at_the_trigger(tmp_path: Any) -> None:
-    rig = Rig(tmp_path, modes={"a": "stream", "b": "stream"})
-    rig.ready()
-    rig.frame("a", cam_s(5.0) - 0.010)  # before the trigger: not the frame with the flashes
-    fa = rig.frame("a", cam_s(5.0) + 0.040)
-    rig.frame("b", cam_s(5.0) - 0.001)
-    fb = rig.frame("b", cam_s(5.0) + 0.090)
-    rig.feed(rig.lines(1, 5.0), at_s=5.2)
-    rec = records(rig)[0]
-    assert rec.cameras["a"].frames[0].image is fa.payload
-    assert rec.cameras["b"].frames[0].image is fb.payload
 
 
 def test_frame_is_used_for_one_shot_only(tmp_path: Any) -> None:

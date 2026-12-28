@@ -38,6 +38,7 @@ import numpy as np
 
 from flopshot.analysis.calibration import CameraCalibration, CameraModel, SessionCalibration
 from flopshot.analysis.default_lens import default_camera_model
+from flopshot.analysis.frames import SHOT_FRAME, is_stream, shot_ball_flashes
 from flopshot.analysis.geometry import (
     camera_pose,
     down_cam,
@@ -186,8 +187,17 @@ def record_flashes(record: ShotRecord) -> tuple[Flash, ...]:
     - The width comes from ``controller_record.flash.width_us``, else from
       ``settings.controller.flash_width_us``, else the firmware default.
     - The intervals can be different: the times of ``flash_us`` are used as they are.
+    - A record with a stream window (issue #512): the ball flashes that are in a frame of a
+      camera or more, all with the frame number ``frames.SHOT_FRAME`` and with their numbers
+      in the controller record (``flopshot.analysis.frames``).
     """
     width = _flash_width_us(record)
+    if is_stream(record):
+        starts = [(f.flash, f.start_us) for f in shot_ball_flashes(record)]
+        if any(b[1] <= a[1] for a, b in zip(starts, starts[1:], strict=False)):
+            log.warning("record %s: the flash times do not increase; not used", record.number)
+            return ()
+        return tuple(Flash(SHOT_FRAME, n, t, t + width / 2.0, width) for n, t in starts)
     frames: dict[int, dict[str, list[int]]] = {}
     for cam in CAMERAS:
         cam_rec = record.cameras.get(cam)

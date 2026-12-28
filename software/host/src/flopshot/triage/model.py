@@ -125,7 +125,8 @@ class StepResult:
 class CameraFacts:
     """What is known of one camera of one shot record. ``None``: not known.
 
-    ``frame_files``: the file names of the frames with the status ``"ok"``, in the sequence of
+    ``frame_files``: the file names of the frames with the status ``"ok"`` (of a stream
+    window only the frames with a flash), in the sequence of
     the frames (plain file names in the record folder).
     ``ball_images`` and ``club_images``: ``cameras.<x>`` of the analysis result. The ball at
     rest counts as one ball image (shot record format, section 12.6).

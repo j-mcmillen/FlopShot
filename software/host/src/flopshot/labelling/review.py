@@ -239,14 +239,15 @@ def frame_reasons(annotations: Annotations, camera: str, frame: int) -> tuple[li
 
 
 def record_frames(folder: Path) -> list[tuple[str, int]]:
-    """The frames of a shot record with an image (camera A first)."""
+    """The frames of a shot record with an image (camera A first). Of a stream window: only the
+    frames with a flash (``CameraRecord.frames_to_examine``)."""
     from flopshot.storage.reader import read_shot
 
     record = read_shot(folder, load_images=False)
     return [
         (camera, f.frame)
         for camera, data in sorted(record.cameras.items())
-        for f in sorted(data.frames, key=lambda f: f.frame)
+        for f in sorted(data.frames_to_examine(), key=lambda f: f.frame)
         if f.status == "ok" and f.file
     ]
 

@@ -119,7 +119,7 @@ def test_later_format_version_is_refused(tmp_path: Path) -> None:
     rec = tmp_path / "0001_shot"
     shutil.copytree(EXAMPLE / "records" / "0001_shot", rec)
     data = json.loads((rec / "shot.json").read_text(encoding="utf-8"))
-    data["format_version"] = 2
+    data["format_version"] = 3
     (rec / "shot.json").write_text(json.dumps(data), encoding="utf-8")
     with pytest.raises(FormatError, match="format_version"):
         read_shot(rec)
