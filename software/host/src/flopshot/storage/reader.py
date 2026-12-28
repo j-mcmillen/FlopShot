@@ -32,7 +32,6 @@ from flopshot.storage.model import (
     FORMAT_LABELS,
     FORMAT_RECORD,
     FORMAT_SESSION,
-    FORMAT_VERSION,
     FrameRecord,
     ImagePayload,
     Labels,
@@ -41,6 +40,7 @@ from flopshot.storage.model import (
     SessionCounts,
     SessionInfo,
     ShotRecord,
+    newest_version,
 )
 
 log = logging.getLogger(__name__)
@@ -77,11 +77,11 @@ def _read_json(path: Path) -> dict[str, Any]:
 
 
 def _check_format(data: dict[str, Any], expected: str, path: Path) -> None:
-    check_format(data, expected, FORMAT_VERSION, error=FormatError, where=str(path))
+    check_format(data, expected, newest_version(expected), error=FormatError, where=str(path))
 
 
 def _read_format(path: Path, expected: str) -> dict[str, Any]:
-    return read_format_json(path, expected, FORMAT_VERSION, error=FormatError)
+    return read_format_json(path, expected, newest_version(expected), error=FormatError)
 
 
 def _parse[T](path: Path, build: Callable[[dict[str, Any]], T], data: dict[str, Any]) -> T:

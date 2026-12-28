@@ -81,7 +81,7 @@ from flopshot.storage.fileio import (
     rename_with_retry,
     write_text_durable,
 )
-from flopshot.storage.model import FORMAT_LABELS, FORMAT_RECORD, FORMAT_VERSION
+from flopshot.storage.model import FORMAT_LABELS, FORMAT_RECORD, newest_version
 from flopshot.storage.reference import NO_READING, REFERENCE_FILE, VALUES
 
 EXPORT_FORMAT = "flopshot-export"
@@ -257,8 +257,10 @@ def _entry_and_labels(
     main_name = names.SHOT_JSON if record.kind == names.SHOT else names.MISSED_JSON
     data, raw = _load(folder / main_name)
     labels, _ = _load(folder / names.LABELS_JSON)
-    check_format(data, FORMAT_RECORD, FORMAT_VERSION, texts=_TEXTS, where=main_name)
-    check_format(labels, FORMAT_LABELS, FORMAT_VERSION, texts=_TEXTS, where=names.LABELS_JSON)
+    record_version = newest_version(FORMAT_RECORD)
+    check_format(data, FORMAT_RECORD, record_version, texts=_TEXTS, where=main_name)
+    labels_version = newest_version(FORMAT_LABELS)
+    check_format(labels, FORMAT_LABELS, labels_version, texts=_TEXTS, where=names.LABELS_JSON)
     reports = _map(labels.get("reports"))
     radar = _map(data.get("radar"))
 
@@ -335,6 +337,7 @@ def _entry_and_labels(
             "flash_us": ctrl.get("flash_us"),
             "flash_error": ctrl.get("flash_error"),
             "frames": _frames(data),
+            "stream": {c: _stream(data, c) for c in "ab"},
             "settings": {
                 "controller": settings.get("controller"),
                 "cameras": settings.get("cameras"),
@@ -420,8 +423,9 @@ def _images(
 
 
 def _frames(data: Mapping[str, Any]) -> list[dict[str, Any]]:
-    return [
-        {
+    out = []
+    for camera, f in _camera_frames(data):
+        entry = {
             "camera": camera,
             "frame": f.get("frame"),
             "status": f.get("status"),
@@ -429,8 +433,29 @@ def _frames(data: Mapping[str, Any]) -> list[dict[str, Any]]:
             "flash_us": f.get("flash_us"),
             "frame_delay_ms": f.get("frame_delay_ms"),
         }
-        for camera, f in _camera_frames(data)
-    ]
+        # A frame of a stream window (shot record format, section 5.7).
+        for key in ("open_us", "close_us", "ball_flashes", "club_flashes", "level", "light"):
+            if key in f:
+                entry[key] = f[key]
+        out.append(entry)
+    return out
+
+
+def _stream(data: Mapping[str, Any], camera: str) -> dict[str, Any] | None:
+    """How far the flash lists of the frames of a stream window can be trusted (shot record
+    format, section 5.7). None for a camera without a stream window."""
+    stream = _map(_map(data.get("cameras")).get(camera)).get("stream")
+    if not isinstance(stream, Mapping):
+        return None
+    shutter = _map(stream.get("shutter"))
+    return {
+        "shutter_source": shutter.get("source"),
+        "open_rule": shutter.get("open_rule"),
+        "frame_delay_source": stream.get("frame_delay_source"),
+        "light": stream.get("light"),
+        "frames_missing": stream.get("frames_missing"),
+        "flashes_outside": stream.get("flashes_outside"),
+    }
 
 
 # ---------------------------------------------------------------- export

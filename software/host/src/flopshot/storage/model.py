@@ -26,12 +26,26 @@ import numpy as np
 from flopshot.buildinfo import git_commit
 from flopshot.link.clock import AppClock, ClockRelation, parse_utc
 from flopshot.storage import names
+from flopshot.storage.fields import FLASH_KEY
 
 FORMAT_RECORD = "flopshot-record"
 FORMAT_CALIBRATION = "flopshot-calibration"
 FORMAT_LABELS = "flopshot-labels"
 FORMAT_SESSION = "flopshot-session"
 FORMAT_VERSION = 1
+"""``format_version`` of session.json, labels.json, missed.json, the calibration records and of
+a shot.json with one frame for each camera trigger."""
+RECORD_FORMAT_VERSION = 2
+"""The newest ``format_version`` of shot.json: a record with the frames of a stream window
+(format section 5.7). A reader reads version 1 and version 2."""
+
+
+def newest_version(expected: str) -> int:
+    """The newest ``format_version`` that this app reads of a file of the format ``expected``
+    (``FORMAT_RECORD``, ``FORMAT_LABELS``, ``FORMAT_SESSION``)."""
+    return RECORD_FORMAT_VERSION if expected == FORMAT_RECORD else FORMAT_VERSION
+
+
 SYNTHETIC_FIELD = "synthetic"
 """The optional object of session.json that marks a synthetic session (format section 6.1)."""
 
@@ -213,12 +227,159 @@ class CameraDevice:
 # ---------------------------------------------------------------- cameras
 
 
+#: ``reason`` of a flash that is in no saved frame of a camera (``OutsideFlash``).
+BETWEEN_EXPOSURES = "between_exposures"  # the shutter was closed at the flash
+NO_SAVED_FRAME = "no_frame"  # the flash is in an exposure, but no frame of it was saved
+
+
+@dataclass(frozen=True, slots=True)
+class FrameFlash:
+    """One flash in the exposure of a frame (format section 5.7).
+
+    ``flash``: the number of the flash in its list of the controller record, from 0:
+    ``flash_us`` for a ball flash, ``club_flash_us`` for a club flash. ``start_us``: the time
+    in that list (controller us, the start of the flash).
+    """
+
+    flash: int
+    start_us: int
+
+    def to_json(self) -> Json:
+        return {FLASH_KEY: self.flash, "start_us": self.start_us}
+
+    @classmethod
+    def from_json(cls, d: Mapping[str, Any]) -> FrameFlash:
+        return cls(int(d[FLASH_KEY]), int(d["start_us"]))
+
+
+@dataclass(frozen=True, slots=True)
+class OutsideFlash:
+    """One flash that is in no saved frame of a camera, with the reason (section 5.7)."""
+
+    flash: int
+    start_us: int
+    reason: str  # BETWEEN_EXPOSURES or NO_SAVED_FRAME
+
+    def to_json(self) -> Json:
+        return {FLASH_KEY: self.flash, "start_us": self.start_us, "reason": self.reason}
+
+    @classmethod
+    def from_json(cls, d: Mapping[str, Any]) -> OutsideFlash:
+        return cls(int(d[FLASH_KEY]), int(d["start_us"]), str(d.get("reason")))
+
+
+def _times(v: Any) -> dict[str, Any]:
+    if v is None:
+        return {}
+    if not isinstance(v, Mapping):
+        raise ValueError(f"an object is necessary, not {type(v).__name__}")
+    return dict(v)
+
+
+@dataclass(slots=True)
+class StreamInfo:
+    """``cameras.<x>.stream`` (section 5.7): the window of a camera in stream mode.
+
+    A camera with this object has the frames of a time window, lit or dark. A camera without
+    it has one frame for each camera trigger. All the times are controller us.
+    """
+
+    from_us: int | None = None
+    to_us: int | None = None
+    reference: str | None = None  # "radar_us", "trigger_us" or "estimate"
+    reference_us: int | None = None
+    #: ``"edges"``: the shutter times come from the edges of the controller record. ``"none"``:
+    #: they are not known; no frame has a flash list then.
+    shutter_source: str = "none"
+    first_open_us: int | None = None  # one opening of the shutter
+    period_us: float | None = None
+    exposure_us: float | None = None
+    open_rule: str | None = None  # "exposure_setting", "levels" or "longer_interval"
+    frame_delay_us: int | None = None  # opening of the shutter to the frame on the computer
+    delay_source: str | None = None  # "light", "session" or "assumed"
+    frames_missing: int | None = None  # exposures of the window without a saved frame
+    ball_outside: list[OutsideFlash] = field(default_factory=list)
+    club_outside: list[OutsideFlash] = field(default_factory=list)
+    #: The frames that are brighter than the slow baseline of the window (``FrameRecord.light``).
+    #: None: no level is known.
+    frames_lit: int | None = None
+    #: The frames whose light does not agree with their flash lists. None: not compared (no lit
+    #: frame, no flash in an exposure, or the shutter times are not known).
+    lit_without_flash: int | None = None
+    flash_without_light: int | None = None
+
+    @property
+    def light_disagrees(self) -> int | None:
+        """The number of frames whose light does not agree with their flash lists."""
+        if self.lit_without_flash is None or self.flash_without_light is None:
+            return None
+        return self.lit_without_flash + self.flash_without_light
+
+    def to_json(self) -> Json:
+        return {
+            "window": {
+                "reference": self.reference,
+                "reference_us": self.reference_us,
+                "from_us": self.from_us,
+                "to_us": self.to_us,
+            },
+            "shutter": {
+                "source": self.shutter_source,
+                "first_open_us": self.first_open_us,
+                "period_us": self.period_us,
+                "exposure_us": self.exposure_us,
+                "open_rule": self.open_rule,
+            },
+            "frame_delay_us": self.frame_delay_us,
+            "frame_delay_source": self.delay_source,
+            "frames_missing": self.frames_missing,
+            "flashes_outside": {
+                "ball": [f.to_json() for f in self.ball_outside],
+                "club": [f.to_json() for f in self.club_outside],
+            },
+            "light": {
+                "frames_lit": self.frames_lit,
+                "lit_without_flash": self.lit_without_flash,
+                "flash_without_light": self.flash_without_light,
+            },
+        }
+
+    @classmethod
+    def from_json(cls, d: Mapping[str, Any]) -> StreamInfo:
+        d = _times(d)
+        window, shutter = _times(d.get("window")), _times(d.get("shutter"))
+        outside, light = _times(d.get("flashes_outside")), _times(d.get("light"))
+        return cls(
+            from_us=window.get("from_us"),
+            to_us=window.get("to_us"),
+            reference=window.get("reference"),
+            reference_us=window.get("reference_us"),
+            shutter_source=str(shutter.get("source") or "none"),
+            first_open_us=shutter.get("first_open_us"),
+            period_us=shutter.get("period_us"),
+            exposure_us=shutter.get("exposure_us"),
+            open_rule=shutter.get("open_rule"),
+            frame_delay_us=d.get("frame_delay_us"),
+            delay_source=d.get("frame_delay_source"),
+            frames_missing=d.get("frames_missing"),
+            ball_outside=[OutsideFlash.from_json(f) for f in outside.get("ball") or []],
+            club_outside=[OutsideFlash.from_json(f) for f in outside.get("club") or []],
+            frames_lit=light.get("frames_lit"),
+            lit_without_flash=light.get("lit_without_flash"),
+            flash_without_light=light.get("flash_without_light"),
+        )
+
+
 @dataclass(slots=True)
 class FrameRecord:
     """One object of ``cameras.<x>.frames`` (section 5.4), with its image.
 
     ``file`` is set by the reader. For a new record leave it None: the file name comes from
     the camera, the frame number and the encoding when ``image`` is given.
+
+    A frame of a stream window (section 5.7) has no camera trigger: ``trigger_us``,
+    ``trigger_utc`` and ``frame_delay_ms`` are None, and it has the last six fields.
+    ``flash_us`` has the times of ``ball_flashes``.
     """
 
     frame: int
@@ -234,6 +395,19 @@ class FrameRecord:
     error: str | None = None
     image: ImagePayload | None = field(default=None, repr=False, compare=False)
     file: str | None = None
+    open_us: int | None = None  # the shutter opened (controller us)
+    close_us: int | None = None  # the shutter closed
+    ball_flashes: list[FrameFlash] = field(default_factory=list)
+    club_flashes: list[FrameFlash] = field(default_factory=list)
+    level: float | None = None  # the mean grey level of the image
+    #: The image is brighter than the slow baseline of the window. None: not known, or no frame
+    #: of the window is brighter.
+    light: bool | None = None
+
+    @property
+    def lit(self) -> bool:
+        """True if a flash of the shot is in the exposure of this frame."""
+        return bool(self.ball_flashes or self.club_flashes or self.flash_us)
 
     def file_name(self, camera: str) -> str | None:
         if self.file is not None:
@@ -242,8 +416,8 @@ class FrameRecord:
             return names.frame_file_name(camera, self.frame, self.encoding)
         return None
 
-    def to_json(self, camera: str) -> Json:
-        return {
+    def to_json(self, camera: str, stream: bool = False) -> Json:
+        out: Json = {
             "frame": self.frame,
             "status": self.status,
             "file": self.file_name(camera),
@@ -257,6 +431,14 @@ class FrameRecord:
             "frame_delay_ms": self.frame_delay_ms,
             "error": self.error,
         }
+        if stream:
+            out["open_us"] = self.open_us
+            out["close_us"] = self.close_us
+            out["ball_flashes"] = [f.to_json() for f in self.ball_flashes]
+            out["club_flashes"] = [f.to_json() for f in self.club_flashes]
+            out["level"] = self.level
+            out["light"] = self.light
+        return out
 
     @classmethod
     def from_json(cls, d: Mapping[str, Any]) -> FrameRecord:
@@ -273,25 +455,57 @@ class FrameRecord:
             frame_delay_ms=d.get("frame_delay_ms"),
             error=d.get("error"),
             file=d.get("file"),
+            open_us=d.get("open_us"),
+            close_us=d.get("close_us"),
+            ball_flashes=[FrameFlash.from_json(f) for f in d.get("ball_flashes") or []],
+            club_flashes=[FrameFlash.from_json(f) for f in d.get("club_flashes") or []],
+            level=d.get("level"),
+            light=d.get("light"),
         )
 
 
 @dataclass(slots=True)
 class CameraRecord:
-    """``cameras.a`` or ``cameras.b`` of shot.json (section 5.4)."""
+    """``cameras.a`` or ``cameras.b`` of shot.json (section 5.4).
+
+    ``stream``: the camera was in stream mode and ``frames`` has the frames of a window
+    (section 5.7). None: one frame for each camera trigger."""
 
     status: str  # "ok", "partial", "missing", "error"
     device: CameraDevice | None = None
     frames: list[FrameRecord] = field(default_factory=list)
     error: str | None = None
+    stream: StreamInfo | None = None
+
+    def frames_to_examine(self) -> list[FrameRecord]:
+        """The frames that a person or a program looks at to see the shot: the frames with a
+        flash. All the frames for a camera without a stream window, and for a stream window
+        whose shutter times are not known."""
+        if self.stream is None or self.stream.shutter_source == "none":
+            return list(self.frames)
+        return [f for f in self.frames if f.lit]
+
+    def main_frame(self) -> FrameRecord | None:
+        """The one frame that shows the shot best: the frame with the most ball flashes, else
+        with the most club flashes. If no frame has a flash (for example because the shutter
+        times are not known): the brightest frame. A camera without a stream window: the first
+        frame. None without a frame."""
+        if self.stream is None or not self.frames:
+            return self.frames[0] if self.frames else None
+        if not any(f.lit for f in self.frames):
+            return max(self.frames, key=lambda f: -1.0 if f.level is None else f.level)
+        return max(self.frames, key=lambda f: (len(f.ball_flashes), len(f.club_flashes)))
 
     def to_json(self, camera: str) -> Json:
-        return {
+        out: Json = {
             "status": self.status,
             "device": self.device.to_json() if self.device else None,
-            "frames": [f.to_json(camera) for f in self.frames],
+            "frames": [f.to_json(camera, self.stream is not None) for f in self.frames],
             "error": self.error,
         }
+        if self.stream is not None:
+            out["stream"] = self.stream.to_json()
+        return out
 
     @classmethod
     def from_json(cls, d: Mapping[str, Any] | None) -> CameraRecord:
@@ -302,6 +516,7 @@ class CameraRecord:
             device=CameraDevice.from_json(d.get("device")),
             frames=[FrameRecord.from_json(f) for f in d.get("frames") or []],
             error=d.get("error"),
+            stream=None if d.get("stream") is None else StreamInfo.from_json(d["stream"]),
         )
 
 
@@ -647,12 +862,18 @@ class ShotRecord:
     def verdict(self) -> str | None:
         return None if self.checks is None else self.checks.get("verdict")
 
+    @property
+    def format_version(self) -> int:
+        """2 if a camera has the frames of a stream window (section 5.7), else 1."""
+        stream = any(c is not None and c.stream is not None for c in self.cameras.values())
+        return RECORD_FORMAT_VERSION if stream else FORMAT_VERSION
+
     def to_json(self) -> Json:
         """The shot.json object."""
         cams = {c: self.cameras.get(c) for c in names.CAMERAS}
         known: Json = {
             "format": FORMAT_RECORD,
-            "format_version": FORMAT_VERSION,
+            "format_version": self.format_version,
             "kind": self.KIND,
             "record": self.number,
             "session_id": self.session_id,

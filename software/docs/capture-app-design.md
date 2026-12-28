@@ -197,7 +197,7 @@ sequenceDiagram
 1. The controller triggers the two cameras. Each camera trigger gives one frame from each camera. The default is one camera trigger for each shot (shot record format, section 5.7). The camera service gives each frame a computer time when it arrives.
 2. The controller sends the `shot` record, the `radar` records, the `shot_det` records and the `shot_end` record. The firmware sends them after the radar window ends (approximately 0.2 s to 0.5 s after the trigger with the default settings).
 3. When the `shot` record arrives, the core changes each camera trigger time to app time with the relation of the clocks.
-4. For each camera trigger and each camera, the core takes the first frame in the time window of the camera mode (table below) from the ring of the camera service. It starts when the `shot` record arrives. Then it tries again at each new frame and at each timer tick. The window uses the mode that the camera service has at that time. The window ends earlier at the next camera trigger, and at the earliest time of the next shot: the trigger plus `radar_post_ms` plus `lockout_ms` (the controller cannot trigger again before this time). The core uses each frame for one shot only. If a frame is not there yet, the core waits a maximum of 2 s after `shot_end` (first value).
+4. Trigger mode: for each camera trigger and each camera, the core takes the first frame in the time window of the camera mode (table below) from the ring of the camera service. It starts when the `shot` record arrives. Then it tries again at each new frame and at each timer tick. The window uses the mode that the camera service has at that time. The window ends earlier at the next camera trigger, and at the earliest time of the next shot: the trigger plus `radar_post_ms` plus `lockout_ms` (the controller cannot trigger again before this time). The core uses each frame for one shot only. If a frame is not there yet, the core waits a maximum of 2 s after `shot_end` (first value).
 5. When `shot_end` has arrived and each frame is there or missing, the core does the checks (section 13).
 6. The core gives the record to the storage writer, then to the other record consumers (section 16). Then it sends the verdict to the user interface.
 
@@ -206,13 +206,22 @@ Time window for the frame, from the camera trigger (first values; milestone 5 an
 | Camera mode | Window | Reason |
 | --- | --- | --- |
 | Trigger | 20 ms before to 1000 ms after the trigger | The camera trigger starts the frame. |
-| Stream | 0 ms to 1000 ms after the trigger | The frame that contains the flashes arrives after the trigger. |
+| Stream | All frames whose exposure is in the time from 50 ms before the radar detection to 150 ms after it (issue #512) | The flashes of a shot are in two or more frames. See below. |
 
 In trigger mode, the frames that the core does not select stay in the camera service for 5 s. Then the core gives them to the storage writer as orphan frames (shot record format, section 6.4).
 
 The setup preview (section 10.2) puts the cameras in stream mode. The matching of a shot uses the mode of the camera service. Thus, if the preview opens while a shot record is open, or less than 2 s after a trigger-mode frame (its `shot` record can still arrive), the core changes the mode after that record. The `stop` of the preview goes immediately.
 
-In stream mode, the camera service keeps the frames for 4 s. With frames of 1 MB at 120 fps, the memory limit makes this time 2.18 s. Thus the core takes the frames when the `shot` record arrives, not at the end of the shot. The core accepts a stream-mode frame only if the ring still has a frame from before the window. If not, the ring can have lost the first frame of the window, and the frame is "missing". The frames that the core does not take leave the ring. Thus stream mode gives no orphan frames.
+In stream mode, the camera service keeps the frames for 4 s. With frames of 1 MB at 120 fps, the memory limit makes this time 2.18 s. The core reads the frames of the window from the ring at the first record of the shot and at each later try, and it keeps them. Thus a frame that then leaves the ring is not lost. The frames stay in the ring: the windows of two shots can overlap, and a frame can be in two records. The frames that no shot uses leave the ring. Thus stream mode gives no orphan frames.
+
+The stream window of a shot (`flopshot.core.stream`, issue #512; the fields are in the shot record format, section 5.7):
+
+1. The window is complete when the frame of its last exposure can have arrived: 150 ms plus 100 ms (`STREAM_DELAY_MAX_MS`) after the radar detection. The core then makes the result.
+2. The shutter edges of the `shot` record give the period and the exposures of each camera. The direction of an edge is not used, because it is frequently wrong (issue #503).
+3. The arrival times of the frames and the period give the delay of the camera, but only up to a whole number of periods. The light gives the number: the frames that are brighter than the slow baseline of the window are the exposures with a flash (the light of the room can change slowly). If the light does not tell it, the core uses the delay of an earlier shot of the session, else 20 ms. The record tells the source of the delay and the number of the frames whose light does not agree.
+4. Each flash goes to the frame whose exposure contains it, or into the list of the flashes that are in no frame.
+5. If the ring lost a part of the window, the camera has the status "partial" and the frames that are there. The record tells the number of the missing frames.
+6. If the record has no usable shutter edges, the core selects the frames by their arrival time and gives no flash times.
 
 ### 7.1 Time budget
 
@@ -1108,12 +1117,12 @@ Limits of the removal:
 
 | Check | Required for "pass" | Pass when |
 | --- | --- | --- |
-| `frame_a`, `frame_b` | Yes | The camera gave a frame for each camera trigger in the time limit |
+| `frame_a`, `frame_b` | Yes | The camera gave a frame for each camera trigger in the time limit. Stream window: the camera gave frames, and each exposure with a flash has its frame. A flash between two exposures does not fail the check. If the light did not confirm which frame has which flash (`frame_delay_source` `"session"` or `"assumed"`) and it disagrees with the flash times (a bright frame without a flash, or a dark frame with a flash), the check fails. A shot with no light in a frame does not fail this check. |
 | `flash_count` | Yes | The number of values in `flash_us` (the ball flashes) is `flash.count` for each camera trigger, and `flash_error` is `null` |
 | `flashes_in_exposure` | Yes | The flag `flashes_in_exposure` of the controller record is `true`. With `camera_sync` `"delay"`, `null` also passes, with the text "Not examined" (the triage report then shows "not known") ([controller link](controller-link.md), section 13.3). |
 | `radar_data` | Yes | `radar.status` is `"ok"` and `missing` is 0. If `radar.chunks_expected` and `radar.chunks_received` are known, they are equal. |
 | `trigger_source` | No | Gives the source. It does not fail. |
-| `ball_seen_a`, `ball_seen_b` | No | The image has at least 2 bright round objects at different positions (simple first method: threshold, size and shape). A ball that does not move gives one position only. |
+| `ball_seen_a`, `ball_seen_b` | No | The image has at least 2 bright round objects at different positions (simple first method: threshold, size and shape). A ball that does not move gives one position only. Stream window: only the frames with a ball flash, and the positions of all of them count together (a frame has only one or two flashes). |
 | `impact_time` | No | The record has a microphone time (`mic_seen`) |
 | `detection_before_impact` | No | The radar started the shot, and `radar_us` is before `mic_us` minus the sound delay. The sound delay is the distance from the ball to the microphone divided by 343 m/s (a setting of the session). The value is the lead time in microseconds: `mic_us` minus the sound delay minus `radar_us`. A positive value means that the radar detected the shot before the impact. |
 
@@ -1253,7 +1262,7 @@ Rules (owner decisions of 11 December 2026; the rules "Calibration", "A calibrat
 | Does opening the serial port reset the controller (DTR and RTS lines)? The app must not reset it on connect. Answered for Windows (driver `usbser.sys`, 12 December 2026): with DTR 0 and RTS 0 it does not. Open: Linux and macOS are not measured. | #24 |
 | Distance from the ball to the microphone, for the sound delay | Milestone 5 |
 | The time limits in section 7 (20 ms, 1000 ms, 2 s, 5 s, 4 s) | #28, then milestone 5 |
-| The time window in stream mode (0 ms to 1000 ms after the camera trigger). The frame time is the time when the frame arrives on the computer. If the camera sends a frame later than the end of its exposure, a window that starts at 0 ms can select the frame before the flashes. The window start can need the measured delay. | Milestone 5, camera probe (#26) |
+| Stream mode: the delay from the opening of the shutter to the arrival of the frame. The core finds it from the light of the flashes. The longest delay (`STREAM_DELAY_MAX_MS`, 100 ms) and the first value without light (`STREAM_DELAY_FIRST_MS`, 20 ms) are estimates. | A bench test with the real cameras (#512) |
 | Stream mode with frames of 1 MB at 120 fps keeps only 2.18 s in the ring (256 MiB). The `shot` record must arrive in this time. | Milestone 5 |
 
 ## 18. Tee watcher detector

@@ -1936,8 +1936,9 @@ class CalibrationManager:
         payloads: dict[str, Any] = {}
         for cam_name in ("a", "b"):
             cam_rec = record.cameras.get(cam_name)
-            if cam_rec and cam_rec.frames:
-                payloads[cam_name] = cam_rec.frames[0].image
+            frame = cam_rec.main_frame() if cam_rec else None
+            if frame is not None:
+                payloads[cam_name] = frame.image
         refs = dict(self.reference_images)
         sc_id = scal.session_calibration_id
         # The rotation of each camera of the record (settings.cameras, shot-record-format.md

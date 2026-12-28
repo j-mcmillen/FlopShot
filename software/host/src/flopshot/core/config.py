@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from flopshot.cameras.interface import CameraMode
 from flopshot.core.analysis import LIVE_CLOSE_WAIT_S
 
 # --- Frame matching (design section 7, step 4) -------------------------------------------------
@@ -17,12 +16,20 @@ from flopshot.core.analysis import LIVE_CLOSE_WAIT_S
 #: Design section 7: from 20 ms before to 1000 ms after the trigger. First values: milestone 5
 #: and the camera probe (time from the trigger to the frame on the computer) tune them.
 TRIGGER_WINDOW_MS: tuple[float, float] = (-20.0, 1000.0)
-#: Stream mode: the frame that contains the flashes arrives after the trigger, so the window
-#: starts at the trigger. First value: milestone 5 and the camera probe tune it.
+#: Stream mode (issue #512, decision of the owner): the app saves each frame whose exposure is
+#: in this window, lit or dark. In ms from the radar detection (``radar_us``); for a shot that
+#: the radar did not start: from the trigger. ``flopshot.core.stream`` uses the two values.
 #: The core takes stream frames from the ring of the camera service when the shot record
 #: arrives (the ring keeps them 4 s, or 2.18 s for 1 MB frames at 120 fps).
-STREAM_WINDOW_MS: tuple[float, float] = (0.0, 1000.0)
-# Each window also ends at the earliest time of the next shot: the trigger of the shot plus
+STREAM_BEFORE_MS = 50.0
+STREAM_AFTER_MS = 150.0
+#: Stream mode: the longest time from the opening of the shutter to the frame on the computer.
+#: The core waits this time after the window. First value: a bench test must measure it.
+STREAM_DELAY_MAX_MS = 100.0
+#: Stream mode: the delay that the core uses when no flash and no earlier shot tells it (the
+#: exposure, the read-out and the USB transfer). First value: a bench test must measure it.
+STREAM_DELAY_FIRST_MS = 20.0
+# The trigger window also ends at the earliest time of the next shot: the trigger of the shot plus
 # ``radar_post_ms`` plus ``lockout_ms`` (shot.settings). The controller cannot trigger again
 # before that time, so a frame before it belongs to this shot (shots.window_cap_us).
 
@@ -78,7 +85,10 @@ MIC_DISTANCE_M = 1.0
 @dataclass(frozen=True)
 class CoreConfig:
     trigger_window_ms: tuple[float, float] = TRIGGER_WINDOW_MS
-    stream_window_ms: tuple[float, float] = STREAM_WINDOW_MS
+    stream_before_ms: float = STREAM_BEFORE_MS
+    stream_after_ms: float = STREAM_AFTER_MS
+    stream_delay_max_ms: float = STREAM_DELAY_MAX_MS
+    stream_delay_first_ms: float = STREAM_DELAY_FIRST_MS
     frame_wait_s: float = FRAME_WAIT_S
     frame_delivery_margin_s: float = FRAME_DELIVERY_MARGIN_S
     shot_end_timeout_s: float = SHOT_END_TIMEOUT_S
@@ -94,6 +104,3 @@ class CoreConfig:
     arm_time_s: int = ARM_TIME_S
     #: The longest wait of the session end for the live analysis (issue #90).
     live_analysis_close_s: float = LIVE_CLOSE_WAIT_S
-
-    def window_ms(self, mode: CameraMode) -> tuple[float, float]:
-        return self.trigger_window_ms if mode == "trigger" else self.stream_window_ms

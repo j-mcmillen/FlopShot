@@ -98,7 +98,7 @@ from flopshot.storage.model import (
     FORMAT_LABELS,
     FORMAT_RECORD,
     FORMAT_SESSION,
-    FORMAT_VERSION,
+    newest_version,
     synthetic_mark,
 )
 from flopshot.storage.reference import NO_READING, REFERENCE_FILE
@@ -253,7 +253,7 @@ def _load_with_bytes(path: Path, expected: str) -> tuple[dict[str, Any], bytes]:
         data = read_format_json(
             path,
             expected,
-            FORMAT_VERSION,
+            newest_version(expected),
             error=_Damaged,
             texts=_TEXTS,
             where=path.name,

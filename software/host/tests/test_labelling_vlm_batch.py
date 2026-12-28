@@ -20,6 +20,7 @@ from ui_rig import qapp
 
 from flopshot.labelling import vlm_batch as vb
 from flopshot.storage.annotations import FrameState, NewBall, NewClub, NewTag, frame_state
+from flopshot.storage.model import CameraRecord, FrameRecord
 from flopshot.vlm.factory import VlmSettings
 from flopshot.vlm.interface import LabellerError, LabellerUnavailable, LabelResult
 from flopshot.vlm.prompt import PROMPT_VERSION
@@ -335,9 +336,7 @@ def test_a_frame_file_out_of_the_record_folder_is_a_failed_frame(session: Path) 
     assert batch.failed == 1 and batch.examined == 1 and not batch.aborted
     assert "a0" in batch.failures[0] and "plain file name" in batch.failures[0]
     # A record that the reader did not check (no frame_problems) gives the same result.
-    shot = SimpleNamespace(
-        cameras={"a": SimpleNamespace(frames=[SimpleNamespace(frame=0, file="../x.png")])}
-    )
-    shot.cameras["a"].frames[0].width = shot.cameras["a"].frames[0].height = 8
+    frame = FrameRecord(0, "ok", width=8, height=8, file="../x.png")
+    shot = SimpleNamespace(cameras={"a": CameraRecord("ok", None, [frame])})
     (task,) = vb.record_frames(folder, shot)
     assert task.image is None and "plain file name" in task.problem

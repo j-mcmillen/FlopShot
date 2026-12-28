@@ -3,7 +3,8 @@
 
 Task V4-T4 (issue #86). ``analyse_record(inp, detector=None)`` runs the steps on one record:
 
-1. Detect (section 8.1): each frame of each camera with the detector (default: the first
+1. Detect (section 8.1): each frame of each camera (of a stream window: each frame with a ball
+   flash, ``flopshot.analysis.frames``) with the detector (default: the first
    detector ``classic``). The radius range comes from the calibrations (section 11.2).
 2. Associate (section 8.2), with the hints of the input: the tee zones, the impact time of the
    microphone and the radar ball speed. As the boxes that can hide a ball image it gets the
@@ -59,7 +60,6 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-import cv2
 import numpy as np
 
 from flopshot.acoustics import SPEED_OF_SOUND_M_S
@@ -78,6 +78,12 @@ from flopshot.analysis.club import club, club_differences
 from flopshot.analysis.default_lens import default_camera_model
 from flopshot.analysis.detect import ClassicDetector, DetectContext, Detector
 from flopshot.analysis.fit import fit, nominal_r_unit_fixture
+from flopshot.analysis.frames import (
+    ball_record,
+    frame_flash_counts,
+    frame_image,
+    join_ball_frames,
+)
 from flopshot.analysis.position import camera_lenses, position
 from flopshot.analysis.quality import (
     ambiguity_reasons,
@@ -114,7 +120,7 @@ from flopshot.analysis.types import (
     SpinResult,
 )
 from flopshot.storage.model import Labels, ShotRecord
-from flopshot.storage.reader import FormatError, SessionData, load_frame_image
+from flopshot.storage.reader import SessionData
 
 log = logging.getLogger(__name__)
 
@@ -144,11 +150,10 @@ log = logging.getLogger(__name__)
 #: 0.13.0: ``record_input`` gives the sound delay of the microphone from the session calibration
 #: (issue #335), for ``mic_difference_us`` only: the setting ``mic_hint`` is off (settings
 #: 0.11.0). The other values are those of 0.12.0.
-ANALYSIS_VERSION = "0.13.0"
+#: 0.14.0: the frames of a stream window (issue #512, ``flopshot.analysis.frames``). A record
+#: with one frame for each camera trigger gives the results of 0.13.0.
+ANALYSIS_VERSION = "0.14.0"
 
-#: The smallest image that the analysis gives to a detector (px). A smaller image cannot show a
-#: ball image of the permitted distance (section 6.2) and is treated as a missing frame.
-_IMAGE_MIN_PX = 16
 #: The most worker threads for parallel frame detection (issue #253; owner limit <= 4).
 _DETECT_WORKERS_MAX = 4
 
@@ -256,38 +261,6 @@ def record_input(
 # ---------------------------------------------------------------- step 1: detect
 
 
-def _grey(payload: Any) -> np.ndarray | None:
-    """A frame as a 2-D ``uint8`` array, or ``None`` if it is not a usable image. A JPEG frame
-    is decoded (section 7.1)."""
-    if isinstance(payload, bytes | bytearray | memoryview):
-        try:
-            data = np.frombuffer(bytes(payload), dtype=np.uint8)
-            image = cv2.imdecode(data, cv2.IMREAD_GRAYSCALE) if data.size else None
-        except cv2.error:
-            return None
-    elif isinstance(payload, np.ndarray):
-        image = payload
-    else:
-        return None
-    if image is None or image.ndim != 2 or image.dtype != np.uint8:
-        return None
-    h, w = image.shape
-    if h < _IMAGE_MIN_PX or w < _IMAGE_MIN_PX:
-        return None
-    return image
-
-
-def _frame_image(frame: Any, record_dir: Path | None) -> np.ndarray | None:
-    payload = getattr(frame, "image", None)
-    if payload is None and record_dir is not None and getattr(frame, "file", None):
-        try:
-            payload = load_frame_image(record_dir, frame)
-        except (OSError, FormatError, ValueError) as exc:
-            log.warning("cannot read the frame %s: %s", getattr(frame, "file", "?"), exc)
-            return None
-    return _grey(payload)
-
-
 def _camera_model(calibration: CameraCalibration | None, cam: Camera, size: tuple[int, int]):
     if calibration is None:
         return None
@@ -319,14 +292,17 @@ def _frames(record: ShotRecord) -> list[tuple[Camera, Any]]:
 def detect_frames(
     inp: AnalysisInput,
     detector: Detector,
-    flash_count: Mapping[int, int],
+    flash_count: Mapping[Any, int],
     camera_calibration: CameraCalibration | None,
     session_calibration: SessionCalibration | None,
     images: dict[tuple[Camera, int], np.ndarray] | None = None,
 ) -> tuple[list[FrameDetections], dict[Camera, tuple[int, int]], dict[Camera, str]]:
     """Step 1: the detections of each frame, the image size of each camera and a note for each
     camera without a usable frame. ``images``: if given, it gets the image of each frame that
-    the detector got, by camera and frame (for the spin step of a marked ball)."""
+    the detector got, by camera and frame (for the spin step of a marked ball).
+
+    ``flash_count``: the number of flashes, by frame number, or by ``(camera, frame)`` for a
+    camera with a stream window (``frame_flash_counts``): there the two cameras differ."""
     raw_frames = _frames(inp.record)
     detections: list[FrameDetections | None] = [None] * len(raw_frames)
     sizes: dict[Camera, tuple[int, int]] = {}
@@ -334,7 +310,7 @@ def detect_frames(
     zones = _zones(inp)
     work: list[tuple[int, np.ndarray, DetectContext]] = []
     for idx, (cam, fr) in enumerate(raw_frames):
-        image = None if getattr(fr, "status", None) != "ok" else _frame_image(fr, inp.record_dir)
+        image = None if getattr(fr, "status", None) != "ok" else frame_image(fr, inp.record_dir)
         if image is None:
             notes.setdefault(cam, "No usable frame.")
             detections[idx] = FrameDetections(
@@ -355,7 +331,7 @@ def detect_frames(
         ctx = DetectContext(
             camera=cam,
             frame=fr.frame,
-            flash_count=int(flash_count.get(fr.frame, 0)),
+            flash_count=int(flash_count.get((cam, fr.frame), flash_count.get(fr.frame, 0))),
             ball_r_min_px=lo,
             ball_r_max_px=hi,
             tee_zone=zones.get(cam),
@@ -753,14 +729,23 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
     if record is not inp.record:
         inp = replace(inp, record=record)
     flashes = record_flashes(record) if record is not None else ()
-    counts: dict[int, int] = {}
+    counts: dict[Any, int] = {}
     for f in flashes:
         counts[f.frame] = counts.get(f.frame, 0) + 1
+    stream_notes: dict[Camera, str] = {}
+    if record is not None:
+        # A stream window: the detect step gets the frames with a ball flash, not the dark ones.
+        counts.update(frame_flash_counts(record))
+        ball_only, stream_notes = ball_record(record)
+        inp = replace(inp, record=ball_only)
     marked = isinstance(inp.labels, Labels) and is_marked(inp.labels.ball)
     frame_images: dict[tuple[Camera, int], np.ndarray] | None = {} if marked else None
     detections, sizes, notes = detect_frames(
         inp, detector, counts, camera_cal, session_cal, frame_images
     )
+    notes.update(stream_notes)
+    # The detections for the steps that need one flash list for the two cameras.
+    joined = detections if record is None else join_ball_frames(record, detections)
 
     radar = _radar(inp)
     impact = impact_from_microphone(record, inp.sound_delay_us) if record is not None else None
@@ -772,7 +757,7 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
     radar_speed = radar.ball_speed_mps if radar is not None else None
     radar_sigma = radar.ball_speed_sigma_mps if radar is not None else None
     association = associate(
-        _associate_input(detections),
+        _associate_input(joined),
         flashes,
         camera_cal,
         tee_zones=_zones(inp),
@@ -783,7 +768,7 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         radar_ball_speed_sigma_mps=radar_sigma,
         session_calibration=session_cal,
     )
-    association = _with_club_images(association, detections, flashes, settings)
+    association = _with_club_images(association, joined, flashes, settings)
     positions = position(association, camera_cal, session_cal, image_sizes=sizes, settings=settings)
     level = None if session_cal is None else session_cal.R_unit_fixture[:, 2]
     # Without a session calibration: the designed mounting of the unit from the pose of camera
@@ -869,7 +854,7 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
     overlap = club_overlap_flashes(
         ball_fit,
         association.flashes,
-        detections,
+        joined,
         camera_lenses(camera_cal, session_cal, sizes),
         settings,
     )

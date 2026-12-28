@@ -243,15 +243,17 @@ class ChecksList(QTreeWidget):
 
 
 def frame_payload(record: Any, camera: str) -> tuple[Any, str]:
-    """(image payload or None, caption) of the first frame of a camera in a shot record."""
+    """(image payload or None, caption) of a camera in a shot record: the first frame, or
+    of a stream window the frame with the most flashes (``CameraRecord.main_frame``)."""
     cameras = getattr(record, "cameras", None) or {}
     cam = cameras.get(camera)
     if cam is None:
         return None, "no camera data"
-    if not cam.frames:
+    frame = cam.main_frame()
+    if frame is None:
         return None, cam.error or f"no frame ({cam.status})"
-    frame = cam.frames[0]
-    more = f" (frame 1 of {len(cam.frames)})" if len(cam.frames) > 1 else ""
+    place = cam.frames.index(frame) + 1
+    more = f" (frame {place} of {len(cam.frames)})" if len(cam.frames) > 1 else ""
     if frame.status != "ok":
         return None, f"frame {frame.status}: {frame.error or cam.error or ''}".strip()
     delay = "" if frame.frame_delay_ms is None else f", delay {frame.frame_delay_ms:.1f} ms"

@@ -51,6 +51,7 @@ Each assumption has a number (A1, A2, ...). Section 15 lists them.
 | - | 25 December 2026 | Issue #305, without a new revision number and without a change of the analysis: the benchmark of Vision 8 compares the orientation of an image with the truth of the flash that the image really shows, and reports the shots with shifted flash numbers (section 12.5.3; owner decision of 25 December 2026). The large orientation errors of issue #305 come from flash numbers that are wrong by one (section 8.7.1, step 9 and the limits after the table of the results), not from the pattern. |
 | - | 25 December 2026 | Issue #327, without a new revision number: detector 1.10.0, the ball images in the light of the club head (section 7.3, step 13); analysis version 0.12.0. Issues #319 and #318: the measurement of the circles of step 5 without a refinement (step 7, no change), and the rule for a very bright ball at rest beside a saturated mat (step 6a). |
 | - | 26 December 2026 | Issue #335, without a new revision number: `record_input` gives `sound_delay_us` from the distance of the session calibration, and the result reports `mic_difference_us` with it (sections 6.4, 8.4, 8.6 and 12.5; open item 22 of section 14); analysis version 0.13.0. The new setting `mic_hint` (off, decision of the owner) decides if the microphone time is also evidence (section 8.4, "The microphone hint"); settings version 0.11.0. |
+| - | 27 December 2026 | Issue #512, without a new revision number: the frames of a stream window (section 6.3, "Stream window"); analysis version 0.14.0. A record with one frame for each camera trigger gives the same result as before. |
 
 Two reviewers examine this document.
 
@@ -269,6 +270,16 @@ Rules:
 - The first value of `flash_us` comes from an interrupt and can be late by some microseconds. The intervals are exact to 0.1 µs (controller link). Thus this error moves all the times of a shot by the same value. It does not change a speed.
 - If `flash_us` is empty, the frame has no flash. The analysis gives the flag `ball_not_found`.
 - The intervals between the flashes can be different (`flash_offsets_us`, section 5.1). The analysis uses the times of `flash_us`. It does not assume equal intervals.
+
+**Stream window** (shot record format, section 5.7; issue #512; `flopshot.analysis.frames`). The flashes of one shot are in two or more frames, and the two cameras are not synchronized: flash 3 can be in frame 9 of camera A and in frame 10 of camera B. Rules:
+
+- The detector gets only the frames with a ball flash (`ball_frames`), never a dark frame. If the light did not confirm the relation of the frames and the flashes (`frame_delay_source` is not `"light"`), a frame that is dark while other frames are lit (`light` is `false`) is not a ball frame, and `camera_text` tells it. `flash_count` is the number of the ball flashes in that frame of that camera.
+- All the flashes of the shot have `Flash.frame` 0 (`SHOT_FRAME`), and `Flash.flash` is the index in `controller_record.flash_us`. A flash that is in no saved frame of the two cameras is not in the list.
+- `join_ball_frames` puts the detections of the ball frames of one camera together as if one exposure had all the flashes. The associate step and the later steps get this. Each observation keeps the number of the saved frame that has its image (`real_frame`). An object that does not move is in each frame; it stays one time (centres nearer than 0.25 radius in different frames, the best confidence). Limit: a slow ball. Two images of a ball in different frames that are nearer than 0.25 radius also become one, thus one image is lost. With a flash interval of 1750 us this is a ball below approximately 3 m/s (calculated, not measured).
+- `AnalysisResult.detections` has the detections of the saved frames, with their real numbers. The measured spin (section 8.7.1) uses the pixels of the real frame.
+- `club_frames` gives the frames with a club flash and `background_frame` the last frame that closed before the first flash. The analysis does not use them yet (issue #514). The background frame has no strobe light: in stream mode, nothing flashes before the shot.
+- Not done (issue #515): the associate step does not know that a flash is missing in one camera, or that an image can only have a flash number of its own frame.
+- A camera with a stream window but no ball frame gives a note in `camera_text`.
 
 ### 6.4 Analysis input
 
@@ -941,7 +952,7 @@ Each step is a function without state. It gets its input as arguments and gives 
 
 | Item | Value |
 | --- | --- |
-| Input | For each camera and each frame of the record: the image and a `DetectContext` (section 7.1) |
+| Input | For each camera and each frame of the record (of a stream window: each frame with a ball flash, section 6.3): the image and a `DetectContext` (section 7.1) |
 | Output | One `FrameDetections` for each camera and frame (section 7.2) |
 | Method | The detector of the settings (section 7.3, 7.4). A frame with `status` `"missing"` or `"error"` in the record gives `FrameDetections` with `status` `"no_image"`, without a call to the detector. |
 | Cases that fail | Section 7.3 |
@@ -2501,6 +2512,7 @@ The analysis uses the default lens of each camera, and the radius method of one 
             club.py        find_clubs: the club head images (section 7.3.2, step 9 of section 7.3, task V6-T1)
             overlap.py     balls_in_chain: the fit of ball images that overlap (section 7.3, step 12, issue #100)
             labels.py      the image label detector (section 7.4). Not made yet: issue #455, no task of the vision plan yet. The benchmark does not use it.
+        frames.py          the frames of a stream window for the steps (section 6.3, issue #512)
         associate.py       step 2
         geometry.py        lens model, undistortion, the sphere correction, triangulation, epipolar distance
         default_lens.py    the default lens without a camera calibration (section 11.4)

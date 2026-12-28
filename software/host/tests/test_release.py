@@ -104,7 +104,7 @@ def test_the_first_row_of_the_compatibility_table_is_the_code(firmware: Firmware
         "Protocol": str(protocol),
         "Protocols that the app accepts": f"{min(SUPPORTED_PROTOCOLS)} to "
         f"{max(SUPPORTED_PROTOCOLS)}",
-        "Shot record format": str(model.FORMAT_VERSION),
+        "Shot record format": str(model.RECORD_FORMAT_VERSION),
         "Analysis result format": str(ANALYSIS_FORMAT_VERSION),
         "Image label format": str(annotations.FORMAT_VERSION),
         "Data set export format": str(EXPORT_FORMAT_VERSION),

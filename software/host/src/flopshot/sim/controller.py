@@ -142,6 +142,7 @@ from flopshot.sim.records import (
     shot_head,
     shot_records,
 )
+from flopshot.sim.stream import StreamShutters
 
 if TYPE_CHECKING:
     from flopshot.sim.play import SessionPlayer
@@ -378,6 +379,8 @@ class SimController:
         player: SessionPlayer | None = None,
         reset_reason: str = "power_on",
         health_failed: Sequence[str] = (),
+        stream: StreamShutters | None = None,
+        on_shot_flashes: Callable[[Sequence[int], Sequence[int]], None] | None = None,
     ) -> None:
         """``on_camera_trigger``: a test hook, called with the controller time (us) of each
         camera trigger of a shot, at the moment of the trigger (with ``cameras`` only). Use
@@ -422,6 +425,13 @@ class SimController:
         starts only in READY of an arm, with the gate open when it applies. ``shot_every_s``
         does not apply.
 
+        ``stream``: the cameras are in stream mode (``flopshot.sim.stream``): the ``shot``
+        record has the edges of the stream. The flash times do not change.
+
+        ``on_shot_flashes``: a test hook, called at the start of each shot (with ``cameras``
+        only) with the planned start times (controller us) of the ball flashes and of the club
+        flashes. A halt later in the shot does not change them.
+
         ``reset_reason``, ``health_failed``: the fields ``reset`` and ``failed`` of ``hello``
         (protocol 7 and later). They stay after a ``restart``; a test can change the attributes."""
         if proto not in PROTOS:
@@ -437,6 +447,8 @@ class SimController:
         self.club_speed_mps: float | None = CLUB_SPEED_MPS
         self.on_watch_frame = on_watch_frame
         self.on_cal_frame = on_cal_frame
+        self.stream = stream
+        self.on_shot_flashes = on_shot_flashes
         self.watch_late_us = watch_late_us
         self.cal_late_us = cal_late_us
         self.stop_records_delay_s = stop_records_delay_s
@@ -1625,6 +1637,7 @@ class SimController:
             gate=gate,
             proto=self.proto,
             club_speed_mps=self.club_speed_mps,
+            stream=self.stream,
         )
         camera_us = now + CAMERA_DELAY_US  # the camera_us of the shot record
         if self.player is not None:
@@ -1657,6 +1670,11 @@ class SimController:
         self._shot = run
         self._shot_times.append((run.id, now))
         self.seq = "shot"
+        flashes_hook = self.on_shot_flashes
+        if flashes_hook is not None and self.cameras:
+            plan = plan_flashes(run, cameras=True)
+            with contextlib.suppress(Exception):
+                flashes_hook(plan.flash_us, plan.club_us)
         hook = self.on_camera_trigger
         if hook is not None and self.cameras:
             # A test hook must not stop the simulated sequencer.

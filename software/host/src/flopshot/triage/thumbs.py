@@ -38,6 +38,7 @@ from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import cv2
 import numpy as np
@@ -45,6 +46,7 @@ import numpy as np
 from flopshot.analysis.associate import record_flashes
 from flopshot.analysis.detect import ClassicDetector
 from flopshot.analysis.detect.regions import background_level, bright_threshold
+from flopshot.analysis.frames import frame_flash_counts
 from flopshot.analysis.pipeline import detect_frames
 from flopshot.analysis.types import AnalysisInput
 from flopshot.storage import names
@@ -135,11 +137,13 @@ def _shot_record(record_dir: Path, number: int) -> ShotRecord:
     )
 
 
-def _flash_counts(shot: ShotRecord) -> Counter[int]:
+def _flash_counts(shot: ShotRecord) -> Counter[Any]:
     """The number of the flashes of each frame, for the detector. If a time in the record is not
     a possible number: no flash is known, as for a record that cannot be read."""
     try:
-        return Counter(f.frame for f in record_flashes(shot))
+        counts: Counter[Any] = Counter(f.frame for f in record_flashes(shot))
+        counts.update(frame_flash_counts(shot))  # a stream window: each camera has its own
+        return counts
     except (ArithmeticError, TypeError, ValueError) as exc:
         log.warning("record %s: the flash times cannot be used: %s", shot.number, exc)
         return Counter()
@@ -164,7 +168,7 @@ def _thumb(
     facts: CameraFacts,
     frame: FrameRecord,
     shot: ShotRecord,
-    flashes: Mapping[int, int],
+    flashes: Mapping[Any, int],
     max_width: int,
     detect: bool,
 ) -> Thumb:
@@ -203,7 +207,7 @@ def _detected(
     frame: FrameRecord,
     image: np.ndarray,
     shot: ShotRecord,
-    flashes: Mapping[int, int],
+    flashes: Mapping[Any, int],
 ) -> tuple[list[Circle], str]:
     """The circles of the detector in one frame, and the note of the image.
 
