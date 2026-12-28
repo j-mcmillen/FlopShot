@@ -5,11 +5,7 @@ This file gives the changes of the capture app that a user can see. The form is 
 Rules:
 
 - Each pull request that changes the behaviour for a user adds a line to the part "Unreleased". A change of only the tests, the code structure or the documents needs no line.
-- A line tells what changed for the user and gives the number of the issue or of the pull request. Use the parts `### Added`, `### Changed`, `### Fixed` and `### Fixed
-
-- The session calibration finds the real balls of the calibration fixture: balls with a drawn line or a logo, and balls with a lit object behind them. The result for these balls states a larger uncertainty, and it ends with `uncertainty_high` until the error of their centres is smaller or measured (#530).
-
-### Removed`.
+- A line tells what changed for the user and gives the number of the issue or of the pull request. Use the parts `### Added`, `### Changed`, `### Fixed` and `### Removed`.
 - The heading of a version has a fixed form, because a program reads it: `## [X.Y.Z] - YYYY-MM-DD`. The newest version is the first one. A version that is not released has the text `not released yet` in place of the date.
 - [The README](README.md), section "How to make a release", tells what to do with this file at a release.
 
@@ -43,6 +39,10 @@ Rules:
 - The result of the analysis has the difference between the microphone and the images (`times.mic_difference_us` of `analysis.json`) when a session calibration applies. Before, the value was always `null`. The microphone does not change the other values of the result (#335).
 - The simulated controller gives the same answers to the commands as the firmware (#429).
 - The session calibration operates with the cameras in stream mode (the default). For each of the 8 calibration frames, the app takes the brightest frame of each camera; each camera needs 4 good pictures or more. The app sets `camera_sync` to `delay` for the frames and sets it back after them. After the removal of the fixture, push "Leave calibration state": in stream mode the state does not end by itself (#527).
+
+### Fixed
+
+- The session calibration finds the real balls of the calibration fixture: balls with a drawn line or a logo, and balls with a lit object behind them. The result for these balls states a larger uncertainty, and it ends with `uncertainty_high` until the error of their centres is smaller or measured (#530).
 
 ### Removed
 
