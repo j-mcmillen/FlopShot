@@ -356,8 +356,10 @@ def _rest_candidates(
         )
         if bright and b.merged:
             bright = not any(
-                j != k and _touches(b, o) and _frame_of(b, lists) == _frame_of(o, lists)
+                j != k and f == g and _touches(u, v)
                 for j, o in enumerate(balls)
+                for f, u in _views(b, lists)
+                for g, v in _views(o, lists)
             )
         saturated = b.saturated_fraction > settings.rest_saturated_fraction
         in_zone = zone is not None and math.hypot(b.x - zone.x, b.y - zone.y) <= zone.r
@@ -1423,7 +1425,7 @@ def _single_hypotheses(frame: _Frame, settings: AnalysisSettings) -> list[_Camer
                 for saved, obs in rest.views if clean else ():
                     count = obs.brightness / im.obs.brightness
                     n_lit = int(np.sum(before == saved))
-                    if count <= 0.0:
+                    if count <= 0.0 or obs.merged:
                         continue
                     if obs.saturated_fraction > settings.rest_saturated_limit:
                         diff = max(count - 0.5 - n_lit, 0.0)
