@@ -1,5 +1,5 @@
 """The outline of a fixture ball that has marks, on a real picture (calibration-fixture-spec.md
-section 14.2, step 3; issue #535).
+section 14.2, steps 3 and 6; issue #535).
 
 Why: ``analysis.detect.shading.refine_circle`` needs a grey level that is in proportion to the
 light. The real cameras do not give that: they compress the bright levels much (their picture
@@ -10,9 +10,8 @@ lens, and these differences:
 - **The balls of one camera are fitted together.** They have the same strobe, lens and grey
   curve. A ball alone does not give these well: its error is approximately two times larger.
 - **The grey curve is free.** The grey level is a smooth function of the light: a cubic spline of
-  the cube root of the light (``KNOTS``). The fit finds it in the picture. Thus the fit
-  does not need the settings of the camera, and the mean of frames with different light is no
-  problem.
+  the cube root of the light (``KNOTS``). The fit finds it in the picture. Thus the fit does not
+  need the settings of the camera, and the mean of frames with different light is no problem.
 - **Marks get no weight.** The pixels that are far from the model (Tukey weight) are not used: a
   mark, a mirror image of the strobe, an object at the outline.
 - **The end of the light is soft** (one parameter): the strobe is not one point.
@@ -45,7 +44,8 @@ RING_OUT_PX = 7.0
 SUB = 2
 #: The knots of the grey curve: the light, relative to a surface that faces the strobe.
 KNOTS = np.linspace(0.15, 1.1, 8)
-#: The first curve (near that of the real cameras): ln(grey) = 5.3 + 0.45 l - 0.1 l^2, l = ln(light / 0.5).
+#: The first curve (near that of the real cameras): ln(grey) = 5.3 + 0.45 l - 0.1 l^2, with
+#: l = ln(light / 0.5).
 _CURVE = (5.3, 0.45, -0.1)
 #: The curve is smooth: the prior of the second differences of the knot values (grey levels, 1
 #: sigma). It is weak, and mostly for the knots below the light of the background.
@@ -83,7 +83,7 @@ _LIGHT_MIN = 1e-4
 
 @dataclass(frozen=True, slots=True)
 class MarkedFit:
-    """The result of ``fit_marked_ball``. Image coordinates (px)."""
+    """The result of ``fit_marked_balls`` for one ball. Image coordinates (px)."""
 
     x: float
     y: float
@@ -104,9 +104,9 @@ class MarkedFit:
 
     @property
     def curve_rise(self) -> float:
-        """The increase of the grey curve from 0.35 x the full light to the full light, relative
+        """The increase of the grey curve from 0.5 x the full light to the full light, relative
         to the grey level at the full light."""
-        low, full = _curve(np.array([0.35, 1.0]), np.array(self.curve))
+        low, full = _curve(np.array([0.5, 1.0]), np.array(self.curve))
         return float((full - low) / full) if full > 0.0 else 0.0
 
 
@@ -368,7 +368,7 @@ def fit_marked_balls(
     tukey, lam, count = False, 1e-3, 0
     moved: list[np.ndarray] = []
     moved_at = np.full(n, math.inf)
-    for count in range(1, ITERATIONS + 1):
+    for count in range(1, ITERATIONS + 1):  # noqa: B007 - used after the loop
         wts = [weights(r, tukey) for r in res]
         # The derivatives of the light change slowly: they are calculated again after a large step.
         if np.any(np.abs(p - moved_at)[light_at] > _RENEW * light_steps):

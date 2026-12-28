@@ -135,18 +135,19 @@ SHADING_RATIO_MAX = 3.5
 #: strobe between the cameras: 4.8 px); wrong ones have 7.1 px or more and 5.6 px or more.
 SHADING_OUTLINE_SHIFT_MAX_PX = 6.5
 SHADING_OUTLINE_SMALLER_MAX_PX = 3.0
-#: Step 6: the fit of balls with marks (``marked_ball``). Its uncertainty (px) is the root of the sum
-#: of the squares of the floor and of this factor x the uncertainty that the fit itself gives. The
-#: two values come from synthetic balls with marks and dimples (issue #535): the fit does not see
-#: the error of its model.
+#: Step 6: the fit of balls with marks (``marked_ball``). Its uncertainty (px) is the root of the
+#: sum of the squares of the floor and of this factor x the uncertainty that the fit itself gives.
+#: The two values come from synthetic balls with marks and dimples (issue #535): the fit does not
+#: see the error of its model.
 MARKED_SIGMA_FACTOR = 3.5
 MARKED_SIGMA_FLOOR_PX = 0.12
 #: Step 6: the limits of that fit: the scale of its residuals (grey levels), the part of the
-#: pixels that it explains, and the increase of its grey curve from 0.35 x the full light to the
-#: full light, relative to the grey level at the full light (a flat disc has almost none).
+#: pixels that it explains, and the increase of its grey curve from 0.5 x the full light to the
+#: full light, relative to the grey level at the full light. Synthetic flat shapes have 0.022 or
+#: less, synthetic balls 0.05 or more, the real balls 0.15 or more.
 MARKED_SCALE_MAX_DN = 8.0
 MARKED_EXPLAINED_MIN = 0.70
-MARKED_CURVE_RISE_MIN = 0.15
+MARKED_CURVE_RISE_MIN = 0.035
 #: Step 3: the shading fit of a piece also uses the pixels of the unsplit region up to this far
 #: outside its start circle (px).
 SHADING_OWN_MARGIN_PX = 2.0
