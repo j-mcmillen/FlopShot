@@ -181,6 +181,8 @@ def _validate_ball_circle(
         use=(labels == 0) | (labels == reg.label),
         background=reg_res.background_level,
         camera_model=ctx.camera_model,
+        # The limit and the uncertainty of the calibration are for the noise estimate (issue #513).
+        grey_noise=False,
     )
     limit = shading.MAX_SHIFT_FRACTION * fit.r
     if (

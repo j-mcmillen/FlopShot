@@ -166,6 +166,8 @@ log = logging.getLogger(__name__)
 #: 0.11.0). The other values are those of 0.12.0.
 #: 0.14.0: the frames of a stream window (issue #512, ``flopshot.analysis.frames``). A record
 #: with one frame for each camera trigger gives the results of 0.13.0.
+#: 0.15.0: detector 1.11.1, a real ball image with a noise estimate that is too small (0.5 grey
+#: levels or less), and no refined circle with an uncertainty larger than its radius (issue #513).
 #: 0.15.0: the club heads of a stream window from the comparison of its lit frames (issue #514,
 #: ``flopshot.analysis.clubframes``). The other records give the results of 0.14.0.
 #: 0.15.0: the associate step uses the flash list of each frame of a stream window and accepts a

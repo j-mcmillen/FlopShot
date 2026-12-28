@@ -68,7 +68,12 @@ Steps (all thresholds are first values):
      0.001 x (1 + 12 x max(0, q - 1))`` (the error of the model: the motion blur, the
      background, the light; it grows when the model does not fit to the noise), ``f`` the
      saturated fraction and ``k = 0.003``. Minimum 0.05 px. Version 1.8.0: for a saturated disc
-     (``SATURATED_FIT_FRACTION``) ``q`` is limited to 3 here and in step 8.
+     (``SATURATED_FIT_FRACTION``) ``q`` is limited to 3 here and in step 8. Version 1.11.0 (issue
+     #513): not below 0.02 x ``r`` (``EDGE_BIAS_FRACTION``) if the noise of the fit ratio is the
+     replacement for an estimate that is too small (``shading.limit_noise_dn``); also in steps 10
+     and 13. For the centre this limit grows to 0.08 x ``r`` for ``q`` from 2.0 to 2.3
+     (``_replaced_centre_fraction``). Version 1.11.1: a refined circle whose centre
+     uncertainty is more than its radius is not used (``REFINED_SIGMA_MAX_FRACTION``).
    - The circle of step 5: the uncertainty of the circle fit and the bias of the side light,
      ``sqrt(sigma_fit^2 + (0.02 r)^2)`` (the RMS of the error of step 5 for each axis is
      0.020 x ``r`` to 0.023 x ``r`` at 0.5 m and 0.014 x ``r`` to 0.017 x ``r`` at 0.7 m on
@@ -240,8 +245,13 @@ DETECTOR_NAME = "classic"
 #: change the observations without a club. Faster steps 3a, 6a, 9, 10, 12 and 13 with the same
 #: bits (issue #323). A very bright ball at rest beside a saturated mat (issue #318,
 #: ``_background_saturated``): this rule can change an observation of a frame without a club, in
-#: the measured frames only for 3.5 times the designed strobe light or more.
-DETECTOR_VERSION = "1.10.0"
+#: the measured frames only for 3.5 times the designed strobe light or more. 1.11.0 (issue #513): a
+#: ball image whose noise estimate is too small (a compressed image of a real camera) gets the
+#: fit ratio of 2 % of its grey level (``shading.limit_noise_dn``; steps 6a, 10 and 13, not step
+#: 12), and an uncertainty of ``EDGE_BIAS_FRACTION`` x ``r`` or more (``_replaced_noise_sigma``).
+#: 1.11.1 (issue #513): a refined circle whose centre uncertainty is more than its radius is not
+#: used (``REFINED_SIGMA_MAX_FRACTION``).
+DETECTOR_VERSION = "1.11.1"
 
 # --- First values (vision-design.md section 7.3) ------------------------------------------------
 
@@ -358,6 +368,21 @@ MODEL_SIGMA_FRACTION = 1.0e-3
 FIT_RATIO_GAIN = 12.0
 SATURATION_SIGMA_FRACTION = 3.0e-3
 EDGE_BIAS_FRACTION = 0.02
+#: Step 7 (version 1.11.0, issue #513): the lower limit of the uncertainty of the centre if the
+#: noise of the fit ratio is a replacement. It grows from ``EDGE_BIAS_FRACTION`` x ``r`` at the fit
+#: ratio ``REPLACED_RATIO_FROM`` to ``REPLACED_SIGMA_FRACTION`` x ``r`` at ``REPLACED_RATIO_TO`` and
+#: more. On synthetic images with the grey curve, a light near the camera plane and 4 or 5 flashes,
+#: the centre of a refinement with a ratio of 2.3 to 3 can be 0.03 x r to 0.08 x r (4.6 px) wrong
+#: (vision-design.md section 7.3, step 7).
+REPLACED_RATIO_FROM = 2.0
+REPLACED_RATIO_TO = 2.3
+REPLACED_SIGMA_FRACTION = 0.08
+#: Steps 6a, 10 and 11 (version 1.11.1, issue #513): a refined circle whose uncertainty of the
+#: centre (step 7) is more than this part of its radius is not used. The pixels do not define such
+#: a circle: on real frames that were compressed again, a circle on the bare mat had 591 px (16.8 x
+#: ``r``). The largest value of a real ball image in these runs is 0.083 x ``r``. Step 13 has its
+#: own smaller limit (``CLUB_LIGHT_FIT_SIGMA_MAX``).
+REFINED_SIGMA_MAX_FRACTION = 1.0
 #: Step 7, the circle of step 5 of a saturated ball (``SATURATED_FIT_FRACTION`` or more of its
 #: disc at 255; version 1.8.0, issue #302, review of pull request #312, finding F2): the bias
 #: relative to the radius. The edge is inside the saturated disc, thus the circle is too small
@@ -879,6 +904,28 @@ def _saturated_move(again: shading.ShadedCircle | None, shaded: shading.ShadedCi
     return move if math.isfinite(move) else math.inf
 
 
+def _replaced_centre_fraction(ratio: float) -> float:
+    """Step 7 (version 1.11.0, issue #513): the lower limit of the uncertainty of the centre,
+    relative to the radius, for the fit ratio ``ratio`` with a replaced noise. A ratio near the
+    limit ``FIT_RATIO_MAX`` can be a wrong fit of a ball with the light of 4 or 5 flashes."""
+    part = (ratio - REPLACED_RATIO_FROM) / (REPLACED_RATIO_TO - REPLACED_RATIO_FROM)
+    return EDGE_BIAS_FRACTION + (REPLACED_SIGMA_FRACTION - EDGE_BIAS_FRACTION) * min(
+        1.0, max(0.0, part)
+    )
+
+
+def _replaced_noise_sigma(
+    sigma: float, r: float, replaced: bool, fraction: float = EDGE_BIAS_FRACTION
+) -> float:
+    """Step 7 (version 1.11.0, issue #513): the uncertainty ``sigma`` (px) of a refined circle, not
+    below ``fraction`` x ``r`` if the noise of its fit ratio is a replacement
+    (``shading.limit_noise_dn``). The grey curve of a real camera is not linear. It moves the
+    centre of the fit toward the light by approximately 0.6 px to 0.75 px and makes the radius
+    approximately 0.5 px too small, and the fit ratio does not show it. A lower limit, not one
+    more part of the sum: the model part of step 7 already grows with the fit ratio."""
+    return max(sigma, fraction * r) if replaced else sigma
+
+
 def _model_sigma(shaded: shading.ShadedCircle, saturated: float) -> tuple[float, float]:
     """Step 7 for a refined circle: the uncertainty of the centre and of the radius (px).
     ``saturated``: the saturated fraction of the disc."""
@@ -890,6 +937,9 @@ def _model_sigma(shaded: shading.ShadedCircle, saturated: float) -> tuple[float,
     sat = SATURATION_SIGMA_FRACTION * saturated * shaded.r
     centre = math.sqrt((shaded.centre_sigma_px * inflate) ** 2 + model**2 + sat**2)
     radius = math.sqrt((shaded.r_sigma_px * inflate) ** 2 + model**2 + sat**2)
+    fraction = _replaced_centre_fraction(inflate)
+    centre = _replaced_noise_sigma(centre, shaded.r, shaded.noise_replaced, fraction)
+    radius = _replaced_noise_sigma(radius, shaded.r, shaded.noise_replaced)
     return max(SIGMA_MIN_PX, centre), max(SIGMA_MIN_PX, radius)
 
 
@@ -1045,6 +1095,9 @@ def _refine(
     if part > 0.0:
         extra = cut_sigma_px(part, shaded.r)
         c_sig, r_sig = math.hypot(c_sig, extra), math.hypot(r_sig, extra)
+    if c_sig > REFINED_SIGMA_MAX_FRACTION * shaded.r:
+        # Version 1.11.1 (issue #513): the pixels do not define this circle.
+        return _NO_OBSERVATION if cut5 > 0.0 or part > 0.0 else None
     ratio = _sigma_ratio(shaded.fit_ratio, saturated)
     rms = CONFIDENCE_RMS_PX * max(0.0, ratio - 1.0) if math.isfinite(ratio) else 0.0
     return _Refined(shaded.x, shaded.y, shaded.r, c_sig, r_sig, rms)

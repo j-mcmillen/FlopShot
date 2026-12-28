@@ -326,6 +326,8 @@ def _fit_region_ball(
         use=use,
         background=reg_res.background_level,
         camera_model=model,
+        # The limit and the uncertainty of the calibration are for the noise estimate (issue #513).
+        grey_noise=False,
     )
     limit = shading.MAX_SHIFT_FRACTION * cfit.r
     if (
