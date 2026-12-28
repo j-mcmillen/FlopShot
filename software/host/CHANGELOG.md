@@ -5,7 +5,11 @@ This file gives the changes of the capture app that a user can see. The form is 
 Rules:
 
 - Each pull request that changes the behaviour for a user adds a line to the part "Unreleased". A change of only the tests, the code structure or the documents needs no line.
-- A line tells what changed for the user and gives the number of the issue or of the pull request. Use the parts `### Added`, `### Changed`, `### Fixed` and `### Removed`.
+- A line tells what changed for the user and gives the number of the issue or of the pull request. Use the parts `### Added`, `### Changed`, `### Fixed` and `### Fixed
+
+- The session calibration finds the real balls of the calibration fixture: balls with a drawn line or a logo, and balls with a lit object behind them. The result for these balls states a larger uncertainty, and it ends with `uncertainty_high` until the error of their centres is smaller or measured (#530).
+
+### Removed`.
 - The heading of a version has a fixed form, because a program reads it: `## [X.Y.Z] - YYYY-MM-DD`. The newest version is the first one. A version that is not released has the text `not released yet` in place of the date.
 - [The README](README.md), section "How to make a release", tells what to do with this file at a release.
 
