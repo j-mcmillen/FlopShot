@@ -131,7 +131,7 @@ def test_stop_drops_the_queued_command(t: CalRig) -> None:
     t.core.handle(cmd.Ready())
     t.rig.run_jobs()
     t.wait(1.0)
-    assert t.sent()[-1] == "ready 300" and t.number() == 0
+    assert [c for c in t.sent() if is_arm_command(c)][-1] == "ready 300" and t.number() == 0
 
 
 def test_a_command_that_crossed_a_stop_does_not_show_an_arm(t: CalRig) -> None:

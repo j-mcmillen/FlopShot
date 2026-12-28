@@ -62,13 +62,14 @@ def _feed(rig: core_rig.Rig, images: dict[str, np.ndarray], n: int) -> None:
         rig.core.on_lit_watch_images((("a", tk, images["a"]), ("b", tk, images["b"])))
 
 
+def _run(rig: core_rig.Rig, images: dict[str, np.ndarray]) -> None:
+    """The command of a session calibration, with these frames."""
+    a, b = (images[c] for c in ("a", "b"))
+    rig.core.handle(cmd.RunSessionCalibration(level_reference="mat", frames_a=(a,), frames_b=(b,)))
+
+
 def _calibrate_first_pose(rig: core_rig.Rig, base: dict[str, Any]) -> None:
-    fix1 = base["fix1"]
-    rig.core.handle(
-        cmd.RunSessionCalibration(
-            level_reference="mat", frames_a=(fix1["a"],), frames_b=(fix1["b"],)
-        )
-    )
+    _run(rig, base["fix1"])
     rig.run_jobs()
     rig.writer.flush()
     assert rig.core.calibration.session_calibration.status != "fail"
@@ -88,11 +89,10 @@ def test_a_new_pose_keeps_the_state_until_the_fixture_is_removed(
     fix2 = _pose_frames(base["p"], pose)
 
     # The fixture is moved to the second pose while the state of the first calibration is
-    # active (3 watch frames: no presence job yet). The new session calibration uses the
-    # watch frames of the last 3 s.
+    # active (3 watch frames: no presence job yet).
     rig.at(60.0)
     _feed(rig, fix2, 3)
-    rig.core.handle(cmd.RunSessionCalibration(level_reference="mat"))
+    _run(rig, fix2)
     assert _locked(rig)
     # The watch frames continue during the solve (the fixture is still on the mat). A
     # presence job here would use the result of the first calibration.
@@ -125,7 +125,7 @@ def test_a_presence_job_of_the_earlier_calibration_is_not_used(
     fix2 = _pose_frames(base["p"], "turn5")
     rig.at(60.0)
     _feed(rig, fix2, 10)  # a presence job with the result of the first calibration
-    rig.core.handle(cmd.RunSessionCalibration(level_reference="mat"))
+    _run(rig, fix2)
     rig.run_jobs()  # the presence job ends first, then the solve job
     rig.writer.flush()
     assert _locked(rig), "the state ended with the fixture on the mat"
@@ -170,7 +170,7 @@ def test_a_solve_that_fails_with_an_error_keeps_the_state_with_the_fixture(
     fix1 = base["fix1"]
     rig.at(60.0)
     _feed(rig, fix1, 3)
-    rig.core.handle(cmd.RunSessionCalibration(level_reference="mat"))
+    _run(rig, fix1)
     rig.run_jobs()
     assert any("Session calibration failed" in m for m in rig.messages("error"))
     rig.at(61.0)

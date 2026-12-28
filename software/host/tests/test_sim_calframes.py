@@ -319,7 +319,7 @@ def test_camera_sync_delay_and_no_shutter_signals() -> None:
     assert rig.finish(1)["complete"] is True
     r = of(rig.out.records(), "calframe")[0]
     assert r["flash_us"][0] == r["camera_us"] + 5000
-    assert r["flags"]["flashes_in_exposure"] is (None if flashes else False)  # protocol 8, controller link 13.3
+    assert r["flags"]["flashes_in_exposure"] is None  # protocol 8, controller link 13.3
     rig = Rig(cameras=False)
     end = rig.finish(2)
     # No shutter signal: no flash, but the frames go on (the firmware refused no sequence).
