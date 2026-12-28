@@ -1,4 +1,4 @@
-"""Tests of a ball image whose noise estimate is too small (issue #513, detector 1.11.0;
+"""Tests of a ball image whose noise estimate is too small (issue #513, detectors 1.11.0 and 1.11.1;
 vision-design.md section 7.3, steps 6a, 7 and 12).
 
 All images are synthetic: the model of a lit sphere of ``shading``, a small blur, a noise of 1.2
@@ -83,6 +83,25 @@ def leg_of(
     light = np.sqrt(np.clip(1.0 - u * u, 0.0, 1.0)) ** k * (1.0 + side * u)
     light *= 1.0 + fold * np.sin(ys / 37.0 + u)
     return cv2.GaussianBlur(light * ((down > 0.0) & (down < length)), (0, 0), 1.5)
+
+
+def mat_of(
+    seed: int, density: float, size: float, bright: float, dark: float, soft: float, level: float
+) -> np.ndarray:
+    """The grey levels of a bare mat with grains at the lower edge of the frame, without a ball.
+    ``density``: the part of the pixels with a grain, ``size``: the blur of a grain (px),
+    ``bright`` and ``dark``: the mean levels of the grains, ``soft``: the soft texture (its
+    standard deviation), ``level``: the level of the mat at the lower edge."""
+    rng = np.random.default_rng(seed)
+    ys = np.mgrid[: SHAPE[0], : SHAPE[1]][0].astype(np.float64)
+    grain = rng.random(SHAPE) < density
+    height = rng.exponential(1.0, SHAPE) * np.where(rng.random(SHAPE) < 0.6, bright, -dark)
+    texture = cv2.GaussianBlur(np.where(grain, height, 0.0), (0, 0), size)
+    texture *= 2.0 * math.pi * size**2
+    cloth = cv2.GaussianBlur(rng.normal(0.0, 1.0, SHAPE), (0, 0), 6.0)
+    texture += cloth * soft / cloth.std()
+    down = np.clip((ys - 680.0) / 120.0, 0.0, 1.0)
+    return np.where(ys < 680.0, 11.0, np.maximum(36.0 + (level - 36.0) * down + texture, 5.0))
 
 
 def picture(grey: np.ndarray, quality: int | None, noise: float = 1.2, seed: int = 1) -> np.ndarray:
@@ -304,6 +323,41 @@ def test_a_wide_leg_gives_no_ball_in_step_10() -> None:
     image = picture(108.0 * light + 6.0, 90, seed=59)
     context = DetectContext("b", 0, 8, 40.0, 75.0)
     assert ClassicDetector().detect(image, context).balls == ()
+
+
+@pytest.mark.parametrize(
+    ("mat", "replaced"),
+    [
+        ((417, 0.0134, 1.5, 49.0, 11.0, 2.0, 54.0), True),
+        ((29, 0.0205, 0.9, 31.0, 16.0, 2.5, 50.0), False),
+    ],
+    ids=["noise replaced", "noise not replaced"],
+)
+def test_a_circle_that_the_pixels_do_not_define_is_not_a_ball(
+    mat: tuple, replaced: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A bare mat at the lower edge of the frame: the refinement passes the other gates, but its
+    # uncertainty is more than its radius (version 1.11.1).
+    image = picture(mat_of(*mat), 90, seed=mat[0])
+    context = DetectContext("b", 0, 0, 31.0, 76.0)
+    assert ClassicDetector().detect(image, context).balls == ()
+
+    # Without the gate the detector gives the false ball.
+    seen: list[shading.ShadedCircle | None] = []
+    original = shading.refine_circle
+    monkeypatch.setattr(
+        shading, "refine_circle", lambda *a, **k: seen.append(original(*a, **k)) or seen[-1]
+    )
+    monkeypatch.setattr(classic, "REFINED_SIGMA_MAX_FRACTION", math.inf)
+    (ball,) = ClassicDetector().detect(image, context).balls
+    assert ball.refined and ball.centre_sigma_px > ball.r
+    assert [c.noise_replaced for c in seen if c is not None and c.x == ball.x][0] is replaced
+
+
+def test_the_limit_of_the_uncertainty_is_far_from_a_real_ball() -> None:
+    # The largest lower limit of step 7 for a replaced noise is far below the gate.
+    assert classic.REFINED_SIGMA_MAX_FRACTION == 1.0
+    assert classic.REPLACED_SIGMA_FRACTION < 0.1 * classic.REFINED_SIGMA_MAX_FRACTION
 
 
 # ---------------------------------------------------------------- step 12

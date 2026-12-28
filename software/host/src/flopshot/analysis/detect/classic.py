@@ -72,7 +72,8 @@ Steps (all thresholds are first values):
      #513): not below 0.02 x ``r`` (``EDGE_BIAS_FRACTION``) if the noise of the fit ratio is the
      replacement for an estimate that is too small (``shading.limit_noise_dn``); also in steps 10
      and 13. For the centre this limit grows to 0.08 x ``r`` for ``q`` from 2.0 to 2.3
-     (``_replaced_centre_fraction``).
+     (``_replaced_centre_fraction``). Version 1.11.1: a refined circle whose centre
+     uncertainty is more than its radius is not used (``REFINED_SIGMA_MAX_FRACTION``).
    - The circle of step 5: the uncertainty of the circle fit and the bias of the side light,
      ``sqrt(sigma_fit^2 + (0.02 r)^2)`` (the RMS of the error of step 5 for each axis is
      0.020 x ``r`` to 0.023 x ``r`` at 0.5 m and 0.014 x ``r`` to 0.017 x ``r`` at 0.7 m on
@@ -248,7 +249,9 @@ DETECTOR_NAME = "classic"
 #: ball image whose noise estimate is too small (a compressed image of a real camera) gets the
 #: fit ratio of 2 % of its grey level (``shading.limit_noise_dn``; steps 6a, 10 and 13, not step
 #: 12), and an uncertainty of ``EDGE_BIAS_FRACTION`` x ``r`` or more (``_replaced_noise_sigma``).
-DETECTOR_VERSION = "1.11.0"
+#: 1.11.1 (issue #513): a refined circle whose centre uncertainty is more than its radius is not
+#: used (``REFINED_SIGMA_MAX_FRACTION``).
+DETECTOR_VERSION = "1.11.1"
 
 # --- First values (vision-design.md section 7.3) ------------------------------------------------
 
@@ -374,6 +377,12 @@ EDGE_BIAS_FRACTION = 0.02
 REPLACED_RATIO_FROM = 2.0
 REPLACED_RATIO_TO = 2.3
 REPLACED_SIGMA_FRACTION = 0.08
+#: Steps 6a, 10 and 11 (version 1.11.1, issue #513): a refined circle whose uncertainty of the
+#: centre (step 7) is more than this part of its radius is not used. The pixels do not define such
+#: a circle: on real frames that were compressed again, a circle on the bare mat had 591 px (16.8 x
+#: ``r``). The largest value of a real ball image in these runs is 0.083 x ``r``. Step 13 has its
+#: own smaller limit (``CLUB_LIGHT_FIT_SIGMA_MAX``).
+REFINED_SIGMA_MAX_FRACTION = 1.0
 #: Step 7, the circle of step 5 of a saturated ball (``SATURATED_FIT_FRACTION`` or more of its
 #: disc at 255; version 1.8.0, issue #302, review of pull request #312, finding F2): the bias
 #: relative to the radius. The edge is inside the saturated disc, thus the circle is too small
@@ -1086,6 +1095,9 @@ def _refine(
     if part > 0.0:
         extra = cut_sigma_px(part, shaded.r)
         c_sig, r_sig = math.hypot(c_sig, extra), math.hypot(r_sig, extra)
+    if c_sig > REFINED_SIGMA_MAX_FRACTION * shaded.r:
+        # Version 1.11.1 (issue #513): the pixels do not define this circle.
+        return _NO_OBSERVATION if cut5 > 0.0 or part > 0.0 else None
     ratio = _sigma_ratio(shaded.fit_ratio, saturated)
     rms = CONFIDENCE_RMS_PX * max(0.0, ratio - 1.0) if math.isfinite(ratio) else 0.0
     return _Refined(shaded.x, shaded.y, shaded.r, c_sig, r_sig, rms)
