@@ -62,6 +62,12 @@ def _scene(legs_px: float) -> np.ndarray:
     return out
 
 
+def ball_place(t_us: float) -> tuple[int, int]:
+    """The centre of the ball image."""
+    moved = max(0.0, BALL_SPEED * (t_us - IMPACT_US) * 1e-3)
+    return int(REST[0] + moved), int(REST[1] - 0.1 * moved)
+
+
 def _club(t_us: float) -> np.ndarray:
     """The light of one flash on the club: the bright edge of the face, the shaft."""
     out = np.zeros((HEIGHT, WIDTH), np.float32)
@@ -78,10 +84,16 @@ def _club(t_us: float) -> np.ndarray:
 
 
 def lit_frame(
-    number: int, flashes: Sequence[HeadFlash], *, club: bool = True, legs_px: float = 0.0
+    number: int,
+    flashes: Sequence[HeadFlash],
+    *,
+    club: bool = True,
+    legs_px: float = 0.0,
+    marks: bool = False,
 ) -> LitFrame:
     """The frame of these flashes: the sum of their light through the grey curve, with noise.
-    ``legs_px``: the scene is moved to the right by this distance."""
+    ``legs_px``: the scene is moved to the right by this distance. ``marks``: a marked ball, dark
+    with a bright line."""
     scene = _scene(legs_px)
     total = np.zeros_like(scene)
 
@@ -90,9 +102,10 @@ def lit_frame(
 
     for f in flashes:
         one = scene.copy()
-        moved = max(0.0, BALL_SPEED * (f.t_us - IMPACT_US) * 1e-3)
-        centre = (int(REST[0] + moved), int(REST[1] - 0.1 * moved))
-        cv2.circle(one, centre, int(RADIUS), 170.0, -1)
+        x, y = ball_place(f.t_us)
+        cv2.circle(one, (x, y), int(RADIUS), 60.0 if marks else 170.0, -1)
+        if marks:
+            cv2.line(one, (x - 22, y - 8), (x + 22, y + 8), 200.0, 12)
         if club:
             one = np.maximum(one, _club(f.t_us))
         total += light(one)

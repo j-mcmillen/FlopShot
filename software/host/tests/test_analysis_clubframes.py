@@ -18,6 +18,7 @@ from lit_scene import (
     WIDTH,
     WIDTH_US,
     ball_flash,
+    ball_place,
     club_flash,
     face,
     lit_frame,
@@ -111,6 +112,20 @@ def test_a_scene_without_a_club_gives_no_head(legs: tuple[int, ...]) -> None:
 def test_legs_that_move_do_not_change_the_heads() -> None:
     window = [lit_frame(k, flashes, legs_px=k) for k, flashes in enumerate(WINDOW)]
     found = cf.find_club_heads("a", window, RADIUS)
+    assert check(found, WINDOW) >= len(in_view(WINDOW)) - 1
+
+
+def test_the_marks_of_a_ball_in_flight_are_not_a_club() -> None:
+    """The bright line on a marked ball moves as a face. The ball images of the detector tell
+    that it is the ball; the club of the same shot stays."""
+    balls = {
+        k: [(*ball_place(f.t_us), RADIUS) for f in flashes] for k, flashes in enumerate(WINDOW)
+    }
+    window = scene(club=False, marks=True)
+    assert cf.find_club_heads("a", window, RADIUS)  # without the ball images: a wrong club
+    assert cf.find_club_heads("a", window, RADIUS, balls) == ()
+    # All the ball images known: the heads in front of a ball image stay.
+    found = cf.find_club_heads("a", scene(), RADIUS, balls)
     assert check(found, WINDOW) >= len(in_view(WINDOW)) - 1
 
 

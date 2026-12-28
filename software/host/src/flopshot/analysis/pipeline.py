@@ -54,7 +54,7 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
@@ -382,6 +382,7 @@ def club_heads(
     record_dir: Path | None,
     camera_calibration: CameraCalibration | None,
     session_calibration: SessionCalibration | None,
+    detections: Sequence[FrameDetections] = (),
 ) -> dict[Camera, tuple[ClubHead, ...]]:
     """The club heads of the cameras with a stream window (section 8.6.1, issue #514). Empty for a
     record with one frame for each camera trigger."""
@@ -396,7 +397,7 @@ def club_heads(
                 lo, hi, _ = _ball_radius(cam, size, model, camera_calibration, session_calibration)
                 radius[cam] = 0.5 * (lo + hi)
                 break
-    return record_club_heads(record, record_dir, radius, flash_width_us(record))
+    return record_club_heads(record, record_dir, radius, flash_width_us(record), detections)
 
 
 # ---------------------------------------------------------------- the main function
@@ -787,7 +788,7 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
     notes.update(stream_notes)
     heads: dict[Camera, tuple[ClubHead, ...]] = {}
     if record is not None and is_stream(record):
-        heads = club_heads(record, inp.record_dir, camera_cal, session_cal)
+        heads = club_heads(record, inp.record_dir, camera_cal, session_cal, detections)
         detections = with_club_heads(detections, heads)
     # The detections for the steps that need one flash list for the two cameras.
     joined = detections if record is None else join_ball_frames(record, detections)

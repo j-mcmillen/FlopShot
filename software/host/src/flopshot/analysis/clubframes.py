@@ -21,7 +21,8 @@ module compares each lit frame of one camera with all its other lit frames:
    frames. The best sequence with a speed that changes slowly is the club. This gives the flash of
    each image, also with four club images in one frame, and it removes each light that does not
    move as a club. Fewer than ``TRACK_MIN`` images give no track, and thus no club head: a false
-   club head is worse than no club head.
+   club head is worse than no club head. The marks of a ball in flight are also narrow light that
+   moves: a track with almost all its images on ball images is not the club (``_club_track``).
 5. **The heads** (``find_club_heads``): the two tracks together give one ``ClubHead`` for each
    flash.
 
@@ -92,6 +93,9 @@ SLOPE_MAX = 0.8
 #: Step 4: the cost of a flash without an image, and the smallest number of images of a track.
 MISS_COST = 0.5
 TRACK_MIN = 3
+#: Step 4: a track with this part of its images (or more) on ball images is the marks of the ball.
+#: Measured: 0.57 or less for the club (6 real shots), 1.0 for the marks (1 synthetic shot).
+ON_BALL_PART = 0.8
 #: Step 5: a flash without a candidate gets a position from the track if its frame has this many
 #: glint pixels (relative to ``r`` squared) near the position, not farther than this time from
 #: an image of the track (ms).
@@ -472,6 +476,30 @@ def _track(
     return dict(sorted(found.items()))
 
 
+def _club_track(
+    candidates: Sequence[Sequence[_Glint]],
+    on_ball: Sequence[Sequence[bool]],
+    flashes: Sequence[tuple[int, float]],
+    r: float,
+    width: int,
+) -> dict[int, _Glint]:
+    """Step 4 without the marks of a ball. ``on_ball``: for each candidate, if it is on a ball
+    image. The club is slower than the ball, thus only some of its images are in front of a ball
+    image of an other flash. A track with ``ON_BALL_PART`` or more on ball images is the ball: the
+    search starts again without the candidates on the ball images."""
+    track = _track(candidates, flashes, r, width)
+    marks = {
+        id(g)
+        for gs, flags in zip(candidates, on_ball, strict=True)
+        for g, flag in zip(gs, flags, strict=True)
+        if flag
+    }
+    if sum(id(g) in marks for g in track.values()) < ON_BALL_PART * max(1, len(track)):
+        return track
+    free = [[g for g in gs if id(g) not in marks] for gs in candidates]
+    return _track(free, flashes, r, width)
+
+
 # ---------------------------------------------------------------- step 5
 
 
@@ -569,11 +597,17 @@ def _heels(shaft: Mapping[int, _Glint], times: Sequence[float], r: float) -> dic
         del out[worst]
 
 
-def find_club_heads(camera: Camera, frames: Sequence[LitFrame], r: float) -> tuple[ClubHead, ...]:
+def find_club_heads(
+    camera: Camera,
+    frames: Sequence[LitFrame],
+    r: float,
+    balls: Mapping[int, Sequence[tuple[float, float, float]]] | None = None,
+) -> tuple[ClubHead, ...]:
     """The club head of each flash of the lit frames of one camera, in the sequence of the time.
 
     ``frames``: the lit frames with their flashes, in the sequence of the time, all of one size.
-    ``r``: the radius of a ball image (px). Empty with fewer than 2 frames (nothing to compare)
+    ``r``: the radius of a ball image (px). ``balls``: the ball circles (x, y, r) that the detector
+    found, by the number of the frame. Empty with fewer than 2 frames (nothing to compare)
     or without a track of the club."""
     if len(frames) < 2 or not (math.isfinite(r) and r > 1.0):
         return ()
@@ -591,8 +625,17 @@ def find_club_heads(camera: Camera, frames: Sequence[LitFrame], r: float) -> tup
         return ()
     flashes = [(i, (q.t_us - stamps[0][0].t_us) * 1e-3) for q, i in stamps]
     times = [t for _, t in flashes]
-    shaft = _track([s for s, _ in found], flashes, r, width)
-    face = _track([f for _, f in found], flashes, r, width)
+    circles = [(balls or {}).get(f.frame, ()) for f in frames]
+
+    def track(candidates: Sequence[Sequence[_Glint]]) -> dict[int, _Glint]:
+        on_ball = [
+            [any(math.hypot(g.x - x, g.y - y) < br for x, y, br in of) for g in gs]
+            for gs, of in zip(candidates, circles, strict=True)
+        ]
+        return _club_track(candidates, on_ball, flashes, r, width)
+
+    shaft = track([s for s, _ in found])
+    face = track([f for _, f in found])
     if shaft and face:
         shaft, face = _one_club(shaft, face, times, r)
     heels = {k: g.low for k, g in _heels(shaft, times, r).items()}
@@ -663,9 +706,11 @@ def record_club_heads(
     record_dir: Path | None,
     radius_px: Mapping[Camera, float],
     width_us: float,
+    detections: Sequence[FrameDetections] = (),
 ) -> dict[Camera, tuple[ClubHead, ...]]:
     """The club heads of each camera with a stream window (an entry for each such camera, empty
-    without a club). ``radius_px``: the radius of a ball image. ``width_us``: the flash width."""
+    without a club). ``radius_px``: the radius of a ball image. ``width_us``: the flash width.
+    ``detections``: the ball images of the detector."""
 
     def one(camera: Camera) -> tuple[ClubHead, ...]:
         frames = []
@@ -681,7 +726,10 @@ def record_club_heads(
             ]
             flashes.sort(key=lambda q: q.t_us)
             frames.append(LitFrame(f.frame, image, tuple(flashes)))
-        return find_club_heads(camera, frames, radius_px.get(camera, 0.0))
+        balls = {
+            d.frame: [(b.x, b.y, b.r) for b in d.balls] for d in detections if d.camera == camera
+        }
+        return find_club_heads(camera, frames, radius_px.get(camera, 0.0), balls)
 
     cameras = [c for c in CAMERAS if is_stream(record, c)]
     if not cameras:
