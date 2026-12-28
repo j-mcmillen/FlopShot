@@ -286,7 +286,9 @@ class SetSessionCalibrationState:
 
 @dataclass(frozen=True, slots=True)
 class RunSessionCalibration:
-    """Capture/solve session calibration from fixture frames (V3-T5, V3-T10)."""
+    """Do the session calibration (V3-T5, V3-T10). Without ``frames_a`` and ``frames_b``: with the
+    calibration frames of the controller and the cameras in stream mode (issue #527). With them
+    (for the tests and the tools): with these images, and no command to the controller."""
 
     level_reference: str | None = "mat"
     fixture_path: str | None = None

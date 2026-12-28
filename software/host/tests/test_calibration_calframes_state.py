@@ -17,8 +17,11 @@ from test_calibration_calframes import (
     CALFRAMES,
     ENDS,
     RUN,
+    SYNC,
+    SYNC_BACK,
     CalRig,
     _restart,
+    queue_command,
 )
 
 from flopshot.core import commands as cmd
@@ -63,12 +66,15 @@ def test_the_event_while_the_gate_closes(t: CalRig) -> None:
     assert t.cal._run is None and running(t) == [False, True, False]
 
 
-@pytest.mark.parametrize("phase", ["queue", "asked", "frames"])
+@pytest.mark.parametrize("phase", ["sync", "queue", "asked", "frames"])
 @pytest.mark.parametrize("why", ENDS)
 def test_the_event_after_each_end_of_the_arm(t: CalRig, why: str, phase: str) -> None:
     t.cal.publish()
-    t.core.handle(RUN)
-    if phase != "queue":
+    if phase == "sync":
+        t.core.handle(RUN)
+    else:
+        queue_command(t)
+    if phase in ("asked", "frames"):
         t.rig.run_jobs()
     if phase == "frames":
         t.frames(t.start(), 3)
@@ -140,15 +146,19 @@ def test_a_refusal_before_the_start_does_not_run(t: CalRig) -> None:
 # ====================================================================== the user leaves the state
 
 
-@pytest.mark.parametrize("phase", ["gate", "queue", "asked", "no answer", "frames", "end"])
+@pytest.mark.parametrize("phase", ["gate", "sync", "queue", "asked", "no answer", "frames", "end"])
 def test_leave_tells_that_flashes_can_still_come(t: CalRig, phase: str) -> None:
-    """Review finding S4: only when a command went to the controller. The app sends nothing."""
+    """Review finding S4: only when a command went to the controller. The app only sets
+    ``camera_sync`` back."""
     if phase == "gate":
         t.state(gate="open", watch=False)
     if phase == "no answer":
         t.rig.link.replies[CALFRAMES] = RequestTimeout("no ack")
-    t.core.handle(RUN)
-    if phase != "queue":
+    if phase in ("gate", "sync"):
+        t.core.handle(RUN)
+    else:
+        queue_command(t)
+    if phase not in ("sync", "queue"):
         t.rig.run_jobs()
     if phase in ("frames", "end"):
         t.frames(t.start(), 3)
@@ -160,12 +170,13 @@ def test_leave_tells_that_flashes_can_still_come(t: CalRig, phase: str) -> None:
     can_flash = phase in ("asked", "no answer", "frames")
     assert t.text() == "Session calibration idle." + (f" {STILL_FLASHES}" if can_flash else "")
     assert "Push Stop (Esc)" in STILL_FLASHES and "approximately 2 s" in STILL_FLASHES
-    t.rig.run_jobs()
-    assert t.sent() == sent and t.solves == []
+    t.wait(0.05)
+    after = {"gate": [], "sync": [SYNC, SYNC_BACK]}.get(phase, [SYNC_BACK])
+    assert t.sent() == [*sent, *after] and t.solves == []
 
 
 def test_leave_while_the_command_is_on_its_way(t: CalRig) -> None:
-    t.core.handle(RUN)
+    queue_command(t)
     t.rig.arm_jobs.queued.clear()  # the job runs: it is not in the queue, and no answer came
     t.core.handle(cmd.SetSessionCalibrationState(False))
     assert STILL_FLASHES in t.text()
@@ -186,7 +197,7 @@ def test_the_causes_of_a_late_frame(t: CalRig) -> None:
     t.frames(t.start(), 1)
     t.end(1, END_LATE)
     t.wait(0.3)
-    assert t.solves == [(1, [0], [0])]
+    t.failed("Each camera needs 4 or more")
     error = t.calibration_record()["error"]
     warnings = " ".join(t.rig.messages("warning"))
     for part in ("62500 us late", "cal_flash_count x cal_flash_period_us", "300 ms", "Missed shot"):
@@ -214,7 +225,7 @@ def test_only_the_start_record_is_lost(t: CalRig, kind: str) -> None:
     """Review finding C9: the frames are not used, nothing goes again, and the message tells that
     the command possibly ran."""
     t.run()
-    first = t.last_watch_s() + t.gap_s
+    first = t.now + 0.005
     if kind == "calframe":
         t.frames(first, 7)
     else:

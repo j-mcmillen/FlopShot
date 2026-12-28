@@ -67,6 +67,7 @@ from flopshot.core.arm import (
 from flopshot.core.arm import TAGS as ARM_TAGS
 from flopshot.core.assembly import ShotAssembly
 from flopshot.core.calibration import (
+    CAL_SYNC_TAGS,
     CAL_TAGS,
     TAG_CAL_SHOT_MOVE,
     CalibrationManager,
@@ -604,7 +605,6 @@ class Core:
             self._last_trigger_frame_ns = self.clock.now_ns()
             if self.tee.runs:
                 self.tee.collect()
-            self.calibration.poll()  # the calibration frames (never a watch frame)
             self.assembly.try_complete()
         elif isinstance(item, FrameExpired):
             self._on_expired(item.frame)
@@ -1141,7 +1141,6 @@ class Core:
             # The watch lines go into link.txt of a calibration record (format section 6.5).
             self.calibration.on_link_line(item.t_ns, item.line, rec)
         elif isinstance(rec, Cal | CalFrame):
-            self.tee.on_cal(item.t_ns, rec)
             self.calibration.on_link_line(item.t_ns, item.line, rec)
             self.calibration.on_cal(rec)
         elif isinstance(rec, Dump | DumpRadar | DumpDet | DumpEnd | DumpGated):
@@ -1404,6 +1403,8 @@ class Core:
             self.tee.on_settings_job(done)
         elif tag in CAL_TAGS:
             self.calibration.on_job(done)
+        elif tag in CAL_SYNC_TAGS:
+            self.calibration.on_sync_job(done)
         elif tag == "settings_read":
             self._on_settings_read(done)
         elif tag == "settings_change":
@@ -2646,6 +2647,7 @@ class Core:
                     self.warn("link", "'ball present' did not end at the session end")
                 if self.link_ready:
                     self.arm.session_stop_done(self._session_stop())  # stop is the last command
+            self._end_camera_sync()
         self._drop_link_jobs()
         # The open shots and the dump: complete them now with the data that arrived.
         self.assembly.close_all(CLOSED_SESSION_END, force=True)
@@ -2681,6 +2683,22 @@ class Core:
         self.reference.end()  # each change that still waits for its record is told
         # The caller closes the storage writer and then ends the Session, outside the core
         # thread (finish_session): the counts come from the finished records on the disk.
+
+    def _end_camera_sync(self) -> None:
+        """The session ended during or just after the calibration frames: ``camera_sync`` of the
+        controller goes back to the session value, for the next session. ``stop`` stays the last
+        command."""
+        command = self.calibration.sync_back_command()
+        if command is None or self._link is None or not self.link_ready:
+            return
+        try:
+            reply = self._link.request(command)
+            problem = "" if reply.ok else reply.text
+        except LinkError as exc:
+            problem = str(exc)
+        if problem:
+            self.warn("calibration", f"'{command}' failed at the session end: {problem}")
+        self.arm.session_stop_done(self._session_stop())
 
     def _finish_opengolfsim(self) -> None:
         """The session end of the OpenGolfSim output (issue #243): each shot gets its message

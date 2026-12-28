@@ -43,7 +43,6 @@ def load_player(
     *,
     every_s: float | None = None,
     speed: float = 1.0,
-    calibration_frames: int = 0,
     progress: Any = None,
 ) -> SessionPlayer:
     """The player of the synthetic session in ``folder``. ``PlayError`` if it cannot be
@@ -53,7 +52,6 @@ def load_player(
         source,
         every_s=every_s,
         speed=speed,
-        calibration_frames=calibration_frames,
         progress=progress,
     )
 

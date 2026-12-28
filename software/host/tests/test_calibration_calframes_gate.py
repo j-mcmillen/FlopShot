@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import pytest
 from test_calibration_calframes import ALL, RUN, CalRig
 
@@ -24,9 +25,12 @@ def t(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> CalRig:
 
 
 def placed(t: CalRig, seconds: float = 1.5) -> None:
-    """Watch frames with a still ball until the tee watcher permits the opening."""
-    t.watch_frames(seconds)
-    t.now = t.rig.clock.now_ns() / 1e9
+    """Stream frames with a still ball until the tee watcher permits the opening."""
+    image, *_ = t.scene.image_for(0, 0, "lit")
+    for _ in range(round(seconds / 0.05)):
+        for camera in "ab":
+            t.push(camera, t.now, np.array(image))
+        t.wait(0.05)
     assert t.core.tee.may_open() == "" and t.core.tee.gate == "closed"
 
 
@@ -71,8 +75,6 @@ def test_a_placed_ball_during_a_calibration_gives_no_request(
     t.core.tee._gate_decision()
     t.frames(t.start())
     t.end()
-    t.state(gate="closed", watch=True)
-    t.watch_start(t.now + 0.1)
     placed(t)
     assert t.solves == [ALL] and calls == [] and "ball present" not in t.sent()
 
@@ -96,6 +98,8 @@ def test_a_request_from_before_the_state_goes_first(
     assert t.core.arm.gate_open_out
     t.rig.run_jobs()  # the gate jobs: ``ball present`` (refused at its send), ``ball absent``
     t.core.tick()
+    for done in t.rig.link_jobs.run():  # camera_sync
+        t.core.handle(done)
     assert t.cal._run is not None and t.cal._run.phase == "asked"
     assert "ball present" not in t.sent() and not t.core.arm.gate_open_out
     assert t.number() == 1 or [tag for tag, *_ in t.rig.arm_jobs.queued] == [TAG_CAL_FRAMES]

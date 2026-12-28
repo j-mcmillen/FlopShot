@@ -29,8 +29,8 @@ Each shot of the source session:
   record. The cameras then give the stored image of the record (``PlayedImages``): the same
   pixels.
 
-The watch frames and the frames of the session calibration are not in a session (shot record
-format section 13.1). The player makes them again from ``truth.json`` of each record
+The watch frames are not in a session (shot record format section 13.1). The player makes them
+again from ``truth.json`` of each record
 (``flopshot.synth.replay``):
 
 - Before each shot, the watch frames show the ball of the next record on the tee. After a
@@ -38,9 +38,6 @@ format section 13.1). The player makes them again from ``truth.json`` of each re
   tee watcher checks that the ball has gone in the first 0.5 s of watch frames after the
   lock-out, capture-app-design.md section 7.3). Then the ball of the next record is on the
   tee. After the last record there is no ball.
-- Calibration frames (option ``calibration_frames``): the test cameras give frame ``k`` for a
-  camera trigger with the tag ``CalibrationTag(k)``. The triggers come from the command
-  ``calframes`` of the simulated controller (protocol 6; ``flopshot.runner.simulate``).
 
 Spacing: the time between two triggers is that of the source session divided by ``speed``,
 or ``every_s`` if it is given. The first shot is due ``first_s`` after the first moment when
@@ -161,13 +158,6 @@ Progress = Callable[[str], None]
 
 class PlayError(ValueError):
     """The session cannot be played. The text tells why."""
-
-
-@dataclass(frozen=True, slots=True)
-class CalibrationTag:
-    """The tag of a camera trigger for calibration frame ``index`` (task V2-T7)."""
-
-    index: int
 
 
 # ---------------------------------------------------------------- moved times
@@ -484,15 +474,12 @@ class SessionPlayer:
         speed: float = 1.0,
         first_s: float | None = None,
         watch: bool = True,
-        calibration_frames: int = 0,
         progress: Progress | None = None,
     ) -> None:
         if every_s is not None and every_s <= 0:
             raise ValueError("every_s must be more than 0")
         if speed <= 0:
             raise ValueError("speed must be more than 0")
-        if calibration_frames < 0:
-            raise ValueError("calibration_frames must be 0 or more")
         self.source = source
         self.every_s = every_s
         self.speed = float(speed)
@@ -511,21 +498,17 @@ class SessionPlayer:
         self.done = threading.Event()  # the lines of the last record were sent
         self._clock: Any = None
         self._watch = _Watch()
-        self.calibration: tuple[dict[str, np.ndarray], ...] = ()
         say = progress or (lambda text: None)
-        if watch or calibration_frames:
-            self._render(watch, calibration_frames, say)
+        if watch:
+            self._render(say)
 
     # --- frames that the session does not keep ----------------------------------------------
 
-    def _render(self, watch: bool, calibration_frames: int, say: Progress) -> None:
+    def _render(self, say: Progress) -> None:
         from flopshot.synth.replay import (
             Renderers,
             replay_scene,
             watch_images,
-        )
-        from flopshot.synth.replay import (
-            calibration_frames as make_calibration,
         )
 
         renderers = Renderers()
@@ -536,14 +519,9 @@ class SessionPlayer:
                 scene = replay_scene(rec.truth)
             except ValueError as exc:
                 raise PlayError(f"record {rec.number}: {exc}") from exc
-            if watch:
-                say(f"Watch frames of record {rec.number} ({k + 1} of {n}).")
-                self._watch.on_tee.append(watch_images(scene, "on_tee", renderers=renderers))
-                self._watch.absent.append(watch_images(scene, "absent", renderers=renderers))
-            if k == 0 and calibration_frames:
-                say(f"Calibration frames: {calibration_frames}.")
-                frames = make_calibration(scene, frames=calibration_frames, renderers=renderers)
-                self.calibration = tuple(dict(f.images) for f in frames)
+            say(f"Watch frames of record {rec.number} ({k + 1} of {n}).")
+            self._watch.on_tee.append(watch_images(scene, "on_tee", renderers=renderers))
+            self._watch.absent.append(watch_images(scene, "absent", renderers=renderers))
 
     @property
     def has_watch_frames(self) -> bool:
@@ -708,11 +686,6 @@ class SessionPlayer:
             return self._watch.absent[k][lit][camera]
         return self._watch.on_tee[nxt][lit][camera]
 
-    def calibration_image(self, camera: str, index: int) -> np.ndarray | None:
-        if not 0 <= index < len(self.calibration):
-            return None
-        return self.calibration[index][camera]
-
     # --- the new session ------------------------------------------------------------------------
 
     def session_mark(self, version: str) -> dict[str, Any]:
@@ -732,8 +705,8 @@ class PlayedImages:
     """The image source of one test camera for a played session (``ImageSource``).
 
     Tag "shot": the stored image of the record that plays. Tags "lit" and "unlit": the watch
-    frames. ``CalibrationTag``: a calibration frame. Other tags (stream mode), and a frame that
-    the player does not have (no watch frames made): a dark image of the size of the camera."""
+    frames. Other tags (stream mode), and a frame that the player does not have (no watch frames
+    made): a dark image of the size of the camera."""
 
     def __init__(self, player: SessionPlayer, camera: str) -> None:
         self.player = player
@@ -750,17 +723,13 @@ class PlayedImages:
         return self.image_for(index, t_ns, None)
 
     def image_for(self, index: int, t_ns: int, tag: object) -> tuple[Any, str, int, int]:
-        key = "calibration" if isinstance(tag, CalibrationTag) else str(tag)
+        key = str(tag)
         self.tags[key] = self.tags.get(key, 0) + 1
         p = self.player
         if tag == "shot":
             got = p.shot_image(self.camera)
             if got is not None:
                 return got
-        elif isinstance(tag, CalibrationTag):
-            img = p.calibration_image(self.camera, tag.index)
-            if img is not None:
-                return self._grey(img)
         elif tag in ("lit", "unlit"):
             img = p.watch_image(self.camera, t_ns, tag == "lit")
             if img is not None:
@@ -775,7 +744,6 @@ __all__ = [
     "ABSENT_AFTER_LOCKOUT_US",
     "PLAY_SIM_ONLY",
     "OFFSET_STEP_US",
-    "CalibrationTag",
     "PlayError",
     "PlayedImages",
     "PlayedShot",

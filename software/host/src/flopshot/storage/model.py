@@ -378,7 +378,8 @@ class FrameRecord:
     the camera, the frame number and the encoding when ``image`` is given.
 
     A frame of a stream window (section 5.7) has no camera trigger: ``trigger_us``,
-    ``trigger_utc`` and ``frame_delay_ms`` are None, and it has the last six fields.
+    ``trigger_utc`` and ``frame_delay_ms`` are None, and it has the last six fields. A frame
+    of a calibration record has ``level`` too.
     ``flash_us`` has the times of ``ball_flashes``.
     """
 
@@ -438,6 +439,8 @@ class FrameRecord:
             out["club_flashes"] = [f.to_json() for f in self.club_flashes]
             out["level"] = self.level
             out["light"] = self.light
+        elif self.level is not None:  # a calibration frame (section 6.5)
+            out["level"] = self.level
         return out
 
     @classmethod

@@ -90,7 +90,6 @@ class AppOptions:
     #: ``--every`` with ``--play``: the time between two shots (None: as in the session).
     play_every: float | None = None
     speed: float = 1.0
-    play_calibration: int = 0
     #: ``--opengolfsim``: the OpenGolfSim output is on from the start (issue #61). Host and
     #: port: the options, else the values of the OpenGolfSim tab (default 127.0.0.1:3111).
     opengolfsim: bool = False
@@ -164,7 +163,6 @@ def make_factory(options: AppOptions, store: Any = None) -> tuple[AppFactory, Ca
                 options.play,
                 every_s=options.play_every,
                 speed=options.speed,
-                calibration_frames=options.play_calibration,
             )
         sim = make_sim_setup(seed=options.seed, shot_every_s=options.every, player=player)
 

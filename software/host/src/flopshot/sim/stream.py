@@ -83,10 +83,17 @@ class StreamScene:
     ``add_flashes`` gives the flashes of a shot (the time of the frames, ns). The image of the
     frame that arrives at ``t_ns`` has the flashes of its exposure: each club flash gives a
     square, each ball flash a circle, at a different place for each flash number.
+
+    ``add_calibration`` gives the calibration flashes of one frame of ``calframes``. A frame with
+    ``n`` of them shows ``calibration`` (the picture of the fixture) with the light of ``n``
+    flashes: ``n / CALIBRATION_FULL`` of its grey levels, at most the complete picture.
     """
 
     #: The grey level of the dark scene, and the light that one flash adds to the scene.
     DARK, LIGHT = 2, 6
+    #: The picture ``calibration`` has the light of this many calibration flashes: the most that
+    #: one exposure of the default shutters contains (1500 us apart).
+    CALIBRATION_FULL = 5
 
     def __init__(
         self,
@@ -96,12 +103,15 @@ class StreamScene:
         width: int = 1280,
         height: int = 800,
         radius: int = 14,
+        calibration: np.ndarray | None = None,
     ) -> None:
         self.shutters = shutters
         self.y, self.width, self.height, self.radius = y, width, height, radius
         self._lock = threading.Lock()
         self._ball: list[tuple[int, int]] = []  # (flash number, middle of the flash, ns)
         self._club: list[tuple[int, int]] = []
+        self.calibration = calibration
+        self._calibration_ns: list[int] = []
 
     @property
     def description(self) -> str:
@@ -111,6 +121,10 @@ class StreamScene:
         with self._lock:
             self._ball = [*self._ball, *enumerate(ball_ns)][-64:]
             self._club = [*self._club, *enumerate(club_ns)][-64:]
+
+    def add_calibration(self, flash_ns: Sequence[int]) -> None:
+        with self._lock:
+            self._calibration_ns = [*self._calibration_ns, *flash_ns][-64:]
 
     def ball_xy(self, flash: int) -> tuple[int, int]:
         return round(self.width * (0.25 + 0.07 * flash)), self.y
@@ -126,8 +140,12 @@ class StreamScene:
         with self._lock:
             ball = [n for n, t in self._ball if opens <= t <= closes]
             club = [n for n, t in self._club if opens <= t <= closes]
-        level = min(self.DARK + self.LIGHT * (len(ball) + len(club)), 60)
+            cal = sum(opens <= t <= closes for t in self._calibration_ns)
+        level = min(self.DARK + self.LIGHT * (len(ball) + len(club) + cal), 60)
         image = np.full((self.height, self.width), level, dtype=np.uint8)
+        if cal and self.calibration is not None:
+            light = min(1.0, cal / self.CALIBRATION_FULL)
+            image = np.maximum(self.DARK, cv2.convertScaleAbs(self.calibration, alpha=light))
         r = self.radius
         for n in club:
             x, y = self.club_xy(n)

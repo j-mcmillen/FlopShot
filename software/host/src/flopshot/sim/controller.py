@@ -381,6 +381,7 @@ class SimController:
         health_failed: Sequence[str] = (),
         stream: StreamShutters | None = None,
         on_shot_flashes: Callable[[Sequence[int], Sequence[int]], None] | None = None,
+        on_cal_flashes: Callable[[Sequence[int], int], None] | None = None,
     ) -> None:
         """``on_camera_trigger``: a test hook, called with the controller time (us) of each
         camera trigger of a shot, at the moment of the trigger (with ``cameras`` only). Use
@@ -426,11 +427,16 @@ class SimController:
         does not apply.
 
         ``stream``: the cameras are in stream mode (``flopshot.sim.stream``): the ``shot``
-        record has the edges of the stream. The flash times do not change.
+        record has the edges of the stream. The flash times do not change. A calibration frame
+        has no shutter signal, as in the trial with the real cameras (issue #527): with
+        ``camera_sync strobe`` it has no flash, with ``delay`` it has its flashes.
 
         ``on_shot_flashes``: a test hook, called at the start of each shot (with ``cameras``
         only) with the planned start times (controller us) of the ball flashes and of the club
         flashes. A halt later in the shot does not change them.
+
+        ``on_cal_flashes``: a test hook, called for each calibration sequence that fires, with the
+        start times of its flashes (controller us) and the width of a flash (us).
 
         ``reset_reason``, ``health_failed``: the fields ``reset`` and ``failed`` of ``hello``
         (protocol 7 and later). They stay after a ``restart``; a test can change the attributes."""
@@ -449,6 +455,7 @@ class SimController:
         self.on_cal_frame = on_cal_frame
         self.stream = stream
         self.on_shot_flashes = on_shot_flashes
+        self.on_cal_flashes = on_cal_flashes
         self.watch_late_us = watch_late_us
         self.cal_late_us = cal_late_us
         self.stop_records_delay_s = stop_records_delay_s
@@ -948,7 +955,7 @@ class SimController:
             camera_us,
             self.settings,
             self.bank_mv,
-            cameras=self.cameras,
+            cameras=self.cameras and self.stream is None,
             proto=self.proto,
             last_start_us=self._cal_starts[-1] if self._cal_starts else None,
         )
@@ -979,6 +986,10 @@ class SimController:
             self._flash_end(at + (run.count - 1) * run.period_us + run.width_us)
             self._cal_flashes += run.count
             run.flashes += run.count
+            hook = self.on_cal_flashes
+            if hook is not None:
+                with contextlib.suppress(Exception):
+                    hook([at + k * run.period_us for k in range(run.count)], run.width_us)
         return reason
 
     def _send_cal_frame(self, run: cal.CalRun) -> None:
