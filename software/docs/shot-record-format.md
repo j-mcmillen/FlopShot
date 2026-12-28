@@ -1209,16 +1209,19 @@ A missed-shot record can also get the file `movement.json` (section 6.5) and the
 
 ## 9. Disk space
 
-Estimates. Nobody measured them.
+Estimates. Nobody measured them, except the stream window.
 
 | Item | Size |
 | --- | --- |
 | One image (PNG, 1280 x 800, mostly dark) | 0.2 MB to 1 MB |
 | Radar data of one shot (150 ms) | 0.06 MB |
 | One shot record | 0.5 MB to 2 MB |
+| One shot record with a stream window (section 5.7): approximately 25 frames for each camera | 3 MB to 16 MB (measured, see below) |
 | One missed-shot record | Approximately 8 MB (radar data and `link.txt`) |
 | One calibration record (section 6.5) | 0.2 MB to 1 MB for each image: two images for each calibration frame. Task V3-T9 gives the number of calibration frames. |
 | 10 000 shots | 5 GB to 20 GB |
+
+The value for the stream window is a measurement of 27 December 2026 with two cameras of 25 frames (1280 x 800), the lit frames from the bench test and synthetic dark frames: 3 MB with dark frames without noise, 16 MB with noise of 0.8 grey levels. Nobody measured it with real dark frames. The frames use the same PNG compression as the other images (level 1, lossless). 10 000 such shots need 30 GB to 160 GB.
 
 The app warns when the free space is less than 10 GB. It does not arm the strobe when the free space is less than 2 GB, and it disarms after the current record if the free space goes below 2 GB while the strobe is armed.
 
