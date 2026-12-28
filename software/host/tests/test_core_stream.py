@@ -13,7 +13,9 @@ from core_rig import Rig, shot_head
 
 from flopshot.cameras.ring import RingLimits
 from flopshot.cameras.service import CameraEvent
+from flopshot.cameras.test_layer import synthetic_image
 from flopshot.core import stream as st
+from flopshot.core.checks import FrameInput, check_ball_seen
 from flopshot.link.protocol import dumps_record
 from flopshot.sim.stream import StreamShutters
 from flopshot.storage.model import ShotRecord
@@ -446,3 +448,24 @@ def test_trigger_frames_are_taken_from_the_ring(tmp_path: Path) -> None:
     assert r.format_version == 1 and r.checks["version"] == 1
     assert "stream" not in r.cameras["a"].to_json("a")
     assert "open_us" not in r.cameras["a"].to_json("a")["frames"][0]
+
+
+# ---------------------------------------------------------------- the check "ball seen"
+
+
+def _seen(*places: tuple[int, int], stream: bool = True) -> tuple[bool, Any]:
+    frames = [FrameInput("ok", synthetic_image(640, 400, [p], radius=14)) for p in places]
+    result = check_ball_seen("a", frames, stream)
+    return result["pass"], result["value"]
+
+
+def test_the_ball_positions_of_all_stream_frames_count_together() -> None:
+    """One flash in each frame: no frame shows two positions, but the ball moves."""
+    assert _seen((100, 200), (200, 190), (300, 180)) == (True, 3)
+    assert _seen((100, 200), (100, 200)) == (False, 1)  # a lamp, or a ball at rest
+    assert _seen((100, 200), (200, 190), stream=False) == (False, 1)  # trigger mode: no change
+
+
+def test_a_stream_camera_without_a_ball_frame_does_not_see_the_ball() -> None:
+    result = check_ball_seen("a", [], True)
+    assert not result["pass"] and "ball flash" in result["text"]

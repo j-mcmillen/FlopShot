@@ -105,7 +105,7 @@ def ring_with_dot(dot_offset_px: int) -> np.ndarray:
 def test_separate_blobs_nearer_than_the_separation_are_one_position(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # This exercises the merge in _distinct with the real constant: two separate components
+    # This exercises the merge in distinct_positions with the real constant: two separate components
     # (the ring and the dot) with centres 3 px apart.
     assert BALL_MIN_SEPARATION_PX > 3
     img = ring_with_dot(3)
@@ -121,7 +121,7 @@ def test_separate_blobs_nearer_than_the_separation_are_one_position(
 def test_distinct_keeps_far_points_and_stops_after_the_limit() -> None:
     d = BALL_MIN_SEPARATION_PX
     points = [(0.0, 0.0), (d * 0.9, 0.0), (d * 1.1, 0.0), (0.0, d * 0.5)]
-    assert ballfind._distinct(points) == [(0.0, 0.0), (d * 1.1, 0.0)]
+    assert ballfind.distinct_positions(points) == [(0.0, 0.0), (d * 1.1, 0.0)]
     made: list[int] = []
 
     def lazy() -> Iterator[tuple[float, float]]:
@@ -129,7 +129,7 @@ def test_distinct_keeps_far_points_and_stops_after_the_limit() -> None:
             made.append(k)
             yield (k * 2 * d, 0.0)
 
-    assert len(ballfind._distinct(lazy())) == BALL_MAX_POSITIONS + 1
+    assert len(ballfind.distinct_positions(lazy())) == BALL_MAX_POSITIONS + 1
     assert len(made) == BALL_MAX_POSITIONS + 1  # the points after the stop are not made
 
 

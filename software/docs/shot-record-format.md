@@ -89,7 +89,7 @@ If a file is missing, `shot.json` tells why. For example, `cameras.b.status` is 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `format` | text | `"flopshot-record"` |
-| `format_version` | number | `1` |
+| `format_version` | number | `1`, or `2` if a camera has a stream window (section 5.7) |
 | `kind` | text | `"shot"` |
 | `record` | number | The record number in the session |
 | `session_id` | text | The `session_id` of the session (section 6) |
@@ -149,7 +149,7 @@ The error is approximately `rtt_us / 2`.
 
 ### 5.4 Images
 
-A shot can have more than one frame from each camera. Each camera trigger of the shot gives one frame from each camera. The default is one camera trigger for each shot. Thus most records have one frame from each camera. Section 5.7 tells why a shot can have more frames.
+A shot can have more than one frame from each camera. In stream mode, a camera gives all the frames of a time window (section 5.7). In trigger mode, each camera trigger of the shot gives one frame from each camera. The default is one camera trigger for each shot. Thus most records have one frame from each camera. Section 5.7 tells why a shot can have more frames.
 
 Each frame contains the images of the ball and the club at each flash in its exposure. One frame with 3 flashes shows the ball 3 times.
 
@@ -158,7 +158,7 @@ The camera layer stores the image as the camera sends it, without a change of th
 - If the camera sends an uncompressed image, the app writes a PNG file: 8 bits, one channel (grey), no change of the size.
 - If the camera sends only a JPEG image, the app writes the JPEG data without change. It does not compress the image again.
 
-The file name is `cam_<camera>_<frame>.<extension>`, for example `cam_a_0.png` or `cam_b_1.jpg`. `<frame>` is the number of the camera trigger in the shot, from 0.
+The file name is `cam_<camera>_<frame>.<extension>`, for example `cam_a_0.png` or `cam_b_1.jpg`. `<frame>` is the number of the camera trigger in the shot, from 0 (stream mode: the number of the frame in the window).
 
 Issue #26 (camera probe) finds which format the cameras can send in the trigger mode.
 
@@ -241,19 +241,71 @@ The app does the checks immediately after the shot. The design document gives th
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `version` | number | The version of the check set. It increases when a check changes. |
+| `version` | number | The version of the check set. It increases when a check changes. `1`: one frame for each camera trigger. `2`: a record with a stream window (issue #512). |
 | `verdict` | text | `"pass"` or `"fail"`. `"pass"` if all checks with `required` `true` pass. |
 | `results` | list | One object for each check: `name` (text), `pass` (`true` or `false`), `required` (`true` or `false`), `value` (number, text or `null`), `text` (the result in words) |
 
 A later program can do the checks again with a newer check set. It writes the result in a new file, for example `checks_v2.json`. It does not change `shot.json`.
 
-### 5.7 More than one frame for each shot
+### 5.7 More than one frame for each shot (stream window)
 
-One frame is sufficient for the speed of the ball and the club: the flashes in one exposure show each object at known times. More frames from each camera cannot show the ball again: the minimum time between two frames is approximately 8 ms to 10 ms, and a ball at 70 m/s moves approximately 0.6 m in that time.
+There are two cases for each camera. The two cameras of one record can be different.
 
-A second frame can help for the club. The first frame shows the club before the impact, with a trigger from the radar. The second frame shows the ball after the impact. Thus the images of the club and the ball do not overlap. The controller link, section 7.7, gives the settings `frames` and `frame_period_us` for this test. The firmware does not have them at this time.
+- **One frame for each camera trigger** (trigger mode; all records of format version 1). `cameras.<x>` has no field `stream`. Section 5.4 gives the fields. With one camera trigger, there is one frame.
+- **A stream window** (stream mode, issue #512; format version 2). `cameras.<x>` has the object `stream`. A camera in stream mode exposes all the time, thus the flashes of one shot are in two or more frames, and a flash can fall between two exposures. `frames` has each frame whose exposure is partly or fully in the window, with a flash or without one.
 
-The format permits more frames now. Thus a test with more frames does not need a new format version.
+`format_version` of `shot.json` is 2 if one camera or the two cameras have a stream window, else 1. The other files of the record and `session.json` stay at version 1.
+
+**The window.** From 50 ms before the radar detection (`controller_record.radar_us`) to 150 ms after it (decision of the owner, issue #512). For a shot that the radar did not start: from the trigger (`controller_record.trigger_us`). The constants are `STREAM_BEFORE_MS` and `STREAM_AFTER_MS` in `flopshot/core/config.py`.
+
+Fields of `cameras.<x>.stream`:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `window` | object | `reference`: `"radar_us"`, `"trigger_us"`, or `"estimate"` (the `shot` record is lost: the time comes from the radar records). `reference_us`: that time. `from_us`, `to_us`: the start and the end of the window. Controller time; `null` if no time is known. |
+| `shutter` | object | The exposures of the camera, from the edges of its shutter signal. `source`: `"edges"`, or `"none"` (the record has no usable edges: the other fields are `null`). Exposure `k` opens at `first_open_us` + `k` x `period_us` and is open for `exposure_us` (numbers, microseconds). `open_rule`: how the app selected the edges that open the shutter (see below). |
+| `frame_delay_us` | number | The time from the opening of the shutter to the arrival of the frame on the computer |
+| `frame_delay_source` | text | `"light"`: the frames with light are the exposures with flashes. `"session"`: the value of an earlier shot of the session. `"assumed"`: the first value of the app (20 ms). Only `"light"` confirms which frame belongs to which exposure. |
+| `frames_missing` | number | The exposures of the window that have no frame. `null` if the exposures are not known. |
+| `flashes_outside` | object | `ball` and `club`: lists of the flashes that are in no saved frame of this camera. Each entry has `flash` (the flash number), `start_us` and `reason`: `"between_exposures"` (the shutter was closed) or `"no_frame"` (the exposure has no saved frame). |
+
+Fields of each frame of a stream window, in addition to those of section 5.4:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `open_us`, `close_us` | number | The shutter of this frame opened and closed (controller time). `null` if the exposures are not known. |
+| `ball_flashes` | list | The ball flashes in the exposure of this frame: objects with `flash` (the index in `controller_record.flash_us`, from 0) and `start_us` (the start of the flash, controller time) |
+| `club_flashes` | list | The same for the club flashes. `flash` is the index in `controller_record.club_flash_us`. |
+| `level` | number | The mean grey level of the image (each 8th pixel of each 8th row) |
+
+The fields of section 5.4 in a frame of a stream window:
+
+- `frame` is the number of the frame in the window, from 0, in the sequence of the time. The numbers of camera A and camera B do not agree: frame 5 of the two cameras is not the same time.
+- `trigger_us`, `trigger_utc` and `frame_delay_ms` are `null`: no camera trigger made this frame.
+- `flash_us` has the times of `ball_flashes` only.
+- `status` of a frame is always `"ok"`: a frame that did not arrive has no object. `status` of the camera is `"ok"`, `"partial"` (exposures of the window without a frame) or `"missing"` (no frame).
+
+Rules:
+
+- A flash is in an exposure if its middle (`start_us` + half of the flash width) is not before `open_us` and not after `close_us`.
+- Each ball flash and each club flash is one time in each camera: in one frame, or in `flashes_outside`. Exception: with `shutter.source` `"none"`, all the lists are empty. The app then does not know the flashes of a frame, and it does not guess.
+- The record has the first 16 edges of the shutter signal (approximately 66 ms). The app calculates the later exposures from the period.
+- **The direction of an edge** (issue #503). The recorded level of an edge (`edge_level`) is frequently wrong; its time is good. The app does not use the level of one edge. The edges make two groups with a constant distance. `open_rule` tells how the app selected the group of the openings:
+    - `"exposure_setting"`: the exposure of the camera settings agrees clearly better with one selection.
+    - `"levels"`: all the recorded levels agree with one selection.
+    - `"longer_interval"`: the longer interval is the exposure. This is correct for a camera that exposes for more than half of its period. It is an assumption, and nothing in the record confirms it.
+
+Example (a part of `cameras.a`):
+
+    "stream": {
+      "window": {"reference": "radar_us", "reference_us": 5000000, "from_us": 4950000, "to_us": 5150000},
+      "shutter": {"source": "edges", "first_open_us": 5004210, "period_us": 8290.0, "exposure_us": 7831.0,
+                  "open_rule": "exposure_setting"},
+      "frame_delay_us": 14000, "frame_delay_source": "light", "frames_missing": 0,
+      "flashes_outside": {"ball": [{"flash": 3, "start_us": 5012250, "reason": "between_exposures"}], "club": []}
+    }
+
+The firmware setting `frames` with more than one camera trigger (controller link, section 7.7) does not exist at this time. It would give more frames of the first case.
 
 ### 5.8 Tee watcher
 
@@ -1209,6 +1261,7 @@ These limits use the unit that Windows Explorer shows as GB: 1 GB = 1024 x 1024 
 | 1 | 2026-12 | Calibration frames of the command `calframes` (issue #79; firmware 0.8.0, protocol version 6, issue #132). No new field: with this firmware, `trigger_us`, `trigger_utc` and `flash_us` of the frames of a calibration record get values, `link.txt` has the `cal` and `calframe` lines, and `settings.controller` has the settings of the calibration flashes (section 6.5). With older firmware, the frames stay the lit watch frames, as before. No change of `format_version` (section 10). |
 | 1 | 2026-12 | Reference data (issue #138). New optional file in the record folder of a shot and of a missed shot: `reference.json` (section 5.10), with its own `format_version`. It can change (section 3). New optional fields: `settings.mode` and `settings.reference` in `session.json` (section 6.1). No change of `format_version` (section 10). |
 | 1 | 2026-12 | Sessions with no end (issue #428). New optional field `recovered` of the event `session_end` (section 6.2). The app completes the `.partial` records of such a session when the start-session window looks for these sessions; the user continues or ends the session (section 6.1). No change of `format_version` (section 10). |
+| 2 | 2026-12 | Stream window (issue #512). Only `shot.json`, and only if a camera has a stream window: the new object `stream` of `cameras.<x>`, and the new fields `open_us`, `close_us`, `ball_flashes`, `club_flashes` and `level` of its frames (section 5.7). `trigger_us`, `trigger_utc` and `frame_delay_ms` of these frames are `null`. The version increases because an old reader would take the first frame, which is dark, as the frame of the shot. All other records and files stay at version 1. A reader of version 2 reads version 1. |
 
 ## 12. Analysis result (`analysis.json`)
 

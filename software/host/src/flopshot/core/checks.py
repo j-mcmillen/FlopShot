@@ -19,7 +19,7 @@ from typing import Any, Literal, TypedDict, TypeGuard
 import numpy as np
 
 from flopshot.acoustics import SPEED_OF_SOUND_M_S
-from flopshot.core.ballfind import BALL_MAX_POSITIONS, decode_image, find_balls
+from flopshot.core.ballfind import BALL_MAX_POSITIONS, decode_image, distinct_positions, find_balls
 from flopshot.storage.fields import FLASH_KEY
 
 CHECKS_VERSION = 1
@@ -292,7 +292,8 @@ def check_ball_seen(
     camera: Camera, frames: Sequence[FrameInput], stream: bool = False
 ) -> CheckResult:
     """Pass if one frame of the camera shows at least 2 bright round objects at different
-    positions (and not more than BALL_MAX_POSITIONS)."""
+    positions (and not more than BALL_MAX_POSITIONS). ``stream``: the frames of a stream
+    window have one or two flashes each, so the positions of all of them count together."""
     name, cam = f"ball_seen_{camera}", camera.upper()
     with_image = [(k, f.image) for k, f in enumerate(frames) if f.status == "ok"]
     if not with_image and stream:
@@ -303,6 +304,7 @@ def check_ball_seen(
     if not with_image:
         return _result(name, False, None, f"No image data from camera {cam}.")
     counts: list[tuple[int, int]] = []  # (frame, positions)
+    places: list[tuple[float, float]] = []  # the positions in all the frames
     reasons: list[str] = []  # why a frame could not be decoded, if known
     for k, raw in with_image:
         if isinstance(raw, np.ndarray) and raw.dtype != np.uint8:
@@ -312,7 +314,9 @@ def check_ball_seen(
             img = decode_image(raw)
             if img is None or img.size == 0:
                 continue
-            counts.append((k, find_balls(img).count))
+            found = find_balls(img)
+            counts.append((k, found.count))
+            places += found.positions
         except Exception:  # damaged image data must not stop the checks
             continue
     if not counts:
@@ -328,6 +332,11 @@ def check_ball_seen(
     if good:
         k, n = max(good, key=lambda kn: kn[1])
         return _result(name, True, n, f"{n} bright objects in camera {cam}{where(k)}.")
+    if stream and all(n <= BALL_MAX_POSITIONS for _, n in counts):
+        n = len(distinct_positions(places))
+        if 2 <= n <= BALL_MAX_POSITIONS:
+            text = f"{n} bright objects in the {len(counts)} frames of camera {cam}."
+            return _result(name, True, n, text)
     k, n = max(counts, key=lambda kn: kn[1])
     if n > BALL_MAX_POSITIONS:
         # The search stops after BALL_MAX_POSITIONS + 1: the true number is not known.
