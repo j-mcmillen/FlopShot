@@ -414,6 +414,7 @@ def _stream_camera(
                 ball_flashes=list(item.ball),
                 club_flashes=list(item.club),
                 level=None if item.level is None else round(item.level, 2),
+                light=item.light,
             )
         )
     error = result.problem
@@ -425,6 +426,8 @@ def _stream_camera(
         bad = error or NO_FRAME
     elif result.flash_frame_lost:
         bad = "a frame with a flash is missing"
+    elif result.light_problem is not None:
+        bad = result.light_problem
     images = [FrameInput("ok", i.frame.payload) for i in result.frames_to_check()]
     record = CameraRecord(status, _device(cam.identity), records, error, result.info)
     return record, images, bad

@@ -75,6 +75,29 @@ def test_the_export_has_the_flashes_of_each_frame(stored: Any, tmp_path: Path) -
         assert entry["trigger_us"] is None
 
 
+def test_the_export_tells_how_far_the_flash_lists_can_be_trusted(
+    stored: Any, tmp_path: Path
+) -> None:
+    rig, record, _, _ = stored
+    found = ix.DataIndex(rig.session.folder.parent).records([rig.session.folder])
+    export_manifest(found, tmp_path / "out", copy_files=False)
+    capture = json.loads((tmp_path / "out" / "manifest.jsonl").read_text("utf-8"))["capture"]
+    for c in ("a", "b"):
+        info = record.cameras[c].stream.to_json()
+        assert capture["stream"][c] == {
+            "shutter_source": "edges",
+            "open_rule": "exposure_setting",
+            "frame_delay_source": "light",
+            "light": info["light"],
+            "frames_missing": 0,
+            "flashes_outside": info["flashes_outside"],
+        }
+        assert info["light"]["lit_without_flash"] == info["light"]["flash_without_light"] == 0
+        frames = [f for f in capture["frames"] if f["camera"] == c]
+        want = [(f.level, f.light) for f in record.cameras[c].frames]
+        assert [(f["level"], f["light"]) for f in frames] == want
+
+
 def test_the_main_frame_has_the_most_ball_flashes(stored: Any) -> None:
     _, record, _, _ = stored
     for c in ("a", "b"):

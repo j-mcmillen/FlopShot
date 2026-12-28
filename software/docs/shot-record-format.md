@@ -251,7 +251,7 @@ A later program can do the checks again with a newer check set. It writes the re
 
 There are two cases for each camera. The two cameras of one record can be different.
 
-- **One frame for each camera trigger** (trigger mode; all records of format version 1). `cameras.<x>` has no field `stream`. Section 5.4 gives the fields. With one camera trigger, there is one frame.
+- **One frame for each camera trigger** (trigger mode; all records of format version 1). `cameras.<x>` has no field `stream`. Section 5.4 gives the fields. With one camera trigger, there is one frame. One case of stream mode looks like this too: if the app has no relation of the controller clock and the computer clock for the shot (section 5.3), it cannot select the frames of a window. The camera then has no field `stream`, its frames have the status `"missing"`, no image and the error text "no clock relation for this controller start-up", and `clock` is `null`. If this is true for the two cameras, the record has format version 1.
 - **A stream window** (stream mode, issue #512; format version 2). `cameras.<x>` has the object `stream`. A camera in stream mode exposes all the time, thus the flashes of one shot are in two or more frames, and a flash can fall between two exposures. `frames` has each frame whose exposure is partly or fully in the window, with a flash or without one.
 
 `format_version` of `shot.json` is 2 if one camera or the two cameras have a stream window, else 1. The other files of the record and `session.json` stay at version 1.
@@ -265,9 +265,10 @@ Fields of `cameras.<x>.stream`:
 | `window` | object | `reference`: `"radar_us"`, `"trigger_us"`, or `"estimate"` (the `shot` record is lost: the time comes from the radar records). `reference_us`: that time. `from_us`, `to_us`: the start and the end of the window. Controller time; `null` if no time is known. |
 | `shutter` | object | The exposures of the camera, from the edges of its shutter signal. `source`: `"edges"`, or `"none"` (the record has no usable edges: the other fields are `null`). Exposure `k` opens at `first_open_us` + `k` x `period_us` and is open for `exposure_us` (numbers, microseconds). `open_rule`: how the app selected the edges that open the shutter (see below). |
 | `frame_delay_us` | number | The time from the opening of the shutter to the arrival of the frame on the computer |
-| `frame_delay_source` | text | `"light"`: the frames with light are the exposures with flashes. `"session"`: the value of an earlier shot of the session. `"assumed"`: the first value of the app (20 ms). Only `"light"` confirms which frame belongs to which exposure. |
+| `frame_delay_source` | text | `"light"`: the frames with light are the exposures with flashes. `"session"`: the value of an earlier shot of the session. `"assumed"`: the first value of the app (20 ms). See "What the light confirms". |
 | `frames_missing` | number | The exposures of the window that have no frame. `null` if the exposures are not known. |
 | `flashes_outside` | object | `ball` and `club`: lists of the flashes that are in no saved frame of this camera. Each entry has `flash` (the flash number), `start_us` and `reason`: `"between_exposures"` (the shutter was closed) or `"no_frame"` (the exposure has no saved frame). |
+| `light` | object | The comparison of the light of the saved frames with their flash lists. `frames_lit`: the number of the frames that are lit (`null` if no level is known). `lit_without_flash`: the frames that are lit but have no flash in their lists. `flash_without_light`: the frames that have a flash in their lists but are dark. The last two are `null` if the app did not compare: no frame is lit, no flash is in an exposure, or `shutter.source` is `"none"`. |
 
 Fields of each frame of a stream window, in addition to those of section 5.4:
 
@@ -277,6 +278,7 @@ Fields of each frame of a stream window, in addition to those of section 5.4:
 | `ball_flashes` | list | The ball flashes in the exposure of this frame: objects with `flash` (the index in `controller_record.flash_us`, from 0) and `start_us` (the start of the flash, controller time) |
 | `club_flashes` | list | The same for the club flashes. `flash` is the index in `controller_record.club_flash_us`. |
 | `level` | number | The mean grey level of the image (each 8th pixel of each 8th row) |
+| `light` | `true`, `false` or `null` | `true`: the frame is lit, that is, brighter than the slow baseline of the levels of the window. `false`: it is dark, and other frames are lit. `null`: the level is not known, or no frame is lit. This is a measurement: it does not use the flash times. |
 
 The fields of section 5.4 in a frame of a stream window:
 
@@ -290,8 +292,14 @@ Rules:
 - A flash is in an exposure if its middle (`start_us` + half of the flash width) is not before `open_us` and not after `close_us`.
 - Each ball flash and each club flash is one time in each camera: in one frame, or in `flashes_outside`. Exception: with `shutter.source` `"none"`, all the lists are empty. The app then does not know the flashes of a frame, and it does not guess.
 - The record has the first 16 edges of the shutter signal (approximately 66 ms). The app calculates the later exposures from the period.
+- **Lit frames.** The app calculates a slow baseline from the levels of the dark frames, thus the light of the room can change slowly in the window. A frame is lit if it is above the baseline by more than 0.2 grey levels, more than 4 times the noise of the dark frames, and more than 4 % of the brightest frame.
+- **What the light confirms.** `frame_delay_source` tells how the app found which frame belongs to which exposure:
+    - `"light"`: the lit frames and the exposures with flashes make the same pattern. This confirms the delay of the window as a whole. It does not confirm each frame: the app accepts frames that disagree, up to half of the number of the lit frames. `light` gives their number. A sum of 0 confirms each lit frame, but not the dark ones: if the computer got a frame very late, or if frames are lost, a dark frame can have the times of an adjacent exposure (in a simulation: 1 % to 5 % of the shots with late and lost frames), and the light cannot show it. Two frames with the same number of flashes can also look equal.
+    - `"session"`: the light did not confirm the relation. The delay is that of an earlier shot of the session with `"light"`. It is probably correct, because the delay of a camera is almost constant.
+    - `"assumed"`: the light did not confirm the relation, and no earlier shot did. The delay is a guess. The flash lists can be wrong by one exposure or more.
+    - With `"session"` and `"assumed"`, look at `light`. If the sum of the two numbers is not 0, the light disagrees with the flash lists: the check `frame_a` or `frame_b` fails, and the analysis does not use a dark frame as a frame with the ball. If the numbers are `null`, nothing confirms the flash lists and nothing disagrees with them.
 - **The direction of an edge** (issue #503). The recorded level of an edge (`edge_level`) is frequently wrong; its time is good. The app does not use the level of one edge. The edges make two groups with a constant distance. `open_rule` tells how the app selected the group of the openings:
-    - `"exposure_setting"`: the exposure of the camera settings agrees clearly better with one selection.
+    - `"exposure_setting"`: the exposure of the camera settings agrees with one selection (error 100 us or less) and not with the other one. If it agrees with none of them: it is nearer to one by more than 10 % of the period.
     - `"levels"`: all the recorded levels agree with one selection.
     - `"longer_interval"`: the longer interval is the exposure. This is correct for a camera that exposes for more than half of its period. It is an assumption, and nothing in the record confirms it.
 
@@ -302,7 +310,8 @@ Example (a part of `cameras.a`):
       "shutter": {"source": "edges", "first_open_us": 5004210, "period_us": 8290.0, "exposure_us": 7831.0,
                   "open_rule": "exposure_setting"},
       "frame_delay_us": 14000, "frame_delay_source": "light", "frames_missing": 0,
-      "flashes_outside": {"ball": [{"flash": 3, "start_us": 5012250, "reason": "between_exposures"}], "club": []}
+      "flashes_outside": {"ball": [{"flash": 3, "start_us": 5012250, "reason": "between_exposures"}], "club": []},
+      "light": {"frames_lit": 6, "lit_without_flash": 0, "flash_without_light": 0}
     }
 
 The firmware setting `frames` with more than one camera trigger (controller link, section 7.7) does not exist at this time. It would give more frames of the first case.
@@ -1264,7 +1273,7 @@ These limits use the unit that Windows Explorer shows as GB: 1 GB = 1024 x 1024 
 | 1 | 2026-12 | Calibration frames of the command `calframes` (issue #79; firmware 0.8.0, protocol version 6, issue #132). No new field: with this firmware, `trigger_us`, `trigger_utc` and `flash_us` of the frames of a calibration record get values, `link.txt` has the `cal` and `calframe` lines, and `settings.controller` has the settings of the calibration flashes (section 6.5). With older firmware, the frames stay the lit watch frames, as before. No change of `format_version` (section 10). |
 | 1 | 2026-12 | Reference data (issue #138). New optional file in the record folder of a shot and of a missed shot: `reference.json` (section 5.10), with its own `format_version`. It can change (section 3). New optional fields: `settings.mode` and `settings.reference` in `session.json` (section 6.1). No change of `format_version` (section 10). |
 | 1 | 2026-12 | Sessions with no end (issue #428). New optional field `recovered` of the event `session_end` (section 6.2). The app completes the `.partial` records of such a session when the start-session window looks for these sessions; the user continues or ends the session (section 6.1). No change of `format_version` (section 10). |
-| 2 | 2026-12 | Stream window (issue #512). Only `shot.json`, and only if a camera has a stream window: the new object `stream` of `cameras.<x>`, and the new fields `open_us`, `close_us`, `ball_flashes`, `club_flashes` and `level` of its frames (section 5.7). `trigger_us`, `trigger_utc` and `frame_delay_ms` of these frames are `null`. The version increases because an old reader would take the first frame, which is dark, as the frame of the shot. All other records and files stay at version 1. A reader of version 2 reads version 1. |
+| 2 | 2026-12 | Stream window (issue #512). Only `shot.json`, and only if a camera has a stream window: the new object `stream` of `cameras.<x>`, and the new fields `open_us`, `close_us`, `ball_flashes`, `club_flashes`, `level` and `light` of its frames (section 5.7). `trigger_us`, `trigger_utc` and `frame_delay_ms` of these frames are `null`. The version increases because an old reader would take the first frame, which is dark, as the frame of the shot. All other records and files stay at version 1. A reader of version 2 reads version 1. |
 
 ## 12. Analysis result (`analysis.json`)
 

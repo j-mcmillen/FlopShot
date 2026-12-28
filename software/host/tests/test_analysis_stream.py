@@ -141,6 +141,28 @@ def test_unknown_shutter_times_give_a_note(shot: Any) -> None:
     assert fr.background_frame(record, "a") is None
 
 
+def test_a_dark_frame_with_a_guessed_flash_list_is_not_a_ball_frame(shot: Any) -> None:
+    """The light did not confirm the relation, and it disagrees in one frame."""
+    inp, truth, _ = shot
+    record = split_record(inp.record, truth, GROUPS)
+    cam = record.cameras["a"]
+    for f in cam.frames:
+        f.light = f.frame in (4, 5)  # frame 3 has the flashes 0 to 3 in its list, but no light
+    assert [f.frame for f in fr.ball_frames(record, "a")] == [3, 4]  # confirmed: no change
+    for source in ("assumed", "session"):
+        cam.stream.delay_source = source
+        assert [f.frame for f in fr.ball_frames(record, "a")] == [4]
+    assert [f.flash for f in fr.shot_ball_flashes(record)] == list(range(8))  # from camera B
+    spy = Spy()
+    res = analyse_record(replace(inp, record=record), spy)
+    assert ("a", 3, 4) not in spy.seen and ("a", 4, 4) in spy.seen
+    assert res.camera_text["a"].startswith(fr.AGAINST_LIGHT)
+    # No frame of the window is lit: nothing disagrees, the lists are used.
+    for f in cam.frames:
+        f.light = None
+    assert [f.frame for f in fr.ball_frames(record, "a")] == [3, 4]
+
+
 # ---------------------------------------------------------------- the frame functions
 
 

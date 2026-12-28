@@ -132,7 +132,8 @@ Shot records:
 | `camera_status` | object | `a` and `b`: `cameras.<x>.status` |
 | `flash_us` | list | All flashes of the shot, in controller time (`flash_us` of the controller record) |
 | `flash_error` | text | `flash_error` of the controller record |
-| `frames` | list | One object for each frame: `camera`, `frame`, `status`, `trigger_us`, `flash_us` (the flashes in the exposure of this frame), `frame_delay_ms`. A frame of a stream window ([shot record format](shot-record-format.md), section 5.7) also has `open_us`, `close_us`, `ball_flashes` and `club_flashes`. |
+| `frames` | list | One object for each frame: `camera`, `frame`, `status`, `trigger_us`, `flash_us` (the flashes in the exposure of this frame), `frame_delay_ms`. A frame of a stream window ([shot record format](shot-record-format.md), section 5.7) also has `open_us`, `close_us`, `ball_flashes`, `club_flashes`, `level` and `light`. |
+| `stream` | object | `a` and `b`: how far the flash lists of the frames can be trusted. `null` for a camera without a stream window. Else the values of `cameras.<x>.stream` ([shot record format](shot-record-format.md), section 5.7): `shutter_source` and `open_rule` (`shutter.source` and `shutter.open_rule`), `frame_delay_source`, `light` (`frames_lit`, `lit_without_flash`, `flash_without_light`), `frames_missing` and `flashes_outside`. For data that must have the correct flash times, use only cameras with `frame_delay_source` `"light"`, and with 0 for `lit_without_flash` and `flash_without_light`. |
 | `settings` | object | `controller` and `cameras`: the `settings` of `shot.json` |
 | `clock_offset_us` | number | `clock.offset_us`: add it to a controller time to get the computer time (shot record format, section 5.3) |
 
@@ -320,7 +321,7 @@ A frame is in the file one time, also if two sources examined it. The examinatio
 | 1 | 2026-12 | Shot data (issue #92, task V5-T3). New fields: `with_analysis` in `export.json` (section 5), `files.analysis_json`, `files.analysis_files` and the object `analysis` in the manifest (sections 6.2 and 6.6). No change of `format_version` (section 8). |
 | 1 | 2026-12 | Image labels (issue #110, task V9-T5). New fields: `image_labels` in `export.json` (section 5), `files.annotations_json` and the object `image_labels` in the manifest (sections 6.2 and 6.7). New file `image_labels_coco.json` (section 7). No change of `format_version` (section 8). |
 | 1 | 2026-12 | Reference data (issue #144). New fields: `with_reference` and `reference_csv` in `export.json` (section 5), `files.reference_json` and the object `reference` in the manifest (sections 6.2 and 6.8). New file `reference.csv` (section 6.9). No change of `format_version` (section 8). |
-| 1 | 2026-12 | Stream window (issue #512). New optional fields of `frames` in the manifest: `open_us`, `close_us`, `ball_flashes`, `club_flashes` (section 6.1). `trigger_us` and `frame_delay_ms` of these frames are `null`. |
+| 1 | 2026-12 | Stream window (issue #512). New optional fields of `frames` in the manifest: `open_us`, `close_us`, `ball_flashes`, `club_flashes`, `level`, `light`, and the new object `stream` of `capture` (section 6.1). `trigger_us` and `frame_delay_ms` of these frames are `null`. |
 
 ## 10. Comparison report of the reference data
 

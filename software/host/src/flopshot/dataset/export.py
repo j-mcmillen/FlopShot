@@ -337,6 +337,7 @@ def _entry_and_labels(
             "flash_us": ctrl.get("flash_us"),
             "flash_error": ctrl.get("flash_error"),
             "frames": _frames(data),
+            "stream": {c: _stream(data, c) for c in "ab"},
             "settings": {
                 "controller": settings.get("controller"),
                 "cameras": settings.get("cameras"),
@@ -433,11 +434,28 @@ def _frames(data: Mapping[str, Any]) -> list[dict[str, Any]]:
             "frame_delay_ms": f.get("frame_delay_ms"),
         }
         # A frame of a stream window (shot record format, section 5.7).
-        for key in ("open_us", "close_us", "ball_flashes", "club_flashes"):
+        for key in ("open_us", "close_us", "ball_flashes", "club_flashes", "level", "light"):
             if key in f:
                 entry[key] = f[key]
         out.append(entry)
     return out
+
+
+def _stream(data: Mapping[str, Any], camera: str) -> dict[str, Any] | None:
+    """How far the flash lists of the frames of a stream window can be trusted (shot record
+    format, section 5.7). None for a camera without a stream window."""
+    stream = _map(_map(data.get("cameras")).get(camera)).get("stream")
+    if not isinstance(stream, Mapping):
+        return None
+    shutter = _map(stream.get("shutter"))
+    return {
+        "shutter_source": shutter.get("source"),
+        "open_rule": shutter.get("open_rule"),
+        "frame_delay_source": stream.get("frame_delay_source"),
+        "light": stream.get("light"),
+        "frames_missing": stream.get("frames_missing"),
+        "flashes_outside": stream.get("flashes_outside"),
+    }
 
 
 # ---------------------------------------------------------------- export

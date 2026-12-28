@@ -300,6 +300,20 @@ class StreamInfo:
     frames_missing: int | None = None  # exposures of the window without a saved frame
     ball_outside: list[OutsideFlash] = field(default_factory=list)
     club_outside: list[OutsideFlash] = field(default_factory=list)
+    #: The frames that are brighter than the slow baseline of the window (``FrameRecord.light``).
+    #: None: no level is known.
+    frames_lit: int | None = None
+    #: The frames whose light does not agree with their flash lists. None: not compared (no lit
+    #: frame, no flash in an exposure, or the shutter times are not known).
+    lit_without_flash: int | None = None
+    flash_without_light: int | None = None
+
+    @property
+    def light_disagrees(self) -> int | None:
+        """The number of frames whose light does not agree with their flash lists."""
+        if self.lit_without_flash is None or self.flash_without_light is None:
+            return None
+        return self.lit_without_flash + self.flash_without_light
 
     def to_json(self) -> Json:
         return {
@@ -323,13 +337,18 @@ class StreamInfo:
                 "ball": [f.to_json() for f in self.ball_outside],
                 "club": [f.to_json() for f in self.club_outside],
             },
+            "light": {
+                "frames_lit": self.frames_lit,
+                "lit_without_flash": self.lit_without_flash,
+                "flash_without_light": self.flash_without_light,
+            },
         }
 
     @classmethod
     def from_json(cls, d: Mapping[str, Any]) -> StreamInfo:
         d = _times(d)
         window, shutter = _times(d.get("window")), _times(d.get("shutter"))
-        outside = _times(d.get("flashes_outside"))
+        outside, light = _times(d.get("flashes_outside")), _times(d.get("light"))
         return cls(
             from_us=window.get("from_us"),
             to_us=window.get("to_us"),
@@ -345,6 +364,9 @@ class StreamInfo:
             frames_missing=d.get("frames_missing"),
             ball_outside=[OutsideFlash.from_json(f) for f in outside.get("ball") or []],
             club_outside=[OutsideFlash.from_json(f) for f in outside.get("club") or []],
+            frames_lit=light.get("frames_lit"),
+            lit_without_flash=light.get("lit_without_flash"),
+            flash_without_light=light.get("flash_without_light"),
         )
 
 
@@ -356,7 +378,7 @@ class FrameRecord:
     the camera, the frame number and the encoding when ``image`` is given.
 
     A frame of a stream window (section 5.7) has no camera trigger: ``trigger_us``,
-    ``trigger_utc`` and ``frame_delay_ms`` are None, and it has the last five fields.
+    ``trigger_utc`` and ``frame_delay_ms`` are None, and it has the last six fields.
     ``flash_us`` has the times of ``ball_flashes``.
     """
 
@@ -378,6 +400,9 @@ class FrameRecord:
     ball_flashes: list[FrameFlash] = field(default_factory=list)
     club_flashes: list[FrameFlash] = field(default_factory=list)
     level: float | None = None  # the mean grey level of the image
+    #: The image is brighter than the slow baseline of the window. None: not known, or no frame
+    #: of the window is brighter.
+    light: bool | None = None
 
     @property
     def lit(self) -> bool:
@@ -412,6 +437,7 @@ class FrameRecord:
             out["ball_flashes"] = [f.to_json() for f in self.ball_flashes]
             out["club_flashes"] = [f.to_json() for f in self.club_flashes]
             out["level"] = self.level
+            out["light"] = self.light
         return out
 
     @classmethod
@@ -434,6 +460,7 @@ class FrameRecord:
             ball_flashes=[FrameFlash.from_json(f) for f in d.get("ball_flashes") or []],
             club_flashes=[FrameFlash.from_json(f) for f in d.get("club_flashes") or []],
             level=d.get("level"),
+            light=d.get("light"),
         )
 
 
@@ -460,9 +487,13 @@ class CameraRecord:
 
     def main_frame(self) -> FrameRecord | None:
         """The one frame that shows the shot best: the frame with the most ball flashes, else
-        with the most club flashes, else the first frame. None without a frame."""
+        with the most club flashes. If no frame has a flash (for example because the shutter
+        times are not known): the brightest frame. A camera without a stream window: the first
+        frame. None without a frame."""
         if self.stream is None or not self.frames:
             return self.frames[0] if self.frames else None
+        if not any(f.lit for f in self.frames):
+            return max(self.frames, key=lambda f: -1.0 if f.level is None else f.level)
         return max(self.frames, key=lambda f: (len(f.ball_flashes), len(f.club_flashes)))
 
     def to_json(self, camera: str) -> Json:

@@ -8,6 +8,7 @@ import random
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 from core_rig import Rig, shot_head
 
@@ -276,6 +277,47 @@ def test_a_short_exposure_needs_the_setting_or_the_levels() -> None:
     assert guess.exposure_us == pytest.approx(7290, abs=2)
 
 
+@pytest.mark.parametrize(
+    ("exposure_us", "setting"), [(7831, -7.0), (3925, -8.0), (1970, -9.0), (1000, -10.0)]
+)
+def test_the_exposure_setting_selects_the_openings(
+    tmp_path: Path, exposure_us: int, setting: float
+) -> None:
+    """Also with the setting -8, where the open and the closed time are almost equal (3.93 ms and
+    4.37 ms), and with the wrong levels of the real controller."""
+    shutters = StreamShutters(exposure_us=exposure_us)
+    found = st.shutter_of(edges_of(shutters), 0, 2.0**setting * 1e6)
+    assert found is not None and found.rule == "exposure_setting"
+    assert found.exposure_us == pytest.approx(exposure_us, abs=2)
+    rig = stream_rig(tmp_path)
+    for c in ("a", "b"):
+        rig.frames.controls[c]["exposure"] = setting  # type: ignore[index]
+    lines = club_lines(rig, shutters)
+    r, _ = play(rig, lines, shutters)
+    for c in ("a", "b"):
+        info = r.cameras[c].stream
+        assert info.open_rule == "exposure_setting"
+        assert info.exposure_us == pytest.approx(exposure_us, abs=2)
+        assert info.delay_source == "light" and abs(info.frame_delay_us - 14_000) < 50
+        ball = true_flashes(shot_head(lines), "flash_us", c, shutters)
+        assert [x.flash for x in info.ball_outside] == ball.pop(None, [])
+        got = [[x.flash for x in f.ball_flashes] for f in r.cameras[c].frames if f.ball_flashes]
+        assert got == [ball[k] for k in sorted(ball)]  # type: ignore[type-var]
+        assert info.light_disagrees == 0
+
+
+def test_a_setting_that_agrees_with_the_two_lengths_or_with_none() -> None:
+    half = StreamShutters(exposure_us=4145)  # the open and the closed time are equal
+    both = st.shutter_of(edges_of(half), 0, 4145.0)
+    assert both is not None and both.rule == "longer_interval"
+    # Far from the two lengths: the setting decides only if it is clearly nearer to one.
+    far = st.shutter_of(edges_of(StreamShutters(exposure_us=1300)), 0, 976.6)
+    assert far is not None and far.rule == "exposure_setting"
+    assert far.exposure_us == pytest.approx(1300, abs=2)
+    unclear = st.shutter_of(edges_of(StreamShutters(exposure_us=4700)), 0, 3906.25)
+    assert unclear is not None and unclear.rule == "longer_interval"
+
+
 def test_a_lost_edge_and_an_extra_edge_do_not_move_the_openings() -> None:
     good = edges_of(SHUTTERS)["edge_us"]
     for changed in (
@@ -316,6 +358,10 @@ def test_the_frames_stay_without_edges(tmp_path: Path) -> None:
     assert cam.stream.shutter_source == "none" and cam.stream.first_open_us is None
     assert cam.stream.delay_source == "assumed" and len(cam.frames) >= 23
     assert not any(f.lit for f in cam.frames) and not cam.stream.ball_outside
+    assert cam.stream.frames_lit > 3 and cam.stream.light_disagrees is None
+    # The frame of the shot is a bright one, not the first one.
+    main = cam.main_frame()
+    assert main.light and main.level == max(f.level for f in cam.frames)
     # The check looks at the frames with light: the app does not know their flashes.
     assert next(x for x in r.checks["results"] if x["name"] == "frame_a")["pass"]
 
@@ -377,6 +423,102 @@ def test_light_that_is_not_from_the_flashes_is_not_used() -> None:
     )
     assert found is not None and found.source == "assumed"
     assert list(found.exposures) == list(range(20))
+
+
+#: The levels of the lit frames of a shot as the real cameras gave them: 1 club flash 3 levels,
+#: 1 ball flash 1.8 levels, 5 ball flashes 26 levels.
+LIT = {3: 3.1, 4: 8.9, 5: 2.9, 7: 7.3, 8: 18.7, 9: 1.8}
+FLASHES = {3: 1, 4: 2, 5: 1, 7: 2, 8: 4, 9: 1}
+
+
+@pytest.mark.parametrize("part", [1.0, 0.3, 0.2])
+@pytest.mark.parametrize("change", [0.0, 2.0, 3.0, -3.0])
+def test_weak_flashes_and_a_slow_change_of_the_room_light(part: float, change: float) -> None:
+    """The dark level can change by 3 grey levels in the window, and the flashes can be weak."""
+    rng = random.Random(7)
+    shutter = st.shutter_of(edges_of(SHUTTERS), 0, 7812.5)
+    assert shutter is not None
+    numbers = list(range(-4, 26))
+    for delay in (8_500, 14_000, 33_000, 58_000):
+        levels = [
+            5.0 + change * (k + 4) / 30 + part * LIT.get(k, 0.0) + rng.gauss(0, 0.02)
+            for k in numbers
+        ]
+        found = st.match_frames(
+            [shutter.open_us(k) + delay for k in numbers],
+            levels,
+            shutter,
+            FLASHES,
+            known_delay_us=None,
+            first_delay_us=20_000,
+            delay_max_us=100_000,
+        )
+        assert found is not None and found.source == "light"
+        assert list(found.exposures) == numbers
+        _, lit = st.brightness(numbers, levels)
+        assert [k for k, v in zip(numbers, lit, strict=True) if v] == sorted(LIT)
+
+
+def test_the_brightness_of_a_window_without_light() -> None:
+    for levels in ([], [None, None], [4.0], [4.0 + 0.1 * k for k in range(25)], [2.0] * 25):
+        _, lit = st.brightness(range(len(levels)), levels)
+        assert not lit.any()
+
+
+def test_the_record_tells_how_the_light_agrees(tmp_path: Path) -> None:
+    """The light confirms the relation: 0 frames disagree, and each frame has its light."""
+    rig = stream_rig(tmp_path)
+    r, _ = play(rig, club_lines(rig))
+    for c in ("a", "b"):
+        cam = r.cameras[c]
+        assert [f.light for f in cam.frames] == [f.lit for f in cam.frames]
+        assert cam.stream.frames_lit == sum(f.lit for f in cam.frames) > 3
+        assert (cam.stream.lit_without_flash, cam.stream.flash_without_light) == (0, 0)
+
+
+def light_shot(tmp_path: Path, lit: Any) -> Any:
+    """A shot whose frames have light at the exposures of ``lit`` (camera, number), not at the
+    flashes."""
+    rig = stream_rig(tmp_path)
+    lines = club_lines(rig)
+    k0 = {c: SHUTTERS.exposure_at(c, 5_030_000) or 0 for c in ("a", "b")}
+    for c in ("a", "b"):
+        t = SHUTTERS.next_arrival_us(c, 4_500_000)
+        while t <= 5_400_000:
+            k = SHUTTERS.exposure_at(c, t - SHUTTERS.delay_us + 1)
+            assert k is not None
+            image = np.full((16, 32), 20 if lit(k - k0[c]) else 2, dtype=np.uint8)
+            rig.frame(c, t / 1e6, image=image)  # type: ignore[arg-type]
+            t += SHUTTERS.period_us
+    rig.feed(lines, at_s=5.4)
+    (r,) = records(rig)
+    return r
+
+
+def test_light_that_disagrees_with_an_assumed_relation_fails_the_check(tmp_path: Path) -> None:
+    r = light_shot(tmp_path, lambda k: k % 4 == 0)
+    results = {x["name"]: x for x in r.checks["results"]}
+    for c in ("a", "b"):
+        cam = r.cameras[c]
+        info = cam.stream
+        assert info.delay_source == "assumed" and info.frames_lit > 3
+        assert info.lit_without_flash == sum(bool(f.light) and not f.lit for f in cam.frames) > 0
+        assert info.flash_without_light == sum(f.light is False and f.lit for f in cam.frames) > 0
+        assert not results[f"frame_{c}"]["pass"]
+        assert "does not agree with their flash times" in results[f"frame_{c}"]["text"]
+    assert r.checks["verdict"] == "fail"
+
+
+def test_a_shot_without_light_stays_usable(tmp_path: Path) -> None:
+    """No lit frame (for example a simulated shot): nothing disagrees, the check passes."""
+    r = light_shot(tmp_path, lambda k: False)
+    results = {x["name"]: x["pass"] for x in r.checks["results"]}
+    for c in ("a", "b"):
+        info = r.cameras[c].stream
+        assert info.delay_source == "assumed" and info.frames_lit == 0
+        assert info.lit_without_flash is None and info.light_disagrees is None
+        assert all(f.light is None for f in r.cameras[c].frames)
+        assert any(f.ball_flashes for f in r.cameras[c].frames) and results[f"frame_{c}"]
 
 
 def test_a_flash_at_the_edge_of_an_exposure() -> None:

@@ -64,6 +64,10 @@ IMAGE_MIN_PX = 16
 SAME_PLACE_RADII = 0.25
 
 NO_BALL_FLASH = "No saved frame of this camera has a ball flash."
+AGAINST_LIGHT = (
+    "The light does not agree with the flash times of the frames of this camera: "
+    "the dark frames are not used."
+)
 NO_SHUTTER_TIMES = "The shutter times of this camera are not known: no frame has a flash time."
 
 
@@ -86,11 +90,25 @@ def _good(cam: CameraRecord | None) -> list[FrameRecord]:
 def ball_frames(record: ShotRecord, camera: Camera) -> list[FrameRecord]:
     """The usable frames with a ball flash, in the sequence of the time. The flashes of a frame
     are in ``FrameRecord.ball_flashes`` (number and time; only for a stream window) and in
-    ``FrameRecord.flash_us`` (the times). A camera without a stream window: all its frames."""
+    ``FrameRecord.flash_us`` (the times). A camera without a stream window: all its frames.
+
+    If the light did not confirm the relation of the frames and the flashes
+    (``StreamInfo.delay_source`` is not ``"light"``), a frame that is dark while other frames of
+    the window are lit (``FrameRecord.light`` False) is left out: its flashes are not in it."""
     cam = _camera(record, camera)
     if cam is None or cam.stream is None:
         return _good(cam)
-    return [f for f in _good(cam) if f.ball_flashes]
+    return [f for f in _good(cam) if f.ball_flashes and not _against_light(cam, f)]
+
+
+def _against_light(cam: CameraRecord, frame: FrameRecord) -> bool:
+    """True if the frame has a flash list from an unconfirmed relation, but no light."""
+    return (
+        cam.stream is not None
+        and cam.stream.delay_source != "light"
+        and frame.light is False
+        and bool(frame.ball_flashes or frame.club_flashes)
+    )
 
 
 def club_frames(record: ShotRecord, camera: Camera) -> list[FrameRecord]:
@@ -140,12 +158,13 @@ def flashes_without_frame(
 
 
 def shot_ball_flashes(record: ShotRecord) -> list[FrameFlash]:
-    """The ball flashes of a record with a stream window that are in a frame of a camera or
-    more, by number. The numbers are the indexes of ``controller_record.flash_us``."""
+    """The ball flashes of a record with a stream window that are in a ball frame of a camera or
+    more (``ball_frames``), by number. The numbers are the indexes of
+    ``controller_record.flash_us``."""
     found: dict[int, FrameFlash] = {}
     for camera in CAMERAS:
         cam = _camera(record, camera)
-        for frame in _good(cam):
+        for frame in ball_frames(record, camera):
             if cam is not None and cam.stream is None:  # the other camera is in trigger mode
                 flashes: Sequence[FrameFlash] = [
                     FrameFlash(k, t) for k, t in enumerate(frame.flash_us)
@@ -221,7 +240,9 @@ def ball_record(record: ShotRecord) -> tuple[ShotRecord, dict[Camera, str]]:
             continue
         frames = ball_frames(record, camera)
         cameras[camera] = replace(cam, frames=frames)
-        if not frames and cam.frames:
+        if any(f.ball_flashes and _against_light(cam, f) for f in _good(cam)):
+            notes[camera] = AGAINST_LIGHT
+        elif not frames and cam.frames:
             unknown = cam.stream.shutter_source == "none"
             notes[camera] = NO_SHUTTER_TIMES if unknown else NO_BALL_FLASH
     return replace(record, cameras=cameras), notes

@@ -14,10 +14,11 @@ exposure and which flashes are in it. Pure code: no threads, no clock, no ring.
 2. **The frame of each exposure** (``match_frames``). A frame arrives on the computer some
    time after its shutter opened. The frame times and the period give this delay, but only up to
    a whole number of periods. The light tells the number: the frames that are brighter than the
-   others are those with a flash. Without light: the delay of an earlier shot of the session,
-   else ``STREAM_DELAY_FIRST_MS``.
+   slow baseline of the window (``brightness``) are those with a flash. Without light: the delay
+   of an earlier shot of the session, else ``STREAM_DELAY_FIRST_MS``.
 3. **The flash lists** (``stream_frames``). A flash belongs to the exposure that contains the
-   middle of the flash.
+   middle of the flash. The result also tells how many frames have a light that does not agree
+   with their flash lists (``StreamInfo.lit_without_flash``, ``flash_without_light``).
 
 If the record has no usable shutter edges, the frames are selected by their arrival time only
 and no frame gets a flash list (``Shutter`` None): the app does not guess.
@@ -54,12 +55,22 @@ EDGES_GOOD_MIN = 0.75
 ARRIVAL_TOLERANCE_US = 500.0
 #: The error of the relation of the clocks, for "a frame cannot arrive before its exposure ends".
 CLOCK_TOLERANCE_US = 1_000.0
-#: A frame is lit if its mean level is this much above the level of the dark frames. The bench
-#: script of the hits of 27 December 2026 used the same limit.
-LIT_LEVEL = 1.0
-#: The dark level of a window: this percentile of the levels. Fewer than 3/4 of the frames of a
-#: window can have a flash.
-DARK_PERCENTILE = 25.0
+#: The exposure setting agrees with a length of the edges if the error is not more than this
+#: (us). The real cameras had an error of 19 us (setting -7: 7812 us, edges 7831 us), and the
+#: drivers give the exposure in steps of 100 us.
+EXPOSURE_TOLERANCE_US = 100.0
+#: A frame is lit if its mean level is above the slow baseline of the window by more than the
+#: largest of: this number of grey levels, ``LIT_NOISE`` x the noise of the dark frames, and
+#: ``LIT_PART`` x the brightest frame. One flash gave 1.8 to 3.6 levels in the first hits with
+#: the real cameras, and the brightest frame (5 ball flashes) 27.
+LIT_LEVEL = 0.2
+LIT_NOISE = 4.0
+LIT_PART = 0.04
+#: The longest group of lit frames if the exposures of the flashes are not known (frames).
+LIT_RUN = 10
+#: The first baseline uses groups of this many more frames than the longest group of lit frames: a
+#: dark frame stays in each group, also if some frames are lost.
+DARK_FRAMES = 4
 #: The mean level uses each 8th pixel of each 8th row.
 LEVEL_STEP = 8
 
@@ -99,6 +110,9 @@ class StreamFrame:
     close_us: int | None = None
     ball: list[FrameFlash] = field(default_factory=list)
     club: list[FrameFlash] = field(default_factory=list)
+    #: The image is brighter than the baseline of the window. None: not known, or no frame of the
+    #: window is brighter.
+    light: bool | None = None
 
 
 @dataclass(slots=True)
@@ -115,16 +129,27 @@ class StreamResult:
         outside = self.info.ball_outside + self.info.club_outside
         return any(f.reason == NO_SAVED_FRAME for f in outside)
 
+    @property
+    def light_problem(self) -> str | None:
+        """The text for the check of the frames if the relation of the frames and the flashes is
+        not confirmed by the light, and the light does not agree with it. Else None."""
+        info = self.info
+        if info.delay_source == "light" or not info.light_disagrees:
+            return None
+        return (
+            "the light of the frames does not agree with their flash times "
+            f"({info.lit_without_flash} bright without a flash, "
+            f"{info.flash_without_light} dark with a flash)"
+        )
+
     def frames_to_check(self) -> list[StreamFrame]:
-        """The frames for the check "ball seen": those with a ball flash. If the shutter times
-        are not known: the frames that are brighter than the others."""
-        if self.info.shutter_source != "none":
-            return [f for f in self.frames if f.ball]
-        levels = [f.level for f in self.frames if f.level is not None]
-        if not levels:
-            return []
-        dark = float(np.percentile(levels, DARK_PERCENTILE))
-        return [f for f in self.frames if f.level is not None and f.level > dark + LIT_LEVEL]
+        """The frames for the check "ball seen": those with a ball flash, but not a dark frame if
+        the light did not confirm the relation. If the shutter times are not known: the frames
+        that are brighter than the others."""
+        if self.info.shutter_source == "none":
+            return [f for f in self.frames if f.light]
+        sure = self.info.delay_source == "light"
+        return [f for f in self.frames if f.ball and (sure or f.light is not False)]
 
 
 # --------------------------------------------------------------------------- the shutter
@@ -161,8 +186,9 @@ def shutter_of(
     The edges are two groups with a constant distance: the openings and the closings. The rule
     that selects the openings (the recorded direction of one edge is not reliable, issue #503):
 
-    - ``"exposure_setting"``: the exposure of the camera settings (``exposure_us``) agrees
-      clearly better with one selection.
+    - ``"exposure_setting"``: the exposure of the camera settings (``exposure_us``) agrees with
+      one selection (``EXPOSURE_TOLERANCE_US``) and not with the other one. If it agrees with
+      none: it is clearly nearer to one (10 % of the period).
     - ``"levels"``: all the recorded levels agree with one selection.
     - ``"longer_interval"``: the longer interval is the exposure. This is correct for the
       stream mode of the U20CAM-9281M at 120 fps (open 7.83 ms, closed 0.46 ms).
@@ -234,6 +260,9 @@ def _opening(
     # A setting longer than the period cannot be true in stream mode: the camera limits it.
     want = min(exposure_us, period)
     wrong = [abs(length - want) for length in lengths]
+    near = [error <= EXPOSURE_TOLERANCE_US for error in wrong]
+    if near[0] != near[1]:
+        return (0 if near[0] else 1), "exposure_setting"
     if abs(wrong[0] - wrong[1]) <= 0.1 * period:
         return None, ""
     return (0 if wrong[0] < wrong[1] else 1), "exposure_setting"
@@ -321,6 +350,58 @@ def match_frames(
     return Match(tuple(i - best for i in index), phase + best * p, source)
 
 
+def brightness(
+    places: Sequence[int], levels: Sequence[float | None], run: int = LIT_RUN
+) -> tuple[np.ndarray, np.ndarray]:
+    """How much each frame is above the slow baseline of the window, and which frames are lit.
+
+    ``places``: the exposure number of each frame (increasing; the start does not matter).
+    ``run``: the longest possible group of lit frames, from the first to the last one.
+
+    The light of the room can change slowly during the window, thus one limit for all the frames
+    is not possible. The first baseline is a morphological opening: for each frame, the highest
+    of the minima of the groups of ``run`` + ``DARK_FRAMES`` frames that contain it. A group of
+    lit frames is shorter than that, so it does not lift the baseline. Then a parabola through
+    the frames that are not lit replaces it, until the lit frames stay the same.
+    """
+    known = np.array([v is not None for v in levels], dtype=bool)
+    above, lit = np.zeros(len(levels)), np.zeros(len(levels), dtype=bool)
+    if not known.any():
+        return above, lit
+    x = np.array(places, dtype=float)[known]
+    y = np.array([v for v in levels if v is not None], dtype=float)
+    size = min(run + DARK_FRAMES, x[-1] - x[0] + 1)
+    groups = [(x >= s) & (x < s + size) for s in np.arange(x[0], x[-1] - size + 2)]
+    base = np.full(len(y), y.min())
+    for group in groups:
+        if group.any():
+            base[group] = np.maximum(base[group], y[group].min())
+    found = _lit(y - base, np.ones(len(y), dtype=bool))
+    for _ in range(10):
+        dark = ~found
+        if np.count_nonzero(dark) < 6:  # not sufficient for a parabola
+            break
+        t = (x - x.mean()) / max(np.ptp(x), 1.0)
+        base = np.polyval(np.polyfit(t[dark], y[dark], 2), t)
+        again = _lit(y - base, dark)
+        if (again == found).all():
+            break
+        found = again
+    above[known], lit[known] = np.maximum(y - base, 0.0), found
+    return above, lit
+
+
+def _lit(rest: np.ndarray, dark: np.ndarray) -> np.ndarray:
+    values = rest[dark]
+    noise = 1.4826 * float(np.median(np.abs(values - np.median(values))))
+    return rest > max(LIT_LEVEL, LIT_NOISE * noise, LIT_PART * float(rest.max()))
+
+
+def _run(flashes: Mapping[int, int]) -> int:
+    """The number of exposures from the first one with a flash to the last one."""
+    return max(flashes) - min(flashes) + 1 if flashes else LIT_RUN
+
+
 def _match_light(
     index: Sequence[int],
     levels: Sequence[float | None],
@@ -329,12 +410,9 @@ def _match_light(
 ) -> int | None:
     """The number of periods with which the lit frames are the frames with a flash. None if the
     light does not tell it. ``turns``: the candidates, the most probable first."""
-    known = [v for v in levels if v is not None]
-    if not known or not flashes:
+    if not flashes:
         return None
-    dark = float(np.percentile(known, DARK_PERCENTILE))
-    above = np.array([0.0 if v is None else max(v - dark, 0.0) for v in levels])
-    lit = above > LIT_LEVEL
+    above, lit = brightness(index, levels, _run(flashes))
     if not lit.any():
         return None
 
@@ -376,6 +454,20 @@ class ShotTimes:
         )
 
 
+def _set_light(items: Sequence[StreamFrame], places: Sequence[int], run: int) -> None:
+    _, lit = brightness(places, [i.level for i in items], run)
+    if lit.any():
+        for item, value in zip(items, lit, strict=True):
+            item.light = None if item.level is None else bool(value)
+
+
+def _frames_lit(items: Sequence[StreamFrame]) -> int | None:
+    """The number of lit frames. None if no level is known."""
+    if all(i.level is None for i in items):
+        return None
+    return sum(1 for i in items if i.light)
+
+
 def stream_frames(
     frames: Sequence[Frame],
     arrivals_us: Sequence[float],
@@ -398,9 +490,9 @@ def stream_frames(
     items = [StreamFrame(f, mean_level(f.payload)) for f in frames]
     half = times.width_us / 2
     match = None
+    count: dict[int, int] = {}
     if shutter is not None:
         where = [shutter.exposure_at(t + half) for t in (*times.ball_us, *times.club_us)]
-        count: dict[int, int] = {}
         for k in where:
             if k is not None:
                 count[k] = count.get(k, 0) + 1
@@ -419,7 +511,9 @@ def stream_frames(
         match = Match((), delay, source)  # no frame, but the times of the flashes are known
     if shutter is None or match is None:
         info.frame_delay_us, info.delay_source = round(delay), source
+        _set_light(items, range(len(items)), LIT_RUN)
         kept = [i for i, t in zip(items, arrivals_us, strict=True) if start <= t - delay <= end]
+        info.frames_lit = _frames_lit(kept)
         return StreamResult(info, kept, None if kept else NO_FRAMES)
 
     info.shutter_source = "edges"
@@ -429,6 +523,7 @@ def stream_frames(
     info.open_rule = shutter.rule
     info.frame_delay_us = round(match.delay_us)
     info.delay_source = match.source
+    _set_light(items, match.exposures, _run(count))
     kept = []
     for item, k in zip(items, match.exposures, strict=True):
         if shutter.close_us(k) <= start or shutter.open_us(k) >= end:
@@ -449,6 +544,10 @@ def stream_frames(
                 outside.append(OutsideFlash(number, t, NO_SAVED_FRAME))
             else:
                 getattr(by_exposure[k], name).append(FrameFlash(number, t))
+    info.frames_lit = _frames_lit(kept)
+    if info.frames_lit and count:
+        info.lit_without_flash = sum(1 for i in kept if i.light and not (i.ball or i.club))
+        info.flash_without_light = sum(1 for i in kept if i.light is False and (i.ball or i.club))
     first = math.ceil((start - shutter.exposure_us - shutter.first_open_us) / shutter.period_us)
     last = math.floor((end - shutter.first_open_us) / shutter.period_us)
     due = [k for k in range(first, last + 1) if shutter.close_us(k) > start]

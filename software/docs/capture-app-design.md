@@ -218,7 +218,7 @@ The stream window of a shot (`flopshot.core.stream`, issue #512; the fields are 
 
 1. The window is complete when the frame of its last exposure can have arrived: 150 ms plus 100 ms (`STREAM_DELAY_MAX_MS`) after the radar detection. The core then makes the result.
 2. The shutter edges of the `shot` record give the period and the exposures of each camera. The direction of an edge is not used, because it is frequently wrong (issue #503).
-3. The arrival times of the frames and the period give the delay of the camera, but only up to a whole number of periods. The light gives the number: the frames that are brighter than the others are the exposures with a flash. If a shot has no light, the core uses the delay of an earlier shot of the session, else 20 ms.
+3. The arrival times of the frames and the period give the delay of the camera, but only up to a whole number of periods. The light gives the number: the frames that are brighter than the slow baseline of the window are the exposures with a flash (the light of the room can change slowly). If the light does not tell it, the core uses the delay of an earlier shot of the session, else 20 ms. The record tells the source of the delay and the number of the frames whose light does not agree.
 4. Each flash goes to the frame whose exposure contains it, or into the list of the flashes that are in no frame.
 5. If the ring lost a part of the window, the camera has the status "partial" and the frames that are there. The record tells the number of the missing frames.
 6. If the record has no usable shutter edges, the core selects the frames by their arrival time and gives no flash times.
@@ -1117,7 +1117,7 @@ Limits of the removal:
 
 | Check | Required for "pass" | Pass when |
 | --- | --- | --- |
-| `frame_a`, `frame_b` | Yes | The camera gave a frame for each camera trigger in the time limit. Stream window: the camera gave frames, and each exposure with a flash has its frame. A flash between two exposures does not fail the check. |
+| `frame_a`, `frame_b` | Yes | The camera gave a frame for each camera trigger in the time limit. Stream window: the camera gave frames, and each exposure with a flash has its frame. A flash between two exposures does not fail the check. If the light did not confirm which frame has which flash (`frame_delay_source` `"session"` or `"assumed"`) and it disagrees with the flash times (a bright frame without a flash, or a dark frame with a flash), the check fails. A shot with no light in a frame does not fail this check. |
 | `flash_count` | Yes | The number of values in `flash_us` (the ball flashes) is `flash.count` for each camera trigger, and `flash_error` is `null` |
 | `flashes_in_exposure` | Yes | The flag `flashes_in_exposure` of the controller record is `true`. With `camera_sync` `"delay"`, `null` also passes, with the text "Not examined" (the triage report then shows "not known") ([controller link](controller-link.md), section 13.3). |
 | `radar_data` | Yes | `radar.status` is `"ok"` and `missing` is 0. If `radar.chunks_expected` and `radar.chunks_received` are known, they are equal. |
