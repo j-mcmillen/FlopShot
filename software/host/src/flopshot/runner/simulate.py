@@ -120,7 +120,7 @@ def make_sim_setup(
         clock.to_perf_ns(c_us), "lit" if lit else "unlit"
     )
     server.start()
-    return SimSetup(server, layers, scenes, player)
+    return SimSetup(server, layers, scenes=scenes, player=player)
 
 
 def _stream_setup(
