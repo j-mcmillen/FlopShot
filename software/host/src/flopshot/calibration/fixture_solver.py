@@ -142,6 +142,8 @@ SHADING_OUTLINE_SMALLER_MAX_PX = 3.0
 #: see the error of its model.
 MARKED_SIGMA_FACTOR = 3.5
 MARKED_SIGMA_FLOOR_PX = 0.12
+#: Step 6: the second start is not farther than this from the first result (px).
+MARKED_START_SHIFT_PX = 1.5
 #: Step 6: the limits of that fit: the scale of its residuals (grey levels), the part of the
 #: pixels that it explains, and the increase of its grey curve from half of the brightest
 #: light to the brightest light that the fit uses, relative to the grey level there. Synthetic flat
@@ -651,10 +653,12 @@ def _marked_circles(
         return [None] * len(starts)
     # The robust fit can stop at more than one minimum. A second fit starts on the other side of
     # the first result. The better one is the result, and their difference is in the uncertainty.
-    mirrored = [
-        (2.0 * f.x - x, 2.0 * f.y - y, f.r) for f, (x, y, _) in zip(fits, circles, strict=True)
-    ]
-    again = fit_marked_balls(mean_f, mirrored, uses, model)
+    others = []
+    for f, (x, y, _) in zip(fits, circles, strict=True):
+        dx, dy = f.x - x, f.y - y
+        part = min(1.0, MARKED_START_SHIFT_PX / max(math.hypot(dx, dy), 1e-9))
+        others.append((f.x + part * dx, f.y + part * dy, f.r))
+    again = fit_marked_balls(mean_f, others, uses, model)
     if again is None:
         return [None] * len(starts)
     apart = [
@@ -1424,9 +1428,9 @@ def solve_fixture(
     rms_sc = float(np.sqrt(np.mean(res_sc * res_sc)))
 
     # Step 10: uncertainty covariance from J^T J with floor and DOF scaling (spec 14.2.10).
-    # The error of an outline circle (and a part of that of a ball with marks) is systematic and
-    # the fit gives each ball the same weight: a mean with accurate shading circles hides it. Thus
-    # one such circle or more gives the largest uncertainty to all the balls.
+    # The error of an outline circle is systematic and the fit gives each ball the same weight: a
+    # mean with accurate circles hides it. Thus one such circle or more gives the largest
+    # uncertainty to all the balls.
     ball_sigs = [0.5 * (oa.centre_sigma_px + ob.centre_sigma_px) for oa, ob in obs_pairs]
     ball_sig = float(np.mean(ball_sigs))
     sigmas = [o.centre_sigma_px for pair in obs_pairs for o in pair]

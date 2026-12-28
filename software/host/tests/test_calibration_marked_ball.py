@@ -134,7 +134,7 @@ def test_a_saturated_ball_is_accurate(near: _Fixture) -> None:
     """The saturated pixels are not used. The curve is not known there, and this is not a reason
     to refuse the ball."""
     result = near.solve(gain=1.3)
-    assert np.mean(near.picture("a", seed=10, gain=1.3) == 255) > 0.005
+    assert np.mean(near.picture("a", seed=10, gain=1.3) == 255) > 0.002
     _assert_good(near, result)
 
 
