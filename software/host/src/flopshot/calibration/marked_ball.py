@@ -7,8 +7,10 @@ control is not linear), and a mark, a dimple or a mirror image of the strobe is 
 either. Thus the fit refuses each real ball. This fit has the same sphere and the same camera
 lens, and these differences:
 
+- **The balls of one camera are fitted together.** They have the same strobe, lens and grey
+  curve. A ball alone does not give these well: its error is approximately two times larger.
 - **The grey curve is free.** The grey level is a smooth function of the light: a cubic spline of
-  the logarithm of the light with ``KNOTS`` knots. The fit finds it for each ball. Thus the fit
+  the cube root of the light (``KNOTS``). The fit finds it in the picture. Thus the fit
   does not need the settings of the camera, and the mean of frames with different light is no
   problem.
 - **Marks get no weight.** The pixels that are far from the model (Tukey weight) are not used: a
@@ -17,9 +19,9 @@ lens, and these differences:
 - **The blur of the lens** is a parameter: with a free grey curve, the fit must know where the
   outline is in a blurred edge.
 
-The fit does not tell its true uncertainty: the errors come from the dimples and from the
-differences between the model and a real ball, not from the noise. ``fixture_solver`` states a
-value that was measured on synthetic balls with marks.
+The fit does not tell its full uncertainty: a part of the error comes from the differences between
+the model and a real ball. ``fixture_solver`` calculates the value that it states from
+``centre_sigma_px``, with two numbers from synthetic balls with marks.
 """
 
 from __future__ import annotations
@@ -43,16 +45,18 @@ RING_OUT_PX = 7.0
 SUB = 2
 #: The knots of the grey curve: the light, relative to a surface that faces the strobe.
 KNOTS = np.linspace(0.15, 1.1, 8)
-#: The first curve: ln(grey) = 5.3 + 0.45 l - 0.1 l^2, l = ln(light / 0.5).
+#: The first curve (near that of the real cameras): ln(grey) = 5.3 + 0.45 l - 0.1 l^2, l = ln(light / 0.5).
 _CURVE = (5.3, 0.45, -0.1)
 #: The curve is smooth: the prior of the second differences of the knot values (grey levels, 1
 #: sigma). It is weak, and mostly for the knots below the light of the background.
-CURVE_BEND_DN = 40.0
+CURVE_BEND_DN = 20.0
 #: The scale of the residuals is not below this (grey levels).
 MIN_SCALE_DN = 2.5
 #: The limits of the robust weights, in units of the scale: Huber first, then Tukey.
 HUBER_CUT = 1.5
 TUKEY_CUT = 3.0
+#: The sectors of each ball for its uncertainty (``_sector_sigmas``).
+SECTORS = 16
 ITERATIONS = 40
 CONVERGED_PX = 5e-3
 COST_RTOL = 1e-4
@@ -64,10 +68,13 @@ _START = (0.9, 0.05, 0.0)
 #: The parameters of each ball: the sphere (xc, yc, rc), the background (level, two slopes), the
 #: logarithm of its brightness.
 _N_BALL = 7
+#: The prior of that logarithm (1 sigma): the balls have almost the same brightness.
 GAIN_PRIOR = 0.05
 #: The parameters that move the light on the picture (the order of ``_Window.light``), and the
-#: steps of their numeric derivatives.
+#: steps of their numeric derivatives. The derivatives are calculated again if a parameter moved
+#: by more than ``_RENEW`` steps.
 _GEOMETRY = [_N_SHARED, _N_SHARED + 1, _N_SHARED + 2, 0, 1, 2, 3]
+_RENEW = 5.0
 _STEPS = (2e-2, 2e-2, 2e-2, 2e-2, 2e-2, 2e-2, 5e-3)
 _BLUR_RANGE = (0.3, 4.0)
 _SOFT_RANGE = (0.02, 1.0)
@@ -91,16 +98,15 @@ class MarkedFit:
     explained: float
     #: The grey levels of the model at the knots.
     curve: tuple[float, ...]
-    background_dn: float
     centre_sigma_px: float
     r_sigma_px: float
     iterations: int
 
     @property
     def curve_rise(self) -> float:
-        """The increase of the grey curve from 0.1 x the full light to the full light, relative to
-        the grey level at the full light."""
-        low, full = _curve_basis(np.array([0.1, 1.0]))[0] @ np.array(self.curve)
+        """The increase of the grey curve from 0.35 x the full light to the full light, relative
+        to the grey level at the full light."""
+        low, full = _curve(np.array([0.35, 1.0]), np.array(self.curve))
         return float((full - low) / full) if full > 0.0 else 0.0
 
 
@@ -165,6 +171,17 @@ def _curve_basis(u: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return basis, slope * (inside / (3.0 * root * root))[:, None]
 
 
+def _curve(u: np.ndarray, knots: np.ndarray) -> np.ndarray:
+    """The grey level of the light ``u`` (the same as ``_curve_basis(u)[0] @ knots``)."""
+    c = np.clip(np.cbrt(np.maximum(u, _LIGHT_MIN)), KNOTS[0], KNOTS[-1])
+    h = KNOTS[1] - KNOTS[0]
+    i = np.clip(((c - KNOTS[0]) / h).astype(np.intp), 0, KNOTS.size - 2)
+    b = (c - KNOTS[i]) / h
+    a = 1.0 - b
+    bend = _SPLINE @ knots * (h * h / 6.0)
+    return a * knots[i] + b * knots[i + 1] + (a**3 - a) * bend[i] + (b**3 - b) * bend[i + 1]
+
+
 class _Window:
     """The pixels of the fit and the rays of their samples."""
 
@@ -210,10 +227,13 @@ class _Window:
             np.concatenate([py[self.inner], sy.ravel()]),
         )
 
-    def light(self, p: np.ndarray, ref: float) -> tuple[np.ndarray, np.ndarray]:
+    def light(
+        self, p: np.ndarray, ref: float, cover: np.ndarray | None = None
+    ) -> tuple[np.ndarray, np.ndarray]:
         """The light of the ball in each used pixel, and the part of the pixel that is ball, for
         ``p``: the sphere (3), the position of the light x and y (ball radii), the blur and the
-        soft end of the light. ``ref``: the distance from the light with the light 1."""
+        soft end of the light. ``ref``: the distance from the light with the light 1. ``cover``: the
+        second result, if it is known (it does not depend on the light)."""
         f = self.lens.f
         alpha = math.atan(max(float(p[2]), 1.0) / f)
         sin_a, cos_a = math.sin(alpha), math.cos(alpha)
@@ -232,19 +252,23 @@ class _Window:
         soft = float(p[6])
         lit = 0.5 * (cosine + np.sqrt(cosine * cosine + soft * soft)) * (ref * ref) / d2
         n = self.n_inner
-        cover = np.clip(0.5 + (b[n:] * sin_a - cos_a) / sin_a * f * SUB, 0.0, 1.0)
+        ring = np.clip(0.5 + (b[n:] * sin_a - cos_a) / sin_a * f * SUB, 0.0, 1.0)
+        blur = float(p[5])
+        if cover is None:
+            cover = self._pixels(np.ones(n), ring, blur)
+        return self._pixels(lit[:n], lit[n:] * ring, blur), cover
+
+    def _pixels(self, inside: np.ndarray, ring: np.ndarray, blur: float) -> np.ndarray:
+        """The mean of the samples in each used pixel, with the blur."""
         h, w = self.shape
-        out = []
-        for inside, ring in ((lit[:n], lit[n:] * cover), (np.ones(n), cover)):
-            coarse = np.zeros((h, w), dtype=np.float32)
-            coarse[self.inner] = inside
-            fine = np.repeat(np.repeat(coarse, SUB, axis=0), SUB, axis=1)
-            fine.ravel()[self.at] = ring
-            fine = cv2.GaussianBlur(fine, (0, 0), float(p[5]) * SUB)
-            mean = cv2.resize(fine, (w, h), interpolation=cv2.INTER_AREA)
-            mean[self.inner] = inside
-            out.append(mean[self.used].astype(np.float64))
-        return out[0], out[1]
+        coarse = np.zeros((h, w), dtype=np.float32)
+        coarse[self.inner] = inside
+        fine = np.repeat(np.repeat(coarse, SUB, axis=0), SUB, axis=1)
+        fine.ravel()[self.at] = ring
+        fine = cv2.GaussianBlur(fine, (0, 0), blur * SUB)
+        mean = cv2.resize(fine, (w, h), interpolation=cv2.INTER_AREA)
+        mean[self.inner] = inside
+        return mean[self.used].astype(np.float64)
 
 
 def fit_marked_balls(
@@ -257,9 +281,7 @@ def fit_marked_balls(
 
     ``image``: 2-D grey levels. ``uses``: for each ball, a bool image of the pixels that the fit
     may use. None if the fit is not possible."""
-    wins = [
-        _Window(image, *c, use, camera_model) for c, use in zip(circles, uses, strict=True)
-    ]
+    wins = [_Window(image, *c, use, camera_model) for c, use in zip(circles, uses, strict=True)]
     arounds = [w.rad > w.r + 0.5 * WINDOW_OUT_PX for w in wins]
     if not wins or any(
         w.obs.size < 20 * _N_BALL or int(a.sum()) < 20 for w, a in zip(wins, arounds, strict=True)
@@ -267,7 +289,10 @@ def fit_marked_balls(
         return None
     n = _N_SHARED + _N_BALL * len(wins)
     #: The parameters of each ball: the places in the vector of all the parameters.
-    at = [np.r_[0:_N_SHARED, _N_SHARED + _N_BALL * k : _N_SHARED + _N_BALL * (k + 1)] for k in range(len(wins))]
+    at = [
+        np.r_[0:_N_SHARED, _N_SHARED + _N_BALL * k : _N_SHARED + _N_BALL * (k + 1)]
+        for k in range(len(wins))
+    ]
     ln = 3.0 * np.log(KNOTS) - math.log(0.5)
     first = np.exp(_CURVE[0] + _CURVE[1] * ln + _CURVE[2] * ln * ln)
     grid = np.linspace(KNOTS[0], KNOTS[-1], 200) ** 3
@@ -278,6 +303,8 @@ def fit_marked_balls(
     for w, i, background in zip(wins, at, backgrounds, strict=True):
         p[i[_N_SHARED : _N_SHARED + 3]] = shading.start_sphere(w.lens, w.x, w.y, w.r)
         p[i[_N_SHARED + 3]] = np.interp(background, curve0, grid)
+    light_at = np.r_[0:4, *(i[_N_SHARED : _N_SHARED + 3] for i in at)]
+    light_steps = np.r_[_STEPS[3:], _STEPS[:3] * len(wins)]
     ref = float(np.mean([w.lens.f / w.r for w in wins]))
     prior = np.zeros((n, n))
     bend = np.diff(np.eye(KNOTS.size), n=2, axis=0) * (MIN_SCALE_DN / CURVE_BEND_DN)
@@ -296,7 +323,7 @@ def fit_marked_balls(
 
     def residuals(states: list[_State], q: np.ndarray) -> list[np.ndarray]:
         knots = q[_KNOT0:_N_SHARED]
-        return [w.obs - _curve_basis(s.u)[0] @ knots for w, s in zip(wins, states, strict=True)]
+        return [w.obs - _curve(s.u, knots) for w, s in zip(wins, states, strict=True)]
 
     def weights(res: np.ndarray, tukey: bool) -> np.ndarray:
         a = np.abs(res) / _scale(res)
@@ -308,18 +335,25 @@ def fit_marked_balls(
         fit = sum(float(np.sum(w * r * r)) for w, r in zip(wts, res, strict=True))
         return fit + float(q @ prior @ q)
 
-    def jacobian(k: int, q: np.ndarray, s: _State) -> np.ndarray:
+    def moves(k: int, q: np.ndarray, s: _State) -> np.ndarray:
+        """The numeric derivatives of the light of the pixels by the geometry parameters."""
         w, v = wins[k], q[at[k]]
-        g = v[_N_SHARED:]
+        gain = math.exp(float(v[_N_SHARED + 6]))
+        out = np.empty((w.obs.size, len(_GEOMETRY)))
+        for j, step in enumerate(_STEPS):
+            moved = v[_GEOMETRY].copy()
+            moved[j] += step
+            # The cover changes only with the sphere and with the blur.
+            lit, cover = w.light(moved, ref, None if j < 3 or j == 5 else s.cover)
+            out[:, j] = (gain * (lit + cover * v[4]) + (1.0 - cover) * s.level - s.u) / step
+        return out
+
+    def jacobian(k: int, q: np.ndarray, s: _State, moved: np.ndarray) -> np.ndarray:
+        w, g = wins[k], q[at[k]][_N_SHARED:]
         basis, slope = _curve_basis(s.u)
         rate = slope @ q[_KNOT0:_N_SHARED]
         jac = np.empty((w.obs.size, _N_SHARED + _N_BALL))
-        for j, step in zip(_GEOMETRY, _STEPS, strict=True):
-            moved = v[_GEOMETRY].copy()
-            moved[_GEOMETRY.index(j)] += step
-            lit, cover = w.light(moved, ref)
-            u = math.exp(float(g[6])) * (lit + cover * v[4]) + (1.0 - cover) * s.level
-            jac[:, j] = rate * (u - s.u) / step
+        jac[:, _GEOMETRY] = rate[:, None] * moved
         away = rate * (1.0 - s.cover)
         jac[:, 4] = rate * math.exp(float(g[6])) * s.cover
         jac[:, _KNOT0:_N_SHARED] = basis
@@ -332,15 +366,28 @@ def fit_marked_balls(
     states = [values(k, p) for k in range(len(wins))]
     res = residuals(states, p)
     tukey, lam, count = False, 1e-3, 0
+    moved: list[np.ndarray] = []
+    moved_at = np.full(n, math.inf)
     for count in range(1, ITERATIONS + 1):
         wts = [weights(r, tukey) for r in res]
-        jacs = [jacobian(k, p, s) for k, s in enumerate(states)]
+        # The derivatives of the light change slowly: they are calculated again after a large step.
+        if np.any(np.abs(p - moved_at)[light_at] > _RENEW * light_steps):
+            moved = [moves(k, p, s) for k, s in enumerate(states)]
+            moved_at = p.copy()
+        jacs = [jacobian(k, p, s, m) for k, (s, m) in enumerate(zip(states, moved, strict=True))]
         normal = prior.copy()
         grad = -prior @ p
         for i, jac, w, r in zip(at, jacs, wts, res, strict=True):
             jw = jac * w[:, None]
             normal[np.ix_(i, i)] += jw.T @ jac
             grad[i] += jw.T @ r
+        # A parameter at its limit that the step moves out of the limits stays.
+        probe = p + 1e-9 * np.sign(grad)
+        _limit(probe)
+        held = (probe == p) & (grad != 0.0)
+        normal[held, :] = normal[:, held] = 0.0
+        normal[held, held] = 1.0
+        grad[held] = 0.0
         cost = cost_of(res, wts, p)
         accepted = False
         for _ in range(8):
@@ -370,8 +417,12 @@ def fit_marked_balls(
             if tukey:
                 break
             tukey, lam = True, 1e-3
+    try:
+        sigmas = _sector_sigmas(wins, at, jacs, wts, res, normal)
+    except np.linalg.LinAlgError:
+        return None
     out = []
-    for w, i, r, background, sigma in zip(wins, at, res, backgrounds, _sector_sigmas(wins,at,jacs,wts,res,normal), strict=True):
+    for w, i, r, sigma in zip(wins, at, res, sigmas, strict=True):
         outline = shading.outline_circle(w.lens, p[i[_N_SHARED : _N_SHARED + 3]])
         if outline is None:
             return None
@@ -385,7 +436,6 @@ def fit_marked_balls(
                 scale_dn=scale,
                 explained=float(np.mean(np.abs(r) <= TUKEY_CUT * _scale(r))),
                 curve=tuple(float(v) for v in p[_KNOT0:_N_SHARED]),
-                background_dn=background,
                 centre_sigma_px=float(math.hypot(sigma[0], sigma[1]) / math.sqrt(2.0)),
                 r_sigma_px=float(sigma[2]),
                 iterations=count,
@@ -394,12 +444,34 @@ def fit_marked_balls(
     return out
 
 
-def _sector_sigmas(wins,at,jacs,wts,res,normal):
-    d=[]; n=len(normal); eye=1e-6*np.eye(n)
-    for w,i,jac,wt,r in zip(wins,at,jacs,wts,res):
-        sector=np.floor((np.arctan2(w.v,w.u)+math.pi)/(2*math.pi)*16).astype(int)%16
+def _sector_sigmas(
+    wins: Sequence[_Window],
+    at: Sequence[np.ndarray],
+    jacs: Sequence[np.ndarray],
+    wts: Sequence[np.ndarray],
+    res: Sequence[np.ndarray],
+    normal: np.ndarray,
+) -> list[np.ndarray]:
+    """The standard uncertainty of the sphere (xc, yc, rc) of each ball, from a jackknife: one step
+    of the fit without each of the ``SECTORS`` sectors of each ball.
+
+    The residuals of the pixels are not independent (dimples, compression), thus the covariance of
+    the fit is much too small."""
+    n = normal.shape[0]
+    eye = 1e-6 * np.eye(n)
+    moves = []
+    for win, i, jac, w, r in zip(wins, at, jacs, wts, res, strict=True):
+        turn = (np.arctan2(win.v, win.u) + math.pi) / (2.0 * math.pi)
+        sector = (turn * SECTORS).astype(np.intp) % SECTORS
         for k in np.unique(sector):
-            a=sector==k; H=normal.copy(); jw=jac[a]*wt[a,None]; H[np.ix_(i,i)]-=jw.T@jac[a]; g=np.zeros(n); g[i]-=jw.T@r[a]
-            d.append(np.linalg.solve(H+eye,g))
-    d=np.array(d); s=np.sqrt(((d-d.mean(0))**2).sum(0)*(len(d)-1)/len(d))
-    return [s[i[_N_SHARED:_N_SHARED+3]] for i in at]
+            part = sector == k
+            jw = jac[part] * w[part, None]
+            without = normal + eye
+            without[np.ix_(i, i)] -= jw.T @ jac[part]
+            grad = np.zeros(n)
+            grad[i] = -jw.T @ r[part]
+            moves.append(np.linalg.solve(without, grad))
+    d = np.stack(moves)
+    d -= d.mean(axis=0)
+    sigma = np.sqrt(np.sum(d * d, axis=0) * (len(d) - 1) / len(d))
+    return [sigma[i[_N_SHARED : _N_SHARED + 3]] for i in at]

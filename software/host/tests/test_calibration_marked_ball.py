@@ -1,0 +1,165 @@
+"""The fit for fixture balls with marks (issue #535): rendered balls with marks, a camera that
+compresses the bright grey levels, and JPEG compression. No real picture is used."""
+
+from __future__ import annotations
+
+import math
+
+import cv2
+import numpy as np
+import pytest
+
+from flopshot.analysis import geometry
+from flopshot.analysis.types import BALL_RADIUS_M
+from flopshot.calibration import fixture_solver
+from flopshot.calibration.fixture_solver import FixtureSolveResult, solve_fixture
+from flopshot.calibration.marked_ball import MarkedFit, fit_marked_balls
+from flopshot.synth.arrangement import Arrangement, place, strobe_position
+from flopshot.synth.calibration import synthetic_camera_calibration
+from flopshot.synth.objects import make_fixture, render_calibration_frames
+from flopshot.synth.objects.fixture import DEFAULT_FIXTURE_DEFINITION, FixtureDefinition
+from flopshot.synth.scene import Strobe
+
+FDEF = FixtureDefinition.from_json(DEFAULT_FIXTURE_DEFINITION)
+H, W = 800, 1280
+
+
+class _Fixture:
+    """The rendered matt fixture at one distance: the light and the true circles."""
+
+    def __init__(self, distance_m: float) -> None:
+        self.placement = place(Arrangement(0.25, "toed"), distance_m)
+        self.cameras = synthetic_camera_calibration(self.placement.rig)
+        strobe = Strobe(
+            position_unit_m=strobe_position(self.placement, "enclosure"), e_per_us_at_ref=1200.0
+        )
+        frame = render_calibration_frames(
+            make_fixture(self.placement.geometry, FDEF),
+            self.placement.rig,
+            first_us=1_000_000,
+            frames=1,
+            count=1,
+            width_us=16,
+            seed=None,
+            strobe=strobe,
+        )[0]
+        pos = FDEF.positions_m()
+        centres = np.stack(
+            [self.placement.geometry.fixture_to_unit(pos[n]) for n in FDEF.ball_names]
+        )
+        self.circles = {
+            cam: np.array(
+                geometry.ball_circles(
+                    self.cameras.cameras[cam],
+                    geometry.pose_of(self.cameras, cam, self.cameras.t_unit_cam_b),
+                    centres,
+                    BALL_RADIUS_M,
+                )
+            )
+            for cam in ("a", "b")
+        }
+        top = max(float(np.max(frame.electrons[cam])) for cam in ("a", "b"))
+        self.light = {cam: np.array(frame.electrons[cam], dtype=float) / top for cam in ("a", "b")}
+
+    def picture(self, cam: str, *, seed: int, marks: bool = True) -> np.ndarray:
+        """The picture of a camera whose grey level is not in proportion to the light."""
+        light = self.light[cam].copy()
+        rng = np.random.default_rng(seed)
+        yy, xx = np.mgrid[0:H, 0:W]
+        for x, y, r in self.circles[cam] if marks else ():
+            turn, offset = rng.uniform(0.0, 2.0 * np.pi), rng.uniform(-0.6, 0.6)
+            dx, dy = (xx - x) / r, (yy - y) / r
+            u, v = dx * np.cos(turn) + dy * np.sin(turn), dy * np.cos(turn) - dx * np.sin(turn)
+            mark = (np.abs(u - offset) < 0.05) & (np.abs(v) < 0.6)
+            for a in (0.0, 0.35, 0.7):
+                spot = turn + 2.0 + a
+                mark |= np.hypot(dx - 0.7 * np.cos(spot), dy - 0.7 * np.sin(spot)) < 0.09
+            light[mark & (np.hypot(dx, dy) < 0.97)] *= 0.15
+        light = np.maximum(cv2.GaussianBlur(light + 0.01, (0, 0), 0.9), 0.0)
+        light += np.sqrt(light) * 0.01 * rng.normal(size=light.shape)
+        grey = 245.0 * np.maximum(light, 0.0) ** 0.4
+        frame = np.clip(np.rint(grey), 0, 255).astype(np.uint8)
+        done, data = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
+        assert done
+        return cv2.imdecode(data, cv2.IMREAD_GRAYSCALE)
+
+    def solve(self, *, marks: bool = True) -> FixtureSolveResult:
+        a, b = (
+            [self.picture(cam, seed=seed + k, marks=marks) for k in range(2)]
+            for cam, seed in (("a", 10), ("b", 20))
+        )
+        return solve_fixture(a, b, self.cameras, FDEF, level_reference="spirit_level_adjusted")
+
+
+@pytest.fixture(scope="module")
+def near() -> _Fixture:
+    return _Fixture(0.60)
+
+
+def _assert_good(fixture: _Fixture, result: FixtureSolveResult) -> None:
+    cal = result.calibration
+    assert not {"uncertainty_high", "accuracy_below_target"} & set(cal.reasons)
+    assert cal.status != "fail"
+    errors = []
+    for k, ball in enumerate(result.matched_balls):
+        for cam, obs in (("a", ball.a), ("b", ball.b)):
+            x, y, _ = fixture.circles[cam][k]
+            assert obs.centre_sigma_px < 0.4
+            errors += [(obs.x - x) / obs.centre_sigma_px, (obs.y - y) / obs.centre_sigma_px]
+    assert np.max(np.abs(errors)) < 4.0
+    assert math.sqrt(float(np.mean(np.square(errors)))) < 1.5
+    truth = fixture.placement.geometry.R_unit_fixture
+    for column, sigma in ((0, cal.aim_sigma_deg), (2, cal.level_sigma_deg)):
+        cosine = float(cal.R_unit_fixture[:, column] @ truth[:, column])
+        assert math.degrees(math.acos(min(1.0, cosine))) < 2.5 * sigma
+
+
+@pytest.mark.parametrize("marks", [True, False])
+def test_the_solver_is_accurate_with_a_camera_that_compresses_the_grey_levels(
+    near: _Fixture, marks: bool
+) -> None:
+    """The shading fit refuses each of these balls, also without marks: before, each ball had an
+    outline circle and the result was ``uncertainty_high``."""
+    _assert_good(near, near.solve(marks=marks))
+
+
+@pytest.mark.parametrize("distance_m", [0.50, 0.70])
+def test_the_limits_of_the_distance(distance_m: float) -> None:
+    """At 0.7 m the names were ambiguous with the uncertainty of the outline circles."""
+    fixture = _Fixture(distance_m)
+    _assert_good(fixture, fixture.solve())
+
+
+def _fit(fixture: _Fixture, cam: str, picture: np.ndarray, shift: float) -> list[MarkedFit]:
+    circles = [(x + shift, y - shift, r + shift) for x, y, r in fixture.circles[cam]]
+    uses = [
+        ~fixture_solver._exclude_sector_mask((H, W), x, y, r, math.pi / 2.0, math.radians(60.0))
+        for x, y, r in circles
+    ]
+    fits = fit_marked_balls(picture.astype(np.float64), circles, uses, fixture.cameras.cameras[cam])
+    assert fits is not None
+    return fits
+
+
+@pytest.mark.parametrize("shift", [0.0, 1.5])
+def test_the_error_is_small_from_a_start_that_is_wrong(near: _Fixture, shift: float) -> None:
+    """An outline circle is 1 px to 3 px wrong. The robust fit can stop at a different minimum
+    (up to 0.3 px away), but not at the start."""
+    for fit, (x, y, _) in zip(
+        _fit(near, "a", near.picture("a", seed=3), shift), near.circles["a"], strict=True
+    ):
+        assert math.hypot(fit.x - x, fit.y - y) < 0.5
+        assert fit.explained > 0.8
+
+
+def test_a_flat_disc_has_no_shading() -> None:
+    """The grey curve of a flat disc does not increase to the full light: not a ball."""
+    img = np.full((H, W), 3.0)
+    cv2.circle(img, (500, 400), 45, 180.0, -1)
+    img = cv2.GaussianBlur(img, (0, 0), 0.9)
+    cameras = synthetic_camera_calibration(place(Arrangement(0.25, "toed"), 0.60).rig)
+    use = ~fixture_solver._exclude_sector_mask(
+        (H, W), 500.0, 400.0, 45.5, math.pi / 2.0, math.radians(60.0)
+    )
+    fits = fit_marked_balls(img, [(500.0, 400.0, 45.5)], [use], cameras.cameras["a"])
+    assert fits is None or fits[0].curve_rise < fixture_solver.MARKED_CURVE_RISE_MIN

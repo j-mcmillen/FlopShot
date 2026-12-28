@@ -52,7 +52,7 @@ from flopshot.synth.objects.fixture import (
 if TYPE_CHECKING:
     from flopshot.calibration.presence import fixture_presence as fixture_presence
 
-SOLVER_VERSION = "0.3.0"
+SOLVER_VERSION = "0.4.0"
 FIXTURE_DISTANCE_MIN_M = 0.50
 FIXTURE_DISTANCE_MAX_M = 0.70
 #: Tolerance of the distance check at the two limits (calibration-fixture-spec.md section
@@ -135,14 +135,15 @@ SHADING_RATIO_MAX = 3.5
 #: strobe between the cameras: 4.8 px); wrong ones have 7.1 px or more and 5.6 px or more.
 SHADING_OUTLINE_SHIFT_MAX_PX = 6.5
 SHADING_OUTLINE_SMALLER_MAX_PX = 3.0
-#: Step 6: the fit of balls with marks (``marked_ball``). Its uncertainty is this x the uncertainty
-#: that the fit itself gives, not below the floor (px). The two values come from synthetic balls
-#: with marks and dimples (issue #535): the fit does not see the error of its model.
-MARKED_SIGMA_FACTOR = 5.0
-MARKED_SIGMA_FLOOR_PX = 0.15
+#: Step 6: the fit of balls with marks (``marked_ball``). Its uncertainty (px) is the root of the sum
+#: of the squares of the floor and of this factor x the uncertainty that the fit itself gives. The
+#: two values come from synthetic balls with marks and dimples (issue #535): the fit does not see
+#: the error of its model.
+MARKED_SIGMA_FACTOR = 3.5
+MARKED_SIGMA_FLOOR_PX = 0.12
 #: Step 6: the limits of that fit: the scale of its residuals (grey levels), the part of the
-#: pixels that it explains, and the increase of its grey curve from 0.1 x the full light to the
-#: full light, relative to the grey level at the full light (a flat disc has no increase).
+#: pixels that it explains, and the increase of its grey curve from 0.35 x the full light to the
+#: full light, relative to the grey level at the full light (a flat disc has almost none).
 MARKED_SCALE_MAX_DN = 8.0
 MARKED_EXPLAINED_MIN = 0.70
 MARKED_CURVE_RISE_MIN = 0.15
@@ -653,8 +654,8 @@ def _marked_circles(
             reg,
             region_contrast(mean_u8, reg, search),
             (fit.x, fit.y, fit.r),
-            max(MARKED_SIGMA_FLOOR_PX, MARKED_SIGMA_FACTOR * fit.centre_sigma_px),
-            max(MARKED_SIGMA_FLOOR_PX, MARKED_SIGMA_FACTOR * fit.r_sigma_px),
+            math.hypot(MARKED_SIGMA_FLOOR_PX, MARKED_SIGMA_FACTOR * fit.centre_sigma_px),
+            math.hypot(MARKED_SIGMA_FLOOR_PX, MARKED_SIGMA_FACTOR * fit.r_sigma_px),
             start.arc_deg,
             fit.explained,
         )
@@ -698,6 +699,9 @@ def _fit_outline(
         math.exp(-fit.rms_px),
     )
     if fit.rms_px > OUTLINE_RMS_MAX_PX:
+        h, w = mean_f.shape
+        if not (fit.r <= fit.x <= w - 1 - fit.r and fit.r <= fit.y <= h - 1 - fit.r):
+            return None
         marked = _marked_circles(
             cam,
             mean_f,

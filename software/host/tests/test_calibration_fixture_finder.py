@@ -127,9 +127,18 @@ def test_a_bar_with_round_holes_is_not_a_ball() -> None:
     _assert_balls(_find(_expose(img)), [(500.3, 400.6, 47.0)])
 
 
-def test_the_solver_finds_the_marked_fixture_and_states_the_outline_uncertainty() -> None:
-    """The full solver on marked balls in the two cameras: the names and the pose are correct, and
-    the result says that the outline is not accurate enough for the aim and the level."""
+def _no_marked_fit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The balls keep their outline circles, as if the fit for balls with marks refused them."""
+    monkeypatch.setattr(fixture_solver, "fit_marked_balls", lambda *args: None)
+
+
+def test_the_solver_finds_the_marked_fixture_and_states_the_outline_uncertainty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The full solver with only the outline circles of marked balls: the names and the pose are
+    correct, and the result says that the outline is not accurate enough for the aim and the
+    level."""
+    _no_marked_fit(monkeypatch)
     fdef = FixtureDefinition.from_json(DEFAULT_FIXTURE_DEFINITION)
     positions = fdef.positions_m()
     centres = np.stack([PLACEMENT.geometry.fixture_to_unit(positions[n]) for n in fdef.ball_names])
@@ -261,9 +270,11 @@ def test_a_mark_does_not_give_a_small_shading_circle_inside_the_ball(
 
 def test_a_mixed_fixture_states_the_uncertainty_of_its_outline_circles(
     matt_fixture: tuple[dict[str, np.ndarray], dict[str, np.ndarray]],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Three marked balls have an outline circle and five balls have an accurate shading circle.
     The true level error is above its fail limit. The mean of the ball uncertainties hid it."""
+    _no_marked_fit(monkeypatch)
     electrons, circles = matt_fixture
     on = {"a": (1, 2, 3), "b": ()}
     frames = {

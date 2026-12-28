@@ -42,7 +42,8 @@ Rules:
 
 ### Fixed
 
-- The session calibration finds the real balls of the calibration fixture: balls with a drawn line or a logo, and balls with a lit object behind them. The centre of such a ball has a larger uncertainty. If one ball or more in the two pictures is of this type, the result ends with `uncertainty_high`, until the error of these centres is smaller or measured (#530).
+- The session calibration finds the real balls of the calibration fixture: balls with a drawn line or a logo, and balls with a lit object behind them (#530).
+- The session calibration can end with `ok` with the real balls of the fixture. A new fit gives an accurate centre for balls with marks, and for a camera that compresses the bright grey levels. Before, each such calibration ended with `uncertainty_high`. The true error on real balls is not measured until a camera calibration exists (#535).
 
 ### Removed
 
