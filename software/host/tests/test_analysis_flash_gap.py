@@ -12,7 +12,7 @@ from typing import Any
 import associate_rig as rig
 import numpy as np
 import pytest
-from stream_split import FlashPictures, StillBall, split_record
+from stream_split import FlashPictures, split_record
 
 from flopshot.analysis import analyse_record, record_input
 from flopshot.analysis import frames as fr
