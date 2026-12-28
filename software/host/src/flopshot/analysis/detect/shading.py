@@ -56,10 +56,11 @@ image alone), is ``fit_ratio``. On ``flopshot.synth`` frames it is 0.6 to 1.0 (u
 a marked ball). A light law that the model does not have gives more: 6 to 9 for a Minnaert
 law with k = 0.7, 1.4 to 3.5 for k = 1.3.
 
-A noise estimate at its floor (issue #513, ``limit_noise_dn``): the compression of a camera (MJPG)
-removes the fine noise that ``pixel_noise_dn`` measures, thus the estimate is at the rounding
-(``QUANTISATION_DN``) and ``fit_ratio`` refused each real ball. Then, and only then, ``noise_dn``
-is ``GREY_NOISE_FRACTION`` x the median grey level inside the ball, and ``noise_replaced`` is
+A noise estimate that is too small (issue #513, ``limit_noise_dn``): the compression of a camera
+(MJPG) removes the fine noise that ``pixel_noise_dn`` measures, thus the estimate is at the rounding
+(``QUANTISATION_DN``) or one step above it, and ``fit_ratio`` refused each real ball. If the
+estimate is ``REPLACED_NOISE_MAX_DN`` or less and below ``GREY_NOISE_FRACTION`` x the median grey
+level inside the ball, ``noise_dn`` is that part of the grey level, and ``noise_replaced`` is
 true. The ratio then does not show an error of the grey curve of the camera, thus classic.py
 (step 7) does not give an uncertainty below ``EDGE_BIAS_FRACTION`` x ``r`` for such a circle.
 
@@ -79,7 +80,7 @@ module (a test makes sure of it):
 - ``shade_samples`` and ``shade_samples_chunk`` (``ShadeWork``, ``SHADE_CHUNK``): the light of
   the samples and its derivatives.
 - ``huber_weights``: the robust weights; ``pixel_noise_dn``: the pixel noise of the image, and
-  ``limit_noise_dn``: the noise for the fit ratio (an estimate at its floor is replaced);
+  ``limit_noise_dn``: the noise for the fit ratio (an estimate that is too small is replaced);
   ``use_pixels`` (``UseWindow``): the pixels that a fit may use.
 
 The model is a first value. It fits the synthetic renderer (Lambert light from one point
@@ -149,12 +150,18 @@ NOISE_MIN_PIXELS = 30
 _MEDIAN_ABS_NORMAL = 0.6745
 #: The smallest pixel noise (grey levels): the rounding to whole grey levels, 1 / sqrt(12).
 QUANTISATION_DN = 1.0 / math.sqrt(12.0)
-#: The noise for the fit ratio if the estimate is at its floor (``QUANTISATION_DN``), relative to
-#: the median grey level inside the ball (``limit_noise_dn``, issue #513). The value comes from 357
-#: real frames of one room and one pair of cameras (MJPG, 27 December 2026; a reading by eye of
-#: 284 ball images): without it 78 images are found, with 0.02 177, and no false ball. The margin is
-#: thin: 0.025 gave 2 false balls. Measure again before a change (vision-design.md section 7.3).
+#: The noise for the fit ratio if the estimate is too small, relative to the median grey level
+#: inside the ball (``limit_noise_dn``, issue #513). The value comes from 357 real frames of one
+#: room and one pair of cameras (MJPG, 27 December 2026; a reading by eye of 284 ball images):
+#: without it 78 images are found, with 0.02 178, and no false ball. The margin is thin: 0.025 gave
+#: 2 false balls (with the rule also in step 12). Measure again before a change (vision-design.md
+#: section 7.3).
 GREY_NOISE_FRACTION = 0.02
+#: The largest estimate that ``limit_noise_dn`` replaces (grey levels). The estimate moves in steps:
+#: the response of the kernel to whole grey levels is a whole number, and its median 0 or 1 gives
+#: the floor 0.289, 2 gives 0.494 and 3 gives 0.741. The images of one ball at rest have a median
+#: of 1 and of 2, thus the switch is above the step 0.494 and not at the floor.
+REPLACED_NOISE_MAX_DN = 0.5
 
 
 @dataclass(frozen=True, slots=True)
@@ -186,7 +193,7 @@ class ShadedCircle:
     #: replacement if ``noise_replaced``. The model fits if ``robust_dn`` is near this value
     #: (``fit_ratio``).
     noise_dn: float = math.nan
-    #: True if the noise estimate was at its floor and ``noise_dn`` is the part
+    #: True if the noise estimate was too small and ``noise_dn`` is the part
     #: ``GREY_NOISE_FRACTION`` of the grey level of the ball (``limit_noise_dn``). The uncertainty
     #: of the fit is then too small for a camera whose grey curve is not linear.
     noise_replaced: bool = False
@@ -1189,7 +1196,7 @@ def refine_circle(
     (``UseWindow``; None: all). ``background``: the first value of ``B`` (None: the median of
     the window outside the circle). ``camera_model``: the lens of the camera
     (None, or a lens of a different image size: the nominal lens). ``grey_noise``: replace a
-    noise estimate at its floor (``limit_noise_dn``); a caller that sets it must not state an
+    noise estimate that is too small (``limit_noise_dn``); a caller that sets it must not state an
     uncertainty from the fit alone if ``noise_replaced`` is true. Gives ``None`` if the
     window has too few pixels or the normal equations are singular.
     """
@@ -1387,15 +1394,17 @@ def refine_circle(
 
 def limit_noise_dn(noise: float, grey: float) -> tuple[float, bool]:
     """The noise (grey levels) for the fit ratio, and true if it is not the estimate ``noise`` of
-    ``pixel_noise_dn``. An estimate at its floor tells only that the image has no fine noise (the
-    compression of the camera removes it), not that the model must fit to the rounding: then
-    the noise is ``GREY_NOISE_FRACTION`` x ``grey`` (the median grey level inside the ball), if
-    this is more. An estimate above the floor, or one that is not known, does not change.
+    ``pixel_noise_dn``. An estimate of ``REPLACED_NOISE_MAX_DN`` or less tells only that the image
+    has no fine noise (the compression of the camera removes it), not that the model must fit to
+    the rounding: then the noise is ``GREY_NOISE_FRACTION`` x ``grey`` (the median grey level
+    inside the ball), if this is more. A larger estimate, or one that is not known, does not
+    change.
 
     It is not a part of ``pixel_noise_dn``: ``clublight.sphere_pixels`` uses that value for the
-    limit of a pixel."""
+    limit of a pixel. The fit of a chain of spheres (``overlap``, step 12) does not use it: with a
+    larger noise, a chain of spheres fits a smooth long object (a trouser leg)."""
     replacement = GREY_NOISE_FRACTION * grey
-    if noise <= QUANTISATION_DN < replacement:
+    if noise <= REPLACED_NOISE_MAX_DN and noise < replacement:
         return replacement, True
     return noise, False
 
