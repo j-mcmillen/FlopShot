@@ -178,8 +178,10 @@ def predicted_us(head: Mapping[str, Any]) -> int | None:
     impact = head.get("impact_pred_us")
     if impact is None and club_predicts(s):
         at = trigger + int(s["ball_predict_us"])
-    elif impact is not None and s["ball_predict_us"] and impact <= deadline:
-        at = int(impact)
+    elif impact is not None and s["ball_predict_us"]:
+        at = int(impact) + int(s.get("impact_margin_us", 0))
+        if at > deadline:
+            return None
     else:
         return None
     if club_auto_applies(s):  # no predicted start before the end of the wait for the speed
@@ -586,13 +588,14 @@ def _club_plan(
         if auto.row is not None and auto.impact_us is not None:
             period = auto.row[3]
             first = max(auto.impact_us - count * period, earliest)
-            use = s["ball_predict_us"] and auto.impact_us <= deadline
-            predicted = auto.impact_us if use else None
+            start = auto.impact_us + int(s["impact_margin_us"])  # not for the club flashes
+            predicted = start if s["ball_predict_us"] and start <= deadline else None
     if edge is not None and edge > (deadline if predicted is None else predicted):
         edge = None
     end = predicted if edge is None else edge
     times = (first + k * period for k in range(count))
-    club = tuple(t for t in times if t <= deadline and (end is None or t < end))
+    ends = [t for t in (end, auto.impact_us) if t is not None]
+    club = tuple(t for t in times if t <= deadline and all(t < e for e in ends))
     if run.club_budget is not None:
         club = club[: run.club_budget]
     if end is None:

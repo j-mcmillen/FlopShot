@@ -116,10 +116,10 @@ static void process_block(int64_t t_read)
     radar_det_result_t res;
     int64_t t_step = esp_timer_get_time();
     radar_run_step(&s_run, b->q, b->i, RADAR_BLOCK_FRAMES, blanked, &res);
-    int64_t step_us = esp_timer_get_time() - t_step;
-    bool det = res.detected;
     float mps;
     bool speed_end = radar_measure_block(&s_meas, &s_run, started, lost, blanked, &mps);   /* 0.13.0 */
+    int64_t step_us = esp_timer_get_time() - t_step;   /* 0.13.0: with the measurement of the club speed */
+    bool det = res.detected;
 
     /* The block goes to the readers of the ring with its detector value, thus after the step. */
     b->det = res.value;

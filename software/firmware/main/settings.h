@@ -72,6 +72,9 @@ typedef struct {
      * speed gives the times of the club flashes and of the ball flashes (club_logic.h). It changes only in IDLE, as the
      * club flash settings. 0: the behaviour of 0.12.0. */
     uint32_t club_auto;
+    /* 0.13.0: from the predicted time of the impact to the predicted start of the ball flashes. Only with a time that the
+     * club speed gave: ball_predict_us has no margin. It changes only in IDLE. */
+    uint32_t impact_margin_us;
 } settings_t;
 
 /* Upper limits of radar_pre_ms and radar_post_ms in the settings table. radar.h asserts that the radar window
@@ -121,8 +124,8 @@ void settings_ranges_json(jsonw_t *w);
  * DUMP_IGNORED_MAX is 24 (was 28), for the same reason.
  * 0.12.0: 1060 (was 935) for the four club flash settings, and 1085 (was 960) for their ranges. LINK_LINE_MAX is
  * 5000 (was 4000), so DUMP_IGNORED_MAX does not change.
- * 0.13.0: 1085 (was 1060) for club_auto, and 1105 (was 1085) for its range. */
-#define SETTINGS_JSON_MAX         1085u
+ * 0.13.0: 1115 (was 1060) for club_auto and impact_margin_us, and 1105 (was 1085) for their ranges. */
+#define SETTINGS_JSON_MAX         1115u
 #define SETTINGS_RANGES_JSON_MAX  1105u
 
 /*
@@ -135,7 +138,8 @@ const char *settings_check_when(const char *name, bool seq_idle, bool strobe_arm
 
 /* 0.11.0: true if 'name' is one of the six settings of the radar detector (radar_detector to radar_track_hz). */
 bool settings_is_radar_detector(const char *name);
-/* 0.12.0: true if 'name' is one of the club flash settings (club_flash_count to ball_predict_us, 0.13.0: club_auto). */
+/* 0.12.0: true if 'name' is one of the club flash settings (club_flash_count to ball_predict_us, 0.13.0: also
+ * club_auto and impact_margin_us). */
 bool settings_is_club(const char *name);
 
 /* Run-time store. */

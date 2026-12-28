@@ -1237,7 +1237,7 @@ With `mic_enable` 0, no edge can come. The predicted ball flashes then come in e
 
 Set `mic_wait_ms` before you use the club flashes. Its default (50 ms) is shorter than most of the measured times to the impact. 150 ms contains all of them. With the default, the predicted time (62 ms) is later than `mic_wait_ms`, so the shot also has no predicted ball flashes. Set `radar_post_ms` to 200 ms, so that the radar window contains the impact.
 
-The answer to `set club_flash_count` and to `set mic_wait_ms` has one more line if `mic_wait_ms` ends before the end of the last club flash (`club_delay_us` + (count - 1) x `club_flash_period_us` + `flash_width_us`) and step 6 does not apply: `Warning: mic_wait_ms is shorter than the club flashes. With no microphone edge in this time, a shot has no ball flash.` The `set` is accepted (`ok` `true`). The other settings do not give this line. No line does not tell that the wait is long enough for the impact: 4 club flashes end 45 ms after the detection, before the default wait ends.
+The answer to `set club_flash_count` and to `set mic_wait_ms` has one more line if `mic_wait_ms` ends before the end of the last club flash (`club_delay_us` + (count - 1) x `club_flash_period_us` + `flash_width_us`) and step 6 does not apply: `Warning: mic_wait_ms is shorter than the club flashes. With no microphone edge in this time, a shot has no ball flash.` The `set` is accepted (`ok` `true`). The other settings do not give this line (from version 9, the settings of section 14.1 and `radar_detector` also give it). No line does not tell that the wait is long enough for the impact: 4 club flashes end 45 ms after the detection, before the default wait ends.
 
 Two limits:
 
@@ -1297,20 +1297,21 @@ This is a decision of the build agent. The owner has not confirmed it.
 The radar measures the speed of the club after the detection, and the firmware uses it to set the times of the flashes of the shot. Version 9 keeps everything of version 8. The changes are:
 
 - `hello`: `fw` `"0.13.0"`, `proto` `9`.
-- One setting, `club_auto` (section 14.1). With its default 0, a shot is the same as a shot of version 8, but the record has the two new fields.
+- Two settings, `club_auto` and `impact_margin_us` (section 14.1). With `club_auto` 0 (the default), a shot is the same as a shot of version 8, but the record has the two new fields.
 - Two fields at the end of the `shot` record (section 14.3).
 
 No command is new. The strobe rules do not change.
 
-### 14.1 The setting club_auto
+### 14.1 The settings club_auto and impact_margin_us
 
 | Name | Default | Range | Unit | Function |
 | --- | --- | --- | --- | --- |
 | `club_auto` | 0 | 0 or 1 | - | 1: in a shot that the radar started with detector v1 (`radar_detector` 1), the club speed gives the times of the flashes. 0: the settings give all the times. |
+| `impact_margin_us` | 0 | 0 to 50000 | us | With `club_auto` 1 and a predicted time of the impact: the time from the predicted impact to the start of the ball flashes, if no microphone edge came (section 14.2, step 8). |
 
-- It changes only in IDLE, with the same refusal and the same wait as the club flash settings (section 13.1). It applies from the next arm.
-- With `radar_detector` 0, `club_auto` has no effect.
-- The answer to `set club_auto`, `set club_flash_count` and `set mic_wait_ms` has one more line if `club_auto` is 1 with detector v1 and `mic_wait_ms` is less than 140: `Warning: mic_wait_ms is less than 140. With club_auto 1, the impact of a slow swing can come later than mic_wait_ms, and the shot then has no ball flash.` The `set` is accepted. The slowest speed that the radar can give (5.24 m/s) has its predicted impact 136 ms after the detection.
+- The two settings change only in IDLE, with the same refusal and the same wait as the club flash settings (section 13.1). They apply from the next arm.
+- With `radar_detector` 0, `club_auto` has no effect. With `club_auto` 0, `impact_margin_us` has no effect.
+- The answer to `set club_auto`, `set impact_margin_us`, `set radar_detector`, `set club_flash_count` and `set mic_wait_ms` has one more line if `club_auto` is 1 with detector v1 and `mic_wait_ms` is less than 140 ms plus `impact_margin_us`: `Warning: mic_wait_ms is less than 140 ms plus impact_margin_us. With club_auto 1, the impact of a slow swing or the predicted start can come later than mic_wait_ms, and the shot then has no ball flash.` The `set` is accepted. The slowest speed that the radar can give (5.24 m/s) has its predicted impact 136 ms after the detection. If this condition is not true, the condition of the warning of section 13.1 applies to these five settings.
 
 ### 14.2 The sequence of the shot
 
@@ -1328,10 +1329,10 @@ The rules of section 13.1 apply, with these changes:
 | 25 m/s or more | 14.7 m/s or more | 8, 1750 us apart | 1750 us |
 
 5. `flash_count` is the largest number of ball flashes: the table can give fewer, never more. `club_flash_count` is the largest number of club flashes, and `flash_width_us` is the width of all flashes. If a row does not obey the rules R3 and R4 with these settings, step 9 applies.
-6. The last club flash is planned one period before the predicted time: the first one comes `club_flash_count` periods before it. If that time is in the past, the club flashes start immediately, and only the flashes before the predicted time come.
-7. The first microphone edge still has priority: it stops the club flashes and starts the ball flashes, with the count and the period of the table.
-8. If no edge came until the predicted time, the ball flashes start then (`ball_start` `"predicted"`). The predicted time replaces the value of `ball_predict_us`, but `ball_predict_us` 0 still switches this start off. If the predicted time is later than `mic_wait_ms`, there is no predicted start.
-9. **No value.** If the radar gives no speed, or the speed has no valid predicted time (faster than 29.4 m/s on the radar), the settings `club_delay_us`, `club_flash_period_us`, `flash_count`, `flash_period_us` and `ball_predict_us` give all the times, as in version 8 but not before the speed is known. `impact_pred_us` is then `null`.
+6. The last club flash is planned one period before the predicted time: the first one comes `club_flash_count` periods before it. If that time is in the past, the club flashes start immediately, and only the flashes before the predicted time come. `impact_margin_us` does not change this schedule: no club flash comes at or after the predicted time of the impact, also if the ball flashes start later.
+7. A microphone edge that comes at or before the predicted start of step 8 stops the club flashes and starts the ball flashes, with the count and the period of the table. If step 8 gives no predicted start, this applies until `mic_wait_ms`. **An edge after the predicted start does not change the flashes**: the ball flashes started before it. The record has its time, as in section 13.1.
+8. If no edge came until the predicted time of the impact plus `impact_margin_us`, the ball flashes start then (`ball_start` `"predicted"`). This start replaces the value of `ball_predict_us`, but `ball_predict_us` 0 still switches it off. If this start (with the margin) is later than `mic_wait_ms`, there is no predicted start: a shot with no edge until `mic_wait_ms` then has no ball flash. This is the same rule as for a `ball_predict_us` later than `mic_wait_ms` (section 13.1).
+9. **No value.** If the radar gives no speed, or the speed has no valid predicted time (faster than 29.4 m/s on the radar), the settings `club_delay_us`, `club_flash_period_us`, `flash_count`, `flash_period_us` and `ball_predict_us` give all the times, as in version 8 but not before the speed is known. `impact_margin_us` is not used. `impact_pred_us` is then `null`.
 10. If the radar gives no answer (for example after a stop of its clocks), the wait ends 40 ms after the detection, and step 9 applies.
 11. With `club_flash_count` 0 and `club_auto` 1, the shot has no club flash, but it still waits for the edge or the predicted time before the ball flashes.
 
@@ -1344,12 +1345,12 @@ The `shot` record has two new fields after `ball_start`:
 | Field | Unit | Meaning |
 | --- | --- | --- |
 | `club_speed_mps` | m/s | The club speed that the radar measured, with 2 decimals. It is the speed along the line of sight, without the factor 1.7: not the club speed at the impact. `null`: no value, an edge or a `stop` before the speed was known, `club_auto` 0, detector v0, or a start from the microphone or `trig`. |
-| `impact_pred_us` | us | The predicted time of the impact, a time of the controller as `radar_us`. **A number tells that the club speed gave the times of the flashes. `null` tells that the settings gave them.** |
+| `impact_pred_us` | us | The predicted time of the impact, without `impact_margin_us`, a time of the controller as `radar_us`. **A number tells that the club speed gave the times of the flashes. `null` tells that the settings gave them.** |
 
 - `flash` has the count and the period of the ball flashes that the firmware used: with a number in `impact_pred_us`, the values of the table. `settings` always has the settings.
 - The period of the club flashes is not a field. `club_flash_us` has the times.
 - A list for `club_speed_mps` and `impact_pred_us`: a number and a number (the speed gave the times), a number and `null` (the speed has no valid predicted time), `null` and `null` (no speed).
-- Worst line with the line end (host test): `shot` 4536 characters. The list `ignored` of the `dump` record keeps its maximum of 24 entries.
+- Worst line with the line end (host test): `shot` 4566 characters. The list `ignored` of the `dump` record keeps its maximum of 24 entries.
 
 ### 14.4 Old firmware and old apps
 
@@ -1360,5 +1361,8 @@ The `shot` record has two new fields after `ball_start`:
 
 - Nobody ran `club_auto` on hardware. The time at which the speed is known on the controller is not measured.
 - The factor 1.7, the table and the model of the impact time are first values. The model comes from 19 short swings of one person (radar test bench, section 10.2).
+- **With `impact_margin_us` 0, the predicted start frequently comes before the microphone edge.** This occurs in 12 of the 19 recorded hits (radar test bench, section 10.2; calculated, not run). With the row 7 x 4400 us, those 12 shots would have 1 to 3 ball flashes before the edge. The fast row (8 x 1750 us, 12.25 ms long) is more sensitive: with the largest error of the 19 hits (10.7 ms too early), 7 of the 8 flashes would come before the edge. No fast swing was measured.
+- **The value of `impact_margin_us` is a decision of the owner after bench tests.** With 11000, no predicted start of the 19 hits comes before the edge. With 5000, 5 of them do. Each millisecond of the margin also moves the ball flashes 1 ms later in a shot with no edge.
+- **A step at 29.4 m/s on the radar.** Immediately below this speed the predicted time is 30 ms after the detection. At or above it there is no predicted time, and the settings apply: with no edge, the ball flashes start at `ball_predict_us`. With its default (62 ms), this is approximately 32 ms later. The club flashes of the settings can then come after the impact. With a microphone edge, the edge starts the ball flashes in the two cases.
 - The period of 8500 us needs 59.5 ms for 8 flashes. The app calculates its exposure rule from the settings (`flash_count` x `flash_period_us`). It does not know the values of the table.
 - The simulated controller does not measure a speed. Its attribute `club_speed_mps` gives it (12.7 m/s, or `None` for no value), and it is known 31 ms after the detection.

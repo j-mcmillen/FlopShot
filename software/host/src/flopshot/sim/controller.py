@@ -64,10 +64,10 @@ detection, as on the bench: with the default ``mic_wait_ms`` (50) it comes too l
 ``club_mic_delay_us`` changes this time; None: a shot with no microphone edge. The flag
 ``flashes_in_exposure`` is ``null`` with ``camera_sync`` ``delay``.
 
-Protocol 9 (firmware 0.13.0, issue #286, controller link section 14) adds ``club_auto`` (default 0)
-and the fields ``club_speed_mps`` and ``impact_pred_us`` of the ``shot`` record. The simulator does
-not measure a speed: the attribute ``club_speed_mps`` gives it (None: no value), and it is known
-``records.SPEED_KNOWN_US`` after the detection.
+Protocol 9 (firmware 0.13.0, issue #286, controller link section 14) adds ``club_auto`` and
+``impact_margin_us`` (default 0) and the fields ``club_speed_mps`` and ``impact_pred_us`` of the
+``shot`` record. The simulator does not measure a speed: the attribute ``club_speed_mps`` gives it
+(None: no value), and it is known ``records.SPEED_KNOWN_US`` after the detection.
 
 The test methods (``inject_shot``, ``inject_swing``, ``inject_fault``, ``restart``,
 ``test_ready``), the hooks ``on_camera_trigger``, ``on_watch_frame``, ``on_cal_frame``,
@@ -1538,7 +1538,7 @@ class SimController:
         elif args[0] in cfg.CAL_NAMES:
             applies = SET_APPLIES_CAL
         text = f"{self._setting_line(args[0])}\n{applies}"
-        if args[0] in ("club_flash_count", "mic_wait_ms", "club_auto"):
+        if args[0] in cfg.CLUB_WARN_NAMES[: None if self.proto >= 9 else 2]:
             warning = cfg.club_wait_warning(self.settings)
             text += f"\n{warning}" if warning else ""
         return _Result(True, text)

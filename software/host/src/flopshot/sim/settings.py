@@ -14,7 +14,8 @@ settings of protocol 4. Protocol 6 (firmware 0.8.0, issue #132, section 11) adds
 settings of the calibration flashes (``CAL_SPECS``). Firmware 0.11.0 (protocol 7, issue #413,
 section 12.4) adds the six settings of the radar club detector (``RADAR_SPECS``). Protocol 8
 (firmware 0.12.0, issue #504, section 13.1) adds the four club flash settings (``CLUB_SPECS``).
-Protocol 9 (firmware 0.13.0, issue #286, section 14.1) adds ``club_auto`` (``AUTO_SPECS``).
+Protocol 9 (firmware 0.13.0, issue #286, section 14.1) adds ``club_auto`` and
+``impact_margin_us`` (``AUTO_SPECS``).
 """
 
 from __future__ import annotations
@@ -52,8 +53,9 @@ CLUB_SHORT_WAIT = (
 #: club_logic.h ``CLUB_AUTO_WAIT_MS`` and ``CLUB_TEXT_AUTO_WAIT`` (protocol 9).
 CLUB_AUTO_WAIT_MS = 140
 CLUB_AUTO_WAIT = (
-    "Warning: mic_wait_ms is less than 140. With club_auto 1, the impact of a slow swing can come "
-    "later than mic_wait_ms, and the shot then has no ball flash."
+    "Warning: mic_wait_ms is less than 140 ms plus impact_margin_us. With club_auto 1, the impact "
+    "of a slow swing or the predicted start can come later than mic_wait_ms, and the shot then has "
+    "no ball flash."
 )
 BAD_LENGTH = (
     "The sequence is longer than 500 ms: (count - 1) x period + width must be 500000 us or less."
@@ -400,8 +402,25 @@ AUTO_SPECS: tuple[SettingSpec, ...] = (
         (0, 1),
         help="1: the club speed gives the times of the flashes after a radar start (detector v1)",
     ),
+    SettingSpec(
+        "impact_margin_us",
+        0,
+        int,
+        (0, 50_000),
+        unit="us",
+        help="with club_auto 1: predicted impact to the ball flashes if no microphone edge came",
+    ),
 )
 CLUB_NAMES = frozenset(s.name for s in CLUB_SPECS + AUTO_SPECS)
+#: The settings with the warning of ``club_wait_warning`` (settings.c ``cmd_set``). Before
+#: protocol 9 only the first two.
+CLUB_WARN_NAMES = (
+    "club_flash_count",
+    "mic_wait_ms",
+    "club_auto",
+    "impact_margin_us",
+    "radar_detector",
+)
 #: The smallest speed band (settings.h ``RADAR_BAND_MIN_HZ``).
 MIN_BAND_HZ = 200
 #: The latest protocol version (``controller.PROTO``).
@@ -483,10 +502,12 @@ def club_applies(settings: Mapping[str, Any]) -> bool:
 
 
 def club_wait_warning(settings: Mapping[str, Any]) -> str | None:
-    """The warning of ``set club_flash_count``, ``set mic_wait_ms`` and ``set club_auto``
-    (``club_wait_warning`` in club_logic.c)."""
-    if club_auto_applies(settings) and settings["mic_wait_ms"] < CLUB_AUTO_WAIT_MS:
-        return CLUB_AUTO_WAIT
+    """The warning of ``set`` for the settings ``CLUB_WARN_NAMES`` (``club_wait_warning`` in
+    club_logic.c)."""
+    if club_auto_applies(settings):
+        limit_us = CLUB_AUTO_WAIT_MS * 1000 + settings["impact_margin_us"]
+        if settings["mic_wait_ms"] * 1000 < limit_us:
+            return CLUB_AUTO_WAIT
     count = settings.get("club_flash_count", 0)
     if not count or club_predicts(settings):
         return None

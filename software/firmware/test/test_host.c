@@ -521,7 +521,7 @@ static void test_settings(void)
                      "\"cal_flash_period_us\":1500,\"radar_detector\":1,\"radar_min_hz\":1500,"
                      "\"radar_max_hz\":10000,\"radar_dir_ratio\":2.0,\"radar_direction\":-1,\"radar_track_hz\":0,"
                      "\"club_flash_count\":0,\"club_flash_period_us\":5000,\"club_delay_us\":30000,"
-                     "\"ball_predict_us\":62000,\"club_auto\":0}");
+                     "\"ball_predict_us\":62000,\"club_auto\":0,\"impact_margin_us\":0}");
     jsonw_init(&w, s_buf, sizeof(s_buf));
     settings_ranges_json(&w);
     CHECK(strstr(s_buf, "\"flash_count\":[1,16]") != NULL);
@@ -535,7 +535,8 @@ static void test_settings(void)
     CHECK(strstr(s_buf, "\"radar_detector\":[0,1],\"radar_min_hz\":[200,5000],\"radar_max_hz\":[1000,23800],"
                         "\"radar_dir_ratio\":[0.0,100.0],\"radar_direction\":[-1,1],\"radar_track_hz\":[0,10000],"
                         "\"club_flash_count\":[0,16],\"club_flash_period_us\":[421,100000],\"club_delay_us\":[0,200000],"
-                        "\"ball_predict_us\":[0,500000],\"club_auto\":[0,1]}") != NULL);   /* 0.13.0 */
+                        "\"ball_predict_us\":[0,500000],\"club_auto\":[0,1],"
+                        "\"impact_margin_us\":[0,50000]}") != NULL);   /* 0.13.0 */
     /* The ranges of radar_pre_ms and radar_post_ms are RADAR_PRE_MS_MAX and RADAR_POST_MS_MAX (radar.h asserts
      * them against the window buffer). */
     char range[64];
@@ -3686,13 +3687,13 @@ static void test_shot_budget_model(void)
 static void test_club_settings(void)
 {
     static const char *const names[] = { "club_flash_count", "club_flash_period_us", "club_delay_us",
-                                         "ball_predict_us", "club_auto" };
+                                         "ball_predict_us", "club_auto", "impact_margin_us" };
     settings_t s;
     settings_defaults(&s);
     CHECK(s.club_flash_count == 0 && s.club_flash_period_us == 5000 && s.club_delay_us == 30000 &&
-          s.ball_predict_us == 62000 && s.club_auto == 0);
+          s.ball_predict_us == 62000 && s.club_auto == 0 && s.impact_margin_us == 0);
     CHECK(settings_check(&s) == NULL);
-    for (int k = 0; k < 5; k++) {
+    for (int k = 0; k < 6; k++) {
         CHECK(settings_index(names[k]) == settings_index("radar_track_hz") + 1 + k && settings_is_club(names[k]));
         CHECK(settings_check_when(names[k], true, false) == NULL);
         CHECK_STR(STR0(settings_check_when(names[k], false, false)), CLUB_SETTING_REFUSAL);
@@ -3703,7 +3704,7 @@ static void test_club_settings(void)
     const struct { const char *name, *low, *high, *over; } range[] = {
         { "club_flash_count", "0", "16", "17" }, { "club_flash_period_us", "432", "100000", "100001" },
         { "club_delay_us", "0", "200000", "200001" }, { "ball_predict_us", "0", "500000", "500001" },
-        { "club_auto", "0", "1", "2" },
+        { "club_auto", "0", "1", "2" }, { "impact_margin_us", "0", "50000", "50001" },
     };
     for (size_t k = 0; k < sizeof(range) / sizeof(range[0]); k++) {
         settings_defaults(&s);
@@ -4446,6 +4447,13 @@ static void test_club_auto_plan(void)
     CHECK_STR(STR0(club_wait_warning(&s)), CLUB_TEXT_AUTO_WAIT);
     s.mic_wait_ms = CLUB_AUTO_WAIT_MS;
     CHECK(club_wait_warning(&s) == NULL);
+    s.impact_margin_us = 1;                     /* the limit includes the margin */
+    CHECK_STR(STR0(club_wait_warning(&s)), CLUB_TEXT_AUTO_WAIT);
+    s.impact_margin_us = 11000;
+    s.mic_wait_ms = CLUB_AUTO_WAIT_MS + 10;
+    CHECK_STR(STR0(club_wait_warning(&s)), CLUB_TEXT_AUTO_WAIT);
+    s.mic_wait_ms = CLUB_AUTO_WAIT_MS + 11;
+    CHECK(club_wait_warning(&s) == NULL);
     s.mic_wait_ms = 50;
     s.radar_detector = 0;
     CHECK(club_wait_warning(&s) == NULL);
@@ -4453,6 +4461,133 @@ static void test_club_auto_plan(void)
     uint32_t t_us;
     radar_impact_defaults(&ip);
     CHECK(radar_impact_time(&ip, 4.5f * V1_BIN_HZ / RADAR_SPEED_HZ_PER_MPS, &t_us) && t_us <= CLUB_AUTO_WAIT_MS * 1000);
+}
+
+/* 0.13.0: the end of the wait for the speed (the radar gave no answer): shot.c calls club_speed() at speed_until_us. */
+static void test_club_speed_timeout(void)
+{
+    const int64_t T = 1000000, E = T + CLUB_SPEED_WAIT_US;
+    settings_t s;
+    club_plan_t p;
+    int64_t until;
+    settings_defaults(&s);
+    s.club_auto = 1;
+    s.club_flash_count = 4;
+    s.mic_wait_ms = 150;
+    s.impact_margin_us = 11000;                 /* not used: no predicted impact */
+    club_begin(&p, &s, T, T + 40);
+    CHECK(p.speed_until_us == E);
+    CHECK(club_next(&p, E - 1, false, false, INT64_MIN, &until) == CLUB_WAIT && until == E);
+    club_speed(&p, &s, 0.0f, p.speed_until_us);
+    CHECK(!p.speed_wait && p.speed_mps == 0.0f && p.impact_us == INT64_MIN);
+    CHECK(p.first_us == E && p.period_us == 5000 && p.ball_count == 8 && p.ball_period_us == 1750);
+    CHECK(p.predict && p.predict_us == T + 62000);
+    for (int k = 0; k < 4; k++) {
+        CHECK(club_next(&p, E + 5000 * k, false, false, INT64_MIN, &until) == CLUB_FLASH);
+        club_flash_given(&p, E + 5000 * k);
+    }
+    CHECK(club_next(&p, E + 15100, false, false, INT64_MIN, &until) == CLUB_WAIT && until == T + 62000);
+    CHECK(club_next(&p, T + 62000, false, false, INT64_MIN, &until) == CLUB_PREDICTED);
+    /* A speed that comes only at the end of the wait is still used. */
+    club_begin(&p, &s, T, T + 40);
+    club_speed(&p, &s, 12.7f, p.speed_until_us);
+    CHECK(p.impact_us > E && p.first_us == p.impact_us - 4 * 3500 && p.predict_us == p.impact_us + 11000);
+}
+
+/* 0.13.0: impact_margin_us moves the predicted start of the ball flashes, and nothing else. */
+static void test_impact_margin(void)
+{
+    const int64_t T = 1000000, K = T + 31000;
+    settings_t s;
+    club_plan_t p;
+    int64_t until;
+    settings_defaults(&s);
+    s.club_auto = 1;
+    s.club_flash_count = 16;
+    s.mic_wait_ms = 150;
+    s.impact_margin_us = 11000;
+    club_begin(&p, &s, T, T + 40);
+    club_speed(&p, &s, 12.7f, K);
+    const int64_t P = p.impact_us, B = P + 11000;
+    CHECK(P >= T + 60227 && P <= T + 60229);
+    CHECK(p.predict && p.predict_us == B && p.first_us == K && p.period_us == 3500);
+    /* 16 club flashes do not fit: they come only before the predicted impact, not in the margin. */
+    int given = 0;
+    int64_t now = K;
+    while (club_next(&p, now, false, false, INT64_MIN, &until) != CLUB_PREDICTED && given < 17 && now < B) {
+        if (club_next(&p, now, false, false, INT64_MIN, &until) == CLUB_FLASH) {
+            CHECK(now < P);
+            club_flash_given(&p, now);
+            given++;
+        } else {
+            now = until;
+        }
+    }
+    CHECK(given == 9 && now == B);   /* 31.0 ms to 59.0 ms */
+    CHECK(club_next(&p, P, false, false, INT64_MIN, &until) == CLUB_WAIT && until == B);
+    CHECK(club_next(&p, B - 1, false, false, INT64_MIN, &until) == CLUB_WAIT && until == B);
+    /* An edge between the predicted impact and the start: the ball flashes start at the edge, with the table. */
+    CHECK(club_next(&p, P + 5010, false, true, P + 5000, &until) == CLUB_BALL);
+    CHECK(club_next(&p, B + 10, false, true, B, &until) == CLUB_BALL);
+    CHECK(club_next(&p, B + 10, false, true, B + 1, &until) == CLUB_PREDICTED);
+    CHECK(p.ball_count == 7 && p.ball_period_us == 4400);
+
+    /* The start with the margin at the end of the wait, and 1 ms later than it: then there is no predicted start, and
+     * the club flashes still end before the predicted impact. */
+    s.mic_wait_ms = 72;
+    club_begin(&p, &s, T, T + 40);
+    club_speed(&p, &s, 12.7f, K);
+    CHECK(p.predict && p.predict_us == B);
+    s.mic_wait_ms = 71;
+    club_begin(&p, &s, T, T + 40);
+    club_speed(&p, &s, 12.7f, K);
+    CHECK(!p.predict && p.impact_us == P);
+    p.given = 9;
+    p.last_end_us = K + 8 * 3500 + 12;
+    CHECK(club_next(&p, P + 100, false, false, INT64_MIN, &until) == CLUB_WAIT && until == T + 71001);
+    CHECK(club_next(&p, P + 5010, false, true, P + 5000, &until) == CLUB_BALL);
+    CHECK(club_next(&p, T + 71001, false, false, INT64_MIN, &until) == CLUB_END);
+    /* ball_predict_us 0 also switches the start with the margin off. */
+    s.mic_wait_ms = 150;
+    s.ball_predict_us = 0;
+    club_begin(&p, &s, T, T + 40);
+    club_speed(&p, &s, 12.7f, K);
+    CHECK(!p.predict);
+}
+
+/* The 19 hits of radar-detector-bench.md section 10.2: how many predicted starts come before the microphone edge. */
+static void test_impact_margin_hits(void)
+{
+    /* The predicted time and the time of the edge after the detection, in 0.1 ms. */
+    static const uint16_t hits[19][2] = {
+        { 758, 865 }, { 600, 574 }, { 795, 752 }, { 604, 656 }, { 598, 640 }, { 589, 646 }, { 800, 869 },
+        { 648, 638 }, { 580, 591 }, { 602, 580 }, { 547, 549 }, { 591, 605 }, { 581, 572 }, { 596, 635 },
+        { 580, 559 }, { 595, 529 }, { 954, 1013 }, { 540, 589 }, { 601, 619 },
+    };
+    const struct { uint32_t margin_us; int early; } cases[] = { { 0, 12 }, { 5000, 5 }, { 11000, 0 } };
+    const int64_t T = 1000000;
+    settings_t s;
+    settings_defaults(&s);
+    s.club_auto = 1;
+    s.club_flash_count = 4;
+    s.mic_wait_ms = 150;
+    for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        int early = 0, ball = 0;
+        s.impact_margin_us = cases[c].margin_us;
+        for (size_t k = 0; k < 19; k++) {
+            const int64_t edge = T + 100 * (int64_t)hits[k][1];
+            club_plan_t p;
+            int64_t until;
+            club_begin(&p, &s, T, T + 40);
+            club_speed(&p, &s, 676.0f / ((float)hits[k][0] / 10.0f - 7.0f), T + 31000);
+            CHECK(p.impact_us - T >= 100 * (int64_t)hits[k][0] - 2 && p.impact_us - T <= 100 * (int64_t)hits[k][0] + 2);
+            const club_act_t act = club_next(&p, edge, false, true, edge, &until);
+            early += act == CLUB_PREDICTED;
+            ball += act == CLUB_BALL;
+        }
+        printf("impact_margin_us %5u: %d of 19 predicted starts before the edge\n", (unsigned)cases[c].margin_us, early);
+        CHECK(early == cases[c].early && ball == 19 - early);
+    }
 }
 
 /* Each speed, each width and each club count: the selected flashes obey the limits of the settings and R3, R4 and R15. */
@@ -4673,6 +4808,9 @@ int main(int argc, char **argv)
     test_impact_time();
     test_flash_select();
     test_club_auto_plan();
+    test_club_speed_timeout();
+    test_impact_margin();
+    test_impact_margin_hits();
     test_club_auto_limits();
     test_radar_measure();
     test_speed_golden();

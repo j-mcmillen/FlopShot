@@ -103,6 +103,7 @@ static const sdesc_t DESC[] = {
         "radar detection to the ball flashes if no microphone edge came; 0: off (first value)"),
     /* 0.13.0, controller-link.md section 14.1 (issue #286). Only in IDLE (settings_check_when). */
     U32(club_auto, 0, 1, "", "1: the club speed gives the times of the flashes after a radar start (detector v1)"),
+    U32(impact_margin_us, 0, 50000, "us", "with club_auto 1: predicted impact to the ball flashes if no microphone edge came"),
 };
 #define N_DESC (sizeof(DESC) / sizeof(DESC[0]))
 
@@ -152,6 +153,7 @@ void settings_defaults(settings_t *s)
         .ball_predict_us = 62000,        /* first value: the median of the measured times to the microphone edge. No
                                           * effect with the default mic_wait_ms (club_predicts()) */
         .club_auto = 0,                  /* 0.13.0 (issue #286): off until the bench test */
+        .impact_margin_us = 0,           /* 0.13.0: a decision of the owner after the bench test */
     };
 }
 
@@ -297,6 +299,7 @@ bool settings_is_club(const char *name)
 {
     static const char *const CLUB_NAMES[] = {
         "club_flash_count", "club_flash_period_us", "club_delay_us", "ball_predict_us", "club_auto",
+        "impact_margin_us",
     };
     for (size_t k = 0; name != NULL && k < sizeof(CLUB_NAMES) / sizeof(CLUB_NAMES[0]); k++) {
         if (strcmp(CLUB_NAMES[k], name) == 0) {

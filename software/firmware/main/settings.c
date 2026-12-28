@@ -155,7 +155,8 @@ static int cmd_set(int argc, char **argv)
     }
     /* 0.12.0, section 13.1: the shot does not wait until the end of the club flashes. */
     if (strcmp(argv[1], "club_flash_count") == 0 || strcmp(argv[1], "mic_wait_ms") == 0
-        || strcmp(argv[1], "club_auto") == 0) {   /* 0.13.0: also club_auto */
+        || strcmp(argv[1], "club_auto") == 0 || strcmp(argv[1], "impact_margin_us") == 0
+        || strcmp(argv[1], "radar_detector") == 0) {   /* 0.13.0: also these three */
         const char *warning = club_wait_warning(&s);
         if (warning != NULL) cmd_printf("%s\n", warning);
     }

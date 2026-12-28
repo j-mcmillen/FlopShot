@@ -205,9 +205,10 @@ class Shot(Record):
     #: older protocol.
     ball_start: str | None = None
     #: Version 9, setting ``club_auto`` 1: the club speed that the radar measured (m/s), and the
-    #: predicted time of the impact (controller us). It is a number only if the speed gave the times
-    #: of the flashes: ``flash`` then has the count and the period that the table selected, not the
-    #: settings. None: no value, ``club_auto`` 0, or an older protocol.
+    #: predicted time of the impact (controller us, without ``impact_margin_us``). It is a number
+    #: only if the speed gave the times of the flashes: ``flash`` then has the count and the period
+    #: that the table selected, not the settings. None: no value, ``club_auto`` 0, or an older
+    #: protocol.
     club_speed_mps: float | None = None
     impact_pred_us: int | None = None
 

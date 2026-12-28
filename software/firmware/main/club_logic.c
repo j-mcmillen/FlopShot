@@ -33,7 +33,8 @@ bool club_predicts(const settings_t *s)
 
 const char *club_wait_warning(const settings_t *s)
 {
-    if (club_auto_applies(s) && s->mic_wait_ms < CLUB_AUTO_WAIT_MS) {
+    if (club_auto_applies(s) &&
+        (int64_t)s->mic_wait_ms * 1000 < (int64_t)CLUB_AUTO_WAIT_MS * 1000 + (int64_t)s->impact_margin_us) {
         return CLUB_TEXT_AUTO_WAIT;
     }
     if (s->club_flash_count == 0 || club_predicts(s)) {
@@ -90,9 +91,10 @@ void club_speed(club_plan_t *p, const settings_t *s, float mps, int64_t now_us)
     p->first_us = later(p->impact_us - (int64_t)p->count * p->period_us, earliest);
     p->ball_count = row->ball_count < s->flash_count ? row->ball_count : s->flash_count;
     p->ball_period_us = row->ball_period_us;
-    /* As club_predicts(): 0 is off, and no predicted start after the end of the wait. */
-    p->predict = s->ball_predict_us > 0 && p->impact_us <= p->deadline_us;
-    p->predict_us = p->impact_us;
+    /* The margin moves only the start of the ball flashes, not the club flashes. As club_predicts(): 0 is off, and no
+     * predicted start after the end of the wait. */
+    p->predict_us = p->impact_us + (int64_t)s->impact_margin_us;
+    p->predict = s->ball_predict_us > 0 && p->predict_us <= p->deadline_us;
 }
 
 club_act_t club_next(const club_plan_t *p, int64_t now_us, bool stop, bool edge, int64_t edge_us, int64_t *until_us)
@@ -116,7 +118,8 @@ club_act_t club_next(const club_plan_t *p, int64_t now_us, bool stop, bool edge,
     }
     if (!p->refused && p->given < p->count) {
         int64_t next = next_flash_us(p);
-        if (next <= p->deadline_us && (!p->predict || next < p->predict_us)) {
+        if (next <= p->deadline_us && (!p->predict || next < p->predict_us) &&
+            (p->impact_us == INT64_MIN || next < p->impact_us)) {
             if (now_us >= next) {
                 return CLUB_FLASH;
             }

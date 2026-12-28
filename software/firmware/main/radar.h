@@ -56,7 +56,7 @@ typedef struct {
     const char *detector;     /* 0.11.0: the name of the detector of the last block, NULL before the first block */
     float det_value;          /* its value for the last block (radar_det_result_t) */
     float det_freq_hz;        /* its frequency for the last block, with the sign; 0: none */
-    radar_step_time_t step;   /* the time of its steps, from its last start */
+    radar_step_time_t step;   /* the time of its steps, from its last start; 0.13.0: with the club speed */
     uint32_t detections;      /* since start-up, armed or not */
     uint32_t blocks;          /* blocks received */
     uint32_t dropped;         /* DMA buffers lost (the reader was late) */
