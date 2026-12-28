@@ -30,8 +30,9 @@ STREAM_KEEP_S = 4.0
 # Memory limit of the ring of ONE camera (the payloads only). It bounds the memory also
 # when the keep time would need more. Effective keep time of the stream mode:
 # - 1280x800 MJPG at 120 fps (about 0.1 to 0.3 MB each): the full 4 s (at most 144 MB);
-# - 1280x800 8-bit grey (1,024,000 bytes each) at 120 fps: 262 frames = 2.18 s only;
-# - 1280x800 8-bit grey at 10 fps (the default mode): the full 4 s (41 MB).
+# - 1280x800 8-bit grey (1,024,000 bytes each), a frame each 8 ms (a session in stream mode,
+#   issue #532): 262 frames = 2.1 s only;
+# - 1280x800 8-bit grey at 10 fps (the camera calibration): the full 4 s (41 MB).
 RING_MAX_BYTES = 256 * 1024 * 1024
 
 

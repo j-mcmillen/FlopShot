@@ -134,7 +134,9 @@ class SceneCapture:
 
     def __init__(self, layer: Any, lit: np.ndarray, dark: np.ndarray) -> None:
         self.source, self.due, self.clock = layer.source, layer._stream_due, layer.clock
-        self.pictures = {v: cv2.cvtColor(p, cv2.COLOR_GRAY2BGR) for v, p in ((True, lit), (False, dark))}
+        self.pictures = {
+            v: cv2.cvtColor(p, cv2.COLOR_GRAY2BGR) for v, p in ((True, lit), (False, dark))
+        }
         self.next_ns = 0
         self.lost = self.given = 0
         self.values: dict[int, float] = {}

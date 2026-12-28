@@ -6,6 +6,7 @@ import ast
 import dataclasses
 import json
 from pathlib import Path
+from typing import Any
 
 import core_rig
 import core_set
@@ -15,7 +16,7 @@ from core_rig import S, make_hello
 
 from flopshot.calibration.store import save_camera_calibration
 from flopshot.core import commands as cmd
-from flopshot.core.calibration import CalibrationManager
+from flopshot.core.calibration import TAG_CAL_PRESENCE, CalibrationManager
 from flopshot.storage import names
 from flopshot.storage.model import CalibrationRecord, CameraDevice, CameraRecord, FrameRecord
 from flopshot.storage.reader import read_session
@@ -580,6 +581,32 @@ def test_a_presence_result_of_an_earlier_state_does_not_end_a_new_state(
     rig.run_jobs()  # the presence job of the first state gives "absent"
     assert rig.core.calibration.session_cal_active is True
     assert rig.core.tee_may_open() != ""
+
+
+def test_the_presence_check_does_not_run_all_the_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #532: one check examines 20 complete images: one each 0.5 s at most."""
+    rig, _p, fix_fr = _calibrated_rig(tmp_path)
+    fixture = fix_fr.images
+    rig.core.handle(cmd.SetSessionCalibrationState(True))
+    rig.run_jobs()
+    checks: list[int] = []
+    submit = rig.core._calibration_jobs.submit
+
+    def count(tag: str, *args: Any, **kwargs: Any) -> Any:
+        if tag == TAG_CAL_PRESENCE:
+            checks.append(1)
+        return submit(tag, *args, **kwargs)
+
+    monkeypatch.setattr(rig.core._calibration_jobs, "submit", count)
+    t0 = rig.clock.now_ns()
+    for k in range(40):  # 4 s: the first check has 10 images of each camera, after 0.9 s
+        tk = t0 + k * 100_000_000
+        rig.core.on_lit_watch_images((("a", tk, fixture["a"]), ("b", tk, fixture["b"])))
+        rig.run_jobs()
+    assert rig.core.calibration.session_cal_active
+    assert len(checks) == 7
 
 
 @pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
