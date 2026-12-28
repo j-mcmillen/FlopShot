@@ -962,3 +962,27 @@ def test_the_exposure_of_the_profile_waits_for_the_new_flash_sequence(
         shorter, "a", rig.proxy.camera_settings("a"), cfg.default_settings()
     )
     assert "too short" in found.problem
+
+
+def test_the_window_does_not_compare_a_setting_of_the_app(rig: UiRig) -> None:
+    """Issue #527: with the cameras in stream mode the app sets ``camera_sync`` ``delay``. A profile
+    with ``strobe`` does not open the window at each session start, but the user can read it."""
+    own = {"camera_sync": out.AppSetting("delay", "The cameras are in stream mode.")}
+    store_profile(rig)  # camera_sync strobe
+    stream = dataclasses.replace(settings(camera_sync="delay"), app_settings=own)
+    start(rig, stream)
+    control = rig.window.profiles
+    assert shown(rig) is None and control.differences() == []
+    entries = rig.window.messages.entries()
+    text = "camera_sync 'strobe' of the profile is not used in this session."
+    assert any(text in m and "stream mode" in m for m in entries)
+    rig.window.profile_action.trigger()
+    window = shown(rig)
+    assert window is not None and text in window.summary.text()
+
+    # A save keeps the value of the profile; a new profile has no value.
+    for name, value in (("Unit 1", "strobe"), ("Bay 2", None)):
+        assert control.save_present(name)
+        rig.emit(dataclasses.replace(answer_read(rig, camera_sync="delay"), app_settings=own))
+        assert pr.load_profile(rig.store, name).controller.get("camera_sync") == value
+    assert text not in window.summary.text()

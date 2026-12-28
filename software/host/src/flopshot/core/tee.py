@@ -83,7 +83,9 @@ from flopshot.core.jobs import JobDone, JobRunner, Jobs
 from flopshot.core.safety import SafeLink
 from flopshot.core.tee_fw import (
     BALL_HOLD_S,
+    CAMERA_SYNC,
     OLD_FIRMWARE,
+    STREAM_SYNC_TEXT,
     TEE_ACK_S,
     TEE_SETTINGS,
     WATCH_HZ_TRIGGER,
@@ -128,6 +130,8 @@ log = logging.getLogger(__name__)
 
 S_NS = 1_000_000_000
 MS_NS = 1_000_000
+#: The settings that the jobs of the firmware settings send.
+FW_SETTINGS = frozenset({*TEE_SETTINGS, CAMERA_SYNC})
 
 # --- Time values (first values: the real setup tunes them) -------------------------------
 #: The gone check uses the first 0.5 s of frames after the lock-out.
@@ -442,7 +446,9 @@ class TeeManager:
         mode = self.session_mode()
         reason = self.session_reason()
         on = not reason
-        return TeeWant(on, bool(self.config.lit) and on, mode, reason, self.core.boot_id)
+        return TeeWant(
+            on, bool(self.config.lit) and on, mode, reason, self.core.boot_id, self.core.app_sync
+        )
 
     def session_reason(self) -> str:
         """Why the tee watcher cannot operate with the session settings (empty: it can)."""
@@ -717,7 +723,7 @@ class TeeManager:
         # A cancelled or unknown result: again in IDLE.
         w = prep.want
         again = prep.unknown or prep.cancelled
-        self._idle_key = None if again else (w.boot_id, w.on, w.lit, w.mode)
+        self._idle_key = None if again else w.key
         self._report_prep(prep, "this arm")
         self.flash_ok = None
         self._configure()
@@ -730,10 +736,14 @@ class TeeManager:
                 values[name] = value
                 if old != value:
                     self.core.jsonl_settings(name, old, value)
+                    if name == CAMERA_SYNC:
+                        self.core.info(
+                            "controller", f"camera_sync {old} -> {value}. {STREAM_SYNC_TEXT}"
+                        )
             else:
                 self.core.warn("controller", f"setting {name} {value} not done: {text}")
         if prep.settings is not None:
-            values.update({k: v for k, v in prep.settings.items() if k in TEE_SETTINGS})
+            values.update({k: v for k, v in prep.settings.items() if k in FW_SETTINGS})
         self.core.controller_values(values)
         if prep.unknown:
             self.core.warn("tee", prep.reason)
@@ -760,7 +770,7 @@ class TeeManager:
         ):
             return
         want = self.want()
-        key = (core.boot_id, want.on, want.lit, want.mode)
+        key = want.key
         retry = self._idle_retry_ns
         if key == self._idle_key and (retry is None or core.now_ns() < retry):
             return

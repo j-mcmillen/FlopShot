@@ -99,8 +99,8 @@ class Rig:
         _wait(lambda: self.app.core.tee.gate == "closed", what="the closed gate")
 
     def synced(self) -> None:
-        """``camera_sync`` of the controller is that of the session again."""
-        _wait(lambda: self.ctl.settings["camera_sync"] == "strobe", what="camera_sync strobe")
+        """``camera_sync`` of the controller stays that of the session in stream mode."""
+        assert self.ctl.settings["camera_sync"] == "delay"
 
     def tee_watch(self, on: bool) -> None:
         ball = self.source.truth["ball_at_rest"]["cameras"]
@@ -231,7 +231,8 @@ def test_the_session_records_its_aim_its_level_and_its_distance(start: Start) ->
 
     assert rig.arm_lines() == ["ready 300", CALFRAMES]
     sent = _sent(rig.app)
-    assert sent.index(SYNC) < sent.index(CALFRAMES) < sent.index(SYNC_BACK)
+    assert sent.index(SYNC) < sent.index("ready 300") < sent.index(CALFRAMES)
+    assert sent.index(CALFRAMES) < sent.index(SYNC_BACK)  # the session end
     assert sent.count(SYNC) == sent.count(SYNC_BACK) == 1 and sent[-1] == "stop"
 
     record = rig.record(1)
@@ -278,15 +279,14 @@ def test_a_camera_with_no_light(start: Start) -> None:
     assert not _result_file(rig, record).exists()
 
 
-def test_the_controller_gives_no_flash_with_camera_sync_strobe(start: Start) -> None:
-    """Why the app sets ``camera_sync``: a person sets ``strobe`` during the frames."""
+def test_the_app_refuses_camera_sync_strobe(start: Start) -> None:
+    """Issue #527: with ``strobe`` the controller gives no flash for cameras in stream mode."""
     rig = start()
     rig.arm()
-    rig.run()
-    _wait(lambda: rig.ctl._cal is not None and rig.ctl._cal.triggered >= 1, what="frame 0")
     rig.app.command(cmd.ChangeSetting("camera_sync", "strobe"))
-    text = rig.message("Session calibration #1 not done: ")
-    assert "No flash was given" in text
+    assert "With 'strobe' the strobe gives no flash." in rig.message("camera_sync not changed.")
+    rig.run()
+    rig.results()
     rig.synced()
 
 
@@ -380,7 +380,7 @@ def test_a_refusal_sends_nothing(start: Start, case: str, text: str, arm: list[s
     assert text in rig.message("Session calibration not started: ")
     assert not rig.cal.session_cal_active and rig.cal._run is None
     rig.end()
-    assert rig.arm_lines() == arm and SYNC not in _sent(rig.app)
+    assert rig.arm_lines() == arm
     assert not (rig.folder() / "calibrations").exists()
 
 

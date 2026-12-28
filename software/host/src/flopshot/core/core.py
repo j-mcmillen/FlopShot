@@ -67,7 +67,6 @@ from flopshot.core.arm import (
 from flopshot.core.arm import TAGS as ARM_TAGS
 from flopshot.core.assembly import ShotAssembly
 from flopshot.core.calibration import (
-    CAL_SYNC_TAGS,
     CAL_TAGS,
     TAG_CAL_SHOT_MOVE,
     CalibrationManager,
@@ -90,7 +89,7 @@ from flopshot.core.safety import Requester, SafeLink
 from flopshot.core.settings_rules import next_setting, plan_settings, same_value
 from flopshot.core.shots import CLOSED_SESSION_END, ShotContext
 from flopshot.core.tee import TAG_SETTINGS, TEE_SETTINGS, TEE_TAGS, TeeManager, WatcherFactory
-from flopshot.core.tee_fw import TEE_ACK_S
+from flopshot.core.tee_fw import CAMERA_SYNC, STREAM_CAMERA_SYNC, STREAM_SYNC_TEXT, TEE_ACK_S
 from flopshot.link.client import (
     ClockMeasured,
     ControllerRestart,
@@ -1403,8 +1402,6 @@ class Core:
             self.tee.on_settings_job(done)
         elif tag in CAL_TAGS:
             self.calibration.on_job(done)
-        elif tag in CAL_SYNC_TAGS:
-            self.calibration.on_sync_job(done)
         elif tag == "settings_read":
             self._on_settings_read(done)
         elif tag == "settings_change":
@@ -1448,12 +1445,16 @@ class Core:
     def _compare_earlier_settings(self, settings: dict[str, Any]) -> None:
         """A continued session: a warning when the controller has other settings than in the
         earlier part of the session (for example after a power failure). The app does not send
-        the earlier values. The settings of the tee watcher are its own: not compared."""
+        the earlier values. The settings of the tee watcher are its own: not compared. The same for
+        ``camera_sync`` when the app sets it (``app_settings``)."""
         earlier = None if self._earlier is None else self._earlier.controller_settings
         changed = [
             f"{name} {old} -> {settings[name]}"
             for name, old in (earlier or {}).items()
-            if name in settings and name not in TEE_SETTINGS and settings[name] != old
+            if name in settings
+            and name not in TEE_SETTINGS
+            and name not in self.app_settings
+            and settings[name] != old
         ]
         if changed:
             self.warn(
@@ -1467,9 +1468,25 @@ class Core:
         """The session values that a restore sends now (core thread and link job thread).
 
         The tee watcher settings are not restored: the tee watcher sends them in IDLE and
-        before each arm, in the order of the rate rule (contract section 3)."""
+        before each arm, in the order of the rate rule (contract section 3). The same job sends
+        ``camera_sync`` for cameras in stream mode (``app_settings``)."""
         wanted = dict(self.session_settings or {})
-        return {k: v for k, v in wanted.items() if k not in TEE_SETTINGS}
+        own = {*TEE_SETTINGS, *self.app_settings}
+        return {k: v for k, v in wanted.items() if k not in own}
+
+    @property
+    def app_sync(self) -> str | None:
+        """``camera_sync`` of the session with a camera in stream mode (issue #527), else None: the
+        app does not change it. The mode of the session counts, not that of the setup preview."""
+        stream = "stream" in self.session_camera_modes.values()
+        return STREAM_CAMERA_SYNC if stream else None
+
+    @property
+    def app_settings(self) -> dict[str, out.AppSetting]:
+        """The controller settings that the app sets for the session, with the reason for the
+        user. ``session_settings`` keeps the value from before, for the session end."""
+        value = self.app_sync
+        return {} if value is None else {CAMERA_SYNC: out.AppSetting(value, STREAM_SYNC_TEXT)}
 
     def _submit_restore(self, attempt: int) -> None:
         link = self._link
@@ -2356,6 +2373,9 @@ class Core:
                 "error", "controller", f"setting {name!r}: the value {value!r} is not valid"
             )
             return
+        if name == CAMERA_SYNC and self.app_sync not in (None, value):
+            self.message("error", "controller", f"setting {name} not changed. {STREAM_SYNC_TEXT}")
+            return
         old = (self.controller_settings or {}).get(name)
         link = self._link
         if link is None:
@@ -2456,6 +2476,10 @@ class Core:
             return
 
         boot = self.boot
+        held: tuple[out.SettingOutcome, ...] = ()
+        if self.app_sync not in (None, values.get(CAMERA_SYNC, self.app_sync)):
+            held = _not_sent({CAMERA_SYNC: values[CAMERA_SYNC]}, STREAM_SYNC_TEXT)
+            values = {n: v for n, v in values.items() if n != CAMERA_SYNC}
 
         def cancel() -> str:
             if self.ending:
@@ -2468,12 +2492,14 @@ class Core:
             lambda: apply_settings(link, values, cancel, lock),
             values=values,
             boot=boot,
+            held=held,
         )
 
     def _on_settings_applied(self, done: JobDone) -> None:
+        held = done.data.get("held") or ()
         if done.error is not None or not isinstance(done.result, ApplyResult):
             reason = f"The settings were not changed: {done.error}"
-            self._emit_applied(reason, _not_sent(done.data.get("values") or {}, reason))
+            self._emit_applied(reason, held + _not_sent(done.data.get("values") or {}, reason))
             return
         result: ApplyResult = done.result
         if done.data.get("boot") != self.boot:
@@ -2490,7 +2516,7 @@ class Core:
             self.warn("controller", f"the settings were not read after 'set': {result.get_error}")
         else:
             self._emit_reply(result.get_reply, "")
-        self._emit_applied(result.stopped, result.outcomes, result.known)
+        self._emit_applied(result.stopped, held + result.outcomes, result.known)
         self.arm.publish()  # auto_limit_s can change auto_end_ns
         self.controls.check_exposures()
 
@@ -2514,7 +2540,11 @@ class Core:
         self, values: dict[str, Any], ranges: dict[str, Any] | None, text: str, request: int = 0
     ) -> None:
         now = self.clock.now_ns()
-        self.emit(out.ControllerSettings(now, dict(values), setting_ranges(ranges), text, request))
+        self.emit(
+            out.ControllerSettings(
+                now, dict(values), setting_ranges(ranges), text, request, self.app_settings
+            )
+        )
 
     def _surely_not_armed(self) -> bool:
         """The app does not show an arm or a doubt, and no arm command and no ``stop`` is in the
@@ -2685,19 +2715,20 @@ class Core:
         # thread (finish_session): the counts come from the finished records on the disk.
 
     def _end_camera_sync(self) -> None:
-        """The session ended during or just after the calibration frames: ``camera_sync`` of the
-        controller goes back to the session value, for the next session. ``stop`` stays the last
+        """The app set ``camera_sync`` for the cameras in stream mode: the value from before goes
+        back, for the next session (it can have cameras in trigger mode). ``stop`` stays the last
         command."""
-        command = self.calibration.sync_back_command()
-        if command is None or self._link is None or not self.link_ready:
+        old = (self.session_settings or {}).get(CAMERA_SYNC)
+        if self._link is None or not self.link_ready or self.app_sync in (None, old) or old is None:
             return
+        command = f"set {CAMERA_SYNC} {old}"
         try:
             reply = self._link.request(command)
             problem = "" if reply.ok else reply.text
         except LinkError as exc:
             problem = str(exc)
         if problem:
-            self.warn("calibration", f"'{command}' failed at the session end: {problem}")
+            self.warn("controller", f"'{command}' failed at the session end: {problem}")
         self.arm.session_stop_done(self._session_stop())
 
     def _finish_opengolfsim(self) -> None:

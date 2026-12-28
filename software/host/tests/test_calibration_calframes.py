@@ -201,12 +201,11 @@ class CalRig(TeeRig):
         assert not self.core.arm.calibration_frames_out
 
     def synced(self) -> None:
-        """``camera_sync`` is that of the session again, and the last command about it said so."""
+        """The controller has ``camera_sync`` ``delay`` for the session, set one time before the
+        arm: the calibration frames do not change it."""
         settings = self.core.controller_settings
-        assert settings is not None and settings["camera_sync"] == "strobe"
-        sync = [c for c in self.sent() if "camera_sync" in c]
-        assert not sync or sync[-1] == SYNC_BACK
-        assert not self.cal._sync_changed and self.cal._sync_job is None
+        assert settings is not None and settings["camera_sync"] == "delay"
+        assert [c for c in self.sent() if "camera_sync" in c] == [SYNC]
 
 
 ALL = (1, list(range(8)), list(range(8)))
@@ -223,14 +222,13 @@ def t(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> CalRig:
 def test_the_complete_flow(t: CalRig) -> None:
     arms = [c for c in t.sent() if is_arm_command(c)]
     t.run()
-    assert t.sent()[-2:] == [SYNC, CALFRAMES]  # the command only after the answer
+    assert t.sent()[-1] == CALFRAMES
     assert t.cal.session_cal_active and t.core.tee_may_open() != ""
     assert "requested" in t.text()
     first = t.start()
     end_ns = t.core.arm.arm_end_ns
     t.frames(first)
     assert t.solves == []  # the end record did not come
-    assert t.core.controller_settings["camera_sync"] == "delay"  # type: ignore[index]
     t.end()
     assert t.solves == [ALL]
     assert "the app calculates the result" in t.text()
@@ -420,86 +418,6 @@ def test_the_last_pictures_come_after_the_end_record(t: CalRig) -> None:
     assert t.solves == [ALL]
 
 
-# ====================================================================== camera_sync
-
-
-def test_a_session_with_delay_needs_no_change(t: CalRig) -> None:
-    for settings in (t.core.session_settings, t.core.controller_settings):
-        assert settings is not None
-        settings["camera_sync"] = "delay"
-    t.run()
-    t.frames(t.start())
-    t.end()
-    t.wait(0.1)
-    assert t.solves == [ALL] and not [c for c in t.sent() if "camera_sync" in c]
-
-
-@pytest.mark.parametrize("answer", ["refused", "lost"])
-def test_camera_sync_that_cannot_be_set(t: CalRig, answer: str) -> None:
-    """No calibration frames. After a lost answer the controller can have the value: the app sets
-    it back in each case."""
-    t.rig.link.replies[SYNC] = (
-        reply("set", ok=False, text="Refused: no.") if answer == "refused" else RequestTimeout("no")
-    )
-    t.run()
-    t.failed("camera_sync could not be set to delay")
-    t.wait(0.05)
-    assert t.number() == 0 and t.sent()[-2:] == [SYNC, SYNC_BACK]
-    t.synced()
-
-
-def test_no_answer_for_camera_sync_in_the_time_limit(t: CalRig) -> None:
-    t.core.handle(RUN)
-    assert t.cal._run is not None and t.cal._run.phase == "sync"
-    t.now += 5.1
-    t.rig.clock.set_ns(round(t.now * S))
-    t.core.tick()
-    t.failed("did not set camera_sync to delay in 5 s")
-    t.rig.run_jobs()  # the job goes late: its value is set back
-    t.wait(0.05)
-    assert t.number() == 0 and t.sent()[-2:] == [SYNC, SYNC_BACK]
-    t.synced()
-
-
-def test_camera_sync_that_is_not_set_back(t: CalRig) -> None:
-    """Three tries, one warning, and again when the link is ready again. The session value does
-    not change."""
-    t.rig.link.replies[SYNC_BACK] = RequestTimeout("no ack")
-    t.run()
-    t.frames(t.start())
-    t.end()
-    for _ in range(6):
-        t.wait(0.05)
-    assert t.solves == [ALL] and t.sent().count(SYNC_BACK) == 3
-    warnings = [m for m in t.rig.messages("warning") if "camera_sync back to strobe" in m]
-    assert len(warnings) == 1
-    assert t.core.session_settings["camera_sync"] == "strobe"  # type: ignore[index]
-    del t.rig.link.replies[SYNC_BACK]
-    _lost_and_back(t)
-    t.wait(0.05)
-    assert t.sent().count(SYNC_BACK) == 4
-    t.synced()
-
-
-def test_a_value_of_the_user_during_the_frames_stays(t: CalRig) -> None:
-    """``camera_sync`` goes back to the session value of the end, not of the start."""
-    t.run()
-    t.frames(t.start())
-    assert t.core.session_settings is not None
-    t.core.session_settings["camera_sync"] = "delay"
-    t.end()
-    t.wait(0.1)
-    assert t.solves == [ALL] and SYNC_BACK not in t.sent() and not t.cal._sync_changed
-
-
-def test_camera_sync_that_is_not_known(t: CalRig) -> None:
-    assert t.core.session_settings is not None
-    del t.core.session_settings["camera_sync"]
-    t.run()
-    assert "does not know the controller setting camera_sync" in t.text()
-    assert t.cal._run is None and SYNC not in t.sent()
-
-
 # ====================================================================== partial results
 
 
@@ -563,11 +481,8 @@ def test_no_start_record(t: CalRig) -> None:
 
 
 def queue_command(t: CalRig) -> None:
-    """The user starts a session calibration: ``camera_sync`` is set, and the command for the
-    frames waits in the queue."""
+    """The user starts a session calibration: the command for the frames waits in the queue."""
     t.core.handle(RUN)
-    for done in t.rig.link_jobs.run():
-        t.core.handle(done)
     assert t.cal._run is not None and t.cal._run.phase == "asked"
 
 
@@ -638,7 +553,6 @@ def test_a_refusal_before_the_state(
     assert t.text().startswith("Session calibration not started: ")
     assert REFUSALS[why] in t.text()
     assert t.number() == 0 and not t.cal.session_cal_active and t.cal._run is None
-    assert SYNC not in t.sent()
     assert not (t.rig.session.folder / "calibrations").exists()
 
 
@@ -743,16 +657,13 @@ ENDS = {
 }
 
 
-@pytest.mark.parametrize("phase", ["sync", "queue", "asked", "frames"])
+@pytest.mark.parametrize("phase", ["queue", "asked", "frames"])
 @pytest.mark.parametrize("why", ENDS)
 def test_the_end_of_the_arm_ends_the_calibration(t: CalRig, why: str, phase: str) -> None:
     """Nothing goes to the controller for it, and the frames that came are not solved."""
     do, text = ENDS[why]
-    sent = 0 if phase in ("sync", "queue") else 1
-    if phase == "sync":
-        t.core.handle(RUN)
-    else:
-        queue_command(t)
+    sent = 0 if phase == "queue" else 1
+    queue_command(t)
     if phase in ("asked", "frames"):
         t.rig.run_jobs()
     if phase == "frames":

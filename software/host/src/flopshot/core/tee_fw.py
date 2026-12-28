@@ -4,12 +4,15 @@ Pure functions and one job function (``apply_firmware_settings``, in a job threa
 The order of the ``set`` commands is the order of the contract. If a ``set`` fails, the
 settings for "off" follow, then a last ``get``: the complete "on" settings give on, the
 complete "off" settings give off, anything else is ``unknown`` (the arm command must not go).
+
+With cameras in stream mode the same job sets ``camera_sync`` to ``STREAM_CAMERA_SYNC`` (issue
+#527), also when the tee watcher is off. Without it the strobe gives no flash.
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -28,6 +31,15 @@ WATCH_HZ_TRIGGER = 19
 WATCH_FLASH_DIV_LIT = 2
 WATCH_FLASH_WIDTH_US = 12
 BALL_HOLD_S = 120
+#: ``camera_sync`` of a session with cameras in stream mode. These cameras give no shutter signal
+#: that the controller can use: in the trials with the real cameras (issue #527) ``strobe`` gave no
+#: flash at all. With ``delay`` the flashes come at a fixed time after the camera trigger.
+CAMERA_SYNC = "camera_sync"
+STREAM_CAMERA_SYNC = "delay"
+STREAM_SYNC_TEXT = (
+    "The cameras are in stream mode and give no shutter signal: the app uses camera_sync 'delay' "
+    "for this session. With 'strobe' the strobe gives no flash."
+)
 #: The time-out of ``get`` and ``set`` of the tee watcher settings. Controller link 8.1: just
 #: after ``stop`` the firmware waits up to 2.5 s for IDLE before the ack of a watch ``set``.
 #: The time-out of the link client for these commands (4.2 s) includes this wait.
@@ -73,7 +85,7 @@ def off_values() -> dict[str, int]:
     return {"ball_gate": 0, "watch_hz": 0, "watch_flash_div": 0}
 
 
-def _matches(settings: dict[str, Any] | None, wanted: dict[str, int]) -> bool:
+def _matches(settings: dict[str, Any] | None, wanted: Mapping[str, object]) -> bool:
     return settings is not None and all(settings.get(k) == v for k, v in wanted.items())
 
 
@@ -86,6 +98,13 @@ class TeeWant:
     mode: CameraMode
     reason: str  # why off ("" when on)
     boot_id: int | None
+    #: ``camera_sync`` for cameras in stream mode; None: the app does not change it.
+    sync: str | None = None
+
+    @property
+    def key(self) -> tuple[Any, ...]:
+        """The parts that the firmware settings depend on."""
+        return self.boot_id, self.on, self.lit, self.mode, self.sync
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,7 +117,7 @@ class TeePrep:
     on: bool
     reason: str
     #: (name, value, ok, text, old value) for each ``set``.
-    sent: tuple[tuple[str, int, bool, str, Any], ...] = ()
+    sent: tuple[tuple[str, int | str, bool, str, Any], ...] = ()
     settings: dict[str, Any] | None = None
     unknown: bool = False
     #: The job stopped before the end (a stop intention, the session end): the settings of
@@ -129,14 +148,17 @@ def apply_firmware_settings(
     Then a last ``get``: the complete "on" settings give on, the complete "off" settings give
     off, anything else (or no answer) gives ``unknown``.
     """
-    sent: list[tuple[str, int, bool, str, Any]] = []
+    sent: list[tuple[str, int | str, bool, str, Any]] = []
     current: dict[str, Any] | None = None
     reason = ""
     try:
         current = _get(link)
         if current is not None and "ball_gate" not in current:
             return TeePrep(want, False, OLD_FIRMWARE, (), current)
-        plan = firmware_plan(want.on, want.lit, want.mode, current)
+        plan: list[tuple[str, int | str]] = []
+        if want.sync is not None and current is not None and current.get(CAMERA_SYNC) != want.sync:
+            plan.append((CAMERA_SYNC, want.sync))
+        plan += firmware_plan(want.on, want.lit, want.mode, current)
         failed = _send_plan(link, plan, current, sent, cancel, stop_at_refusal=True)
         if failed is None:
             return TeePrep(want, want.on, want.reason, tuple(sent), current)
@@ -158,9 +180,9 @@ def apply_firmware_settings(
 
 def _send_plan(
     link: SafeLink,
-    plan: list[tuple[str, int]],
+    plan: Sequence[tuple[str, int | str]],
     current: dict[str, Any] | None,
-    sent: list[tuple[str, int, bool, str, Any]],
+    sent: list[tuple[str, int | str, bool, str, Any]],
     cancel: Callable[[], bool],
     *,
     stop_at_refusal: bool,
@@ -193,7 +215,7 @@ def _confirm(
     link: SafeLink,
     want: TeeWant,
     reason: str,
-    sent: list[tuple[str, int, bool, str, Any]],
+    sent: list[tuple[str, int | str, bool, str, Any]],
     current: dict[str, Any] | None,
 ) -> TeePrep:
     """After a failed ``set``: a last ``get`` decides (contract: nothing arms with unknown
@@ -203,6 +225,10 @@ def _confirm(
     except Exception as exc:  # the job must not raise
         final = None
         reason = f"{reason} The last 'get' failed: {exc}"
+    if final is not None and want.sync is not None and final.get(CAMERA_SYNC) != want.sync:
+        text = f"{reason} {STREAM_SYNC_TEXT} The controller does not have this value."
+        text = f"{text.strip()} The app did not arm. Push R to arm again."
+        return TeePrep(want, False, text, tuple(sent), final, unknown=True)
     if final is not None and want.on and _matches(final, on_values(want.lit, want.mode)):
         return TeePrep(want, True, "", tuple(sent), final)
     if final is not None and _matches(final, off_values()):

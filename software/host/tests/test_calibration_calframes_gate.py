@@ -98,8 +98,6 @@ def test_a_request_from_before_the_state_goes_first(
     assert t.core.arm.gate_open_out
     t.rig.run_jobs()  # the gate jobs: ``ball present`` (refused at its send), ``ball absent``
     t.core.tick()
-    for done in t.rig.link_jobs.run():  # camera_sync
-        t.core.handle(done)
     assert t.cal._run is not None and t.cal._run.phase == "asked"
     assert "ball present" not in t.sent() and not t.core.arm.gate_open_out
     assert t.number() == 1 or [tag for tag, *_ in t.rig.arm_jobs.queued] == [TAG_CAL_FRAMES]

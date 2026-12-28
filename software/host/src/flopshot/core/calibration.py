@@ -98,10 +98,6 @@ TAG_CAL_SHOT_MOVE = "cal_shot_move"
 #: The start of the name of the writer task that writes ``movement.json`` of a record.
 MOVEMENT_TASK_PREFIX = "movement.json of record "
 CAL_TAGS = frozenset({TAG_CAL_SOLVE, TAG_CAL_PRESENCE, TAG_CAL_MOVE, TAG_CAL_SHOT_MOVE})
-#: The link jobs that change ``camera_sync`` for the calibration frames, and set it back.
-TAG_CAL_SYNC = "cal_sync"
-TAG_CAL_SYNC_BACK = "cal_sync_back"
-CAL_SYNC_TAGS = frozenset({TAG_CAL_SYNC, TAG_CAL_SYNC_BACK})
 
 #: The presence check of spec section 14.6: 10 frames with strobe light of each camera in the
 #: last 2 seconds (review F6 of #202: the code had 2.5 s).
@@ -124,13 +120,6 @@ CAL_FRAMES_MIN = 4
 #: (grey levels) above the dark frames around it, and if ``brightness`` tells that it is lit. In
 #: the trial with the real cameras (issue #527), the weakest lit frame had 6 levels.
 CAL_LIGHT_MIN = 3.0
-#: The cameras in stream mode give no shutter signal that the controller can use for a
-#: calibration frame: with ``camera_sync strobe`` it gives no flash. With ``delay`` it gives the
-#: flashes at a fixed time after its camera trigger.
-CAL_SYNC = "delay"
-#: The time limit for the change of ``camera_sync``, and the number of tries to set it back.
-SYNC_WAIT_NS = 5_000_000_000
-SYNC_BACK_TRIES = 3
 #: The time between two camera triggers if the start record does not give it.
 CAL_PERIOD_NS = 255_000_000
 #: The time limits: the closed ball gate; the answer and the start record; the end record, after
@@ -163,10 +152,6 @@ NEEDS_STREAM = (
     "The session calibration needs the two cameras in the stream mode, and this session has "
     "another camera mode. Start the app without '--camera-mode trigger' (the stream mode is the "
     "default)."
-)
-SYNC_NOT_KNOWN = (
-    "The app does not know the controller setting camera_sync, so it cannot set it back after the "
-    "calibration frames. Read the controller settings, then try again."
 )
 #: The possible causes of too few good pictures, for the user.
 NO_LIGHT_CAUSES = (
@@ -259,11 +244,9 @@ class _FrameRun:
     #: core has those of the new start-up.
     hello: dict[str, Any]
     relation: ClockRelation | None
-    #: "gate" (the ball gate closes), "sync" (``camera_sync`` becomes ``CAL_SYNC``), "asked" (the
-    #: command), "frames" (after the start record), "end" (after the end record: the last camera
-    #: frames).
-    phase: Literal["gate", "sync", "asked", "frames", "end"] = "gate"
-    sync_ok: bool = False  # the controller has ``CAL_SYNC``
+    #: "gate" (the ball gate closes), "asked" (the command), "frames" (after the start record),
+    #: "end" (after the end record: the last camera frames).
+    phase: Literal["gate", "asked", "frames", "end"] = "gate"
     answered: bool = False
     cal: int | None = None
     start_lost: bool = False  # a later record of the command came, but not the start record
@@ -559,11 +542,6 @@ class CalibrationManager:
         self._move_in_flight = False
         #: The session calibration that waits for calibration frames (protocol 6), or None.
         self._run: _FrameRun | None = None
-        # ``camera_sync`` of the controller is possibly ``CAL_SYNC`` because of the calibration
-        # frames, and must be set back. The job of it that is out, and the tries that failed.
-        self._sync_changed = False
-        self._sync_job: str | None = None
-        self._sync_failed = 0
         #: The start-up of the controller and the number of the last command that a ``cal`` or a
         #: ``calframe`` record told.
         self._last_cal: tuple[int | None, int] = (None, 0)
@@ -1312,11 +1290,10 @@ class CalibrationManager:
         after a refusal; True: it started."""
         arm = self.core.arm
         reason = arm.calibration_reason()
-        if arm.has_calibration_frames:  # else the reason is the firmware or the link
-            if any(self.core.session_camera_modes.get(c) != "stream" for c in CAMERA_IDS):
-                reason = NEEDS_STREAM
-            elif not reason and self._sync_target() is None:
-                reason = SYNC_NOT_KNOWN
+        modes = self.core.session_camera_modes
+        # Without ``has_calibration_frames`` the reason is the firmware or the link.
+        if arm.has_calibration_frames and any(modes.get(c) != "stream" for c in CAMERA_IDS):
+            reason = NEEDS_STREAM
         if reason:
             self._refuse(f"Session calibration not started: {_lower(reason)}")
             return False
@@ -1351,7 +1328,6 @@ class CalibrationManager:
         calibration (it must not stay in progress)."""
         run = self._run
         if run is None:
-            self._set_sync_back()
             return
         try:
             self._step(run, self.core.clock.now_ns())
@@ -1383,12 +1359,7 @@ class CalibrationManager:
         if run.phase == "gate":
             closed = not self.core.tee.calibration_frames_reason(True)
             if closed and not arm.gate_open_out and not arm.gate_close_out:
-                run.phase, run.deadline_ns = "sync", now + SYNC_WAIT_NS
-                self._step(run, now)
-            elif now >= run.deadline_ns:
-                self._end_frame_run(run, "the ball gate did not close.", solve=False)
-        elif run.phase == "sync":
-            if run.sync_ok or not self._sync_wanted():
+                # The arm set ``camera_sync`` for the cameras in stream mode (``tee_fw``).
                 run.phase, run.deadline_ns = "asked", now + START_WAIT_NS
                 reason = arm.calibration_frames(CAL_FRAMES)
                 if reason:
@@ -1398,11 +1369,7 @@ class CalibrationManager:
                         f"{CAL_FRAMES} calibration frames with calibration flashes requested."
                     )
             elif now >= run.deadline_ns:
-                reason = f"the controller did not set camera_sync to {CAL_SYNC} in 5 s."
-                self._end_frame_run(run, reason, solve=False)
-            elif self._sync_job is None:
-                self._sync_changed = True  # also without an answer: the value is not known
-                self._send_sync(TAG_CAL_SYNC, CAL_SYNC)
+                self._end_frame_run(run, "the ball gate did not close.", solve=False)
         elif run.phase == "asked":
             if not arm.calibration_frames_out and not run.answered:
                 reason = "the command for the calibration frames was not sent."
@@ -1455,7 +1422,7 @@ class CalibrationManager:
         """The answer to the command for the calibration frames. A lost answer is no failure:
         the ``cal`` records tell what the controller does, in the time limit."""
         run = self._run
-        if run is None or run.phase in ("gate", "sync"):
+        if run is None or run.phase == "gate":
             return
         run.answered = True
         reply = done.result
@@ -1500,83 +1467,6 @@ class CalibrationManager:
             # The state changed after the ack: no start record (controller link 11.3).
             self._end_frame_run(run, _lower(rec.reason or "no frame."), solve=False)
         self.poll()
-
-    # ----- camera_sync
-
-    def _sync_target(self) -> str | None:
-        """``camera_sync`` of the session: the value outside the calibration frames (also when
-        the user changed it during them). None: not known."""
-        value = (self.core.session_settings or {}).get("camera_sync")
-        return value if isinstance(value, str) else None
-
-    def _sync_wanted(self) -> bool:
-        """The controller does not have ``CAL_SYNC``, or the app is not sure."""
-        now = (self.core.controller_settings or {}).get("camera_sync")
-        return now != CAL_SYNC or self._sync_changed or self._sync_job is not None
-
-    def _send_sync(self, tag: str, value: str) -> None:
-        """``set camera_sync``. The firmware takes it also in READY, and it reads the value for
-        each calibration frame. The session settings do not change: the value is only for the
-        frames, and after a restart the controller gets the session value (design 7.2)."""
-        self._sync_job = tag
-        boot = self.core.boot_id
-        self.core.submit_link_job(
-            tag, lambda link: (boot, value, link.request(f"set camera_sync {value}"))
-        )
-
-    def on_sync_job(self, done: JobDone) -> None:
-        """The answer to a ``set camera_sync`` of ``_send_sync``."""
-        self._sync_job = None
-        problem = ""
-        if done.error is not None:
-            problem = str(done.error)
-        else:
-            boot, value, reply = done.result
-            if not reply.ok:
-                problem = f"the controller answered: {reply.text}"
-            elif boot == self.core.boot_id:
-                self.core.controller_values({"camera_sync": value})
-        run = self._run
-        if done.tag == TAG_CAL_SYNC:
-            if run is not None and run.phase == "sync":
-                run.sync_ok = not problem
-                if problem:
-                    reason = f"camera_sync could not be set to {CAL_SYNC}: {problem}"
-                    self._end_frame_run(run, reason, solve=False)
-        elif not problem:
-            self._sync_failed = 0
-            # A new run that waits, or a value that the user changed after the send: once more.
-            self._sync_changed = value != self._sync_target()
-        else:
-            self._sync_failed += 1
-            log.warning("calibration: camera_sync not set back: %s", problem)
-            if self._sync_failed == SYNC_BACK_TRIES:
-                self.core.warn(
-                    "calibration",
-                    f"The app could not set camera_sync back to {self._sync_target()} after the "
-                    f"calibration frames ({problem}). It tries again when the link is ready "
-                    "again. If the shots have no flash data, set it in the controller settings.",
-                )
-        self.poll()
-
-    def _set_sync_back(self) -> None:
-        """No calibration frames run: the controller gets the session value of ``camera_sync``
-        again, if they changed it."""
-        if not self._sync_changed or self._sync_job is not None:
-            return
-        value = self._sync_target()
-        if value is None or value == CAL_SYNC:
-            self._sync_changed = False
-        elif self.core.link_ready and not self.core.ending and self._sync_failed < SYNC_BACK_TRIES:
-            self._send_sync(TAG_CAL_SYNC_BACK, value)
-
-    def sync_back_command(self) -> str | None:
-        """The session end: the command that sets ``camera_sync`` back, or None if there is
-        nothing to set back. The core sends it before its last ``stop``."""
-        value = self._sync_target()
-        if not self._sync_changed or value is None or value == CAL_SYNC:
-            return None
-        return f"set camera_sync {value}"
 
     # ----- the pictures
 
@@ -1747,8 +1637,7 @@ class CalibrationManager:
 
     def on_controller(self) -> None:
         """The link is ready or lost, or the controller restarted: calibration frames that run
-        end, and ``camera_sync`` is set back if it is still necessary."""
-        self._sync_failed = 0
+        end."""
         self.poll()
         self.publish(self._text)  # the last message stays
 

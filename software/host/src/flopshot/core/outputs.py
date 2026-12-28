@@ -131,6 +131,14 @@ class FaultCleared:
 
 
 @dataclass(frozen=True, slots=True)
+class AppSetting:
+    """A controller setting that the app sets for the session: its value, and why."""
+
+    value: object
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
 class ControllerSettings:
     """The answer of ``get`` (controller link 7.3): the settings and their ranges.
 
@@ -138,6 +146,8 @@ class ControllerSettings:
     (the permitted values), from the ``[minimum, maximum]`` or the list of the firmware.
     ``text``: the firmware answer of the last ``set`` (empty after ``ReadSettings``).
     ``request``: the number of the ``ReadSettings`` that this event answers (0: none).
+    ``app_settings``: the settings that the app sets for the session: the user
+    cannot change them (``camera_sync`` with cameras in stream mode).
     """
 
     t_ns: int
@@ -145,6 +155,7 @@ class ControllerSettings:
     ranges: dict[str, dict]
     text: str
     request: int = 0
+    app_settings: dict[str, AppSetting] = field(default_factory=dict)
 
 
 #: "set": the controller has the value. "refused": the controller did not take it. "not_sent":
