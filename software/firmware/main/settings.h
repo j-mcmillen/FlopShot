@@ -68,6 +68,13 @@ typedef struct {
     uint32_t club_flash_period_us; /* start to start */
     uint32_t club_delay_us;       /* from the radar detection to the first club flash */
     uint32_t ball_predict_us;     /* from the radar detection to the ball flashes if no microphone edge came; 0: off */
+    /* 0.13.0 (controller-link.md section 14.1, issue #286): 1: in a shot that the radar started with detector v1, the club
+     * speed gives the times of the club flashes and of the ball flashes (club_logic.h). It changes only in IDLE, as the
+     * club flash settings. 0: the behaviour of 0.12.0. */
+    uint32_t club_auto;
+    /* 0.13.0: from the predicted time of the impact to the predicted start of the ball flashes. Only with a time that the
+     * club speed gave: ball_predict_us has no margin. It changes only in IDLE. */
+    uint32_t impact_margin_us;
 } settings_t;
 
 /* Upper limits of radar_pre_ms and radar_post_ms in the settings table. radar.h asserts that the radar window
@@ -116,9 +123,10 @@ void settings_ranges_json(jsonw_t *w);
  * 0.11.0: 935 (was 775) for the six settings of the radar detector, and 960 (was 800) for their ranges;
  * DUMP_IGNORED_MAX is 24 (was 28), for the same reason.
  * 0.12.0: 1060 (was 935) for the four club flash settings, and 1085 (was 960) for their ranges. LINK_LINE_MAX is
- * 5000 (was 4000), so DUMP_IGNORED_MAX does not change. */
-#define SETTINGS_JSON_MAX         1060u
-#define SETTINGS_RANGES_JSON_MAX  1085u
+ * 5000 (was 4000), so DUMP_IGNORED_MAX does not change.
+ * 0.13.0: 1115 (was 1060) for club_auto and impact_margin_us, and 1105 (was 1085) for their ranges. */
+#define SETTINGS_JSON_MAX         1115u
+#define SETTINGS_RANGES_JSON_MAX  1105u
 
 /*
  * 0.5.0, section 8.1: the five watch settings change only while the sequencer is IDLE and the strobe is
@@ -130,14 +138,16 @@ const char *settings_check_when(const char *name, bool seq_idle, bool strobe_arm
 
 /* 0.11.0: true if 'name' is one of the six settings of the radar detector (radar_detector to radar_track_hz). */
 bool settings_is_radar_detector(const char *name);
-/* 0.12.0: true if 'name' is one of the four club flash settings (club_flash_count to ball_predict_us). */
+/* 0.12.0: true if 'name' is one of the club flash settings (club_flash_count to ball_predict_us, 0.13.0: also
+ * club_auto and impact_margin_us). */
 bool settings_is_club(const char *name);
 
 /* Run-time store. */
 void settings_init(void);
 void settings_get(settings_t *out);
 /* 0.5.0: refuses a watch setting outside IDLE (settings_check_when()). 0.11.0: also a setting of the radar detector;
- * it gives the new values to the radar module. 0.12.0: also a club flash setting. */
+ * it gives the new values to the radar module. 0.12.0: also a club flash setting. 0.13.0: it gives club_auto to the radar
+ * module. */
 const char *settings_set(const char *name, const char *value);
 /* Console commands 'set' and 'get'. */
 void settings_register_commands(void);

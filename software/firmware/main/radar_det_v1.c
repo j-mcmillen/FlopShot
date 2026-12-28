@@ -109,6 +109,11 @@ const float *radar_v1_power(const radar_det_state_t *s)
     return ((const v1_t *)(const void *)s)->re;
 }
 
+const float *radar_v1_floor(const radar_det_state_t *s)
+{
+    return ((const v1_t *)(const void *)s)->floor;
+}
+
 /* The band on one side of the spectrum. */
 typedef struct {
     float power;     /* sum of P */

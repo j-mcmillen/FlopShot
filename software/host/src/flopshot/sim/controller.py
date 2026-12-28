@@ -1,5 +1,6 @@
-"""The simulated controller: a model of firmware 0.12.0 (protocol version 8), of firmware 0.11.0
-(protocol version 7) with ``proto=7``, of firmware 0.8.0 (protocol version 6) with
+"""The simulated controller: a model of firmware 0.13.0 (protocol version 9), of firmware 0.12.0
+(protocol version 8) with ``proto=8``, of firmware 0.11.0 (protocol version 7) with ``proto=7``,
+of firmware 0.8.0 (protocol version 6) with
 ``proto=6``, of firmware 0.7.0 (protocol version 5) with
 ``proto=5``, of firmware 0.6.1 (protocol version 4) with ``proto=4``, of firmware 0.5.0
 (protocol version 3) with ``proto=3``, or of firmware 0.4.0 (protocol version 2) with
@@ -62,6 +63,11 @@ With club flashes, the simulated microphone edge comes ``CLUB_MIC_DELAY_US`` aft
 detection, as on the bench: with the default ``mic_wait_ms`` (50) it comes too late. The attribute
 ``club_mic_delay_us`` changes this time; None: a shot with no microphone edge. The flag
 ``flashes_in_exposure`` is ``null`` with ``camera_sync`` ``delay``.
+
+Protocol 9 (firmware 0.13.0, issue #286, controller link section 14) adds ``club_auto`` and
+``impact_margin_us`` (default 0) and the fields ``club_speed_mps`` and ``impact_pred_us`` of the
+``shot`` record. The simulator does not measure a speed: the attribute ``club_speed_mps`` gives it
+(None: no value), and it is known ``records.SPEED_KNOWN_US`` after the detection.
 
 The test methods (``inject_shot``, ``inject_swing``, ``inject_fault``, ``restart``,
 ``test_ready``), the hooks ``on_camera_trigger``, ``on_watch_frame``, ``on_cal_frame``,
@@ -140,8 +146,10 @@ from flopshot.sim.records import (
 if TYPE_CHECKING:
     from flopshot.sim.play import SessionPlayer
 
-FW_VERSION = "0.12.0-sim"
-PROTO = 8
+FW_VERSION = "0.13.0-sim"
+PROTO = 9
+#: The firmware version of the protocol 8 simulator (``proto=8``: firmware 0.12.0).
+FW_VERSION_8 = "0.12.0-sim"
 #: The firmware version of the protocol 7 simulator (``proto=7``: firmware 0.11.0).
 FW_VERSION_7 = "0.11.0-sim"
 #: The firmware version of the protocol 6 simulator (``proto=6``: firmware 0.8.0).
@@ -155,7 +163,7 @@ FW_VERSION_3 = "0.5.0-sim"
 #: The firmware version of the protocol 2 simulator (``proto=2``: old firmware).
 FW_VERSION_2 = "0.4.0-sim"
 #: The protocol versions that the simulator has.
-PROTOS = (2, 3, 4, 5, 6, 7, 8)
+PROTOS = (2, 3, 4, 5, 6, 7, 8, 9)
 
 
 def fw_version(proto: int) -> str:
@@ -167,6 +175,7 @@ def fw_version(proto: int) -> str:
         5: FW_VERSION_5,
         6: FW_VERSION_6,
         7: FW_VERSION_7,
+        8: FW_VERSION_8,
     }
     return old.get(proto, FW_VERSION)
 
@@ -210,7 +219,7 @@ DUMP_OVERWRITTEN = "New radar data overwrote data that the firmware did not send
 EVENT_RING = 64
 #: The limits of the lists of the ``dump`` and ``dump_gated`` records (link_fmt.h): with more
 #: events in the window, the firmware sends the newest. ``DUMP_IGNORED_MAX`` is the value of
-#: firmware 0.12.0 and 0.11.0; firmware 0.8.0 to 0.10.0 have ``DUMP_IGNORED_MAX_6``, firmware
+#: firmware 0.11.0 and later; firmware 0.8.0 to 0.10.0 have ``DUMP_IGNORED_MAX_6``, firmware
 #: 0.7.0 and 0.6.1 have ``DUMP_IGNORED_MAX_4``, firmware 0.5.0 and 0.4.0 have
 #: ``DUMP_IGNORED_MAX_OLD`` (controller link 7.6).
 DUMP_MIC_MAX = 64
@@ -229,6 +238,9 @@ MIC_DELAY_US = 6420  # radar trigger to the impact sound, as in make_example.py
 #: With club flashes: the impact sound after the radar detection (bench of 27 December 2026: 47 ms
 #: to 106 ms).
 CLUB_MIC_DELAY_US = 60_000
+#: Protocol 9: the club speed of the radar with ``club_auto`` 1 (typical on that bench). The
+#: predicted time of the impact is then 60.2 ms after the detection.
+CLUB_SPEED_MPS = 12.7
 NORMAL_BANK_MV = (13_000, 15_800)
 
 #: The answers and the refusals of ``ready``, ``stop``, ``disarm`` and ``trig`` (shot.c, main.c,
@@ -378,7 +390,8 @@ class SimController:
         ``cameras`` only): the controller time of its camera trigger, its index from 0 and
         the number of the command (the fields ``frame`` and ``cal`` of the record).
 
-        ``proto``: 8 (firmware 0.12.0, the default), 7 (firmware 0.11.0: no club flashes), 6
+        ``proto``: 9 (firmware 0.13.0, the default), 8 (firmware 0.12.0: no ``club_auto``), 7
+        (firmware 0.11.0: also no club flashes), 6
         (firmware 0.8.0: also no ``reset`` and no
         ``failed`` in ``hello``, no settings of the radar detector), 5
         (firmware 0.7.0: also no ``calframes``, no settings of the calibration flashes), 4
@@ -412,7 +425,7 @@ class SimController:
         ``reset_reason``, ``health_failed``: the fields ``reset`` and ``failed`` of ``hello``
         (protocol 7 and later). They stay after a ``restart``; a test can change the attributes."""
         if proto not in PROTOS:
-            raise ValueError("proto must be 2, 3, 4, 5, 6, 7 or 8")
+            raise ValueError("proto must be 2, 3, 4, 5, 6, 7, 8 or 9")
         self.proto = proto
         self.fw = fw_version(proto)
         self.reset_reason = reset_reason
@@ -420,6 +433,8 @@ class SimController:
         #: With club flashes: the time from the radar detection to the microphone edge. None: no
         #: edge comes (no sound), so the shot has the predicted ball flashes or no ball flash.
         self.club_mic_delay_us: int | None = CLUB_MIC_DELAY_US
+        #: With ``club_auto`` 1: the club speed that the radar measures. None: no value.
+        self.club_speed_mps: float | None = CLUB_SPEED_MPS
         self.on_watch_frame = on_watch_frame
         self.on_cal_frame = on_cal_frame
         self.watch_late_us = watch_late_us
@@ -1523,7 +1538,7 @@ class SimController:
         elif args[0] in cfg.CAL_NAMES:
             applies = SET_APPLIES_CAL
         text = f"{self._setting_line(args[0])}\n{applies}"
-        if args[0] in ("club_flash_count", "mic_wait_ms"):
+        if args[0] in cfg.CLUB_WARN_NAMES[: None if self.proto >= 9 else 2]:
             warning = cfg.club_wait_warning(self.settings)
             text += f"\n{warning}" if warning else ""
         return _Result(True, text)
@@ -1587,7 +1602,7 @@ class SimController:
             mic_us = now + MIC_DELAY_US
         else:
             mic_us = None
-        club = self.proto >= 8 and int(self.settings["club_flash_count"]) > 0
+        club = self.proto >= 8 and cfg.club_applies(self.settings)
         if club and trigger == "radar" and mic_us is not None:
             delay = self.club_mic_delay_us
             mic_us = None if delay is None else now + delay
@@ -1609,6 +1624,7 @@ class SimController:
             self.bank_mv,
             gate=gate,
             proto=self.proto,
+            club_speed_mps=self.club_speed_mps,
         )
         camera_us = now + CAMERA_DELAY_US  # the camera_us of the shot record
         if self.player is not None:

@@ -1,5 +1,6 @@
 """The club flashes of the simulated controller (issue #504, protocol 8, controller link section
-13): a shot that the radar started gives single club flashes, and the microphone edge starts the
+13, and ``club_auto``, issue #286, protocol 9, section 14): a
+shot that the radar started gives single club flashes, and the microphone edge starts the
 ball flashes.
 
 The tests set the clock of the simulator and run its steps themselves: no thread, no sleep. The
@@ -206,6 +207,7 @@ def test_the_default_gives_the_shot_of_protocol_7() -> None:
     new, old = shot(Rig(gate=False)), shot(Rig(gate=False, proto=7))
     assert new.pop("club_flash_us") == [] and new.pop("club_flash_error") is None
     assert new.pop("ball_start") is None
+    assert new.pop("club_speed_mps") is None and new.pop("impact_pred_us") is None
     for name in cfg.CLUB_NAMES:
         del new["settings"][name]
     assert new == old
@@ -299,3 +301,211 @@ def test_the_player_moves_the_club_flashes() -> None:
     r = shot(Rig(*CLUB, gate=False))
     moved = shift_shot_record(copy.deepcopy(r), 5000)
     assert moved["club_flash_us"] == [t + 5000 for t in r["club_flash_us"]]
+
+
+# ----- club_auto (protocol 9, controller link section 14) ------------------------------------
+
+AUTO = (*STREAM, "club_flash_count 4", "club_auto 1")
+KNOWN = records.SPEED_KNOWN_US
+IMPACT = 60_228  # 7 ms + 676 / 12.7 m/s
+
+
+def auto_shot(
+    *settings: str,
+    mps: float | None = 12.7,
+    edge_us: int | None = None,
+    halt: tuple[int, str] | None = None,
+    **kw: Any,
+) -> dict[str, Any]:
+    rig = Rig(*AUTO, *settings, gate=False, **kw)
+    rig.ctl.club_speed_mps = mps
+    return shot(rig, halt=halt, edge_us=edge_us)
+
+
+def flash(record: dict[str, Any]) -> tuple[int, int]:
+    return record["flash"]["count"], record["flash"]["period_us"]
+
+
+def test_the_club_speed_gives_the_times() -> None:
+    r = auto_shot()
+    assert r["club_speed_mps"] == 12.7 and r["impact_pred_us"] == r["radar_us"] + IMPACT
+    assert after_radar(r, "club_flash_us") == [IMPACT - 3500 * k for k in (4, 3, 2, 1)]
+    assert after_radar(r, "flash_us") == [IMPACT + 4400 * k for k in range(7)]
+    assert flash(r) == (7, 4400) and r["ball_start"] == "predicted"
+    assert (r["settings"]["flash_count"], r["settings"]["flash_period_us"]) == (8, 1750)
+    parsed = parse_line(dumps_record(r))
+    assert isinstance(parsed, Shot)
+    assert (parsed.club_speed_mps, parsed.impact_pred_us) == (12.7, r["impact_pred_us"])
+    lines = console.shot_lines("READY", 0, r)
+    assert "Club speed (radar)   12.70 m/s" in lines
+    assert any(line.startswith("Predicted impact") for line in lines)
+    assert any("period 4400 us, delay" in line for line in lines)
+    moved = shift_shot_record(copy.deepcopy(r), 5000)
+    assert moved["impact_pred_us"] == r["impact_pred_us"] + 5000
+
+
+@pytest.mark.parametrize(
+    ("edge_us", "start", "first_us", "pattern", "club"),
+    [
+        (KNOWN - 1000, "mic", KNOWN - 1000, (8, 1750), 0),  # before the speed is known
+        (55_000, "mic", 55_000, (7, 4400), 3),
+        (IMPACT, "mic", IMPACT, (7, 4400), 4),
+        (IMPACT + 1, "predicted", IMPACT, (7, 4400), 4),
+    ],
+)
+def test_the_edge_has_priority(
+    edge_us: int, start: str, first_us: int, pattern: tuple[int, int], club: int
+) -> None:
+    r = auto_shot(edge_us=edge_us)
+    assert (r["ball_start"], after_radar(r, "flash_us")[0], flash(r)) == (start, first_us, pattern)
+    assert len(r["club_flash_us"]) == club
+    assert (r["club_speed_mps"] is None) is (r["impact_pred_us"] is None) is (club == 0)
+
+
+@pytest.mark.parametrize("mps", [None, 35.0])
+def test_with_no_value_the_settings_give_the_times(mps: float | None) -> None:
+    r = auto_shot("club_delay_us 40000", mps=mps)
+    assert after_radar(r, "club_flash_us") == [40_000 + 5000 * k for k in range(4)]
+    assert after_radar(r, "flash_us") == [62_000 + 1750 * k for k in range(8)]
+    assert r["club_speed_mps"] == mps and r["impact_pred_us"] is None and flash(r) == (8, 1750)
+    # The default club_delay_us is before the time at which the speed is known.
+    assert after_radar(auto_shot(mps=mps), "club_flash_us")[0] == KNOWN
+
+
+@pytest.mark.parametrize(
+    ("mps", "pattern", "club_us"), [(6.0, (8, 8500), 5000), (16.0, (8, 1750), 1750)]
+)
+def test_the_rows_of_the_table(mps: float, pattern: tuple[int, int], club_us: int) -> None:
+    r = auto_shot(mps=mps)
+    assert flash(r) == pattern
+    assert r["club_flash_us"][1] - r["club_flash_us"][0] == club_us
+    assert r["impact_pred_us"] - r["club_flash_us"][-1] == club_us
+
+
+def test_flash_count_is_the_largest_number_of_ball_flashes() -> None:
+    assert flash(auto_shot("flash_count 3")) == (3, 4400)
+    assert flash(auto_shot("flash_count 16")) == (7, 4400)
+
+
+def test_no_club_flashes_with_club_auto() -> None:
+    r = auto_shot("club_flash_count 0")
+    assert r["club_flash_us"] == [] and after_radar(r, "flash_us")[0] == IMPACT
+
+
+def test_ball_predict_us_0_gives_no_predicted_start() -> None:
+    r = auto_shot("ball_predict_us 0")
+    assert r["flash_us"] == [] and r["flash_error"] == records.CLUB_NO_EDGE
+    assert r["impact_pred_us"] == r["radar_us"] + IMPACT
+    r = auto_shot("ball_predict_us 0", edge_us=90_000)
+    assert after_radar(r, "flash_us")[0] == 90_000 and flash(r) == (7, 4400)
+
+
+@pytest.mark.parametrize("wait_ms", [20, 60])
+def test_a_mic_wait_ms_before_the_impact(wait_ms: int) -> None:
+    r = auto_shot(f"mic_wait_ms {wait_ms}")
+    assert r["flash_us"] == [] and r["flash_error"] == records.CLUB_NO_EDGE
+    assert (r["club_speed_mps"] is None) is (wait_ms == 20)
+
+
+def test_the_margin_moves_only_the_predicted_start() -> None:
+    base, r = auto_shot(), auto_shot("impact_margin_us 11000")
+    assert r["impact_pred_us"] == r["radar_us"] + IMPACT  # without the margin
+    assert after_radar(r, "club_flash_us") == after_radar(base, "club_flash_us")
+    assert after_radar(r, "flash_us") == [t + 11_000 for t in after_radar(base, "flash_us")]
+    assert r["ball_start"] == "predicted" and flash(r) == (7, 4400)
+    # 16 club flashes start late: no club flash comes in the margin.
+    r = auto_shot("impact_margin_us 11000", "club_flash_count 16")
+    assert after_radar(r, "club_flash_us") == [KNOWN + 3500 * k for k in range(9)]
+    # With no predicted impact, the settings apply without the margin.
+    assert after_radar(auto_shot("impact_margin_us 11000", mps=None), "flash_us")[0] == 62_000
+
+
+@pytest.mark.parametrize(
+    ("edge_us", "start", "first_us"),
+    [
+        (IMPACT + 5000, "mic", IMPACT + 5000),
+        (IMPACT + 11_000, "mic", IMPACT + 11_000),
+        (IMPACT + 11_001, "predicted", IMPACT + 11_000),
+    ],
+)
+def test_an_edge_in_the_margin(edge_us: int, start: str, first_us: int) -> None:
+    r = auto_shot("impact_margin_us 11000", edge_us=edge_us)
+    assert (r["ball_start"], after_radar(r, "flash_us")[0]) == (start, first_us)
+    assert flash(r) == (7, 4400) and len(r["club_flash_us"]) == 4
+
+
+def test_a_start_with_the_margin_after_mic_wait_ms() -> None:
+    margin = ("impact_margin_us 11000", "club_flash_count 16")
+    r = auto_shot(*margin, "mic_wait_ms 72")
+    assert after_radar(r, "flash_us")[0] == IMPACT + 11_000
+    r = auto_shot(*margin, "mic_wait_ms 71")
+    assert r["flash_us"] == [] and r["flash_error"] == records.CLUB_NO_EDGE
+    assert after_radar(r, "club_flash_us")[-1] < IMPACT
+    r = auto_shot(*margin, "mic_wait_ms 71", edge_us=IMPACT + 5000)
+    assert r["ball_start"] == "mic"
+
+
+#: The 19 hits of radar-detector-bench.md, section 10.2: the predicted time and the time of the
+#: microphone edge after the detection, in 0.1 ms.
+HITS = (
+    (758, 865), (600, 574), (795, 752), (604, 656), (598, 640), (589, 646), (800, 869),
+    (648, 638), (580, 591), (602, 580), (547, 549), (591, 605), (581, 572), (596, 635),
+    (580, 559), (595, 529), (954, 1013), (540, 589), (601, 619),
+)  # fmt: skip
+
+
+@pytest.mark.parametrize(("margin_us", "early"), [(0, 12), (5000, 5), (11_000, 0)])
+def test_the_predicted_starts_before_the_edge_of_the_19_hits(margin_us: int, early: int) -> None:
+    starts = [
+        auto_shot(
+            f"impact_margin_us {margin_us}", mps=676 / (predicted / 10 - 7), edge_us=100 * edge
+        )["ball_start"]
+        for predicted, edge in HITS
+    ]
+    assert (starts.count("predicted"), starts.count("mic")) == (early, 19 - early)
+
+
+def test_detector_v0_gives_the_shot_of_club_auto_0() -> None:
+    def record(*settings: str) -> dict[str, Any]:
+        r = auto_shot("radar_detector 0", *settings, edge_us=55_000)
+        r["settings"].pop("club_auto")
+        return r
+
+    r = record()
+    assert r == record("club_auto 0")
+    assert r["club_speed_mps"] is None and after_radar(r, "club_flash_us")[0] == 30_000
+
+
+@pytest.mark.parametrize(
+    ("at_ms", "known", "club", "ball"), [(20, False, 0, 0), (50, True, 2, 0), (70, True, 4, 7)]
+)
+def test_a_stop_with_club_auto(at_ms: int, known: bool, club: int, ball: int) -> None:
+    r = auto_shot(halt=(at_ms * 1000, "stop"))
+    assert (len(r["club_flash_us"]), len(r["flash_us"])) == (club, ball)
+    assert (r["club_speed_mps"] is not None) is known
+    assert flash(r) == ((7, 4400) if known else (8, 1750))
+    assert r["flash_error"] is None
+
+
+def test_the_warning_of_club_auto() -> None:
+    rig = Rig(gate=False, arm=None)
+    assert rig.ask("set club_auto 1")["text"].endswith(cfg.CLUB_AUTO_WAIT)
+    assert "Warning" not in rig.ask("set mic_wait_ms 140")["text"]
+    assert rig.ask("set impact_margin_us 1")["text"].endswith(cfg.CLUB_AUTO_WAIT)
+    assert "Warning" not in rig.ask("set mic_wait_ms 141")["text"]
+    assert "Warning" not in rig.ask("set radar_detector 0")["text"]
+    assert "Warning" not in rig.ask("set mic_wait_ms 50")["text"]
+    assert rig.ask("set radar_detector 1")["text"].endswith(cfg.CLUB_AUTO_WAIT)
+    assert not rig.ask("set club_auto 2")["ok"]
+    assert not rig.ask("set impact_margin_us 50001")["ok"]
+    assert not Rig(gate=False, arm=None, proto=8).ask("set club_auto 1")["ok"]
+    # Firmware 0.12.0 has no warning after 'set radar_detector'.
+    old = Rig("club_flash_count 16", gate=False, arm=None, proto=8)
+    assert "Warning" not in old.ask("set radar_detector 1")["text"]
+
+
+def test_protocol_8_has_no_club_auto() -> None:
+    new, old = shot(Rig(*CLUB, gate=False)), shot(Rig(*CLUB, gate=False, proto=8))
+    assert new.pop("club_speed_mps") is None and new.pop("impact_pred_us") is None
+    assert new["settings"].pop("club_auto") == new["settings"].pop("impact_margin_us") == 0
+    assert new == old

@@ -23,6 +23,7 @@ Rules:
 - The settings window and the unit profiles have the six settings of the club detector of the radar (`radar_detector` and five settings of detector v1). This needs firmware 0.11.0 (#413).
 - The app accepts protocol version 8 (firmware 0.12.0). The settings window and the unit profiles have the four settings of the club flashes, with the predicted start of the ball flashes (#504).
 - The radar analysis and the replay tool ignore the radar data near the club flashes (#504).
+- The app accepts protocol version 9 (firmware 0.13.0). The settings window and the unit profiles have the settings `club_auto` (the club speed gives the times of the flashes) and `impact_margin_us` (the time from the predicted impact to the predicted ball flashes). Nobody ran it on hardware (#286).
 - The triage report tells "not known" for the exposure when the controller did not know the exposures (#504).
 - The check `flashes_in_exposure` does not fail when the controller does not know the exposures (`camera_sync delay`, firmware 0.12.0) (#504).
 

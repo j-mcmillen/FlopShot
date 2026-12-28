@@ -27,6 +27,9 @@
  *
  * 0.12.0 (controller-link.md section 13, issue #504): the club flashes of a shot that the radar started. The decisions
  * are in club_logic.c. The flashes go only through strobe_flash(), one flash in each call.
+ *
+ * 0.13.0 (controller-link.md section 14, issue #286): with club_auto 1, the club speed that the radar task measures gives
+ * the times of the flashes (club_speed() in club_logic.c).
  */
 #include "shot.h"
 #include <stdio.h>
@@ -63,6 +66,7 @@
 #define BIT_GATE     (1u << 8)   /* 0.5.0: the console closed the gate ('ball absent') */
 #define BIT_DISARM   (1u << 9)   /* 0.5.0: the command 'disarm' */
 #define BIT_CAL      (1u << 10)  /* 0.8.0: 'calframes' (s_creq) */
+#define BIT_SPEED    (1u << 11)  /* 0.13.0: a measurement of the club speed ended (radar_club_speed() has the value) */
 #define BITS_TRIG    (BIT_RADAR | BIT_MIC | BIT_MANUAL)
 #define BITS_SHUT    (BIT_SHUT_A | BIT_SHUT_B)
 
@@ -1058,20 +1062,20 @@ static const char *exposure_text(const shot_record_t *r)
 }
 
 /* Gives one sequence through strobe_flash() (H1) with the blanks. Returns NULL or the reason of the refusal. */
-static const char *shot_flash(const settings_t *s, uint32_t count, strobe_record_t *sr)
+static const char *shot_flash(const settings_t *s, uint32_t count, uint32_t period_us, strobe_record_t *sr)
 {
     /* 0.6.0 (issue #162): the microphone is blanked only near each flash (blank_logic.h). */
     blank_begin(s->mic_blank != 0, s->mic_blank_after_us, true);
-    const char *why = strobe_flash(count, s->flash_width_us, s->flash_period_us, sr);
+    const char *why = strobe_flash(count, s->flash_width_us, period_us, sr);
     blank_end_after_strobe();
     return why;
 }
 
-/* 0.12.0: waits until until_us, or until 'stop' or the microphone edge arrives. The last part is a busy wait that also
- * looks for the two, so that the ball flashes start immediately after the edge. */
+/* 0.12.0: waits until until_us, or until 'stop' or the microphone edge arrives (0.13.0: or the club speed). The last part
+ * is a busy wait that also looks for them, so that the ball flashes start immediately after the edge. */
 static void club_wait(int64_t until_us)
 {
-    while (!(s_pend & (BIT_STOP | BIT_MIC))) {
+    while (!(s_pend & (BIT_STOP | BIT_MIC | BIT_SPEED))) {
         int64_t rem = until_us - esp_timer_get_time();
         if (rem <= 0) return;
         absorb(rem > SPIN_US + 1000 ? pdMS_TO_TICKS((uint32_t)((rem - SPIN_US) / 1000)) : 0);
@@ -1089,8 +1093,23 @@ static int64_t club_flashes(shot_record_t *r, int64_t earliest_us, ball_start_t 
     club_begin(&p, &r->set, r->t_radar_us, earliest_us);
     for (;;) {
         absorb(0);
+        s_pend &= ~BIT_SPEED;   /* only a wake-up; before radar_club_speed(), so that no value is lost */
         bool edge = (s_pend & BIT_MIC) != 0;
         int64_t edge_us = edge ? mic_edge_us() : INT64_MIN;
+        if (p.speed_wait && !edge) {   /* 0.13.0: an edge before the speed is known: the settings give the ball flashes */
+            float mps;
+            int64_t now = esp_timer_get_time();
+            bool known = radar_club_speed(&mps);
+            if (known || now >= p.speed_until_us) {
+                club_speed(&p, &r->set, known ? mps : 0.0f, now);
+                r->club_speed_mps = p.speed_mps;
+                r->impact_pred_us = p.impact_us;
+                if (p.impact_us != INT64_MIN) {
+                    r->auto_count = p.ball_count;
+                    r->auto_period_us = p.ball_period_us;
+                }
+            }
+        }
         int64_t until;
         switch (club_next(&p, esp_timer_get_time(), (s_pend & BIT_STOP) != 0, edge, edge_us, &until)) {
         case CLUB_WAIT:
@@ -1098,7 +1117,7 @@ static int64_t club_flashes(shot_record_t *r, int64_t earliest_us, ball_start_t 
             break;
         case CLUB_FLASH: {
             strobe_record_t sr;
-            const char *why = shot_flash(&r->set, 1, &sr);
+            const char *why = shot_flash(&r->set, 1, r->set.flash_period_us, &sr);
             if (why != NULL) {
                 r->club_flash_error = why;
                 club_flash_refused(&p);
@@ -1137,6 +1156,7 @@ static void run_shot(uint32_t src_bit, bool gate_open)
     r->id = ++s_shot_id;
     r->t_radar_us = r->t_mic_us = r->t_trigger_us = r->t_camera_us = INT64_MIN;
     r->radar_first_us = INT64_MIN;
+    r->impact_pred_us = INT64_MIN;
     r->gate_open = gate_open;
     const settings_t *s = &r->set;
 
@@ -1191,7 +1211,8 @@ static void run_shot(uint32_t src_bit, bool gate_open)
         flash_at = r->t_camera_us + s->camera_delay_us;   /* the shutter signals are not used */
     }
 
-    /* 0.12.0: the club flashes, if the radar started the shot and club_flash_count is not 0. camera_delay_us has no
+    /* 0.12.0: the club flashes, if the radar started the shot and club_flash_count is not 0 (0.13.0: with club_auto, also
+     * the wait for the edge with no club flash). camera_delay_us has no
      * effect then: club_delay_us and the microphone edge give the times. */
     bool club = club_applies(s, r->trigger);
     ball_start_t start = BALL_START_NONE;
@@ -1206,7 +1227,7 @@ static void run_shot(uint32_t src_bit, bool gate_open)
         set_state(SQ_FLASH);
         if (wait_until_us(flash_at)) {
             strobe_record_t sr;
-            const char *why = shot_flash(s, s->flash_count, &sr);
+            const char *why = shot_flash(s, shot_ball_count(r), shot_ball_period_us(r), &sr);
             if (why != NULL) {
                 r->flash_error = why;
             } else {
@@ -1610,7 +1631,7 @@ esp_err_t shot_init(void)
                                       0) == NULL) {
         return ESP_FAIL;
     }
-    radar_set_notify(s_task, BIT_RADAR);
+    radar_set_notify(s_task, BIT_RADAR, BIT_SPEED);
     mic_set_notify(s_task, BIT_MIC);
     camera_set_notify(s_task, BIT_SHUT_A, BIT_SHUT_B);
     return ESP_OK;
@@ -1808,7 +1829,7 @@ static int cmd_shot(int argc, char **argv)
         print_time("  close", s->close_us, ref);
     }
     cmd_printf("Flashes              %u x %u us, period %u us, delay %u us, camera_sync %s\n",
-           (unsigned)r.n_flash, (unsigned)r.set.flash_width_us, (unsigned)r.set.flash_period_us,
+           (unsigned)r.n_flash, (unsigned)r.set.flash_width_us, (unsigned)shot_ball_period_us(&r),
            (unsigned)r.set.flash_delay_us, r.set.camera_sync == CAMERA_SYNC_DELAY ? "delay" : "strobe");
     for (uint32_t k = 0; k < r.n_flash; k++) {
         cmd_printf("  flash %2u            %lld us (%+lld us)\n", (unsigned)(k + 1), (long long)r.flash_us[k],
@@ -1823,6 +1844,8 @@ static int cmd_shot(int argc, char **argv)
                (long long)(r.club_flash_us[k] - ref));
     }
     if (r.club_flash_error != NULL) cmd_printf("Club flash refused: %s\n", r.club_flash_error);
+    if (r.club_speed_mps > 0.0f) cmd_printf("Club speed (radar)   %.2f m/s\n", (double)r.club_speed_mps);
+    if (r.impact_pred_us != INT64_MIN) print_time("Predicted impact", r.impact_pred_us, ref);
     if (r.bank_mv >= 0) cmd_printf("Bank voltage before  %d.%02d V\n", r.bank_mv / 1000, (r.bank_mv % 1000) / 10);
     else cmd_printf("Bank voltage before  not measured\n");
     cmd_printf("Flashes in exposure  %s\n", exposure_text(&r));

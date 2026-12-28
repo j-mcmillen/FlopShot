@@ -1,6 +1,6 @@
 /*
  * FlopShot radar: club speed, time to the impact and flash periods (issue #286). Pure code, no hardware access.
- * See radar_speed.h. THE FIRMWARE DOES NOT CALL THIS CODE AT THIS TIME.
+ * See radar_speed.h.
  * software/firmware/test/radar_speed_replay.py is a copy of the speed and of the time: change the two together.
  */
 #include "radar_speed.h"

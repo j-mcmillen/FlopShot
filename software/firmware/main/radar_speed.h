@@ -2,8 +2,8 @@
  * FlopShot radar: the club speed after a detection, the time to the impact and the flash periods (issue #286).
  * Pure code: no hardware access, no allocation, no lock.
  *
- * THE FIRMWARE DOES NOT CALL THIS CODE AT THIS TIME. All values are FIRST VALUES. The values of the speed and of
- * the time come from 19 ball hits of one person with short swings (software/docs/radar-detector-bench.md, section 10).
+ * Since 0.13.0 the firmware uses it with the setting club_auto 1 (radar_run.c, club_logic.c). NOBODY RAN IT ON
+ * HARDWARE. All values are FIRST VALUES. The values of the speed and of the time come from 19 ball hits of one person with short swings (software/docs/radar-detector-bench.md, section 10).
  *
  * Method of the speed:
  *  1. The input is the power spectrum P[k] of each 5 ms block and the noise floor F[k], as detector v1 makes them
@@ -81,6 +81,15 @@ void radar_impact_defaults(radar_impact_params_t *p);
 
 /* false: no value, and *t_us is 0. t_us starts at the end of the block that completes the detection. */
 bool radar_impact_time(const radar_impact_params_t *p, float mps, uint32_t *t_us);
+
+/*
+ * 0.13.0: the speed of the club at the impact = this ratio x the value of radar_speed_get(). The flash table needs the
+ * speed at the impact, and the speed of the radar is lower (radar-detector-bench.md, section 10.4). ROUGH FIRST VALUE,
+ * NOT A MEASUREMENT: the normal swings of the bench had 13 m/s on the radar and balls of 25 to 29 m/s (rough, issue
+ * #286). With a ball speed of 1.2 to 1.3 x the club speed, the club had 19 to 24 m/s: 1.5 to 1.9 x the radar speed. The
+ * time to the impact does not use the ratio.
+ */
+#define RADAR_CLUB_RATIO   1.7f
 
 /* One row of the flash table: for a club speed below below_mps (and not below the row before it). */
 typedef struct {

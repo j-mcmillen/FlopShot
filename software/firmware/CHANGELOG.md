@@ -1,10 +1,21 @@
 # Changelog of the controller firmware
 
-This file gives the versions of the controller firmware (`FW_VERSION` in `main/main.c`). The newest version is the first one. The date is the day on which the version came into `main`. **No version has a release on GitHub, and nobody has run version 0.2.0 to 0.5.0, 0.6.1, 0.7.0, 0.8.0 or 0.9.0 on hardware. Rule R15 of version 0.10.0 ran on a rev N board on 27 December 2026. The club detector of version 0.11.0 ran on the same board on that day with no flash and no swing: the step time, the free stack, the settings and the `dump` command. The other functions of these two versions have no recorded test on hardware. The club flashes of version 0.12.0 ran on the same board on that day with no sound and no predicted ball flashes.** [The README](README.md), section "Status", tells what ran on hardware.
+This file gives the versions of the controller firmware (`FW_VERSION` in `main/main.c`). The newest version is the first one. The date is the day on which the version came into `main`. **No version has a release on GitHub, and nobody has run version 0.2.0 to 0.5.0, 0.6.1, 0.7.0, 0.8.0 or 0.9.0 on hardware. Rule R15 of version 0.10.0 ran on a rev N board on 27 December 2026. The club detector of version 0.11.0 ran on the same board on that day with no flash and no swing: the step time, the free stack, the settings and the `dump` command. The other functions of these two versions have no recorded test on hardware. The club flashes of version 0.12.0 ran on the same board on that day with no sound and no predicted ball flashes. Nobody ran version 0.13.0 on hardware.** [The README](README.md), section "Status", tells what ran on hardware.
 
 Each pull request that changes the behaviour of the firmware adds a line here. A change of `FW_VERSION` or of the protocol version also changes [the compatibility table](../docs/compatibility.md).
 
-## [0.12.0] - not merged yet
+## [0.13.0] - not merged yet
+
+- Protocol version 9.
+- New setting `club_auto` (default 0: off, no change). With 1 and detector v1, the radar measures the club speed for 30 ms after the detection. The speed gives the times of the club flashes, the count and the period of the ball flashes, and the predicted time of the impact, which replaces `ball_predict_us`. With no value, the settings give the times. It changes only while the strobe is disarmed (#286).
+- New setting `impact_margin_us` (0 to 50000, default 0). With `club_auto` 1 and a predicted time of the impact, the ball flashes of a shot with no microphone edge start this time after the predicted impact. The club flashes do not use it. It changes only while the strobe is disarmed (#286).
+- With `club_auto` 1, no club flash comes before the speed is known (approximately 31 ms after the detection). A microphone edge before it starts the ball flashes with the settings (#286).
+- The `shot` record has the new fields `club_speed_mps` and `impact_pred_us`. The field `flash` has the count and the period that the firmware used (#286).
+- `set club_auto`, `set impact_margin_us`, `set radar_detector`, `set club_flash_count` and `set mic_wait_ms` give a warning if `club_auto` is 1 with detector v1 and `mic_wait_ms` is less than 140 ms plus `impact_margin_us` (#286).
+- The step time in the command `radar` includes the measurement of the club speed (#286).
+- The command `shot` shows the club speed and the predicted time of the impact (#286).
+
+## [0.12.0] - 2026-12-27
 
 - Protocol version 8.
 - New: club flashes. The radar detection starts them, and the first microphone edge stops them and starts the ball flashes. New settings `club_flash_count` (default 0: off), `club_flash_period_us` (the width plus 420 us or more) and `club_delay_us`. They change only while the strobe is disarmed (#504).
@@ -14,7 +25,7 @@ Each pull request that changes the behaviour of the firmware adds a line here. A
 - With `camera_sync delay`, the flag `flashes_in_exposure` of the `shot` and `calframe` records is `null` (not known) (#504).
 - A line of the link has less than 5000 characters (before: 4000) (#504).
 
-## [0.11.0] - not merged yet
+## [0.11.0] - 2026-12-27
 
 - Protocol version 7 (no change).
 - New club detector v1 of the radar: it uses the speed and the direction of the club. It is the default. `set radar_detector 0` selects the detector v0 of the versions before (#413).

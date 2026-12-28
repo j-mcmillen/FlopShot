@@ -18,6 +18,7 @@ void radar_run_config(const settings_t *s, radar_run_cfg_t *c)
         c->p.extra[V1_DIR_RATIO] = s->radar_dir_ratio;
         c->p.extra[V1_DIRECTION] = (float)s->radar_direction;
         c->p.extra[V1_TRACK_HZ] = (float)s->radar_track_hz;
+        c->speed = s->club_auto != 0;
     }
 }
 
@@ -48,6 +49,42 @@ void radar_run_step(radar_run_t *r, const int32_t *q, const int32_t *i, size_t n
                     radar_det_result_t *out)
 {
     r->det->step(&r->state, q, i, n, &r->cfg.p, blanked, out);
+}
+
+bool radar_measure_start(radar_measure_t *m, const radar_run_cfg_t *c)
+{
+    m->on = c->speed;
+    if (m->on) {
+        radar_speed_defaults(&m->p);
+        m->p.direction = c->p.extra[V1_DIRECTION];   /* 0 (the two sides): no value */
+        radar_speed_start(&m->s);
+    }
+    return m->on;
+}
+
+bool radar_measure_block(radar_measure_t *m, const radar_run_t *r, bool started, uint32_t lost, bool blanked,
+                         float *mps)
+{
+    *mps = 0.0f;
+    if (!m->on) {
+        return false;
+    }
+    if (started || r->det != &radar_detector_v1) {
+        m->on = false;
+        return true;
+    }
+    bool done = false;
+    for (uint32_t k = 0; k < lost && !done; k++) {   /* ends at the end of the window: 6 blocks */
+        done = radar_speed_block(&m->s, &m->p, NULL, NULL, false);
+    }
+    if (!done) {
+        done = radar_speed_block(&m->s, &m->p, radar_v1_power(&r->state), radar_v1_floor(&r->state), blanked);
+    }
+    if (done) {
+        m->on = false;
+        (void)radar_speed_get(&m->s, &m->p, mps);    /* 0 if there is no value */
+    }
+    return done;
 }
 
 void radar_step_time_add(radar_step_time_t *t, int64_t us)

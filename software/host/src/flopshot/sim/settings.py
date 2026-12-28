@@ -14,6 +14,8 @@ settings of protocol 4. Protocol 6 (firmware 0.8.0, issue #132, section 11) adds
 settings of the calibration flashes (``CAL_SPECS``). Firmware 0.11.0 (protocol 7, issue #413,
 section 12.4) adds the six settings of the radar club detector (``RADAR_SPECS``). Protocol 8
 (firmware 0.12.0, issue #504, section 13.1) adds the four club flash settings (``CLUB_SPECS``).
+Protocol 9 (firmware 0.13.0, issue #286, section 14.1) adds ``club_auto`` and
+``impact_margin_us`` (``AUTO_SPECS``).
 """
 
 from __future__ import annotations
@@ -47,6 +49,13 @@ BAD_CLUB_GAP = "club_flash_period_us must be flash_width_us plus 420 us or more.
 CLUB_SHORT_WAIT = (
     "Warning: mic_wait_ms is shorter than the club flashes. With no microphone edge in this time, "
     "a shot has no ball flash."
+)
+#: club_logic.h ``CLUB_AUTO_WAIT_MS`` and ``CLUB_TEXT_AUTO_WAIT`` (protocol 9).
+CLUB_AUTO_WAIT_MS = 140
+CLUB_AUTO_WAIT = (
+    "Warning: mic_wait_ms is less than 140 ms plus impact_margin_us. With club_auto 1, the impact "
+    "of a slow swing or the predicted start can come later than mic_wait_ms, and the shot then has "
+    "no ball flash."
 )
 BAD_LENGTH = (
     "The sequence is longer than 500 ms: (count - 1) x period + width must be 500000 us or less."
@@ -384,11 +393,38 @@ CLUB_SPECS: tuple[SettingSpec, ...] = (
         help="radar detection to the ball flashes if no microphone edge came; 0: off (first value)",
     ),
 )
-CLUB_NAMES = frozenset(s.name for s in CLUB_SPECS)
+#: Protocol 9 (issue #286): the club speed gives the times of the flashes.
+AUTO_SPECS: tuple[SettingSpec, ...] = (
+    SettingSpec(
+        "club_auto",
+        0,
+        int,
+        (0, 1),
+        help="1: the club speed gives the times of the flashes after a radar start (detector v1)",
+    ),
+    SettingSpec(
+        "impact_margin_us",
+        0,
+        int,
+        (0, 50_000),
+        unit="us",
+        help="with club_auto 1: predicted impact to the ball flashes if no microphone edge came",
+    ),
+)
+CLUB_NAMES = frozenset(s.name for s in CLUB_SPECS + AUTO_SPECS)
+#: The settings with the warning of ``club_wait_warning`` (settings.c ``cmd_set``). Before
+#: protocol 9 only the first two.
+CLUB_WARN_NAMES = (
+    "club_flash_count",
+    "mic_wait_ms",
+    "club_auto",
+    "impact_margin_us",
+    "radar_detector",
+)
 #: The smallest speed band (settings.h ``RADAR_BAND_MIN_HZ``).
 MIN_BAND_HZ = 200
 #: The latest protocol version (``controller.PROTO``).
-LATEST = 8
+LATEST = 9
 #: Rule R11 with slack (contract section 7): watch_flash_div x period_us must be 101000 us or
 #: more (period_us = 1000000 / watch_hz, an integer). Exactly 10 flashes each second is refused.
 MIN_FLASH_SPACING_US = 101_000
@@ -398,6 +434,8 @@ CLUB_IDLE_ONLY = "Refused: change the club flash settings while the strobe is di
 
 
 def specs(proto: int = LATEST) -> tuple[SettingSpec, ...]:
+    if proto >= 9:
+        return specs(8) + AUTO_SPECS
     if proto >= 8:
         return SPECS + WATCH_SPECS + MIC_BLANK_SPECS + CAL_SPECS + RADAR_SPECS + CLUB_SPECS
     if proto >= 7:
@@ -452,9 +490,24 @@ def club_predicts(settings: Mapping[str, Any]) -> bool:
     return 0 < settings.get("ball_predict_us", 0) <= settings["mic_wait_ms"] * 1000
 
 
+def club_auto_applies(settings: Mapping[str, Any]) -> bool:
+    """Protocol 9: the club speed gives the times (``club_auto_applies`` in club_logic.c)."""
+    return bool(settings.get("club_auto", 0)) and settings.get("radar_detector") == 1
+
+
+def club_applies(settings: Mapping[str, Any]) -> bool:
+    """A shot that the radar started waits for the microphone edge before its ball flashes
+    (``club_applies`` in club_logic.c)."""
+    return int(settings.get("club_flash_count") or 0) > 0 or club_auto_applies(settings)
+
+
 def club_wait_warning(settings: Mapping[str, Any]) -> str | None:
-    """The warning of ``set club_flash_count`` and ``set mic_wait_ms`` (``club_wait_warning`` in
+    """The warning of ``set`` for the settings ``CLUB_WARN_NAMES`` (``club_wait_warning`` in
     club_logic.c)."""
+    if club_auto_applies(settings):
+        limit_us = CLUB_AUTO_WAIT_MS * 1000 + settings["impact_margin_us"]
+        if settings["mic_wait_ms"] * 1000 < limit_us:
+            return CLUB_AUTO_WAIT
     count = settings.get("club_flash_count", 0)
     if not count or club_predicts(settings):
         return None

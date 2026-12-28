@@ -13,12 +13,15 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "radar_detector.h"
+#include "radar_speed.h"
 #include "settings.h"
 
 /* What the settings select: the index in the detector list (0: v0, 1: v1) and the parameters. */
 typedef struct {
     uint32_t detector;
     radar_det_params_t p;
+    bool speed;                    /* 0.13.0: club_auto 1 with detector v1: measure the club speed after a detection. A
+                                      change does not start the detector again. */
 } radar_run_cfg_t;
 
 typedef struct {
@@ -26,6 +29,17 @@ typedef struct {
     radar_run_cfg_t cfg;           /* of the last block */
     radar_det_state_t state;
 } radar_run_t;
+
+/*
+ * 0.13.0 (issue #286): one measurement of the club speed (radar_speed.h) with the blocks of the reader task. The reader
+ * task owns it. It starts at the detection that starts a shot: the detector is then not armed until the shot ends, so
+ * the later detections of the same swing start no new measurement.
+ */
+typedef struct {
+    bool on;
+    radar_speed_params_t p;
+    radar_speed_t s;
+} radar_measure_t;
 
 /* The time of the steps. The blanked blocks are not in it: a detector does almost no work for them. */
 typedef struct {
@@ -50,6 +64,18 @@ bool radar_run_prepare(radar_run_t *r, const radar_run_cfg_t *c);
 /* One block, with the configuration of the last radar_run_prepare(). */
 void radar_run_step(radar_run_t *r, const int32_t *q, const int32_t *i, size_t n, bool blanked,
                     radar_det_result_t *out);
+
+/* At the detection, after radar_run_step() of its block. Return: true if a measurement runs now (radar_run_cfg_t.speed). */
+bool radar_measure_start(radar_measure_t *m, const radar_run_cfg_t *c);
+
+/*
+ * After radar_run_step() of each block, before radar_measure_start(). started: radar_run_prepare() started the detector
+ * before this block: the measurement ends with no value, because the noise floor is not ready. lost: the blocks that
+ * the reader task did not get immediately before this one: they take their time in the window and do not count.
+ * Return: true if the measurement ended with this block. *mps is then the speed, or 0 if there is no value.
+ */
+bool radar_measure_block(radar_measure_t *m, const radar_run_t *r, bool started, uint32_t lost, bool blanked,
+                         float *mps);
 
 void radar_step_time_add(radar_step_time_t *t, int64_t us);
 /* The mean time of one step in microseconds, rounded; 0 if there was no step. */

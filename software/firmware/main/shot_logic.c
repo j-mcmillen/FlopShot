@@ -29,6 +29,16 @@ bool shot_exposure_known(const shot_record_t *r)
     return r->set.camera_sync != CAMERA_SYNC_DELAY;
 }
 
+uint32_t shot_ball_count(const shot_record_t *r)
+{
+    return r->auto_count > 0 ? r->auto_count : r->set.flash_count;
+}
+
+uint32_t shot_ball_period_us(const shot_record_t *r)
+{
+    return r->auto_count > 0 ? r->auto_period_us : r->set.flash_period_us;
+}
+
 int64_t shot_both_open_us(const shot_record_t *r)
 {
     int64_t a = r->shutter[0].open_us;
