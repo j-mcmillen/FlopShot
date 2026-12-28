@@ -4,7 +4,8 @@ request) and manual job runners."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+import json
+from collections.abc import Callable, Container, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,7 @@ from flopshot.link.protocol import Ack, Hello, dumps_record, parse_line
 from flopshot.sim import settings as sim_settings
 from flopshot.sim.radar import SyntheticRadar
 from flopshot.sim.records import ShotRun, shot_records
+from flopshot.sim.stream import StreamShutters
 from flopshot.storage.disk import GB, Usage
 from flopshot.storage.session import Session
 from flopshot.storage.writer import StorageWriter, WriteResult
@@ -40,6 +42,13 @@ def make_hello(boot: int = BOOT, fw: str = "0.4.0", proto: int = 2) -> Hello:
     item = parse_line(line)
     assert isinstance(item, Hello)
     return item
+
+
+def shot_head(lines: list[str]) -> dict[str, Any]:
+    """The ``shot`` record: the first line of a shot."""
+    head = json.loads(lines[0].removeprefix("@"))
+    assert head["t"] == "shot"
+    return head
 
 
 def relation(
@@ -131,6 +140,9 @@ class FakeFrames:
 
     def first_between(self, camera: CameraId, start_ns: int, end_ns: int) -> Frame | None:
         return self.rings[camera].first_between(start_ns, end_ns)
+
+    def between(self, camera: CameraId, start_ns: int, end_ns: int) -> list[Frame]:
+        return self.rings[camera].between(start_ns, end_ns)
 
     def mode(self, camera: CameraId) -> CameraMode | None:
         return self.modes.get(camera)
@@ -372,14 +384,18 @@ class Rig:
         *,
         settings: dict[str, Any] | None = None,
         records: list[dict[str, Any]] | None = None,
+        stream: StreamShutters | None = None,
+        mic_s: float | None = None,
     ) -> list[str]:
         """The lines of a simulated shot whose trigger is at controller time ``trigger_s``."""
         s = sim_settings.default_settings()
         s.update(settings or {})
         if records is None:
-            run = ShotRun(
-                shot_id, "radar", round(trigger_s * 1e6), round(trigger_s * 1e6), None, 0, s, 14_000
-            )
+            at = round(trigger_s * 1e6)
+            mic_us = None if mic_s is None else at + round(mic_s * 1e6)
+            run = ShotRun(shot_id, "radar", at, at, mic_us, 0, s, 14_000, stream=stream)
+            if stream is not None:
+                run.proto = 9  # club flashes
             records = shot_records(
                 run,
                 self.radar,
@@ -389,6 +405,41 @@ class Rig:
                 ignored_triggers=0,
             )
         return [dumps_record(r) for r in records]
+
+    def stream_frames(
+        self,
+        shutters: StreamShutters,
+        lines: list[str],
+        start_s: float,
+        stop_s: float,
+        *,
+        cameras: str = "ab",
+        light: bool = True,
+        lost: Container[tuple[str, int]] = (),
+        late_us: Callable[[str, int], int] = lambda _c, _k: 0,
+    ) -> dict[str, dict[int, Frame]]:
+        """The stream frames of the time ``start_s`` to ``stop_s`` into the rings: each camera
+        has the exposures of ``shutters`` and the light of the flashes of the ``shot`` record in
+        ``lines[0]``. ``light`` False: no light. ``lost``: (camera, exposure) without a frame.
+        ``late_us``: how much later than its delay a frame arrives. Returns the frames by camera
+        and number of the exposure."""
+        head = shot_head(lines)
+        flashes = [t + 6 for t in (*head["flash_us"], *head.get("club_flash_us", []))]
+        out: dict[str, dict[int, Frame]] = {c: {} for c in cameras}
+        todo = []
+        for c in cameras:
+            t, k = shutters.next_arrival_us(c, round(start_s * 1e6)), None
+            while t <= stop_s * 1e6:
+                k = shutters.exposure_at(c, t - shutters.delay_us + 1)
+                assert k is not None
+                if (c, k) not in lost:
+                    todo.append((t + late_us(c, k), c, k))
+                t += shutters.period_us
+        for t, c, k in sorted(todo):
+            n = sum(shutters.exposure_at(c, x) == k for x in flashes) if light else 0
+            image = np.full((16, 32), 2 + 6 * n, dtype=np.uint8)
+            out[c][k] = self.frame(c, t / 1e6, image=image)  # type: ignore[arg-type]
+        return out
 
     def feed(self, lines: Iterable[str], at_s: float | None = None) -> None:
         if at_s is not None:
@@ -424,8 +475,6 @@ class Rig:
 
     def jsonl(self) -> list[dict[str, Any]]:
         """events.jsonl, after the writer has run its queue."""
-        import json
-
         self.written()
         return [json.loads(x) for x in self.session.events_path.read_text("utf-8").splitlines()]
 

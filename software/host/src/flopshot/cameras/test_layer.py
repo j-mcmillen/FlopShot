@@ -286,10 +286,14 @@ class TestCameraLayer:
         exposure: float | None = -6.0,
         exposure_auto: bool = False,
         exposure_unit: str | None = EXPOSURE_UNIT,
+        stream_due: Callable[[int], int] | None = None,
     ) -> None:
         """trigger_drop: the probability that a trigger gives no frame (0 to 1).
         trigger_jitter_s: each trigger delay is trigger_delay_s plus a random time from 0 to
-        trigger_jitter_s. seed: the seed of these random values."""
+        trigger_jitter_s. seed: the seed of these random values.
+        stream_due: stream mode with frames at fixed times (``flopshot.sim.stream``): a function
+        that gives the time of the first frame after a time (ns, the clock of the layer).
+        ``fps`` is then only the value of the settings."""
         if fps <= 0 or trigger_delay_s < 0:
             raise ValueError("fps must be more than 0 and the trigger delay 0 or more")
         if not 0.0 <= trigger_drop <= 1.0 or trigger_jitter_s < 0:
@@ -314,6 +318,7 @@ class TestCameraLayer:
         # Trigger mode: (time when the frame arrives, trigger number, tag).
         self._due: deque[tuple[int, int, object]] = deque()
         self._next_ns = 0  # stream mode: time of the next frame
+        self._stream_due = stream_due
         self._index = 0
         self._unplugged = False
         # Simulation and inspection (tests):
@@ -385,7 +390,7 @@ class TestCameraLayer:
                 raise CameraError("the test camera did not open (simulated)")
             self._open = True
             self.opens += 1
-            self._next_ns = self._clock()
+            self._next_ns = self._first_ns()
             self._due.clear()
 
     def set_mode(self, mode: CameraMode) -> dict[str, Any]:
@@ -396,7 +401,7 @@ class TestCameraLayer:
             self._mode = mode
             self.modes.append(mode)
             self._due.clear()  # a mode change loses the triggers in progress
-            self._next_ns = self._clock()
+            self._next_ns = self._first_ns()
             self._cond.notify_all()
         return {"mode": mode, "verified": True}
 
@@ -486,6 +491,10 @@ class TestCameraLayer:
         if not self._open:
             raise CameraError("the test camera is not open")
 
+    def _first_ns(self) -> int:
+        now = self._clock()
+        return now if self._stream_due is None else self._stream_due(now)
+
     def _next_due(self, now: int) -> int | None:
         if self._mode == "trigger":
             return min(self._due)[0] if self._due else None
@@ -498,6 +507,10 @@ class TestCameraLayer:
             self._due.remove(first)
             return first[2]
         period = round(1e9 / self.fps)
+        if self._stream_due is not None:
+            late = self._next_ns < now - 4 * period  # the reader was late: frames are lost
+            self._next_ns = self._stream_due(now if late else self._next_ns)
+            return None
         self._next_ns += period
         if self._next_ns < now - period:  # the reader was late: the camera dropped frames
             self._next_ns = now + period

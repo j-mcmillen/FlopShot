@@ -2,14 +2,17 @@
 
 The core keeps no frames of its own. Each camera service keeps its recent frames in a ring
 (cameras/ring.py): trigger-mode frames for 5 s, stream-mode frames for 4 s (the memory
-limit can make this shorter: 2.18 s for 1 MB frames at 120 fps). The core finds the frame
-of a camera trigger in the ring and takes it in one step (``take_first_between``), in both
-modes. A ``Frame`` that a service gives to the core queue (trigger mode) only tells the core
-to try the matching again; stream-mode frames stay in the ring and the timer tick of the core
-drives their matching.
+limit can make this shorter: 2.18 s for 1 MB frames at 120 fps). In trigger mode, the core
+finds the frame of a camera trigger in the ring and takes it in one step
+(``take_first_between``). In stream mode, it reads all the frames of the window of the shot
+(``between``, ``flopshot.core.stream``). A ``Frame`` that a service gives to the core queue
+(trigger mode) only tells the core to try the matching again; stream-mode frames stay in the
+ring and the timer tick of the core drives their matching.
 
 Rules:
-- Each frame is used for one shot only: ``take_first_between`` removes it from the ring.
+- Trigger mode: each frame is used for one shot only: ``take_first_between`` removes it from
+  the ring. Stream mode: a shot gets all the frames of its window with ``between``. They stay
+  in the ring: the windows of two shots can overlap.
 - A trigger-mode frame that the core does not take leaves the ring as ``FrameExpired``: an
   orphan frame. A frame that the core took never expires.
 - A stream-mode frame that the core does not take is dropped. It never becomes an orphan.
@@ -22,9 +25,6 @@ from typing import Any, Protocol
 
 from flopshot.cameras.interface import CameraId, CameraMode, DeviceIdentity, Frame
 
-#: The start of "all time" for a ring query: older than any frame.
-EARLIEST_NS = -(2**62)
-
 
 class FrameSource(Protocol):
     """The camera services as the core sees them (thread-safe calls)."""
@@ -35,6 +35,11 @@ class FrameSource(Protocol):
 
     def first_between(self, camera: CameraId, start_ns: int, end_ns: int) -> Frame | None:
         """The first frame with ``start_ns <= t_ns <= end_ns``; it stays in the ring."""
+        ...
+
+    def between(self, camera: CameraId, start_ns: int, end_ns: int) -> list[Frame]:
+        """All the frames with ``start_ns <= t_ns <= end_ns``, oldest first; they stay in the
+        ring (the frames of a stream window)."""
         ...
 
     def mode(self, camera: CameraId) -> CameraMode | None:
@@ -68,16 +73,6 @@ class FrameSource(Protocol):
         ...
 
 
-def holds_older_frame(frames: FrameSource, camera: CameraId, start_ns: int) -> bool:
-    """True if the ring still holds a frame older than ``start_ns``.
-
-    The coverage guard of the stream mode: the ring drops its oldest frames first. If it
-    still holds a frame from before the window, it holds all frames of the window, and the
-    first frame in the window is the true first frame.
-    """
-    return frames.first_between(camera, EARLIEST_NS, start_ns - 1) is not None
-
-
 class ServiceFrames:
     """``FrameSource`` for the camera services of the app (cameras/service.py)."""
 
@@ -91,6 +86,10 @@ class ServiceFrames:
     def first_between(self, camera: CameraId, start_ns: int, end_ns: int) -> Frame | None:
         service = self._services.get(camera)
         return None if service is None else service.first_between(start_ns, end_ns)
+
+    def between(self, camera: CameraId, start_ns: int, end_ns: int) -> list[Frame]:
+        service = self._services.get(camera)
+        return [] if service is None else service.frames_between(start_ns, end_ns)
 
     def mode(self, camera: CameraId) -> CameraMode | None:
         service = self._services.get(camera)
@@ -153,6 +152,9 @@ class NoCameras:
 
     def first_between(self, camera: CameraId, start_ns: int, end_ns: int) -> Frame | None:
         return None
+
+    def between(self, camera: CameraId, start_ns: int, end_ns: int) -> list[Frame]:
+        return []
 
     def mode(self, camera: CameraId) -> CameraMode | None:
         return None

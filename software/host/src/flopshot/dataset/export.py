@@ -81,7 +81,7 @@ from flopshot.storage.fileio import (
     rename_with_retry,
     write_text_durable,
 )
-from flopshot.storage.model import FORMAT_LABELS, FORMAT_RECORD, FORMAT_VERSION
+from flopshot.storage.model import FORMAT_LABELS, FORMAT_RECORD, newest_version
 from flopshot.storage.reference import NO_READING, REFERENCE_FILE, VALUES
 
 EXPORT_FORMAT = "flopshot-export"
@@ -257,8 +257,10 @@ def _entry_and_labels(
     main_name = names.SHOT_JSON if record.kind == names.SHOT else names.MISSED_JSON
     data, raw = _load(folder / main_name)
     labels, _ = _load(folder / names.LABELS_JSON)
-    check_format(data, FORMAT_RECORD, FORMAT_VERSION, texts=_TEXTS, where=main_name)
-    check_format(labels, FORMAT_LABELS, FORMAT_VERSION, texts=_TEXTS, where=names.LABELS_JSON)
+    record_version = newest_version(FORMAT_RECORD)
+    check_format(data, FORMAT_RECORD, record_version, texts=_TEXTS, where=main_name)
+    labels_version = newest_version(FORMAT_LABELS)
+    check_format(labels, FORMAT_LABELS, labels_version, texts=_TEXTS, where=names.LABELS_JSON)
     reports = _map(labels.get("reports"))
     radar = _map(data.get("radar"))
 
@@ -420,8 +422,9 @@ def _images(
 
 
 def _frames(data: Mapping[str, Any]) -> list[dict[str, Any]]:
-    return [
-        {
+    out = []
+    for camera, f in _camera_frames(data):
+        entry = {
             "camera": camera,
             "frame": f.get("frame"),
             "status": f.get("status"),
@@ -429,8 +432,12 @@ def _frames(data: Mapping[str, Any]) -> list[dict[str, Any]]:
             "flash_us": f.get("flash_us"),
             "frame_delay_ms": f.get("frame_delay_ms"),
         }
-        for camera, f in _camera_frames(data)
-    ]
+        # A frame of a stream window (shot record format, section 5.7).
+        for key in ("open_us", "close_us", "ball_flashes", "club_flashes"):
+            if key in f:
+                entry[key] = f[key]
+        out.append(entry)
+    return out
 
 
 # ---------------------------------------------------------------- export

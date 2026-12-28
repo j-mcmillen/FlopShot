@@ -23,6 +23,9 @@ from flopshot.core.ballfind import BALL_MAX_POSITIONS, decode_image, find_balls
 from flopshot.storage.fields import FLASH_KEY
 
 CHECKS_VERSION = 1
+#: The version of the check set for a shot with a stream window (issue #512): ``frame_a`` and
+#: ``frame_b`` examine the frames with a flash. The other shots keep version 1: no change.
+CHECKS_VERSION_STREAM = 2
 
 FrameStatus = Literal["ok", "missing", "error"]
 RadarStatus = Literal["ok", "incomplete", "none"]
@@ -81,13 +84,17 @@ class ChecksInput:
 
     controller_record: the ``shot`` record of the controller as parsed JSON, or ``None`` if the
         ``shot`` line was lost (design section 7.2).
-    frames_a, frames_b: one entry for each camera trigger, in the sequence of the triggers.
+    frames_a, frames_b: one entry for each camera trigger, in the sequence of the triggers
+        (stream mode: see ``stream_a``).
     radar_status: ``radar.status`` of ``shot.json``.
     radar_missing: ``radar.missing`` (samples). ``None``: taken from the controller record.
     mic_distance_m: session setting, distance from the ball to the microphone, for the sound
         delay (speed of sound SPEED_OF_SOUND_M_S).
     radar_chunks_expected, radar_chunks_received: ``radar.chunks_expected`` and
         ``radar.chunks_received``, for the value and text of ``radar_data``. Optional.
+    stream_a, stream_b: ``None``: one frame for each camera trigger. A text: the camera was in
+        stream mode; the text is the problem of its frames, or "" if there is none. ``frames_a``
+        and ``frames_b`` then have only the frames that can show the ball.
     """
 
     controller_record: Mapping[str, Any] | None
@@ -98,6 +105,8 @@ class ChecksInput:
     mic_distance_m: float
     radar_chunks_expected: int | None = None
     radar_chunks_received: int | None = None
+    stream_a: str | None = None
+    stream_b: str | None = None
 
     def __post_init__(self) -> None:
         d = self.mic_distance_m
@@ -145,8 +154,18 @@ def _camera_triggers(record: Mapping[str, Any] | None) -> int | None:
 # --- checks ------------------------------------------------------------------------------------
 
 
-def check_frame(camera: Camera, frames: Sequence[FrameInput], triggers: int | None) -> CheckResult:
+def check_frame(
+    camera: Camera,
+    frames: Sequence[FrameInput],
+    triggers: int | None,
+    stream: str | None = None,
+) -> CheckResult:
+    """``stream``: the problem of a stream window ("": none), see ``ChecksInput``."""
     name, cam = f"frame_{camera}", camera.upper()
+    if stream is not None:
+        if stream:
+            return _result(name, False, None, f"Camera {cam}: {stream}.")
+        return _result(name, True, None, f"Camera {cam} gave the frames of the shot.")
     if not frames:
         return _result(name, False, None, f"No frame from camera {cam}.")
     problems: list[str] = []
@@ -269,11 +288,15 @@ def check_trigger_source(record: Mapping[str, Any] | None) -> CheckResult:
     return _result(name, True, trigger, TRIGGER_TEXT.get(trigger, f"Trigger source: {trigger}."))
 
 
-def check_ball_seen(camera: Camera, frames: Sequence[FrameInput]) -> CheckResult:
+def check_ball_seen(
+    camera: Camera, frames: Sequence[FrameInput], stream: bool = False
+) -> CheckResult:
     """Pass if one frame of the camera shows at least 2 bright round objects at different
     positions (and not more than BALL_MAX_POSITIONS)."""
     name, cam = f"ball_seen_{camera}", camera.upper()
     with_image = [(k, f.image) for k, f in enumerate(frames) if f.status == "ok"]
+    if not with_image and stream:
+        return _result(name, False, None, f"No frame with a ball flash from camera {cam}.")
     if not with_image:
         return _result(name, False, None, f"No frame from camera {cam}.")
     with_image = [(k, img) for k, img in with_image if img is not None]
@@ -384,19 +407,21 @@ def run_checks(inp: ChecksInput) -> Checks:
     record = _record(inp)
     triggers = _camera_triggers(record)
     makers: tuple[Callable[[], CheckResult], ...] = (
-        lambda: check_frame("a", inp.frames_a, triggers),
-        lambda: check_frame("b", inp.frames_b, triggers),
+        lambda: check_frame("a", inp.frames_a, triggers, inp.stream_a),
+        lambda: check_frame("b", inp.frames_b, triggers, inp.stream_b),
         lambda: check_flash_count(record),
         lambda: check_flashes_in_exposure(record),
         lambda: check_radar_data(inp),
         lambda: check_trigger_source(record),
-        lambda: check_ball_seen("a", inp.frames_a),
-        lambda: check_ball_seen("b", inp.frames_b),
+        lambda: check_ball_seen("a", inp.frames_a, inp.stream_a is not None),
+        lambda: check_ball_seen("b", inp.frames_b, inp.stream_b is not None),
         lambda: check_impact_time(record),
         lambda: check_detection_before_impact(record, inp.mic_distance_m),
     )
     results = [_safe(name, make) for (name, _), make in zip(CHECKS, makers, strict=True)]
-    return {"version": CHECKS_VERSION, "verdict": verdict(results), "results": results}
+    stream = inp.stream_a is not None or inp.stream_b is not None
+    version = CHECKS_VERSION_STREAM if stream else CHECKS_VERSION
+    return {"version": version, "verdict": verdict(results), "results": results}
 
 
 def _safe(name: str, make: Callable[[], CheckResult]) -> CheckResult:

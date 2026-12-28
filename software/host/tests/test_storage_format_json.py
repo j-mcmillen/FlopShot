@@ -52,7 +52,8 @@ INDEX_TEXTS = {
 
 
 def damage(path: Path, base: dict[str, Any], case: str) -> None:
-    content = CASES[case]
+    # Only shot.json has a version 2 (a stream window, issue #512).
+    content = {"format_version": 3} if case == "later_record_version" else CASES[case]
     text = content if isinstance(content, str) else json.dumps({**base, **content})
     path.write_text(text, encoding="utf-8")
 
@@ -108,7 +109,7 @@ def test_the_index_tells_a_missing_file_and_a_file_that_it_cannot_read_now(recor
         ("not_object", "ValueError: shot.json is not a JSON object"),
         ("other_format", "ValueError: not a record of the shot record format"),
         # Not checked before issue #360.
-        ("later_version", "ValueError: shot.json: format_version 2 cannot be read"),
+        ("later_record_version", "ValueError: shot.json: format_version 3 cannot be read"),
         ("version_true", "ValueError: shot.json: format_version True cannot be read"),
     ],
 )

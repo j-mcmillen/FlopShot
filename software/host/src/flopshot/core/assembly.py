@@ -91,6 +91,8 @@ class ShotAssembly:
         self._done: deque[ShotKey] = deque()
         self._done_set: set[ShotKey] = set()
         self._refused: set[ShotKey] = set()
+        #: The frame delay of each camera in stream mode, from the earlier shots.
+        self._stream_delays_us: dict[CameraId, float] = {}
 
     # ------------------------------------------------------------------ lines
 
@@ -221,9 +223,10 @@ class ShotAssembly:
                 self.host.relation(open_shot.key[0]),
                 now,
                 self.host.camera_mode,
-                cfg.window_ms,
+                cfg,
                 limits,
                 margin,
+                self._stream_delays_us,
             )
             if done:
                 self._finish(open_shot)
@@ -258,7 +261,7 @@ class ShotAssembly:
         attempts = (
             open_shot,
             replace(open_shot, shot=None, radar={}, det={}, end=None),
-            replace(open_shot, shot=None, radar={}, det={}, end=None, slots=[]),
+            replace(open_shot, shot=None, radar={}, det={}, end=None, slots=[], stream={}),
         )
         first_error: str | None = None
         for k, attempt in enumerate(attempts):

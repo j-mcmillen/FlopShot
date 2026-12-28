@@ -43,6 +43,7 @@ from typing import Any
 
 from flopshot.analysis.associate import record_flashes
 from flopshot.analysis.detect.interface import Detector
+from flopshot.analysis.frames import frame_flash_counts
 from flopshot.analysis.pipeline import detect_frames, record_input
 from flopshot.analysis.types import FrameDetections
 from flopshot.storage import annotations as store
@@ -260,9 +261,10 @@ def detect_record(
         else:
             context = SessionContext(session, calibration_provider(session))
     inp = record_input(context.session, record_dir, record, context.calibration)
-    counts: dict[int, int] = {}
+    counts: dict[Any, int] = {}
     for flash in record_flashes(inp.record):
         counts[flash.frame] = counts.get(flash.frame, 0) + 1
+    counts.update(frame_flash_counts(inp.record))  # a stream window: each camera has its own
     detections, _sizes, _notes = detect_frames(
         inp, detector, counts, inp.camera_calibration, inp.session_calibration
     )
@@ -321,7 +323,8 @@ def label_record(
 
     ``summary``: the record (``folder``, ``session_folder``, ``number``, ``kind``).
     ``record``: the record with its images if the caller has it, else it is read.
-    ``frames``: only these frames. ``again``: also the frames that this detector version
+    ``frames``: only these frames (None: all, and of a stream window only the frames with a
+    flash). ``again``: also the frames that this detector version
     examined before (else they are skipped). ``stop``: stop between two frames. ``sessions``:
     the cache of ``read_session`` of a batch; without it the function reads the session.
     """
@@ -340,7 +343,7 @@ def label_record(
         candidates = [
             (camera, f.frame)
             for camera, data in sorted(record.cameras.items())
-            for f in data.frames
+            for f in (data.frames_to_examine() if wanted is None else data.frames)
             if wanted is None or (camera, f.frame) in wanted
         ]
         if not again:

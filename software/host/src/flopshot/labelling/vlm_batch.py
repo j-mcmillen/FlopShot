@@ -249,12 +249,13 @@ def record_frames(
     record_dir: Path, record: Any, frames: Iterable[FrameKey] | None = None
 ) -> list[FrameTask]:
     """The frames of a shot record (``read_shot`` without images), in the order of the
-    cameras and of the frames. ``frames``: only these."""
+    cameras and of the frames. ``frames``: only these. None: all the frames, but of a stream
+    window only the frames with a flash (the dark frames would only cost money)."""
     wanted = None if frames is None else set(frames)
     problems = getattr(record, "frame_problems", None) or {}
     out: list[FrameTask] = []
     for camera, data in sorted(record.cameras.items()):
-        for f in data.frames:
+        for f in data.frames if wanted is not None else data.frames_to_examine():
             if wanted is not None and (camera, f.frame) not in wanted:
                 continue
             # The same check as the reader: a name out of the record folder is never opened.

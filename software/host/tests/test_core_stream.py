@@ -1,128 +1,422 @@
-"""Stream mode: the core takes its frames from the camera rings when the records arrive
-(review m3-core: N1, items 1, 2, 11; reviewer tests test_stream_mode_*)."""
+"""Stream mode: the frames of the window of a shot, with their shutter and flash times (issue
+#512; ``core/stream.py``, ``core/shots.py``)."""
 
 from __future__ import annotations
 
+import json
+import random
+from pathlib import Path
 from typing import Any
 
-from core_rig import Rig
+import pytest
+from core_rig import Rig, shot_head
 
-from flopshot.cameras.interface import Frame
 from flopshot.cameras.ring import RingLimits
 from flopshot.cameras.service import CameraEvent
-from flopshot.core.clock import format_utc_us
-from flopshot.core.shots import NOT_COVERED
+from flopshot.core import stream as st
+from flopshot.link.protocol import dumps_record
+from flopshot.sim.stream import StreamShutters
 from flopshot.storage.model import ShotRecord
+from flopshot.storage.reader import read_shot
 
 STREAM = {"a": "stream", "b": "stream"}
+SHUTTERS = StreamShutters()
+CLUB = {
+    "mic_enable": 1,
+    "mic_wait_ms": 100,
+    "club_flash_count": 5,
+    "club_delay_us": 8000,
+    "club_flash_period_us": 5000,
+    "flash_count": 8,
+    "flash_period_us": 4400,
+    "camera_sync": "delay",
+    "shutter_open_level": 0,
+}
+
+
+def stream_rig(tmp_path: Any, **args: Any) -> Rig:
+    rig = Rig(tmp_path, modes=dict(STREAM), **args)  # type: ignore[arg-type]
+    rig.ready()
+    for c in ("a", "b"):
+        rig.frames.controls[c]["exposure"] = -7.0  # type: ignore[index]
+    return rig
 
 
 def records(rig: Rig) -> list[ShotRecord]:
     return [r for r in rig.writer.records if isinstance(r, ShotRecord)]
 
 
-def stream(rig: Rig, start: float, stop: float, fps: float = 60.0) -> list[Frame]:
-    """Both cameras stream; the core ticks as in its thread. No frame reaches the core
-    queue (stream_frames_to_sink False): only the rings have them. Returns the frames."""
-    frames: list[Frame] = []
-    t = start
-    while t < stop:
-        frames.append(rig.frame("a", t))
-        frames.append(rig.frame("b", t + 0.001))
-        t += 1 / fps
-        rig.at(t)
-    return frames
+def club_lines(rig: Rig, shutters: StreamShutters = SHUTTERS, **args: Any) -> list[str]:
+    """A shot with a radar detection at 5.0 s, 5 club flashes and 8 ball flashes."""
+    lines = rig.lines(1, 5.0, settings=CLUB, stream=shutters, mic_s=0.034, **args)
+    head = shot_head(lines)
+    assert len(head["club_flash_us"]) == 5 and len(head["flash_us"]) == 8
+    return lines
 
 
-def test_stream_frames_do_not_reach_the_core_queue(tmp_path: Any) -> None:
-    rig = Rig(tmp_path, modes=STREAM)  # type: ignore[arg-type]
-    rig.ready()
-    stream(rig, 4.0, 5.2)
-    assert rig.core.inbox.empty() and len(rig.frames.rings["a"]) > 60
-    rig.feed(rig.lines(1, 5.0), at_s=5.2)
+def play(rig: Rig, lines: list[str], shutters: StreamShutters = SHUTTERS, **args: Any) -> Any:
+    """The frames and the lines of one shot; the clock then goes to the end of the window."""
+    sent = rig.stream_frames(shutters, lines, 4.5, 5.4, **args)
+    rig.feed(lines, at_s=5.27)
+    assert not records(rig)  # the last frame of the window can still arrive
+    rig.at(5.4)
     (r,) = records(rig)
+    return r, sent
+
+
+def true_flashes(
+    head: dict[str, Any], key: str, camera: str, shutters: StreamShutters = SHUTTERS
+) -> dict[int | None, list[int]]:
+    """The flash numbers by the number of the exposure (None: no exposure)."""
+    out: dict[int | None, list[int]] = {}
+    for n, t in enumerate(head[key]):
+        out.setdefault(shutters.exposure_at(camera, t + 6), []).append(n)
+    return out
+
+
+# ---------------------------------------------------------------- the window
+
+
+def test_the_window_has_all_frames_with_their_flashes(tmp_path: Path) -> None:
+    rig = stream_rig(tmp_path)
+    lines = club_lines(rig)
+    r, sent = play(rig, lines)
+    head = shot_head(lines)
+    radar = head["radar_us"]
     for c in ("a", "b"):
-        assert r.cameras[c].status == "ok"
-        assert 0 <= r.cameras[c].frames[0].frame_delay_ms < 17.5
+        cam = r.cameras[c]
+        info = cam.stream
+        assert cam.status == "ok" and cam.error is None
+        assert (info.reference, info.from_us, info.to_us) == (
+            "radar_us",
+            radar - 50_000,
+            radar + 150_000,
+        )
+        assert info.shutter_source == "edges" and info.open_rule == "exposure_setting"
+        assert info.delay_source == "light" and abs(info.frame_delay_us - 14_000) < 50
+        assert info.period_us == pytest.approx(8290, abs=1)
+        assert info.exposure_us == pytest.approx(7831, abs=2)
+        # Each exposure that overlaps the window, once, in the sequence of the time.
+        due = [
+            k
+            for k in range(560, 660)
+            if SHUTTERS.open_us(c, k) + 7831 > radar - 50_000
+            and SHUTTERS.open_us(c, k) < radar + 150_000
+        ]
+        assert [f.frame for f in cam.frames] == list(range(len(due))) and len(due) >= 24
+        ball, club = (true_flashes(head, k, c) for k in ("flash_us", "club_flash_us"))
+        for f, k in zip(cam.frames, due, strict=True):
+            assert abs(f.open_us - SHUTTERS.open_us(c, k)) <= 2
+            assert abs(f.close_us - f.open_us - 7831) <= 2
+            assert f.image is sent[c][k].payload
+            assert [x.flash for x in f.ball_flashes] == ball.get(k, [])
+            assert [x.flash for x in f.club_flashes] == club.get(k, [])
+            assert f.flash_us == [head["flash_us"][n] for n in ball.get(k, [])]
+            assert f.trigger_us is None and f.frame_delay_ms is None
+        assert [x.flash for x in info.ball_outside] == ball.get(None, [])
+        assert [x.flash for x in info.club_outside] == club.get(None, [])
+        assert {x.reason for x in info.ball_outside + info.club_outside} <= {"between_exposures"}
+        # Flashes after the 16th edge are in a frame too: the period gives their exposure.
+        edges = head[f"shutter_{c}"]["edge_us"]
+        assert len(edges) == 16
+    assert r.format_version == 2 and r.checks["version"] == 2
 
 
-def test_stream_frames_are_taken_at_the_shot_line(tmp_path: Any) -> None:
-    rig = Rig(tmp_path, modes=STREAM)  # type: ignore[arg-type]
-    rig.ready()
-    stream(rig, 4.0, 5.2)
-    lines = rig.lines(1, 5.0)
-    rig.feed(lines[:1], at_s=5.2)  # the shot line only
-    taken = {c for c, _ in rig.frames.taken}
-    assert taken == {"a", "b"}  # taken at once, before shot_end
-    assert not records(rig)
-
-
-def test_stream_mode_no_shot_end_keeps_the_trigger_frame(tmp_path: Any) -> None:
-    """Review core-logic 1: with a lost shot_end, the old core matched 3 s later and
-    recorded a frame 0.68 s after the trigger as "ok"."""
-    rig = Rig(tmp_path, modes=STREAM)  # type: ignore[arg-type]
-    rig.ready()
-    stream(rig, 4.0, 5.2)
-    rig.feed(rig.lines(1, 5.0)[:-1], at_s=5.2)  # shot_end lost
-    stream(rig, 5.2, 8.4)
-    (r,) = records(rig)
-    assert r.radar.status == "incomplete"
+def test_the_record_on_the_disk_is_the_same(tmp_path: Path) -> None:
+    rig = stream_rig(tmp_path)
+    r, _ = play(rig, club_lines(rig))
+    rig.written()
+    (folder,) = list((rig.session.folder / "records").iterdir())
+    data = json.loads((folder / "shot.json").read_text("utf-8"))
+    assert data["format_version"] == 2
+    again = read_shot(folder, load_images=True)
     for c in ("a", "b"):
-        assert r.cameras[c].status == "ok"
-        assert 0 <= r.cameras[c].frames[0].frame_delay_ms < 17.5
+        assert again.cameras[c].stream == r.cameras[c].stream
+        assert again.cameras[c].to_json(c) == r.cameras[c].to_json(c)
+        assert [f.image.shape for f in again.cameras[c].frames] == [(16, 32)] * len(
+            r.cameras[c].frames
+        )
 
 
-def test_stream_mode_no_shot_record_takes_frames_at_the_first_line(tmp_path: Any) -> None:
-    """Review core-logic 1: the shot record is the first record of a shot (controller link
-    section 4). A first line of another type: the shot record is lost; the core estimates
-    the trigger and takes the frames at once, not 3 s later."""
-    rig = Rig(tmp_path, modes=STREAM)  # type: ignore[arg-type]
-    rig.ready()
-    sent = stream(rig, 4.0, 5.2)
-    lines = rig.lines(1, 5.0)
-    rig.feed(lines[1:2], at_s=5.2)  # radar seq 0; the shot line is lost
-    assert {c for c, _ in rig.frames.taken} == {"a", "b"}
-    rig.feed(lines[2:], at_s=5.2)
-    stream(rig, 5.2, 8.4)
-    (r,) = records(rig)
-    assert r.controller_record is None
-    for c in ("a", "b"):
-        frame = r.cameras[c].frames[0]
-        assert r.cameras[c].status == "ok" and frame.trigger_us is None
-        # The estimated trigger (radar first_us + radar_pre_ms) is 5.0 s: the first frame
-        # at or after it, not a frame 0.68 s later.
-        first = next(f for f in sent if f.camera == c and f.t_ns >= 5_000_000_000)
-        assert frame.frame_utc == format_utc_us(rig.clock.utc_us(first.t_ns))
+def test_a_shot_without_a_radar_detection_uses_the_trigger(tmp_path: Path) -> None:
+    rig = stream_rig(tmp_path)
+    lines = club_lines(rig)
+    head = shot_head(lines)
+    head["radar_us"], head["trigger"] = None, "manual"
+    r, _ = play(rig, [dumps_record(head), *lines[1:]])
+    info = r.cameras["a"].stream
+    assert (info.reference, info.reference_us) == ("trigger_us", head["trigger_us"])
 
 
-def test_stream_mode_coverage_guard_gives_missing(tmp_path: Any) -> None:
-    """The ring dropped the frames of the window start: the first frame in the ring is not
-    the frame of the shot. The slot is "missing", never a later frame as "ok"."""
-    rig = Rig(tmp_path, modes=STREAM, ring=RingLimits(stream_keep_s=0.5))  # type: ignore[arg-type]
-    rig.ready()
-    stream(rig, 4.0, 5.9)
-    rig.feed(rig.lines(1, 5.0), at_s=5.9)  # the records arrive 0.9 s after the trigger
+def test_a_lost_shot_record_keeps_the_frames_without_flash_times(tmp_path: Path) -> None:
+    rig = stream_rig(tmp_path)
+    lines = club_lines(rig)
+    rig.stream_frames(SHUTTERS, lines, 4.5, 5.4)
+    rig.feed(lines[1:], at_s=5.27)
+    rig.at(9.0)
     (r,) = records(rig)
     for c in ("a", "b"):
         cam = r.cameras[c]
-        assert cam.status == "missing" and cam.frames[0].error == NOT_COVERED
-    assert not rig.frames.taken
+        assert cam.stream.reference == "estimate" and cam.stream.shutter_source == "none"
+        assert 23 <= len(cam.frames) <= 26
+        assert all(f.open_us is None and not f.lit for f in cam.frames)
+        assert cam.frames_to_examine() == cam.frames
 
 
-def test_stream_mode_from_the_service_at_match_time(tmp_path: Any) -> None:
-    """Review item 11: the window of the mode that the service has now, not of an event."""
-    rig = Rig(tmp_path)  # the core starts with trigger mode for both cameras
-    rig.frames.modes.update(STREAM)  # the services stream
-    rig.ready()
-    stream(rig, 4.0, 5.2)
-    rig.feed(rig.lines(1, 5.0), at_s=5.2)
+def test_the_frames_stay_when_the_ring_drops_them_during_the_shot(tmp_path: Path) -> None:
+    """The first line keeps the frames of the window start."""
+    rig = stream_rig(tmp_path, ring=RingLimits(stream_keep_s=0.33))
+    lines = club_lines(rig)
+    rig.stream_frames(SHUTTERS, lines, 4.5, 5.26)
+    rig.feed(lines, at_s=5.27)
+    rig.stream_frames(SHUTTERS, lines, 5.26, 5.6)
+    rig.at(5.6)
     (r,) = records(rig)
-    # Trigger window: from 20 ms before; stream window: from the trigger.
-    assert all(0 <= r.cameras[c].frames[0].frame_delay_ms < 17.5 for c in ("a", "b"))
+    assert [r.cameras[c].status for c in "ab"] == ["ok", "ok"]
+
+
+def test_a_window_that_the_ring_lost_is_partial(tmp_path: Path) -> None:
+    rig = stream_rig(tmp_path)
+    lines = club_lines(rig)
+    rig.stream_frames(SHUTTERS, lines, 5.02, 5.4)
+    rig.feed(lines, at_s=5.4)
+    (r,) = records(rig)
+    for c in ("a", "b"):
+        cam = r.cameras[c]
+        assert cam.status == "partial" and "frames of the window are missing" in cam.error
+        assert cam.stream.frames_missing > 5 and len(cam.frames) > 10
+
+
+def test_no_frame_is_missing(tmp_path: Path) -> None:
+    rig = stream_rig(tmp_path)
+    lines = club_lines(rig)
+    rig.stream_frames(SHUTTERS, lines, 4.5, 5.4, cameras="a")
+    rig.feed(lines, at_s=5.4)
+    (r,) = records(rig)
+    b = r.cameras["b"]
+    assert b.status == "missing" and not b.frames and b.error == st.NO_FRAMES
+    assert {f.reason for f in b.stream.ball_outside} <= {"no_frame", "between_exposures"}
+    assert len(b.stream.ball_outside) == 8
+    results = {x["name"]: x["pass"] for x in r.checks["results"]}
+    assert results["frame_a"] and not results["frame_b"]
+
+
+def test_a_lost_frame_with_a_flash_fails_the_check(tmp_path: Path) -> None:
+    rig = stream_rig(tmp_path)
+    lines = club_lines(rig)
+    ball = true_flashes(shot_head(lines), "flash_us", "a")
+    k = next(k for k in ball if k is not None)
+    r, _ = play(rig, lines, lost={("a", k)})
+    cam = r.cameras["a"]
+    assert cam.status == "partial" and cam.stream.frames_missing == 1
+    gone = [f.flash for f in cam.stream.ball_outside if f.reason == "no_frame"]
+    assert gone == ball[k]
+    results = {x["name"]: x["pass"] for x in r.checks["results"]}
+    assert not results["frame_a"] and results["frame_b"]
+
+
+def test_two_shots_can_use_the_same_frames(tmp_path: Path) -> None:
+    """The windows of two shots can overlap: a frame stays in the ring."""
+    rig = stream_rig(tmp_path)
+    lines = club_lines(rig)
+    rig.stream_frames(SHUTTERS, lines, 4.5, 5.6)
+    second = rig.lines(2, 5.15, settings=CLUB, stream=SHUTTERS, mic_s=0.034)
+    rig.feed(lines + second, at_s=5.6)
+    r1, r2 = records(rig)
+    for c in ("a", "b"):
+        assert r1.cameras[c].status == r2.cameras[c].status == "ok"
+
+
+def test_one_camera_in_each_mode(tmp_path: Path) -> None:
+    rig = stream_rig(tmp_path)
+    rig.frames.modes["b"] = "trigger"
+    lines = club_lines(rig)
+    rig.stream_frames(SHUTTERS, lines, 4.5, 5.4, cameras="a")
+    fb = rig.frame("b", 5.03)
+    rig.feed(lines, at_s=5.4)
+    (r,) = records(rig)
+    assert r.cameras["a"].stream is not None and len(r.cameras["a"].frames) >= 24
+    assert r.cameras["b"].stream is None and r.cameras["b"].frames[0].image is fb.payload
+    assert r.format_version == 2
+
+
+# ---------------------------------------------------------------- the shutter
+
+
+def edges_of(shutters: StreamShutters, camera: str = "a", start: int = 100_000) -> dict[str, Any]:
+    return shutters.edges(camera, start, start + 300_000, 0)
+
+
+@pytest.mark.parametrize("start", [100_000, 104_000, 108_000])
+@pytest.mark.parametrize("good_levels", [True, False])
+@pytest.mark.parametrize("setting", [None, 7812.5])
+def test_the_direction_of_an_edge_is_not_used(
+    start: int, good_levels: bool, setting: float | None
+) -> None:
+    """#503: the recorded level of an edge can be wrong. The openings are the same."""
+    shutters = StreamShutters(good_levels=good_levels)
+    found = st.shutter_of(edges_of(shutters, start=start), 0, setting)
+    assert found is not None
+    k = found.exposure_at(shutters.open_us("a", 40) + 100)
+    assert abs(found.open_us(k) - shutters.open_us("a", 40)) <= 2
+    want = "exposure_setting" if setting else ("levels" if good_levels else "longer_interval")
+    assert found.rule == want
+
+
+def test_a_short_exposure_needs_the_setting_or_the_levels() -> None:
+    shutters = StreamShutters(exposure_us=1000)
+    by_setting = st.shutter_of(edges_of(shutters), 0, 976.6)
+    assert by_setting is not None and by_setting.exposure_us == pytest.approx(1000, abs=2)
+    # Without the setting and with wrong levels, the longer interval is not the exposure. The
+    # record tells the rule, so a reader can see that nothing confirmed it.
+    guess = st.shutter_of(edges_of(shutters), 0, None)
+    assert guess is not None and guess.rule == "longer_interval"
+    assert guess.exposure_us == pytest.approx(7290, abs=2)
+
+
+def test_a_lost_edge_and_an_extra_edge_do_not_move_the_openings() -> None:
+    good = edges_of(SHUTTERS)["edge_us"]
+    for changed in (
+        good[:5] + good[6:],
+        good[1:],
+        sorted([*good, good[4] + 3000]),
+    ):
+        found = st.shutter_of({"edge_us": changed}, 0, 7812.5)
+        assert found is not None
+        k = found.exposure_at(SHUTTERS.open_us("a", 40) + 100)
+        assert k is not None and abs(found.open_us(k) - SHUTTERS.open_us("a", 40)) <= 3
+
+
+@pytest.mark.parametrize(
+    "edges",
+    [
+        None,
+        {},
+        {"edge_us": []},
+        {"edge_us": [1000, 8831]},  # one exposure (trigger mode): no period
+        {"edge_us": [5, 3, 1]},
+        {"edge_us": "abc"},
+        {"edge_us": [0, 1000, 9000, 9500, 30000, 31000, 52000, 90000]},  # not periodic
+    ],
+)
+def test_no_period_gives_no_shutter(edges: Any) -> None:
+    assert st.shutter_of(edges, 0, 7812.5) is None
+
+
+def test_the_frames_stay_without_edges(tmp_path: Path) -> None:
+    rig = stream_rig(tmp_path)
+    lines = club_lines(rig)
+    head = shot_head(lines)
+    for c in ("a", "b"):
+        head[f"shutter_{c}"].update(edges=0, edge_us=[], edge_level=[], open_us=None)
+    r, _ = play(rig, [dumps_record(head), *lines[1:]])
+    cam = r.cameras["a"]
+    assert cam.stream.shutter_source == "none" and cam.stream.first_open_us is None
+    assert cam.stream.delay_source == "assumed" and len(cam.frames) >= 23
+    assert not any(f.lit for f in cam.frames) and not cam.stream.ball_outside
+    # The check looks at the frames with light: the app does not know their flashes.
+    assert next(x for x in r.checks["results"] if x["name"] == "frame_a")["pass"]
+
+
+# ---------------------------------------------------------------- frame and exposure
+
+
+def test_the_delay_of_an_earlier_shot_is_used_without_light(tmp_path: Path) -> None:
+    shutters = StreamShutters(delay_us=41_000)
+    rig = stream_rig(tmp_path)
+    lines = club_lines(rig, shutters)
+    r1, _ = play(rig, lines, shutters)
+    assert r1.cameras["a"].stream.delay_source == "light"
+    dark = rig.lines(2, 7.0, settings=CLUB, stream=shutters, mic_s=0.034)
+    rig.stream_frames(shutters, dark, 6.5, 7.5, light=False)
+    rig.feed(dark, at_s=7.5)
+    r2 = records(rig)[1]
+    info = r2.cameras["a"].stream
+    assert info.delay_source == "session" and abs(info.frame_delay_us - 41_000) < 100
+
+
+def test_late_and_lost_frames_get_the_correct_exposure() -> None:
+    """Random delays, late frames and lost frames: the light gives the exposure numbers."""
+    rng = random.Random(4)
+    shutter = st.shutter_of(edges_of(SHUTTERS), 0, None)
+    assert shutter is not None
+    flashes = {6: 1, 7: 2, 8: 1, 10: 1, 11: 2, 12: 2, 13: 2, 14: 1}
+    for _ in range(300):
+        delay = rng.uniform(8_500, 80_000)
+        numbers = [k for k in range(-4, 30) if rng.random() > 0.05]
+        times = [shutter.open_us(k) + delay + min(rng.expovariate(1 / 500), 6_000) for k in numbers]
+        levels = [2.0 + 4.0 * flashes.get(k, 0) for k in numbers]
+        found = st.match_frames(
+            times,
+            levels,
+            shutter,
+            flashes,
+            known_delay_us=None,
+            first_delay_us=20_000,
+            delay_max_us=100_000,
+        )
+        assert found is not None and found.source == "light"
+        assert list(found.exposures) == numbers
+
+
+def test_light_that_is_not_from_the_flashes_is_not_used() -> None:
+    shutter = st.shutter_of(edges_of(SHUTTERS), 0, None)
+    assert shutter is not None
+    times = [shutter.open_us(k) + 14_000 for k in range(20)]
+    levels = [2.0 + 5.0 * (k % 3 == 0) for k in range(20)]
+    found = st.match_frames(
+        times,
+        levels,
+        shutter,
+        {5: 1},
+        known_delay_us=None,
+        first_delay_us=14_000,
+        delay_max_us=100_000,
+    )
+    assert found is not None and found.source == "assumed"
+    assert list(found.exposures) == list(range(20))
+
+
+def test_a_flash_at_the_edge_of_an_exposure() -> None:
+    shutter = st.Shutter(0.0, 8290.0, 7831.0, "levels")
+    assert shutter.exposure_at(7831) == 0 and shutter.exposure_at(7832) is None
+    assert shutter.exposure_at(8290) == 1 and shutter.exposure_at(-100) is None
+
+
+@pytest.mark.parametrize(
+    ("settings", "want"),
+    [
+        ({"exposure_auto": False, "exposure": -7.0, "exposure_unit": "log2 s: x"}, 7812.5),
+        ({"exposure_auto": True, "exposure": -7.0, "exposure_unit": "log2 s: x"}, None),
+        ({"exposure_auto": False, "exposure": -7.0, "exposure_unit": None}, None),
+        ({"exposure_auto": False, "exposure": 78.0, "exposure_unit": "log2 s: x"}, None),
+        (None, None),
+    ],
+)
+def test_the_exposure_of_the_settings(settings: Any, want: float | None) -> None:
+    assert st.exposure_setting_us(settings) == want
+
+
+# ---------------------------------------------------------------- the modes
+
+
+def test_stream_frames_do_not_reach_the_core_queue(tmp_path: Path) -> None:
+    rig = stream_rig(tmp_path)
+    rig.stream_frames(SHUTTERS, club_lines(rig), 4.5, 5.2)
+    assert rig.core.inbox.empty() and len(rig.frames.rings["a"]) > 60
+
+
+def test_the_mode_of_the_service_at_the_match_time(tmp_path: Path) -> None:
+    """The mode that the service has now, not the mode of an event."""
+    rig = Rig(tmp_path)  # the core starts with trigger mode for both cameras
+    rig.frames.modes.update(STREAM)  # type: ignore[arg-type]  # the services stream
+    rig.ready()
+    r, _ = play(rig, club_lines(rig))
+    assert all(r.cameras[c].stream is not None for c in ("a", "b"))
     assert rig.core.camera_modes == {"a": "stream", "b": "stream"}
 
 
-def test_failed_mode_change_keeps_the_mode_of_the_service(tmp_path: Any) -> None:
+def test_failed_mode_change_keeps_the_mode_of_the_service(tmp_path: Path) -> None:
     rig = Rig(tmp_path, modes=STREAM)  # type: ignore[arg-type]
     # The service did not change to trigger mode: its event has the requested mode.
     event = CameraEvent(
@@ -137,9 +431,9 @@ def test_failed_mode_change_keeps_the_mode_of_the_service(tmp_path: Any) -> None
     assert rig.core.camera_modes["a"] == "trigger"
 
 
-def test_trigger_frames_are_taken_from_the_ring(tmp_path: Any) -> None:
+def test_trigger_frames_are_taken_from_the_ring(tmp_path: Path) -> None:
     """Trigger mode: the frame in the core queue is a wake-up; the core takes the frame
-    from the ring (it never becomes an orphan)."""
+    from the ring (it never becomes an orphan). The record stays format version 1."""
     rig = Rig(tmp_path)
     rig.ready()
     fa = rig.frame("a", 5.03)
@@ -149,3 +443,6 @@ def test_trigger_frames_are_taken_from_the_ring(tmp_path: Any) -> None:
     assert r.cameras["a"].frames[0].image is fa.payload
     assert r.cameras["b"].frames[0].image is fb.payload
     assert len(rig.frames.rings["a"]) == 0
+    assert r.format_version == 1 and r.checks["version"] == 1
+    assert "stream" not in r.cameras["a"].to_json("a")
+    assert "open_us" not in r.cameras["a"].to_json("a")["frames"][0]

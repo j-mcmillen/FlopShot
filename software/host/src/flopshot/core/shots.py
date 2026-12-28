@@ -17,8 +17,17 @@ from typing import Any
 from flopshot.cameras.interface import CAMERA_IDS, CameraId, CameraMode, DeviceIdentity, Frame
 from flopshot.core.checks import ChecksInput, FrameInput, run_checks
 from flopshot.core.clock import AppClock, delay_ms, format_utc_us
-from flopshot.core.frames import FrameSource, holds_older_frame
+from flopshot.core.config import CoreConfig
+from flopshot.core.frames import FrameSource
 from flopshot.core.radar import DetChunk, join_radar, shot_det_values
+from flopshot.core.stream import (
+    NO_REFERENCE,
+    ShotTimes,
+    StreamResult,
+    exposure_setting_us,
+    shutter_of,
+    stream_frames,
+)
 from flopshot.link.clock import ClockRelation
 from flopshot.link.protocol import Radar, Shot, ShotEnd
 from flopshot.storage.model import (
@@ -32,6 +41,7 @@ from flopshot.storage.model import (
     PcTimes,
     RadarInfo,
     ShotRecord,
+    StreamInfo,
 )
 
 ShotKey = tuple[int | None, int]  # (boot value of the controller, shot id)
@@ -73,6 +83,14 @@ class Slot:
 
 
 @dataclass(slots=True)
+class StreamTake:
+    """The stream window of one camera: the frames so far, and the result when it is complete."""
+
+    frames: dict[int, Frame] = field(default_factory=dict)  # by sequence number
+    result: StreamResult | None = None
+
+
+@dataclass(slots=True)
 class OpenShot:
     key: ShotKey
     ctx: ShotContext
@@ -88,6 +106,8 @@ class OpenShot:
     close_reason: str | None = None
     deadline_ns: int | None = None
     slots: list[Slot] = field(default_factory=list)
+    #: The cameras in stream mode. Their slots only keep the trigger time of the shot.
+    stream: dict[CameraId, StreamTake] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
     trigger_estimated: bool = False
 
@@ -212,14 +232,9 @@ def window_cap_us(open_shot: OpenShot, known_settings: Mapping[str, Any] | None)
 # --------------------------------------------------------------------------- matching
 
 ModeOf = Callable[[CameraId], CameraMode]
-Window = Callable[[CameraMode], tuple[float, float]]
 
 NO_TRIGGER_TIME = "the camera trigger time is not known (the shot record is lost)"
 NO_FRAME = "no frame in the time limit"
-NOT_COVERED = (
-    "the camera ring no longer holds the frames from the start of the window (stream mode); "
-    "the first frame of the window is not known"
-)
 
 
 def fill_slots(
@@ -228,20 +243,24 @@ def fill_slots(
     relation: ClockRelation | None,
     now_ns: int,
     mode_of: ModeOf,
-    window_ms: Window,
+    config: CoreConfig,
     limits_ns: list[int],
     margin_ns: int,
+    delays_us: dict[CameraId, float],
 ) -> bool:
     """Take frames for the open slots from the camera rings (design 7, step 4).
 
-    True when the shot is closed and complete. For each camera trigger and camera: the
-    first frame of the window of the camera mode (the mode of the service now). The window
-    ends early at the next camera trigger of this shot and at each time in ``limits_ns``
-    (the first camera trigger of a later shot, the earliest time of the next shot). A frame
-    is taken from the ring, so it is used once. Stream mode: the frame is accepted only if
-    the ring still holds a frame from before the window (else the true first frame can be
-    gone). A slot closes without a frame when its window has passed, or at the deadline
-    (2 s after ``shot_end``).
+    True when the shot is closed and complete. The mode of a camera is the mode of its service
+    now.
+
+    Trigger mode: for each camera trigger, the first frame of the window. The window ends early
+    at the next camera trigger of this shot and at each time in ``limits_ns`` (the first camera
+    trigger of a later shot, the earliest time of the next shot). A frame is taken from the
+    ring, so it is used once. A slot closes without a frame when its window has passed, or at
+    the deadline (2 s after ``shot_end``).
+
+    Stream mode: all the frames of the stream window (``fill_stream``). ``delays_us`` keeps the
+    frame delay of each camera from the shots whose light tells it.
     """
     deadline = open_shot.deadline_ns
     at_deadline = deadline is not None and now_ns >= deadline
@@ -256,6 +275,12 @@ def fill_slots(
     for slot in open_shot.slots:
         by_camera[slot.camera].append(slot)
     for camera, slots in by_camera.items():
+        taken = any(s.frame is not None for s in slots)  # the mode changed during the shot
+        if slots and not taken and (camera in open_shot.stream or mode_of(camera) == "stream"):
+            fill_stream(open_shot, camera, frames, relation, now_ns, config, margin_ns, delays_us)
+            for slot in slots:
+                slot.closed = open_shot.stream[camera].result is not None
+            continue
         slots.sort(key=lambda s: s.index)
         times = [None if s.window_us is None else relation.to_app_ns(s.window_us) for s in slots]
         for i, slot in enumerate(slots):
@@ -266,8 +291,7 @@ def fill_slots(
                 if open_shot.closed:  # a later line can still give the estimate
                     slot.closed, slot.error = True, NO_TRIGGER_TIME
                 continue
-            mode = mode_of(camera)
-            w0, w1 = window_ms(mode)
+            w0, w1 = config.trigger_window_ms
             start = t + round(w0 * 1e6)
             end = t + round(w1 * 1e6)
             later = [x for x in times[i + 1 :] if x is not None and x > t]
@@ -276,9 +300,6 @@ def fill_slots(
                 end = min(end, min(later))
             frame = None
             if end > start:
-                if mode == "stream" and not holds_older_frame(frames, camera, start):
-                    slot.closed, slot.error = True, NOT_COVERED
-                    continue
                 frame = frames.take_first_between(camera, start, end - 1)  # [start, end)
             if frame is not None:
                 slot.frame = frame
@@ -289,7 +310,124 @@ def fill_slots(
     return all(s.frame is not None or s.closed for s in open_shot.slots)
 
 
+def stream_info(open_shot: OpenShot, config: CoreConfig) -> StreamInfo:
+    """The window of the shot (decision of the owner, issue #512): from ``stream_before_ms``
+    before the radar detection to ``stream_after_ms`` after it. A shot that the radar did not
+    start: from its trigger. A lost ``shot`` record: from the estimated trigger. ``from_us`` is
+    None if no time is known."""
+    shot = open_shot.shot
+    found: tuple[str, object] = ("estimate", open_shot.first_trigger_us())
+    if shot is not None:
+        for name, value in (("radar_us", shot.radar_us), ("trigger_us", shot.trigger_us)):
+            if isinstance(value, int) and not isinstance(value, bool):
+                found = (name, value)
+                break
+    name, t = found
+    if not isinstance(t, int):
+        return StreamInfo()
+    return StreamInfo(
+        from_us=t - round(config.stream_before_ms * 1000),
+        to_us=t + round(config.stream_after_ms * 1000),
+        reference=name,
+        reference_us=t,
+    )
+
+
+def fill_stream(
+    open_shot: OpenShot,
+    camera: CameraId,
+    frames: FrameSource,
+    relation: ClockRelation,
+    now_ns: int,
+    config: CoreConfig,
+    margin_ns: int,
+    delays_us: dict[CameraId, float],
+) -> None:
+    """Keep the frames of the stream window of a camera; make the result when all of them can
+    have arrived (or at the deadline).
+
+    The ring drops its oldest frames first. Thus the frames are kept from the first call on.
+    """
+    take = open_shot.stream.setdefault(camera, StreamTake())
+    if take.result is not None:
+        return
+    at_deadline = open_shot.deadline_ns is not None and now_ns >= open_shot.deadline_ns
+    info = stream_info(open_shot, config)
+    if info.from_us is None or info.to_us is None:
+        if open_shot.closed:  # a later line can still give the time
+            take.result = StreamResult(info, [], NO_REFERENCE)
+        return
+    delay_max_us = config.stream_delay_max_ms * 1000
+    end_ns = relation.to_app_ns(info.to_us + round(delay_max_us))
+    for frame in frames.between(camera, relation.to_app_ns(info.from_us), end_ns):
+        take.frames[frame.sequence] = frame
+    if now_ns < end_ns + margin_ns and not at_deadline:
+        return
+    kept = sorted(take.frames.values(), key=lambda f: f.t_ns)
+    record = None if open_shot.shot is None else open_shot.shot.raw
+    shutter = None
+    if record is not None:
+        shutter = shutter_of(
+            record.get(f"shutter_{camera}"),
+            record.get("shutter_open_level"),
+            exposure_setting_us(frames.settings(camera)),
+        )
+    result = stream_frames(
+        kept,
+        [(f.t_ns - relation.offset_ns) / 1000 for f in kept],
+        info,
+        shutter,
+        ShotTimes.of(record),
+        known_delay_us=delays_us.get(camera),
+        first_delay_us=config.stream_delay_first_ms * 1000,
+        delay_max_us=delay_max_us,
+    )
+    if result.info.delay_source == "light" and result.info.frame_delay_us is not None:
+        delays_us[camera] = float(result.info.frame_delay_us)
+    take.result = result
+    take.frames = {}
+
+
 # --------------------------------------------------------------------------- the record
+
+
+def _stream_camera(
+    result: StreamResult, cam: CameraContext, camera: CameraId, clock: AppClock
+) -> tuple[CameraRecord, list[FrameInput], str]:
+    """The camera record of a stream window, the images for the checks, and the text for the
+    check of the frames ("": no problem)."""
+    records = []
+    for k, item in enumerate(result.frames):
+        f = item.frame
+        records.append(
+            FrameRecord(
+                frame=k,
+                status="ok",
+                encoding=f.encoding,
+                width=f.width,
+                height=f.height,
+                flash_us=[b.start_us for b in item.ball],
+                frame_utc=format_utc_us(clock.utc_us(f.t_ns)),
+                image=f.payload,
+                open_us=item.open_us,
+                close_us=item.close_us,
+                ball_flashes=list(item.ball),
+                club_flashes=list(item.club),
+                level=None if item.level is None else round(item.level, 2),
+            )
+        )
+    error = result.problem
+    if error is not None and not cam.connected:
+        error = f"camera {camera.upper()} is not connected; {error}"
+    status = "ok" if error is None else ("partial" if records else "missing")
+    bad = ""
+    if not records:
+        bad = error or NO_FRAME
+    elif result.flash_frame_lost:
+        bad = "a frame with a flash is missing"
+    images = [FrameInput("ok", i.frame.payload) for i in result.frames_to_check()]
+    record = CameraRecord(status, _device(cam.identity), records, error, result.info)
+    return record, images, bad
 
 
 @dataclass(slots=True)
@@ -393,8 +531,16 @@ def build_shot_record(
 
     camera_records: dict[str, CameraRecord] = {}
     frame_inputs: dict[str, list[FrameInput]] = {}
+    stream_problems: dict[str, str] = {}
     for camera in CAMERA_IDS:
         cam = cameras.get(camera) or CameraContext(None, None, False)
+        take = open_shot.stream.get(camera)
+        if take is not None:
+            result = take.result or StreamResult(StreamInfo(), [], NO_RELATION)
+            camera_records[camera], frame_inputs[camera], stream_problems[camera] = _stream_camera(
+                result, cam, camera, clock
+            )
+            continue
         frames: list[FrameRecord] = []
         inputs: list[FrameInput] = []
         for slot in sorted(
@@ -457,6 +603,8 @@ def build_shot_record(
             controller_record=controller_record,
             frames_a=frame_inputs["a"],
             frames_b=frame_inputs["b"],
+            stream_a=stream_problems.get("a"),
+            stream_b=stream_problems.get("b"),
             radar_status=radar.info.status,
             radar_missing=radar.info.missing,
             mic_distance_m=mic_distance_m,
