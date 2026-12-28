@@ -7,6 +7,7 @@ This module is the one place that tells the steps which frame to use:
 
 - ``ball_frames(record, camera)``: the frames with a ball flash.
 - ``club_frames(record, camera)``: the frames with a club flash (stream mode only).
+- ``lit_frames(record, camera)``: the frames with a flash of any type (issue #514).
 - ``background_frame(record, camera)``: the last frame before the first flash of the shot.
 - ``frame_flash_counts(record)``: the number of ball flashes of each frame.
 - ``flashes_without_frame(record, camera, kind)``: the flashes that the camera did not record,
@@ -116,6 +117,19 @@ def club_frames(record: ShotRecord, camera: Camera) -> list[FrameRecord]:
     the time. A frame can also have ball flashes. Empty for a camera without a stream window:
     the record does not tell which club flashes are in its frame."""
     return [f for f in _good(_camera(record, camera)) if f.club_flashes]
+
+
+def lit_frames(record: ShotRecord, camera: Camera) -> list[FrameRecord]:
+    """The usable frames with a flash of any type, in the sequence of the time, for a comparison
+    of the frames with each other (issue #514). Empty if the flash lists are possibly wrong: the
+    relation of the frames and the flashes is a guess (``delay_source`` ``"assumed"``), or it is
+    not confirmed by the light and the light disagrees. A dark frame is left out."""
+    cam = _camera(record, camera)
+    if cam is None or cam.stream is None or cam.stream.delay_source not in ("light", "session"):
+        return []
+    if cam.stream.delay_source != "light" and cam.stream.light_disagrees:
+        return []
+    return [f for f in _good(cam) if (f.ball_flashes or f.club_flashes) and f.light is not False]
 
 
 def background_frame(record: ShotRecord, camera: Camera) -> FrameRecord | None:
@@ -317,5 +331,6 @@ __all__ = [
     "grey",
     "is_stream",
     "join_ball_frames",
+    "lit_frames",
     "shot_ball_flashes",
 ]

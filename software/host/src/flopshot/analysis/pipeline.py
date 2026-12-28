@@ -64,6 +64,7 @@ import numpy as np
 
 from flopshot.acoustics import SPEED_OF_SOUND_M_S
 from flopshot.analysis.associate import _club_images as club_images
+from flopshot.analysis.associate import _flash_width_us as flash_width_us
 from flopshot.analysis.associate import associate, impact_from_microphone, record_flashes
 from flopshot.analysis.calibration import (
     CalibrationProvider,
@@ -75,13 +76,17 @@ from flopshot.analysis.calibration import (
     ball_radius_range_px,
 )
 from flopshot.analysis.club import club, club_differences
+from flopshot.analysis.clubframes import ClubHead, record_club_heads, with_club_heads
+from flopshot.analysis.clubframes import club_images as club_head_images
 from flopshot.analysis.default_lens import default_camera_model
 from flopshot.analysis.detect import ClassicDetector, DetectContext, Detector
 from flopshot.analysis.fit import fit, nominal_r_unit_fixture
 from flopshot.analysis.frames import (
+    SHOT_FRAME,
     ball_record,
     frame_flash_counts,
     frame_image,
+    is_stream,
     join_ball_frames,
 )
 from flopshot.analysis.position import camera_lenses, position
@@ -152,7 +157,9 @@ log = logging.getLogger(__name__)
 #: 0.11.0). The other values are those of 0.12.0.
 #: 0.14.0: the frames of a stream window (issue #512, ``flopshot.analysis.frames``). A record
 #: with one frame for each camera trigger gives the results of 0.13.0.
-ANALYSIS_VERSION = "0.14.0"
+#: 0.15.0: the club heads of a stream window from the comparison of its lit frames (issue #514,
+#: ``flopshot.analysis.clubframes``). The other records give the results of 0.14.0.
+ANALYSIS_VERSION = "0.15.0"
 
 #: The most worker threads for parallel frame detection (issue #253; owner limit <= 4).
 _DETECT_WORKERS_MAX = 4
@@ -261,6 +268,23 @@ def record_input(
 # ---------------------------------------------------------------- step 1: detect
 
 
+def _ball_radius(
+    cam: Camera,
+    size: tuple[int, int],
+    model: CameraModel | None,
+    camera_calibration: CameraCalibration | None,
+    session_calibration: SessionCalibration | None,
+) -> tuple[float, float, CameraModel]:
+    """The range of the radius of a ball image (px) and the lens of the camera (``model``, or the
+    default lens of the frame size: section 11.4)."""
+    if model is not None:
+        lo, hi = ball_radius_range_px(session_calibration, camera_calibration, cam)
+        return lo, hi, model
+    model = default_camera_model(cam, *size)
+    lo, hi = ball_radius_range_px(session_calibration, None, cam)
+    return lo * model.fx_px / FOCAL_NOMINAL_PX, hi * model.fx_px / FOCAL_NOMINAL_PX, model
+
+
 def _camera_model(calibration: CameraCalibration | None, cam: Camera, size: tuple[int, int]):
     if calibration is None:
         return None
@@ -320,14 +344,9 @@ def detect_frames(
         h, w = image.shape
         sizes.setdefault(cam, (w, h))
         model = _camera_model(camera_calibration, cam, (w, h))
-        if model is not None:
-            lo, hi = ball_radius_range_px(session_calibration, camera_calibration, cam)
-        else:
-            # The default lens of the frame size (section 11.4, ``default_lens``): the detector
-            # gets it, and the radius range uses its focal length.
-            model = default_camera_model(cam, w, h)
-            lo, hi = ball_radius_range_px(session_calibration, None, cam)
-            lo, hi = lo * model.fx_px / FOCAL_NOMINAL_PX, hi * model.fx_px / FOCAL_NOMINAL_PX
+        # Without a camera calibration that applies: the default lens of the frame size (section
+        # 11.4, ``default_lens``). The detector gets it, and the radius range uses its focal length.
+        lo, hi, model = _ball_radius(cam, (w, h), model, camera_calibration, session_calibration)
         ctx = DetectContext(
             camera=cam,
             frame=fr.frame,
@@ -356,6 +375,28 @@ def detect_frames(
             notes.setdefault(cam, "No frame of this camera.")
     out = [d for d in detections if d is not None]
     return out, sizes, notes
+
+
+def club_heads(
+    record: ShotRecord,
+    record_dir: Path | None,
+    camera_calibration: CameraCalibration | None,
+    session_calibration: SessionCalibration | None,
+) -> dict[Camera, tuple[ClubHead, ...]]:
+    """The club heads of the cameras with a stream window (section 8.6.1, issue #514). Empty for a
+    record with one frame for each camera trigger."""
+    radius: dict[Camera, float] = {}
+    for cam in CAMERAS:
+        if not is_stream(record, cam):
+            continue
+        for fr in record.cameras[cam].frames:
+            if fr.width and fr.height:
+                size = (int(fr.width), int(fr.height))
+                model = _camera_model(camera_calibration, cam, size)
+                lo, hi, _ = _ball_radius(cam, size, model, camera_calibration, session_calibration)
+                radius[cam] = 0.5 * (lo + hi)
+                break
+    return record_club_heads(record, record_dir, radius, flash_width_us(record))
 
 
 # ---------------------------------------------------------------- the main function
@@ -744,6 +785,10 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         inp, detector, counts, camera_cal, session_cal, frame_images
     )
     notes.update(stream_notes)
+    heads: dict[Camera, tuple[ClubHead, ...]] = {}
+    if record is not None and is_stream(record):
+        heads = club_heads(record, inp.record_dir, camera_cal, session_cal)
+        detections = with_club_heads(detections, heads)
     # The detections for the steps that need one flash list for the two cameras.
     joined = detections if record is None else join_ball_frames(record, detections)
 
@@ -769,6 +814,10 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         session_calibration=session_cal,
     )
     association = _with_club_images(association, joined, flashes, settings)
+    if heads:
+        # The comparison of the frames knows the flash of each head, also of the club flashes.
+        club_of = {c: club_head_images(h, SHOT_FRAME) for c, h in heads.items()}
+        association = replace(association, club={**association.club, **club_of})
     positions = position(association, camera_cal, session_cal, image_sizes=sizes, settings=settings)
     level = None if session_cal is None else session_cal.R_unit_fixture[:, 2]
     # Without a session calibration: the designed mounting of the unit from the pose of camera
@@ -822,6 +871,7 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         mic_impact_us=impact,
         radar=radar,
         settings=settings,
+        heads=heads,
     )
     q = quality(association, positions, ball_fit, angles, rivals)
     # Issue #415: the reasons of the association and the reason of an ambiguous flash spacing.
