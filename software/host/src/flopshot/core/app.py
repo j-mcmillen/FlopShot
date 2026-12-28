@@ -65,10 +65,14 @@ from flopshot.storage.writer import StorageWriter
 
 log = logging.getLogger(__name__)
 
-#: The time after which a thread that computes gives the interpreter to a thread that waits (s,
-#: ``sys.setswitchinterval``), during a session with a camera in stream mode (issue #532). The
-#: value of Python is 5 ms. A frame comes each 8 ms and needs some of these changes: with 5 ms,
-#: one other thread that computes in Python made the camera threads lose 9 of 10 frames.
+#: The switch interval of Python (s, ``sys.setswitchinterval``) during a session with a camera in
+#: stream mode (issue #532). The value of Python is 5 ms. A frame comes each 8 ms and needs some
+#: changes of the thread: with 5 ms, one other thread that computes in Python made the camera
+#: threads lose 9 of 10 frames.
+#: Do not change the value to 1 ms: that does not help (94 % to 95 % lost). Python on Windows waits
+#: in full milliseconds, thus a value below 1 ms is a wait of 0. A thread that waits for the
+#: interpreter then does not sleep: it asks again and again, and gets the interpreter almost
+#: immediately. The cost is approximately one processor thread more while a thread computes.
 STREAM_SWITCH_S = 0.0005
 
 

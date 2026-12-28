@@ -56,7 +56,7 @@ Which frames make the status: with ``config.lit`` True, the lit frames and the s
 (``lit`` None); the unlit frames give a view only. With ``config.lit`` False, all frames.
 
 A status is ``stale`` when a camera has no such frame for ``stale_s``. Exception (issue #532): in
-stream mode a watch flash can come between two exposures, some times one after the other. While the
+stream mode a watch flash can come between two exposures, sometimes one after the other. While the
 camera gives unlit frames, its last lit view stays for ``LIT_GAP_MAX_S``. This is never so for the
 status ``placed``: the ball gate opens only with a lit frame of the last ``stale_s``.
 

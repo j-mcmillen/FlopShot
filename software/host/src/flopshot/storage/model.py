@@ -297,7 +297,13 @@ class StreamInfo:
     open_rule: str | None = None  # "exposure_setting", "levels" or "longer_interval"
     frame_delay_us: int | None = None  # opening of the shutter to the frame on the computer
     delay_source: str | None = None  # "light", "session" or "assumed"
-    frames_missing: int | None = None  # exposures of the window without a saved frame
+    #: The exposures of the window without a saved frame. An estimate if ``shutter_source`` is
+    #: ``"none"``. None: not known.
+    frames_missing: int | None = None
+    #: The period of the camera for ``frames_missing``, and its source: ``"edges"`` (this shot),
+    #: ``"earlier_edges"`` (an earlier shot) or ``"session"`` (the arrival times).
+    missing_period_us: float | None = None
+    missing_period_source: str | None = None
     ball_outside: list[OutsideFlash] = field(default_factory=list)
     club_outside: list[OutsideFlash] = field(default_factory=list)
     #: The frames that are brighter than the slow baseline of the window (``FrameRecord.light``).
@@ -333,6 +339,8 @@ class StreamInfo:
             "frame_delay_us": self.frame_delay_us,
             "frame_delay_source": self.delay_source,
             "frames_missing": self.frames_missing,
+            "frames_missing_period_us": self.missing_period_us,
+            "frames_missing_period_source": self.missing_period_source,
             "flashes_outside": {
                 "ball": [f.to_json() for f in self.ball_outside],
                 "club": [f.to_json() for f in self.club_outside],
@@ -362,6 +370,8 @@ class StreamInfo:
             frame_delay_us=d.get("frame_delay_us"),
             delay_source=d.get("frame_delay_source"),
             frames_missing=d.get("frames_missing"),
+            missing_period_us=d.get("frames_missing_period_us"),
+            missing_period_source=d.get("frames_missing_period_source"),
             ball_outside=[OutsideFlash.from_json(f) for f in outside.get("ball") or []],
             club_outside=[OutsideFlash.from_json(f) for f in outside.get("club") or []],
             frames_lit=light.get("frames_lit"),

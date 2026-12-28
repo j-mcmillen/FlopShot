@@ -57,9 +57,16 @@ def club_lines(rig: Rig, shutters: StreamShutters = SHUTTERS, **args: Any) -> li
     return lines
 
 
-def play(rig: Rig, lines: list[str], shutters: StreamShutters = SHUTTERS, **args: Any) -> Any:
+def play(
+    rig: Rig,
+    lines: list[str],
+    shutters: StreamShutters = SHUTTERS,
+    *,
+    start_s: float = 4.5,
+    **args: Any,
+) -> Any:
     """The frames and the lines of one shot; the clock then goes to the end of the window."""
-    sent = rig.stream_frames(shutters, lines, 4.5, 5.4, **args)
+    sent = rig.stream_frames(shutters, lines, start_s, 5.4, **args)
     rig.feed(lines, at_s=5.27)
     assert not records(rig)  # the last frame of the window can still arrive
     rig.at(5.4)
@@ -377,7 +384,8 @@ def test_the_missing_frames_are_counted_without_edges(tmp_path: Path, lost: int)
     k0 = SHUTTERS.exposure_at("a", head["radar_us"] - 20_000)
     assert k0 is not None
     gone = {("a", k0 + d) for d in (0, 1, 3, 6, 8, 10, 13, 15)[:lost]}
-    r, _ = play(rig, [dumps_record(head), *lines[1:]], lost=gone)
+    # The app knows the period from the frames before the shot.
+    r, _ = play(rig, [dumps_record(head), *lines[1:]], start_s=3.5, lost=gone)
     a, b = r.cameras["a"], r.cameras["b"]
     assert a.stream.shutter_source == "none" and a.stream.frames_missing == lost
     assert (b.stream.frames_missing, b.status) == (0, "ok")
@@ -386,16 +394,131 @@ def test_the_missing_frames_are_counted_without_edges(tmp_path: Path, lost: int)
         assert a.error == f"{lost} of {len(a.frames) + lost} frames of the window are missing"
 
 
-def test_the_period_of_the_arrivals_with_jitter_and_lost_frames() -> None:
+def _exponential(rng: np.random.Generator, n: int) -> np.ndarray:
+    return rng.exponential(2000.0, n)
+
+
+def _one_of_ten_late(rng: np.random.Generator, n: int) -> np.ndarray:
+    return rng.exponential(300.0, n) + (rng.random(n) < 0.1) * rng.uniform(4000, 20_000, n)
+
+
+def _one_of_four_late(rng: np.random.Generator, n: int) -> np.ndarray:
+    return rng.exponential(300.0, n) + (rng.random(n) < 0.25) * rng.uniform(2000, 7000, n)
+
+
+PERIOD = 8290.0
+
+
+def _windows(times: np.ndarray, due: np.ndarray, kept: np.ndarray, period: float) -> Any:
+    """For each window of 200 ms: (the lost frames, the number that the app tells). The app has
+    the frames from 20 ms before the window to 80 ms after it (core/shots.py)."""
+    for start in np.arange(3e6, due[-1] - 1e6, 311_000.0):
+        end = start + 200_000
+        have = times[kept & (times >= start - 20_000) & (times <= end + 80_000)]
+        lost = np.count_nonzero(~kept & (due >= start) & (due <= end))
+        yield int(lost), st.missing_by_arrival(list(have), start, end, period)
+
+
+@pytest.mark.parametrize("late", [_exponential, _one_of_ten_late, _one_of_four_late])
+@pytest.mark.parametrize("lost", [0.0, 0.04])
+def test_the_missing_frames_agree_with_the_truth(late: Any, lost: float) -> None:
+    """Late frames are not lost frames; single lost frames are counted. The period is the one that
+    the app learns from the same frames."""
     rng = np.random.default_rng(532)
-    for _ in range(200):
-        due = np.arange(37) * 8000.0
-        lost = rng.random(37) < 0.3
-        times = np.sort(due[~lost] + rng.exponential(700.0, int((~lost).sum())))
-        period = st.arrival_period_us(list(times))
-        assert period == pytest.approx(8000.0, rel=0.05)
-    assert st.arrival_period_us([0.0, 8000.0, 16_000.0]) is None
-    assert st.missing_by_arrival([], 0, 200_000) is None
+    n = 12_000  # 100 s
+    due = np.arange(n) * PERIOD
+    times = np.maximum.accumulate(due + late(rng, n))
+    kept = rng.random(n) >= lost
+    memory = st.CameraMemory()
+    for t in range(2, 98):
+        memory.observe(times[kept & (times > (t - 2) * 1e6) & (times <= t * 1e6)])
+    period, source = memory.period() or (0.0, "")
+    assert source == "session" and period == pytest.approx(PERIOD, rel=0.01)
+    pairs = list(_windows(times, due, kept, period))
+    errors = np.array([told - truth for truth, told in pairs])
+    assert len(pairs) > 250 and abs(errors).max() <= 1
+    if lost:
+        assert (errors == 0).mean() > 0.9
+        assert sum(truth for truth, _ in pairs) > 200
+    else:
+        assert not errors.any()
+
+
+@pytest.mark.parametrize("read_us", [9500.0, 10_500.0, 12_500.0])
+def test_a_reader_that_is_always_too_slow_loses_frames(read_us: float) -> None:
+    """Each read takes longer than the period, and the camera keeps only its newest frame: the
+    times are regular, but 3 to 8 frames of each window are lost. The first 3 s were good."""
+    n = 2400
+    due = np.arange(n) * PERIOD
+    times, kept = due + 500.0, np.zeros(n, dtype=bool)
+    kept[due < 2.9e6] = True
+    t, k = 2.9e6, int(np.count_nonzero(kept)) - 1
+    while True:
+        k = max(k + 1, int(t // PERIOD))  # the newest frame, or the next one
+        if k >= n:
+            break
+        t = max(t, due[k]) + read_us
+        kept[k], times[k] = True, t
+    memory = st.CameraMemory()
+    for s in range(2, 19):
+        memory.observe(times[kept & (times > (s - 2) * 1e6) & (times <= s * 1e6)])
+    period, _ = memory.period() or (0.0, "")
+    assert period == pytest.approx(PERIOD, rel=0.01)
+    pairs = list(_windows(times, due, kept, period))
+    assert all(3 <= truth <= 9 and abs(told - truth) <= 1 for truth, told in pairs), pairs
+
+
+def test_the_period_of_the_camera_in_the_session() -> None:
+    assert st.shortest_period_us(np.arange(95) * PERIOD) is None
+    assert st.missing_by_arrival([], 0, 200_000, PERIOD) is None
+    memory = st.CameraMemory()
+    assert memory.period() is None
+    memory.use_settings({"exposure": -7.0}, 5)
+    memory.observe(np.arange(200) * PERIOD)
+    memory.observe(np.arange(200) * 10_000.0)  # frames were lost: the shorter period stays
+    memory.use_settings({"exposure": -7.0}, 6)
+    period, source = memory.period() or (0.0, "")
+    assert (round(period), source, memory.since_ns) == (8290, "session", 0)
+    memory.edges_us = 8300.0
+    assert memory.period() == (8300.0, "earlier_edges")
+    memory.use_settings({"exposure": -5.0}, 7)  # a new exposure can change the period
+    assert memory.period() is None and memory.since_ns == 7
+
+
+def test_late_frames_keep_the_status_of_the_shot(tmp_path: Path) -> None:
+    """The record tells the period and its source, and a shot whose frames are only late is a
+    recorded shot with its frames for the triage."""
+    rig = stream_rig(tmp_path)
+    lines = club_lines(rig)
+    head = shot_head(lines)
+    for c in ("a", "b"):
+        head[f"shutter_{c}"].update(edges=0, edge_us=[], edge_level=[], open_us=None)
+    r, _ = play(
+        rig,
+        [dumps_record(head), *lines[1:]],
+        late_us=lambda _c, k: 6000 if k % 7 == 0 else 0,
+    )
+    for cam in r.cameras.values():
+        info = cam.stream
+        assert (info.frames_missing, cam.status, cam.error) == (0, "ok", None)
+        assert info.missing_period_source == "session"
+        assert info.missing_period_us == pytest.approx(SHUTTERS.period_us, rel=0.01)
+
+
+def test_the_period_of_an_earlier_shot_is_used_without_edges(tmp_path: Path) -> None:
+    rig = stream_rig(tmp_path)
+    first, _ = play(rig, club_lines(rig))
+    info = first.cameras["a"].stream
+    assert info.missing_period_source == "edges" and info.missing_period_us == info.period_us
+    lines = rig.lines(2, 7.0, settings=CLUB, stream=SHUTTERS, mic_s=0.034)
+    head = shot_head(lines)
+    for c in ("a", "b"):
+        head[f"shutter_{c}"].update(edges=0, edge_us=[], edge_level=[], open_us=None)
+    rig.stream_frames(SHUTTERS, lines, 6.5, 7.5)
+    rig.feed([dumps_record(head), *lines[1:]], at_s=7.5)
+    second = records(rig)[1].cameras["a"].stream
+    assert (second.missing_period_source, second.frames_missing) == ("earlier_edges", 0)
+    assert second.missing_period_us == info.period_us
 
 
 # ---------------------------------------------------------------- frame and exposure

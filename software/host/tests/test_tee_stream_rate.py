@@ -199,17 +199,36 @@ def _computer_loss(captures: dict[str, SceneCapture], seconds: float = 1.0) -> f
 
 def test_a_stream_session_at_125_frames_each_second(tmp_path: Path) -> None:
     """The test needs the time of a real computer. If it fails while the computer is so busy that
-    two threads which only read also lose frames, it tells nothing about the app: skipped."""
+    two threads which only read also lose frames, it tells nothing about the app: skipped. But if
+    the app lost much more than these threads, the fault is in the app: the test fails."""
     captures: dict[str, SceneCapture] = {}
     try:
         _stream_session(tmp_path, captures)
     except AssertionError:
+        app_loss = max((x.lost / max(1, x.lost + x.given) for x in captures.values()), default=1.0)
         loss = _computer_loss(captures)
-        if loss > 0.1:
+        if _too_busy(loss, app_loss):
             pytest.skip(
-                f"the computer is too busy: it loses {loss:.0%} of the frames without the app"
+                f"the computer is too busy: it loses {loss:.0%} of the frames without the app, "
+                f"and {app_loss:.0%} with it"
             )
         raise
+
+
+def _too_busy(loss: float, app_loss: float) -> bool:
+    """``loss``: the part of the frames that the computer loses without the app. Up to 30 %, a loss
+    of more than half of the frames with the app is a fault of the app."""
+    return loss > 0.3 or (loss > 0.1 and app_loss <= 0.5)
+
+
+def test_a_large_loss_of_the_app_is_not_skipped() -> None:
+    assert [_too_busy(*x) for x in ((0.05, 0.4), (0.17, 0.4), (0.17, 0.95), (0.3, 0.9))] == [
+        False,
+        True,
+        False,
+        False,
+    ]
+    assert _too_busy(0.6, 0.95)
 
 
 def _stream_session(tmp_path: Path, captures: dict[str, SceneCapture]) -> None:

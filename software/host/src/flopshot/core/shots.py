@@ -22,6 +22,7 @@ from flopshot.core.frames import FrameSource
 from flopshot.core.radar import DetChunk, join_radar, shot_det_values
 from flopshot.core.stream import (
     NO_REFERENCE,
+    CameraMemory,
     ShotTimes,
     StreamResult,
     exposure_setting_us,
@@ -52,6 +53,10 @@ CLOSED_TIMEOUT = "timeout"  # no shot_end in time (design 7.2, row 1)
 CLOSED_LOST_SHOT = "lost_shot"  # no shot record (design 7.2, row 2)
 CLOSED_RESTART = "restart"  # the controller restarted (design 7.2, step 2)
 CLOSED_SESSION_END = "session_end"
+
+#: The period of a camera comes from the frames of this time before now (ns). The ring keeps the
+#: frames of approximately 2.1 s if they are 1 MB each.
+PERIOD_SEARCH_NS = 2_000_000_000
 
 NO_RELATION = "no clock relation for this controller start-up"
 
@@ -246,7 +251,7 @@ def fill_slots(
     config: CoreConfig,
     limits_ns: list[int],
     margin_ns: int,
-    delays_us: dict[CameraId, float],
+    memory: Mapping[CameraId, CameraMemory],
 ) -> bool:
     """Take frames for the open slots from the camera rings (design 7, step 4).
 
@@ -259,8 +264,8 @@ def fill_slots(
     ring, so it is used once. A slot closes without a frame when its window has passed, or at
     the deadline (2 s after ``shot_end``).
 
-    Stream mode: all the frames of the stream window (``fill_stream``). ``delays_us`` keeps the
-    frame delay of each camera from the shots whose light tells it.
+    Stream mode: all the frames of the stream window (``fill_stream``). ``memory`` keeps the
+    frame delay of each camera (from the shots whose light tells it) and its frame period.
     """
     deadline = open_shot.deadline_ns
     at_deadline = deadline is not None and now_ns >= deadline
@@ -277,7 +282,7 @@ def fill_slots(
     for camera, slots in by_camera.items():
         taken = any(s.frame is not None for s in slots)  # the mode changed during the shot
         if slots and not taken and (camera in open_shot.stream or mode_of(camera) == "stream"):
-            fill_stream(open_shot, camera, frames, relation, now_ns, config, margin_ns, delays_us)
+            fill_stream(open_shot, camera, frames, relation, now_ns, config, margin_ns, memory)
             for slot in slots:
                 slot.closed = open_shot.stream[camera].result is not None
             continue
@@ -333,6 +338,15 @@ def stream_info(open_shot: OpenShot, config: CoreConfig) -> StreamInfo:
     )
 
 
+def observe_period(
+    memory: CameraMemory, camera: CameraId, frames: FrameSource, now_ns: int
+) -> None:
+    """Measure the period of a camera in stream mode from the frames that are in its ring."""
+    memory.use_settings(frames.settings(camera), now_ns)
+    recent = frames.between(camera, max(memory.since_ns, now_ns - PERIOD_SEARCH_NS), now_ns)
+    memory.observe([f.t_ns / 1000 for f in recent])
+
+
 def fill_stream(
     open_shot: OpenShot,
     camera: CameraId,
@@ -341,7 +355,7 @@ def fill_stream(
     now_ns: int,
     config: CoreConfig,
     margin_ns: int,
-    delays_us: dict[CameraId, float],
+    memory: Mapping[CameraId, CameraMemory],
 ) -> None:
     """Keep the frames of the stream window of a camera; make the result when all of them can
     have arrived (or at the deadline).
@@ -372,18 +386,23 @@ def fill_stream(
             record.get("shutter_open_level"),
             exposure_setting_us(frames.settings(camera)),
         )
+    learned = memory[camera]
+    observe_period(learned, camera, frames, now_ns)
     result = stream_frames(
         kept,
         [(f.t_ns - relation.offset_ns) / 1000 for f in kept],
         info,
         shutter,
         ShotTimes.of(record),
-        known_delay_us=delays_us.get(camera),
+        known_delay_us=learned.delay_us,
+        known_period=learned.period(),
         first_delay_us=config.stream_delay_first_ms * 1000,
         delay_max_us=delay_max_us,
     )
     if result.info.delay_source == "light" and result.info.frame_delay_us is not None:
-        delays_us[camera] = float(result.info.frame_delay_us)
+        learned.delay_us = float(result.info.frame_delay_us)
+    if shutter is not None:
+        learned.edges_us = shutter.period_us
     take.result = result
     take.frames = {}
 
