@@ -102,6 +102,13 @@ CAL_TAGS = frozenset({TAG_CAL_SOLVE, TAG_CAL_PRESENCE, TAG_CAL_MOVE, TAG_CAL_SHO
 #: The presence check of spec section 14.6: 10 frames with strobe light of each camera in the
 #: last 2 seconds (review F6 of #202: the code had 2.5 s).
 PRESENCE_MIN_FRAMES = 10
+#: The fixture was never in the watch light of this state, and now the check finds no fixture.
+NOT_SEEN_TEXT = (
+    "The app finds no fixture in the light of the watch flashes, but it also did not see the "
+    "fixture there before in this calibration state. Thus it cannot know if the fixture is gone, "
+    "and the ball gate stays locked. Remove the fixture, then push 'Leave calibration state' in "
+    "the calibration window."
+)
 PRESENCE_WINDOW_NS = 2_000_000_000
 #: link.txt of a calibration record: the `watch` and `state` lines from this time before the
 #: first frame (and the last `watch` `start` line before them).
@@ -501,6 +508,11 @@ class CalibrationManager:
         self._state_cam_cal: CameraCalibration | None = None
         self._state_fdef: FixtureDefinition | None = None
         self._state_entered_ns: int = self.core.clock.now_ns()
+        # Review of pull request 529: "absent" ends the state only after the presence check gave
+        # "present" in the same state (one start of the state to its end, also with more than one
+        # session calibration). Else the watch light is possibly too dim for the fixture.
+        self._fixture_seen = False
+        self._not_seen_told = False
         # The calibration numbers of the solve jobs of this epoch that did not end. While
         # one is in flight, no presence job starts and no presence result is used.
         self._pending_solves: set[int] = set()
@@ -657,9 +669,10 @@ class CalibrationManager:
             self.core.warn(
                 "calibration",
                 "The session calibration state of this session is active (session.json): the "
-                "ball gate stays locked. Remove the fixture, then arm with the watch flashes "
-                "on: the state ends after 10 lit watch frames without the fixture in 2 s. Or push "
-                "'Leave calibration state' in the calibration window.",
+                "ball gate stays locked. If the fixture is off the mat, push 'Leave calibration "
+                "state' in the calibration window. If it is on the mat, arm with the watch flashes "
+                "on: when the app saw the fixture and then 10 lit watch frames without it in 2 s, "
+                "the state ends.",
             )
 
     def publish(self, text: str = "") -> None:
@@ -727,6 +740,8 @@ class CalibrationManager:
         self._pending_solves.clear()
         self._presence_watch["a"].clear()
         self._presence_watch["b"].clear()
+        if not active or changed:
+            self._fixture_seen = self._not_seen_told = False
         if active:
             self._state_entered_ns = self.core.clock.now_ns()
         if active and (self.core.tee.gate == "open" or self.core.arm.gate_open_out):
@@ -1474,8 +1489,10 @@ class CalibrationManager:
         """The stream frames of each calibration frame. The cameras are not synchronized with the
         flashes, thus the flashes of one sequence are in two or three frames, and the app uses the
         brightest one. The time window is only a rough one (from the camera trigger of the record
-        to ``stream_delay_max_ms`` after the last flash, and not after the next camera trigger):
-        the fixture does not move, so a wrong frame is not possible, only a dark one."""
+        to ``stream_delay_max_ms`` after the last flash, and not after the next camera trigger).
+        The window of sequence 0 can also have the frame of a watch flash that came just before
+        the sequence. That has no bad effect: the fixture does not move, thus that frame shows
+        the same fixture, and the frames of the sequence are brighter."""
         relation = self.core.relation(run.boot_id)
         if relation is None:
             return
@@ -2058,7 +2075,16 @@ class CalibrationManager:
                 # A result of an earlier state or of an earlier session calibration (review
                 # F5 c and R1-N1 of #202), or a solve job of this state is in flight.
                 return
-            if presence == "absent" and self.session_cal_active:
+            if not self.session_cal_active:
+                return
+            if presence == "present":
+                self._fixture_seen = True
+            elif presence == "absent" and not self._fixture_seen:
+                if not self._not_seen_told:
+                    self._not_seen_told = True
+                    self.core.warn("calibration", NOT_SEEN_TEXT)
+                    self.publish(NOT_SEEN_TEXT)
+            elif presence == "absent":
                 self._change_state(False)
                 self.core.info(
                     "calibration",
