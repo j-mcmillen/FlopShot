@@ -32,6 +32,7 @@ Rules:
 
 - The analysis finds more real balls, mostly a ball at rest with the light of 2 flashes or more. The camera compresses the images, and the analysis then refused each real ball as "not a lit sphere". The uncertainty of such a ball is 2 % of its radius or more (#513).
 - The analysis of a record of the stream mode uses the frames with ball flashes, each with its own flashes (#512).
+- The analysis of a record of the stream mode accepts a ball flash between two exposures of a camera: it does not look for the image, and the other flash numbers stay correct. A ball image gets only a flash number of its own frame. The result tells the missing flashes (the quality flag `flash_not_exposed` and the text of the camera) (#515).
 - The checks `frame_a`, `frame_b`, `ball_seen_a` and `ball_seen_b` of a record of the stream mode examine the frames with a flash (#512).
 - The app refuses a controller with a later protocol version than it knows, and tells the user to update the app. Before, it connected with no message (#429).
 - The app waits longer for the answer to a command that does not arm and does not stop the strobe (1.7 s for most of these commands, before 0.5 s), because the firmware can answer late during a slow missed-shot dump. For `stop` and the arm commands (`ready`) the app still waits 0.5 s, so that a lost `stop` goes again fast. Thus during a slow dump the app can send a second `stop`, or tell that the controller did not confirm the arm: then push R again. The time to find a controller that does not answer did not change (#429).

@@ -13,7 +13,7 @@ import dataset_rig as rig
 import pytest
 import triage_rig as tr
 
-from flopshot.analysis.quality import FLAG_NAMES
+from flopshot.analysis.quality import FLAG_NAMES, NOT_EXPOSED_FLAG
 from flopshot.analysis.result import failed_json
 from flopshot.storage.model import AppInfo
 from flopshot.storage.reader import FormatError
@@ -232,10 +232,11 @@ def test_a_dark_or_a_white_frame_fails_the_exposure(session, level, code):
     assert r.first_failed == m.EXPOSURE and fails(r) == [code, "check:ball_seen_a"]
 
 
-def test_a_saturated_image_is_a_warning(session):
-    tr.shot_with_result(session, quality=tr.quality(tr.flag("saturated", value=0.2)))
+@pytest.mark.parametrize("name", ["saturated", "flash_not_exposed"])
+def test_a_flag_of_the_exposure_is_a_warning(session, name):
+    tr.shot_with_result(session, quality=tr.quality(tr.flag(name, value=0.2)))
     r = one(session)
-    assert r.ok and warnings(r) == ["flag:saturated"]
+    assert r.ok and warnings(r) == [f"flag:{name}"]
     assert r.causes[0].step == m.EXPOSURE and r.causes[0].value == 0.2
 
 
@@ -842,7 +843,7 @@ def test_two_faults_give_the_earlier_step(session):
 
 
 def test_the_table_has_each_flag_of_the_analysis():
-    assert set(FLAG_RULES) == set(FLAG_NAMES)
+    assert set(FLAG_RULES) == {*FLAG_NAMES, NOT_EXPOSED_FLAG}
 
 
 def test_an_unknown_flag_is_a_warning_with_its_text(session):

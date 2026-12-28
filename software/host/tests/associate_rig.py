@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import cache
 
@@ -25,6 +25,7 @@ import numpy as np
 
 from flopshot.analysis.associate import associate
 from flopshot.analysis.calibration import CameraCalibration, SessionCalibration
+from flopshot.analysis.frames import SHOT_FRAME, _one_of_each
 from flopshot.analysis.types import BallObservation, Circle, Flash, FrameDetections
 from flopshot.synth import ShotSpec
 from flopshot.synth.calibration import (
@@ -224,6 +225,45 @@ def perfect(
             want[id(e)] = "junk"
         dets.append(FrameDetections(cam, 0, "ok", tuple(balls), (), 8.0, "perfect", "0"))
     return dets, want
+
+
+def split_perfect(
+    t: ShotTruth,
+    cal: CameraCalibration,
+    groups: Mapping[str, Sequence[Sequence[int]]],
+    *,
+    first_frame: int = 3,
+    drop: Mapping[str, set[int]] | None = None,
+    extra: Mapping[str, list[BallObservation]] | None = None,
+    extra_after: bool = False,
+    **kw,
+) -> tuple[list[FrameDetections], dict[int, object], dict[str, dict[int, tuple[int, ...]]]]:
+    """``perfect`` for a stream window (issue #515): ``groups[camera]`` has the flash numbers of
+    each lit frame, and a flash of no group is between two exposures. Each frame has the images
+    and the light of its own flashes; the frames are joined as ``frames.join_ball_frames`` does.
+    ``extra``: the observations of objects that do not move, in each frame; with ``extra_after``
+    only in the frames without a flash at rest (a thing that comes after the launch).
+    Also returns the flash lists for ``associate`` (``flash_frames``)."""
+    dets, want, lists = [], {}, {}
+    for cam in ("a", "b"):
+        frames, names = [], {}
+        lists[cam] = {first_frame + k: tuple(g) for k, g in enumerate(groups[cam])}
+        for saved, group in lists[cam].items():
+            part = replace(t, flashes=tuple(f for f in t.flashes if f.flash.flash in group))
+            here = part.flashes and not (extra_after and any(f.at_rest for f in part.flashes))
+            found, label = perfect(part, cal, drop=drop, extra=extra if here else None, **kw)
+            balls = next(d for d in found if d.camera == cam).balls
+            joined = [replace(b, image_frame=saved) for b in balls]
+            names.update(
+                {(b.real_frame, b.x, b.y): label[id(o)] for o, b in zip(balls, joined, strict=True)}
+            )
+            frames.append(joined)
+        kept = _one_of_each(frames)
+        for b in kept:
+            all_names = [names[o.real_frame, o.x, o.y] for o in (b, *b.other_frames)]
+            want[id(b)] = "rest" if "rest" in all_names else all_names[0]
+        dets.append(FrameDetections(cam, SHOT_FRAME, "ok", kept, (), 8.0, "perfect", "0"))
+    return dets, want, lists
 
 
 def tee_zones(t: ShotTruth, rng: np.random.Generator, radius_radii: float = 1.5) -> dict:
