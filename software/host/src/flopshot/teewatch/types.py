@@ -28,7 +28,8 @@ ViewState = Literal["no_ball", "outside", "moving", "still", "several", "dark"]
 #: The result for all cameras together (``TeeWatcher.status``).
 #: ``placed``: every camera with a zone is ``still`` on the same ball (the word "ready" is
 #: kept out of tee code: the arm-word scan of tests/test_core_safety.py forbids it).
-#: ``stale``: no frame from a camera with a zone in the last ``stale_s``.
+#: ``stale``: no frame (with watch flashes: no lit frame) from a camera with a zone in the last
+#: ``stale_s``. For the exception see ``watcher.py``.
 #: ``off``: no camera has a zone.
 TeeState = Literal["placed", "no_ball", "outside", "moving", "several", "dark", "stale", "off"]
 

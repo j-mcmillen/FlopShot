@@ -184,7 +184,7 @@ UNKNOWN_DELAY_MAX_PERIODS = 3
 INDEX_NOISE_FACTOR = 4.0
 INDEX_MIN_LEVELS = 0.5
 #: Watch flashes in stream mode: the frames before a window that are only neighbours of its first
-#: frame; an older window is dropped (the app stood still, and the rings keep the frames for 4 s
+#: frame; an older window is dropped (the app stood still, and the rings keep the frames for 2 s
 #: only); the lit frames that tell where the light is in the next window.
 WINDOW_BEFORE_NS = 60 * MS_NS
 WINDOW_MAX_AGE_NS = 2 * S_NS

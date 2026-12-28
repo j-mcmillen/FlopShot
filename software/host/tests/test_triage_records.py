@@ -225,6 +225,17 @@ def test_the_exposure_is_not_known_in_the_stream_mode(session):
     assert r.first_failed == m.EXPOSURE and "dark_frame:a" in fails(r)
 
 
+@pytest.mark.parametrize(("missing", "expected"), [(None, None), (0, 1), (7, 8)])
+def test_the_missing_frames_of_a_stream_window(session, missing, expected):
+    """Issue #532: the number can be unknown (null). The triage then does not fail."""
+
+    def change(data):
+        data["cameras"]["a"]["stream"] = {"frames_missing": missing}
+
+    tr.edit_json(tr.good_shot(session) / "shot.json", change)
+    assert one(session).cameras["a"].frames_expected == expected
+
+
 @pytest.mark.parametrize(("level", "code"), [(3, "dark_frame:a"), (255, "white_frame:a")])
 def test_a_dark_or_a_white_frame_fails_the_exposure(session, level, code):
     tr.write_image(tr.good_shot(session, analysis=False, failed=("ball_seen_a",)), "a", level)

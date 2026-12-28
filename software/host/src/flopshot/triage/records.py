@@ -399,7 +399,8 @@ def _camera(cam: str, record: ShotRecord, times: m.Times, data: Mapping[str, Any
     shown = good
     if rec is not None and rec.stream is not None:
         # A stream window: the frames of the window, and the images of those with a flash.
-        expected = len(good) + rec.stream.frames_missing or None
+        missing = rec.stream.frames_missing  # None: not known
+        expected = None if missing is None else len(good) + missing or None
         shown = [f for f in rec.frames_to_examine() if f.status == "ok"]
     found = _map(_map(data.get("cameras")).get(cam))
     circle = _map(_map(_map(data.get("ball_at_rest")).get("cameras")).get(cam))

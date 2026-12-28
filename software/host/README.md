@@ -1140,7 +1140,7 @@ The option `--sim` starts the simulated controller and two test cameras in the s
 
         uv run flopshot-record --port COM5 --club 7i --ball normal --player Jordan
 
-The tool uses the cameras in stream mode, with the default camera settings: the DirectShow backend (DSHOW), YUY2, 1280 x 800 pixels, 10 fps. DirectShow converts each frame to BGR; the camera layer makes 8-bit grey from it and records this in `pixels` of the camera settings. At 10 fps, the frame of a shot can arrive up to 100 ms after the camera trigger. The setting is a first value: the camera probe (issue #26) and milestone 5 give the final mode. (Before 11 December 2026 the default was the Media Foundation backend, MSMF. It gave no frames from the 0C45:636D cameras; see "Camera models".)
+The tool uses the cameras in stream mode with the DirectShow backend (DSHOW), 1280 x 800 pixels. In stream mode it asks for MJPG with 60 fps, and the 0C45:636D cameras then give a frame each 8 ms. With `--camera-mode trigger` it asks for YUY2 with 10 fps (issue #532). DirectShow converts each frame to BGR; the camera layer makes 8-bit grey from it and records this in `pixels` of the camera settings. (Before 11 December 2026 the default was the Media Foundation backend, MSMF. It gave no frames from the 0C45:636D cameras; see "Camera models".)
 
 Camera options of `flopshot-record`:
 

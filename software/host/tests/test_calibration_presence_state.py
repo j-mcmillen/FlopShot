@@ -21,7 +21,7 @@ from test_calibration_integration import _absent_frames, _fixture_scene, _write_
 import flopshot.core.calibration as core_calibration
 from flopshot.calibration.store import save_camera_calibration
 from flopshot.core import commands as cmd
-from flopshot.core.calibration import CalibrationManager
+from flopshot.core.calibration import PRESENCE_INTERVAL_NS, CalibrationManager
 from flopshot.synth.flash import FlashPattern
 from flopshot.synth.geometry import SessionGeometry
 from flopshot.synth.objects import make_fixture, render_calibration_frames
@@ -425,10 +425,19 @@ def test_out_of_order_and_zero_timestamps_in_presence_watch_f4(
     rig2.core.handle(cmd.SetSessionCalibrationState(True))
     rig2.run_jobs()
     assert _locked(rig2)
-    for images in (fix1, empty):
+
+    def feed(t_ns: int, images: dict[str, Any]) -> None:
         for _ in range(10):
-            rig2.core.on_lit_watch_images((("a", 0, images["a"]), ("b", 0, images["b"])))
+            rig2.core.on_lit_watch_images((("a", t_ns, images["a"]), ("b", t_ns, images["b"])))
             rig2.run_jobs()
+
+    feed(0, fix1)
+    assert _locked(rig2) and rig2.core.calibration._fixture_seen  # "present" from these frames
+    # The pause between two checks (issue #532) delays the check of the removal, it does not
+    # lose it: the first frame after the pause starts it.
+    feed(PRESENCE_INTERVAL_NS - 1, empty)
+    assert _locked(rig2)
+    feed(PRESENCE_INTERVAL_NS, empty)
     assert rig2.core.calibration.session_cal_active is False
 
 

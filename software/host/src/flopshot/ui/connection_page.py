@@ -140,7 +140,9 @@ class RealCameras:
         from flopshot.cameras.opencv_layer import OpenCvCameraLayer, OpenCvConfig
 
         locators = make_locators(selection, self._finder)
-        config = OpenCvConfig(stream_focus=self._stream_focus)
+        # The live image is always in stream mode, with the format of a session in stream mode:
+        # two cameras that the USB controller cannot serve together show it here already.
+        config = OpenCvConfig.for_mode("stream", stream_focus=self._stream_focus)
         return {c: OpenCvCameraLayer(locators[c], config) for c in CAMERAS}
 
 

@@ -21,7 +21,10 @@ exposure and which flashes are in it. Pure code: no threads, no clock, no ring.
    with their flash lists (``StreamInfo.lit_without_flash``, ``flash_without_light``).
 
 If the record has no usable shutter edges, the frames are selected by their arrival time only
-and no frame gets a flash list (``Shutter`` None): the app does not guess.
+and no frame gets a flash list (``Shutter`` None): the app does not guess. The number of the
+missing frames is then an estimate (``missing_by_arrival``). It needs the period of the camera,
+which the frames of the window alone cannot tell: a reader that is always too slow also gives
+regular times. Thus the app keeps the period of the camera during the session (``CameraMemory``).
 """
 
 from __future__ import annotations
@@ -71,6 +74,12 @@ LIT_RUN = 10
 #: The first baseline uses groups of this many more frames than the longest group of lit frames: a
 #: dark frame stays in each group, also if some frames are lost.
 DARK_FRAMES = 4
+#: The period of the camera from its arrival times: the median of the times over this many frames,
+#: in groups of two times this many (96 frames, 0.8 s at 8 ms). In a simulation with late frames
+#: the error was -0.4 % to 0 % without lost frames, and at most 3 % too long with 10 % lost.
+PERIOD_SPAN = 48
+#: The groups start at each 8th frame.
+PERIOD_STEP = 8
 #: The mean level uses each 8th pixel of each 8th row.
 LEVEL_STEP = 8
 
@@ -297,6 +306,101 @@ def mean_level(payload: Payload) -> float | None:
     return None if small is None else float(small.mean())
 
 
+def _places(times_us: Sequence[float], p: float) -> tuple[float, list[int]]:
+    """The place of each arrival (increasing) in the grid of the period ``p``, and the phase."""
+    # The delay modulo the period. The jitter only makes a frame later: the best phase is the
+    # one after which all the frames come soonest.
+    phase = min(
+        (r % p for r in times_us),
+        key=lambda c: sum((r - c + ARRIVAL_TOLERANCE_US) % p for r in times_us),
+    )
+    index = [math.floor((r - phase + ARRIVAL_TOLERANCE_US) / p) for r in times_us]
+    # Two frames of one period: the first one came late, so it belongs to an earlier exposure.
+    for i in range(len(index) - 2, -1, -1):
+        index[i] = min(index[i], index[i + 1] - 1)
+    return phase, index
+
+
+def shortest_period_us(arrivals_us: Sequence[float]) -> float | None:
+    """The shortest stable period of a long group of arrival times, or None (too few frames).
+
+    A lost frame only makes the times longer, and a late frame does not change the frames around
+    it. Thus the part of the group with the shortest period is the nearest to the camera. The
+    period of a part (2 x ``PERIOD_SPAN`` frames) is the median of the times over
+    ``PERIOD_SPAN`` frames: some late frames and one lost frame almost do not change it.
+    """
+    if len(arrivals_us) < 2 * PERIOD_SPAN:
+        return None
+    times = np.asarray(arrivals_us, dtype=float)
+    each = (times[PERIOD_SPAN:] - times[:-PERIOD_SPAN]) / PERIOD_SPAN
+    parts = np.lib.stride_tricks.sliding_window_view(each, PERIOD_SPAN)[::PERIOD_STEP]
+    period = float(np.median(parts, axis=1).min())
+    return period if PERIOD_US[0] <= period <= PERIOD_US[1] else None
+
+
+@dataclass(slots=True)
+class CameraMemory:
+    """What the app learned about a camera in stream mode during the session."""
+
+    #: The frame delay of an earlier shot whose light confirmed it.
+    delay_us: float | None = None
+    #: The period from the shutter edges of an earlier shot.
+    edges_us: float | None = None
+    #: The shortest stable period of the arrival times (``shortest_period_us``).
+    shortest_us: float | None = None
+    #: The camera settings of the periods. Other settings can change the period of the camera.
+    settings: Mapping[str, Any] | None = None
+    #: The periods use only the frames after this time (app clock).
+    since_ns: int = 0
+
+    def use_settings(self, settings: Mapping[str, Any] | None, now_ns: int) -> None:
+        """Forget the periods if the settings of the camera changed."""
+        if settings is None or settings == self.settings:
+            return
+        if self.settings is not None:
+            self.edges_us = self.shortest_us = None
+            self.since_ns = now_ns
+        self.settings = settings
+
+    def observe(self, arrivals_us: Sequence[float]) -> None:
+        period = shortest_period_us(arrivals_us)
+        if period is not None and (self.shortest_us is None or period < self.shortest_us):
+            self.shortest_us = period
+
+    def period(self) -> tuple[float, str] | None:
+        """The best known period of the camera (us) and its source, or None."""
+        if self.edges_us is not None:
+            return self.edges_us, "earlier_edges"
+        return None if self.shortest_us is None else (self.shortest_us, "session")
+
+
+def missing_by_arrival(
+    arrivals_us: Sequence[float], start_us: float, end_us: float, period_us: float
+) -> int | None:
+    """An estimate of the frames that are missing from ``start_us`` to ``end_us`` (arrival times),
+    without the shutter times. ``period_us``: the period of the camera. None without a frame.
+
+    Each frame gets its distance from a grid of the period: the time minus (number x period). A
+    lost frame moves all the later frames one period away from the grid. A late frame moves only
+    itself, thus the smallest distance of a frame and all the later ones does not contain it. The
+    increase of this distance in the window, in periods, is the number of the lost frames. The
+    frames after ``end_us`` help: they show if the last frames of the window were only late.
+    """
+    if not arrivals_us:
+        return None
+    times = np.asarray(arrivals_us, dtype=float)
+    distance = times - np.arange(len(times)) * period_us
+    distance = np.minimum.accumulate(distance[::-1])[::-1]
+    steps = np.diff(times)
+    inside = np.minimum(times[1:], end_us) - np.maximum(times[:-1], start_us)
+    part = np.clip(inside, 0.0, None) / np.maximum(steps, 1.0)  # of each step, in the window
+    lost = float((np.diff(distance) / period_us * part).sum())
+    # The borders without a frame. Less than one period is not a lost frame.
+    lost += max(0.0, (float(times[0]) - start_us) / period_us - 1.0)
+    lost += max(0.0, (end_us - float(times[-1])) / period_us - 1.0)
+    return max(0, round(lost))
+
+
 @dataclass(frozen=True, slots=True)
 class Match:
     """The exposure number of each frame, and the delay from the opening to the arrival."""
@@ -326,16 +430,7 @@ def match_frames(
         return None
     p = shutter.period_us
     rel = [t - shutter.first_open_us for t in arrivals_us]
-    # The delay modulo the period. The jitter only makes a frame later: the best phase is the
-    # one after which all the frames come soonest.
-    phase = min(
-        (r % p for r in rel),
-        key=lambda c: sum((r - c + ARRIVAL_TOLERANCE_US) % p for r in rel),
-    )
-    index = [math.floor((r - phase + ARRIVAL_TOLERANCE_US) / p) for r in rel]
-    # Two frames of one period: the first one came late, so it belongs to an earlier exposure.
-    for i in range(len(index) - 2, -1, -1):
-        index[i] = min(index[i], index[i + 1] - 1)
+    phase, index = _places(rel, p)
     low = math.ceil((shutter.exposure_us - CLOCK_TOLERANCE_US - phase) / p)
     high = math.floor((delay_max_us - phase) / p)
     if high < low:
@@ -476,6 +571,7 @@ def stream_frames(
     times: ShotTimes,
     *,
     known_delay_us: float | None = None,
+    known_period: tuple[float, str] | None = None,
     first_delay_us: float,
     delay_max_us: float,
 ) -> StreamResult:
@@ -483,6 +579,8 @@ def stream_frames(
 
     ``frames``: the candidates, oldest first: the frames that arrived from the start of the
     window to ``delay_max_us`` after its end. ``arrivals_us``: their times in controller us.
+    ``known_period``: the period of the camera and its source (``CameraMemory.period``), for a shot
+    without shutter times.
     ``info`` gets the shutter times, the delay and the flashes that are in no frame.
     """
     assert info.from_us is not None and info.to_us is not None
@@ -514,11 +612,22 @@ def stream_frames(
         _set_light(items, range(len(items)), LIT_RUN)
         kept = [i for i, t in zip(items, arrivals_us, strict=True) if start <= t - delay <= end]
         info.frames_lit = _frames_lit(kept)
-        return StreamResult(info, kept, None if kept else NO_FRAMES)
+        if known_period is not None:
+            period, info.missing_period_source = known_period
+            info.missing_period_us = round(period, 2)
+            info.frames_missing = missing_by_arrival(
+                arrivals_us, start + delay, end + delay, period
+            )
+        problem = None if kept else NO_FRAMES
+        if kept and info.frames_missing:
+            total = len(kept) + info.frames_missing
+            problem = f"{info.frames_missing} of {total} frames of the window are missing"
+        return StreamResult(info, kept, problem)
 
     info.shutter_source = "edges"
     info.first_open_us = round(shutter.first_open_us)
-    info.period_us = round(shutter.period_us, 2)
+    info.period_us = info.missing_period_us = round(shutter.period_us, 2)
+    info.missing_period_source = "edges"
     info.exposure_us = round(shutter.exposure_us, 2)
     info.open_rule = shutter.rule
     info.frame_delay_us = round(match.delay_us)

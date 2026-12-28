@@ -110,6 +110,9 @@ NOT_SEEN_TEXT = (
     "the calibration window."
 )
 PRESENCE_WINDOW_NS = 2_000_000_000
+#: The time between two presence checks. One check examines 20 complete images (0.1 s to 0.5 s of
+#: computing). Without a pause it takes the time of the tee watcher and of the cameras (#532).
+PRESENCE_INTERVAL_NS = 500_000_000
 #: link.txt of a calibration record: the `watch` and `state` lines from this time before the
 #: first frame (and the last `watch` `start` line before them).
 LINK_LINES_BEFORE_NS = 1_000_000_000
@@ -558,6 +561,7 @@ class CalibrationManager:
         #: ``calframe`` record told.
         self._last_cal: tuple[int | None, int] = (None, 0)
         self._text = ""  # the text of the last event
+        self._last_presence_ns = -PRESENCE_INTERVAL_NS  # frame time of the last presence check
         self._last_move_check_ns = 0
         #: The check of the session calibration of a session that the app opened again.
         self.restored_check: SessionCalibrationCheck | None = None
@@ -1798,8 +1802,14 @@ class CalibrationManager:
                 ((t, im) for t, im in self._presence_watch["b"] if t >= cutoff),
                 key=lambda item: item[0],
             )
-            if len(fa_timed) >= PRESENCE_MIN_FRAMES and len(fb_timed) >= PRESENCE_MIN_FRAMES:
+            early = latest_ns - self._last_presence_ns < PRESENCE_INTERVAL_NS
+            if (
+                len(fa_timed) >= PRESENCE_MIN_FRAMES
+                and len(fb_timed) >= PRESENCE_MIN_FRAMES
+                and not early
+            ):
                 self._presence_in_flight = True
+                self._last_presence_ns = latest_ns
                 fa_use = [im for _, im in fa_timed[-PRESENCE_MIN_FRAMES:]]
                 fb_use = [im for _, im in fb_timed[-PRESENCE_MIN_FRAMES:]]
                 # Only the result of this state (R1-N1); None: the rule without a result.

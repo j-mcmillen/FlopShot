@@ -130,8 +130,8 @@ def real_cameras(options: AppOptions, rotations: dict[str, int] | None = None) -
         c: CameraSetup(
             OpenCvCameraLayer(
                 locators[c],
-                OpenCvConfig(
-                    stream_focus=options.camera_stream_focus, rotation=rotations.get(c, 0)
+                OpenCvConfig.for_mode(
+                    mode, stream_focus=options.camera_stream_focus, rotation=rotations.get(c, 0)
                 ),
             ),
             mode,

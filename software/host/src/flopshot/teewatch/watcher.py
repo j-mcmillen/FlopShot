@@ -28,8 +28,10 @@ How it decides, for each frame of a camera with a zone (``feed``):
    together. ``flash_seen`` False gives a ``dark`` view. Else the ball finder
    searches the difference image, which shows only strobe light. Without a recent unlit
    frame, the raw lit image is searched and ``flash_seen`` is None.
-4. Unlit frame (``lit`` False): it becomes the reference of the next lit frame. It also gives a
-   view from the raw image. Stream frame (``lit`` None): the raw image, ``flash_seen`` None.
+4. Unlit frame (``lit`` False): it becomes the reference of the next lit frame. With
+   ``config.lit`` True it is only that: the detector does not look for a ball in it (its view is
+   ``dark`` or ``no_ball``; the search was a third of the time of the detector, issue #532).
+   Stream frame (``lit`` None): the raw image, ``flash_seen`` None.
 5. The ball images near the zone give the state: none (``no_ball``, or ``dark`` for a raw image
    with a zone mean under ``DARK_MEAN_LEVEL``), more than one (``several``), one with its centre
    outside the zone (``outside``), one in the zone (``moving``, or ``still`` after it stayed
@@ -52,6 +54,11 @@ How it decides, for each frame of a camera with a zone (``feed``):
 
 Which frames make the status: with ``config.lit`` True, the lit frames and the stream frames
 (``lit`` None); the unlit frames give a view only. With ``config.lit`` False, all frames.
+
+A status is ``stale`` when a camera has no such frame for ``stale_s``. Exception (issue #532): in
+stream mode a watch flash can come between two exposures, sometimes one after the other. While the
+camera gives unlit frames, its last lit view stays for ``LIT_GAP_MAX_S``. This is never so for the
+status ``placed``: the ball gate opens only with a lit frame of the last ``stale_s``.
 
 Offsets in mm: from the radius of the ball image (``BALL_DIAMETER_MM``). Directions in the
 hint are image directions (left, right, up, down in the image of camera A; of camera B when
@@ -175,6 +182,10 @@ LIGHT_MEAN_Z = 3.0
 # multiples of half the watch rate, was "seen").
 LIGHT_MEAN_NEWEST_FACTOR = 0.5
 
+# A camera that gives frames, but whose last watch flashes were between two exposures (stream mode):
+# its last lit view stays in the status for this time, except for ``placed`` (issue #532).
+LIT_GAP_MAX_S = 1.0
+
 _RING_ANGLES = np.linspace(0.0, 2.0 * math.pi, TEE_RING_SAMPLES, endpoint=False)
 _RING_COS = np.cos(_RING_ANGLES)
 _RING_SIN = np.sin(_RING_ANGLES)
@@ -246,6 +257,7 @@ class _Camera:
     view: TeeView | None = None  # the last view that counts for the status
     hand: bool = False  # ``view`` is "moving" because of a hand (for the hint)
     hand_t: float = -math.inf  # the time of the last frame with a hand
+    frame_t: float = -math.inf  # the time of the last usable frame, lit or not
     size_reason: str = ""  # why ``view`` is dark because of the image size
 
 
@@ -426,9 +438,14 @@ class TeeWatcher:
                 _describe(image),
             )
             return self._finish(cam, camera, t, "dark", None, 0.0, None, (), counts)
+        state: ViewState
+        cam.frame_t = max(cam.frame_t, t)
         roi = img[region.y0 : region.y1, region.x0 : region.x1]
         if lit is False:
             self._unlit(cam, t, roi, region)
+            if not counts:
+                state = "dark" if _zone_mean(roi, region) < DARK_MEAN_LEVEL else "no_ball"
+                return self._finish(cam, camera, t, state, None, 0.0, None, (), False)
 
         search = roi
         diff = False
@@ -452,11 +469,10 @@ class TeeWatcher:
             if math.dist((s.x + region.x0, s.y + region.y0), (zone.cx, zone.cy)) <= near_limit
         ]
         spots = tuple((s.x + region.x0, s.y + region.y0, s.r) for s in near)
-        state: ViewState
         ball: BallSpot | None = None
         still_for = 0.0
         hand = False
-        kept = self._kept_ball(cam, t, search, diff, region) if counts and not spots else None
+        kept = None if spots else self._kept_ball(cam, t, search, diff, region)
         if kept is not None:
             # A still ball that the finder does not find now, but its image stays.
             x, y, r = kept
@@ -480,24 +496,21 @@ class TeeWatcher:
                 # The hand rules stop only a ball that is not still yet (N1, X8).
                 was_still = self._was_still(cam, t)
                 hand = not was_still and near[0].extra > HAND_EXTRA_FRACTION * math.pi * r * r
-                if counts and not hand and not was_still:
+                if not hand and not was_still:
                     hand = self._scene_changed(cam, t, search, region, (x, y, r))
                 if hand:
                     cam.still.clear()
                     still_for = 0.0
-                elif counts:
-                    still_for = cam.still.add(t, x, y, cfg.still_px, cfg.stale_s)
                 else:
-                    still_for = cam.still.peek(t, x, y, cfg.still_px, cfg.stale_s)
+                    still_for = cam.still.add(t, x, y, cfg.still_px, cfg.stale_s)
                 state = "still" if still_for >= cfg.still_s and not hand else "moving"
-        if counts:
-            cam.scene = search.copy()
-            cam.scene_t = t
-            cam.scene_ball = None if ball is None else (ball.x, ball.y, ball.r)
-            if state != "still" or ball is None:
-                cam.placed = None
-            elif cam.placed is None or cam.placed.diff != diff:
-                cam.placed = _placed_image(search, diff, ball, region)
+        cam.scene = search.copy()
+        cam.scene_t = t
+        cam.scene_ball = None if ball is None else (ball.x, ball.y, ball.r)
+        if state != "still" or ball is None:
+            cam.placed = None
+        elif cam.placed is None or cam.placed.diff != diff:
+            cam.placed = _placed_image(search, diff, ball, region)
         return self._finish(
             cam, camera, t, state, ball, still_for, flash_seen, spots, counts, hand=hand
         )
@@ -717,21 +730,36 @@ class TeeWatcher:
             for c in cams
             if c not in views or not finite(t) or t - views[c].t > self._config.stale_s
         ]
-        state: TeeState
-        if stale:
-            state = "stale"
-        else:
+        between = bool(stale) and all(self._flash_missed(c, t) for c in stale)
+        state: TeeState = "stale"
+        if not stale or between:
             shown = {views[c].state for c in cams}
             state = next((s for s in _STATE_ORDER if s in shown), "placed")
+            if stale and state == "placed":
+                state = "stale"
         live = [c for c in cams if c in views]
         hint = hint_for(
             state,
             offset,
             stale[0] if stale else None,
+            flash_missed=bool(stale) and self._gives_frames(stale[0], t),
             hand=any(self._cams[c].hand for c in live),
             reason=next((r for c in live if (r := self._cams[c].size_reason)), ""),
         )
         return TeeStatus(t, state, views, dx, dy, still_for, hint)
+
+    def _flash_missed(self, camera: CameraId, t: float) -> bool:
+        """The camera gives frames, but the last watch flashes were in none of them, and its last
+        lit view is not older than ``LIT_GAP_MAX_S``."""
+        cam = self._cams[camera]
+        return (
+            cam.view is not None
+            and t - cam.view.t <= LIT_GAP_MAX_S
+            and self._gives_frames(camera, t)
+        )
+
+    def _gives_frames(self, camera: CameraId, t: float) -> bool:
+        return t - self._cams[camera].frame_t <= self._config.stale_s
 
     # --- reset and gone -------------------------------------------------------------------------
 
@@ -752,6 +780,7 @@ class TeeWatcher:
             cam.view = None
             cam.hand = False
             cam.hand_t = -math.inf
+            cam.frame_t = -math.inf
             cam.size_reason = ""
         self._seen = []
 

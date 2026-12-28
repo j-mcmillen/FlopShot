@@ -288,6 +288,8 @@ Find the port in the Windows Device Manager. Do the command `uv run flopshot-lin
 3. Find which one is camera A: disconnect one camera and do the command again.
 4. If the VID:PID of your cameras is not in the table of [camera models](../software/host/README.md#camera-models), do the full [camera probe](../software/host/README.md#camera-probe-issue-26). It gives the stream flag that the app needs.
 
+The app uses the cameras in stream mode with MJPG, 1280 x 800 pixels: a frame each 8 ms from each camera. Close the other programs that use much of the processor while you use the app.
+
 A camera without a serial number has the identity of its USB port. Do not move it to a different port.
 
 **Result:** the list shows two cameras, and you know which one is camera A.\
