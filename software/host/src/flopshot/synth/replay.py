@@ -118,11 +118,16 @@ class Renderers:
 
 
 def watch_images(
-    scene: ReplayScene, state: BallState, *, renderers: Renderers | None = None
+    scene: ReplayScene,
+    state: BallState,
+    *,
+    renderers: Renderers | None = None,
+    watch: WatchSettings | None = None,
 ) -> WatchPair:
     """One lit and one unlit watch frame of the scene with the ball ``state`` ("on_tee" or
-    "absent"). The watch settings of the app (19 frames each second, every second frame lit,
-    12 us): frame 0 is lit, frame 1 is unlit (``watch_frames``)."""
+    "absent"). ``watch``: the watch settings, by default those of the app in trigger mode (19 frames
+    each second, every second frame lit, 12 us): frame 0 is lit, frame 1 is unlit
+    (``watch_frames``)."""
     r = (renderers or Renderers()).get(scene)
     frames = watch_frames(
         scene.geometry,
@@ -130,7 +135,7 @@ def watch_images(
         start_us=0,
         count=2,
         ball=scene.watch_ball(state),
-        watch=WatchSettings(),
+        watch=watch or WatchSettings(),
         seed=scene.seed,
         tee=scene.tee,
         mat=scene.mat,

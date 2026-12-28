@@ -11,9 +11,13 @@ from pathlib import Path
 import numpy as np
 import pytest
 from test_calibration_calframes import ALL, RUN, CalRig
+from test_tee_core import PERIOD_US
 
 from flopshot.core import commands as cmd
 from flopshot.core.arm import TAG_CAL_FRAMES, TAG_GATE_OPEN
+
+#: The time between two stream frames: 8 in the time between two watch flashes.
+STEP_S = 2 * PERIOD_US / 8 / 1e6
 
 
 @pytest.fixture
@@ -25,12 +29,18 @@ def t(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> CalRig:
 
 
 def placed(t: CalRig, seconds: float = 1.5) -> None:
-    """Stream frames with a still ball until the tee watcher permits the opening."""
-    image, *_ = t.scene.image_for(0, 0, "lit")
-    for _ in range(round(seconds / 0.05)):
+    """The watch frames start, and the stream frames show a still ball in the light of each watch
+    flash (issue #527), until the tee watcher permits the opening."""
+    lit, *_ = t.scene.image_for(0, 0, "lit")
+    dark, *_ = t.scene.image_for(0, 0, "unlit")
+    t.state(gate="closed", watch=True)
+    t.watch_start(t.now + 0.005)
+    for k in range(round(seconds / STEP_S)):
         for camera in "ab":
-            t.push(camera, t.now, np.array(image))
-        t.wait(0.05)
+            # One watch flash each 2 periods of 52.6 ms: in the 2nd frame of 8.
+            t.push(camera, t.now, np.array(lit if k % 8 == 1 else dark))
+        t.wait(STEP_S)
+        t.rig.run_jobs()
     assert t.core.tee.may_open() == "" and t.core.tee.gate == "closed"
 
 
@@ -98,8 +108,6 @@ def test_a_request_from_before_the_state_goes_first(
     assert t.core.arm.gate_open_out
     t.rig.run_jobs()  # the gate jobs: ``ball present`` (refused at its send), ``ball absent``
     t.core.tick()
-    for done in t.rig.link_jobs.run():  # camera_sync
-        t.core.handle(done)
     assert t.cal._run is not None and t.cal._run.phase == "asked"
     assert "ball present" not in t.sent() and not t.core.arm.gate_open_out
     assert t.number() == 1 or [tag for tag, *_ in t.rig.arm_jobs.queued] == [TAG_CAL_FRAMES]

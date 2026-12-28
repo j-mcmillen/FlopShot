@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 from core_rig import S, make_hello, reply
-from test_calibration_calframes import CALFRAMES, SYNC, SYNC_BACK, CalRig, queue_command
+from test_calibration_calframes import CALFRAMES, SYNC_BACK, CalRig, queue_command
 from test_calibration_calframes_gate import placed
 from test_core_safety import is_arm_command
 
@@ -175,7 +175,7 @@ def test_the_session_end_drops_it(t: CalRig) -> None:
     ask(t)
     t.core.handle(cmd.EndSession())
     assert t.number() == 0
-    assert t.sent()[-4:] == [SYNC, "stop", SYNC_BACK, "stop"]
+    assert t.sent()[-3:] == ["stop", SYNC_BACK, "stop"]
 
 
 def test_low_disk_space_during_a_shot_record_drops_it(
