@@ -30,6 +30,7 @@ Rules:
 
 ### Changed
 
+- The analysis finds more real balls, mostly a ball at rest with the light of 2 flashes or more. The camera compresses the images, and the analysis then refused each real ball as "not a lit sphere". The uncertainty of such a ball is 2 % of its radius or more (#513).
 - The analysis of a record of the stream mode uses the frames with ball flashes, each with its own flashes (#512).
 - The checks `frame_a`, `frame_b`, `ball_seen_a` and `ball_seen_b` of a record of the stream mode examine the frames with a flash (#512).
 - The app refuses a controller with a later protocol version than it knows, and tells the user to update the app. Before, it connected with no message (#429).
