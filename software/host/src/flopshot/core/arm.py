@@ -478,6 +478,8 @@ class ArmManager:
         hello = host.hello
         if hello is None or (hello.proto or 0) < 2:
             return "The controller has protocol version 1. Load firmware 0.4.0 or later."
+        if problem := getattr(host, "stream_problem", ""):
+            return problem
         if self.preview_open:
             return "The setup preview is open."
         if host.no_arm:

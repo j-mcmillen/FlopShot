@@ -89,8 +89,10 @@ def build_parser() -> argparse.ArgumentParser:
         action=_StoreCameraMode,
         choices=("stream", "trigger"),
         default="stream",
-        help="mode of the real cameras (default stream). trigger: the controller triggers "
-        "the cameras (watch frames and watch flashes of the tee watcher; stream mode has none)",
+        help="mode of the real cameras (default stream). stream: the cameras make frames all the "
+        "time, and the session calibration operates. trigger: the controller triggers the cameras "
+        "(they need the hardware trigger). The watch flashes of the tee watcher operate in the two "
+        "modes",
     )
     p.add_argument(
         "--camera-stream-focus",

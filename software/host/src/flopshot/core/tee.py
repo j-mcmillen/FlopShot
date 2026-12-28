@@ -375,6 +375,8 @@ class TeeManager:
         # The arm: the result of the firmware settings of the arm (None: not prepared).
         self.arm_prep: TeePrep | None = None
         self.idle_prep: TeePrep | None = None
+        #: The app sent ``camera_sync`` in this session (the controller possibly has it).
+        self.sync_sent = False
         self._idle_key: tuple[Any, ...] | None = None
         self._idle_retry_ns: int | None = None  # a failed IDLE job goes again at this time
         self._settings_out = False
@@ -765,8 +767,12 @@ class TeeManager:
         self.publish(force=True)
 
     def _report_prep(self, prep: TeePrep, when: str) -> None:
+        if prep.settings is not None:  # the first ``get`` of the session possibly had no answer
+            before = {name: old for name, _, _, _, old in reversed(prep.sent) if old is not None}
+            self.core.first_settings({**prep.settings, **before})
         values: dict[str, Any] = {}
         for name, value, ok, text, old in prep.sent:
+            self.sync_sent |= name == CAMERA_SYNC
             if ok:
                 values[name] = value
                 if old != value:

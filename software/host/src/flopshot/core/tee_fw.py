@@ -40,9 +40,27 @@ BALL_HOLD_S = 120
 #: flash at all. With ``delay`` the flashes come at a fixed time after the camera trigger.
 CAMERA_SYNC = "camera_sync"
 STREAM_CAMERA_SYNC = "delay"
+#: The value that cameras in trigger mode need (the default of the firmware).
+TRIGGER_CAMERA_SYNC = "strobe"
 STREAM_SYNC_TEXT = (
     "The cameras are in stream mode and give no shutter signal: the app uses camera_sync 'delay' "
     "for this session. With 'strobe' the strobe gives no flash."
+)
+STREAM_OLD_FIRMWARE = (
+    "The cameras are in stream mode. Then the strobe needs camera_sync 'delay', which the app sets "
+    "only with firmware 0.5.0 or later. With this firmware the strobe gives no flash. Load newer "
+    "firmware."
+)
+#: Session end: the value from before is not in the controller.
+SYNC_STAYS_TEXT = (
+    "The controller possibly keeps camera_sync 'delay'. Cameras in trigger mode need 'strobe'. A "
+    "restart of the controller sets the default 'strobe'."
+)
+#: Session start in trigger mode.
+SYNC_LEFT_TEXT = (
+    "The controller has camera_sync 'delay', possibly from an earlier session with cameras in "
+    "stream mode that did not end normally. With 'delay' the flashes ignore the shutter signals of "
+    "cameras in trigger mode. The app sets camera_sync to 'strobe'."
 )
 #: The time-out of ``get`` and ``set`` of the tee watcher settings. Controller link 8.1: just
 #: after ``stop`` the firmware waits up to 2.5 s for IDLE before the ack of a watch ``set``.
@@ -164,7 +182,7 @@ def apply_firmware_settings(
         if current is not None and "ball_gate" not in current:
             return TeePrep(want, False, OLD_FIRMWARE, (), current)
         plan: list[tuple[str, int | str]] = []
-        if want.sync is not None and current is not None and current.get(CAMERA_SYNC) != want.sync:
+        if want.sync is not None and (current is None or current.get(CAMERA_SYNC) != want.sync):
             plan.append((CAMERA_SYNC, want.sync))
         plan += firmware_plan(want.on, want.lit, want.mode, current)
         failed = _send_plan(link, plan, current, sent, cancel, stop_at_refusal=True)
