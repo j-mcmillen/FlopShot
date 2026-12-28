@@ -142,12 +142,16 @@ SHADING_OUTLINE_SMALLER_MAX_PX = 3.0
 MARKED_SIGMA_FACTOR = 3.5
 MARKED_SIGMA_FLOOR_PX = 0.12
 #: Step 6: the limits of that fit: the scale of its residuals (grey levels), the part of the
-#: pixels that it explains, and the increase of its grey curve from 0.5 x the full light to the
-#: full light, relative to the grey level at the full light. Synthetic flat shapes have 0.022 or
-#: less, synthetic balls 0.05 or more, the real balls 0.15 or more.
+#: pixels that it explains, and the increase of its grey curve from half of the brightest
+#: light to the brightest light that the fit uses, relative to the grey level there. Synthetic flat
+#: shapes have 0.006 or less, synthetic balls 0.04 or more, the real balls 0.16 or more.
 MARKED_SCALE_MAX_DN = 8.0
 MARKED_EXPLAINED_MIN = 0.70
-MARKED_CURVE_RISE_MIN = 0.035
+MARKED_CURVE_RISE_MIN = 0.02
+#: Step 6: that fit is used only if the grey level of the brightest light is this or more. In darker
+#: synthetic pictures its error is up to 10 x the uncertainty above. The real balls have 190 or
+#: more.
+MARKED_BRIGHT_MIN_DN = 180.0
 #: Step 3: the shading fit of a piece also uses the pixels of the unsplit region up to this far
 #: outside its start circle (px).
 SHADING_OWN_MARGIN_PX = 2.0
@@ -664,6 +668,7 @@ def _marked_circles(
             fit.scale_dn <= MARKED_SCALE_MAX_DN
             and fit.explained >= MARKED_EXPLAINED_MIN
             and fit.curve_rise >= MARKED_CURVE_RISE_MIN
+            and fit.bright_dn >= MARKED_BRIGHT_MIN_DN
             and r_min <= fit.r <= r_max
             and _shading_agrees(found[0], start)
         )

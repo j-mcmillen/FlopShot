@@ -58,6 +58,8 @@ TUKEY_CUT = 3.0
 #: The sectors of each ball for its uncertainty (``_sector_sigmas``).
 SECTORS = 16
 ITERATIONS = 40
+#: The brightest light of the used pixels is this percentile of their light.
+TOP_PERCENTILE = 98.0
 CONVERGED_PX = 5e-3
 COST_RTOL = 1e-4
 #: The parameters that the balls of one camera share: the position of the light (x and y, ball
@@ -98,16 +100,14 @@ class MarkedFit:
     explained: float
     #: The grey levels of the model at the knots.
     curve: tuple[float, ...]
+    #: The grey level of the curve at the brightest light that the pixels of the camera have
+    #: (``TOP_PERCENTILE``; a saturated pixel is not used), and its increase from half of this light
+    #: to this light, relative to that grey level.
+    bright_dn: float
+    curve_rise: float
     centre_sigma_px: float
     r_sigma_px: float
     iterations: int
-
-    @property
-    def curve_rise(self) -> float:
-        """The increase of the grey curve from 0.5 x the full light to the full light, relative
-        to the grey level at the full light."""
-        low, full = _curve(np.array([0.5, 1.0]), np.array(self.curve))
-        return float((full - low) / full) if full > 0.0 else 0.0
 
 
 def _spline_matrix(k: np.ndarray) -> np.ndarray:
@@ -421,6 +421,9 @@ def fit_marked_balls(
         sigmas = _sector_sigmas(wins, at, jacs, wts, res, normal)
     except np.linalg.LinAlgError:
         return None
+    top = float(np.percentile(np.concatenate([s.u for s in states]), TOP_PERCENTILE))
+    half, bright = _curve(np.array([0.5 * top, top]), p[_KNOT0:_N_SHARED])
+    rise = float((bright - half) / bright) if bright > 0.0 else 0.0
     out = []
     for w, i, r, sigma in zip(wins, at, res, sigmas, strict=True):
         outline = shading.outline_circle(w.lens, p[i[_N_SHARED : _N_SHARED + 3]])
@@ -436,6 +439,8 @@ def fit_marked_balls(
                 scale_dn=scale,
                 explained=float(np.mean(np.abs(r) <= TUKEY_CUT * _scale(r))),
                 curve=tuple(float(v) for v in p[_KNOT0:_N_SHARED]),
+                bright_dn=float(bright),
+                curve_rise=rise,
                 centre_sigma_px=float(math.hypot(sigma[0], sigma[1]) / math.sqrt(2.0)),
                 r_sigma_px=float(sigma[2]),
                 iterations=count,

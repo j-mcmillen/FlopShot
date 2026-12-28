@@ -61,7 +61,7 @@ class _Fixture:
         top = max(float(np.max(frame.electrons[cam])) for cam in ("a", "b"))
         self.light = {cam: np.array(frame.electrons[cam], dtype=float) / top for cam in ("a", "b")}
 
-    def picture(self, cam: str, *, seed: int, marks: bool = True) -> np.ndarray:
+    def picture(self, cam: str, *, seed: int, marks: bool = True, gain: float = 1.0) -> np.ndarray:
         """The picture of a camera whose grey level is not in proportion to the light."""
         light = self.light[cam].copy()
         rng = np.random.default_rng(seed)
@@ -77,15 +77,15 @@ class _Fixture:
             light[mark & (np.hypot(dx, dy) < 0.97)] *= 0.15
         light = np.maximum(cv2.GaussianBlur(light + 0.01, (0, 0), 0.9), 0.0)
         light += np.sqrt(light) * 0.01 * rng.normal(size=light.shape)
-        grey = 245.0 * np.maximum(light, 0.0) ** 0.4
+        grey = 245.0 * np.maximum(gain * light, 0.0) ** 0.4
         frame = np.clip(np.rint(grey), 0, 255).astype(np.uint8)
         done, data = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
         assert done
         return cv2.imdecode(data, cv2.IMREAD_GRAYSCALE)
 
-    def solve(self, *, marks: bool = True) -> FixtureSolveResult:
+    def solve(self, *, marks: bool = True, gain: float = 1.0) -> FixtureSolveResult:
         a, b = (
-            [self.picture(cam, seed=seed + k, marks=marks) for k in range(2)]
+            [self.picture(cam, seed=seed + k, marks=marks, gain=gain) for k in range(2)]
             for cam, seed in (("a", 10), ("b", 20))
         )
         return solve_fixture(a, b, self.cameras, FDEF, level_reference="spirit_level_adjusted")
@@ -128,6 +128,21 @@ def test_the_limits_of_the_distance(distance_m: float) -> None:
     """At 0.7 m the names were ambiguous with the uncertainty of the outline circles."""
     fixture = _Fixture(distance_m)
     _assert_good(fixture, fixture.solve())
+
+
+def test_a_saturated_ball_is_accurate(near: _Fixture) -> None:
+    """The saturated pixels are not used. The curve is not known there, and this is not a reason
+    to refuse the ball."""
+    result = near.solve(gain=1.3)
+    assert np.mean(near.picture("a", seed=10, gain=1.3) == 255) > 0.005
+    _assert_good(near, result)
+
+
+def test_a_dark_picture_does_not_give_a_small_uncertainty(near: _Fixture) -> None:
+    """The fit is not accurate in dark pictures: the outline circles and their uncertainty stay."""
+    result = near.solve(gain=0.3)
+    assert "uncertainty_high" in result.calibration.reasons
+    assert result.centre_sigma_px > 0.5
 
 
 def _fit(fixture: _Fixture, cam: str, picture: np.ndarray, shift: float) -> list[MarkedFit]:
