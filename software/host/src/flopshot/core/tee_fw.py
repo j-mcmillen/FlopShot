@@ -27,9 +27,13 @@ log = logging.getLogger(__name__)
 TEE_SETTINGS = ("watch_hz", "watch_flash_div", "watch_flash_width_us", "ball_gate", "ball_hold_s")
 #: Contract section 7: 19 Hz and every 2nd frame lit (105.3 ms between the watch flashes,
 #: 9.5 each second). The firmware refuses exactly 10 each second (div x period >= 101000 us).
-WATCH_HZ_TRIGGER = 19
+WATCH_HZ = 19
 WATCH_FLASH_DIV_LIT = 2
 WATCH_FLASH_WIDTH_US = 12
+#: Stream mode: the largest width that the firmware permits. In the trial with the real cameras
+#: (issue #527) it gave 6 grey levels in the mean of the picture. docs/safety.md section 2.3 covers
+#: it (the calculation has 10 flashes of 52 us each second).
+WATCH_FLASH_WIDTH_STREAM_US = 40
 BALL_HOLD_S = 120
 #: ``camera_sync`` of a session with cameras in stream mode. These cameras give no shutter signal
 #: that the controller can use: in the trials with the real cameras (issue #527) ``strobe`` gave no
@@ -54,8 +58,9 @@ def firmware_plan(
     """The ``set`` commands of the contract (section 3), in their order.
 
     On: ``watch_hz 0`` (only if a change), ``watch_flash_div`` (2 if lit, else 0),
-    ``watch_hz`` (19 in trigger mode, 0 in stream mode), ``watch_flash_width_us 12``,
-    ``ball_gate 1``, ``ball_hold_s 120``. Stream mode has no watch flashes. Off: ``ball_gate
+    ``watch_hz`` 19, ``watch_flash_width_us`` (12 in trigger mode, 40 in stream mode),
+    ``ball_gate 1``, ``ball_hold_s 120``. Stream mode without watch flashes: ``watch_hz 0`` (the
+    cameras ignore the trigger, thus only the flashes are of use). Off: ``ball_gate
     0``, ``watch_hz 0``, ``watch_flash_div 0``, each only if a change (the defaults of the
     firmware are off: a session without the tee watcher sends nothing more than ``get``).
     """
@@ -70,11 +75,14 @@ def firmware_plan(
 
 def on_values(lit: bool, mode: CameraMode) -> dict[str, int]:
     """The complete firmware settings of the tee watcher on (in the order of the contract)."""
-    hz = WATCH_HZ_TRIGGER if mode == "trigger" else 0
+    stream = mode == "stream"
+    hz = 0 if stream and not lit else WATCH_HZ
     return {
         "watch_flash_div": WATCH_FLASH_DIV_LIT if lit and hz else 0,
         "watch_hz": hz,
-        "watch_flash_width_us": WATCH_FLASH_WIDTH_US,
+        "watch_flash_width_us": WATCH_FLASH_WIDTH_STREAM_US
+        if stream and lit
+        else WATCH_FLASH_WIDTH_US,
         "ball_gate": 1,
         "ball_hold_s": BALL_HOLD_S,
     }

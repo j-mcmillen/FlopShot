@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import math
+import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,7 +39,8 @@ from flopshot.sim.stream import StreamShutters
 from flopshot.synth.calibration import synthetic_camera_calibration
 from flopshot.synth.camcal import exact_result
 from flopshot.synth.cli import main as synth_main
-from flopshot.synth.replay import ReplayScene, calibration_frames, replay_scene
+from flopshot.synth.objects.watch import WatchSettings
+from flopshot.synth.replay import ReplayScene, calibration_frames, replay_scene, watch_images
 from flopshot.teewatch.types import TeeWatchConfig, TeeZone
 
 CALFRAMES = "calframes 8"
@@ -222,7 +224,7 @@ def test_the_session_records_its_aim_its_level_and_its_distance(start: Start) ->
     assert abs(event.distance_m - 0.6) * 1000.0 < LIMIT_MM
     rig.synced()
     assert ctl.armed and ctl._arm_end_us == end_us and not ctl.gate_open
-    # In stream mode only the user ends the state.
+    # The fixture stays on the mat: the user ends the state.
     rig.app.command(cmd.SetSessionCalibrationState(False))
     _wait(lambda: not cal.session_cal_active, what="the end of the state")
     assert events.of(out.CalibrationStatusEvent)[-1].status == "ok"
@@ -261,6 +263,52 @@ def test_the_session_records_its_aim_its_level_and_its_distance(start: Start) ->
     assert entry["session_calibration_id"] == record["session_calibration_id"]
     assert entry["calibration_number"] == 1
     _check_result(rig, entry)
+
+
+def test_calibration_tee_watcher_and_shot_in_one_stream_session(start: Start) -> None:
+    """Issue #527: no change of the camera mode and no "Leave calibration state". The watch flashes
+    show the app that the fixture is gone, then a ball on the tee opens the gate."""
+    rig = start()
+    ctl, cal, events = rig.ctl, rig.cal, rig.events
+    scenes = rig.s.stream_scenes
+    assert scenes is not None
+
+    def show(state: Any) -> None:
+        images = watch_images(rig.source.scene, state, watch=WatchSettings(watch_flash_width_us=40))
+        for camera, image in images[True].items():
+            scenes[camera].watch = image
+
+    for camera, image in rig.source.fixture.items():  # one flash: less light than the sequence
+        scenes[camera].watch = (image * 0.7).astype(np.uint8)
+    rig.arm()
+    _wait(lambda: rig.app.core.tee.flash_ok is True, what="the light of a watch flash")
+    rig.run()
+    rig.results()
+    time.sleep(3.0)  # the fixture stays on the mat: the state stays
+    assert cal.session_cal_active and rig.app.core.tee.gate == "closed"
+    show("absent")
+    _wait(lambda: not cal.session_cal_active, timeout=10, what="the end of the state")
+    time.sleep(1.0)
+    assert not ctl.gate_open  # an empty mat
+    show("on_tee")
+    _wait(lambda: ctl.gate_open, timeout=10, what="the open gate")
+    assert ctl.inject_shot("radar")
+    show("absent")
+    (done,) = events.wait(out.RecordCompleted, pred=lambda e: e.kind == "shot", timeout=10)
+    gone = events.wait(
+        out.LabelsChanged, pred=lambda e: e.labels.tee is not None and e.labels.tee.gone, timeout=10
+    )[0]
+    assert gone.labels.tee.gone == "gone", gone.labels.tee.gone_reason
+    assert not gone.labels.false_trigger
+    assert events.of(out.FaultRaised) == []
+    results = {r["name"]: r for r in done.record.checks["results"]}
+    assert results["flashes_in_exposure"]["pass"]
+    assert done.record.controller_record["flash_us"] != []
+    assert done.record.tee.gate == "open" and done.record.tee.lit is True
+    rig.end()
+    # One arm of the user for all of it (after the shot comes the usual new arm time).
+    lines = [c for c in rig.arm_lines() if c != "ball present"]
+    assert lines == ["ready 300", CALFRAMES, "ready auto 300"]
 
 
 def test_a_camera_with_no_light(start: Start) -> None:

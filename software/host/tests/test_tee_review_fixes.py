@@ -413,9 +413,9 @@ def test_lit_comes_from_the_watch_start(tmp_path: Path) -> None:
 
 
 def test_stream_mode_lit_is_false(tmp_path: Path) -> None:
-    """Review flow 6: stream mode has no watch flashes: TeeEvent.lit and record tee.lit."""
+    """Review flow 6: stream mode without watch flashes: TeeEvent.lit and record tee.lit."""
     t = TeeRig(tmp_path, mode="stream")
-    t.enable()
+    t.enable(lit=False)
     t.tick(1.1)
     t.arm()
     assert t.tee_events()[-1].lit is False
@@ -584,7 +584,7 @@ def test_no_auto_report_when_the_user_reported_first(tmp_path: Path) -> None:
 
 def test_stream_gone_check_waits_for_the_lock_out(tmp_path: Path) -> None:
     t = TeeRig(tmp_path, mode="stream")
-    t.enable()
+    t.enable(lit=False)
     t.tick(1.1)
     t.arm()
     image, *_ = t.scene.image_for(0, 0, None)

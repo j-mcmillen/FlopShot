@@ -118,7 +118,8 @@ def test_f1_a_working_strobe_is_not_stopped_in_trigger_mode(
 
 
 class _Stream:
-    """The core in stream mode with the real detector, the gate and its ``ball`` commands."""
+    """The core in stream mode without watch flashes, with the real detector, the gate and
+    its ``ball`` commands."""
 
     def __init__(self, tmp_path: Path, ref: bool = True) -> None:
         rig = Rig(tmp_path, modes={"a": "stream", "b": "stream"}, tee_factory=TeeWatcher)
@@ -128,7 +129,8 @@ class _Stream:
         rig.ready(proto=3)
         rig.run_jobs()
         extra = {"ball_r_ref_px": REF} if ref else {}
-        config = TeeWatchConfig(zones={"a": ZONE, "b": ZONE}, **extra)  # type: ignore[arg-type]
+        zones = {"a": ZONE, "b": ZONE}
+        config = TeeWatchConfig(zones=zones, lit=False, **extra)  # type: ignore[arg-type]
         rig.core.handle(cmd.SetTeeWatch(True, config))
         rig.run_jobs()
         rig.at(1.1)
