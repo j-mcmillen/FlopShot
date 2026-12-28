@@ -174,13 +174,19 @@ def test_a_lost_first_get_does_not_make_delay_the_value_from_before(
     assert rig.link.commands[-1] == "stop"
 
 
-def test_an_unknown_value_from_before_gives_a_warning(tmp_path: Path) -> None:
-    """Each ``get`` is refused: ``delay`` goes all the same, and the end tells that it stays."""
+@pytest.mark.parametrize("read", [False, True])
+def test_an_unknown_value_from_before_gives_a_warning(tmp_path: Path, read: bool) -> None:
+    """``get`` is refused: ``delay`` goes all the same, and the end tells that it stays. A later
+    ``get`` with ``delay`` does not give the value from before."""
     rig = Rig(tmp_path, modes=dict(STREAM))  # type: ignore[arg-type]
     rig.link.replies["get"] = reply("get", ok=False, text="Refused: no.")
     rig.ready(proto=9)
     tick(rig, 1.1)
     assert sync(rig) == [SYNC]
+    if read:
+        del rig.link.replies["get"]
+        rig.core.handle(cmd.ReadSettings())
+        rig.run_jobs()
     rig.core.handle(cmd.EndSession())
     (text,) = [m for m in rig.messages("warning") if "camera_sync 'delay'" in m]
     assert "does not know the value from before" in text

@@ -1459,6 +1459,8 @@ class Core:
         if self.session_settings is not None:
             return
         self.session_settings = dict(settings)
+        if self.tee.sync_sent:  # the value is from the app: the value from before is not known
+            self.session_settings.pop(CAMERA_SYNC, None)
         if self.controller_settings is None:
             self.controller_settings = dict(settings)
         self._compare_earlier_settings(settings)
