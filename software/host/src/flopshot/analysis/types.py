@@ -110,6 +110,9 @@ class BallObservation:
     #: after the detection see all the flashes of a stream window as one frame
     #: (``flopshot.analysis.frames``, issue #512). ``None``: it is ``frame``.
     image_frame: int | None = None
+    #: The same object (it does not move) in other saved frames of a stream window: the ball at
+    #: rest has the light of other flashes in each frame (issue #515). Empty for one frame.
+    other_frames: tuple[BallObservation, ...] = ()
 
     @property
     def real_frame(self) -> int:
@@ -345,6 +348,13 @@ class Association:
     #: flash spacing (``FitChecks.spacing_alternatives``). The default is for an association
     #: that a test makes by hand; ``associate`` always sets the field.
     flashes_at_rest_independent: bool = True
+    #: Issue #515. For each camera of a stream window whose flash lists the analysis uses
+    #: (``frames.image_flashes``): the numbers of the ball flashes of the shot that are in no
+    #: saved frame of the camera (``frames.flashes_without_frame``), or in a frame that is missing
+    #: or not usable. An empty tuple: each flash is in a usable frame.
+    #: A camera that is not in it: no flash lists, not known.
+    #: ``analyse_record`` sets it.
+    not_exposed: Mapping[Camera, tuple[int, ...]] = field(default_factory=dict)
 
 
 # --- The output of the position step (section 8.3) ----------------------------------------------
