@@ -2,7 +2,8 @@
 
 The renderer of ``flopshot.synth`` gives matt balls without marks, and the shading fit explains
 them. The real balls have a drawn line, a logo and a limb that is not dark. The pictures of this
-file are drawn with these properties. No real picture is used.
+file are drawn with these properties, or they are rendered matt balls with marks added. No real
+picture is used.
 """
 
 from __future__ import annotations
@@ -17,9 +18,12 @@ from flopshot.analysis import geometry
 from flopshot.analysis.types import BALL_RADIUS_M
 from flopshot.calibration import fixture_solver
 from flopshot.calibration.fixture_solver import solve_fixture
-from flopshot.synth.arrangement import Arrangement, place
+from flopshot.synth.arrangement import Arrangement, place, strobe_position
 from flopshot.synth.calibration import synthetic_camera_calibration
+from flopshot.synth.lens_blur import F_NUMBER_SELLER, blur_and_expose, psf_sigma_px
+from flopshot.synth.objects import make_fixture, render_calibration_frames
 from flopshot.synth.objects.fixture import DEFAULT_FIXTURE_DEFINITION, FixtureDefinition
+from flopshot.synth.scene import Strobe
 
 W, H = 1280, 800
 BALL_DN = 200.0
@@ -149,3 +153,133 @@ def test_the_solver_finds_the_marked_fixture_and_states_the_outline_uncertainty(
         assert np.linalg.norm(ball.p_unit_m - centre) < 0.002
     assert result.centre_sigma_px > 0.8
     assert "uncertainty_high" in result.calibration.reasons
+
+
+def test_the_stated_uncertainty_agrees_with_the_error_of_light_from_one_side() -> None:
+    """The reason for the uncertainty of 0.02 x r: the light comes from 12 degrees beside the
+    camera, the dark side goes to zero inside the outline, and the circle moves to the light."""
+    x, y, r, tilt = 500.3, 400.6, 47.0, math.radians(12.0)
+    img = np.zeros((H, W))
+    _draw_ball(img, x, y, r)
+    yy, xx = np.mgrid[0:H, 0:W]
+    dx, dy = (xx - x) / r, (yy - y) / r
+    depth = np.sqrt(np.clip(1.0 - dx * dx - dy * dy, 0.0, 1.0))
+    # The marks of ``_draw_ball`` on a matt ball: its grey level is replaced.
+    limb = 0.3 + 0.7 * depth
+    img *= np.clip(math.cos(tilt) * depth - math.sin(tilt) * dx, 0.0, None) / limb
+
+    ((fx, fy, _, sigma),) = _find(_expose(img))
+
+    assert sigma > 0.5  # an outline circle, not a shading circle
+    # The error is systematic and approximately 1 sigma: much more than the scatter between frames
+    # (0.2 px or less), and not much more than the stated value.
+    assert -1.5 * sigma < fx - x < -0.5 * sigma
+    assert abs(fy - y) < sigma
+
+
+@pytest.mark.parametrize("sigma_px", [18.0, 30.0, 40.0])
+def test_a_soft_light_spot_without_an_edge_is_not_a_ball(sigma_px: float) -> None:
+    yy, xx = np.mgrid[0:H, 0:W]
+    spot = 3.0 + 200.0 * np.exp(-((xx - 600) ** 2 + (yy - 400) ** 2) / (2.0 * sigma_px**2))
+    assert _find(_expose(spot)) == []
+
+
+FDEF = FixtureDefinition.from_json(DEFAULT_FIXTURE_DEFINITION)
+
+
+@pytest.fixture(scope="module")
+def matt_fixture() -> tuple[dict[str, np.ndarray], dict[str, np.ndarray]]:
+    """The rendered matt fixture at 0.6 m with the strobe of the enclosure: the electrons and the
+    true circles of each camera."""
+    strobe = Strobe(position_unit_m=strobe_position(PLACEMENT, "enclosure"), e_per_us_at_ref=1200.0)
+    frame = render_calibration_frames(
+        make_fixture(PLACEMENT.geometry, FDEF),
+        PLACEMENT.rig,
+        first_us=1_000_000,
+        frames=1,
+        count=1,
+        width_us=16,
+        seed=None,
+        strobe=strobe,
+    )[0]
+    positions = FDEF.positions_m()
+    centres = np.stack([PLACEMENT.geometry.fixture_to_unit(positions[n]) for n in FDEF.ball_names])
+    circles = {}
+    for cam in ("a", "b"):
+        pose = geometry.pose_of(CAMERAS, cam, CAMERAS.t_unit_cam_b)
+        circles[cam] = np.array(
+            geometry.ball_circles(CAMERAS.cameras[cam], pose, centres, BALL_RADIUS_M)
+        )
+    return {cam: np.array(frame.electrons[cam], dtype=float) for cam in ("a", "b")}, circles
+
+
+def _mark(
+    electrons: np.ndarray, circles: np.ndarray, balls: tuple[int, ...], keep: float, seed: int
+) -> np.ndarray:
+    """A line and three spots, with a random turn, on each ball of ``balls``. ``keep``: the part
+    of the light that a mark keeps."""
+    out = electrons.copy()
+    rng = np.random.default_rng(seed)
+    yy, xx = np.mgrid[0:H, 0:W]
+    for i, (x, y, r) in enumerate(circles):
+        turn, offset = rng.uniform(0.0, 2.0 * np.pi), rng.uniform(-0.6, 0.6)
+        if i not in balls:
+            continue
+        dx, dy = (xx - x) / r, (yy - y) / r
+        u, v = dx * np.cos(turn) + dy * np.sin(turn), dy * np.cos(turn) - dx * np.sin(turn)
+        mark = (np.abs(u - offset) < 0.05) & (np.abs(v) < 0.6)
+        for a in (0.0, 0.35, 0.7):
+            spot = turn + 2.0 + a
+            mark |= np.hypot(dx - 0.7 * np.cos(spot), dy - 0.7 * np.sin(spot)) < 0.09
+        out[mark & (np.hypot(dx, dy) < 0.97)] *= keep
+    return out
+
+
+def _picture(electrons: np.ndarray, cam: str, seed: int) -> list[np.ndarray]:
+    psf = psf_sigma_px(0.60, 0.60, F_NUMBER_SELLER)
+    first = seed + (100 if cam == "b" else 0)
+    return [blur_and_expose(electrons, psf, PLACEMENT, cam, first + k) for k in range(2)]
+
+
+def test_a_mark_does_not_give_a_small_shading_circle_inside_the_ball(
+    matt_fixture: tuple[dict[str, np.ndarray], dict[str, np.ndarray]],
+) -> None:
+    """The strongest edges of ball 4 are of its marks. The shading fit then accepts a circle that
+    is 10 px wrong, with a small uncertainty. The outline circle of the ball is good."""
+    electrons, circles = matt_fixture
+    marked = 0.7 * _mark(electrons["b"], circles["b"], (0, 1, 2, 3), 0.8, 7)
+    mean = np.mean(_picture(marked, "b", 0), axis=0)
+    found = fixture_solver._detect_pass1(
+        "b", mean, np.rint(mean).astype(np.uint8), CAMERAS.cameras["b"], CAMERAS
+    )
+    assert len(found) == 4
+    for x, y, r in circles["b"]:
+        obs = min((c.obs for c in found), key=lambda o: math.hypot(o.x - x, o.y - y))
+        assert math.hypot(obs.x - x, obs.y - y) < 3.0 * obs.centre_sigma_px
+        assert abs(obs.r - r) < 3.0
+
+
+def test_a_mixed_fixture_states_the_uncertainty_of_its_outline_circles(
+    matt_fixture: tuple[dict[str, np.ndarray], dict[str, np.ndarray]],
+) -> None:
+    """Three marked balls have an outline circle and five balls have an accurate shading circle.
+    The true level error is above its fail limit. The mean of the ball uncertainties hid it."""
+    electrons, circles = matt_fixture
+    on = {"a": (1, 2, 3), "b": ()}
+    frames = {
+        cam: _picture(_mark(electrons[cam], circles[cam], on[cam], 0.15, seed), cam, 0)
+        for cam, seed in (("a", 300), ("b", 350))
+    }
+
+    result = solve_fixture(frames["a"], frames["b"], CAMERAS, FDEF)
+
+    sigmas = [o.centre_sigma_px for ball in result.matched_balls for o in (ball.a, ball.b)]
+    assert sum(s > 0.5 for s in sigmas) == 3
+    cal = result.calibration
+    up = PLACEMENT.geometry.R_unit_fixture[:, 2]
+    error = math.degrees(math.acos(float(np.clip(cal.R_unit_fixture[:, 2] @ up, -1.0, 1.0))))
+    assert error > fixture_solver.LEVEL_FAIL_DEG
+    assert cal.level_sigma_deg > error
+    assert cal.status == "fail"
+    assert "uncertainty_high" in cal.reasons
+    assert result.centre_sigma_px >= max(sigmas)
