@@ -26,6 +26,7 @@ from __future__ import annotations
 import dataclasses
 import logging
 import queue
+import sys
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -63,6 +64,12 @@ from flopshot.storage.session import Session
 from flopshot.storage.writer import StorageWriter
 
 log = logging.getLogger(__name__)
+
+#: The time after which a thread that computes gives the interpreter to a thread that waits (s,
+#: ``sys.setswitchinterval``), during a session with a camera in stream mode (issue #532). The
+#: value of Python is 5 ms. A frame comes each 8 ms and needs some of these changes: with 5 ms,
+#: one other thread that computes in Python made the camera threads lose 9 of 10 frames.
+STREAM_SWITCH_S = 0.0005
 
 
 @dataclass
@@ -162,6 +169,7 @@ class CaptureApp:
         self.core: Core | None = None
         self.info: SessionInfo | None = None
         self._pump: threading.Thread | None = None
+        self._switch_before: float | None = None  # the switch interval before the session
         self._pump_stop = threading.Event()
         self.end_errors: list[str] = []  # the problems of the end (the runner exits with 1)
 
@@ -246,6 +254,9 @@ class CaptureApp:
             core.warn("storage", warning)
         self.writer.start()
         core.start()
+        if any(s.mode == "stream" for s in self.camera_setups.values()):
+            self._switch_before = sys.getswitchinterval()
+            sys.setswitchinterval(min(self._switch_before, STREAM_SWITCH_S))
         for service in self.services.values():
             service.start()
         self._pump = threading.Thread(target=self._pump_link, name="core-link-pump", daemon=True)
@@ -269,8 +280,11 @@ class CaptureApp:
         self.wake_watch.start()
 
     def _release_sleep_block(self) -> None:
-        """Each exit path of the session calls it. The two calls never raise, and a second
+        """Each exit path of the session calls it. The calls never raise, and a second
         call changes nothing."""
+        if self._switch_before is not None:
+            sys.setswitchinterval(self._switch_before)
+            self._switch_before = None
         try:
             self.wake_watch.stop()
         finally:
