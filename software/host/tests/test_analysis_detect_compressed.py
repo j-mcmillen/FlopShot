@@ -294,6 +294,18 @@ def test_a_smooth_leg_is_not_a_chain_of_balls(leg: tuple, quality: int) -> None:
         assert ClassicDetector().detect(image, context).balls == (), grey
 
 
+@pytest.mark.xfail(
+    reason="A known limit: step 10 uses the replacement noise, and one sphere fits a part of this "
+    "leg. 6 of 1000 random legs give such a false ball.",
+    strict=True,
+)
+def test_a_wide_leg_gives_no_ball_in_step_10() -> None:
+    light = leg_of((72.63, 65.65), 225.73, -0.02, -0.25, 0.01, 0.41)
+    image = picture(108.0 * light + 6.0, 90, seed=59)
+    context = DetectContext("b", 0, 8, 40.0, 75.0)
+    assert ClassicDetector().detect(image, context).balls == ()
+
+
 # ---------------------------------------------------------------- step 12
 
 
