@@ -1984,16 +1984,18 @@ def _close_open_counts(
 ) -> None:
     """Step 6: a camera that did not expose a flash after the last one at rest cannot tell if
     that flash is at rest too (issue #515). If the other camera gives a count in the open range,
-    its count is used, else the range gets the open end."""
+    its count is used, else the range gets the open end (of two open ends the smaller one)."""
+    is_open = {cam: hi for cam, hi in open_hi.items() if hi > ranges[cam][1]}
     for cam, other in (("a", "b"), ("b", "a")):
-        if cam not in open_hi or open_hi[cam] <= ranges[cam][1]:
+        if cam not in is_open:
             continue
-        lo = ranges[cam][0]
-        if other in ranges and lo <= ranges[other][0] and ranges[other][1] <= open_hi[cam]:
+        lo, hi = ranges[cam][0], is_open[cam]
+        closed = other in ranges and other not in is_open
+        if closed and lo <= ranges[other][0] and ranges[other][1] <= hi:
             counts[cam], ranges[cam] = counts[other], ranges[other]
             independent[cam] = independent[other]
         else:
-            ranges[cam] = (lo, open_hi[cam])
+            ranges[cam] = (lo, max(min(is_open.values()), ranges[cam][1]))
 
 
 @dataclass(frozen=True, slots=True)
