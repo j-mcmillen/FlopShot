@@ -542,8 +542,8 @@ class CalibrationManager:
         self.reference_geometry: dict[str, dict[str, int]] = {}
         self.movement_status: MovementStatus = MovementStatus("not_run")
         self._lit_watch: dict[CameraId, deque[tuple[int, np.ndarray]]] = {
-            "a": deque(maxlen=16),
-            "b": deque(maxlen=16),
+            "a": deque(maxlen=1),
+            "b": deque(maxlen=1),
         }
         # Only lit watch frames that arrive while the current calibration state is active go into
         # the presence check: pre-lock empty frames must not clear a newly locked gate.

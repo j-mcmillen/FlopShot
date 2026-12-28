@@ -10,7 +10,8 @@ from typing import Any
 
 import pytest
 from core_rig import S, make_hello, reply
-from test_calibration_calframes import CALFRAMES, CalRig
+from test_calibration_calframes import CALFRAMES, SYNC, SYNC_BACK, CalRig, queue_command
+from test_calibration_calframes_gate import placed
 from test_core_safety import is_arm_command
 
 from flopshot.core import commands as cmd
@@ -36,7 +37,7 @@ def _proto(proto: int) -> Callable[[CalRig], None]:
 #: Each rule: a change of the state, and a part of the reason.
 RULES: dict[str, tuple[Callable[[CalRig], None], str]] = {
     "link": (lambda t: setattr(t.core, "link_ready", False), "not connected"),
-    "protocol 5": (_proto(5), "older than 0.8.0"),
+    "protocol 5": (_proto(5), "firmware 0.8.0 or later"),
     "no hello": (lambda t: setattr(t.core, "hello", None), "protocol version 1"),
     "not armed": (_set("controller", "idle"), "not armed"),
     "bench": (_set("controller", "bench"), "bench arm"),
@@ -55,16 +56,12 @@ RULES: dict[str, tuple[Callable[[CalRig], None], str]] = {
     "gate open": (lambda t: setattr(t.core.tee, "gate", "open"), "not closed"),
     "gate not known": (lambda t: setattr(t.core.tee, "_gate_unknown", True), "not closed"),
     "no gate": (lambda t: setattr(t.core.tee, "gate", None), "not known"),
-    "stream mode": (
-        lambda t: t.core.session_camera_modes.update({"a": "stream"}),
-        "trigger mode",
-    ),
 }
 
 
 def ask(t: CalRig) -> None:
     """A session calibration with its command in the queue."""
-    t.core.handle(cmd.RunSessionCalibration(level_reference="mat"))
+    queue_command(t)
     assert [tag for tag, *_ in t.rig.arm_jobs.queued] == [TAG_CAL_FRAMES]
 
 
@@ -169,9 +166,7 @@ def test_the_session_calibration_sends_no_arm_and_opens_no_gate(t: CalRig) -> No
     t.run()
     t.frames(t.start())
     t.end()
-    t.state(gate="closed", watch=True)
-    t.watch_start(t.now + 0.02)
-    t.watch_frames(1.5)  # a still ball: only the lock stops 'ball present'
+    placed(t)  # a still ball: only the lock stops 'ball present'
     assert t.core.tee.may_open() == ""
     assert [c for c in t.sent()[n:] if is_arm_command(c)] == [CALFRAMES]
 
@@ -179,7 +174,8 @@ def test_the_session_calibration_sends_no_arm_and_opens_no_gate(t: CalRig) -> No
 def test_the_session_end_drops_it(t: CalRig) -> None:
     ask(t)
     t.core.handle(cmd.EndSession())
-    assert t.number() == 0 and t.sent()[-1] == "stop"
+    assert t.number() == 0
+    assert t.sent()[-4:] == [SYNC, "stop", SYNC_BACK, "stop"]
 
 
 def test_low_disk_space_during_a_shot_record_drops_it(

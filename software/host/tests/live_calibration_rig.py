@@ -11,10 +11,10 @@ How the stored files are made:
 - the camera calibration: ``camera_result`` gives the exact values of the synthetic rig (the
   object ``rig`` of the first ``truth.json``) as a ``CalibrationResult`` file, and
   ``make_store`` keeps it with ``save_camera_calibration`` in ``<data root>/calibrations``;
-- the session calibration: the calibration flow of the app. The step ``Calibrate`` gives the
-  calibration frames of the player (``SessionPlayer.calibration``, the frames of
-  ``--play-calibration``) to the core command ``RunSessionCalibration``. The fixture solver
-  solves them, and the core writes the files into the session folder.
+- the session calibration: the calibration flow of the app. The step ``Calibrate`` gives frames of
+  the fixture at the geometry of the session (``flopshot.synth.replay``) to the core command
+  ``RunSessionCalibration``. The fixture solver solves them, and the core writes the files into
+  the session folder.
 
 Only this test code reads ``truth.json``. ``replay`` removes it from the copy, thus the replay
 tool cannot use it.
@@ -176,18 +176,13 @@ class Shot:
 @dataclass(frozen=True)
 class Calibrate:
     """Do a session calibration with the flow of the app. ``turn_deg``: the frames show a unit
-    that is turned by this angle (0: the calibration frames of the player). ``fail``: without a
+    that is turned by this angle (0: the geometry of the session). ``fail``: without a
     fixture definition, thus the result has the status ``fail``. ``background``: the frames of
     ``background_calibration_images``."""
 
     turn_deg: float = 0.0
     fail: bool = False
     background: bool = False
-
-    @property
-    def of_the_player(self) -> bool:
-        """The step uses the calibration frames of the player."""
-        return not self.turn_deg and not self.background
 
 
 @dataclass(frozen=True)
@@ -266,10 +261,7 @@ def play(
     (``calibration_id`` of ``session.json``), as a session that the app linked before.
     ``movement_delay_s``: each movement check of the core takes at least this time, thus an
     analysis that does not wait for it always comes before ``movement.json``."""
-    need_frames = any(isinstance(s, Calibrate) and s.of_the_player for s in steps)
-    player = SessionPlayer(
-        load_source(source), every_s=3600.0, watch=False, calibration_frames=int(need_frames)
-    )
+    player = SessionPlayer(load_source(source), every_s=3600.0, watch=False)
     params = played_params(SessionParams("played", data_root, players=["Synth"]), player)
     if linked_id is not None:
         extra = {**params.extra, "calibration_id": linked_id, "calibration_ids": [linked_id]}
@@ -310,7 +302,7 @@ def play(
             events.wait(out.CameraStatus, 2, pred=lambda e: e.connected, timeout=WAIT_S)
             sim.server.controller.test_ready()
             for step in steps:
-                _do(step, source, app, player, sim, played)
+                _do(step, source, app, sim, played)
     finally:
         app.end()
         sim.close()
@@ -322,9 +314,7 @@ def play(
     return played
 
 
-def _do(
-    step: Step, source: Path, app: CaptureApp, player: SessionPlayer, sim: Any, played: Played
-) -> None:
+def _do(step: Step, source: Path, app: CaptureApp, sim: Any, played: Played) -> None:
     events = played.events
     if isinstance(step, Shot):
         n = len(events.of(out.AnalysisWritten)) + 1
@@ -346,9 +336,7 @@ def _do(
             played.solved_again.append(found.session_calibration_id)
         assert app.writer is not None and app.writer.wait_idle(WAIT_S)  # session.json
     else:
-        if step.of_the_player:
-            images = player.calibration[0]
-        elif step.background:
+        if step.background:
             images = background_calibration_images(source)
         else:
             images = turned_calibration_images(source, step.turn_deg)
