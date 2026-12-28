@@ -7,11 +7,12 @@ from __future__ import annotations
 
 import itertools
 import math
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+import cv2
 import numpy as np
 
 from flopshot.analysis import geometry
@@ -23,16 +24,18 @@ from flopshot.analysis.calibration import (
 )
 from flopshot.analysis.detect import shading
 from flopshot.analysis.detect.circlefit import CircleFit, fit_circle
-from flopshot.analysis.detect.classic import (
-    edge_points,
-    edge_threshold,
-    region_contrast,
-)
+from flopshot.analysis.detect.classic import edge_points, edge_threshold, region_contrast
 from flopshot.analysis.detect.interface import DetectContext
 from flopshot.analysis.detect.regions import (
+    CLOSE_PX,
+    MERGED_AREA_FACTOR,
+    REGION_MAX_AREA_FACTOR,
+    REGION_MIN_RADIUS_FACTOR,
+    ROUND_MIN_MOMENT_RATIO,
     Region,
     RegionSearch,
     find_regions,
+    moment_ratio,
 )
 from flopshot.analysis.fit import nominal_r_unit_fixture
 from flopshot.analysis.levenberg import Normal, Rules, Step, minimise
@@ -48,7 +51,7 @@ from flopshot.synth.objects.fixture import (
 if TYPE_CHECKING:
     from flopshot.calibration.presence import fixture_presence as fixture_presence
 
-SOLVER_VERSION = "0.2.0"
+SOLVER_VERSION = "0.3.0"
 FIXTURE_DISTANCE_MIN_M = 0.50
 FIXTURE_DISTANCE_MAX_M = 0.70
 #: Tolerance of the distance check at the two limits (calibration-fixture-spec.md section
@@ -75,6 +78,61 @@ BALL_RESIDUAL_FAIL_M = 0.001
 SATURATED_OUTLINE_LIMIT = 0.50
 SEAT_EXCLUDE_MARGIN_PX = 2.0
 POINTING_SIGMA_FIRST_DEG = 0.4
+
+# --- The ball finder (section 14.2, steps 2 and 3; issue #530). First values: they were selected
+# --- on the real pictures of one scene. ----------------------------------------------------------
+
+#: Step 2: each region is split again at the background + this x its contrast.
+SPLIT_FRACTION = 0.5
+#: Step 3: half the angle of the sector of the seat, around the down direction of the image.
+SEAT_SECTOR_HALF_DEG = 60.0
+#: Step 3: the radial lines of the outline, and the times that the lines are read again.
+OUTLINE_RAYS = 256
+OUTLINE_PASSES = 4
+#: Step 3: the outline is searched at this distance or less from the circle of the last pass (px).
+OUTLINE_REACH_PX = 8.0
+OUTLINE_STEP_PX = 0.25
+#: Step 3: the parts of a line that give the level of the limb and of the local background are
+#: this far or more from the circle (px).
+OUTLINE_SIDE_PX = 4.5
+#: Step 3: the outline is at the local background + this x (limb - local background).
+OUTLINE_LEVEL = 0.2
+#: Step 3: a line counts if the limb is this part of the contrast of the region above the local
+#: background, not below ``OUTLINE_MIN_STEP_DN`` (grey levels).
+OUTLINE_MIN_STEP_FRACTION = 0.15
+OUTLINE_MIN_STEP_DN = 8.0
+#: Step 3: the limits of the outline circle.
+OUTLINE_MIN_POINTS = 32
+OUTLINE_MIN_ARC_DEG = 120.0
+OUTLINE_RMS_MAX_PX = 1.0
+#: Step 3: the sharpness of a line is the part of its step (limb - local background) that is at
+#: this distance or less from its outline point (px). The sharpest quarter of the lines must have
+#: this value or more. A soft light spot without an edge has 0.36 or less on synthetic pictures,
+#: the real balls 0.50 or more (single frames), synthetic balls 0.49 or more.
+OUTLINE_EDGE_PX = 2.0
+OUTLINE_MIN_SHARPNESS = 0.42
+#: Step 3: the uncertainty (1 sigma) of the centre and of the radius of an outline circle: this x
+#: r. The outline of a ball that is lit from one side is not a circle around its centre: on the
+#: side away from the light the grey level goes to zero inside the true outline. On synthetic
+#: matt balls at 0.5 m to 0.7 m with a strobe between the cameras (centre or enclosure), the
+#: error is 2.3 px at most in one axis and 2.8 px at most in the two axes together, in opposite x
+#: directions in the two cameras, and the aim and level errors of the solver agree with 0.017 x r
+#: to 0.022 x r. It is a systematic error: the small scatter between frames does not show it.
+#: The value is only for a strobe between the cameras, as on the unit. With a strobe beside one
+#: camera, the error in the other camera is up to 4.4 px (one axis) and 5.9 px (two axes).
+OUTLINE_SIGMA_FRACTION = 0.02
+#: Step 3: the shading fit is a result up to this ``fit_ratio``.
+SHADING_RATIO_MAX = 3.5
+#: Steps 3 and 9: a shading circle is refused if it does not agree with the outline circle of the
+#: same candidate (px). A mark with strong edges gives a small circle inside the ball. An outline
+#: circle is not much larger than the ball. On synthetic balls, correct shading circles have a
+#: centre distance of 5.9 px or less and a radius that is 0.5 px or less below the outline (for a
+#: strobe between the cameras: 4.8 px); wrong ones have 7.1 px or more and 5.6 px or more.
+SHADING_OUTLINE_SHIFT_MAX_PX = 6.5
+SHADING_OUTLINE_SMALLER_MAX_PX = 3.0
+#: Step 3: the shading fit of a piece also uses the pixels of the unsplit region up to this far
+#: outside its start circle (px).
+SHADING_OWN_MARGIN_PX = 2.0
 
 
 def ball_radius_range_px(fx_px: float) -> tuple[float, float]:
@@ -173,10 +231,6 @@ def _mean_frames(frames: Sequence[np.ndarray]) -> tuple[np.ndarray | None, np.nd
     return mean_f, mean_u8
 
 
-def _wrap_angle(angle: float) -> float:
-    return math.atan2(math.sin(angle), math.cos(angle))
-
-
 def _exclude_sector_mask(
     shape: tuple[int, ...],
     cx: float,
@@ -245,16 +299,207 @@ def _outline_saturated_fraction(mean_f: np.ndarray, x: float, y: float, r: float
 class _BallCandidate:
     region: Region
     search: RegionSearch
+    #: The label of the region that contained ``region`` before the split.
+    parent: int
     obs: BallObservation
     sat_outline_frac: float
+    #: The outline circle of the region: the same object as ``obs`` if it is the result.
+    outline: BallObservation | None
 
 
-def _fit_region_ball(
+def _split_regions(
+    image: np.ndarray, search: RegionSearch, r_min: float, r_max: float, done: Collection[int]
+) -> list[tuple[Region, RegionSearch, int]]:
+    """Step 2: split each region again at the background + ``SPLIT_FRACTION`` x its contrast.
+
+    The threshold of ``find_regions`` is low (background + 40). A lit object behind a ball is
+    frequently above it, and the ball and the object are then one region. Some balls and an
+    object can be one region that is larger than the area limit, and ``find_regions`` does not
+    keep it. Thus the split uses each region of the label image that is not too small and not in
+    ``done`` (the labels of the regions that are one ball).
+
+    Returns each piece in the area limits of ``find_regions``, the label image of the pieces (a
+    pixel of a region that is in no piece keeps its label) and the label of the region of the
+    piece."""
+    assert search.labels is not None
+    labels = search.labels.copy()
+    next_label = int(labels.max()) + 1
+    area_min = math.pi * (REGION_MIN_RADIUS_FACTOR * r_min) ** 2
+    area_max = REGION_MAX_AREA_FACTOR * math.pi * r_max * r_max
+    area_merged = MERGED_AREA_FACTOR * math.pi * r_max * r_max
+    pieces: list[tuple[Region, int]] = []
+    sizes = np.bincount(search.labels.ravel())
+    for parent in (int(v) for v in np.flatnonzero(sizes[1:] >= area_min) + 1):
+        if parent in done:
+            continue
+        mask = (search.labels == parent).astype(np.uint8)
+        x0, y0, w, h = cv2.boundingRect(mask)
+        x1, y1 = x0 + w, y0 + h
+        own = mask[y0:y1, x0:x1] != 0
+        contrast = float(np.percentile(image[y0:y1, x0:x1][own], 95)) - search.background_level
+        level = search.background_level + SPLIT_FRACTION * contrast
+        bright = (own & (image[y0:y1, x0:x1] >= level)).astype(np.uint8)
+        kernel = np.ones((CLOSE_PX, CLOSE_PX), np.uint8)
+        bright = cv2.morphologyEx(bright, cv2.MORPH_CLOSE, kernel) & own.astype(np.uint8)
+        n, parts, stats, centres = cv2.connectedComponentsWithStats(bright, connectivity=8)
+        for k in range(1, n):
+            left, top, width, height, area = (int(v) for v in stats[k])
+            if not area_min <= area <= area_max:
+                continue
+            labels[y0:y1, x0:x1][parts == k] = next_label
+            ratio = moment_ratio(parts, stats[k], k)
+            piece = Region(
+                x=x0 + float(centres[k][0]),
+                y=y0 + float(centres[k][1]),
+                area_px=area,
+                box_x_min=x0 + left - 0.5,
+                box_y_min=y0 + top - 0.5,
+                box_x_max=x0 + left + width - 0.5,
+                box_y_max=y0 + top + height - 0.5,
+                moment_ratio=ratio,
+                merged=bool(area > area_merged or ratio < ROUND_MIN_MOMENT_RATIO),
+                label=next_label,
+                piece=True,
+            )
+            pieces.append((piece, parent))
+            next_label += 1
+    pieces.sort(key=lambda p: -p[0].area_px)
+    split = replace(search, regions=tuple(p for p, _ in pieces), labels=labels)
+    return [(p, split, label) for p, label in pieces]
+
+
+def _outside_seat(angles: np.ndarray, down_dir_rad: float) -> np.ndarray:
+    """True for each direction that is not in the sector of the seat."""
+    diff = np.arctan2(np.sin(angles - down_dir_rad), np.cos(angles - down_dir_rad))
+    return np.abs(diff) > math.radians(SEAT_SECTOR_HALF_DEG)
+
+
+def _outline_circle(
+    mean_f: np.ndarray,
+    reg: Region,
+    search: RegionSearch,
+    contrast: float,
+    r_min: float,
+    r_max: float,
+    down_dir_rad: float,
+) -> CircleFit | None:
+    """Step 3: the circle through the outer outline of the ball, or None (not a ball).
+
+    The first circle goes through the outer border of the region. Then, on each radial line, the
+    outline is the outermost point where the grey level falls through a level between the limb
+    and the local background, near the circle of the last pass. Thus a drawn line or a logo on
+    the ball gives no point (the strongest edge of a line is frequently such a mark), and an
+    object behind the ball changes only the level of its own lines."""
+    assert search.labels is not None
+    x0, y0 = round(reg.box_x_min + 0.5), round(reg.box_y_min + 0.5)
+    x1, y1 = round(reg.box_x_max + 0.5), round(reg.box_y_max + 0.5)
+    own = (search.labels[y0:y1, x0:x1] == reg.label).astype(np.uint8)
+    borders, _ = cv2.findContours(own, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE, offset=(x0, y0))
+    border = max(borders, key=len)[:, 0, :].astype(np.float64)
+    keep = _outside_seat(np.arctan2(border[:, 1] - reg.y, border[:, 0] - reg.x), down_dir_rad)
+    if int(np.count_nonzero(keep)) < OUTLINE_MIN_POINTS:
+        return None
+
+    angles = np.linspace(0.0, 2.0 * math.pi, OUTLINE_RAYS, endpoint=False)
+    angles = angles[_outside_seat(angles, down_dir_rad)]
+    ca, sa = np.cos(angles), np.sin(angles)
+    steps = np.arange(-OUTLINE_REACH_PX, OUTLINE_REACH_PX + 0.01, OUTLINE_STEP_PX)
+    min_step = max(OUTLINE_MIN_STEP_DN, OUTLINE_MIN_STEP_FRACTION * contrast)
+    img = mean_f.astype(np.float32)
+    try:
+        fit = fit_circle(border[keep])
+        for _ in range(OUTLINE_PASSES):
+            if not r_min <= fit.r <= r_max:
+                return None
+            radii = fit.r + steps
+            values = cv2.remap(
+                img,
+                (fit.x + np.outer(ca, radii)).astype(np.float32),
+                (fit.y + np.outer(sa, radii)).astype(np.float32),
+                cv2.INTER_LINEAR,
+                borderMode=cv2.BORDER_REPLICATE,
+            )
+            limb = np.median(values[:, steps <= -OUTLINE_SIDE_PX], axis=1)
+            around = np.median(values[:, steps >= OUTLINE_SIDE_PX], axis=1)
+            level = (around + OUTLINE_LEVEL * (limb - around))[:, None]
+            falls = (values[:, :-1] >= level) & (values[:, 1:] < level)
+            line = np.flatnonzero(falls.any(axis=1) & (limb - around >= min_step))
+            if line.size < OUTLINE_MIN_POINTS:
+                return None
+            # The outermost fall of each line, with a linear step between the two samples.
+            last = falls.shape[1] - 1 - np.argmax(falls[line, ::-1], axis=1)
+            v0, v1 = values[line, last], values[line, last + 1]
+            near = round(OUTLINE_EDGE_PX / OUTLINE_STEP_PX)
+            inner = values[line, np.maximum(last - near, 0)]
+            outer = values[line, np.minimum(last + 1 + near, steps.size - 1)]
+            sharpness = float(np.quantile((inner - outer) / (limb - around)[line], 0.75))
+            r = radii[last] + OUTLINE_STEP_PX * (v0 - level[line, 0]) / (v0 - v1)
+            fit = fit_circle(np.stack([fit.x + r * ca[line], fit.y + r * sa[line]], axis=1))
+    except ValueError:
+        return None
+    if not (
+        r_min <= fit.r <= r_max
+        and fit.arc_deg >= OUTLINE_MIN_ARC_DEG
+        and fit.rms_px <= OUTLINE_RMS_MAX_PX
+        and sharpness >= OUTLINE_MIN_SHARPNESS
+    ):
+        return None
+    return fit
+
+
+def _ball_pixels(labels: np.ndarray, label: int, circle: CircleFit) -> np.ndarray:
+    """The pixels of the region ``label`` that are at the ball ``circle``: the darker part of the
+    ball. The other pixels of the region are of an object behind the ball."""
+    out = np.zeros(labels.shape, dtype=bool)
+    reach = circle.r + SHADING_OWN_MARGIN_PX
+    h, w = labels.shape
+    x0, x1 = max(0, math.floor(circle.x - reach)), min(w, math.ceil(circle.x + reach) + 1)
+    y0, y1 = max(0, math.floor(circle.y - reach)), min(h, math.ceil(circle.y + reach) + 1)
+    if x0 < x1 and y0 < y1:
+        yy, xx = np.mgrid[y0:y1, x0:x1]
+        near = np.hypot(xx - circle.x, yy - circle.y) <= reach
+        out[y0:y1, x0:x1] = near & (labels[y0:y1, x0:x1] == label)
+    return out
+
+
+def _observation(
+    cam: str,
+    mean_f: np.ndarray,
+    reg: Region,
+    contrast: float,
+    circle: tuple[float, float, float],
+    centre_sigma_px: float,
+    r_sigma_px: float,
+    arc_deg: float,
+    fit_quality: float,
+) -> tuple[BallObservation, float]:
+    """The observation of one circle, and the part of its outline that is saturated."""
+    x, y, r = circle
+    sat_frac = _outline_saturated_fraction(mean_f, x, y, r)
+    obs = BallObservation(
+        camera=cam,  # type: ignore[arg-type]
+        frame=0,
+        x=float(x),
+        y=float(y),
+        r=float(r),
+        confidence=float((arc_deg / 360.0) * fit_quality),
+        centre_sigma_px=float(centre_sigma_px),
+        r_sigma_px=float(r_sigma_px),
+        brightness=float(contrast),
+        saturated_fraction=sat_frac,
+        arc_deg=float(arc_deg),
+        merged=bool(reg.merged),
+    )
+    return obs, sat_frac
+
+
+def _fit_shading(
     cam: str,
     mean_f: np.ndarray,
     mean_u8: np.ndarray,
     reg: Region,
     reg_res: RegionSearch,
+    parent: int,
     model: CameraModel,
     r_min: float,
     r_max: float,
@@ -263,7 +508,10 @@ def _fit_region_ball(
     seed_xyr: tuple[float, float, float] | None = None,
     seat_pts_px: np.ndarray | None = None,
 ) -> tuple[BallObservation, float] | None:
-    """Steps 3 / 9: radial edges with seat removal, fit_circle, and shading refinement."""
+    """Steps 3 / 9: radial edges with seat removal, fit_circle, and the shading refinement.
+
+    None if the shading model does not explain the image to its noise. ``parent``: the label of
+    the region that contains ``reg`` (``_split_regions``), or the label of ``reg``."""
     sx, sy, sr = (
         seed_xyr
         if seed_xyr is not None
@@ -286,8 +534,7 @@ def _fit_region_ball(
         )
         keep = d2 > (SEAT_EXCLUDE_MARGIN_PX * SEAT_EXCLUDE_MARGIN_PX)
     else:
-        diffs = np.array([abs(_wrap_angle(float(a) - down_dir_rad)) for a in ep.angles])
-        keep = diffs > math.radians(60.0)
+        keep = _outside_seat(ep.angles, down_dir_rad)
 
     if int(np.count_nonzero(keep)) < 16:
         return None
@@ -301,13 +548,15 @@ def _fit_region_ball(
     labels = reg_res.labels
     assert labels is not None
     use = (labels == 0) | (labels == reg.label)
+    if parent != reg.label:
+        use |= _ball_pixels(labels, parent, cfit)
     if seat_pts_px is not None and seat_pts_px.size > 0:
         use &= ~_exclude_points_mask(
             mean_f.shape, cfit.x, cfit.y, cfit.r, seat_pts_px, SEAT_EXCLUDE_MARGIN_PX
         )
     else:
         use &= ~_exclude_sector_mask(
-            mean_f.shape, cfit.x, cfit.y, cfit.r, down_dir_rad, math.radians(60.0)
+            mean_f.shape, cfit.x, cfit.y, cfit.r, down_dir_rad, math.radians(SEAT_SECTOR_HALF_DEG)
         )
     # Exclude sectors of any edge-fit outliers as well.
     bad_ang = ep.angles[keep][~cfit.inliers]
@@ -331,47 +580,65 @@ def _fit_region_ball(
     )
     limit = shading.MAX_SHIFT_FRACTION * cfit.r
     if (
-        shaded is not None
-        and math.isfinite(shaded.centre_sigma_px)
-        and r_min <= shaded.r <= r_max
-        and math.hypot(shaded.x - cfit.x, shaded.y - cfit.y) <= limit
-        and abs(shaded.r - cfit.r) <= limit
-        and not (shaded.fit_ratio > 3.5)
+        shaded is None
+        or not math.isfinite(shaded.centre_sigma_px)
+        or not r_min <= shaded.r <= r_max
+        or math.hypot(shaded.x - cfit.x, shaded.y - cfit.y) > limit
+        or abs(shaded.r - cfit.r) > limit
+        or shaded.fit_ratio > SHADING_RATIO_MAX
     ):
-        ox, oy, orr = shaded.x, shaded.y, shaded.r
-        csig = max(
-            FIXTURE_SIGMA_FLOOR_PX,
-            float(shaded.centre_sigma_px)
-            * max(1.0, shaded.fit_ratio if math.isfinite(shaded.fit_ratio) else 1.0),
-        )
-        rsig = max(FIXTURE_SIGMA_FLOOR_PX, float(shaded.r_sigma_px))
-        conf = (cfit.arc_deg / 360.0) * math.exp(
-            -max(0.0, (shaded.fit_ratio if math.isfinite(shaded.fit_ratio) else 1.0) - 1.0)
-        )
-    else:
-        if cfit.rms_px > 1.5:
-            return None
-        ox, oy, orr = cfit.x, cfit.y, cfit.r
-        csig = max(FIXTURE_SIGMA_FLOOR_PX, cfit.centre_sigma_px, 0.02 * cfit.r)
-        rsig = max(FIXTURE_SIGMA_FLOOR_PX, cfit.r_sigma_px, 0.02 * cfit.r)
-        conf = (cfit.arc_deg / 360.0) * math.exp(-cfit.rms_px)
-
-    sat_frac = _outline_saturated_fraction(mean_f, ox, oy, orr)
-    obs = BallObservation(
-        camera=cam,  # type: ignore[arg-type]
-        frame=0,
-        x=float(ox),
-        y=float(oy),
-        r=float(orr),
-        confidence=float(conf),
-        centre_sigma_px=float(csig),
-        r_sigma_px=float(rsig),
-        brightness=float(contrast0),
-        saturated_fraction=sat_frac,
-        arc_deg=float(cfit.arc_deg),
-        merged=bool(reg.merged),
+        return None
+    ratio = shaded.fit_ratio if math.isfinite(shaded.fit_ratio) else 1.0
+    return _observation(
+        cam,
+        mean_f,
+        reg,
+        contrast0,
+        (shaded.x, shaded.y, shaded.r),
+        max(FIXTURE_SIGMA_FLOOR_PX, float(shaded.centre_sigma_px) * max(1.0, ratio)),
+        max(FIXTURE_SIGMA_FLOOR_PX, float(shaded.r_sigma_px)),
+        cfit.arc_deg,
+        math.exp(-max(0.0, ratio - 1.0)),
     )
-    return obs, sat_frac
+
+
+def _fit_outline(
+    cam: str,
+    mean_f: np.ndarray,
+    mean_u8: np.ndarray,
+    reg: Region,
+    reg_res: RegionSearch,
+    r_min: float,
+    r_max: float,
+    *,
+    down_dir_rad: float,
+) -> tuple[BallObservation, float] | None:
+    """Step 3: the outline circle as the result, with its larger uncertainty."""
+    contrast0 = region_contrast(mean_u8, reg, reg_res)
+    fit = _outline_circle(mean_f, reg, reg_res, contrast0, r_min, r_max, down_dir_rad)
+    if fit is None:
+        return None
+    return _observation(
+        cam,
+        mean_f,
+        reg,
+        contrast0,
+        (fit.x, fit.y, fit.r),
+        max(OUTLINE_SIGMA_FRACTION * fit.r, fit.centre_sigma_px),
+        max(OUTLINE_SIGMA_FRACTION * fit.r, fit.r_sigma_px),
+        fit.arc_deg,
+        math.exp(-fit.rms_px),
+    )
+
+
+def _shading_agrees(shaded: BallObservation, outline: BallObservation | None) -> bool:
+    """False if the shading circle is a wrong one: it is not at the outline circle of the ball.
+
+    Without an outline circle there is nothing to compare, and the shading circle stays."""
+    return outline is None or (
+        math.hypot(shaded.x - outline.x, shaded.y - outline.y) <= SHADING_OUTLINE_SHIFT_MAX_PX
+        and outline.r - shaded.r <= SHADING_OUTLINE_SMALLER_MAX_PX
+    )
 
 
 def _detect_pass1(
@@ -392,19 +659,47 @@ def _detect_pass1(
         camera_model=model,
     )
     reg_res = find_regions(mean_u8, ctx)
-    if reg_res.labels is None or not reg_res.regions:
+    if reg_res.labels is None:
         return []
     down = geometry.down_cam(cam_cal, cam)  # type: ignore[arg-type]
     down_ang = math.atan2(float(down[1]), float(down[0]))
     out: list[_BallCandidate] = []
+    done: set[int] = set()
     for reg in reg_res.regions:
-        fitted = _fit_region_ball(
-            cam, mean_f, mean_u8, reg, reg_res, model, r_min, r_max, down_dir_rad=down_ang
+        fitted = _fit_shading(
+            cam,
+            mean_f,
+            mean_u8,
+            reg,
+            reg_res,
+            reg.label,
+            model,
+            r_min,
+            r_max,
+            down_dir_rad=down_ang,
         )
         if fitted is None:
             continue
-        obs, sat = fitted
-        out.append(_BallCandidate(reg, reg_res, obs, sat))
+        outlined = _fit_outline(
+            cam, mean_f, mean_u8, reg, reg_res, r_min, r_max, down_dir_rad=down_ang
+        )
+        outline = None if outlined is None else outlined[0]
+        # A region with a wrong shading circle is split, as each other region that is refused.
+        if _shading_agrees(fitted[0], outline):
+            out.append(_BallCandidate(reg, reg_res, reg.label, *fitted, outline))
+            done.add(reg.label)
+    for reg, search, parent in _split_regions(mean_u8, reg_res, r_min, r_max, done):
+        fitted = _fit_shading(
+            cam, mean_f, mean_u8, reg, search, parent, model, r_min, r_max, down_dir_rad=down_ang
+        )
+        outlined = _fit_outline(
+            cam, mean_f, mean_u8, reg, search, r_min, r_max, down_dir_rad=down_ang
+        )
+        outline = None if outlined is None else outlined[0]
+        if fitted is None or not _shading_agrees(fitted[0], outline):
+            fitted = outlined
+        if fitted is not None:
+            out.append(_BallCandidate(reg, search, parent, *fitted, outline))
     return out
 
 
@@ -862,7 +1157,9 @@ def solve_fixture(
         fit_scale=False,
     )
 
-    # Step 9: pass 2 outline & shading refinement with projected seat removal.
+    # Step 9: pass 2 shading refinement with projected seat removal. A ball that the shading
+    # model does not explain, or whose shading circle is not at its outline circle, keeps its
+    # circle of pass 1.
     r_min_a, r_max_a = ball_radius_range_px(ma.fx_px)
     r_min_b, r_max_b = ball_radius_range_px(mb.fx_px)
     down_a = math.atan2(
@@ -876,6 +1173,7 @@ def solve_fixture(
 
     obs_pairs: list[tuple[BallObservation, BallObservation]] = []
     saturated_any = False
+    outline_any = False
     for idx, _ball_name in enumerate(names):
         cand_a = cands_a[four[perm[idx]].idx_a]
         cand_b = cands_b[four[perm[idx]].idx_b]
@@ -886,12 +1184,13 @@ def solve_fixture(
             fix_pts[idx], float(radii_m[idx]), r_p1, t_p1, camera_calibration, "b"
         )
 
-        fit_a = _fit_region_ball(
+        fit_a = _fit_shading(
             "a",
             mean_fa,
             u8_a,
             cand_a.region,
             cand_a.search,
+            cand_a.parent,
             ma,
             r_min_a,
             r_max_a,
@@ -899,12 +1198,13 @@ def solve_fixture(
             seed_xyr=(cand_a.obs.x, cand_a.obs.y, cand_a.obs.r),
             seat_pts_px=seat_a,
         )
-        fit_b = _fit_region_ball(
+        fit_b = _fit_shading(
             "b",
             mean_fb,
             u8_b,
             cand_b.region,
             cand_b.search,
+            cand_b.parent,
             mb,
             r_min_b,
             r_max_b,
@@ -912,10 +1212,14 @@ def solve_fixture(
             seed_xyr=(cand_b.obs.x, cand_b.obs.y, cand_b.obs.r),
             seat_pts_px=seat_b,
         )
-        oa, sata = fit_a if fit_a is not None else (cand_a.obs, cand_a.sat_outline_frac)
-        ob, satb = fit_b if fit_b is not None else (cand_b.obs, cand_b.sat_outline_frac)
+        if fit_a is None or not _shading_agrees(fit_a[0], cand_a.outline):
+            fit_a = (cand_a.obs, cand_a.sat_outline_frac)
+        if fit_b is None or not _shading_agrees(fit_b[0], cand_b.outline):
+            fit_b = (cand_b.obs, cand_b.sat_outline_frac)
+        (oa, sata), (ob, satb) = fit_a, fit_b
         if sata > SATURATED_OUTLINE_LIMIT or satb > SATURATED_OUTLINE_LIMIT:
             saturated_any = True
+        outline_any = outline_any or oa is cand_a.outline or ob is cand_b.outline
         obs_pairs.append((oa, ob))
 
     obs_a_xy = np.array([[oa.x, oa.y] for oa, _ in obs_pairs], dtype=np.float64)
@@ -960,10 +1264,14 @@ def solve_fixture(
     rms_sc = float(np.sqrt(np.mean(res_sc * res_sc)))
 
     # Step 10: uncertainty covariance from J^T J with floor and DOF scaling (spec 14.2.10).
-    mean_ball_sig = float(
-        np.mean([0.5 * (oa.centre_sigma_px + ob.centre_sigma_px) for oa, ob in obs_pairs])
-    )
-    sigma_c = max(FIXTURE_SIGMA_FLOOR_PX, rms_sc * math.sqrt(16.0 / 9.0), mean_ball_sig)
+    # The error of an outline circle is systematic and the fit gives each ball the same weight:
+    # a mean with accurate shading circles hides it. Thus one outline circle or more gives the
+    # largest uncertainty to all the balls.
+    ball_sigs = [0.5 * (oa.centre_sigma_px + ob.centre_sigma_px) for oa, ob in obs_pairs]
+    ball_sig = float(np.mean(ball_sigs))
+    if outline_any:
+        ball_sig = max(max(oa.centre_sigma_px, ob.centre_sigma_px) for oa, ob in obs_pairs)
+    sigma_c = max(FIXTURE_SIGMA_FLOOR_PX, rms_sc * math.sqrt(16.0 / 9.0), ball_sig)
     try:
         cov_sc = (sigma_c * sigma_c) * np.linalg.inv(jac_sc.T @ jac_sc + 1e-12 * np.eye(7))
         scale_sigma = math.sqrt(max(0.0, float(cov_sc[6, 6])))
@@ -1023,7 +1331,7 @@ def solve_fixture(
 
     fit_rms_px = float(np.sqrt(np.mean(res_fin * res_fin)))
     max_err_px = float(np.max(np.abs(res_fin)))
-    sigma_c_fin = max(FIXTURE_SIGMA_FLOOR_PX, fit_rms_px * math.sqrt(16.0 / 9.0), mean_ball_sig)
+    sigma_c_fin = max(FIXTURE_SIGMA_FLOOR_PX, fit_rms_px * math.sqrt(16.0 / 9.0), ball_sig)
     try:
         cov6 = (sigma_c_fin * sigma_c_fin) * np.linalg.inv(jac_fin.T @ jac_fin + 1e-12 * np.eye(6))
     except np.linalg.LinAlgError:

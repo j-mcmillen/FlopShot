@@ -43,6 +43,10 @@ Rules:
 - A session with the cameras in trigger mode that finds `camera_sync` `delay` in the controller at its start gives a warning and sets `strobe` (#527).
 - The tee watcher operates with watch flashes in stream mode too. A watch flash is then 40 µs long. Thus one session in stream mode is sufficient for the tee watcher, the session calibration and the shots (#527).
 
+### Fixed
+
+- The session calibration finds the real balls of the calibration fixture: balls with a drawn line or a logo, and balls with a lit object behind them. The centre of such a ball has a larger uncertainty. If one ball or more in the two pictures is of this type, the result ends with `uncertainty_high`, until the error of these centres is smaller or measured (#530).
+
 ### Removed
 
 - The session calibration does not operate with the cameras in trigger mode, and it needs firmware 0.8.0 or later. The app tells it. Before, it used the watch flashes with older firmware (#527).
