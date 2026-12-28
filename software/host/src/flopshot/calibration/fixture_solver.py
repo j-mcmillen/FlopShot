@@ -136,7 +136,8 @@ SHADING_RATIO_MAX = 3.5
 SHADING_OUTLINE_SHIFT_MAX_PX = 6.5
 SHADING_OUTLINE_SMALLER_MAX_PX = 3.0
 #: Step 6: the fit of balls with marks (``marked_ball``). Its uncertainty (px) is the root of the
-#: sum of the squares of the floor and of this factor x the uncertainty that the fit itself gives.
+#: sum of the squares of the floor, of this factor x the uncertainty that the fit itself gives, and
+#: of the difference between two fits with different starts (``_marked_circles``).
 #: The two values come from synthetic balls with marks and dimples (issue #535): the fit does not
 #: see the error of its model.
 MARKED_SIGMA_FACTOR = 3.5
@@ -643,24 +644,35 @@ def _marked_circles(
 
     None for each ball that the fit does not explain, or whose circle is not at its start."""
     half = math.radians(SEAT_SECTOR_HALF_DEG)
-    fits = fit_marked_balls(
-        mean_f,
-        [(o.x, o.y, o.r) for o in starts],
-        [~_exclude_sector_mask(mean_f.shape, o.x, o.y, o.r, down_dir_rad, half) for o in starts],
-        model,
-    )
+    circles = [(o.x, o.y, o.r) for o in starts]
+    uses = [~_exclude_sector_mask(mean_f.shape, *c, down_dir_rad, half) for c in circles]
+    fits = fit_marked_balls(mean_f, circles, uses, model)
     if fits is None:
         return [None] * len(starts)
+    # The robust fit can stop at more than one minimum. A second fit starts on the other side of
+    # the first result. The better one is the result, and their difference is in the uncertainty.
+    mirrored = [
+        (2.0 * f.x - x, 2.0 * f.y - y, f.r) for f, (x, y, _) in zip(fits, circles, strict=True)
+    ]
+    again = fit_marked_balls(mean_f, mirrored, uses, model)
+    if again is None:
+        return [None] * len(starts)
+    apart = [
+        (math.hypot(f.x - g.x, f.y - g.y) / math.sqrt(2.0), abs(f.r - g.r))
+        for f, g in zip(fits, again, strict=True)
+    ]
+    if sum(f.scale_dn for f in again) < sum(f.scale_dn for f in fits):
+        fits = again
     out: list[tuple[BallObservation, float] | None] = []
-    for (reg, search), start, fit in zip(regions, starts, fits, strict=True):
+    for (reg, search), start, fit, (dc, dr) in zip(regions, starts, fits, apart, strict=True):
         found = _observation(
             cam,
             mean_f,
             reg,
             region_contrast(mean_u8, reg, search),
             (fit.x, fit.y, fit.r),
-            math.hypot(MARKED_SIGMA_FLOOR_PX, MARKED_SIGMA_FACTOR * fit.centre_sigma_px),
-            math.hypot(MARKED_SIGMA_FLOOR_PX, MARKED_SIGMA_FACTOR * fit.r_sigma_px),
+            math.hypot(MARKED_SIGMA_FLOOR_PX, MARKED_SIGMA_FACTOR * fit.centre_sigma_px, dc),
+            math.hypot(MARKED_SIGMA_FLOOR_PX, MARKED_SIGMA_FACTOR * fit.r_sigma_px, dr),
             start.arc_deg,
             fit.explained,
         )
