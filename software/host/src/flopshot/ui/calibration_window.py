@@ -131,9 +131,9 @@ CALIBRATION_FRAMES_TEXT = (
 GATE_LOCKED_TEXT = (
     "Locked (session calibration state). To leave the state: push Stop (Esc), remove the "
     "fixture, then arm the strobe again (R) with the tee watcher and its watch flashes on. The "
-    "state ends when 10 lit watch frames of each camera in 2 s do not show the fixture, if the app "
-    "saw the fixture in the watch flashes before. If not, or without watch flashes, push 'Leave "
-    "calibration state'."
+    "state ends when 10 lit watch frames of each camera in 2 s do not show the fixture. Without "
+    "watch flashes, push 'Leave calibration state'. Do the same if the state does not end: the app "
+    "possibly did not see the fixture in the watch flashes before."
 )
 
 

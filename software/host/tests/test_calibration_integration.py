@@ -641,6 +641,8 @@ def test_the_window_tells_what_the_state_waits_for(tmp_path: Path) -> None:
     assert "push Stop (Esc), remove the fixture, then arm the strobe again (R)" in text
     assert "Without watch flashes, push 'Leave calibration state'" in text
     assert "10 lit watch frames" in text and "2 s" in text
+    # Review of pull request 529: the state does not end by itself then.
+    assert "possibly did not see the fixture in the watch flashes before" in text
     win.close()
     rig.close()
 
