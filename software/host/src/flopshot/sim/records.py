@@ -613,6 +613,8 @@ def plan_flashes(run: ShotRun, *, cameras: bool) -> FlashPlan:
     """The flashes of a shot without a halt (the model of this simulator)."""
     s = run.settings
     count, period = int(s["flash_count"]), int(s["flash_period_us"])
+    if run.stream is not None and s["camera_sync"] == "strobe":
+        cameras = False  # stream mode: no shutter signal that the controller can wait for (#527)
     camera_us = run.trigger_us + CAMERA_DELAY_US
     error: str | None = None
     timeout = False
@@ -717,7 +719,7 @@ def _head(
         }
 
     sh_a, sh_b = shutter(open_a, 0), shutter(open_b, 12)
-    if run.stream is not None and cameras:
+    if run.stream is not None and cameras and s["camera_sync"] != "strobe":
         # The flash times of the plan do not change: only the edges are those of the stream.
         edges_end = run.trigger_us + int(s["radar_post_ms"]) * 1000
         sh_a = run.stream.edges("a", camera_us, edges_end, level)

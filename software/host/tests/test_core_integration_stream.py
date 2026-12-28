@@ -28,7 +28,8 @@ SHUTTERS = StreamShutters(
 def stream_setup() -> Iterator[SimSetup]:
     s = make_sim_setup(seed=11, stream=SHUTTERS)
     settings = s.server.controller.settings
-    settings.update(flash_count=8, flash_period_us=8500, camera_sync="delay")
+    settings.update(flash_count=8, flash_period_us=8500)
+    assert settings["camera_sync"] == "strobe"  # the app sets ``delay`` for the session
     yield s
     s.close()
 
@@ -40,6 +41,11 @@ def test_stream_mode_records_with_the_camera_services(
     for service in app.services.values():
         assert service.config.mode == "stream" and service.mode == "stream"
         assert service.config.stream_frames_to_sink is False
+    settings = stream_setup.server.controller.settings
+    deadline = time.monotonic() + 5.0
+    while settings["camera_sync"] != "delay":
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
     stream_setup.server.controller.test_ready()
     time.sleep(0.4)  # the rings fill
     n = 3
@@ -47,7 +53,10 @@ def test_stream_mode_records_with_the_camera_services(
         app.command(cmd.ManualTrigger())
         events.wait(out.RecordCompleted, k + 1, pred=lambda e: e.kind == "shot")
         time.sleep(0.3)
+    for event in events.of(out.RecordCompleted):
+        assert event.verdict == "pass" and not event.failed  # no false warning with ``delay``
     info = app.end()
+    assert settings["camera_sync"] == "strobe"  # the value from before, for the next session
     assert info is not None and info.counts.shots == n
     folder = session_folder(tmp_path)
     data = read_session(folder)

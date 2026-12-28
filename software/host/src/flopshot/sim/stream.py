@@ -87,6 +87,10 @@ class StreamScene:
     ``add_calibration`` gives the calibration flashes of one frame of ``calframes``. A frame with
     ``n`` of them shows ``calibration`` (the picture of the fixture) with the light of ``n``
     flashes: ``n / CALIBRATION_FULL`` of its grey levels, at most the complete picture.
+
+    ``add_watch`` gives a watch flash. Its frame shows ``watch`` (what the camera sees on the mat
+    with one watch flash), or without it the light of one calibration flash. A test can change
+    ``calibration`` and ``watch`` at each time: the fixture is taken away, a ball comes.
     """
 
     #: The grey level of the dark scene, and the light that one flash adds to the scene.
@@ -112,6 +116,8 @@ class StreamScene:
         self._club: list[tuple[int, int]] = []
         self.calibration = calibration
         self._calibration_ns: list[int] = []
+        self.watch: np.ndarray | None = None
+        self._watch_ns: list[int] = []
 
     @property
     def description(self) -> str:
@@ -125,6 +131,10 @@ class StreamScene:
     def add_calibration(self, flash_ns: Sequence[int]) -> None:
         with self._lock:
             self._calibration_ns = [*self._calibration_ns, *flash_ns][-64:]
+
+    def add_watch(self, flash_ns: int) -> None:
+        with self._lock:
+            self._watch_ns = [*self._watch_ns, flash_ns][-64:]
 
     def ball_xy(self, flash: int) -> tuple[int, int]:
         return round(self.width * (0.25 + 0.07 * flash)), self.y
@@ -141,6 +151,11 @@ class StreamScene:
             ball = [n for n, t in self._ball if opens <= t <= closes]
             club = [n for n, t in self._club if opens <= t <= closes]
             cal = sum(opens <= t <= closes for t in self._calibration_ns)
+            watch = sum(opens <= t <= closes for t in self._watch_ns)
+        picture = self.watch
+        if watch and not cal and picture is not None:
+            return np.maximum(self.DARK, picture), "png-gray8", self.width, self.height
+        cal += watch
         level = min(self.DARK + self.LIGHT * (len(ball) + len(club) + cal), 60)
         image = np.full((self.height, self.width), level, dtype=np.uint8)
         if cal and self.calibration is not None:

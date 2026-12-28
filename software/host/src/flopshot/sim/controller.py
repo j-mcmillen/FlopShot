@@ -382,6 +382,7 @@ class SimController:
         stream: StreamShutters | None = None,
         on_shot_flashes: Callable[[Sequence[int], Sequence[int]], None] | None = None,
         on_cal_flashes: Callable[[Sequence[int], int], None] | None = None,
+        on_watch_flash: Callable[[int, int], None] | None = None,
     ) -> None:
         """``on_camera_trigger``: a test hook, called with the controller time (us) of each
         camera trigger of a shot, at the moment of the trigger (with ``cameras`` only). Use
@@ -427,9 +428,10 @@ class SimController:
         does not apply.
 
         ``stream``: the cameras are in stream mode (``flopshot.sim.stream``): the ``shot``
-        record has the edges of the stream. The flash times do not change. A calibration frame
-        has no shutter signal, as in the trial with the real cameras (issue #527): with
-        ``camera_sync strobe`` it has no flash, with ``delay`` it has its flashes.
+        record has the edges of the stream. As in the trials with the real cameras (issue #527), the
+        controller can use no shutter signal: with ``camera_sync strobe`` the shots (no edges, a
+        time-out), the watch frames and the calibration frames have no flash, with ``delay`` they
+        have their flashes.
 
         ``on_shot_flashes``: a test hook, called at the start of each shot (with ``cameras``
         only) with the planned start times (controller us) of the ball flashes and of the club
@@ -437,6 +439,9 @@ class SimController:
 
         ``on_cal_flashes``: a test hook, called for each calibration sequence that fires, with the
         start times of its flashes (controller us) and the width of a flash (us).
+
+        ``on_watch_flash``: a test hook, called for each watch flash with its start time (controller
+        us) and its width (us). With ``camera_sync delay`` also without ``cameras``.
 
         ``reset_reason``, ``health_failed``: the fields ``reset`` and ``failed`` of ``hello``
         (protocol 7 and later). They stay after a ``restart``; a test can change the attributes."""
@@ -456,6 +461,7 @@ class SimController:
         self.stream = stream
         self.on_shot_flashes = on_shot_flashes
         self.on_cal_flashes = on_cal_flashes
+        self.on_watch_flash = on_watch_flash
         self.watch_late_us = watch_late_us
         self.cal_late_us = cal_late_us
         self.stop_records_delay_s = stop_records_delay_s
@@ -697,10 +703,16 @@ class SimController:
             self.watch_frames_total += 1
             self._last_watch_frame_us = due
             if lit:
-                if self.cameras:
+                delayed = self.settings["camera_sync"] == "delay"
+                if delayed or (self.cameras and self.stream is None):
                     w["flashes"] += 1
                     self.watch_flashes_total += 1
                     self._flash_end(due + w["width_us"])
+                    flash_hook = self.on_watch_flash
+                    if flash_hook is not None:
+                        at = due + int(self.settings["camera_delay_us"]) if delayed else due
+                        with contextlib.suppress(Exception):
+                            flash_hook(at, w["width_us"])
                 else:
                     w["no_shutter"] += 1  # no shutter signal: no watch flash
             hook = self.on_watch_frame
