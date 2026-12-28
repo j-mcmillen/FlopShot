@@ -19,7 +19,6 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-import cv2
 import numpy as np
 
 from flopshot.cameras.interface import Encoding, Payload
@@ -120,6 +119,8 @@ class StreamScene:
         return round(self.width * (0.05 + 0.05 * flash)), self.y
 
     def image(self, index: int, t_ns: int = 0) -> tuple[Payload, Encoding, int, int]:
+        import cv2  # not at the top: the runner sets the environment of OpenCV first
+
         opens = t_ns - self.shutters.delay_us * 1000
         closes = opens + self.shutters.exposure_us * 1000
         with self._lock:

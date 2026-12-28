@@ -31,7 +31,6 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-import cv2
 import numpy as np
 
 from flopshot.cameras.interface import Frame, Payload
@@ -260,6 +259,8 @@ def mean_level(payload: Payload) -> float | None:
     """The mean grey level of a frame (each 8th pixel), or None if it cannot be decoded."""
     if isinstance(payload, np.ndarray):
         return float(payload[::LEVEL_STEP, ::LEVEL_STEP].mean()) if payload.size else None
+    import cv2  # not at the top: the runner sets the environment of OpenCV first
+
     try:  # the reduced decode is much faster than the full one
         small = cv2.imdecode(np.frombuffer(payload, dtype=np.uint8), cv2.IMREAD_REDUCED_GRAYSCALE_8)
     except cv2.error:
