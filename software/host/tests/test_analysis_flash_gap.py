@@ -110,6 +110,20 @@ def test_an_image_never_gets_a_number_of_another_frame() -> None:
         assert kind != "silent", (names[k % len(names)], shot, wrong)
 
 
+@pytest.mark.parametrize(
+    "shot",
+    [
+        rig.Shot("study", 0.6844892, 32.08970, 29.309364, -3.981925, 483.268, 2),
+        rig.Shot("study", 0.6573487, 78.72842, 33.892321, -1.109116, 125.956, 2),
+    ],
+)
+def test_the_ball_at_rest_of_two_frames_is_not_the_image_beside_it(shot: rig.Shot) -> None:
+    """Flash 0 is alone in a frame. In the next frame, the image of flash 2 is beside the ball at
+    rest: the object that is in the two frames is the ball at rest."""
+    kind, wrong, _, _ = run(shot, cut(1, 5, 2), cut(1, 5, 2))
+    assert kind != "silent" and wrong == []
+
+
 def test_the_ball_at_rest_has_the_light_of_its_own_frame() -> None:
     """Flash 0 and flash 1 are at rest, in two frames: the brightness in each frame is that of
     one flash, and the count is still 2."""

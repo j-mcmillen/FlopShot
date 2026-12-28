@@ -948,7 +948,7 @@ def _choose_rest(
     touch = 2.0 * BALL_RADIUS_M / max(line.speed_mps, 1e-9)
     near_flash = 0.1 * gap if math.isfinite(gap) else 0.0
     r_first = frame.imgs[line.images[0]].obs.r
-    best: tuple[bool, float, _Image] | None = None
+    best: tuple[bool, bool, bool, float, _Image] | None = None
     used = set(line.images)
     cand_idx = [k for k in range(len(frame.imgs)) if k not in used]
     if not cand_idx:
@@ -984,12 +984,13 @@ def _choose_rest(
             # It fits as a moving image of that flash too: the ball at rest only after the
             # others, and the result is ``launch-at-flash``.
             at_flash = bool(np.any(np.abs(dt) < near_flash))
-        key = (im.rest_candidate, not at_flash, tau, im)
-        if best is None or key[:3] > best[:3]:
+        # An object at the same place in two frames is at rest: it comes first.
+        key = (len(im.views) > 1, im.rest_candidate, not at_flash, tau, im)
+        if best is None or key[:4] > best[:4]:
             best = key
     if best is None:
         return None, None, False
-    return best[3], best[2], not best[1]
+    return best[4], best[3], not best[2]
 
 
 def _overlaps(x: float, y: float, r: float, o: BallObservation) -> bool:
@@ -1258,7 +1259,9 @@ def _evaluate(
             # true ball at rest and the chosen one the first image after the impact.
             region = np.array(
                 [
-                    im.obs.merged and im.shares_frame(rest) and _touches(im.obs, rest.obs)
+                    any(
+                        o.merged and rest.in_frame(f) and _touches(o, rest.obs) for f, o in im.views
+                    )
                     for im in ims
                 ],
                 dtype=bool,

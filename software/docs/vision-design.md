@@ -964,7 +964,7 @@ Each step is a function without state. It gets its input as arguments and gives 
 
 | Item | Value |
 | --- | --- |
-| Input | All the `FrameDetections` of the record, the flashes (section 6.3), the camera calibration (or `None`), the tee zones (a hint), the radar ball speed and its uncertainty (a hint, or `None`), the impact time from the microphone (a hint, or `None`: `mic_us` of the controller record minus `sound_delay_us`), the session calibration (a hint, or `None`), the image size of each camera, `AnalysisSettings` |
+| Input | All the `FrameDetections` of the record, the flashes (section 6.3), the camera calibration (or `None`), the tee zones (a hint), the radar ball speed and its uncertainty (a hint, or `None`), the impact time from the microphone (a hint, or `None`: `mic_us` of the controller record minus `sound_delay_us`), the session calibration (a hint, or `None`), the image size of each camera, the flash lists of the frames of a stream window (section 6.3, or none), `AnalysisSettings` |
 | Output | `Association` |
 | Code | `flopshot.analysis.associate`: `associate(...)`; `record_flashes(record)` makes the flashes of section 6.3; `impact_from_microphone(record, sound_delay_us)` makes the impact time |
 
@@ -1068,7 +1068,7 @@ Method (task V4-T2, with the fixes of the review of pull request #174). All thre
 - Steps 3 and 5: an image gets only a flash number of its own frame. This is a fixed rule, not a part of the score.
 - A flash that the camera did not expose does not exist for that camera: the search does not count it in the limit of 3 for a jump of the flash numbers, and it is not a missed image. The flash keeps its number and its time, thus the other numbers do not move.
 - Only an object in the same frame can hide an image or add light to it.
-- An object at the same place in two or more frames does not move: it is a candidate for the ball at rest and never a moving image.
+- An object at the same place in two or more frames does not move: it is a candidate for the ball at rest, before the other candidates, and never a moving image.
 - The launch is after the first flash of the first frame that shows the ball at rest.
 - The brightness of the ball at rest is compared with the number of the flashes before the launch for each frame that shows it, with the flashes of that frame only. If a later frame has a flash before the launch but does not show the ball at rest, and no object there can hide it, this is a missed image (3, one time).
 - Step 6: `flashes_at_rest` is the number of the flashes before the last frame that shows the ball at rest (all of them are at rest), plus the count from the light in that frame. If all the flashes of that frame are at rest, the flashes up to the next exposed one can be at rest too. The range then has these flashes, or the count of the other camera is used if it is in that range.
