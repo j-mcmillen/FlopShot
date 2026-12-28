@@ -880,6 +880,13 @@ class ClubResult:
     #: review of task V6-T2). The quality step and the camera note tell a failure of the club
     #: step only if the frame has a club observation.
     club_images: Mapping[Camera, int] = field(default_factory=dict)
+    #: Issue #514, only for the heads of a stream window: the part of the club whose points gave
+    #: the speed, and the signs that the speed or its time is less certain. ``"part_changed"``:
+    #: a club image near the impact shows only the other part. ``"parts_disagree"``: the two parts
+    #: give different speeds. ``"flash_shift"``: the images can also belong to the flashes one
+    #: earlier or one later. The camera note has the texts.
+    part: Literal["face", "heel"] | None = None
+    warnings: tuple[str, ...] = ()
 
 
 # --- The output of the quality step (section 8.8) -----------------------------------------------

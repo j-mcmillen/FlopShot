@@ -61,6 +61,19 @@ microphone and the radar values. Output: ``ClubResult``.
    sets the null rules of ``analysis.json`` (section 12.7 of the shot record format) after the
    quality step.
 
+**A stream window** (issue #514). With ``heads`` (``flopshot.analysis.clubframes``), steps 2 and 3
+are not necessary: the flash and the time of each head are known, also for the club flashes, and
+each head has points that are the same point of the club in each image (the face, the heel). The
+points come from one part of the club, only from the heads before the impact: the leading edge of
+the box obeys the rule of step 3, and the flash is before ``impact_us`` if that time is known. A
+launch time is not necessary. The flashes of the points do not have to be consecutive. Steps 4 to 8
+do not change, but the uncertainty of the speed of one camera is larger: it contains the depth of
+the part (``_PART_DEPTH_SIGMA_M``), the turn of the cameras if no calibration tells it
+(``_HEAD_AIM_SIGMA_DEG``), and the difference to the speed of the other part. ``ClubResult.part``
+tells the part, ``ClubResult.warnings`` tells a change of the part, two parts with different
+speeds, and flashes that are not certain. If no camera with heads gives 2 points, a camera
+without a stream window uses steps 2 and 3.
+
 A failure is a result (``ClubResult.reason``), never an exception.
 """
 
@@ -73,6 +86,7 @@ from dataclasses import dataclass, replace
 import numpy as np
 
 from flopshot.analysis.calibration import CameraCalibration, CameraModel, SessionCalibration
+from flopshot.analysis.clubframes import ClubHead, HeadFlash, Part
 from flopshot.analysis.fit import nominal_r_unit_fixture
 from flopshot.analysis.geometry import Pose, epipolar_distance_px, rays_cam
 from flopshot.analysis.position import _Lenses
@@ -94,7 +108,27 @@ from flopshot.analysis.types import (
 
 #: The steps of the numeric derivatives: of an image coordinate (px) and of the depth (m).
 _STEP_PX = 0.01
+#: A point of a club head nearer to the edge of the image than this (px) is cut.
+_EDGE_PX = 6.0
 _STEP_M = 1e-4
+#: The speed of one camera from the heads of a stream window (issue #514). The standard uncertainty
+#: of the depth of each part from the plane of the ball (m): the largest distance of a nominal
+#: stereo calculation on 4 real shots (the heel is 33 mm to 75 mm behind the plane, the bright
+#: edge of the face 25 mm to 45 mm in front of it).
+_PART_DEPTH_SIGMA_M: Mapping[Part, float] = {"heel": 0.075, "face": 0.045}
+#: The same, for the aim (degrees) if the plane is perpendicular to the axis of camera A, because
+#: no calibration tells the angle between the cameras. The cameras of the bench are turned toward
+#: each other by approximately 11.4 degrees each.
+_HEAD_AIM_SIGMA_DEG = 12.0
+#: The face and the heel give different speeds if the difference is larger than this part.
+_PARTS_DIFFERENCE = 0.15
+
+#: The texts of ``ClubResult.warnings``.
+WARNING_TEXT: dict[str, str] = {
+    "part_changed": "a club image near the impact shows only the other part of the club",
+    "parts_disagree": "the face and the heel of the club give different speeds",
+    "flash_shift": "the flash times of the club images are possibly wrong by one flash",
+}
 
 _TEXT: dict[str, str] = {
     "no_ball_at_rest": "No ball at rest: no club speed from the images.",
@@ -325,6 +359,16 @@ def _select(
     return out
 
 
+def _number(flash: Flash | HeadFlash) -> int:
+    return flash.number if isinstance(flash, HeadFlash) else flash.flash
+
+
+def _run(indices: Sequence[int], known: bool) -> list[int]:
+    """The flash indices for the speed. With known flashes a flash without an image is no
+    problem; else the numbers are certain only for consecutive images."""
+    return sorted(indices) if known else _chain(indices)
+
+
 def _chain(indices: Sequence[int]) -> list[int]:
     """The consecutive flash indices that end at the largest one, in the sequence of time."""
     if not indices:
@@ -334,6 +378,67 @@ def _chain(indices: Sequence[int]) -> list[int]:
     while out[-1] - 1 in indices:
         out.append(out[-1] - 1)
     return sorted(out)
+
+
+def _select_heads(
+    association: Association,
+    heads: Mapping[Camera, Sequence[ClubHead]],
+    impact_us: float | None,
+    sizes: Mapping[Camera, tuple[int, int]],
+    settings: AnalysisSettings,
+) -> tuple[list[HeadFlash], dict[Part, dict[Camera, dict[int, tuple[float, float]]]], dict]:
+    """Steps 2 and 3 with known flashes: the flashes of the heads before the impact in the
+    sequence of the time; for each part of the club, the points of each camera by the index of
+    the flash in that list; and the number of the heads before the impact in each camera."""
+    frame = _rest_frame(association)
+    directions = _directions(association, frame) if frame is not None else {}
+    before: dict[Camera, list[ClubHead]] = {}
+    for cam in CAMERAS:
+        rest = association.at_rest.get(cam)
+        if rest is None:
+            continue
+        rx, ry, rr = float(rest.obs.x), float(rest.obs.y), float(rest.obs.r)
+        if not (math.isfinite(rx) and math.isfinite(ry) and math.isfinite(rr) and rr > 0.0):
+            continue
+        u = directions[cam]
+        before[cam] = []
+        for h in heads.get(cam, ()):
+            x0, y0, x1, y1 = h.box
+            lead = max((x - rx) * u[0] + (y - ry) * u[1] for x in (x0, x1) for y in (y0, y1))
+            if h.confidence < settings.club_confidence_min:
+                continue
+            if lead >= -settings.club_before_margin_radii * rr:
+                continue
+            if impact_us is None or h.flash.t_us < impact_us:
+                before[cam].append(h)
+    flashes = sorted({h.flash for hs in before.values() for h in hs}, key=lambda f: f.t_us)
+    index = {f: k for k, f in enumerate(flashes)}
+    points: dict[Part, dict[Camera, dict[int, tuple[float, float]]]] = {}
+    for cam, hs in before.items():
+        w, h_px = sizes.get(cam, (math.inf, math.inf))
+        for h in hs:
+            for part, (x, y) in h.parts.items():
+                # A part at the edge of the image is cut: it is not the same point of the club.
+                m = _EDGE_PX
+                if m <= x <= w - 1 - m and m <= y <= h_px - 1 - m:
+                    points.setdefault(part, {}).setdefault(cam, {})[index[h.flash]] = (x, y)
+    return flashes, points, {cam: len(hs) for cam, hs in before.items()}
+
+
+def _best_part(
+    points: Mapping[Part, Mapping[Camera, Mapping[int, tuple[float, float]]]],
+    cams: Sequence[Camera],
+) -> Part | None:
+    """The part of the club with 2 points or more in each camera of ``cams`` whose last point is
+    the nearest to the impact; for equal parts: more points, then the face."""
+    best: tuple[tuple[int, int, bool], Part] | None = None
+    for part, of in points.items():
+        common = set.intersection(*(set(of.get(c, {})) for c in cams))
+        if len(common) >= 2:
+            key = (max(common), len(common), part == "face")
+            if best is None or key > best[0]:
+                best = (key, part)
+    return None if best is None else best[1]
 
 
 # ---------------------------------------------------------------- positions (step 4)
@@ -479,6 +584,7 @@ class _Model:
         xy: Mapping[Camera, Mapping[int, tuple[float, float]]],
         plane: _Plane | None,
         settings: AnalysisSettings,
+        part: Part | None = None,
     ) -> None:
         self.method = method
         self.cams = cams
@@ -497,11 +603,14 @@ class _Model:
         self.distances = [0.0] * len(self.flashes)
         if method == "ball_depth":
             slope = settings.club_depth_slope_sigma
+            depth, aim = settings.club_depth_sigma_m, settings.club_nominal_aim_sigma_deg
+            if part is not None:
+                depth = max(depth, _PART_DEPTH_SIGMA_M[part])
+                if plane is not None and abs(plane.normal[2]) > math.cos(math.radians(1.0)):
+                    aim = max(aim, _HEAD_AIM_SIGMA_DEG)
             if plane is not None and plane.source == "nominal":
-                slope = math.hypot(
-                    slope, math.tan(math.radians(settings.club_nominal_aim_sigma_deg))
-                )
-            self.sigmas[n_img:] = (settings.club_depth_sigma_m, slope)
+                slope = math.hypot(slope, math.tan(math.radians(aim)))
+            self.sigmas[n_img:] = (depth, slope)
             self.steps[n_img:] = (_STEP_M, _STEP_M)
             # The distance of each point from the ball at rest, from the points on the plane.
             for i in range(len(self.flashes)):
@@ -556,6 +665,33 @@ class _Model:
         if jac is None:
             return None
         return jac @ np.diag(self.sigmas[idx] ** 2) @ jac.T
+
+
+def _other_speed(
+    model: _Model,
+    parts: Mapping[Part, Mapping[Camera, Mapping[int, tuple[float, float]]]],
+    part: Part,
+    lenses: _Lenses,
+    times_s: Sequence[float],
+    settings: AnalysisSettings,
+) -> float | None:
+    """The speed that the other part of the club gives in the same camera on the same plane.
+    ``None`` with fewer than 2 points of it."""
+    other: Part = "heel" if part == "face" else "face"
+    of = parts.get(other, {})
+    cam = model.cams[0]
+    flashes = sorted(of.get(cam, {}))
+    if len(flashes) < 2:
+        return None
+    second = _Model("ball_depth", (cam,), lenses, flashes, of, model.plane, settings, other)
+    points = second.points(second.x0)
+    if points is None:
+        return None
+    ts = [times_s[j] for j in flashes]
+    speed = float(
+        np.linalg.norm(_velocity(points, ts, _fit3(points, ts, settings.club_spacing_tolerance)))
+    )
+    return speed if math.isfinite(speed) else None
 
 
 # ---------------------------------------------------------------- the step
@@ -624,9 +760,11 @@ def club(
     mic_impact_us: float | None,
     radar: RadarValues | None,
     settings: AnalysisSettings,
+    heads: Mapping[Camera, Sequence[ClubHead]] | None = None,
 ) -> ClubResult:
     """Step 6 (vision-design.md section 8.6): the club speed from the club images, the impact
-    time and the differences to the microphone and the radar. See the module text."""
+    time and the differences to the microphone and the radar. ``heads``: the club heads of the
+    cameras with a stream window. See the module text."""
     times = _times(fit, mic_impact_us, settings)
     ball_speed = _num(fit.ball_speed_mps) if fit is not None and fit.status == "ok" else None
     radar_ball = _num(getattr(radar, "ball_speed_mps", None))
@@ -661,20 +799,48 @@ def club(
     frame = _rest_frame(association)
     if frame is None:
         return fail("no_ball_at_rest")
-    before = _before_flashes(association, frame, times["impact_us"])
-    if before is None:
-        return fail("no_launch")
     lenses = _Lenses(camera_calibration, session_calibration, image_sizes)
-    selection = _select(
-        association, frame, before, times["impact_us"], _sizes(lenses, image_sizes), settings
-    )
-    xy = {cam: sel.points for cam, sel in selection.items()}
-    counts = {cam: len(sel.points) for cam, sel in selection.items()}
-    found = {cam: sel.candidates for cam, sel in selection.items()}
-    if all(n < 2 for n in counts.values()):
-        if any(sel.candidates >= 2 for sel in selection.values()):
-            return fail("ambiguous", found)
-        return fail("few_club_images", found)
+    sizes = _sizes(lenses, image_sizes)
+    before: Sequence[Flash | HeadFlash]
+    # The points of a camera for the stereo positions and for the positions of one camera.
+    xy: dict[Camera, dict[int, tuple[float, float]]]
+    single: dict[Camera, dict[int, tuple[float, float]]]
+    known = bool(heads)
+    parts: dict[Part, dict[Camera, dict[int, tuple[float, float]]]] = {}
+    part_of: dict[Camera, Part] = {}
+    both: Part | None = None
+    if heads:
+        flashes_of, parts, found = _select_heads(
+            association, heads, times["impact_us"], sizes, settings
+        )
+        before = flashes_of
+        both = _best_part(parts, CAMERAS)
+        xy = {} if both is None else dict(parts[both])
+        single = {}
+        for cam in CAMERAS:
+            mine_part = _best_part(parts, (cam,))
+            if mine_part is not None:
+                single[cam] = parts[mine_part][cam]
+                part_of[cam] = mine_part
+        if not single:
+            # A camera without a stream window: its club images go through steps 2 and 3.
+            if not any(association.club.get(c) for c in CAMERAS if c not in heads):
+                return fail("few_club_images", found)
+            known = False
+            others = {c: () if c in heads else im for c, im in association.club.items()}
+            association = replace(association, club=others)
+    if not known:
+        numbered = _before_flashes(association, frame, times["impact_us"])
+        if numbered is None:
+            return fail("no_launch")
+        before = numbered
+        selection = _select(association, frame, numbered, times["impact_us"], sizes, settings)
+        xy = single = {cam: dict(sel.points) for cam, sel in selection.items()}
+        found = {cam: sel.candidates for cam, sel in selection.items()}
+        if all(len(p) < 2 for p in xy.values()):
+            if any(n >= 2 for n in found.values()):
+                return fail("ambiguous", found)
+            return fail("few_club_images", found)
 
     times_s = [f.t_us * 1e-6 for f in before]
     reason: ClubReason | None = None
@@ -683,8 +849,8 @@ def club(
 
     # Stereo: only the flashes whose number is certain in the two cameras, consecutive, from
     # the latest one back.
-    if lenses.stereo and counts.get("a", 0) >= 2 and counts.get("b", 0) >= 2:
-        common = _chain([j for j in xy["a"] if j in xy["b"]])
+    if lenses.stereo and len(xy.get("a", {})) >= 2 and len(xy.get("b", {})) >= 2:
+        common = _run([j for j in xy["a"] if j in xy["b"]], known)
         cal = camera_calibration
         gate = epipolar_limit_px(settings)
         ok: list[int] = []
@@ -716,7 +882,7 @@ def club(
     if model is None:
         plane = _plane(at_rest, camera_calibration, session_calibration)
         for cam in CAMERAS:
-            mine = _chain(list(xy.get(cam, {})))
+            mine = _run(list(single.get(cam, {})), known)
             if len(mine) < 2:
                 continue
             if cam in lenses.missing or cam not in lenses.poses:
@@ -725,7 +891,8 @@ def club(
             if plane is None:
                 reason = reason or "non_finite"
                 continue
-            trial = _Model("ball_depth", (cam,), lenses, mine, xy, plane, settings)
+            part = part_of.get(cam)
+            trial = _Model("ball_depth", (cam,), lenses, mine, single, plane, settings, part)
             pts_ok = True
             for i in range(len(mine)):
                 p, why = trial.point(trial.x0, i)
@@ -739,6 +906,7 @@ def club(
     if model is None:
         return fail(reason or "non_finite", found)
 
+    used_xy = xy if model.method == "stereo" else single
     ts = [times_s[j] for j in flashes]
     points = model.points(model.x0)
     if points is None:
@@ -760,6 +928,26 @@ def club(
     scale = _scale_sigma(session_calibration, model.method)
     if scale is not None:
         var += (scale * speed) ** 2
+    part = None
+    warnings: list[str] = []
+    if known and heads:
+        part = both if model.method == "stereo" else part_of[model.cams[0]]
+        assert part is not None
+        if model.method == "ball_depth":
+            # The speed from the other part of the club shows the error of the depth.
+            other = _other_speed(model, parts, part, lenses, times_s, settings)
+            if other is not None:
+                var += (other - speed) ** 2
+                if abs(other - speed) > _PARTS_DIFFERENCE * speed:
+                    warnings.append("parts_disagree")
+        first = flashes[-3 if fit3 else -2]
+        after = {f for f in before[first:] if isinstance(f, HeadFlash)}
+        near = [h for c in model.cams for h in heads[c] if h.flash in after and h.parts]
+        if any(part not in h.parts for h in near):
+            warnings.append("part_changed")
+        used_flashes = {before[j] for j in flashes[-3 if fit3 else -2 :]}
+        if any(h.flash in used_flashes and not h.flash_certain for h in near):
+            warnings.append("flash_shift")
     sigma = math.sqrt(max(var, 0.0))
     if not math.isfinite(sigma):
         return fail("non_finite", found)
@@ -768,9 +956,9 @@ def club(
     for i, j in enumerate(flashes):
         positions.append(
             ClubPosition(
-                flash=int(before[j].flash),
+                flash=int(_number(before[j])),
                 t_us=float(before[j].t_us),
-                image_points={cam: xy[cam][j] for cam in model.cams},
+                image_points={cam: used_xy[cam][j] for cam in model.cams},
                 p_unit_m=points[i],
                 p_unit_cov=model.point_cov(i),
                 method=model.method,  # type: ignore[arg-type]
@@ -802,8 +990,25 @@ def club(
         positions=tuple(positions),
         images_before=found,
         reason=None,
-        text=f"Club speed from the last {used} club points before the impact ({where}).",
+        text=f"Club speed from the last {used} club points before the impact ({where})."
+        + ("" if part is None else f" The points are on the {part} of the club.")
+        + "".join(f" Warning: {WARNING_TEXT[w]}." for w in warnings),
+        part=part,
+        warnings=tuple(warnings),
     )
+
+
+def club_part_notes(notes: Mapping[Camera, str], result: ClubResult) -> dict[Camera, str]:
+    """``notes`` with the note of a speed from the heads of a stream window, for each camera that
+    gave the speed: the part of the club, the uncertainty and the warnings."""
+    out = dict(notes)
+    if result.part is None or result.club_speed_sigma_mps is None:
+        return out
+    note = f"club: speed from the {result.part}, uncertainty {result.club_speed_sigma_mps:.1f} m/s"
+    note = "; ".join([note, *(WARNING_TEXT[w] for w in result.warnings)])
+    for cam in CAMERAS if result.camera is None else (result.camera,):
+        out[cam] = f"{out[cam]}; {note}" if out.get(cam) else note
+    return out
 
 
 def club_differences(
@@ -834,4 +1039,4 @@ def club_differences(
     )
 
 
-__all__ = ["club", "club_differences", "epipolar_limit_px"]
+__all__ = ["WARNING_TEXT", "club", "club_differences", "club_part_notes", "epipolar_limit_px"]
