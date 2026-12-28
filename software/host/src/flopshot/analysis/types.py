@@ -106,6 +106,15 @@ class BallObservation:
     #: circle of the edge fit only; its uncertainty then contains the bias of the side light.
     #: A detector without a refinement gives False.
     refined: bool = False
+    #: The frame of the camera that has this image, if ``frame`` is not that number: the steps
+    #: after the detection see all the flashes of a stream window as one frame
+    #: (``flopshot.analysis.frames``, issue #512). ``None``: it is ``frame``.
+    image_frame: int | None = None
+
+    @property
+    def real_frame(self) -> int:
+        """The number of the saved frame that has this image."""
+        return self.frame if self.image_frame is None else self.image_frame
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,6 +136,15 @@ class ClubObservation:
     box_x_max: float
     box_y_max: float
     confidence: float
+    #: The frame of the camera that has this image, if ``frame`` is not that number: the steps
+    #: after the detection see all the flashes of a stream window as one frame
+    #: (``flopshot.analysis.frames``, issue #512). ``None``: it is ``frame``.
+    image_frame: int | None = None
+
+    @property
+    def real_frame(self) -> int:
+        """The number of the saved frame that has this image."""
+        return self.frame if self.image_frame is None else self.image_frame
 
 
 @dataclass(frozen=True, slots=True)

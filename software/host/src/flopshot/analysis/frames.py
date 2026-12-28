@@ -18,8 +18,8 @@ be in frame 9 of camera A and in frame 10 of camera B. The associate step needs 
 flashes for the two cameras. Thus ``ball_record`` keeps only the ball frames for the detect
 step, and ``join_ball_frames`` puts the detections of the ball frames of one camera together,
 as if one exposure had all the ball flashes: its frame number is ``SHOT_FRAME``, and its flash
-numbers are the indexes of ``controller_record.flash_us``. Each ball observation keeps its real
-frame number (``BallObservation.frame``).
+numbers are the indexes of ``controller_record.flash_us``. Each observation keeps the number of
+the saved frame that has its image: ``BallObservation.real_frame``.
 
 Not done here: the rule that an image can only have a flash number of its own frame, and that
 a flash without a frame gives no image (issue #515).
@@ -36,7 +36,13 @@ from typing import Any, Literal
 import cv2
 import numpy as np
 
-from flopshot.analysis.types import CAMERAS, BallObservation, Camera, FrameDetections
+from flopshot.analysis.types import (
+    CAMERAS,
+    BallObservation,
+    Camera,
+    ClubObservation,
+    FrameDetections,
+)
 from flopshot.storage.model import (
     CameraRecord,
     FrameFlash,
@@ -240,7 +246,7 @@ def join_ball_frames(
         occluders = None
         if any(d.occluders is not None for d in ok):
             occluders = tuple(
-                o for d in ok for o in (d.clubs if d.occluders is None else d.occluders)
+                _joined(o) for d in ok for o in (d.clubs if d.occluders is None else d.occluders)
             )
         first = (ok or mine)[0]
         out.append(
@@ -248,12 +254,16 @@ def join_ball_frames(
                 first,
                 frame=SHOT_FRAME,
                 status=status,
-                balls=_one_of_each([d.balls for d in ok]),
-                clubs=tuple(c for d in ok for c in d.clubs),
+                balls=_one_of_each([[_joined(b) for b in d.balls] for d in ok]),
+                clubs=tuple(_joined(c) for d in ok for c in d.clubs),
                 occluders=occluders,
             )
         )
     return out
+
+
+def _joined[T: (BallObservation, ClubObservation)](obs: T) -> T:
+    return replace(obs, frame=SHOT_FRAME, image_frame=obs.frame)
 
 
 def _one_of_each(frames: Sequence[Sequence[BallObservation]]) -> tuple[BallObservation, ...]:
@@ -263,7 +273,7 @@ def _one_of_each(frames: Sequence[Sequence[BallObservation]]) -> tuple[BallObser
             same = [
                 i
                 for i, k in enumerate(kept)
-                if k.frame != b.frame
+                if k.real_frame != b.real_frame
                 and (k.x - b.x) ** 2 + (k.y - b.y) ** 2 <= (SAME_PLACE_RADII * min(k.r, b.r)) ** 2
             ]
             if not same:

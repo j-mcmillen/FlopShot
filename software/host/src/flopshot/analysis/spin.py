@@ -723,7 +723,7 @@ def measure_spin(
                 continue
             # The frame that shows the image. With a stream window, the flashes of the shot are
             # in different frames of the camera (``flopshot.analysis.frames``).
-            frame = bi.obs.frame
+            frame = bi.obs.real_frame
             if (cam, frame) not in images:
                 frame = flash_frame.get(bi.flash, frame)
             imgs.append(_Img(len(imgs), bi, cam, frame, bi.flash, float(bi.t_us) * 1e-6))
