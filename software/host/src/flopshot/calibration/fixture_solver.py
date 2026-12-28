@@ -115,7 +115,7 @@ OUTLINE_MIN_SHARPNESS = 0.42
 #: r. The outline of a ball that is lit from one side is not a circle around its centre: on the
 #: side away from the light the grey level goes to zero inside the true outline. On synthetic
 #: matt balls at 0.5 m to 0.7 m with a strobe between the cameras (centre or enclosure), the
-#: error is 2.3 px at most in one axis and 2.6 px at most in the two axes together, in opposite x
+#: error is 2.3 px at most in one axis and 2.8 px at most in the two axes together, in opposite x
 #: directions in the two cameras, and the aim and level errors of the solver agree with 0.017 x r
 #: to 0.022 x r. It is a systematic error: the small scatter between frames does not show it.
 #: The value is only for a strobe between the cameras, as on the unit. With a strobe beside one
