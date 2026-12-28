@@ -1330,7 +1330,7 @@ def solve_fixture(
 
     obs_pairs: list[tuple[BallObservation, BallObservation]] = []
     saturated_any = False
-    all_shaded = True
+    all_shaded, outline_used = True, False
     for idx, _ball_name in enumerate(names):
         cand_a = cands_a[four[perm[idx]].idx_a]
         cand_b = cands_b[four[perm[idx]].idx_b]
@@ -1372,9 +1372,11 @@ def solve_fixture(
         if fit_a is None or not _shading_agrees(fit_a[0], cand_a.outline):
             fit_a = (cand_a.obs, cand_a.sat_outline_frac)
             all_shaded = all_shaded and cand_a.shaded
+            outline_used = outline_used or cand_a.obs is cand_a.outline
         if fit_b is None or not _shading_agrees(fit_b[0], cand_b.outline):
             fit_b = (cand_b.obs, cand_b.sat_outline_frac)
             all_shaded = all_shaded and cand_b.shaded
+            outline_used = outline_used or cand_b.obs is cand_b.outline
         (oa, sata), (ob, satb) = fit_a, fit_b
         if sata > SATURATED_OUTLINE_LIMIT or satb > SATURATED_OUTLINE_LIMIT:
             saturated_any = True
@@ -1427,8 +1429,12 @@ def solve_fixture(
     # one such circle or more gives the largest uncertainty to all the balls.
     ball_sigs = [0.5 * (oa.centre_sigma_px + ob.centre_sigma_px) for oa, ob in obs_pairs]
     ball_sig = float(np.mean(ball_sigs))
-    if not all_shaded:
-        ball_sig = max(max(oa.centre_sigma_px, ob.centre_sigma_px) for oa, ob in obs_pairs)
+    sigmas = [o.centre_sigma_px for pair in obs_pairs for o in pair]
+    if outline_used:
+        ball_sig = max(sigmas)
+    elif not all_shaded:
+        # The errors of the fit for balls with marks are mostly independent: the root mean square.
+        ball_sig = math.sqrt(float(np.mean(np.square(sigmas))))
     sigma_c = max(FIXTURE_SIGMA_FLOOR_PX, rms_sc * math.sqrt(16.0 / 9.0), ball_sig)
     try:
         cov_sc = (sigma_c * sigma_c) * np.linalg.inv(jac_sc.T @ jac_sc + 1e-12 * np.eye(7))
