@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import replace
+from functools import lru_cache
 
 import cv2
 import numpy as np
@@ -46,6 +47,7 @@ def face(t_us: float) -> tuple[float, float]:
     return REST[0] - 25.0 + CLUB_SPEED * (t_us - IMPACT_US) * 1e-3, REST[1] - 40.0
 
 
+@lru_cache(maxsize=8)
 def _scene(legs_px: float) -> np.ndarray:
     """The light of one flash on the scene (linear, as a grey level of 1 flash)."""
     rng = np.random.default_rng(1)
@@ -62,9 +64,9 @@ def _scene(legs_px: float) -> np.ndarray:
     return out
 
 
-def ball_place(t_us: float) -> tuple[int, int]:
+def ball_place(t_us: float, speed: float = BALL_SPEED) -> tuple[int, int]:
     """The centre of the ball image."""
-    moved = max(0.0, BALL_SPEED * (t_us - IMPACT_US) * 1e-3)
+    moved = max(0.0, speed * (t_us - IMPACT_US) * 1e-3)
     return int(REST[0] + moved), int(REST[1] - 0.1 * moved)
 
 
@@ -90,25 +92,39 @@ def lit_frame(
     club: bool = True,
     legs_px: float = 0.0,
     marks: bool = False,
+    ball_speed: float = BALL_SPEED,
+    dark_edge: float = 0.0,
+    no_face: Sequence[HeadFlash] = (),
 ) -> LitFrame:
     """The frame of these flashes: the sum of their light through the grey curve, with noise.
     ``legs_px``: the scene is moved to the right by this distance. ``marks``: a marked ball, dark
-    with a bright line."""
+    with a bright line. ``dark_edge``: the light of a ball with no marks is
+    ``(1 - d^2) ** (dark_edge / 2)`` at the distance ``d`` (in radii) from its centre; 0 is a flat
+    disc. ``no_face``: the flashes whose light the club does not send to the camera."""
     scene = _scene(legs_px)
-    total = np.zeros_like(scene)
 
     def light(grey: np.ndarray) -> np.ndarray:
         return np.power(grey, 1.0 / CURVE)
 
+    still = light(scene)
+    total = still * len(flashes)
+
     for f in flashes:
         one = scene.copy()
-        x, y = ball_place(f.t_us)
-        cv2.circle(one, (x, y), int(RADIUS), 60.0 if marks else 170.0, -1)
+        x, y = ball_place(f.t_us, ball_speed)
+        if dark_edge:
+            ys, xs = np.ogrid[:HEIGHT, :WIDTH]
+            inside = 1.0 - ((xs - x) ** 2 + (ys - y) ** 2) / RADIUS**2
+            ball = 170.0 * np.maximum(inside, 0.0) ** (0.5 * dark_edge)
+            one = np.where(inside > 0.0, ball, one).astype(np.float32)
+        else:
+            cv2.circle(one, (x, y), int(RADIUS), 60.0 if marks else 170.0, -1)
         if marks:
             cv2.line(one, (x - 22, y - 8), (x + 22, y + 8), 200.0, 12)
-        if club:
+        if club and f not in no_face:
             one = np.maximum(one, _club(f.t_us))
-        total += light(one)
+        moving = one != scene
+        total[moving] += light(one[moving]) - still[moving]
     grey = np.power(total, CURVE)
     noise = np.random.default_rng(number).normal(0.0, 0.7, grey.shape)
     image = np.clip(np.round(grey + noise), 0, 255).astype(np.uint8)

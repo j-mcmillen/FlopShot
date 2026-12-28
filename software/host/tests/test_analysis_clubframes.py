@@ -28,7 +28,7 @@ from lit_scene import (
 
 from flopshot.analysis import analyse_record
 from flopshot.analysis import clubframes as cf
-from flopshot.analysis.club import club
+from flopshot.analysis.club import WARNING_TEXT, club, club_part_notes
 from flopshot.analysis.default_lens import default_camera_model
 from flopshot.analysis.detect import DetectContext
 from flopshot.analysis.frames import lit_frames
@@ -41,8 +41,10 @@ from flopshot.analysis.types import (
     BallAtRest,
     BallImage,
     BallObservation,
+    ClubImage,
     ClubObservation,
     ClubResult,
+    Flash,
     FrameDetections,
 )
 from flopshot.storage.model import AppInfo, ControllerInfo, Labels, RadarInfo, ShotRecord
@@ -96,8 +98,11 @@ def test_the_scene_has_objects_brighter_than_the_limit(frames: list[cf.LitFrame]
 def test_the_heads_are_found_at_their_flashes(heads: tuple[cf.ClubHead, ...]) -> None:
     assert check(heads, WINDOW) >= len(in_view(WINDOW)) - 1
     assert [h.flash.t_us for h in heads] == sorted(h.flash.t_us for h in heads)
-    seen = [h for h in heads if h.confidence == cf.CONFIDENCE_SEEN and "face" in h.parts]
-    assert len(seen) >= 6
+    assert sum("face" in h.parts for h in heads) >= 6
+    # One flash in the frame: the flash is certain.
+    alone = [h for h in heads if h.frame in (1, 2)]
+    assert [h.confidence for h in alone] == [cf.CONFIDENCE_SEEN] * 2
+    assert all(h.flash_certain for h in alone)
 
 
 @pytest.mark.parametrize("legs", [(0, 0, 0, 0, 0), (0, 1, 2, 3, 4)])
@@ -122,11 +127,70 @@ def test_the_marks_of_a_ball_in_flight_are_not_a_club() -> None:
         k: [(*ball_place(f.t_us), RADIUS) for f in flashes] for k, flashes in enumerate(WINDOW)
     }
     window = scene(club=False, marks=True)
-    assert cf.find_club_heads("a", window, RADIUS)  # without the ball images: a wrong club
+    assert cf.find_club_heads("a", window, RADIUS) == ()  # the large discs of the ball images
     assert cf.find_club_heads("a", window, RADIUS, balls) == ()
     # All the ball images known: the heads in front of a ball image stay.
     found = cf.find_club_heads("a", scene(), RADIUS, balls)
     assert check(found, WINDOW) >= len(in_view(WINDOW)) - 1
+
+
+def test_a_track_on_the_ball_images_of_the_detector_is_not_a_club() -> None:
+    marks = [[cf._glint(np.arange(20) + 100 * k, np.arange(20))] for k in range(4)]
+    flashes = [(k, 1.75 * k) for k in range(4)]
+    for on_ball, count in ((False, 4), (True, 0)):
+        found = cf._club_track(marks, [[on_ball]] * 4, flashes, RADIUS, WIDTH)
+        assert len(found) == count
+
+
+@pytest.mark.parametrize("dark_edge", [0.0, 0.5])
+def test_a_ball_with_no_marks_is_not_a_club(dark_edge: float) -> None:
+    """Issue #514, review S2: the images of a smooth ball overlap by a small part, and the narrow
+    bright overlap moves as a face. No club, no ball circle of a detector."""
+    for step in np.arange(1.5, 1.96, 0.05):  # the way of the ball in 1.75 ms, in radii
+        window = scene(club=False, ball_speed=step * RADIUS / 1.75, dark_edge=dark_edge)
+        assert cf.find_club_heads("a", window, RADIUS) == (), step
+
+
+def right_or_signed(heads: Sequence[cf.ClubHead]) -> None:
+    """Each head has the place of its flash, or the sign that its flash is not certain."""
+    for h in heads:
+        x, y = face(h.flash.t_us)
+        assert math.hypot(h.x - x, h.y - y) < 0.35 * RADIUS or not h.flash_certain, h
+        assert h.flash_certain or h.confidence <= cf.CONFIDENCE_SHIFT
+
+
+@pytest.mark.parametrize(("step", "dark_edge"), [(1.7, 0.5), (1.8, 0.0)])
+def test_a_club_behind_a_ball_with_no_marks_stays(step: float, dark_edge: float) -> None:
+    window = scene(ball_speed=step * RADIUS / 1.75, dark_edge=dark_edge)
+    found = cf.find_club_heads("a", window, RADIUS)
+    assert len(found) >= len(in_view(WINDOW)) - 2
+    right_or_signed(found)
+
+
+@pytest.mark.parametrize("missing", in_view(WINDOW), ids=lambda f: f"{f.kind}{f.number}")
+def test_a_missing_glint_gives_correct_flashes_or_the_sign(missing: cf.HeadFlash) -> None:
+    found = cf.find_club_heads("a", scene(no_face=(missing,)), RADIUS)
+    assert len(found) >= 7
+    right_or_signed(found)
+
+
+def test_a_run_that_can_move_by_one_flash_has_the_sign() -> None:
+    """Five flashes in one frame and four images: the first or the last flash has no image."""
+    flashes = [(0, 1.75 * k) for k in range(5)]
+    images = {k: cf._glint(np.arange(20) + 300 + 80 * k, np.arange(20)) for k in range(5)}
+    first = {k: images[k] for k in range(4)}
+    assert cf._uncertain(first, flashes, RADIUS, WIDTH) == {0, 1, 2, 3}
+    assert cf._uncertain(images, flashes, RADIUS, WIDTH) == set()
+    # One flash in each frame: the frame tells the flash.
+    assert (
+        cf._uncertain(first, [(k, t) for k, (_, t) in enumerate(flashes)], RADIUS, WIDTH) == set()
+    )
+
+
+def test_heads_do_not_go_backward(heads: tuple[cf.ClubHead, ...]) -> None:
+    assert cf._forward(heads) == list(heads) and cf._forward(()) == []
+    back = replace(heads[3], x=heads[1].x - 5.0)
+    assert cf._forward([*heads[:3], back, *heads[4:]]) == [*heads[:3], *heads[4:]]
 
 
 def test_all_the_club_flashes_in_one_frame() -> None:
@@ -169,15 +233,22 @@ def rest_image() -> BallImage:
     return BallImage(obs, True, None, None)
 
 
-def club_result(heads: Sequence[cf.ClubHead]) -> ClubResult:
-    """The club step with the ball at rest at its place, without a calibration and a launch."""
+def club_result(
+    heads: Sequence[cf.ClubHead],
+    known: bool = True,
+    images: Sequence[ClubImage] | None = None,
+    flashes: Sequence[Flash] = (),
+) -> ClubResult:
+    """The club step with the ball at rest at its place, without a calibration and a launch.
+    ``known`` False: camera A has no stream window (camera B has one, without a club), and
+    ``images`` are its club images."""
     association = Association(
-        flashes=(),
+        flashes=tuple(flashes),
         at_rest={"a": rest_image(), "b": None},
-        flashes_at_rest=None,
+        flashes_at_rest=len(flashes) or None,
         moving={"a": (), "b": ()},
         pairs=(),
-        club={"a": cf.club_images(heads, 0), "b": ()},
+        club={"a": cf.club_images(heads, 0) if images is None else tuple(images), "b": ()},
         rejected=(),
         ambiguous=False,
     )
@@ -195,7 +266,7 @@ def club_result(heads: Sequence[cf.ClubHead]) -> ClubResult:
         mic_impact_us=None,
         radar=None,
         settings=AnalysisSettings(),
-        heads={"a": heads},
+        heads={"a": heads} if known else {"b": ()},
     )
 
 
@@ -209,6 +280,63 @@ def test_the_club_speed_from_the_heads(heads: tuple[cf.ClubHead, ...]) -> None:
     assert result.club_speed_mps == pytest.approx(exact.club_speed_mps, rel=0.05)
     none = club_result(())
     assert none.club_speed_mps is None and none.reason == "few_club_images"
+
+
+def at(flash: cf.HeadFlash, **parts: tuple[float, float]) -> cf.ClubHead:
+    x, y = next(iter(parts.values()))
+    return cf.ClubHead(
+        "a", 0, flash, x, y, (x - 20, y - 20, x + 20, y + 20), cf.CONFIDENCE_SEEN, parts
+    )
+
+
+def test_the_uncertainty_of_one_camera_has_the_aim_and_the_depth_of_the_part() -> None:
+    """Review S1. The bench cameras are turned by 11.4 degrees: 8 % to 22 % of the speed."""
+    for part in ("face", "heel"):
+        heads = [at(club_flash(n), **{part: face(club_flash(n).t_us)}) for n in (1, 2, 3)]
+        result = club_result(heads)
+        assert result.part == part and result.warnings == ()
+        assert f"on the {part} of the club" in result.text
+        assert result.club_speed_mps is not None and result.club_speed_sigma_mps is not None
+        assert 0.15 < result.club_speed_sigma_mps / result.club_speed_mps < 0.35
+
+
+def test_a_change_of_the_part_and_two_speeds_have_a_sign() -> None:
+    """Review S1, hit 3 of camera B: the glint of the face is missing in the last images."""
+    flashes = [club_flash(n) for n in range(4)]
+    faces = [face(f.t_us) for f in flashes]
+    slow = [(x * 0.7 + 60.0, y) for x, y in faces]
+    both = [at(f, heel=h, face=p) for f, h, p in zip(flashes, slow, faces, strict=True)]
+    fast = club_result([at(f, face=p) for f, p in zip(flashes, faces, strict=True)])
+    result = club_result([*both[1:3], at(flashes[3], heel=slow[3])])
+    assert result.part == "heel" and "parts_disagree" in result.warnings
+    assert result.club_speed_mps is not None and result.club_speed_sigma_mps is not None
+    assert fast.club_speed_mps is not None
+    assert abs(fast.club_speed_mps - result.club_speed_mps) <= result.club_speed_sigma_mps
+    # The last image before the impact shows only the face: one point, no second speed.
+    heels = [at(f, heel=h) for f, h in zip(flashes[:3], slow[:3], strict=True)]
+    changed = club_result([*heels, at(flashes[3], face=faces[3])])
+    assert changed.part == "heel" and changed.warnings == ("part_changed",)
+    note = club_part_notes({"a": "x"}, changed)["a"]
+    assert note.startswith("x; club: speed from the heel, uncertainty ")
+    assert WARNING_TEXT["part_changed"] in note
+
+
+def test_flashes_that_are_not_certain_have_a_sign_in_the_club_result() -> None:
+    heads = [at(club_flash(n), face=face(club_flash(n).t_us)) for n in (1, 2, 3)]
+    result = club_result([replace(h, flash_certain=False) for h in heads])
+    assert result.club_speed_mps is not None and result.warnings == ("flash_shift",)
+
+
+def test_a_camera_without_a_stream_window_keeps_its_club_images() -> None:
+    """Camera B has a stream window without a club, camera A one frame for its trigger."""
+    flashes = [
+        Flash(0, n, int(club_flash(n).t_us) - 10, club_flash(n).t_us, WIDTH_US) for n in range(4)
+    ]
+    heads = [at(club_flash(n), face=face(club_flash(n).t_us)) for n in range(4)]
+    images = [ClubImage(h.observation(0), None, None) for h in heads]
+    result = club_result((), known=False, images=images, flashes=flashes)
+    assert result.reason is None and result.camera == "a" and result.part is None
+    assert result.club_speed_mps is not None
 
 
 # ---------------------------------------------------------------- the record
@@ -267,10 +395,17 @@ def test_the_analysis_uses_the_heads_in_place_of_the_boxes(
 def test_only_frames_with_a_known_relation_are_compared(frames: list[cf.LitFrame]) -> None:
     assert len(lit_frames(shot("light", frames), "a")) == len(frames)
     assert len(lit_frames(shot("session", frames), "a")) == len(frames)
+    # A light that disagrees with the flash lists, or that was not compared with them.
+    for source in ("light", "session"):
+        for lit, dark in ((1, 0), (0, 1), (None, None)):
+            record = shot(source, frames)
+            stream = record.cameras["a"].stream
+            assert stream is not None
+            stream.lit_without_flash, stream.flash_without_light = lit, dark
+            assert lit_frames(record, "a") == [] and len(lit_frames(record, "b")) == len(frames)
+            found = cf.record_club_heads(record, None, {"a": RADIUS, "b": RADIUS}, WIDTH_US)
+            assert found["a"] == () and found["b"]
     assert lit_frames(shot("assumed", frames), "a") == []
-    record = shot("session", frames)
-    record.cameras["a"].stream.lit_without_flash = 1
-    assert lit_frames(record, "a") == [] and len(lit_frames(record, "b")) == len(frames)
     record = shot("light", frames)
     record.cameras["a"].frames[1].light = False
     assert [f.frame for f in lit_frames(record, "a")] == [0, 2, 3, 4]

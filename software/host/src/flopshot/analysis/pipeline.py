@@ -75,7 +75,7 @@ from flopshot.analysis.calibration import (
     applicable_session_calibration,
     ball_radius_range_px,
 )
-from flopshot.analysis.club import club, club_differences
+from flopshot.analysis.club import club, club_differences, club_part_notes
 from flopshot.analysis.clubframes import ClubHead, record_club_heads, with_club_heads
 from flopshot.analysis.clubframes import club_images as club_head_images
 from flopshot.analysis.default_lens import default_camera_model
@@ -626,7 +626,10 @@ def _club_notes(notes: dict[Camera, str], club_result: ClubResult) -> dict[Camer
     cases that fail), after the text of ``_notes`` with "; ". Only if the frame has a club
     observation: a shot without a club gets no note. ``few_club_images`` and ``ambiguous``:
     a note for each camera with fewer than 2 club images with a certain flash number; the
-    other reasons: ``ClubResult.text`` for each camera."""
+    other reasons: ``ClubResult.text`` for each camera. A speed from the heads of a stream window
+    (``ClubResult.part``) has a note with the part, the uncertainty and the warnings."""
+    if club_result.part is not None:
+        return club_part_notes(notes, club_result)
     if club_result.method != "none" or club_result.reason is None:
         return notes
     if not club_cause_applies(club_result):

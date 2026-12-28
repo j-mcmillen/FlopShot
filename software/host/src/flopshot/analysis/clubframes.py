@@ -22,9 +22,11 @@ module compares each lit frame of one camera with all its other lit frames:
    each image, also with four club images in one frame, and it removes each light that does not
    move as a club. Fewer than ``TRACK_MIN`` images give no track, and thus no club head: a false
    club head is worse than no club head. The marks of a ball in flight are also narrow light that
-   moves: a track with almost all its images on ball images is not the club (``_club_track``).
+   moves, and also the narrow place where two images of a ball overlap: a track with almost all its
+   images on ball images is not the club (``_club_track``, ``_on_disc``). The track moved by one
+   flash is examined too: a missing glint can make the two equal (``_uncertain``).
 5. **The heads** (``find_club_heads``): the two tracks together give one ``ClubHead`` for each
-   flash.
+   flash. A head that goes backward along the path is removed (``_forward``).
 
 ``record_club_heads`` does this for the cameras of a record, and ``with_club_heads`` puts the heads
 into the detections in place of the club boxes of the detector: that detector looks at one frame,
@@ -93,9 +95,15 @@ SLOPE_MAX = 0.8
 #: Step 4: the cost of a flash without an image, and the smallest number of images of a track.
 MISS_COST = 0.5
 TRACK_MIN = 3
+#: Step 4: if a run of images can move by one flash and the score of the track becomes lower by
+#: less than this, the flashes of the run are not certain.
+SHIFT_SCORE = 1.0
 #: Step 4: a track with this part of its images (or more) on ball images is the marks of the ball.
 #: Measured: 0.57 or less for the club (6 real shots), 1.0 for the marks (1 synthetic shot).
 ON_BALL_PART = 0.8
+#: Step 4: a glint is on a ball image if a disc of this radius with moving light at each point
+#: contains it (``_on_disc``).
+DISC_RADII = 0.75
 #: Step 5: a flash without a candidate gets a position from the track if its frame has this many
 #: glint pixels (relative to ``r`` squared) near the position, not farther than this time from
 #: an image of the track (ms).
@@ -112,6 +120,8 @@ HEEL_ERROR_RADII = 0.3
 #: The confidence of a head with its own candidate, and of a head with a position from the track.
 CONFIDENCE_SEEN = 0.6
 CONFIDENCE_TRACK = 0.35
+#: The largest confidence of a head whose flash is not certain.
+CONFIDENCE_SHIFT = 0.35
 
 Part = Literal["face", "heel"]
 
@@ -156,6 +166,9 @@ class ClubHead:
     #: the centre of the bright edge of the face; ``"heel"``, the lower end of the hosel. The
     #: speed comes from one of them. The centre of the head is not the same point in each image.
     parts: Mapping[Part, tuple[float, float]]
+    #: False: the images of this frame can also belong to the flashes one earlier or one later
+    #: (``_uncertain``). The place in the image is correct, the time is possibly not.
+    flash_certain: bool = True
 
     def observation(self, frame: int) -> ClubObservation:
         x0, y0, x1, y1 = self.box
@@ -412,8 +425,16 @@ def _track(
     the index of the lit frame and the time (ms) of each flash, in the sequence of the time.
     Gives the candidate of each flash that has one; empty without a track."""
     nodes = [_Node(k, t, g) for k, (i, t) in enumerate(flashes) for g in candidates[i]]
+    return _sequence(nodes, flashes, r, width)[1]
+
+
+def _sequence(
+    nodes: Sequence[_Node], flashes: Sequence[tuple[int, float]], r: float, width: int
+) -> tuple[float, dict[int, _Glint]]:
+    """The best sequence of ``nodes`` (in the sequence of the time) with its score: 1 for each
+    image, minus the costs. ``-inf`` and empty without a track."""
     if len(nodes) < TRACK_MIN:
-        return {}
+        return -math.inf, {}
     t = np.array([n.t_ms for n in nodes])
     x = np.array([n.glint.x for n in nodes])
     y = np.array([n.glint.y for n in nodes])
@@ -465,15 +486,88 @@ def _track(
                     best = (end, j, e)
         into.append((before, speed, score, count, prev))
     if best is None or best[0] < 0.5 * TRACK_MIN:
-        return {}
-    _, j, e = best
+        return -math.inf, {}
+    total, j, e = best
     found = {nodes[j].flash: nodes[j].glint}
     while e >= 0:
         before, _, _, _, prev = into[j]
         i = int(before[e])
         found[nodes[i].flash] = nodes[i].glint
         j, e = i, int(prev[e])
-    return dict(sorted(found.items()))
+    return total, dict(sorted(found.items()))
+
+
+def _uncertain(
+    track: Mapping[int, _Glint], flashes: Sequence[tuple[int, float]], r: float, width: int
+) -> set[int]:
+    """The flashes of the images whose flash is not certain. A run of images in frames with more
+    than one flash can also be the run one flash earlier or later: a missing glint at one end of
+    the run makes the two almost equal. Each run (the images of one frame, of the first frames or
+    of the last frames) is moved by one flash, the other images stay. If the score of this track
+    is not lower by ``SHIFT_SCORE`` or more, the flashes of the run are not certain."""
+    score = _sequence([_Node(k, flashes[k][1], g) for k, g in track.items()], flashes, r, width)[0]
+    of_frame = [i for i, _ in flashes]
+    used = sorted({of_frame[k] for k in track if of_frame.count(of_frame[k]) > 1})
+    out: set[int] = set()
+    for a in range(len(used)):
+        for b in range(a, len(used)):
+            if a not in (0, b) and b != len(used) - 1:
+                continue
+            run = {k for k in track if of_frame[k] in used[a : b + 1]}
+            for step in (-1, 1):
+                # An image cannot have a flash that is not in its frame: it is left out.
+                moved = {
+                    k + step: track[k]
+                    for k in run
+                    if 0 <= k + step < len(flashes) and of_frame[k + step] == of_frame[k]
+                }
+                nodes = {k: g for k, g in track.items() if k not in run} | moved
+                other, found = _sequence(
+                    [_Node(k, flashes[k][1], nodes[k]) for k in sorted(nodes)], flashes, r, width
+                )
+                kept = sum(k in found for k in moved)
+                if 2 * kept >= len(run) and score - other < SHIFT_SCORE:
+                    out |= run
+    return out
+
+
+def _on_disc(moving: np.ndarray, found: Sequence[_Glint], r: float) -> list[bool]:
+    """For each glint, if it is on a large disc of moving light: a ball image in flight. No ball
+    detector is necessary. Between two ball images that overlap by a small part, a narrow bright
+    line is on the two discs. The club gives no light as wide as a ball."""
+    if not found:
+        return []
+    s = 4  # a smaller image is sufficient for a disc
+    height, width = (n // s for n in moving.shape)
+    small = cv2.resize(moving, (width, height), interpolation=cv2.INTER_AREA)
+    light = cv2.copyMakeBorder(
+        (small >= GLINT_GREY).astype(np.uint8), 1, 1, 1, 1, cv2.BORDER_CONSTANT
+    )
+    radius = DISC_RADII * r / s
+    centres = cv2.distanceTransform(light, cv2.DIST_L2, 5) >= radius
+    if not centres.any():
+        return [False] * len(found)
+    near = cv2.distanceTransform((~centres).astype(np.uint8), cv2.DIST_L2, 5) <= radius
+    return [
+        bool(near[min(int(g.y) // s, height - 1) + 1, min(int(g.x) // s, width - 1) + 1])
+        for g in found
+    ]
+
+
+def _forward(heads: Sequence[ClubHead]) -> list[ClubHead]:
+    """The heads without those that go backward along the path (+x): the sequence with the
+    largest sum of the confidences in which each head is farther than the head before it."""
+    best: list[tuple[float, int]] = []
+    for j, h in enumerate(heads):
+        before = [(best[i][0], i) for i in range(j) if heads[i].x < h.x]
+        total, i = max(before, default=(0.0, -1))
+        best.append((total + h.confidence, i))
+    out: list[ClubHead] = []
+    j = max(range(len(best)), key=lambda q: best[q][0], default=-1)
+    while j >= 0:
+        out.append(heads[j])
+        j = best[j][1]
+    return out[::-1]
 
 
 def _club_track(
@@ -613,9 +707,8 @@ def find_club_heads(
         return ()
     if len({f.image.shape for f in frames}) != 1:
         return ()
-    lights = [
-        glint_image(f.image, m, r) for f, m in zip(frames, moving_light(frames, r), strict=True)
-    ]
+    moving = moving_light(frames, r)
+    lights = [glint_image(f.image, m, r) for f, m in zip(frames, moving, strict=True)]
     found = [glints(light, r) for light in lights]
     height, width = frames[0].image.shape
     stamps = sorted(
@@ -629,8 +722,11 @@ def find_club_heads(
 
     def track(candidates: Sequence[Sequence[_Glint]]) -> dict[int, _Glint]:
         on_ball = [
-            [any(math.hypot(g.x - x, g.y - y) < br for x, y, br in of) for g in gs]
-            for gs, of in zip(candidates, circles, strict=True)
+            [
+                disc or any(math.hypot(g.x - x, g.y - y) < br for x, y, br in of)
+                for g, disc in zip(gs, _on_disc(m, gs, r), strict=True)
+            ]
+            for m, gs, of in zip(moving, candidates, circles, strict=True)
         ]
         return _club_track(candidates, on_ball, flashes, r, width)
 
@@ -638,6 +734,7 @@ def find_club_heads(
     face = track([f for _, f in found])
     if shaft and face:
         shaft, face = _one_club(shaft, face, times, r)
+    doubt = {flashes[k][0] for t in (shaft, face) for k in _uncertain(t, flashes, r, width)}
     heels = {k: g.low for k, g in _heels(shaft, times, r).items()}
     face_fill = _fill({k: (g.x, g.y) for k, g in face.items()}, flashes, lights, r)
     heel_fill = _fill(heels, flashes, lights, r)
@@ -650,6 +747,7 @@ def find_club_heads(
         if heel is not None:
             parts["heel"] = heel
         confidence = CONFIDENCE_SEEN
+        certain = i not in doubt
         half = 0.5 * r
         if edge is not None:
             parts["face"] = (edge.x, edge.y)
@@ -673,6 +771,7 @@ def find_club_heads(
             if place is None:
                 continue
             confidence = CONFIDENCE_TRACK
+            certain = not doubt  # its place comes from the images of other frames too
             box = [place[0] - half, place[1] - half, place[0] + half, place[1] + half]
         x, y = 0.5 * (box[0] + box[2]), 0.5 * (box[1] + box[3])
         if not (0.0 <= x <= width - 1 and 0.0 <= y <= height - 1):
@@ -691,11 +790,12 @@ def find_club_heads(
                 x,
                 y,
                 (box[0], box[1], box[2], box[3]),
-                confidence,
+                confidence if certain else min(confidence, CONFIDENCE_SHIFT),
                 parts,
+                certain,
             )
         )
-    return tuple(heads)
+    return tuple(_forward(heads))
 
 
 # ---------------------------------------------------------------- the record

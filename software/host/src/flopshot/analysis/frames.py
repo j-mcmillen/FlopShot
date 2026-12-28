@@ -122,12 +122,13 @@ def club_frames(record: ShotRecord, camera: Camera) -> list[FrameRecord]:
 def lit_frames(record: ShotRecord, camera: Camera) -> list[FrameRecord]:
     """The usable frames with a flash of any type, in the sequence of the time, for a comparison
     of the frames with each other (issue #514). Empty if the flash lists are possibly wrong: the
-    relation of the frames and the flashes is a guess (``delay_source`` ``"assumed"``), or it is
-    not confirmed by the light and the light disagrees. A dark frame is left out."""
+    relation of the frames and the flashes is a guess (``delay_source`` ``"assumed"``), the light
+    of a frame disagrees with its flashes, or the light was not compared with them (null). A dark
+    frame is left out."""
     cam = _camera(record, camera)
     if cam is None or cam.stream is None or cam.stream.delay_source not in ("light", "session"):
         return []
-    if cam.stream.delay_source != "light" and cam.stream.light_disagrees:
+    if cam.stream.light_disagrees != 0:
         return []
     return [f for f in _good(cam) if (f.ball_flashes or f.club_flashes) and f.light is not False]
 
