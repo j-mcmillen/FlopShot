@@ -393,7 +393,7 @@ Put the unit on the ground, 0.5 m to 0.7 m from the ball, with its front to the 
 
 1. With the USB-C power supply disconnected, move the shunt from J10 pins 1-2 (SAFE) to pins 2-3 ([headers and links](../hardware/docs/hardware-design.md#5-headers-and-links)).
 2. Connect the USB-C power supply. Look at the lamp IR ON, not at the emitters.
-3. Start the app with the command of step 7.5 and the option `--camera-mode trigger`. Without this option the controller gives no watch flashes ([options](../software/host/README.md#options)). The tee watcher and the session calibration need them.
+3. Start the app with the command of step 7.5 and the option `--camera-mode trigger`. Without this option the controller gives no watch flashes ([options](../software/host/README.md#options)). The tee watcher needs them. The session calibration needs the app without this option (step 10.6).
 4. Select the club and the ball type. Without a club, a shot has no spin, and the app does not send it.
 5. Open the practice range of OpenGolfSim. Use a session in OpenGolfSim mode and push Connect as in step 9.2: the output is off at each start of the app.
 
@@ -424,9 +424,13 @@ A new session starts with the tee watcher off. Thus do this step in each session
 
 Do the [sequence for the user](../software/docs/calibration-fixture-spec.md#17-sequence-for-the-user) with the calibration fixture in the position of the tee. Select "Calibration..." in the menu "Tools" and use the tab "Session calibration". Before you put the fixture on the mat, push "Lock ball gate (fixture on mat)" ([section 14.6](../software/docs/calibration-fixture-spec.md#146-is-a-fixture-in-the-image)). Move, point or remove the fixture only when the strobe is not armed.
 
-Arm the strobe with R first, then push "Run session calibration". Step 4 of the sequence gives the opposite order, but the app uses the watch flashes of the last 3 s. The calibration flashes do not exist at this time ([shot record format, section 6.5](../software/docs/shot-record-format.md#65-calibration-records)).
+The session calibration operates only with the cameras in stream mode (the default) and with firmware 0.8.0 or later. If the app runs with `--camera-mode trigger`, end the session, close the app and start it with the command of step 7.5 without this option. Then continue the same session.
 
-**Result:** the status is `ok` or `warning`, and the distance is between 0.5 m and 0.7 m. After you remove the fixture and arm again, the calibration state ends.\
+Switch the tee watch on and arm the strobe with R, then push "Run session calibration". The controller gives 8 calibration frames with calibration flashes (approximately 2 s). The app uses the brightest picture of each camera for each of them. Each camera needs 4 good pictures or more; a message tells the numbers when there are fewer than 8.
+
+Push Esc. Remove the fixture, then push "Leave calibration state". The ball gate stays closed until you do this. To use the tee watcher with the watch flashes again, start the app with `--camera-mode trigger` and continue the session.
+
+**Result:** the status is `ok` or `warning`, and the distance is between 0.5 m and 0.7 m. The calibration state ends when you push "Leave calibration state".\
 **Status:** **not measured**.
 
 ### 10.7 Hit the ball

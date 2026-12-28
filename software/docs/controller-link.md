@@ -920,7 +920,7 @@ Firmware 0.4.0 to 0.6.1 does not have the form. It refuses the text and does not
 
 ## 11. Protocol version 6
 
-**Status: implemented in firmware 0.8.0, not run on hardware.** Issue #132 is the source. The owner made the decisions on 24 December 2026. The host tests of the pure functions pass.
+**Status: implemented in firmware 0.8.0. A bench trial with the real cameras in stream mode ran the command on 28 December 2026 (firmware 0.13.0, issue #527); the full bench test did not run.** Issue #132 is the source. The owner made the decisions on 24 December 2026. The host tests of the pure functions pass.
 
 The session calibration of the app needs pictures of a fixture on the mat. The watch flashes and the flashes of a shot give too little light in one exposure, or need a trigger that starts a shot. Version 6 adds a command for calibration frames: camera triggers with a sequence of calibration flashes each. One longer flash is not possible: the flash limiter of the board stops each flash after 40 us to 52 us, and the firmware limit of 40 us does not change.
 
@@ -1086,8 +1086,8 @@ Firmware 0.7.0 and earlier (`proto` 5 or less) does not have the command. It giv
 
 ### 11.6 Items that are open
 
-- Nobody ran the calibration frames on a board. The firmware README has the bench test (section "Bench test of protocol version 6").
-- The light that the fixture needs is not known. The default pattern (8 flashes of 40 us, 1500 us apart) is a first value.
+- The bench trial of issue #527 ran `calframes 8` with the cameras in stream mode: 64 flashes with `camera_sync delay`, no flash with `strobe` ([calibration fixture specification](calibration-fixture-spec.md), section 14.6). The full bench test did not run. The firmware README has the bench test (section "Bench test of protocol version 6").
+- The light that the fixture needs is not known: the trial did not use the fixture. The default pattern (8 flashes of 40 us, 1500 us apart) is a first value.
 - Nobody measured the shortest time that a camera needs between two triggers. The firmware gives one watch period or more around a command. The bench test measures the times between the camera triggers before and after a command: the cameras must give a frame for each trigger.
 - The time of frame 0 after the start record (5 ms), the 255 ms between the frames, the limit for a late frame (62500 us) and the longest wait before a sequence (5000 us) are first values. Nobody measured the jitter of the shutter signals.
 - No host test compiles `strobe.c` and `shot.c`: they need ESP-IDF. The host tests examine the decisions (`strobe_check_cal_flash()`, `cal_check_request()`), the schedule and the records.
@@ -1272,7 +1272,7 @@ With `camera_sync` `delay`, the firmware does not wait for the shutter signals. 
 - `camera_sync` `strobe`: no change. The flag is for the ball flashes only.
 - The app does not fail the check `flashes_in_exposure` for `null` with `camera_sync` `delay`. The text of the check tells that the app did not examine it. Before version 8, the firmware sent `false` for most of these shots, and each of them failed a necessary check. The triage report shows the step "exposure" as not known.
 - This also applies with `club_flash_count` 0, to the shots of the microphone and of `trig`, and to the calibration frames.
-- **A lost warning:** the session calibration of the app warns when the flag of a `calframe` record is `false` (flashes outside the exposure). With `camera_sync` `delay`, this warning never comes now. A real fault of cameras in the trigger mode with `delay` also does not fail the check any more.
+- The session calibration of the app always uses `camera_sync` `delay` (issue #527). Thus it does not use this flag: it examines the light in the pictures. A real fault of cameras in the trigger mode with `delay` does not fail the check any more.
 
 This is a decision of the build agent. The owner has not confirmed it.
 

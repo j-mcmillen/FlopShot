@@ -76,6 +76,7 @@ A new item goes into this page when an issue or a pull request tells that a valu
 | --- | --- | --- | --- |
 | [ ] | Camera calibration of each camera with the real board. | The first real calibration. All speeds and angles in metres need it. | #119, #476 |
 | [ ] | Session calibration with the fixture, with the sequence that the app gives. | If the app sequence and the documents agree. | #119, #79, #474 |
+| [ ] | The same session calibration, app in stream mode (the default), firmware 0.13.0. Write down the numbers of good pictures, the levels in `calibration.json` and the largest pixel of the pictures. After it, read `camera_sync`: it must have its old value. | If the brightest stream frame of each flash sequence is a good picture of the real fixture: not too dark, not too bright, and the solver finds the 4 balls. | #527 |
 | [ ] | Scale and position check with the fixture. | The error of a known distance. | #120 |
 | [ ] | Calibration frames: look at the noise of the calibration pictures. | The calibration code has the same noise fault as the detector had (found in pull request 521). | #119 |
 

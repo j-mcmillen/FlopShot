@@ -38,6 +38,12 @@ Rules:
 - The app waits longer for the answer to a command that does not arm and does not stop the strobe (1.7 s for most of these commands, before 0.5 s), because the firmware can answer late during a slow missed-shot dump. For `stop` and the arm commands (`ready`) the app still waits 0.5 s, so that a lost `stop` goes again fast. Thus during a slow dump the app can send a second `stop`, or tell that the controller did not confirm the arm: then push R again. The time to find a controller that does not answer did not change (#429).
 - The result of the analysis has the difference between the microphone and the images (`times.mic_difference_us` of `analysis.json`) when a session calibration applies. Before, the value was always `null`. The microphone does not change the other values of the result (#335).
 - The simulated controller gives the same answers to the commands as the firmware (#429).
+- The session calibration operates with the cameras in stream mode (the default). For each of the 8 calibration frames, the app takes the brightest frame of each camera; each camera needs 4 good pictures or more. The app sets `camera_sync` to `delay` for the frames and sets it back after them. After the removal of the fixture, push "Leave calibration state": in stream mode the state does not end by itself (#527).
+
+### Removed
+
+- The session calibration does not operate with the cameras in trigger mode, and it needs firmware 0.8.0 or later. The app tells it. Before, it used the watch flashes with older firmware (#527).
+- The option `--play-calibration` of `flopshot` and `flopshot-record` (#527).
 
 ## [0.1.0] - not released yet
 
