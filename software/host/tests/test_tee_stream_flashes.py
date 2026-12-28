@@ -146,6 +146,13 @@ def test_the_search_starts_at_the_expected_place(monkeypatch: pytest.MonkeyPatch
     assert lit_frame(frames, 1, 6 * 8_290_000) == 6 and len(measured) == 3
 
 
+def test_the_brightest_frame_near_the_expected_place_counts() -> None:
+    """Room light with a ripple: a weak false light nearer to the expected place than the flash."""
+    frames = _frames([20, 20, 20, 20, 22, 20, 26, 20, 20])
+    assert lit_frame(frames, 1, round(4.8 * 8_290_000)) == 6
+    assert lit_frame(frames, 1) == 6
+
+
 # ====================================================================== the arm
 
 
@@ -202,6 +209,30 @@ def test_the_gate_stays_open_without_watch_flashes(tmp_path: Path) -> None:
     t.state(gate="open", watch=False)
     t.run(5.0)
     assert "ball absent" not in t.sent() and t.core.tee.gate == "open"
+
+
+def test_old_windows_are_not_used(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The core stands still for 3.2 s: the windows older than 2 s do not go to the detector."""
+    t = StreamRig(tmp_path)
+    t.scene.remove()
+    t.watch_on()
+    t.run(1.0)
+    tee, ages = t.core.tee, []
+    feed = tee._feed
+
+    def keep(items: list[Any], run_id: int | None) -> None:
+        ages.extend((t.now_us * 1000 - it.start_ns) / S for it in items)
+        feed(items, run_id)
+
+    monkeypatch.setattr(tee, "_feed", keep)
+    frames = t.core.frames
+    monkeypatch.setattr(frames, "expire", lambda now: [])  # the frames stay in the ring
+    with monkeypatch.context() as stall:
+        stall.setattr(t, "tick", lambda *_: None)
+        stall.setattr(tee, "collect", lambda: None)
+        t.run(3.2)
+    t.tick(t.now_us / 1e6)
+    assert ages and 1.5 < max(ages) < 2.2  # the age is that of the end of the window (0.1 s later)
 
 
 # ====================================================================== the health check
