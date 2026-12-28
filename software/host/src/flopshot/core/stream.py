@@ -21,7 +21,8 @@ exposure and which flashes are in it. Pure code: no threads, no clock, no ring.
    with their flash lists (``StreamInfo.lit_without_flash``, ``flash_without_light``).
 
 If the record has no usable shutter edges, the frames are selected by their arrival time only
-and no frame gets a flash list (``Shutter`` None): the app does not guess.
+and no frame gets a flash list (``Shutter`` None): the app does not guess. The period of the
+arrival times then tells how many frames are missing (``missing_by_arrival``).
 """
 
 from __future__ import annotations
@@ -71,6 +72,8 @@ LIT_RUN = 10
 #: The first baseline uses groups of this many more frames than the longest group of lit frames: a
 #: dark frame stays in each group, also if some frames are lost.
 DARK_FRAMES = 4
+#: The fewest frames that give the period of the camera without its shutter edges.
+PERIOD_FRAMES = 6
 #: The mean level uses each 8th pixel of each 8th row.
 LEVEL_STEP = 8
 
@@ -297,6 +300,52 @@ def mean_level(payload: Payload) -> float | None:
     return None if small is None else float(small.mean())
 
 
+def _places(times_us: Sequence[float], p: float) -> tuple[float, list[int]]:
+    """The place of each arrival (increasing) in the grid of the period ``p``, and the phase."""
+    # The delay modulo the period. The jitter only makes a frame later: the best phase is the
+    # one after which all the frames come soonest.
+    phase = min(
+        (r % p for r in times_us),
+        key=lambda c: sum((r - c + ARRIVAL_TOLERANCE_US) % p for r in times_us),
+    )
+    index = [math.floor((r - phase + ARRIVAL_TOLERANCE_US) / p) for r in times_us]
+    # Two frames of one period: the first one came late, so it belongs to an earlier exposure.
+    for i in range(len(index) - 2, -1, -1):
+        index[i] = min(index[i], index[i + 1] - 1)
+    return phase, index
+
+
+def arrival_period_us(arrivals_us: Sequence[float]) -> float | None:
+    """The period of the camera from the arrival times only, or None (``PERIOD_FRAMES``).
+
+    A time between two frames is one period with a jitter, or some periods if frames are lost.
+    The jitter makes one time longer and the next one shorter. The lower part of the times gives
+    a first value; then the periods between the first and the last frame are counted.
+    """
+    if len(arrivals_us) < PERIOD_FRAMES:
+        return None
+    steps = [b - a for a, b in zip(arrivals_us, arrivals_us[1:], strict=False)]
+    period = float(np.percentile(steps, 35))
+    for _ in range(3):
+        if not PERIOD_US[0] <= period <= PERIOD_US[1]:
+            return None
+        period = sum(steps) / sum(max(1, round(s / period)) for s in steps)
+    return period
+
+
+def missing_by_arrival(arrivals_us: Sequence[float], start_us: float, end_us: float) -> int | None:
+    """The frames that are missing from ``start_us`` to ``end_us`` (arrival times), without the
+    shutter times: the empty places of the grid of the period. None if the period is not known.
+    A frame less than one period from an end of the window is not counted."""
+    period = arrival_period_us(arrivals_us)
+    if period is None:
+        return None
+    phase, index = _places(arrivals_us, period)
+    first = math.ceil((start_us - phase) / period)
+    last = math.floor((end_us - phase) / period) - 1
+    return len(set(range(first, last + 1)).difference(index))
+
+
 @dataclass(frozen=True, slots=True)
 class Match:
     """The exposure number of each frame, and the delay from the opening to the arrival."""
@@ -326,16 +375,7 @@ def match_frames(
         return None
     p = shutter.period_us
     rel = [t - shutter.first_open_us for t in arrivals_us]
-    # The delay modulo the period. The jitter only makes a frame later: the best phase is the
-    # one after which all the frames come soonest.
-    phase = min(
-        (r % p for r in rel),
-        key=lambda c: sum((r - c + ARRIVAL_TOLERANCE_US) % p for r in rel),
-    )
-    index = [math.floor((r - phase + ARRIVAL_TOLERANCE_US) / p) for r in rel]
-    # Two frames of one period: the first one came late, so it belongs to an earlier exposure.
-    for i in range(len(index) - 2, -1, -1):
-        index[i] = min(index[i], index[i + 1] - 1)
+    phase, index = _places(rel, p)
     low = math.ceil((shutter.exposure_us - CLOCK_TOLERANCE_US - phase) / p)
     high = math.floor((delay_max_us - phase) / p)
     if high < low:
@@ -514,7 +554,12 @@ def stream_frames(
         _set_light(items, range(len(items)), LIT_RUN)
         kept = [i for i, t in zip(items, arrivals_us, strict=True) if start <= t - delay <= end]
         info.frames_lit = _frames_lit(kept)
-        return StreamResult(info, kept, None if kept else NO_FRAMES)
+        info.frames_missing = missing_by_arrival(arrivals_us, start + delay, end + delay)
+        problem = None if kept else NO_FRAMES
+        if kept and info.frames_missing:
+            total = len(kept) + info.frames_missing
+            problem = f"{info.frames_missing} of {total} frames of the window are missing"
+        return StreamResult(info, kept, problem)
 
     info.shutter_source = "edges"
     info.first_open_us = round(shutter.first_open_us)

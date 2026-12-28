@@ -366,6 +366,38 @@ def test_the_frames_stay_without_edges(tmp_path: Path) -> None:
     assert next(x for x in r.checks["results"] if x["name"] == "frame_a")["pass"]
 
 
+@pytest.mark.parametrize("lost", [0, 1, 8])
+def test_the_missing_frames_are_counted_without_edges(tmp_path: Path, lost: int) -> None:
+    """Issue #532: the records of the first trials had 17 of 25 frames and ``null``."""
+    rig = stream_rig(tmp_path)
+    lines = club_lines(rig)
+    head = shot_head(lines)
+    for c in ("a", "b"):
+        head[f"shutter_{c}"].update(edges=0, edge_us=[], edge_level=[], open_us=None)
+    k0 = SHUTTERS.exposure_at("a", head["radar_us"] - 20_000)
+    assert k0 is not None
+    gone = {("a", k0 + d) for d in (0, 1, 3, 6, 8, 10, 13, 15)[:lost]}
+    r, _ = play(rig, [dumps_record(head), *lines[1:]], lost=gone)
+    a, b = r.cameras["a"], r.cameras["b"]
+    assert a.stream.shutter_source == "none" and a.stream.frames_missing == lost
+    assert (b.stream.frames_missing, b.status) == (0, "ok")
+    assert a.status == ("partial" if lost else "ok")
+    if lost:
+        assert a.error == f"{lost} of {len(a.frames) + lost} frames of the window are missing"
+
+
+def test_the_period_of_the_arrivals_with_jitter_and_lost_frames() -> None:
+    rng = np.random.default_rng(532)
+    for _ in range(200):
+        due = np.arange(37) * 8000.0
+        lost = rng.random(37) < 0.3
+        times = np.sort(due[~lost] + rng.exponential(700.0, int((~lost).sum())))
+        period = st.arrival_period_us(list(times))
+        assert period == pytest.approx(8000.0, rel=0.05)
+    assert st.arrival_period_us([0.0, 8000.0, 16_000.0]) is None
+    assert st.missing_by_arrival([], 0, 200_000) is None
+
+
 # ---------------------------------------------------------------- frame and exposure
 
 
