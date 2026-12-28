@@ -52,7 +52,7 @@ Each assumption has a number (A1, A2, ...). Section 15 lists them.
 | - | 25 December 2026 | Issue #327, without a new revision number: detector 1.10.0, the ball images in the light of the club head (section 7.3, step 13); analysis version 0.12.0. Issues #319 and #318: the measurement of the circles of step 5 without a refinement (step 7, no change), and the rule for a very bright ball at rest beside a saturated mat (step 6a). |
 | - | 26 December 2026 | Issue #335, without a new revision number: `record_input` gives `sound_delay_us` from the distance of the session calibration, and the result reports `mic_difference_us` with it (sections 6.4, 8.4, 8.6 and 12.5; open item 22 of section 14); analysis version 0.13.0. The new setting `mic_hint` (off, decision of the owner) decides if the microphone time is also evidence (section 8.4, "The microphone hint"); settings version 0.11.0. |
 | - | 27 December 2026 | Issue #512, without a new revision number: the frames of a stream window (section 6.3, "Stream window"); analysis version 0.14.0. A record with one frame for each camera trigger gives the same result as before. |
-| - | 27 December 2026 | Issue #513, without a new revision number: detector 1.11.0 accepts a real ball whose noise estimate is too small (section 7.3, "A noise estimate that is too small" in step 6a, and step 7; open item 6 of section 14); analysis version 0.15.0. |
+| - | 27 December 2026 | Issue #513, without a new revision number: detector 1.11.0 accepts a real ball whose noise estimate is too small (section 7.3, "A noise estimate that is too small" in step 6a, and step 7; open item 6 of section 14). Detector 1.11.1 refuses a refined circle whose centre uncertainty is more than its radius (section 7.3, "A circle that the pixels do not define" in step 6a). Analysis version 0.15.0. |
 
 Two reviewers examine this document.
 
@@ -517,18 +517,18 @@ The ball finder of the capture checks (`flopshot.core.ballfind`) uses the backgr
 
    **Step 12 does not use the rule.** A chain of 5 to 8 spheres can fit a smooth long object. With the rule in step 12 the fit ratio of a chain on a trouser leg was 1.7 to 3.2 (limit 3.5; 6.5 to 12 with the estimate): 5 to 6 false balls in the 357 real frames with a brightness of 1.25, 1.35 and 1.5 times, and none with the unchanged brightness (the review of pull request #521). Without the rule in step 12, one real ball image less is found. Thus ball images that overlap in a compressed frame are usually not found by step 12 (`tests/test_analysis_detect_compressed.py`).
 
-   Measured on 357 real frames (one room, one pair of cameras; a reading by eye of 284 ball images, not a measurement): 1.10.0 finds 78 images, 1.11.0 finds 178. Of the balls at rest with a known number of flashes: 25 → 26 of 26 with 1 flash and 2 → 19 of 22 with 2 flashes or more. No false ball, also in the 104 frames without a hit. The same frames with a change (the brightness multiplied, then JPEG with the quality 90; the brightness is calculated, not made with the camera):
+   Measured on 357 real frames (one room, one pair of cameras; a reading by eye of 284 ball images, not a measurement): 1.10.0 finds 78 images, 1.11.0 and 1.11.1 find 178. Of the balls at rest with a known number of flashes: 25 → 26 of 26 with 1 flash and 2 → 19 of 22 with 2 flashes or more. No false ball, also in the 104 frames without a hit. The same frames with a change (the brightness multiplied, then JPEG with the quality 90; the brightness is calculated, not made with the camera). The numbers are those of 1.11.1; 1.11.0 finds the same number of images in each row, and its different false balls are in parentheses:
 
    | Change | Found of 284 | False |
    | --- | --- | --- |
-   | brightness × 0.7 / 0.85 / 1.0 | 184 / 189 / 179 | 0 / 0 / 1 |
+   | brightness × 0.7 / 0.85 / 1.0 | 184 / 189 / 179 | 0 / 0 / 0 (1.11.0: 0 / 0 / 1) |
    | brightness × 1.1 / 1.2 / 1.25 | 167 / 175 / 178 | 0 / 0 / 0 |
    | brightness × 1.3 / 1.35 / 1.5 | 186 / 181 / 158 | 0 / 0 / 0 |
    | JPEG with the quality 75 / 60 | 180 / 178 | 0 / 0 |
    | a shift of 3 px and 5 px / a small blur | 180 / 166 | 0 / 0 |
-   | added noise of 0.3 / 0.5 grey levels | 180 / 97 (1.10.0: 75 / 90) | 1 / 1 (1.10.0: the same two) |
+   | added noise of 0.3 / 0.5 grey levels | 180 / 97 (1.10.0: 75 / 90) | 0 / 1 (1.10.0 and 1.11.0: 1 / 1) |
 
-   The false ball with the brightness × 1.0 is a circle on the mat at the lower edge of the frame, from step 10. The estimate there is 0.494, thus the new switch accepts it. The pixels do not define this circle: its uncertainty is 591 px (the largest uncertainty of a real ball in these runs is 0.083 × `r`). The false ball with the noise 0.3 is of the same type (357 px, the noise is not replaced). A gate that refuses an uncertainty of more than 1 × `r` removes both; it is not in 1.11.0. The false ball with the noise 0.5 is on a metal bar with holes behind the player, and the noise is not replaced.
+   **A circle that the pixels do not define (added by version 1.11.1, issue #513; `REFINED_SIGMA_MAX_FRACTION`).** 1.11.0 gave a false ball with the brightness × 1.0: a circle on the mat at the lower edge of the frame, from step 10. The estimate there is 0.494, thus the switch accepts it. The pixels do not define this circle: its uncertainty is 591 px (the largest uncertainty of a real ball in these runs is 0.083 × `r`). The false ball with the noise 0.3 was of the same type (357 px, the noise is not replaced; 1.10.0 also gave it). The rule: a refined circle whose `centre_sigma_px` of step 7 (with the part of the cut, before the part of step 10) is more than 1 × `r` is not used. The detector then continues as for a refinement that another gate refuses; a circle that the frame cuts gives no observation. The rule applies in steps 6a, 10 and 11, also if the noise is not replaced: such an uncertainty has the same meaning for each noise, and no real ball is near the limit. Step 13 has its own smaller limit (`CLUB_LIGHT_FIT_SIGMA_MAX`). The false ball with the noise 0.5 stays: it is on a metal bar with holes behind the player, its uncertainty is 1.45 px, and the noise is not replaced.
 
    On synthetic frames, which have no compression, the result does not change: 0 of 212 frames are different (`tests/bench_detect_compare.py`, `hash` and `same` with the same version text; Vision 4 `ci` and the core set).
 
@@ -539,6 +539,7 @@ The ball finder of the capture checks (`flopshot.core.ballfind`) uses the backgr
    - The circle of step 5 keeps an uncertainty that is too small (an old weakness, not changed): on 400 of these synthetic images its error is more than 2 times the uncertainty for 6.3 % (1.10.0) and 4.4 % (1.11.0) of the circles. On the real frames the detector gives a circle of step 5 for 1 of 177 found images (numbers of the review; 0 of 178 with the corrected rule).
    - Objects that are not balls are accepted more frequently. Synthetic compressed objects, 60 frames of each type, 1.10.0 → the first version of the rule (numbers of the review): an ellipse 7 → 16 frames with a ball; a shallow dome with a refined circle 1 → 34; a flat plate with a gradient, refined, 4 → 13.
    - Step 10 uses the rule and can accept a circle on a smooth long object: 6 of 1000 random synthetic legs give a false ball (1.10.0: none of these 6; confidence 0.03 to 0.08). The real frames above show no such case.
+   - The gate of 1.11.1 removes only circles with a very large uncertainty. On synthetic mats with grains, compressed with the quality 90, the detector 1.11.0 gave a false ball in 21 of 900 images, all with an uncertainty of less than 0.4 × `r` (confidence 0.02 to 0.13): the gate does not remove them. The real frames above show no such case.
    - A camera mode with more noise in the image leaves the rule.
    - The rule does not find a moving ball in the light of the club, or a ball that is one region with a bright mat.
 
