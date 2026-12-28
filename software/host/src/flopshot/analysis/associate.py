@@ -88,6 +88,10 @@ _OVERLAP_GAP_PX = 2.0
 #: A moving image overlaps the ball at rest if the ball moved less than this number of ball
 #: radii since the launch (2: the two images touch; a little more for the gap of the regions).
 _REST_OVERLAP_RADII = 2.2
+#: The part of ``image_weight`` that a ball at rest loses if a frame after the launch shows an
+#: object at its place too (issue #515): it can be a different round object. A larger part makes a
+#: line better that takes the first image after the launch as the ball at rest.
+_STAYS_PART = 0.5
 #: The light of the ball at rest in two frames (``_same_ball_range``): the smallest part of the
 #: brightness that half a flash changes, to compare the two counts. Below it (an image that is
 #: almost fully saturated) the brightness does not tell a difference.
@@ -271,7 +275,8 @@ class _Image:
     w: np.ndarray
     #: The covariance of ``p`` (m^2).
     cov: np.ndarray
-    #: True if step 1 makes it a candidate for the ball at rest.
+    #: True if step 1 makes it a candidate for the ball at rest. An object that more than one
+    #: frame shows before the launch of a line is one too (``_Frame.views_before``).
     rest_candidate: bool
     #: True if it is a candidate for the ball at rest because of its brightness: it gets the
     #: light of more than one flash, or it is at the same place in more than one frame, thus it
@@ -316,8 +321,10 @@ def _images(
         cov = across * (s_c * s_c) + dd * (s_d * s_d)
         candidate, bright = rest[k]
         views = _views(b, lists)
+        # An object at the same place in two frames is never a moving image. If it is the ball at
+        # rest depends on the launch: it can also be a round object that stays after it.
         still = len(views) > 1
-        out.append(_Image(b, d[k], d[k] * dist, w, cov, candidate or still, bright or still, views))
+        out.append(_Image(b, d[k], d[k] * dist, w, cov, candidate, bright or still, views))
     return out
 
 
@@ -925,9 +932,19 @@ class _Frame:
         """The times (s) of the flashes of one saved frame."""
         return self.times_s[self.frame_of == frame]
 
-    def times_of(self, im: _Image) -> np.ndarray:
-        """The times (s) of the flashes of the frames that show ``im``."""
-        return self.times_s[np.isin(self.frame_of, [f for f, _ in im.views])]
+    def times_of(self, views: Sequence[tuple[int, BallObservation]]) -> np.ndarray:
+        """The times (s) of the flashes of the frames of ``views``."""
+        return self.times_s[np.isin(self.frame_of, [f for f, _ in views])]
+
+    def views_before(self, im: _Image, end_s: float) -> tuple[tuple[int, BallObservation], ...]:
+        """The views of ``im`` up to the launch: the frames whose first flash is at ``end_s`` or
+        before it, and always the first view. After the launch the ball is not at its place: an
+        object that a later frame shows there is a different one (issue #515)."""
+        if len(im.views) == 1:
+            return im.views
+        return im.views[:1] + tuple(
+            (f, o) for f, o in im.views[1:] if float(self.frame_times(f)[0]) <= end_s
+        )
 
     def exposed(self) -> np.ndarray:
         """For each flash: True if the camera exposed it."""
@@ -974,7 +991,11 @@ def _choose_rest(
     region). If the line passes it at the time of a flash (within 0.1 interval), it can be a
     moving image of that flash as well: it comes after the other observations, and the third
     value is True (``launch-at-flash``). Returns the image, the launch time (s) and that
-    value."""
+    value.
+
+    With flash lists, only the frames before the launch tell that an object is at rest. An object
+    that a frame after the launch shows too is not the ball: it comes after the others. It is not
+    left out: a round thing at the place of the ball (a tee) is one object with the ball."""
     times = frame.times_s
     first_tau = float(times[line.flashes[0]])
     gap = frame.min_interval_s
@@ -984,7 +1005,8 @@ def _choose_rest(
     touch = 2.0 * BALL_RADIUS_M / max(line.speed_mps, 1e-9)
     near_flash = 0.1 * gap if math.isfinite(gap) else 0.0
     r_first = frame.imgs[line.images[0]].obs.r
-    best: tuple[bool, bool, bool, float, _Image] | None = None
+    tol = 0.25 * BALL_RADIUS_M / max(line.speed_mps, 1e-9)
+    best: tuple[bool, bool, bool, bool, float, _Image] | None = None
     used = set(line.images)
     cand_idx = [k for k in range(len(frame.imgs)) if k not in used]
     if not cand_idx:
@@ -1006,27 +1028,30 @@ def _choose_rest(
         im = frame.imgs[k]
         if miss > settings.rest_line_radii * BALL_RADIUS_M:
             continue
-        lit = frame.times_of(im)
+        views = frame.views_before(im, tau + tol)
+        lit = frame.times_of(views)
         if not (len(lit) and float(lit[0]) - margin <= tau < first_tau):
             continue
         ratio = im.obs.r / r_first
         if not settings.rest_radius_ratio_min <= ratio <= settings.rest_radius_ratio_max:
             continue
         at_flash = False
-        if not (im.obs.merged or im.rest_candidate):
+        still = len(views) > 1
+        if not (im.obs.merged or im.rest_candidate or still):
             dt = lit - tau
             if np.any((dt > 0.25 * touch) & (dt < touch)):
                 continue
             # It fits as a moving image of that flash too: the ball at rest only after the
             # others, and the result is ``launch-at-flash``.
-            at_flash = bool(np.any(np.abs(dt) < near_flash))
-        # An object at the same place in two frames is at rest: it comes first.
-        key = (len(im.views) > 1, im.rest_candidate, not at_flash, tau, im)
-        if best is None or key[:4] > best[:4]:
+            at_flash = len(im.views) == 1 and bool(np.any(np.abs(dt) < near_flash))
+        # An object at the same place in two frames before the launch is at rest: it comes first.
+        gone = len(views) == len(im.views)
+        key = (gone, still, im.rest_candidate, not at_flash, tau, im)
+        if best is None or key[:5] > best[:5]:
             best = key
     if best is None:
         return None, None, False
-    return best[4], best[3], not best[2]
+    return best[5], best[4], not best[3]
 
 
 def _overlaps(x: float, y: float, r: float, o: BallObservation) -> bool:
@@ -1180,8 +1205,8 @@ def _rest_light(
     frame: _Frame, line: _Line, rest: _Image, launch: float, settings: AnalysisSettings
 ) -> tuple[float, bool]:
     """Step 5: the light of the ball at rest against the launch time, for each frame that shows
-    it (without flash lists: one frame). Returns the penalty, and True if a flash is at the limit
-    of the count of the flashes at rest.
+    it before the launch (without flash lists: one frame). Returns the penalty, and True if a
+    flash is at the limit of the count of the flashes at rest.
 
     The flashes that lit the circle of the ball at rest: the flashes before the launch, and for
     a merged region also the flashes of the moving images in it (within 2.2 radii). The launch
@@ -1192,16 +1217,18 @@ def _rest_light(
     tol = 0.25 * BALL_RADIUS_M / speed
     end = launch + _REST_OVERLAP_RADII * BALL_RADIUS_M / speed
     first_obs = _reference([frame.imgs[k].obs for k in line.images])
-    penalty = 0.0
+    views = frame.views_before(rest, launch + tol)
+    # A frame after the launch shows an object at the place of the ball at rest: possible (a tee),
+    # but weaker evidence for the ball at rest. One time, not for each flash.
+    penalty = _STAYS_PART * settings.image_weight if len(views) < len(rest.views) else 0.0
     count_open = False
     known: tuple[BallObservation, int] | None = None
-    for i, (saved, obs) in enumerate(rest.views):
+    for i, (saved, obs) in enumerate(views):
         index = np.flatnonzero(frame.frame_of == saved)
         times = frame.times_s[index]
-        if i + 1 < len(rest.views):
-            # A later frame shows the ball at the same place: all these flashes are at rest, and
-            # the light has no question. A launch before them does not agree.
-            penalty += settings.rest_count_penalty * int(np.sum(times > launch + tol))
+        if i + 1 < len(views):
+            # A later frame before the launch shows the ball at the same place: all these flashes
+            # are at rest, and the light has no question.
             if not obs.merged:
                 known = obs, len(index)
             continue
@@ -1236,7 +1263,7 @@ def _rest_light(
     if frame.flash_frame is not None:
         # A later frame with a flash before the launch shows the ball at rest too. If the
         # detector did not find it there, it is a missed image.
-        last = float(frame.frame_times(rest.views[-1][0])[-1])
+        last = float(frame.frame_times(views[-1][0])[-1])
         for saved in sorted(set(frame.frame_of.tolist()) - {_NOT_EXPOSED}):
             times = frame.frame_times(saved)
             if float(times[0]) > last and not rest.in_frame(saved):
@@ -1416,7 +1443,11 @@ def _single_hypotheses(frame: _Frame, settings: AnalysisSettings) -> list[_Camer
     it has the brightness of a moving image. With the session calibration its height above the
     mat must permit a ball at rest."""
     nf = len(frame.times_s)
-    rests = [im for im in frame.imgs if im.rest_candidate and _rest_place_ok(im, frame, settings)]
+    rests = [
+        im
+        for im in frame.imgs
+        if (im.rest_candidate or len(im.views) > 1) and _rest_place_ok(im, frame, settings)
+    ]
     plain = [im for im in frame.imgs if not im.bright]
     if (
         not rests
@@ -1455,27 +1486,31 @@ def _single_hypotheses(frame: _Frame, settings: AnalysisSettings) -> list[_Camer
             if rest.obs.merged and not (rest.shares_frame(im) and _touches(rest.obs, im.obs)):
                 lit_min = 2
             clean = not (rest.obs.merged or im.obs.merged) and im.obs.brightness > 0
-            seen = [f for f, _ in rest.views]
             for j in range(1, nf):
                 if not im.in_frame(int(frame.frame_of[j])):
                     continue
                 before = frame.frame_of[:j]
+                # Only the frames with a flash before this image can show the ball at rest.
+                views = frame.views_before(rest, float(frame.times_s[j - 1]))
+                seen = [f for f, _ in views]
                 # The flashes before this image in the first frame of the ball at rest.
                 if int(np.sum(before == seen[0])) < min(
                     lit_min, int(np.sum(frame.frame_of == seen[0]))
                 ):
                     continue
                 score = base
-                for i, (saved, obs) in enumerate(rest.views if clean else ()):
+                if len(views) < len(rest.views):  # as in ``_rest_light``
+                    score += _STAYS_PART * settings.image_weight
+                for i, (saved, obs) in enumerate(views if clean else ()):
                     count = obs.brightness / im.obs.brightness
                     n_lit = int(np.sum(before == saved))
                     if count <= 0.0 or obs.merged:
                         continue
-                    if i + 1 < len(rest.views):  # all its flashes are at rest
+                    if i + 1 < len(views):  # all its flashes are at rest
                         diff = float(np.sum(frame.frame_of == saved)) - n_lit
-                    elif i and not rest.views[i - 1][1].merged:
-                        n_known = int(np.sum(frame.frame_of == rest.views[i - 1][0]))
-                        lo, hi = _same_ball_range(obs, rest.views[i - 1][1], n_known)
+                    elif i and not views[i - 1][1].merged:
+                        n_known = int(np.sum(frame.frame_of == views[i - 1][0]))
+                        lo, hi = _same_ball_range(obs, views[i - 1][1], n_known)
                         diff = max(lo - n_lit, n_lit - hi, 0.0)
                     elif obs.saturated_fraction > settings.rest_saturated_limit:
                         diff = max(count - 0.5 - n_lit, 0.0)

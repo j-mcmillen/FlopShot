@@ -85,6 +85,7 @@ from flopshot.analysis.detect import ClassicDetector, DetectContext, Detector
 from flopshot.analysis.fit import fit, nominal_r_unit_fixture
 from flopshot.analysis.frames import (
     ball_record,
+    flashes_of_frames,
     flashes_without_frame,
     frame_flash_counts,
     frame_image,
@@ -412,19 +413,29 @@ def _flash_frames(
     return out
 
 
-def _not_exposed(record: ShotRecord, cam: Camera) -> tuple[int, ...]:
-    return tuple(sorted(f.flash for f in flashes_without_frame(record, cam, "ball")))
+def _not_exposed(
+    record: ShotRecord, cam: Camera, lists: Mapping[int, tuple[int, ...]]
+) -> tuple[tuple[int, ...], tuple[int, ...]]:
+    """The numbers of the ball flashes that give no image in ``cam``: the flashes that are in no
+    saved frame, and the flashes of the frames that the detector could not examine (``lists``: the
+    flash lists of the frames that it could, ``_flash_frames``)."""
+    outside = {f.flash for f in flashes_without_frame(record, cam, "ball")}
+    unusable = flashes_of_frames(record, cam) - outside - {n for g in lists.values() for n in g}
+    return tuple(sorted(outside)), tuple(sorted(unusable))
 
 
 def _not_exposed_notes(
-    notes: dict[Camera, str], not_exposed: Mapping[Camera, tuple[int, ...]]
+    notes: dict[Camera, str],
+    not_exposed: Mapping[Camera, tuple[tuple[int, ...], tuple[int, ...]]],
 ) -> dict[Camera, str]:
-    """The note of each camera with ball flashes that are in none of its frames."""
+    """The notes of each camera with ball flashes that are in none of its frames, or in a frame
+    that is not usable (``_not_exposed``)."""
     out = dict(notes)
-    for cam, numbers in not_exposed.items():
-        if numbers:
-            text = f"No frame has ball flash {', '.join(str(n) for n in numbers)}."
-            out[cam] = f"{out[cam]} {text}" if out.get(cam) else text
+    for cam, lost in not_exposed.items():
+        for start, numbers in zip(("No frame has", "No usable frame has"), lost, strict=True):
+            if numbers:
+                text = f"{start} ball flash {', '.join(str(n) for n in numbers)}."
+                out[cam] = f"{out[cam]} {text}" if out.get(cam) else text
     return out
 
 
@@ -790,7 +801,9 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
     # The detections for the steps that need one flash list for the two cameras.
     joined = detections if record is None else join_ball_frames(record, detections)
     flash_frames = {} if record is None else _flash_frames(record, detections)
-    not_exposed = {} if record is None else {c: _not_exposed(record, c) for c in flash_frames}
+    not_exposed = (
+        {} if record is None else {c: _not_exposed(record, c, v) for c, v in flash_frames.items()}
+    )
 
     radar = _radar(inp)
     impact = impact_from_microphone(record, inp.sound_delay_us) if record is not None else None
@@ -815,7 +828,9 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         flash_frames=flash_frames,
     )
     association = _with_club_images(association, joined, flashes, settings, flash_frames)
-    association = replace(association, not_exposed=not_exposed)
+    association = replace(
+        association, not_exposed={c: tuple(sorted((*a, *b))) for c, (a, b) in not_exposed.items()}
+    )
     positions = position(association, camera_cal, session_cal, image_sizes=sizes, settings=settings)
     level = None if session_cal is None else session_cal.R_unit_fixture[:, 2]
     # Without a session calibration: the designed mounting of the unit from the pose of camera

@@ -11,6 +11,8 @@ This module is the one place that tells the steps which frame to use:
 - ``frame_flash_counts(record)``: the number of ball flashes of each frame.
 - ``flashes_without_frame(record, camera, kind)``: the flashes that the camera did not record,
   with the reason.
+- ``flashes_of_frames(record, camera)``: the ball flashes in the frames of the camera, also of a
+  frame that is not usable.
 - ``image_flashes(record, camera)``: the flash numbers that an image of each ball frame can have.
 - ``frame_image(frame, record_dir)``: the pixels of a frame.
 
@@ -158,6 +160,15 @@ def flashes_without_frame(
     if cam is None or cam.stream is None:
         return []
     return list(cam.stream.ball_outside if kind == "ball" else cam.stream.club_outside)
+
+
+def flashes_of_frames(record: ShotRecord, camera: Camera) -> set[int]:
+    """The numbers of the ball flashes in the frames of a stream window of ``camera``, also of a
+    frame that is missing or that has no usable image. Empty without a stream window."""
+    cam = _camera(record, camera)
+    if cam is None or cam.stream is None:
+        return set()
+    return {b.flash for f in cam.frames for b in f.ball_flashes}
 
 
 def image_flashes(record: ShotRecord, camera: Camera) -> dict[int, tuple[int, ...]] | None:
@@ -332,6 +343,7 @@ __all__ = [
     "ball_frames",
     "ball_record",
     "club_frames",
+    "flashes_of_frames",
     "flashes_without_frame",
     "frame_flash_counts",
     "frame_image",

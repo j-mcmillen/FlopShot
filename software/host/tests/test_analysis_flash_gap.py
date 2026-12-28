@@ -12,7 +12,7 @@ from typing import Any
 import associate_rig as rig
 import numpy as np
 import pytest
-from stream_split import split_record
+from stream_split import FlashPictures, StillBall, split_record
 
 from flopshot.analysis import analyse_record, record_input
 from flopshot.analysis import frames as fr
@@ -35,15 +35,17 @@ def cut(*sizes: int, lost: tuple[int, ...] = ()) -> list[tuple[int, ...]]:
     return [g for g in groups if g]
 
 
+#: The most flashes that fit in the exposure of the helper (7831 us) are 5.
 CASES: dict[str, tuple[list[tuple[int, ...]], list[tuple[int, ...]]]] = {
     "4+4": (cut(4, 4), cut(4, 4)),
-    "1+7": (cut(1, 7), cut(1, 7)),
-    "2+6": (cut(2, 6), cut(2, 6)),
+    "1+4+3": (cut(1, 4, 3), cut(1, 4, 3)),
+    "2+4+2": (cut(2, 4, 2), cut(2, 4, 2)),
     "3+4+1": (cut(3, 4, 1), cut(3, 4, 1)),
-    "different": (cut(1, 7), cut(5, 3)),
+    "1+5+2": (cut(1, 5, 2), cut(1, 5, 2)),
+    "different": (cut(1, 4, 3), cut(5, 3)),
     "missing-a": (cut(4, 4, lost=(3,)), cut(3, 4, 1)),
     "missing-b": (cut(3, 4, 1), cut(4, 4, lost=(4,))),
-    "missing-both": (cut(4, 4, lost=(4,)), cut(3, 5, lost=(4,))),
+    "missing-both": (cut(4, 4, lost=(4,)), cut(4, 4, lost=(4,))),
     "first-missing": (cut(4, 4, lost=(0,)), cut(3, 4, 1)),
     "first-missing-both": (cut(4, 4, lost=(0,)), cut(3, 4, 1, lost=(0,))),
     "last-missing": (cut(4, 4, lost=(7,)), cut(3, 4, 1)),
@@ -128,10 +130,10 @@ def test_the_ball_at_rest_has_the_light_of_its_own_frame() -> None:
     """Flash 0 and flash 1 are at rest, in two frames: the brightness in each frame is that of
     one flash, and the count is still 2."""
     shot = replace(SHOT, first_after_us=1500.0)  # no moving image overlaps the ball at rest
-    _, _, result, _ = run(shot, cut(1, 7), cut(1, 7))
+    _, _, result, _ = run(shot, cut(1, 4, 3), cut(1, 4, 3))
     assert len(result.at_rest["a"].obs.other_frames) == 1
     assert result.flashes_at_rest_range == (2, 2) and result.flashes_at_rest_independent
-    _, _, old, _ = run(shot, cut(1, 7), cut(1, 7), lists=False)
+    _, _, old, _ = run(shot, cut(1, 4, 3), cut(1, 4, 3), lists=False)
     assert old.flashes_at_rest == 1
 
 
@@ -158,6 +160,66 @@ def test_a_lost_flash_in_the_frame_of_the_ball_at_rest() -> None:
     assert (kind, wrong) == ("correct", []) and result.flashes_at_rest_range == (2, 2)
     _, _, both, _ = run(shot, a, a)  # the list of the flashes then does not have flash 1
     assert both.flashes_at_rest == 1
+
+
+def still(shot: rig.Shot, radii: float, light: float = 0.8) -> dict[str, list[Any]]:
+    """A round object that does not move, ``radii`` ball radii from the ball at rest along the
+    path (negative: behind it), with ``light`` of the light of a ball in a frame of 4 flashes."""
+    t, _, _, _ = rig.truth(shot)
+    first = next(f for f in t.flashes if not f.at_rest)
+    out = {}
+    for cam in ("a", "b"):
+        p, m = t.at_rest_images[cam], first.images[cam]
+        d = np.array([m.outline_x_px - p.outline_x_px, m.outline_y_px - p.outline_y_px])
+        x, y = (p.outline_x_px, p.outline_y_px) + d / np.hypot(*d) * radii * p.outline_r_px
+        out[cam] = [rig.observation(cam, x, y, 0.97 * p.outline_r_px, 4 * light * rig.BRIGHTNESS)]
+    return out
+
+
+@pytest.mark.parametrize("name", ["4+4", "2+4+2", "3+4+1", "1+5+2", "different"])
+@pytest.mark.parametrize("radii", [-4.0, -3.0, -2.0, -1.0, 0.0, 1.5, 3.0, 4.5, 6.0])
+def test_an_object_that_stays_after_the_launch(name: str, radii: float) -> None:
+    """Finding 1 of the review of pull request #519. At 0 radii: the object is at the place of the
+    ball, in the frames after the launch. The numbers of the images stay correct, with a result.
+    An object on the path behind the ball gives the flag, as in one frame. An object that overlaps
+    the ball (1.5 radii) can be taken as the ball at rest, with the flag."""
+    kind, wrong, result, _ = run(
+        SHOT, *CASES[name], extra=still(SHOT, radii), extra_after=radii == 0.0
+    )
+    assert kind == "correct" or (kind == "flagged" and radii < 2.0 and radii != 0.0)
+    assert wrong == [] or radii == 1.5
+    assert [w for w in wrong if not w.endswith("->rest")] == []
+    assert all(len(result.moving[cam]) >= 4 for cam in ("a", "b"))
+
+
+@pytest.mark.parametrize(("low", "high"), [(-4.0, -1.0), (1.0, 6.0), (0.0, 0.0)])
+def test_shots_with_an_object_that_stays(low: float, high: float) -> None:
+    """Shots over the range of the design: always numbers, and no wrong one without the flag."""
+    rng = np.random.default_rng(519)
+    names = list(CASES)
+    for k in range(16):
+        shot = replace(rig.draw_shot(rng, "study"), first_after_us=float(rng.uniform(150, 1650)))
+        extra = still(shot, rng.uniform(low, high), rng.uniform(0.5, 1.0))
+        a, b = CASES[names[k % len(names)]]
+        kind, wrong, _, _ = run(
+            shot, a, b, rng=rng, noise=0.25, extra=extra, extra_after=low == high
+        )
+        assert kind in ("correct", "flagged"), (names[k % len(names)], shot, wrong)
+
+
+def test_a_missed_last_image_in_the_two_cameras() -> None:
+    """The present limit (issue #494): the detector misses the last image of the two cameras. The
+    numbers can then be one too high inside the frames, also without the flag. An image never
+    gets a number of another frame, and all the numbers move together."""
+    kind, wrong, result, lists = run(SHOT, *CASES["4+4"], drop={"a": {7}, "b": {7}})
+    assert foreign(result, lists) == []
+    assert (kind, wrong) == ("correct", [])  # the ball at rest is in the frame before
+    shot = rig.Shot("study", 0.5588633, 31.095678, 28.702348, -3.062759, 445.172, 2)
+    a, b = [(0, 1), (3, 4, 5, 6)], [(0, 1), (4, 5, 6)]
+    kind, wrong, result, lists = run(shot, a, b, drop={"a": {6}, "b": {6}})
+    assert foreign(result, lists) == []
+    shifts = {int(w.split("->")[1]) - int(w[2:].split("->")[0]) for w in wrong}
+    assert kind == "silent" and shifts == {1}
 
 
 def test_the_club_images_get_the_flashes_of_their_frame() -> None:
@@ -215,7 +277,8 @@ class Cached(ClassicDetector):
 
 def _shot(
     root: Path, distance: float, index: int, name: str = "full-irons"
-) -> tuple[Any, dict[str, Any], Any, Any]:
+) -> tuple[Any, dict[str, Any], Any, Any, FlashPictures]:
+    """The input, the truth, a detector, the result of one frame and the light of each flash."""
     (job,) = jobs(
         sets=[name], profiles=["study"], distances=[distance], size="full", count=index + 1
     )
@@ -225,7 +288,8 @@ def _shot(
     inp = record_input(session, ref.path, record, SyntheticCalibrationProvider())
     detector = Cached()
     truth = json.loads((ref.path / "truth.json").read_text("utf-8"))
-    return inp, truth, detector, analyse_record(inp, detector)
+    pictures = FlashPictures(job.spec(), index)
+    return inp, truth, detector, analyse_record(inp, detector), pictures
 
 
 @pytest.fixture(scope="module")
@@ -243,10 +307,10 @@ def reviewed(tmp_path_factory: pytest.TempPathFactory) -> Any:
 RANK = {"none": 0, "estimated": 1, "measured": 2}
 
 
-def check(data: Any, a: Any, b: Any) -> Any:
-    """The divided shot against the shot with one frame."""
-    inp, truth, detector, one = data
-    record = split_record(inp.record, truth, {"a": a, "b": b})
+def check(data: Any, a: Any, b: Any, same_status: bool = True) -> Any:
+    """The divided shot against the shot with one frame. Each frame has only its own flashes."""
+    inp, truth, detector, one, pictures = data
+    record = split_record(inp.record, truth, {"a": a, "b": b}, pictures=pictures)
     res = analyse_record(replace(inp, record=record), detector)
     lists = {c: fr.image_flashes(record, c) for c in ("a", "b")}
     assert foreign(res.association, lists) == []
@@ -258,8 +322,18 @@ def check(data: Any, a: Any, b: Any) -> Any:
     for key, limit in (("ball_speed_mps", 0.3), ("vla_deg", 0.3), ("hla_deg", 0.5)):
         before, after = one.quality.values[key], res.quality.values[key]
         assert abs(after.value - before.value) < limit, key
-        assert RANK[after.status] >= RANK[before.status], key
+        assert RANK[after.status] >= (RANK[before.status] if same_status else 1), key
     return res
+
+
+def test_the_light_of_the_frames_is_the_light_of_the_shot(shot: Any) -> None:
+    """The light of a frame is a sum of flashes: the frames together have the light of the shot."""
+    pictures = shot[-1]
+    for cam in ("a", "b"):
+        parts = np.sum(pictures.light[cam], axis=0, dtype=np.float64)
+        assert np.abs(parts - pictures.electrons(cam, range(8))).max() < 0.003
+    with pytest.raises(ValueError, match="do not fit"):
+        split_record(shot[0].record, shot[1], {"a": cut(2, 6)}, pictures=pictures)
 
 
 @pytest.mark.parametrize("name", CASES)
@@ -283,13 +357,29 @@ def test_the_shot_of_the_review(reviewed: Any, a: Any) -> None:
     check(reviewed, a, cut(3, 4, 1))
 
 
-def test_a_saturated_ball_at_rest_alone_in_a_frame(tmp_path: Path) -> None:
-    """One flash saturates the ball at rest of this shot, and not the moving images. The frame
-    with flash 0 alone tells the light of one flash: in the next frame, one more is at rest."""
-    data = _shot(tmp_path, 0.5, 0, "full-driver")
-    res = check(data, cut(1, 7), cut(1, 7))
-    assert res.association.at_rest["a"].obs.saturated_fraction > 0.5
+@pytest.fixture(scope="module")
+def driver(tmp_path_factory: pytest.TempPathFactory) -> Any:
+    """A driver shot at 0.5 m."""
+    return _shot(tmp_path_factory.mktemp("driver"), 0.5, 0, "full-driver")
+
+
+def test_a_ball_at_rest_alone_in_a_frame(driver: Any) -> None:
+    """The frame with flash 0 alone tells the light of one flash: in the next frame, the ball at
+    rest has the same light, thus one more flash is at rest."""
+    res = check(driver, cut(1, 4, 3), cut(1, 4, 3))
+    rest = res.association.at_rest["a"].obs
+    (other,) = rest.other_frames
+    assert other.brightness == pytest.approx(rest.brightness, rel=0.1)
     assert res.association.flashes_at_rest_range == (2, 2) and not res.association.ambiguous
+
+
+@pytest.mark.parametrize("radii", [-2.0, 0.0])
+def test_a_rendered_object_that_stays_after_the_launch(driver: Any, radii: float) -> None:
+    """Finding 1 of the review of pull request #519: before the correction, no ball was found."""
+    data = (*driver[:-1], driver[-1].with_object(radii))
+    res = check(data, cut(3, 4, 1), cut(3, 4, 1), same_status=radii != 0.0)
+    assert res.association.flashes_at_rest_range == (2, 2)
+    assert all(len(res.association.moving[cam]) >= 3 for cam in ("a", "b"))
 
 
 @pytest.mark.parametrize(
@@ -302,7 +392,7 @@ def test_a_saturated_ball_at_rest_alone_in_a_frame(tmp_path: Path) -> None:
     ],
 )
 def test_the_light_of_the_same_ball_in_two_frames(now: float, saturated: float, want: Any) -> None:
-    _, _, result, _ = run(SHOT, cut(1, 7), cut(1, 7))
+    _, _, result, _ = run(SHOT, cut(1, 4, 3), cut(1, 4, 3))
     rest = result.at_rest["a"].obs
     level = 100.0 if saturated == 0.0 else 230.0
     before = replace(rest, brightness=level, saturated_fraction=0.7 if saturated else 0.0)
@@ -310,6 +400,28 @@ def test_the_light_of_the_same_ball_in_two_frames(now: float, saturated: float, 
     lo, hi = _same_ball_range(after, before, 1)
     assert int(np.ceil(lo)) == want[0]
     assert (None if hi == np.inf else int(np.floor(hi))) == want[1]
+
+
+@pytest.mark.parametrize("image", ["missing", "small", "dark"])
+def test_a_frame_that_is_not_usable(shot: Any, image: str) -> None:
+    """Its flashes give no image: they are in the flag and in the text of the camera."""
+    inp, truth, detector, one, pictures = shot
+    groups = {"a": cut(3, 4, 1), "b": cut(4, 4, lost=(3,))}
+    record = split_record(inp.record, truth, groups, pictures=pictures)
+    frame = record.cameras["a"].frames[5]
+    assert [f.flash for f in frame.ball_flashes] == [7]
+    if image == "missing":
+        frame.status, frame.image = "missing", None
+    else:
+        frame.image = np.full((8, 8) if image == "small" else frame.image.shape, 2, np.uint8)
+    res = analyse_record(replace(inp, record=record), detector)
+    assert res.association.not_exposed == {"a": (7,), "b": (3,)}
+    assert "No usable frame has ball flash 7." in res.camera_text["a"]
+    assert "No frame has ball flash 3." in res.camera_text["b"]
+    (flag,) = [f for f in res.quality.flags if f.name == NOT_EXPOSED_FLAG]
+    assert flag.value == 2 and "camera A: 7; camera B: 3" in flag.text
+    speed = [r.quality.values["ball_speed_mps"].value for r in (one, res)]
+    assert speed[1] == pytest.approx(speed[0], abs=0.3)
 
 
 def test_a_flash_of_one_camera_gives_a_position_of_one_camera(shot: Any) -> None:
@@ -339,9 +451,9 @@ def test_the_result_file_tells_the_lost_flash(shot: Any) -> None:
 @pytest.mark.parametrize("source", ["session", "assumed"])
 def test_a_relation_that_is_not_confirmed_uses_no_lists(shot: Any, source: str) -> None:
     """The lists are a guess: the step works as if one exposure had all the flashes."""
-    inp, truth, detector, _ = shot
+    inp, truth, detector, _, pictures = shot
     groups = {"a": cut(4, 4), "b": cut(3, 4, 1)}
-    record = split_record(inp.record, truth, groups)
+    record = split_record(inp.record, truth, groups, pictures=pictures)
     for cam in record.cameras.values():
         cam.stream.delay_source = source
     assert fr.image_flashes(record, "a") is None
@@ -356,7 +468,7 @@ def test_a_relation_that_is_not_confirmed_uses_no_lists(shot: Any, source: str) 
 
 
 def test_one_frame_has_no_lists(shot: Any) -> None:
-    inp, _, _, one = shot
+    inp, _, _, one, _ = shot
     assert fr.image_flashes(inp.record, "a") is None
     assert one.association.not_exposed == {} and one.quality.examined == FLAG_NAMES
     assert not any("No frame has" in t for t in one.camera_text.values())

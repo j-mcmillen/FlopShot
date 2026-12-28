@@ -350,8 +350,8 @@ class Association:
     flashes_at_rest_independent: bool = True
     #: Issue #515. For each camera of a stream window whose flash lists the analysis uses
     #: (``frames.image_flashes``): the numbers of the ball flashes of the shot that are in no
-    #: saved frame of the camera (``frames.flashes_without_frame``). An empty tuple: the camera
-    #: exposed all the flashes. A camera that is not in it: no flash lists, not known.
+    #: saved frame of the camera (``frames.flashes_without_frame``), or in a frame that is missing
+    #: or not usable. An empty tuple: each flash is in a usable frame. A camera that is not in it: no flash lists, not known.
     #: ``analyse_record`` sets it.
     not_exposed: Mapping[Camera, tuple[int, ...]] = field(default_factory=dict)
 

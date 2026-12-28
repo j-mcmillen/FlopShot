@@ -234,11 +234,15 @@ def split_perfect(
     *,
     first_frame: int = 3,
     drop: Mapping[str, set[int]] | None = None,
+    extra: Mapping[str, list[BallObservation]] | None = None,
+    extra_after: bool = False,
     **kw,
 ) -> tuple[list[FrameDetections], dict[int, object], dict[str, dict[int, tuple[int, ...]]]]:
     """``perfect`` for a stream window (issue #515): ``groups[camera]`` has the flash numbers of
     each lit frame, and a flash of no group is between two exposures. Each frame has the images
     and the light of its own flashes; the frames are joined as ``frames.join_ball_frames`` does.
+    ``extra``: the observations of objects that do not move, in each frame; with ``extra_after``
+    only in the frames without a flash at rest (a thing that comes after the launch).
     Also returns the flash lists for ``associate`` (``flash_frames``)."""
     dets, want, lists = [], {}, {}
     for cam in ("a", "b"):
@@ -246,7 +250,8 @@ def split_perfect(
         lists[cam] = {first_frame + k: tuple(g) for k, g in enumerate(groups[cam])}
         for saved, group in lists[cam].items():
             part = replace(t, flashes=tuple(f for f in t.flashes if f.flash.flash in group))
-            found, label = perfect(part, cal, drop=drop, **kw)
+            here = part.flashes and not (extra_after and any(f.at_rest for f in part.flashes))
+            found, label = perfect(part, cal, drop=drop, extra=extra if here else None, **kw)
             balls = next(d for d in found if d.camera == cam).balls
             joined = [replace(b, image_frame=saved) for b in balls]
             names.update(

@@ -610,7 +610,8 @@ FLAG_NAMES: tuple[str, ...] = (
     "club_not_found",
     "spin_few_flashes",
 )
-#: The flag of a ball flash that a camera did not expose (issue #515). Only a record with a
+#: The flag of a ball flash that a camera did not expose, or whose frame is missing or not usable
+#: (issue #515). Only a record with a
 #: stream window and with confirmed flash lists can examine it (``examined_flags``).
 NOT_EXPOSED_FLAG = "flash_not_exposed"
 
@@ -1083,7 +1084,7 @@ def examined_flags(association: Association | None) -> tuple[str, ...]:
 
 
 def _not_exposed_flag(association: Association | None) -> FlagResult | None:
-    """The flag of the ball flashes that a camera did not expose. It limits no value: the
+    """The flag of the ball flashes without a usable frame in a camera. It limits no value: the
     uncertainty and the number of positions already tell what the lost image changes."""
     lost = {} if association is None else association.not_exposed
     parts = [
@@ -1096,7 +1097,7 @@ def _not_exposed_flag(association: Association | None) -> FlagResult | None:
     return FlagResult(
         NOT_EXPOSED_FLAG,
         sum(len(v) for v in lost.values()),
-        f"Ball flashes that are in no frame of a camera ({'; '.join(parts)}).",
+        f"Ball flashes that are in no usable frame of a camera ({'; '.join(parts)}).",
         {},
         _factors((BS, VLA, HLA), 1.0),
     )
