@@ -83,9 +83,10 @@ FACE_AREA_RADII2 = 0.021
 #: Step 3: the most candidates of one type in one frame (the largest ones stay).
 CANDIDATES_MAX = 12
 #: Step 4: the speed in the image (radii in 1 ms; 1 radius is 21.35 mm at the ball: 2 m/s to
-#: 60 m/s), its largest change, the position error, and the slope of the path in the image.
+#: 60 m/s), its largest relative change (a constant part and a part for each ms between the
+#: middles of two intervals), the position error, and the slope of the path in the image.
 SPEED_RADII_MS = (0.094, 2.8)
-SPEED_CHANGE = 0.25
+SPEED_CHANGE = (0.1, 0.04)
 JITTER_RADII = 0.14
 SLOPE_MAX = 0.8
 #: Step 4: the cost of a flash without an image, and the smallest number of images of a track.
@@ -102,6 +103,8 @@ FACE_SHAFT_RADII = 4.0
 #: (ms) from a flash with the two to a flash that gets its face from this place.
 OFFSET_ERROR_RADII = 0.6
 OFFSET_MS = 5.5
+#: Step 5: the largest error of the height of a heel relative to the other heels.
+HEEL_ERROR_RADII = 0.3
 #: The confidence of a head with its own candidate, and of a head with a position from the track.
 CONFIDENCE_SEEN = 0.6
 CONFIDENCE_TRACK = 0.35
@@ -242,7 +245,12 @@ def _glint(xs: np.ndarray, ys: np.ndarray) -> _Glint:
     return _Glint(
         x,
         y,
-        (xs.min() - 0.5, ys.min() - 0.5, xs.max() + 0.5, ys.max() + 0.5),
+        (
+            float(xs.min()) - 0.5,
+            float(ys.min()) - 0.5,
+            float(xs.max()) + 0.5,
+            float(ys.max()) + 0.5,
+        ),
         float(xs.size),
         4.0 * math.sqrt(mean + spread),
         4.0 * math.sqrt(max(mean - spread, 0.0)),
@@ -271,9 +279,13 @@ def glint_image(image: np.ndarray, moving: np.ndarray, r: float) -> np.ndarray:
     """Step 3: the narrow bright parts of the moving light (uint8)."""
     out = np.zeros(image.shape, dtype=np.uint8)
     d = max(3, int(round(TOPHAT_RADII * r)) | 1)
-    x, y, w, h = cv2.boundingRect((moving >= GLINT_GREY).astype(np.uint8))
-    if w == 0:
+    # Only around the parts that are large enough (the mat has many small bright points).
+    _, _, stats, _ = cv2.connectedComponentsWithStats((moving >= GLINT_GREY).astype(np.uint8))
+    large = stats[1:][stats[1:, cv2.CC_STAT_AREA] >= GLINT_AREA_RADII2 * r * r]
+    if not large.size:
         return out
+    x, y = (int(v) for v in large[:, :2].min(axis=0))
+    w, h = (int(v) for v in (large[:, :2] + large[:, 2:4]).max(axis=0) - (x, y))
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (d, d))
     height, width = image.shape
     x0, y0, x1, y1 = max(0, x - d), max(0, y - d), min(width, x + w + d), min(height, y + h + d)
@@ -435,7 +447,8 @@ def _track(
             _, speeds, scores, counts, _ = into[i]
             if speeds.size:
                 step = np.minimum(t[j] - t[i], t[i] - t[into[i][0]])
-                limit = SPEED_CHANGE * np.minimum(speeds, speed[e]) + 2.0 * jitter / step
+                relative = SPEED_CHANGE[0] + SPEED_CHANGE[1] * 0.5 * (t[j] - t[into[i][0]])
+                limit = relative * np.minimum(speeds, speed[e]) + 2.0 * jitter / step
                 change = np.abs(speeds - speed[e]) / limit
                 values = np.where(change <= 1.0, scores + 1.0 - missed - 0.5 * change**2, -np.inf)
                 k = int(np.argmax(values))
@@ -521,16 +534,39 @@ def _one_club(
         del face[k]
     while True:
         dx = {k: face[k].x - shaft[k].x for k in shaft if k in face}
-        if len(dx) < 5:
+        k = _outlier(dx, times, OFFSET_ERROR_RADII * r) if len(dx) >= 5 else None
+        if k is None:
             return shaft, face
-        rest = {
-            k: abs(dx[k] - _trend({q: v for q, v in dx.items() if q != k}, times, k))
-            for k in list(dx)[1:-1]
-        }
-        worst = max(rest, key=lambda q: rest[q])
-        if rest[worst] <= OFFSET_ERROR_RADII * r:
-            return shaft, face
-        del face[worst]
+        del face[k]
+
+
+def _outlier(known: Mapping[int, float], times: Sequence[float], limit: float) -> int | None:
+    """The flash whose value is the farthest from the trend of the others, if it is farther than
+    ``limit``. The first and the last flash are not examined: their trend is an extrapolation."""
+    rest = {
+        k: abs(v - _trend({q: w for q, w in known.items() if q != k}, times, k))
+        for k, v in list(known.items())[1:-1]
+    }
+    worst = max(rest, key=lambda q: rest[q])
+    return worst if rest[worst] > limit else None
+
+
+def _heels(shaft: Mapping[int, _Glint], times: Sequence[float], r: float) -> dict[int, _Glint]:
+    """The shafts with their hosel in the image. A shaft whose lower end is not at the height that
+    the heels immediately before and after it give has no hosel in its glint."""
+    out = {k: g for k, g in shaft.items() if g.length >= HOSEL_LENGTH_RADII * r}
+    while True:
+        keys = list(out)
+        error: dict[int, float] = {}
+        for a, k, b in zip(keys, keys[1:], keys[2:], strict=False):
+            if times[k] - times[a] <= OFFSET_MS and times[b] - times[k] <= OFFSET_MS:
+                part = (times[k] - times[a]) / (times[b] - times[a])
+                height = out[a].low[1] + part * (out[b].low[1] - out[a].low[1])
+                error[k] = abs(out[k].low[1] - height)
+        worst = max(error, key=lambda q: error[q], default=None)
+        if worst is None or error[worst] <= HEEL_ERROR_RADII * r:
+            return out
+        del out[worst]
 
 
 def find_club_heads(camera: Camera, frames: Sequence[LitFrame], r: float) -> tuple[ClubHead, ...]:
@@ -559,7 +595,7 @@ def find_club_heads(camera: Camera, frames: Sequence[LitFrame], r: float) -> tup
     face = _track([f for _, f in found], flashes, r, width)
     if shaft and face:
         shaft, face = _one_club(shaft, face, times, r)
-    heels = {k: g.low for k, g in shaft.items() if g.length >= HOSEL_LENGTH_RADII * r}
+    heels = {k: g.low for k, g in _heels(shaft, times, r).items()}
     face_fill = _fill({k: (g.x, g.y) for k, g in face.items()}, flashes, lights, r)
     heel_fill = _fill(heels, flashes, lights, r)
     both = sorted(set(shaft) & set(face))
