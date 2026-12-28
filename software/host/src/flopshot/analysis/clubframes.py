@@ -48,7 +48,7 @@ from flopshot.analysis.frames import frame_image, is_stream, lit_frames
 from flopshot.analysis.types import CAMERAS, Camera, ClubImage, ClubObservation, FrameDetections
 from flopshot.storage.model import ShotRecord
 
-# --- First values (measured on 6 real shots of one club, 1280 x 800, issue #514). The lengths are
+# --- First values (measured on 6 real shots of one session, 1280 x 800, issue #514). The lengths are
 # relative to ``r``, the radius of a ball image. -----------------------------------------------
 
 #: The grey level of an object after 1, 2, 3 ... flashes, relative to 1 flash (issue #513).

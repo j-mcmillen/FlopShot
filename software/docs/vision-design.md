@@ -52,6 +52,7 @@ Each assumption has a number (A1, A2, ...). Section 15 lists them.
 | - | 25 December 2026 | Issue #327, without a new revision number: detector 1.10.0, the ball images in the light of the club head (section 7.3, step 13); analysis version 0.12.0. Issues #319 and #318: the measurement of the circles of step 5 without a refinement (step 7, no change), and the rule for a very bright ball at rest beside a saturated mat (step 6a). |
 | - | 26 December 2026 | Issue #335, without a new revision number: `record_input` gives `sound_delay_us` from the distance of the session calibration, and the result reports `mic_difference_us` with it (sections 6.4, 8.4, 8.6 and 12.5; open item 22 of section 14); analysis version 0.13.0. The new setting `mic_hint` (off, decision of the owner) decides if the microphone time is also evidence (section 8.4, "The microphone hint"); settings version 0.11.0. |
 | - | 27 December 2026 | Issue #512, without a new revision number: the frames of a stream window (section 6.3, "Stream window"); analysis version 0.14.0. A record with one frame for each camera trigger gives the same result as before. |
+| - | 27 December 2026 | Issue #514, without a new revision number: the club heads of a stream window from the comparison of its lit frames (section 8.6.1); analysis version 0.15.0. A record with one frame for each camera trigger gives the same result as before. |
 
 Two reviewers examine this document.
 
@@ -277,7 +278,8 @@ Rules:
 - All the flashes of the shot have `Flash.frame` 0 (`SHOT_FRAME`), and `Flash.flash` is the index in `controller_record.flash_us`. A flash that is in no saved frame of the two cameras is not in the list.
 - `join_ball_frames` puts the detections of the ball frames of one camera together as if one exposure had all the flashes. The associate step and the later steps get this. Each observation keeps the number of the saved frame that has its image (`real_frame`). An object that does not move is in each frame; it stays one time (centres nearer than 0.25 radius in different frames, the best confidence). Limit: a slow ball. Two images of a ball in different frames that are nearer than 0.25 radius also become one, thus one image is lost. With a flash interval of 1750 us this is a ball below approximately 3 m/s (calculated, not measured).
 - `AnalysisResult.detections` has the detections of the saved frames, with their real numbers. The measured spin (section 8.7.1) uses the pixels of the real frame.
-- `club_frames` gives the frames with a club flash and `background_frame` the last frame that closed before the first flash. The analysis does not use them yet (issue #514). The background frame has no strobe light: in stream mode, nothing flashes before the shot.
+- `club_frames` gives the frames with a club flash and `background_frame` the last frame that closed before the first flash. The analysis does not use these two functions. The background frame has no strobe light: in stream mode, nothing flashes before the shot, thus its subtraction removes nothing (issue #514).
+- `lit_frames` gives the frames with a ball flash or a club flash, for the club heads (section 8.6.1). It gives no frame if the relation of the frames and the flashes is not confirmed: `frame_delay_source` is `"assumed"`, or it is not `"light"` and the light of a frame disagrees with its flashes.
 - Not done (issue #515): the associate step does not know that a flash is missing in one camera, or that an image can only have a flash number of its own frame.
 - A camera with a stream window but no ball frame gives a note in `camera_text`.
 
@@ -1536,7 +1538,7 @@ The microphone time and firmware 0.6.0 (controller protocol version 4, issue #16
 Cases that fail (`ClubResult.reason`; `club_speed_mps` is `None` and the method is `"none"`):
 
 - `no_ball_at_rest`: no association or no position of the ball at rest.
-- `no_launch`: no launch time and no count of the flashes at rest.
+- `no_launch`: no launch time and no count of the flashes at rest. Not for a stream window (section 8.6.1).
 - `few_club_images`: fewer than 2 club images before the impact in each camera. For example all the flashes after the impact (no club image before the impact), the club head outside the frame or only the shaft in the frame, or club images that overlap and that the detector cannot separate (confidence below `club_confidence_min`).
 - `ambiguous` (added by the review of task V6-T2): a camera has 2 club images or more before the impact, but no camera has 2 with a certain flash number (step 3): an image of the last flash is missing, an image between two others is missing, or the frame has more images than flashes before the impact.
 - `no_lens`, `no_pose`, `parallel`, `behind_camera`, `epipolar`, `non_finite`: no club point is possible in a camera that has 2 certain points or more (as section 8.3), or the stereo points fail the epipolar check and no camera can give `"ball_depth"`.
@@ -1544,6 +1546,31 @@ Cases that fail (`ClubResult.reason`; `club_speed_mps` is `None` and the method 
 When the frame has a club observation with a confidence of `club_confidence_min` or more (the club images of the association are only these: `pipeline._with_club_images`, integration of Vision 6), a failure gives a cause of the quality step (best status `none`, section 10.1) with the text of `ClubResult.text`, and a note in `cameras.<x>.text` (after the other text of the camera, with "; "): for `few_club_images` the note "club: N club head image(s) before the impact (2 needed)" in each camera with fewer than 2; for `ambiguous` the note "club: N club head image(s) before the impact, flash numbers not certain" in each camera with 2 or more; for the other reasons "club: " and the text, in each camera. A shot without a club observation gets no cause and no note. With 2 or more certain points in one camera only: `"ball_depth"`, `estimated` (owner decision 3 of Vision 6: the estimate that this section describes).
 
 Not a failure, an error of the speed: the detector gives the centroid of the head region, not the face point of the truth. The silhouette of a head that is long along the line of sight changes with the direction of view, thus its centroid moves on the head from one flash to the next. With the head solids of the club model (no render; 60 planned records of `club-cover`, study and study-7, 0.5 m to 0.7 m) the stereo club speed from head centroids is −0.1 % to +9.6 % (the mean of each group +3.9 % to +5.2 %) against the truth, more than the reported uncertainty in some records (|z| up to 3.9). A point nearer to the face (for example from the leading edge of the head) is a question for the detector (task V6-T1, section 7.3.2). With the points of the real detector 1.4.0 (section 14, item 19) the 10 club speeds of the benchmark are +2.4 % to +12.9 % too large.
+
+#### 8.6.1 The club heads of a stream window (issue #514)
+
+The detector of section 7.3.2 looks at one frame. In the first real shots each bright object of the scene (the shoes, the legs, a metal profile) got a box, and the club head got none. In stream mode the frame from before the swing is dark, thus it is not a background. Decision of the owner (27 December 2026): compare the lit frames of one camera with each other. The club moves between them, the scene does not. `flopshot.analysis.clubframes` does this. `r` is the radius of a ball image (the middle of the radius range of the detector). The constants are in the module.
+
+1. **The grey scale of two frames.** The frames have different numbers of flashes, and the grey curve of the camera is not linear (1, 1.65, 2.06, 2.35 and 2.55 for 1 to 5 flashes). One factor is thus not correct for all grey levels. The scale is a table: for each grey level of the other frame, the median grey level of this frame at the same pixels. The scene that does not move is the largest part of the image, thus the median is the scene. The numbers of the flashes give the scale only for the grey levels above the brightest level with 30 pixels or more.
+2. **The moving light.** For each frame, the expected image is the largest value of all the other frames after step 1. Before that, a maximum filter of 0.16 `r` (9 px) makes each other frame wider, because the legs and the shoes move by some pixels. The frame minus the expected image is the light that no other frame has at that place: the club, the ball in flight, and small remainders.
+3. **The glints.** The club gives narrow bright lines: the shaft with the hosel, and the edge of the face. A top-hat filter of 0.47 `r` keeps only narrow light, thus a ball image goes and a glint in front of a ball stays. Each connected part is a candidate: a shaft (narrow, 50 degrees or less from vertical) or a face.
+4. **The track.** Each candidate can have each flash time of its frame. A search finds the best sequence of candidates, one for the shafts and one for the faces: the speed is 2 m/s to 60 m/s at the ball, it changes slowly, and each flash inside the image without a candidate has a cost. A track needs 3 images or more. The track gives the flash of each image, also when all the club flashes are in one frame, and it removes light that does not move as a club.
+5. **The heads.** The two tracks must agree (the face is near the shaft, and its place relative to the shaft changes slowly). Each flash with a face or a heel (the lower end of the hosel) gives a head with the confidence 0.6. A flash without its own candidate, but with light at the place that the track gives, gets a head with the confidence 0.35. A head whose centre is outside the image is not given.
+
+The heads replace the club boxes of the detector in `FrameDetections.clubs` and in the club images of the association. The boxes that can hide a ball image (`occluders`) do not change, thus the ball values do not change.
+
+**The club speed.** `club` gets the heads with their flash times. Steps 2 and 3 of section 8.6 (the numbers of the flashes) are not necessary, and a launch time is not necessary. The centre of a head is not the same point of the club in each image. Thus the points of the speed are all from one part: the face or the heel, the part with 2 points or more whose last point is the nearest to the impact. A point nearer than 6 px to the edge of the image is not used. The points do not have to be of consecutive flashes. The points before the impact obey the rule of the leading edge (step 3), and are before `impact_us` if it is known. The ball at rest is still necessary (`no_ball_at_rest`).
+
+**Result on 6 real shots** (one session; two cameras; 62 lit frames; read by eye with an error of 20 px): 80 of 85 club heads found (60 px or nearer to the reading), 1 detection that the reading does not have, and no detection in a frame where the reading has no club. The constants come from the same 6 shots, thus this is not an independent test. A radius `r` of 53 px to 62 px gives the same result; 50 px gives 5 false detections, and 45 px gives 10.
+
+Limits:
+
+- A club with fewer than 3 images in one camera gives no head. One of the 6 shots has only 4 faint club images, and none was found.
+- A track with a wrong light in it is possible: the rule is the movement, not the form of a head.
+- The box is an estimate. Only the edges of the head give light.
+- One lit frame cannot be compared: no head.
+- A frame relation that is not confirmed gives no head (`lit_frames`).
+- `"ball_depth"` puts the club at the depth of the ball. On the real shots the speeds of the two cameras, each alone, differ by 13 % to 32 %. The club speed of a stream window is thus not checked. With the detector of analysis version 0.15.0, no ball at rest was found in these shots, and the complete analysis gave no club speed (`no_ball_at_rest`).
 
 ### 8.7 Step 7: spin
 
@@ -2513,6 +2540,7 @@ The analysis uses the default lens of each camera, and the radius method of one 
             overlap.py     balls_in_chain: the fit of ball images that overlap (section 7.3, step 12, issue #100)
             labels.py      the image label detector (section 7.4). Not made yet: issue #455, no task of the vision plan yet. The benchmark does not use it.
         frames.py          the frames of a stream window for the steps (section 6.3, issue #512)
+        clubframes.py      the club heads of a stream window: the comparison of its lit frames (section 8.6.1, issue #514)
         associate.py       step 2
         geometry.py        lens model, undistortion, the sphere correction, triangulation, epipolar distance
         default_lens.py    the default lens without a camera calibration (section 11.4)
