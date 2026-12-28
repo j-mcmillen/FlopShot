@@ -61,6 +61,17 @@ from flopshot.synth.objects.fixture import (
 #: Minimum 99.5th percentile grey level of a lit watch frame for ``fixture_presence``.
 #: Covers empty dark mats under the default 12 us watch flash (~22 DN) above dark sensor noise.
 LIT_FRAME_MIN_P995_DN = 15.0
+#: The light of a picture is its 99.9th percentile above its dark parts (5th percentile): the
+#: brightest object of the size of a ball. The ball finder needs ``THRESHOLD_ABOVE_BACKGROUND``
+#: (40): it lost the fixture at a light of 50 or less (synthetic pictures) and of 45 or less (real
+#: watch flashes). Below this limit (a margin of 1.8) a result with no fixture is not sufficient:
+#: ``_dim_picture`` amplifies the light and the finder searches again (review of pull request 529).
+DIM_LIGHT_DN = 90.0
+#: The light of the amplified picture: that of the fixture in full light (synthetic, 0.6 m).
+AMPLIFIED_LIGHT_DN = 200.0
+#: Below this light the noise is too large for the amplified search too: never ``"absent"``. The
+#: amplified search found the fixture down to a light of approximately 12.
+MIN_ABSENT_LIGHT_DN = 15.0
 #: Presence-check ball validation limits (issue #247).
 PRESENCE_BALL_R_MIN_SCALE = 0.85
 PRESENCE_IN_REGION_MIN_FRAC = 0.80
@@ -84,6 +95,19 @@ def _p995_dn(img: np.ndarray) -> float:
         v_hi = int(np.searchsorted(cum, hi + 1))
         return float(v_lo + (pos - lo) * (v_hi - v_lo))
     return float(np.percentile(img, 99.5))
+
+
+def _dim_picture(frames: Sequence[np.ndarray]) -> tuple[float, np.ndarray | None]:
+    """The light of the mean of ``frames`` (one size), and the mean with its light amplified to
+    ``AMPLIFIED_LIGHT_DN`` if it is dim (else None). The mean has less noise, and the fixture does
+    not move."""
+    mean = np.mean(np.stack(frames), axis=0, dtype=np.float32)
+    dark, top = (float(v) for v in np.percentile(mean, (5.0, 99.9)))
+    light = top - dark
+    if not 0.0 < light < DIM_LIGHT_DN:
+        return light, None
+    amplified = np.rint((mean - dark) * (AMPLIFIED_LIGHT_DN / light))
+    return light, np.clip(amplified, 0, 255).astype(np.uint8)
 
 
 def _max_inscribed_radius(reg_res: RegionSearch, reg: Region) -> float:
@@ -444,7 +468,10 @@ def fixture_presence(
     object anywhere in the image, or if ``last_result`` is valid and any frame has a ball-like
     object within ``2 * r`` of a projected non-tee fixture ball (``B2``, ``B3``, ``B4``).
     Return ``"absent"`` only if every frame has at most one ball-like object and none is near
-    the non-tee fixture positions.
+    the non-tee fixture positions, and if the light is sufficient to find a fixture ball: a dim
+    picture gets a second search with its light amplified. If that search finds what gives
+    ``"present"`` in full light, or if the light is less than ``MIN_ABSENT_LIGHT_DN``, the result
+    is ``"unknown"``.
     """
     fa_all = _coerce_frames(frames_a)
     fb_all = _coerce_frames(frames_b)
@@ -530,43 +557,43 @@ def fixture_presence(
             # Else no targets: the check runs as with ``last_result`` None (spec 14.6, #341).
 
     nominal_cache: dict[tuple[int, int], CameraModel] = {size_a: ma, size_b: mb}
-    for cam_name, frames_list, expected_size, base_model in (
-        ("a", lit_a, size_a, ma),
-        ("b", lit_b, size_b, mb),
-    ):
-        non_tee_targets = non_tee_by_cam[cam_name] if non_tee_by_cam is not None else ()
-        for frame in frames_list:
-            fsize = (frame.shape[1], frame.shape[0])
-            if fsize == expected_size:
-                frame_model = base_model
-                targets_for_frame = non_tee_targets
-            else:
-                targets_for_frame = ()
-                if camera_calibration is not None:
-                    cc_cam = camera_calibration.cameras[cam_name]  # type: ignore[index]
-                    if (cc_cam.width_px, cc_cam.height_px) == fsize:
-                        frame_model = cc_cam
-                    else:
-                        frame_model = nominal_cache.setdefault(
-                            fsize, geometry.nominal_camera_model(*fsize)
-                        )
-                else:
-                    frame_model = nominal_cache.setdefault(
-                        fsize, geometry.nominal_camera_model(*fsize)
-                    )
-            balls = _quick_ball_centres(
-                cam_name,
-                frame,
-                frame_model,
-                max_balls=2,
-                non_tee_targets=targets_for_frame,
-            )
-            if len(balls) > 1:
-                return "present"
-            if targets_for_frame and any(
-                math.hypot(bx - tx, by - ty) <= 2.0 * tr
-                for bx, by, _ in balls
-                for tx, ty, tr in targets_for_frame
-            ):
-                return "present"
+
+    def fixture_seen(cam_name: str, frame: np.ndarray) -> bool:
+        expected_size, base_model = (size_a, ma) if cam_name == "a" else (size_b, mb)
+        targets_for_frame: Sequence[tuple[float, float, float]] = ()
+        fsize = (frame.shape[1], frame.shape[0])
+        if fsize == expected_size:
+            frame_model = base_model
+            targets_for_frame = non_tee_by_cam[cam_name] if non_tee_by_cam is not None else ()
+        elif camera_calibration is not None and fsize == (
+            (cc_cam := camera_calibration.cameras[cam_name]).width_px,  # type: ignore[index]
+            cc_cam.height_px,
+        ):
+            frame_model = cc_cam
+        else:
+            frame_model = nominal_cache.setdefault(fsize, geometry.nominal_camera_model(*fsize))
+        balls = _quick_ball_centres(
+            cam_name,
+            frame,
+            frame_model,
+            max_balls=2,
+            non_tee_targets=targets_for_frame,
+        )
+        return len(balls) > 1 or any(
+            math.hypot(bx - tx, by - ty) <= 2.0 * tr
+            for bx, by, _ in balls
+            for tx, ty, tr in targets_for_frame
+        )
+
+    by_cam = (("a", lit_a), ("b", lit_b))
+    if any(fixture_seen(cam_name, frame) for cam_name, frames in by_cam for frame in frames):
+        return "present"
+    # Nothing found: is the light sufficient to tell that no fixture is there?
+    for cam_name, frames in by_cam:
+        shapes = {f.shape for f in frames}
+        dim = [_dim_picture([f for f in frames if f.shape == shape]) for shape in shapes]
+        if max(light for light, _ in dim) < MIN_ABSENT_LIGHT_DN or any(
+            amplified is not None and fixture_seen(cam_name, amplified) for _, amplified in dim
+        ):
+            return "unknown"
     return "absent"

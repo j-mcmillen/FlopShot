@@ -715,6 +715,35 @@ def test_fixture_presence_default_12us_empty_mat_and_dark_noise_f5() -> None:
     assert fixture_presence([dark_noisy] * 10, [dark_noisy] * 10, None) == "unknown"
 
 
+@pytest.mark.parametrize("name", ["fixture-room", "fixture-room-shift6"])
+def test_fixture_presence_dim_light_is_never_absent(name: str) -> None:
+    """Review of pull request 529: with less light than the ball finder needs, the fixture gave
+    "absent". Now no light gives "absent" with the fixture in the picture."""
+    images = core_set.scene(name).images
+    rng = np.random.default_rng(529)
+
+    def dimmed(camera: str, factor: float, room: float) -> list[np.ndarray]:
+        image = images[camera] * factor + room  # type: ignore[index]
+        noisy = [image + rng.normal(0.0, 1.0, image.shape) for _ in range(3)]
+        return [np.clip(np.rint(i), 0, 255).astype(np.uint8) for i in noisy]
+
+    found = {}
+    for room in (0.0, 4.0, 10.0):
+        for factor in (0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0):
+            a, b = (dimmed(c, factor, room) for c in ("a", "b"))
+            found[room, factor] = fixture_presence(a, b, None, min_frames=3)
+    assert "absent" not in found.values(), found
+    assert all(v == "present" for (_, factor), v in found.items() if factor >= 0.4), found
+
+
+def test_fixture_presence_dim_light_without_the_fixture() -> None:
+    """A golf ball on the tee and no fixture, with half and a quarter of the light: "absent"."""
+    images = core_set.scene("room-no-fixture").images
+    for factor in (0.5, 0.25):
+        a, b = ([(images[c] * factor).astype(np.uint8)] * 3 for c in ("a", "b"))  # type: ignore[index]
+        assert fixture_presence(a, b, None, min_frames=3) == "absent"
+
+
 def test_fixture_presence_geometric_tee_fallback_and_mixed_sizes_f6() -> None:
     """F6: geometric tee fallback without 'B1' and mixed frame size handling."""
     custom_dict = dict(DEFAULT_FIXTURE_DEFINITION)

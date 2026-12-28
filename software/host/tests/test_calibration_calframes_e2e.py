@@ -311,6 +311,27 @@ def test_calibration_tee_watcher_and_shot_in_one_stream_session(start: Start) ->
     assert lines == ["ready 300", CALFRAMES, "ready auto 300"]
 
 
+@pytest.mark.parametrize("light", [0.1, 0.2, 0.3])
+def test_a_fixture_in_dim_watch_light_keeps_the_gate_closed(start: Start, light: float) -> None:
+    """Review of pull request 529: the ball finder does not find the fixture in dim watch flashes.
+    With 0.2 of the light, the state ended and the ball gate opened with the fixture on the mat."""
+    rig = start()
+    scenes = rig.s.stream_scenes
+    assert scenes is not None
+    for camera, image in rig.source.fixture.items():  # + 4: for the search of the lit frame
+        scenes[camera].watch = (image * light + 4.0).clip(0, 255).astype(np.uint8)
+    rig.arm()
+    _wait(lambda: rig.app.core.tee.flash_ok is True, what="the light of a watch flash")
+    rig.run()
+    rig.results()
+    end = time.monotonic() + 5.0
+    while time.monotonic() < end:
+        assert rig.cal.session_cal_active and not rig.ctl.gate_open
+        time.sleep(0.02)
+    rig.end()
+    assert "ball present" not in _sent(rig.app)
+
+
 def test_a_camera_with_no_light(start: Start) -> None:
     """The flashes of the controller are complete, but camera B sees none of them."""
     rig = start(dark="b")

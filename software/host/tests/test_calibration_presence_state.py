@@ -129,6 +129,10 @@ def test_a_presence_job_of_the_earlier_calibration_is_not_used(
     rig.run_jobs()  # the presence job ends first, then the solve job
     rig.writer.flush()
     assert _locked(rig), "the state ended with the fixture on the mat"
+    assert not rig.core.calibration._fixture_seen  # its "present" does not count
+    rig.at(65.0)
+    _feed(rig, fix2, 10)
+    rig.run_jobs()
     rig.at(70.0)
     _feed(rig, base["absent"], 10)
     rig.run_jobs()
@@ -421,7 +425,35 @@ def test_out_of_order_and_zero_timestamps_in_presence_watch_f4(
     rig2.core.handle(cmd.SetSessionCalibrationState(True))
     rig2.run_jobs()
     assert _locked(rig2)
-    for _ in range(10):
-        rig2.core.on_lit_watch_images((("a", 0, empty["a"]), ("b", 0, empty["b"])))
-    rig2.run_jobs()
+    for images in (fix1, empty):
+        for _ in range(10):
+            rig2.core.on_lit_watch_images((("a", 0, images["a"]), ("b", 0, images["b"])))
+            rig2.run_jobs()
     assert rig2.core.calibration.session_cal_active is False
+
+
+def test_absent_ends_the_state_only_after_present(tmp_path: Path, base: dict[str, Any]) -> None:
+    """Review of pull request 529: the fixture was never seen in the watch light of this state,
+    thus "absent" does not end it. The app tells the user the button, one time."""
+    rig = _rig(tmp_path, base)
+    rig.core.handle(cmd.SetSessionCalibrationState(True))
+    for t_s in (60.0, 70.0):
+        rig.at(t_s)
+        _feed(rig, base["absent"], 10)
+        rig.run_jobs()
+        assert _locked(rig)
+    told = [m for m in rig.messages("warning") if "Leave calibration state" in m]
+    assert len(told) == 1 and "did not see the fixture" in told[0]
+    # The fixture in the watch light, then its removal: the state ends by itself.
+    for t_s, images in ((80.0, base["fix1"]), (90.0, base["absent"])):
+        assert _locked(rig)
+        rig.at(t_s)
+        _feed(rig, images, 10)
+        rig.run_jobs()
+    assert rig.core.calibration.session_cal_active is False
+    # The next state starts without this knowledge.
+    rig.core.handle(cmd.SetSessionCalibrationState(True))
+    rig.at(100.0)
+    _feed(rig, base["absent"], 10)
+    rig.run_jobs()
+    assert _locked(rig)

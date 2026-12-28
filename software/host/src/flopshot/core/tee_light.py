@@ -20,6 +20,8 @@ from flopshot.core.stream import mean_level
 #: frame after it. In the trial with the real cameras, a watch flash of 40 us gave 6 levels above
 #: dark frames of 0. The limit is lower: an empty dark mat gives less light than the fixture.
 WATCH_LIGHT_MIN = 1.0
+#: The frames near the expected place that are compared first: the brightest one counts.
+NEAR_FRAMES = 3
 
 
 def lit_frame(
@@ -28,11 +30,14 @@ def lit_frame(
     expected_ns: int | None = None,
     limit: float = WATCH_LIGHT_MIN,
 ) -> int | None:
-    """The index of the frame with the light of the watch flash, or None.
+    """The index of the frame with the light of the watch flash, or None: the brightest frame
+    that is ``limit`` above its neighbours. Room light with a ripple can also make such frames, but
+    weaker ones.
 
     ``first``: the first frame that can be it (the frames before it are only neighbours).
-    ``expected_ns``: where the light was in the windows before: the search starts there, so that
-    it does not measure each frame (approximately 2 ms for one frame of the real cameras).
+    ``expected_ns``: where the light was in the windows before: the ``NEAR_FRAMES`` frames there
+    come first, and the others only if none of these is lit. Thus the search does not measure each
+    frame (approximately 2 ms for one frame of the real cameras).
     """
     levels: dict[int, float | None] = {}
 
@@ -41,15 +46,21 @@ def lit_frame(
             levels[k] = mean_level(frames[k].payload)
         return levels[k]
 
-    order = list(range(first, len(frames)))
-    if expected_ns is not None:
-        order.sort(key=lambda k: abs(frames[k].t_ns - expected_ns))
-    for k in order:
+    def lit(k: int) -> bool:
         value = level(k)
         if value is None or value < limit:
-            continue
+            return False
         around = [level(j) for j in (k - 1, k + 1) if 0 <= j < len(frames)]
         dark = [v for v in around if v is not None]
-        if dark and value - max(dark) >= limit:
-            return k
+        return bool(dark) and value - max(dark) >= limit
+
+    order = list(range(first, len(frames)))
+    near = len(order)
+    if expected_ns is not None:
+        order.sort(key=lambda k: abs(frames[k].t_ns - expected_ns))
+        near = NEAR_FRAMES
+    for group in (order[:near], order[near:]):
+        found = [k for k in group if lit(k)]
+        if found:
+            return max(found, key=lambda k: level(k) or 0.0)
     return None

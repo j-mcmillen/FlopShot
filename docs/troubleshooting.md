@@ -163,7 +163,7 @@ The repository gives no record of a calibration of real cameras with the command
 | Reason `scale_error_high` or `epipolar_error_high` | The camera calibration does not agree with the fixture | Do the camera calibration again: [fixture specification, section 14.3](../software/docs/calibration-fixture-spec.md#143-checks-and-limits). |
 | Reason `scale_corrected` two times in sequence | The fixture possibly changed | Measure the fixture again: [calibration fixture README, "Measurement procedure"](../hardware/calibration-fixture/README.md#measurement-procedure). |
 | Another reason, for example `ball_missing`, `saturated`, `fixture_direction` or `uncertainty_high` | One check of the fixture solver failed | Read [fixture specification, section 14.3](../software/docs/calibration-fixture-spec.md#143-checks-and-limits). The repository does not give an action for each reason. |
-| The badge stays `Calibrating (gate locked)` | The app did not find that the fixture is off the mat | Remove the fixture with the strobe not armed. Then arm again, or push "Leave calibration state": [fixture specification, section 14.6](../software/docs/calibration-fixture-spec.md#146-is-a-fixture-in-the-image). |
+| The badge stays `Calibrating (gate locked)` | The app did not find that the fixture is off the mat. The watch flashes are possibly too dim to see the fixture, or the app did not see it before: then the state does not end by itself | Remove the fixture with the strobe not armed. Then arm again, or push "Leave calibration state": [fixture specification, section 14.6](../software/docs/calibration-fixture-spec.md#146-is-a-fixture-in-the-image). |
 
 ## Connect OpenGolfSim
 

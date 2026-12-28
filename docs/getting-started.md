@@ -432,7 +432,7 @@ The session calibration operates only with the cameras in stream mode (the defau
 
 Switch the tee watch on and arm the strobe with R, then push "Run session calibration". The controller gives 8 calibration frames with calibration flashes (approximately 2 s). The app uses the brightest picture of each camera for each of them. Each camera needs 4 good pictures or more; a message tells the numbers when there are fewer than 8.
 
-Push Esc. Remove the fixture and put the tee back. The ball gate stays closed. When you arm again (step 10.7), the watch flashes show the app that the fixture is gone, and the calibration state ends by itself. If it does not end, push Esc, make sure that the fixture is off the mat, and push "Leave calibration state".
+Push Esc. Remove the fixture and put the tee back. The ball gate stays closed. When you arm again (step 10.7), the watch flashes show the app that the fixture is gone, and the calibration state ends by itself. This is only possible if the app saw the fixture in the watch flashes before: after the result, wait 3 seconds before you push Esc. If the state does not end, push Esc, make sure that the fixture is off the mat, and push "Leave calibration state".
 
 **Result:** the status is `ok` or `warning`, and the distance is between 0.5 m and 0.7 m. After the next arm without the fixture, the calibration state ends in some seconds.\
 **Status:** **not measured**.

@@ -191,3 +191,10 @@ def test_the_app_factory_reads_the_rotations_at_each_session_start(
     store.values["cameras/b/rotation"] = 180  # changed in the Cameras tab during the session
     factory(None, [])
     assert got == [{"a": 180, "b": 0}, {"a": 180, "b": 180}]
+
+
+def test_the_help_tells_that_the_watch_flashes_operate_in_the_two_modes() -> None:
+    """Issue #527: stream mode has watch flashes too."""
+    text = " ".join(build_parser().format_help().split())
+    assert "stream mode has none" not in text
+    assert "The watch flashes of the tee watcher operate in the two modes" in text
