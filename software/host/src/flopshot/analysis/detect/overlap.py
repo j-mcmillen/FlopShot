@@ -174,13 +174,16 @@ class OverlapFit:
     outline_mismatch: float
     rms_dn: float
     robust_dn: float
-    #: The pixel noise of the image inside the discs (``shading.pixel_noise_dn``).
+    #: The pixel noise of the image inside the discs (``shading.pixel_noise_dn``), or its
+    #: replacement if ``noise_replaced``.
     noise_dn: float
     iterations: int
     converged: bool
     pixels: int
     #: The sphere parameters of each ball (``xc``, ``yc``, ``rc`` of ``shading``).
     spheres: tuple[tuple[float, float, float], ...] = ()
+    #: True if the noise estimate was at its floor (``shading.limit_noise_dn``).
+    noise_replaced: bool = False
 
     @property
     def fit_ratio(self) -> float:
@@ -769,6 +772,7 @@ def _with_start(fit: OverlapFit, circles: list[tuple[float, float, float]], mism
         converged=fit.converged,
         pixels=fit.pixels,
         spheres=fit.spheres,
+        noise_replaced=fit.noise_replaced,
     )
 
 
@@ -1308,7 +1312,7 @@ def _shading_fit(
         if o is None:
             return None
         outlines.append(o)
-    noise = math.nan
+    noise, replaced = math.nan, False
     if final:
         win = img[by0:by1, bx0:bx1].astype(np.float64)
         inside_any = np.zeros((bh, bw), dtype=bool)
@@ -1329,6 +1333,8 @@ def _shading_fit(
             near_outline[ly0:ly1, lx0:lx1] |= (d2 >= lo_r * lo_r) & (d2 <= hi_r * hi_r)
         smooth = inside_any & (~near_outline) & (img[by0:by1, bx0:bx1] < 255)
         noise = shading.pixel_noise_dn(win, smooth)
+        if smooth.any():
+            noise, replaced = shading.limit_noise_dn(noise, float(np.median(win[smooth])))
     out: list[OverlapBall] = []
     for k in range(n):
         ox, oy, orr = outlines[k]
@@ -1382,6 +1388,7 @@ def _shading_fit(
         converged=converged,
         pixels=n_used,
         spheres=tuple((float(c[k, 0]), float(c[k, 1]), float(rk[k])) for k in range(n)),
+        noise_replaced=replaced,
     )
     return fit, keep, p
 

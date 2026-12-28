@@ -68,7 +68,9 @@ Steps (all thresholds are first values):
      0.001 x (1 + 12 x max(0, q - 1))`` (the error of the model: the motion blur, the
      background, the light; it grows when the model does not fit to the noise), ``f`` the
      saturated fraction and ``k = 0.003``. Minimum 0.05 px. Version 1.8.0: for a saturated disc
-     (``SATURATED_FIT_FRACTION``) ``q`` is limited to 3 here and in step 8.
+     (``SATURATED_FIT_FRACTION``) ``q`` is limited to 3 here and in step 8. Version 1.11.0 (issue
+     #513): not below 0.02 x ``r`` (``EDGE_BIAS_FRACTION``) if the noise of the fit ratio is the
+     replacement for an estimate at its floor (``shading.limit_noise_dn``); also in steps 12 and 13.
    - The circle of step 5: the uncertainty of the circle fit and the bias of the side light,
      ``sqrt(sigma_fit^2 + (0.02 r)^2)`` (the RMS of the error of step 5 for each axis is
      0.020 x ``r`` to 0.023 x ``r`` at 0.5 m and 0.014 x ``r`` to 0.017 x ``r`` at 0.7 m on
@@ -240,8 +242,11 @@ DETECTOR_NAME = "classic"
 #: change the observations without a club. Faster steps 3a, 6a, 9, 10, 12 and 13 with the same
 #: bits (issue #323). A very bright ball at rest beside a saturated mat (issue #318,
 #: ``_background_saturated``): this rule can change an observation of a frame without a club, in
-#: the measured frames only for 3.5 times the designed strobe light or more.
-DETECTOR_VERSION = "1.10.0"
+#: the measured frames only for 3.5 times the designed strobe light or more. 1.11.0 (issue #513): a
+#: ball image whose noise estimate is at its floor (a compressed image of a real camera) gets the
+#: fit ratio of 2 % of its grey level (``shading.limit_noise_dn``; steps 6a, 10, 12 and 13), and an
+#: uncertainty of ``EDGE_BIAS_FRACTION`` x ``r`` or more (``_replaced_noise_sigma``).
+DETECTOR_VERSION = "1.11.0"
 
 # --- First values (vision-design.md section 7.3) ------------------------------------------------
 
@@ -879,6 +884,16 @@ def _saturated_move(again: shading.ShadedCircle | None, shaded: shading.ShadedCi
     return move if math.isfinite(move) else math.inf
 
 
+def _replaced_noise_sigma(sigma: float, r: float, replaced: bool) -> float:
+    """Step 7 (version 1.11.0, issue #513): the uncertainty ``sigma`` (px) of a refined circle, not
+    below ``EDGE_BIAS_FRACTION`` x ``r`` if the noise of its fit ratio is a replacement
+    (``shading.limit_noise_dn``). The grey curve of a real camera is not linear. It moves the
+    centre of the fit toward the light by approximately 0.6 px to 0.75 px and makes the radius
+    approximately 0.5 px too small, and the fit ratio does not show it. A lower limit, not one
+    more part of the sum: the model part of step 7 already grows with the fit ratio."""
+    return max(sigma, EDGE_BIAS_FRACTION * r) if replaced else sigma
+
+
 def _model_sigma(shaded: shading.ShadedCircle, saturated: float) -> tuple[float, float]:
     """Step 7 for a refined circle: the uncertainty of the centre and of the radius (px).
     ``saturated``: the saturated fraction of the disc."""
@@ -890,6 +905,8 @@ def _model_sigma(shaded: shading.ShadedCircle, saturated: float) -> tuple[float,
     sat = SATURATION_SIGMA_FRACTION * saturated * shaded.r
     centre = math.sqrt((shaded.centre_sigma_px * inflate) ** 2 + model**2 + sat**2)
     radius = math.sqrt((shaded.r_sigma_px * inflate) ** 2 + model**2 + sat**2)
+    centre = _replaced_noise_sigma(centre, shaded.r, shaded.noise_replaced)
+    radius = _replaced_noise_sigma(radius, shaded.r, shaded.noise_replaced)
     return max(SIGMA_MIN_PX, centre), max(SIGMA_MIN_PX, radius)
 
 
@@ -1879,7 +1896,7 @@ def _needs_overlap_fit(
 
 
 def overlap_sigma_px(
-    ball: overlap.OverlapBall, ratio: float, saturated: float
+    ball: overlap.OverlapBall, ratio: float, saturated: float, noise_replaced: bool = False
 ) -> tuple[float, float]:
     """Step 12, the uncertainty of the centre and of the radius of one ball image of the fit
     (px): the fit part (inflated by the fit ratio of its disc, as step 7), the model part of
@@ -1887,7 +1904,8 @@ def overlap_sigma_px(
     its centre is right: the sum of the light of two images is not exact in the overlap), the
     saturated part of step 7, and the overlap part
     ``(OVERLAP_SIGMA_FRACTION + OVERLAP_SIGMA_GAIN x overlap) x r`` (a centre of an image that
-    other images cover depends more on the model)."""
+    other images cover depends more on the model). ``noise_replaced`` (``overlap.OverlapFit``): the
+    lower limit of ``_replaced_noise_sigma``."""
     known = math.isfinite(ratio)
     inflate = max(1.0, ratio) if known else 1.0
     model = MODEL_SIGMA_FRACTION * ball.r
@@ -1895,6 +1913,8 @@ def overlap_sigma_px(
     part = (OVERLAP_SIGMA_FRACTION + OVERLAP_SIGMA_GAIN * ball.overlap) * ball.r
     centre = math.sqrt((ball.centre_sigma_px * inflate) ** 2 + model**2 + sat**2 + part**2)
     radius = math.sqrt((ball.r_sigma_px * inflate) ** 2 + model**2 + sat**2 + part**2)
+    centre = _replaced_noise_sigma(centre, ball.r, noise_replaced)
+    radius = _replaced_noise_sigma(radius, ball.r, noise_replaced)
     return max(SIGMA_MIN_PX, centre), max(SIGMA_MIN_PX, radius)
 
 
@@ -1978,7 +1998,7 @@ def balls_in_chain(
         if own > OVERLAP_BALL_RATIO_MAX:
             continue
         brightness, saturated = _disc_stats(image, ball.x, ball.y, ball.r)
-        c_sig, r_sig = overlap_sigma_px(ball, own, saturated)
+        c_sig, r_sig = overlap_sigma_px(ball, own, saturated, fit.noise_replaced)
         contrast = max(0.0, brightness - background)
         e = CONFIDENCE_RMS_PX * max(0.0, own - 1.0) if math.isfinite(own) else 0.0
         confidence = (
