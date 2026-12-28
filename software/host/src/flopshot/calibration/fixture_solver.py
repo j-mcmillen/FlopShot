@@ -40,6 +40,7 @@ from flopshot.analysis.detect.regions import (
 from flopshot.analysis.fit import nominal_r_unit_fixture
 from flopshot.analysis.levenberg import Normal, Rules, Step, minimise
 from flopshot.analysis.types import BALL_RADIUS_M, BallObservation
+from flopshot.calibration.marked_ball import fit_marked_balls
 from flopshot.rotation import exp_so3, rigid_fit
 from flopshot.synth.objects.fixture import (
     BASE_TOP_M,
@@ -105,6 +106,10 @@ OUTLINE_MIN_STEP_DN = 8.0
 OUTLINE_MIN_POINTS = 32
 OUTLINE_MIN_ARC_DEG = 120.0
 OUTLINE_RMS_MAX_PX = 1.0
+#: Step 3: an outline circle with an RMS between the limit and this value (px) is a ball only if
+#: the fit for balls with marks explains it: a ball at 0.5 m with light from far below or above
+#: has up to 1.4 px (issue #535), and an octagon has 1.04 px.
+OUTLINE_RMS_WIDE_PX = 1.5
 #: Step 3: the sharpness of a line is the part of its step (limb - local background) that is at
 #: this distance or less from its outline point (px). The sharpest quarter of the lines must have
 #: this value or more. A soft light spot without an edge has 0.36 or less on synthetic pictures,
@@ -130,6 +135,17 @@ SHADING_RATIO_MAX = 3.5
 #: strobe between the cameras: 4.8 px); wrong ones have 7.1 px or more and 5.6 px or more.
 SHADING_OUTLINE_SHIFT_MAX_PX = 6.5
 SHADING_OUTLINE_SMALLER_MAX_PX = 3.0
+#: Step 6: the fit of balls with marks (``marked_ball``). Its uncertainty is this x the uncertainty
+#: that the fit itself gives, not below the floor (px). The two values come from synthetic balls
+#: with marks and dimples (issue #535): the fit does not see the error of its model.
+MARKED_SIGMA_FACTOR = 5.0
+MARKED_SIGMA_FLOOR_PX = 0.15
+#: Step 6: the limits of that fit: the scale of its residuals (grey levels), the part of the
+#: pixels that it explains, and the increase of its grey curve from 0.1 x the full light to the
+#: full light, relative to the grey level at the full light (a flat disc has no increase).
+MARKED_SCALE_MAX_DN = 8.0
+MARKED_EXPLAINED_MIN = 0.70
+MARKED_CURVE_RISE_MIN = 0.15
 #: Step 3: the shading fit of a piece also uses the pixels of the unsplit region up to this far
 #: outside its start circle (px).
 SHADING_OWN_MARGIN_PX = 2.0
@@ -305,6 +321,8 @@ class _BallCandidate:
     sat_outline_frac: float
     #: The outline circle of the region: the same object as ``obs`` if it is the result.
     outline: BallObservation | None
+    #: True if ``obs`` is the circle of the shading fit.
+    shaded: bool
 
 
 def _split_regions(
@@ -440,7 +458,7 @@ def _outline_circle(
     if not (
         r_min <= fit.r <= r_max
         and fit.arc_deg >= OUTLINE_MIN_ARC_DEG
-        and fit.rms_px <= OUTLINE_RMS_MAX_PX
+        and fit.rms_px <= OUTLINE_RMS_WIDE_PX
         and sharpness >= OUTLINE_MIN_SHARPNESS
     ):
         return None
@@ -602,12 +620,62 @@ def _fit_shading(
     )
 
 
+def _marked_circles(
+    cam: str,
+    mean_f: np.ndarray,
+    mean_u8: np.ndarray,
+    regions: Sequence[tuple[Region, RegionSearch]],
+    starts: Sequence[BallObservation],
+    model: CameraModel,
+    r_min: float,
+    r_max: float,
+    *,
+    down_dir_rad: float,
+) -> list[tuple[BallObservation, float] | None]:
+    """Steps 3 and 6: the fit for balls that have marks (``marked_ball``), of the balls of one
+    camera together, from their circles ``starts``.
+
+    None for each ball that the fit does not explain, or whose circle is not at its start."""
+    half = math.radians(SEAT_SECTOR_HALF_DEG)
+    fits = fit_marked_balls(
+        mean_f,
+        [(o.x, o.y, o.r) for o in starts],
+        [~_exclude_sector_mask(mean_f.shape, o.x, o.y, o.r, down_dir_rad, half) for o in starts],
+        model,
+    )
+    if fits is None:
+        return [None] * len(starts)
+    out: list[tuple[BallObservation, float] | None] = []
+    for (reg, search), start, fit in zip(regions, starts, fits, strict=True):
+        found = _observation(
+            cam,
+            mean_f,
+            reg,
+            region_contrast(mean_u8, reg, search),
+            (fit.x, fit.y, fit.r),
+            max(MARKED_SIGMA_FLOOR_PX, MARKED_SIGMA_FACTOR * fit.centre_sigma_px),
+            max(MARKED_SIGMA_FLOOR_PX, MARKED_SIGMA_FACTOR * fit.r_sigma_px),
+            start.arc_deg,
+            fit.explained,
+        )
+        good = (
+            fit.scale_dn <= MARKED_SCALE_MAX_DN
+            and fit.explained >= MARKED_EXPLAINED_MIN
+            and fit.curve_rise >= MARKED_CURVE_RISE_MIN
+            and r_min <= fit.r <= r_max
+            and _shading_agrees(found[0], start)
+        )
+        out.append(found if good else None)
+    return out
+
+
 def _fit_outline(
     cam: str,
     mean_f: np.ndarray,
     mean_u8: np.ndarray,
     reg: Region,
     reg_res: RegionSearch,
+    model: CameraModel,
     r_min: float,
     r_max: float,
     *,
@@ -618,7 +686,7 @@ def _fit_outline(
     fit = _outline_circle(mean_f, reg, reg_res, contrast0, r_min, r_max, down_dir_rad)
     if fit is None:
         return None
-    return _observation(
+    found = _observation(
         cam,
         mean_f,
         reg,
@@ -629,6 +697,21 @@ def _fit_outline(
         fit.arc_deg,
         math.exp(-fit.rms_px),
     )
+    if fit.rms_px > OUTLINE_RMS_MAX_PX:
+        marked = _marked_circles(
+            cam,
+            mean_f,
+            mean_u8,
+            [(reg, reg_res)],
+            [found[0]],
+            model,
+            r_min,
+            r_max,
+            down_dir_rad=down_dir_rad,
+        )
+        if marked[0] is None:
+            return None
+    return found
 
 
 def _shading_agrees(shaded: BallObservation, outline: BallObservation | None) -> bool:
@@ -681,26 +764,56 @@ def _detect_pass1(
         if fitted is None:
             continue
         outlined = _fit_outline(
-            cam, mean_f, mean_u8, reg, reg_res, r_min, r_max, down_dir_rad=down_ang
+            cam, mean_f, mean_u8, reg, reg_res, model, r_min, r_max, down_dir_rad=down_ang
         )
         outline = None if outlined is None else outlined[0]
         # A region with a wrong shading circle is split, as each other region that is refused.
         if _shading_agrees(fitted[0], outline):
-            out.append(_BallCandidate(reg, reg_res, reg.label, *fitted, outline))
+            out.append(_BallCandidate(reg, reg_res, reg.label, *fitted, outline, True))
             done.add(reg.label)
     for reg, search, parent in _split_regions(mean_u8, reg_res, r_min, r_max, done):
         fitted = _fit_shading(
             cam, mean_f, mean_u8, reg, search, parent, model, r_min, r_max, down_dir_rad=down_ang
         )
         outlined = _fit_outline(
-            cam, mean_f, mean_u8, reg, search, r_min, r_max, down_dir_rad=down_ang
+            cam, mean_f, mean_u8, reg, search, model, r_min, r_max, down_dir_rad=down_ang
         )
         outline = None if outlined is None else outlined[0]
-        if fitted is None or not _shading_agrees(fitted[0], outline):
+        shaded = fitted is not None and _shading_agrees(fitted[0], outline)
+        if not shaded:
             fitted = outlined
         if fitted is not None:
-            out.append(_BallCandidate(reg, search, parent, *fitted, outline))
+            out.append(_BallCandidate(reg, search, parent, *fitted, outline, shaded))
     return out
+
+
+def _with_marks(
+    cam: str,
+    mean_f: np.ndarray,
+    mean_u8: np.ndarray,
+    cands: Sequence[_BallCandidate],
+    model: CameraModel,
+    cam_cal: CameraCalibration,
+) -> list[_BallCandidate]:
+    """Step 6: the four candidates of one camera, with the circle of the fit for balls with marks
+    in place of each outline circle. A ball that this fit refuses keeps its outline circle."""
+    if all(c.shaded for c in cands):
+        return list(cands)
+    down = geometry.down_cam(cam_cal, cam)  # type: ignore[arg-type]
+    marked = _marked_circles(
+        cam,
+        mean_f,
+        mean_u8,
+        [(c.region, c.search) for c in cands],
+        [c.obs if c.outline is None else c.outline for c in cands],
+        model,
+        *ball_radius_range_px(model.fx_px),
+        down_dir_rad=math.atan2(float(down[1]), float(down[0])),
+    )
+    return [
+        c if c.shaded or m is None else replace(c, obs=m[0], sat_outline_frac=m[1])
+        for c, m in zip(cands, marked, strict=True)
+    ]
 
 
 def _project_seat_points(
@@ -841,7 +954,10 @@ def _identify_fixture(
     np.ndarray | None,
     np.ndarray | None,
 ]:
-    """Steps 6 & 7: identify ball order against fixture definition and check chirality."""
+    """Steps 6 & 7: identify ball order against fixture definition and check chirality.
+
+    The best set of four pairs is also in the result with ``fixture_not_found`` and
+    ``ball_ambiguous``: more accurate circles can give it its names."""
     names = fdef.ball_names
     pos_map = fdef.positions_m()
     fix_pts = np.stack([pos_map[n] for n in names], axis=0)
@@ -887,9 +1003,9 @@ def _identify_fixture(
     if not (0.95 <= best_s <= 1.05):
         return best_four, best_perm, "scale_error_high", None, None
     if best_rms >= best_lim:
-        return None, None, "fixture_not_found", None, None
+        return best_four, best_perm, "fixture_not_found", None, None
     if second_rms <= best_lim or second_rms <= 3.0 * best_rms:
-        return None, None, "ball_ambiguous", None, None
+        return best_four, best_perm, "ball_ambiguous", None, None
 
     ordered_pts = np.stack([best_four[k].p_unit for k in best_perm], axis=0)
     if _handedness_sign(ordered_pts) != _handedness_sign(fix_pts):
@@ -1125,6 +1241,25 @@ def solve_fixture(
     four, perm, id_err, r0, t0 = _identify_fixture(
         combos, cands_a, cands_b, fdef, camera_calibration
     )
+    if four is not None and id_err in (None, "fixture_not_found", "ball_ambiguous"):
+        # The outline circles are not accurate: with the fit for balls with marks, do the pairs and
+        # the names of these four balls again. If that fails, the first result stays.
+        better_a = _with_marks(
+            "a", mean_fa, u8_a, [cands_a[p.idx_a] for p in four], ma, camera_calibration
+        )
+        better_b = _with_marks(
+            "b", mean_fb, u8_b, [cands_b[p.idx_b] for p in four], mb, camera_calibration
+        )
+        again = _identify_fixture(
+            _select_four_disjoint(_match_pairs(better_a, better_b, camera_calibration)),
+            better_a,
+            better_b,
+            fdef,
+            camera_calibration,
+        )
+        if again[2] is None:
+            cands_a, cands_b = better_a, better_b
+            four, perm, id_err, r0, t0 = again
     if id_err is not None or four is None or perm is None or r0 is None or t0 is None:
         return _failed_result(
             camera_calibration,
@@ -1173,7 +1308,7 @@ def solve_fixture(
 
     obs_pairs: list[tuple[BallObservation, BallObservation]] = []
     saturated_any = False
-    outline_any = False
+    all_shaded = True
     for idx, _ball_name in enumerate(names):
         cand_a = cands_a[four[perm[idx]].idx_a]
         cand_b = cands_b[four[perm[idx]].idx_b]
@@ -1214,12 +1349,13 @@ def solve_fixture(
         )
         if fit_a is None or not _shading_agrees(fit_a[0], cand_a.outline):
             fit_a = (cand_a.obs, cand_a.sat_outline_frac)
+            all_shaded = all_shaded and cand_a.shaded
         if fit_b is None or not _shading_agrees(fit_b[0], cand_b.outline):
             fit_b = (cand_b.obs, cand_b.sat_outline_frac)
+            all_shaded = all_shaded and cand_b.shaded
         (oa, sata), (ob, satb) = fit_a, fit_b
         if sata > SATURATED_OUTLINE_LIMIT or satb > SATURATED_OUTLINE_LIMIT:
             saturated_any = True
-        outline_any = outline_any or oa is cand_a.outline or ob is cand_b.outline
         obs_pairs.append((oa, ob))
 
     obs_a_xy = np.array([[oa.x, oa.y] for oa, _ in obs_pairs], dtype=np.float64)
@@ -1264,12 +1400,12 @@ def solve_fixture(
     rms_sc = float(np.sqrt(np.mean(res_sc * res_sc)))
 
     # Step 10: uncertainty covariance from J^T J with floor and DOF scaling (spec 14.2.10).
-    # The error of an outline circle is systematic and the fit gives each ball the same weight:
-    # a mean with accurate shading circles hides it. Thus one outline circle or more gives the
-    # largest uncertainty to all the balls.
+    # The error of an outline circle (and a part of that of a ball with marks) is systematic and
+    # the fit gives each ball the same weight: a mean with accurate shading circles hides it. Thus
+    # one such circle or more gives the largest uncertainty to all the balls.
     ball_sigs = [0.5 * (oa.centre_sigma_px + ob.centre_sigma_px) for oa, ob in obs_pairs]
     ball_sig = float(np.mean(ball_sigs))
-    if outline_any:
+    if not all_shaded:
         ball_sig = max(max(oa.centre_sigma_px, ob.centre_sigma_px) for oa, ob in obs_pairs)
     sigma_c = max(FIXTURE_SIGMA_FLOOR_PX, rms_sc * math.sqrt(16.0 / 9.0), ball_sig)
     try:
