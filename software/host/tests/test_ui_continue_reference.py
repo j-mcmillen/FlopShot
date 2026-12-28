@@ -19,6 +19,7 @@ from integration_rig import SimSetup, crash
 from ogs_server import SimOpenGolfSim
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QWidget
 from test_ui_end_to_end import EndToEnd
 from ui_rig import process_events
 
@@ -78,6 +79,29 @@ def trigger(ui: EndToEnd, number: int) -> None:
     ui.ctl.test_ready()
     ui.proxy.command(cmd.ManualTrigger())
     ui.wait(lambda: number in ui.window.records, what=f"record {number}")
+
+
+def escape(ui: EndToEnd, widget: QWidget) -> None:
+    """Esc in ``widget``, then wait until the controller confirms the ``stop`` of that key.
+
+    Esc always sends ``stop``, also from the reference panel. The core sends it later, from its
+    own thread. Without this wait it can come after ``test_ready()``: then the simulator is IDLE
+    and refuses the trigger (issue #518). The state before the key is "idle" too, so a wait for
+    "idle" alone is not sufficient: the state must first be "stopped"."""
+    states: list[str] = []
+
+    def note(arm: Any) -> None:
+        states.append(arm.state)
+
+    ui.proxy.events.arm_state.connect(note)
+    try:
+        QTest.keyClick(widget, K.Key_Escape)
+        ui.wait(
+            lambda: "stopped" in states and states[-1] == "idle",
+            what="the stop of Esc is confirmed",
+        )
+    finally:
+        ui.proxy.events.arm_state.disconnect(note)
 
 
 def first_run(make: Make, mode: str = "capture", typed: str = "") -> Path:
@@ -164,7 +188,7 @@ def test_a_capture_session_continues_in_capture_mode(make: Make, ogs: SimOpenGol
     assert list(panel.fields.edits) == ["ball_speed", "carry"]
     assert panel.fields.edits["ball_speed"].text() == "101"
     assert panel.fields.edits["carry"].text() == ""
-    QTest.keyClick(panel.fields.edits["carry"], K.Key_Escape)
+    escape(ui, panel.fields.edits["carry"])
     assert not panel.active
     # A new record gets its data.
     trigger(ui, 2)
