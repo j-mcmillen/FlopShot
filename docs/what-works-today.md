@@ -54,7 +54,7 @@ Some status texts in other documents are older than this table. The evidence col
 | **The controller firmware** | | |
 | Version 0.6.1 (the present version) | Made, not tested: CI builds it and the unit tests pass on a computer. No person operated it on hardware; **not measured**. | [Firmware README, "Status"](../software/firmware/README.md#status) |
 | Start, console and link of version 0.6.0 | Works on hardware: 12 December 2026, the controller board alone, without the board | [Firmware README, "First run on hardware"](../software/firmware/README.md#first-run-on-hardware) |
-| Strobe control, watch flashes and fault monitor | Made, not tested; **not measured** | [Firmware README, "Known limits"](../software/firmware/README.md#known-limits) |
+| Strobe control, watch flashes and fault monitor | Works in part: on 28 December 2026 the controller gave watch flashes (firmware 0.13.0), and the two cameras in stream mode showed approximately 3 of 4 of them. The app uses them in stream mode: simulated only. The other parts: **not measured**. | [Firmware README, "Known limits"](../software/firmware/README.md#known-limits) |
 | Camera trigger and shutter signals | Made, not tested; **not measured**. The trigger delay and the level of the shutter signal are not known. | [Hardware interface, section 5.2](../software/docs/hardware-interface.md#52-cameras-gpio17-gpio11-gpio15-gpio16) |
 | Microphone trigger | Made, not tested; **not measured** | [Firmware README, "Known limits"](../software/firmware/README.md#known-limits) |
 | Radar data of the side radar | Made, not tested; **not measured**. The dump ran on the controller board alone, with no side radar. | [Firmware README, "First run on hardware"](../software/firmware/README.md#first-run-on-hardware) |

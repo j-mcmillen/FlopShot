@@ -326,7 +326,7 @@ The tee watcher (issues #53 and #54, capture app design section 7.3) finds the b
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `gate` | text | `"open"`: the ball gate opened for this shot |
-| `lit` | true or false | `true`: the watch frames had watch flashes (trigger mode). `false`: no watch flashes (stream mode, or the setting is off). |
+| `lit` | true or false | `true`: the watch frames had watch flashes (from issue #527 also in stream mode). `false`: no watch flashes (the setting is off, or stream mode before issue #527). |
 | `ready_dx_mm`, `ready_dy_mm` | number | The offset of the ball from the centre of the tee zone when the gate opened, in millimetres. +x is right in the image, +y is down in the image. The mean of the cameras that saw the ball. `null` if not known. |
 | `still_s` | number | The time in seconds that the ball was still when the gate opened. `null` if not known. |
 | `gone` | text | The check after the shot: `"gone"` (the ball left the tee), `"still_there"` (the ball is still on the tee: a false trigger), `"unknown"` (the frames could not tell). `null`: the check did not run (yet). |
@@ -924,7 +924,7 @@ The object `settings.tee_watch` (issues #53 and #54):
 | `still_s` | number | The ball must be still for this time (seconds) before the app opens the ball gate. The owner value is 1 s. The range is 0.5 s to 3 s: the app uses the nearest limit for a value outside the range, and tells the user. |
 | `still_px` | number | "Still": the ball stays within this distance (pixels) |
 | `stale_s` | number | A camera with a zone and no frame for this time makes the status "stale" |
-| `lit` | true or false | `true`: the controller gives a watch flash on every second watch frame (trigger mode) |
+| `lit` | true or false | `true`: the controller gives a watch flash on every second watch frame |
 | `flash_min_delta` | number | The mean difference (8-bit grey levels) in the zone between a lit frame and the unlit frame before it that shows the strobe light |
 | `ball_r_ref_px` | object | `a` and `b` (optional): the radius of the ball image (pixels) that the setup preview measured when the user saved the zone. The detector then accepts only a ball of approximately this size. Empty: the range `ball_r_min_px` to `ball_r_max_px` applies. |
 | `image_sizes` | object | `a` and `b` (optional): the image size `[width, height]` (pixels) of the camera when the user saved its zone. A frame of another size does not agree with the zone. |
@@ -1275,6 +1275,7 @@ These limits use the unit that Windows Explorer shows as GB: 1 GB = 1024 x 1024 
 | 1 | 2026-12 | Sessions with no end (issue #428). New optional field `recovered` of the event `session_end` (section 6.2). The app completes the `.partial` records of such a session when the start-session window looks for these sessions; the user continues or ends the session (section 6.1). No change of `format_version` (section 10). |
 | 2 | 2026-12 | Stream window (issue #512). Only `shot.json`, and only if a camera has a stream window: the new object `stream` of `cameras.<x>`, and the new fields `open_us`, `close_us`, `ball_flashes`, `club_flashes`, `level` and `light` of its frames (section 5.7). `trigger_us`, `trigger_utc` and `frame_delay_ms` of these frames are `null`. The version increases because an old reader would take the first frame, which is dark, as the frame of the shot. All other records and files stay at version 1. A reader of version 2 reads version 1. |
 | 1 | 2026-12 | Session calibration in stream mode (issue #527). Only `calibration.json`: the new optional field `level` of a frame. The picture is the brightest stream frame of the flash sequence, and the session calibration has no lit watch frames any more (section 6.5). No change of `format_version` (section 10). |
+| 1 | 2026-12 | Watch flashes in stream mode (issue #527). No new field: `tee.lit` and `settings.tee_watch.lit` can be `true` with cameras in stream mode, and the controller setting `camera_sync` of a shot is `delay` there. No change of `format_version`. |
 
 ## 12. Analysis result (`analysis.json`)
 

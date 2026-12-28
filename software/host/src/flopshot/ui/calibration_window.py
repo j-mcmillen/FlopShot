@@ -130,9 +130,9 @@ CALIBRATION_FRAMES_TEXT = (
 #: calibration-fixture-spec.md section 14.6).
 GATE_LOCKED_TEXT = (
     "Locked (session calibration state). To leave the state: push Stop (Esc), remove the "
-    "fixture, then push 'Leave calibration state'. With the cameras in stream mode (the default) "
-    "the state does not end by itself: there are no lit watch frames. In the trigger mode it also "
-    "ends when 10 lit watch frames of each camera in 2 s do not show the fixture."
+    "fixture, then arm the strobe again (R) with the tee watcher and its watch flashes on. The "
+    "state ends when 10 lit watch frames of each camera in 2 s do not show the fixture. Without "
+    "watch flashes, push 'Leave calibration state'."
 )
 
 

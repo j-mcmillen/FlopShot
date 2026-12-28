@@ -657,9 +657,9 @@ class CalibrationManager:
             self.core.warn(
                 "calibration",
                 "The session calibration state of this session is active (session.json): the "
-                "ball gate stays locked. Remove the fixture, then push 'Leave calibration "
-                "state' in the calibration window. In the trigger mode, the state also ends "
-                "after 10 lit watch frames without the fixture in 2 s.",
+                "ball gate stays locked. Remove the fixture, then arm with the watch flashes "
+                "on: the state ends after 10 lit watch frames without the fixture in 2 s. Or push "
+                "'Leave calibration state' in the calibration window.",
             )
 
     def publish(self, text: str = "") -> None:

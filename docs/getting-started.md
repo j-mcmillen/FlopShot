@@ -393,22 +393,24 @@ Put the unit on the ground, 0.5 m to 0.7 m from the ball, with its front to the 
 
 1. With the USB-C power supply disconnected, move the shunt from J10 pins 1-2 (SAFE) to pins 2-3 ([headers and links](../hardware/docs/hardware-design.md#5-headers-and-links)).
 2. Connect the USB-C power supply. Look at the lamp IR ON, not at the emitters.
-3. Start the app with the command of step 7.5 and the option `--camera-mode trigger`. Without this option the controller gives no watch flashes ([options](../software/host/README.md#options)). The tee watcher needs them. The session calibration needs the app without this option (step 10.6).
+3. Start the app with the command of step 7.5. The cameras operate in stream mode, the default ([options](../software/host/README.md#options)). The tee watcher, the session calibration and the shots all use this mode.
 4. Select the club and the ball type. Without a club, a shot has no spin, and the app does not send it.
 5. Open the practice range of OpenGolfSim. Use a session in OpenGolfSim mode and push Connect as in step 9.2: the output is off at each start of the app.
 
 **Result:** the lamp IR ON is dark, D3 is on, and the arm state is "NOT ARMED". The tab "OpenGolfSim" shows CONNECTED.\
-**Status:** **not measured**. No test proved the trigger mode of the cameras.
+**Status:** **not measured**.
 
 ### 10.4 Examine the camera trigger and the shutter signal
+
+This step is only for cameras in trigger mode (the option `--camera-mode trigger`). In stream mode the cameras give no shutter signal, and the app sets `camera_sync` to `delay`: the flashes come a fixed time after the camera trigger. Then continue with step 10.5.
 
 The firmware gives the flashes of a shot only when the signals of the two cameras show an open shutter. No person measured the level of this signal. If the setting `shutter_open_level` does not agree with the cameras, there is no flash. The sources are [hardware design, section 11](../hardware/docs/hardware-design.md#11-items-that-are-open) ("Find which level of the camera strobe signal shows an open shutter") and the last paragraph of [bench test of protocol version 4](../software/firmware/README.md#bench-test-of-protocol-version-4-060-and-061). They do not give each action. The use of the manual trigger is a selection of this page.
 
 1. Push Esc and disconnect the USB-C power supply. Wait 30 seconds and measure TP1 ([safety, section 3](safety.md#3-electrical-energy)). Put the cover on the emitters.
 2. Connect the logic analyser to the trigger (TP12) and the strobe signal (TP13) of camera A. For camera B, use TP22 and TP14. Read the CAUTION of [instruments](../hardware/docs/hardware-design.md#61-instruments) first.
-3. Connect the USB-C power supply and go away from the unit. Push R, then push Ctrl+T (manual trigger, [keys](../software/host/README.md#keys)). The tee watcher is off in a new session, thus no ball is necessary.
+3. Connect the USB-C power supply, start the app with the option `--camera-mode trigger` and go away from the unit. Push R, then push Ctrl+T (manual trigger, [keys](../software/host/README.md#keys)). The tee watcher is off in a new session, thus no ball is necessary.
 4. Find the level of the strobe signal while the shutter is open. The default of `shutter_open_level` is 0 (low). If the level is high, set it to 1 in the tab "Controller" of the settings window ([settings](../software/firmware/README.md#settings)). Then do item 3 again.
-5. Push Esc and disconnect the USB-C power supply. Wait 30 seconds and measure TP1. Remove the logic analyser and the cover. Connect the USB-C power supply again.
+5. Push Esc and disconnect the USB-C power supply. Wait 30 seconds and measure TP1. Remove the logic analyser and the cover. Connect the USB-C power supply again. Start the app without the option.
 
 **Result:** the strobe signal changes after the trigger. The check `flashes_in_exposure` of the record is satisfactory ([checks](../software/docs/capture-app-design.md#13-checks-first-set)).\
 **Status:** **not measured**.
@@ -424,13 +426,13 @@ A new session starts with the tee watcher off. Thus do this step in each session
 
 Do the [sequence for the user](../software/docs/calibration-fixture-spec.md#17-sequence-for-the-user) with the calibration fixture in the position of the tee. Select "Calibration..." in the menu "Tools" and use the tab "Session calibration". Before you put the fixture on the mat, push "Lock ball gate (fixture on mat)" ([section 14.6](../software/docs/calibration-fixture-spec.md#146-is-a-fixture-in-the-image)). Move, point or remove the fixture only when the strobe is not armed.
 
-The session calibration operates only with the cameras in stream mode (the default) and with firmware 0.8.0 or later. If the app runs with `--camera-mode trigger`, end the session, close the app and start it with the command of step 7.5 without this option. Then continue the same session.
+The session calibration operates only with the cameras in stream mode (the default) and with firmware 0.8.0 or later. If the app runs with `--camera-mode trigger`, close it and start it without this option.
 
 Switch the tee watch on and arm the strobe with R, then push "Run session calibration". The controller gives 8 calibration frames with calibration flashes (approximately 2 s). The app uses the brightest picture of each camera for each of them. Each camera needs 4 good pictures or more; a message tells the numbers when there are fewer than 8.
 
-Push Esc. Remove the fixture, then push "Leave calibration state". The ball gate stays closed until you do this. To use the tee watcher with the watch flashes again, start the app with `--camera-mode trigger` and continue the session.
+Push Esc. Remove the fixture and put the tee back. The ball gate stays closed. When you arm again (step 10.7), the watch flashes show the app that the fixture is gone, and the calibration state ends by itself. If it does not end, push Esc, make sure that the fixture is off the mat, and push "Leave calibration state".
 
-**Result:** the status is `ok` or `warning`, and the distance is between 0.5 m and 0.7 m. The calibration state ends when you push "Leave calibration state".\
+**Result:** the status is `ok` or `warning`, and the distance is between 0.5 m and 0.7 m. After the next arm without the fixture, the calibration state ends in some seconds.\
 **Status:** **not measured**.
 
 ### 10.7 Hit the ball

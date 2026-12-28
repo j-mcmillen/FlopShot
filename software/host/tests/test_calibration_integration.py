@@ -626,8 +626,8 @@ def test_the_window_tells_what_the_state_waits_for(tmp_path: Path) -> None:
         )
     )
     text = win.sess_gate_label.text()
-    assert "push Stop (Esc), remove the fixture, then push 'Leave calibration state'" in text
-    assert "stream mode (the default) the state does not end by itself" in text
+    assert "push Stop (Esc), remove the fixture, then arm the strobe again (R)" in text
+    assert "Without watch flashes, push 'Leave calibration state'" in text
     assert "10 lit watch frames" in text and "2 s" in text
     win.close()
     rig.close()

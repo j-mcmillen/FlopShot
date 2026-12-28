@@ -96,7 +96,7 @@ AUTOMATIC_NOTE = (
     "Automatic: this sequence can change after a restart. Then A and B can change places."
 )
 NO_PORT_TEXT = "(select the serial port)"
-STREAM_TEXT = "Stream: no watch frames, thus no tee watcher"
+STREAM_TEXT = "Stream: for the shots, the tee watcher and the session calibration"
 TRIGGER_TEXT = "Trigger: the controller triggers the cameras (no session calibration)"
 SAFE_TEXT = "The strobe stays disarmed. The app never arms at the start."
 #: The longest text of the status line of the cameras: the page fits a small screen. The tooltip
