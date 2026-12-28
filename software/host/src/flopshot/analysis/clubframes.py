@@ -504,10 +504,13 @@ def _uncertain(
     than one flash can also be the run one flash earlier or later: a missing glint at one end of
     the run makes the two almost equal. Each run (the images of one frame, of the first frames or
     of the last frames) is moved by one flash, the other images stay. If the score of this track
-    is not lower by ``SHIFT_SCORE`` or more, the flashes of the run are not certain."""
+    is not lower by ``SHIFT_SCORE`` or more, the flashes of the run are not certain. A track with
+    too few images for a score (``_one_club`` removed some) is not certain."""
     score = _sequence([_Node(k, flashes[k][1], g) for k, g in track.items()], flashes, r, width)[0]
     of_frame = [i for i, _ in flashes]
     used = sorted({of_frame[k] for k in track if of_frame.count(of_frame[k]) > 1})
+    if not math.isfinite(score):
+        return {k for k in track if of_frame[k] in used}
     out: set[int] = set()
     for a in range(len(used)):
         for b in range(a, len(used)):

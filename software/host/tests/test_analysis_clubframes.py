@@ -181,6 +181,8 @@ def test_a_run_that_can_move_by_one_flash_has_the_sign() -> None:
     first = {k: images[k] for k in range(4)}
     assert cf._uncertain(first, flashes, RADIUS, WIDTH) == {0, 1, 2, 3}
     assert cf._uncertain(images, flashes, RADIUS, WIDTH) == set()
+    # Too few images for a score.
+    assert cf._uncertain({k: images[k] for k in (0, 1)}, flashes, RADIUS, WIDTH) == {0, 1}
     # One flash in each frame: the frame tells the flash.
     assert (
         cf._uncertain(first, [(k, t) for k, (_, t) in enumerate(flashes)], RADIUS, WIDTH) == set()
