@@ -978,9 +978,11 @@ class _Frame:
         object.__setattr__(self, "min_interval_s", _min_interval(self.times_s))
 
 
-def _choose_rest(
-    frame: _Frame, line: _Line, settings: AnalysisSettings
-) -> tuple[_Image | None, float | None, bool]:
+#: The ball at rest of a line, its launch time (s) and True for ``launch-at-flash``.
+type _Rest = tuple[_Image | None, float | None, bool]
+
+
+def _choose_rest(frame: _Frame, line: _Line, settings: AnalysisSettings) -> list[_Rest]:
     """Step 1: the ball at rest of a line: an image that is not in the line, on the line
     before its first image (within ``rest_line_radii`` radii), not before the first flash, and
     with a radius near the radius of the first image. The candidates of step 1 first; then the
@@ -991,11 +993,13 @@ def _choose_rest(
     region). If the line passes it at the time of a flash (within 0.1 interval), it can be a
     moving image of that flash as well: it comes after the other observations, and the third
     value is True (``launch-at-flash``). Returns the image, the launch time (s) and that
-    value.
+    value: one entry, the best one.
 
     With flash lists, only the frames before the launch tell that an object is at rest. An object
     that a frame after the launch shows too is not the ball: it comes after the others. It is not
-    left out: a round thing at the place of the ball (a tee) is one object with the ball."""
+    left out: a round thing at the place of the ball (a tee) is one object with the ball. If one
+    of the observations is in more than one frame, the result has all of them, the best one
+    first: this sequence is not sure then, and ``_evaluate`` takes the one with the best score."""
     times = frame.times_s
     first_tau = float(times[line.flashes[0]])
     gap = frame.min_interval_s
@@ -1006,11 +1010,11 @@ def _choose_rest(
     near_flash = 0.1 * gap if math.isfinite(gap) else 0.0
     r_first = frame.imgs[line.images[0]].obs.r
     tol = 0.25 * BALL_RADIUS_M / max(line.speed_mps, 1e-9)
-    best: tuple[bool, bool, bool, bool, float, _Image] | None = None
+    found: list[tuple[bool, bool, bool, bool, float, _Image]] = []
     used = set(line.images)
     cand_idx = [k for k in range(len(frame.imgs)) if k not in used]
     if not cand_idx:
-        return None, None, False
+        return [(None, None, False)]
     rest_key = (
         settings.rest_zone_margin_radii,
         settings.rest_height_min_m,
@@ -1022,7 +1026,7 @@ def _choose_rest(
         frame._rest_ok_cache[rest_key] = rest_ok
     cand_idx = [k for k in cand_idx if rest_ok[k]]
     if not cand_idx:
-        return None, None, False
+        return [(None, None, False)]
     taus, misses = _launch_times(line.theta, frame.d_all[cand_idx])
     for k, tau, miss in zip(cand_idx, taus.tolist(), misses.tolist(), strict=True):
         im = frame.imgs[k]
@@ -1046,12 +1050,13 @@ def _choose_rest(
             at_flash = len(im.views) == 1 and bool(np.any(np.abs(dt) < near_flash))
         # An object at the same place in two frames before the launch is at rest: it comes first.
         gone = len(views) == len(im.views)
-        key = (gone, still, im.rest_candidate, not at_flash, tau, im)
-        if best is None or key[:5] > best[:5]:
-            best = key
-    if best is None:
-        return None, None, False
-    return best[5], best[4], not best[3]
+        found.append((gone, still, im.rest_candidate, not at_flash, tau, im))
+    if not found:
+        return [(None, None, False)]
+    found.sort(key=lambda f: f[:5], reverse=True)  # the first one of equal ones stays first
+    if not any(len(f[5].views) > 1 for f in found):
+        del found[1:]
+    return [(f[5], f[4], not f[3]) for f in found]
 
 
 def _overlaps(x: float, y: float, r: float, o: BallObservation) -> bool:
@@ -1219,9 +1224,10 @@ def _rest_light(
     first_obs = _reference([frame.imgs[k].obs for k in line.images])
     views = frame.views_before(rest, launch + tol)
     # A frame after the launch shows an object at the place of the ball at rest: possible (a tee),
-    # but weaker evidence for the ball at rest. One time, not for each flash.
-    penalty = _STAYS_PART * settings.image_weight if len(views) < len(rest.views) else 0.0
-    count_open = False
+    # but weaker evidence for the ball at rest. One time, not for each flash. It can also be the
+    # ball at rest, with a later launch: then the count of the flashes at rest is open.
+    count_open = len(views) < len(rest.views)
+    penalty = _STAYS_PART * settings.image_weight if count_open else 0.0
     known: tuple[BallObservation, int] | None = None
     for i, (saved, obs) in enumerate(views):
         index = np.flatnonzero(frame.frame_of == saved)
@@ -1294,13 +1300,24 @@ def _evaluate(
     settings: AnalysisSettings,
     *,
     score_cutoff: float | None = None,
+    choice: _Rest | None = None,
 ) -> _CameraHypothesis | None:
     """Step 5 for one line: the ball at rest, the missing images, the unused images on the
     path and the flashes at rest. If ``score_cutoff`` is given and the partial lower bound on
-    the score strictly exceeds it, return ``None`` (the line cannot enter the top hypotheses)."""
+    the score strictly exceeds it, return ``None`` (the line cannot enter the top hypotheses).
+    ``choice``: the ball at rest; ``None``: the one of ``_choose_rest`` with the best score."""
+    if choice is None:
+        choices = _choose_rest(frame, line, settings)
+        if len(choices) > 1:
+            scored = [
+                _evaluate(frame, line, settings, score_cutoff=score_cutoff, choice=c)
+                for c in choices
+            ]
+            return min((h for h in scored if h is not None), key=lambda h: h.score, default=None)
+        choice = choices[0]
+    rest, launch, rest_at_flash = choice
     times = frame.times_s
     nf = len(times)
-    rest, launch, rest_at_flash = _choose_rest(frame, line, settings)
     has_rest = rest is not None and launch is not None
     rest_bonus = settings.image_weight if has_rest else 0.0
     if score_cutoff is not None and line.score - rest_bonus > score_cutoff:
@@ -1340,7 +1357,10 @@ def _evaluate(
                 dtype=bool,
             )
             region &= tau_u < launch - 0.25 * BALL_RADIUS_M / speed
-            on_path += int(np.sum(fits_path & ((tau_u < early) | region)))
+            # An object that a frame after the launch shows too is not the ball at rest.
+            end = launch + 0.25 * BALL_RADIUS_M / speed
+            stays = np.array([len(frame.views_before(im, end)) < len(im.views) for im in ims])
+            on_path += int(np.sum(fits_path & ((tau_u < early) | region) & ~stays))
     score = line.score + settings.unused_on_path_penalty * on_path
     if score_cutoff is not None and score - rest_bonus > score_cutoff:
         return None

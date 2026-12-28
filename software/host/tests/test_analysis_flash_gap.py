@@ -181,15 +181,26 @@ def still(shot: rig.Shot, radii: float, light: float = 0.8) -> dict[str, list[An
 def test_an_object_that_stays_after_the_launch(name: str, radii: float) -> None:
     """Finding 1 of the review of pull request #519. At 0 radii: the object is at the place of the
     ball, in the frames after the launch. The numbers of the images stay correct, with a result.
-    An object on the path behind the ball gives the flag, as in one frame. An object that overlaps
-    the ball (1.5 radii) can be taken as the ball at rest, with the flag."""
+    There the flag is possible: the ball can also be at rest in a later frame. An object that
+    overlaps the ball (1.5 radii) can be taken as the ball at rest, with the flag."""
     kind, wrong, result, _ = run(
         SHOT, *CASES[name], extra=still(SHOT, radii), extra_after=radii == 0.0
     )
-    assert kind == "correct" or (kind == "flagged" and radii < 2.0 and radii != 0.0)
+    assert kind == "correct" or (kind == "flagged" and radii in (0.0, 1.5))
     assert wrong == [] or radii == 1.5
     assert [w for w in wrong if not w.endswith("->rest")] == []
     assert all(len(result.moving[cam]) >= 4 for cam in ("a", "b"))
+
+
+def test_an_object_in_front_of_the_ball_is_not_the_ball_at_rest() -> None:
+    """The two frames of each camera show an object 7 radii in front of the ball. The first image
+    in the second frame is after it, thus the object can be the ball at rest of the line. The
+    ball is then an image behind it without an explanation: the score of the line decides."""
+    groups = [(0, 1), (3, 4, 5, 6)]
+    lost = {"a": {3, 6}, "b": {3}}
+    kind, wrong, result, _ = run(SHOT, groups, groups, extra=still(SHOT, 7.0, 0.3), drop=lost)
+    assert (kind, wrong) == ("correct", [])
+    assert result.flashes_at_rest_range[0] == 2
 
 
 @pytest.mark.parametrize(("low", "high"), [(-4.0, -1.0), (1.0, 6.0), (0.0, 0.0)])
