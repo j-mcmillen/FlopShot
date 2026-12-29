@@ -32,6 +32,7 @@ Rules:
 
 ### Changed
 
+- The main window has a new top bar. One large word tells if a hit is recorded now (for example TEE READY or NOT READY), with the next action. The buttons Ready and Stop, the arm state, a bar of the arm time and the time for automatic extensions are together at the right. If the link is lost while the strobe is armed, a line tells that the app cannot stop the strobe. "Connect" shows only for a device that is not connected (#554).
 - In stream mode, the analysis finds the dim images of the moving ball (one short flash for each image). Before, it found none of them in the real shots, and thus gave no ball speed. The results of trigger mode do not change (#562).
 - In stream mode, a shot with two ball positions gives a ball speed when the frames of the images leave only one possible time between them. Before, the analysis compared the images with all the flashes of the shot and removed correct ball speeds (#562).
 - In stream mode, the analysis does not take the first image of the moving ball as the ball at rest when the light falls along the path (#562).

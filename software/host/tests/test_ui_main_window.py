@@ -60,7 +60,7 @@ def arm(now: int, state: str = "armed", **kw: object) -> out.ArmState:
 
 def test_status_row_shows_connections_and_disk(rig: UiRig) -> None:
     rig.start()
-    row = rig.window.status_row
+    row = rig.window.top_bar
     assert row.controller_label.text() == "Controller -"
     rig.emit(
         out.LinkStatus(1, True, True, "ready", {"fw": "0.4.0", "proto": 2}),
@@ -72,13 +72,14 @@ def test_status_row_shows_connections_and_disk(rig: UiRig) -> None:
     assert row.camera_labels["a"].text() == "Camera A OK trigger"
     assert row.camera_labels["b"].text() == "Camera B DISCONNECTED"
     assert style.FAIL in row.camera_labels["b"].styleSheet()
-    # The free disk space is a badge in the free column of the status row (review F3: in
-    # the session row it cut the session name and the counts). The time for automatic
-    # extensions is only in the session row.
+    # The free disk space is a mark of the top bar (review F3: in the session row it cut the
+    # session name and the counts). The time for automatic extensions is in the safety block.
     disk = row.disk_label
     assert disk.text() == "8 GB free" and disk.toolTip() == "8 GB free: low"
     assert style.WARNING in disk.styleSheet()
-    assert not hasattr(rig.window.session_row, "disk_label") and not hasattr(row, "auto_label")
+    assert not hasattr(rig.window.session_row, "disk_label") and not hasattr(
+        rig.window.session_row, "auto_label"
+    )
     rig.emit(out.LinkStatus(2, False, False, "port lost"))
     assert row.controller_label.text() == "Controller DISCONNECTED"
     assert any("port lost" in e for e in rig.window.messages.entries())
@@ -91,7 +92,7 @@ def test_status_row_shows_a_controller_that_does_not_answer(rig: UiRig) -> None:
 
     rig.start()
     now = rig.clock.value
-    row = rig.window.status_row
+    row = rig.window.top_bar
     rig.emit(
         out.LinkStatus(1, True, True, "ready", {"fw": "0.4.0", "proto": 2}, "COM5"),
         arm(now, arm_end_ns=now + 60 * S),
@@ -131,7 +132,7 @@ def test_status_row_shows_a_start_failure_of_the_controller(rig: UiRig) -> None:
     the core is the only entry of the message list for it. DISCONNECTED, NO ANSWER and RELEASED
     come first."""
     rig.start()
-    label = rig.window.status_row.controller_label
+    label = rig.window.top_bar.controller_label
     hello = {"fw": "0.9.0", "proto": 7}
 
     def status(ready: bool, **kw: Any) -> None:
@@ -161,7 +162,7 @@ def test_a_start_failure_stays_in_the_status_row_of_a_real_session(tmp_path: Pat
     message line, but the status row keeps the failure until a start-up without a failure."""
     sim = make_sim_setup(seed=11, health_failed=("radar",), reset_reason="brownout")
     e = EndToEnd(tmp_path, sim)
-    label = e.window.status_row.controller_label
+    label = e.window.top_bar.controller_label
     failure = "Controller START FAILURE: radar"
 
     def red() -> bool:
@@ -200,7 +201,7 @@ def test_the_window_fits_with_a_start_failure_of_all_parts(rig: UiRig) -> None:
     hello = {"fw": "0.9.0", "proto": 7}
     rig.emit(out.LinkStatus(9, True, True, "ready", hello, failed=CONTROLLER_PARTS))
     assert_fits_the_screen(rig.window)
-    label = rig.window.status_row.controller_label
+    label = rig.window.top_bar.controller_label
     assert isinstance(label, ElidedLabel)
     assert label.is_elided()  # a narrow badge: the tooltip gives all of the names
     assert label.tooltip_text().startswith(f"{label.text()}\n")
@@ -217,7 +218,7 @@ def test_the_reconnect_of_the_user_gives_one_entry_and_no_warning(rig: UiRig) ->
         out.Message(2, "info", "link", RECONNECT_TEXT),
         out.LinkStatus(2, False, False, RECONNECT_TEXT, None, "COM5", asked=True),
     )
-    assert rig.window.status_row.controller_label.text() == "Controller DISCONNECTED"
+    assert rig.window.top_bar.controller_label.text() == "Controller DISCONNECTED"
     (entry,) = [e for e in rig.window.messages.entries() if RECONNECT_TEXT in e]
     assert "WARNING" not in entry
     rig.emit(out.LinkStatus(3, False, False, "port lost", None, "COM5"))
@@ -230,10 +231,10 @@ def test_arm_countdown_and_auto_time(rig: UiRig) -> None:
     rig.start()
     now = rig.clock.value
     rig.emit(arm(now, arm_end_ns=now + 287 * S, auto_end_ns=now + 41 * 60 * S, can_arm=True))
-    row = rig.window.status_row
+    row = rig.window.top_bar
     assert row.arm_label.text() == "ARMED 287 s"
     assert style.ARMED in row.arm_label.styleSheet()
-    assert rig.window.session_row.auto_label.text() == "auto 41 min"
+    assert rig.window.top_bar.auto_label.text() == "auto 41 min"
     rig.clock.advance(10.5)
     rig.window.tick()
     assert row.arm_label.text() == "ARMED 277 s"
@@ -242,13 +243,13 @@ def test_arm_countdown_and_auto_time(rig: UiRig) -> None:
     assert row.arm_label.text() == "ARMED 0 s"
     rig.emit(arm(rig.clock.value, "idle", can_arm=True))
     assert row.arm_label.text() == "NOT ARMED"
-    assert rig.window.session_row.auto_label.text() == "auto -"
+    assert rig.window.top_bar.auto_label.text() == ""
 
 
 def test_arm_states_and_the_reason_why_it_cannot_arm(rig: UiRig) -> None:
     rig.start()
     now = rig.clock.value
-    row = rig.window.status_row
+    row = rig.window.top_bar
     rig.emit(arm(now, "idle", can_arm=False, reason="the setup preview is open"))
     assert row.arm_label.text() == "NOT ARMED"
     assert "Cannot arm: the setup preview is open" in row.arm_label.toolTip()
@@ -267,7 +268,7 @@ def test_link_lost_while_armed_says_the_strobe_stays_armed(rig: UiRig) -> None:
     now = rig.clock.value
     rig.emit(out.LinkStatus(now, True, True, "ok"), arm(now, arm_end_ns=now + 120 * S))
     rig.emit(out.LinkStatus(now, False, False, "lost"))
-    label = rig.window.status_row.arm_label
+    label = rig.window.top_bar.arm_label
     assert label.text() == "ARMED 120 s (link lost)"
     assert "stays armed until the end of the arm time" in label.toolTip()
 
@@ -301,7 +302,7 @@ def test_session_row_counts(rig: UiRig) -> None:
 
 
 def test_no_session_says_that_the_arm_state_is_not_known(rig: UiRig) -> None:
-    label = rig.window.status_row.arm_label
+    label = rig.window.top_bar.arm_label
     assert label.text() == "Arm state not known (no session)"
     QTest.keyClick(rig.window.centralWidget(), Qt.Key.Key_Escape)
     process_events()
@@ -315,7 +316,7 @@ def test_never_not_armed_while_armed(rig: UiRig, state: str) -> None:
     rig.emit(out.ArmState(now, True, state, state, now + 100 * S, None, False, "x"))
     for connected in (True, False):
         rig.emit(out.LinkStatus(now, connected, connected, "link"))
-        text = rig.window.status_row.arm_label.text()
+        text = rig.window.top_bar.arm_label.text()
         assert "NOT ARMED" not in text, text
         assert "ARMED" in text or "NOT CONFIRMED" in text, text
 
@@ -323,7 +324,7 @@ def test_never_not_armed_while_armed(rig: UiRig, state: str) -> None:
 def test_stop_sent_but_not_confirmed_shows_still_armed(rig: UiRig) -> None:
     rig.start()
     now = rig.clock.value
-    row = rig.window.status_row
+    row = rig.window.top_bar
     rig.emit(out.ArmState(now, True, "Stop sent.", "stopped", now + 120 * S, None, False, ""))
     assert row.arm_label.text() == "STOP SENT - STILL ARMED 120 s"
     assert style.ARMED in row.arm_label.styleSheet()
@@ -343,15 +344,15 @@ def test_unconfirmed_arm_shows_maybe_armed_until_a_time(rig: UiRig) -> None:
 
     rig.start()
     wall = 1_800_000_000.0
-    rig.window.status_row.wall_clock = lambda: wall
+    rig.window.top_bar.wall_clock = lambda: wall
     now = rig.clock.value
     # ArmState.unconfirmed comes with the core branch: fake.ArmState has the field already.
     rig.emit(fake.ArmState(now, True, "No ack.", "armed", now + 300 * S, None, True, "", 300, True))
-    text = rig.window.status_row.arm_label.text()
+    text = rig.window.top_bar.arm_label.text()
     assert text == f"MAYBE ARMED until {clock_text(wall + 300)} (not confirmed)"
-    assert "did not confirm" in rig.window.status_row.arm_label.toolTip()
+    assert "did not confirm" in rig.window.top_bar.arm_label.toolTip()
     rig.emit(fake.ArmState(now, False, "No ack.", "idle", now + 30 * S, None, True, "", 300, True))
-    assert rig.window.status_row.arm_label.text().startswith("MAYBE ARMED until ")
+    assert rig.window.top_bar.arm_label.text().startswith("MAYBE ARMED until ")
 
 
 def test_session_end_with_the_link_lost_while_armed_shows_maybe_armed(rig: UiRig) -> None:
@@ -361,17 +362,17 @@ def test_session_end_with_the_link_lost_while_armed_shows_maybe_armed(rig: UiRig
 
     wall = [1_800_000_000.0]
     rig.proxy._wall_clock = lambda: wall[0]
-    rig.window.status_row.wall_clock = lambda: wall[0]
+    rig.window.top_bar.wall_clock = lambda: wall[0]
     rig.start()
     now = rig.clock.value
     rig.emit(out.ArmState(now, True, "armed", "armed", now + 300 * S, now + 3600 * S, True, ""))
     rig.emit(out.LinkStatus(now, False, False, "The controller is disconnected."))
-    assert rig.window.status_row.arm_label.text() == "ARMED 300 s (link lost)"
+    assert rig.window.top_bar.arm_label.text() == "ARMED 300 s (link lost)"
     rig.proxy.end_session()
     rig.proxy.wait_worker(5)
     rig.drain()
     rig.window.tick()
-    label = rig.window.status_row.arm_label
+    label = rig.window.top_bar.arm_label
     assert label.text() == f"MAYBE ARMED until {clock_text(wall[0] + 300)} (stop not confirmed)"
     assert style.ARMED in label.styleSheet()
     wall[0] += 301.0
@@ -390,8 +391,8 @@ def test_session_end_after_a_confirmed_stop_shows_not_known(rig: UiRig) -> None:
     rig.proxy.end_session()
     rig.proxy.wait_worker(5)
     rig.drain()
-    assert rig.window.status_row.arm_label.text() == "Arm state not known (no session)"
-    assert rig.window.session_row.auto_label.text() == "auto -"
+    assert rig.window.top_bar.arm_label.text() == "Arm state not known (no session)"
+    assert rig.window.top_bar.auto_label.text() == ""
 
 
 # ---------------------------------------------------------------- last-shot view (#33)
@@ -942,7 +943,7 @@ def fill_with_long_texts(rig: UiRig) -> None:
     row = rig.window.shot_data_row
     assert row.number == 9 and row.headline == "Shot data: partial, one camera (b)"
     assert row.texts()["spin_rate_rpm"] == ("12345", "rpm", "", "estimated, low confidence")
-    assert "(link lost)" in rig.window.status_row.arm_label.text()
+    assert "(link lost)" in rig.window.top_bar.arm_label.text()
     assert "#0012" in rig.window.verdict_bar.info_label.text()  # an older record
 
 
@@ -955,7 +956,7 @@ def assert_fits_the_screen(window: MainWindow) -> QSize:
         window.resize(width, height)
         process_events()
         assert (window.width(), window.height()) == (width, height)
-        badge = window.status_row.arm_label
+        badge = window.top_bar.arm_label
         assert badge.heightForWidth(badge.width()) <= badge.height()
         assert badge.height() >= badge.minimumSizeHint().height()
         stop = window.buttons[Action.STOP]
@@ -965,7 +966,7 @@ def assert_fits_the_screen(window: MainWindow) -> QSize:
         corner = badge.mapTo(window, QPoint(badge.width(), badge.height()))
         assert window.rect().contains(corner - QPoint(1, 1))
         # The tee indicator: its state text is complete, in three lines at most.
-        tee = window.status_row.tee_label
+        tee = window.top_bar.tee_label
         assert tee.height() >= tee.minimumSizeHint().height()
         assert tee.width() >= tee.minimumSizeHint().width()
         lines = tee.shown_lines()

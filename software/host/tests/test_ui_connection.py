@@ -453,7 +453,7 @@ def test_the_start_with_the_simulator_never_arms(start: Start, tmp_path: Path) -
         assert window.start_with(SessionParams("s", tmp_path), Preferences())
         proxy = window.proxy
         wait(window, lambda: proxy.running)
-        row = window.status_row
+        row = window.top_bar
         wait(window, lambda: row.link_status is not None and row.link_status.ready)
         wait(window, lambda: proxy.arm_state is not None and proxy.arm_state.state == "idle")
         until = time.monotonic() + 0.5  # an arm that comes a short time after the start

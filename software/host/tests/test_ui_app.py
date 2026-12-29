@@ -243,9 +243,7 @@ def test_real_core_with_the_simulator(sim_setup: Any, tmp_path: Path) -> None:
         assert proxy.running, window.messages.entries()
         _wait(
             proxy,
-            lambda: (
-                window.status_row.link_status is not None and window.status_row.link_status.ready
-            ),
+            lambda: window.top_bar.link_status is not None and window.top_bar.link_status.ready,
         )
         # The stop of the session start is confirmed (design 9.1): it cannot disarm the
         # simulator after test_ready().
@@ -256,7 +254,7 @@ def test_real_core_with_the_simulator(sim_setup: Any, tmp_path: Path) -> None:
         assert window.verdict_bar.verdict_text in ("PASS", "FAIL")
         assert window.image_pair.views["a"].has_image
         assert window.radar_plot.series is not None and window.radar_plot.series.has_radar
-        assert window.status_row.controller_label.text().startswith("Controller OK")
+        assert window.top_bar.controller_label.text().startswith("Controller OK")
         assert window.end_session()
         assert proxy.wait_worker(30.0)
         proxy.drain()

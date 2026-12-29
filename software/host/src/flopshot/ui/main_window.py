@@ -70,6 +70,16 @@ from flopshot.ui.fault_window import FaultWindow
 from flopshot.ui.firmware_panel import FirmwareUpdateControl
 from flopshot.ui.fit import ElidedButton
 from flopshot.ui.history import NO_OUTCOME_REASON, HistoryStrip, RecordSummary
+from flopshot.ui.hit_state import (
+    AFTER_FAULT_TEXT,
+    AFTER_POWER_OFF_TEXT,
+    HitInputs,
+    LastResult,
+    ShotInWork,
+    first_failed_check,
+    follow_tee,
+    hit_state,
+)
 from flopshot.ui.keys import Action, ActionMapper, KeyAction, action_for_key
 from flopshot.ui.labels_bar import LabelsBar
 from flopshot.ui.last_shot import ChecksList, ImagePair, VerdictBar
@@ -93,9 +103,10 @@ from flopshot.ui.shot_data_row import (
     entry_of_event,
     no_data_entry,
 )
-from flopshot.ui.status import MODE_TEXTS, SessionRow, StatusRow, is_arm_not_sent
+from flopshot.ui.status import MODE_TEXTS, SessionRow, is_arm_not_sent, is_unconfirmed
 from flopshot.ui.stop_path import StopRoute, send_stop, stop_route
 from flopshot.ui.tee_settings import load_remembered, save_remembered
+from flopshot.ui.top_bar import TopBar
 
 log = logging.getLogger(__name__)
 
@@ -115,7 +126,11 @@ EARLIER_TEXT = "before the continue: refer to the shot browser"
 END_TEXT = "End the session? The app sends stop to the controller."
 ENDING_TEXT = "The session ends: only Esc (Stop) operates now."
 
-#: The button bar of design 10.1: (action, text, tooltip). The key is first in the text.
+#: The minimum height of the buttons (px).
+BUTTON_PX = 36
+
+#: The buttons of design 10.1: (action, text, tooltip). The key is first in the text. Ready and
+#: Stop are in the safety block of the top bar, the others are in the button bar.
 BUTTONS: tuple[tuple[Action, str, str], ...] = (
     (Action.READY, "R  Ready", "Arm the strobe, or extend the arm time (key R)"),
     (Action.STOP, "Esc  Stop", "Disarm the strobe now (key Esc)"),
@@ -200,6 +215,12 @@ class MainWindow(QMainWindow):
         self.live_calibration: Any = None
         self.opengolfsim_on = False
         self.fault_window: FaultWindow | None = None
+        #: For the hit state (ui/hit_state.py): the open fault (text, power off), what to do
+        #: after a closed fault, the shot in progress and the last result.
+        self.open_fault: tuple[str, bool] | None = None
+        self.after_fault = ""
+        self.shot_in_work: ShotInWork | None = None
+        self.last_result: LastResult | None = None
         self.close_after_end = False
         self.end_after_start = False
         self.setWindowTitle("FlopShot capture")
@@ -264,9 +285,9 @@ class MainWindow(QMainWindow):
         central.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setCentralWidget(central)
         layout = QVBoxLayout(central)
-        layout.setContentsMargins(6, 6, 6, 6)
+        layout.setContentsMargins(6, 4, 6, 4)
         layout.setSpacing(ROW_SPACING_PX)
-        self.status_row = StatusRow()
+        self.top_bar = TopBar()
         self.session_row = SessionRow()
         self.calibration_warning_bar = CalibrationWarningBar()
         self.verdict_bar = VerdictBar()
@@ -292,7 +313,7 @@ class MainWindow(QMainWindow):
         middle.addWidget(self.radar_plot)
         middle.setStretchFactor(0, 3)
         middle.setStretchFactor(1, 2)
-        layout.addWidget(self.status_row)
+        layout.addWidget(self.top_bar)
         layout.addWidget(self.session_row)
         layout.addWidget(self.calibration_warning_bar)
         layout.addWidget(self.verdict_bar)
@@ -314,7 +335,7 @@ class MainWindow(QMainWindow):
             button = ElidedButton(text, min_text=key)
             button.setToolTip(tip)
             button.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # Space never pushes a button
-            button.setMinimumHeight(44)
+            button.setMinimumHeight(BUTTON_PX)
             style.set_font(button, 16, bold=True)
             if action is Action.STOP:
                 button.setStyleSheet(style.button_css(style.FAIL))
@@ -322,13 +343,16 @@ class MainWindow(QMainWindow):
                 button.setStyleSheet(style.button_css(style.MISSED))
             button.clicked.connect(lambda _=False, a=action: self.on_button(a))
             self.buttons[action] = button
-            if action in (Action.STOP, Action.MISSED):
-                # Stop and Missed shot get the free width. No stretch factors: they would
-                # make the other buttons narrower than their text when the width is enough.
+            if action in (Action.READY, Action.STOP):
+                continue  # in the safety block of the top bar
+            if action is Action.MISSED:
+                # Missed shot gets the free width. No stretch factors: they would make the
+                # other buttons narrower than their text when the width is enough.
                 policy = button.sizePolicy()
                 policy.setHorizontalPolicy(QSizePolicy.Policy.Expanding)
                 button.setSizePolicy(policy)
             row.addWidget(button)
+        self.top_bar.safety.add_buttons(self.buttons[Action.READY], self.buttons[Action.STOP])
         return row
 
     def _build_menus(self) -> None:
@@ -419,7 +443,7 @@ class MainWindow(QMainWindow):
         ev.dump_progress.connect(self.verdict_bar.show_dump)
         ev.labels_changed.connect(self.on_labels_changed)
         ev.current_values.connect(self.on_current_values)
-        ev.disk_status.connect(self.status_row.set_disk)
+        ev.disk_status.connect(self.top_bar.set_disk)
         ev.message.connect(self.on_message)
         ev.session_counts.connect(self.session_row.set_counts)
         ev.session_continued.connect(self.on_session_continued)
@@ -430,7 +454,7 @@ class MainWindow(QMainWindow):
         ev.shot_started.connect(self.on_shot_started)
         ev.app_started.connect(self.on_app_started)
         ev.app_ended.connect(self.on_app_ended)
-        ev.tee_event.connect(self.status_row.set_tee)
+        ev.tee_event.connect(self.on_tee_event)
         ev.tee_watch_sent.connect(self.on_tee_watch_sent)
         ev.analysis_written.connect(self.on_analysis_written)
         ev.calibration_status.connect(self.on_calibration_status)
@@ -442,7 +466,7 @@ class MainWindow(QMainWindow):
         ev.reference_changed.connect(self.on_reference_changed)
         ev.reference_loaded.connect(self.on_reference_loaded)
         ev.reference_count.connect(self.session_row.set_reference_count)
-        ev.dump_progress.connect(lambda event: self.record_seen(event.number))
+        ev.dump_progress.connect(self.on_dump_progress)
         panel = self.reference_panel
         panel.save_requested.connect(self.save_reference)
         panel.no_reading_requested.connect(self.send_no_reading)
@@ -453,8 +477,9 @@ class MainWindow(QMainWindow):
         self.opengolfsim.turned_off.connect(
             lambda text: self.messages.add("warning", "opengolfsim", text)
         )
-        self.status_row.reconnect.connect(self.reconnect)
-        self.status_row.calibration_clicked.connect(self.open_calibration)
+        self.top_bar.reconnect.connect(self.reconnect)
+        self.top_bar.calibration_clicked.connect(self.open_calibration)
+        self.top_bar.banner.action_requested.connect(self.on_banner_action)
         self.labels_bar.current_changed.connect(self.on_current_selected)
         self.labels_bar.apply_requested.connect(
             lambda: self.on_button(Action.APPLY)  # same as key L
@@ -536,7 +561,8 @@ class MainWindow(QMainWindow):
             if self.firmware.busy:  # the core refuses it too (the port is released)
                 self.messages.add("warning", "firmware", firmware_view.BUSY_ARM_TEXT)
                 return
-            self.status_row.set_arm_not_sent("")  # a new request: the old reason ends
+            self.top_bar.set_arm_not_sent("")  # a new request: the old reason ends
+            self.update_hit_state()
         sent = [self.proxy.command(c) for c in commands]
         if commands and not all(sent):
             self.messages.add("info", "", self._not_sent_text())
@@ -782,7 +808,7 @@ class MainWindow(QMainWindow):
     def _show_mode(self) -> None:
         mode = self.proxy.mode
         self.session_row.set_mode(mode)
-        self.status_row.set_capture_mode(self.capture_mode)
+        self.top_bar.set_capture_mode(self.capture_mode)
         for name, action in self.mode_actions.items():
             action.setChecked(name == mode)
 
@@ -918,6 +944,7 @@ class MainWindow(QMainWindow):
         self.mode_menu.setEnabled(state == "running")
         self.reference_settings_action.setEnabled(state == "running")
         self._show_mode()
+        self.update_hit_state()
 
     def start_session_dialog(self) -> None:
         if self.proxy.state != "none":
@@ -1085,7 +1112,9 @@ class MainWindow(QMainWindow):
         self.messages.add("error", "app", event.text)
         self.clear_calibration_warning()
         self.session_row.clear()
-        self.status_row.clear(self.proxy.maybe_armed_until_s)
+        self.top_bar.clear(self.proxy.maybe_armed_until_s)
+        self.shot_in_work = self.last_result = None
+        self.update_hit_state()
         self.end_after_start = False
         if self.close_after_end:
             QTimer.singleShot(0, self.close)
@@ -1104,6 +1133,8 @@ class MainWindow(QMainWindow):
         self.radar_plot.clear_plot("No record yet")
         self.session_row.set_counts(None)
         self.last_number = None
+        self.shot_in_work = self.last_result = None
+        self.after_fault = ""
         self.references.clear()
         self._undo_requests.clear()
         self._references_before.clear()
@@ -1132,7 +1163,9 @@ class MainWindow(QMainWindow):
             self.messages.add("error", "app", text)
         self.clear_calibration_warning()
         self.session_row.clear()
-        self.status_row.clear(self.proxy.maybe_armed_until_s)
+        self.top_bar.clear(self.proxy.maybe_armed_until_s)
+        self.shot_in_work = self.last_result = None
+        self.update_hit_state()
         self.verdict_bar.clear_dump()
         self.hide_reference_panel()
         # All the events of the session came before this one: a record that still waits for
@@ -1243,10 +1276,12 @@ class MainWindow(QMainWindow):
         return cameras
 
     def on_calibration_status(self, event: Any) -> None:
-        self.status_row.set_calibration(event)
+        self.top_bar.set_calibration(event)
+        self.update_hit_state()
 
     def on_live_calibration_status(self, event: Any) -> None:
         self.live_calibration = event
+        self.update_hit_state()
         self.update_calibration_warning()
 
     def update_calibration_warning(self) -> None:
@@ -1279,12 +1314,81 @@ class MainWindow(QMainWindow):
 
     def tick(self) -> None:
         now = self.proxy.now_ns()
-        self.status_row.tick(now)
-        self.session_row.tick(now)
+        self.top_bar.tick(now)
+        self.update_hit_state()
+
+    def update_hit_state(self) -> None:
+        """Calculate the hit state from the last events (ui/hit_state.py) and show it."""
+        bar = self.top_bar
+        self.last_result = follow_tee(self.last_result, bar.tee_label.state_text)
+        fault, power_off = self.open_fault or (None, False)
+        bar.banner.show_state(
+            hit_state(
+                HitInputs(
+                    self.proxy.now_ns(),
+                    self.proxy.state,
+                    bar.link_status,
+                    bar.cameras,
+                    bar.arm,
+                    bar.tee,
+                    bar.cal_status,
+                    self.live_calibration,
+                    fault,
+                    power_off,
+                    self.after_fault,
+                    bar.arm_not_sent,
+                    self.shot_in_work,
+                    self.last_result,
+                )
+            )
+        )
+        self.update_reason()
+
+    def update_reason(self) -> None:
+        """The session row does not repeat "Cannot arm: ..." when the banner shows all of the
+        reason. In each other case (another state, an ellipsis) the row keeps it."""
+        reason = " ".join(getattr(self.top_bar.arm, "reason", "").split()).lower()
+        shown = self.top_bar.banner.shown_texts().lower()
+        self.session_row.set_reason_shown(bool(reason) and reason in shown)
+
+    def on_banner_action(self, action: str) -> None:
+        """The button of the hit state opens a window. It never arms, stops or triggers."""
+        opens = {
+            "start_session": self.start_session_dialog,
+            "calibration": self.open_calibration,
+            "tee_zones": self.open_preview,
+        }
+        opens[action]()
+
+    def on_tee_event(self, event: Any) -> None:
+        self.top_bar.set_tee(event)
+        self.update_hit_state()
+
+    def on_dump_progress(self, event: Any) -> None:
+        self.record_seen(event.number)
+        self.shot_in_work = ShotInWork(event.number, self.proxy.now_ns(), "missed")
+        self.last_result = None
+        self.update_hit_state()
+
+    def show_result(self, number: int, entry: ShotDataEntry) -> None:
+        """The last shot is complete: show its result in the hit state."""
+        missed = entry.data is not None and entry.data.error == MISSED_TEXT
+        summary = self.history.summary(number)
+        failed = summary is not None and bool(summary.failed)
+        self.shot_in_work = None
+        self.last_result = LastResult(
+            number,
+            self.proxy.now_ns(),
+            None if missed else entry.data,
+            first_failed_check(self.checks_of.get(number)) if failed else None,
+            self.top_bar.tee_label.state_text,
+        )
+        self.update_hit_state()
 
     def on_link_status(self, status: Any) -> None:
-        old = self.status_row.link_status
-        self.status_row.set_link(status)
+        old = self.top_bar.link_status
+        self.top_bar.set_link(status)
+        self.update_hit_state()
         if getattr(status, "no_answer", False):
             return  # the warning of the core tells it (design 12): one entry, not two
         if getattr(status, "asked", False):
@@ -1294,15 +1398,18 @@ class MainWindow(QMainWindow):
             self.messages.add(level, "controller", status.text)
 
     def on_camera_status(self, status: Any) -> None:
-        old = self.status_row.cameras.get(status.camera)
-        self.status_row.set_camera(status)
+        old = self.top_bar.cameras.get(status.camera)
+        self.top_bar.set_camera(status)
+        self.update_hit_state()
         if old is None or old.connected != status.connected:
             level = "info" if status.connected else "warning"
             self.messages.add(level, f"camera {status.camera.upper()}", status.text)
 
     def on_arm_state(self, arm: Any) -> None:
-        self.status_row.set_arm(arm, self.proxy.maybe_armed_until_s)
+        self.top_bar.set_arm(arm, self.proxy.maybe_armed_until_s)
         self.session_row.set_arm(arm)
+        if arm.state == "armed" and arm.armed and not is_unconfirmed(arm):
+            self.after_fault = ""  # the user armed again after the fault
         self.tick()
 
     def on_tee_watch_sent(self, command: Any) -> None:
@@ -1316,14 +1423,20 @@ class MainWindow(QMainWindow):
     def on_message(self, message: Any) -> None:
         self.messages.add(message.level, message.source, message.text)
         if is_arm_not_sent(message):
-            self.status_row.set_arm_not_sent(message.text)
+            self.top_bar.set_arm_not_sent(message.text)
+            self.update_hit_state()
 
     def on_controller_restarted(self, event: Any) -> None:
         self.messages.add("warning", "controller", event.text)
+        self.after_fault = ""
+        self.update_hit_state()
 
     def on_shot_started(self, event: Any) -> None:
         self.verdict_bar.set_activity(f"Shot #{event.number:04d}: receiving the data")
         self.record_seen(event.number)
+        self.shot_in_work = ShotInWork(event.number, self.proxy.now_ns())
+        self.last_result = None
+        self.update_hit_state()
 
     def on_session_ended(self, event: Any) -> None:
         self.messages.add("info", "app", f"Session folder: {event.folder}")
@@ -1335,7 +1448,7 @@ class MainWindow(QMainWindow):
     def on_record_completed(self, event: Any) -> None:
         summary = RecordSummary.from_completed(event)
         self.history.add(summary)
-        self.update_sends(self.status_row.opengolfsim)
+        self.update_sends(self.top_bar.opengolfsim)
         self.records[event.number] = event.record
         self.checks_of[event.number] = event.checks
         while len(self.records) > RECORDS_IN_MEMORY:
@@ -1359,6 +1472,11 @@ class MainWindow(QMainWindow):
         self.show_record(event.number)
         self.record_seen(event.number)
         self.auto_open_reference(event.number)
+        if entry.pending:
+            self.shot_in_work = ShotInWork(event.number, self.proxy.now_ns(), "analysis")
+            self.update_hit_state()
+        else:
+            self.show_result(event.number, entry)
 
     def show_record(self, number: int) -> None:
         """Show a record of the history: complete if it is in memory, else its summary."""
@@ -1424,7 +1542,7 @@ class MainWindow(QMainWindow):
         (issue #425; a send state can come after the next record), and the calibration
         warning (issue #411)."""
         # The control got this status before the window: its last error is the one of the tab.
-        self.status_row.set_opengolfsim(status, self.opengolfsim.last_error)
+        self.top_bar.set_opengolfsim(status, self.opengolfsim.last_error)
         self.update_sends(status)
         # The calibration warning of issue #411 shows only while the output is on.
         self.opengolfsim_on = bool(status.enabled)
@@ -1450,6 +1568,9 @@ class MainWindow(QMainWindow):
         self.shot_data[number] = entry
         if self.shown_number == number:
             self.shot_data_row.show_entry(number, entry)
+        shot = self.shot_in_work
+        if shot is not None and shot.number == number and not entry.pending:
+            self.show_result(number, entry)
 
     def on_fault_raised(self, event: Any) -> None:
         window = self.fault_window
@@ -1461,6 +1582,11 @@ class MainWindow(QMainWindow):
         window.open()
         window.raise_()
         self.messages.add("error", "controller", event.text)
+        # An earlier fault that tells to disconnect the power supply stays the important one.
+        off = self.open_fault is not None and self.open_fault[1]
+        if not off or event.power_off:
+            self.open_fault = (event.text, bool(event.power_off))
+        self.update_hit_state()
 
     def on_fault_acknowledged(self) -> None:
         window = self.fault_window
@@ -1472,9 +1598,14 @@ class MainWindow(QMainWindow):
             self.messages.add("error", "app", f"The acknowledgement did not operate: {exc}")
         self.fault_window = None
         self.messages.add("warning", "", fault_closed_text(power_off))
+        self.open_fault = None
+        self.after_fault = AFTER_POWER_OFF_TEXT if power_off else AFTER_FAULT_TEXT
+        self.update_hit_state()
 
     def on_fault_cleared(self, event: Any) -> None:
         window = self.fault_window
         if window is not None and window.isVisible():
             window.close_without_acknowledge()
         self.fault_window = None
+        self.open_fault = None
+        self.update_hit_state()

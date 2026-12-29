@@ -49,6 +49,8 @@ SMALL_SCREEN = (1366, 768)
 #: A neutral folder: some windows show the path of the data, and a path must not have a user name.
 DEFAULT_WORK = Path("C:/flopshot-demo" if os.name == "nt" else "/tmp/flopshot-demo")
 DEFAULT_OUTPUT = HOST_DIR.parent / "docs" / "ui-redesign" / "present"
+#: The windows of the redesign (issue #554 and the next parts), not of the analysis.
+BUILD_OUTPUT = HOST_DIR.parent / "docs" / "ui-redesign" / "build"
 #: Only a folder with this file is emptied.
 MARK = "made-by-ui_screenshots.txt"
 
@@ -164,16 +166,20 @@ class Stage:
 class Scene:
     name: str
     run: Callable[[Stage], None]
+    folder: Path = DEFAULT_OUTPUT
 
 
 SCENES: list[Scene] = []
 
 
-def scene(name: str) -> Callable[[Callable[[Stage], None]], Callable[[Stage], None]]:
-    """Puts the function in the list of the scenes."""
+def scene(
+    name: str, folder: Path = DEFAULT_OUTPUT
+) -> Callable[[Callable[[Stage], None]], Callable[[Stage], None]]:
+    """Puts the function in the list of the scenes. ``folder``: the output folder of the scene
+    when the command gives no folder."""
 
     def add(function: Callable[[Stage], None]) -> Callable[[Stage], None]:
-        SCENES.append(Scene(name, function))
+        SCENES.append(Scene(name, function, folder))
         return function
 
     return add
@@ -356,7 +362,7 @@ class App:
         self.stage.wait(shown, f"record {number}", 60.0)
 
     def tee_text(self) -> str:
-        return self.window.status_row.tee_label.state_text
+        return self.window.top_bar.tee_label.state_text
 
     def watch_the_tee(self, zones: dict[str, Any], *, still_s: float = 1.0) -> None:
         from flopshot.core import commands as cmd
@@ -1148,6 +1154,101 @@ def end_scene(stage: Stage) -> None:
         app.grab("92-main-session-ended", "Main window, after the end of the session")
 
 
+# ------------------------------------------------------------------------ the redesign
+
+
+@scene("new-top-bar", BUILD_OUTPUT / "part-1")
+def new_top_bar_scene(stage: Stage) -> None:
+    """The hit state, the connections and the safety block (issue #554)."""
+    from PySide6.QtCore import Qt
+
+    from flopshot.runner.simulate import TEE_BALL, make_sim_setup
+    from flopshot.teewatch.types import TeeZone
+    from flopshot.ui.hit_state import HitKind
+    from flopshot.ui.preview_window import find_preview
+
+    def kind(app: App, wanted: HitKind) -> None:
+        stage.wait(lambda: app.window.top_bar.banner.state.kind is wanted, f"the state {wanted}")
+
+    setup = make_sim_setup(seed=11, tee_scene=True)
+    with App(stage, "top-bar", setup=setup, live=True) as app:
+        app.grab("01-no-session", "No session")
+        app.start()
+        app.grab("02-session-started", "Session started, no calibration, not armed")
+        app.arm()
+        app.grab("03-armed-not-watched", "Armed, tee watcher off")
+        app.stop()
+        app.window.preview_action.trigger()
+        stage.wait(lambda: not app.proxy.arm_state.can_arm, "the block of the arm")
+        app.grab("04-setup-preview-open", "The setup preview is open: the app cannot arm")
+        find_preview(app.window).close()
+        app.wait_can_arm()
+        for tee in setup.scenes.values():
+            tee.remove()
+        zones = {c: TeeZone(*TEE_BALL[c], 45.0) for c in ("a", "b")}
+        app.watch_the_tee(zones, still_s=2.0)
+        app.arm()
+
+        def shown(text: str) -> None:
+            stage.wait(lambda: app.tee_text() == text, f"the tee state {text}")
+
+        shown("NO BALL")
+        app.grab("05-no-ball", "Armed, no ball")
+        for camera, tee in setup.scenes.items():
+            tee.place(*TEE_BALL[camera])
+        shown("KEEP STILL")
+        app.grab("06-keep-still", "Armed, the ball is not still for the necessary time")
+        kind(app, HitKind.READY)
+        app.grab("07-tee-ready", "Armed, the ball gate is open")
+        app.window.resize(*SMALL_SCREEN)
+        app.grab("07-tee-ready-1366x768", "Armed, the ball gate is open, small screen")
+        app.window.resize(*SCREEN)
+        app.ctl.inject_shot("radar")
+        kind(app, HitKind.SHOT)
+        app.grab("08-shot", "A shot, the data come")
+        app.shot_shown(1)
+        stage.wait(lambda: app.proxy.arm_state.state == "armed", "the next arm")
+        layer = app.sim.layers["b"]
+        kind(app, HitKind.READY)
+        layer.trigger_drop = 1.0  # only now: the watch frames need the camera
+        app.ctl.inject_shot("radar")
+        app.shot_shown(2)
+        kind(app, HitKind.RESULT)
+        app.grab("10-no-result", "A shot without a frame of camera B")
+        layer.trigger_drop = 0.0
+        app.key(Qt.Key.Key_M)
+        app.shot_shown(3)
+        kind(app, HitKind.RESULT)
+        app.grab("11-missed", "A missed-shot record (key M)")
+        app.stop()
+
+    with App(stage, "top-bar-lost") as app:
+        app.start()
+        app.arm()
+        app.sim.server.faults.silent = True
+        stage.wait(lambda: app.window.top_bar.safety.lost_label.isVisible(), "the lost link", 40.0)
+        app.grab("12-link-lost", "Armed, then no answer of the controller")
+        app.window.resize(*SMALL_SCREEN)
+        app.grab("12-link-lost-1366x768", "Armed, then no answer, small screen")
+        app.sim.server.faults.silent = False
+
+    with App(stage, "top-bar-fault") as app:
+        app.start()
+        app.arm()
+        app.ctl.inject_fault()
+        stage.wait(lambda: app.window.fault_window is not None, "the fault window")
+        app.grab("13-fault", "A fault of the controller (behind the fault window)")
+        app.window.fault_window.close()
+
+    source = synthetic_session(stage, "full-scene", 3)
+    with App(stage, "top-bar-values", play=source, play_every=2.0) as app:
+        app.start(club="DR")
+        app.arm()
+        app.shot_shown(1)
+        kind(app, HitKind.RESULT)
+        app.grab("09-result", "A shot with values")
+
+
 # ------------------------------------------------------------------------ the program
 
 
@@ -1160,7 +1261,7 @@ def selected_scenes(only: str | None) -> list[Scene]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Screenshots of the capture app (simulated).")
-    parser.add_argument("output", nargs="?", type=Path, default=DEFAULT_OUTPUT)
+    parser.add_argument("output", nargs="?", type=Path, help="default: the folder of each scene")
     parser.add_argument("--only", help="words of the names of the scenes, with commas")
     parser.add_argument("--list", action="store_true", help="show the names of the scenes")
     parser.add_argument(
@@ -1170,14 +1271,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.list:
         print("\n".join(s.name for s in SCENES))
         return 0
-    out, work = args.output.resolve(), args.work.absolute()
+    work = args.work.absolute()
+    out = None if args.output is None else args.output.resolve()
     if work.exists() and any(work.iterdir()) and not (work / MARK).exists():
         parser.error(f"the work folder {work} has other files: give another one with --work")
     work.mkdir(parents=True, exist_ok=True)
     (work / MARK).write_text("ui_screenshots.py deletes the folder 'run' here.\n", encoding="utf-8")
     shutil.rmtree(work / "run", ignore_errors=True)
     prepare_qt(work)
-    return run_scenes(Stage(work, out), selected_scenes(args.only))
+    return run_scenes(Stage(work, out or DEFAULT_OUTPUT), selected_scenes(args.only), out is None)
 
 
 @contextlib.contextmanager
@@ -1198,7 +1300,8 @@ def simulated_computer() -> Iterator[None]:
         power.session_sleep_block, core_app.STREAM_SWITCH_S = old
 
 
-def run_scenes(stage: Stage, scenes: list[Scene]) -> int:
+def run_scenes(stage: Stage, scenes: list[Scene], own_folders: bool = False) -> int:
+    """``own_folders``: each scene writes to its own folder."""
     from PySide6.QtWidgets import QApplication
 
     from flopshot.ui.style import apply_dark_style
@@ -1212,6 +1315,8 @@ def run_scenes(stage: Stage, scenes: list[Scene]) -> int:
         for item in scenes:
             start = time.monotonic()
             print(f"{item.name}", flush=True)
+            if own_folders:
+                stage.out = item.folder
             try:
                 item.run(stage)
             except Exception:
