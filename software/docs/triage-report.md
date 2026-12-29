@@ -136,12 +136,12 @@ The report has the full text of each line. A number is the stage and the place o
 | 4.4 Ball speed, radar | As 4.3, for the ball speed. | As 4.3. |
 | 4.5 Launch angles | None. | Always: there is no second source. A person examines the scale check and the flight in the simulator software. |
 | 4.6 Less than 2 seconds | The time of the live analysis. This is only a part of the time from the shot to the shot data. | No live result with shot data. A newer result of the replay tool hides the live result. |
-| 5.1 A shot shows in OpenGolfSim | None. The value gives the number of live results that the output accepts. A result of a practice swing does not count. | Always: no file tells what was sent (issue #425). |
-| 5.2 50 shots in a row | Fail if no 50 attempts in a row are possible without a shot that certainly did not show: a missed shot, or a live analysis that failed. The value gives the longest row that the output accepts. | Each other condition: no file tells what was sent (issue #425). |
+| 5.1 A shot shows in OpenGolfSim | None. The value gives the number of live results that the output accepts. A result of a practice swing does not count. | Always: the tool does not read the send events of `events.jsonl`. |
+| 5.2 50 shots in a row | Fail if no 50 attempts in a row are possible without a shot that certainly did not show: a missed shot, or a live analysis that failed. The value gives the longest row that the output accepts. | Each other condition: the tool does not read the send events of `events.jsonl`. |
 
 ## 7. The small images
 
-- Each shot record gets a small image of each frame that arrived. The option `--failed-images-only` limits them to the records in which not all the steps pass.
+- Each shot record gets a small image of each frame that arrived. A camera with a stream window ([shot record format](shot-record-format.md), section 5.7) gets only the images of the frames with a flash. If the exposures of the window are not known (`shutter.source` is `"none"`), it gets the images of all the frames. The option `--failed-images-only` limits them to the records in which not all the steps pass.
 - The analysis result does not keep the circles that the detector found. Thus the tool starts the detector again for each image.
 - **The circles can be different from the analysis.** The new run has no calibration: it uses the default lens ([vision design](vision-design.md), section 11.4), which gives other limits for the radius of the ball. The number of ball images below an image and the number "in the analysis" are then not equal. The difference is large for a synthetic session with a different lens or a different arrangement of the cameras. The states of the steps use only the numbers of the analysis. The page tells this in three places that a print also shows: the text below each image ("A new detector run found ..."), a note at the start of the records, and the legend of the marks.
 - A circle is a ball image. A circle with a cross is the ball at rest of the analysis result. A square is a club head image.
@@ -153,7 +153,7 @@ The report has the full text of each line. A number is the stage and the place o
 - The report is complete also if the summary cannot be written to the standard output. The exit status is then 0, and the error output tells it.
 - The tool never reads `truth.json`, also not if `shot.json` gives this name for a frame. Thus it does not know if a value is correct. The benchmark compares values with the truth.
 - The tool starts no analysis. Without an analysis result, the steps from "association" are not known.
-- No file tells what was sent to OpenGolfSim (issue #425). Thus the lines 5.1 and 5.2 never pass.
+- The tool does not read the records of the sends to OpenGolfSim (the events `opengolfsim_send` of `events.jsonl`, [shot record format](shot-record-format.md), section 6.2). No file tells what OpenGolfSim showed. Thus the lines 5.1 and 5.2 never pass.
 - No file has the blur of the ball. Thus the line 3.6 is never known.
 - The false triggers and the bad captures come from the reports of the user and of the tee watcher. The tool does not find them itself.
 - If two records of a session have the same number, only the first one gets images.

@@ -10,7 +10,7 @@ The fixture solver uses the images of the four balls. It finds the aim, the leve
 
 ## Status
 
-No person printed the part at this time. No person measured a printed part.
+The part is printed. The bench trials of 28 December 2026 used it with four golf balls and the real cameras (issues #527, #530 and #535). No person measured the printed part.
 The model follows revision 3 of the specification (11 December 2026). The script `make_calibration_fixture.py` does 11 groups of checks.
 The specification has five items that are in conflict or not complete. See [Conflicts with the specification](#conflicts-with-the-specification).
 Two of these items give lines with the word KNOWN in the checks. Item 1 gives four lines (one for each ball). Item 2 gives one line.
@@ -187,7 +187,7 @@ To examine the tool, run `python3 make_fixture_definition.py --self-test`. It ex
 1. Remove the tee. Put the fixture on a flat part of the mat with `B1` at the tee position and the far row away from the unit. The V-notches show the reference point.
 2. Look at the spirit level. Make the mat level if it is necessary.
 3. Point the fixture with the sight line: from behind the fixture, look through the notch of the rear sight. Turn the fixture about `B1` until the blade is in the centre of the notch and the target is immediately above the blade (section 9.1). Release it with care.
-4. Go to the computer. Start the session calibration. Arm the strobe (Ready key).
+4. Go to the computer. Tell the app if you made the mat level with the spirit level. Switch the tee watch on and arm the strobe (Ready key). Then push "Run session calibration" in the calibration window. The cameras must be in the stream mode (the default), and the controller must have firmware 0.8.0 or later.
 5. Move, point or remove the fixture only when the strobe is not armed.
 
 Put your eye a few millimetres above the sight line (Z = 62 mm). If your eye is at Z = 62 mm exactly, the top of the blade is on the bottom of the notch. Then you cannot see the blade. The render below has the eye 350 mm behind the rear sight and 5.5 mm above the sight line.
@@ -201,7 +201,7 @@ Put your eye a few millimetres above the sight line (Z = 62 mm). If your eye is 
 - Point the fixture before you arm the strobe. Point it from behind (the -X side), not from the side of the unit.
 - After you arm the strobe, do not touch the fixture. Do not stand in front of the unit.
 - Keep children and animals away from the unit during the session calibration.
-- Read [section 16 of the specification](../../software/docs/calibration-fixture-spec.md#16-safety) and [the safety document](../../docs/safety.md). Task V3-T9 must give the exposure values and the safe distance of the calibration flashes before a person uses them.
+- Read [section 16 of the specification](../../software/docs/calibration-fixture-spec.md#16-safety) and [the safety document](../../docs/safety.md). Section 2.5 of the safety document gives the exposure values and the distances of the calibration flashes. Keep 100 mm or more between the emitters and the eyes. The values are a calculation, not a measurement.
 
 ## Spirit level pocket
 

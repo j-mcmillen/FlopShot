@@ -42,9 +42,9 @@ Each portion has its own folder, its own README file and its own documents.
 
 | Portion | Status |
 | --- | --- |
-| Full system | The plan and the requirements are written. No system exists at this time. |
-| Hardware | The first boards (revision N) are ordered (6 December 2026). No board exists at this time. Revision O is a new design for assembly by hand (17 December 2026). See [hardware/](hardware/). |
-| Software | The controller firmware exists at version 0.6.1. No person operated it with the timing and strobe board at this time. The capture app records the shots and has the tee watcher. It calculates the shot data of each shot after the capture (the live analysis) and can send it to OpenGolfSim. The analysis was examined only on synthetic images, not on real shots. [software/docs/vision-plan.md](software/docs/vision-plan.md) gives the milestones of the vision software. See [software/](software/). |
+| Full system | The plan and the requirements are written. A first unit operates on the bench: a board of revision N, two cameras and the capture app. No real shot gave a ball speed at this time (issue #562). |
+| Hardware | The owner ordered the first boards (revision N) on 6 December 2026. A board operates on the bench since 26 December 2026 (issue #37). Revision O is a new design for assembly by hand (17 December 2026). See [hardware/](hardware/). |
+| Software | The controller firmware exists at version 0.13.0. It operates on the timing and strobe board of revision N (issues #37 and #546). The capture app records the shots and has the tee watcher. It calculates the shot data of each shot after the capture (the live analysis) and can send it to OpenGolfSim. The accuracy of the analysis was examined only on synthetic images. The app recorded the first real shots on 29 December 2026 (issue #546), but the analysis gave no ball speed for them (issue #562). [software/docs/vision-plan.md](software/docs/vision-plan.md) gives the milestones of the vision software. See [software/](software/). |
 
 ## Documents
 

@@ -31,14 +31,14 @@ FlopShot has a hardware portion and a software portion.
 
 | Portion | Contents | Folder | Status |
 | --- | --- | --- | --- |
-| Hardware | The timing and strobe board, the cameras, the lenses, the radar module, the power supply | [hardware/](../hardware/) | The first boards of revision N are ordered. No board exists at this time. Revision O is a design for assembly by hand, with four camera ports and radar ports for daughterboards (17 December 2026). |
-| Software | The controller firmware and the computer software | [software/](../software/) | The controller firmware exists at version 0.6.1. No person operated it with the timing and strobe board at this time. The computer software is the capture app. It records the shots and has the tee watcher. It calculates the shot data of each shot after the capture (the live analysis) and can send it to OpenGolfSim. The analysis was examined only on synthetic images, not on real shots. [software/docs/vision-plan.md](../software/docs/vision-plan.md) gives the milestones of the vision software. |
+| Hardware | The timing and strobe board, the cameras, the lenses, the radar module, the power supply | [hardware/](../hardware/) | A board of revision N operates on the bench since 26 December 2026 (issue #37). Revision O is a design for assembly by hand, with four camera ports and radar ports for daughterboards (17 December 2026). |
+| Software | The controller firmware and the computer software | [software/](../software/) | The controller firmware exists at version 0.13.0. It operates on the timing and strobe board of revision N (issues #37 and #546). The computer software is the capture app. It records the shots and has the tee watcher. It calculates the shot data of each shot after the capture (the live analysis) and can send it to OpenGolfSim. The accuracy of the analysis was examined only on synthetic images. The app recorded the first real shots on 29 December 2026 (issue #546), but the analysis gave no ball speed for them (issue #562). [software/docs/vision-plan.md](../software/docs/vision-plan.md) gives the milestones of the vision software. |
 
 ## 4. Parts of the system
 
 | Item | Quantity | Function |
 | --- | --- | --- |
-| Camera, USB, with a trigger input (the cameras in use: USB VID:PID 0C45:636D, USB name "USB Camera", 1280 x 800 pixels; the software also knows the Innomaker U20CAM-9281M, VID:PID 32E4:9281, OV9281 sensor; table of the camera models: `software/host/README.md`, "Camera models") | 2 | Records the images of the ball. The controller triggers each frame through the trigger input. |
+| Camera, USB, with a trigger input (the cameras in use: USB VID:PID 0C45:636D, USB name "USB Camera", 1280 x 800 pixels; the software also knows the Innomaker U20CAM-9281M, VID:PID 32E4:9281, OV9281 sensor; table of the camera models: `software/host/README.md`, "Camera models") | 2 | Records the images of the ball. In the stream mode (the default) the camera makes frames all the time. In the trigger mode the controller triggers each frame through the trigger input. |
 | Lens, M12 mount, 4 mm focal length | 2 | One for each camera. |
 | Band-pass filter, 850 nm | 2 | Lets only the strobe light go into the camera. |
 | Timing and strobe board | 1 | Controls the cameras and the strobe. Holds the trigger sensors. |
@@ -59,7 +59,8 @@ Cables:
 
 ## 5. How the system operates
 
-This sequence is the plan. No person made a test of it.
+This sequence is the plan. A part of it operates: on 29 December 2026 the app recorded real shots that the side radar started (issue #546). With the default settings, the flashes of these shots came before the impact. No real shot gave shot data at this time (issue #562).
+In the stream mode (the default) the cameras do not use the trigger command of step 3. The flashes come at a fixed time after this command.
 
 1. The player starts the swing.
 2. The side radar on the board finds the club before the impact.
@@ -97,6 +98,7 @@ The software must include this delay when it calculates the time of the impact.
 | Subject | Document |
 | --- | --- |
 | Full system | This document, [critical-path.md](critical-path.md), [safety.md](safety.md), [glossary.md](glossary.md) |
+| For a builder | [getting-started.md](getting-started.md), [system-bom.md](system-bom.md), [what-works-today.md](what-works-today.md), [troubleshooting.md](troubleshooting.md), [bench-test-checklist.md](bench-test-checklist.md) |
 | Hardware | [hardware/docs/specifications.md](../hardware/docs/specifications.md), [hardware/docs/hardware-design.md](../hardware/docs/hardware-design.md), [hardware/docs/bom.md](../hardware/docs/bom.md) |
 | Software | [software/docs/software-overview.md](../software/docs/software-overview.md), [software/docs/hardware-interface.md](../software/docs/hardware-interface.md), [software/docs/vision-plan.md](../software/docs/vision-plan.md), [software/docs/shot-record-format.md](../software/docs/shot-record-format.md) |
 | Vision software | [software/docs/vision-design.md](../software/docs/vision-design.md), [software/docs/vision-frames.md](../software/docs/vision-frames.md), [software/docs/calibration-fixture-spec.md](../software/docs/calibration-fixture-spec.md) |
