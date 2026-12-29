@@ -669,8 +669,10 @@ class FitChecks:
     spacing_speed_min_mps: float | None = None
     spacing_speed_max_mps: float | None = None
     #: The independent evidence of the time scale that the examination had, in this sequence:
-    #: ``"rest_count"`` (rule 2, an independent count), ``"microphone"`` (rule 3) and
-    #: ``"radar"`` (rule 4). Empty: no evidence, or not examined.
+    #: ``"flash_lists"`` (stream mode, issue #562: a pair agrees with the flash list of the frame
+    #: of each image; rule 2 then does not use the count), ``"rest_count"`` (rule 2, an
+    #: independent count), ``"microphone"`` (rule 3) and ``"radar"`` (rule 4). Empty: no evidence,
+    #: or not examined.
     spacing_evidence: tuple[str, ...] = ()
     #: True if ``spacing_alternatives`` is more than 0, or if ``radar_contradiction`` of the
     #: selected fit is True (also with ``spacing_alternatives`` 0: the radar and the other rules
