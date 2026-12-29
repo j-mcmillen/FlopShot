@@ -866,21 +866,19 @@ def fit(
             rest_seen_from = frame_times[0]
         permitted = None
         if lists is not None:
-            numbers = [f.flash for f in sorted(flashes, key=lambda f: f.t_us)
-                       if f.frame == first.frame and _finite(f.t_us) is not None]  # fmt: skip
+            usable = [f for f in flashes if f.frame == first.frame and _finite(f.t_us) is not None]
+            usable.sort(key=lambda f: f.t_us)  # the sequence of ``frame_times``
             permitted = {
                 (i, j)
-                for i in range(len(numbers))
-                for j in range(i + 1, len(numbers))
-                if lists.permit(numbers[i], numbers[j])
+                for i in range(len(usable))
+                for j in range(i + 1, len(usable))
+                if lists.permit(usable[i].flash, usable[j].flash)
             }
             # The first frame of the shot can have only the light of club flashes on the ball at
             # rest: then the launch can be before the first ball flash.
             if launch_us is not None:
-                rest_seen_from = (
-                    None
-                    if lists.rest_flash is None
-                    else frame_times[numbers.index(lists.rest_flash)]
+                rest_seen_from = next(
+                    (float(f.t_us) for f in usable if f.flash == lists.rest_flash), None
                 )
         # An independent count is evidence only if it limits the launch time. A count of 0 (no
         # flash before the launch) contradicts rule 2b: the count is then not used. The two
