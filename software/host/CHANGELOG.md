@@ -62,6 +62,9 @@ Rules:
 - The app loses fewer camera frames in stream mode while it computes (#532).
 - The state of the tee watcher does not change to "No frames from camera A" when only a watch flash came between two exposures of the camera (#532).
 - A shot record in stream mode tells how many frames are missing, also if the controller did not give the shutter times (#532).
+- Link: a false read error of pyserial on Windows ("ReadFile failed" with the Windows error 0)
+  is not a loss of the link. Before, the app disconnected the controller for 2 s during an
+  armed session (issue #538).
 
 ## [0.1.0] - not released yet
 

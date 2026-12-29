@@ -152,6 +152,23 @@ class Transport(ABC):
         self._lines.clear()
 
 
+#: The largest number of false read errors in sequence that is not a loss of the link (issue #538).
+FALSE_READS_MAX = 5
+
+
+def _false_read_error(exc: BaseException) -> bool:
+    """True for the read error of pyserial on Windows that is not a failure (issue #538).
+
+    pyserial raises "ReadFile failed" when ``ReadFile`` returns false and the last Windows error
+    is not "success" or "pending". It reads the last error two times. Other calls in the same
+    thread can change that value, and the text then shows the Windows error 0 ("The operation
+    completed successfully"). An error 0 is not a failed read: the answer was "pending", which is
+    the normal answer of a read that waits. A lost device gives another error number.
+    """
+    text = str(exc)
+    return text.startswith("ReadFile failed") and text.rstrip(")").endswith(", None, 0")
+
+
 class SerialTransport(Transport):
     """The serial port of the controller (pyserial).
 
@@ -195,6 +212,9 @@ class SerialTransport(Transport):
         self._lock = threading.Lock()
         self.buffer_size_set: bool | None = None
         self.buffer_size_error: str | None = None
+        #: False read errors in sequence (issue #538), and their count since the start.
+        self._false_reads = 0
+        self.false_read_errors = 0
 
     @property
     def name(self) -> str:
@@ -250,10 +270,22 @@ class SerialTransport(Transport):
         try:
             # The read timeout stays fixed: a change makes pyserial configure the port again.
             waiting = ser.in_waiting
-            return ser.read(waiting if waiting > 0 else 1)
-        except (serial.SerialException, OSError, TypeError, AttributeError) as exc:
+            data = ser.read(waiting if waiting > 0 else 1)
+        except serial.SerialException as exc:
+            if not _false_read_error(exc) or self._false_reads >= FALSE_READS_MAX:
+                raise TransportError(f"{self._port}: {exc}") from exc
+            # The read did not fail (see _false_read_error). pyserial left its read pending:
+            # cancel it, give no bytes, and let the caller read again.
+            self._false_reads += 1
+            self.false_read_errors += 1
+            with contextlib.suppress(serial.SerialException, OSError, TypeError, AttributeError):
+                ser.cancel_read()
+            return b""
+        except (OSError, TypeError, AttributeError) as exc:
             # TypeError/AttributeError: pyserial can give these when another thread closes it.
             raise TransportError(f"{self._port}: {exc}") from exc
+        self._false_reads = 0
+        return data
 
     def _write_bytes(self, data: bytes) -> None:
         ser = self._ser

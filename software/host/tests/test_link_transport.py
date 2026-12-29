@@ -170,3 +170,74 @@ def test_serial_open_error_is_a_transport_error() -> None:
         SerialTransport("nosuchprotocol://x").open()
     with pytest.raises(TransportError):
         link.read_line(0.01)
+
+
+# ---------------------------------------------------------------- issue #538: the false read error
+
+
+class _ReadSerial:
+    """A port whose ``read`` gives the items of ``script``: bytes, or an exception to raise."""
+
+    def __init__(self, script: list) -> None:
+        self.script = list(script)
+        self.cancelled = 0
+        self.in_waiting = 0
+
+    def read(self, size: int) -> bytes:
+        item = self.script.pop(0)
+        if isinstance(item, BaseException):
+            raise item
+        return item
+
+    def cancel_read(self) -> None:
+        self.cancelled += 1
+
+
+def _false_error() -> tr.serial.SerialException:
+    # The text that pyserial 3.5 gave on the bench (Windows error 0).
+    win = OSError(22, "The operation completed successfully.", None, 0)
+    return tr.serial.SerialException(f"ReadFile failed ({win!r})")
+
+
+def _lost_error() -> tr.serial.SerialException:
+    # A device that is removed: Windows error 22 ("the device does not recognize the command").
+    win = OSError(13, "The device does not recognize the command.", None, 22)
+    return tr.serial.SerialException(f"ReadFile failed ({win!r})")
+
+
+def _serial_with(script: list) -> tuple[tr.SerialTransport, _ReadSerial]:
+    transport = tr.SerialTransport("COM9")
+    port = _ReadSerial(script)
+    transport._ser = port  # type: ignore[assignment]
+    return transport, port
+
+
+def test_a_false_read_error_of_pyserial_is_not_a_loss_of_the_link() -> None:
+    transport, port = _serial_with([b'@{"t":', _false_error(), b'"hello"}\n'])
+    assert transport.read_line(1.0) == '@{"t":"hello"}'
+    assert port.cancelled == 1  # the pending read of pyserial was cancelled
+    assert transport.false_read_errors == 1
+
+
+def test_a_real_read_error_is_a_loss_of_the_link() -> None:
+    transport, port = _serial_with([_lost_error()])
+    with pytest.raises(tr.TransportError, match="does not recognize"):
+        transport.read_line(1.0)
+    assert port.cancelled == 0
+    for other in (tr.serial.SerialException("ClearCommError failed"), OSError(5, "denied")):
+        transport, _ = _serial_with([other])
+        with pytest.raises(tr.TransportError):
+            transport.read_line(1.0)
+
+
+def test_many_false_read_errors_in_sequence_are_a_loss_of_the_link() -> None:
+    transport, port = _serial_with([_false_error() for _ in range(tr.FALSE_READS_MAX + 1)])
+    with pytest.raises(tr.TransportError, match="ReadFile failed"):
+        transport.read_line(1.0)
+    assert port.cancelled == tr.FALSE_READS_MAX
+    # Good bytes between the errors start the count again.
+    script: list = []
+    for _ in range(tr.FALSE_READS_MAX + 3):
+        script += [_false_error(), b"a"]
+    transport, _ = _serial_with([*script, b"\n"])
+    assert transport.read_line(1.0) == "a" * (tr.FALSE_READS_MAX + 3)
