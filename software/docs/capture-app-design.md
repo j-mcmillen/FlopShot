@@ -607,7 +607,7 @@ The conditions of `NOT READY`, in this sequence. The third and the fourth condit
 | The app sent `stop`, and the controller did not confirm it | Wait for the controller. Keep away from the emitters. |
 | The arm state is not confirmed | Keep away from the emitters. Push Stop to send stop again. |
 | The user closed the fault window, and the strobe is not armed after that | Do the steps of the fault text (or: disconnect the power supply first). |
-| A part of the controller did not start (`LinkStatus.failed`, section 12), and without it a hit gives no shot: `sequencer`, `strobe`, `adc` or `camera`, or `mic` and `radar` together | The text of the core about the part, and "Disconnect the controller from its power and connect it again." While the strobe can be armed: "Push Stop (Esc) first." before it. |
+| A part of the controller did not start (`LinkStatus.failed`, section 12), and without it a hit gives no shot or no good record: `sequencer`, `strobe`, `adc`, `camera` or `radar` | The text of the core about the part, and "Disconnect the controller from its power and connect it again." While the strobe can be armed: "Push Stop (Esc) first." before it. |
 | The session calibration state is active (the ball gate is locked) | The fixture is still on the mat. Remove the fixture. |
 | A bench arm | Push Stop (Esc), then push R. |
 | The app cannot arm (`ArmState.can_arm` is false) | The reason of the core, and what to do. |
@@ -622,7 +622,7 @@ Rules of the hit state (safety):
 
 - It never tells that the strobe is not armed. Only the arm state in the safety block tells this.
 - When the arm state is in doubt, the hit state is `NOT READY` (or a state above it), never `TEE READY`.
-- `TEE READY` never shows with a ball gate that the core does not know, or with a start failure that stops the shots. This is stricter than the tee indicator, which shows the last gate value. The `radar` or the `mic` alone does not stop the shots: the other sensor starts them. Then only the mark of the controller is red.
+- `TEE READY` never shows with a ball gate that the core does not know, or with a start failure that stops the shots. This is stricter than the tee indicator, which shows the last gate value. The `radar` alone is such a failure (owner decision of 29 December 2026): the microphone still starts a shot, but each such shot fails the required check `radar_data`. When the `mic` failed too, the text tells the two. The `mic` alone or the `dump` alone does not stop the shots. Then only the mark of the controller is red.
 - A click on the hit state does nothing. Its button only opens a window. It sends no command and no user activity: it never arms, stops or triggers.
 - When the user hits without a calibration, the second line gives a mark, for example "Not calibrated: no horizontal launch angle". When the session calibration was made with another camera calibration, the mark is the text of `LiveCalibrationStatus`, also while the strobe is not armed.
 - `SHOT` stays for a maximum of 30 s without an event of the shot. A lost analysis thus does not hide the next states.

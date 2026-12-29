@@ -286,8 +286,10 @@ def test_no_state_tells_that_the_strobe_is_not_armed(arm: Any, session: str, lin
 
 
 def test_a_start_failure_that_stops_the_shots() -> None:
-    """Review of pull request 563, finding 4: each part without which a hit gives no shot."""
-    for part in ("sequencer", "strobe", "adc", "camera"):
+    """Review of pull request 563, finding 4: each part without which a hit gives no shot. The
+    radar alone too (owner decision of 29 December 2026): a shot of the microphone fails the
+    required check ``radar_data``."""
+    for part in ("sequencer", "strobe", "adc", "camera", "radar"):
         link = replace(LINK, failed=(part, "dump"))
         for changes in ({}, {"arm": IDLE}, {"tee": None}):
             for cal in (CAL, NO_CAL):
@@ -305,8 +307,8 @@ def test_a_start_failure_that_stops_the_shots() -> None:
 
 
 def test_the_other_start_failures_do_not_stop_the_shots() -> None:
-    """The radar or the microphone alone: the other one starts a shot."""
-    for failed in (("radar",), ("mic",), ("dump",), ("radar", "dump")):
+    """The microphone alone: the radar starts a shot. The dump: only the data of a missed shot."""
+    for failed in (("mic",), ("dump",), ("mic", "dump")):
         assert hit_state(inputs(link_status=replace(LINK, failed=failed))).kind is HitKind.READY
     state = hit_state(inputs(link_status=replace(LINK, failed=("mic", "radar"))))
     assert state.kind is HitKind.NOT_READY
