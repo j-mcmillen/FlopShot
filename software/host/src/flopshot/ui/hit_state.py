@@ -16,12 +16,29 @@ reads no clock and sends nothing. The first row that is true gives the state:
 4. ``result``: the last shot has its shot data, or it gets none. For ``RESULT_S``, or until a
    ball comes to the tee (``follow_tee``).
 5. ``not_calibrated``: the strobe cannot be armed now (``status.can_be_armed`` is False) and a
-   calibration is missing (``missing_calibration``).
+   calibration is missing (``missing_calibration``). Two conditions of ``not_ready`` come before
+   it (``_steps_first``): the instruction of a closed fault, and a start failure that stops the
+   shots.
 6. ``not_ready``: the first missing condition (``_not_ready``).
-7. ``armed_not_watched``: a confirmed normal arm, but the tee watcher is off or has no tee zone.
+7. ``armed_not_watched``: a confirmed normal arm, but the tee watcher is off or has no tee zone,
+   or its status is "stale" while the ball gate is open: a trigger starts a shot, but the app
+   does not see the tee.
 8. ``ready``: a confirmed normal arm, its time is not at its end, and the tee indicator shows the
    open ball gate (``tee_status.tee_indicator``: the gate is "open" and the status is not
-   "stale").
+   "stale"). The core must know the gate (``TeeEvent.gate_known``).
+
+The start failures (``LinkStatus.failed``, core/health.py) that stop the shots
+(``shot_stop_text``). A hit gives no shot when one of these parts did not start:
+
+- "sequencer": the controller makes no shot.
+- "strobe" and "adc": the firmware refuses to arm, thus no trigger starts a shot.
+- "camera": no camera triggers, or no shutter signals. The default ``camera_sync`` gives a flash
+  only after the shutter signals: no image shows the ball.
+- "radar" and "mic" together: no sensor starts a shot. One of them alone does not stop the shots:
+  the other sensor starts them (the two are on by default).
+
+"dump" stops only the data of a missed shot, and "link" cannot come in a record. The mark of the
+controller is red for each failure.
 
 Safety: no text tells that the strobe is not armed. Only the safety block tells the arm state
 (``status.arm_view``). In a state of doubt (``ArmState.unconfirmed``, or a stop that is not
@@ -32,22 +49,28 @@ tests/test_core_safety.py).
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field, replace
 from enum import Enum, auto
 from typing import Any, Literal
 
-from flopshot.core.analysis import MODE_FULL, MODE_NO_SESSION, MODE_NOMINAL, MODE_SYNTHETIC
-from flopshot.dataset.shotdata import ShotData
+from flopshot.core.analysis import (
+    MODE_FULL,
+    MODE_NO_SESSION,
+    MODE_NOMINAL,
+    MODE_SYNTHETIC,
+    REASON_SESSION_CALIBRATION_OLD_CAMERA,
+)
+from flopshot.core.health import FAILED_ACTION, PART_TEXTS
+from flopshot.dataset.shotdata import MEASURED, ShotData, ShotValue
 from flopshot.ui import style
 from flopshot.ui.fault_window import POWER_OFF_TEXT
 from flopshot.ui.shot_data_row import LIVE_OFF_TEXT, MISSED_TEXT
-from flopshot.ui.status import can_be_armed, is_unconfirmed, seconds_left
+from flopshot.ui.status import calibration_text, can_be_armed, is_unconfirmed, seconds_left
 from flopshot.ui.tee_status import (
     DARK_TEXT,
     FLASH_FAULT_TEXT,
     FRAMES_FAULT_TEXT,
-    GATE_OPEN_STALE_DETAIL,
     GATE_OPEN_TEXT,
     NO_IMAGE_TEXT,
     NO_ZONE_TEXT,
@@ -96,6 +119,21 @@ ARM_TEXT = "Push R to arm the strobe."
 FIXTURE_TEXT = "The fixture is still on the mat. Remove the fixture."
 FIXTURE_DETAIL = "The session calibration state is active: the ball gate is locked."
 NOT_WATCHED_TEXT = "A trigger starts a shot. The app does not know if a ball is on the tee."
+STALE_OPEN_TEXT = "The ball gate is open: a trigger starts a shot."
+GATE_UNKNOWN_TEXT = "The app does not know the state of the ball gate. Wait."
+NO_CALIBRATION_ACTION = "Push R to hit without it."
+KEEP_AWAY_TEXT = "Keep away from the emitters until the end of the arm time."
+TRIES_AGAIN_TEXT = "The app tries to connect again."
+CONNECT_TEXT = "Push Connect to try again."
+#: The starts of the ``LinkStatus.text`` of a lost link that the app opens again by itself
+#: (``DISCONNECT_TEXT``, ``NO_ANSWER_TEXT``, ``RECONNECT_TEXT`` and ``TAKE_BACK_TEXT`` of
+#: core/core.py). Each other text is a problem that stays, for example a refused protocol version.
+USUAL_LOST_TEXTS = (
+    "The controller is disconnected.",
+    "The controller does not answer.",
+    "The app closes the controller port and opens it again now.",
+    "The app connects to the controller again.",
+)
 DOUBT_TEXT = "The controller did not confirm the arm state. Keep away from the emitters."
 DOUBT_DETAIL = "Push Stop (Esc) to send stop again."
 STOP_SENT_TEXT = "The app sent stop. Wait until the controller confirms it."
@@ -122,6 +160,10 @@ CANNOT_ARM_ACTIONS: tuple[tuple[str, str], ...] = (
     ("The setup preview is open.", "Close the setup preview."),
     ("The free disk space is less than 2 GB.", "Make free space on the disk."),
 )
+#: The parts of the controller without which a hit gives no shot (the module text tells why), the
+#: most important first. One of them is sufficient; ``TRIGGER_PARTS`` only together.
+SHOT_PARTS = ("sequencer", "strobe", "adc", "camera")
+TRIGGER_PARTS = ("mic", "radar")
 #: What to do after a required check that failed (core/checks.py).
 CHECK_ACTIONS: dict[str, str] = {
     "frame_a": "Examine camera A and its cable. Hit again.",
@@ -224,14 +266,46 @@ def follow_tee(result: LastResult | None, tee_text: str) -> LastResult | None:
     return None if tee_text in BALL_TEXTS else replace(result, tee_text=tee_text)
 
 
+def shot_stop_text(failed: Collection[str]) -> str:
+    """What does not operate (core/health.py) when a start failure of the controller stops the
+    shots, or "" (the module text gives the list of the parts and the reasons)."""
+    for part in SHOT_PARTS:
+        if part in failed:
+            return PART_TEXTS[part]
+    if all(part in failed for part in TRIGGER_PARTS):
+        return " ".join(PART_TEXTS[part] for part in TRIGGER_PARTS)
+    return ""
+
+
+def waits_for_camera(calibration: Any | None) -> bool:
+    """The app uses the camera calibration only when the second camera connected (the rule of
+    ``status.calibration_text``)."""
+    return bool(
+        getattr(calibration, "camera_waiting", False)
+        and getattr(calibration, "camera_calibration_id", None)
+        and not getattr(calibration, "camera_problem", "")
+        and not getattr(calibration, "session_calibration_id", None)
+    )
+
+
 def missing_calibration(calibration: Any | None, live: Any | None) -> tuple[str, str]:
     """(what is missing, the mark), or two empty texts. The state of the live analysis comes
-    first: it is what the next shot gets. Without the two events, nothing is known: no text."""
+    first: it is what the next shot gets. Without the two events, nothing is known: no text.
+
+    A mark without a missing calibration: the shots have all their values, but the user must do
+    the session calibration again (the text of ``LiveCalibrationStatus``)."""
     mode = getattr(live, "mode", "")
     if mode == MODE_SYNTHETIC:
         return "", ""
     if getattr(calibration, "movement", "") == "moved":
         return "The unit moved after the session calibration.", MARK_MOVED
+    if mode == MODE_FULL:
+        old = getattr(live, "reason_code", "") == REASON_SESSION_CALIBRATION_OLD_CAMERA
+        return "", sentence(getattr(live, "text", "")) if old else ""
+    if waits_for_camera(calibration):
+        # The first line: the next one is about the optics of the calibration.
+        text = calibration_text(replace(calibration, session_cal_active=False))[2]  # type: ignore[type-var]
+        return text.partition("\n")[0], MARK_NOMINAL if mode == MODE_NOMINAL else MARK_NO_HLA
     if mode == MODE_NOMINAL:
         problem = getattr(calibration, "camera_problem", "")
         what = (
@@ -243,7 +317,7 @@ def missing_calibration(calibration: Any | None, live: Any | None) -> tuple[str,
         return what, MARK_NOMINAL if has_hla else MARK_NO_HLA
     if mode == MODE_NO_SESSION:
         return _no_session_calibration(calibration), MARK_NO_HLA
-    if mode == MODE_FULL or calibration is None:
+    if calibration is None:
         return "", ""
     if getattr(calibration, "camera_problem", ""):
         return "The camera calibration cannot be used.", MARK_NO_HLA
@@ -291,10 +365,16 @@ def _not_connected(i: HitInputs) -> HitState | None:
     if not link.connected:
         if getattr(link, "released", False):
             return state("A firmware update uses the controller. Wait until it is complete.")
-        what = "does not answer" if getattr(link, "no_answer", False) else "is disconnected"
+        # Nobody goes to the unit while the strobe can be armed.
+        away = f"{KEEP_AWAY_TEXT} " if can_be_armed(i.arm) else ""
+        no_answer = getattr(link, "no_answer", False)
+        text = sentence(link.text)
+        if text and not no_answer and not text.startswith(USUAL_LOST_TEXTS):
+            return state(f"{away}{text}", CONNECT_TEXT)
+        what = "does not answer" if no_answer else "is disconnected"
         return state(
-            f"The controller {what}. Examine the USB cable and the power supply.",
-            "The app tries to connect again.",
+            f"{away}The controller {what}. Examine the USB cable and the power supply.",
+            TRIES_AGAIN_TEXT,
         )
     lost = [c.upper() for c, s in sorted(i.cameras.items()) if s is not None and not s.connected]
     if lost:
@@ -316,23 +396,36 @@ def _shot(i: HitInputs) -> HitState | None:
     return HitState(HitKind.SHOT, f"SHOT #{shot.number:04d}", action, style.SHOT, "dots")
 
 
+def _mark_words(value: ShotValue) -> str:
+    """ "estimated", "low confidence", the two, or "": a measured value needs no word."""
+    return ", ".join(mark for mark in value.marks if mark != MEASURED)
+
+
 def values_text(data: ShotData) -> str:
-    """``Ball speed 125.3 mph   Launch 17.8 deg   1.6 deg L``: the values that the result has."""
-    parts = []
+    """``Ball speed 125.3 mph   Launch 17.8 deg (estimated)   1.6 deg L (low confidence)``: the
+    values that the result has, with their marks. When all of them have the same marks, these
+    come one time, at the start: ``Estimated: ball speed 125.3 mph   launch 17.8 deg``."""
+    found: list[tuple[str, str]] = []
     for key, name in (("ball_speed_mps", "Ball speed "), ("vla_deg", "Launch "), ("hla_deg", "")):
         value = data.value(key)
         if value.has_value:
             number, _, side = value.text.partition(" ")
             unit = "deg" if value.unit == "\N{DEGREE SIGN}" else value.unit
-            parts.append(f"{name}{number} {unit} {side}".rstrip())
-    if not data.value("hla_deg").has_value or len(parts) > 1:
-        if parts:
-            return "   ".join(parts)
-    elif parts:
-        return f"Direction {parts[0]}"
-    # Only the club speed or the spin: the name and the line of the shot browser.
-    others = [v for v in data.values if v.has_value]
-    return "   ".join(f"{v.info.label} {v.text} {v.unit}" for v in others)
+            found.append((f"{name}{number} {unit} {side}".rstrip(), _mark_words(value)))
+    if len(found) == 1 and data.value("hla_deg").has_value:
+        found = [(f"Direction {found[0][0]}", found[0][1])]
+    if not found:
+        # Only the club speed or the spin: the name and the line of the shot browser.
+        found = [
+            (f"{v.info.label} {v.text} {v.unit}", _mark_words(v))
+            for v in data.values
+            if v.has_value
+        ]
+    marks = {mark for _, mark in found}
+    if len(found) > 1 and len(marks) == 1 and "" not in marks:
+        texts = "   ".join(text[:1].lower() + text[1:] for text, _ in found)
+        return f"{sentence(marks.pop())[:-1]}: {texts}"
+    return "   ".join(f"{text} ({mark})" if mark else text for text, mark in found)
 
 
 def _result(i: HitInputs, after: HitState) -> HitState | None:
@@ -368,27 +461,29 @@ def _not_calibrated(i: HitInputs) -> HitState | None:
         return None
     if getattr(i.calibration, "session_cal_active", False):
         detail = FIXTURE_TEXT
-    elif i.after_fault or i.not_sent or i.arm is None or not i.arm.can_arm:
+    elif i.not_sent or i.arm is None or not i.arm.can_arm:
         detail = _not_ready(i).action  # R does not arm now, or not before other steps
     else:
-        detail = "Push R to hit without it."
+        detail = NO_CALIBRATION_ACTION
+    waits = waits_for_camera(i.calibration)
     return HitState(
         HitKind.NOT_CALIBRATED,
         NOT_CALIBRATED_WORD,
-        f"{missing} Calibrate first.",
+        f"{missing} Connect the second camera." if waits else f"{missing} Calibrate first.",
         style.WARNING,
         "target",
         detail,
-        "calibration",
+        None if waits else "calibration",
     )
 
 
 def _not_ready(i: HitInputs) -> HitState:
-    """The first missing condition: the arm state in doubt, the calibration state, the reason why
-    the app cannot arm, the arm, then the tee."""
+    """The first missing condition: the arm state in doubt, the closed fault, a start failure
+    that stops the shots, the calibration state, the reason why the app cannot arm, the arm, then
+    the tee."""
 
     def state(action: str, detail: str = "", button: HitAction | None = None) -> HitState:
-        _, mark = missing_calibration(i.calibration, i.live_calibration)
+        missing, mark = missing_calibration(i.calibration, i.live_calibration)
         return HitState(
             HitKind.NOT_READY,
             NOT_READY_WORD,
@@ -397,16 +492,27 @@ def _not_ready(i: HitInputs) -> HitState:
             "pause",
             detail,
             button,
-            mark if can_be_armed(i.arm) else "",
+            mark if can_be_armed(i.arm) or not missing else "",
         )
 
     arm = i.arm
+    if arm is not None and arm.state == "stopped" and (arm.armed or is_unconfirmed(arm)):
+        return state(STOP_SENT_TEXT, "Keep away from the emitters.")
+    if arm is not None and is_unconfirmed(arm):
+        return state(DOUBT_TEXT, DOUBT_DETAIL)
+    if i.after_fault and not can_be_armed(arm):
+        blocked = arm is not None and not arm.can_arm
+        return state(
+            i.after_fault, cannot_arm_action(arm.reason) if blocked else sentence(i.not_sent)
+        )
+    stops = shot_stop_text(getattr(i.link_status, "failed", ()))
+    if stops:
+        # The strobe first: nobody goes to the unit while it is armed.
+        stop = "Push Stop (Esc) first. " if can_be_armed(arm) else ""
+        step, _, more = FAILED_ACTION.partition(". ")
+        return state(f"{stop}{stops} {step}.", more)
     if arm is None:
         return state(NO_ARM_STATE_TEXT)
-    if arm.state == "stopped" and (arm.armed or is_unconfirmed(arm)):
-        return state(STOP_SENT_TEXT, "Keep away from the emitters.")
-    if is_unconfirmed(arm):
-        return state(DOUBT_TEXT, DOUBT_DETAIL)
     if getattr(i.calibration, "session_cal_active", False):
         return state(FIXTURE_TEXT, FIXTURE_DETAIL, "calibration")
     if arm.state == "bench":
@@ -417,8 +523,6 @@ def _not_ready(i: HitInputs) -> HitState:
             return state(cannot_arm_action(arm.reason))
         if tee.text in (FLASH_FAULT_TEXT, FRAMES_FAULT_TEXT):
             return state(_tee_fault_text(i.tee, tee.hint))
-        if i.after_fault:
-            return state(i.after_fault)
         if i.not_sent:
             return state(sentence(i.not_sent), "Push R to try again.")
         return state(ARM_TEXT)
@@ -426,10 +530,8 @@ def _not_ready(i: HitInputs) -> HitState:
         return state(TIME_END_TEXT)
     if tee.text in (FLASH_FAULT_TEXT, FRAMES_FAULT_TEXT):
         return state(_tee_fault_text(i.tee, tee.hint))
-    if tee.text == NO_IMAGE_TEXT:
-        # The status is old, but the gate can be open: a trigger then starts a shot.
-        detail = GATE_OPEN_STALE_DETAIL if getattr(i.tee, "gate", None) == "open" else ""
-        return state(sentence(tee.hint), detail)
+    if _gate_unknown(i.tee):
+        return state(GATE_UNKNOWN_TEXT)
     if tee.text == SEVERAL_TEXT:
         return state(f"{sentence(tee.hint)} Leave one ball.")
     if tee.text == DARK_TEXT:
@@ -447,8 +549,22 @@ def _tee_fault_text(event: Any, hint: str) -> str:
     return reason if hint in reason else f"{reason} {hint}.".strip()
 
 
+def _gate_unknown(tee: Any | None) -> bool:
+    """The gate of the last event is possibly not the gate of the controller."""
+    return tee is not None and tee.enabled and not getattr(tee, "gate_known", True)
+
+
+def _steps_first(i: HitInputs) -> bool:
+    """``_not_ready`` has steps that come before the calibration, the arm and the tee: the
+    instruction of a closed fault, or a start failure that stops the shots."""
+    if i.after_fault and not can_be_armed(i.arm):
+        return True
+    return bool(shot_stop_text(getattr(i.link_status, "failed", ())))
+
+
 def _armed_states(i: HitInputs) -> HitState | None:
-    """The states 7 and 8: only with a confirmed normal arm that has time."""
+    """The states 7 and 8: only with a confirmed normal arm that has time, and with a ball gate
+    that the core knows."""
     arm = i.arm
     if (
         arm is None
@@ -457,6 +573,7 @@ def _armed_states(i: HitInputs) -> HitState | None:
         or is_unconfirmed(arm)
         or seconds_left(arm.arm_end_ns, i.now_ns) == 0
         or getattr(i.calibration, "session_cal_active", False)
+        or _gate_unknown(i.tee)
     ):
         return None
     _, mark = missing_calibration(i.calibration, i.live_calibration)
@@ -469,6 +586,17 @@ def _armed_states(i: HitInputs) -> HitState | None:
             style.NOT_WATCHED,
             "eye_off",
             button="tee_zones",
+            mark=mark,
+        )
+    if tee.text == NO_IMAGE_TEXT and i.tee is not None and i.tee.gate == "open":
+        # The gate is open, but the status is "stale" (issue #567): a hit is recorded, but the
+        # app does not see the tee. Never "TEE READY" from an old status.
+        return HitState(
+            HitKind.ARMED_NOT_WATCHED,
+            NO_IMAGE_TEXT,
+            STALE_OPEN_TEXT,
+            style.NOT_WATCHED,
+            "eye_off",
             mark=mark,
         )
     if tee.text == GATE_OPEN_TEXT:
@@ -487,5 +615,6 @@ def hit_state(i: HitInputs) -> HitState:
     state = _not_connected(i) or _shot(i)
     if state is not None:
         return state
-    after = _armed_states(i) or _not_calibrated(i) or _not_ready(i)
+    after = None if _steps_first(i) else _armed_states(i) or _not_calibrated(i)
+    after = after or _not_ready(i)
     return _result(i, after) or after

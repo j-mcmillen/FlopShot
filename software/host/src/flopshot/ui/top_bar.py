@@ -11,7 +11,8 @@
 - ``SafetyBlock``: the arm state with its time (``status.arm_view``: the rules are there), the
   time as a bar, the time that remains for automatic extensions, and the buttons Ready and Stop
   of the main window. When the link is lost while the strobe is, or can be, armed, the block
-  tells in a visible line that the app cannot stop the strobe.
+  tells in a visible line that the app cannot stop the strobe. After the end of a session whose
+  stop was not confirmed, the line tells that the app cannot send stop.
 
 The word and the arm text get larger with the width of the window. The minimum size does not
 depend on the width: the window fits a 1366 x 768 screen.
@@ -55,11 +56,13 @@ from flopshot.ui.fit import (
     PriorityRow,
     shown_text,
     text_width,
+    two_line_width,
     wrap_words,
 )
 from flopshot.ui.hit_state import HitInputs, HitState, Symbol, hit_state
 from flopshot.ui.status import (
     LINK_LOST_DETAIL,
+    NO_SESSION_TEXT,
     OPENGOLFSIM_BADGES,
     OPENGOLFSIM_CAPTURE_TIP,
     OPENGOLFSIM_OFF_TIP,
@@ -77,6 +80,7 @@ from flopshot.ui.status import (
     opengolfsim_text,
     set_badge,
 )
+from flopshot.ui.stop_path import NO_SESSION_STOP_TEXT
 from flopshot.ui.tee_status import TeeBadge, tee_indicator
 
 #: The two window widths of the design (px). Between them the sizes change in proportion.
@@ -98,6 +102,11 @@ ACTION_MIN_PX = 12
 #: The second line, in parts of the size of the next action.
 DETAIL_PART = 0.8
 LOST_PX = (11, 16)  # the smallest and the largest size of the line about the lost link
+#: The line after the end of a session whose stop was not confirmed. Without a session the app
+#: sends no command at all (``AppProxy.command``), thus Stop does nothing, with or without a link.
+#: The arm text above the line gives the end of the arm time.
+NO_SESSION_LOST_TEXT = f"{NO_SESSION_STOP_TEXT} Keep away from the emitters."
+LOST_TEXTS = (LINK_LOST_DETAIL, NO_SESSION_LOST_TEXT)
 MARK_POINTS = 10
 BUTTON_POINTS = 14  # Ready and Stop
 #: Stop is the easiest control to hit: two times as high as Ready. The minimum heights, and
@@ -218,7 +227,11 @@ class HitStateBanner(QWidget):
 
     The widget draws the texts itself: the word is never cut (it gets smaller in a narrow
     window), and the next action gets smaller letters, then more than one line, and at last an
-    ellipsis. The tooltip gives all the texts."""
+    ellipsis. The tooltip gives all the texts.
+
+    The texts have priority over the button: when they do not all fit beside it (also with the
+    smallest letters), the button hides and the texts get its space. The menus have the same
+    functions."""
 
     #: The action of the button (``HitState.button``). A click on the banner does nothing.
     action_requested = Signal(str)
@@ -255,7 +268,6 @@ class HitStateBanner(QWidget):
             text, tip = ACTION_BUTTONS[state.button]
             self.button.setText(text)
             self.button.setToolTip(tip)
-        self.button.setVisible(state.button is not None)
         self._fit()
 
     def set_window_width(self, width: int) -> None:
@@ -297,6 +309,7 @@ class HitStateBanner(QWidget):
                 break
         top = self._word_height() + self.PAD // 2
         height = self.height() - top - self.PAD // 2
+        beside = False
         if self.state.button is not None:
             self.button.setFont(_pixel_font(self, max(13, scaled((14, 18), self.window_width))))
             size = self.button.sizeHint()
@@ -307,8 +320,10 @@ class HitStateBanner(QWidget):
                 size.width(),
                 size.height(),
             )
-            width -= size.width() + self.PAD
-        self._fit_lines(max(width, 1), height)
+            beside = self._fit_lines(width - size.width() - self.PAD, height)
+        self.button.setVisible(beside)
+        if not beside:
+            self._fit_lines(max(width, 1), height)
         self.update()
 
     def _word_height(self) -> int:
@@ -323,7 +338,9 @@ class HitStateBanner(QWidget):
         used += len(self.action_lines) * large.height() + len(self.detail_lines) * small.height()
         return max(self.height() - used, 0)
 
-    def _fit_lines(self, width: int, height: int) -> None:
+    def _fit_lines(self, width: int, height: int) -> bool:
+        """The largest letters that show all of the texts in this space. False: the space is too
+        small, and the smallest letters show the start of the texts."""
         second = self.second_line()
         for pixels in range(scaled(ACTION_PX, self.window_width), ACTION_MIN_PX - 1, -1):
             large, small = self._line_fonts(pixels)
@@ -333,7 +350,7 @@ class HitStateBanner(QWidget):
             if needed <= height and all(large.horizontalAdvance(t) <= width for t in action):
                 self.action_px, self.action_lines, self.detail_lines = pixels, action, detail
                 self.complete = True
-                return
+                return True
         self.action_px, self.complete = ACTION_MIN_PX, False
         large, small = self._line_fonts(ACTION_MIN_PX)
         room = max(height // large.height(), 1)
@@ -343,6 +360,7 @@ class HitStateBanner(QWidget):
         self.action_lines = [shown_text(large, t, width) for t in action]
         rest = height - len(action) * large.height()
         self.detail_lines = [shown_text(small, second, width)] if rest >= small.height() else []
+        return False
 
     def _line_fonts(self, pixels: int) -> tuple[QFontMetrics, QFontMetrics]:
         return (
@@ -557,7 +575,9 @@ class TimeBar(QWidget):
 
 
 class LostLabel(QLabel):
-    """The line about the lost link: all of the text in two lines or fewer, never cut."""
+    """The line that tells why the app cannot stop the strobe (``LOST_TEXTS``). Its minimum size
+    shows each of the texts in two lines with the smallest letters: the text is never cut. With
+    more space the letters are larger."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(LINK_LOST_DETAIL, parent)
@@ -567,8 +587,18 @@ class LostLabel(QLabel):
         self.setStyleSheet(f"color: {style.LEVEL_COLOURS['error']};")
         self.setFont(_pixel_font(self, LOST_PX[0]))
 
+    def show_text(self, text: str) -> None:
+        """One of ``LOST_TEXTS``, or "": the line hides."""
+        if text and text != self.text():
+            self.setText(text)
+            self._fit()
+        self.setVisible(bool(text))
+
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 (Qt name)
         super().resizeEvent(event)
+        self._fit()
+
+    def _fit(self) -> None:
         for pixels in range(LOST_PX[1], LOST_PX[0] - 1, -1):
             font = _pixel_font(self, pixels)
             fm = QFontMetrics(font)
@@ -581,8 +611,8 @@ class LostLabel(QLabel):
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802 (Qt name)
         fm = QFontMetrics(_pixel_font(self, LOST_PX[0]))
-        words = max(fm.horizontalAdvance(word) for word in self.text().split())
-        return QSize(words, 2 * fm.lineSpacing())
+        width = max(two_line_width(fm, text) for text in LOST_TEXTS)
+        return QSize(width, 2 * fm.lineSpacing())
 
     def sizeHint(self) -> QSize:  # noqa: N802 (Qt name)
         return self.minimumSizeHint()
@@ -644,6 +674,9 @@ class SafetyBlock(QFrame):
         texts.setSpacing(2)
         texts.addWidget(self.arm_label, 1)
         texts.addWidget(self.lost_label, 1)
+        # The block always has the width for the line about the lost link: the minimum width of
+        # the window does not change when the line shows.
+        texts.addStrut(self.lost_label.minimumSizeHint().width())
         times = QHBoxLayout()
         times.setSpacing(6)
         times.addWidget(self.time_bar, 1)
@@ -686,7 +719,10 @@ class SafetyBlock(QFrame):
         )
         set_badge(self.arm_label, view.text, view.colour, view.detail)
         self.arm_label.fit()
-        self.lost_label.setVisible(not connected and can_be_armed(arm))
+        lost = LINK_LOST_DETAIL if not connected and can_be_armed(arm) else ""
+        if arm is None and view.text != NO_SESSION_TEXT:
+            lost = NO_SESSION_LOST_TEXT  # "MAYBE ARMED until ..." of the last session
+        self.lost_label.show_text(lost)
         self.time_bar.set_fraction(self._fraction(arm, now_ns))
         auto = auto_text(arm, now_ns)
         self.auto_label.setText("" if auto == "-" else f"auto {auto}")

@@ -4,7 +4,10 @@ app, the last ones the real core with the simulated controller."""
 
 from __future__ import annotations
 
+import os
 import re
+import subprocess
+import sys
 from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
@@ -16,21 +19,25 @@ from PySide6.QtGui import QFont, QFontMetrics, QKeyEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QPushButton, QWidget
 from test_ui_end_to_end import EndToEnd
+from test_ui_main_window import NO_FONTS_CONF
 from test_ui_opengolfsim_window import ogs
 from ui_rig import UiRig, font_boxes, process_events, qapp
 
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
+from flopshot.dataset.shotdata import shot_data_from_shot
 from flopshot.output.sendstate import LinkState
 from flopshot.runner.simulate import TEE_BALL
 from flopshot.teewatch.types import TeeWatchConfig, TeeZone
 from flopshot.ui import fake, style
-from flopshot.ui.hit_state import HitKind, HitState
+from flopshot.ui.hit_state import HitKind, HitState, LastResult, ShotInWork, values_text
 from flopshot.ui.keys import Action
 from flopshot.ui.main_window import MainWindow
-from flopshot.ui.status import LINK_LOST_DETAIL
+from flopshot.ui.status import LINK_LOST_DETAIL, arm_text_samples, set_badge
 from flopshot.ui.top_bar import (
     ACTION_BUTTONS,
+    LOST_TEXTS,
+    NO_SESSION_LOST_TEXT,
     ConnectionMarks,
     HitStateBanner,
     SafetyBlock,
@@ -205,6 +212,120 @@ def test_the_button_gives_the_action_and_takes_no_focus() -> None:
     banner.deleteLater()
 
 
+def resize_to(window: MainWindow, size: tuple[int, int] | None) -> None:
+    """``size``, or None: the minimum size of the window for what it shows now."""
+    for _ in range(2):  # the minimum height can follow the new width
+        hint = window.minimumSizeHint()
+        window.resize(*(size or (hint.width(), hint.height())))
+        process_events()
+
+
+def assert_the_texts_come_before_the_button(window: MainWindow, name: str) -> None:
+    """The next action is never an empty line or only an ellipsis, and the button shows only
+    beside complete texts."""
+    banner = window.top_bar.banner
+    assert banner.action_lines, name
+    for line in banner.action_lines:
+        assert line.strip("\N{HORIZONTAL ELLIPSIS} "), (name, banner.action_lines)
+    first = banner.state.action.split()[:2]
+    assert " ".join(banner.action_lines).split()[:2] == first, (name, banner.action_lines)
+    if banner.button.isVisible():
+        assert banner.complete, (name, banner.action_lines, banner.detail_lines)
+        assert " ".join(banner.action_lines).split() == banner.state.action.split(), name
+
+
+def check_each_button_state(rig: UiRig) -> None:
+    """Each state with a button, in the full window at its minimum size and at 1366 x 768."""
+    window, seen = rig.window, set()
+
+    def look(name: str) -> None:
+        state = banner_state(window)
+        assert state.button is not None, name
+        seen.add(state.button)
+        for size in (None, (1366, 698), (1366, 768)):
+            resize_to(window, size)
+            assert_the_texts_come_before_the_button(window, f"{name} {size}")
+            if size == (1366, 768) and not font_boxes()[0]:
+                assert window.top_bar.banner.button.isVisible(), name
+
+    look("no session")
+    rig.start()
+    now = rig.clock.value
+    rig.emit(LINK, idle(now), out.CalibrationStatusEvent(1, None, False, None, None))
+    look("no camera calibration")
+    rig.emit(replace(CAL, status="fail"))
+    look("the session calibration failed")
+    rig.emit(replace(CAL, movement="moved"))
+    look("the unit moved")
+    rig.emit(replace(CAL, session_cal_active=True))
+    look("the fixture")
+    rig.emit(CAL, armed(now))
+    look("tee not watched")
+    rig.emit(replace(CAL, movement="moved"))
+    look("tee not watched, with a mark")
+    rig.emit(CAL, fake.tee_event("dark"))
+    look("too dark")
+    assert seen == set(ACTION_BUTTONS)
+
+
+def test_the_next_action_comes_before_the_button(rig: UiRig) -> None:
+    """Review of pull request 563, finding 5."""
+    check_each_button_state(rig)
+
+
+def test_the_marks_of_a_result_fit_the_small_screen(rig: UiRig) -> None:
+    """Review of pull request 563, finding 3: the widest marks and the next step."""
+    if font_boxes()[0]:
+        pytest.skip("the rule is for the fonts of the app")
+    rig.start()
+    rig.emit(LINK, CAL, armed(rig.clock.value), fake.tee_event("no_ball"))
+    banner = rig.window.top_bar.banner
+    keys = ("ball_speed_mps", "vla_deg", "hla_deg")
+    for marks in (
+        (("measured", 0.9), ("estimated", 0.9), ("measured", 0.5)),
+        (("estimated", 0.5), ("estimated", 0.9), ("estimated", 0.5)),
+        (("estimated", 0.5),) * 3,
+    ):
+        shot = {
+            k: {"value": -28.8, "status": status, "confidence": confidence}
+            for k, (status, confidence) in zip(keys, marks, strict=True)
+        }
+        text = values_text(shot_data_from_shot(shot, "ok"))
+        for height in (698, 768):
+            resize_to(rig.window, (1366, height))
+            banner.show_state(
+                HitState(HitKind.RESULT, "RESULT #0042", text, style.RESULT, "flag", "Put a ball.")
+            )
+            # The values and their marks are always complete; the second line has less priority.
+            assert " ".join(banner.action_lines).split() == text.split(), (height, text)
+            assert banner.complete or height == 698, (height, banner.shown_texts())
+            assert "low confidence" in banner.shown_texts()
+
+
+def run_without_fonts(tmp_path: Path, check: str) -> None:
+    """Run a check of this file in a child process where each character is a box of 1 em, as on
+    the Windows runner of CI (tests/fit_without_fonts.py tells the method)."""
+    (tmp_path / "fonts").mkdir()
+    conf = tmp_path / "fonts.conf"
+    text = NO_FONTS_CONF.format(fonts=tmp_path / "fonts", cache=tmp_path / "cache")
+    conf.write_text(text, encoding="utf-8", newline="\n")
+    (tmp_path / "rig").mkdir()
+    env = {**os.environ, "FONTCONFIG_FILE": str(conf), "QT_QPA_PLATFORM": "offscreen"}
+    result = subprocess.run(
+        [sys.executable, str(Path(__file__).resolve()), str(tmp_path / "rig"), check],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_the_next_action_comes_before_the_button_without_fonts(tmp_path: Path) -> None:
+    run_without_fonts(tmp_path, "buttons")
+
+
 # ---------------------------------------------------------------- the marks
 
 
@@ -283,6 +404,73 @@ def test_the_line_about_the_lost_link(rig: UiRig, arm: Any, lost: bool) -> None:
         assert_safety_block(rig.window)
 
 
+def check_the_line_at_the_minimum_size(rig: UiRig) -> None:
+    """The line is complete and not on the time bar, below each text of the arm state."""
+    window = rig.window
+    block = window.top_bar.safety
+    label = block.lost_label
+    rig.start()
+    rig.emit(armed(rig.clock.value), LOST)
+    resize_to(window, None)
+    for text in LOST_TEXTS:
+        label.show_text(text)
+        for arm_text in arm_text_samples():
+            set_badge(block.arm_label, arm_text, style.ARMED)
+            block.arm_label.fit()
+            resize_to(window, None)
+            assert label.isVisible() and is_whole(window, label)
+            needed = label.fontMetrics().boundingRect(
+                label.contentsRect(), Qt.TextFlag.TextWordWrap, label.text()
+            )
+            assert needed.height() <= label.height(), (text, arm_text, needed, label.size())
+            assert needed.width() <= label.width(), (text, arm_text)
+            assert block.arm_label.geometry().bottom() < label.geometry().top()
+            assert label.geometry().bottom() < block.time_bar.geometry().top()
+            assert_safety_block(window)
+
+
+def test_the_line_about_the_lost_link_is_complete_at_the_minimum_size(rig: UiRig) -> None:
+    """Review of pull request 563, finding 6: it needed three lines in the space of two."""
+    check_the_line_at_the_minimum_size(rig)
+
+
+def test_the_line_about_the_lost_link_is_complete_without_fonts(tmp_path: Path) -> None:
+    run_without_fonts(tmp_path, "line")
+
+
+def test_the_line_does_not_change_the_minimum_width(rig: UiRig) -> None:
+    rig.start()
+    rig.emit(LINK, armed(rig.clock.value))
+    width = rig.window.top_bar.safety.minimumSizeHint().width()
+    rig.emit(LOST)
+    assert rig.window.top_bar.safety.lost_label.isVisible()
+    assert rig.window.top_bar.safety.minimumSizeHint().width() == width
+
+
+def test_the_line_stays_after_the_end_of_a_session_with_a_lost_link(rig: UiRig) -> None:
+    """Review of pull request 563, finding 10: without a session the app cannot send stop."""
+    wall = [1_800_000_000.0]
+    rig.proxy._wall_clock = lambda: wall[0]
+    bar = rig.window.top_bar
+    bar.wall_clock = lambda: wall[0]
+    label = bar.safety.lost_label
+    assert not label.isVisible()  # no session, and no arm of a last session
+    rig.start()
+    rig.emit(LINK, armed(rig.clock.value, 300), LOST)
+    assert label.isVisible() and label.text() == LINK_LOST_DETAIL
+    rig.proxy.end_session()
+    rig.proxy.wait_worker(5)
+    rig.drain()
+    assert bar.arm_label.text().startswith("MAYBE ARMED until ")
+    assert label.isVisible() and label.text() == NO_SESSION_LOST_TEXT
+    assert "No session: the app cannot send stop." in label.text()
+    QTest.keyClick(rig.window.centralWidget(), Qt.Key.Key_Escape)
+    assert rig.window.messages.line.text().startswith("No session: the app cannot send stop.")
+    wall[0] += 303  # the end of the arm time and its tolerance
+    rig.window.tick()
+    assert not label.isVisible() and "MAYBE" not in bar.arm_label.text()
+
+
 # ---------------------------------------------------------------- the main window, fake app
 
 
@@ -348,6 +536,7 @@ def test_the_buttons_of_the_banner_open_the_windows_and_send_nothing_dangerous(
     """No Ready, Stop, BenchArm or ManualTrigger from the banner, in each state."""
     opened: list[str] = []
     window = rig.window
+    resize_to(window, (1920, 1040))  # the buttons hide in a narrow window
     monkeypatch.setattr(window, "start_session_dialog", lambda: opened.append("session"))
     monkeypatch.setattr(window, "open_calibration", lambda: opened.append("calibration"))
     monkeypatch.setattr(window, "open_preview", lambda: opened.append("preview"))
@@ -449,6 +638,47 @@ def test_a_closed_fault_window_leaves_the_steps_in_the_hit_state(rig: UiRig) -> 
     assert banner_state(rig.window).action == "Push R to arm the strobe."
 
 
+def test_a_fault_that_the_core_cleared_does_not_stay(rig: UiRig) -> None:
+    """Review of pull request 563, finding 12."""
+    rig.start()
+    now = rig.clock.value
+    rig.emit(LINK, CAL, idle(now), out.FaultRaised(now, "Strobe on time", False))
+    assert banner_state(rig.window).kind is HitKind.FAULT
+    rig.emit(out.FaultCleared(now))
+    assert banner_state(rig.window).kind is HitKind.NOT_READY
+
+
+def test_a_late_analysis_of_an_older_shot_is_not_the_result(rig: UiRig) -> None:
+    """Review of pull request 563, finding 12."""
+    rig.start()
+    rig.fake_app.live_analysis = True  # type: ignore[attr-defined]
+    now = rig.clock.value
+    rig.emit(LINK, CAL, armed(now), fake.tee_event("no_ball"))
+    rig.emit(fake.completed(fake.make_shot_record(1)))
+    rig.emit(out.ShotStarted(now, 2, 1))
+    assert banner_state(rig.window).word == "SHOT #0002"
+
+    def analysis(number: int) -> Any:
+        text = f"record {number}: no ball image"
+        return out.AnalysisWritten(now, number, False, None, None, {}, None, None, text)
+
+    rig.emit(analysis(1))
+    assert banner_state(rig.window).word == "SHOT #0002"
+    rig.emit(fake.completed(fake.make_shot_record(2)), analysis(2))
+    assert banner_state(rig.window).word == "RESULT #0002"
+
+
+def test_a_new_session_does_not_keep_the_shot_and_the_result(rig: UiRig) -> None:
+    """Review of pull request 563, finding 12."""
+    window = rig.window
+    window.shot_in_work = ShotInWork(7, rig.clock.value)
+    window.last_result = LastResult(6, rig.clock.value, None)
+    window.after_fault = "Restart the controller."
+    rig.start()
+    rig.emit(LINK, CAL, idle(rig.clock.value))
+    assert banner_state(window).action == "Push R to arm the strobe."
+
+
 def test_a_missed_shot_and_the_time_of_the_result(rig: UiRig) -> None:
     rig.start()
     now = rig.clock.value
@@ -535,7 +765,9 @@ def test_the_link_lost_while_armed_with_the_real_core(e2e: EndToEnd) -> None:
     e2e.arm_with_r()
     faults = e2e.sim.server.faults
     faults.silent = True
-    assert wait_for(e2e, HitKind.NOT_CONNECTED).action.startswith("The controller ")
+    action = wait_for(e2e, HitKind.NOT_CONNECTED).action
+    away = "Keep away from the emitters until the end of the arm time. The controller "
+    assert action.startswith(away)
     assert "(link lost)" in e2e.arm_text() and "NOT ARMED" not in e2e.arm_text()
     label = e2e.window.top_bar.safety.lost_label
     assert label.text() == LINK_LOST_DETAIL and is_whole(e2e.window, label)
@@ -554,3 +786,10 @@ def test_a_fault_with_the_real_core(e2e: EndToEnd) -> None:
     assert wait_for(e2e, HitKind.FAULT).word == "FAULT"
     assert e2e.window.fault_window is not None and e2e.window.fault_window.isVisible()
     e2e.window.fault_window.close()
+
+
+if __name__ == "__main__":  # the child process of run_without_fonts
+    assert font_boxes()[0], "this process has fonts"
+    checks = {"buttons": check_each_button_state, "line": check_the_line_at_the_minimum_size}
+    with UiRig(Path(sys.argv[1])) as child_rig:
+        checks[sys.argv[2]](child_rig)

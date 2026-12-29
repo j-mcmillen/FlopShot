@@ -8,19 +8,22 @@ from typing import Any
 
 import pytest
 
+from flopshot.core import core, health
 from flopshot.core import outputs as out
+from flopshot.core.analysis import REASON_SESSION_CALIBRATION_OLD_CAMERA
 from flopshot.dataset.shotdata import no_shot_data, shot_data_from_shot
 from flopshot.ui import fake, style
 from flopshot.ui import hit_state as hs
 from flopshot.ui import tee_status as ts
 from flopshot.ui.hit_state import HitInputs, HitKind, LastResult, ShotInWork, hit_state
 from flopshot.ui.shot_data_row import LIVE_OFF_TEXT
+from flopshot.ui.status import calibration_text
 
 S = 1_000_000_000
 NOW = 1000 * S
 
 LINK = out.LinkStatus(0, True, True, "connected")
-LOST = out.LinkStatus(0, False, False, "disconnected")
+LOST = out.LinkStatus(0, False, False, f"{core.DISCONNECT_TEXT} (the port is gone)")
 CAMERAS = {c: out.CameraStatus(0, c, True, "trigger", "ok") for c in ("a", "b")}
 CAMERA_A_LOST = out.CameraStatus(0, "a", False, None, "disconnected")
 CAL = out.CalibrationStatusEvent(0, "cam-1", False, "cal-1", "ok")
@@ -99,14 +102,14 @@ def test_ready_has_the_text_of_the_tee_indicator_and_one_action() -> None:
             None,
         ),
         (
-            {"link_status": LOST},
+            {"link_status": LOST, "arm": IDLE},
             HitKind.NOT_CONNECTED,
             "NOT CONNECTED",
             "The controller is disconn",
             None,
         ),
         (
-            {"link_status": replace(LOST, no_answer=True)},
+            {"link_status": replace(LOST, no_answer=True), "arm": IDLE},
             HitKind.NOT_CONNECTED,
             "NOT CONNECTED",
             "The controller does not answer.",
@@ -217,7 +220,8 @@ def test_a_power_off_fault_shows_the_instruction_first() -> None:
         ({"tee": fake.tee_event("moving")}, "Keep the ball still."),
         ({"tee": fake.tee_event("dark")}, "No usable image of the tee zone."),
         ({"tee": fake.tee_event(None)}, "Wait for the watch frames."),
-        ({"tee": fake.tee_event("stale", gate="open")}, "Wait for the watch frames."),
+        ({"tee": fake.tee_event("stale", gate="closed")}, "Wait for the watch frames."),
+        ({"tee": fake.tee_event("stale", gate=None)}, "Wait for the watch frames."),
         (
             {"tee": fake.tee_event("placed", gate="closed")},
             "The ball is on the tee. Wait until the ball gate is open.",
@@ -281,6 +285,83 @@ def test_no_state_tells_that_the_strobe_is_not_armed(arm: Any, session: str, lin
     assert state.kind in (HitKind.NOT_CONNECTED, HitKind.NOT_READY)
 
 
+def test_a_start_failure_that_stops_the_shots() -> None:
+    """Review of pull request 563, finding 4: each part without which a hit gives no shot."""
+    for part in ("sequencer", "strobe", "adc", "camera"):
+        link = replace(LINK, failed=(part, "dump"))
+        for changes in ({}, {"arm": IDLE}, {"tee": None}):
+            for cal in (CAL, NO_CAL):
+                i = inputs(link_status=link, calibration=cal, live_calibration=None, **changes)
+                state = hit_state(i)
+                assert state.kind is HitKind.NOT_READY, (part, changes)
+                assert health.PART_TEXTS[part] in state.action
+                assert "Disconnect the controller from its power" in state.action
+                # Nobody goes to the unit while the strobe is armed.
+                assert state.action.startswith("Push Stop (Esc) first.") is (i.arm is ARMED)
+                assert hs.NO_CALIBRATION_ACTION not in state.text
+    # The doubt about the arm state stays the first condition.
+    link = replace(LINK, failed=("strobe",))
+    assert hit_state(inputs(link_status=link, arm=MAYBE)).action == hs.DOUBT_TEXT
+
+
+def test_the_other_start_failures_do_not_stop_the_shots() -> None:
+    """The radar or the microphone alone: the other one starts a shot."""
+    for failed in (("radar",), ("mic",), ("dump",), ("radar", "dump")):
+        assert hit_state(inputs(link_status=replace(LINK, failed=failed))).kind is HitKind.READY
+    state = hit_state(inputs(link_status=replace(LINK, failed=("mic", "radar"))))
+    assert state.kind is HitKind.NOT_READY
+    assert health.PART_TEXTS["mic"] in state.action and health.PART_TEXTS["radar"] in state.action
+
+
+def test_the_text_of_a_link_that_the_app_does_not_open_again() -> None:
+    """Review of pull request 563, finding 7: a refused protocol version."""
+    refused = (
+        "The controller has protocol version 1 (firmware 0.3.0). This app needs protocol version "
+        "2 or later. Load the firmware again (firmware 0.4.0 or later). The app does not use the "
+        "port until you tell it to try again."
+    )
+    state = hit_state(inputs(link_status=replace(LOST, text=refused), arm=IDLE))
+    assert (state.kind, state.action) == (HitKind.NOT_CONNECTED, refused)
+    assert state.detail == "Push Connect to try again."
+    # The usual texts of the core: the app tries again by itself.
+    for text in (
+        core.DISCONNECT_TEXT,
+        core.NO_ANSWER_TEXT,
+        core.RECONNECT_TEXT,
+        core.TAKE_BACK_TEXT,
+        "",
+    ):
+        state = hit_state(inputs(link_status=replace(LOST, text=text), arm=IDLE))
+        assert state.action.startswith("The controller is disconnected. Examine"), text
+        assert state.detail == "The app tries to connect again."
+
+
+def test_a_lost_link_while_the_strobe_can_be_armed_keeps_the_user_away() -> None:
+    """Review of pull request 563, finding 9."""
+    away = "Keep away from the emitters until the end of the arm time."
+    for arm in (ARMED, MAYBE, replace(ARMED, state="stopped"), replace(ARMED, state="bench")):
+        for link in (LOST, replace(LOST, no_answer=True), replace(LOST, text="Refused.")):
+            assert hit_state(inputs(arm=arm, link_status=link)).action.startswith(away)
+    for arm in (IDLE, None):
+        assert away not in hit_state(inputs(arm=arm, link_status=LOST)).text
+
+
+def test_the_instruction_of_a_closed_fault_comes_before_the_calibration() -> None:
+    """Review of pull request 563, finding 8."""
+    changes: dict[str, Any] = {
+        "calibration": NO_CAL,
+        "live_calibration": None,
+        "after_fault": hs.AFTER_POWER_OFF_TEXT,
+    }
+    blocked = cannot_arm("The setup preview is open.")
+    for arm in (IDLE, blocked, None):
+        state = hit_state(inputs(arm=arm, **changes))
+        assert (state.kind, state.action) == (HitKind.NOT_READY, hs.AFTER_POWER_OFF_TEXT)
+    assert hit_state(inputs(arm=blocked, **changes)).detail == (
+        "The setup preview is open. Close the setup preview."
+    )
+
+
 # ---------------------------------------------------------------- the result
 
 
@@ -292,6 +373,38 @@ def test_the_values_of_a_result() -> None:
     assert state.word == "RESULT #0042"
     assert state.action == f"Ball speed {speed} mph   Launch 17.8 deg   1.6 deg {side}"
     assert state.colour == style.RESULT
+
+
+def values(**found: tuple[float, str, float | None]) -> Any:
+    """The shot data of ``key=(value, status, confidence)``."""
+    return shot_data_from_shot(
+        {k: {"value": v, "status": s, "confidence": c} for k, (v, s, c) in found.items()}, "ok"
+    )
+
+
+def test_a_result_tells_which_values_are_estimated_or_have_a_low_confidence() -> None:
+    """Review of pull request 563, finding 3: a word, not only a colour."""
+    mixed = values(
+        ball_speed_mps=(56.0, "measured", 0.9),
+        vla_deg=(17.8, "estimated", 0.9),
+        hla_deg=(1.6, "measured", 0.5),
+    )
+    assert hit_state(inputs(result=LastResult(42, NOW, mixed))).action == (
+        "Ball speed 125.3 mph   Launch 17.8 deg (estimated)   1.6 deg R (low confidence)"
+    )
+    same = {
+        "ball_speed_mps": (56.0, "estimated", 0.5),
+        "vla_deg": (17.8, "estimated", 0.5),
+        "hla_deg": (1.6, "estimated", 0.5),
+    }
+    assert hs.values_text(values(**same)) == (
+        "Estimated, low confidence: ball speed 125.3 mph   launch 17.8 deg   1.6 deg R"
+    )
+    assert hs.values_text(values(hla_deg=(1.6, "estimated", None))) == (
+        "Direction 1.6 deg R (estimated)"
+    )
+    club = values(club_speed_mps=(38.0, "estimated", 0.9))
+    assert hs.values_text(club) == "Club speed 85.0 mph (estimated)"
 
 
 def test_a_failed_check_gives_the_reason_and_what_to_do() -> None:
@@ -388,6 +501,40 @@ def test_the_missing_calibration(cal: Any, live: str | None, missing: str, mark:
     assert idle.kind == (HitKind.NOT_CALIBRATED if missing else HitKind.NOT_READY)
 
 
+def test_the_app_waits_for_the_second_camera() -> None:
+    """Review of pull request 563, finding 11a: this is not a missing calibration."""
+    waits = replace(
+        CAL,
+        session_calibration_id=None,
+        status=None,
+        camera_waiting=True,
+        camera_optics="provisional",
+    )
+    text = calibration_text(waits)[2].split("\n")[0]
+    assert text.startswith("The app waits for the second camera")
+    for mode in (None, "nominal", "no_session"):
+        live = None if mode is None else out.LiveCalibrationStatus(0, mode)
+        state = hit_state(inputs(calibration=waits, live_calibration=live, arm=IDLE))
+        assert state.kind is HitKind.NOT_CALIBRATED and state.button is None
+        assert state.action == f"{text} Connect the second camera."
+        assert "There is no session calibration" not in state.text
+
+
+def test_a_session_calibration_with_an_old_camera_calibration_has_a_mark() -> None:
+    """Review of pull request 563, finding 11b: the text of the core, in each state."""
+    text = (
+        "The session calibration was made with another camera calibration: do the session "
+        "calibration again."
+    )
+    live = out.LiveCalibrationStatus(0, "full", REASON_SESSION_CALIBRATION_OLD_CAMERA, text)
+    kinds = []
+    for changes in ({}, {"arm": IDLE}, {"tee": None}):
+        state = hit_state(inputs(live_calibration=live, **changes))
+        kinds.append(state.kind)
+        assert state.mark == text
+    assert kinds == [HitKind.READY, HitKind.NOT_READY, HitKind.ARMED_NOT_WATCHED]
+
+
 def test_not_calibrated_offers_the_key_r_only_when_it_arms() -> None:
     changes: dict[str, Any] = {"calibration": NO_CAL, "live_calibration": None}
     assert hit_state(inputs(arm=IDLE, **changes)).detail == "Push R to hit without it."
@@ -442,6 +589,38 @@ def test_the_sequence_in_not_ready() -> None:
         "Put a ball on the tee.",
     ]
     assert third.action.startswith("The setup preview is open.")
+
+
+def test_a_gate_that_the_core_does_not_know_gives_no_ready() -> None:
+    """Review of pull request 563, finding 1. The tee indicator shows TEE READY then."""
+    text = "The app does not know the state of the ball gate. Wait."
+    for state in ("placed", "stale", "no_ball"):
+        for gate in ("open", "closed"):
+            tee = replace(fake.tee_event(state, gate=gate), gate_known=False)
+            shown = hit_state(inputs(tee=tee))
+            assert (shown.kind, shown.action) == (HitKind.NOT_READY, text), (state, gate)
+    # The watcher sent stop: this is more important than the gate.
+    fault = fake.tee_event(None, flash_ok=False, reason="Watch flash not seen")
+    shown = hit_state(inputs(tee=replace(fault, gate_known=False)))
+    assert shown.action == "Watch flash not seen. Push R to arm again."
+
+
+def test_an_open_gate_without_a_tee_image_tells_that_a_trigger_starts_a_shot() -> None:
+    """Review of pull request 563, finding 2 (the cause in the core is issue #567)."""
+    stale = fake.tee_event("stale", gate="open")
+    state = hit_state(inputs(tee=stale))
+    assert (state.kind, state.word) == (HitKind.ARMED_NOT_WATCHED, "NO TEE IMAGE")
+    assert state.action == "The ball gate is open: a trigger starts a shot."
+    assert state.colour == style.NOT_WATCHED
+    for arm in (IDLE, MAYBE, replace(ARMED, unconfirmed=True), replace(ARMED, arm_end_ns=NOW)):
+        assert hit_state(inputs(tee=stale, arm=arm)).kind is HitKind.NOT_READY
+    for other in (
+        fake.tee_event("stale", gate="closed"),
+        fake.tee_event("stale", gate=None),
+        replace(stale, gate_known=False),
+    ):
+        shown = hit_state(inputs(tee=other))
+        assert shown.kind is HitKind.NOT_READY and hs.STALE_OPEN_TEXT not in shown.text
 
 
 @pytest.mark.parametrize("gate", ["closed", None])
