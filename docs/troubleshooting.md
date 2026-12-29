@@ -13,7 +13,7 @@ Keep a distance of 100 mm or more between the emitters and the eyes of persons a
 ## About this document
 
 This document gives symptoms, their causes and the actions for a builder.
-It applies to revision N of the timing and strobe board (the board) and to enclosure version 1, at 24 December 2026.
+It applies to revision N of the timing and strobe board (the board) and to enclosure version 1, at 29 December 2026.
 For revision O, read [the assembly guide for revision O](../hardware/docs/assembly-guide-rev-O.md).
 The text obeys the writing rules of ASD-STE100, Simplified Technical English.
 An STE checker tool did not examine the text.
@@ -21,7 +21,7 @@ An STE checker tool did not examine the text.
 
 - The sections have the names of the steps of [getting started](getting-started.md).
 - A text in `code format` is the text that the program or the firmware shows. `<...>` is a value that changes. `...` shows that the text continues.
-- No board exists at this time. Thus most rows come from the design and from the code. The first sentence of each section tells which rows a person saw on hardware. All the other rows are **not measured**.
+- A board of revision N operates since 26 December 2026 (issue #37), but only some rows occurred on it. Most rows come from the design and from the code. The first sentence of each section tells which rows a person saw on hardware. All the other rows are **not measured**.
 - [What works today](what-works-today.md) gives the status of each function.
 
 ## Buy the parts
@@ -54,7 +54,7 @@ A person saw the row of the small black cells (12 December 2026) and the row of 
 
 ## Solder and assemble
 
-No person saw a row of this section on a real board. All the rows are **not measured**.
+A person saw the row of the 5V pin on the first board (26 December 2026, issue #37). All the other rows are **not measured**.
 
 **WARNING: KEEP THE SHUNT ON J10 PINS 1-2 (SAFE) WHEN YOU DO WORK ON THE BOARD. THE SHUNT DOES NOT STOP THE EMITTERS IF THE CAUSE IS IN THE SWITCH OR THE GATE DRIVER.**
 
@@ -70,14 +70,14 @@ No person saw a row of this section on a real board. All the rows are **not meas
 | USB-C power supply: the +15V supply is more than 16 V | A fault at R7 | Disconnect the power supply immediately. Examine R7: [hardware design, section 10.2](../hardware/docs/hardware-design.md#102-first-connection-of-the-usb-c-power-supply). |
 | USB-C power supply: TP1 (bank voltage) shows approximately 6 V | The emitters are on | Disconnect the power supply immediately: [hardware design, section 10.2](../hardware/docs/hardware-design.md#102-first-connection-of-the-usb-c-power-supply). |
 | TP18 (radar supply) is not between 4.8 V and 5.2 V | The repository does not give the cause | Do not install the side radar: [hardware design, section 10.1](../hardware/docs/hardware-design.md#101-first-power-from-a-laboratory-power-supply). The repository does not give an action to correct it. |
-| The 5V pin of the controller board has less than 4.5 V | Some controller boards need a solder link | Read [hardware design, section 10.3](../hardware/docs/hardware-design.md#103-controller-board-and-flash-limiter). |
+| The 5V pin of the controller board has less than 4.5 V, or the microphone gives no events | The solder link IN-OUT on the controller board is open. The microphone trigger then has no supply. | Disconnect all power, then close the solder link. Read [hardware design, section 10.3](../hardware/docs/hardware-design.md#103-controller-board-and-flash-limiter). |
 | TP11 (ARM) stays at 0 V, but TP27 shows ARM | The SAFE shunt is on J10 pins 1-2 | This is correct. For normal operation, disconnect the power supply first. Then put the shunt on pins 2-3: [hardware design, section 5](../hardware/docs/hardware-design.md#5-headers-and-links). |
 | First flashes: the bank voltage does not change after a flash | There was no flash | Read [hardware design, section 10.4](../hardware/docs/hardware-design.md#104-first-flashes). Disconnect the power supply before you touch J10. Then make sure that the shunt is on J10 pins 2-3. |
 | First flashes: the bank voltage changes by more than 0.55 V at 15 V | Too much current, or a flash that is too long | Stop and find the cause: [hardware design, section 10.4](../hardware/docs/hardware-design.md#104-first-flashes). |
 
 ## Write the firmware
 
-A person saw two rows on 12 December 2026 with the controller board alone: the row of the device that sends text and the row of the flash size ([capture app README, "Recovery"](../software/host/README.md#recovery), [firmware README, "First run on hardware"](../software/firmware/README.md#first-run-on-hardware)). All the other rows are **not measured**.
+A person saw two rows on 12 December 2026 with the controller board alone: the row of the device that sends text and the row of the flash size ([capture app README, "Recovery"](../software/host/README.md#recovery), [firmware README, "First run on hardware"](../software/firmware/README.md#first-run-on-hardware)). A person saw the row of the controller that sends nothing on 26 December 2026 (issue #37). All the other rows are **not measured**.
 
 **NOTICE: If the controller board is on the board, install the SAFE shunt (J10 pins 1-2) for each firmware update. [The firmware README](../software/firmware/README.md#load-the-firmware-from-the-capture-app) gives the reason.**
 
@@ -86,6 +86,7 @@ A person saw two rows on 12 December 2026 with the controller board alone: the r
 | `Cannot open the port <port>: ...` | Another program uses the port, or the port name is wrong | Close the capture app, the serial terminal and the esptool-js page. Examine the port name: [capture app README, "Link check"](../software/host/README.md#link-check-controller-board-on-the-desk). |
 | `No answer from <port>...` and the update is refused | You possibly selected the UART socket of the controller board | Use the USB socket of the ESP32-S3: [hardware interface, section 7](../software/docs/hardware-interface.md#7-items-that-are-open). |
 | `The device on <port> sends text, but no hello record.` | An old firmware (0.1.0 or 0.2.0) or an unknown program | Do the BOOT and RESET steps, then do the command again: [capture app README, "Recovery"](../software/host/README.md#recovery). This operated on 12 December 2026. |
+| The controller sends nothing after a new connection, and no program operates | The controller board started in the ROM download mode. The cause is not known. This occurred three times on 26 December 2026 (issue #37). | Push the RESET button, or disconnect the USB cable and connect it again. |
 | `The chip does not answer.` | The chip is not in the ROM download mode | Do the BOOT and RESET steps, then do the command again: [capture app README, "Recovery"](../software/host/README.md#recovery). |
 | `The strobe is <state>. The update starts only while the strobe is disarmed.` or `The sequencer is <state>: a session runs.` | A session runs | End the session. Then do the update again: [capture app README, "Firmware update"](../software/host/README.md#firmware-update-flopshot-firmware-update). |
 | `This is an application image only (for the address 0x10000).` | You selected `flopshot.bin`, not the merged file | Use the merged file: [firmware README, "Builds from CI"](../software/firmware/README.md#builds-from-ci). |
@@ -101,7 +102,7 @@ A person saw two rows on 12 December 2026 with the controller board alone: the r
 
 ## Install the capture app
 
-A person saw these rows on hardware on 11 and 12 December 2026 with the 0C45:636D cameras: the camera without frames, the backend MSMF, the camera that is not in the list, the two cameras on one USB host controller, and the image that is upside down ([capture app README, "Camera models"](../software/host/README.md#camera-models); issue #26). No person operated the capture app with these cameras. All the other rows are **not measured**.
+A person saw these rows on hardware on 11 and 12 December 2026 with the 0C45:636D cameras: the camera without frames, the backend MSMF, the camera that is not in the list, the two cameras on one USB host controller, and the image that is upside down ([capture app README, "Camera models"](../software/host/README.md#camera-models); issue #26). On 29 December 2026 a person saw the row of the lost link in the capture app (issue #545). On 27 December 2026 a person saw the row of the camera that disconnects (issue #37). All the other rows are **not measured**.
 
 | Symptom | Cause | Action |
 | --- | --- | --- |
@@ -115,7 +116,8 @@ A person saw these rows on hardware on 11 and 12 December 2026 with the 0C45:636
 | `The camera ... is not a known camera model` | The model is not in the table. The software does not guess its mode. | Do the camera probe. Then use the option `--camera-stream-focus`: [capture app README, "Camera models"](../software/host/README.md#camera-models). |
 | `The setting --camera-stream-focus <value> differs from the table of the camera models` | The option is for an unknown model only | Remove the option: [capture app README, "Camera models"](../software/host/README.md#camera-models). |
 | `Camera <A or B> is disconnected: no frame for <n> s in stream mode.`, or each image is black | The camera is in its trigger mode: the flag of the control "Focus" is wrong for this model | Disconnect the camera and connect it again, or set the flag: [capture app README, "The camera settings after the probe"](../software/host/README.md#the-camera-settings-after-the-probe). |
-| One camera gives no frames when the two cameras operate at the same time | The two cameras are on one USB host controller. The bandwidth is not sufficient. | Connect the cameras to two different USB host controllers: [camera calibration, section 5.2](../software/docs/calibration.md#52-camera-mode). |
+| One camera gives no frames when the two cameras operate at the same time | The two cameras are on one USB host controller. The bandwidth is not sufficient. | Connect the cameras to two different USB host controllers: [camera calibration, section 5.2](../software/docs/calibration.md#52-camera-mode-of-the-capture-command). |
+| One camera disconnects again and again | The controller board is in the USB port adjacent to the camera. The cause is not known. | Connect the controller board to a different port (issue #37). |
 | The camera gives no frames with the backend MSMF (error -1072873821) | The 0C45:636D cameras do not operate with Media Foundation | Use DirectShow, the default: [capture app README, "Camera models"](../software/host/README.md#camera-models). |
 | `Camera <A or B> streams in trigger mode: <n> frames in one second.` | The camera did not take the trigger mode | Read [capture app README, "Camera models"](../software/host/README.md#camera-models). The repository does not give an action. |
 | The image is upside down | The camera is installed upside down | Set the rotation to 180 degrees. Then set the tee zones again: [capture app README, "Settings and setup preview"](../software/host/README.md#settings-and-setup-preview). |
@@ -126,7 +128,7 @@ A person saw these rows on hardware on 11 and 12 December 2026 with the 0C45:636
 
 ## Calibrate the cameras
 
-The repository gives no record of a calibration of real cameras with the command `flopshot-calibrate`, or of a session calibration with a printed fixture. All the rows are **not measured**. One value is from hardware: an earlier script gave a baseline of 245.4 mm for camera bar revision 2 (12 December 2026, [enclosure README](../hardware/enclosure/README.md#measured-arrangement)).
+On 29 December 2026 the owner did the camera calibration of the app two times, and the app refused the two results because of the errors of the pictures (issue #541). On 28 December 2026 a session calibration with the printed fixture failed with `ball_missing` (issue #527). The search for the balls was then corrected. All the other rows are **not measured**. One more value is from hardware: an earlier script gave a baseline of 245.4 mm for camera bar revision 2 (12 December 2026, [enclosure README](../hardware/enclosure/README.md#measured-arrangement)).
 
 **WARNING: THE STROBE IS ARMED DURING THE CAMERA CALIBRATION. HOLD THE CALIBRATION TARGET 0.3 M OR MORE FROM THE UNIT, AND KEEP 100 MM OR MORE BETWEEN THE EMITTERS AND THE EYES ([CAMERA CALIBRATION, SECTION 11](../software/docs/calibration.md#11-light-and-safety)).**
 
@@ -134,7 +136,7 @@ The repository gives no record of a calibration of real cameras with the command
 
 | Symptom | Cause | Action |
 | --- | --- | --- |
-| `camera <A or B> gave no frames for <n> s. Probable causes:` | Another program uses the camera, the two cameras are on one USB host controller, or the camera is not connected | Read [camera calibration, section 5.2](../software/docs/calibration.md#52-camera-mode). |
+| `camera <A or B> gave no frames for <n> s. Probable causes:` | Another program uses the camera, the two cameras are on one USB host controller, or the camera is not connected | Read [camera calibration, section 5.2](../software/docs/calibration.md#52-camera-mode-of-the-capture-command). |
 | The image is almost black with the 850 nm filters | The filters stop the room light | Take the pictures with the strobe in the calibration window: [camera calibration, section 5.5](../software/docs/calibration.md#55-the-pictures-with-the-strobe-in-the-app). |
 | `NOT USED: no camera found the board.` for each pose | The file of the board is wrong, or the calibration target is not in the view | Select the file `board.json` of your calibration target. Look at the two pictures in the window. |
 | `too bright (too near): hold the board farther away, or tilt it` | The strobe is too bright on the white squares | Hold the calibration target farther away, or tilt it. The setting `cal_flash_count` has no effect here: the app uses its own number of flashes. |
@@ -148,7 +150,7 @@ The repository gives no record of a calibration of real cameras with the command
 | `a part of the board is too bright (saturated): ...` | The surface reflects the lamp | Turn the calibration target or the lamp: [camera calibration, section 11](../software/docs/calibration.md#11-light-and-safety). |
 | `REFUSED: ... [few_pictures, camera <A or B>]`, `[no_tilt, camera <A or B>]`, or a reason for the coverage | The pictures are not sufficient | Make more pictures, with tilt, in all parts of the image: [camera calibration, section 4.1](../software/docs/calibration.md#41-how-many-and-which). |
 | `REFUSED: ... [baseline]`, or a warning with this code | The square size is probably wrong. The limits are 1 % (warning) and 2 % (refused) from the design value of 250 mm. The measured 245.4 mm of camera bar revision 2 is 1.8 % less than 250 mm. | Measure the squares and give the measured size: [camera calibration, section 6.3](../software/docs/calibration.md#63-the-scale-and-a-wrong-square-size). |
-| `REFUSED: ... [epipolar]` | The calibration target moved between the pictures of a pair | Hold it still for each picture: [camera calibration, section 5.3](../software/docs/calibration.md#53-pairs-from-free-running-cameras). |
+| `REFUSED: ... [epipolar]` | The calibration target moved between the pictures of a pair | Hold it still for each picture: [camera calibration, section 5.3](../software/docs/calibration.md#53-pairs-from-free-running-cameras-capture-command). |
 | `camera <A or B>: the picture <name> has an error of <n> px, the median is <n> px: remove this picture` | The calibration target moved or bent, or the detection is wrong | Calculate again without the picture (`--exclude`): [camera calibration, section 6.1](../software/docs/calibration.md#61-limits). |
 | A warning or a refusal for the bend of the calibration target | The calibration target is not flat | Attach it to a flat, stiff plate: [camera calibration, section 6.4](../software/docs/calibration.md#64-the-bend-of-the-board). |
 | `--optics final needs --filters-installed and --focus-locked` | A final calibration needs the filters and the locked focus | Install the filters and lock the focus. Then give the two options: [camera calibration, section 10](../software/docs/calibration.md#10-the-command). |
@@ -184,13 +186,13 @@ A person saw these rows with the real OpenGolfSim on 9 December 2026: the card w
 | `Unable to parse payload` | The message is not correct, or two messages arrived together | Send one message for each write. The FlopShot output does this: [OpenGolfSim output, section 5](../software/docs/opengolfsim-output.md#5-transport-rules). |
 | `OpenGolfSim record <n> not sent: ... no spin: select a club.` | The spin model needs a club | Select a club in the main window, or change "When a shot has no spin": [OpenGolfSim output, section 4.1](../software/docs/opengolfsim-output.md#41-rule-of-the-values-live-output). |
 | `OpenGolfSim record <n> not sent: ... is out of the plausible range ...` | The analysis gave a value that is not possible | Examine the record in the shot browser: [OpenGolfSim output, section 4.1](../software/docs/opengolfsim-output.md#41-rule-of-the-values-live-output). |
-| Each shot goes straight, with the note `direction not measured: sent as 0` | The live analysis does not measure the horizontal launch angle of a real session at this time | This is a known limit: [OpenGolfSim output, section 4.1](../software/docs/opengolfsim-output.md#41-rule-of-the-values-live-output). |
+| Each shot goes straight, with the note `direction not measured: sent as 0` | No camera calibration or no session calibration applies to the shot. Then the live analysis gives no horizontal launch angle | Do the camera calibration and the session calibration. The rule of the value: [OpenGolfSim output, section 4.1](../software/docs/opengolfsim-output.md#41-rule-of-the-values-live-output). |
 | A shot curves to the incorrect side | The sign of the spin axis is not examined on OpenGolfSim | The repository does not give an action. [Vision frames, section 10.2](../software/docs/vision-frames.md#102-test-that-examines-the-signs) gives the test. |
 | `flopshot-opengolfsim-send` sent a shot two times | Each run sends each selected shot again | Use the option `--records`: [OpenGolfSim output, section 8](../software/docs/opengolfsim-output.md#8-send-a-recorded-session-flopshot-opengolfsim-send). |
 
 ## First shot
 
-No person made a shot with the board. All the rows are **not measured**.
+Real shots were made with the board on 27 and 29 December 2026 (issues #37 and #546). The issues tell only these rows: the shot of the radar with no images of the ball in flight, no flash because of the shutter signals with `camera_sync` `strobe` (issue #527), and the fault "Watch flash not seen" (issue #527). All the other rows are **not measured**.
 
 **WARNING: BEFORE YOU TOUCH J9, J10 OR RV1, OR WORK NEAR THE EMITTERS: PUSH ESC AND DISCONNECT THE USB-C POWER SUPPLY. THEN WAIT 30 SECONDS AND MEASURE THE VOLTAGE AT TP1 ([SAFETY, SECTION 3](safety.md#3-electrical-energy)).**
 
@@ -231,7 +233,7 @@ The repository gives no procedure for the adjustment of RV1. It does not tell if
 
 | Symptom | Cause | Action |
 | --- | --- | --- |
-| The controller does not see a shot | The trigger did not operate, or the ball gate was closed. Before firmware 0.11.0, the radar detection is a placeholder: it does not find a club. With firmware 0.11.0, the radar can start a shot, but with the default settings this shot has no images of the ball ([firmware README, "Known limits"](../software/firmware/README.md#known-limits)). | Push M: the app keeps the last 10 s of data ([capture app design, section 8.1](../software/docs/capture-app-design.md#81-missed-shot)). Push Esc and disconnect the USB-C power supply. Then adjust the gain (J9) and the threshold (RV1) of the microphone: [critical path, section 7](critical-path.md#7-stage-3-reliable-images-of-the-ball-and-the-club). |
+| The controller does not see a shot | The trigger did not operate, or the ball gate was closed. Before firmware 0.11.0, the radar detection is a placeholder: it does not find a club. With firmware 0.11.0 and later, the radar can start a shot, but with the default settings its flashes come before the impact: the images show the ball at rest (issue #546, [firmware README, "Known limits"](../software/firmware/README.md#known-limits)). | Push M: the app keeps the last 10 s of data ([capture app design, section 8.1](../software/docs/capture-app-design.md#81-missed-shot)). Push Esc and disconnect the USB-C power supply. Then adjust the gain (J9) and the threshold (RV1) of the microphone: [critical path, section 7](critical-path.md#7-stage-3-reliable-images-of-the-ball-and-the-club). |
 | A shot record without a shot | A sound or a radar signal started the shot | Push F: [capture app README, "Keys"](../software/host/README.md#keys). Push Esc and disconnect the USB-C power supply. Then adjust J9 and RV1: [critical path, section 7](critical-path.md#7-stage-3-reliable-images-of-the-ball-and-the-club). |
 | `Record <n>: the ball is still on the tee. The app marked it as a false trigger (Ctrl+Z removes the mark).` | A trigger occurred without a shot | If the record is a shot, push Ctrl+Z: [capture app design, section 7.3](../software/docs/capture-app-design.md#73-tee-watcher-watch-frames-and-the-ball-gate). |
 | `The two shutters were not open within shutter_timeout_us. No flash was given.` | The firmware did not get the shutter signals. A camera is not connected to J4 or J5, it is not in the trigger mode, or the level of the signal is different. In stream mode, `camera_sync` must be `delay`: the app sets it. | Read [hardware interface, section 5.2](../software/docs/hardware-interface.md#52-cameras-gpio17-gpio11-gpio15-gpio16). No person measured the level of the signal. |
@@ -241,5 +243,5 @@ The repository gives no procedure for the adjustment of RV1. It does not tell if
 | The radar data arrives, but it shows no signal of a movement | The USB-C power supply is not connected: the radar section operates only with it ([specifications, section 3.6](../hardware/docs/specifications.md#36-side-radar)). Or the radar supply changed after the radar clocks started. The firmware cannot find this change. | Connect the USB-C power supply. End the session. Then do the command `radar restart` in the console: [firmware README, "Console commands"](../software/firmware/README.md#console-commands). **not measured** |
 | The checks `ball_seen_a` and `ball_seen_b` fail for a slow ball | The images of the ball overlap, or the frame is too bright. This is a known limit. | Read [capture app design, section 13](../software/docs/capture-app-design.md#13-checks-first-set). |
 | `Shot data: failed` or `No shot data` | The analysis gave no values, or it did not examine the record. The app shows the reason. | Do the analysis again with `flopshot-analyse`: [capture app README, "Analysis of a recorded session"](../software/host/README.md#analysis-of-a-recorded-session-flopshot-analyse). |
-| All the values are "estimated" | `Live analysis: no camera calibration.` The live analysis does not use the calibration of a real session at this time. | Use `flopshot-analyse` after the session: [capture app README, "Live analysis"](../software/host/README.md#live-analysis-issue-90). |
+| All the values are "estimated" | `Live analysis: No camera calibration. ...` No camera calibration applies to the shot: there is none, or it is for another rotation or image size. The live analysis then uses a default lens and one camera. | Do the camera calibration in the calibration window. The next shots use it: [capture app README, "Live analysis"](../software/host/README.md#live-analysis-issue-90). |
 | The shots or the images are not reliable after the adjustments | The position, the light or the sensor is not sufficient | Read [critical path, section 7, "If the stage fails"](critical-path.md#if-the-stage-fails). |
