@@ -274,12 +274,15 @@ pub fn shade_light(
     let lc2 = lcx * lcx + lcy * lcy + lcz * lcz;
     let dist2 = s.dist * s.dist;
     let (mut uu, mut ndot, mut w) = ([0.0; BLOCK], [0.0; BLOCK], [0.0; BLOCK]);
-    let mut value = [0.0; BLOCK];
+    let (mut cov, mut value) = ([0.0; BLOCK], [0.0; BLOCK]);
     for (lit, cover) in lit[..kept].chunks(BLOCK).zip(cover[..kept].chunks(BLOCK)) {
         gather(work.uu, lit, &mut uu);
         gather(work.ndot, lit, &mut ndot);
         gather(weight, lit, &mut w);
-        for (k, &c) in cover.iter().enumerate().take(BLOCK) {
+        let m = cover.len().min(BLOCK);
+        cov[..m].copy_from_slice(&cover[..m]);
+        for k in 0..m {
+            let c = cov[k];
             let nn = at_least(uu[k].sqrt(), 1e-12);
             let udl = ndot[k] + uu[k];
             let d2 = at_least(lc2 - 2.0 * udl + uu[k], 1e-12);
@@ -319,14 +322,14 @@ pub fn shade_derivatives(
     let [lrx, lry, lrz] = s.light_rel;
     let lc2 = lcx * lcx + lcy * lcy + lcz * lcz;
     let dist2 = s.dist * s.dist;
-    let dd = s.ddist_r;
+    let (dd, dist, sin_a, band, da) = (s.ddist_r, s.dist, s.sin_a, s.band, s.dalpha_r);
     // The derivatives of the centre of the sphere for the pinhole (xc, yc).
     let turn = s.dist * s.inv_r0;
     let (tx, ty) = (turn / s.fx, turn / s.fy);
     let (cx_x, cy_x, cz_x) = (tx * (1.0 - c0x * c0x), tx * (-c0x * c0y), tx * (-c0x * c0z));
     let (cx_y, cy_y, cz_y) = (ty * (-c0y * c0x), ty * (1.0 - c0y * c0y), ty * (-c0y * c0z));
 
-    let mut u = [0.0; BLOCK];
+    let (mut u, mut cov) = ([0.0; BLOCK], [0.0; BLOCK]);
     let (mut uu, mut ndot, mut sq, mut t) =
         ([0.0; BLOCK], [0.0; BLOCK], [0.0; BLOCK], [0.0; BLOCK]);
     let (mut dx, mut dy, mut dz, mut w) = ([0.0; BLOCK], [0.0; BLOCK], [0.0; BLOCK], [0.0; BLOCK]);
@@ -342,7 +345,10 @@ pub fn shade_derivatives(
         gather(rays.z, lit, &mut dz);
         gather(weight, lit, &mut w);
         let [out_lx, out_ly, out_lz, out_x, out_y, out_r] = &mut value;
-        for (k, &c) in cover.iter().enumerate().take(BLOCK) {
+        let m = cover.len().min(BLOCK);
+        cov[..m].copy_from_slice(&cover[..m]);
+        for k in 0..m {
+            let c = cov[k];
             let (x, y, z) = (dx[k], dy[k], dz[k]);
             let nn = at_least(uu[k].sqrt(), 1e-12);
             let udl = ndot[k] + uu[k];
@@ -362,7 +368,7 @@ pub fn shade_derivatives(
             let gtx = nx * inv3 - nl3 * qx;
             let gty = ny * inv3 - nl3 * qy;
             let gtz = nz * inv3 - nl3 * qz;
-            let s_dist = scale * s.dist;
+            let s_dist = scale * dist;
             out_lx[k] = s_dist * gtx;
             out_ly[k] = s_dist * gty;
             out_lz[k] = s_dist * gtz;
@@ -383,25 +389,21 @@ pub fn shade_derivatives(
             } else {
                 b
             };
-            let tr_d = dd * s.sin_a * tr;
+            let tr_d = dd * sin_a * tr;
             let phi_x = a_sd * bx - (gux * cx_x + guy * cy_x + guz * cz_x);
             let phi_y = a_sd * by - (gux * cx_y + guy * cy_y + guz * cz_y);
             let phi_r = tr_d * sd - dd * (gux * c0x + guy * c0y + guz * c0z);
             let phi_r = phi_r + dd * (gtx * lrx + gty * lry + gtz * lrz);
             let vx = scale * phi_x;
             let vy = scale * phi_y;
-            let vr = scale * (phi_r + (2.0 * dd / s.dist) * phi);
+            let vr = scale * (phi_r + (2.0 * dd / dist) * phi);
             // The change of the cover. Only a sample in the smooth step has it.
             let step = c < 1.0;
-            let fac = s.band * s.sin_a / at_least(1.0 - u[k] * u[k], 1e-18).sqrt();
+            let fac = band * sin_a / at_least(1.0 - u[k] * u[k], 1e-18).sqrt();
             let full = dist2 * w[k] * phi;
             out_x[k] = if step { vx + fac * bx * full } else { vx };
             out_y[k] = if step { vy + fac * by * full } else { vy };
-            out_r[k] = if step {
-                vr + s.band * s.dalpha_r * full
-            } else {
-                vr
-            };
+            out_r[k] = if step { vr + band * da * full } else { vr };
         }
         for (part, value) in out.chunks_exact_mut(n_pixels.max(1)).zip(&value) {
             for (&i, &v) in lit.iter().zip(value) {
