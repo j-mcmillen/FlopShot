@@ -67,8 +67,9 @@ Rules:
   armed session (issue #538).
 - The two pictures of a pose of the camera calibration have the light of the same 1.4 ms. Before,
   the light of the two pictures was up to 10.5 ms apart, and a board in the hand moved in that time.
-  Each pose has two short flash sequences: the second one tells if the board moved. Thus a pose
-  takes 8 s or more (before 4 s), and the default is 8 s (issue #541).
+  Each pose has two short flash sequences: the second one is a spare for a lost frame, and it tells
+  how much the board moved. Thus a pose takes 8 s or more (before 4 s), and the default is 8 s
+  (issue #541).
 
 ## [0.1.0] - not released yet
 

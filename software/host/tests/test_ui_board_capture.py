@@ -121,7 +121,7 @@ def test_the_display_of_the_cycle(rig: UiRig, win: CalibrationWindow) -> None:
     )
     assert view.word.text() == "MOVE" and "GOOD" in view.pose.text()
     assert "Good poses: 3" in view.count.text() and "2 of 20" in view.count.text()
-    assert "Movement not checked: 1." in view.count.text()
+    assert "Movement not known: 1." in view.count.text()
     # The long texts of this tab wrap, thus the window is not wider than the screen. (Only this tab:
     # the other tabs show paths, and the test has no real font.)
     assert view.count.wordWrap() and view.safety.wordWrap()

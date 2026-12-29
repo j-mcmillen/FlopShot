@@ -562,7 +562,7 @@ class BoardCaptureEvent:
     pictures: int = 0
     pairs: int = 0
     pairs_wanted: int = 0
-    #: The good pictures without a check of the movement in one camera (only one burst).
+    #: The good pictures with a movement that is not known in one camera (only one burst).
     unchecked: int = 0
     #: What the pictures still need, the most important first (``Guidance.missing``).
     missing: tuple[str, ...] = ()

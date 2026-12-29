@@ -14,7 +14,7 @@ import cv2
 import numpy as np
 import pytest
 from core_rig import S, reply
-from test_calibration_calframes import CALFRAMES, STREAM_FRAMES, STREAM_S, CalRig
+from test_calibration_calframes import CALFRAMES, STREAM_S, CalRig
 from test_core_safety import is_arm_command
 
 from flopshot.calibration.board import DEFAULT_BOARD
@@ -22,8 +22,8 @@ from flopshot.calibration.capture import PictureFolder, capture_info, read_captu
 from flopshot.calibration.detect import detect_board
 from flopshot.calibration.flash_pictures import (
     DROP_MAX,
-    MOVED,
-    NOT_CHECKED,
+    NO_BURST,
+    NO_WATCH,
     OTHER_LAYOUT,
     START_AGAIN,
     Burst,
@@ -62,6 +62,10 @@ Images = dict[str, np.ndarray]
 #: The stream frames of each camera with their number of flashes.
 Lights = dict[str, dict[int, int]]
 SPLIT: Lights = {"a": {4: 4}, "b": {4: 1, 5: 3}}
+#: The part of the light of a burst that one watch flash gives.
+WATCH = 0.21
+#: The stream frames of one burst.
+STREAM_FRAMES = 26
 SET = ["set cal_flash_count 4", "set cal_flash_period_us 450"]
 SET_BACK = ["set cal_flash_count 8", "set cal_flash_period_us 1500"]
 
@@ -137,18 +141,31 @@ class BoardRig(CalRig):
         second: Images | None = None,
         dark: str = "",
         lights: Lights | tuple[Lights, Lights] | None = None,
+        before: str = "ab",
+        no_record: int = 0,
         **burst: Any,
     ) -> out.BoardCaptureEvent:
         """The two bursts of the next pose show ``images`` (the second one ``second``). ``lights``:
-        of each burst, or of the two. Returns the event with the result."""
+        of each burst, or of the two. ``before``: the cameras that see the watch flashes before the
+        first burst. ``no_record``: this burst has no ``calframe`` record. Returns the event with
+        the result."""
         self.until("picture")
         self.flash_times.append(self.now)
+        self.watch_before(images, before)
         both = lights if isinstance(lights, tuple) else (lights, lights)
-        for shown, light in zip((images, second or images), both, strict=True):
-            self.burst(shown, dark=dark, lights=light, **burst)
+        for n, (shown, light) in enumerate(zip((images, second or images), both, strict=True), 1):
+            self.burst(shown, dark=dark, lights=light, record=n != no_record, **burst)
             if self.board.phase != "picture":
                 break
         return self.last()
+
+    def watch_before(self, images: Images, cameras: str = "ab") -> None:
+        """The stream frames before the first burst: each 13th one has a watch flash."""
+        for i in range(52):
+            for c in "ab":
+                lit = i % 13 == 5 and c in cameras
+                image = dim(images[c], WATCH) if lit else np.zeros_like(images[c])
+                self.rig.frame(c, self.now - 0.43 + i * STREAM_S, image=image)  # type: ignore[arg-type]
 
     def burst(
         self,
@@ -159,6 +176,7 @@ class BoardRig(CalRig):
         lost: str = "",
         count: int = 4,
         period_us: int = 450,
+        record: bool = True,
     ) -> None:
         """One calibration frame: its records and its stream frames, 8 ms apart. ``lights``: the
         number of the flashes in each stream frame of a camera (default: all in frame 4). ``watch``:
@@ -176,17 +194,17 @@ class BoardRig(CalRig):
         )
         times = [us + 2200 + n * period_us for n in range(count)]
         for i in range(STREAM_FRAMES):
-            if i == 2:
+            if i == 2 and record:
                 self.record("calframe", cal=cal, frame=0, of=1, camera_us=us, flash_us=times)
             for c in "ab":
                 part = (lights or {}).get(c, {4: 4}).get(i, 0) / 4 if c not in dark else 0.0
                 if part and c in lost:
                     continue
                 if (watch or {}).get(c) == i:
-                    part = 0.21
+                    part = WATCH
                 image = images[c] if part == 1.0 else (images[c] * part).astype(np.uint8)
                 self.push(c, first + i * STREAM_S, image)
-        self.wait(first + 0.17 - self.now)
+        self.wait(first + 0.26 - self.now)
         self.end(1, cal=cal)
         self.wait(0.05)
         self.rig.run_jobs()
@@ -425,7 +443,7 @@ def test_the_result_tells_the_pictures_without_a_movement_check(
     assert info[1]["movement_px"] == {"a": 0.0, "b": None}
     t.core.handle(cmd.EndBoardCapture(True))
     t.rig.run_jobs()
-    assert "1 of 2 pictures had no check of the movement" in t.last().text
+    assert "1 of 2 pictures do not tell the movement" in t.last().text
 
 
 def test_the_text_when_more_pictures_do_not_help(t: BoardRig, pictures: list[Images]) -> None:
@@ -623,6 +641,7 @@ def test_the_window_that_closes_in_the_calculation_releases_the_gate(
 def test_a_session_calibration_after_the_result(t: BoardRig, pictures: list[Images]) -> None:
     """It starts without an end of the camera calibration, and its state holds the gate."""
     refused(t, pictures)
+    settle(t)  # the values of the session are back
     t.run()
     assert t.sent()[-1] == CALFRAMES and t.cal.session_cal_active
     assert not t.board.holds_gate and "Session calibration" in t.core.tee_may_open()
@@ -639,6 +658,7 @@ def test_the_two_calibrations_do_not_run_at_the_same_time(
     assert "takes pictures of the board" in t.text() and t.sent().count(CALFRAMES) == 0
     assert t.pose(pictures[0]).pose_good and not t.cal.session_cal_active
     t.core.handle(cmd.EndBoardCapture())
+    settle(t)  # the values of the session are back
     t.run()
     assert t.sent()[-1] == CALFRAMES
     t.begin()
@@ -673,13 +693,23 @@ def dim(image: np.ndarray, part: float) -> np.ndarray:
 MS = 1_000_000
 
 
-def burst_of(images: Images, at: int = 0, lit: str = "ab") -> Burst:
-    """A burst with one frame of each camera that arrives 25 ms after its first flash."""
-    frames = {
-        c: [Frame(c, at, at + 25 * MS, images[c], "png-gray8", 1280, 800)]  # type: ignore[arg-type]
-        for c in lit
-    }
-    return Burst(frames, (at, at + 1_350_000))
+FLASHES = (0, 1_350_000)
+
+
+def frame_of(image: np.ndarray, at_ms: float, sequence: int = 1, camera: str = "a") -> Frame:
+    h, w = image.shape
+    return Frame(camera, sequence, round(at_ms * MS), image, "png-gray8", w, h)  # type: ignore[arg-type]
+
+
+def burst_of(images: Images, at: int = 0, lit: str = "ab", watch: Images | None = None) -> Burst:
+    """A burst with one frame of each camera that arrives 25 ms after its first flash. ``watch``:
+    the pictures of the watch flash before it (default: those of ``images``)."""
+    seen = watch or {c: dim(im, WATCH) for c, im in images.items()}
+    return Burst(
+        {c: [frame_of(images[c], at / MS + 25, at, c)] for c in lit},
+        (at, at + 1_350_000),
+        watch={c: frame_of(im, at / MS - 90, 0, c) for c, im in seen.items()},
+    )
 
 
 def offer(capture: FlashCapture, images: Images, second: Images | None = None) -> PoseResult:
@@ -690,11 +720,19 @@ def moved(images: Images, shift: int) -> Images:
     return {c: np.roll(image, shift, axis=1) for c, image in images.items()}
 
 
+@pytest.mark.parametrize("light", [3.0, 6.0])
 def test_a_picture_that_is_too_bright_is_refused(
-    capture: FlashCapture, pictures: list[Images]
+    capture: FlashCapture, pictures: list[Images], light: float
 ) -> None:
-    bright = {c: np.clip(im * 3.0, 0, 255).astype(np.uint8) for c, im in pictures[0].items()}
-    result = offer(capture, bright)
+    """The burst is at the limit of the pixels, thus it does not have 4.7 times the grey level of
+    the watch flash. It is still the burst, and the text tells the true reason."""
+
+    def lit(part: float) -> Images:
+        return {c: np.clip(im * part, 0, 255).astype(np.uint8) for c, im in pictures[0].items()}
+
+    result = capture.offer(
+        [burst_of(lit(light), at, watch=lit(light * WATCH)) for at in (0, 300 * MS)]
+    )
     assert not result.taken and "too bright (too near)" in result.cameras["a"].text
 
 
@@ -710,23 +748,138 @@ def test_a_burst_in_two_frames_gives_their_sum(pictures: list[Images], encoding:
         return Frame("a", 7 + k, (20 + 8 * k) * MS, payload, encoding, 1280, 800)  # type: ignore[arg-type]
 
     frames = [frame(1, parts[1]), frame(0, parts[0])]
-    found = burst_picture(Burst({"a": frames}, (0, 1_350_000)), "a")
+    watch = {"a": frame_of(dim(full, WATCH), 0)}
+    found = burst_picture(Burst({"a": frames}, FLASHES, watch=watch), "a")
     assert found is not None and found.t_ns == 28 * MS and found.image.dtype == np.uint8
     assert np.abs(found.image.astype(int) - full).max() <= (2 if encoding == "png-gray8" else 8)
     # A frame that is not beside the brightest one is not a part of the burst.
-    alone = burst_picture(Burst({"a": [frames[0], frame(3, parts[0])]}, (0, 1_350_000)), "a")
+    alone = burst_picture(Burst({"a": [frames[0], frame(3, parts[0])]}, FLASHES, watch=watch), "a")
     assert alone is not None and np.abs(alone.image.astype(int) - parts[1]).max() <= 6
     white = np.full((800, 1280), 200, dtype=np.uint8)
-    both = Burst({"a": [frame(0, white), frame(1, white)]}, (0, 1_350_000))
+    watch = {"a": frame_of(dim(white, 0.42), 0)}
+    both = Burst({"a": [frame(0, white), frame(1, white)]}, FLASHES, watch=watch)
     clipped = burst_picture(both, "a")
     assert clipped is not None and clipped.image.min() >= 254
 
 
-@pytest.mark.parametrize("at_ms", [-1, 53])
-def test_a_frame_at_another_time_is_not_of_the_burst(pictures: list[Images], at_ms: int) -> None:
-    frame = Frame("a", 1, at_ms * MS, pictures[0]["a"], "png-gray8", 1280, 800)
-    assert burst_picture(Burst({"a": [frame]}, (0, 1_350_000)), "a") is None
-    assert burst_picture(Burst({"a": [frame]}, None), "a") is None
+def test_the_arrival_time_does_not_find_the_burst(pictures: list[Images]) -> None:
+    """A late frame is the burst. A frame from before the flashes is not. Without a frame of a watch
+    flash the app does not know it."""
+    full = pictures[0]["a"]
+    watch = {"a": frame_of(dim(full, WATCH), 0)}
+    for at_ms in (1, 53, 200):
+        found = burst_picture(Burst({"a": [frame_of(full, at_ms)]}, FLASHES, watch=watch), "a")
+        assert found is not None and np.array_equal(found.image, full)
+    assert burst_picture(Burst({"a": [frame_of(full, -1)]}, FLASHES, watch=watch), "a") is None
+    assert burst_picture(Burst({"a": [frame_of(full, 30)]}, None, watch=watch), "a") is None
+    assert burst_picture(Burst({"a": [frame_of(full, 30)]}, FLASHES), "a") is None
+
+
+def test_the_neighbours_of_a_frame(pictures: list[Images]) -> None:
+    """The frames between two flashes were lost, thus the frame of a watch flash is the neighbour
+    of the burst, or of another watch flash."""
+    full = pictures[0]["a"]
+    weak = dim(full, WATCH)
+
+    def picture(*frames: Frame) -> np.ndarray | None:
+        found = burst_picture(
+            Burst({"a": list(frames)}, FLASHES, watch={"a": frame_of(weak, 0)}), "a"
+        )
+        return None if found is None else found.image
+
+    alone = picture(frame_of(full, 40, 7), frame_of(weak, 95, 8))
+    assert alone is not None and np.array_equal(alone, full)
+    assert picture(frame_of(weak, 2, 7), frame_of(weak, 95, 8)) is None
+    assert picture(frame_of(dim(full, 0.5), 40, 7), frame_of(weak, 95, 12)) is None
+    assert picture(frame_of(full, 5, 3), frame_of(full, 60, 9)) is None  # which burst?
+
+
+def test_the_light_of_the_room_gives_no_watch_flash(pictures: list[Images]) -> None:
+    """Room light makes the rule more strict: a burst is refused, a watch flash is never used."""
+    full = pictures[0]["a"].astype(float) * 0.4
+
+    def used(flash: float, room: float, frames: int = 1) -> bool:
+        image = (full * (flash + room * WATCH)).astype(np.uint8)
+        watch = {"a": frame_of((full * WATCH * (1 + room)).astype(np.uint8), 0)}
+        lit = [frame_of(image, 40 + k, k) for k in range(frames)]
+        return burst_picture(Burst({"a": lit}, FLASHES, watch=watch), "a") is not None
+
+    assert used(1.0, 0.0) and used(1.0, 0.5) and not used(1.0, 1.5)
+    for room in (0.0, 0.5, 1.5, 5.0):
+        assert not used(WATCH, room) and not used(WATCH, room, 2)
+
+
+#: Pull request 549, the real cameras on a computer with a high load: for each pose, its two bursts
+#: with camera A and camera B: (ms after the first flash, sequence number, mean level) of the lit
+#: frames that the core gave (the brightest one, and the frames 25 ms or less from it).
+MEASURED: list[list[dict[str, list[tuple[float, int, float]]]]] = [
+    [
+        {"a": [(62.2, 2228, 30.4)], "b": [(60.9, 2326, 32.5)]},
+        {"a": [(61.0, 2250, 30.3)], "b": [(59.2, 2347, 32.4)]},
+    ],
+    [
+        {"a": [(99.4, 2896, 6.1)], "b": [(52.2, 2966, 32.3)]},
+        {"a": [], "b": [(91.0, 2992, 6.4)]},
+    ],
+    [
+        {"a": [(-1.3, 3532, 6.5)], "b": [(0.5, 3616, 6.8)]},
+        {"a": [], "b": [(51.5, 3641, 32.5)]},
+    ],
+    [
+        {"a": [(52.5, 4161, 23.3)], "b": [(57.6, 4251, 32.4)]},
+        {"a": [(57.6, 4183, 30.5)], "b": [(67.1, 4273, 32.6)]},
+    ],
+    [
+        {"a": [(50.4, 4793, 30.4)], "b": [(45.6, 4905, 32.5)]},
+        {"a": [(53.3, 4815, 30.5)], "b": [(51.8, 4927, 25.2), (62.8, 4928, 6.3)]},
+    ],
+    [
+        {"a": [(98.9, 5833, 6.2)], "b": [(57.7, 5840, 32.9)]},
+        {"a": [(47.2, 5854, 30.6)], "b": [(52.5, 5866, 32.8)]},
+    ],
+    [
+        {"a": [(50.8, 6604, 23.0), (40.4, 6603, 6.7)], "b": [(95.6, 6612, 6.5)]},
+        {"a": [(93.6, 6636, 6.2)], "b": [(37.1, 6633, 32.8)]},
+    ],
+    [
+        {"a": [], "b": []},
+        {"a": [(49.0, 7405, 30.7)], "b": [(48.8, 7395, 32.9)]},
+    ],
+]
+#: The largest and the smallest level of a watch flash of each camera in the same run.
+MEASURED_WATCH = {"a": (6.5, 6.1), "b": (6.8, 6.4)}
+
+
+def of_level(level: float) -> np.ndarray:
+    """A small picture with this mean level."""
+    ramp = np.tile(np.linspace(0.0, 2.0, 240), (160, 1)) * level
+    return np.floor(ramp + np.random.default_rng(1).random(ramp.shape)).astype(np.uint8)
+
+
+@pytest.mark.parametrize("which", [0, 1])
+def test_the_measured_frames_of_a_loaded_computer(capture: FlashCapture, which: int) -> None:
+    """Each case with a frame of the burst gives a picture with all its light, and each case with
+    only a watch flash or without a frame gives none."""
+    watch = {c: frame_of(of_level(v[which]), 0, camera=c) for c, v in MEASURED_WATCH.items()}
+    used, complete = 0, []
+    for pose in MEASURED:
+        bursts = []
+        for case in pose:
+            lit = {c: [frame_of(of_level(v), t, n, c) for t, n, v in f] for c, f in case.items()}
+            bursts.append(Burst({c: f for c, f in lit.items() if f}, FLASHES, watch=watch))
+            for c, frames in case.items():
+                found = burst_picture(bursts[-1], c)
+                burst = any(level > 20.0 for _, _, level in frames)
+                assert (found is not None) is burst, (c, frames)
+                if found is not None:
+                    used += 1
+                    light = sum(float(of_level(f[2])[::8, ::8].mean()) for f in frames)
+                    assert found.light == pytest.approx(light, abs=0.01)
+        result = capture.offer(bursts)
+        complete.append(result.complete)
+        assert "lost" not in " ".join(p.text for p in result.cameras.values())
+    assert used == 21 and len(MEASURED) * 4 == 32
+    assert complete == [True, False, False, True, True, True, False, True]
 
 
 def test_the_two_pictures_are_from_the_same_burst(
@@ -751,18 +904,35 @@ def test_no_pair_from_two_bursts(capture: FlashCapture, pictures: list[Images]) 
 def test_a_burst_with_much_less_light_is_not_used(
     capture: FlashCapture, pictures: list[Images]
 ) -> None:
-    """The time does not refuse this frame, but it has only the light of one flash."""
+    """The picture of the watch flash is wrong (the board was not in it), thus the rule of the burst
+    does not refuse this frame. It has only the light of one flash."""
     weak = {"a": pictures[0]["a"], "b": dim(pictures[0]["b"], 0.21)}
-    result = offer(capture, weak, pictures[0])
+    seen = {"a": dim(pictures[0]["a"], WATCH), "b": dim(pictures[0]["b"], 0.05)}
+    result = capture.offer([burst_of(weak, watch=seen), burst_of(pictures[0], 300 * MS)])
     assert result.taken
     (entry,) = read_capture_info(capture.folder.path)["pictures"]
     assert entry["t_ns"] == {"a": 325 * MS, "b": 325 * MS}
 
 
-def test_the_movement_must_be_known(capture: FlashCapture, pictures: list[Images]) -> None:
-    for second in (Burst(), burst_of(empty(), 300 * MS)):
-        result = capture.offer([burst_of(pictures[0]), second])
-        assert not result.taken and NOT_CHECKED in result.text
+def test_the_movement_is_not_necessary(capture: FlashCapture, pictures: list[Images]) -> None:
+    for k, second in enumerate((Burst(), burst_of(empty(), 300 * MS))):
+        result = capture.offer([burst_of(pictures[k]), second])
+        assert result.taken and not any(p.movement_known for p in result.cameras.values())
+        assert "movement not known" in result.cameras["a"].text and capture.unchecked == k + 1
+
+
+@pytest.mark.parametrize("best", [0, 1])
+def test_the_burst_that_shows_the_board_in_more_cameras(
+    capture: FlashCapture, pictures: list[Images], best: int
+) -> None:
+    """The two bursts have the two pictures, but one of them shows the board only in camera A."""
+    half = {"a": pictures[0]["a"], "b": np.full_like(pictures[0]["b"], 60)}
+    both = [half, half]
+    both[best] = pictures[0]
+    result = offer(capture, *both)
+    assert result.taken and "the two cameras found" in result.text
+    (entry,) = read_capture_info(capture.folder.path)["pictures"]
+    assert entry["t_ns"] == dict.fromkeys("ab", (25 + 300 * best) * MS)
 
 
 def test_a_bad_picture_does_not_refuse_the_calibration(
@@ -821,20 +991,22 @@ def test_new_sizes_of_the_board_change_the_result(
     assert solved.result.stereo.baseline_m == pytest.approx(0.2525, abs=0.0005)
 
 
-@pytest.mark.parametrize(("shift", "taken"), [(0, True), (2, False)])
-def test_a_board_that_moves_between_the_two_bursts(
-    capture: FlashCapture, pictures: list[Images], shift: int, taken: bool
+@pytest.mark.parametrize("shift", [0, 2, 9])
+def test_the_text_tells_the_movement_between_the_bursts(
+    capture: FlashCapture, pictures: list[Images], shift: int
 ) -> None:
+    """The pair is from one burst: a movement does not refuse it."""
     rng = np.random.default_rng(5)
     second = {
         c: np.clip(im + rng.normal(0.0, 2.0, im.shape), 0, 255).astype(np.uint8)
         for c, im in moved(pictures[0], shift).items()
     }
     result = offer(capture, pictures[0], second)
-    assert result.taken is taken
-    assert (MOVED in result.text) is not taken
-    if not taken:
-        assert "moved 2.0 px" in result.cameras["a"].text
+    assert result.taken and capture.unchecked == 0
+    assert f"moved {shift}.0 px between the two bursts" in result.cameras["a"].text
+    (entry,) = read_capture_info(capture.folder.path)["pictures"]
+    assert entry["movement_px"]["a"] == pytest.approx(shift, abs=0.05)
+    assert entry["t_ns"] == {"a": 25 * MS, "b": 25 * MS}
 
 
 # ====================================================================== the bursts in the core
@@ -859,7 +1031,7 @@ def test_the_frame_of_a_watch_flash_is_never_a_picture(t: BoardRig, pictures: li
     assert np.array_equal(image, pictures[0]["a"])
     event = t.pose(pictures[1], watch={"a": 10, "b": 11}, lost="b")
     assert event.pose_good is False and "(camera B)" in event.pose_text
-    assert "was lost" in event.cameras["b"].text and event.pictures == 1
+    assert event.cameras["b"].text == NO_BURST and event.pictures == 1
     event = t.pose(pictures[1], watch={"a": 10, "b": 11}, lost="ab")
     assert event.pose_good is False and "(camera A and B)" in event.pose_text
 
@@ -867,12 +1039,60 @@ def test_the_frame_of_a_watch_flash_is_never_a_picture(t: BoardRig, pictures: li
 def test_the_board_moves_between_the_bursts(t: BoardRig, pictures: list[Images]) -> None:
     t.begin()
     event = t.pose(pictures[0], second=moved(pictures[0], 3))
-    assert event.pose_good is False and MOVED in event.pose_text and event.pictures == 0
+    assert event.pose_good and event.pairs == 1 and event.unchecked == 0
+    assert "moved 3.0 px between the two bursts" in event.cameras["a"].text
 
 
-def test_other_flashes_than_the_burst_pause(t: BoardRig, pictures: list[Images]) -> None:
+def test_a_very_late_frame_is_used(t: BoardRig, pictures: list[Images]) -> None:
+    """The frame of the burst comes 165 ms after its flashes, and a watch flash comes before it."""
+    late: Lights = {"a": {21: 4}, "b": {20: 1, 21: 3}}
     t.begin()
-    event = t.pose(pictures[0], count=8, period_us=1500)
+    event = t.pose(pictures[0], lights=late, watch={"a": 1, "b": 2})
+    assert event.pairs == 1 and event.unchecked == 0
+    image = cv2.imread(str(Path(event.folder or "") / "pair_0001_b.png"), cv2.IMREAD_GRAYSCALE)
+    assert np.abs(image.astype(int) - pictures[0]["b"]).max() <= 2
+
+
+def test_no_watch_flash_before_the_burst(t: BoardRig, pictures: list[Images]) -> None:
+    t.begin()
+    event = t.pose(pictures[0], before="a")
+    assert event.pose_good is False and event.cameras["b"].text == NO_WATCH
+
+
+def test_frames_without_the_burst_also_pause(t: BoardRig, pictures: list[Images]) -> None:
+    """The frames of the watch flashes are there, but no burst has its two pictures. A pose with
+    the pictures of a burst starts the count again, also when it does not show the board."""
+    t.begin()
+    for _ in range(FAILURES_MAX - 1):
+        assert t.pose(pictures[0], watch={"a": 10, "b": 11}, lost="b").phase == "move"
+    assert t.pose(empty()).phase == "move"
+    for _ in range(FAILURES_MAX - 1):
+        assert t.pose(pictures[0], watch={"a": 10, "b": 11}, lost="b").phase == "move"
+    event = t.pose(pictures[0], watch={"a": 10, "b": 11}, lost="b")
+    assert event.phase == "paused" and f"no picture from {FAILURES_MAX} poses" in event.text
+    assert f"camera B: {NO_BURST}" in event.text and "camera A" not in event.text
+
+
+def test_a_burst_does_not_get_the_times_of_the_one_before_it(
+    t: BoardRig, pictures: list[Images]
+) -> None:
+    """The ``calframe`` record of the second burst is lost."""
+    t.begin()
+    t.until("picture")
+    given: list[Any] = []
+    offered = t.board._capture.offer
+    t.board._capture.offer = lambda bursts: given.extend(bursts) or offered(bursts)
+    event = t.pose(pictures[0], no_record=2)
+    assert event.pairs == 1 and event.unchecked == 1
+    assert given[0].flash_ns is not None and given[1].flash_ns is None
+
+
+@pytest.mark.parametrize(("count", "period_us"), [(8, 1500), (4, 1500), (8, 450)])
+def test_other_flashes_than_the_burst_pause(
+    t: BoardRig, pictures: list[Images], count: int, period_us: int
+) -> None:
+    t.begin()
+    event = t.pose(pictures[0], count=count, period_us=period_us)
     assert event.phase == "paused" and "did not use the settings of the burst" in event.text
 
 
@@ -895,6 +1115,13 @@ def test_the_limit_in_the_second_burst_repeats_the_pose(
 def settle(t: BoardRig, seconds: float = 0.1) -> None:
     t.wait(seconds)
     t.rig.run_jobs()
+
+
+def no_answer(t: BoardRig, seconds: float = 0.05) -> None:
+    """Ticks without the jobs: a command on its way has no answer yet."""
+    for _ in range(round(seconds / 0.05)):
+        t.now += 0.05
+        t.rig.at(t.now)
 
 
 def values(t: BoardRig) -> tuple[int, int]:
@@ -976,6 +1203,87 @@ def test_the_session_end_sets_the_values_of_before(t: BoardRig, pictures: list[I
     s = t.rig.link.settings
     assert (s["cal_flash_count"], s["cal_flash_period_us"]) == (8, 1500)
     assert t.sent()[-1] == "stop"
+
+
+def test_a_cycle_that_ends_before_its_settings_sends_none(t: BoardRig) -> None:
+    t.begin()
+    no_answer(t)  # the job is on its way
+    t.core.handle(cmd.EndBoardCapture())
+    settle(t)
+    assert t.cal_settings() == [] and values(t) == (8, 1500)
+
+
+def test_a_cycle_that_starts_again_before_the_values_come_back(
+    t: BoardRig, pictures: list[Images]
+) -> None:
+    paused(t, pictures)
+    settle(t)
+    t.begin(resume=True)
+    settle(t)
+    t.core.handle(cmd.EndBoardCapture())
+    no_answer(t)  # the job that sets the values of the session is on its way
+    count = len(t.cal_settings())
+    t.begin()
+    settle(t)
+    assert len(t.cal_settings()) == count and values(t) == (4, 450)
+    assert t.pose(pictures[0]).pose_good
+
+
+@pytest.mark.parametrize("cycle", [True, False])
+def test_no_setting_of_a_job_after_the_session_end(
+    t: BoardRig, pictures: list[Images], cycle: bool
+) -> None:
+    """``restore_at_end`` sends the last values: a job on its way must not send others after it."""
+    t.begin()
+    if not cycle:
+        t.pose(pictures[0])
+        t.core.handle(cmd.EndBoardCapture())
+    no_answer(t)
+    count = len(t.cal_settings())
+    t.core._ending = True
+    t.rig.run_jobs()
+    assert len(t.cal_settings()) == count
+
+
+def test_the_cycle_waits_for_the_settings(t: BoardRig, pictures: list[Images]) -> None:
+    t.begin()
+    no_answer(t, 6.0)
+    assert t.board.phase == "still" and ONE not in t.sent()
+    t.rig.run_jobs()
+    assert t.pose(pictures[0]).pose_good
+
+
+def test_the_values_of_a_session_without_an_earlier_get(
+    t: BoardRig, pictures: list[Images]
+) -> None:
+    """The first ``get`` had no answer: the values are those from before the burst."""
+    t.core.session_settings = None
+    t.begin()
+    t.pose(pictures[0])
+    t.core.handle(cmd.EndBoardCapture())
+    settle(t)
+    assert t.core.session_settings is not None and values(t) == (8, 1500)
+
+
+def test_no_session_calibration_with_the_flashes_of_the_burst(
+    t: BoardRig, pictures: list[Images]
+) -> None:
+    """The controller did not confirm the values of the session: 4 flashes are not sufficient."""
+    t.begin()
+    t.pose(pictures[0])
+    t.rig.link.replies[SET_BACK[0]] = RequestTimeout("no answer")
+    t.core.handle(cmd.EndBoardCapture())
+    for _ in range(2):  # before the job of the settings, and after it failed
+        t.run()
+        assert "does not have the calibration flashes of the session again" in t.text()
+        assert CALFRAMES not in t.sent() and not t.cal.session_cal_active
+        settle(t, 1.0)
+    assert values(t) == (4, 450)
+    del t.rig.link.replies[SET_BACK[0]]
+    settle(t, 5.0)
+    assert values(t) == (8, 1500)
+    t.run()
+    assert t.sent()[-1] == CALFRAMES
 
 
 # ====================================================================== the focus step

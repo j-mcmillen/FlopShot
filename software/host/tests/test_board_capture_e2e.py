@@ -68,6 +68,8 @@ def test_the_focus_step_then_the_camera_calibration(
                 out.FocusEvent, 2, timeout=20, pred=lambda e, c=c: c in e.cameras
             )
             assert first.cameras[c].source == "board" and first.cameras[c].value > 0
+        for scene in scenes.values():
+            scene.watch = None  # from here, the light of one flash on the board of the pose
 
         app.command(cmd.StartBoardCapture(pose_s=1.5, start_delay_s=0.5, uncertainty=False))
         for n, images in enumerate(pictures, start=1):

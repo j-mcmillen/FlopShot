@@ -365,7 +365,7 @@ class BoardCaptureView(QWidget):
         self.count.setText(
             f"Good poses: {event.pictures}.  With the two cameras: {event.pairs} of "
             f"{event.pairs_wanted}.  Poses: {event.poses}.  "
-            f"Movement not checked: {event.unchecked}."
+            f"Movement not known: {event.unchecked}."
         )
         self.progress.setRange(0, max(1, event.pairs_wanted))
         self.progress.setValue(min(event.pairs, max(1, event.pairs_wanted)))
