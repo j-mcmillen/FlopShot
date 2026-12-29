@@ -13,7 +13,7 @@ from flopshot.dataset.shotdata import no_shot_data, shot_data_from_shot
 from flopshot.ui import fake, style
 from flopshot.ui import hit_state as hs
 from flopshot.ui import tee_status as ts
-from flopshot.ui.hit_state import HitInputs, LastResult, ShotInWork, hit_state
+from flopshot.ui.hit_state import HitInputs, HitKind, LastResult, ShotInWork, hit_state
 from flopshot.ui.shot_data_row import LIVE_OFF_TEXT
 
 S = 1_000_000_000
@@ -60,108 +60,122 @@ def shot_data(**angles: float) -> Any:
 
 def test_ready_has_the_text_of_the_tee_indicator_and_one_action() -> None:
     state = hit_state(inputs())
-    assert (state.kind, state.word, state.action) == ("ready", "TEE READY", "Hit the ball.")
+    assert (state.kind, state.word, state.action) == (HitKind.READY, "TEE READY", "Hit the ball.")
     assert (state.colour, state.symbol, state.button, state.mark) == (style.PASS, "check", None, "")
 
 
 @pytest.mark.parametrize(
     ("changes", "kind", "word", "action", "button"),
     [
-        ({"fault": "Strobe on time"}, "fault", "FAULT", "Strobe on time.", None),
+        ({"fault": "Strobe on time"}, HitKind.FAULT, "FAULT", "Strobe on time.", None),
         (
             {"arm": fake.ArmState(0, False, "strobe fault", "fault")},
-            "fault",
+            HitKind.FAULT,
             "FAULT",
             "Strobe fault.",
             None,
         ),
         (
             {"session": "none"},
-            "not_connected",
+            HitKind.NOT_CONNECTED,
             "NOT CONNECTED",
             "There is no session. Start a session.",
             "start_session",
         ),
-        ({"session": "starting"}, "not_connected", "NOT CONNECTED", "The session starts.", None),
-        ({"session": "ending"}, "not_connected", "NOT CONNECTED", "The session ends.", None),
-        ({"link": None}, "not_connected", "NOT CONNECTED", "The app connects", None),
         (
-            {"link": out.LinkStatus(0, True, False, "hello")},
-            "not_connected",
+            {"session": "starting"},
+            HitKind.NOT_CONNECTED,
+            "NOT CONNECTED",
+            "The session starts.",
+            None,
+        ),
+        ({"session": "ending"}, HitKind.NOT_CONNECTED, "NOT CONNECTED", "The session ends.", None),
+        ({"link_status": None}, HitKind.NOT_CONNECTED, "NOT CONNECTED", "The app connects", None),
+        (
+            {"link_status": out.LinkStatus(0, True, False, "hello")},
+            HitKind.NOT_CONNECTED,
             "NOT CONNECTED",
             "The app connects",
             None,
         ),
-        ({"link": LOST}, "not_connected", "NOT CONNECTED", "The controller is disconn", None),
         (
-            {"link": replace(LOST, no_answer=True)},
-            "not_connected",
+            {"link_status": LOST},
+            HitKind.NOT_CONNECTED,
+            "NOT CONNECTED",
+            "The controller is disconn",
+            None,
+        ),
+        (
+            {"link_status": replace(LOST, no_answer=True)},
+            HitKind.NOT_CONNECTED,
             "NOT CONNECTED",
             "The controller does not answer.",
             None,
         ),
         (
-            {"link": replace(LOST, released=True)},
-            "not_connected",
+            {"link_status": replace(LOST, released=True)},
+            HitKind.NOT_CONNECTED,
             "NOT CONNECTED",
             "A firmware update uses the controller.",
             None,
         ),
         (
             {"cameras": {**CAMERAS, "a": CAMERA_A_LOST}},
-            "not_connected",
+            HitKind.NOT_CONNECTED,
             "NOT CONNECTED",
             "Camera A is disconnected. Examine its USB cable. Then push Connect.",
             None,
         ),
         (
             {"cameras": {"a": CAMERA_A_LOST, "b": replace(CAMERA_A_LOST, camera="b")}},
-            "not_connected",
+            HitKind.NOT_CONNECTED,
             "NOT CONNECTED",
             "Camera A and camera B are disconnected.",
             None,
         ),
-        ({"shot": ShotInWork(42, NOW)}, "shot", "SHOT #0042", "Receiving the data...", None),
+        ({"shot": ShotInWork(42, NOW)}, HitKind.SHOT, "SHOT #0042", "Receiving the data...", None),
         (
             {"shot": ShotInWork(42, NOW, "analysis")},
-            "shot",
+            HitKind.SHOT,
             "SHOT #0042",
             "Calculating the shot data...",
             None,
         ),
         (
             {"shot": ShotInWork(42, NOW, "missed")},
-            "shot",
+            HitKind.SHOT,
             "SHOT #0042",
             "Missed shot: receiving the data...",
             None,
         ),
-        ({"result": RESULT}, "result", "RESULT #0042", "NO RESULT: no ball image.", None),
+        ({"result": RESULT}, HitKind.RESULT, "RESULT #0042", "NO RESULT: no ball image.", None),
         (
             {"arm": IDLE, "calibration": NO_CAL, "live_calibration": None},
-            "not_calibrated",
+            HitKind.NOT_CALIBRATED,
             "NOT CALIBRATED",
             "There is no camera calibration. Calibrate first.",
             "calibration",
         ),
-        ({"arm": IDLE}, "not_ready", "NOT READY", "Push R to arm the strobe.", None),
+        ({"arm": IDLE}, HitKind.NOT_READY, "NOT READY", "Push R to arm the strobe.", None),
         (
             {"tee": None},
-            "armed_not_watched",
+            HitKind.ARMED_NOT_WATCHED,
             "TEE NOT WATCHED",
             "A trigger starts a shot. The app does not know if a ball is on the tee.",
             "tee_zones",
         ),
         (
             {"tee": fake.tee_event("off", gate=None)},
-            "armed_not_watched",
+            HitKind.ARMED_NOT_WATCHED,
             "TEE NOT WATCHED",
             "A trigger starts a shot.",
             "tee_zones",
         ),
     ],
 )
-def test_the_states(changes: dict, kind: str, word: str, action: str, button: str | None) -> None:
+def test_the_states(
+    changes: dict, kind: HitKind, word: str, action: str, button: str | None
+) -> None:
     state = hit_state(inputs(**changes))
     assert (state.kind, state.word, state.button) == (kind, word, button)
     assert state.action.startswith(action)
@@ -169,7 +183,7 @@ def test_the_states(changes: dict, kind: str, word: str, action: str, button: st
 
 def test_cameras_without_a_status_do_not_block() -> None:
     """A session with no cameras gives no CameraStatus."""
-    assert hit_state(inputs(cameras={"a": None, "b": None})).kind == "ready"
+    assert hit_state(inputs(cameras={"a": None, "b": None})).kind is HitKind.READY
 
 
 def test_a_power_off_fault_shows_the_instruction_first() -> None:
@@ -216,7 +230,7 @@ def test_a_power_off_fault_shows_the_instruction_first() -> None:
 )
 def test_the_reasons_of_not_ready(changes: dict, action: str) -> None:
     state = hit_state(inputs(**changes))
-    assert (state.kind, state.word, state.action) == ("not_ready", "NOT READY", action)
+    assert (state.kind, state.word, state.action) == (HitKind.NOT_READY, "NOT READY", action)
 
 
 @pytest.mark.parametrize(
@@ -239,7 +253,7 @@ def test_a_reason_why_the_app_cannot_arm_keeps_its_text_and_has_an_action(
     reason: str, next_action: str
 ) -> None:
     state = hit_state(inputs(arm=cannot_arm(reason)))
-    assert state.kind == "not_ready"
+    assert state.kind is HitKind.NOT_READY
     assert state.action.startswith(reason)
     assert next_action in state.action
 
@@ -261,10 +275,10 @@ def test_a_reason_why_the_app_cannot_arm_keeps_its_text_and_has_an_action(
 @pytest.mark.parametrize("link", [LINK, LOST])
 def test_no_state_tells_that_the_strobe_is_not_armed(arm: Any, session: str, link: Any) -> None:
     """The safety block tells the arm state. Without a confirmed arm, no state tells to hit."""
-    state = hit_state(inputs(arm=arm, session=session, link=link))
+    state = hit_state(inputs(arm=arm, session=session, link_status=link))
     assert "not armed" not in state.text.lower()
     assert "disarmed" not in state.text.lower()
-    assert state.kind in ("not_connected", "not_ready")
+    assert state.kind in (HitKind.NOT_CONNECTED, HitKind.NOT_READY)
 
 
 # ---------------------------------------------------------------- the result
@@ -295,20 +309,20 @@ def test_a_session_without_the_live_analysis_is_no_alarm() -> None:
 
 def test_a_missed_shot() -> None:
     state = hit_state(inputs(result=replace(RESULT, data=None)))
-    assert (state.kind, state.word, state.colour) == ("result", "MISSED", style.MISSED)
+    assert (state.kind, state.word, state.colour) == (HitKind.RESULT, "MISSED", style.MISSED)
     assert state.action == "#0042: a missed-shot record has no analysis."
 
 
 def test_a_result_ends_after_its_time() -> None:
     end = NOW + int(hs.RESULT_S * S)
-    assert hit_state(inputs(result=RESULT, now_ns=end - 1)).kind == "result"
-    assert hit_state(inputs(result=RESULT, now_ns=end)).kind == "ready"
+    assert hit_state(inputs(result=RESULT, now_ns=end - 1)).kind is HitKind.RESULT
+    assert hit_state(inputs(result=RESULT, now_ns=end)).kind is HitKind.READY
 
 
 def test_a_shot_without_an_event_does_not_stay() -> None:
     end = NOW + int(hs.SHOT_WAIT_S * S)
-    assert hit_state(inputs(shot=ShotInWork(1, NOW), now_ns=end)).kind == "shot"
-    assert hit_state(inputs(shot=ShotInWork(1, NOW), now_ns=end + 1)).kind == "ready"
+    assert hit_state(inputs(shot=ShotInWork(1, NOW), now_ns=end)).kind is HitKind.SHOT
+    assert hit_state(inputs(shot=ShotInWork(1, NOW), now_ns=end + 1)).kind is HitKind.READY
 
 
 def test_a_ball_on_the_tee_ends_the_result() -> None:
@@ -369,9 +383,9 @@ def test_the_missing_calibration(cal: Any, live: str | None, missing: str, mark:
     status = None if live is None else out.LiveCalibrationStatus(0, live)
     assert hs.missing_calibration(cal, status) == (missing, mark)
     armed = hit_state(inputs(calibration=cal, live_calibration=status))
-    assert (armed.kind, armed.mark) == ("ready", mark)
+    assert (armed.kind, armed.mark) == (HitKind.READY, mark)
     idle = hit_state(inputs(calibration=cal, live_calibration=status, arm=IDLE))
-    assert idle.kind == ("not_calibrated" if missing else "not_ready")
+    assert idle.kind == (HitKind.NOT_CALIBRATED if missing else HitKind.NOT_READY)
 
 
 def test_not_calibrated_offers_the_key_r_only_when_it_arms() -> None:
@@ -391,7 +405,7 @@ def test_the_sequence_of_the_states() -> None:
     """All the conditions at one time; then the first one goes away, and the next one shows."""
     everything: dict[str, Any] = {
         "fault": "Strobe on time",
-        "link": LOST,
+        "link_status": LOST,
         "shot": ShotInWork(43, NOW),
         "result": RESULT,
         "calibration": NO_CAL,
@@ -399,15 +413,15 @@ def test_the_sequence_of_the_states() -> None:
         "arm": IDLE,
         "tee": None,
     }
-    steps: list[tuple[str, dict[str, Any]]] = [
-        ("fault", {}),
-        ("not_connected", {"fault": None}),
-        ("shot", {"link": LINK}),
-        ("result", {"shot": None}),
-        ("not_calibrated", {"result": None}),
-        ("not_ready", {"calibration": CAL}),
-        ("armed_not_watched", {"arm": ARMED}),
-        ("ready", {"tee": OPEN}),
+    steps: list[tuple[HitKind, dict[str, Any]]] = [
+        (HitKind.FAULT, {}),
+        (HitKind.NOT_CONNECTED, {"fault": None}),
+        (HitKind.SHOT, {"link_status": LINK}),
+        (HitKind.RESULT, {"shot": None}),
+        (HitKind.NOT_CALIBRATED, {"result": None}),
+        (HitKind.NOT_READY, {"calibration": CAL}),
+        (HitKind.ARMED_NOT_WATCHED, {"arm": ARMED}),
+        (HitKind.READY, {"tee": OPEN}),
     ]
     for kind, change in steps:
         everything.update(change)
@@ -432,4 +446,4 @@ def test_the_sequence_in_not_ready() -> None:
 
 @pytest.mark.parametrize("gate", ["closed", None])
 def test_only_an_open_gate_gives_ready(gate: str | None) -> None:
-    assert hit_state(inputs(tee=fake.tee_event("placed", gate=gate))).kind == "not_ready"
+    assert hit_state(inputs(tee=fake.tee_event("placed", gate=gate))).kind is HitKind.NOT_READY

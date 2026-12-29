@@ -34,6 +34,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
+from enum import Enum, auto
 from typing import Any, Literal
 
 from flopshot.core.analysis import MODE_FULL, MODE_NO_SESSION, MODE_NOMINAL, MODE_SYNTHETIC
@@ -57,16 +58,21 @@ from flopshot.ui.tee_status import (
     tee_indicator,
 )
 
-HitKind = Literal[
-    "fault",
-    "not_connected",
-    "shot",
-    "result",
-    "not_calibrated",
-    "not_ready",
-    "armed_not_watched",
-    "ready",
-]
+
+class HitKind(Enum):
+    """The states, in their sequence. The values are no texts: the word of the arm command is
+    not a text of the user interface."""
+
+    FAULT = auto()
+    NOT_CONNECTED = auto()
+    SHOT = auto()
+    RESULT = auto()
+    NOT_CALIBRATED = auto()
+    NOT_READY = auto()
+    ARMED_NOT_WATCHED = auto()
+    READY = auto()
+
+
 #: The functions of the button of the banner. None of them arms, stops or triggers.
 HitAction = Literal["start_session", "calibration", "tee_zones"]
 Symbol = Literal[
@@ -171,7 +177,7 @@ class HitInputs:
 
     now_ns: int
     session: str = "none"  # ``AppProxy.state``
-    link: Any | None = None
+    link_status: Any | None = None
     cameras: Mapping[str, Any | None] = field(default_factory=dict)
     arm: Any | None = None
     tee: Any | None = None
@@ -266,7 +272,7 @@ def cannot_arm_action(reason: str) -> str:
 def _not_connected(i: HitInputs) -> HitState | None:
     def state(action: str, detail: str = "", button: HitAction | None = None) -> HitState:
         return HitState(
-            "not_connected", NOT_CONNECTED_WORD, action, style.NEUTRAL, "plug", detail, button
+            HitKind.NOT_CONNECTED, NOT_CONNECTED_WORD, action, style.NEUTRAL, "plug", detail, button
         )
 
     if i.session == "none":
@@ -275,7 +281,7 @@ def _not_connected(i: HitInputs) -> HitState | None:
         return state("The session starts. Wait.")
     if i.session == "ending":
         return state("The session ends. Wait.")
-    link = i.link
+    link = i.link_status
     if link is None or (link.connected and not link.ready):
         return state("The app connects to the controller. Wait.")
     if not link.connected:
@@ -303,7 +309,7 @@ def _shot(i: HitInputs) -> HitState | None:
         "analysis": "Calculating the shot data...",
         "missed": "Missed shot: receiving the data...",
     }[shot.phase]
-    return HitState("shot", f"SHOT #{shot.number:04d}", action, style.SHOT, "dots")
+    return HitState(HitKind.SHOT, f"SHOT #{shot.number:04d}", action, style.SHOT, "dots")
 
 
 def values_text(data: ShotData) -> str:
@@ -330,15 +336,15 @@ def _result(i: HitInputs, after: HitState) -> HitState | None:
     result = i.result
     if result is None or i.now_ns - result.t_ns >= RESULT_S * S_NS:
         return None
-    then = "" if after.kind == "ready" else after.action
+    then = "" if after.kind is HitKind.READY else after.action
     name = f"#{result.number:04d}"
     if result.data is None:
         action = f"{name}: {MISSED_TEXT}."
-        return HitState("result", MISSED_WORD, action, style.MISSED, "question", then)
+        return HitState(HitKind.RESULT, MISSED_WORD, action, style.MISSED, "question", then)
     word = f"RESULT {name}"
     values = values_text(result.data)
     if values:
-        return HitState("result", word, values, style.RESULT, "flag", then)
+        return HitState(HitKind.RESULT, word, values, style.RESULT, "flag", then)
     reason = result.data.error or "no value"
     what, colour, symbol = NO_RESULT_ACTION, style.FAIL, "cross"
     if result.failed_check is not None:
@@ -347,7 +353,7 @@ def _result(i: HitInputs, after: HitState) -> HitState | None:
     elif reason == LIVE_OFF_TEXT:  # a good capture: no alarm
         what, colour, symbol = LIVE_OFF_ACTION, style.NEUTRAL, "flag"
     text = " ".join(reason.split()).rstrip(".")
-    return HitState("result", word, f"NO RESULT: {text}.", colour, symbol, what)  # type: ignore[arg-type]
+    return HitState(HitKind.RESULT, word, f"NO RESULT: {text}.", colour, symbol, what)  # type: ignore[arg-type]
 
 
 def _not_calibrated(i: HitInputs) -> HitState | None:
@@ -363,7 +369,7 @@ def _not_calibrated(i: HitInputs) -> HitState | None:
     else:
         detail = "Push R to hit without it."
     return HitState(
-        "not_calibrated",
+        HitKind.NOT_CALIBRATED,
         NOT_CALIBRATED_WORD,
         f"{missing} Calibrate first.",
         style.WARNING,
@@ -380,7 +386,7 @@ def _not_ready(i: HitInputs) -> HitState:
     def state(action: str, detail: str = "", button: HitAction | None = None) -> HitState:
         _, mark = missing_calibration(i.calibration, i.live_calibration)
         return HitState(
-            "not_ready",
+            HitKind.NOT_READY,
             NOT_READY_WORD,
             action,
             style.MISSED,
@@ -453,7 +459,7 @@ def _armed_states(i: HitInputs) -> HitState | None:
     tee = tee_indicator(i.tee, True)
     if tee.text in (OFF_TEXT, NO_ZONE_TEXT):
         return HitState(
-            "armed_not_watched",
+            HitKind.ARMED_NOT_WATCHED,
             OFF_TEXT,
             NOT_WATCHED_TEXT,
             style.NOT_WATCHED,
@@ -462,7 +468,7 @@ def _armed_states(i: HitInputs) -> HitState | None:
             mark=mark,
         )
     if tee.text == GATE_OPEN_TEXT:
-        return HitState("ready", GATE_OPEN_TEXT, HIT_TEXT, style.PASS, "check", mark=mark)
+        return HitState(HitKind.READY, GATE_OPEN_TEXT, HIT_TEXT, style.PASS, "check", mark=mark)
     return None
 
 
@@ -472,8 +478,8 @@ def hit_state(i: HitInputs) -> HitState:
     if i.fault is not None or (arm is not None and arm.state == "fault"):
         text = sentence(i.fault or getattr(arm, "text", ""))
         if i.fault_power_off:
-            return HitState("fault", FAULT_WORD, POWER_OFF_TEXT, style.FAIL, "alert", text)
-        return HitState("fault", FAULT_WORD, text, style.FAIL, "alert")
+            return HitState(HitKind.FAULT, FAULT_WORD, POWER_OFF_TEXT, style.FAIL, "alert", text)
+        return HitState(HitKind.FAULT, FAULT_WORD, text, style.FAIL, "alert")
     state = _not_connected(i) or _shot(i)
     if state is not None:
         return state
