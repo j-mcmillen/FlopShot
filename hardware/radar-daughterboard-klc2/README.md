@@ -12,7 +12,7 @@ a 5 V regulator. The port is defined in [`../docs/radar-expansion-header.md`](..
   #317); the corrections of that review are in this revision. All values marked "calculated" come from datasheets and
   arithmetic. Nobody has measured a value on this board.
 - Board revision A, 18 December 2026. For the main board revision O (also a design, not built).
-- Works with the present firmware (0.6.1) on RADAR 1, with no change of the firmware and of its pins (section
+- Works with the present firmware (0.13.0) on RADAR 1, with no change of the firmware and of its pins (section
   "Firmware").
 
 ## Files

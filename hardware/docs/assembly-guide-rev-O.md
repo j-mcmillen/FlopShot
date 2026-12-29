@@ -306,14 +306,15 @@ This is the first time that ARM goes high. The bank must be empty.
 
 1. Make sure that the USB-C power supply is disconnected and that TP1 is less than 1 V.
 2. Move the shunt from J10 pins 1-2 to pins 2-3 (PARK).
-3. Let the firmware set ARM high. TP11 must be 2.5 V or more (calculated: 2.9 V). The lamp ARMED (D5)
+3. Let the firmware set ARM high (console command `arm bench 600`). TP11 must be 2.5 V or more (calculated: 2.9 V). The lamp ARMED (D5)
    comes on (dim: approximately 0.5 mA).
 4. Connect the logic analyser to TP7 (FLASH_CMD), TP8, TP9 and TP10 (GATE_LOGIC). Let the firmware hold
-   the flash command high for 1 millisecond. The pulse at TP10 must stop without a command from the
+   the flash command high for 1 millisecond (console command `hold`). The pulse at TP10 must stop without a command from the
    firmware. Its length must be between 40 and 51 microseconds (calculated limits of the SN74LV123A
    with R33 and C30). TP8 shows the same pulse at the output of U2. The time in which TP9 is high
    (no new flash possible) must be between 300 and 382 microseconds.
-5. Do step 4 again with the radio of the controller board on (Wi-Fi active).
+5. Do step 4 again with the radio of the controller board on (Wi-Fi active). This step is not possible with
+   the present firmware (0.13.0): it does not start Wi-Fi or Bluetooth.
 6. Install the shunt on J10 pins 1-2 (SAFE) again.
 
 ### 9.5 First flashes

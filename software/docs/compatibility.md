@@ -34,7 +34,7 @@ The app examines the protocol version in the `hello` record of the controller. I
 | 0.4.0 | 2 | It accepts the controller. The tee watcher is off: it needs protocol version 3. |
 | 0.5.0 | 3 | It accepts the controller. |
 | 0.6.0, 0.6.1 | 4 | It accepts the controller. |
-| 0.7.0 | 5 | It accepts the controller. |
+| 0.7.0 | 5 | It accepts the controller. The controller has no calibration frames: they need protocol version 6. |
 | 0.8.0 | 6 | It accepts the controller. The app does not know the health of the controller: it needs protocol version 7. |
 | 0.9.0, 0.10.0, 0.11.0 | 7 | It accepts the controller. The controller has no club flashes: they need protocol version 8. |
 | 0.12.0 | 8 | It accepts the controller. The controller does not have `club_auto` and `impact_margin_us`: they need protocol version 9. |

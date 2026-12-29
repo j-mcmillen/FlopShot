@@ -16,7 +16,7 @@ The owner printed the first clip of revision 2 (23 December 2026). The grip of t
 The clip of revision 2 in this folder has two guides in place of the ramps, with 0.4 mm of space on each side of the ears. No person printed the clip with the guides.
 The clip of revision 2 fits the halves of revision 1. The halves did not change: print only the two clips again.
 The width of the marker nib (2 mm) is an assumption. The marker is ordered. No person measured the nib.
-The dot pattern is pattern A1. It is a first candidate for issue #102, not the selected pattern (see "Pattern status").
+The dot pattern is pattern A1. The analysis uses it. The selection is provisional (see "Pattern status").
 
 ## Parts that the jig is made for
 
@@ -176,7 +176,7 @@ The pattern has 24 dots: 12 on half A and 12 on half B, 18 small and 6 large. Th
 
 ## Pattern status
 
-- Pattern A1 is a first candidate for issue #102. It is not the selected pattern.
+- The analysis uses pattern A1 with the nominal dot positions (decision of the owner, 17 December 2026). The selection is provisional until the infrared examination (issue #134). [The ball marking pattern](../../software/docs/ball-marking-pattern.md) gives the comparison.
 - No person did the infrared test of the paint. The cameras see the ball at 850 nm. Make sure that the dots are dark at 850 nm before you use the pattern.
 - The dots wear when the club hits the ball. Look at the dots before a session. Mark the ball again when a dot is not complete.
 

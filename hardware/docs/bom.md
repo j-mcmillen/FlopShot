@@ -150,7 +150,7 @@ These parts set the output and the safety limits of the strobe.
 
 ## 5. Parts of the system that are not on the board
 
-[The system overview](../../docs/system-overview.md) gives these parts.
+[The bill of materials of the system](../../docs/system-bom.md) gives these parts.
 
 ## 6. Parts list of the board
 

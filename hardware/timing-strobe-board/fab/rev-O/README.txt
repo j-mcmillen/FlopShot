@@ -1,7 +1,7 @@
 FlopShot timing and strobe board, revision O: files for manufacture (17-18 December 2026; second layout of 18 December 2026)
 
 REVISION O IS A DESIGN. NO BOARD OF REVISION O EXISTS. NOBODY HAS MEASURED IT.
-Revision N is the revision on order (fab/rev-N/). Do not mix the two sets.
+Revision N is the revision that the owner has (fab/rev-N/). Do not mix the two sets.
 
 Bare board (no assembly service):
 - timing-strobe-board-revO-gerbers.zip: 8 Gerber layers and 2 drill files (the same files are in gerbers/).
