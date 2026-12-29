@@ -910,6 +910,7 @@ The shot browser:
 | `FocusEvent` | For each camera with a new value: the source (`board` or `centre`), the value, the best value, the trend, a small picture. |
 
 - The flash sequence goes through the calibration manager (`CalibrationManager.board_flash`) and the arm manager, as the calibration frames of the session calibration. The manager never arms and never extends the arm.
+- One pose is two flash sequences (bursts). The manager sets `cal_flash_count` and `cal_flash_period_us` for the cycle, and sets the values of the session again after it, also at the session end (issue #541; [camera calibration](calibration.md), section 5.5).
 - `holds_gate` is true during the focus step, the cycle and a pause, and also in the phases `calculating`, `done` and `failed` until `EndBoardCapture(False)`, a new arm or the start of a session calibration: the core does not open the ball gate, and the presence check and the movement check do not use the images. A session calibration does not start during the focus step, the cycle and a pause.
 - The window sends `SetFocusStep(False)` and `EndBoardCapture(False)` when it closes after it sent a start command, also before the first event of the core.
 - The detection and the calculation run in the thread of the calibration jobs.

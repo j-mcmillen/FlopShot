@@ -1,7 +1,7 @@
 """The camera calibration with the flashes (issue #528), as a script or the window drives it: the
 real core with its threads, the simulated controller and the test cameras in stream mode. Each
 pose is a synthetic picture of the board. The time for each pose is shorter than for a person; the
-number of the poses is below the limit of the firmware (16 flash sequences in 60 s)."""
+limit of the simulated firmware (16 flash sequences in 60 s) is higher for the same reason."""
 
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ from flopshot.core import board_capture
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.runner.simulate import SimSetup, make_sim_setup
+from flopshot.sim import calframes
 from flopshot.synth.camcal import FastBoardRenderer, board_poses, calibration_rig
 from flopshot.teewatch.types import TeeWatchConfig, TeeZone
 
@@ -35,7 +36,8 @@ def pictures() -> list[Images]:
 
 
 @pytest.fixture
-def setup(pictures: list[Images]) -> Iterator[SimSetup]:
+def setup(pictures: list[Images], monkeypatch: pytest.MonkeyPatch) -> Iterator[SimSetup]:
+    monkeypatch.setattr(calframes, "CAL_WINDOW_MAX", 2 * POSES + 4)
     s = make_sim_setup(seed=13, stream=SHUTTERS, calibration_images=pictures[0], proto=9)
     yield s
     s.close()
@@ -97,4 +99,8 @@ def test_the_focus_step_then_the_camera_calibration(
     # One arm of the user, the flash sequences, and nothing that opens the ball gate.
     lines = [c for c in _sent(app) if is_arm_command(c)]
     assert lines[0] == "ready 300" and set(lines[1:]) == {"calframes 1"}
-    assert len(lines) == 1 + done.poses
+    assert len(lines) == 1 + 2 * done.poses
+    # The settings of the bursts, and those of before at the end.
+    sent = [c for c in _sent(app) if c.startswith("set cal_flash")]
+    assert sent[:2] == ["set cal_flash_count 4", "set cal_flash_period_us 450"]
+    assert sent[2:] == ["set cal_flash_count 8", "set cal_flash_period_us 1500"]
