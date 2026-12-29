@@ -66,6 +66,8 @@ SPLIT: Lights = {"a": {4: 4}, "b": {4: 1, 5: 3}}
 WATCH = 0.21
 #: The stream frames of one burst.
 STREAM_FRAMES = 26
+#: All the dark frames are this one picture: a new one for each frame takes much memory.
+DARK = np.zeros((800, 1280), dtype=np.uint8)
 SET = ["set cal_flash_count 4", "set cal_flash_period_us 450"]
 SET_BACK = ["set cal_flash_count 8", "set cal_flash_period_us 1500"]
 
@@ -164,7 +166,7 @@ class BoardRig(CalRig):
         for i in range(52):
             for c in "ab":
                 lit = i % 13 == 5 and c in cameras
-                image = dim(images[c], WATCH) if lit else np.zeros_like(images[c])
+                image = dim(images[c], WATCH) if lit else DARK
                 self.rig.frame(c, self.now - 0.43 + i * STREAM_S, image=image)  # type: ignore[arg-type]
 
     def burst(
@@ -202,7 +204,7 @@ class BoardRig(CalRig):
                     continue
                 if (watch or {}).get(c) == i:
                     part = WATCH
-                image = images[c] if part == 1.0 else (images[c] * part).astype(np.uint8)
+                image = images[c] if part == 1.0 else dim(images[c], part) if part else DARK
                 self.push(c, first + i * STREAM_S, image)
         self.wait(first + 0.26 - self.now)
         self.end(1, cal=cal)
