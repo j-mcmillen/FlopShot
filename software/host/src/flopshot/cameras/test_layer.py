@@ -46,7 +46,8 @@ from flopshot.cameras.interface import (
     Payload,
     RawFrame,
 )
-from flopshot.cameras.payload import jpeg_info
+from flopshot.cameras.payload import PIXELS_UNCHANGED, Converted, jpeg_info
+from flopshot.cameras.rotation import check_rotation, rotate_converted
 
 Point = tuple[float, float]
 # Waits shorter than this use time.sleep (see TestCameraLayer.read).
@@ -290,13 +291,15 @@ class TestCameraLayer:
         exposure_auto: bool = False,
         exposure_unit: str | None = EXPOSURE_UNIT,
         stream_due: Callable[[int], int] | None = None,
+        rotation: int = 0,
     ) -> None:
         """trigger_drop: the probability that a trigger gives no frame (0 to 1).
         trigger_jitter_s: each trigger delay is trigger_delay_s plus a random time from 0 to
         trigger_jitter_s. seed: the seed of these random values.
         stream_due: stream mode with frames at fixed times (``flopshot.sim.stream``): a function
         that gives the time of the first frame after a time (ns, the clock of the layer).
-        ``fps`` is then only the value of the settings."""
+        ``fps`` is then only the value of the settings.
+        rotation: the frames are turned by this angle (0 or 180), as in the OpenCV layer."""
         if fps <= 0 or trigger_delay_s < 0:
             raise ValueError("fps must be more than 0 and the trigger delay 0 or more")
         if not 0.0 <= trigger_drop <= 1.0 or trigger_jitter_s < 0:
@@ -322,6 +325,7 @@ class TestCameraLayer:
         self._due: deque[tuple[int, int, object]] = deque()
         self._next_ns = 0  # stream mode: time of the next frame
         self._stream_due = stream_due
+        self._rotation = check_rotation(rotation)
         self._index = 0
         self._unplugged = False
         # Simulation and inspection (tests):
@@ -416,6 +420,9 @@ class TestCameraLayer:
                 self._exposure_auto = False
         return {name: {"set": float(v), "verified": True} for name, v in controls.items()}
 
+    def set_rotation(self, rotation: int) -> None:
+        self._rotation = check_rotation(rotation)
+
     def read(self, timeout_s: float) -> RawFrame | None:
         timeout_s = max(timeout_s, 0.0)
         deadline = self._clock() + round(timeout_s * 1e9)
@@ -451,6 +458,10 @@ class TestCameraLayer:
         else:
             payload, encoding, width, height = self.source.image(self._index, t_ns)
         self._index += 1
+        if self._rotation:
+            made = Converted(payload, encoding, width, height, "test", PIXELS_UNCHANGED)
+            turned = rotate_converted(made, self._rotation)
+            payload, encoding = turned.payload, turned.encoding
         return RawFrame(t_ns, payload, encoding, width, height)
 
     def settings(self) -> dict[str, Any]:
@@ -467,6 +478,7 @@ class TestCameraLayer:
             "exposure": None,
             "exposure_auto": self._exposure_auto,
             "exposure_unit": self._exposure_unit,
+            "rotation": self._rotation,
             "trigger_delay_s": self.trigger_delay_s,
             "trigger_drop": self.trigger_drop,
             "trigger_jitter_s": self.trigger_jitter_s,

@@ -247,6 +247,23 @@ class CameraStatus:
 
 
 @dataclass(frozen=True, slots=True)
+class CameraRotationChanged:
+    """The answer to ``SetCameraRotation``, one for each command (issue #556).
+
+    ``ok`` True: the camera turns its frames by ``rotation`` degrees from now on, or from its next
+    connection on. The frames of before are gone. Also when the camera had this rotation before.
+    ``ok`` False: nothing changed, and ``reason`` tells why, in words for the user (empty with
+    ``ok`` True). ``rotation``: the value of the command (-1 for a value that is not a number).
+    """
+
+    t_ns: int
+    camera: str
+    rotation: int
+    ok: bool
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
 class ShotStarted:
     """The first line of a shot arrived; the record has its number (format 4.1)."""
 
@@ -662,6 +679,7 @@ CoreEvent = (
     | ControllerReleased
     | ArmState
     | CameraStatus
+    | CameraRotationChanged
     | ShotStarted
     | RecordCompleted
     | RecordWritten

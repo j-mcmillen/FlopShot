@@ -1196,6 +1196,26 @@ class TeeManager:
             self._configure()
             self.publish(force=True)
 
+    def on_camera_rotation(self, camera: CameraId, old: int | None) -> None:
+        """The camera turns its frames by another angle from now on (issue #556, not in an arm).
+        Nothing from the frames of before counts, and the zones are examined again. The camera
+        delay stays: it is the same camera."""
+        self._close_runs(self.core.now_ns())
+        self._ended_open_gate = None
+        self._stream_fed.pop(camera, None)
+        saved = self.saved_config
+        if camera in self.config.zones and camera not in saved.rotations and old is not None:
+            # A zone without a saved rotation (an older file) was correct until now: it is a
+            # zone of the old rotation.
+            self.saved_config = dataclasses.replace(
+                saved, rotations={**saved.rotations, camera: old}
+            )
+        self.config = self._usable(self.saved_config)
+        self._trigger_rate()
+        self._configure()
+        self._clear_status()
+        self.publish(force=True)
+
     # ================================================================== watch runs
 
     def _run_start(self, run: WatchRun) -> int | None:

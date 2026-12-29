@@ -86,6 +86,7 @@ from flopshot.core.labelling import FAILED, OPEN, WRITING, Change, LabelBook
 from flopshot.core.missed import OpenDump
 from flopshot.core.ogs_device import DeviceTracker
 from flopshot.core.referencing import OUTPUT_OFF_TEXT, ReferenceManager
+from flopshot.core.rotation import CameraRotations
 from flopshot.core.safety import Requester, SafeLink
 from flopshot.core.settings_rules import next_setting, plan_settings, same_value
 from flopshot.core.shots import CLOSED_SESSION_END, ShotContext
@@ -361,6 +362,7 @@ class Core:
         self._stored_camera_settings = dict(session.info.camera_settings)
         # The camera controls and the automatic exposure (core/controls.py).
         self.controls = CameraControls(self)
+        self.rotation = CameraRotations(self)
         # The device status for OpenGolfSim (issue #425): ``emit`` gives it each event, also
         # while there is no output. It only reads the events.
         self._ogs_device = DeviceTracker()
@@ -691,6 +693,7 @@ class Core:
             self.assembly.on_tick(now)
             self.dumps.on_tick(now)
             self.arm.on_tick(now)
+            self.rotation.on_tick(now)
             self.tee.on_tick(now)
             self.calibration.poll()
             self.board.poll()
@@ -1645,6 +1648,10 @@ class Core:
         elif ev.kind in ("disconnected", "stopped"):
             self.camera_connected[camera] = False
             self.controls.on_disconnected(camera)
+            if ev.kind == "stopped":
+                self.rotation.on_stopped(camera)
+        elif ev.kind == "rotation":
+            self.rotation.on_event(camera, ev.detail)
         elif ev.kind == "controls":
             self.controls.on_applied(camera, ev.detail)
         elif ev.kind == "error" and ev.detail.get("what") == "controls":
@@ -1710,6 +1717,18 @@ class Core:
 
     def jsonl_camera_setting(self, camera: CameraId, name: str, old: object, new: object) -> None:
         self._jsonl("settings", f"camera_{camera}", name, old, new)
+
+    def jsonl_camera_rotation(self, camera: CameraId, old: object, new: int) -> None:
+        """The ``settings`` event of a rotation change, with the first record that can have it
+        (format 6.2)."""
+        events, utc = self.session.events, self.utc_text()
+        number = self.session.last_record_number + 1
+        self._write_task(
+            "events.jsonl settings",
+            lambda: events.settings(
+                f"camera_{camera}", "rotation", old, new, utc=utc, from_record=number
+            ),
+        )
 
     def write_camera_settings(self) -> None:
         self._write_session_cameras()
@@ -2178,6 +2197,8 @@ class Core:
             self._change_setting(c.name, c.value)
         elif isinstance(c, cmd.SetCameraControls):
             self.controls.request(c.camera, c.controls)
+        elif isinstance(c, cmd.SetCameraRotation):
+            self.rotation.request(c.camera, c.rotation)
         elif isinstance(c, cmd.Reconnect):
             self._reconnect(c.target)
         elif isinstance(c, cmd.ReleaseController):
@@ -2429,6 +2450,11 @@ class Core:
             return True
         last = self._last_trigger_frame_ns
         return last is not None and self.clock.now_ns() - last < PREVIEW_MODE_WAIT_NS
+
+    @property
+    def shot_in_work(self) -> bool:
+        """The frames of a shot are possibly in work. Any thread."""
+        return self._shot_needs_its_mode()
 
     def _preview_mode_after_record(self) -> None:
         if self._preview_mode_pending and not self._shot_needs_its_mode():

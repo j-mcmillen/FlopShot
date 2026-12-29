@@ -208,6 +208,18 @@ class SetCameraControls:
 
 
 @dataclass(frozen=True, slots=True)
+class SetCameraRotation:
+    """Turn the frames of one camera by ``rotation`` degrees (0 or 180) from now on, without a
+    new session (issue #556). The core answers each command with one ``CameraRotationChanged``.
+    It refuses while the strobe is armed or possibly armed, during a shot, during the pictures of
+    the camera calibration and during the session calibration (``core/rotation.py``). Only for
+    this session: the UI keeps the value for the next session itself."""
+
+    camera: CameraName
+    rotation: int
+
+
+@dataclass(frozen=True, slots=True)
 class Reconnect:
     """Connect again now, without a restart of the app (design 12)."""
 
@@ -436,6 +448,7 @@ Command = (
     | ChangeSetting
     | ApplySettings
     | SetCameraControls
+    | SetCameraRotation
     | Reconnect
     | ReleaseController
     | SetTeeWatch

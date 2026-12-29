@@ -107,6 +107,7 @@ class UiEvents(QObject):
     link_status = Signal(object)
     arm_state = Signal(object)
     camera_status = Signal(object)
+    camera_rotation_changed = Signal(object)  # the answer to SetCameraRotation (issue #556)
     record_completed = Signal(object)
     record_written = Signal(object)
     dump_progress = Signal(object)
@@ -159,6 +160,7 @@ SIGNAL_FOR_TYPE: dict[str, str] = {
     "LinkStatus": "link_status",
     "ArmState": "arm_state",
     "CameraStatus": "camera_status",
+    "CameraRotationChanged": "camera_rotation_changed",
     "RecordCompleted": "record_completed",
     "RecordWritten": "record_written",
     "DumpProgress": "dump_progress",
