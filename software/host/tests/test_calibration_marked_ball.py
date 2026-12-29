@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from flopshot.analysis import geometry
-from flopshot.analysis.types import BALL_RADIUS_M
+from flopshot.analysis.types import BALL_RADIUS_M, BallObservation
 from flopshot.calibration import fixture_solver, marked_ball
 from flopshot.calibration.fixture_solver import FixtureSolveResult, solve_fixture
 from flopshot.calibration.marked_ball import MarkedFit, fit_marked_balls
@@ -200,7 +200,7 @@ def test_a_flat_disc_has_no_shading() -> None:
         (H, W), 500.0, 400.0, 45.5, math.pi / 2.0, math.radians(60.0)
     )
     fits = fit_marked_balls(img, [(500.0, 400.0, 45.5)], [use], cameras.cameras["a"])
-    assert fits is None or fits[0].curve_rise < fixture_solver.MARKED_CURVE_RISE_MIN
+    assert fits is None or fits[0].curve_rise < 0.02
 
 
 @pytest.mark.parametrize("shadow", [(1, 1.0, 0.25, 0.7)])
@@ -218,19 +218,25 @@ def test_a_shadow_on_one_ball_does_not_give_a_small_uncertainty(
 Candidates = tuple[np.ndarray, np.ndarray, list[fixture_solver._BallCandidate]]
 
 
-def _candidates(fixture: _Fixture, picture: np.ndarray, count: int = 4) -> Candidates:
-    """The mean picture of camera A and its balls, in the order of the true circles."""
+def _candidates(fixture: _Fixture, picture: np.ndarray, *, cam: str = "a") -> Candidates:
+    """The mean picture of one camera and its four balls, from left to right."""
     mean_f, mean_u8 = fixture_solver._mean_frames([picture])
-    model = fixture.cameras.cameras["a"]
-    found = fixture_solver._detect_pass1("a", mean_f, mean_u8, model, fixture.cameras)
-    assert len(found) == count
+    model = fixture.cameras.cameras[cam]
+    found = fixture_solver._detect_pass1(cam, mean_f, mean_u8, model, fixture.cameras)
+    assert len(found) == 4
     return mean_f, mean_u8, sorted(found, key=lambda c: c.obs.x)
+
+
+def _marked(fixture: _Fixture, balls: Candidates, *, cam: str = "a") -> list[BallObservation]:
+    """The circles that the solver uses after the fit for balls with marks."""
+    model = fixture.cameras.cameras[cam]
+    out = fixture_solver._with_marks(cam, *balls, model, fixture.cameras)
+    return [c.obs for c in out]
 
 
 def _used(fixture: _Fixture, balls: Candidates) -> list[bool]:
     """For each ball: does the solver use the circle of the fit for balls with marks?"""
-    out = fixture_solver._with_marks("a", *balls, fixture.cameras.cameras["a"], fixture.cameras)
-    return [new.obs is not old.obs for new, old in zip(out, balls[2], strict=True)]
+    return [o is not c.obs for o, c in zip(_marked(fixture, balls), balls[2], strict=True)]
 
 
 @pytest.fixture(scope="module")
@@ -299,3 +305,24 @@ def test_a_fit_that_does_not_converge_is_refused(
     """The fit stops at the limit of the iterations: no result, and the outline circles stay."""
     monkeypatch.setattr(marked_ball, "ITERATIONS", 5)
     assert _used(near, balls) == [False] * 4
+
+
+def test_the_stated_uncertainty_agrees_with_the_true_error(
+    near: _Fixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The surface does not follow the law of Lambert exactly: the fit has an error of its model,
+    which it does not see. The true error divided by the stated uncertainty is 0.76 (root mean
+    square). It is approximately two times larger if the uncertainty has only the value of the fit
+    itself, and below 0.5 if the uncertainty is 1.6 times larger."""
+    monkeypatch.setattr(near, "light", {cam: light**0.85 for cam, light in near.light.items()})
+    ratios: list[float] = []
+    for seed, cam in ((100, "a"), (100, "b"), (101, "a"), (101, "b")):
+        found = _candidates(near, near.picture(cam, seed=seed), cam=cam)
+        circles = sorted(near.circles[cam].tolist())
+        for obs, old, (x, y, _) in zip(
+            _marked(near, found, cam=cam), found[2], circles, strict=True
+        ):
+            assert obs is not old.obs
+            ratios += [(obs.x - x) / obs.centre_sigma_px, (obs.y - y) / obs.centre_sigma_px]
+    assert 0.5 < math.sqrt(float(np.mean(np.square(ratios)))) < 1.1
+    assert float(np.max(np.abs(ratios))) < 2.0
