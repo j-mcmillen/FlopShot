@@ -271,7 +271,7 @@ Get a copy of this repository on the computer. The repository gives no procedure
 
 Do the command `uv run flopshot --sim` and start a session ([run the app](../software/host/README.md#run-the-app)). Push R to arm the simulated controller. Push Esc to stop it. This step uses no hardware.
 
-**Result:** a shot shows each 15 s with a verdict and the images. The shot data row shows "Shot data: failed". This is correct here: the images of the test cameras do not show a ball that the analysis can find.\
+**Result:** a shot shows each 15 s with a verdict (in the box "Capture checks") and the images. The main window shows "Shot data: failed" with the reason. This is correct here: the images of the test cameras do not show a ball that the analysis can find.\
 **Status:** the tests of the app use the simulated controller and the test cameras ([capture app design, section 2](../software/docs/capture-app-design.md#2-status)). This is not a test of the hardware. The failed shot data was seen with `flopshot-record --sim`, not in the window of the app.
 
 ### 7.3 Examine the link to the controller
@@ -462,7 +462,7 @@ The radar of firmware 0.11.0 and later finds the club. But with the default sett
 4. Wait until the app shows "TEE READY" ([capture app design, section 18.2](../software/docs/capture-app-design.md#182-all-cameras-together)). Before this, the firmware ignores the impact.
 5. Hit the ball. If the impact gives no shot, do step 10.8.
 
-**Result:** the verdict bar shows PASS, each camera shows an image of the ball after the impact, and the shot data row shows values. OpenGolfSim plays the shot.\
+**Result:** the box "Capture checks" shows PASS, each camera shows an image of the ball after the impact, and the large tiles show the shot data. OpenGolfSim plays the shot.\
 **Status:** done in part on 29 December 2026: the app recorded 22 real shots that the radar started (issue #546). The analysis gave no ball speed (issue #562). A real shot in OpenGolfSim: **not measured**.
 
 ### 10.8 Adjust the trigger

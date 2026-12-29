@@ -95,7 +95,7 @@ The code is `flopshot.output.shotvalues` (`decide_shot`, `ValueRules`). The comm
   - a sent shot, after the notes of the rule: "OpenGolfSim record 3: sent: shot echoed; capture check failed: radar_data.";
   - each "not sent" message of a record that the gate of section 4, the rule of the values or the practice swing rule refuses, after its reason: "OpenGolfSim record 3 not sent: the ball speed is none; capture check failed: ball_seen_a, ball_seen_b." and "OpenGolfSim record 3 not sent: practice swing: the ball did not move (no ball image in camera A or B; analysis flags: one_camera, few_ball_images); capture check failed: ball_seen_a, ball_seen_b."
 
-  The message of a shot that the output took but did not send (the send failed, the queue dropped it, or the output closed) does not have the note, and also not the notes of the rule. The notes of such a shot are in the send state of the record (`RecordSend.notes`: the tooltip of the verdict bar and of the history entry, section 11) and in the event of the send (section 12.1). The message of an analyzer that raises an exception does not have the note.
+  The message of a shot that the output took but did not send (the send failed, the queue dropped it, or the output closed) does not have the note, and also not the notes of the rule. The notes of such a shot are in the send state of the record (`RecordSend.notes`: the tooltip of the header of the record and of the history row, section 11) and in the event of the send (section 12.1). The message of an analyzer that raises an exception does not have the note.
 
 ## 5. Transport rules
 
@@ -279,7 +279,7 @@ A stop that is not confirmed has the arm state "stopped", thus row 5 applies bef
 
 ## 11. The state in the main window (issue #425)
 
-The main window shows the state of the link and the result of each send. The user does not have to open the settings. The code is `flopshot.ui.status` (the badge), `flopshot.ui.last_shot` and `flopshot.ui.history` (the send state of a record). The data come from the event `OpenGolfSimStatus`.
+The main window shows the state of the link and the result of each send. The user does not have to open the settings. The code is `flopshot.ui.status` (the badge), `flopshot.ui.play_screen` and `flopshot.ui.shot_history` (the send state of a record). The data come from the event `OpenGolfSimStatus`.
 
 **The badge.** The top bar has a small badge next to the free disk space. It shows `OpenGolfSimStatus.link`:
 
@@ -302,7 +302,7 @@ The tooltip of the badge has these lines (a line without data is not there):
 
 While the output is off, the first line tells how to turn it on, and there is no address, no text of the output and no device status. In capture mode the first line tells that the output stays off in this mode, and where to change the mode (section 9, "Mode").
 
-**The send state of a record.** The second line of the verdict bar shows the send state of the record that the window shows: the last shot, or the record that the user selected in the history. The text is "OpenGolfSim: " and `RecordSend.text`:
+**The send state of a record.** The second line of the header of the record shows the send state of the record that the window shows: the last shot, or the record that the user selected in the history. The text is "OpenGolfSim: " and `RecordSend.text`:
 
 | Text | Colour |
 | --- | --- |
@@ -312,9 +312,9 @@ While the output is off, the first line tells how to turn it on, and there is no
 
 A second attempt adds "(attempt 2)". If that attempt did not go but an attempt before it went or possibly went, the text ends with "; an earlier attempt was sent" or "; an earlier attempt was possibly sent". The tooltip gives all of the text and the notes of the shot.
 
-The labels and the reports (FALSE TRIGGER, BAD CAPTURE, the ball-gone check) have priority on this line. In a narrow window the text of the send state is cut first: it shows its start and its colour, and its tooltip gives all of it.
+The reports (FALSE TRIGGER, BAD CAPTURE, the ball-gone check) are in the first line: a long text of the send state cannot cut them. In a narrow window the text of the send state shows its start and its colour, and its tooltip gives all of it.
 
-In the history strip, a shot record that was not sent has the mark "no OGS" and orange letters. The letters show the state also when the entry is too narrow for the mark. A missed-shot record gets no mark: the app never sends it. A shot that went or possibly went in an earlier attempt gets no mark either: OpenGolfSim has it or possibly has it. The tooltip of each entry gives the send state and the notes.
+In the history table, the result of a shot record that was not sent has the mark "no OGS" and orange letters. The letters show the state also when the column is too narrow for the mark. A shot that was sent has "sent to OpenGolfSim". A missed-shot record gets no mark: the app never sends it. A shot that went or possibly went in an earlier attempt gets no mark either: OpenGolfSim has it or possibly has it. The tooltip of each row gives the send state and the notes.
 
 - A record without a send state shows nothing. Thus a user who does not use OpenGolfSim sees only the grey badge.
 - When the user turns the output off, the records keep the send states that they have.

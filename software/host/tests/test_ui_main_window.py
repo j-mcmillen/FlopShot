@@ -512,7 +512,7 @@ def test_jpeg_payload_is_decoded() -> None:
     assert to_qimage(None) is None
 
 
-# ---------------------------------------------------------------- history strip
+# ---------------------------------------------------------------- history table
 
 
 def test_history_keeps_ten_summaries_and_three_records(rig: UiRig) -> None:

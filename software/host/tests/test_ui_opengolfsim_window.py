@@ -1,5 +1,5 @@
 """The state of OpenGolfSim in the main window (issue #425, docs/opengolfsim-output.md, section
-11): the badge of the status row, and the send state of each record in the verdict bar and in
+11): the badge of the status row, and the send state of each record in the header and in
 the history. The ``OpenGolfSimStatus`` objects are made by hand: no output and no socket."""
 
 from __future__ import annotations

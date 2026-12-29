@@ -71,7 +71,7 @@ class ImageView(QGraphicsView):
         self.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
         self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        # The main window fits a 1366 x 768 screen, with the shot data row (issue #91).
+        # The main window fits a 1366 x 768 screen, with the shot data panel (issue #576).
         self.setMinimumSize(200, 84)
         self.fit_mode = True
         self.zoom = 1.0
