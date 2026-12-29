@@ -61,7 +61,7 @@ def commands(rig: UiRig, kind: type) -> list[Any]:
 
 def test_start_sends_the_values_of_the_tab(rig: UiRig, win: CalibrationWindow) -> None:
     win.square_spin.setValue(18.05)
-    win.pose_spin.setValue(6.0)
+    win.pose_spin.setValue(9.0)
     win.uncertainty_check.setChecked(False)
     win.optics_combo.setCurrentIndex(1)
     win.start_board_btn.click()
@@ -71,7 +71,7 @@ def test_start_sends_the_values_of_the_tab(rig: UiRig, win: CalibrationWindow) -
     win.focus_check.setChecked(True)
     win.start_board_btn.click()
     (sent,) = commands(rig, cmd.StartBoardCapture)
-    assert sent.board.square_m == pytest.approx(0.01805) and sent.pose_s == 6.0
+    assert sent.board.square_m == pytest.approx(0.01805) and sent.pose_s == 9.0
     assert (sent.optics, sent.uncertainty, sent.resume) == ("final", False, False)
     assert sent.optics_note == "filters installed, focus locked"
     assert win.tabs.currentWidget() is win.board_view
@@ -121,7 +121,7 @@ def test_the_display_of_the_cycle(rig: UiRig, win: CalibrationWindow) -> None:
     )
     assert view.word.text() == "MOVE" and "GOOD" in view.pose.text()
     assert "Good poses: 3" in view.count.text() and "2 of 20" in view.count.text()
-    assert "Movement not checked: 1." in view.count.text()
+    assert "Movement not known: 1." in view.count.text()
     # The long texts of this tab wrap, thus the window is not wider than the screen. (Only this tab:
     # the other tabs show paths, and the test has no real font.)
     assert view.count.wordWrap() and view.safety.wordWrap()

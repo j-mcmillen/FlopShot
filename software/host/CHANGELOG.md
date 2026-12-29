@@ -67,6 +67,11 @@ Rules:
   armed session (issue #538).
 - When the link to the controller is lost, the log file and `events.jsonl` tell the cause: the error text of the serial port and the counts of the false read errors (#545).
 - The missed-shot key M operates without an error while a session calibration is in use. Before, the record was on the disk, but the app showed an error, and the missed shot was not in the counts and not in the main window (#543).
+- The two pictures of a pose of the camera calibration have the light of the same 1.4 ms. Before,
+  the light of the two pictures was up to 10.5 ms apart, and a board in the hand moved in that time.
+  Each pose has two short flash sequences: the second one is a spare for a lost frame, and it tells
+  how much the board moved. Thus a pose takes 8 s or more (before 4 s), and the default is 8 s
+  (issue #541).
 
 ## [0.1.0] - not released yet
 
