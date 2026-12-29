@@ -23,6 +23,7 @@ import numpy as np
 import pytest
 from core_set import read_png
 from integration_rig import Events, start_app
+from stall_probe import stall_report  # noqa: F401
 from test_calibration_calframes import SYNC, SYNC_BACK
 from test_calibration_integration import _write_test_fixture
 from test_core_arm_sim import push_ready
@@ -359,7 +360,8 @@ def test_the_app_refuses_camera_sync_strobe(start: Start) -> None:
     rig.synced()
 
 
-def test_stop_ends_the_frames_and_the_next_arm_calibrates(start: Start) -> None:
+@pytest.mark.parametrize("_n", range(12))
+def test_stop_ends_the_frames_and_the_next_arm_calibrates(start: Start, _n: int) -> None:
     rig = start()
     ctl = rig.ctl
     rig.arm()
