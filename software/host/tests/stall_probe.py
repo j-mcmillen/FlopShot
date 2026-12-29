@@ -4,9 +4,13 @@ It is removed before the pull request is ready."""
 from __future__ import annotations
 
 import collections
+import ctypes
+import faulthandler
+import gc
 import json
 import os
 import sys
+import tempfile
 import threading
 import time
 import warnings
@@ -23,7 +27,7 @@ lost: list[Any] = []
 slow: list[Any] = []
 
 
-def _top() -> list[str]:
+def _unused_top() -> list[str]:
     out = []
     for tid, f in sys._current_frames().items():
         if tid == threading.get_ident():
@@ -37,13 +41,83 @@ def _top() -> list[str]:
     return out
 
 
+collections_ms: list[Any] = []
+_gc_start = [0.0]
+
+
+def _gc(phase: str, info: dict[str, int]) -> None:
+    if phase == "start":
+        _gc_start[0] = time.perf_counter()
+        return
+    x = time.perf_counter() - _gc_start[0]
+    if x > 0.02:
+        name = threading.current_thread().name
+        collections_ms.append((info["generation"], round(x * 1000), name))
+
+
+gc.callbacks.append(_gc)
+
+
+def _thread_ms() -> dict[str, float]:
+    """The processor time of each Python thread (Windows only)."""
+    out: dict[str, float] = {}
+    if sys.platform != "win32":
+        return out
+    k = ctypes.windll.kernel32
+    k.OpenThread.restype = ctypes.c_void_p
+    for t in threading.enumerate():
+        h = k.OpenThread(0x0800, False, t.native_id)
+        if not h:
+            continue
+        v = [ctypes.c_ulonglong() for _ in range(4)]
+        k.GetThreadTimes(ctypes.c_void_p(h), *[ctypes.byref(x) for x in v])
+        k.CloseHandle(ctypes.c_void_p(h))
+        out[t.name] = out.get(t.name, 0.0) + (v[2].value + v[3].value) / 1e4
+    return out
+
+
+_dump = tempfile.TemporaryFile("w+")  # noqa: SIM115
+stacks: list[str] = []
+
+
 def _spin() -> None:
+    n, before = 0, _thread_ms()
     while True:
+        # Without the GIL: the stacks 60 ms after the last turn of this loop.
+        faulthandler.dump_traceback_later(0.06, file=_dump, exit=False)
         t, c = time.perf_counter(), time.process_time()
         time.sleep(0.001)
         x = time.perf_counter() - t
         if x > 0.03:
-            pauses.append((round(x * 1000), round((time.process_time() - c) * 1000), _top()))
+            cpu = round((time.process_time() - c) * 1000)
+            now = _thread_ms()
+            used = {k: round(v - before.get(k, 0)) for k, v in now.items()}
+            pauses.append((round(x * 1000), cpu, {k: v for k, v in used.items() if v > 9}))
+            faulthandler.cancel_dump_traceback_later()
+            _dump.seek(0)
+            stacks.append(f"PAUSE {round(x * 1000)}\n" + _dump.read())
+            _dump.seek(0)
+            _dump.truncate()
+        n += 1
+        if n % 20 == 0 or x > 0.03:
+            before = _thread_ms()
+
+
+def _short(dump: str) -> str:
+    """The threads that do not wait: the 7 newest frames."""
+    idle = ("threading.py", "jobs.py", "server.py", "socket.py", "linklog.py", "output.py")
+    out = [dump.split("\n", 1)[0]]
+    for part in dump.split("\n\n"):
+        frames = [ln.strip() for ln in part.split("\n") if ln.strip().startswith("File")]
+        if not frames or "stall_probe" in frames[0]:
+            continue
+        names = []
+        for f in frames[:7]:
+            path, line, func = f.split(", ", 1)[0], f.split("line ")[1].split(" ")[0], f[-30:]
+            names.append(f"{os.path.basename(path[6:-1])}:{line} {func.split(' in ')[-1]}")
+        if not names[0].startswith(idle):
+            out.append(" < ".join(names))
+    return "\n    ".join(out)
 
 
 _image = st.StreamScene.image
@@ -96,7 +170,7 @@ threading.Thread(target=_spin, daemon=True).start()
 
 @pytest.fixture(autouse=True)
 def stall_report(request: pytest.FixtureRequest) -> Any:
-    for x in (pauses, late, lost, slow):
+    for x in (pauses, late, lost, slow, collections_ms, stacks):
         x.clear()
     t = time.perf_counter()
     yield
@@ -109,7 +183,11 @@ def stall_report(request: pytest.FixtureRequest) -> Any:
             "late_ms_50_99_max": [round(q[int(p * (len(q) - 1))], 1) for p in (0.5, 0.99, 1)],
             "pauses_over_30": len(pauses),
             "worst_ms_cpu_threads": sorted(pauses, reverse=True, key=lambda p: p[0])[:4],
+            "gc": collections_ms[:12],
+            "objects": len(gc.get_objects()),
             "lost_light": lost[:6],
             "slow_core": slow[:6],
         }
-        warnings.warn("STALL " + json.dumps(r), stacklevel=1)
+        big = sorted(stacks, key=lambda d: -int(d.split()[1]))[:3]
+        text = "\n  ".join(_short(d) for d in big)
+        warnings.warn("STALL " + json.dumps(r) + "\n  " + text, stacklevel=1)
