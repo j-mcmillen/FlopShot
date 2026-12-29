@@ -283,6 +283,13 @@ class FakeWriter:
         return [i for i in self.items if not hasattr(i, "number")]
 
 
+def tee_problems(source: Any) -> list[out.TeeWatchProblem]:
+    """The problems of the tee watcher in ``source`` (a rig or the events of an app). None of
+    them is a fault of the strobe (issue #560): no ``FaultRaised``."""
+    assert not source.of(out.FaultRaised)
+    return source.of(out.TeeWatchProblem)  # type: ignore[no-any-return]
+
+
 @dataclass
 class Rig:
     tmp_path: Path

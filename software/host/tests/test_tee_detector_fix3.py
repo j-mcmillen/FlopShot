@@ -12,11 +12,10 @@ from pathlib import Path
 import cv2
 import numpy as np
 import pytest
-from core_rig import Rig, S, reply
+from core_rig import Rig, S, reply, tee_problems
 from test_tee_core import DELAY_S, PERIOD_US, TeeRig
 
 from flopshot.core import commands as cmd
-from flopshot.core import outputs as out
 from flopshot.core.tee import MOVING_ABSENT_S
 from flopshot.link.protocol import dumps_record
 from flopshot.teewatch import TeeWatchConfig, TeeWatcher, TeeZone
@@ -104,7 +103,7 @@ def test_f1_a_working_strobe_is_not_stopped_in_trigger_mode(
 ) -> None:
     t = _watching(tmp_path, ref)
     _frames(t, 8.0, lambda i, lit, tt: _f1_image(i, lit, dot, ball_r))
-    assert not t.rig.of(out.FaultRaised), name
+    assert not tee_problems(t.rig), name
     assert "stop" not in t.sent()[3:], name
     event = t.tee_events()[-1]
     assert event.flash_ok is not False and event.status is not None
@@ -317,5 +316,6 @@ def test_f5_a_dead_strobe_in_flickering_light_is_stopped(
     _frames(
         t, 16.0, lambda i, lit, tt: _flicker(i, lit, tt, room=room, depth=depth, f=f, strobe=False)
     )
-    assert t.rig.of(out.FaultRaised) and "ball present" not in t.sent()
+    assert tee_problems(t.rig) and "ball present" not in t.sent()
+    assert t.sent().count("stop") == 2  # the session start, and the problem
     assert t.tee_events()[-1].flash_ok is False

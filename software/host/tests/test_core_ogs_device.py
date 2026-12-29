@@ -13,6 +13,7 @@ from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core.ogs_device import DeviceTracker
 from flopshot.link.client import LinkDisconnected, RequestTimeout
+from flopshot.link.protocol import dumps_record
 from flopshot.output.sendstate import DeviceDecision
 
 
@@ -205,8 +206,26 @@ def test_core_arm_without_the_tee_watcher(tmp_path: Path) -> None:
     rig.run_jobs()
     rig.state_ready()
     assert seen == [READY]
-    rig.core.arm.app_fault("test", "a test fault")
+    rig.feed([dumps_record({"t": "fault", "text": "a test fault"})])
     assert seen == [READY, ("busy", "fault")]
+
+
+def test_a_problem_of_the_tee_watcher_is_never_ready(tmp_path: Path) -> None:
+    """Issue #560: not the reason "fault", because no fault window is open. But "busy" from the
+    ``stop`` on, until the ball gate opens in the next arm of the user."""
+    t = TeeRig(tmp_path)
+    seen = _armed_with_a_ball(t)
+    t.watch_stop()
+    t.state(gate="open", watch=False)
+    assert seen[-1] == OPEN
+    seen.clear()
+    t.core.arm.tee_problem("flash_not_seen", "Watch flash not seen.", None)
+    assert seen == [("busy", "stop not confirmed")]  # before the controller confirms it
+    t.rig.run_jobs()
+    t.tick(5.0)
+    assert seen == [("busy", "stop not confirmed"), IDLE]
+    t.arm()  # R, with no acknowledgement
+    assert seen[-1] == CLOSED and all(status == "busy" for status, _ in seen)
 
 
 def _lose_link(rig: Rig) -> None:

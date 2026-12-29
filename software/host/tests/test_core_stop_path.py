@@ -118,6 +118,9 @@ class Host:
     def tee_arm_prepared(self, prep: object) -> None:
         self.prepared.append(prep)
 
+    def tee_user_arm(self) -> None:
+        pass
+
 
 class Rig:
     """An arm manager with its real job runners; ``pump`` gives the results to it."""

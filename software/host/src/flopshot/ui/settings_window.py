@@ -904,7 +904,7 @@ def tee_state_text(event: Any) -> str:
         reason = f" {event.reason}" if event.reason else ""
         return f"Tee watcher of the session: not used.{reason}"
     if event.flash_ok is False:
-        return f"Tee watcher of the session: fault. {event.reason}".rstrip()
+        return f"Tee watcher of the session: problem. {event.reason}".rstrip()
     return "Tee watcher of the session: on."
 
 

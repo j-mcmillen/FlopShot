@@ -45,8 +45,9 @@ The parts:
   goes again after 1 s, and at once at the link ready.
 - **Health check** (with watch flashes): after the first 2 s of a run, if the
   lit frames of each camera with a zone show strobe light in less than 20 % of the last 2 s,
-  or no watch frames come for 1 s while the firmware counts frames: ``stop`` and a fault (the
-  user must push R again). In stream mode the share is that of the windows with a lit frame.
+  or no watch frames come for 1 s while the firmware counts frames: ``stop`` and a
+  ``TeeWatchProblem`` (the user must push R again; no fault window, issue #560). In stream
+  mode the share is that of the windows with a lit frame.
 - **After a shot.** At the gate opening (the ok ack of ``ball present``) the core resets
   the detector and keeps the status. A shot with the gate open gets the object ``tee`` in
   shot.json (``gone`` null). After the lock-out the first 0.5 s of frames go to the
@@ -155,7 +156,7 @@ GONE_MAX_WAIT_S = 2.0
 #: Raw stream: the gone check starts at the latest this time after the end of the lock-out
 #: (from the shot record) if no ``state`` record told it.
 GONE_STREAM_LATE_S = 1.0
-#: Health check: no check in the first 2 s of a run; the lit frames of the last 2 s; a fault
+#: Health check: no check in the first 2 s of a run; the lit frames of the last 2 s; a problem
 #: when less than this share of them shows strobe light on each camera with a zone; 1 s
 #: without a watch frame while the firmware counts frames.
 HEALTH_GRACE_S = 2.0
@@ -179,7 +180,7 @@ MOVING_ABSENT_S = 3.0
 ABSENT_RETRY_S = 1.0
 #: The firmware settings in IDLE that failed go again after this time (review N9).
 IDLE_RETRY_S = 5.0
-#: Feeds dropped (a slow detector) for this time while the health check is due: a fault.
+#: Feeds dropped (a slow detector) for this time while the health check is due: a problem.
 DROPPED_FAULT_S = 2.0
 #: While the whole periods of the camera delay are not known, the end of a run waits for
 #: frames up to this many periods later (review N6; the real delays are 0.5 to 2.6 periods).
@@ -297,7 +298,8 @@ class WatchRun:
     means: dict[CameraId, deque[tuple[int, float]]] = field(default_factory=dict)
     #: The recent lit views of each camera for the health check: (time s, strobe light seen).
     seen: dict[CameraId, deque[tuple[float, bool]]] = field(default_factory=dict)
-    #: The health check judges the views from this time (s): the grace, or an index fix.
+    #: The health check judges the views from this time (s): the grace, an index fix, or an arm
+    #: after a problem of this run (``_judge_again``).
     judge_from_s: float | None = None
     #: Stream mode: the next window (one for each watch flash).
     window: int = 0
@@ -422,6 +424,7 @@ class TeeManager:
         # The detector results.
         self.status: TeeStatus | None = None
         self.flash_ok: bool | None = None
+        self._problem_text = FLASH_NOT_SEEN  # the problem while flash_ok is False
         self._epoch = 0  # one more at each end of an arm: older results do not count
         self._status_since_s: float | None = None  # a status for ball present from this time
         self._feeds_out = 0
@@ -540,7 +543,7 @@ class TeeManager:
         if not self.core.link_ready:
             return "The controller is not connected."
         if self.flash_ok is False:
-            return f"{FLASH_NOT_SEEN}. Push R to arm again."
+            return f"{self._problem_text}. Push R to arm again."
         prep = self.arm_prep if armed else self.idle_prep
         if prep is not None and not prep.on and prep.reason:
             return prep.reason
@@ -785,9 +788,28 @@ class TeeManager:
         again = prep.unknown or prep.cancelled
         self._idle_key = None if again else w.key
         self._report_prep(prep, "this arm")
-        self.flash_ok = None
+        if not self.core.arm.tee_stopped:  # else: the problem came after the Ready of this job
+            self._judge_again()
         self._configure()
         self.publish(force=True)
+
+    def on_user_arm(self) -> None:
+        """The controller confirmed an arm or an extension of the Ready key. An extension has no
+        tee watcher settings, thus no ``on_arm_prep``. After a problem whose ``stop`` did not
+        reach the controller, the watch flashes need their health check again."""
+        if self.flash_ok is False and not self.core.arm.tee_stopped:
+            self._judge_again()
+            self.publish(force=True)
+
+    def _judge_again(self) -> None:
+        """The user pushed Ready after a problem: the problem ends. If the same watch run goes
+        on (the ``stop`` did not reach the controller), the health check judges it again. The
+        check of the light has 2 s of new frames before it can give a problem."""
+        self.flash_ok = None
+        run = self._open_run()
+        if run is not None and run.faulted:
+            run.faulted = False
+            run.judge_from_s = self.core.now_ns() / 1e9
 
     def _report_prep(self, prep: TeePrep, when: str) -> None:
         if prep.settings is not None:  # the first ``get`` of the session possibly had no answer
@@ -1601,7 +1623,7 @@ class TeeManager:
 
     def _check_dropped(self, run_id: int | None) -> None:
         """Feeds dropped for ``DROPPED_FAULT_S`` while the health check is due: the health
-        check cannot see the watch flashes, so the fault "No watch frames" (not silence)."""
+        check cannot see the watch flashes, so the problem "No watch frames" (not silence)."""
         now = self.core.now_ns()
         if self._drop_since_ns is None:
             self._drop_since_ns = now
@@ -1613,7 +1635,7 @@ class TeeManager:
         if start is None or now - start < round(HEALTH_GRACE_S * S_NS):
             return
         if now - self._drop_since_ns >= round(DROPPED_FAULT_S * S_NS):
-            self._fault(run, f"{NO_WATCH_FRAMES} (the tee watcher is too slow)")
+            self._problem(run, "too_slow", f"{NO_WATCH_FRAMES} (the tee watcher is too slow)")
 
     def _submit_feed(self, watcher: TeeWatcherLike, items: list[_Item], run_id: int | None) -> None:
         self._feeds_out += 1
@@ -1751,7 +1773,7 @@ class TeeManager:
                 run.means.setdefault(camera, deque(maxlen=PHASE_FRAMES)).append((t_ns, mean))
 
     def _check_flash(self, run: WatchRun, views: tuple[TeeView, ...]) -> None:
-        """The lit views after the first 2 s of the run: a fault when each camera with a zone
+        """The lit views after the first 2 s of the run: a problem when each camera with a zone
         shows strobe light in less than 20 % of its lit views of the last 2 s (a view
         without a judgement counts as not seen)."""
         if not self._health_on(run):
@@ -1785,7 +1807,7 @@ class TeeManager:
             if self._fix_index(run, cameras):
                 run.judge_from_s = latest  # 2 s more with the new index
                 return
-            self._fault(run, FLASH_NOT_SEEN)
+            self._problem(run, "flash_not_seen", FLASH_NOT_SEEN)
 
     def _check_windows(
         self, run: WatchRun, windows: tuple[tuple[CameraId, int, bool], ...]
@@ -1798,7 +1820,7 @@ class TeeManager:
         start = self._run_start(run)
         assert start is not None
         latest = max(t for _, t, _ in windows) / 1e9
-        judge_from = start / 1e9 + HEALTH_GRACE_S
+        judge_from = max(start / 1e9 + HEALTH_GRACE_S, run.judge_from_s or 0.0)
         cameras = self.zone_cameras(self._configured)
         for camera, t_ns, found in windows:
             if camera not in cameras:
@@ -1816,7 +1838,7 @@ class TeeManager:
                 seen.popleft()
             shares.append(sum(ok for _, ok in seen) / len(seen) if seen else 0.0)
         if all(share < HEALTH_MIN_SEEN for share in shares):
-            self._fault(run, FLASH_NOT_SEEN)
+            self._problem(run, "flash_not_seen", FLASH_NOT_SEEN)
 
     def _is_lit_view(self, run: WatchRun, view: TeeView) -> bool:
         start = self._run_start(run)
@@ -1833,7 +1855,7 @@ class TeeManager:
         fixed = False
         for camera in cameras:
             if camera in run.shift:
-                continue  # corrected once: a second time is a fault
+                continue  # corrected once: a second time is a problem
             samples = [
                 (self._raw_index(run, camera, t, start), m) for t, m in run.means.get(camera, ())
             ]
@@ -1878,17 +1900,25 @@ class TeeManager:
         for camera in self.zone_cameras(self._configured):
             last = run.last_ns.get(camera, start)
             if now_ns - last > limit:
-                self._fault(run, f"{NO_WATCH_FRAMES} (camera {camera.upper()})")
+                text = f"{NO_WATCH_FRAMES} (camera {camera.upper()})"
+                self._problem(run, "no_frames", text, camera)
                 return
 
-    def _fault(self, run: WatchRun, text: str) -> None:
+    def _problem(
+        self,
+        run: WatchRun,
+        kind: out.TeeProblemKind,
+        text: str,
+        camera: CameraId | None = None,
+    ) -> None:
         run.faulted = True
         self.flash_ok = False
+        self._problem_text = text
         full = (
             f"{text}. The app stopped the strobe. Check the cameras, the zones and the strobe. "
             "Push R to arm again."
         )
-        self.core.arm.app_fault("tee", full)
+        self.core.arm.tee_problem(kind, full, camera)
         self.publish(force=True)
 
     # ================================================================== the gate
@@ -1902,7 +1932,7 @@ class TeeManager:
         if self.gate != "closed":
             return "The ball gate is not closed."
         if self.flash_ok is False:
-            return FLASH_NOT_SEEN
+            return self._problem_text
         if self.gone is not None:
             return "The check after the last shot is not complete."
         status, since = self.status, self._status_since_s

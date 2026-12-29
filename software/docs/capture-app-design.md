@@ -446,7 +446,7 @@ The firmware enforces the strobe rules (firmware README, rules R1 to R10). The a
 - The app does not arm when the free disk space is less than 2 GB. If the free space goes below 2 GB while the strobe is armed, the app sends `stop` after the current record. If no record is open, it sends `stop` immediately.
 
 - The ball gate (protocol version 3, section 9.2): a radar trigger or a microphone trigger starts a shot only while the gate is open (firmware rule R12). The gate is an additional restriction. The tee watcher never arms the strobe. Only the user arms (key R).
-- The health check of the watch flashes (section 9.2): if the app sees no strobe light in the watch frames, it sends `stop` and shows a fault.
+- The health check of the watch flashes (section 9.2): if the app sees no strobe light in the watch frames, or gets no watch frames, it sends `stop` and tells the problem. This is not a fault of the strobe: there is no fault window. The next Ready key of the user arms again.
 
 **WARNING: THE STROBE GIVES INFRARED RADIATION THAT YOU CANNOT SEE. READ [THE SAFETY DOCUMENT](../../docs/safety.md) BEFORE YOU OPERATE THE STROBE FROM THE APP.**
 
@@ -519,6 +519,7 @@ Guards at the send. The arm manager sends the commands in its own job thread. Ju
 Checks at each sign of an arm. When an arm command gets its `ack` (or no answer), when a `state` record shows an arm, and when the link is ready again, the arm manager checks the rules again:
 
 - If the fault window or the setup preview is open, it sends `stop`.
+- If the tee watcher stopped the strobe and the user did not push Ready after that (section 9.2), it sends `stop`.
 - If a stop waits and no `stop` is on its way, it sends `stop`.
 - If the free disk space is less than 2 GB, it applies the disk rule below.
 
@@ -535,7 +536,7 @@ Refusals: the app does not arm, and it tells the user why, in these conditions:
 
 Stop:
 
-- The Stop key, the Stop button, a fault, the setup preview and the low disk space send `stop`. The arm manager sets the stop intention, removes the arm commands and the `trig` commands that wait in the queue, and sends `stop` at once in its own job thread. The tee watcher settings of an arm job stop before their next `set`.
+- The Stop key, the Stop button, a fault, a problem of the tee watcher (section 9.2), the setup preview and the low disk space send `stop`. The arm manager sets the stop intention, removes the arm commands and the `trig` commands that wait in the queue, and sends `stop` at once in its own job thread. The tee watcher settings of an arm job stop before their next `set`.
 - An arm command that was on its way when `stop` came "crossed" the stop: it can reach the controller after `stop`. If it was possibly done (an ok acknowledgement or no answer), the arm manager sends `stop` again and the arm is not the app's arm. Until the result of the crossing command, the stop intention stays, also after the acknowledgement of the first `stop`: the state is "stopped" (a doubt shows as armed). If the Ready key ends the stop intention meanwhile, the crossing command is what the user wants: no second `stop`. For an extend-only command that crossed the stop, the app also sends `stop` again, but its text does not say that the controller possibly armed, because this command cannot arm.
 - The setup preview always sends `stop` when it opens, also when the app shows "idle": an arm command can be on its way.
 - The stop stays until the controller confirms it: the `ack` of `stop`, a `state` record with `idle`, a restart of the controller, or the end of the arm time (2 s after the end, if no record tells it). Until then the state is "stopped". If the strobe can be armed, `armed` stays true.
@@ -584,11 +585,15 @@ The ball gate:
 The health check (with watch flashes):
 
 - The check starts 2 s after the `watch` start record.
-- Stream mode: the check uses the windows of the watch flashes (section 7.3) in place of the lit frames. Its limits are the same: if less than 20 % of the windows of the last 2 s have a lit frame, for each camera with a zone, the fault comes. In the bench trial approximately 3 of 4 watch flashes were in a frame. There is no index test.
-- The check uses the lit frames of the last 2 s of each camera with a zone. If less than 20 % of them show strobe light (`flash_seen` true) on each camera, the app sends `stop` and shows the fault "Watch flash not seen". A lit frame without a judgement of the detector (`flash_seen` null) counts as not seen. Before the fault, the core does the index test (section 7.3).
-- If a camera with a zone gives no watch frame for 1 s while the `watch` tick records of the controller show new frames, the app sends `stop` and shows the fault "No watch frames".
-- If the detector is too slow and the core drops the watch frames for 2 s while the check is due, the check cannot see the watch flashes: the app sends `stop` and shows the fault "No watch frames (the tee watcher is too slow)".
-- The fault is as a fault of the controller (section 9.1): one fault window, one `stop`, no arm until the user closes the window. Then the user must push R again. `TeeEvent.flash_ok` is false.
+- Stream mode: the check uses the windows of the watch flashes (section 7.3) in place of the lit frames. Its limits are the same: if less than 20 % of the windows of the last 2 s have a lit frame, for each camera with a zone, the problem "Watch flash not seen" comes. In the bench trial approximately 3 of 4 watch flashes were in a frame. There is no index test.
+- The check uses the lit frames of the last 2 s of each camera with a zone. If less than 20 % of them show strobe light (`flash_seen` true) on each camera, the app sends `stop` and tells the problem "Watch flash not seen". A lit frame without a judgement of the detector (`flash_seen` null) counts as not seen. Before that, the core does the index test (section 7.3).
+- If a camera with a zone gives no watch frame for 1 s while the `watch` tick records of the controller show new frames, the app sends `stop` and tells the problem "No watch frames".
+- If the detector is too slow and the core drops the watch frames for 2 s while the check is due, the check cannot see the watch flashes: the app sends `stop` and tells the problem "No watch frames (the tee watcher is too slow)".
+- Such a problem is not a fault of the strobe (issue #560, decision D13 of the owner). The `stop` is the same as for a fault of the controller (section 9.1): at once, with its stop intention, and again until the controller confirms it. But there is no fault window and no acknowledgement. The user pushes R to arm again, with the usual checks of section 9.1. The new watch run gets a new health check.
+- If the `stop` did not reach the controller, the strobe stays armed and R extends that arm. The same watch run goes on. The health check of this run starts again when the app has the result of the tee watcher settings of an arm job, or when the controller confirms the extension (acknowledgement or `state` record). The check of the light then waits 2 s. The check for missing frames does not wait.
+- Only a Ready key (or a bench arm) of the user after the problem ends this state. An arm command of before the problem does not go, or gets one more `stop` if it was on its way. An automatic extension, another key, a restart of the controller or the return of the link does not end it: if the controller shows an arm all the same, the app sends `stop`.
+- The core sends the event `TeeWatchProblem` one time for each problem of a watch run: `t_ns` (app clock), `kind` (`flash_not_seen`, `no_frames` or `too_slow`), `text` (for the user) and `camera` (`a` or `b` for `no_frames`, else null). The text also goes to the messages as an error. The arm state is `stopped`, then `idle`, and its text tells the cause. `TeeEvent.flash_ok` is false and `TeeEvent.reason` tells the problem until the next Ready key has an effect: the app has the result of the tee watcher settings of this arm, or the controller confirmed the extension. The arm itself can fail after that: when the controller refuses the arm command, `flash_ok` is null and the strobe is not armed. A Ready key that gives no settings and no extension (for example the link is lost) does not end it. Stop, the end of the arm time and a bench arm do not end it: `reason` tells "Push R to arm again." also during a bench arm. (Trigger mode, the `stop` did not reach the controller, a new watch run in the same arm: strobe light in that run makes `flash_ok` true.)
+- If a fault of the controller is open at the same time, its `stop` went already and its window tells what to do. Then the problem of the tee watcher gives only the message. A fault of the controller during or after a problem gives its fault window as usual.
 - The times (2 s, 2 s, 1 s) and the share (20 %) are first values.
 
 ## 10. Screens
@@ -1137,12 +1142,12 @@ These keys operate when the image of the labelling view (shot browser, tab "Labe
 | Tee watcher: the user sets it off while the app's arm uses it | `stop`. "The tee watcher was switched off. Push R to arm again." |
 | Tee watcher: the cameras with a zone are in different modes | The tee watcher is off. The reason tells it. |
 | Tee watcher: the detector is not installed or does not start | The tee watcher is off. The reason starts with "Tee watcher not available". |
-| Tee watcher: no strobe light in the lit watch frames | The index test first (section 7.3). Then fault "Watch flash not seen": `stop`, fault window, push R again (section 9.2) |
-| Tee watcher: no watch frames while the controller makes them | Fault "No watch frames": `stop`, fault window, push R again (section 9.2) |
+| Tee watcher: no strobe light in the lit watch frames | The index test first (section 7.3). Then the problem "Watch flash not seen": `stop`, no fault window, push R again (section 9.2) |
+| Tee watcher: no watch frames while the controller makes them | The problem "No watch frames": `stop`, no fault window, push R again (section 9.2) |
 | Tee watcher: `ball present` refused | Shows the text. The app tries again after 1 s while the status is "placed". |
 | Tee watcher: `ball present` not acknowledged | `ball absent`. The gate shows as open until a `state` record, a `watch` record or the acknowledgement of `ball absent` tells it (section 7.3). A `ball absent` that fails goes again after 1 s, and at once when the link is ready again. |
 | Tee watcher: the link is lost during the watch frames | The watch run continues: its frames stay watch frames, not orphan frames. |
-| Tee watcher: the detector is too slow | The app drops watch frames (it takes them from the rings) and shows a warning. If it drops them for 2 s while the health check is due: fault "No watch frames" (section 9.2). |
+| Tee watcher: the detector is too slow | The app drops watch frames (it takes them from the rings) and shows a warning. If it drops them for 2 s while the health check is due: the problem "No watch frames" (section 9.2). |
 | Tee watcher: the settings in IDLE fail | The app sends them again after 5 s. The arm job sends them before each arm from IDLE. |
 | Controller setting: no answer to `set` | Reads the settings again with `get` and shows them. If `get` shows the new value, the app keeps it as the session value. |
 | Unit profile: a value is refused, or it is not sent | The window shows the reason of each value. The other values go. After a `set` without an answer, the app sends no more values and reads the settings with `get`. If this `get` also has no answer, the result is "not known", and the app reads the settings again when the link is ready. |

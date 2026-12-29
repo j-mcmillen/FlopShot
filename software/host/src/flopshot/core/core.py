@@ -1093,6 +1093,9 @@ class Core:
     def tee_arm_prepared(self, prep: object) -> None:
         self.tee.on_arm_prep(prep)
 
+    def tee_user_arm(self) -> None:
+        self.tee.on_user_arm()
+
     def submit_link_job(self, tag: str, fn: Callable[[SafeLink], object]) -> None:
         """A job with the SafeLink of the core in the link job thread (no arm command)."""
         link = self._link
