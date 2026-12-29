@@ -318,8 +318,8 @@ class StartBoardCapture:
     #: The state of the optics (``Optics``): "provisional" or "final".
     optics: str = "provisional"
     optics_note: str = ""
-    #: The time of one pose (4 s to 30 s), and the time before the first one.
-    pose_s: float = 5.0
+    #: The time of one pose (8 s to 30 s), and the time before the first one.
+    pose_s: float = 8.0
     start_delay_s: float = 10.0
     #: The calculation starts at this number of pictures, if the guidance is not content before.
     max_pictures: int = 40

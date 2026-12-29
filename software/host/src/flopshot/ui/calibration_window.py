@@ -140,9 +140,9 @@ BOARD_STEPS_TEXT = (
     "firmware 0.8.0 or later. Select the file of your board above (the printed calibration target: "
     "hardware/calibration-target/board.json), and give its measured sizes.\n"
     "2. Switch the tee watch on with its watch flashes, and arm the strobe (Ready key in the main "
-    "window). An arm time of 300 s is sufficient for approximately 50 poses of 5 s.\n"
+    "window). An arm time of 300 s is sufficient for approximately 35 poses of 8 s.\n"
     "3. Push 'Start', then take the board and go to the unit. The display tells when to HOLD STILL "
-    "(one flash sequence) and when to MOVE. No key is necessary.\n"
+    "(two short flash sequences) and when to MOVE. No key is necessary.\n"
     "4. Show the board to the two cameras at 0.35 m to 0.8 m: in each corner of the pictures, "
     "tilted by 20 degrees or more up, down, left and right. The app stops when the pictures are "
     "enough, and calculates.\n" + SAFETY_TEXT
@@ -474,10 +474,10 @@ class CalibrationWindow(QDialog):
         )
         form.addRow(self.focus_first_check)
         self.pose_spin = QDoubleSpinBox()
-        self.pose_spin.setRange(4.0, 30.0)
+        self.pose_spin.setRange(8.0, 30.0)
         self.pose_spin.setSingleStep(0.5)
         self.pose_spin.setDecimals(1)
-        self.pose_spin.setValue(5.0)
+        self.pose_spin.setValue(8.0)
         form.addRow("Time for each pose (s):", self.pose_spin)
         self.start_board_btn = RunButton("Start")
         self.start_board_btn.clicked.connect(self.start_board_calibration)
