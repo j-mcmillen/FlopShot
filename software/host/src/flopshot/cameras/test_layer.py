@@ -51,6 +51,9 @@ from flopshot.cameras.payload import jpeg_info
 Point = tuple[float, float]
 # Waits shorter than this use time.sleep (see TestCameraLayer.read).
 COARSE_WAIT_S = 0.02
+#: Stream mode at fixed times: a reader that is late gets this many frames later, as with the reader
+#: thread of the real layer (``STREAM_READ_AHEAD`` in opencv_layer.py). The older frames are lost.
+STREAM_KEPT_FRAMES = 8
 Clock = Callable[[], int]
 EXPOSURE_UNIT = "log2 s: the value v is 2^v s (DirectShow, Media Foundation)"
 
@@ -508,7 +511,8 @@ class TestCameraLayer:
             return first[2]
         period = round(1e9 / self.fps)
         if self._stream_due is not None:
-            late = self._next_ns < now - 4 * period  # the reader was late: frames are lost
+            # The reader was late: frames are lost.
+            late = self._next_ns < now - STREAM_KEPT_FRAMES * period
             self._next_ns = self._stream_due(now if late else self._next_ns)
             return None
         self._next_ns += period

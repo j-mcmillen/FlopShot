@@ -10,7 +10,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from integration_rig import start_app
+from integration_rig import start_app, usual_switch_interval  # noqa: F401
 from test_calibration_calframes_e2e import SHUTTERS
 from test_core_arm_sim import push_ready
 from test_core_safety import is_arm_command
@@ -23,6 +23,8 @@ from flopshot.core import outputs as out
 from flopshot.runner.simulate import SimSetup, make_sim_setup
 from flopshot.synth.camcal import FastBoardRenderer, board_poses, calibration_rig
 from flopshot.teewatch.types import TeeWatchConfig, TeeZone
+
+pytestmark = pytest.mark.usefixtures("usual_switch_interval")
 
 POSES = 14
 Images = dict[str, np.ndarray]

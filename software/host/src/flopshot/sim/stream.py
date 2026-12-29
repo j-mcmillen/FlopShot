@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import math
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -108,8 +108,13 @@ class StreamScene:
         height: int = 800,
         radius: int = 14,
         calibration: np.ndarray | None = None,
+        wait_flashes: Callable[[int], object] | None = None,
     ) -> None:
+        """``wait_flashes``: called before each image with the end of its exposure (ns). It
+        returns when the scene has all the flashes up to that time. Without it, an image has no
+        light if the simulated controller is later than the camera (issue #540)."""
         self.shutters = shutters
+        self._wait_flashes = wait_flashes
         self.y, self.width, self.height, self.radius = y, width, height, radius
         self._lock = threading.Lock()
         self._ball: list[tuple[int, int]] = []  # (flash number, middle of the flash, ns)
@@ -147,6 +152,8 @@ class StreamScene:
 
         opens = t_ns - self.shutters.delay_us * 1000
         closes = opens + self.shutters.exposure_us * 1000
+        if self._wait_flashes is not None:
+            self._wait_flashes(closes)
         with self._lock:
             ball = [n for n, t in self._ball if opens <= t <= closes]
             club = [n for n, t in self._club if opens <= t <= closes]

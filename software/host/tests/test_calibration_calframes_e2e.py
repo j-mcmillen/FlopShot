@@ -22,7 +22,7 @@ from typing import Any
 import numpy as np
 import pytest
 from core_set import read_png
-from integration_rig import Events, start_app
+from integration_rig import Events, start_app, usual_switch_interval  # noqa: F401
 from test_calibration_calframes import SYNC, SYNC_BACK
 from test_calibration_integration import _write_test_fixture
 from test_core_arm_sim import push_ready
@@ -42,6 +42,8 @@ from flopshot.synth.cli import main as synth_main
 from flopshot.synth.objects.watch import WatchSettings
 from flopshot.synth.replay import ReplayScene, calibration_frames, replay_scene, watch_images
 from flopshot.teewatch.types import TeeWatchConfig, TeeZone
+
+pytestmark = pytest.mark.usefixtures("usual_switch_interval")
 
 CALFRAMES = "calframes 8"
 #: The limits of ``test_fixture_solver_study_arrangement_limits``.

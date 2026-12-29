@@ -12,6 +12,9 @@ from __future__ import annotations
 import ast
 import functools
 import re
+import subprocess
+import sys
+from collections.abc import Iterator
 from concurrent.futures import Future
 from pathlib import Path
 from typing import Any
@@ -148,13 +151,34 @@ def test_allowed_commands() -> None:
     assert rec.sent == ["stop"]
 
 
-@functools.cache
+#: The trees of the module texts, see ``_parsed``.
+_TREES: dict[str, ast.Module] = {}
+
+
 def _parsed(text: str) -> ast.Module:
     """The tree of a module text. The scans of this file read each module of the package
     more than one time (also at the collection, for the parameters): one parse for each
     text. No scan changes a tree. The key is the text, not the path: a test that writes a
     file again gets the tree of the new text."""
-    return ast.parse(text)
+    if text not in _TREES:
+        _TREES[text] = ast.parse(text)
+    return _TREES[text]
+
+
+def _forget_trees() -> None:
+    """Let the trees go. They have more than 1.5 million objects. While they exist, each full
+    garbage collection in the process examines them and stops all its threads for
+    approximately 1 s, also in the tests of other files with cameras in real time (issue #540).
+    The list of ``_walk`` contains its tree: without the list, a tree goes at once."""
+    for tree in _TREES.values():
+        vars(tree).pop("_walked", None)
+    _TREES.clear()
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _no_trees_after_the_module() -> Iterator[None]:
+    yield
+    _forget_trees()
 
 
 def _tree(path: Path) -> ast.Module:
@@ -1318,3 +1342,23 @@ def test_no_core_path_sends_an_arm_command_protocol_3(
     assert "ball present" not in sent
     assert not [c for c in sent if is_arm_command(c)]
     assert {c.split()[0] for c in sent} <= ALLOWED_COMMANDS
+
+
+# The parameters of the tests above made trees at the import. Keep this call at the end of the file.
+_forget_trees()
+
+
+def test_the_import_of_this_file_keeps_no_trees() -> None:
+    """Issue #540: other tests import this file, and the collection of all tests also does."""
+    code = (
+        "import ast, gc, test_core_safety\n"
+        "print(sum(isinstance(o, ast.AST) for o in gc.get_objects()))"
+    )
+    run = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=Path(__file__).parent,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert int(run.stdout) < 1000
