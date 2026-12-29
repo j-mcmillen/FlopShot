@@ -913,6 +913,8 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         rest_count_is_lower_limit=_rest_count_is_lower_limit(association, settings),
         rest_count_range=association.flashes_at_rest_range,
         rest_count_independent=association.flashes_at_rest_independent,
+        association=association,
+        flash_frames=flash_frames,
     )
     angles = reference(ball_fit, session_cal, settings, nominal=nominal)
     # Issue #231 (section 8.8): the rival assignments of the flash numbers, fitted as the
