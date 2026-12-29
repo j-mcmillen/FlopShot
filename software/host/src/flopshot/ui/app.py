@@ -377,7 +377,7 @@ def _run_window(options: AppOptions, qt_args: Sequence[str] | None, ask: AskConn
     assert isinstance(app, QApplication)
     app.setApplicationName("FlopShot capture")
     apply_dark_style(app)
-    store: Any = SimStore(settings_store()) if options.sim else settings_store()
+    store = settings_store()
     if not options.sim and options.port is None and options.tcp is None:
         connection = ask(stored_connection(store), options)
         if connection is None:
@@ -398,10 +398,11 @@ def _run_window(options: AppOptions, qt_args: Sequence[str] | None, ask: AskConn
     factory, cleanup = make_factory(options, store)
     proxy = AppProxy(factory)
     run = applog.current()
+    window_store: Any = SimStore(store) if options.sim else store
     window = MainWindow(
         proxy,
         Preferences.load(store),
-        store=store,
+        store=window_store,
         data_root=options.data_root,
         offer_open_sessions=options.offer_open_sessions,
         log_dir=None if run is None else run.log_dir,

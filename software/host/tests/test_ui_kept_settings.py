@@ -150,13 +150,21 @@ def test_the_window_of_a_simulated_session_gets_the_other_store(
         got.append(kw["store"])
         raise Done
 
-    monkeypatch.setattr(ui_app, "settings_store", lambda: new_store(tmp_path))
+    store = new_store(tmp_path)
+    monkeypatch.setattr(ui_app, "settings_store", lambda: store)
     monkeypatch.setattr(ui_app, "make_factory", lambda *a: (lambda *b: None, lambda: None))
     monkeypatch.setattr(ui_app, "MainWindow", window)
     options = ui_app.AppOptions(sim=sim, tcp=None if sim else "127.0.0.1:1")
     with pytest.raises(Done):
         ui_app._run_window(options, None, lambda *a: None)
-    assert isinstance(got[0], ui_app.SimStore) is sim
+    given = got[0]
+    assert isinstance(given, ui_app.SimStore) is sim and (sim or given is store)
+    # Only the tee settings and the arm time are apart: all other keys are those of the store.
+    for key in ("name", "clubs", tee.STORE_KEY, ARM_TIME_KEY):
+        given.setValue(key, "7")
+        apart = sim and key in (tee.STORE_KEY, ARM_TIME_KEY)
+        assert given.value(key) == "7" and store.value(key) == (None if apart else "7")
+        assert store.value(f"sim/{key}") == ("7" if apart else None)
 
 
 # ---------------------------------------------------------------- the windows
