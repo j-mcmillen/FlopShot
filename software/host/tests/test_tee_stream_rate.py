@@ -11,6 +11,7 @@ from typing import Any
 import cv2
 import numpy as np
 import pytest
+from core_rig import tee_problems
 from integration_rig import start_app
 from tee_scenes import ZONE, config, scene
 from test_camera_service_opencv import usb_device
@@ -122,7 +123,7 @@ def test_the_flashes_of_the_real_cameras_keep_the_status(tmp_path: Path) -> None
             assert status is not None
             states.add(status.state)
     assert "stale" not in states, states
-    assert not t.rig.of(out.FaultRaised)
+    assert not tee_problems(t.rig)
 
 
 # ====================================================================== the complete app
@@ -272,4 +273,4 @@ def _stream_session(tmp_path: Path, captures: dict[str, SceneCapture]) -> None:
         setup.close()
     assert set(states) == {"several"}, {s: states.count(s) for s in set(states)}
     assert not events.of(out.Message, pred=lambda e: "too slow" in e.text)
-    assert not events.of(out.FaultRaised)
+    assert not tee_problems(events)

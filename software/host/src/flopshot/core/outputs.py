@@ -10,6 +10,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from flopshot.cameras.interface import CameraId
 from flopshot.output.integration import OpenGolfSimShotOutcome
 from flopshot.output.sendstate import LinkState, RecordSend
 from flopshot.storage.model import Labels, MissedRecord, ShotRecord
@@ -129,6 +130,30 @@ class FaultCleared:
     """After ``AcknowledgeFault``: the fault window can close; the arm is possible again."""
 
     t_ns: int
+
+
+#: The cause of a ``TeeWatchProblem``: "flash_not_seen" (no strobe light in the watch frames),
+#: "no_frames" (the controller makes watch frames, but a camera gives none), "too_slow" (the
+#: detector is too slow to look at the watch frames).
+TeeProblemKind = Literal["flash_not_seen", "no_frames", "too_slow"]
+
+
+@dataclass(frozen=True, slots=True)
+class TeeWatchProblem:
+    """The health check of the tee watcher failed, and the app sent ``stop`` (issue #560). Once
+    for each problem of a watch run. It is not a fault of the strobe: no fault window and no
+    ``AcknowledgeFault``. The next ``Ready`` of the user arms again.
+
+    ``ArmState`` tells if the controller confirmed the stop ("stopped", then "idle").
+    ``TeeEvent.flash_ok`` is False and its ``reason`` tells the problem until that arm.
+    ``text``: the cause and what to do, for the user (also an error ``Message``).
+    ``camera``: the camera that gives no frames ("no_frames"), else None: no one camera.
+    """
+
+    t_ns: int
+    kind: TeeProblemKind
+    text: str
+    camera: CameraId | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -438,8 +463,8 @@ class TeeEvent:
     ``gate``: the ball gate of the controller (None: no gate, for example bench arm, gate off).
     ``watch``: the controller makes watch frames now (trigger mode).
     ``lit``: the watch frames have watch flashes.
-    ``flash_ok``: False when the core saw no strobe light in the lit watch frames (fault), None
-    when not judged.
+    ``flash_ok``: False after a problem of the health check (``TeeWatchProblem``; ``reason``
+    tells it) until the next arm, None when not judged.
     """
 
     t_ns: int
@@ -676,6 +701,7 @@ CoreEvent = (
     | SessionEnded
     | FaultRaised
     | FaultCleared
+    | TeeWatchProblem
     | ControllerSettings
     | SettingsApplied
     | SessionCountsEvent

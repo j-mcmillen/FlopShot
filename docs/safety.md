@@ -100,6 +100,8 @@ Firmware 0.5.0 and later can give watch flashes while it waits for a ball. A wat
 - The firmware gives a maximum of 10 watch flashes per second (rule R11). The strobe module enforces this limit itself. The settings cannot change it. The settings permit less than 10 watch flashes per second. The capture app uses 9.5 watch flashes per second.
 - Each watch flash is 40 microseconds or less. The hardware stops a flash after a maximum of 52 microseconds.
 - The watch flashes stop when the app finds the ball and opens the ball gate, during a shot and the lock-out, and at `stop` or `disarm`. They also stop at the end of the arm time.
+- The capture app examines the watch frames. If the cameras do not see the watch flashes, or if a camera gives no watch frames, the app sends `stop`. The strobe is off when the controller confirms the `stop`; if the link is lost, it can stay armed until the end of the arm time. This is a problem of the tee watcher, not a fault of the strobe: the app shows a message, but no fault window. Only a new push of the Ready key (R) arms the strobe again. Before you push it, examine the cameras, the zones and the strobe.
+- For a fault that the controller reports, the app shows the fault window. It does not arm the strobe until you close that window.
 - The watch flashes continue while the gate is closed. This can be all of the arm time: 600 seconds after the last arm or extension, and with automatic extensions up to `auto_limit_s` (3600 seconds as standard).
 - During the watch flashes, the lamp IR ON (D8) blinks at the rate of the watch flashes. At 10 flashes per second you can see each blink. A continuous light still shows a fault (section 2.1). Disconnect the USB-C power supply immediately.
 

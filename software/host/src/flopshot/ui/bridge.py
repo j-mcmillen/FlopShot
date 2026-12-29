@@ -123,6 +123,7 @@ class UiEvents(QObject):
     settings_applied = Signal(object)
     fault_raised = Signal(object)
     fault_cleared = Signal(object)
+    tee_watch_problem = Signal(object)
     session_ended = Signal(object)
     # Added after the names of the brief: the other output types, and the UI-side items.
     controller_restarted = Signal(object)
@@ -174,6 +175,7 @@ SIGNAL_FOR_TYPE: dict[str, str] = {
     "SettingsApplied": "settings_applied",
     "FaultRaised": "fault_raised",
     "FaultCleared": "fault_cleared",
+    "TeeWatchProblem": "tee_watch_problem",
     "SessionEnded": "session_ended",
     "ControllerRestarted": "controller_restarted",
     "ShotStarted": "shot_started",

@@ -81,7 +81,8 @@ def test_the_analysis_event_has_the_signal_of_the_shot_data() -> None:
 def test_outputs_go_to_their_signals_and_unknown_types_are_ignored() -> None:
     proxy, factory = started_proxy()
     got: list[tuple[str, Any]] = []
-    for name in ("link_status", "message", "fault_raised", "session_counts", "arm_state"):
+    names = ("link_status", "message", "fault_raised", "tee_watch_problem")
+    for name in (*names, "session_counts", "arm_state"):
         getattr(proxy.events, name).connect(lambda item, n=name: got.append((n, item)))
 
     @dataclass
@@ -93,6 +94,7 @@ def test_outputs_go_to_their_signals_and_unknown_types_are_ignored() -> None:
         SomethingNew(2),
         out.Message(3, "info", "core", "hello"),
         out.FaultRaised(4, "FAULT", False),
+        out.TeeWatchProblem(4, "no_frames", "No watch frames", "a"),
         fake.SessionCountsEvent(5, 1, 1, 1, 0, 1, 0),
         out.ArmState(6, False, "idle"),
     ]
@@ -103,6 +105,7 @@ def test_outputs_go_to_their_signals_and_unknown_types_are_ignored() -> None:
         "link_status",
         "message",
         "fault_raised",
+        "tee_watch_problem",
         "session_counts",
         "arm_state",
     ]

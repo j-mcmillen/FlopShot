@@ -13,7 +13,7 @@ from typing import Any
 
 import numpy as np
 import pytest
-from core_rig import Rig, S, reply
+from core_rig import Rig, S, reply, tee_problems
 from tee_fake import FakeTeeWatcher
 from test_tee_core import DELAY_S, PERIOD_US, ZONES, TeeRig, _armed_and_watching
 
@@ -256,7 +256,7 @@ def test_tee_watcher_off_while_armed_stops_the_arm(tmp_path: Path) -> None:
     assert not t.core.arm.armed  # the stop ack
     t.scene.remove()
     t.watch_frames(3.0, lit_ok=False)
-    assert not t.rig.of(out.FaultRaised)
+    assert not tee_problems(t.rig)
     assert "ball present" not in t.sent()
 
 
@@ -279,7 +279,7 @@ def test_missing_frame_0_gives_no_false_fault(tmp_path: Path) -> None:
     _frames(t, list(range(1, 90)))
     lits = [c[3] for c in t.w.feeds("a")]
     assert lits[:4] == [False, True, False, True]
-    assert not t.rig.of(out.FaultRaised)
+    assert not tee_problems(t.rig)
     assert t.tee_events()[-1].flash_ok is True
 
 
@@ -296,7 +296,7 @@ def test_a_delay_of_more_than_one_period_is_corrected(tmp_path: Path, delta: flo
     t.state(gate="closed", watch=True)
     t.scene.remove()
     _frames(t, list(range(0, 110)), delay_s=0.080)
-    assert not t.rig.of(out.FaultRaised)
+    assert not tee_problems(t.rig)
     assert any("corrected the index" in m for m in t.rig.messages("info"))
     lits = [c[3] for c in t.w.feeds("a")]
     assert lits[-4:] in ([True, False, True, False], [False, True, False, True])
@@ -312,8 +312,9 @@ def test_dark_strobe_still_faults_after_the_index_test(tmp_path: Path) -> None:
     t = _armed_and_watching(tmp_path)
     t.scene.remove()
     _frames(t, list(range(0, 100)), lit_ok=False)
-    faults = t.rig.of(out.FaultRaised)
+    faults = tee_problems(t.rig)
     assert len(faults) == 1 and FLASH_NOT_SEEN in faults[0].text
+    assert t.sent().count("stop") == 2  # the session start, and the problem
 
 
 def test_clock_drift_keeps_the_index(tmp_path: Path) -> None:
@@ -326,7 +327,7 @@ def test_clock_drift_keeps_the_index(tmp_path: Path) -> None:
     truth = {round(ts, 6): i % 2 == 0 for ts, i in frames}
     wrong = [c for c in feeds if truth.get(round(c[2], 6)) is not c[3]]
     assert wrong == []
-    assert not t.rig.of(out.FaultRaised)
+    assert not tee_problems(t.rig)
 
 
 # ====================================================================== A5, m1
@@ -344,8 +345,9 @@ def test_one_camera_without_judgement_does_not_disable_the_check(tmp_path: Path)
 
     t.w.feed = feed  # type: ignore[method-assign]
     t.watch_frames(5.0, lit_ok=False)
-    faults = t.rig.of(out.FaultRaised)
+    faults = tee_problems(t.rig)
     assert len(faults) == 1 and FLASH_NOT_SEEN in faults[0].text
+    assert t.sent().count("stop") == 2  # the session start, and the problem
 
 
 def test_a_rare_flash_seen_does_not_restart_the_check(tmp_path: Path) -> None:
@@ -364,7 +366,8 @@ def test_a_rare_flash_seen_does_not_restart_the_check(tmp_path: Path) -> None:
 
     t.w.feed = feed  # type: ignore[method-assign]
     t.watch_frames(5.0, lit_ok=False)
-    assert len(t.rig.of(out.FaultRaised)) == 1
+    assert len(tee_problems(t.rig)) == 1
+    assert t.sent().count("stop") == 2  # the session start, and the problem
 
 
 # ====================================================================== A6
@@ -834,5 +837,5 @@ def test_early_lit_views_without_judgement_give_no_fault(tmp_path: Path) -> None
 
     t.w.feed = feed  # type: ignore[method-assign]
     t.watch_frames(5.0)
-    assert not t.rig.of(out.FaultRaised)
+    assert not tee_problems(t.rig)
     assert t.tee_events()[-1].flash_ok is True
