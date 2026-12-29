@@ -10,7 +10,7 @@ This document is the result of phase 1 of issue #542: the analysis of the presen
 
 How the analysis was made:
 
-- The code of `software/host/src/flopshot/ui` and of the core, and the documents [capture app design](capture-app-design.md), [camera calibration](calibration.md) and [calibration fixture](calibration-fixture-spec.md), were read. Each cause in this document names a file and a line of `main` at the commit `f4946585`.
+- The code of `software/host/src/flopshot/ui` and of the core, and the documents [capture app design](capture-app-design.md), [camera calibration](calibration.md) and [calibration fixture](calibration-fixture-spec.md), were read. Each cause in this document names a file and a line of `main` at the commit `f4946585`. Pull request 549 came after this commit: the time for each pose of the camera calibration is now 8 s to 30 s (default 8 s, before 4 s to 30 s and 5 s), and each pose has two short flash sequences. The numbers for a pose in sections 4.4 and 5.1 are from before this change.
 - The app was run with the simulated controller and the offscreen Qt platform. The script `software/host/tools/ui_screenshots.py` made the screenshots in [`ui-redesign/present`](ui-redesign/present/README.md). All pictures are simulated pictures or drawings.
 - No hardware was used. The observations of the bench session of 29 December 2026 come from the owner (issues #541 and #542).
 - The numbers of clicks are counted from the code of the windows. A click on a menu title is 1 click, a click on a menu item is 1 click, and a selection in a list is 2 clicks.

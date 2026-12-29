@@ -2,7 +2,7 @@
 
 KiCad project for the FlopShot golf launch monitor's timing and strobe board.
 
-**This folder now holds revision O, a design (issue #313).** Rev O is made for hand assembly by a beginner (stencil, solder paste, hot plate, soldering iron; no assembly service), on two copper layers, 150 x 100 mm (second layout: emitters at the top edge), with four camera ports and two radar expansion ports; the radar circuit moved to daughterboards. **No rev O board exists and nobody has measured anything on it.** **Revision N is the revision on order** (JLCPCB, 6 December 2026) and the firmware targets it: its project is in `archive/rev-N/` and its order files stay in `fab/rev-N/`. The section "The board (rev O)" below is the rev O record; the sections after it are the record of the earlier revisions.
+**This folder now holds revision O, a design (issue #313).** Rev O is made for hand assembly by a beginner (stencil, solder paste, hot plate, soldering iron; no assembly service), on two copper layers, 150 x 100 mm (second layout: emitters at the top edge), with four camera ports and two radar expansion ports; the radar circuit moved to daughterboards. **No rev O board exists and nobody has measured anything on it.** **Revision N is the revision that the owner has** (ordered from JLCPCB on 6 December 2026, in use since 26 December 2026) and the firmware targets it: its project is in `archive/rev-N/` and its order files stay in `fab/rev-N/`. The section "The board (rev O)" below is the rev O record; the sections after it are the record of the earlier revisions.
 
 The controller is an ESP32-S3 development board (DevKitC-1 pin order) on two socket strips. The board takes its strobe power from a USB-C port with USB Power Delivery at 15 V and carries twelve JNJ 3838 emitters and a microphone trigger.
 
@@ -20,7 +20,7 @@ The controller is an ESP32-S3 development board (DevKitC-1 pin order) on two soc
 | `docs/timing-strobe-board-schematic.pdf` | The rev O schematic as a PDF. |
 | `docs/bom.csv` | Rev O parts list grouped by value and footprint, with the LCSC number. |
 | `fab/rev-O/` | Rev O: Gerber and drill files (bare board and front stencil), the kit parts list with LCSC numbers and prices, a placement aid. No assembly files. |
-| `fab/rev-N/` | **The revision on order.** What JLCPCB needed for rev N: Gerber and drill files, the assembly parts list and placement file, and the list of parts to fit by hand. |
+| `fab/rev-N/` | **The revision that the owner has.** What JLCPCB needed for rev N: Gerber and drill files, the assembly parts list and placement file, and the list of parts to fit by hand. |
 | `archive/rev-N/` | The rev N project as ordered, with its README, parts list, schematic PDF, pictures and generator scripts. |
 | `../docs/radar-expansion-header.md` | Rev O: definition of the two radar ports. |
 | `../docs/assembly-guide-rev-O.md` | Rev O: assembly guide for a beginner. |
@@ -92,7 +92,7 @@ Rev O keeps every function below. Rev O changes only the parts of the flash limi
 ## What was not checked
 
 - KiCad's Electrical Rules Checker was run in KiCad 10 on rev A, before the emitter footprint was assigned. It gave seven library warnings and no electrical errors. The warnings say that symbols differ from, or are missing in, the KiCad 10 libraries, because the symbols embedded here come from the KiCad 7 library. Do not update U2, U3 or U5 from the library without checking that the pins stay on their wires.
-- Nothing has been simulated or built. Component values are calculated, not measured.
+- Nothing has been simulated. A rev N board exists and operates since 26 December 2026; no rev O board exists. Component values are calculated, not measured.
 - The Electrical Rules Checker and the Design Rules Checker were run on rev K in KiCad 10.0.8 on 6 December 2026, on the owner's computer.
   - **Design rules (board):** no issues.
   - **Electrical rules (schematic):** one error and 24 warnings.
@@ -104,7 +104,7 @@ Rev O keeps every function below. Rev O changes only the parts of the flash limi
 
 ## The board (rev O)
 
-Rev O is a new design (issue #313). **Rev N is the revision on order; the firmware targets rev N. No rev O board exists, and no person has measured anything on the rev O design.** The rev N project is in `archive/rev-N/` and its order files stay in `fab/rev-N/`.
+Rev O is a new design (issue #313). **Rev N is the revision that the owner has; the firmware targets rev N. No rev O board exists, and no person has measured anything on the rev O design.** The rev N project is in `archive/rev-N/` and its order files stay in `fab/rev-N/`.
 
 ### Design decisions for rev O
 
@@ -372,7 +372,7 @@ The rev O figures are for a builder who already has the tools. A hot plate, a st
 - The checks were run by the build agent in KiCad 10.0.8, not by the owner.
 - Footprints not compared with a real part or its drawing: the electret capsule (pin spacing taken from LCSC's data, 1.9 mm; the footprint has 2.0 mm with 1.0 mm holes), the GCT USB4135 (KiCad's own footprint; GCT's drawing USB4135 revision A2 was read: all pads surface-mount, no pegs and no holes, CC pads 1.0 mm apart, in agreement with the footprint; the pad widths were not compared one by one), the 2 x 7 box header (KiCad's footprint; LCSC does not state that C132432 is a vertical shrouded header: its 8.8 mm height suggests it), the 3296W trimmer clone (BOCHEN, KiCad's Bourns footprint).
 - The bank capacitor C48935382: LCSC's data gives 16 mm in two fields and 20 mm in its description. In the second layout a 20 mm can shades the beam beyond 42.7 degrees off axis (16 mm: free to 50.0 degrees). CapXon KF102M025G160A (C89783, 10 x 16 mm) is an alternative.
-- The radar ports: no daughterboard exists. A K-LC7 board needs a 4-channel converter with a TDM frame of 128 BCLK periods or less (the ESP-IDF limit for the ESP32-S3); the candidates found are leadless. K-LC2 and K-LC7 at the same time are not proven (`../docs/radar-expansion-header.md`, section 8).
+- The radar ports: no daughterboard is built. The K-LC2 daughterboard is designed (`../radar-daughterboard-klc2/`). A K-LC7 board needs a 4-channel converter with a TDM frame of 128 BCLK periods or less (the ESP-IDF limit for the ESP32-S3); the candidates found are leadless. K-LC2 and K-LC7 at the same time are not proven (`../docs/radar-expansion-header.md`, section 8).
 - GPIO47 (RADAR 2 MCLK): Espressif's boards use GPIO48 or GPIO38 for the RGB LED. If a clone has its LED on GPIO47, the LED shows random colours while RADAR 2 runs. Not checked on the owner's board.
 - The hot plate profile in the assembly guide is a general profile. The emitters allow one reflow at 245 C for 10 s at most.
 - The microphone trigger thresholds with the electret capsule are calculated from its nominal sensitivity (-42 dB). Capsules vary by +/- 3 dB.
@@ -828,7 +828,7 @@ Calculated on 5 December 2026 with the method of OSRAM application note AN090 (I
 - **One flash, worst corner (2.9 A, brightest part):** 1.1 % of the retinal limit at 200 mm from the board, 2.2 % at 100 mm.
 - **Fastest burst the hardware allows:** 0.6 % of the retinal limit at 200 mm, 1.3 % at 100 mm.
 - **Fault: switch stuck on, or firmware that retriggers without end.** R2 and R3 hold the total emitter current near 0.3 A. Cornea: 15 W/m2 at 200 mm and 60 W/m2 at 100 mm, against a limit of 100 W/m2 for long exposure. The limit is reached at about 77 mm. Retina: about 5 % of the long-exposure limit with equal string currents; up to about 25 % at 100 mm if one string took all the current.
-- **Normal use:** less than 0.4 W/m2 at the cornea at 100 mm.
+- **Normal use:** less than 0.4 W/m2 at the cornea at 100 mm (shots only). `docs/safety.md` (repository root), sections 2.3 to 2.6, gives the results with the watch flashes, the calibration flashes and shots of 32 flashes.
 - **Result:** the same as for rev G and rev H. One flash is set by one emitter, which has not changed, and the fault case is set by R2 and R3, not by the number of emitters. The enclosure must keep faces at least 100 mm from the emitters; inside 77 mm the fault case passes the limit. R2 and R3 are the parts that make the fault case safe: do not lower their value.
 - **Limits of this result:** it is a calculation from one data sheet. The apparent source size and the output above 1 A are not in the data sheet. No measurement was made.
 
@@ -991,6 +991,8 @@ The controller board came with its pin headers fitted.
 - The silkscreen was checked by script and in rendered pictures only. How fine detail prints (the ball's dimples and the club face grooves on the small front artwork) depends on the board maker.
 
 ## Open items before ordering
+
+This list is the record of the time before the order of rev N (6 December 2026). Status on 29 December 2026: a rev N board exists and operates. The firmware for the radar converter (item 9) is written (`software/firmware/main/radar.c`). TP17 (item 3) is not on rev N: for a bench supply, solder a wire to the right pad of R2. Measured camera times (item 2) are in issue #502. The radiation (item 12) is not measured.
 
 1. **Emitter orientation at assembly.** Settled on paper on 6 December 2026; not confirmed on a real part. JNJ's data sheet names pad 3 as the cathode, and three of its drawings agree on which side that is: the top view shows a narrow strip through the lens, off-centre, on the pad 3 side; the pad view puts pad 3 on the same side; and the tape drawing shows the strip on the side marked "-", away from the sprocket holes. So the strip under the lens marks the cathode side. JLCPCB's own footprint for C19185848 agrees: pins 1 and 2 anode, pin 3 cathode, a "+" mark beside pad 1. On this board, read with IR STROBE at the bottom, the cathode land is the upper one, with a silkscreen bar above it. **Placement file:** JLCPCB draws this part a quarter turn from the footprint used here (their pads run left to right, these run top to bottom). The placement file gave the emitters a rotation of 0, which would have put them crosswise; it now gives 90. In JLCPCB's placement preview, all twelve must show pad 3 at the top beside the bar and the "+" mark toward the bottom edge; if the "+" is at the top, the rotation must be 270. **On the first board, before any power:** do the polarity check in `hardware/docs/hardware-design.md` section 9 (ohmmeter first, then 5.0 V, current limited, between the VBANK and SW pads; the emitters must glow in a phone camera; all turned shows as about 0 V in current limit, one turned as about 2.6 V with one bright emitter; the IR ON lamp lights during this check, which shows that the supply is on the right pads). That check has not been tried. A part turned half a turn is a short across its footprint, not a reverse-biased diode: its two anode pads are joined inside and bridge the anode lands to the cathode land. Turned emitters stay dark and the string then passes up to about 5 A through its 3 ohm resistor at each flash. `fab/rev-N/assembly-notes.txt` asks the assembler to confirm the polarity.
 2. **Camera trigger and strobe.** The camera's datasheet (read on 6 December 2026) settles both: the trigger is an optocoupler LED for 3.3 V to 5 V, rising edge, and rev L drives it directly; the strobe is an optocoupler switch to ground, and rev L reads it through a pull-up, low while the shutter is open. Not measured: whether about 9 mA triggers the camera, the delay from trigger to exposure, and the gap between exposures. The board can measure the two times at first power.

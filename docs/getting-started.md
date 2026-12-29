@@ -8,9 +8,9 @@ The text obeys the writing rules of ASD-STE100, Simplified Technical English.
 An STE checker tool did not examine the text.
 [The glossary](glossary.md) gives the technical names.
 
-**Nobody did this full sequence.** At 24 December 2026 no timing and strobe board (the board) of revision N exists: the first boards are on order ([hardware status](../hardware/README.md#status)). No person operated the capture app with the board ([capture app design, section 2](../software/docs/capture-app-design.md#2-status)). [What works today](what-works-today.md) gives the status of each function.
+**Nobody did this full sequence.** The owner did some of the steps with a first timing and strobe board (the board) of revision N, from 26 to 29 December 2026 (issues #37, #541 and #546). [What works today](what-works-today.md) gives the status of each function.
 
-This page is for revision N of the board, the controller firmware 0.6.1 and enclosure version 1 (camera bar revision 3 with tower revision 2).
+This page is for revision N of the board, the controller firmware 0.13.0 and enclosure version 1 (camera bar revision 3 with tower revision 2).
 
 **Note:** revision O is a different design, for assembly by hand. It has its own [assembly guide](../hardware/docs/assembly-guide-rev-O.md). Do not use this page for revision O.
 
@@ -22,7 +22,7 @@ How to read the steps:
 
 You must be able to solder through-hole parts and to use a multimeter. You must also have a laboratory power supply and a logic analyser ([instruments](../hardware/docs/hardware-design.md#61-instruments)).
 
-The analysis was examined only on synthetic images, not on real shots ([README, status](../README.md#status)). Thus do not expect correct shot data from the first shots.
+The accuracy of the analysis was examined only on synthetic images, and the first real shots gave no ball speed (issue #562). Thus do not expect correct shot data from the first shots.
 
 ## 2. Safety
 
@@ -54,7 +54,7 @@ Order the board with the surface-mount parts installed. Use the files of `hardwa
 - Examine the placement preview ([section 8.3](../hardware/docs/hardware-design.md#83-placement-preview)).
 
 **Result:** the assembler accepts the order with all 169 parts, and each part of the table in section 8.3 is correct in the preview.\
-**Status:** the owner ordered revision N on 6 December 2026 with the Economic service. All the parts of the table in section 8.3 were correct in the preview ([hardware design, section 11](../hardware/docs/hardware-design.md#11-items-that-are-open)). An assembled board: **not measured**.
+**Status:** the owner ordered revision N on 6 December 2026 with the Economic service. All the parts of the table in section 8.3 were correct in the preview ([hardware design, section 11](../hardware/docs/hardware-design.md#11-items-that-are-open)). An assembled board operates since 26 December 2026 (issue #37).
 
 ### 3.3 Order the parts that you install on the board
 
@@ -100,7 +100,7 @@ Print the calibration target in white and black filament ([calibration target, p
 Print the calibration fixture ([calibration fixture, print](../hardware/calibration-fixture/README.md#print)). It needs a print bed of 220 mm x 220 mm or larger. The spirit level is not selected: measure yours and set the pocket in the script before you print ([spirit level pocket](../hardware/calibration-fixture/README.md#spirit-level-pocket)).
 
 **Result:** the bottom face is flat, and the notch and the blade are in their tolerances.\
-**Status:** **not measured** ([calibration fixture, status](../hardware/calibration-fixture/README.md#status)).
+**Status:** the owner has a printed fixture (28 December 2026, issue #527). Its dimensions: **not measured**.
 
 ### 4.6 Optional: print the ball marking jig
 
@@ -125,7 +125,7 @@ Do the resistance checks ([hardware design, section 9.1](../hardware/docs/hardwa
 Do the check with a laboratory power supply at 5.0 V and 50 mA ([hardware design, section 9.2](../hardware/docs/hardware-design.md#92-polarity-check-of-the-emitters), steps 1 to 8). Look at the emitters only through the camera of a telephone.
 
 **Result:** all twelve emitters give an equal dim light, and the lamp IR ON gives a red light. If not, do not connect the USB-C power supply.\
-**Status:** **not measured**.
+**Status:** **not measured**: the owner did not do this check on the first board (issue #37).
 
 ### 5.3 Solder the connectors
 
@@ -148,28 +148,28 @@ Each cable has four wires, from J4 (camera A) or J5 (camera B) to the two header
 A cable of 300 mm fits the enclosure ([enclosure, connections](../hardware/enclosure/README.md#connections)). The repository gives no procedure to make the cable, and it does not give the type of the connector on the camera. [The system bill of materials, section 4](system-bom.md#4-cables-and-power) gives the plug for the board.
 
 **Result:** a multimeter shows a connection from each pin to its correct pin, and no connection between two pins.\
-**Status:** **not measured**.
+**Status:** the two cables of the owner operate at J4 and J5 (27 December 2026, issue #37).
 
 ### 5.5 Apply power for the first time
 
 Use the laboratory power supply, without the controller board and without the side radar ([hardware design, section 10.1](../hardware/docs/hardware-design.md#101-first-power-from-a-laboratory-power-supply)). Put a cover on the emitters.
 
 **Result:** TP1 is almost equal to the supply voltage. D3 ("15V OK") comes on above approximately 13 V. The lamp IR ON stays dark. TP18 is between 4.8 V and 5.2 V.\
-**Status:** **not measured**.
+**Status:** **not measured**: the owner did not do this step. The first power of the first board was from the USB-C power supply (issue #37).
 
 ### 5.6 Connect the USB-C power supply for the first time
 
 Do [hardware design, section 10.2](../hardware/docs/hardware-design.md#102-first-connection-of-the-usb-c-power-supply). The power supply must have USB Power Delivery and a 15 V output.
 
 **Result:** the +15V supply and TP1 are between 13.5 V and 15.5 V. A value of approximately 6 V at TP1 shows that the emitters are on: disconnect the power supply immediately.\
-**Status:** **not measured**. The request for 15 V (U10 with R7) was also not tested.
+**Status:** done on 26 December 2026: the bank voltage was 14.6 V (issue #37). Thus the request for 15 V operates with the power supply of the owner.
 
 ### 5.7 Install the side radar
 
 Do this only if TP18 was correct in step 5.5. The side radar is sensitive to static electricity: use a wrist strap and a grounded soldering iron. Follow "To install the radar module A1" in [hardware design, section 9.2](../hardware/docs/hardware-design.md#92-polarity-check-of-the-emitters). First make sure that the laws of your country let you operate a 24 GHz module ([safety, section 5](safety.md#5-radio)).
 
 **Result:** the cover of the module is against the board, and its pin row is adjacent to the amplifier.\
-**Status:** **not measured**.
+**Status:** the side radar of the first board operates: it showed the movement of a hand on 26 December 2026 (issue #37).
 
 ## 6. Write the firmware
 
@@ -179,13 +179,13 @@ Do steps 6.1 to 6.3 with the controller board alone on the table, not on the boa
 
 ### 6.1 Get the firmware file
 
-You need the merged file `flopshot-firmware-0.6.1-esp32s3.bin`. The repository has no release of the firmware at 24 December 2026. Thus use one of these two methods:
+You need the merged file `flopshot-firmware-0.13.0-esp32s3.bin`. The repository has no release of the firmware at 29 December 2026. Thus use one of these two methods:
 
 - Download the artifact of a run of the workflow "Controller firmware" on `main`. You must be signed in to GitHub, and GitHub keeps an artifact for 30 days ([firmware, builds from CI](../software/firmware/README.md#builds-from-ci)).
 - If there is no artifact, build the file with ESP-IDF 5.5 ([firmware, build](../software/firmware/README.md#build)). This needs the command line.
 
 **Result:** the SHA-256 of a downloaded file agrees with its `.sha256` file.\
-**Status:** the CI build of version 0.6.1 has no errors ([firmware, status](../software/firmware/README.md#status)). This is not a test of the hardware.
+**Status:** version 0.13.0 operates on the board of the owner (28 and 29 December 2026, issues #527 and #546).
 
 ### 6.2 Load the firmware into the controller board
 
@@ -194,28 +194,28 @@ Connect the USB port of the ESP32-S3, not the UART port. Then use one of these t
 - The web page esptool-js, in Chrome or Edge ([load the firmware without ESP-IDF](../software/firmware/README.md#load-the-firmware-without-esp-idf)). You do not need the capture app.
 - The command `flopshot-firmware-update` ([load the firmware from the capture app](../software/firmware/README.md#load-the-firmware-from-the-capture-app)). It examines the file and the result, but you must do step 7.1 first. If the command refuses a new controller board, put the chip in the ROM download mode ([recovery](../software/host/README.md#recovery)).
 
-**Result:** the command `info` in the console shows the version 0.6.1, an ESP32-S3, 16 MB of flash and 8 MB of PSRAM.\
-**Status:** version 0.6.0 was loaded with `flopshot-firmware-update` on the controller board alone on 12 December 2026 ([first run on hardware](../software/firmware/README.md#first-run-on-hardware)). Version 0.6.1 on hardware: **not measured**. The web page with a FlopShot file: **not measured**.
+**Result:** the command `info` in the console shows the version 0.13.0, an ESP32-S3, 16 MB of flash and 8 MB of PSRAM.\
+**Status:** version 0.6.0 was loaded with `flopshot-firmware-update` on the controller board alone on 12 December 2026 ([first run on hardware](../software/firmware/README.md#first-run-on-hardware)). Version 0.9.0 was loaded with the same command on 26 December 2026, with the controller board on the board (issue #37). The web page with a FlopShot file: **not measured**.
 
 **CAUTION: WHEN THE CONTROLLER BOARD IS ON THE BOARD, INSTALL THE SHUNT ON J10 PINS 1-2 (SAFE) BEFORE EACH FIRMWARE UPDATE.** The [firmware README](../software/firmware/README.md#load-the-firmware-from-the-capture-app) gives the reason.
 
 ### 6.3 Examine the controller board alone
 
 1. Do the [self test](../software/firmware/README.md#self-test) with a jumper wire from GPIO8 to GPIO12.
-2. Measure the 5V pin from each USB socket ([hardware design, section 10.3](../hardware/docs/hardware-design.md#103-controller-board-and-flash-limiter), step 1).
+2. Measure the 5V pin from each USB socket ([hardware design, section 10.3](../hardware/docs/hardware-design.md#103-controller-board-and-flash-limiter), step 1). If the pin has no 5 V, the solder link IN-OUT of the controller board is possibly open. This was the condition of the controller board of the owner: the microphone trigger cannot operate without this supply (issue #37).
 3. Compare the pin labels with the pin sequence of the ESP32-S3-DevKitC-1 ([specifications, section 3.7](../hardware/docs/specifications.md#37-controller-pins)).
 
 Remove the jumper wire after the self test. The [bench procedure with nothing attached](../software/firmware/README.md#bench-procedure-with-nothing-attached) is an optional test of the full shot sequence.
 
 **Result:** each pulse of the self test agrees with the command within 1 us, and the 5V pin is between 4.5 V and 5.0 V.\
-**Status:** **not measured**.
+**Status:** the owner measured the 5V pin on 26 December 2026. It gave no 5 V until the solder link was closed (issue #37). The self test: **not measured**.
 
 ### 6.4 Install the controller board
 
 Disconnect all power. Install the controller board in J2 and J3, with its USB sockets at the right edge ([hardware design, section 10.3](../hardware/docs/hardware-design.md#103-controller-board-and-flash-limiter), steps 3 to 5). Then connect only its USB cable. Do not connect the USB-C power supply.
 
-**Result:** the console answers `info`, and TP1 is less than 1 V. In this condition the strobe cannot flash.\
-**Status:** **not measured**.
+**Result:** the console answers `info`, and TP1 is less than 1 V. In this condition the strobe cannot flash. If the console does not answer, push the RESET button: the controller board can start in the ROM download mode after a new connection.\
+**Status:** the controller board of the owner operates on the board since 26 December 2026. It started in the ROM download mode three times. The RESET button or a new connection corrected this (issue #37).
 
 ### 6.5 Examine the flash limiter with a logic analyser
 
@@ -224,14 +224,14 @@ Do [hardware design, section 10.3](../hardware/docs/hardware-design.md#103-contr
 Step 9 of the procedure needs the radio of the controller. The firmware does not start the radio, and the repository gives no method to do this step.
 
 **Result:** TP11 is 2.3 V or more. With `hold`, the pulse at TP10 is between 44 and 55 microseconds. The time before a new pulse is between 282 and 350 microseconds. At the end the shunt is on J10 pins 1-2 (SAFE) again.\
-**Status:** **not measured**.
+**Status:** **not measured**: the owner did not do this step on the first board (issue #37). This is not a permission to skip it.
 
 ### 6.6 Give the first flashes
 
 Do this step only if step 6.5 was correct. Do [hardware design, section 10.4](../hardware/docs/hardware-design.md#104-first-flashes) with the cover on the emitters: first with the laboratory power supply, then with the USB-C power supply. The command `flashtest` gives one flash and measures the bank voltage before and after it. Arm the strobe before each `flashtest`: without an arm, the firmware refuses the command. Use `arm bench` when the bank voltage is less than 13.0 V. Use `arm` when it is from 13.0 V to 15.8 V. The arm ends after 30 s if you give no time.
 
 **Result:** at 15 V the bank voltage decreases by 0.2 V to 0.55 V. The lamp IR ON stays dark between the flashes. At the end the shunt is on J10 pins 1-2 (SAFE) again.\
-**Status:** **not measured**.
+**Status:** 26 December 2026, with the USB-C power supply: a flash of 40 us decreased the bank voltage by 285 mV, and twelve of twelve emitters gave light (issue #37). The laboratory power supply was not used.
 
 If a check of step 6.5 or 6.6 is not correct, stop. Do not continue to section 7 with this board.
 
@@ -279,21 +279,21 @@ Do the command `uv run flopshot --sim` and start a session ([run the app](../sof
 Find the port in the Windows Device Manager. Do the command `uv run flopshot-link-check --port COM5` with the name of your port ([link check](../software/host/README.md#link-check-controller-board-on-the-desk)). The command does not arm the strobe.
 
 **Result:** the summary shows the `hello` record with the version of the firmware, the answers to the `clock` requests and a complete dump. The open of the port does not reset the controller.\
-**Status:** done on 12 December 2026 with the controller board alone and firmware 0.6.0 ([first run on hardware](../software/firmware/README.md#first-run-on-hardware)). With the board attached: **not measured**.
+**Status:** done on 12 December 2026 with the controller board alone and firmware 0.6.0 ([first run on hardware](../software/firmware/README.md#first-run-on-hardware)). With the board attached: done on 26 December 2026 with firmware 0.9.0 (issue #37).
 
 ### 7.4 Examine the cameras
 
-1. Connect the two cameras to two different USB host controllers of the computer ([calibration, section 5.2](../software/docs/calibration.md#52-camera-mode)).
+1. Connect the two cameras to two different USB host controllers of the computer ([calibration, section 5.2](../software/docs/calibration.md#52-camera-mode-of-the-capture-command)).
 2. Do the command `uv run flopshot-camera-probe --list`. Write down the identification of each camera: its USB serial number, or its device path.
 3. Find which one is camera A: disconnect one camera and do the command again.
 4. If the VID:PID of your cameras is not in the table of [camera models](../software/host/README.md#camera-models), do the full [camera probe](../software/host/README.md#camera-probe-issue-26). It gives the stream flag that the app needs.
 
 The app uses the cameras in stream mode with MJPG, 1280 x 800 pixels: a frame each 8 ms from each camera. Close the other programs that use much of the processor while you use the app.
 
-A camera without a serial number has the identity of its USB port. Do not move it to a different port.
+A camera without a serial number has the identity of its USB port. Do not move it to a different port. Do not connect the controller board to the USB port adjacent to a camera: one camera of the owner then disconnected again and again (issue #37).
 
 **Result:** the list shows two cameras, and you know which one is camera A.\
-**Status:** the owner's two cameras (0C45:636D) gave images on 11 December 2026 ([camera models](../software/host/README.md#camera-models)). The camera model 32E4:9281: **not measured**. The trigger mode with a trigger signal: **not measured**.
+**Status:** the owner's two cameras (0C45:636D) gave images on 11 December 2026 ([camera models](../software/host/README.md#camera-models)). The camera model 32E4:9281: **not measured**. The trigger mode with a trigger signal: 27 December 2026, the picture came approximately 9.1 ms after the trigger (issue #502).
 
 ### 7.5 Operate the app with the unit
 
@@ -305,7 +305,7 @@ A camera without a serial number has the identity of its USB port. Do not move i
 With the 850 nm filters, the image is dark in room light. Use an 850 nm lamp to see an image. For the focus, the app can use the light of the strobe (step 8.2).
 
 **Result:** the top bar shows the controller with its firmware version and the two cameras. The two images are upright. The corners of the images are not darker with the cap. The arm state is "NOT ARMED".\
-**Status:** **not measured** ([capture app, status](../software/host/README.md#flopshot-capture-app)).
+**Status:** the owner used the app with the board and the two cameras on 29 December 2026 (issue #546). The check of the filter cap: **not measured**.
 
 ## 8. Calibrate the cameras
 
@@ -323,7 +323,7 @@ The strobe of the unit gives the light. A lamp is not necessary. The strobe will
 3. Set the tee zones and switch the tee watcher on, with its watch flashes ([step 10.5](#105-set-the-tee-zones)). There is no ball on the tee. The position of the zones is not important for this calibration.
 
 **Result:** the app shows the controller and the two cameras as connected.\
-**Status:** the light of the strobe on the calibration target: **not measured**. The cameras found the calibration target of the owner with the filters and an infrared lamp on 12 December 2026 ([calibration target, status](../hardware/calibration-target/README.md#status)).
+**Status:** the app found the calibration target in the light of the strobe on 29 December 2026 (issue #541). The cameras found the calibration target of the owner with the filters and an infrared lamp on 12 December 2026 ([calibration target, status](../hardware/calibration-target/README.md#status)).
 
 ### 8.2 Set the focus and lock it
 
@@ -336,14 +336,14 @@ Do this step one time, or when a picture is not sharp. A new focus makes each ea
 5. Push "The focus is set: take the pictures", and continue with step 8.3.
 
 **Result:** the number stays at its best value after you lock the lens.\
-**Status:** this step of the app with real cameras: **not measured**. The owner set the focus of the two lenses with the bench tool `focus_gui.py` ([bench tool](../software/tools/bench/README.md#focus_guipy-set-the-focus)), the filters and an infrared lamp on 12 December 2026. The focus with the printed filter cap: **not measured**.
+**Status:** the owner did this step of the app on 29 December 2026, with the filters and the light of the strobe (issue #541). Before, the owner set the focus of the two lenses with the bench tool `focus_gui.py` ([bench tool](../software/tools/bench/README.md#focus_guipy-set-the-focus)), the filters and an infrared lamp on 12 December 2026. The focus with the printed filter cap: **not measured**.
 
 ### 8.3 Do the camera calibration
 
 1. Open the menu "Tools", "Calibration...", tab "Camera calibration". Select the file `hardware/calibration-target/board.json` in the field "Board". Measure some squares and some markers, and give their sizes.
 2. Set "Optics" to "Final", and select "IR filters installed" and "Focus locked", if this is correct.
 3. Push R in the main window to arm the strobe. Then push "Start" in the calibration window, take the calibration target at its edges and go to the unit. You have 10 s.
-4. Obey the large word on the display. HOLD STILL: do not move the calibration target; the strobe flashes one time. MOVE: go to the next position. Do not push a key. The display shows the two pictures, GOOD or NOT USED, the count, and what is missing.
+4. Obey the large word on the display. HOLD STILL: do not move the calibration target; the strobe gives two short groups of flashes. MOVE: go to the next position. Do not push a key. The display shows the two pictures, GOOD or NOT USED, the count, and what is missing.
 5. The app stops when it has sufficient pictures (20 with the two cameras or more; approximately 2 to 3 minutes), and calculates.
 6. If the display shows PAUSED (for example at the end of the arm time), push R, then "Continue with these pictures".
 7. Push Esc to disarm the strobe.
@@ -353,7 +353,7 @@ Do this step one time, or when a picture is not sharp. A new focus makes each ea
 The tool compares the distance between the cameras with 250 mm. It gives a warning above 1 % and refuses above 2 % ([section 6.1](../software/docs/calibration.md#61-limits)). The unit of the owner had 245.4 mm, which is 1.8 % less. Thus a warning is possible with a correct unit. First examine the measured square size if you get this result.
 
 **Result:** the status is `ok` or `warning`, not `refused`. The tab "Camera calibration" of the app (menu "Tools", "Calibration...") shows the calibration as the active one.\
-**Status:** the owner's cameras were calibrated on 12 December 2026 with a different, rough script on camera bar revision 2 ([enclosure, measured arrangement](../hardware/enclosure/README.md#measured-arrangement)). The procedure of the app with the strobe, and camera bar revision 3: **not measured**.
+**Status:** the owner's cameras were calibrated on 12 December 2026 with a different, rough script on camera bar revision 2 ([enclosure, measured arrangement](../hardware/enclosure/README.md#measured-arrangement)). The owner did the procedure of the app with the strobe two times on 29 December 2026, and the app refused the two results (issue #541). Pull request #549 then changed how the app takes the pictures. This change with a person at the unit, and camera bar revision 3: **not measured**.
 
 ### 8.4 Assemble and measure the calibration fixture
 
@@ -362,7 +362,7 @@ You need the calibration fixture for the session calibration. Install four golf 
 Without a measurement you can select `hardware/calibration-fixture/fixture-definition-design.json`. The app then gives the warning `fixture_not_measured` and does not correct the scale.
 
 **Result:** the tool gives an RMS below approximately 0.06 mm, and the tab "Session calibration" shows your `fixture_id` with "measured positions".\
-**Status:** **not measured** ([calibration fixture, status](../hardware/calibration-fixture/README.md#status)).
+**Status:** the fixture of the owner has its four golf balls (28 December 2026, issue #527). The measurement of the fixture: **not measured**.
 
 ## 9. Connect OpenGolfSim
 
@@ -381,7 +381,7 @@ A test shot is a real shot for OpenGolfSim: use the practice range, not a round 
 
 Start the app and a session. Select "OpenGolfSim..." in the menu "Connection", push Connect, then push "Send test shot" ([OpenGolfSim in the app](../software/host/README.md#opengolfsim-in-the-app)). The output is off at each start of the app: push Connect each time. The output operates only in a session in OpenGolfSim mode: select this mode in the start-session window, or in the menu "Session", "Mode", before you push Connect.
 
-Keep "Send estimated values" on. Without it, OpenGolfSim gets no live shot at this time, because the live values are estimated (step 10.9).
+Keep "Send estimated values" on. Without it, OpenGolfSim does not get a shot with an estimated ball speed or an estimated launch angle (step 10.9).
 
 **Result:** the tab shows CONNECTED, then "Test shot sent".\
 **Status:** the tab with OpenGolfSim Desktop: **not measured**.
@@ -415,7 +415,7 @@ Put the unit on the ground, 0.5 m to 0.7 m from the ball, with its front to the 
 5. Open the practice range of OpenGolfSim. Use a session in OpenGolfSim mode and push Connect as in step 9.2: the output is off at each start of the app.
 
 **Result:** the lamp IR ON is dark, D3 is on, and the arm state is "NOT ARMED". The tab "OpenGolfSim" shows CONNECTED.\
-**Status:** **not measured**.
+**Status:** the owner operated the strobe from the app on 29 December 2026 (issue #546). The connection to OpenGolfSim in this step: **not measured**.
 
 ### 10.4 Examine the camera trigger and the shutter signal
 
@@ -450,11 +450,11 @@ Switch the tee watch on and arm the strobe with R, then push "Run session calibr
 Push Esc. Remove the fixture and put the tee back. The ball gate stays closed. When you arm again (step 10.7), the watch flashes show the app that the fixture is gone, and the calibration state ends by itself. This is only possible if the app saw the fixture in the watch flashes before: after the result, wait 3 seconds before you push Esc. If the state does not end, push Esc, make sure that the fixture is off the mat, and push "Leave calibration state".
 
 **Result:** the status is `ok` or `warning`, and the distance is between 0.5 m and 0.7 m. After the next arm without the fixture, the calibration state ends in some seconds.\
-**Status:** **not measured**.
+**Status:** the records of the app of 29 December 2026 have a session calibration (issue #533). The issue does not give its numbers. The automatic end of the calibration state: **not measured**.
 
 ### 10.7 Hit the ball
 
-The radar detection of firmware 0.6.1 is a placeholder and does not find a club. Thus the microphone must start the shot, and the images show the ball only.
+The radar of firmware 0.11.0 and later finds the club. But with the default settings, the flashes of a shot that the radar starts come before the impact (issue #546). Thus the microphone must start the first shots, and the images show the ball only.
 
 1. Set `radar_enable` to 0 in the tab "Controller" of the settings window. With the default value 1, a radar signal can also start a shot. The firmware does not keep its settings after a restart ([settings](../software/firmware/README.md#settings)). Examine the value again after each restart of the controller.
 2. For the first shot, put the ball on the tee before you arm. Then your hands and your head are not near the emitters during the watch flashes ([safety, section 2.3](safety.md#23-watch-flashes)).
@@ -463,7 +463,7 @@ The radar detection of firmware 0.6.1 is a placeholder and does not find a club.
 5. Hit the ball. If the impact gives no shot, do step 10.8.
 
 **Result:** the verdict bar shows PASS, each camera shows an image of the ball after the impact, and the shot data row shows values. OpenGolfSim plays the shot.\
-**Status:** **not measured**. The analysis was not examined on a real shot ([README, status](../README.md#status)).
+**Status:** done in part on 29 December 2026: the app recorded 22 real shots that the radar started (issue #546). The analysis gave no ball speed (issue #562). A real shot in OpenGolfSim: **not measured**.
 
 ### 10.8 Adjust the trigger
 
@@ -479,14 +479,14 @@ Do this step if an impact gives no shot, or if a different sound starts a shot. 
 The repository gives no procedure and no start position for RV1. It does not tell if the adjustment needs power.
 
 **Result:** each impact gives one shot, and the usual sounds of the room give none.\
-**Status:** **not measured**.
+**Status:** **not measured**. On the first board, with RV1 at its most sensitive end and no shunt on J9, 5 claps gave 8 microphone events (26 December 2026, issue #37).
 
 ### 10.9 Read the result with care
 
-The live analysis does not use your camera calibration or your session calibration at this time. It uses the lens of the unit of the owner and one camera. Thus the values are "estimated", and the horizontal launch angle goes to OpenGolfSim as 0 ([live analysis](../software/host/README.md#live-analysis-issue-90)). To use your calibrations, end the session and do the command `uv run flopshot-analyse <session folder>` ([analysis of a recorded session](../software/host/README.md#analysis-of-a-recorded-session-flopshot-analyse)).
+The live analysis uses your camera calibration and the newest session calibration before the shot. Without a camera calibration that applies, it uses the lens of the unit of the owner and one camera: the values are "estimated". Without one of the two calibrations there is no horizontal launch angle, and OpenGolfSim gets 0 ([live analysis](../software/host/README.md#live-analysis-issue-90)). To do the analysis again, end the session and do the command `uv run flopshot-analyse <session folder>` ([analysis of a recorded session](../software/host/README.md#analysis-of-a-recorded-session-flopshot-analyse)).
 
 **Result:** the shot browser shows the new result of each record.\
-**Status:** examined only on synthetic images. With real shots: **not measured**.
+**Status:** examined on synthetic images. The real shots of 29 December 2026 gave no ball speed (issue #562).
 
 ### 10.10 Stop
 

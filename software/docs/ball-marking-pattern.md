@@ -43,7 +43,7 @@ Related documents:
 
 ## 2. The recommendation in short
 
-**Recommended pattern (provisional, for the decision of the owner): `a1`, the 24 dots of the ball marking jig as they are.** 18 dots of 3.5 mm and 6 dots of 5.5 mm, at the positions of `hardware/ball-marking-jig/dot-pattern-a1.json` (the dot table of the jig README; a copy is in `flopshot/synth/objects/dot-pattern-a1.json`). The user puts it on the ball with the jig of #261 (a design that nobody printed at this time) and a marker. No change of the jig design is necessary. The ink strength (black or a dark grey) is not a part of the recommended pattern: it is an open item for #134 (section 10).
+**Recommended pattern (provisional, for the decision of the owner): `a1`, the 24 dots of the ball marking jig as they are.** 18 dots of 3.5 mm and 6 dots of 5.5 mm, at the positions of `hardware/ball-marking-jig/dot-pattern-a1.json` (the dot table of the jig README; a copy is in `flopshot/synth/objects/dot-pattern-a1.json`). The user puts it on the ball with the jig of #261 (the owner printed the two halves; no marked ball is recorded) and a marker. No change of the jig design is necessary. The ink strength (black or a dark grey) is not a part of the recommended pattern: it is an open item for #134 (section 10).
 
 **Why `a1`.** The accuracy of `a1` and of the best line pattern `lines-3-wide` is equal inside the noise of the study (the table "Dots against lines" below). The reasons for `a1` are the differences that are not noise:
 
@@ -56,7 +56,7 @@ Related documents:
 
 - The run `realistic` (seed 102, 24 balls of all clubs, 96 rows: 2 cameras × 2 distances for each ball; the 4 rows of a ball are not independent, section 4.2).
 - A circle of the ball image with a Gaussian error of 0.25 px for each flash (the value of the design of the detector). **The analysis detector of the study (1.6.1) found only 25 % / 29 % of the flight images of a black `a1` ball (section 9). Detector 1.7.0 (pull request #297, issue #295) finds 100 % / 100 %, with a centre error of 0.066 px / 0.049 px (median, section 9.5).** When the detector of the study found the ball, the circle was good (section 5.4).
-- A placement error of the dots with σ = 1.5 degrees in each direction (95 % of the dots within 1.37 mm). **This is an assumption**: nobody printed the jig (section 8.1).
+- A placement error of the dots with σ = 1.5 degrees in each direction (95 % of the dots within 1.37 mm). **This is an assumption**: the accuracy of the printed jig is not measured (section 8.1).
 - A black ink (albedo 0.08). The spin numbers are the same with an albedo of 0.5 (section 5.4).
 - The limits of the method (section 4.4): the light model of the measurement is the light model of the renderer, the ball has no dimples and no gloss, and each flash is rendered alone (three high-spin shots are slower than 24.4 m/s: their ball images would touch in a real frame).
 
@@ -99,7 +99,7 @@ All rows together: two flashes, 95 of 96 rows in the targets (1 of 24 balls with
 | Ball finder of the checks in flight / `ball_seen` (black ink, 0.5 m) | 100 % / 100 % | 7 % / 38 % | No | 9 |
 | Bright pieces of the ball image (median / largest, 0.5 m) | 1 / 1 | 4 / 7 | No | 9 |
 | Dark share of the surface | 5.5 % | 23.0 % | - | 3 |
-| How to make it | The jig design of #261 (nobody printed it) | No tool; three circles at given angles are difficult | - | 8 |
+| How to make it | The jig of #261 (printed, accuracy not measured) | No tool; three circles at given angles are difficult | - | 8 |
 
 The narrow lines (`lines-3`, 2.0 mm) are worse: 4 % gross errors (turns of 180 degrees) and 81 of 96 rows in the targets with all flashes (6 of 24 balls with a row outside).
 
@@ -107,7 +107,7 @@ The narrow lines (`lines-3`, 2.0 mm) are worse: 4 % gross errors (turns of 180 d
 
 **The ink strength and the finders (for #134, #135 and #103).** The ink strength is an open item, not a part of the pattern. A black A1 was bad for two finders of the study (section 9): the tee watcher found 0 % of the black dot patterns (a dark dot near the centre halves the largest bright disc), and the analysis detector found only 25 % / 29 % of the flight images of `a1` (the edges of the dots stop the circle fit). Pull request #297 (issues #295 and #135) corrected both finders: on the same images they find 100 % / 100 % of a black `a1` (section 9.5). The ball finder of the checks and `ball_seen` stay at 100 %. In the synthetic data the orientation does not need a black mark: `a1` keeps 40 of 40 rows in the targets with a mark albedo of 0.3, 0.5 and 0.7, with the same rate error (section 5.4), and with an albedo of 0.5 the tee watcher of the study found 75 % / 69 % and the detector of the study 96 % / 92 % of `a1`. A statement that a real ball needs a black mark has no data: the synthetic ball has no dimples and no gloss, and the contrast that a real ball needs is not known. #134 measures the albedo of the marker at 850 nm. The corrected finders (section 9.5) were measured with a mark albedo of 0.08, 0.3 and 0.5.
 
-**The limits of the recommendation.** All numbers are synthetic. The method has the light model of the renderer (section 4.4). The circle error and the placement error are assumptions (0.25 px from the design of the detector; 1.5 degrees for a jig that nobody printed). The infrared examination (#134) is not done (section 10).
+**The limits of the recommendation.** All numbers are synthetic. The method has the light model of the renderer (section 4.4). The circle error and the placement error are assumptions (0.25 px from the design of the detector; 1.5 degrees for a jig whose accuracy is not measured). The infrared examination (#134) is not done (section 10).
 
 ## 3. The candidates
 
@@ -651,7 +651,7 @@ The pattern of this study (each candidate) gives the same orientation for each t
 
 ### 8.1 Dots: the jig of #261 and a paint marker
 
-The ball marking jig ([`hardware/ball-marking-jig/`](../../hardware/ball-marking-jig/README.md), pull request #261) puts the 24 dots of A1 on a ball: a printed shell in two halves with 24 conical holes, and a paint marker (carbon black acrylic, chisel nib of 2 mm; the nib width is not measured). The jig README gives the procedure. No person printed the jig at this time.
+The ball marking jig ([`hardware/ball-marking-jig/`](../../hardware/ball-marking-jig/README.md), pull request #261) puts the 24 dots of A1 on a ball: a printed shell in two halves with 24 conical holes, and a paint marker (carbon black acrylic, chisel nib of 2 mm; the nib width is not measured). The jig README gives the procedure. The owner printed the two halves and an earlier clip. No person printed the clip of the present files, and no marked ball is recorded.
 
 - **For `a1`: no change of the jig.** The holes are 3.5 mm and 5.5 mm at the inside surface.
 - For `a1-big` (4.5 / 7.0 mm) or `a1-equal` (4.5 mm): only the hole diameters change (the pattern file `dot-pattern-a1.json` and `make_ball_marking_jig.py`). The script checks the distances between the holes; the smallest gap between two dot edges of these candidates is 1.2 mm or more (`tests/test_synth_marked_dotset.py`, `test_no_two_dots_of_a_candidate_overlap`).
@@ -669,7 +669,7 @@ How accurate the jig must be. The model of the study (`--placement-sigma-deg`) m
 
 (On the ball surface 1 degree is 0.372 mm. For a 2D Gaussian with σ in each direction, the distance has an RMS of √2 σ, a mean of 1.25 σ, and 95 % of the values are within 2.45 σ.)
 
-Thus the tolerance that passed in the study is σ = 1.5 degrees in each direction: 95 % of the dots within approximately 1.4 mm of their nominal positions. At σ = 3 degrees 2 of 10 balls of `a1` have a row outside the targets; at 5 degrees the pattern does not work. Between `a1` and `lines-3-wide` the difference at 3 degrees is 1 ball (noise); at 5 degrees `lines-3-wide` keeps more rows. **The 1.5 degrees is an assumption, not a property of the jig**: the jig is a design that nobody printed, and its README gives no angular accuracy (only the clearance of the pad, 0.10 mm). A person with a pen and no jig probably cannot reach it, but this is not measured.
+Thus the tolerance that passed in the study is σ = 1.5 degrees in each direction: 95 % of the dots within approximately 1.4 mm of their nominal positions. At σ = 3 degrees 2 of 10 balls of `a1` have a row outside the targets; at 5 degrees the pattern does not work. Between `a1` and `lines-3-wide` the difference at 3 degrees is 1 ball (noise); at 5 degrees `lines-3-wide` keeps more rows. **The 1.5 degrees is an assumption, not a property of the jig**: the accuracy of the printed jig is not measured, and its README gives no angular accuracy (only the clearance of the pad, 0.10 mm). A person with a pen and no jig probably cannot reach it, but this is not measured.
 
 **Not tested:** errors that move many dots together, for example one half of the jig turned against the other half, or the play of the clips. The model moves each dot independently. A common turn of all dots is not an error (it is a different orientation at rest), but a turn of one half of the dots against the other half changes the pattern. #136 (section 8.5) can measure the real pattern of each ball.
 
@@ -874,7 +874,7 @@ The infrared examination (#134, task V3-T11) must show these items before the pa
 - #135: done in pull request #297 (the tee watcher and a marked ball, section 9.5; the ball types `marked` and `radar-marked` in the labels). The line patterns stay not corrected (section 9.5).
 - #134: the items of section 10, with the ink strength. #136: the static check.
 - #305: the study is done (section 6.1). The owner decided on 25 December 2026 for option B: the benchmark of Vision 8 compares the orientation of an image with the truth of the flash that the image really shows, and it reports the shots with shifted flash numbers (pull request #495, which also corrects the texts that called the 7 cases a near-symmetry). The flash numbers of the associate step are not corrected: issue #494.
-- The jig: print it and do the checks of the jig README (the nib width is not measured); measure its angular accuracy against the assumption of 1.5 degrees (section 8.1).
+- The jig (the two halves are printed): print the present clip and do the checks of the jig README (the nib width is not measured); measure its angular accuracy against the assumption of 1.5 degrees (section 8.1).
 
 ### 11.3 What is not done
 

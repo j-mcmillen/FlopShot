@@ -10,7 +10,7 @@ The bench runs the C code of the club detectors on a computer. It needs no board
 
 ## 2. Status
 
-**Status: draft.** Detector v1 ran on a board with a radar on 27 December 2026, in a bench build (section 8.4). The firmware has it from version 0.11.0. Nobody has run version 0.11.0 on a board. **The data of the generator is a model. It is not a measurement of a real swing.** A result of the bench does not prove that a detector operates on the board. Section 10 uses 19 recorded ball hits of that day.
+**Status: draft.** Detector v1 ran on a board with a radar on 27 December 2026, in a bench build (section 8.4). The firmware has it from version 0.11.0. Later firmware with v1 ran on the revision N board with real hits: 0.12.0 (27 December 2026) and 0.13.0 (29 December 2026, issue #546). **The data of the generator is a model. It is not a measurement of a real swing.** A result of the bench does not prove that a detector operates on the board. Section 10 uses 19 recorded ball hits of that day.
 
 The setting `radar_detector` of the firmware selects the detector: 0 is v0, 1 is v1 (the default). [The controller link](controller-link.md), section 12.4, gives the settings of v1. The firmware runs the two detectors through the interface of section 3 (`radar_run.c`). The bench changes no behaviour of a shot.
 
@@ -288,7 +288,7 @@ These numbers do not show that the target of no detection in 20 of 20 other move
 
 ## 10. The club speed after a detection
 
-Issue #286. The files `software/firmware/main/radar_speed.h` and `radar_speed.c` are pure code. Since firmware 0.13.0, the firmware uses them with the setting `club_auto` 1 ([controller link](controller-link.md), section 14). The default is 0. **Nobody ran this on hardware.** All values are first values.
+Issue #286. The files `software/firmware/main/radar_speed.h` and `radar_speed.c` are pure code. Since firmware 0.13.0, the firmware uses them with the setting `club_auto` 1 ([controller link](controller-link.md), section 14). The default is 0. It ran on the revision N board on 29 December 2026: 13 chip shots with `club_auto` 1 (issue #546, section 10.4). All values are first values.
 
 ### 10.1 Method
 
@@ -398,4 +398,5 @@ The numbers of the last two parts come from the review of pull request #508. The
 - **Fast swings.** The model gives no valid time above 29.4 m/s on the radar (less than 30 ms). The firmware then uses the settings. The impact of such a swing can come before the speed is known.
 - The noise floor and the detection of v1 must come from the same blocks. Since firmware 0.11.0, `radar_v1_power()` gives `P` of the last block of v1. Since firmware 0.13.0, `radar_v1_floor()` gives `F`.
 - A flash in the window blanks its blocks. Thus the first club flash must come 30 ms or more after the detection, or the value has fewer blocks. In the recordings the first flash was after the window for the detection of the first column.
-- Nobody ran this code on a controller, and its time there is not measured. This also applies to firmware 0.13.0 with `club_auto` 1.
+- **The first real shots (issue #546, 29 December 2026).** Firmware 0.13.0, `club_auto` 1, 13 chip shots. The controller gave a radar speed for each shot (8.8 m/s to 13.8 m/s). The prediction started the ball flashes in 9 of the 13 shots. For the 12 shots with a microphone edge, the edge came from 2.3 ms before to 30.2 ms after the predicted impact (median 5.4 ms after it). The error has no clear relation to the radar speed, thus a different constant does not remove the spread. The pictures of two of these shots show that most ball flashes came before the impact. The microphone edge is possibly not the impact in each shot (open in issue #546).
+- The time of this calculation on the controller is not measured.

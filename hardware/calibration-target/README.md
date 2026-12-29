@@ -17,7 +17,7 @@ With the two cameras of the owner (room light, no 850 nm filters, 0.4 m to 0.8 m
 The owner selected the ChArUco pattern on 11 December 2026 (task V3-T1, issue #75: "select a flat target that the user can print").
 The camera calibration tool is `flopshot-calibrate` ([camera calibration](../../software/docs/calibration.md)).
 The generator of synthetic images (`flopshot.synth.objects.target`) has a ChArUco board (`Charuco`, any board of `flopshot.calibration.board.BoardSpec`), a chessboard and a circle grid.
-No person examined the two filaments at 850 nm (task V3-T11, issue #134). Do the check "Infrared contrast" before you use the target.
+The pictures through the 850 nm filters show the pattern clearly enough for OpenCV. No person measured the contrast of the two filaments at 850 nm (task V3-T11, issue #134). Do the check "Infrared contrast" before you use the target.
 
 ## Pattern
 
@@ -94,6 +94,7 @@ A scale error of the target goes into the distance between the cameras, and then
 
 **WARNING: THE STROBE GIVES INFRARED RADIATION THAT YOU CANNOT SEE. THE FILTERS STOP THE ROOM LIGHT, THUS THE CALIBRATION NEEDS 850 NM LIGHT. READ [THE SAFETY DOCUMENT](../../docs/safety.md) BEFORE YOU HOLD THE TARGET IN FRONT OF THE UNIT.**
 
+- Use the procedure of the calibration window ([camera calibration](../../software/docs/calibration.md), section 5.5). The strobe gives the light. Select `board.json` of this folder and give the measured sizes of the square and of the marker.
 - Do the camera calibration with the filters installed and the focus locked.
 - Show the target to the two cameras in many positions: near and far, in the centre and in each corner of the image, and tilted in different directions.
 - Hold the target at its edge. Your hand can cover a part of the pattern.
@@ -104,4 +105,4 @@ A scale error of the target goes into the distance between the cameras, and then
 1. Open `make_calibration_target.py`.
 2. Change the values in the section `PARAMETERS`.
 3. Run `python3 make_calibration_target.py`. The script needs `opencv`, `shapely`, `trimesh` and `manifold3d`.
-4. The script makes the files again and does the checks. One check finds the pattern in the picture of the model with OpenCV. A check that fails stops the script.
+4. The script makes the files again and does the checks. One check finds the pattern in the picture of the model with OpenCV. The script does all the checks. If a check fails, the exit status is 1, but the files are written.

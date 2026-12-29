@@ -252,7 +252,7 @@ ESP32-S3 datasheet, version 2.2 (tables 2-1, 2-2 and 3-1 to 3-5).
 
 ### 7.1 Clocks and format on RADAR 1 (what the present firmware does)
 
-From `software/firmware/main/radar.c` (firmware 0.6.1): I2S0 is the master, receive only, standard
+From `software/firmware/main/radar.c` (firmware 0.13.0): I2S0 is the master, receive only, standard
 (Philips) I2S format, stereo, 32-bit slots, sample rate 48 kHz. MCLK = 256 x 48 kHz = 12.288 MHz on GPIO7.
 BCLK = MCLK / 4 = 3.072 MHz. WS = 48 kHz. The left slot is Q, the right slot is I. The firmware takes
 the upper 24 bits of each slot. The firmware starts BCLK and WS immediately after MCLK.
