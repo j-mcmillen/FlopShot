@@ -65,8 +65,8 @@ SECTORS = 16
 ITERATIONS = 150
 #: The brightest light of the used pixels is this percentile of their light.
 TOP_PERCENTILE = 98.0
-#: The outline of a ball for ``MarkedFit.gap_deg``: the ring from this part of the radius to this
-#: far outside the fitted circle (px), in sectors. A sector with too few pixels does not count.
+#: The outline of a ball for ``MarkedFit.dark_arc_deg``: the ring from this part of the radius to
+#: this far outside the fitted circle (px), in sectors. A sector with too few pixels does not count.
 OUTLINE_RING = 0.8
 OUTLINE_RING_OUT_PX = 2.0
 OUTLINE_SECTORS = 48
@@ -109,9 +109,10 @@ class MarkedFit:
     #: explains (within ``TUKEY_CUT`` x the scale).
     scale_dn: float
     explained: float
-    #: The longest arc of the outline (degrees) where the model explains less than half of the
-    #: pixels: the sphere has no support there. A shadow on one side of the ball gives such an arc.
-    gap_deg: float
+    #: The longest arc of the outline (degrees) where more than half of the pixels are much darker
+    #: than the model (``TUKEY_CUT``). A shadow on one side of the ball gives such an arc. A lit
+    #: object at the outline does not: its pixels are brighter than the model.
+    dark_arc_deg: float
     #: The grey levels of the model at the knots.
     curve: tuple[float, ...]
     #: The grey level of the curve at the brightest light that the pixels of the camera have
@@ -447,7 +448,7 @@ def fit_marked_balls(
         if outline is None:
             return None
         scale = 1.4826 * float(np.median(np.abs(r)))
-        known = np.abs(r) <= TUKEY_CUT * _scale(r)
+        cut = TUKEY_CUT * _scale(r)
         out.append(
             MarkedFit(
                 *outline,
@@ -455,8 +456,8 @@ def fit_marked_balls(
                 blur_px=float(p[2]),
                 soft=float(p[3]),
                 scale_dn=scale,
-                explained=float(np.mean(known)),
-                gap_deg=_outline_gap_deg(w, outline, known),
+                explained=float(np.mean(np.abs(r) <= cut)),
+                dark_arc_deg=_dark_arc_deg(w, outline, r < -cut),
                 curve=tuple(float(v) for v in p[_KNOT0:_N_SHARED]),
                 bright_dn=float(bright),
                 curve_rise=rise,
@@ -468,8 +469,8 @@ def fit_marked_balls(
     return out
 
 
-def _outline_gap_deg(win: _Window, circle: tuple[float, float, float], known: np.ndarray) -> float:
-    """``MarkedFit.gap_deg``. ``known``: the pixels that the model explains."""
+def _dark_arc_deg(win: _Window, circle: tuple[float, float, float], dark: np.ndarray) -> float:
+    """``MarkedFit.dark_arc_deg``. ``dark``: the pixels that are much darker than the model."""
     x, y, r = circle
     dx, dy = win.x + win.r * win.u - x, win.y + win.r * win.v - y
     rad = np.hypot(dx, dy)
@@ -477,11 +478,11 @@ def _outline_gap_deg(win: _Window, circle: tuple[float, float, float], known: np
     turn = (np.arctan2(dy[ring], dx[ring]) + math.pi) / (2.0 * math.pi)
     sector = (turn * OUTLINE_SECTORS).astype(np.intp) % OUTLINE_SECTORS
     count = np.bincount(sector, minlength=OUTLINE_SECTORS)
-    good = np.bincount(sector, weights=known[ring], minlength=OUTLINE_SECTORS)
-    gap = (count >= OUTLINE_SECTOR_PIXELS) & (good < 0.5 * count)
+    number = np.bincount(sector, weights=dark[ring], minlength=OUTLINE_SECTORS)
+    missing = (count >= OUTLINE_SECTOR_PIXELS) & (number > 0.5 * count)
     longest = run = 0
-    for missing in np.r_[gap, gap]:
-        run = run + 1 if missing else 0
+    for m in np.r_[missing, missing]:
+        run = run + 1 if m else 0
         longest = max(longest, run)
     return 360.0 / OUTLINE_SECTORS * min(longest, OUTLINE_SECTORS)
 

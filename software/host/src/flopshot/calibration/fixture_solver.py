@@ -151,13 +151,12 @@ MARKED_START_SHIFT_PX = 1.5
 MARKED_SCALE_MAX_DN = 8.0
 MARKED_EXPLAINED_MIN = 0.70
 #: Step 6: a ball that the fit explains worse than the best ball of the same camera by more than
-#: this part of its pixels, or that has an arc of its outline without support of this length or
-#: more (``MarkedFit.gap_deg``), is refused. A shadow on one side of a ball gets no weight, as a
+#: this part of its pixels, or whose outline has a dark arc of this length or more
+#: (``MarkedFit.dark_arc_deg``), is refused. A shadow on one side of a ball gets no weight, as a
 #: mark, and the sphere moves to the lit part: an error of 0.5 px to 1.9 px, and neither the fit nor
-#: the pose shows it. Synthetic balls with such a shadow: 0.10 to 0.28 worse, or an arc of 45
-#: degrees or more. The real balls: 0.08 worse and 30 degrees at most.
-MARKED_EXPLAINED_WORSE_MAX = 0.11
-MARKED_GAP_MAX_DEG = 45.0
+#: the pose shows it. The real balls: 0.12 worse and an arc of 22.5 degrees at most.
+MARKED_EXPLAINED_WORSE_MAX = 0.13
+MARKED_DARK_ARC_MAX_DEG = 45.0
 MARKED_CURVE_RISE_MIN = 0.02
 #: Step 6: that fit is used only if the grey level of the brightest light is this or more. In darker
 #: synthetic pictures its error is up to 10 x the uncertainty above. The real balls have 190 or
@@ -692,7 +691,7 @@ def _marked_circles(
         good = (
             fit.scale_dn <= MARKED_SCALE_MAX_DN
             and fit.explained >= max(MARKED_EXPLAINED_MIN, best - MARKED_EXPLAINED_WORSE_MAX)
-            and fit.gap_deg < MARKED_GAP_MAX_DEG
+            and fit.dark_arc_deg < MARKED_DARK_ARC_MAX_DEG
             and fit.curve_rise >= MARKED_CURVE_RISE_MIN
             and fit.bright_dn >= MARKED_BRIGHT_MIN_DN
             and r_min <= fit.r <= r_max
