@@ -96,7 +96,7 @@ Then a filter disc with a larger diameter is necessary. Change `FILTER_D` and `O
 
 ## Estimates that no person measured
 
-- **Field of view.** The seller gives 114 degrees (diagonal) for a 1/2.5 inch sensor. The OV9281 sensor is smaller. The estimate for this camera is 60 degrees (horizontal) and 70 degrees (diagonal).
+- **Field of view.** The seller gives 114 degrees (diagonal) for a 1/2.5 inch sensor. The OV9281 sensor is smaller. The first estimate for this camera was 60 degrees (horizontal) and 70 degrees (diagonal). The camera calibrations gave a focal length of 1372 pixels: approximately 50 degrees (horizontal) and 58 degrees (diagonal).
 - **Clearance.** The estimate of the light cone at the front face of the disc is 9.5 mm with the ring installed. The opening is 11.4 mm. This estimate uses an assumed position of the lens pupil (3 mm behind the front rim). If the pupil is 5 mm behind the rim, the cone is 12.3 mm and the cap makes the corners darker. The check "Shade from the cap" gives the answer.
 - **Brightness at the edges.** The pass band of this type of filter moves to shorter wavelengths when the light comes at an angle. The estimate is: full brightness in the centre, one third to one half at the left edge and the right edge, less in the corners. If this is not sufficient, use a long-pass filter of the same size (blocks visible light, lets light above approximately 800 nm through).
 
@@ -109,4 +109,4 @@ Then a filter disc with a larger diameter is necessary. Change `FILTER_D` and `O
 
 ## Later
 
-When the enclosure exists, the seats for the filters can be part of its front wall. Then the caps are not necessary.
+The enclosure of version 1 has no front cover. When a front cover exists, the seats for the filters can be part of it. Then the caps are not necessary.

@@ -11,7 +11,7 @@ Issue #21 is the record of this specification.
 
 ## 2. Status
 
-**Status: draft.** The storage package of the capture app (`flopshot.storage` in `software/host`) writes and reads this format. No data set uses it at this time.
+**Status: draft.** The storage package of the capture app (`flopshot.storage` in `software/host`) writes and reads this format. The app recorded real shots in this format (first on 29 December 2026).
 The folder [examples/shot-record/](examples/shot-record/) has one example session with one shot. The images and the radar data of the example are synthetic. They are not from a camera or a radar.
 The generator of synthetic sessions (package `flopshot.synth`, command `flopshot-synth`, task V2-T2) also writes this format, through the storage package. Its sessions have the synthetic mark (section 6.1), and each record has the file `truth.json` (section 13).
 The app writes the calibration records of section 6.5 and the session calibration results (tasks V3-T5 and V3-T10, issues #79 and #133). The calibration frames are stream frames with the light of the command `calframes` (issues #132 and #527).
@@ -26,7 +26,7 @@ The app writes the calibration records of section 6.5 and the session calibratio
   - When the app opens a session again, or at the end of a session, it renames each `.partial` folder that has a valid main JSON file. The `record` event of this rename has the field `"recovered": true` (section 6.2). The app does not change other `.partial` folders.
   - When the start-session window looks for the sessions with no end (section 6.1), the app also does this for each session that has no end and that no app has open, also if the user does not continue that session. The command line tool `flopshot-record` does not look for these sessions: it completes only the records of the session of `--continue`.
 - **Keep the recorded data.** The app does not discard a shot because of a problem in its data. If an image size, the number of radar rows or the number of detector values is not the value that the app expected, the app writes the data as it is. The JSON fields (`width`, `height`, `n`) then give the size of the data in the file. If the app cannot write an image in the format of section 5.4, it does not write that file. The frame then has `status` `"error"`, `file` `null` and the reason in `error`. The app writes the other files of the record. Each such problem gives an `error` event with the source `"storage"` (section 6.2).
-- **Safe change of a file.** To change `labels.json`, `annotations.json`, `reference.json` or `session.json`, the app writes the new content to a temporary file in the same folder, then replaces the old file with it. To add a file to a complete record, a program writes it with a temporary name in the same folder, then renames it. The rename does not replace a file. Thus a stop or a power failure does not leave a damaged file. When the app opens a session again, it removes the temporary files that a stop left.
+- **Safe change of a file.** To change `labels.json`, `annotations.json`, `reference.json` or `session.json`, the app writes the new content to a temporary file in the same folder, then replaces the old file with it. To add a file to a complete record, a program writes it with a temporary name in the same folder, then renames it. The rename does not replace a file. Thus a stop or a power failure does not leave a damaged file. When the app opens a session again, it removes the temporary files that a stop left of `session.json` and, in the record folders, of `labels.json`, `annotations.json`, `reference.json`, the analysis results and `movement.json`. It keeps the temporary files in `orphans` (section 6.4) and in `calibrations`.
 - **Keep the controller data as received.** Each record contains the controller lines (`link.txt`). The app keeps the text of each line without change. It removes only the line end (CR LF) and the empty lines that the firmware sends between the records. The storage writer of the app removes them when it writes `link.txt`. If a line contains a line end, the storage writer writes the parts as separate lines. If a reader has an error, a new reader can read the lines again.
 - **Numbers in JSON.** JSON has no value for a number that is not finite (NaN or infinity). The app writes such a number as `null`.
 - **Ignore unknown fields.** A reader ignores the JSON fields that it does not know. A later version can add fields. When the app writes `labels.json`, `annotations.json`, `reference.json` or `session.json` again, it keeps the fields that it does not know, also in the objects in these files.
@@ -160,7 +160,7 @@ The camera layer stores the image as the camera sends it, without a change of th
 
 The file name is `cam_<camera>_<frame>.<extension>`, for example `cam_a_0.png` or `cam_b_1.jpg`. `<frame>` is the number of the camera trigger in the shot, from 0 (stream mode: the number of the frame in the window).
 
-Issue #26 (camera probe) finds which format the cameras can send in the trigger mode.
+The app asks for the format `"YUY2"` in trigger mode and `"MJPG"` in stream mode (`requested_format`, below).
 
 What the camera layer can give at this time (11 December 2026). The default backend on Windows is DirectShow (OpenCV CAP_DSHOW), because Media Foundation (CAP_MSMF) gave no frames from the 0C45:636D cameras:
 
@@ -877,7 +877,7 @@ The app can open a session again, for example after a restart of the app. It the
 **A session with no end** (issue #428). After a crash of the app or a power failure, `end_utc` is `null` and no app has the lock. The start-session window finds these sessions in the data root ([capture app design](capture-app-design.md), section 10.2). The app completes their `.partial` records (section 3), and then the user can:
 
 - **Continue the session.** The app opens it again, as above. `session_id`, `name`, `start_utc`, `computer`, `app` and `controller` stay those of the first start. `app` in each new record is the version of the app that wrote the record. `cameras` keeps the data of a camera that does not connect again. `counts` at the end has all the records of the session. If the controller restarted while the app was off, `boot` of the next records increases (section 5.1), but `counts.restarts` counts only the restarts that the app saw while it ran. The app does not continue a synthetic session. It also refuses a session that has an end, and then changes no file of it.
-- **End the session.** `end_utc` is the latest time of the session, not the present time: the latest of `start_utc`, the `utc` of the events and the `created_utc` of each complete record. A record counts also if its `record` event is not there. The events with `"recovered": true` do not count, because a later start of the app wrote them. The `session_end` event has the same time and the field `"recovered": true`.
+- **End the session.** `end_utc` is the latest time of the session, not the present time: the latest of `start_utc`, the `utc` of the events and the `created_utc` of each complete record. A record counts also if its `record` event is not there. The events with `"recovered": true` and the `error` events of a refused rename (`stays .partial`) do not count, because a later start of the app wrote them. The `session_end` event has the same time and the field `"recovered": true`.
 - **Do nothing.** `end_utc` stays `null`. The app does not end a session without an action of the user.
 
 | Field | Type | Meaning |
@@ -1049,6 +1049,8 @@ Camera frames that the app could not match to a shot. The name is `<utc>_<camera
 
 If a file with that name exists (two frames of one camera with the same time), the app adds `_2`, `_3` and so on: `2026-12-20T19-30-05-123456Z_a_2.png`. It does not overwrite a file.
 
+The app writes the file as `<name>.tmp`, then renames it. If a stop leaves a `.tmp` file, the app does not remove it: it can contain the only copy of the frame.
+
 The `orphan_frame` event tells about each file.
 
 ### 6.5 Calibration records
@@ -1203,6 +1205,8 @@ A program that uses the calibration for frames compares `rotation` and `width_px
 | `PW`, `GW`, `SW`, `LW` | Wedges |
 | `PT` | Putter |
 
+The synthetic sessions use the names of the table. The first list of the app has a different spelling for some clubs: `Dr`, `3w`, `5w`, `4h`, `4i` to `9i`, `PW`, `GW`, `SW`, `LW` and `Putter`. The app writes the name as it is in its list. Thus a reader must accept the two spellings, and it must compare the names without the difference of upper case and lower case.
+
 The user can add names in the settings.
 
 ## 8. Missed-shot records
@@ -1245,7 +1249,7 @@ Estimates. Nobody measured them, except the stream window.
 | One shot record | 0.5 MB to 2 MB |
 | One shot record with a stream window (section 5.7): approximately 25 frames for each camera | 3 MB to 16 MB (measured, see below) |
 | One missed-shot record | Approximately 8 MB (radar data and `link.txt`) |
-| One calibration record (section 6.5) | 0.2 MB to 1 MB for each image: two images for each calibration frame. Task V3-T9 gives the number of calibration frames. |
+| One calibration record (section 6.5) | 0.2 MB to 1 MB for each image: two images for each calibration frame. The app takes 8 calibration frames. |
 | 10 000 shots | 5 GB to 20 GB |
 
 The value for the stream window is a measurement of 27 December 2026 with two cameras of 25 frames (1280 x 800), the lit frames from the bench test and synthetic dark frames: 3 MB with dark frames without noise, 16 MB with noise of 0.8 grey levels. Nobody measured it with real dark frames. The frames use the same PNG compression as the other images (level 1, lossless). 10 000 such shots need 30 GB to 160 GB.
@@ -1478,7 +1482,7 @@ Fields of `times`:
 | `impact_us` | number | The time of the impact from the images, in controller time. `null` if not known. |
 | `impact_utc` | time | The same time, changed to computer time (section 5.3). `null` if not known. |
 | `mic_difference_us` | number | `impact_us` minus the microphone time of the impact (`mic_us` of the controller record minus the sound delay), in microseconds. `null` if one of these times is not known. Since `analysis_version` 0.13.0 the sound delay comes from the session calibration. A comparison only: with the default settings (`settings_version` 0.11.0) the microphone changes no other value of the result ([vision design](vision-design.md), section 8.4). |
-| `duration_ms` | number | The time that the analysis took to calculate the result, in milliseconds. Task V5-T4 uses it for the time target. |
+| `duration_ms` | number | The time that the analysis took to calculate the result, in milliseconds. `null` if not known. Task V5-T4 uses it for the time target. |
 
 The analysis result has no flash number at this time. A later field with a flash number uses the numbering of the image label file (section 5.9): the index in the list `flash_us` of the frame in `shot.json`, from 0.
 
