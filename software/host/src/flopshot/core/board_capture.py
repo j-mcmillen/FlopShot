@@ -1,6 +1,6 @@
 """The camera calibration in the app: the pictures of the board with the calibration flashes of the
 strobe, with a timed guidance, and the optional focus step before them (issue #528;
-software/docs/calibration.md section 5, capture-app-design.md section 10.9).
+software/docs/calibration.md section 5, capture-app-design.md section 10.2).
 
 **The pictures.** ``StartBoardCapture`` starts the cycle: "start" (the user goes to the unit), then
 for each pose "still" (hold the board still), "picture" (one flash sequence) and "move" (the result
@@ -291,10 +291,9 @@ class BoardCaptureManager:
     def _pause(self, reason: str) -> None:
         capture = self._capture
         count = 0 if capture is None else len(capture.pictures)
-        text = (
-            f"Camera calibration paused: {reason[:1].lower()}{reason[1:]} The app keeps the "
-            f"{count} good pictures. Continue, or calculate with them."
-        )
+        text = f"Camera calibration paused: {reason}"
+        if capture is not None:
+            text += f" The app keeps the {count} good pictures. Continue, or calculate with them."
         self.core.warn("calibration", text)
         self._set("paused", text)
 

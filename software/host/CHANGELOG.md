@@ -28,6 +28,8 @@ Rules:
 - The check `flashes_in_exposure` does not fail when the controller does not know the exposures (`camera_sync delay`, firmware 0.12.0) (#504).
 - In stream mode, a shot record has all the frames of each camera from 50 ms before the radar detection to 150 ms after it, with the shutter time and the flashes of each frame. Before, it had one frame, which could be dark. Such a `shot.json` has format version 2; an older app cannot read it (#512).
 
+- The calibration window takes the pictures for the camera calibration with the flashes of the strobe, and calculates. A large display tells when to hold the board still and when to move it. A continuous infrared lamp is not necessary. An optional step before it helps to set the focus of the lenses. This needs firmware 0.8.0 and the stream mode (#528).
+
 ### Changed
 
 - The analysis finds more real balls, mostly a ball at rest with the light of 2 flashes or more. The camera compresses the images, and the analysis then refused each real ball as "not a lit sphere". The uncertainty of such a ball is 2 % of its radius or more (#513).

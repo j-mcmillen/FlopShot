@@ -127,10 +127,18 @@ CALIBRATION_FRAMES_TEXT = (
 )
 
 
+def _board_folder() -> str:
+    """The folder of the printed calibration target, when the app runs from the repository."""
+    parents = Path(__file__).resolve().parents
+    folder = parents[5] / "hardware" / "calibration-target" if len(parents) > 5 else None
+    return str(folder) if folder is not None and folder.is_dir() else ""
+
+
 #: The instructions of the pictures of the board (issue #528).
 BOARD_STEPS_TEXT = (
     "1. The cameras must be in the stream mode (the default), and the controller needs the "
-    "firmware 0.8.0 or later. Give the measured sizes of your board above.\n"
+    "firmware 0.8.0 or later. Select the file of your board above (the printed calibration target: "
+    "hardware/calibration-target/board.json), and give its measured sizes.\n"
     "2. Switch the tee watch on with its watch flashes, and arm the strobe (Ready key in the main "
     "window). An arm time of 300 s is sufficient for approximately 50 poses of 5 s.\n"
     "3. Push 'Start', then take the board and go to the unit. The display tells when to HOLD STILL "
@@ -414,7 +422,7 @@ class CalibrationWindow(QDialog):
         board_row = QHBoxLayout()
         self.board_edit = QLineEdit()
         self.board_edit.setPlaceholderText(
-            "board.json (empty: the board of the folder, or the default board)"
+            "board.json (for a picture folder, empty: the board of the folder)"
         )
         board_btn = QPushButton("Browse...")
         board_btn.clicked.connect(self._browse_board)
@@ -704,7 +712,7 @@ class CalibrationWindow(QDialog):
 
     def _browse_board(self) -> None:
         picked, _ = QFileDialog.getOpenFileName(
-            self, "Select board.json", "", "Board (board.json *.json)"
+            self, "Select board.json", _board_folder(), "Board (board.json *.json)"
         )
         if picked:
             self.board_edit.setText(picked)
@@ -807,12 +815,17 @@ class CalibrationWindow(QDialog):
         return state, note
 
     def _board(self) -> Any:
-        """The board of the tab: the file, else the board of the tool, with the measured sizes.
-        Raises ValueError or OSError."""
-        from flopshot.calibration.board import DEFAULT_BOARD, read_board
+        """The board of the file in the tab, with the measured sizes. Raises ValueError (also
+        without a file: a wrong board gives a wrong scale or no detection) or OSError."""
+        from flopshot.calibration.board import read_board
 
         text = self.board_edit.text().strip()
-        spec = read_board(Path(text)) if text else DEFAULT_BOARD
+        if not text:
+            raise ValueError(
+                "select the file of your board (field 'Board'). The printed calibration target of "
+                "the repository has the file hardware/calibration-target/board.json."
+            )
+        spec = read_board(Path(text))
         changes = {}
         if self.square_spin.value() > 0:
             changes["square_m"] = self.square_spin.value() / 1000.0

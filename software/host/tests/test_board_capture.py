@@ -26,7 +26,7 @@ from flopshot.cameras.service import CameraEvent
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core.board_capture import CAMERAS_CHANGED, FAILURES_MAX, PICTURES_DIR
-from flopshot.synth.camcal import FastBoardRenderer, board_poses, calibration_rig
+from flopshot.synth.camcal import FastBoardRenderer, board_poses, calibration_rig, turn_180
 
 ONE = "calframes 1"
 POSES = 22
@@ -48,12 +48,14 @@ def empty() -> Images:
 class BoardRig(CalRig):
     """``CalRig`` with the commands of the camera calibration."""
 
-    def __init__(self, tmp_path: Path) -> None:
+    def __init__(self, tmp_path: Path, rotation: int = 0) -> None:
         super().__init__(tmp_path)
         self.rig.link.replies[ONE] = reply("calframes", text="Calibration frames: 1, ...")
+        plain = self.rig.frames.settings  # the real camera layer always reports the rotation
+        self.rig.frames.settings = lambda c: {**(plain(c) or {}), "rotation": rotation}  # type: ignore[method-assign]
         for c in "ab":
             device = {"name": f"camera {c}", "path": f"usb-{c}", "serial": f"serial-{c}"}
-            detail = {"device": device, "settings": {"rotation": 0, "mode": "stream"}}
+            detail = {"device": device, "settings": {"rotation": rotation, "mode": "stream"}}
             self.core.handle(CameraEvent(c, "connected", 5, f"Camera {c}.", detail))  # type: ignore[arg-type]
         self.sequences = 0
         self.flash_times: list[float] = []
@@ -172,6 +174,23 @@ def test_poses_that_are_not_used(t: BoardRig, pictures: list[Images]) -> None:
     assert (event.pictures, event.pairs, event.poses) == (2, 1, 4)
 
 
+def test_cameras_that_are_mounted_upside_down(tmp_path: Path, pictures: list[Images]) -> None:
+    """The camera layer turns the frames (rotation 180). The result is for the turned frames, and
+    the session uses it. The pictures are here those of a rig that was turned as a whole."""
+    t = BoardRig(tmp_path, rotation=180)
+    t.begin(uncertainty=False)
+    for images in pictures[:14]:
+        t.pose({c: turn_180(image) for c, image in images.items()})
+    t.core.handle(cmd.EndBoardCapture(True))
+    t.rig.run_jobs()
+    event = t.last()
+    assert event.phase == "done", event.text
+    assert event.result is not None
+    assert {lens.rotation for lens in event.result.cameras.values()} == {180}
+    assert t.cal.camera_calibration is not None
+    assert t.cal.camera_calibration.calibration_id == event.calibration_id
+
+
 # ====================================================================== the refusals and the pauses
 
 
@@ -266,7 +285,7 @@ def test_another_rotation_ends_the_pictures(t: BoardRig, pictures: list[Images])
     t.cal.frame_rotations = lambda: {"a": 180, "b": 0}  # type: ignore[method-assign]
     t.wait(0.05)
     assert t.last().phase == "paused" and not t.last().can_continue
-    assert CAMERAS_CHANGED[4:] in t.last().text
+    assert CAMERAS_CHANGED in t.last().text
 
 
 # ====================================================================== the session calibration

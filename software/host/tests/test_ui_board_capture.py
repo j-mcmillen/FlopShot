@@ -15,6 +15,7 @@ from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication
 from ui_rig import UiRig, process_events
 
+from flopshot.calibration.board import DEFAULT_BOARD, write_board
 from flopshot.calibration.flash_pictures import CameraPose
 from flopshot.calibration.lens_focus import FocusReading
 from flopshot.core import commands as cmd
@@ -40,6 +41,8 @@ def rig(tmp_path: Path) -> Iterator[UiRig]:
 @pytest.fixture
 def win(rig: UiRig, tmp_path: Path) -> Iterator[CalibrationWindow]:
     w = CalibrationWindow(rig.proxy, calibration_root=tmp_path / "store")
+    write_board(DEFAULT_BOARD, tmp_path)
+    w.board_edit.setText(str(tmp_path / "board.json"))
     w.show()
     process_events()
     rig.clear_sent()
@@ -80,6 +83,14 @@ def test_a_board_file_that_is_not_valid(rig: UiRig, win: CalibrationWindow, tmp_
     win.board_edit.setText(str(tmp_path / "none.json"))
     win.start_board_btn.click()
     assert rig.sent() == [] and "board is not valid" in win.board_message.text()
+
+
+def test_the_start_needs_the_file_of_the_board(rig: UiRig, win: CalibrationWindow) -> None:
+    win.board_edit.clear()
+    for focus in (False, True):
+        win.focus_first_check.setChecked(focus)
+        win.start_board_btn.click()
+        assert rig.sent() == [] and "board.json" in win.board_message.text()
 
 
 def test_the_display_of_the_cycle(rig: UiRig, win: CalibrationWindow) -> None:

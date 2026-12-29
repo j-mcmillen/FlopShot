@@ -12,7 +12,7 @@ Owner decisions of 11 December 2026 for this task:
 
 ## 2. Method
 
-1. **Pictures.** The user holds the board in front of the two cameras. The cameras run free in stream mode (section 5). The tool takes a pair of pictures when the board is still in each camera that sees it. A picture can also have only one camera.
+1. **Pictures.** The user holds the board in front of the two cameras. The cameras run free in stream mode (section 5). The app gives the light with the calibration flashes of the strobe, one flash sequence for each position of the board (section 5.5, issue #528). A picture can also have only one camera.
 2. **Detection.** OpenCV finds the markers and the inner corners of the board (`cv2.aruco.CharucoDetector`). The tool refines each corner with `cv2.cornerSubPix`, measures the sharpness and the saturation, and rejects a bad picture (section 5.1). The window of `cornerSubPix` does not reach the markers of the board: on a steep board far from the camera a larger window moved corners by up to 1.7 px.
 3. **Order and copies.** The calculation sorts the pictures by their names: the order of the input does not change the result or its identifier. A picture that shows the same view as an earlier picture in each camera is a copy (the rule of `check_picture`, section 4.3: the same corners within 25 px). The calculation does not use a copy and names it in the warning `copies`. Copies (for example frames of a video) would make the uncertainty of step 6 too small.
 4. **Lens of each camera and shape of the board.** `cv2.calibrateCameraExtended` with all the accepted pictures of the camera. The model is a pinhole with the radial and tangential distortion of OpenCV (section 2.1). The scale comes only from the board numbers. The board can be bent (section 6.4): the calculation estimates one shape of the board for the two cameras and corrects the corner positions of the board for it.
@@ -114,13 +114,13 @@ The pictures must have:
 ### 4.2 Holding the board
 
 - Hold the board at its edges. Do not cover the squares.
-- Hold it still for each picture (approximately 0.5 s). Then move it to the next position.
+- Hold it still while the display shows HOLD STILL (approximately 1.5 s). Then move it to the next position.
 - Do not bend the board.
 - Do not hold it nearer than 0.3 m to the unit (section 11).
 
 ### 4.3 Guidance
 
-`flopshot.calibration.guidance` has two pure functions (no camera, no window). At this time only the capture command uses them. The calibration window of the app does not use them yet (section 10.1).
+`flopshot.calibration.guidance` has two pure functions (no camera, no window). The app uses them for the pictures with the strobe (section 5.5), and the capture command uses them too.
 
 - `guidance(pictures, board)` gives `ready`, `enough`, the state of each camera (pictures, coverage, tilted pictures, distance range) and the list `missing` of instructions, the most important first.
   - `ready`: the rules of the calculation for the number of pictures and pairs, the coverage and the tilt do not refuse the pictures. This is necessary, not sufficient: the result can still be refused, for example by its uncertainty (section 6.1).
@@ -143,7 +143,9 @@ Rejection codes: `no_board`, `no_corners` (markers but no corner: a mirrored ima
 
 Measured on rendered pictures of the synthetic renderer (`flopshot.synth`, full size 1280 x 800, test `test_calibration_board.py`): corner error RMS 0.09 px to 0.12 px, sharpness approximately 0.5. The detector of OpenCV alone gave 0.45 px; the additional `cornerSubPix` gives the difference.
 
-### 5.2 Camera mode
+### 5.2 Camera mode of the capture command
+
+This section and section 5.3 are for the command `flopshot-calibrate capture`. The procedure of the app (section 5.5) does not use this command.
 
 The capture uses the stream mode of the camera, but not the format of a session in stream mode (MJPG, a frame each 8 ms, issue #532). It uses: **YUY2, 1280 x 800, 10 frames each second**. YUY2 is not compressed: the corners have no JPEG artefacts. MJPG gives 120 frames each second, but the board is still for each picture: the calibration does not need the frame rate.
 
@@ -153,7 +155,7 @@ The capture uses the stream mode of the camera, but not the format of a session 
 
 The camera layer turns the frames of a camera with the rotation 180 ([shot record format](shot-record-format.md), section 5.4). The pictures and the result are for the turned frames. The result records the rotation of each camera, and `camera_calibration()` refuses frames with another rotation (section 8).
 
-### 5.3 Pairs from free-running cameras
+### 5.3 Pairs from free-running cameras (capture command)
 
 The two cameras have no common trigger in stream mode. Their frames are up to one frame period apart (0.1 s). A pair is correct only if the board did not move between the two frames. Thus `CaptureSession` takes a pair when:
 
@@ -166,7 +168,7 @@ The two cameras have no common trigger in stream mode. Their frames are up to on
 
 ### 5.4 The picture folder
 
-The capture writes the pictures into a new folder:
+The app and the capture command write the pictures into a new folder. The folder of the app is `<data root>\calibrations\board-pictures\<UTC time>`:
 
     <folder>\
         pair_0001_a.png, pair_0001_b.png     one picture: camera A and camera B
@@ -181,6 +183,44 @@ The result file has the identifier in its name: a second calculation of the same
 The command checks `capture.json`: the rotation of each camera must be 0 or 180, and the board numbers must be complete and valid. Else it stops with exit status 1 and the reason.
 
 **The identity of the cameras (issue #422).** `capture.json` has the field `devices`: `{"a": ..., "b": ...}`, the identity of each camera that the camera layer reports, or `null` for a camera without an identity. An identity is `{"kind", "value", "name"}`. The kind `usb-serial` is the USB serial number: it stays with the camera. The kind `usb-path` is the USB path of a camera without a serial number: it stays with the USB port. `solve` (the command and the calibration window) copies `devices` into the result. Pictures without this information (from another program, or an old `capture.json`) give a result with `null` for each camera and the warning `no_camera_identity`. A field that is not valid is an error with the reason.
+
+### 5.5 The pictures with the strobe, in the app
+
+This is the procedure for the camera calibration (owner decision, issue #528). It is in the calibration window (Tools, Calibration, tab "Camera calibration", then the tab "Pictures of the board"). The core does the work (`flopshot.core.board_capture`), the window only shows it. No continuous lamp is necessary.
+
+**Conditions.** A session with the two cameras in stream mode, firmware 0.8.0 or later, the tee watch on, and a normal arm that the user made with the Ready key. The cycle never arms and never extends the arm time. The user gives the file of the board: the window does not start without it, because a wrong board gives a wrong scale or no detection.
+
+**The cycle.** No key is necessary for a pose. The display shows one large word, the time that is left, and the picture that the app kept of each camera.
+
+| Word | Time | What occurs |
+| --- | --- | --- |
+| GO TO THE UNIT | 10 s, one time | The user takes the board. |
+| HOLD STILL | 1.5 s, then the flash sequence | One calibration frame (`calframes 1`): 8 flashes of 40 us, 1500 us apart. |
+| MOVE | The remaining time of the pose, 1.5 s or more | The result of the pose (GOOD or NOT USED, with the reason), the two pictures, the count of the good poses, and what is missing (section 4.3). |
+| WAIT | 4 s | The firmware refused a sequence because of its limit. The cycle continues by itself. |
+| PAUSED | Until the user continues | The strobe is not armed any more (Stop, a fault, the end of the arm time), or 5 sequences one after the other gave no picture. The app keeps the good pictures. |
+| CALCULATING | Some seconds | The calculation of this document. |
+| DONE, NO RESULT | | The result with its errors, or the reasons of the refusal. |
+
+- One pose takes 5 s (the user can select 4 s to 30 s). Thus there are at most 15 sequences in 60 s. The firmware permits 16 (rule R14).
+- The cycle stops when the guidance says enough, or at 40 pictures. The user can also push "Calculate now".
+- After a result that is refused, and after a pause, "Continue with these pictures" adds pictures to the same folder. The cycle does not continue when the rotation or the identity of a camera changed.
+- The ball gate stays closed during the cycle, a pause and the focus step. The presence check of the fixture and the movement check do not use the images of this time.
+- Esc sends `stop`, as in each window. It does not close the calibration window during the cycle. When the window closes, the cycle ends.
+
+**The picture of a pose** (`flopshot.calibration.flash_pictures`). The lit stream frames come from the same selection as for the session calibration ([calibration fixture specification](calibration-fixture-spec.md)). The flashes of one sequence are in one to three frames of a camera.
+
+- The app uses the brightest frame. If its board cannot be used (for example too bright), it uses the next lit frame, which has fewer flashes.
+- When two lit frames of a camera show the board, the median movement of the corners between them must be 0.4 px or less. Else the pose is not used ("the board moved"). With one lit frame the app does not know the movement; the sharpness of the detection is then the only check.
+- The two cameras do not expose at the same time: the difference is up to one frame (8 ms).
+- A pose with the board in only one camera is kept, but it is not a pair. A copy of an earlier pose is not kept (`check_picture`).
+- The stream frames are MJPG, not YUY2 as in section 5.2. The effect of the JPEG compression on the corners of a real board is not measured. The RMS error of the first real calibration shows it.
+
+**The result** is the result of `flopshot-calibrate solve FOLDER --store` (one function, `solve_picture_folder`): a result that is not refused goes into the store, it becomes the active camera calibration, and the session uses it immediately. Do a new session calibration after it.
+
+**The focus step (optional).** With the check box "Set the focus of the lenses first", the window first shows for each camera the picture, a large sharpness number, the best value until now with a bar, and BETTER or WORSE. The light is that of the watch flashes (approximately 10 each second); the step sends no command to the controller. When the board is found, the number is the sharpness of the board of section 5.1, times 1000 (`flopshot.calibration.lens_focus`): the light does not change it. Else it is the focus value of the centre of the picture, which changes with the light. The two numbers have their own best values. There is no time limit, except the arm time. The step ends with "The focus is set: take the pictures". A new focus makes each earlier camera calibration not valid.
+
+**From a script.** Send the commands `StartBoardCapture`, `EndBoardCapture` and `SetFocusStep` (`flopshot.core.commands`) to the app, and read the events `BoardCaptureEvent` and `FocusEvent` (`flopshot.core.outputs`). `tests/test_board_capture_e2e.py` is an example with the simulated controller.
 
 ## 6. Limits and quality numbers
 
@@ -363,6 +403,8 @@ Calculation options: `--distortion-model radial3|radial2`, `--baseline-mm 250` (
 
 `--max-pictures`, `--seconds`, `--no-frame-seconds` and `--px-per-mm` must be more than 0 (`--px-per-mm` 1 to 20).
 
+The procedure for the camera calibration is in the calibration window (section 5.5). The command `capture` needs a continuous 850 nm lamp and is not a part of this procedure (owner decision, issue #528). The commands `board` and `solve` stay in use.
+
 `capture` opens the two cameras through the camera layer and the camera service, as the capture app (stream mode). Close the capture app first: a camera can be open in one program only. Connect the two cameras to two USB host controllers (section 5.2). Without `--rotation-a` and `--rotation-b` it uses the rotation that the capture app stored (as `flopshot-record`). The console shows the state of each camera ("54 corners, still", "moving 3.2 px", "no board"), each picture, and the guidance. The capture stops when the guidance says enough (`--continue-after-enough`: it does not stop then), at `--max-pictures`, at `--seconds` or at Ctrl+C. Then it calculates (not with `--no-solve`). When a camera gives no frame for `--no-frame-seconds` (default 10 s), the capture stops with exit status 1 and the probable causes (section 5.2).
 
 The result file is `camera_calibration_<calibration_id>.json` in the folder of the pictures (section 5.4), or the file or the folder of `--out`. The console shows each quality number of the result and each reason with its code (for example `REFUSED: ... [uncertain]`).
@@ -394,7 +436,7 @@ The app keeps the camera calibrations in one folder, the calibration store (`flo
 - The store does not keep a refused result.
 - An identifier must be `cam-` and 16 hexadecimal digits in lower case, and nothing more (no path, no line end). One function, `check_camera_id`, does this check for the store, for `active.json` and for the identifier of `session.json` that the analysis uses. The store refuses other text before it makes a file name. The store reads a calibration only by its identifier; a file at another path is read with `read_calibration`.
 
-The calibration window of the app (Tools, Calibration, tab "Camera calibration") calculates a calibration from a folder of pictures (the folder of `flopshot-calibrate capture`), as `flopshot-calibrate solve FOLDER --store`. The calculation runs in a worker thread. Only one calculation runs at a time in the app: a window that is closed during its calculation comes back when the user opens the calibration window again, and a second window does not start a second calculation. The window shows the quality numbers, the reasons, the optics state and the identifier, and it writes `camera_calibration_<calibration_id>.json` into the folder. The window can make another stored calibration active. The live capture with the guidance in the window is not done yet (no issue at this time). Use the command `flopshot-calibrate capture` for the capture.
+The calibration window of the app (Tools, Calibration, tab "Camera calibration") calculates a calibration from a folder of pictures (a folder of section 5.4), as `flopshot-calibrate solve FOLDER --store`. The calculation runs in a worker thread. Only one calculation runs at a time in the app: a window that is closed during its calculation comes back when the user opens the calibration window again, and a second window does not start a second calculation. The window shows the quality numbers, the reasons, the optics state and the identifier, and it writes `camera_calibration_<calibration_id>.json` into the folder. The window can make another stored calibration active. The same tab starts the pictures with the strobe (section 5.5).
 
 The rotation of each camera (0 or 180) is an input of the window. The values come from `capture.json` of the folder. A folder without the rotation in `capture.json` gets the rotation that the app stored for the cameras (settings window), and the user must confirm the values before the calculation. A value that the user changes from that of `capture.json` must also be confirmed. Thus a folder is never calculated with the rotation 0 without a word.
 
@@ -417,15 +459,17 @@ The rotation of each camera (0 or 180) is an input of the window. The values com
 
 ## 11. Light and safety
 
-**Light.** With the infrared filters the cameras see only the light near 850 nm. The room light gives almost nothing. The board needs an 850 nm lamp: a continuous lamp (an infrared illuminator of a security camera, for example) at the side of the board, not behind the cameras, so that its reflection does not reach the cameras. The board must be matte (section 3.2). The strobe of the unit is not a light for the calibration: the tool never commands a flash. What the cameras see at 850 nm in the real room is open (task V3-T11, issue #134). The infrared filters are now fitted: the room light is no longer sufficient, and a calibration with the filters can be final. A calibration in room light without the filters is provisional.
+**Light.** With the infrared filters the cameras see only the light near 850 nm. The room light gives almost nothing. The light for the pictures is that of the strobe of the unit: the calibration flashes for the pictures, and the watch flashes for the focus step (section 5.5). A continuous lamp is not necessary. The board must be matte (section 3.2): a glossy board reflects the strobe into the cameras. If a picture is too bright, hold the board farther away or tilt it.
 
-**Safety** ([safety](../../docs/safety.md), sections 2 and 2.1):
+**Safety** ([safety](../../docs/safety.md), sections 2, 2.1, 2.3 and 2.5). The strobe is armed while a person holds the board in front of the unit:
 
-- The tool does not talk to the controller and does not arm the strobe.
-- Disconnect the USB-C power supply of the strobe board during the camera calibration. Without this power supply the emitters cannot come on, thus the failure condition of section 2.1 (emitters that stay on) cannot occur while a person is near the unit.
-- The cameras get their power from the USB cables of the computer: they work without the strobe board.
-- The person who holds the board stays 0.3 m or more from the unit (the pictures need this distance). This is more than the 100 mm of section 2 and the 77 mm of section 2.1.
-- The 850 nm lamp is also infrared radiation that you cannot see. Obey the rules of the maker of the lamp. Do not look into the lamp from near.
+- Hold the board 0.3 m or more from the unit. Keep 100 mm or more between the emitters and the eyes, also when you turn a lens in the focus step.
+- Do not put your head between the board and the unit. Keep children and animals away.
+- The lamp IR ON (D8) blinks at each watch flash and at each flash sequence: this is normal. A continuous light shows a fault: disconnect the USB-C power supply immediately.
+- The app never arms the strobe for these pictures. The firmware enforces its limit of 16 flash sequences in 60 s. The ball gate stays closed: a trigger does not start a shot.
+- Push Esc or the Stop button at the end.
+
+The command `flopshot-calibrate capture` uses a continuous 850 nm lamp and does not talk to the controller. For this command only: disconnect the USB-C power supply of the strobe board, and obey the rules of the maker of the lamp.
 
 ## 12. Open items and decisions for the owner
 
@@ -437,7 +481,8 @@ The rotation of each camera (0 or 180) is an input of the window. The values com
 | 4 | A lens that the 5-coefficient model does not fit needs a change of the analysis (a model with more coefficients). The warning `edge_error` does not find such a lens reliably (section 2.1): the first real calibration must examine the errors over the image. |
 | 8 | The tolerance of the mechanical baseline (2 %, section 6.3) is an estimate: the bar is not printed and the optical centre is not measured. Decision for the owner. A smaller scale error must be found by the scale check of the fixture (task V3-T4). |
 | 9 | The limits of the bend (0.5 and 5 times the budget, section 6.4) and the quadratic model of the bend are not tested on a real board. Decision for the owner. |
-| 5 | The 850 nm lamp and the contrast of the board materials at 850 nm (issue #134). |
+| 5 | The contrast of the board materials at 850 nm in the light of the strobe (issue #134). Also not measured: the brightness of the board at 0.35 m (too bright or not) and the movement of a board in the hand (section 5.5). |
+| 13 | The command `flopshot-calibrate capture` is not a part of the procedure now (issue #528), but its code stays. Remove it or keep it: decision for the owner. |
 | 6 | Decided (owner, 13 December 2026): the store of section 10.1 is in the data root of the app (`<data root>\calibrations`). Each shot and missed-shot record has `calibration_id` when the session is linked (task V3-T2, issue #76). Still open: `flopshot-calibrate --store` uses the store of the default data root, not the data root setting of the app (section 10.1); the command can read the setting of the app later, or keep the option `--store-root`. |
 | 10 | Decided (owner, 13 December 2026): a provisional camera calibration is used for the analysis, with the mark "(provisional)" (section 10.1). The infrared filters are now fitted: a final calibration is possible. |
 | 7 | Decided for the live analysis (owner, 25 December 2026, issue #411): when a record has a rotation that is not the rotation of the camera calibration, the live analysis uses the nominal calibration for that record, and the main window shows a warning that stays (section 10.1). `flopshot-analyse` gives a failed result for such a record; this did not change. |

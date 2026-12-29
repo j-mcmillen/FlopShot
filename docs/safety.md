@@ -181,6 +181,12 @@ Firmware 0.8.0 and later can give calibration frames for the session calibration
 
 The calibration flashes do not change the distances: 100 mm or more between the emitters and the eyes of persons and animals, and 77 mm for the failure condition (section 2.1). Point the fixture before you arm the strobe. Then go to the computer. Do not put your head between the unit and the fixture.
 
+**The camera calibration** (issue #528) uses the same calibration flashes, one calibration frame each 4 seconds or more. The watch flashes of section 2.3 occur between them. A person holds the calibration target in front of the unit while the strobe is armed. This person also turns the lenses in the optional focus step.
+
+**CAUTION: DURING THE CAMERA CALIBRATION, HOLD THE CALIBRATION TARGET 0.3 M OR MORE FROM THE UNIT. KEEP 100 MM OR MORE BETWEEN THE EMITTERS AND THE EYES, ALSO WHEN YOU TURN A LENS. DO NOT PUT YOUR HEAD BETWEEN THE CALIBRATION TARGET AND THE UNIT. KEEP CHILDREN AND ANIMALS AWAY.**
+
+The calculation of this section includes this use: the quantity of calibration frames is below the limit of rule R14, and the calculation is for that limit with 10 watch flashes per second.
+
 The rules of the firmware:
 
 - The firmware gives calibration flashes only after the user arms the strobe (key R in the capture app). The command for the calibration frames never arms the strobe and never extends the arm time.

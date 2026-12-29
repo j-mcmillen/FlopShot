@@ -1,0 +1,100 @@
+"""The camera calibration with the flashes (issue #528), as a script or the window drives it: the
+real core with its threads, the simulated controller and the test cameras in stream mode. Each
+pose is a synthetic picture of the board. The time for each pose is shorter than for a person; the
+number of the poses is below the limit of the firmware (16 flash sequences in 60 s)."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from pathlib import Path
+
+import numpy as np
+import pytest
+from integration_rig import start_app
+from test_calibration_calframes_e2e import SHUTTERS
+from test_core_arm_sim import push_ready
+from test_core_safety import is_arm_command
+from test_tee_integration import _sent, _wait
+
+from flopshot.calibration.store import get_active_calibration_result
+from flopshot.core import board_capture
+from flopshot.core import commands as cmd
+from flopshot.core import outputs as out
+from flopshot.runner.simulate import SimSetup, make_sim_setup
+from flopshot.synth.camcal import FastBoardRenderer, board_poses, calibration_rig
+from flopshot.teewatch.types import TeeWatchConfig, TeeZone
+
+POSES = 14
+Images = dict[str, np.ndarray]
+
+
+@pytest.fixture(scope="module")
+def pictures() -> list[Images]:
+    poses = board_poses(POSES, seed=3)
+    return [images for _, images in FastBoardRenderer(calibration_rig()).pictures(poses, seed=1)]
+
+
+@pytest.fixture
+def setup(pictures: list[Images]) -> Iterator[SimSetup]:
+    s = make_sim_setup(seed=13, stream=SHUTTERS, calibration_images=pictures[0], proto=9)
+    yield s
+    s.close()
+
+
+def test_the_focus_step_then_the_camera_calibration(
+    tmp_path: Path, setup: SimSetup, pictures: list[Images], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(board_capture, "POSE_MIN_S", 1.0)
+    monkeypatch.setattr(board_capture, "HOLD_S", 0.4)
+    scenes = setup.stream_scenes
+    assert scenes is not None
+    app, events = start_app(tmp_path, setup)
+    try:
+        zones = {c: TeeZone(640.0, 600.0, 30.0) for c in ("a", "b")}
+        app.command(cmd.SetTeeWatch(True, TeeWatchConfig(zones=zones)))  # type: ignore[arg-type]
+        events.wait(out.TeeEvent, pred=lambda e: e.enabled)
+        for c, scene in scenes.items():
+            scene.watch = (pictures[0][c] * 0.3).astype(np.uint8)
+        push_ready(app)
+        assert app.core is not None
+        core = app.core
+        _wait(lambda: core.tee.gate == "closed" and core.tee.flash_ok is True, what="the watch")
+
+        app.command(cmd.SetFocusStep(True))
+        for c in "ab":
+            (first, *_) = events.wait(
+                out.FocusEvent, 2, timeout=20, pred=lambda e, c=c: c in e.cameras
+            )
+            assert first.cameras[c].source == "board" and first.cameras[c].value > 0
+
+        app.command(cmd.StartBoardCapture(pose_s=1.5, start_delay_s=0.5, uncertainty=False))
+        for n, images in enumerate(pictures, start=1):
+            events.wait(
+                out.BoardCaptureEvent,
+                timeout=20,
+                pred=lambda e, n=n: e.phase == "still" and e.poses == n - 1,
+            )
+            for c, scene in scenes.items():
+                scene.calibration = images[c]
+            events.wait(
+                out.BoardCaptureEvent,
+                timeout=20,
+                pred=lambda e, n=n: e.poses == n and e.pose_good is not None,
+            )
+        app.command(cmd.EndBoardCapture(True))
+        (done,) = events.wait(
+            out.BoardCaptureEvent, timeout=60, pred=lambda e: e.phase in ("done", "failed")
+        )
+        assert done.phase == "done", done.text
+        result = get_active_calibration_result(core.calibration.calibration_root)
+        assert result is not None and result.calibration_id == done.calibration_id
+        assert result.stereo is not None
+        assert result.stereo.baseline_m == pytest.approx(0.25, abs=0.002)
+        assert core.calibration.camera_calibration is not None
+        assert setup.server.controller.armed and events.of(out.FaultRaised) == []
+    finally:
+        app.end()
+    # One arm of the user, the flash sequences, and nothing that opens the ball gate.
+    lines = [c for c in _sent(app) if is_arm_command(c)]
+    assert lines[0] == "ready 300" and set(lines[1:]) == {"calframes 1"}
+    assert len(lines) == 1 + done.poses
