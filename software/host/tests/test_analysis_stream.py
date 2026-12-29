@@ -9,13 +9,14 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 from stream_split import split_record
 
 from flopshot.analysis import analyse_record, record_input
 from flopshot.analysis import frames as fr
 from flopshot.analysis.associate import record_flashes
-from flopshot.analysis.detect import ClassicDetector
+from flopshot.analysis.detect import ClassicDetector, classic
 from flopshot.analysis.result import to_json
 from flopshot.storage.model import AppInfo, ShotRecord
 from flopshot.storage.reader import read_session, read_shot
@@ -198,6 +199,61 @@ def test_a_record_with_one_frame_does_not_change(shot: Any) -> None:
     assert fr.background_frame(record, "a") is None and fr.club_frames(record, "a") == []
     assert fr.frame_flash_counts(record) == {}
     assert fr.flashes_without_frame(record, "a", "ball") == []
+
+
+# ---------------------------------------------------------------- the dim ball images (#562)
+
+
+class ContextSpy(ClassicDetector):
+    """The detector, and the number of all the flashes in the context of each frame."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.flashes: dict[tuple[str, int], int] = {}
+
+    def detect(self, image: Any, ctx: Any) -> Any:
+        self.flashes[ctx.camera, ctx.frame] = ctx.stream_flashes
+        return super().detect(image, ctx)
+
+
+def test_only_a_stream_window_has_the_step_for_dim_images(shot: Any) -> None:
+    inp, truth, _ = shot
+    spy = ContextSpy()
+    analyse_record(inp, spy)
+    assert spy.flashes and set(spy.flashes.values()) == {0}
+    # Camera A has a stream window, camera B has one frame for the trigger.
+    spy = ContextSpy()
+    record = split_record(inp.record, truth, {"a": GROUPS["a"]})
+    analyse_record(replace(inp, record=record), spy)
+    assert {n for (cam, _), n in spy.flashes.items() if cam == "a"} == {4}
+    assert {n for (cam, _), n in spy.flashes.items() if cam == "b"} == {0}
+
+
+def test_a_shot_with_dim_images_gives_the_ball_values(
+    shot: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    inp, truth, _ = shot
+    record = split_record(inp.record, truth, GROUPS)
+    cameras = {}
+    for name, cam in record.cameras.items():
+        frames = []
+        for f in cam.frames:
+            image = f.image
+            if f.ball_flashes:
+                # The level of the balls: 30 grey levels, after the black level of 7.
+                scale = 37.0 / float(np.percentile(image, 99.5))
+                image = np.clip(np.rint(image * scale - 7.0), 0, 255).astype(np.uint8)
+            frames.append(replace(f, image=image))
+        cameras[name] = replace(cam, frames=frames)
+    dim = replace(inp, record=replace(record, cameras=cameras))
+    out = analyse_record(dim)
+    for key, limit in (("ball_speed_mps", 0.5), ("vla_deg", 1.0), ("hla_deg", 2.5)):
+        value = out.quality.values[key].value
+        assert value is not None and abs(value - truth["shot"][key]) < limit, key
+    # Without step 14 there is no ball image at all.
+    monkeypatch.setattr(classic, "with_dim_balls", lambda image, context, found: found)
+    without = analyse_record(dim)
+    assert without.quality.values["ball_speed_mps"].value is None
 
 
 # ---------------------------------------------------------------- the marked ball
