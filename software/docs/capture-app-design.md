@@ -622,7 +622,7 @@ Rules of the hit state (safety):
 
 **The marks of the connections.** The controller, camera A, camera B, the free disk space, the calibration, the link to OpenGolfSim and the tee indicator. The button "Connect" shows only for a device that is not connected. The menu "Connection" always has the command. While the controller reports a start failure (section 12), its mark is red and shows the names of the parts, for example "Controller START FAILURE: radar", not a green "Controller OK". This stays until the controller starts again without a failure or the link is lost. A narrow window shows the start of the text and "...". The tooltip gives all of the names, what does not operate and what to do. "Controller DISCONNECTED", "Controller NO ANSWER" and "Controller RELEASED (firmware update)" come first: without a link, the health is not known.
 
-**The safety block.** The arm state with its time, a thin bar with the part of the arm time that remains, the time that remains for automatic extensions ("auto 41 min"), and the buttons Ready and Stop. The block shows in each state of the window, and Stop always operates. The arm state indicator never shows "NOT ARMED" when the strobe can be armed:
+**The safety block.** The arm state with its time, a thin bar with the part of the arm time that remains, the time that remains for automatic extensions ("auto 41 min"), and the buttons Ready and Stop. Stop is the easiest control to hit: it is two times as high as Ready. The block shows in each state of the window, and Stop always operates. The arm state indicator never shows "NOT ARMED" when the strobe can be armed:
 
 | Text | When |
 | --- | --- |

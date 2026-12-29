@@ -482,7 +482,7 @@ class ArmBadge(QLabel):
     minimum size shows each text of ``arm_text_samples`` in two lines with the smallest
     letters. With more space, the letters are larger, up to ``set_target_px``."""
 
-    MIN_PX = 16
+    MIN_PX = 14
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)

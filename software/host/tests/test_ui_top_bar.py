@@ -12,14 +12,16 @@ from typing import Any
 
 import pytest
 from PySide6.QtCore import QPoint, Qt
-from PySide6.QtGui import QKeyEvent
+from PySide6.QtGui import QFont, QFontMetrics, QKeyEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QPushButton, QWidget
 from test_ui_end_to_end import EndToEnd
-from ui_rig import UiRig, process_events, qapp
+from test_ui_opengolfsim_window import ogs
+from ui_rig import UiRig, font_boxes, process_events, qapp
 
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
+from flopshot.output.sendstate import LinkState
 from flopshot.runner.simulate import TEE_BALL
 from flopshot.teewatch.types import TeeWatchConfig, TeeZone
 from flopshot.ui import fake, style
@@ -91,14 +93,29 @@ def assert_safety_block(window: MainWindow) -> None:
 # ---------------------------------------------------------------- the banner
 
 
+def word_width(banner: HitStateBanner, pixels: int) -> int:
+    font = QFont(banner.font())
+    font.setPixelSize(pixels)
+    font.setBold(True)
+    return QFontMetrics(font).horizontalAdvance(banner.state.word)
+
+
 def test_the_word_is_large_at_the_two_window_widths(rig: UiRig) -> None:
+    """The word is always complete: this has priority over its size. With the fonts of the
+    app it has the size of the design. On a platform without fonts (Windows CI: 1 em for each
+    character) it is too wide for that size, and it has the largest letters that fit."""
     banner = rig.window.top_bar.banner
     for width, height, pixels in ((1366, 768, 46), (1920, 1040, 64)):
         rig.window.resize(width, height)
         process_events()
         for word in ("TEE NOT WATCHED", "NOT CALIBRATED", "TEE READY", "RESULT #9999"):
             banner.show_state(replace(banner.state, word=word))
-            assert banner.word_px == pixels, (width, word)
+            space = banner.width() - banner._text_left() - banner.PAD
+            assert word_width(banner, banner.word_px) <= space, (width, word)
+            if font_boxes()[0] and word_width(banner, pixels) > space:
+                assert word_width(banner, banner.word_px + 1) > space, (width, word)
+            else:
+                assert banner.word_px == pixels, (width, word)
     assert [scaled((46, 64), w) for w in (800, 1366, 1920, 2560)] == [46, 46, 64, 64]
 
 
@@ -119,11 +136,34 @@ def test_the_banner_never_cuts_the_word_and_tells_when_the_action_is_cut() -> No
 
 def test_the_values_of_a_result_keep_their_gaps() -> None:
     banner = HitStateBanner()
-    banner.resize(900, 140)
+    banner.resize(1400, 140)  # one line, also with 1 em for each character
     text = "Ball speed 125.3 mph   Launch 17.8 deg   1.6 deg L"
     banner.show_state(HitState(HitKind.RESULT, "RESULT #0042", text, style.RESULT, "flag"))
     assert banner.action_lines == [text]
     banner.deleteLater()
+
+
+def test_stop_is_the_easiest_control_to_hit(rig: UiRig) -> None:
+    window = rig.window
+    ready, stop = window.buttons[Action.READY], window.buttons[Action.STOP]
+    letters = window.top_bar.arm_label
+    for width, height in ((1366, 698), (1920, 1040)):
+        window.resize(width, height)
+        process_events()
+        assert stop.height() >= 1.8 * ready.height() and stop.width() >= 150
+        assert stop.width() >= ready.width() and is_whole(window, stop)
+        assert stop.height() >= 1.5 * letters.fontMetrics().height()
+
+
+def test_the_minimum_width_does_not_change_with_the_link_to_opengolfsim(rig: UiRig) -> None:
+    """If it changes, a resize to ``minimumSizeHint`` can give another size (Windows CI). It
+    leaves a margin on the small screen, also with 1 em for each character."""
+    rig.start()
+    bar, widths = rig.window.top_bar, set()
+    for link in LinkState:
+        bar.set_opengolfsim(ogs(link))
+        widths.add(bar.minimumSizeHint().width())
+    assert len(widths) == 1 and widths.pop() <= 1366 - 60
 
 
 def test_each_symbol_draws_something_different() -> None:

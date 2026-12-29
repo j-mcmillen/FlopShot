@@ -60,6 +60,7 @@ from flopshot.ui.fit import (
 from flopshot.ui.hit_state import HitInputs, HitState, Symbol, hit_state
 from flopshot.ui.status import (
     LINK_LOST_DETAIL,
+    OPENGOLFSIM_BADGES,
     OPENGOLFSIM_CAPTURE_TIP,
     OPENGOLFSIM_OFF_TIP,
     ArmBadge,
@@ -91,7 +92,7 @@ ARM_PX = (24, 34)
 #: (small, large): the width that the banner gets before the marks (px).
 BANNER_WIDTH = (580, 800)
 #: The word gets smaller only when the banner is too narrow for it.
-WORD_MIN_PX = 14
+WORD_MIN_PX = 12
 SYMBOL_MIN_PX = 30
 ACTION_MIN_PX = 12
 #: The second line, in parts of the size of the next action.
@@ -99,6 +100,11 @@ DETAIL_PART = 0.8
 LOST_PX = (11, 16)  # the smallest and the largest size of the line about the lost link
 MARK_POINTS = 10
 BUTTON_POINTS = 14  # Ready and Stop
+#: Stop is the easiest control to hit: two times as high as Ready. The minimum heights, and
+#: (small, large) the width of the two buttons (px).
+READY_MIN_PX, STOP_MIN_PX = 26, 52
+BUTTON_WIDTH = (150, 210)
+SAFETY_WIDTH = (460, 620)
 
 DARK_INK = "#16181c"
 #: The backgrounds that need dark letters.
@@ -405,6 +411,14 @@ _EMPTY = (None, "", "", style.NEUTRAL, "dots")
 # ---------------------------------------------------------------- the connections
 
 
+def _keep_width(label: ElidedLabel, texts: list[str]) -> None:
+    """The minimum width of ``label`` is the width of the widest of ``texts``."""
+    label.ensurePolished()  # the padding of the style sheet counts
+    pad = label.width() - label.contentsRect().width()
+    widest = max(text_width(label.fontMetrics(), text) for text in texts)
+    label.setMinimumWidth(widest + pad + ELIDE_SLACK)
+
+
 class ConnectionMarks(QWidget):
     """The marks of the devices. "Connect" shows only for a device that is not connected (the
     menu Connection has the command at all times)."""
@@ -493,10 +507,7 @@ class ConnectionMarks(QWidget):
         set_badge(self.disk_label, text, colour, "" if status is None else status.text)
         # Always the width of the widest number: the minimum width of the window does not change
         # with the free space.
-        self.disk_label.ensurePolished()
-        pad = self.disk_label.width() - self.disk_label.contentsRect().width()
-        widest = text_width(self.disk_label.fontMetrics(), f"00.0{ELLIPSIS}")
-        self.disk_label.setMinimumWidth(widest + pad + ELIDE_SLACK)
+        _keep_width(self.disk_label, [f"00.0{ELLIPSIS}"])
 
     def show_opengolfsim(self, status: Any | None, error: str | None, capture_mode: bool) -> None:
         # ``.link`` only from the event here: the scan of tests/test_core_safety.py permits it
@@ -508,6 +519,9 @@ class ConnectionMarks(QWidget):
             tip = tip.replace(OPENGOLFSIM_OFF_TIP, OPENGOLFSIM_CAPTURE_TIP)
         self.opengolfsim_label.min_text = text  # the text is short: show all of it
         set_badge(self.opengolfsim_label, text, colour, tip)
+        # The width of the widest state: the minimum width of the window does not change with
+        # the link ("OGS OK" is narrower than "OGS OFF").
+        _keep_width(self.opengolfsim_label, [badge[0] for badge in OPENGOLFSIM_BADGES.values()])
 
 
 # ---------------------------------------------------------------- the safety block
@@ -577,6 +591,34 @@ class LostLabel(QLabel):
         return False  # the block gives the height; the letters follow it
 
 
+class ButtonColumn(QWidget):
+    """Ready, and below it Stop with two times its height: Stop is the easiest control to hit.
+    The column has the width of ``BUTTON_WIDTH`` when the window has the space for it."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.window_width = SMALL_WIDTH
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(3)
+
+    def add_buttons(self, ready: QPushButton, stop: QPushButton) -> None:
+        for button, height, stretch in ((ready, READY_MIN_PX, 1), (stop, STOP_MIN_PX, 2)):
+            # Ignored: the stretch gives the heights. The minimum heights stay.
+            button.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Ignored)
+            button.setMinimumHeight(height)
+            style.set_font(button, BUTTON_POINTS, bold=True)
+            self.layout().addWidget(button, stretch)
+
+    def set_window_width(self, width: int) -> None:
+        self.window_width = width
+        self.updateGeometry()
+
+    def sizeHint(self) -> QSize:  # noqa: N802 (Qt name)
+        width = scaled(BUTTON_WIDTH, self.window_width)
+        return super().sizeHint().expandedTo(QSize(width, 0))
+
+
 class SafetyBlock(QFrame):
     """The arm state, its time, and the buttons Ready and Stop. It shows at all times."""
 
@@ -608,24 +650,20 @@ class SafetyBlock(QFrame):
         times.addWidget(self.auto_label)
         texts.addLayout(times)
         layout.addLayout(texts, 1)
-        self._buttons = QVBoxLayout()
-        self._buttons.setSpacing(3)
-        layout.addLayout(self._buttons)
+        self.button_column = ButtonColumn()
+        layout.addWidget(self.button_column)
         #: The longest time to the end of the arm that the block saw, for an arm without
         #: ``arm_time_s`` (a bench arm).
         self._longest_ns = 0
 
     def add_buttons(self, ready: QPushButton, stop: QPushButton) -> None:
         """The two buttons of the main window: it makes them and connects them."""
-        for button in (ready, stop):
-            policy = QSizePolicy.Policy.Preferred
-            button.setSizePolicy(policy, QSizePolicy.Policy.Expanding)
-            style.set_font(button, BUTTON_POINTS, bold=True)
-            self._buttons.addWidget(button, 1)
+        self.button_column.add_buttons(ready, stop)
 
     def set_window_width(self, width: int) -> None:
         self.window_width = width
         self.updateGeometry()
+        self.button_column.set_window_width(width)
         self.arm_label.set_target_px(scaled(ARM_PX, width))
 
     def show_arm(
@@ -666,7 +704,7 @@ class SafetyBlock(QFrame):
 
     def sizeHint(self) -> QSize:  # noqa: N802 (Qt name)
         hint = super().sizeHint()
-        return hint.expandedTo(QSize(scaled((420, 520), self.window_width), 0))
+        return hint.expandedTo(QSize(scaled(SAFETY_WIDTH, self.window_width), 0))
 
 
 # ---------------------------------------------------------------- the bar
