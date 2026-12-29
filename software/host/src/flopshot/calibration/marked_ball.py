@@ -42,8 +42,11 @@ WINDOW_OUT_PX = 4.0
 RING_IN_PX = 8.0
 RING_OUT_PX = 7.0
 SUB = 2
-#: The knots of the grey curve: the light, relative to a surface that faces the strobe.
-KNOTS = np.linspace(0.15, 1.1, 8)
+#: The knots of the grey curve: the cube root of the light, relative to a surface that faces the
+#: strobe. With 8 knots, the curve of a camera that compresses the bright levels much did not fit:
+#: the centres of all the balls of a camera had a common error of up to 0.2 px. 14 knots are
+#: sufficient, 20 are not better.
+KNOTS = np.linspace(0.15, 1.1, 14)
 #: The first curve (near that of the real cameras): ln(grey) = 5.3 + 0.45 l - 0.1 l^2, with
 #: l = ln(light / 0.5).
 _CURVE = (5.3, 0.45, -0.1)
@@ -57,9 +60,17 @@ HUBER_CUT = 1.5
 TUKEY_CUT = 3.0
 #: The sectors of each ball for its uncertainty (``_sector_sigmas``).
 SECTORS = 16
-ITERATIONS = 40
+#: The limit of the iterations. A fit that reaches it has no result. Frequent: 10 to 40, up to
+#: approximately 130 on synthetic balls with large marks.
+ITERATIONS = 150
 #: The brightest light of the used pixels is this percentile of their light.
 TOP_PERCENTILE = 98.0
+#: The outline of a ball for ``MarkedFit.gap_deg``: the ring from this part of the radius to this
+#: far outside the fitted circle (px), in sectors. A sector with too few pixels does not count.
+OUTLINE_RING = 0.8
+OUTLINE_RING_OUT_PX = 2.0
+OUTLINE_SECTORS = 48
+OUTLINE_SECTOR_PIXELS = 5
 CONVERGED_PX = 5e-3
 COST_RTOL = 1e-4
 #: The parameters that the balls of one camera share: the position of the light (x and y, ball
@@ -98,6 +109,9 @@ class MarkedFit:
     #: explains (within ``TUKEY_CUT`` x the scale).
     scale_dn: float
     explained: float
+    #: The longest arc of the outline (degrees) where the model explains less than half of the
+    #: pixels: the sphere has no support there. A shadow on one side of the ball gives such an arc.
+    gap_deg: float
     #: The grey levels of the model at the knots.
     curve: tuple[float, ...]
     #: The grey level of the curve at the brightest light that the pixels of the camera have
@@ -417,6 +431,9 @@ def fit_marked_balls(
             if tukey:
                 break
             tukey, lam = True, 1e-3
+    else:
+        # The limit of the iterations: this is not a minimum.
+        return None
     try:
         sigmas = _sector_sigmas(wins, at, jacs, wts, res, normal)
     except np.linalg.LinAlgError:
@@ -424,12 +441,13 @@ def fit_marked_balls(
     top = float(np.percentile(np.concatenate([s.u for s in states]), TOP_PERCENTILE))
     half, bright = _curve(np.array([0.5 * top, top]), p[_KNOT0:_N_SHARED])
     rise = float((bright - half) / bright) if bright > 0.0 else 0.0
-    out = []
+    out: list[MarkedFit] = []
     for w, i, r, sigma in zip(wins, at, res, sigmas, strict=True):
         outline = shading.outline_circle(w.lens, p[i[_N_SHARED : _N_SHARED + 3]])
         if outline is None:
             return None
         scale = 1.4826 * float(np.median(np.abs(r)))
+        known = np.abs(r) <= TUKEY_CUT * _scale(r)
         out.append(
             MarkedFit(
                 *outline,
@@ -437,7 +455,8 @@ def fit_marked_balls(
                 blur_px=float(p[2]),
                 soft=float(p[3]),
                 scale_dn=scale,
-                explained=float(np.mean(np.abs(r) <= TUKEY_CUT * _scale(r))),
+                explained=float(np.mean(known)),
+                gap_deg=_outline_gap_deg(w, outline, known),
                 curve=tuple(float(v) for v in p[_KNOT0:_N_SHARED]),
                 bright_dn=float(bright),
                 curve_rise=rise,
@@ -447,6 +466,24 @@ def fit_marked_balls(
             )
         )
     return out
+
+
+def _outline_gap_deg(win: _Window, circle: tuple[float, float, float], known: np.ndarray) -> float:
+    """``MarkedFit.gap_deg``. ``known``: the pixels that the model explains."""
+    x, y, r = circle
+    dx, dy = win.x + win.r * win.u - x, win.y + win.r * win.v - y
+    rad = np.hypot(dx, dy)
+    ring = (rad > OUTLINE_RING * r) & (rad < r + OUTLINE_RING_OUT_PX)
+    turn = (np.arctan2(dy[ring], dx[ring]) + math.pi) / (2.0 * math.pi)
+    sector = (turn * OUTLINE_SECTORS).astype(np.intp) % OUTLINE_SECTORS
+    count = np.bincount(sector, minlength=OUTLINE_SECTORS)
+    good = np.bincount(sector, weights=known[ring], minlength=OUTLINE_SECTORS)
+    gap = (count >= OUTLINE_SECTOR_PIXELS) & (good < 0.5 * count)
+    longest = run = 0
+    for missing in np.r_[gap, gap]:
+        run = run + 1 if missing else 0
+        longest = max(longest, run)
+    return 360.0 / OUTLINE_SECTORS * min(longest, OUTLINE_SECTORS)
 
 
 def _sector_sigmas(

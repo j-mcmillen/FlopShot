@@ -52,7 +52,7 @@ from flopshot.synth.objects.fixture import (
 if TYPE_CHECKING:
     from flopshot.calibration.presence import fixture_presence as fixture_presence
 
-SOLVER_VERSION = "0.4.0"
+SOLVER_VERSION = "0.5.0"
 FIXTURE_DISTANCE_MIN_M = 0.50
 FIXTURE_DISTANCE_MAX_M = 0.70
 #: Tolerance of the distance check at the two limits (calibration-fixture-spec.md section
@@ -150,6 +150,14 @@ MARKED_START_SHIFT_PX = 1.5
 #: shapes have 0.006 or less, synthetic balls 0.04 or more, the real balls 0.16 or more.
 MARKED_SCALE_MAX_DN = 8.0
 MARKED_EXPLAINED_MIN = 0.70
+#: Step 6: a ball that the fit explains worse than the best ball of the same camera by more than
+#: this part of its pixels, or that has an arc of its outline without support of this length or
+#: more (``MarkedFit.gap_deg``), is refused. A shadow on one side of a ball gets no weight, as a
+#: mark, and the sphere moves to the lit part: an error of 0.5 px to 1.9 px, and neither the fit nor
+#: the pose shows it. Synthetic balls with such a shadow: 0.10 to 0.28 worse, or an arc of 45
+#: degrees or more. The real balls: 0.08 worse and 30 degrees at most.
+MARKED_EXPLAINED_WORSE_MAX = 0.11
+MARKED_GAP_MAX_DEG = 45.0
 MARKED_CURVE_RISE_MIN = 0.02
 #: Step 6: that fit is used only if the grey level of the brightest light is this or more. In darker
 #: synthetic pictures its error is up to 10 x the uncertainty above. The real balls have 190 or
@@ -667,6 +675,7 @@ def _marked_circles(
     ]
     if sum(f.scale_dn for f in again) < sum(f.scale_dn for f in fits):
         fits = again
+    best = max(f.explained for f in fits)
     out: list[tuple[BallObservation, float] | None] = []
     for (reg, search), start, fit, (dc, dr) in zip(regions, starts, fits, apart, strict=True):
         found = _observation(
@@ -682,7 +691,8 @@ def _marked_circles(
         )
         good = (
             fit.scale_dn <= MARKED_SCALE_MAX_DN
-            and fit.explained >= MARKED_EXPLAINED_MIN
+            and fit.explained >= max(MARKED_EXPLAINED_MIN, best - MARKED_EXPLAINED_WORSE_MAX)
+            and fit.gap_deg < MARKED_GAP_MAX_DEG
             and fit.curve_rise >= MARKED_CURVE_RISE_MIN
             and fit.bright_dn >= MARKED_BRIGHT_MIN_DN
             and r_min <= fit.r <= r_max
@@ -1437,7 +1447,10 @@ def solve_fixture(
     if outline_used:
         ball_sig = max(sigmas)
     elif not all_shaded:
-        # The errors of the fit for balls with marks are mostly independent: the root mean square.
+        # The root mean square. The errors of the balls of one camera have a common part, which is
+        # larger than the part of each ball. It moves the fixture along the view, and almost does
+        # not turn it: the stated aim and level contain their error, but the stated distance is
+        # too small (specification, section 14.2, "Known limits of the fit for balls with marks").
         ball_sig = math.sqrt(float(np.mean(np.square(sigmas))))
     sigma_c = max(FIXTURE_SIGMA_FLOOR_PX, rms_sc * math.sqrt(16.0 / 9.0), ball_sig)
     try:

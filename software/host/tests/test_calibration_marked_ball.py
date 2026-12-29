@@ -4,6 +4,8 @@ compresses the bright grey levels, and JPEG compression. No real picture is used
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
+from dataclasses import replace
 
 import cv2
 import numpy as np
@@ -11,7 +13,7 @@ import pytest
 
 from flopshot.analysis import geometry
 from flopshot.analysis.types import BALL_RADIUS_M
-from flopshot.calibration import fixture_solver
+from flopshot.calibration import fixture_solver, marked_ball
 from flopshot.calibration.fixture_solver import FixtureSolveResult, solve_fixture
 from flopshot.calibration.marked_ball import MarkedFit, fit_marked_balls
 from flopshot.synth.arrangement import Arrangement, place, strobe_position
@@ -22,6 +24,9 @@ from flopshot.synth.scene import Strobe
 
 FDEF = FixtureDefinition.from_json(DEFAULT_FIXTURE_DEFINITION)
 H, W = 800, 1280
+#: A soft shadow on one ball: the ball, its direction (+1: the right side), the light in the shadow,
+#: and where it starts (ball radii from the centre).
+Shadow = tuple[int, float, float, float]
 
 
 class _Fixture:
@@ -61,7 +66,15 @@ class _Fixture:
         top = max(float(np.max(frame.electrons[cam])) for cam in ("a", "b"))
         self.light = {cam: np.array(frame.electrons[cam], dtype=float) / top for cam in ("a", "b")}
 
-    def picture(self, cam: str, *, seed: int, marks: bool = True, gain: float = 1.0) -> np.ndarray:
+    def picture(
+        self,
+        cam: str,
+        *,
+        seed: int,
+        marks: bool = True,
+        gain: float = 1.0,
+        shadow: Shadow | None = None,
+    ) -> np.ndarray:
         """The picture of a camera whose grey level is not in proportion to the light."""
         light = self.light[cam].copy()
         rng = np.random.default_rng(seed)
@@ -75,6 +88,11 @@ class _Fixture:
                 spot = turn + 2.0 + a
                 mark |= np.hypot(dx - 0.7 * np.cos(spot), dy - 0.7 * np.sin(spot)) < 0.09
             light[mark & (np.hypot(dx, dy) < 0.97)] *= 0.15
+        if shadow is not None:
+            ball, side, level, edge = shadow
+            x, y, r = self.circles[cam][ball]
+            part = np.clip((side * (xx - x) / r - edge) / 0.15 + 0.5, 0.0, 1.0)
+            light *= np.where(np.hypot(xx - x, yy - y) < r, 1.0 - (1.0 - level) * part, 1.0)
         light = np.maximum(cv2.GaussianBlur(light + 0.01, (0, 0), 0.9), 0.0)
         light += np.sqrt(light) * 0.01 * rng.normal(size=light.shape)
         grey = 245.0 * np.maximum(gain * light, 0.0) ** 0.4
@@ -83,9 +101,14 @@ class _Fixture:
         assert done
         return cv2.imdecode(data, cv2.IMREAD_GRAYSCALE)
 
-    def solve(self, *, marks: bool = True, gain: float = 1.0) -> FixtureSolveResult:
+    def solve(
+        self, *, marks: bool = True, gain: float = 1.0, shadow: Shadow | None = None
+    ) -> FixtureSolveResult:
         a, b = (
-            [self.picture(cam, seed=seed + k, marks=marks, gain=gain) for k in range(2)]
+            [
+                self.picture(cam, seed=seed + k, marks=marks, gain=gain, shadow=shadow)
+                for k in range(2)
+            ]
             for cam, seed in (("a", 10), ("b", 20))
         )
         return solve_fixture(a, b, self.cameras, FDEF, level_reference="spirit_level_adjusted")
@@ -178,3 +201,101 @@ def test_a_flat_disc_has_no_shading() -> None:
     )
     fits = fit_marked_balls(img, [(500.0, 400.0, 45.5)], [use], cameras.cameras["a"])
     assert fits is None or fits[0].curve_rise < fixture_solver.MARKED_CURVE_RISE_MIN
+
+
+@pytest.mark.parametrize("shadow", [(1, 1.0, 0.25, 0.7)])
+def test_a_shadow_on_one_ball_does_not_give_a_small_uncertainty(
+    near: _Fixture, shadow: Shadow
+) -> None:
+    """The fit gives the shadow no weight and moves the sphere to the lit part of the ball. Before,
+    such a result could be ``ok``."""
+    result = near.solve(shadow=shadow)
+    assert "uncertainty_high" in result.calibration.reasons
+    ball = result.matched_balls[shadow[0]]
+    assert max(ball.a.centre_sigma_px, ball.b.centre_sigma_px) > 0.5
+
+
+Candidates = tuple[np.ndarray, np.ndarray, list[fixture_solver._BallCandidate]]
+
+
+def _candidates(fixture: _Fixture, picture: np.ndarray, count: int = 4) -> Candidates:
+    """The mean picture of camera A and its balls, in the order of the true circles."""
+    mean_f, mean_u8 = fixture_solver._mean_frames([picture])
+    model = fixture.cameras.cameras["a"]
+    found = fixture_solver._detect_pass1("a", mean_f, mean_u8, model, fixture.cameras)
+    assert len(found) == count
+    return mean_f, mean_u8, sorted(found, key=lambda c: c.obs.x)
+
+
+def _used(fixture: _Fixture, balls: Candidates) -> list[bool]:
+    """For each ball: does the solver use the circle of the fit for balls with marks?"""
+    out = fixture_solver._with_marks("a", *balls, fixture.cameras.cameras["a"], fixture.cameras)
+    return [new.obs is not old.obs for new, old in zip(out, balls[2], strict=True)]
+
+
+@pytest.fixture(scope="module")
+def balls(near: _Fixture) -> Candidates:
+    return _candidates(near, near.picture("a", seed=10))
+
+
+@pytest.fixture(scope="module")
+def good_fits(near: _Fixture, balls: Candidates) -> list[MarkedFit]:
+    """The fits of four balls that the solver uses."""
+    kept: list[list[MarkedFit]] = []
+
+    def fit(*args: object) -> list[MarkedFit] | None:
+        fits = fit_marked_balls(*args)  # type: ignore[arg-type]
+        assert fits is not None
+        kept.append(fits)
+        return fits
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(fixture_solver, "fit_marked_balls", fit)
+        assert _used(near, balls) == [True] * 4
+    return kept[0]
+
+
+@pytest.mark.parametrize(
+    ("change", "on", "used"),
+    [
+        ({"scale_dn": 7.5}, (0, 1, 2, 3), True),
+        ({"scale_dn": 8.5}, (0, 1, 2, 3), False),
+        ({"explained": 0.72}, (0, 1, 2, 3), True),
+        ({"explained": 0.68}, (0, 1, 2, 3), False),
+        ({"explained": -0.10}, (1,), True),
+        ({"explained": -0.12}, (1,), False),
+        ({"gap_deg": 37.5}, (1,), True),
+        ({"gap_deg": 45.0}, (1,), False),
+        ({"curve_rise": 0.03}, (0, 1, 2, 3), True),
+        ({"curve_rise": 0.01}, (0, 1, 2, 3), False),
+        ({"bright_dn": 182.0}, (0, 1, 2, 3), True),
+        ({"bright_dn": 178.0}, (0, 1, 2, 3), False),
+    ],
+)
+def test_the_solver_refuses_a_fit_outside_its_limits(
+    near: _Fixture,
+    balls: Candidates,
+    good_fits: list[MarkedFit],
+    monkeypatch: pytest.MonkeyPatch,
+    change: dict[str, float],
+    on: Sequence[int],
+    used: bool,
+) -> None:
+    """The limits of step 6 of the specification, on the two sides of each limit. A negative
+    ``explained`` is the difference from the other balls."""
+    fits = [replace(f, explained=0.9) for f in good_fits]
+    for k in on:
+        values = dict(change)
+        if values.get("explained", 0.0) < 0.0:
+            values["explained"] += 0.9
+        fits[k] = replace(fits[k], **values)  # type: ignore[arg-type]
+    monkeypatch.setattr(fixture_solver, "fit_marked_balls", lambda *args: fits)
+    assert _used(near, balls) == [used or k not in on for k in range(4)]
+
+
+def test_a_fit_that_does_not_converge_is_refused(
+    near: _Fixture, balls: Candidates, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The fit stops at the limit of the iterations: no result, and the outline circles stay."""
+    monkeypatch.setattr(marked_ball, "ITERATIONS", 5)
+    assert _used(near, balls) == [False] * 4
