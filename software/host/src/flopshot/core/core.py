@@ -609,6 +609,8 @@ class Core:
                 _refuse_after_end(item)
             elif isinstance(item, _REFERENCE_CHANGES):
                 self.reference.refuse_after_end(item)
+            elif isinstance(item, cmd.SetCameraRotation):
+                self.rotation.refuse_after_end(item)
             return
         if isinstance(item, LineReceived):
             self._on_line(item)
@@ -1642,6 +1644,7 @@ class Core:
             self.camera_modes[camera] = mode
         if ev.kind == "connected":
             self.camera_connected[camera] = True
+            self.rotation.on_connected(camera, ev.detail)
             self.tee.on_camera_connected(camera)
             self._camera_known(camera, ev.detail)
             self.controls.on_connected(camera, ev.detail.get("settings"))
@@ -2747,11 +2750,13 @@ class Core:
             self._end_capture()
         finally:
             self.ended = True
+            self.rotation.end()
             self._refuse_late_annotations()
 
     def _refuse_late_annotations(self) -> None:
         """After the end (any thread): the changes of the image labels in the inbox fail at once
-        (issue #339). The caller of such a command waits for its result.
+        (issue #339). The caller of such a command waits for its result. The other commands of
+        ``_LATE_COMMANDS`` also get their answer.
 
         The core calls it after it sets ``ended``, and ``put`` calls it after it puts a command
         in the inbox and reads ``ended``. Thus one of the two finds each command.
@@ -2761,6 +2766,8 @@ class Core:
                 _refuse_after_end(item)
             elif isinstance(item, _REFERENCE_CHANGES):
                 self.reference.refuse_after_end(item)
+            elif isinstance(item, cmd.SetCameraRotation):
+                self.rotation.refuse_after_end(item)
 
     def _end_capture(self) -> None:
         # Design 9: the end of a session sends stop. It never arms. stop is the last command:
@@ -2890,6 +2897,12 @@ class Core:
         if rule is None or step > rule.last_step or (rule.live_only and self.analysis is None):
             return
         rule.handle(self, item)
+
+    def _on_end_camera(self, ev: CameraEvent) -> None:
+        """The session end: a change of the rotation that the camera did before the end gets its
+        answer, and it goes into the session files. The other camera events are dropped."""
+        if ev.kind == "rotation":
+            self.rotation.on_event(ev.camera, ev.detail)
 
     def _on_end_job(self, done: JobDone) -> None:
         """The session end: a shot record can still wait for its movement check (issue #411).
@@ -3334,6 +3347,11 @@ _END_INPUTS: dict[type, _EndInput] = {
     cmd.EnterReference: _EndInput(Core._on_reference_command, _EndStep.LAST),
     cmd.UndoReference: _EndInput(Core._on_reference_command, _EndStep.LAST),
     cmd.EditRecordReference: _EndInput(Core._on_reference_command, _EndStep.LAST),
+    # Each command gets one answer (issue #556).
+    CameraEvent: _EndInput(Core._on_end_camera, _EndStep.CAPTURE),
+    cmd.SetCameraRotation: _EndInput(
+        lambda core, c: core.rotation.request(c.camera, c.rotation), _EndStep.LAST
+    ),
     # Each shot gets its message, its status and its send event (issues #243 and #425).
     _OgsStatus: _EndInput(Core._on_ogs_status, _EndStep.OUTPUT),
     _OgsMessage: _EndInput(Core._on_ogs_message, _EndStep.OUTPUT),
@@ -3352,7 +3370,7 @@ _END_INPUTS: dict[type, _EndInput] = {
 #: The changes of the reference data (issue #140), and all the commands that get an answer also
 #: after the session end.
 _REFERENCE_CHANGES = (cmd.EnterReference, cmd.UndoReference, cmd.EditRecordReference)
-_LATE_COMMANDS = (cmd.EditRecordAnnotations, *_REFERENCE_CHANGES)
+_LATE_COMMANDS = (cmd.EditRecordAnnotations, cmd.SetCameraRotation, *_REFERENCE_CHANGES)
 
 
 def _refuse_after_end(c: cmd.EditRecordAnnotations) -> None:

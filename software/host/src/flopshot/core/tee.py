@@ -598,15 +598,9 @@ class TeeManager:
             self.core.warn("tee", "SetTeeWatch: the config is not a TeeWatchConfig")
             return
         was_active = self.active
-        self._set(bool(enabled), config)
+        self._set(bool(enabled), self._with_known_rotations(config))
         self._config_known = True
-        session = self.core.session
-        enabled_now, config_now = self.enabled, self.saved_config
-
-        def write() -> None:
-            session.update(extra=with_tee_settings(session.info.extra, enabled_now, config_now))
-
-        self.core.write_task("session.json tee watcher", write)
+        self._write_settings()
         self.core.info("tee", "Tee watcher on." if self.enabled else "Tee watcher off.")
         if was_active and self.session_reason():
             self.core.arm.stop("the tee watcher was switched off")
@@ -615,6 +609,31 @@ class TeeManager:
             self.core.info("tee", "The firmware settings change at the next arm.")
         self._idle_key = None  # send the firmware settings again in IDLE
         self.publish(force=True)
+
+    def _write_settings(self) -> None:
+        """session.json ``settings.tee_watch`` (format 6.1)."""
+        session = self.core.session
+        enabled_now, config_now = self.enabled, self.saved_config
+
+        def write() -> None:
+            session.update(extra=with_tee_settings(session.info.extra, enabled_now, config_now))
+
+        self.core.write_task("session.json tee watcher", write)
+
+    def _with_known_rotations(self, config: TeeWatchConfig) -> TeeWatchConfig:
+        """The same zone again, now without a rotation (the settings of an older file): it keeps
+        the rotation that the core knows (``on_camera_rotation``)."""
+        saved = self.saved_config
+        known = {
+            c: r
+            for c, r in saved.rotations.items()
+            if c in config.zones
+            and c not in config.rotations
+            and config.zones[c] == saved.zones.get(c)
+        }
+        if not known:
+            return config
+        return dataclasses.replace(config, rotations={**config.rotations, **known})
 
     def _rotation(self, camera: CameraId) -> int | None:
         """The rotation of the frames of an open camera (its settings), or None."""
@@ -1188,7 +1207,12 @@ class TeeManager:
             self._saved.pop(camera, None)  # review N7: a reconnect forgets the saved delay
         self._connected_once.add(camera)
         self._match_saved(camera)
-        # The rotation of the camera is known now: a zone of another rotation is not used.
+        self._examine_zones(camera)
+
+    def _examine_zones(self, camera: CameraId) -> None:
+        """The rotation of ``camera`` is known now, or it changed: which zones the core uses. The
+        only place for this check, for a connect and for a change of the rotation."""
+        # A zone of another rotation is not used.
         usable = self._usable(self.saved_config)
         if usable != self.config:
             self.config = usable
@@ -1197,9 +1221,14 @@ class TeeManager:
             self.publish(force=True)
 
     def on_camera_rotation(self, camera: CameraId, old: int | None) -> None:
-        """The camera turns its frames by another angle from now on (issue #556, not in an arm).
-        Nothing from the frames of before counts, and the zones are examined again. The camera
-        delay stays: it is the same camera."""
+        """The camera turns its frames by another angle from now on (issue #556). Nothing from the
+        frames of before counts, and the zones are examined again. ``old``: the rotation from
+        before, or None. The camera delay stays: it is the same camera.
+
+        No arm is possible at the change itself, but the core can handle a ``Ready`` between the
+        change and this event. Then this event comes in that arm, which was prepared with the zones
+        of the old rotation. If no zone stays, the tee watcher reports no ball and the app does not
+        open the ball gate. A warning tells the user to push Stop and R (``core/rotation.py``)."""
         self._close_runs(self.core.now_ns())
         self._ended_open_gate = None
         self._stream_fed.pop(camera, None)
@@ -1210,10 +1239,9 @@ class TeeManager:
             self.saved_config = dataclasses.replace(
                 saved, rotations={**saved.rotations, camera: old}
             )
-        self.config = self._usable(self.saved_config)
-        self._trigger_rate()
-        self._configure()
+            self._write_settings()  # the analysis and a continued session need it too
         self._clear_status()
+        self._examine_zones(camera)
         self.publish(force=True)
 
     # ================================================================== watch runs

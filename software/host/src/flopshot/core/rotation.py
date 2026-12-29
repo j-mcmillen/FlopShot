@@ -13,8 +13,15 @@ The frames of one record never have two rotations. The rules:
   gets the event of the change, it drops what it made from the old frames, and it examines the
   tee zones and the calibrations again.
 
-Each command gets one ``CameraRotationChanged``. The class is in the core thread; only
-``refusal`` is also called in the camera threads (it only reads).
+- The rotation from before a change comes only from the events of the camera service, in their
+  order (``connected`` and ``rotation``). The settings of the camera (``CameraControls.settings``,
+  ``FrameSource.settings``) can have the new rotation before the event of the change comes.
+- After each change that is done, also one with the same value, the zones and the calibrations are
+  examined again.
+
+Each command gets one ``CameraRotationChanged``, also at the session end and after it. The class is
+in the core thread. Only ``refusal`` (it only reads) and ``refuse_after_end`` are also called in
+other threads.
 """
 
 from __future__ import annotations
@@ -25,6 +32,7 @@ from typing import TYPE_CHECKING, Any
 
 from flopshot.cameras.interface import CameraId
 from flopshot.cameras.rotation import check_rotation
+from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 
 if TYPE_CHECKING:
@@ -54,6 +62,11 @@ SOLVE_TEXT = "The app calculates a session calibration. Try again after it."
 IN_PROGRESS_TEXT = "The app already changes the rotation of this camera."
 NO_SERVICE_TEXT = "This session has no such camera."
 STOPPED_TEXT = "The camera service stopped."
+#: Not a refusal: the event of a change came after the user pushed R (``_changed``).
+CHANGED_ARMED_TEXT = (
+    "Camera {camera} changed its rotation directly before the strobe was armed. Push Stop, then "
+    "push R again."
+)
 
 
 class CameraRotations:
@@ -64,6 +77,9 @@ class CameraRotations:
         self._last_number = 0
         #: The changes that the camera services did not answer yet: (number, rotation).
         self._pending: dict[CameraId, tuple[int, int]] = {}
+        #: The rotation of each camera from the events of its service (see the module text).
+        self._known: dict[CameraId, int] = {}
+        self._stopped: set[CameraId] = set()  # the camera services that ended
         self._armed_ns: int | None = None  # the strobe was possibly armed at this time
 
     # ================================================================== the refusals
@@ -119,6 +135,8 @@ class CameraRotations:
             self._answer(cam, wanted, NO_SERVICE_TEXT)
             return
         reason = IN_PROGRESS_TEXT if cam in self._pending else self.refusal()
+        if cam in self._stopped and not core.ending:
+            reason = STOPPED_TEXT
         if reason:
             self._answer(cam, wanted, reason)
             return
@@ -129,6 +147,16 @@ class CameraRotations:
         except Exception as exc:
             del self._pending[cam]
             self._answer(cam, wanted, f"The camera service did not take the change: {exc}")
+
+    def refuse_after_end(self, command: cmd.SetCameraRotation) -> None:
+        """A command that came after the session end (any thread)."""
+        self._answer(str(command.camera), command.rotation, ENDS_TEXT)
+
+    def end(self) -> None:
+        """The session ended: the changes without an answer get it now."""
+        while self._pending:
+            camera, (_, rotation) = self._pending.popitem()
+            self._answer(camera, rotation, ENDS_TEXT)
 
     def _answer(self, camera: str, rotation: object, reason: str) -> None:
         """The answer of the command. ``reason`` empty: the rotation changed."""
@@ -143,22 +171,38 @@ class CameraRotations:
 
     # ================================================================== the camera service
 
+    def on_connected(self, camera: CameraId, detail: Mapping[str, Any]) -> None:
+        """The ``connected`` event of the camera service, with the settings of that moment."""
+        self._stopped.discard(camera)
+        settings = detail.get("settings")
+        rotation = settings.get("rotation") if isinstance(settings, Mapping) else None
+        if rotation is not None:
+            self._known[camera] = int(rotation)
+
     def on_event(self, camera: CameraId, detail: Mapping[str, Any]) -> None:
-        """The ``rotation`` event of the camera service: the change is done, or not done."""
+        """The ``rotation`` event of the camera service: the change is done, or not done. An event
+        with another request number is not the answer of the command that waits."""
         pending = self._pending.get(camera)
-        if pending is not None and pending[0] == detail.get("request"):
+        answers = pending is not None and pending[0] == detail.get("request")
+        if answers:
             del self._pending[camera]
         rotation = int(detail["rotation"])
         reason = str(detail.get("reason") or "")
-        if not reason:
-            self._changed(camera, rotation)
-        self._answer(camera, rotation, reason)
+        try:
+            if not reason:
+                self._changed(camera, rotation)
+        finally:  # also after an error in the steps: the camera turned
+            if answers:
+                self._answer(camera, rotation, reason)
 
     def on_stopped(self, camera: CameraId) -> None:
-        """The camera service ended: a change without an answer does not come."""
+        """The camera service ended (it does not start again in this session): a change without an
+        answer does not come."""
+        self._stopped.add(camera)
         pending = self._pending.pop(camera, None)
         if pending is not None:
-            self._answer(camera, pending[1], STOPPED_TEXT)
+            reason = ENDS_TEXT if self._core.ending else STOPPED_TEXT
+            self._answer(camera, pending[1], reason)
 
     def on_tick(self, now_ns: int) -> None:
         if self._possibly_armed():
@@ -168,10 +212,13 @@ class CameraRotations:
         """The camera gives frames of the new rotation. No shot record is open, thus the next
         record number is the first one with the new rotation."""
         core = self._core
-        old = core.controls.on_rotation(camera, rotation)
-        if old == rotation:
-            return
-        core.jsonl_camera_rotation(camera, old, rotation)
+        old = self._known.get(camera)
+        self._known[camera] = rotation
+        core.controls.on_rotation(camera, rotation)
+        if old != rotation:
+            core.jsonl_camera_rotation(camera, old, rotation)
+            if core.arm.armed or core.arm.arm_jobs_out:
+                core.warn("cameras", CHANGED_ARMED_TEXT.format(camera=camera.upper()))
         # The detector before the calibrations: a result from the old frames does not count.
         core.tee.on_camera_rotation(camera, old)
         core.write_camera_settings()  # session.json, and the check of the camera calibration

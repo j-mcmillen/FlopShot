@@ -138,6 +138,33 @@ def test_a_camera_that_is_not_connected_keeps_the_rotation_for_its_next_open() -
         service.stop()
 
 
+class FormatOfLastFrame(TestCameraLayer):
+    """As the OpenCV layer: the settings tell the pixels of the last frame, not of the next one."""
+
+    pixels = ""
+
+    def read(self, timeout_s: float) -> Any:
+        raw = super().read(timeout_s)
+        if raw is not None:
+            self.pixels = "turned" if self._rotation else "plain"
+        return raw
+
+    def settings(self) -> dict[str, Any]:
+        return {**super().settings(), "pixels": self.pixels}
+
+
+def test_the_settings_have_the_format_of_the_turned_frames() -> None:
+    layer = FormatOfLastFrame(Picture(), fps=200)
+    service = CameraService("a", layer, Rec(), ServiceConfig(mode="stream"))
+    service.start()
+    try:
+        wait(lambda: service.settings().get("pixels") == "plain")
+        service.set_rotation(180)
+        wait(lambda: service.settings()["pixels"] == "turned")
+    finally:
+        service.stop()
+
+
 def test_a_bad_value_is_refused_at_once() -> None:
     service = CameraService("a", TestCameraLayer(), Rec())
     with pytest.raises(ValueError, match="0 or 180"):

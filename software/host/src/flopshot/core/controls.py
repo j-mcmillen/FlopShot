@@ -140,17 +140,15 @@ class CameraControls:
         settings = dict(self._host.frames.settings(camera) or event_settings or {})
         self.check_exposure(camera, settings=settings)
 
-    def on_rotation(self, camera: CameraId, rotation: int) -> int | None:
+    def on_rotation(self, camera: CameraId, rotation: int) -> None:
         """The camera service changed the rotation (``core/rotation.py``): the known settings.
-        Returns the rotation from before (None: not known). The caller writes session.json."""
+        They can have it already (``_done``, ``on_tick``). The caller writes session.json."""
         known = self.settings.get(camera)
         if known is None:
-            return None  # no connection yet: the first settings have the new rotation
-        old = known.get("rotation")
+            return  # no connection yet: the first settings have the new rotation
         self.settings[camera] = {**known, "rotation": rotation}
         if self._host.frames.connected(camera):
             self._after_frame.add(camera)  # again with the next frame (pixels, encoding)
-        return old
 
     def on_disconnected(self, camera: CameraId) -> None:
         self._forget_exposure_state(camera)

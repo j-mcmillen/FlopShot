@@ -26,6 +26,7 @@ from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core import rotation as rot
 from flopshot.core.app import CameraSetup, SessionParams
+from flopshot.link.protocol import dumps_record
 from flopshot.runner.simulate import SimSetup
 from flopshot.storage.reader import read_session_info
 from flopshot.storage.tee_zones import zones_for_record
@@ -64,6 +65,24 @@ class Frames(FakeFrames):
                 rig.core.handle(FrameExpired(frame))
             detail = {"rotation": rotation, "request": request, "reason": reason}
             rig.core.handle(CameraEvent(camera, "rotation", rig.clock.now_ns(), "", detail))
+
+
+def split(frames: Frames, camera: str = "a") -> CameraEvent:
+    """The camera thread does the change now. The event, which the core did not handle yet."""
+    (item,) = [w for w in frames.waiting if w[0] == camera]
+    frames.waiting.remove(item)
+    cam, rotation, request, refusal = item
+    assert refusal() == ""
+    frames.rotation[cam] = rotation
+    frames.rings[cam].remove_all()
+    return CameraEvent(
+        cam, "rotation", 0, "", {"rotation": rotation, "request": request, "reason": ""}
+    )
+
+
+def lines(rig: Rig) -> list[tuple[int | None, int]]:
+    """The changes of the rotation in events.jsonl."""
+    return [(e["old"], e["new"]) for e in rig.jsonl() if e.get("name") == "rotation"]
 
 
 def make_rig(tmp_path: Path, mode: str = "trigger") -> tuple[Rig, Frames, FakeTeeWatcher]:
@@ -253,6 +272,19 @@ def test_refused_during_the_session_calibration_until_the_user_ends_it(tmp_path:
     assert len(frames.waiting) == 1
 
 
+def test_refused_during_the_check_after_a_shot(tmp_path: Path) -> None:
+    rig, frames, _ = make_rig(tmp_path)
+    rig.core.tee.gone = object()  # type: ignore[assignment]
+    refused(rig, frames, rot.SHOT_TEXT)
+
+
+def test_refused_while_calibration_frames_are_in_work(tmp_path: Path) -> None:
+    rig, frames, _ = make_rig(tmp_path)
+    rig.core.calibration._run = object()  # type: ignore[assignment]
+    assert not rig.core.calibration.session_cal_active
+    refused(rig, frames, rot.SESSION_CALIBRATION_TEXT)
+
+
 def test_refused_while_the_session_ends(tmp_path: Path) -> None:
     rig, frames, _ = make_rig(tmp_path)
     rig.core._ending = True
@@ -273,6 +305,143 @@ def test_an_arm_before_the_change_wins_and_does_not_wait(tmp_path: Path) -> None
     assert not [e for e in rig.jsonl() if e.get("name") == "rotation"]
     turn(rig)  # the request is not in progress any more: the reason is the arm
     assert answers(rig)[-1][3] == rot.ARMED_TEXT
+
+
+def test_an_event_of_the_change_in_an_arm_warns_the_user(tmp_path: Path) -> None:
+    """The change, then R before the core handles the event of the change (F6)."""
+    rig, frames, _ = make_rig(tmp_path)
+    turn(rig)
+    event = split(frames)
+    arm(rig)
+    rig.core.handle(event)
+    assert answers(rig) == [("a", 180, True, "")] and rig.core.arm.armed
+    assert rot.CHANGED_ARMED_TEXT.format(camera="A") in rig.messages("warning")
+
+
+# ---------------------------------------------------------------- the settings come first
+
+
+@pytest.mark.parametrize("rotations", [{"a": 0, "b": 0}, {}])
+def test_a_change_of_the_controls_directly_before(tmp_path: Path, rotations: Any) -> None:
+    """The ``controls`` event fills the known settings with the new rotation (F1)."""
+    rig, frames, _ = make_rig(tmp_path)
+    set_zones(rig, rotations)
+    rig.core.handle(cmd.SetCameraControls("a", {"gain": 5.0}))
+    turn(rig)
+    event = split(frames)
+    detail = {"controls": {"gain": 5.0}}
+    rig.core.handle(CameraEvent("a", "controls", rig.clock.now_ns(), "", detail))
+    assert (rig.core.controls.settings["a"] or {})["rotation"] == 180  # before the event
+    n = len(rig.of(out.CalibrationStatusEvent))
+    rig.core.handle(event)
+    assert answers(rig) == [("a", 180, True, "")] and lines(rig) == [(0, 180)]
+    assert set(rig.core.tee.config.zones) == {"b"}
+    assert len(rig.of(out.CalibrationStatusEvent)) > n
+
+
+def test_a_tick_between_the_second_change_and_its_event(tmp_path: Path) -> None:
+    """The tick after the first change reads the settings of the second one (F1)."""
+    rig, frames, _ = make_rig(tmp_path)
+    set_zones(rig, {"a": 180, "b": 0})
+    turn(rig)
+    frames.finish(rig)
+    turn(rig, rotation=0)
+    event = split(frames)
+    rig.core.tick()
+    assert (rig.core.controls.settings["a"] or {})["rotation"] == 0  # before the event
+    rig.core.handle(event)
+    assert lines(rig) == [(0, 180), (180, 0)]
+    assert set(rig.core.tee.config.zones) == {"b"}
+
+
+def test_a_change_with_the_same_value_examines_the_zones_and_the_calibration(
+    tmp_path: Path,
+) -> None:
+    rig, frames, _ = make_rig(tmp_path)
+    set_zones(rig, {"a": 0, "b": 0})
+    epoch, n = rig.core.tee._epoch, len(rig.of(out.CalibrationStatusEvent))
+    turn(rig, rotation=0)
+    frames.finish(rig)
+    assert rig.core.tee._epoch > epoch and len(rig.of(out.CalibrationStatusEvent)) > n
+    assert lines(rig) == [] and set(rig.core.tee.config.zones) == {"a", "b"}
+
+
+def test_the_old_rotation_is_not_known_before_the_first_connection(tmp_path: Path) -> None:
+    rig = Rig(tmp_path)
+    frames = Frames(dict(rig.modes))
+    rig.frames = rig.core.frames = frames  # type: ignore[assignment]
+    rig.core.handle(CameraEvent("a", "rotation", 0, "", {"rotation": 180, "request": 1}))
+    rig.core.handle(CameraEvent("a", "rotation", 0, "", {"rotation": 0, "request": 2}))
+    assert lines(rig) == [(None, 180), (180, 0)]
+
+
+# ---------------------------------------------------------------- each command gets its answer
+
+
+def test_a_command_after_the_service_stopped_is_refused(tmp_path: Path) -> None:
+    rig, frames, _ = make_rig(tmp_path)
+    rig.core.handle(CameraEvent("a", "stopped", rig.clock.now_ns(), "", {}))
+    refused(rig, frames, rot.STOPPED_TEXT)
+    refused(rig, frames, rot.STOPPED_TEXT)  # not "in progress"
+    turn(rig, "b")  # the other camera has its service
+    frames.finish(rig)
+    assert answers(rig)[-1] == ("b", 180, True, "")
+
+
+def test_the_session_end_answers_the_open_changes_and_a_late_command(tmp_path: Path) -> None:
+    rig, _, _ = make_rig(tmp_path)
+    turn(rig)
+    rig.core.end_session()
+    assert answers(rig) == [("a", 180, False, rot.ENDS_TEXT)]
+    turn(rig, "b")
+    rig.core.put(cmd.SetCameraRotation("b", 0))  # the core reads its inbox no more
+    assert answers(rig)[1:] == [("b", 180, False, rot.ENDS_TEXT), ("b", 0, False, rot.ENDS_TEXT)]
+
+
+def test_the_session_end_handles_a_change_that_is_done_and_a_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The two come when the cameras stop: the core does not read its inbox as usual any more."""
+    rig, frames, _ = make_rig(tmp_path)
+    turn(rig)
+    event, stop = split(frames), frames.stop
+
+    def last_items() -> list[Frame]:
+        rig.core.put(event)
+        rig.core.put(cmd.SetCameraRotation("b", 180))
+        return stop()
+
+    monkeypatch.setattr(frames, "stop", last_items)
+    rig.core.end_session()
+    assert answers(rig) == [("a", 180, True, ""), ("b", 180, False, rot.ENDS_TEXT)]
+    assert lines(rig) == [(0, 180)]
+
+
+def test_an_error_after_the_change_does_not_stop_the_answer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig, frames, _ = make_rig(tmp_path)
+
+    def broken(*_: Any) -> None:
+        raise RuntimeError("broken")
+
+    monkeypatch.setattr(rig.core.tee, "on_camera_rotation", broken)
+    turn(rig)
+    frames.finish(rig)
+    assert answers(rig) == [("a", 180, True, "")]
+    assert any("broken" in m for m in rig.messages("error"))
+
+
+def test_an_event_with_another_request_is_not_the_answer(tmp_path: Path) -> None:
+    rig, frames, _ = make_rig(tmp_path)
+    turn(rig)
+    detail = {"rotation": 0, "request": 99, "reason": ""}
+    rig.core.handle(CameraEvent("a", "rotation", rig.clock.now_ns(), "", detail))
+    assert answers(rig) == []
+    turn(rig)
+    assert answers(rig) == [("a", 180, False, rot.IN_PROGRESS_TEXT)]
+    frames.finish(rig)
+    assert answers(rig)[1:] == [("a", 180, True, "")]
 
 
 # ---------------------------------------------------------------- the old frames
@@ -322,6 +491,84 @@ def test_the_zone_goes_out_and_comes_back(tmp_path: Path, rotations: dict[str, i
     frames.finish(rig)
     assert set(rig.core.tee.config.zones) == {"a", "b"}
     assert set(rig.of(out.TeeEvent)[-1].config.zones) == {"a", "b"}
+
+
+def stored_tee(rig: Rig) -> dict[str, Any]:
+    rig.writer.flush()
+    return read_session_info(rig.session.folder).extra["settings"]["tee_watch"]
+
+
+def test_a_zone_without_a_rotation_gets_the_old_one_in_the_file(tmp_path: Path) -> None:
+    """F3: the analysis, the same settings again and a continued session use the zone only for
+    the rotation from before the change."""
+    rig, frames, _ = make_rig(tmp_path / "1")
+    set_zones(rig, {})
+    assert stored_tee(rig)["rotations"] == {}
+    turn(rig)
+    frames.finish(rig)
+    tee = stored_tee(rig)
+    assert tee["rotations"] == {"a": 0} and set(tee["zones"]) == {"a", "b"}
+    of = {"a": {"rotation": 180}, "b": {"rotation": 0}}
+    assert set(zones_for_record(tee, of)) == {"b"}
+    set_zones(rig, {})  # the same stored settings again
+    assert set(rig.core.tee.config.zones) == {"b"}
+    assert stored_tee(rig)["rotations"] == {"a": 0}
+    turn(rig, rotation=0)
+    frames.finish(rig)
+    assert set(rig.core.tee.config.zones) == {"a", "b"}
+    # A new zone without a rotation is a zone of the user: it is used, as before.
+    turn(rig)
+    frames.finish(rig)
+    new = TeeWatchConfig(zones={"a": TeeZone(20.0, 20.0, 10.0)})
+    rig.core.handle(cmd.SetTeeWatch(True, new))
+    assert set(rig.core.tee.config.zones) == {"a"} and stored_tee(rig)["rotations"] == {}
+
+
+@pytest.mark.parametrize(("rotation", "used"), [(0, {"a", "b"}), (180, {"b"})])
+def test_a_continued_session_knows_the_rotation_of_the_zone(
+    tmp_path: Path, rotation: int, used: set[str]
+) -> None:
+    rig, frames, _ = make_rig(tmp_path / "1")
+    set_zones(rig, {})
+    turn(rig)
+    frames.finish(rig)
+    rig.writer.flush()
+    later = Rig(tmp_path / "2", tee_factory=FakeTeeWatcher)
+    later.session.update(extra=read_session_info(rig.session.folder).extra)
+    later.core.tee.load()  # as at the start of a continued session
+    cameras = Frames(dict(later.modes))
+    cameras.rotation["a"] = rotation
+    later.frames = later.core.frames = cameras  # type: ignore[assignment]
+    for c in ("a", "b"):
+        detail = {"mode": "trigger", "settings": cameras.settings(c)}  # type: ignore[arg-type]
+        later.core.handle(CameraEvent(c, "connected", 0, "", detail))  # type: ignore[arg-type]
+    assert set(later.core.tee.config.zones) == used
+
+
+def test_the_watch_runs_from_before_end(tmp_path: Path) -> None:
+    """A watch run that is open at the event (R directly after the change): its next frames do not
+    go to the detector as frames of this run."""
+    rig, frames, _ = make_rig(tmp_path)
+    set_zones(rig, {"a": 0, "b": 0})
+    turn(rig)
+    event = split(frames)
+    arm(rig)
+    start = {"t": "watch", "ev": "start", "start_us": 11_000_000, "period_us": 52631}
+    rig.feed([dumps_record({**start, "flash_div": 2})])
+    (run,) = rig.core.tee.runs
+    assert run.stop_ns is None
+    rig.core.handle(event)
+    assert run.stop_ns is not None and rig.core.tee._open_run() is None
+
+
+def test_the_live_analysis_examines_its_calibration_again(tmp_path: Path) -> None:
+    """Also when the problem of the camera calibration did not change (here: there is none)."""
+    rig, frames, _ = make_rig(tmp_path)
+    calls: list[int] = []
+    rig.core.live_calibration_changed = lambda: calls.append(1)  # type: ignore[method-assign]
+    turn(rig)
+    frames.finish(rig)
+    assert rig.core.calibration.camera_problem in (None, "") and calls
 
 
 def test_a_zone_that_was_saved_with_the_new_rotation_comes_back(tmp_path: Path) -> None:
@@ -389,6 +636,37 @@ def turn_app(app: Any, events: Any, camera: str, rotation: int) -> None:
             return
         time.sleep(0.1)
     pytest.fail("the rotation did not change")
+
+
+def test_the_zones_are_correct_with_the_real_threads(tmp_path: Path, sim_setup: SimSetup) -> None:
+    """The camera thread does the controls and the rotation before the core gets their events."""
+    pictures = {c: TestCameraLayer(SyntheticImages(blobs=[(420, 300)])) for c in ("a", "b")}
+    cameras = {c: CameraSetup(layer, "stream") for c, layer in pictures.items()}  # type: ignore[arg-type]
+    app, events = start_app(tmp_path, sim_setup, cameras=cameras, tee_factory=FakeTeeWatcher)
+    core = app.core
+    assert core is not None
+    request = core.rotation.request
+
+    def slow_core(camera: object, rotation: object) -> None:
+        request(camera, rotation)
+        time.sleep(0.05)  # the core thread is busy: the camera thread is faster
+
+    core.rotation.request = slow_core  # type: ignore[method-assign]
+    app.command(cmd.SetTeeWatch(True, TeeWatchConfig(dict(ZONES), rotations={"a": 0, "b": 0})))  # type: ignore[arg-type]
+    turn_app(app, events, "a", 180)
+    seen = []
+    for i, rotation in enumerate([0, 180, 0, 180]):
+        n = len(events.of(out.CameraRotationChanged))
+        app.command(cmd.SetCameraControls("a", {"gain": float(i + 1)}))
+        app.command(cmd.SetCameraRotation("a", rotation))
+        assert events.wait(out.CameraRotationChanged, n + 1)[n].ok
+        seen.append(set(core.tee.config.zones))
+    folder = session_folder(tmp_path)
+    app.end()
+    assert seen == [{"a", "b"}, {"b"}] * 2
+    log = [json.loads(x) for x in (folder / "events.jsonl").read_text("utf-8").splitlines()]
+    changes = [(e["old"], e["new"]) for e in log if e.get("name") == "rotation"]
+    assert changes == [(0, 180), (180, 0), (0, 180), (180, 0), (0, 180)]
 
 
 def images(folder: Path, number: int, camera: str) -> list[np.ndarray]:
