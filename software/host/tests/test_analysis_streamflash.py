@@ -112,6 +112,10 @@ def test_frames_after_a_long_time_have_no_exposure() -> None:
     found = sf.flash_times(arrivals, levels, flashes, 12, period)
     assert found.places[:9] == (None,) * 9
     assert found.places[9:] == tuple(range(-5, 11))
+    # The same for the frames after a long time that follows the flashes.
+    arrivals[22:] = [t + 8200 for t in arrivals[22:]]
+    found = sf.flash_times(arrivals, levels, flashes, 12, period)
+    assert found.places[9:] == (*range(-5, 8), None, None, None)
 
 
 @pytest.mark.parametrize("gone", range(14, 20))
@@ -174,6 +178,77 @@ def test_falling_light_gives_no_wrong_result(light: float) -> None:
         levels[lit] *= np.linspace(1, light, np.count_nonzero(lit))
         found = sf.flash_times((opens + 33_000).tolist(), levels.tolist(), flashes, 0, 8250.0)
         assert found.reason is not None
+
+
+def test_two_patterns_that_agree_are_not_certain() -> None:
+    """8 flashes in 4 frames. The third level is between 2 and 3 flashes and the fourth between 1
+    and 2: (2, 2, 2, 2) and (2, 2, 3, 1) agree. No frame is lost."""
+    flashes = [3500 * n for n in range(8)]
+    arrivals = [31_500 + 8250 * k for k in range(-12, 12)]
+    levels = [0.0] * 12 + [2.3, 2.3, 3.5, 1.5] + [0.0] * 8
+    found = sf.flash_times(arrivals, levels, flashes, 12, 8250.0)
+    assert found.reason == sf.MORE_PATTERNS and found.counts == ()
+    levels[12:16] = [2.4, 2.4, 2.4, 2.4]
+    assert sf.flash_times(arrivals, levels, flashes, 12, 8250.0).counts == (2, 2, 2, 2)
+
+
+def test_a_second_pattern_with_a_lost_frame_is_not_certain() -> None:
+    """One pattern has all the flashes in the frames (error 0.3 or less). A second one, with a
+    flash in a lost frame at the long time, has an error between 0.3 and 0.5."""
+    arrivals, levels, flashes, period, _ = data("17b")
+    levels[13:19] = [2.31, 5.09, 2.21, 0.45, 2.18, 0.2]
+    found = sf.flash_times(arrivals, levels, flashes, 12, period)
+    assert found.reason == sf.MORE_PATTERNS
+
+
+def test_frames_with_one_flash_that_differ_too_much() -> None:
+    arrivals, levels, flashes, period, counts = data("11a")
+    levels[16], levels[19] = 0.2, 0.6
+    assert sf.flash_times(arrivals, levels, flashes, 12, period).counts == counts
+    levels[16] = 0.1
+    assert sf.flash_times(arrivals, levels, flashes, 12, period).reason == sf.NO_PATTERN
+
+
+def test_equal_levels_do_not_agree_with_different_numbers() -> None:
+    """The second and the third frame have the same level: a pattern with 1 and 2 flashes in them
+    is not a second pattern."""
+    arrivals, levels, _, period, _ = data("17b")
+    flashes = [52455, 55977, 59499, 63021, 65522, 69922, 74322, 78722, 83122, 87522, 91922]
+    levels[13:19] = [5.4, 2.4, 2.4, 2.4, 2.4, 0.0]
+    assert sf.flash_times(arrivals, levels, flashes, 12, period).counts == (3, 2, 2, 2, 2)
+
+
+@pytest.mark.parametrize(("move", "good"), [(0, True), (-33_000, False), (70_000, False)])
+def test_a_delay_that_is_not_possible(move: int, good: bool) -> None:
+    """The frames of the pattern arrive 4 ms or 107 ms after the opening of the shutter."""
+    arrivals, levels, flashes, period, _ = data("11a")
+    found = sf.flash_times([t + move for t in arrivals], levels, flashes, 12, period)
+    assert found.reason == (None if good else sf.NO_PATTERN)
+
+
+def test_a_period_that_the_flashes_do_not_permit() -> None:
+    """The period of the session is 2 % shorter than in the record: a longer one agrees."""
+    arrivals, levels, flashes, period, counts = data("24b")
+    known = 0.98 * period
+    found = sf.flash_times(arrivals, levels, flashes, 12, known)
+    assert found.counts == counts and found.period_us > known
+    middles = [t + 6.0 for t in flashes]
+    assert counts not in [p.counts for p in sf.patterns(middles, known)]
+
+
+def test_the_middle_of_a_flash_selects_its_exposure() -> None:
+    found = sf.FlashTimes(None, counts=(1, 1), first_open_us=1000.0, period_us=8000.0)
+    lists = found.flashes([996, 8990, 8996], 12)  # the middles: 1002, 8996, 9002
+    assert {k: [f.flash for f in v] for k, v in lists.items()} == {0: [0, 1], 1: [2]}
+
+
+def test_the_levels_of_the_live_app_and_of_the_record_give_the_same() -> None:
+    """The record has 2 decimals."""
+    arrivals, levels, flashes, period, _ = data("11a")
+    live = [v + 0.0049 if v else v for v in levels]
+    assert [round(v, 2) for v in live] == levels
+    found = sf.flash_times(arrivals, live, flashes, 12, period)
+    assert found == sf.flash_times(arrivals, levels, flashes, 12, period)
 
 
 def test_the_other_reasons() -> None:
