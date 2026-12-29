@@ -2,6 +2,8 @@
 
 **Status: research. No option is selected. The milestone needs data from the board (label `needs-board`).**
 
+**A later change (29 December 2026).** The text below is the state of 16 December 2026. Firmware 0.13.0 has a club speed from the radar and the table of option 1, with the setting `club_auto` (default 0; [controller link](controller-link.md), section 14). The first 13 chip shots with it are in issue #546: the prediction of the impact is not accurate enough, and no shot gave a ball speed.
+
 Date: 16 December 2026. Milestone "Vision 7: chips" of [the vision plan](vision-plan.md). Task V7-T1 (issue #98) and the comparison of issue #286. The issues of the milestone (#98, #99, #100, #101, #286, #289) have the label `needs-board`.
 
 This document is the entry point. It gives the question, the result, the path of the research, the findings, the options, the next steps and the data. [The detailed study](vision-flash-pattern-study.md) gives the full tables and the proof of each number. [The comparison tables](vision-flash-pattern-study/comparison.md) give all the numbers of the options.

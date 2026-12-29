@@ -2,7 +2,7 @@
 
 `focus_gui.py` is a small script for the work with the two cameras on a bench: it helps to set the focus of the lenses. It is a **rough tool**: it is not a part of the capture app, it has no tests in CI, and CI does not examine it. The owner used it on 12 December 2026 to set the focus of the two lenses with the 850 nm filters.
 
-To calibrate the cameras, use the command `flopshot-calibrate` of the capture app ([camera calibration](../../docs/calibration.md)). It replaces the two scripts of the first lens calibration. They are in [archive/](archive/README.md), as a record.
+To calibrate the cameras, use the calibration window of the capture app ([camera calibration](../../docs/calibration.md)). It takes the pictures with the light of the strobe, and it has its own step to set the focus of the lenses. The command `flopshot-calibrate` makes the board and calculates again from a folder of pictures. They replace the two scripts of the first lens calibration. They are in [archive/](archive/README.md), as a record.
 
 ## Rules
 
@@ -33,5 +33,7 @@ The window shows the two cameras. For each camera it shows:
 Procedure: turn the lens slowly through the best focus and past it. Then turn back until the bar is green ("AT THE BEST": 97 % or more of the best score). Lock the lens. Press `r` to reset the best scores. Keys: `r` reset, `s` save the two frames, `q` quit.
 
 The score is the gradient of the black-to-white edges (98th percentile) divided by the contrast of the area. Thus the brightness of the light changes the score only a little. A score of 100 is an edge with a width of one pixel. The tool shows "TOO BRIGHT" if more than 2 % of the area is saturated: the score is then not reliable.
+
+`--cameras` gives the camera indexes (default `0,1`). `--save-dir` gives the folder of the saved frames (default `focus_frames` in the current folder).
 
 `--selftest` does not open the cameras. It examines the score on a calculated picture with different blur values.

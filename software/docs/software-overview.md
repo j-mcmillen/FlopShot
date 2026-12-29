@@ -9,9 +9,9 @@ An STE checker tool did not examine the text.
 
 ## 2. Status
 
-The controller firmware exists at version 0.6.1, with protocol version 4 of [the controller link](controller-link.md) (section 9). No person operated it with the timing and strobe board at this time. [The firmware README](../firmware/README.md) gives the status.
-The computer software is the capture app. [The capture app design](capture-app-design.md) gives its design and its status. The capture app records the shots of a session with the simulated controller. It can connect to the controller board, but no person operated the app with the board at this time. The link check tool (`flopshot-link-check`) ran on 12 December 2026 with the controller board alone (firmware 0.6.0): it gave no error. The app has the main window, the arm functions and the shot browser. It has the tee watcher: it finds the ball on the tee in the camera frames before the shot, then opens the ball gate of the firmware. [The capture app design](capture-app-design.md), sections 7.3, 9.2 and 18, gives the tee watcher. It calculates the shot data of each shot after the capture (the live analysis) and can send it to OpenGolfSim. [The capture app README](../host/README.md) gives the status.
-The vision software (the analysis) and the OpenGolfSim output are on the main branch. All the numbers of the analysis are calculations on synthetic images: no person operated it with real shots. [The vision plan](vision-plan.md) gives their design outline and their milestones.
+The controller firmware exists at version 0.13.0, with protocol version 9 of [the controller link](controller-link.md) (section 14). It operates on the timing and strobe board of revision N (issues #37 and #546). [The firmware README](../firmware/README.md) gives the status.
+The computer software is the capture app. [The capture app design](capture-app-design.md) gives its design and its status. The capture app records the shots of a session with the simulated controller or with the controller board. The owner used it with the board and the two cameras on 29 December 2026 (issue #546). The link check tool (`flopshot-link-check`) ran on 12 December 2026 with the controller board alone (firmware 0.6.0) and on 26 December 2026 with the board (firmware 0.9.0, issue #37): it gave no error. The app has the main window, the arm functions and the shot browser. It has the tee watcher: it finds the ball on the tee in the camera frames before the shot, then opens the ball gate of the firmware. [The capture app design](capture-app-design.md), sections 7.3, 9.2 and 18, gives the tee watcher. It calculates the shot data of each shot after the capture (the live analysis) and can send it to OpenGolfSim. [The capture app README](../host/README.md) gives the status.
+The vision software (the analysis) and the OpenGolfSim output are on the main branch. All the accuracy numbers of the analysis are calculations on synthetic images. No real shot gave a ball speed at this time (issues #523 and #562). [The vision plan](vision-plan.md) gives their design outline and their milestones.
 This document gives the functions that the software must have.
 
 ## 3. Parts of the software
@@ -30,6 +30,7 @@ The computer software has these packages (Python package `flopshot`):
 | Calibration (`flopshot.calibration`) | The camera calibration (command `flopshot-calibrate`) and the session calibration with the calibration fixture. | Exists. [The camera calibration](calibration.md). |
 | Outputs (`flopshot.output`) | Get the shot data of the analysis result. The first output is the OpenGolfSim output. | Exists. [The OpenGolfSim output](opengolfsim-output.md). |
 | Vision tools (`flopshot.synth`, `flopshot.benchmark`, `flopshot.labelling`, `flopshot.vlm`) | Synthetic sessions, the benchmarks, the image labels and the VLM labeller. | Exist. [The capture app README](../host/README.md). |
+| Test tools (`flopshot.triage`, `flopshot.radarbench`) | The triage report of a recorded session (command `flopshot-triage`). The test bench of the club detectors of the firmware (command `flopshot-radar-bench`). | Exist. [The triage report](triage-report.md). [The radar test bench](radar-detector-bench.md). |
 
 The analysis and the outputs are the "record consumers" of [the capture app design](capture-app-design.md), section 16.
 
@@ -52,16 +53,21 @@ The controller firmware must do these functions:
 - Measure the bank voltage.
 - Send the data of each shot to the computer through USB.
 - Get the settings from the computer through USB.
+- Make watch frames and watch flashes while the system waits for a ball. With the ball gate on, start a shot only while the gate is open.
+- Make calibration frames for the camera calibration and the session calibration.
+- Give club flashes before the impact, if the settings switch them on.
+- Send the data of the last seconds on request (a missed shot).
 
 Decisions that are made:
 
 - The development framework for the ESP32-S3: ESP-IDF.
 - The format of the messages on the USB link: [the controller link document](controller-link.md).
+- The method to find the club in the radar data: the detector v1 (a speed band and the direction of the movement). It is the default from firmware 0.11.0 ([the firmware README](../firmware/README.md#the-club-detector)).
 
 Decisions that are open:
 
 - The number of flashes for each shot and the time between them.
-- The method to find the club in the radar data.
+- The settings of the club flashes and of the wait for the microphone in a session (issue #546).
 
 ## 5. Computer software
 
@@ -99,6 +105,8 @@ Decisions that are open:
 - The measured spin of balls without a pattern.
 
 ## 6. Sequence of the work
+
+The first board operates (issue #37), and the code of steps 2 to 5 is on the main branch. The measurements on the hardware continue ([the bench test checklist](../../docs/bench-test-checklist.md)).
 
 1. Make a first board and do the measurements in [section 11 of the hardware design](../../hardware/docs/hardware-design.md#11-items-that-are-open).
 2. Write controller firmware that can flash the strobe and trigger the cameras safely.
