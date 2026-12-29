@@ -106,7 +106,7 @@ A person saw these rows on hardware on 11 and 12 December 2026 with the 0C45:636
 
 | Symptom | Cause | Action |
 | --- | --- | --- |
-| `cannot open <port>: ...`, or the status row shows that the controller is not connected | Another program uses the port, or the port name is wrong | Close the other programs. Do the [link check](../software/host/README.md#link-check-controller-board-on-the-desk). |
+| `cannot open <port>: ...`, or the top bar shows that the controller is not connected | Another program uses the port, or the port name is wrong | Close the other programs. Do the [link check](../software/host/README.md#link-check-controller-board-on-the-desk). |
 | `no hello record from the controller` (link check) | The controller does not answer. After a test with other DTR and RTS states, the chip can be in the ROM download mode. | Disconnect the USB cable and connect it again: [capture app README, "Link check"](../software/host/README.md#link-check-controller-board-on-the-desk). |
 | `The controller has protocol version <n> (firmware <version>). This app needs protocol version <n> or later.` | The controller firmware is too old | Load the firmware again: [firmware README, "Load the firmware from the capture app"](../software/firmware/README.md#load-the-firmware-from-the-capture-app). |
 | `The controller is disconnected. The app tries to connect again each 2 s.` | The link is lost. If the strobe was armed, it stays armed until the end of its arm time. | Keep away from the emitters. The app connects again, or push "Connect". Read [capture app design, section 12](../software/docs/capture-app-design.md#12-errors). |

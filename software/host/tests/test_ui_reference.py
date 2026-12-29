@@ -1131,7 +1131,7 @@ def connected(rig: UiRig) -> OpenGolfSimControl:
 
 
 def test_the_badge_and_send_again_tell_the_mode_and_the_send_states_stay(rig: UiRig) -> None:
-    window, badge = rig.window, rig.window.status_row.opengolfsim_label
+    window, badge = rig.window, rig.window.top_bar.opengolfsim_label
     again = window.ogs_again_action
     assert badge.text() == "OGS OFF" and OUTPUT_OFF_TEXT in badge.toolTip()
     assert not again.isEnabled() and again.toolTip() == OUTPUT_OFF_TEXT
