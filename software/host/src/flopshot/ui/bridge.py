@@ -123,6 +123,7 @@ class UiEvents(QObject):
     settings_applied = Signal(object)
     fault_raised = Signal(object)
     fault_cleared = Signal(object)
+    tee_watch_problem = Signal(object)
     session_ended = Signal(object)
     # Added after the names of the brief: the other output types, and the UI-side items.
     controller_restarted = Signal(object)
@@ -133,6 +134,8 @@ class UiEvents(QObject):
     # proxy sent a SetTeeWatch (the windows show it, the main window remembers it).
     tee_event = Signal(object)
     tee_watch_sent = Signal(object)
+    # The closed ball gate blocked a trigger (issue #559): the TriggerBlocked of the core.
+    trigger_blocked = Signal(object)
     opengolfsim_status = Signal(object)
     # The firmware update (issue #195): the answer of the core to ReleaseController.
     controller_released = Signal(object)
@@ -174,12 +177,14 @@ SIGNAL_FOR_TYPE: dict[str, str] = {
     "SettingsApplied": "settings_applied",
     "FaultRaised": "fault_raised",
     "FaultCleared": "fault_cleared",
+    "TeeWatchProblem": "tee_watch_problem",
     "SessionEnded": "session_ended",
     "ControllerRestarted": "controller_restarted",
     "ShotStarted": "shot_started",
     "AppStarted": "app_started",
     "AppEnded": "app_ended",
     "TeeEvent": "tee_event",
+    "TriggerBlocked": "trigger_blocked",
     "OpenGolfSimStatus": "opengolfsim_status",
     "ControllerReleased": "controller_released",
     "AnalysisWritten": "analysis_written",
@@ -308,8 +313,8 @@ class AppProxy(QObject):
     def tee_watch(self) -> Any:
         """The tee watcher settings of this session, or None (the core default: the tee
         watcher is off): the last ``SetTeeWatch`` that the proxy sent to the core, or the
-        settings that the core reports in ``TeeEvent.config`` (for example for a session that
-        the app opened again; review finding m5)."""
+        settings that the core reports in ``TeeEvent.saved_config`` (for example for a session
+        that the app opened again; review finding m5)."""
         return self._tee_watch
 
     def camera_status(self, camera: str) -> Any:

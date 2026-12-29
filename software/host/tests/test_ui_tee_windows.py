@@ -401,7 +401,8 @@ def test_the_settings_show_the_tee_state_of_the_core(rig: UiRig) -> None:
     rig.emit(fake.tee_event("no_ball"))
     assert tee_box(window).state.text() == "Tee watcher of the session: on."
     rig.emit(fake.tee_event("dark", flash_ok=False, reason="Watch flash not seen"))
-    assert "fault" in tee_box(window).state.text()
+    text = tee_box(window).state.text()
+    assert text == "Tee watcher of the session: problem. Watch flash not seen"
     window.close()
 
 

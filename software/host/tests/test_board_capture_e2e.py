@@ -10,6 +10,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from core_rig import tee_problems
 from integration_rig import start_app, usual_switch_interval  # noqa: F401
 from test_calibration_calframes_e2e import SHUTTERS
 from test_core_arm_sim import push_ready
@@ -103,7 +104,7 @@ def test_the_focus_step_then_the_camera_calibration(
         assert result.stereo is not None
         assert result.stereo.baseline_m == pytest.approx(0.25, abs=0.002)
         assert core.calibration.camera_calibration is not None
-        assert setup.server.controller.armed and events.of(out.FaultRaised) == []
+        assert setup.server.controller.armed and tee_problems(events) == []
     finally:
         app.end()
     # One arm of the user, the flash sequences, and nothing that opens the ball gate.
