@@ -242,11 +242,13 @@ class _Painted(QWidget):
         x, y = self._scaled(PAD_X), self._scaled(PAD_Y)
         return self.rect().adjusted(x, y, -x, -y)
 
-    def _box(self, painter: QPainter, broken: bool) -> None:
+    def _box(self, painter: QPainter, broken: bool, dimmed: bool = False) -> None:
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         pen = QPen(QColor(style.NEUTRAL), 1)
         if broken:
-            pen = QPen(QColor(ESTIMATED_COLOUR), 2)
+            colour = QColor(ESTIMATED_COLOUR)
+            colour.setAlphaF(DIM_NUMBER if dimmed else 1.0)
+            pen = QPen(colour, 2)
             pen.setStyle(Qt.PenStyle.DashLine)
         painter.setPen(pen)
         painter.setBrush(QColor(style.PANEL))
@@ -385,7 +387,7 @@ class ShotTile(_Painted):
     def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 (Qt name)
         painter = QPainter(self)
         content, inner = self.content, self._inner()
-        self._box(painter, content.low_confidence)
+        self._box(painter, content.low_confidence, self.dimmed)
         left, right = Qt.AlignmentFlag.AlignLeft, Qt.AlignmentFlag.AlignRight
         middle = Qt.AlignmentFlag.AlignVCenter
         # The name and the unit.
@@ -504,7 +506,7 @@ class SmallTile(_Painted):
     def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 (Qt name)
         painter = QPainter(self)
         content, inner = self.content, self._inner()
-        self._box(painter, content.low_confidence)
+        self._box(painter, content.low_confidence, self.dimmed)
         name = pixel_font(self, self._scaled(SMALL_NAME_PX), bold=True)
         fm = QFontMetrics(name)
         painter.setFont(name)

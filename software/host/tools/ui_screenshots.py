@@ -1249,6 +1249,74 @@ def new_top_bar_scene(stage: Stage) -> None:
         app.grab("09-result", "A shot with values")
 
 
+@scene("new-play-screen", BUILD_OUTPUT / "part-2")
+def new_play_screen_scene(stage: Stage) -> None:
+    """The shot data panel, the history table and the capture checks (issue #576)."""
+    from PySide6.QtCore import Qt
+
+    source = synthetic_session(stage, "full-driver", 3)
+    with App(stage, "play-screen", play=source, play_every=6.0) as app:
+        window = app.window
+        app.start(club="DR")
+        app.arm()
+        app.grab("01-no-record", "Armed, no record yet")
+        app.shot_shown(1)
+        # The next shot is in work: the values of the last shot are dim. A slow link gives the time
+        # for the screenshot.
+        faults = app.sim.server.faults
+        faults.rate_bytes_per_s = 150_000
+        stage.wait(lambda: window.shot_panel.dimmed, "the next shot", 60.0)
+        app.grab("02-shot-in-work", "The data of shot 2 come, the values of shot 1 are dim")
+        faults.rate_bytes_per_s = 0.0
+        app.shot_shown(2, data=False)
+        if window.shot_panel.pending:  # the analysis can be faster than this script
+            app.grab("03-analysis", "The record is complete, the analysis runs")
+        app.shot_shown(3)
+        app.stop()
+        app.grab("04-values", "A result with values")
+        app.window.resize(*SMALL_SCREEN)
+        app.grab("04-values-1366x768", "A result with values, small screen")
+        app.window.resize(*SCREEN)
+        app.key(Qt.Key.Key_M)
+        app.shot_shown(4)
+        app.grab("08-missed", "A missed-shot record (key M)")
+        window.history.click(3)
+        app.grab("09-older-record", "Shot 1 is selected in the history table")
+
+    scene_source = synthetic_session(stage, "full-scene", 3)
+    with App(stage, "play-screen-estimated", play=scene_source, play_every=8.0) as app:
+        app.start(club="DR")
+        app.arm()
+        app.shot_shown(1)
+        app.stop()
+        app.grab("05-estimated-and-missing", "Estimated values and missing values")
+
+    # The test cameras make no picture of a ball: the analysis gives no value.
+    with App(stage, "play-screen-fail", live=True) as app:
+        app.start()
+        app.arm()
+        app.ctl.inject_shot("radar")
+        app.shot_shown(1)
+        app.grab("06-no-result", "All checks pass, but the analysis found no ball")
+        stage.wait(lambda: app.proxy.arm_state.state == "armed", "the next arm")
+        app.sim.layers["b"].trigger_drop = 1.0
+        app.ctl.inject_shot("radar")
+        app.shot_shown(2)
+        app.grab("07-fail", "A shot without a frame of camera B")
+        app.sim.layers["b"].trigger_drop = 0.0
+        app.stop()
+
+    with App(stage, "play-screen-reference", play=source, play_every=3.0) as app:
+        app.start(club="DR", mode="capture")
+        app.arm()
+        app.shot_shown(3)
+        app.stop()
+        app.key(Qt.Key.Key_D)
+        app.grab("10-reference-panel", "Capture mode, the reference panel is open (key D)")
+        app.window.resize(*SMALL_SCREEN)
+        app.grab("10-reference-panel-1366x768", "Capture mode, reference panel, small screen")
+
+
 # ------------------------------------------------------------------------ the program
 
 

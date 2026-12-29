@@ -45,6 +45,8 @@ class ChecksList(QTreeWidget):
         self.setRootIsDecorated(False)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setMinimumWidth(320)
+        # The box is low: a scroll bar at its bottom hides a check. The tooltip has a long text.
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         style.set_font(self, 12)
 
     def show_checks(self, checks: dict[str, Any] | None, empty_text: str = "No checks") -> None:
@@ -54,8 +56,10 @@ class ChecksList(QTreeWidget):
             item = QTreeWidgetItem(["", empty_text, ""])
             item.setToolTip(1, empty_text)  # a long text (missed-shot status) is cut
             self.addTopLevelItem(item)
+            self.resizeColumnToContents(0)
             self.resizeColumnToContents(1)
             return
+        failed: list[tuple[bool, QTreeWidgetItem]] = []
         for result in results:
             if not isinstance(result, dict):
                 continue
@@ -73,8 +77,12 @@ class ChecksList(QTreeWidget):
                     item.setFont(column, font)
             item.setToolTip(2, str(result.get("text") or ""))
             self.addTopLevelItem(item)
-        for column in range(3):
+            if not ok:
+                failed.append((required, item))
+        for column in range(2):  # the last column has the remaining width
             self.resizeColumnToContents(column)
+        if failed:  # a failed required check is visible at once
+            self.scrollToItem(max(failed, key=lambda pair: pair[0])[1])
 
     def rows(self) -> list[tuple[str, str, bool]]:
         """For tests: (status, name, bold) of each row."""

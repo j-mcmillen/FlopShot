@@ -572,6 +572,22 @@ def test_an_older_record_tells_that_it_is_not_the_last_one(rig: UiRig) -> None:
     assert header.title_label.text() == "Last shot #0002" and panel.dimmed
 
 
+def test_a_failed_check_is_visible_in_the_low_box(rig: UiRig) -> None:
+    start_live(rig)
+    checks = rig.window.checks_list
+    rig.window.resize(SCREEN_WIDTH, SCREEN_HEIGHT)
+    results = [
+        {"name": f"check_{n}", "pass": n not in (8, 11), "required": n == 8, "text": "long " * 40}
+        for n in range(12)
+    ]
+    checks.show_checks({"results": results})
+    process_events()
+    shown = checks.visualItemRect(checks.topLevelItem(8))
+    assert checks.viewport().rect().contains(shown.center())
+    assert not checks.horizontalScrollBar().isVisible()
+    assert checks.topLevelItem(8).toolTip(2) == "long " * 40
+
+
 def test_a_failed_result_and_a_result_that_was_not_written_show_the_reason(rig: UiRig) -> None:
     start_live(rig)
     box, label = rig.window.shot_panel.reason_box, rig.window.shot_header.result_label
@@ -1127,7 +1143,7 @@ def test_a_played_session_ends_with_the_shot_data_in_the_main_window(
         assert proxy.wait_worker(30.0)
         proxy.drain()
         assert proxy.state == "none"
-        assert panel.number == 1 and shown[1][2] == panel.texts()  # the values stays after the end
+        assert panel.number == 1 and shown[1][2] == panel.texts()  # the values stay
     finally:
         if proxy.state == "running":
             proxy.end_session()
