@@ -865,7 +865,8 @@ def test_ui_calibration_window_and_status_badge(tmp_path: Path) -> None:
 
     from flopshot.core.outputs import CalibrationStatusEvent
     from flopshot.ui.calibration_window import CalibrationWindow
-    from flopshot.ui.status import StatusRow, calibration_text
+    from flopshot.ui.status import calibration_text
+    from flopshot.ui.top_bar import TopBar
 
     text, _, _ = calibration_text(None)
     assert text == "Calibration"
@@ -882,7 +883,7 @@ def test_ui_calibration_window_and_status_badge(tmp_path: Path) -> None:
     assert "MOVED" in txt_mv
 
     rig = UiRig(tmp_path)
-    row = StatusRow()
+    row = TopBar()
     row.set_calibration(mv_evt)
     assert "MOVED" in row.cal_button.text()
 

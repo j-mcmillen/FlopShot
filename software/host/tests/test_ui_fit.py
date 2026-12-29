@@ -89,6 +89,7 @@ def test_a_button_shows_the_start_of_a_long_text_and_keeps_the_full_text() -> No
 
 def test_two_line_width_puts_a_text_in_two_lines() -> None:
     label = ArmBadge()
+    style.set_font(label, 20, bold=True)
     fm = label.fontMetrics()
     text = "MAYBE ARMED until 14:36:05 (stop not confirmed) (link lost)"
     width = two_line_width(fm, text)
