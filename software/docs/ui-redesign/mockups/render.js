@@ -1,6 +1,7 @@
 // Renders each HTML file of this folder to png/<name>-1920.png and png/<name>-1366.png.
 // Command (no argument, Node with the package "playwright" is necessary):
 //   node software/docs/ui-redesign/mockups/render.js
+// The PNG files in the repository have 256 colours (smaller files). This script writes full colours.
 const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');

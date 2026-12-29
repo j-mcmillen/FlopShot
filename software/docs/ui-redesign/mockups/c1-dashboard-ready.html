@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FlopShot mockup: direction C, dashboard, ready</title>
+<link rel="stylesheet" href="mock.css">
+</head>
+<body class="dir-c">
+<svg class="defs" aria-hidden="true"><defs>
+<radialGradient id="ball" cx="38%" cy="32%" r="75%"><stop offset="0" stop-color="#fff"/><stop offset=".45" stop-color="#d9dbde"/><stop offset="1" stop-color="#5c6066"/></radialGradient>
+<radialGradient id="glow" cx="50%" cy="45%" r="65%"><stop offset="0" stop-color="#43474d"/><stop offset=".6" stop-color="#25282c"/><stop offset="1" stop-color="#121315"/></radialGradient>
+<radialGradient id="mat" cx="45%" cy="25%" r="80%"><stop offset="0" stop-color="#74787f"/><stop offset=".55" stop-color="#3b3e44"/><stop offset="1" stop-color="#17181b"/></radialGradient>
+<linearGradient id="club" x1="0" x2="1"><stop offset="0" stop-color="#8b9097"/><stop offset="1" stop-color="#4a4e55"/></linearGradient>
+<marker id="ah" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="4" markerHeight="4" orient="auto"><path d="M0 0L10 5L0 10z" fill="#fff"/></marker>
+<marker id="ahc" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="4" markerHeight="4" orient="auto"><path d="M0 0L10 5L0 10z" fill="#35c8e0"/></marker>
+</defs></svg>
+<div class="frame"><header class="top"><section class="banner st-ready flat"><svg viewBox="0 0 24 24" class="ico"><circle cx="12" cy="12" r="10.5" fill="#fff"/><path d="M6.5 12.5l4 4 7-8.5" fill="none" stroke="#1e9e48" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg><div class="txt"><div class="word">READY</div>
+<div><div class="line"><span style="font-size:3.4rem">Hit the ball.</span></div></div></div>
+<div class="acts"></div></section>
+<section class="safety"><div class="arm on "><div class="st">ARMED 287 s</div>
+<div class="auto">auto 41 min</div>
+<div class="bar"><i style="width:95.7%"></i></div></div>
+<div class="keys"><span class="btn go"><kbd>R</kbd> Ready</span><span class="btn stop"><kbd>Esc</kbd> Stop</span></div></section></header><div class="cbar"><span class="chip "><svg viewBox="0 0 24 24" ><path d="M4 13l5.5 5.5L20 6" fill="none" stroke="#4fd07b" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/></svg>Controller OK fw 0.13.0</span><span class="chip "><svg viewBox="0 0 24 24" ><path d="M4 13l5.5 5.5L20 6" fill="none" stroke="#4fd07b" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/></svg>Camera A OK stream</span><span class="chip "><svg viewBox="0 0 24 24" ><path d="M4 13l5.5 5.5L20 6" fill="none" stroke="#4fd07b" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/></svg>Camera B OK stream</span><span class="chip "><svg viewBox="0 0 24 24" ><path d="M4 13l5.5 5.5L20 6" fill="none" stroke="#4fd07b" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/></svg>Cal ok 0.60 m</span><span class="chip "><svg viewBox="0 0 24 24" ><path d="M4 13l5.5 5.5L20 6" fill="none" stroke="#4fd07b" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/></svg>OGS OK</span><span class="chip "><svg viewBox="0 0 24 24" ><path d="M4 13l5.5 5.5L20 6" fill="none" stroke="#4fd07b" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/></svg>412 GB free</span><div class="r"><span class="small"><b>driver-tests</b></span><span class="btn sm">Session</span><span class="btn sm">Panels</span><span class="btn sm">Settings</span></div></div>
+<main class="dash"><div class="col"><section class="panel" style="flex:1 1 0"><div class="pt"><svg viewBox="0 0 24 24" ><g fill="#6b6f76"><circle cx="8" cy="6" r="2"/><circle cx="16" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="8" cy="18" r="2"/><circle cx="16" cy="18" r="2"/></g></svg>Shot data<span class="muted" style="font-weight:400">No shot in this session yet</span><span class="ti"><svg viewBox="0 0 24 24" ><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="#a0a6b0" stroke-width="2.4"/></svg><svg viewBox="0 0 24 24" ><path d="M5 12h14" stroke="#a0a6b0" stroke-width="2.8"/></svg></span></div>
+<div class="" style="flex:1;display:flex;flex-direction:column;min-height:0"><div class="tiles"><div class="tile na"><div class="lab"><span>BALL SPEED</span><span class="u">mph</span></div>
+<div class="val">-</div>
+<div class="foot"><span class="muted">no shot yet</span><span class="muted"></span></div></div>
+<div class="tile na"><div class="lab"><span>LAUNCH</span><span class="u">deg</span></div>
+<div class="val">-</div>
+<div class="foot"><span class="muted">no shot yet</span><span class="muted"></span></div></div>
+<div class="tile na"><div class="lab"><span>DIRECTION</span><span class="u">deg</span></div>
+<div class="val">-</div>
+<div class="foot"><span class="muted">no shot yet</span><span class="muted"></span></div></div>
+<div class="tile na"><div class="lab"><span>CLUB SPEED</span><span class="u">mph</span></div>
+<div class="val">-</div>
+<div class="foot"><span class="muted">no shot yet</span><span class="muted"></span></div></div>
+<div class="tile na"><div class="lab"><span>SPIN</span><span class="u">rpm</span></div>
+<div class="val">-</div>
+<div class="foot"><span class="muted">no shot yet</span><span class="muted"></span></div></div>
+<div class="tile na"><div class="lab"><span>SPIN AXIS</span><span class="u">deg</span></div>
+<div class="val">-</div>
+<div class="foot"><span class="muted">no shot yet</span><span class="muted"></span></div></div></div>
+<div class="tiles2"><div class="t2 na"><div class="lab">SMASH FACTOR</div>
+<div class="val">-</div>
+<div class="why2">no shot yet</div></div>
+<div class="t2 na"><div class="lab">CARRY</div>
+<div class="val">-</div>
+<div class="why2">no shot yet</div></div>
+<div class="t2 na"><div class="lab">CLUB PATH</div>
+<div class="val">-</div>
+<div class="why2">not measured by this unit</div></div>
+<div class="t2 na"><div class="lab">FACE ANGLE</div>
+<div class="val">-</div>
+<div class="why2">not measured by this unit</div></div></div></div></section>
+<section class="panel" style="flex:0 0 26.4rem"><div class="pt"><svg viewBox="0 0 24 24" ><g fill="#6b6f76"><circle cx="8" cy="6" r="2"/><circle cx="16" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="8" cy="18" r="2"/><circle cx="16" cy="18" r="2"/></g></svg>History<span class="ti"><svg viewBox="0 0 24 24" ><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="#a0a6b0" stroke-width="2.4"/></svg><svg viewBox="0 0 24 24" ><path d="M5 12h14" stroke="#a0a6b0" stroke-width="2.8"/></svg></span></div>
+<div class="empty">No shot in this session yet</div></section></div>
+<div class="col"><section class="panel" style=""><div class="pt"><svg viewBox="0 0 24 24" ><g fill="#6b6f76"><circle cx="8" cy="6" r="2"/><circle cx="16" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="8" cy="18" r="2"/><circle cx="16" cy="18" r="2"/></g></svg>Camera A &nbsp;|&nbsp; Camera B<span class="ti"><svg viewBox="0 0 24 24" ><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="#a0a6b0" stroke-width="2.4"/></svg><svg viewBox="0 0 24 24" ><path d="M5 12h14" stroke="#a0a6b0" stroke-width="2.8"/></svg></span></div>
+<div class="pics"><div class="pic"><div class="im"><div class="ov">The pictures of the next<br>shot show here</div></div>
+<div class="cap"><b>Camera A</b><span></span></div></div>
+<div class="pic"><div class="im"><div class="ov">The pictures of the next<br>shot show here</div></div>
+<div class="cap"><b>Camera B</b><span></span></div></div></div></section>
+<section class="panel" style="flex:1 1 0"><div class="pt"><svg viewBox="0 0 24 24" ><g fill="#6b6f76"><circle cx="8" cy="6" r="2"/><circle cx="16" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="8" cy="18" r="2"/><circle cx="16" cy="18" r="2"/></g></svg>Radar<span class="ti"><svg viewBox="0 0 24 24" ><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="#a0a6b0" stroke-width="2.4"/></svg><svg viewBox="0 0 24 24" ><path d="M5 12h14" stroke="#a0a6b0" stroke-width="2.8"/></svg></span></div>
+<div class="radar" style="margin-top:.4rem"><svg viewBox="0 0 720 530"><path d="M64 6V290M64 316V504" stroke="#2c3038"/><text x="64" y="522" text-anchor="middle" font-size="15" fill="#a0a6b0">-50</text><path d="M107.2 6V290M107.2 316V504" stroke="#2c3038"/><path d="M150.4 6V290M150.4 316V504" stroke="#2c3038"/><path d="M193.6 6V290M193.6 316V504" stroke="#2c3038"/><path d="M236.8 6V290M236.8 316V504" stroke="#2c3038"/><path d="M280 6V290M280 316V504" stroke="#2c3038"/><text x="280" y="522" text-anchor="middle" font-size="15" fill="#a0a6b0">0</text><path d="M323.2 6V290M323.2 316V504" stroke="#2c3038"/><path d="M366.4 6V290M366.4 316V504" stroke="#2c3038"/><path d="M409.6 6V290M409.6 316V504" stroke="#2c3038"/><path d="M452.8 6V290M452.8 316V504" stroke="#2c3038"/><path d="M496 6V290M496 316V504" stroke="#2c3038"/><text x="496" y="522" text-anchor="middle" font-size="15" fill="#a0a6b0">50</text><path d="M539.2 6V290M539.2 316V504" stroke="#2c3038"/><path d="M582.4 6V290M582.4 316V504" stroke="#2c3038"/><path d="M625.6 6V290M625.6 316V504" stroke="#2c3038"/><path d="M668.8 6V290M668.8 316V504" stroke="#2c3038"/><path d="M712 6V290M712 316V504" stroke="#2c3038"/><text x="712" y="522" text-anchor="end" font-size="15" fill="#a0a6b0">100 ms</text><path d="M64 148H712" stroke="#3a3f47"/><rect x="64" y="6" width="648" height="284" fill="none" stroke="#4a505b"/><rect x="64" y="316" width="648" height="188" fill="none" stroke="#4a505b"/><text x="54" y="153" text-anchor="end" font-size="16" fill="#a0a6b0">I, Q</text><text x="56" y="415" text-anchor="end" font-size="14" fill="#a0a6b0">detect.</text><text x="388" y="155" text-anchor="middle" font-size="22" fill="#8a8f98">no record yet</text></svg></div></section></div>
+<div class="col"><section class="panel" style="flex:0 0 36rem"><div class="pt"><svg viewBox="0 0 24 24" ><g fill="#6b6f76"><circle cx="8" cy="6" r="2"/><circle cx="16" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="8" cy="18" r="2"/><circle cx="16" cy="18" r="2"/></g></svg>Tee<span class="ti"><svg viewBox="0 0 24 24" ><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="#a0a6b0" stroke-width="2.4"/></svg><svg viewBox="0 0 24 24" ><path d="M5 12h14" stroke="#a0a6b0" stroke-width="2.8"/></svg></span></div>
+<div class="tee"><svg viewBox="0 0 200 200"><rect width="200" height="200" rx="14" fill="#14161a"/><path d="M100 14v172M14 100h172" stroke="#343943" stroke-width="2"/><circle cx="100" cy="100" r="72" fill="#35c8e0" fill-opacity=".08" stroke="#35c8e0" stroke-width="5"/><circle cx="100" cy="100" r="29" fill="url(#ball)" opacity="1"/><circle cx="100" cy="100" r="36" fill="none" stroke="#2fb35a" stroke-width="7"/></svg><div><div class="s ok-t">TEE READY</div>
+<div class="hint">Hit the ball.</div>
+<div class="sm">Ball still 1.2 s<br>+3 mm x, −1 mm y</div></div></div>
+<div style="border-top:1px solid var(--line);margin-top:.9rem;padding-top:.7rem;height:14rem;display:flex"><div class="checks"><div><svg viewBox="0 0 24 24" ><path d="M6 12h12" stroke="#6b6f76" stroke-width="2.6" stroke-linecap="round"/></svg><span><b></b> frame A</span></div>
+<div><svg viewBox="0 0 24 24" ><path d="M6 12h12" stroke="#6b6f76" stroke-width="2.6" stroke-linecap="round"/></svg><span><b></b> frame B</span></div>
+<div><svg viewBox="0 0 24 24" ><path d="M6 12h12" stroke="#6b6f76" stroke-width="2.6" stroke-linecap="round"/></svg><span><b></b> flash count</span></div>
+<div><svg viewBox="0 0 24 24" ><path d="M6 12h12" stroke="#6b6f76" stroke-width="2.6" stroke-linecap="round"/></svg><span><b></b> flashes in exposure</span></div>
+<div><svg viewBox="0 0 24 24" ><path d="M6 12h12" stroke="#6b6f76" stroke-width="2.6" stroke-linecap="round"/></svg><span><b></b> radar data</span></div></div></div></section>
+<section class="panel" style="flex:1 1 0"><div class="pt"><svg viewBox="0 0 24 24" ><g fill="#6b6f76"><circle cx="8" cy="6" r="2"/><circle cx="16" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="8" cy="18" r="2"/><circle cx="16" cy="18" r="2"/></g></svg>Readiness<span class="ti"><svg viewBox="0 0 24 24" ><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="#a0a6b0" stroke-width="2.4"/></svg><svg viewBox="0 0 24 24" ><path d="M5 12h14" stroke="#a0a6b0" stroke-width="2.8"/></svg></span></div>
+<div class="ready grow" style="display:flex;flex-direction:column"><div class="q "><svg viewBox="0 0 24 24" ><circle cx="12" cy="12" r="11" fill="#1e9e48"/><path d="M6.5 12.5l4 4 7-8.5" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg><div style="min-width:0;overflow:hidden"><b>Connection</b><span class="vv">COM5, fw 0.13.0, 2 cameras</span></div><span class="btn ">Change</span></div>
+<div class="q "><svg viewBox="0 0 24 24" ><circle cx="12" cy="12" r="11" fill="#1e9e48"/><path d="M6.5 12.5l4 4 7-8.5" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg><div style="min-width:0;overflow:hidden"><b>Camera pictures</b><span class="vv">A 180, B 0 degrees, 1/512 s</span></div><span class="btn ">Adjust</span></div>
+<div class="q "><svg viewBox="0 0 24 24" ><circle cx="12" cy="12" r="11" fill="#1e9e48"/><path d="M6.5 12.5l4 4 7-8.5" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg><div style="min-width:0;overflow:hidden"><b>Focus of the lenses</b><span class="vv">set on 14 December</span></div><span class="btn ">Open</span></div>
+<div class="q "><svg viewBox="0 0 24 24" ><circle cx="12" cy="12" r="11" fill="#1e9e48"/><path d="M6.5 12.5l4 4 7-8.5" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg><div style="min-width:0;overflow:hidden"><b>Camera calibration</b><span class="vv">49 pairs, 0.59 px</span></div><span class="btn ">New</span></div>
+<div class="q "><svg viewBox="0 0 24 24" ><circle cx="12" cy="12" r="11" fill="#1e9e48"/><path d="M6.5 12.5l4 4 7-8.5" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg><div style="min-width:0;overflow:hidden"><b>Tee zones</b><span class="vv">camera A and camera B</span></div><span class="btn ">Change</span></div>
+<div class="q "><svg viewBox="0 0 24 24" ><circle cx="12" cy="12" r="11" fill="#1e9e48"/><path d="M6.5 12.5l4 4 7-8.5" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg><div style="min-width:0;overflow:hidden"><b>Tee watcher</b><span class="vv">on</span></div><span class="btn ">Change</span></div>
+<div class="q "><svg viewBox="0 0 24 24" ><circle cx="12" cy="12" r="11" fill="#1e9e48"/><path d="M6.5 12.5l4 4 7-8.5" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg><div style="min-width:0;overflow:hidden"><b>Session calibration</b><span class="vv">#3, 0.61 m</span></div><span class="btn ">Again</span></div>
+<div class="q "><svg viewBox="0 0 24 24" ><circle cx="12" cy="12" r="11" fill="#1e9e48"/><path d="M6.5 12.5l4 4 7-8.5" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg><div style="min-width:0;overflow:hidden"><b>OpenGolfSim</b><span class="vv">127.0.0.1:3111</span></div><span class="btn ">Change</span></div></div></section></div></main><footer class="col" style="gap:.4rem"><div class="labels"><span class="muted">Club</span><span class="sel">7i</span><span class="muted">Ball</span><span class="sel">normal</span><span class="muted">Player</span><span class="sel">Jordan</span><span class="btn "><kbd>L</kbd> Apply</span><span class="field note">N: note for the last record, then Enter</span><span class="btn orange"><kbd>M</kbd> Missed shot</span><span class="btn "><kbd>F</kbd> False trigger</span><span class="btn "><kbd>B</kbd> Bad capture</span><span class="btn "><kbd>Ctrl+Z</kbd> Undo</span></div>
+<div class="msg ">14:27:40 &nbsp;<b>The session started. Folder: driver-tests</b></div></footer></div>
+</body>
+</html>
