@@ -8,7 +8,7 @@ It holds the timing and strobe board and the two cameras in a fixed position. Yo
 
 ## Status
 
-No person measured the board.
+The board of revision N exists and is in use since 27 December 2026. No person recorded a measurement of its dimensions.
 The owner printed the camera bar of revision 2 and installed the two cameras in it. A camera calibration measured the arrangement of these cameras on 12 December 2026 (section "Measured arrangement").
 Camera bar revision 3 and tower revision 2 (issue #282) are designed and checked by the script. No person printed them.
 In revision 3 the board is on the camera bar, upside down, with the emitters level with the cameras. The camera mounts are the same as in revision 2.
@@ -176,7 +176,7 @@ Do the steps in this sequence.
 5. **Cables and cable ties.** Put the shunt on J10 pins 1-2 (SAFE) or disconnect the USB-C power supply before you work on the cameras, the lenses, the filters or the cables. Connect camera A to J4 and camera B to J5. Connect the USB cables. Attach the cables with cable ties as the section "Cable ties" tells.
 6. **Calibration.** Put the shunt on J10 pins 1-2 (SAFE) or disconnect the USB-C power supply before you work on the cameras, the lenses, the filters or the cables. Do the camera calibration again (issue #283).
 
-If the image of a camera is not upright, remove the camera, turn it and install it again. The four holes are in a square.
+If the image of a camera is upside down, set the rotation of this camera to 180 in the settings of the capture app. If the image is turned by 90 degrees, remove the camera, turn it and install it again. The four holes are in a square.
 
 ## Use
 

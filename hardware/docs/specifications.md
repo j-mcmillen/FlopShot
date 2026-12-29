@@ -1,6 +1,6 @@
 # FlopShot hardware specifications
 
-Applies to: timing and strobe board, revision O (design of 17 December 2026) and revision N (ordered on 6 December 2026). Where the two revisions are different, the text tells the revision.
+Applies to: timing and strobe board, revision O (design of 17 December 2026) and revision N (ordered on 6 December 2026, in use since 27 December 2026). Where the two revisions are different, the text tells the revision.
 
 ## 1. About this document
 
@@ -22,7 +22,7 @@ An STE checker tool did not examine the text.
 - Three reviewers examined the first layout of revision O and two reviewers examined the second layout on 18 December 2026 (pull request #315). The corrections of that review are in revision O: a new pin sequence of the radar ports, a 4.7 ohm resistor in +15V_EXP of each port, 100 kilohm pull-downs on the two radar data inputs, R36 2.2 kilohm, R77 1 kilohm with C74 47 uF, 1.1 mm holes in the radar headers, fiducial marks, print of 1.0 mm or more, and 4 mm more board height for the print.
 - Known items without a design change: in the second layout no part shades the beam inside 45 degrees from the axis (calculated, section 3.1); the net names CC1 and CC2 at U10 are the opposite of the CH224A pin names (no effect: the two pins do the same job); some tracks run under the antenna overhang of the controller board (the copper fill does not); the pin order of the outer row of the controller board (J3) must be checked on the real board before an order; U2 must get a clean supply ramp at power-up (the controller board's 3.3 V regulator gives it; a one-shot that sees a slow ramp can give one output pulse, which ARM low (R32) blocks).
 - The items below are the status of revision N and of the earlier revisions.
-- Revision N is a design. No board of this revision exists at this time.
+- The owner has a board of revision N. It is in use with two cameras since 27 December 2026.
 - The owner ordered revision N from JLCPCB on 6 December 2026, with the Economic assembly service.
 - Revision N has the same board dimensions, mounting holes, connector positions and emitter positions as revision M. The other parts were placed again and the tracks are new.
 - Revision N has two different part values: R102 is 470 ohm and D2 is an SMAJ20A. Its placement file is corrected. The front shows the safe position of the SAFE header.
@@ -42,7 +42,7 @@ An STE checker tool did not examine the text.
 - Revision L has the same strobe, flash limiter, microphone and radar circuits as revision J: 12 emitters in 6 strings.
 - The data about the camera comes from the datasheet of the Innomaker U20CAM-9281M, revision 1.0.
 - The owner measured the controller board on 6 December 2026. The board is 56.5 mm long. The distance between its two pin rows is 25.4 mm. The antenna extends approximately 5.4 mm from the antenna end. The USB sockets extend approximately 1.2 mm from the USB end. The width of the board comes from a photograph.
-- No person measured the values in this document.
+- The values in this document are calculated or come from datasheets, if the text does not tell a measurement. Two groups of measurements exist for revision N: the camera timing (issue #502) and the decrease of the bank voltage for one flash (issue #506).
 - The values that show "(calculated)" come from datasheets and from arithmetic.
 
 ## 3. Specifications of the board
@@ -121,7 +121,7 @@ Use the flash time to set the brightness.
 | Pin 3 | STROBE: input from the camera |
 | Pin 4 | Ground |
 | Trigger input of the camera | The LED of an optocoupler, with 200 ohm in series on the camera (camera datasheet) |
-| Trigger output | Directly from a controller pin at 3.3 V. The camera makes an image at the change from low to high. |
+| Trigger output | Directly from a controller pin at 3.3 V. The camera makes an image at the change from low to high. Measured in the trigger mode (27 December 2026, issue #502): one change opens the shutter three times, and the image comes from the second opening, approximately 9 ms after the change. |
 | Trigger current | Approximately 9 mA for each camera (calculated) |
 | Links in the trigger outputs | R51 (camera A) and R52 (camera B), 0 ohm. In revision N these are permanent parts (assembled by the board maker). To decrease the trigger current, put a resistor in the trigger wire of the camera cable. |
 | Strobe output of the camera | The transistor of an optocoupler: a switch between the two strobe pins. The switch is closed while the shutter is open (camera datasheet). |
@@ -251,10 +251,10 @@ If a failure keeps the emitters on, the radiation can be dangerous to the eyes a
 
 - Revision O: all its values. No board of revision O exists.
 
-- The delay between the camera trigger and the start of the exposure.
+- The delay between the camera trigger and the start of the exposure. First values are measured (issue #502): the image comes from the opening that starts 9.08 ms after the trigger, at approximately 120 frames each second.
 - The delay of the strobe signal when the shutter closes. The optocoupler of the camera opens slowly.
 - The trigger current that the camera needs.
 - The accuracy of the measured ball speed and direction.
 - The sound level of an impact at the microphone.
 
-Measure these items on the first board.
+Measure the items that have no value on the board of revision N.

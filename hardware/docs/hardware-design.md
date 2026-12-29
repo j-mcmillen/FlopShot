@@ -1,6 +1,6 @@
 # FlopShot hardware design
 
-Applies to: timing and strobe board, revision N (6 December 2026, ordered). Section 2.1 gives the differences of revision O (a design of 17 December 2026). For revision O, the procedures of section 9 and section 10 are in [the assembly guide for revision O](assembly-guide-rev-O.md).
+Applies to: timing and strobe board, revision N (ordered on 6 December 2026, in use since 27 December 2026). Section 2.1 gives the differences of revision O (a design of 17 December 2026). For revision O, the procedures of section 9 and section 10 are in [the assembly guide for revision O](assembly-guide-rev-O.md).
 
 ## 1. About this document
 
@@ -45,7 +45,7 @@ Revision O is a design (issue #313). No board of revision O exists. No person me
 
 ### 2.2 Revision N
 
-Revision N is a design. No board of this revision exists at this time.
+The owner has a board of revision N. It is in use with two cameras since 27 December 2026.
 The owner ordered revision N from JLCPCB on 6 December 2026, with the Economic assembly service. Section 8.1 gives the risk of this service for the emitters.
 Ten independent reviewers examined revision M on 6 December 2026. The file `docs/design-review-rev-M.md` in the KiCad project folder gives the result.
 Revision N includes all the corrections of the design review but one: R2 and R3 stay at 68 ohm.
@@ -284,7 +284,7 @@ The documents use the test point numbers. The board shows the name of the signal
 
 ### 6.1 Instruments
 
-The procedures in this document need a multimeter and a logic analyser. They do not need an oscilloscope.
+The procedures in this document need a multimeter, a logic analyser and a laboratory power supply (15 V, with an adjustable current limit). They do not need an oscilloscope.
 A logic analyser with 8 channels and a sample rate of 24 MHz is sufficient. One sample is then approximately 0.04 microseconds. A sample rate of 4 MHz is also sufficient.
 
 **CAUTION: THE INPUTS OF A LOGIC ANALYSER ARE FOR 5 V OR LESS. DO NOT CONNECT A LOGIC ANALYSER TO TP1, TP2, TP3, D2 OR C1. THESE POINTS HAVE 12 V TO 15 V.**
@@ -420,7 +420,7 @@ If a part is incorrect in the preview, do not pay. Tell the assembler, or change
 ## 9. Procedure: install the parts by hand
 
 Do the checks in section 9.1 and section 9.2 before you install parts and before you connect a power supply.
-No person did these checks on a real board.
+The repository has no record of the results of these checks on a real board.
 
 ### 9.1 Resistance checks
 
@@ -499,7 +499,7 @@ If you install the emitters by hand, obey these steps:
 
 **WARNING: THE EMITTERS GIVE INFRARED RADIATION THAT YOU CANNOT SEE. DO NOT LOOK AT THE EMITTERS WHEN THE BOARD HAS POWER. PUT A COVER ON THE EMITTERS DURING THESE PROCEDURES.**
 
-No person did these procedures on a real board.
+The repository has no complete record of these procedures on a real board. The board of the owner operates since 27 December 2026.
 
 ### 10.1 First power from a laboratory power supply
 
@@ -536,9 +536,9 @@ Use a laboratory power supply for the first power. If a capacitor or a diode is 
 4. Connect the controller board to the computer. Do not connect the USB-C power supply.
 5. Make sure that the voltage at TP1 is less than 1 V. In this condition the gate driver has no supply and the strobe cannot flash.
 6. Remove the shunt from J10 pins 1-2 and install it on pins 2-3.
-7. Let the firmware set ARM to high. Measure TP11. The voltage must be 2.3 V or more. The calculated value is 2.7 V. TP27 shows the voltage at the controller pin.
-8. Connect the logic analyser to TP7, TP8, TP9 and TP10. Let the firmware give flash commands. Let the firmware also hold the flash command high for 1 millisecond: the pulse at TP10 must stop without a command from the firmware. Measure the pulse at TP10. TP8 shows the same pulse at the output of U2. TP9 is high during the time in which a new pulse is not possible. The pulse must be between 44 and 55 microseconds. The time before a new pulse is possible must be between 282 and 350 microseconds.
-9. Do step 8 again with the radio of the controller on.
+7. Let the firmware set ARM to high: give the console command `arm bench 600`. The bank is empty, thus the command `arm` is refused. The arm stops after 600 seconds or with the command `disarm`. Measure TP11. The voltage must be 2.3 V or more. The calculated value is 2.7 V. TP27 shows the voltage at the controller pin.
+8. Connect the logic analyser to TP7, TP8, TP9 and TP10. Let the firmware give flash commands (command `flash`). Let the firmware also hold the flash command high for 1 millisecond (command `hold`, only after `arm bench` with a bank voltage of less than 2.0 V): the pulse at TP10 must stop without a command from the firmware. Measure the pulse at TP10. TP8 shows the same pulse at the output of U2. TP9 is high during the time in which a new pulse is not possible. The pulse must be between 44 and 55 microseconds. The time before a new pulse is possible must be between 282 and 350 microseconds.
+9. Do step 8 again with the radio of the controller on. This step is not possible with the present firmware (0.13.0): it does not start Wi-Fi or Bluetooth.
 10. Install the shunt on J10 pins 1-2 (SAFE) again.
 
 ### 10.4 First flashes
@@ -546,19 +546,19 @@ Use a laboratory power supply for the first power. If a capacitor or a diode is 
 1. Keep the cover on the emitters. Keep the tape on TP3.
 2. Connect the laboratory power supply as in section 10.1. Set it to 6 V with a current limit of 500 mA.
 3. Install the shunt on J10 pins 2-3.
-4. Let the firmware measure the bank voltage (GPIO10), give one flash, and measure the bank voltage again 5 milliseconds after the flash. The difference is the voltage that the flash took from the bank.
+4. Give the console command `arm bench`, then the command `flashtest`. The firmware measures the bank voltage (GPIO10), gives one flash of 40 microseconds, and measures the bank voltage again 5 milliseconds after the flash. The difference is the voltage that the flash took from the bank.
 5. The lamp IR ON (D8) must stay dark between flashes. If it gives a continuous light, disconnect the power supply.
 6. Increase the voltage in steps to 15 V. Give one flash at each step. The difference must increase with the voltage.
-7. At 15 V, the difference must be between 0.2 V and 0.55 V. The calculated value is 0.32 V (a flash of 15 A for 47 microseconds from a bank of 2040 microfarad, less the charge that returns in 5 milliseconds). A difference of 0 V shows that there was no flash. A difference of more than 0.55 V shows too much current or a flash that is too long: stop and find the cause.
+7. At 15 V, the difference must be between 0.2 V and 0.55 V. The calculated value is 0.32 V (a flash of 15 A for 47 microseconds from a bank of 2040 microfarad, less the charge that returns in 5 milliseconds). The longest flash of the firmware is 40 microseconds: the calculated value is then 0.28 V. A difference of 0 V shows that there was no flash. A difference of more than 0.55 V shows too much current or a flash that is too long: stop and find the cause.
 8. If you have an oscilloscope, measure TP4 at 15 V. It must show between 125 mV and 170 mV. This step is optional.
 9. Disconnect the laboratory power supply. Then do the same check with the USB-C power supply.
 10. Install the shunt on J10 pins 1-2 (SAFE) when you do not make flashes. Keep it there until the firmware is correct.
 
-The value from the bank voltage is an estimate. The capacitors have a tolerance of 20 %. No person did this measurement on a real board.
+The value from the bank voltage is an estimate. The capacitors have a tolerance of 20 %. Measured on the board of the owner on 27 December 2026 (bank at 14.8 V, issue #506): one flash of 40 microseconds decreased the bank voltage by 0.285 V, and one of 12 microseconds by 0.115 V.
 
 ## 11. Items that are open
 
-The board is ordered (6 December 2026, JLCPCB, Economic assembly service).
+The owner ordered the board on 6 December 2026 (JLCPCB, Economic assembly service). The board is in use since 27 December 2026.
 
 The owner did these items before the order:
 
@@ -566,7 +566,7 @@ The owner did these items before the order:
 - The parts list of the assembler showed each of the 55 lines with the correct part number and with stock.
 - The owner selected the Economic assembly service. Section 8.1 gives the risk.
 
-Do these items before the board arrives:
+These items were for the time before the board arrived. Do them again for a new board:
 
 - If the assembler asks a question about the layer sequence, the sequence is: front, inner 1, inner 2, back.
 - The pin sequence of the controller board agrees with the pin sheet of the seller. Read the pin labels on one controller board again before you install it.
@@ -582,16 +582,16 @@ These items are complete (6 December 2026):
 - Three independent reviewers examined revision N. They found no fault that prevents an order. The report recommends a layout change at C20 and C103 and nine smaller changes. The owner decided to order revision N without these changes. The procedures in sections 6, 9 and 10 contain the precautions. The report keeps the list for a subsequent revision.
 - Ten independent reviewers examined revision M. Revision N includes the corrections, with one exception: R2 and R3 stay at 68 ohm.
 
-These items stay open until a board exists:
+A board exists, but the repository has no record of a complete result for these items:
 
 - No person tested the polarity of a real emitter. Do the polarity check in section 9.2 before you apply power.
 - The emitters of the first boards got a reflow temperature above their limit (section 8.1). Compare the brightness of the twelve emitters in section 9.2. Make sure that the result of section 10.4 is in its limits. Examine the tops of C3 and C4: a top that is not flat shows damage.
-- Compare the noise of the radar signal with the radio of the controller on and with the radio off. The antenna of the controller is approximately 10 mm from the radar module.
+- Compare the noise of the radar signal with the radio of the controller on and with the radio off. The present firmware does not start the radio, thus this is necessary only before a firmware uses it. The antenna of the controller is approximately 10 mm from the radar module.
 - The CH224A with a 56 kilohm resistor was not tested.
 - The footprint of the CH224A has a centre pad of 2.1 mm x 3.3 mm. The package dimension sheet of WCH gives this dimension for the eSSOP10 package. No person compared the footprint with a real part. Examine the solder joint of the centre pad on the first board.
 - The eye safety result is a calculation. No person measured the radiation of the emitters.
 - The current in the strings at 2.4 A is an estimate. Section 10.4 gives an estimate of the flash current from the bank voltage. An accurate measurement at TP4 needs an oscilloscope.
-- The flash limiter is below the controller board. No person measured the effect of the controller board on the flash limiter. Measure the maximum flash time at TP10 while the radio of the controller operates.
+- The flash limiter is below the controller board. No person measured the effect of the controller board on the flash limiter. Measure the maximum flash time at TP10 while the controller operates. The present firmware does not start the radio.
 - A script made the board layout of revision K to revision N. Make sure that three USB-C plugs go into the three sockets on the right edge at the same time.
 - Find if a flash causes a false signal in the microphone trigger and in the radar data. Put a cover on the emitters and keep all objects still. For the microphone trigger, connect the logic analyser to TP10 and TP16. For the radar, let the firmware record the data of the converter during flashes. The firmware must ignore these sensors during the time in which a flash causes a signal.
 - Find which level of the camera strobe signal shows an open shutter. Connect the logic analyser to the trigger (TP12 or TP22) and the strobe signal (TP13 or TP14) of one camera.
