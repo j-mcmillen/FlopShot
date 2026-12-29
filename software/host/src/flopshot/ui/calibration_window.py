@@ -28,7 +28,7 @@ import contextlib
 import dataclasses
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import shiboken6
 from PySide6.QtCore import Qt, QTimer
@@ -282,6 +282,13 @@ class CalibrationWindow(QDialog):
         self._run_timer.setSingleShot(True)
         self._run_timer.setInterval(RUN_ANSWER_MS)
         self._run_timer.timeout.connect(self._run_answered)
+        #: The start command of the camera calibration that waits for the answer of the core: a
+        #: second click sends no second one. The same time limit.
+        self._board_waits: Literal["", "focus", "pictures"] = ""
+        self._board_timer = QTimer(self)
+        self._board_timer.setSingleShot(True)
+        self._board_timer.setInterval(RUN_ANSWER_MS)
+        self._board_timer.timeout.connect(self._board_answered)
         self.setWindowTitle("FlopShot Calibration")
         self.resize(640, 520)
 
@@ -296,6 +303,7 @@ class CalibrationWindow(QDialog):
         #: The timed guidance of the pictures of the board, and the focus step (issue #528).
         self.board_view = BoardCaptureView(self.proxy)
         self.board_view.start_requested.connect(self.start_board_capture)
+        self.board_view.calculate_requested.connect(self.calculate_board_capture)
         self.tabs.addTab(self.board_view, "Pictures of the board")
 
         close_row = QHBoxLayout()
@@ -365,6 +373,7 @@ class CalibrationWindow(QDialog):
                 self.proxy.events.app_ended.disconnect(self._on_app_ended)
         self._folder_timer.stop()
         self._run_timer.stop()
+        self._board_timer.stop()
         self.jobs.close()
         if _DIALOG is self:
             _DIALOG = None
@@ -835,6 +844,8 @@ class CalibrationWindow(QDialog):
 
     def start_board_calibration(self) -> None:
         """The button "Start": the focus step first if the user selected it, else the pictures."""
+        if self._board_waits:
+            return
         if not self.focus_first_check.isChecked():
             self.start_board_capture(False)
             return
@@ -848,10 +859,13 @@ class CalibrationWindow(QDialog):
             return
         self._show_board_view()
         self.board_view.started()
-        self.proxy.command(cmd.SetFocusStep(True, board))
+        if self.proxy.command(cmd.SetFocusStep(True, board)):
+            self._wait_for_board("focus")
 
     def start_board_capture(self, resume: bool) -> None:
         """Start the pictures of the board (``resume``: with the pictures until now)."""
+        if self._board_waits:
+            return
         message = ""
         board, optics = None, self._optics()
         if not self.proxy.running:
@@ -869,7 +883,7 @@ class CalibrationWindow(QDialog):
             return
         self._show_board_view()
         self.board_view.started()
-        self.proxy.command(
+        sent = self.proxy.command(
             cmd.StartBoardCapture(
                 board=board,
                 optics=optics[0],
@@ -879,6 +893,28 @@ class CalibrationWindow(QDialog):
                 resume=resume,
             )
         )
+        if sent:
+            self._wait_for_board("pictures")
+
+    def calculate_board_capture(self) -> None:
+        """The button "Calculate now": with the sizes of the board that are in the tab now."""
+        try:
+            board = self._board()
+        except (OSError, ValueError) as exc:
+            self.board_view.show_notice(f"The board is not valid: {exc}")
+            return
+        self.proxy.command(cmd.EndBoardCapture(True, board))
+
+    def _wait_for_board(self, answer: Literal["focus", "pictures"]) -> None:
+        self._board_waits = answer
+        self._board_timer.start()
+        self._enable_board_buttons()
+
+    def _board_answered(self) -> None:
+        """The core answered, or the time limit ended."""
+        self._board_waits = ""
+        self._board_timer.stop()
+        self._enable_board_buttons()
 
     def _show_board_view(self) -> None:
         """The display must be readable from the unit: a large window."""
@@ -894,7 +930,7 @@ class CalibrationWindow(QDialog):
         from flopshot.calibration.cli import report_text
 
         self.board_view.on_board_capture(event)
-        self._enable_board_buttons()
+        self._board_answered()
         self.board_message.setText(event.text)
         if event.result is None:
             return
@@ -906,14 +942,17 @@ class CalibrationWindow(QDialog):
 
     def on_focus_step(self, event: Any) -> None:
         self.board_view.on_focus(event)
+        if self._board_waits == "focus":
+            self._board_answered()
         self._enable_board_buttons()
 
     def _on_app_ended(self, _event: Any) -> None:
         self.board_view.reset()
-        self._enable_board_buttons()
+        self._board_answered()
 
     def _enable_board_buttons(self) -> None:
-        self.start_board_btn.setEnabled(not self.board_view.in_work)
+        self.start_board_btn.setEnabled(not self.board_view.in_work and not self._board_waits)
+        self.board_view.enable_start(not self._board_waits)
         self._enable_run_button()
 
     # ------------------------------------------------------------------ the calculation

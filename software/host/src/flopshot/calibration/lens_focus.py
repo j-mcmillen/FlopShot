@@ -5,7 +5,9 @@ section 5.6). No thread, no camera and no window.
 the sharpness of its corners (``Detection.sharpness`` x 1000): the slope of the edges divided by
 their contrast, thus the light does not change it. Without the board it is the focus value of the
 centre of the picture (``flopshot.cameras.focus``), which changes with the light and the scene. The
-two values are not comparable: each one has its own best value.
+two values are not comparable. In weak light the board is found in some pictures only, and the
+source then changes from picture to picture. Thus each source has its own last values, its own best
+value and its own trend, and a value is compared only with values of the same source.
 
 The value is the median of the last ``SMOOTH`` pictures. ``trend`` compares it with the last value
 that was clearly different (``STEP``, a part of the value): a slow turn of the lens thus also
@@ -94,10 +96,9 @@ class FocusMeter:
         else:
             raw = focus_value(image)
         scale = self._scales.setdefault(source, _Scale(deque(maxlen=SMOOTH)))
-        if source != self._source:  # the values of before are of another place of the board
+        if source != self._source:  # an old word would look like a comparison with the other source
             self._source = source
-            scale.recent.clear()
-            scale.reference, scale.trend, scale.unchanged = None, "same", 0
+            scale.trend, scale.unchanged = "same", 0
         value = scale.add(raw)
         top = float(np.percentile(image[::4, ::4], 99.5))
         gain = min(VIEW_GAIN_MAX, max(1.0, VIEW_LEVEL / max(top, 1.0)))

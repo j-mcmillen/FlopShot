@@ -7,17 +7,21 @@ flashes of a sequence are in one to three frames of a camera. ``FlashCapture.off
 each camera the brightest frame. If a frame is too bright (saturated), or if its board cannot be
 used, it takes the next one: that frame has fewer flashes, thus less light.
 
-**Still.** The two cameras do not take their pictures at the same time: up to one frame (8 ms)
-apart. A person holds the board, thus it can move in this time. When two lit frames of a camera
+**Still.** The two cameras do not take their pictures at the same time. With the brightest frame
+of each camera the light of the two pictures is up to approximately 5 ms apart, and with another
+lit frame up to the length of the flash sequence (10.5 ms with the default pattern). A person holds
+the board, thus it can move in this time. When two lit frames of a camera
 show the board, their distance tells the movement: the pose is refused if the median movement
 is more than ``CaptureSettings.still_px``. The median of the vectors counts, not of the lengths:
 the noise of a dim frame does not look like a movement. With only one lit frame the movement
-is not known, and the sharpness of the detection is the only check.
+is not known, and the sharpness of the detection is the only check: ``unchecked`` counts these
+pictures.
 
 **A bad picture.** One picture with a large error (the code ``outlier``: the board moved or bent)
 refuses the complete calibration, and more pictures do not repair it. The person cannot find it at
 the unit. Thus the app takes the worst one out and calculates again, at most ``DROP_MAX`` times.
-Its files go into the folder ``not-used``, and the result tells it (``dropped``).
+Its files go into the folder ``not-used``, and the result tells it (``dropped``). After that, one
+more bad picture refuses each calculation: ``start_again`` tells it.
 
 The other rules are those of the picture folder and of the guidance: a copy of an earlier pose
 is not kept (``check_picture``), the pictures go into the folder with ``capture.json``
@@ -65,18 +69,28 @@ VIEW_WIDTH = 640
 #: The most pictures that the app takes out because of their error. More of them show another fault.
 DROP_MAX = 3
 NOT_USED_DIR = "not-used"
+START_AGAIN = (
+    f"The app took {DROP_MAX} pictures out because of a large error, and one more picture has a "
+    "large error. More pictures do not repair this. Push 'End without a result', then start again."
+)
+OTHER_LAYOUT = (
+    "The board is not the board of the first pictures: its squares or its markers are different. "
+    "Select the first board, or start the camera calibration again."
+)
 
 
 @dataclass(frozen=True, slots=True, eq=False)
 class CameraPose:
     """One pose in one camera. ``ok``: the calibration can use the picture. ``text``: the reason,
     or the number of the corners. ``view``: the picture for the display (BGR, smaller, with a mark
-    at each corner), or None without a lit frame."""
+    at each corner), or None without a lit frame. ``movement_known``: False if the camera has only
+    one lit frame with the board, thus no check of the movement."""
 
     ok: bool
     corners: int
     text: str
     view: np.ndarray | None = None
+    movement_known: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -131,12 +145,42 @@ class FlashCapture:
     guide: GuidanceSettings = DEFAULT_GUIDANCE
     pictures: list[Picture] = field(default_factory=list)
     dropped: list[str] = field(default_factory=list)
+    #: The limit of ``DROP_MAX`` is reached, and a bad picture is still there.
+    start_again: bool = False
     _number: int = 0
+    _unchecked: set[str] = field(default_factory=set)
 
     def __post_init__(self) -> None:
         self.guidance: Guidance = guidance(
             self.pictures, self.board, settings=self.settings, guide=self.guide
         )
+
+    @property
+    def unchecked(self) -> int:
+        """The pictures without a movement check in one camera or more (module text)."""
+        return sum(p.name in self._unchecked for p in self.pictures)
+
+    def use_board(self, board: BoardSpec) -> bool:
+        """The sizes of the board as measured now, also for the pictures until now: the corners in
+        a picture do not depend on the sizes. False: no change. Raises ValueError for another
+        layout, and OSError if ``capture.json`` cannot be written. Not during ``offer``."""
+        if not self.board.same_layout(board):
+            raise ValueError(OTHER_LAYOUT)
+        if board == self.board:
+            return False
+        info, before = self.folder.info, self.folder.info.get("board")
+        info["board"] = board.json()
+        try:
+            self.folder.save()
+        except OSError:
+            info["board"] = before
+            raise
+        self.board = board
+        # The reasons of a trial calculation with the old sizes tell nothing now.
+        self.guidance = dataclasses.replace(
+            self.guidance, enough=False, missing=(), trial_result=None
+        )
+        return True
 
     def _drop_worst(self, result: Any) -> bool:
         """Take the picture with the largest error out (module text). False: the result is not
@@ -146,7 +190,10 @@ class FlashCapture:
         for q in result.pictures:
             if (q.name, q.camera) in bad:
                 errors[q.name] = max(q.rms_px, errors.get(q.name, 0.0))
-        if not errors or len(self.dropped) >= DROP_MAX:
+        if not errors:
+            return False
+        if len(self.dropped) >= DROP_MAX:
+            self.start_again = True
             return False
         name = max(errors, key=lambda n: errors[n])
         info = self.folder.info
@@ -164,6 +211,7 @@ class FlashCapture:
 
     def _guide(self) -> None:
         """The guidance again, without a bad picture that its trial calculation found."""
+        self.start_again = False
         while True:
             self.guidance = guidance(
                 self.pictures, self.board, settings=self.settings, guide=self.guide
@@ -174,6 +222,7 @@ class FlashCapture:
 
     def solve(self, **kwargs: Any) -> FolderSolve:
         """``solve_picture_folder`` of the pictures, without the bad pictures."""
+        self.start_again = False
         while True:
             solved = solve_picture_folder(self.folder.path, **kwargs)
             if not solved.result.refused or not self._drop_worst(solved.result):
@@ -237,7 +286,11 @@ class FlashCapture:
                 moved = True
                 cameras[c] = CameraPose(False, det.count, MOVED, view)
             else:
-                cameras[c] = CameraPose(True, det.count, f"board found, {det.count} corners", view)
+                known = choice.moved_px is not None
+                text = f"board found, {det.count} corners"
+                if not known:
+                    text += " (movement not known)"
+                cameras[c] = CameraPose(True, det.count, text, view, known)
         good = {c: chosen[c] for c, pose in cameras.items() if pose.ok}
         if moved:
             return PoseResult(False, f"NOT USED: {MOVED}.", cameras)
@@ -257,8 +310,11 @@ class FlashCapture:
             name,
             {c: x.image for c, x in good.items()},  # type: ignore[union-attr]
             {c: x.frame.t_ns for c, x in good.items()},  # type: ignore[union-attr]
+            {c: x.moved_px for c, x in good.items()},  # type: ignore[union-attr]
         )
         self._number += 1
+        if not all(cameras[c].movement_known for c in good):
+            self._unchecked.add(name)
         self.pictures.append(picture)
         self._guide()
         if len(good) == 2:
@@ -267,4 +323,12 @@ class FlashCapture:
         return PoseResult(True, f"GOOD, but only camera {camera.upper()} found the board.", cameras)
 
 
-__all__ = ["CameraPose", "FlashCapture", "PoseResult", "board_view", "movement_px"]
+__all__ = [
+    "OTHER_LAYOUT",
+    "START_AGAIN",
+    "CameraPose",
+    "FlashCapture",
+    "PoseResult",
+    "board_view",
+    "movement_px",
+]

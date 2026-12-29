@@ -44,6 +44,7 @@ Rules:
 - With the cameras in stream mode, the app sets `camera_sync` to `delay` for the session, because these cameras give no shutter signal. Before, the shots had no flash with the default value `strobe`. The settings window and the unit profile window tell it. At the session end the app sets the earlier value again, or a warning tells that it cannot. With firmware before 0.5.0 the app does not arm with these cameras (#527).
 - A session with the cameras in trigger mode that finds `camera_sync` `delay` in the controller at its start gives a warning and sets `strobe` (#527).
 - The tee watcher operates with watch flashes in stream mode too. A watch flash is then 40 µs long. Thus one session in stream mode is sufficient for the tee watcher, the session calibration and the shots (#527).
+- The camera calibration finds a picture of a board that did not move also when one camera found fewer corners of the board, or did not find it. It does not use such a picture. Thus an old folder of pictures can give a result with fewer pictures (#528).
 - In stream mode, the app asks the cameras for MJPG with 60 frames each second. The cameras then give a frame each 8 ms. Before, they gave 10 frames each second: a shot had 2 frames for each camera, and the app stopped the strobe with "Watch flash not seen" (#532).
 
 ### Fixed

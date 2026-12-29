@@ -115,16 +115,18 @@ def test_the_display_of_the_cycle(rig: UiRig, win: CalibrationWindow) -> None:
             pairs=2,
             poses=5,
             pairs_wanted=20,
+            unchecked=1,
             missing=("camera A: tilt the board",),
         )
     )
     assert view.word.text() == "MOVE" and "GOOD" in view.pose.text()
     assert "Good poses: 3" in view.count.text() and "2 of 20" in view.count.text()
+    assert "Without a check of the movement: 1." in view.count.text()
     assert "tilt the board" in view.missing.text()
     assert view.panels["b"].text.text() == "board not found"
     assert not view.panels["a"].picture.pixmap().isNull()
     view.calculate_btn.click()
-    assert commands(rig, cmd.EndBoardCapture) == [cmd.EndBoardCapture(True)]
+    assert commands(rig, cmd.EndBoardCapture) == [cmd.EndBoardCapture(True, DEFAULT_BOARD)]
 
 
 def test_a_pause_offers_to_continue(rig: UiRig, win: CalibrationWindow) -> None:
@@ -165,14 +167,78 @@ def test_the_focus_step_comes_first(rig: UiRig, win: CalibrationWindow) -> None:
     ):
         rig.emit(FocusEvent(2, True, {"a": reading}))
         assert view.panels["a"].trend.text() == word
+        assert view.panels["a"].source.text() == "BOARD"
     panel = view.panels["a"]
     assert panel.value.text() == "206" and panel.bar.value() == 50 and "412" in panel.best.text()
+    centre = FocusReading("centre", 5.4, 5.5, "same", VIEW)
+    rig.emit(FocusEvent(3, True, {"b": centre}))
+    assert view.panels["b"].source.text() == "CENTRE"
+    assert view.panels["b"].best.text() == "Best value (CENTRE): 5.5"
     rig.emit(FocusEvent(3, True, {}, "No light from the watch flashes."))
     assert "No light" in view.instruction.text()
     view.focus_done_btn.click()
     assert len(commands(rig, cmd.StartBoardCapture)) == 1
     rig.emit(FocusEvent(4, False))
     assert not view.focus_done_btn.isVisible() and not panel.focus_box.isVisible()
+
+
+def test_a_refusal_in_the_focus_step_stays_on_the_display(
+    rig: UiRig, win: CalibrationWindow
+) -> None:
+    view = win.board_view
+    win.tabs.setCurrentWidget(view)
+    rig.emit(FocusEvent(1, True))
+    view.focus_done_btn.click()
+    rig.emit(event("off"))
+    for _ in range(3):
+        rig.emit(FocusEvent(2, True, {"a": FocusReading("board", 1.0, 1.0, "same", VIEW)}))
+    assert view.notice.isVisible() and view.notice.text() == "text of off"
+    assert "Turn the lens" in view.instruction.text()
+    view.focus_done_btn.click()  # the next try
+    assert not view.notice.isVisible()
+    rig.emit(FocusEvent(3, False))
+    rig.emit(event("start"))
+    assert not view.notice.isVisible() and view.instruction.text() == "text of start"
+
+
+def test_two_clicks_send_one_start(rig: UiRig, win: CalibrationWindow) -> None:
+    view = win.board_view
+    win.start_board_btn.click()
+    win.start_board_btn.click()
+    win.start_board_calibration()
+    assert len(commands(rig, cmd.StartBoardCapture)) == 1 and not win.start_board_btn.isEnabled()
+    rig.emit(event("off"))  # the core refused it: the user can start again
+    assert win.start_board_btn.isEnabled()
+    rig.emit(event("paused", can_continue=True))
+    win.tabs.setCurrentWidget(view)
+    view.continue_btn.click()
+    view.continue_btn.click()
+    assert len(commands(rig, cmd.StartBoardCapture)) == 2
+    win._board_timer.timeout.emit()  # no answer in the time limit
+    assert view.continue_btn.isEnabled()
+
+
+def test_two_clicks_in_the_focus_step(rig: UiRig, win: CalibrationWindow) -> None:
+    view = win.board_view
+    win.focus_first_check.setChecked(True)
+    win.start_board_btn.click()
+    win.start_board_calibration()
+    assert len(commands(rig, cmd.SetFocusStep)) == 1
+    rig.emit(FocusEvent(1, True))
+    assert view.focus_done_btn.isEnabled()
+    view.focus_done_btn.click()
+    rig.emit(FocusEvent(2, True))  # a reading from before the answer
+    view.focus_done_btn.click()
+    assert len(commands(rig, cmd.StartBoardCapture)) == 1
+
+
+def test_continue_and_calculate_send_the_corrected_size(rig: UiRig, win: CalibrationWindow) -> None:
+    rig.emit(event("failed", can_continue=True))
+    win.square_spin.setValue(18.1)
+    win.board_view.calculate_btn.click()
+    win.board_view.continue_btn.click()
+    assert commands(rig, cmd.EndBoardCapture)[-1].board.square_m == pytest.approx(0.0181)
+    assert commands(rig, cmd.StartBoardCapture)[-1].board.square_m == pytest.approx(0.0181)
 
 
 def test_esc_does_not_close_the_window_during_the_pictures(

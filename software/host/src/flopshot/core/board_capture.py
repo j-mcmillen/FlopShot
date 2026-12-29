@@ -46,7 +46,12 @@ import numpy as np
 
 from flopshot.calibration.board import DEFAULT_BOARD, BoardSpec
 from flopshot.calibration.capture import PictureFolder, capture_info
-from flopshot.calibration.flash_pictures import FlashCapture, PoseResult
+from flopshot.calibration.flash_pictures import (
+    OTHER_LAYOUT,
+    START_AGAIN,
+    FlashCapture,
+    PoseResult,
+)
 from flopshot.calibration.folder import FolderSolve
 from flopshot.calibration.lens_focus import FocusMeter
 from flopshot.calibration.result import Optics
@@ -89,6 +94,10 @@ _LIMIT = re.compile(r"in (?:this|the last) 60 s")
 NEEDS_STREAM = (
     "The camera calibration needs the two cameras in the stream mode. Start the app without "
     "'--camera-mode trigger' (the stream mode is the default)."
+)
+NEEDS_FIRMWARE = (
+    "The camera calibration needs the controller firmware 0.8.0 or later. Write the newer firmware "
+    "to the controller."
 )
 CAMERAS_CHANGED = (
     "The rotation or a camera changed after the first pictures. Start the camera calibration again."
@@ -189,6 +198,9 @@ class BoardCaptureManager:
     def _emit(self) -> None:
         capture, last, solved = self._capture, self._last, self._solved
         guide = None if capture is None else capture.guidance
+        missing = () if guide is None else guide.missing
+        if capture is not None and capture.start_again:
+            missing = (START_AGAIN,)
         result = None if solved is None else solved.result
         self.core.emit(
             out.BoardCaptureEvent(
@@ -200,7 +212,8 @@ class BoardCaptureManager:
                 pictures=0 if capture is None else len(capture.pictures),
                 pairs=0 if guide is None else guide.pairs,
                 pairs_wanted=0 if capture is None else capture.guide.recommended_pairs,
-                missing=() if guide is None else guide.missing,
+                unchecked=0 if capture is None else capture.unchecked,
+                missing=missing,
                 pose_good=None if last is None else last.taken,
                 pose_text="" if last is None else last.text,
                 cameras={} if last is None else dict(last.cameras),
@@ -222,6 +235,8 @@ class BoardCaptureManager:
         core = self.core
         reason = core.arm.calibration_reason()
         modes = core.session_camera_modes
+        if core.hello is not None and not core.arm.has_calibration_frames:
+            reason = NEEDS_FIRMWARE
         if core.arm.has_calibration_frames and any(modes.get(c) != "stream" for c in CAMERA_IDS):
             reason = NEEDS_STREAM
         return reason
@@ -234,7 +249,9 @@ class BoardCaptureManager:
 
     def start(self, command: cmd.StartBoardCapture) -> None:
         if self.phase in _CYCLE or self.phase == "calculating" or self._checking:
-            self._refuse("The camera calibration is in progress already.")
+            # The display keeps its instruction: the user is possibly at the unit.
+            self.core.warn("calibration", "The camera calibration is in progress already.")
+            self._emit()
             return
         reason = self._blocked()
         if not reason and self.core.calibration.frames_in_work:
@@ -246,6 +263,14 @@ class BoardCaptureManager:
                 reason = CAMERAS_CHANGED
         if not reason and not POSE_MIN_S <= command.pose_s <= POSE_MAX_S:
             reason = f"The time for each pose must be {POSE_MIN_S:.0f} s to {POSE_MAX_S:.0f} s."
+        new_sizes = ""
+        if not reason and command.resume and command.board is not None:
+            assert self._capture is not None
+            try:
+                if self._capture.use_board(command.board):
+                    new_sizes = f"{_sizes_text(command.board)} "
+            except (OSError, ValueError) as exc:
+                reason = str(exc)
         if reason:
             self._refuse(f"Camera calibration not started: {reason}")
             return
@@ -262,7 +287,7 @@ class BoardCaptureManager:
         self._last = self._solved = None
         self._set(
             "start",
-            "Take the board and go to the unit. The first flash sequence comes soon.",
+            f"{new_sizes}Take the board and go to the unit. The first flash sequence comes soon.",
             max(0.0, command.start_delay_s),
         )
 
@@ -295,6 +320,11 @@ class BoardCaptureManager:
             if not command.calculate:
                 self._release()
             return
+        board = command.board if command.calculate else None
+        first = None if self._capture is None else self._capture.board
+        if board is not None and first is not None and not first.same_layout(board):
+            self._refuse(OTHER_LAYOUT)
+            return
         self.core.calibration.drop_board_flash()
         if command.calculate:
             if self._capture is None or not (self._capture.pictures or self._checking):
@@ -302,7 +332,7 @@ class BoardCaptureManager:
                 if self.phase in _CYCLE:
                     self._pause("no good pictures of the board until now.")
                 return
-            self._calculate()
+            self._calculate(board)
         elif self.phase != "off":
             capture = self._capture
             text = "Camera calibration ended without a calculation."
@@ -315,19 +345,27 @@ class BoardCaptureManager:
             self._capture = self._last = self._solved = None
             self._set("off", text)
 
-    def _calculate(self) -> None:
+    def _calculate(self, board: BoardSpec | None = None) -> None:
+        """``board``: its new sizes for the pictures."""
         capture, command = self._capture, self._command
         assert capture is not None and command is not None
         root = self.core.calibration.calibration_root
         optics = Optics(command.optics, command.optics_note)
+
+        if board is not None and board != capture.board:
+            self.core.info("calibration", _sizes_text(board))
+
+        def job() -> FolderSolve:
+            # After the pose that is possibly still in work: the same thread.
+            if board is not None:
+                capture.use_board(board)
+            return capture.solve(
+                optics=optics, jackknife=command.uncertainty, calibration_root=root
+            )
+
         self._released, self._arm_seen = False, self._arm_state()
         self._set("calculating", f"The app calculates the camera calibration. {STOP_TEXT}")
-        self.core._calibration_jobs.submit(
-            TAG_BOARD_SOLVE,
-            lambda: capture.solve(
-                optics=optics, jackknife=command.uncertainty, calibration_root=root
-            ),
-        )
+        self.core._calibration_jobs.submit(TAG_BOARD_SOLVE, job)
 
     def _pause(self, reason: str) -> None:
         capture = self._capture
@@ -406,6 +444,8 @@ class BoardCaptureManager:
 
     def _move_text(self) -> str:
         capture = self._capture
+        if capture is not None and capture.start_again:
+            return START_AGAIN
         missing = () if capture is None else capture.guidance.missing
         return f"Move the board. Next: {missing[0]}." if missing else "Move the board."
 
@@ -452,19 +492,30 @@ class BoardCaptureManager:
                 r.text for r in result.refusals()
             )
             self.core.warn("calibration", text)
-            self._set(
-                "failed", f"{text}. {STOP_TEXT} Or continue with more pictures, or start again."
-            )
+            after = f"{STOP_TEXT} Or continue with more pictures, or start again."
+            if self._capture is not None and self._capture.start_again:
+                after = f"{STOP_TEXT} {START_AGAIN}"
+            self._set("failed", f"{text}. {self._unchecked_text()}{after}")
             return
         self.core.calibration.reload_camera_calibration(result.calibration_id)
         bad = [] if self._capture is None else self._capture.dropped
         not_used = f" Not used because of a large error: {', '.join(bad)}." if bad else ""
         text = (
             f"Camera calibration {result.calibration_id}: {result.status.upper()}. It is the "
-            f"active camera calibration.{not_used} {STOP_TEXT} Then do the session calibration."
+            f"active camera calibration.{not_used} {self._unchecked_text()}{STOP_TEXT} Then do the "
+            "session calibration."
         )
         self.core.info("calibration", text)
         self._set("done", text)
+
+    def _unchecked_text(self) -> str:
+        capture = self._capture
+        if capture is None or not capture.unchecked:
+            return ""
+        return (
+            f"{capture.unchecked} of {len(capture.pictures)} pictures had no check of the movement "
+            "of the board. "
+        )
 
     # ------------------------------------------------------------------ the focus step
 
@@ -533,6 +584,13 @@ class BoardCaptureManager:
             else:
                 self._emit_focus(done.result, "")
         self._measure_focus()
+
+
+def _sizes_text(board: BoardSpec) -> str:
+    return (
+        f"All the pictures use the new sizes of the board: square {board.square_m * 1000:.3f} mm, "
+        f"marker {board.marker_m * 1000:.3f} mm."
+    )
 
 
 _DEFAULT = cmd.StartBoardCapture()

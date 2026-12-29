@@ -325,7 +325,8 @@ class StartBoardCapture:
     max_pictures: int = 40
     #: Calculate the uncertainty.
     uncertainty: bool = True
-    #: Continue after a pause or a refused result, with the pictures until now.
+    #: Continue after a pause or a refused result, with the pictures until now. New sizes of
+    #: ``board`` are for these pictures too; another board is refused.
     resume: bool = False
 
 
@@ -336,6 +337,9 @@ class EndBoardCapture:
     after a result: the ball gate can open again."""
 
     calculate: bool = False
+    #: The board as measured now, for the calculation with the pictures until now. None: no change.
+    #: Refused if it is another board (``BoardSpec.same_layout``).
+    board: BoardSpec | None = None
 
 
 @dataclass(frozen=True, slots=True)

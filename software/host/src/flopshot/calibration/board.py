@@ -101,6 +101,15 @@ class BoardSpec:
         pts = np.stack([xs.ravel(), ys.ravel(), np.zeros(xs.size)], axis=1)
         return pts.astype(np.float64) * self.square_m
 
+    def same_layout(self, other: BoardSpec) -> bool:
+        """If ``other`` is the same printed pattern, possibly with other (measured) sizes. The
+        corners in a picture then have the same identifiers."""
+
+        def layout(b: BoardSpec) -> tuple[Any, ...]:
+            return b.cols, b.rows, b.dictionary, b.legacy and b.rows % 2 == 0
+
+        return layout(self) == layout(other)
+
     def scaled(self, factor: float) -> BoardSpec:
         """The same board with all lengths multiplied by ``factor`` (a test of a wrong size)."""
         return replace(

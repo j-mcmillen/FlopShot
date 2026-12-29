@@ -4,6 +4,7 @@ synthetic pictures of the calibration board."""
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from collections.abc import Callable
 from pathlib import Path
@@ -19,14 +20,26 @@ from test_core_safety import is_arm_command
 from flopshot.calibration.board import DEFAULT_BOARD
 from flopshot.calibration.capture import PictureFolder, capture_info, read_capture_info
 from flopshot.calibration.detect import detect_board
-from flopshot.calibration.flash_pictures import MOVED, FlashCapture
+from flopshot.calibration.flash_pictures import (
+    DROP_MAX,
+    MOVED,
+    OTHER_LAYOUT,
+    START_AGAIN,
+    FlashCapture,
+)
+from flopshot.calibration.lens_focus import FocusMeter
 from flopshot.calibration.result import Optics
 from flopshot.calibration.store import get_active_calibration_result
 from flopshot.cameras.interface import Frame
 from flopshot.cameras.service import CameraEvent
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
-from flopshot.core.board_capture import CAMERAS_CHANGED, FAILURES_MAX, PICTURES_DIR
+from flopshot.core.board_capture import (
+    CAMERAS_CHANGED,
+    FAILURES_MAX,
+    NEEDS_STREAM,
+    PICTURES_DIR,
+)
 from flopshot.synth.camcal import (
     FastBoardRenderer,
     board_poses,
@@ -57,8 +70,8 @@ def empty() -> Images:
 class BoardRig(CalRig):
     """``CalRig`` with the commands of the camera calibration."""
 
-    def __init__(self, tmp_path: Path, rotation: int = 0) -> None:
-        super().__init__(tmp_path)
+    def __init__(self, tmp_path: Path, rotation: int = 0, **fields: Any) -> None:
+        super().__init__(tmp_path, **fields)
         self.rig.link.replies[ONE] = reply("calframes", text="Calibration frames: 1, ...")
         plain = self.rig.frames.settings  # the real camera layer always reports the rotation
         self.rig.frames.settings = lambda c: {**(plain(c) or {}), "rotation": rotation}  # type: ignore[method-assign]
@@ -248,6 +261,129 @@ def test_the_start_needs_an_arm_and_never_arms(tmp_path: Path) -> None:
     t.wait(5.0)
     assert t.sent() == sent and not t.board.holds_gate
     assert not (t.cal.calibration_root / PICTURES_DIR).exists()
+
+
+def test_the_trigger_mode_is_refused(t: BoardRig) -> None:
+    t.core.session_camera_modes = {"a": "stream", "b": "trigger"}
+    sent = t.sent()
+    t.begin()
+    assert t.board.phase == "off" and NEEDS_STREAM in t.last().text and t.sent() == sent
+
+
+def test_old_firmware_is_refused_with_the_name_of_this_procedure(tmp_path: Path) -> None:
+    t = BoardRig(tmp_path, proto=5)
+    t.begin()
+    text = t.last().text
+    assert t.board.phase == "off" and "firmware 0.8.0 or later" in text
+    assert "camera calibration needs" in text and "session calibration" not in text
+
+
+@pytest.mark.parametrize("pose_s", [3.9, 30.1])
+def test_the_time_of_a_pose_has_limits(t: BoardRig, pose_s: float) -> None:
+    t.begin(pose_s=pose_s)
+    assert t.board.phase == "off" and "must be 4 s to 30 s" in t.last().text
+
+
+def test_a_second_start_changes_nothing(t: BoardRig) -> None:
+    """The display keeps its instruction. The warning is a message."""
+    t.begin()
+    before = t.last()
+    t.begin()
+    assert t.last().phase == "start" and t.last().text == before.text
+    assert t.last().phase_end_ns == before.phase_end_ns
+    assert "in progress already" in t.rig.messages("warning")[-1]
+
+
+def test_the_calculation_starts_at_the_largest_number_of_pictures(
+    t: BoardRig, pictures: list[Images]
+) -> None:
+    t.begin(uncertainty=False, max_pictures=2)
+    assert t.pose(pictures[0]).phase == "move"
+    event = t.pose(pictures[1])
+    assert event.phase == "failed" and event.status == "refused" and event.pictures == 2
+
+
+def paused(t: BoardRig, pictures: list[Images]) -> None:
+    t.begin(uncertainty=False)
+    t.pose(pictures[0])
+    t.core.handle(cmd.Stop())
+    t.rig.run_jobs()
+    t.disarm()
+    t.wait(0.05)
+    t.arm()
+    assert t.board.phase == "paused"
+
+
+def test_continue_uses_the_new_sizes_of_the_board(t: BoardRig, pictures: list[Images]) -> None:
+    """Finding 4 of the review: the user corrects the size of the squares after the refusal."""
+    paused(t, pictures)
+    other = dataclasses.replace(DEFAULT_BOARD, dictionary="DICT_5X5_50")
+    t.begin(resume=True, board=other)
+    assert t.board.phase == "paused" and OTHER_LAYOUT in t.last().text
+    new = dataclasses.replace(DEFAULT_BOARD, square_m=0.0181, marker_m=0.0131)
+    t.begin(resume=True, board=new)
+    event = t.last()
+    assert event.phase == "start" and event.pictures == 1
+    assert "square 18.100 mm, marker 13.100 mm" in event.text
+    assert read_capture_info(Path(event.folder or ""))["board"] == new.json()
+    assert t.pose(pictures[1]).pictures == 2
+
+
+def test_calculate_uses_the_new_sizes_of_the_board(t: BoardRig, pictures: list[Images]) -> None:
+    paused(t, pictures)
+    t.core.handle(cmd.EndBoardCapture(True, dataclasses.replace(DEFAULT_BOARD, cols=10)))
+    assert t.board.phase == "paused" and OTHER_LAYOUT in t.last().text
+    new = dataclasses.replace(DEFAULT_BOARD, square_m=0.0181)
+    t.core.handle(cmd.EndBoardCapture(True, new))
+    t.rig.run_jobs()
+    event = t.last()
+    assert event.phase == "failed" and event.result.board == new
+    assert "square 18.100 mm" in t.rig.messages("info")[-1]
+
+
+def test_continue_needs_the_same_cameras(t: BoardRig, pictures: list[Images]) -> None:
+    paused(t, pictures)
+    t.cal.frame_rotations = lambda: {"a": 180, "b": 0}  # type: ignore[method-assign]
+    t.begin(resume=True)
+    assert t.board.phase == "paused" and CAMERAS_CHANGED in t.last().text
+
+
+def test_the_result_tells_the_pictures_without_a_movement_check(
+    t: BoardRig, pictures: list[Images]
+) -> None:
+    """Finding 6 of the review. Only one lit frame: nothing tells that the board moved."""
+    t.begin(uncertainty=False)
+    event = t.pose(pictures[0])
+    assert event.unchecked == 0 and all(p.movement_known for p in event.cameras.values())
+    t.lights = {4: 5}
+    event = t.pose(pictures[1])
+    assert (event.pictures, event.unchecked) == (2, 1)
+    assert "movement not known" in event.cameras["a"].text
+    info = read_capture_info(Path(event.folder or ""))["pictures"]
+    assert info[0]["movement_px"]["a"] < 0.4 and info[1]["movement_px"] == {"a": None, "b": None}
+    t.core.handle(cmd.EndBoardCapture(True))
+    t.rig.run_jobs()
+    assert "1 of 2 pictures had no check of the movement" in t.last().text
+
+
+def test_the_text_when_more_pictures_do_not_help(t: BoardRig, pictures: list[Images]) -> None:
+    """Finding 7 of the review: the app took out all the pictures that it may take out."""
+    t.begin(uncertainty=False)
+    t.pose(pictures[0])
+    capture = t.board._capture
+    solve = capture.solve
+
+    def bad(**fields: Any) -> Any:
+        solved = solve(**fields)
+        capture.start_again = True
+        return solved
+
+    capture.solve = bad
+    t.core.handle(cmd.EndBoardCapture(True))
+    t.rig.run_jobs()
+    event = t.last()
+    assert START_AGAIN in event.text and "ontinue with more" not in event.text
+    assert event.missing == (START_AGAIN,)
 
 
 def test_a_stop_pauses_and_the_user_continues(t: BoardRig, pictures: list[Images]) -> None:
@@ -516,6 +652,38 @@ def test_a_bad_picture_does_not_refuse_the_calibration(
     assert capture.pictures[-1].name == "pair_0015"
 
 
+def test_the_app_takes_only_some_bad_pictures_out(
+    capture: FlashCapture, pictures: list[Images], tmp_path: Path
+) -> None:
+    """One bad picture more than ``DROP_MAX``: the result stays refused and tells to start again."""
+    bad = (2, 6, 10, 14)
+    assert len(bad) == DROP_MAX + 1
+    for k, images in enumerate(pictures[:20]):
+        if k in bad:
+            image = images["a"].copy()
+            row = round(float(np.median(detect_board(image, DEFAULT_BOARD).corners_px[:, 1])))
+            image[row:] = np.roll(image[row:], 3, axis=1)
+            images = {**images, "a": image}
+        assert capture.offer({c: frames_of([im]) for c, im in images.items()}).taken
+    solved = capture.solve(jackknife=False, calibration_root=tmp_path / "store")
+    assert solved.stored is None and "outlier" in {r.code for r in solved.result.refusals()}
+    assert len(capture.dropped) == DROP_MAX and capture.start_again
+    assert len(capture.pictures) == 20 - DROP_MAX
+
+
+def test_new_sizes_of_the_board_change_the_result(
+    capture: FlashCapture, pictures: list[Images], tmp_path: Path
+) -> None:
+    for images in pictures[:14]:
+        capture.offer({c: frames_of([im]) for c, im in images.items()})
+    with pytest.raises(ValueError, match="not the board of the first pictures"):
+        capture.use_board(dataclasses.replace(DEFAULT_BOARD, rows=8))
+    assert capture.use_board(DEFAULT_BOARD) is False
+    assert capture.use_board(DEFAULT_BOARD.scaled(1.01)) is True
+    solved = capture.solve(jackknife=False, calibration_root=tmp_path / "store")
+    assert solved.result.stereo.baseline_m == pytest.approx(0.2525, abs=0.0005)
+
+
 @pytest.mark.parametrize(("shift", "taken"), [(0, True), (2, False)])
 def test_a_board_that_moves_between_two_frames(
     capture: FlashCapture, pictures: list[Images], shift: int, taken: bool
@@ -580,6 +748,24 @@ def test_the_focus_step(t: BoardRig, blurs: Callable[..., tuple[Any, ...]]) -> N
     t.core.handle(cmd.SetFocusStep(False))
     assert not t.rig.of(out.FocusEvent)[-1].active and not t.board.holds_gate
     assert t.sent() == sent  # the step sends nothing
+
+
+def test_the_board_and_the_centre_are_not_compared(blurs: Callable[..., tuple[Any, ...]]) -> None:
+    """Finding 11 of the review: in weak light the app finds the board in some pictures only. The
+    lens is not touched, thus no word may tell a change."""
+    meter = FocusMeter(DEFAULT_BOARD)
+    seen = []
+    for k in range(24):
+        ((_, _, image), _) = blurs(1.0, 0.5 if k % 3 else 0.05)
+        reading = meter.add(image)
+        seen.append(reading.source)
+        assert reading.trend == "same"
+        assert reading.part_of_best > 0.9  # the best value of the same source
+    assert set(seen) == {"board", "centre"}
+    # A turn of the lens between two pictures of the board is still a change.
+    meter.add(blurs(1.0, 0.05)[0][2])
+    readings = [meter.add(blurs(0.0, 0.5)[0][2]) for _ in range(3)]
+    assert readings[-1].source == "board" and readings[-1].trend == "better"
 
 
 def test_the_pictures_end_the_focus_step(t: BoardRig) -> None:

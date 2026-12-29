@@ -62,6 +62,8 @@ TRENDS = {
     "same": ("SAME", style.MUTED),
 }
 SOURCES = {"board": "sharpness of the board", "centre": "centre of the picture (no board found)"}
+#: The source beside the large number: the numbers of the two sources are not comparable.
+SOURCE_WORDS = {"board": "BOARD", "centre": "CENTRE"}
 
 
 def bgr_image(view: np.ndarray) -> QImage:
@@ -144,9 +146,12 @@ class CameraPanel(QWidget):
         row = QHBoxLayout()
         self.value = QLabel("-")
         style.set_font(self.value, 64, bold=True)
+        self.source = QLabel("")
+        style.set_font(self.source, 20, bold=True)
         self.trend = QLabel("")
         style.set_font(self.trend, 32, bold=True)
         row.addWidget(self.value)
+        row.addWidget(self.source)
         row.addStretch(1)
         row.addWidget(self.trend)
         self.bar = QProgressBar()
@@ -166,6 +171,7 @@ class CameraPanel(QWidget):
         self.text.setText("-")
         self.text.setStyleSheet("")
         self.value.setText("-")
+        self.source.setText("")
         self.trend.setText("")
         self.bar.setValue(0)
         self.best.setText("Best value: -")
@@ -185,11 +191,14 @@ class CameraPanel(QWidget):
             f"color: {style.OK if reading.source == 'board' else style.WARNING};"
         )
         self.value.setText(number(reading.value))
+        source = SOURCE_WORDS[reading.source]
+        self.source.setText(source)
+        self.source.setStyleSheet(self.text.styleSheet())
         word, colour = TRENDS[reading.trend]
         self.trend.setText(word)
         self.trend.setStyleSheet(f"color: {colour};")
         self.bar.setValue(round(100 * min(1.0, reading.part_of_best)))
-        self.best.setText(f"Best value: {number(reading.best)}")
+        self.best.setText(f"Best value ({source}): {number(reading.best)}")
 
 
 class BoardCaptureView(QWidget):
@@ -197,6 +206,8 @@ class BoardCaptureView(QWidget):
 
     #: "Continue" or "The focus is set": the calibration window sends the start command.
     start_requested = Signal(bool)  # True: with the pictures until now
+    #: "Calculate now": the calibration window adds the sizes of the board and sends the command.
+    calculate_requested = Signal()
 
     def __init__(self, proxy: AppProxy) -> None:
         super().__init__()
@@ -218,8 +229,16 @@ class BoardCaptureView(QWidget):
         self.pose.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.pose.setWordWrap(True)
         style.set_font(self.pose, 24, bold=True)
+        #: A refusal that must stay on the display (the readings of the focus step replace the
+        #: instruction).
+        self.notice = QLabel()
+        self.notice.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.notice.setWordWrap(True)
+        style.set_font(self.notice, 20, bold=True)
+        self.notice.setStyleSheet(f"color: {style.LEVEL_COLOURS['error']};")
         layout.addWidget(self.word)
         layout.addWidget(self.instruction)
+        layout.addWidget(self.notice)
         layout.addWidget(self.pose)
 
         row = QHBoxLayout()
@@ -251,7 +270,7 @@ class BoardCaptureView(QWidget):
         self.continue_btn = QPushButton("Continue with these pictures")
         self.continue_btn.clicked.connect(lambda: self.start_requested.emit(True))
         self.calculate_btn = QPushButton("Calculate now")
-        self.calculate_btn.clicked.connect(lambda: self.proxy.command(cmd.EndBoardCapture(True)))
+        self.calculate_btn.clicked.connect(lambda: self.calculate_requested.emit())
         self.end_btn = QPushButton("End without a result")
         self.end_btn.clicked.connect(self.end)
         for button in (
@@ -269,6 +288,7 @@ class BoardCaptureView(QWidget):
         self._timer = QTimer(self)
         self._timer.setInterval(100)
         self._timer.timeout.connect(self._show_word)
+        self.show_notice("")
         self._show_state()
 
     # ------------------------------------------------------------------ state
@@ -282,6 +302,7 @@ class BoardCaptureView(QWidget):
         """No session: nothing is in work."""
         self.phase, self.focus, self._end_ns = "off", False, None
         self._started = False
+        self.show_notice("")
         self.instruction.setText("")
         self.pose.setText("")
         self.missing.setText("")
@@ -300,6 +321,16 @@ class BoardCaptureView(QWidget):
     def started(self) -> None:
         """The window sent a start command."""
         self._started = True
+        self.show_notice("")
+
+    def show_notice(self, text: str) -> None:
+        self.notice.setText(text)
+        self.notice.setVisible(bool(text))
+
+    def enable_start(self, enable: bool) -> None:
+        """False: a start command waits for the answer of the core."""
+        self.focus_done_btn.setEnabled(enable)
+        self.continue_btn.setEnabled(enable)
 
     @property
     def takes_esc(self) -> bool:
@@ -317,7 +348,11 @@ class BoardCaptureView(QWidget):
     def on_board_capture(self, event: Any) -> None:
         before, self.phase = self.phase, event.phase
         self._end_ns = event.phase_end_ns
-        self.instruction.setText(event.text)
+        if self.focus and event.phase not in CYCLE:
+            self.show_notice(event.text)  # a refusal: the focus step continues
+        else:
+            self.show_notice("")
+            self.instruction.setText(event.text)
         colour = style.OK if event.pose_good else style.LEVEL_COLOURS["error"]
         self.pose.setText(event.pose_text)
         self.pose.setStyleSheet(f"color: {colour};")
@@ -328,7 +363,8 @@ class BoardCaptureView(QWidget):
             self.panels[camera].show_pose(pose)
         self.count.setText(
             f"Good poses: {event.pictures}.  With the two cameras: {event.pairs} of "
-            f"{event.pairs_wanted}.  Flash sequences: {event.poses}."
+            f"{event.pairs_wanted}.  Flash sequences: {event.poses}.  "
+            f"Without a check of the movement: {event.unchecked}."
         )
         self.progress.setRange(0, max(1, event.pairs_wanted))
         self.progress.setValue(min(event.pairs, max(1, event.pairs_wanted)))
@@ -354,7 +390,9 @@ class BoardCaptureView(QWidget):
         self.focus = event.active
         for camera, reading in event.cameras.items():
             self.panels[camera].show_focus(reading)
-        if event.active:
+        if not event.active:
+            self.show_notice("")
+        else:
             self.instruction.setText(
                 event.text
                 or "Hold the board in front of the unit. Turn the lens until the number is at "

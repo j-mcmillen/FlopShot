@@ -561,6 +561,8 @@ class BoardCaptureEvent:
     pictures: int = 0
     pairs: int = 0
     pairs_wanted: int = 0
+    #: The good pictures without a check of the movement of the board (only one lit frame).
+    unchecked: int = 0
     #: What the pictures still need, the most important first (``Guidance.missing``).
     missing: tuple[str, ...] = ()
     #: The last pose: True if its pictures are kept, None before the first one; and for each
