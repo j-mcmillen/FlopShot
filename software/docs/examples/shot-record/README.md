@@ -4,7 +4,7 @@ This folder contains one example session in the [shot record format](../../shot-
 
 **The data is synthetic.** The script `make_example.py` made the images and the radar data. They are not from a camera or a radar. Do not use them to measure the system.
 
-The example agrees with the format and with the plan for protocol version 2 of [the controller link](../../controller-link.md). Use it for the tests of the readers and the record parser:
+The example agrees with the format and with protocol version 2 of [the controller link](../../controller-link.md). Use it for the tests of the readers and the record parser:
 
 - `records/0001_shot/link.txt` contains the controller lines of the shot. The radar data in these lines is the same as the data in `radar.npy`.
 - `link.log` contains the same lines with the computer time. The simulated controller (issue #25) can send it again.

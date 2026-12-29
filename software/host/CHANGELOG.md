@@ -23,7 +23,7 @@ Rules:
 - The settings window and the unit profiles have the six settings of the club detector of the radar (`radar_detector` and five settings of detector v1). This needs firmware 0.11.0 (#413).
 - The app accepts protocol version 8 (firmware 0.12.0). The settings window and the unit profiles have the four settings of the club flashes, with the predicted start of the ball flashes (#504).
 - The radar analysis and the replay tool ignore the radar data near the club flashes (#504).
-- The app accepts protocol version 9 (firmware 0.13.0). The settings window and the unit profiles have the settings `club_auto` (the club speed gives the times of the flashes) and `impact_margin_us` (the time from the predicted impact to the predicted ball flashes). Nobody ran it on hardware (#286).
+- The app accepts protocol version 9 (firmware 0.13.0). The settings window and the unit profiles have the settings `club_auto` (the club speed gives the times of the flashes) and `impact_margin_us` (the time from the predicted impact to the predicted ball flashes). The owner recorded the first real chip shots with it on 29 December 2026 (#286).
 - The triage report tells "not known" for the exposure when the controller did not know the exposures (#504).
 - The check `flashes_in_exposure` does not fail when the controller does not know the exposures (`camera_sync delay`, firmware 0.12.0) (#504).
 - In stream mode, a shot record has all the frames of each camera from 50 ms before the radar detection to 150 ms after it, with the shutter time and the flashes of each frame. Before, it had one frame, which could be dark. Such a `shot.json` has format version 2; an older app cannot read it (#512).
@@ -80,7 +80,7 @@ Rules:
 
 ## [0.1.0] - not released yet
 
-The first version. Nobody has operated the app with the timing and strobe board or recorded a real shot with it. All numbers of the analysis come from synthetic images.
+The first version. The owner operates the app with the timing and strobe board and recorded the first real shots with it in December 2026. The analysis did not give a ball speed or a club speed for a real shot yet (#516, #523). All accuracy numbers of the analysis come from synthetic images.
 
 ### Added
 

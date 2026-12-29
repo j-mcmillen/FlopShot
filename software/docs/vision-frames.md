@@ -96,7 +96,7 @@ The inverse gives a direction (a ray), not a position: `(X/Z, Y/Z) = ((x − cx)
 The analysis first removes the distortion from (x, y), then uses these equations.
 Two cameras (section 5), or the radius of the ball image (one camera), give the position along the ray.
 
-Note: when the ball is far from the optical axis, the image of the ball is not a full circle. The centre of the image is then not exactly the image of the ball centre. The vision design (task V1-T1) decides if the analysis corrects this.
+Note: when the ball is far from the optical axis, the image of the ball is not a full circle. The centre of the image is then not exactly the image of the ball centre. The analysis corrects this ([vision design](vision-design.md), section 8.3).
 
 ### 4.4 Cases that fail
 
@@ -216,7 +216,7 @@ The fixture solver (task V3-T4) does these checks. The calibration fixture speci
 
 | Check | Expected for a right-handed player | Fail reason |
 | --- | --- | --- |
-| Distance `|t_unit_fixture|` | 0.5 m to 0.7 m | `distance_out_of_range`. The app tells the user to move the unit. |
+| Distance `|t_unit_fixture|` | 0.5 m to 0.7 m, with a tolerance of 2 mm at each limit | `distance_out_of_range`. The app tells the user to move the unit. |
 | Side of the unit: the y value of the unit origin in the fixture frame, `−(R_unit_fixtureᵀ · t_unit_fixture)` | Less than 0 (the unit is on the −Y side) | `unit_side`: the unit is on the side of a left-handed player, or the fixture points away from the target. |
 | Aim: angle between column 1 of `R_unit_fixture` and the X axis of camera A | 45 degrees or less (row 1, column 1 is 0.707 or more): the target line goes to the right in the image | `fixture_direction`: the camera is turned, or the fixture points the wrong way. |
 | Level: angle between column 3 of `R_unit_fixture` and the up direction of camera A (−Y) | 60 degrees or less (row 2, column 3 is −0.5 or less): up in the scene is up in the image | `not_upright`: the camera is upside down or turned on its side. |
@@ -627,7 +627,7 @@ This section tells what changes. It does not design the left-handed case.
 | OpenGolfSim positive horizontal launch angle is to the right. | The help pages do not give the sign. Most simulator software uses this sign. | Test of section 10.2 |
 | OpenGolfSim positive spin axis is a hook (left). | The OpenGolfSim code example tells this. | Test of section 10.2 |
 | The reference launch monitor and FlopShot use the same target line. | The comparison of the horizontal launch angles needs one target line (section 10.3). | Issue #138 |
-| The example values (positions, flash times, session calibration) are not measured. | No board and no fixture exist at this time. | - |
+| The example values (positions, flash times, session calibration) are not measured. | They are for a calculation by hand. | - |
 
 ## 15. Complete when
 
