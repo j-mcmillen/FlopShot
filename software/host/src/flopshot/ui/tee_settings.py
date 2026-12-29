@@ -4,19 +4,25 @@ The UI sends the tee watcher settings with ``SetTeeWatch(enabled, config)``: the
 (the tee zones) and the settings window (on/off, watch flashes, still time). Each window starts
 from the same base (``base_tee_watch``):
 
-1. the ``SetTeeWatch`` that the app sent in this session (``AppProxy.tee_watch``), else
+1. the ``SetTeeWatch`` that the app sent in this session, or the kept settings that the core
+   applied at the start (``AppProxy.tee_watch``), else
 2. the last ``SetTeeWatch`` that the app sent in an earlier session (``AppProxy.
    remembered_tee_watch``, kept in the preference store), else
 3. the default: off, no zones.
 
-The proxy also takes the settings that the core reports (``TeeEvent.config``), for example
-for a session that the app opens again (review finding m5): they count as sent in this
-session.
+The proxy also takes the settings that the core reports (``TeeEvent.saved_config``), for
+example for a session that the app opens again (review finding m5): they count as sent in this
+session. They have also the zones that the core does not use now (``unused_zones_text``), thus
+an edit of another value does not lose a zone.
 
-The app never sends the remembered settings by itself: a new session starts with the tee
-watcher off (contract section 3) until the user saves the zones in the setup preview. The
-settings window does not turn the tee watcher on with remembered zones (review finding m3):
-the user must check them in the setup preview and push Save tee zones.
+A new session of the real unit starts with the remembered settings (issue #555, decision D7):
+the factory of ui/app.py gives them to the core in ``SessionParams.tee_watch``. The core uses a
+zone only after its camera connected with the same rotation and image size, and it reports the
+settings with ``TeeEvent.kept``: nobody examined the zones in this session (``KeptTeeWatch``).
+This does not arm. A simulated session does not get them, and it keeps its own settings
+(``SimStore`` of ui/app.py). The settings window does not turn the tee watcher on with zones that
+the core does not have (review finding m3): the user must check them in the setup preview and
+push Save tee zones.
 
 The record texts: the ``tee`` object of a record (shot-record-format.md, new optional object)
 and the automatic false-trigger report (history source "auto").
@@ -194,20 +200,28 @@ def save_remembered(store: Store | None, value: SetTeeWatch) -> None:
 # ---------------------------------------------------------------- the base of an edit
 
 
+class KeptTeeWatch(SetTeeWatch):
+    """The settings of an earlier session that the core applied at the start of this session
+    (``TeeEvent.kept``): nobody examined the zones in this session (issue #555). It is not equal
+    to a ``SetTeeWatch`` with the same values."""
+
+
 def default_tee_watch() -> SetTeeWatch:
     return SetTeeWatch(False, TeeWatchConfig())
 
 
 def session_tee_watch(proxy: object) -> SetTeeWatch | None:
-    """The ``SetTeeWatch`` that the app sent in this session, or None."""
+    """The settings of this session (sent, or kept and applied by the core), or None."""
     value = getattr(proxy, "tee_watch", None)
     return value if isinstance(value, SetTeeWatch) else None
 
 
 def base_tee_watch(proxy: object) -> tuple[SetTeeWatch, str]:
     """The settings to start an edit from, and where they come from: ``"session"``,
-    ``"remembered"`` or ``"default"`` (see the module)."""
+    ``"kept"`` (``KeptTeeWatch``), ``"remembered"`` or ``"default"`` (see the module)."""
     current = session_tee_watch(proxy)
+    if isinstance(current, KeptTeeWatch):
+        return current, "kept"
     if current is not None:
         return current, "session"
     remembered = getattr(proxy, "remembered_tee_watch", None)
@@ -231,6 +245,9 @@ def with_zones(
     Saving a zone turns the tee watcher on (contract section 3: off until the owner sets a
     zone), except when the user turned it off in this session. Without a zone it is off:
     the controller would keep the ball gate closed.
+
+    A zone of the base that did not change, of a camera without a picture (no image size),
+    keeps its saved image size and rotation: nobody examined it (``zones_examined`` False).
     """
     base, source = base_tee_watch(proxy)
     clean: dict[CameraId, TeeZone] = {
@@ -241,34 +258,63 @@ def with_zones(
     explicitly_off = source == "session" and not base.enabled and bool(base.config.zones)
     enabled = bool(clean) and not explicitly_off
     turns = {cam: int(r) for cam, r in (rotations or {}).items() if cam in clean}
+    old, examined = base.config, True
+    for cam, zone in clean.items():
+        if cam not in sizes and cam in old.image_sizes and zone == old.zones.get(cam):
+            examined = False
+            sizes[cam] = old.image_sizes[cam]
+            if cam in old.rotations:
+                turns[cam] = old.rotations[cam]
     config = replace(
         base.config, zones=clean, ball_r_ref_px=refs, image_sizes=sizes, rotations=turns
     )
-    return SetTeeWatch(enabled, checked_config(config)[0])
+    return SetTeeWatch(enabled, checked_config(config)[0], examined)
 
 
 def zones_checked(proxy: object) -> bool:
-    """True when the zones of the base were sent in this session (the setup preview saved
-    them, or the core reports them). Remembered zones are not checked (review finding m3)."""
-    return base_tee_watch(proxy)[1] == "session"
+    """True when the core has the zones of the base in this session: the setup preview saved
+    them, or the core reports them (also kept zones: the core examines them). Remembered zones
+    are not checked (review finding m3)."""
+    return base_tee_watch(proxy)[1] in ("session", "kept")
 
 
 def with_options(proxy: object, enabled: bool, lit: bool, still_s: float) -> SetTeeWatch:
     """The ``SetTeeWatch`` that the settings window sends: the base zones with these values.
-    The tee watcher goes on only with zones of this session (``zones_checked``)."""
+    The tee watcher goes on only with zones of this session (``zones_checked``). Nobody examined
+    the zones for this command, thus the core keeps its check of the kept zones."""
     base, _source = base_tee_watch(proxy)
     still = min(max(float(still_s), STILL_MIN_S), STILL_MAX_S)
     on = bool(enabled) and zones_checked(proxy) and bool(base.config.zones)
-    return SetTeeWatch(on, replace(base.config, lit=bool(lit), still_s=still))
+    return SetTeeWatch(on, replace(base.config, lit=bool(lit), still_s=still), False)
 
 
 def event_tee_watch(event: Any) -> SetTeeWatch | None:
-    """The settings that the core reports in a ``TeeEvent`` (``config`` and
-    ``config_enabled``), or None when the event has none (review finding m5)."""
-    config = getattr(event, "config", None)
+    """The settings that the core reports in a ``TeeEvent`` (``saved_config``, else ``config``,
+    and ``config_enabled``; a ``KeptTeeWatch`` with ``kept``), or None when the event has none
+    (review finding m5)."""
+    config = getattr(event, "saved_config", None) or getattr(event, "config", None)
     if not isinstance(config, TeeWatchConfig):
         return None
-    return SetTeeWatch(bool(getattr(event, "config_enabled", False)), config)
+    kind = KeptTeeWatch if getattr(event, "kept", False) is True else SetTeeWatch
+    return kind(bool(getattr(event, "config_enabled", False)), config)
+
+
+def unused_zones(proxy: object) -> tuple[CameraId, ...]:
+    """The cameras whose saved or kept zone the core does not use now (the last ``TeeEvent``)."""
+    event = getattr(proxy, "tee_event", None)
+    saved, used = getattr(event, "saved_config", None), getattr(event, "config", None)
+    if not isinstance(saved, TeeWatchConfig) or not isinstance(used, TeeWatchConfig):
+        return ()
+    return tuple(c for c in CAMERA_IDS if c in saved.zones and c not in used.zones)
+
+
+def unused_zones_text(proxy: object) -> str:
+    """The zones that the core does not use now, in words, or ``""``."""
+    cameras = unused_zones(proxy)
+    if not cameras:
+        return ""
+    names = " and ".join(c.upper() for c in cameras)
+    return f"Not in use now: the tee zone of camera {names}. The messages tell the reason."
 
 
 def zone_text(zone: TeeZone | None) -> str:

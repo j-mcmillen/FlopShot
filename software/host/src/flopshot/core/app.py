@@ -100,6 +100,12 @@ class SessionParams:
     #: The settings of the reference data. None: the defaults (they are not written).
     #: A continued session has the mode and the settings of its session.json, not these.
     reference: ReferenceSettings | None = None
+    #: The kept tee watcher settings and the kept arm time (s) of the unit (issue #555). The core
+    #: applies them at the start with the checks of ``SetTeeWatch`` and ``SetArmTime``; they do
+    #: not arm. None: the defaults (tee watcher off, ``CoreConfig.arm_time_s``). A continued
+    #: session has the values of its session.json, not these.
+    tee_watch: cmd.SetTeeWatch | None = None
+    arm_time_s: int | None = None
 
     def session_extra(self) -> dict[str, Any]:
         """``extra`` with ``settings.mode`` and ``settings.reference`` (format section 6.1)."""
@@ -252,6 +258,8 @@ class CaptureApp:
             # session.json keeps the version of the session start.
             app=None if earlier is None else AppInfo.current(),
             earlier=earlier,
+            tee_watch=p.tee_watch,
+            arm_time_s=p.arm_time_s,
         )
         core_box.append(core)
         for warning in session.warnings:  # for example a data root path that is too long
@@ -366,6 +374,9 @@ class CaptureApp:
             # The file wins (design 10.3): the mode and the settings of the reference data.
             mode=session_mode(info.extra.get("settings"))[0],
             reference=read_reference_settings(info)[0],
+            # The core reads the tee watcher settings and the arm time of session.json.
+            tee_watch=None,
+            arm_time_s=None,
         )
         return session, earlier
 

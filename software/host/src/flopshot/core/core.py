@@ -315,8 +315,12 @@ class Core:
         calibration_root: Path | None = None,
         live_analysis: bool | LiveAnalysis = False,
         earlier: EarlierRecords | None = None,
+        tee_watch: cmd.SetTeeWatch | None = None,
+        arm_time_s: int | None = None,
     ) -> None:
-        """``earlier``: the part of a continued session that is on the disk (issue #428)."""
+        """``earlier``: the part of a continued session that is on the disk (issue #428).
+        ``tee_watch`` and ``arm_time_s``: the kept settings of the unit (issue #555). The values
+        in session.json have priority over them."""
         self.session = session
         self.clock = clock
         self.config = config or CoreConfig()
@@ -416,7 +420,7 @@ class Core:
             self,
             link,
             arm_jobs or JobRunner(self.put, "core-arm-jobs"),
-            _stored_arm_time(session) or self.config.arm_time_s,
+            _stored_arm_time(session) or _kept_arm_time(arm_time_s) or self.config.arm_time_s,
             gate_jobs=gate_jobs or JobRunner(self.put, "core-gate-jobs"),
             # Owner rule: stop always goes at once (its own runner, review N10 and N11).
             stop_jobs=stop_jobs or JobRunner(self.put, "core-stop-jobs"),
@@ -424,6 +428,13 @@ class Core:
         # The tee watcher (issues #53 and #54): its detector runs in its own job thread.
         self.tee = TeeManager(self, factory=tee_factory, jobs=tee_jobs)
         self.tee.load()  # a session that the app opens again keeps its settings
+        self._kept_tee_watch = tee_watch
+        if arm_time_s is not None and _kept_arm_time(arm_time_s) is None:
+            self.warn(
+                "strobe",
+                f"The kept arm time {arm_time_s!r} is not valid and is not used. The arm time is "
+                f"{self.arm.arm_time_s} s.",
+            )
         # The calibration store follows the data root of the session (review F9 of #202): the
         # folder ``calibrations`` in the data root, the folder above the session folder.
         #: The camera calibration with the strobe (issue #528). Before the calibration manager,
@@ -515,6 +526,8 @@ class Core:
     def start(self) -> None:
         if _stored_arm_time(self.session) != self.arm.arm_time_s:
             self._write_arm_time()
+        if self._kept_tee_watch is not None:
+            self.tee.apply_kept(self._kept_tee_watch)
         if self._earlier is not None:
             self._emit_continued(self._earlier)
         # The session row: zero, or the counts of the earlier part of a continued session.
@@ -2207,7 +2220,7 @@ class Core:
         elif isinstance(c, cmd.ReleaseController):
             self._release_controller(bool(c.release))
         elif isinstance(c, cmd.SetTeeWatch):
-            self.tee.set_tee_watch(c.enabled, c.config)
+            self.tee.set_tee_watch(c.enabled, c.config, c.zones_examined)
         elif isinstance(c, cmd.SetOpenGolfSim) and self._ogs_refused(c.config):
             self.warn("opengolfsim", OUTPUT_OFF_TEXT)
         elif isinstance(c, cmd.SendOpenGolfSimAgain) and self.reference.capture_mode:
@@ -3242,6 +3255,14 @@ def _stored_arm_time(session: Session) -> int | None:
     value = settings.get("arm_time_s") if isinstance(settings, dict) else None
     try:
         return check_arm_time(value)  # type: ignore[arg-type]
+    except ValueError:
+        return None
+
+
+def _kept_arm_time(seconds: int | None) -> int | None:
+    """The kept arm time of the unit if it is valid (issue #555), else None."""
+    try:
+        return check_arm_time(seconds)  # type: ignore[arg-type]
     except ValueError:
         return None
 

@@ -39,6 +39,7 @@ window reads the controller settings again at the first ``ArmState`` after such 
 from __future__ import annotations
 
 import contextlib
+import logging
 import math
 import time
 from collections.abc import Callable, Mapping
@@ -88,6 +89,7 @@ from flopshot.ui import firmware_view
 from flopshot.ui import tee_settings as tee
 from flopshot.ui.firmware_panel import FirmwareTab, FirmwareUpdateControl
 from flopshot.ui.opengolfsim_panel import OpenGolfSimControl, OpenGolfSimTab
+from flopshot.ui.preferences import save_arm_time
 from flopshot.ui.status import can_be_armed
 from flopshot.ui.stop_path import StopRoute, is_stop_key, send_stop, stop_route
 
@@ -155,6 +157,8 @@ FIRST_CONTROLS: tuple[str, ...] = ("exposure", "gain")
 CONTROL_LIMIT = 1_000_000.0
 RANGE_NOT_KNOWN = "range not known"
 MIN_EXPOSURE_UNKNOWN_TEXT = "Minimum for the flash sequence: controller settings not known."
+
+log = logging.getLogger(__name__)
 
 INT_LIMIT = 2_147_483_647  # QSpinBox
 
@@ -923,9 +927,9 @@ class TeeWatchBox(QGroupBox):
 
     The box refuses "Tee watcher on" with zones of an earlier session (review finding m3):
     the user must check them in the setup preview. With such zones and the tee watcher off,
-    Apply sends nothing (the session default is off) and keeps the values for the next Save
-    of the zones. The box shows again the settings of the session when they change (the
-    setup preview saved zones, or the core reports other settings)."""
+    Apply sends nothing (the core does not have these zones) and keeps the values for the next
+    Save of the zones and for the next session. The box shows again the settings of the session
+    when they change (the setup preview saved zones, or the core reports other settings)."""
 
     def __init__(self, window: SettingsWindow, parent: QWidget) -> None:
         super().__init__("Tee watcher", parent)
@@ -981,21 +985,26 @@ class TeeWatchBox(QGroupBox):
         form.addRow("", self.state)
         form.addRow("", self.status)
         form.addRow("", buttons)
-        self._loaded: tuple[object, str] | None = None
+        self._loaded: tuple[object, str, str] | None = None
         self.load()
 
     def load(self) -> None:
         """Set the editors to the base settings (this session, else the last session)."""
         base, source = tee.base_tee_watch(self.window_.proxy)
-        self._loaded = (base, source)
-        self.enabled.setChecked(base.enabled and source == "session")
+        unused = tee.unused_zones_text(self.window_.proxy)
+        self._loaded = (base, source, unused)
+        self.enabled.setChecked(base.enabled and source in ("session", "kept"))
         self.lit.setChecked(base.config.lit)
         self.still.setValue(base.config.still_s)
         text = tee.zones_text(base.config)
         if source == "remembered":
             text += " (Zones of an earlier session. They are not sent in this session yet.)"
+        elif source == "kept" and base.config.zones:
+            text += " (Kept from the last session: check the circle in the pictures.)"
         elif not base.config.zones:
             text = "No zones. Set them in the setup preview (menu Tools)."
+        if base.config.zones and unused:
+            text += f" {unused}"
         self.zones.setText(text)
 
     def apply(self) -> None:
@@ -1012,6 +1021,11 @@ class TeeWatchBox(QGroupBox):
             kept = tee.with_options(proxy, False, self.lit.isChecked(), self.still.value())
             proxy.remembered_tee_watch = kept
             self.status.setText(TEE_REMEMBERED_KEPT_TEXT)
+            try:
+                tee.save_remembered(self.window_.store, kept)  # the next session starts with it
+            except Exception as exc:
+                log.exception("the tee watcher settings were not stored")
+                self.status.setText(f"{TEE_REMEMBERED_KEPT_TEXT} They were not stored: {exc}")
             self.load()
             return
         command = tee.with_options(
@@ -1031,7 +1045,8 @@ class TeeWatchBox(QGroupBox):
 
     def on_tee_event(self, event: Any) -> None:
         self.state.setText(tee_state_text(event))
-        if tee.base_tee_watch(self.window_.proxy) != self._loaded:
+        proxy = self.window_.proxy
+        if (*tee.base_tee_watch(proxy), tee.unused_zones_text(proxy)) != self._loaded:
             self.load()  # the core reports other settings of the session (review m5)
 
 
@@ -1100,6 +1115,11 @@ class SessionTab(QWidget):
             return
         _last_arm_time_s = seconds
         self.status.setText(f"Arm time sent: {seconds} s.")
+        try:
+            save_arm_time(self.window_.store, seconds)  # for the next sessions (issue #555)
+        except Exception as exc:
+            log.exception("the arm time was not stored")
+            self.status.setText(f"Arm time sent: {seconds} s. It was not stored: {exc}")
 
     def on_arm_state(self, state: ArmState) -> None:
         """Show the arm time of the core. The editor follows it unless the user changed it."""

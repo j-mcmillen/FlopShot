@@ -487,6 +487,15 @@ class TeeEvent:
     #: answer, or the link was lost in this arm and no new gate value came from the controller.
     #: Only the device status for OpenGolfSim uses it (issue #425).
     gate_known: bool = True
+    #: True when the settings (``config``) are the kept settings of an earlier session, applied
+    #: at the start, and no ``SetTeeWatch`` of this session replaced them (issue #555). Nobody
+    #: examined the zones in this session.
+    kept: bool = False
+    #: The settings as the user saved them, or the kept settings: ``config`` and the zones that
+    #: the core does not use now (issue #555). The camera of a kept zone did not connect in this
+    #: session, or the rotation or the image size does not agree, or the zone waits for the end of
+    #: the arm. An edit starts from these settings, thus it does not lose a zone.
+    saved_config: TeeWatchConfig | None = None
 
 
 #: The source of a trigger (``TriggerBlocked.source``).

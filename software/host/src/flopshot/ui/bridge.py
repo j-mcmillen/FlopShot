@@ -313,8 +313,8 @@ class AppProxy(QObject):
     def tee_watch(self) -> Any:
         """The tee watcher settings of this session, or None (the core default: the tee
         watcher is off): the last ``SetTeeWatch`` that the proxy sent to the core, or the
-        settings that the core reports in ``TeeEvent.config`` (for example for a session that
-        the app opened again; review finding m5)."""
+        settings that the core reports in ``TeeEvent.saved_config`` (for example for a session
+        that the app opened again; review finding m5)."""
         return self._tee_watch
 
     def camera_status(self, camera: str) -> Any:
