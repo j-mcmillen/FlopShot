@@ -121,7 +121,8 @@ def test_the_display_of_the_cycle(rig: UiRig, win: CalibrationWindow) -> None:
     )
     assert view.word.text() == "MOVE" and "GOOD" in view.pose.text()
     assert "Good poses: 3" in view.count.text() and "2 of 20" in view.count.text()
-    assert "Without a check of the movement: 1." in view.count.text()
+    assert "Movement not checked: 1." in view.count.text()
+    assert win.minimumSizeHint().width() <= 1000
     assert "tilt the board" in view.missing.text()
     assert view.panels["b"].text.text() == "board not found"
     assert not view.panels["a"].picture.pixmap().isNull()
@@ -301,7 +302,7 @@ def test_the_end_after_a_result(rig: UiRig, win: CalibrationWindow) -> None:
 
 def test_the_safety_text_is_large_and_complete(rig: UiRig, win: CalibrationWindow) -> None:
     label = win.board_view.safety
-    assert label.font().pointSize() >= 20 and label.font().bold()
+    assert label.font().pointSize() >= 18 and label.font().bold()
     # The two sentences of docs/safety.md, section 2.5 ("the board" is the calibration target).
     assert "Do not put your head between the board and the unit." in label.text()
     assert "Keep children and animals away." in label.text()

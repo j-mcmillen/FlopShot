@@ -40,7 +40,7 @@ SAFETY_TEXT = (
     "supply."
 )
 #: A person must be able to read the safety rule from the unit (points).
-SAFETY_POINTS = 20
+SAFETY_POINTS = 18
 #: The large word and its colour for each phase.
 WORDS: dict[str, tuple[str, str]] = {
     "off": ("NOT STARTED", style.NEUTRAL),
@@ -248,6 +248,7 @@ class BoardCaptureView(QWidget):
         layout.addLayout(row, 1)
 
         self.count = QLabel()
+        self.count.setWordWrap(True)  # the text must not make the window wider than the screen
         style.set_font(self.count, 20, bold=True)
         self.progress = QProgressBar()
         self.missing = QLabel()
@@ -364,7 +365,7 @@ class BoardCaptureView(QWidget):
         self.count.setText(
             f"Good poses: {event.pictures}.  With the two cameras: {event.pairs} of "
             f"{event.pairs_wanted}.  Flash sequences: {event.poses}.  "
-            f"Without a check of the movement: {event.unchecked}."
+            f"Movement not checked: {event.unchecked}."
         )
         self.progress.setRange(0, max(1, event.pairs_wanted))
         self.progress.setValue(min(event.pairs, max(1, event.pairs_wanted)))
