@@ -622,8 +622,11 @@ def _loads_qt(path: Path) -> bool:
 #: 102 ms against a limit of 100 ms, two times on ``main``). Thus these files are serial files:
 #: they run in one process, after the parallel files. A test file that can load Qt is a serial
 #: file already and is not in this list.
+#: ``test_camera_read_ahead.py`` counts the frames that a late thread loses (a frame each 20 ms):
+#: in the parallel run it lost 3 to 21 frames against a limit of 2 (issue #540).
 TIME_LIMIT_FILES = frozenset(
     {
+        "test_camera_read_ahead.py",
         "test_checks_ballfind.py",
         "test_storage_rename_pending.py",
         "test_teewatch_robust.py",

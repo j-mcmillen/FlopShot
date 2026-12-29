@@ -750,7 +750,7 @@ def test_the_files_with_a_time_limit_are_serial_files(
     assert tiers.serial_files() >= tiers.TIME_LIMIT_FILES
     for name in sorted(tiers.TIME_LIMIT_FILES):
         text = (tiers.TESTS / name).read_text(encoding="utf-8")
-        assert "time.perf_counter()" in text and "took" in text, name
+        assert "time.perf_counter()" in text and ("took" in text or "PERIOD_S" in text), name
     # The two tests that failed on ``main`` in the parallel run.
     ballfind = (tiers.TESTS / "test_checks_ballfind.py").read_text(encoding="utf-8")
     assert "def test_time_with_very_many_blobs_that_fail_the_moment_test" in ballfind
@@ -760,7 +760,11 @@ def test_the_files_with_a_time_limit_are_serial_files(
     with_the_list = tiers.serial_files()
     monkeypatch.setattr(tiers, "TIME_LIMIT_FILES", frozenset())
     because_of_qt = tiers.serial_files.__wrapped__()
-    assert with_the_list - because_of_qt == {"test_checks_ballfind.py", "test_teewatch_robust.py"}
+    assert with_the_list - because_of_qt == {
+        "test_camera_read_ahead.py",
+        "test_checks_ballfind.py",
+        "test_teewatch_robust.py",
+    }
     assert because_of_qt < with_the_list < frozenset(all_files)
 
 
