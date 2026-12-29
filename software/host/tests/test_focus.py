@@ -1,4 +1,4 @@
-"""The focus measure of the setup preview (ui/focus.py, issue #36)."""
+"""The focus measure of the setup preview (cameras/focus.py, issue #36)."""
 
 from __future__ import annotations
 
@@ -11,8 +11,8 @@ import cv2
 import numpy as np
 import pytest
 
-from flopshot.ui import focus as focus_module
-from flopshot.ui.focus import BestFocus, centre_region, focus_value, to_gray
+from flopshot.cameras import focus as focus_module
+from flopshot.cameras.focus import BestFocus, centre_region, focus_value, to_gray
 
 
 def scene(width: int = 640, height: int = 400, seed: int = 3, noise: bool = True) -> np.ndarray:

@@ -13,13 +13,16 @@ from collections.abc import Mapping
 from concurrent.futures import Future
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from flopshot.output.integration import OpenGolfSimConfig
 from flopshot.output.opengolfsim import OpenGolfSimShot
 from flopshot.storage.model import Labels
 from flopshot.storage.reference import ReferenceSettings, ReferenceValue
 from flopshot.teewatch.types import TeeWatchConfig
+
+if TYPE_CHECKING:
+    from flopshot.calibration.board import BoardSpec
 
 Report = Literal["false_trigger", "bad_capture"]
 CurrentField = Literal["club", "ball", "player"]
@@ -304,6 +307,45 @@ class ReloadCameraCalibration:
     calibration_id: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class StartBoardCapture:
+    """Take the pictures of the calibration board with the calibration flashes, one pose after the
+    other by the time, then calculate the camera calibration (issue #528, core/board_capture.py).
+    It never arms: the user arms first. The core answers with ``BoardCaptureEvent``."""
+
+    #: The board as measured. None: the board of the tool (``DEFAULT_BOARD``).
+    board: BoardSpec | None = None
+    #: The state of the optics (``Optics``): "provisional" or "final".
+    optics: str = "provisional"
+    optics_note: str = ""
+    #: The time of one pose (4 s to 30 s), and the time before the first one.
+    pose_s: float = 5.0
+    start_delay_s: float = 10.0
+    #: The calculation starts at this number of pictures, if the guidance is not content before.
+    max_pictures: int = 40
+    #: Calculate the uncertainty.
+    uncertainty: bool = True
+    #: Continue after a pause or a refused result, with the pictures until now.
+    resume: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class EndBoardCapture:
+    """End the pictures of the board. ``calculate``: with the calculation, else without a result
+    (the pictures stay in their folder)."""
+
+    calculate: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class SetFocusStep:
+    """Start or end the focus step (issue #528): the sharpness of the two cameras in the light of
+    the watch flashes. It sends nothing to the controller. The core answers with ``FocusEvent``."""
+
+    active: bool
+    board: BoardSpec | None = None
+
+
 # ---------------------------------------------------------------- capture mode and the
 # reference data (design section 10.3, issue #140; core/referencing.py). These commands never
 # arm, never extend an arm and never stop.
@@ -398,6 +440,9 @@ Command = (
     | SetSessionCalibrationState
     | RunSessionCalibration
     | ReloadCameraCalibration
+    | StartBoardCapture
+    | EndBoardCapture
+    | SetFocusStep
     | SetMode
     | SetReferenceSettings
     | EnterReference
