@@ -288,13 +288,19 @@ class StreamInfo:
     to_us: int | None = None
     reference: str | None = None  # "radar_us", "trigger_us" or "estimate"
     reference_us: int | None = None
-    #: ``"edges"``: the shutter times come from the edges of the controller record. ``"none"``:
-    #: they are not known; no frame has a flash list then.
+    #: ``"edges"``: the shutter times come from the edges of the controller record.
+    #: ``"flashes"``: from the flash times and the levels of the frames
+    #: (``flopshot.analysis.streamflash``, issue #533). ``"none"``: they are not known; no frame
+    #: has a flash list then.
     shutter_source: str = "none"
     first_open_us: int | None = None  # one opening of the shutter
     period_us: float | None = None
     exposure_us: float | None = None
     open_rule: str | None = None  # "exposure_setting", "levels" or "longer_interval"
+    #: With ``"flashes"``: the width of the range in which each opening can be.
+    phase_window_us: int | None = None
+    #: With ``"none"``: why the flash times do not give the exposures.
+    shutter_reason: str | None = None
     frame_delay_us: int | None = None  # opening of the shutter to the frame on the computer
     delay_source: str | None = None  # "light", "session" or "assumed"
     #: The exposures of the window without a saved frame. An estimate if ``shutter_source`` is
@@ -335,6 +341,8 @@ class StreamInfo:
                 "period_us": self.period_us,
                 "exposure_us": self.exposure_us,
                 "open_rule": self.open_rule,
+                "phase_window_us": self.phase_window_us,
+                "reason": self.shutter_reason,
             },
             "frame_delay_us": self.frame_delay_us,
             "frame_delay_source": self.delay_source,
@@ -367,6 +375,8 @@ class StreamInfo:
             period_us=shutter.get("period_us"),
             exposure_us=shutter.get("exposure_us"),
             open_rule=shutter.get("open_rule"),
+            phase_window_us=shutter.get("phase_window_us"),
+            shutter_reason=shutter.get("reason"),
             frame_delay_us=d.get("frame_delay_us"),
             delay_source=d.get("frame_delay_source"),
             frames_missing=d.get("frames_missing"),

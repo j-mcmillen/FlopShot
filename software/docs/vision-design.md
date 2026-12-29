@@ -55,6 +55,7 @@ Each assumption has a number (A1, A2, ...). Section 15 lists them.
 | - | 27 December 2026 | Issue #513, without a new revision number: detector 1.11.0 accepts a real ball whose noise estimate is too small (section 7.3, "A noise estimate that is too small" in step 6a, and step 7; open item 6 of section 14). Detector 1.11.1 refuses a refined circle whose centre uncertainty is more than its radius (section 7.3, "A circle that the pixels do not define" in step 6a). Analysis version 0.15.0. |
 | - | 27 December 2026 | Issue #514, without a new revision number: the club heads of a stream window from the comparison of its lit frames (section 8.6.1); analysis version 0.15.0. A record with one frame for each camera trigger gives the same result as before. |
 | - | 28 December 2026 | Issue #515, without a new revision number: the associate step uses the flash list of each frame of a stream window and accepts a flash that a camera did not expose (sections 6.3 and 8.2, "Flash lists of a stream window"); the flag `flash_not_exposed` (section 10.1); analysis version 0.15.0. A record with one frame for each camera trigger gives the same result as before. |
+| - | 29 December 2026 | Issue #533, without a new revision number: the flash times of a stream window without shutter edges (section 6.3); analysis version 0.16.0. The other records give the same result as before. |
 
 Two reviewers examine this document.
 
@@ -287,6 +288,7 @@ Rules:
 - **An object in more than one frame.** The observation that `join_ball_frames` keeps has the observations of the other frames in `other_frames`. The ball at rest gets the light of the flashes of one frame only, thus its brightness is different in each frame.
 - **A flash that a camera did not expose** (`flashes_outside`): `Association.not_exposed` has its number for the camera. The result file has the flag `flash_not_exposed` (section 10.1) and a sentence in `cameras.<x>.text` ("No frame has ball flash 4."). A flash whose frame is missing, dark or not usable gives no image too: its number is in the same field and in the same flag, and the sentence is "No usable frame has ball flash 4.". If the other camera has an image of that flash, it gives a position of one camera (method `radius`, in `BallPositions.unused`). The fit uses it only if the shot has fewer than 2 stereo positions (section 8.3 step 5).
 - A camera with a stream window but no ball frame gives a note in `camera_text`.
+- **A window without shutter edges** (issue #533). If `shutter.source` is `"none"`, `analyse_record` first calls `with_flash_times` (`flopshot.analysis.streamflash`). It finds the flashes of each frame from the flash times of the controller and the levels of the frames, with the same function as the live app ([shot record format](shot-record-format.md), section 5.7). Thus a record of an older app gets its flash times in a new analysis. The stored `shot.json` does not change. If the result is not certain, the camera has no ball frame, and `camera_text` tells the reason.
 
 ### 6.4 Analysis input
 
@@ -2615,6 +2617,7 @@ The analysis uses the default lens of each camera, and the radius method of one 
             overlap.py     balls_in_chain: the fit of ball images that overlap (section 7.3, step 12, issue #100)
             labels.py      the image label detector (section 7.4). Not made yet: issue #455, no task of the vision plan yet. The benchmark does not use it.
         frames.py          the frames of a stream window for the steps (section 6.3, issue #512)
+        streamflash.py     the flash times of a stream window without shutter edges (section 6.3, issue #533)
         clubframes.py      the club heads of a stream window: the comparison of its lit frames (section 8.6.1, issue #514)
         associate.py       step 2
         geometry.py        lens model, undistortion, the sphere correction, triangulation, epipolar distance

@@ -42,6 +42,7 @@ from typing import Any, Literal
 import cv2
 import numpy as np
 
+from flopshot.analysis.streamflash import REASON_TEXTS
 from flopshot.analysis.types import (
     CAMERAS,
     BallObservation,
@@ -287,8 +288,10 @@ def ball_record(record: ShotRecord) -> tuple[ShotRecord, dict[Camera, str]]:
         if any(f.ball_flashes and _against_light(cam, f) for f in _good(cam)):
             notes[camera] = AGAINST_LIGHT
         elif not frames and cam.frames:
-            unknown = cam.stream.shutter_source == "none"
-            notes[camera] = NO_SHUTTER_TIMES if unknown else NO_BALL_FLASH
+            notes[camera] = NO_BALL_FLASH
+            if cam.stream.shutter_source == "none":
+                reason = REASON_TEXTS.get(cam.stream.shutter_reason or "", "")
+                notes[camera] = f"{NO_SHUTTER_TIMES} {reason}".rstrip()
     return replace(record, cameras=cameras), notes
 
 
