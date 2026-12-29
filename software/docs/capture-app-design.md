@@ -367,6 +367,23 @@ The real-shot rule and the automatic extension of the arm time do not change (se
 
 The core sends `TeeEvent` to the user interface when a value changes, a maximum of 10 events each second: on or off, the reason, the status of the detector, the gate, the watch frames, the watch flashes, the result of the health check, and the settings of the session (`config`, `config_enabled`: also after the app opened a session again). `config` is null until a `SetTeeWatch` of this session or the settings of `session.json`: then the windows keep the settings that they remember. A status older than 0.5 s shows as "stale" while frames are due (watch frames, or stream mode without watch flashes). The end of the arm (also the end of the arm time that the arm manager finds without a record) and a lost link with no arm clear the gate and the watch run: the event shows no gate. While the strobe is armed, on or off, the watch frames and the watch flashes are those of the controller for this arm (`lit`: the `flash_div` of the running watch frames); in IDLE, on or off is the session setting with protocol 3.
 
+**Blocked triggers** (issue #559, `core/blocked.py`). The `watch` records of the controller count the triggers that the closed gate blocked (`gated`, [controller link](controller-link.md) sections 8.5 and 8.6). The core takes the difference between two records and sends the event `TriggerBlocked`. It changes nothing in the gate, the arm or the tee watcher, it sends nothing to the controller, and it makes no record. Each event is also a line `trigger_blocked` in `events.jsonl` (shot record format, section 6.2). It is not certain that there was a hit: the radar also counts a practice swing or a person who moves. With `mic_blank` 0, a watch flash can also give a false microphone trigger ([controller link](controller-link.md) section 9.5). How frequently this occurs must be measured at the bench.
+
+| Field of `TriggerBlocked` | Meaning |
+| --- | --- |
+| `since_ns`, `t_ns` | App times. The triggers came between these two times: the arrival of the `watch` record before and of this one (normally 1 s). The exact time is not known without a dump. On a slow link the records come late. |
+| `count` | The number of the triggers. After a gated detection the radar detector waits 250 ms. |
+| `source` | `"manual"`: the manual trigger of the app, which the controller refused because the gate was closed (or which got no answer). It is not a hit. `"radar"` or `"mic"`: only if the setting `mic_enable` or `radar_enable` had the other detector off for the full time. `None`: radar or microphone, the controller does not tell it. Manual triggers and other triggers of one record give two events. |
+| `reason` | Why the gate was closed: `calibration`, `after_shot` (the check of the last shot was not complete), `watch_fault`, `gate_not_known`, `not_watched`, `no_status` (no result in this arm yet), `no_frames`, `dark`, `no_ball`, `outside`, `several`, `moving` (also: not still for `still_s` yet), `just_placed` (the gate was not open yet). |
+| `text` | The reason in words. |
+| `status`, `arm_state` | The status of the detector and `ArmState.state` of that time. |
+| `reasons` | All the reasons of that time, the oldest first. |
+
+1. `reason`, `status` and `arm_state` are the state at the start of that time, not the state when the record came: the record of the end of the watch frames comes because the state changed. If there was no result of the detector at the start, the next state counts. If a calibration held the gate closed in a part of that time, the reason is `calibration`.
+2. The event also comes during a calibration, with the reason `calibration`: the triggers can come from the calibration flashes or from a person at the unit. A window must not show it as a hit. The same applies to `source` `"manual"`. With `after_shot`, the trigger can be a sound or a movement of the last shot.
+3. The count starts at 0 at each `watch` start record and after a restart. A lost record: the next one gives its triggers. A repeated record gives nothing. The first count of watch frames that started before the app gives nothing.
+4. There is no event if the controller sends no count: a controller with protocol version 2 or less, the tee watcher off (`ball_gate` 0), a bench arm, and stream mode without watch flashes (no `watch` records). Triggers in the short time between the `watch` stop record and the opening of the gate are in no record. Triggers during a shot and its lock-out are not gated: they are in `ignored_triggers`.
+
 ## 8. Missed shot, reports and labels
 
 ### 8.1 Missed shot
