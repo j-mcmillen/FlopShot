@@ -1272,7 +1272,7 @@ With `camera_sync` `delay`, the firmware does not wait for the shutter signals. 
 - `camera_sync` `strobe`: no change. The flag is for the ball flashes only.
 - The app does not fail the check `flashes_in_exposure` for `null` with `camera_sync` `delay`. The text of the check tells that the app did not examine it. Before version 8, the firmware sent `false` for most of these shots, and each of them failed a necessary check. The triage report shows the step "exposure" as not known.
 - This also applies with `club_flash_count` 0, to the shots of the microphone and of `trig`, and to the calibration frames.
-- The session calibration of the app always uses `camera_sync` `delay` (issue #527). Thus it does not use this flag: it examines the light in the pictures. A real fault of cameras in the trigger mode with `delay` does not fail the check any more.
+- The app uses `camera_sync` `delay` for each session with cameras in stream mode: shots, watch frames and calibration frames (issue #527; [capture app design](capture-app-design.md), section 7.3). Thus this flag is always `null` there: the app examines the light in the pictures. A real fault of cameras in the trigger mode with `delay` does not fail the check any more.
 
 This is a decision of the build agent. The owner has not confirmed it.
 

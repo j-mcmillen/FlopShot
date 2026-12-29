@@ -320,7 +320,10 @@ def _cameras_real(args: argparse.Namespace) -> dict[str, Any]:
         print(f"camera {c.upper()}: rotation {rotations[c]} degrees", flush=True)
     return {
         c: CameraSetup(
-            OpenCvCameraLayer(locators[c], OpenCvConfig(stream_focus=focus, rotation=rotations[c])),
+            OpenCvCameraLayer(
+                locators[c],
+                OpenCvConfig.for_mode(mode, stream_focus=focus, rotation=rotations[c]),
+            ),
             mode,
         )
         for c in ("a", "b")

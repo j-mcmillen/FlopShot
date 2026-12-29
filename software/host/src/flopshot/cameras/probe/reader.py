@@ -66,7 +66,13 @@ def is_empty_read(event: FrameEvent) -> bool:
 
 
 class TimedReader:
-    """One background thread that does cap.read() on request."""
+    """One background thread that does cap.read() on request.
+
+    ``read_ahead(n)``: after a good read the thread reads again without a request, until it has
+    ``n`` frames that nobody took. For a camera with a high frame rate: a caller that comes late
+    then loses no frame, because the driver keeps only the newest one (issue #532). A failed read
+    ends the reading ahead until the next request.
+    """
 
     def __init__(
         self,
@@ -77,13 +83,15 @@ class TimedReader:
         self._cap = cap
         self._clock = clock
         self._read_device_time = read_device_time
-        self._requests: queue.Queue[bool] = queue.Queue()
-        self._results: queue.Queue[FrameEvent] = queue.Queue()
-        self._pending = False
-        # Set by close() when a read did not end in time: the reader thread releases the
-        # capture when that read returns. The lock makes "result given" and "abandoned"
-        # exclusive.
-        self._lock = threading.Lock()
+        self._requests: queue.SimpleQueue[bool] = queue.SimpleQueue()
+        self._results: queue.SimpleQueue[FrameEvent] = queue.SimpleQueue()
+        # Under the lock: ``_reading`` (a read was asked for or is in progress), ``_ahead`` and
+        # ``_abandoned``. ``_abandoned`` is set by close() when a read did not end in time: the
+        # reader thread releases the capture when that read returns. The lock makes "result
+        # given" and "abandoned" exclusive.
+        self._state = threading.Condition()
+        self._reading = False
+        self._ahead = 0
         self._abandoned = False
         self.released_late = False  # the reader thread released the capture
         self._thread = threading.Thread(target=self._run, name="flopshot-reader", daemon=True)
@@ -91,25 +99,37 @@ class TimedReader:
 
     def _run(self) -> None:
         while self._requests.get():
-            try:
-                started = self._clock()
-                ok, frame = self._cap.read()
-                t_ns = self._clock()
-                device_ms = None
-                if ok and self._read_device_time:
-                    value = float(self._cap.get(PROP_POS_MSEC))
-                    device_ms = value if value > 0 else None
-                event = FrameEvent(
-                    bool(ok), frame if ok else None, t_ns, device_ms, read_ns=t_ns - started
-                )
-            except Exception as exc:  # report it to the caller
-                event = FrameEvent(False, None, self._clock(), None, f"{type(exc).__name__}: {exc}")
-            with self._lock:
-                if not self._abandoned:
+            again = True
+            while again:
+                event = self._read_once()
+                with self._state:
+                    if self._abandoned:
+                        break
                     self._results.put(event)
-                    continue
-            self._release_late()
-            return
+                    again = event.ok and self._results.qsize() < self._ahead
+                    if not again:
+                        self._reading = False
+                        self._state.notify_all()
+            if self._abandoned:
+                self._release_late()
+                return
+
+    def _read_once(self) -> FrameEvent:
+        started = self._clock()
+        try:
+            ok, frame = self._cap.read()
+            t_ns = self._clock()
+            device_ms = None
+            if ok and self._read_device_time:
+                value = float(self._cap.get(PROP_POS_MSEC))
+                device_ms = value if value > 0 else None
+            return FrameEvent(
+                bool(ok), frame if ok else None, t_ns, device_ms, read_ns=t_ns - started
+            )
+        except Exception as exc:  # report it to the caller
+            t_ns = self._clock()
+            error = f"{type(exc).__name__}: {exc}"
+            return FrameEvent(False, None, t_ns, None, error, read_ns=t_ns - started)
 
     def _release_late(self) -> None:
         try:
@@ -118,44 +138,47 @@ class TimedReader:
         except Exception:  # nobody waits for this thread: nothing to report to
             pass
 
+    def read_ahead(self, frames: int) -> None:
+        """The number of frames that the thread reads without a request (class text). It starts
+        with the next read(). 0: only on request; a read in progress ends normally."""
+        with self._state:
+            self._ahead = frames
+
+    def wait_idle(self, timeout_s: float) -> bool:
+        """Wait until no read is in progress. The results stay for read()."""
+        with self._state:
+            return self._state.wait_for(lambda: not self._reading, timeout_s)
+
     @property
     def pending(self) -> bool:
-        """True while a read() waits for a frame."""
-        return self._pending
+        """True while a read() waits for a frame, or a frame waits for a caller."""
+        return self._reading or not self._results.empty()
 
     def read(self, timeout_s: float) -> FrameEvent | None:
         """The next frame, or None if no read() finished in the time limit.
 
         After a time-out the read continues in the background. The next call waits for it.
         """
-        if not self._pending:
-            self._requests.put(True)
-            self._pending = True
+        with self._state:
+            waiting = self._results.qsize()
+            if not self._reading and waiting < max(1, self._ahead):
+                self._reading = True
+                self._requests.put(True)
         try:
-            event = self._results.get(timeout=max(timeout_s, 0.0))
+            return self._results.get(timeout=max(timeout_s, 0.0))
         except queue.Empty:
             return None
-        self._pending = False
-        return event
 
     def close(self, timeout_s: float = 2.0) -> bool:
         """Stop the thread. False if a read still waits: then do not release the capture.
 
         After False, the reader thread releases the capture when the read returns.
         """
-        if self._pending:
-            try:
-                self._results.get(timeout=timeout_s)
-                self._pending = False
-            except queue.Empty:
-                with self._lock:
-                    try:
-                        self._results.get_nowait()  # the read ended just now
-                        self._pending = False
-                    except queue.Empty:
-                        self._abandoned = True
-                if self._abandoned:
-                    return False
+        with self._state:
+            self._ahead = 0
+            if not self._state.wait_for(lambda: not self._reading, timeout_s):
+                self._abandoned = True
+                return False
         self._requests.put(False)
         self._thread.join(timeout_s)
         return not self._thread.is_alive()

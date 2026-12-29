@@ -60,8 +60,6 @@ def test_the_command_waits_for_the_gate_commands(t: CalRig, name: str) -> None:
     assert queued(t) == [] and not arm.calibration_frames_out
     setattr(arm, name, 0)
     t.core.tick()
-    for done in t.rig.link_jobs.run():  # camera_sync
-        t.core.handle(done)
     assert t.cal._run is not None and t.cal._run.phase == "asked"
     assert queued(t) == [TAG_CAL_FRAMES]
     t.rig.run_jobs()

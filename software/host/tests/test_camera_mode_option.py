@@ -78,6 +78,35 @@ def test_flopshot_record_option() -> None:
     assert {s.mode for s in cli._cameras_real(args).values()} == {"trigger"}
 
 
+def _asked(cameras: Any) -> set[tuple[str, int, int, float, int]]:
+    configs = [c.layer.config for c in cameras.values()]
+    return {(c.fourcc, c.width, c.height, c.fps, c.read_ahead) for c in configs}
+
+
+@pytest.mark.usefixtures("fake_layer")
+def test_the_mode_gives_the_format_and_the_frame_rate(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Issue #532: with the format of the trigger mode, a camera in stream mode gives 10 frames
+    each second, and a shot has 2 frames."""
+    from flopshot.cameras.opencv_layer import STREAM_READ_AHEAD
+    from flopshot.ui import connection_page
+
+    stream = {("MJPG", 1280, 800, 60.0, STREAM_READ_AHEAD)}
+    trigger = {("YUY2", 1280, 800, 10.0, 0)}
+    options = ui_app.AppOptions(port="COM5")
+    assert _asked(ui_app.real_cameras(options)) == stream
+    options = ui_app.AppOptions(port="COM5", camera_mode="trigger")
+    assert _asked(ui_app.real_cameras(options)) == trigger
+    args = cli.build_parser().parse_args(["--port", "COM5"])
+    assert _asked(cli._cameras_real(args)) == stream
+    args = cli.build_parser().parse_args(["--port", "COM5", "--camera-mode", "trigger"])
+    assert _asked(cli._cameras_real(args)) == trigger
+    # The live images of the connection page: always in stream mode.
+    monkeypatch.setattr(connection_page, "make_locators", lambda *_: {"a": None, "b": None})
+    source = connection_page.RealCameras()
+    layers = source.layers(None)  # type: ignore[arg-type]
+    assert {(v.config.fourcc, v.config.fps) for v in layers.values()} == {("MJPG", 60.0)}  # type: ignore[attr-defined]
+
+
 def test_flopshot_option_camera_stream_focus(monkeypatch: pytest.MonkeyPatch) -> None:
     assert build_parser().parse_args(["--port", "COM5"]).camera_stream_focus is None
     with pytest.raises(SystemExit):
@@ -162,3 +191,10 @@ def test_the_app_factory_reads_the_rotations_at_each_session_start(
     store.values["cameras/b/rotation"] = 180  # changed in the Cameras tab during the session
     factory(None, [])
     assert got == [{"a": 180, "b": 0}, {"a": 180, "b": 180}]
+
+
+def test_the_help_tells_that_the_watch_flashes_operate_in_the_two_modes() -> None:
+    """Issue #527: stream mode has watch flashes too."""
+    text = " ".join(build_parser().format_help().split())
+    assert "stream mode has none" not in text
+    assert "The watch flashes of the tee watcher operate in the two modes" in text

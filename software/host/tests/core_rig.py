@@ -389,6 +389,8 @@ class Rig:
     ) -> list[str]:
         """The lines of a simulated shot whose trigger is at controller time ``trigger_s``."""
         s = sim_settings.default_settings()
+        if stream is not None:
+            s["camera_sync"] = "delay"  # as the app sets it for the cameras in stream mode
         s.update(settings or {})
         if records is None:
             at = round(trigger_s * 1e6)

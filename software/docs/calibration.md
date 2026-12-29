@@ -145,7 +145,7 @@ Measured on rendered pictures of the synthetic renderer (`flopshot.synth`, full 
 
 ### 5.2 Camera mode
 
-The capture uses the stream mode of the camera layer with its default format: **YUY2, 1280 x 800, 10 frames each second**. YUY2 is not compressed: the corners have no JPEG artefacts. MJPG gives 120 frames each second, but the board is still for each picture: the calibration does not need the frame rate.
+The capture uses the stream mode of the camera, but not the format of a session in stream mode (MJPG, a frame each 8 ms, issue #532). It uses: **YUY2, 1280 x 800, 10 frames each second**. YUY2 is not compressed: the corners have no JPEG artefacts. MJPG gives 120 frames each second, but the board is still for each picture: the calibration does not need the frame rate.
 
 **Two USB host controllers.** 1280 x 800 YUY2 from the two cameras needs more bandwidth than one USB 2.0 host controller gives. Connect the two cameras to ports of two different USB host controllers (for example one port at the front and one at the back of the computer, or one USB 3 card; examine the controllers in the device manager or with `flopshot-camera-probe`). On one controller, one camera often gives no frames.
 

@@ -8,8 +8,8 @@
   last record the window tells the user. The new session has the synthetic mark.
 - ``--port COM5`` or ``--tcp HOST:PORT``: the controller; the OpenCV cameras in stream mode
   (as ``flopshot-record``), or no cameras with ``--no-cameras``. ``--camera-mode trigger``
-  opens them in trigger mode (the cameras need the hardware trigger, camera probe #26): only
-  trigger mode gives the watch frames and the watch flashes of the tee watcher.
+  opens them in trigger mode (the cameras need the hardware trigger, camera probe #26). The tee
+  watcher operates in the two modes, the session calibration only in stream mode (#527).
 - Without ``--sim``, ``--port`` and ``--tcp`` (issue #422): the connection page asks for the
   controller and the cameras, with the stored connection selected (ui/connection.py). The
   result is stored. A camera option of the command line fixes its field of the page. The start
@@ -77,7 +77,7 @@ class AppOptions:
     every: float = 15.0
     seed: int | None = None
     start_dialog: bool = True
-    #: The mode of the real cameras: "stream" (default) or "trigger" (watch frames).
+    #: The mode of the real cameras: "stream" (default) or "trigger".
     camera_mode: str = "stream"
     #: ``--camera-mode`` is on the command line: it has priority over the stored connection.
     camera_mode_given: bool = False
@@ -130,8 +130,8 @@ def real_cameras(options: AppOptions, rotations: dict[str, int] | None = None) -
         c: CameraSetup(
             OpenCvCameraLayer(
                 locators[c],
-                OpenCvConfig(
-                    stream_focus=options.camera_stream_focus, rotation=rotations.get(c, 0)
+                OpenCvConfig.for_mode(
+                    mode, stream_focus=options.camera_stream_focus, rotation=rotations.get(c, 0)
                 ),
             ),
             mode,

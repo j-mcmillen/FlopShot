@@ -32,14 +32,17 @@ from flopshot.core.shots import (
     build_shot_record,
     fill_slots,
     make_slots,
+    observe_period,
     window_cap_us,
 )
+from flopshot.core.stream import CameraMemory
 from flopshot.link.clock import ClockRelation
 from flopshot.link.protocol import Radar, Shot, ShotDet, ShotEnd
 from flopshot.storage.model import AppInfo, ShotRecord
 
 log = logging.getLogger(__name__)
 
+PERIOD_EACH_NS = 1_000_000_000  # the frame period of a camera in stream mode: once each second
 DONE_MEMORY = 256  # finished shot keys that the assembly remembers (late lines)
 
 CLOSE_TEXT = {
@@ -91,8 +94,9 @@ class ShotAssembly:
         self._done: deque[ShotKey] = deque()
         self._done_set: set[ShotKey] = set()
         self._refused: set[ShotKey] = set()
-        #: The frame delay of each camera in stream mode, from the earlier shots.
-        self._stream_delays_us: dict[CameraId, float] = {}
+        #: The frame delay and the period of each camera in stream mode.
+        self._memory: dict[CameraId, CameraMemory] = {"a": CameraMemory(), "b": CameraMemory()}
+        self._period_ns = 0  # the time of the next measurement of the period
 
     # ------------------------------------------------------------------ lines
 
@@ -168,6 +172,11 @@ class ShotAssembly:
 
     def on_tick(self, now_ns: int) -> None:
         cfg = self.host.config
+        if now_ns >= self._period_ns:
+            self._period_ns = now_ns + PERIOD_EACH_NS
+            for camera, memory in self._memory.items():
+                if self.host.frames.mode(camera) == "stream":
+                    observe_period(memory, camera, self.host.frames, now_ns)
         for open_shot in list(self.shots.values()):
             if open_shot.closed:
                 continue
@@ -226,7 +235,7 @@ class ShotAssembly:
                 cfg,
                 limits,
                 margin,
-                self._stream_delays_us,
+                self._memory,
             )
             if done:
                 self._finish(open_shot)

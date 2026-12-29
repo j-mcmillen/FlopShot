@@ -47,7 +47,7 @@ def _tick_record(t: TeeRig) -> None:
 def _stream_open(tmp_path: Path) -> tuple[TeeRig, float]:
     """Stream mode, armed, the ball placed: the gate is open (ok ack and state record)."""
     t = TeeRig(tmp_path, mode="stream")
-    t.enable()
+    t.enable(lit=False)
     t.tick(1.1)
     t.arm()
     image, *_ = t.scene.image_for(0, 0, None)

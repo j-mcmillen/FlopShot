@@ -18,9 +18,9 @@ With ``stream`` (a ``StreamShutters``, issue #512) the test cameras are in strea
 give frames all the time, and the flashes of a shot are in different frames (``StreamScene``).
 
 The command ``calframes`` of the simulated controller (the session calibration, issue #527): in
-stream mode the calibration flashes are in the frames too, and ``calibration_images`` gives the
-picture that they light. In trigger mode the test cameras give no frame for it: the session
-calibration of the app is for the stream mode only.
+stream mode the calibration flashes and the watch flashes are in the frames too, and
+``calibration_images`` gives the picture that they light. In trigger mode the test cameras give no
+frame for it: the session calibration of the app is for the stream mode only.
 """
 
 from __future__ import annotations
@@ -53,6 +53,8 @@ class SimSetup:
     layers: dict[str, TestCameraLayer]
     #: The tee scenes of the cameras (``tee_scene`` only), for the tests.
     scenes: dict[str, TeeScene] | None = None
+    #: The scenes of the cameras in stream mode (``stream`` only), for the tests.
+    stream_scenes: dict[str, StreamScene] | None = None
     #: The session player (``player`` only).
     player: Any = None
     mode: CameraMode = "trigger"
@@ -118,7 +120,7 @@ def make_sim_setup(
         clock.to_perf_ns(c_us), "lit" if lit else "unlit"
     )
     server.start()
-    return SimSetup(server, layers, scenes, player)
+    return SimSetup(server, layers, scenes=scenes, player=player)
 
 
 def _stream_setup(
@@ -153,6 +155,10 @@ def _stream_setup(
         for scene in scenes.values():
             scene.add_calibration([clock.to_perf_ns(t + flash_width_us // 2) for t in starts_us])
 
+    def watch_flash(start_us: int, flash_width_us: int) -> None:
+        for scene in scenes.values():
+            scene.add_watch(clock.to_perf_ns(start_us + flash_width_us // 2))
+
     # The exposure of the settings: 2^-7 s is 7.81 ms, as the real cameras at 120 fps.
     layers = {
         c: TestCameraLayer(scenes[c], fps=1e6 / stream.period_us, exposure=-7.0, stream_due=due(c))
@@ -160,5 +166,6 @@ def _stream_setup(
     }
     server.controller.on_shot_flashes = flashes
     server.controller.on_cal_flashes = cal_flashes
+    server.controller.on_watch_flash = watch_flash
     server.start()
-    return SimSetup(server, layers, mode="stream")
+    return SimSetup(server, layers, mode="stream", stream_scenes=scenes)

@@ -282,3 +282,20 @@ def test_the_cases_of_the_review(scenes: dict, orientation: str, region: str) ->
         res_rot = check_movement(ref, cur, reference_rotations=other, current_rotations=rot, **kw)
         assert res_rot.status.movement == "not_known"
     assert not wrong, wrong
+
+
+def test_a_reference_with_more_light_than_a_watch_flash(scenes: dict) -> None:
+    """Issue #527: in stream mode the reference images have the light of 5 calibration flashes, and
+    the lit frames of the tee watcher that of one watch flash. A unit that did not move is never
+    "moved", and one that moved is never "not_moved"."""
+    ref = {
+        c: np.clip(im.astype(np.float32) * 5.0, 0, 255).astype(np.uint8)
+        for c, im in scenes["ref"].items()
+    }
+    states = {}
+    for name, (expected, images) in scenes["cases"].items():
+        res = check_movement(
+            ref, images, camera_calibration=scenes["cc"], session_calibration=scenes["sc"]
+        )
+        states[name] = expected, res.status.movement
+    assert all(got in (expected, "not_known") for expected, got in states.values()), states

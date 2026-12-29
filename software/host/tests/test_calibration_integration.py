@@ -6,6 +6,7 @@ import ast
 import dataclasses
 import json
 from pathlib import Path
+from typing import Any
 
 import core_rig
 import core_set
@@ -15,7 +16,7 @@ from core_rig import S, make_hello
 
 from flopshot.calibration.store import save_camera_calibration
 from flopshot.core import commands as cmd
-from flopshot.core.calibration import CalibrationManager
+from flopshot.core.calibration import TAG_CAL_PRESENCE, CalibrationManager
 from flopshot.storage import names
 from flopshot.storage.model import CalibrationRecord, CameraDevice, CameraRecord, FrameRecord
 from flopshot.storage.reader import read_session
@@ -160,7 +161,7 @@ def test_core_session_calibration_gate_and_movement_warning(
     assert rig.core.tee_may_open() != ""
 
     # 2. Fewer than 10 lit frames (short burst) does NOT clear session_cal_active.
-    t0 = rig.clock.now_ns()
+    t0 = _see_the_fixture(rig, fix_fr)
     rig.core.on_lit_watch_images(
         (("a", t0, shot_absent.images["a"]), ("b", t0, shot_absent.images["b"]))
     )
@@ -213,6 +214,18 @@ def _write_test_fixture(root: Path) -> Path:
     path = root / "fixture.json"
     path.write_text(json.dumps(DEFAULT_FIXTURE_DEFINITION), encoding="utf-8")
     return path
+
+
+def _see_the_fixture(rig: core_rig.Rig, fixture: object) -> int:
+    """10 lit watch frames with the fixture: only after them, frames without it end the state.
+    Returns a time after the window of these frames."""
+    t0, images = rig.clock.now_ns(), fixture.images  # type: ignore[attr-defined]
+    for k in range(10):
+        tk = t0 + k * (S // 20)
+        rig.core.on_lit_watch_images((("a", tk, images["a"]), ("b", tk, images["b"])))
+    rig.run_jobs()
+    assert rig.core.calibration.session_cal_active is True
+    return t0 + 5 * S
 
 
 def _fixture_scene() -> tuple[object, object, object]:
@@ -296,7 +309,7 @@ def test_without_a_fixture_file_the_core_writes_a_failed_session_calibration(
     assert rig.core.calibration.movement_status.movement == "not_run"
     # The way out: 10 lit frames without the fixture in 2 s end the state.
     absent = _absent_frames(p)
-    t0 = rig.clock.now_ns()
+    t0 = _see_the_fixture(rig, fix_fr)
     for k in range(10):
         tk = t0 + k * 100_000_000
         rig.core.on_lit_watch_images((("a", tk, absent["a"]), ("b", tk, absent["b"])))
@@ -425,7 +438,7 @@ def test_the_state_ends_only_with_10_lit_frames_in_2_s(tmp_path: Path) -> None:
     rig.run_jobs()
     assert rig.core.calibration.session_cal_active is True
     absent = _absent_frames(p)
-    t0 = rig.clock.now_ns()
+    t0 = _see_the_fixture(rig, fix_fr)
     for k in range(10):
         tk = t0 + k * 240_000_000  # 10 frames in 2.16 s
         rig.core.on_lit_watch_images((("a", tk, absent["a"]), ("b", tk, absent["b"])))
@@ -582,6 +595,32 @@ def test_a_presence_result_of_an_earlier_state_does_not_end_a_new_state(
     assert rig.core.tee_may_open() != ""
 
 
+def test_the_presence_check_does_not_run_all_the_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #532: one check examines 20 complete images: one each 0.5 s at most."""
+    rig, _p, fix_fr = _calibrated_rig(tmp_path)
+    fixture = fix_fr.images
+    rig.core.handle(cmd.SetSessionCalibrationState(True))
+    rig.run_jobs()
+    checks: list[int] = []
+    submit = rig.core._calibration_jobs.submit
+
+    def count(tag: str, *args: Any, **kwargs: Any) -> Any:
+        if tag == TAG_CAL_PRESENCE:
+            checks.append(1)
+        return submit(tag, *args, **kwargs)
+
+    monkeypatch.setattr(rig.core._calibration_jobs, "submit", count)
+    t0 = rig.clock.now_ns()
+    for k in range(40):  # 4 s: the first check has 10 images of each camera, after 0.9 s
+        tk = t0 + k * 100_000_000
+        rig.core.on_lit_watch_images((("a", tk, fixture["a"]), ("b", tk, fixture["b"])))
+        rig.run_jobs()
+    assert rig.core.calibration.session_cal_active
+    assert len(checks) == 7
+
+
 @pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 def test_the_leave_button_asks_for_a_confirmation(tmp_path: Path) -> None:
     """Review F5 (a) of #202: the button ends the state only after the user confirms that the
@@ -626,9 +665,11 @@ def test_the_window_tells_what_the_state_waits_for(tmp_path: Path) -> None:
         )
     )
     text = win.sess_gate_label.text()
-    assert "push Stop (Esc), remove the fixture, then push 'Leave calibration state'" in text
-    assert "stream mode (the default) the state does not end by itself" in text
+    assert "push Stop (Esc), remove the fixture, then arm the strobe again (R)" in text
+    assert "Without watch flashes, push 'Leave calibration state'" in text
     assert "10 lit watch frames" in text and "2 s" in text
+    # Review of pull request 529: the state does not end by itself then.
+    assert "possibly did not see the fixture in the watch flashes before" in text
     win.close()
     rig.close()
 

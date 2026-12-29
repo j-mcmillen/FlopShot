@@ -17,8 +17,6 @@ from test_calibration_calframes import (
     CALFRAMES,
     ENDS,
     RUN,
-    SYNC,
-    SYNC_BACK,
     CalRig,
     _restart,
     queue_command,
@@ -66,14 +64,11 @@ def test_the_event_while_the_gate_closes(t: CalRig) -> None:
     assert t.cal._run is None and running(t) == [False, True, False]
 
 
-@pytest.mark.parametrize("phase", ["sync", "queue", "asked", "frames"])
+@pytest.mark.parametrize("phase", ["queue", "asked", "frames"])
 @pytest.mark.parametrize("why", ENDS)
 def test_the_event_after_each_end_of_the_arm(t: CalRig, why: str, phase: str) -> None:
     t.cal.publish()
-    if phase == "sync":
-        t.core.handle(RUN)
-    else:
-        queue_command(t)
+    queue_command(t)
     if phase in ("asked", "frames"):
         t.rig.run_jobs()
     if phase == "frames":
@@ -146,19 +141,19 @@ def test_a_refusal_before_the_start_does_not_run(t: CalRig) -> None:
 # ====================================================================== the user leaves the state
 
 
-@pytest.mark.parametrize("phase", ["gate", "sync", "queue", "asked", "no answer", "frames", "end"])
+@pytest.mark.parametrize("phase", ["gate", "queue", "asked", "no answer", "frames", "end"])
 def test_leave_tells_that_flashes_can_still_come(t: CalRig, phase: str) -> None:
-    """Review finding S4: only when a command went to the controller. The app only sets
-    ``camera_sync`` back."""
+    """Review finding S4: only when a command went to the controller. Nothing more
+    goes to it."""
     if phase == "gate":
         t.state(gate="open", watch=False)
     if phase == "no answer":
         t.rig.link.replies[CALFRAMES] = RequestTimeout("no ack")
-    if phase in ("gate", "sync"):
+    if phase == "gate":
         t.core.handle(RUN)
     else:
         queue_command(t)
-    if phase not in ("sync", "queue"):
+    if phase != "queue":
         t.rig.run_jobs()
     if phase in ("frames", "end"):
         t.frames(t.start(), 3)
@@ -171,8 +166,7 @@ def test_leave_tells_that_flashes_can_still_come(t: CalRig, phase: str) -> None:
     assert t.text() == "Session calibration idle." + (f" {STILL_FLASHES}" if can_flash else "")
     assert "Push Stop (Esc)" in STILL_FLASHES and "approximately 2 s" in STILL_FLASHES
     t.wait(0.05)
-    after = {"gate": [], "sync": [SYNC, SYNC_BACK]}.get(phase, [SYNC_BACK])
-    assert t.sent() == [*sent, *after] and t.solves == []
+    assert t.sent() == sent and t.solves == []
 
 
 def test_leave_while_the_command_is_on_its_way(t: CalRig) -> None:

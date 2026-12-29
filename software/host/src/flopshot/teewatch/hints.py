@@ -24,6 +24,10 @@ def stale_hint(camera: CameraId) -> str:
     return f"No frames from camera {camera.upper()}"
 
 
+def flash_missed_hint(camera: CameraId) -> str:
+    return f"Camera {camera.upper()} did not see the last watch flashes"
+
+
 def move_hint(dx_mm: float, dy_mm: float) -> str:
     """The hint that moves a ball at offset (dx_mm, dy_mm) to the zone centre.
 
@@ -47,14 +51,16 @@ def hint_for(
     stale_camera: CameraId | None = None,
     *,
     hand: bool = False,
+    flash_missed: bool = False,
     reason: str = "",
 ) -> str:
     """The hint for a status. ``offset``: the ball offset (mm) in the image of the hint
     camera, or None if that camera does not see one ball. ``hand``: a camera sees a hand on
-    the ball (or the scene around the ball moves). ``reason``: why a camera is dark (for
+    the ball (or the scene around the ball moves). ``flash_missed``: the stale camera gives
+    frames, but without a watch flash. ``reason``: why a camera is dark (for
     example a wrong image size), shown in place of the dark hint."""
     if state == "stale" and stale_camera is not None:
-        return stale_hint(stale_camera)
+        return flash_missed_hint(stale_camera) if flash_missed else stale_hint(stale_camera)
     if state == "dark":
         return reason or HINT_DARK
     if state == "several":

@@ -47,6 +47,11 @@ layer made it (rotation.py). Thus the preview, the records, the tee watcher and 
 analysis get the same frame. A turn by 180 degrees of a grey frame is lossless. The
 settings record the rotation ("rotation").
 
+Stream mode with a high frame rate (`OpenCvConfig.for_mode("stream")`, issue #532): the reader
+thread reads all the time and keeps up to `read_ahead` frames for the camera thread. DirectShow
+keeps only the newest frame, thus a read that starts late loses the frames before it. A change of
+the mode or of the controls stops this reading first.
+
 Trigger mode (`set_mode("trigger")`): the layer sets the trigger flag of the model with the
 device call (DirectShowControls) when it has device access, else through OpenCV. Then it
 reads Focus back AND checks that the frames stop: it reads for `trigger_check_s` and counts
@@ -78,7 +83,8 @@ import os
 import time
 import weakref
 from collections import deque
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -177,6 +183,23 @@ FAST_FAIL_S = 0.5
 TRIGGER_FAST_FAILURES = 5
 # Time to wait for a read that is still in progress when the layer closes.
 CLOSE_TIMEOUT_S = 3.0
+# Time to wait for a read ahead that is still in progress before a change of the controls.
+PAUSE_TIMEOUT_S = 0.5
+
+# The format and the frame rate for each camera mode (issue #532), for ``OpenCvConfig.for_mode``.
+# Trigger mode: YUY2 at 10 fps is the only 1280x800 mode in which the frames always stopped with
+# the trigger flag (module text), and its frames have no JPEG losses. Stream mode: each flash must
+# be in a frame, thus the camera must expose almost all the time. The 0C45:636D cameras do this
+# only in MJPG: with 60 fps asked they give a frame each 8 ms (28 December 2026; YUY2 at 10 fps
+# gave a frame each 106 ms, and the watch flashes of 40 us were almost never in an exposure).
+MODE_FORMATS: dict[CameraMode, tuple[str, float]] = {
+    "trigger": ("YUY2", 10.0),
+    "stream": ("MJPG", 60.0),
+}
+# Stream mode: the reader thread reads this many frames before the camera thread takes them.
+# DirectShow keeps only the newest frame. Without this reserve, each delay of the camera thread
+# that is longer than one frame period (8 ms) loses a frame. 8 frames are 64 ms and 25 MB.
+STREAM_READ_AHEAD = 8
 
 Output = Literal["raw", "default"]
 Locator = Callable[[], CameraDevice | None]
@@ -210,6 +233,12 @@ class OpenCvConfig:
 
     trigger_check_s: the time of the frame check after the change to the trigger mode
     (module text). 0: no frame check (the Focus read-back only).
+
+    read_ahead: in stream mode, the reader thread keeps up to this many frames for the camera
+    thread (`STREAM_READ_AHEAD`). 0: it reads only on request. Never used in trigger mode.
+
+    The default format is that of the trigger mode. For the cameras of a session, use
+    ``for_mode``.
     """
 
     backend: str = field(default_factory=default_backend)
@@ -222,6 +251,22 @@ class OpenCvConfig:
     stream_focus: str | None = None
     rotation: int = 0
     trigger_check_s: float = TRIGGER_CHECK_S
+    read_ahead: int = 0
+
+    @classmethod
+    def for_mode(
+        cls, mode: CameraMode, *, stream_focus: str | None = None, rotation: int = 0
+    ) -> OpenCvConfig:
+        """The config of a session camera: the format and the frame rate that ``mode`` needs
+        (``MODE_FORMATS``)."""
+        fourcc, fps = MODE_FORMATS[mode]
+        return cls(
+            fourcc=fourcc,
+            fps=fps,
+            stream_focus=stream_focus,
+            rotation=rotation,
+            read_ahead=STREAM_READ_AHEAD if mode == "stream" else 0,
+        )
 
     def __post_init__(self) -> None:
         if self.backend not in BACKENDS:
@@ -236,6 +281,8 @@ class OpenCvConfig:
         object.__setattr__(self, "rotation", check_rotation(self.rotation))
         if not self.trigger_check_s >= 0:
             raise ValueError(f"trigger_check_s must be 0 or more, not {self.trigger_check_s!r}")
+        if self.read_ahead < 0:
+            raise ValueError(f"read_ahead must be 0 or more, not {self.read_ahead!r}")
 
     @property
     def mode(self) -> Mode:
@@ -332,7 +379,6 @@ class OpenCvCameraLayer:
         self._values_source: str | None = None
         self._ranges: dict[str, tuple[int, int]] = {}  # by OpenCV name
         self._last: Converted | None = None
-        self._issued_ns = 0
         self._failures = 0
         self.abandoned = 0  # captures left to the reader thread because a read did not end
         self.notes: list[str] = []
@@ -414,6 +460,7 @@ class OpenCvCameraLayer:
         self._last = None
         self._mode = "trigger" if self._focus_in_trigger() else "stream"
         self._read_values()
+        self._set_read_ahead()
         _open_layers.add(self)
         note = f"; {meaning.note}" if meaning.note else ""
         self._note(f"camera model {self._usb_id}: {meaning.text()}{note}")
@@ -490,7 +537,28 @@ class OpenCvCameraLayer:
 
     # ----- mode and controls ----------------------------------------------------------------
 
+    def _set_read_ahead(self) -> None:
+        if self._reader is not None:
+            self._reader.read_ahead(self.config.read_ahead if self._mode == "stream" else 0)
+
+    @contextmanager
+    def _reader_paused(self) -> Iterator[None]:
+        """No read of the reader thread that nobody asked for while the controls change: OpenCV
+        does not tell that ``set`` during ``read`` is safe. The frames that it has stay."""
+        reader = self._reader
+        if reader is not None and self.config.read_ahead:
+            reader.read_ahead(0)
+            reader.wait_idle(PAUSE_TIMEOUT_S)
+        try:
+            yield
+        finally:
+            self._set_read_ahead()
+
     def set_mode(self, mode: CameraMode) -> dict[str, Any]:
+        with self._reader_paused():
+            return self._change_mode(mode)
+
+    def _change_mode(self, mode: CameraMode) -> dict[str, Any]:
         if mode not in ("stream", "trigger"):
             raise ValueError(f"unknown mode {mode!r}")
         cap = self._require_open()
@@ -564,8 +632,6 @@ class OpenCvCameraLayer:
             remaining = check_s - (self._clock() - start) / 1e9
             if remaining <= 0:
                 break
-            if not reader.pending:
-                self._issued_ns = self._clock()
             event = reader.read(min(0.25, remaining))
             if event is None:
                 continue
@@ -601,6 +667,10 @@ class OpenCvCameraLayer:
         unknown = sorted(set(controls) - set(SETTABLE_CONTROLS))
         if unknown:
             raise ValueError(f"unknown camera controls: {', '.join(unknown)}")
+        with self._reader_paused():
+            return self._change_controls(controls)
+
+    def _change_controls(self, controls: Mapping[str, float]) -> dict[str, Any]:
         cap = self._require_open()
         backend = self.config.backend
         results: dict[str, Any] = {}
@@ -652,8 +722,6 @@ class OpenCvCameraLayer:
             self._failures = 0
             return self._frame_of(self._held.popleft())
         start = self._clock()
-        if not reader.pending:
-            self._issued_ns = start
         event = reader.read(timeout_s)
         if event is None:
             return None
@@ -666,7 +734,7 @@ class OpenCvCameraLayer:
         elif event.ok and event.frame is not None:
             self._failures = 0
             return self._frame_of(event)
-        fast = (event.t_ns - self._issued_ns) / 1e9 < FAST_FAIL_S
+        fast = event.read_ns is None or event.read_ns / 1e9 < FAST_FAIL_S
         self._failed_read(cap, fast, error)
         if fast:
             # A read that fails at once must not make the camera thread loop without a
@@ -760,6 +828,10 @@ class OpenCvCameraLayer:
             "exposure_unit": EXPOSURE_UNIT,
             "backend": self.config.backend,
             "requested": self.config.mode.label,
+            # What the app asked for (issue #532). ``format``: what the camera sent; ``fps``: what
+            # the driver tells, which is not the measured frame rate.
+            "requested_format": self.config.fourcc,
+            "requested_fps": self.config.fps,
             "fps": self._readback.get("fps"),
             "output": self.config.output,
             "output_set": self._output_set,

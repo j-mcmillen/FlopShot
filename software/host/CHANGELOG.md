@@ -38,7 +38,11 @@ Rules:
 - The app waits longer for the answer to a command that does not arm and does not stop the strobe (1.7 s for most of these commands, before 0.5 s), because the firmware can answer late during a slow missed-shot dump. For `stop` and the arm commands (`ready`) the app still waits 0.5 s, so that a lost `stop` goes again fast. Thus during a slow dump the app can send a second `stop`, or tell that the controller did not confirm the arm: then push R again. The time to find a controller that does not answer did not change (#429).
 - The result of the analysis has the difference between the microphone and the images (`times.mic_difference_us` of `analysis.json`) when a session calibration applies. Before, the value was always `null`. The microphone does not change the other values of the result (#335).
 - The simulated controller gives the same answers to the commands as the firmware (#429).
-- The session calibration operates with the cameras in stream mode (the default). For each of the 8 calibration frames, the app takes the brightest frame of each camera; each camera needs 4 good pictures or more. The app sets `camera_sync` to `delay` for the frames and sets it back after them. After the removal of the fixture, push "Leave calibration state": in stream mode the state does not end by itself (#527).
+- The session calibration operates with the cameras in stream mode (the default). For each of the 8 calibration frames, the app takes the brightest frame of each camera; each camera needs 4 good pictures or more. After the removal of the fixture and the next arm, the calibration state ends by itself, if the app saw the fixture in the watch flashes before (#527).
+- With the cameras in stream mode, the app sets `camera_sync` to `delay` for the session, because these cameras give no shutter signal. Before, the shots had no flash with the default value `strobe`. The settings window and the unit profile window tell it. At the session end the app sets the earlier value again, or a warning tells that it cannot. With firmware before 0.5.0 the app does not arm with these cameras (#527).
+- A session with the cameras in trigger mode that finds `camera_sync` `delay` in the controller at its start gives a warning and sets `strobe` (#527).
+- The tee watcher operates with watch flashes in stream mode too. A watch flash is then 40 µs long. Thus one session in stream mode is sufficient for the tee watcher, the session calibration and the shots (#527).
+- In stream mode, the app asks the cameras for MJPG with 60 frames each second. The cameras then give a frame each 8 ms. Before, they gave 10 frames each second: a shot had 2 frames for each camera, and the app stopped the strobe with "Watch flash not seen" (#532).
 
 ### Fixed
 
@@ -49,6 +53,12 @@ Rules:
 
 - The session calibration does not operate with the cameras in trigger mode, and it needs firmware 0.8.0 or later. The app tells it. Before, it used the watch flashes with older firmware (#527).
 - The option `--play-calibration` of `flopshot` and `flopshot-record` (#527).
+
+### Fixed
+
+- The app loses fewer camera frames in stream mode while it computes (#532).
+- The state of the tee watcher does not change to "No frames from camera A" when only a watch flash came between two exposures of the camera (#532).
+- A shot record in stream mode tells how many frames are missing, also if the controller did not give the shutter times (#532).
 
 ## [0.1.0] - not released yet
 

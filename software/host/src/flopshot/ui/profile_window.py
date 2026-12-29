@@ -42,6 +42,7 @@ from PySide6.QtWidgets import (
 )
 
 from flopshot.core import commands as cmd
+from flopshot.core.outputs import AppSetting
 from flopshot.core.settings_rules import SettingValue, as_setting, same_value
 from flopshot.ui import profiles as pr
 from flopshot.ui.settings_window import run_confirm_box
@@ -119,6 +120,9 @@ class ProfileControl(QObject):
         #: The last ``ControllerSettings`` of the session.
         self.values: dict[str, Any] | None = None
         self.ranges: dict[str, Any] = {}
+        #: The settings that the app sets for the session, with the reason (``camera_sync`` with
+        #: cameras in stream mode): not compared, not saved.
+        self.app_settings: dict[str, AppSetting] = {}
         #: The last apply had no final ``get``: the present values are not those of ``values``.
         self.values_lost = False
         self.applying = False
@@ -220,6 +224,7 @@ class ProfileControl(QObject):
         after: dict[str, Any] | None = None
         if self.values is not None:
             found = pr.controller_differences(profile, self.values, self.ranges)
+            found = [d for d in found if d.name not in self.app_settings]
             after = {**self.values, **{d.name: d.wanted for d in found if not d.problem}}
             if self.values_lost:  # the old values only tell which settings the apply had
                 found = [dataclasses.replace(d, present=None) for d in found]
@@ -228,6 +233,18 @@ class ProfileControl(QObject):
             if settings:
                 found += pr.camera_differences(profile, camera, settings, after)
         return found
+
+    def app_setting_texts(self) -> list[str]:
+        """The values of the profile that this session does not use, with the reason."""
+        profile = self.reference
+        if profile is None:
+            return []
+        return [
+            f"{name} '{profile.controller[name]}' of the profile is not used in this session. "
+            f"{own.reason}"
+            for name, own in self.app_settings.items()
+            if name in profile.controller and not same_value(profile.controller[name], own.value)
+        ]
 
     def camera_settings(self, camera: str) -> dict[str, Any]:
         """The settings of an open camera, else nothing."""
@@ -274,6 +291,7 @@ class ProfileControl(QObject):
 
     def _forget_session(self) -> None:
         self.values, self.ranges = None, {}
+        self.app_settings = {}
         self.values_lost = False
         self.applying = False
         self._clear_failures()
@@ -299,6 +317,7 @@ class ProfileControl(QObject):
 
     def _on_controller_settings(self, event: Any) -> None:
         self.values, self.ranges = dict(event.values), dict(event.ranges)
+        self.app_settings = dict(event.app_settings)
         if self.values_lost:
             self.values_lost = False
             for key in self._not_known:  # now the present value tells the result
@@ -339,9 +358,8 @@ class ProfileControl(QObject):
             )
             self.show_window(by_user=False)
         elif "controller" in now:
-            self.report.emit(
-                "info", f"The controller has the values of the unit profile '{profile.name}'."
-            )
+            text = f"The controller has the values of the unit profile '{profile.name}'."
+            self.report.emit("info", " ".join([text, *self.app_setting_texts()]))
 
     # ----- save -------------------------------------------------------------------------------
 
@@ -398,10 +416,16 @@ class ProfileControl(QObject):
         unknown = [n for n in self.values if n not in pr.PROFILE_SETTINGS]
         if unknown:
             notes.append(f"Not known by this app and not saved: {', '.join(unknown)}.")
+        values = pr.controller_values(self.values)
+        for setting in self.app_settings:  # the app set it only for this session
+            values.pop(setting, None)
+            if old is not None and setting in old.controller:
+                values[setting] = old.controller[setting]
+                notes.append(f"{setting} is set by the app in this session: its old value stays.")
+            else:
+                notes.append(f"{setting} is set by the app in this session: it is not saved.")
         try:
-            pr.save_profile(
-                self.store, pr.UnitProfile(name, pr.controller_values(self.values), cameras)
-            )
+            pr.save_profile(self.store, pr.UnitProfile(name, values, cameras))
         except pr.ProfileError as exc:
             self.report.emit("error", f"The unit profile '{name}' is not saved. {exc}")
             return
@@ -659,6 +683,7 @@ class ProfileWindow(QDialog):
         left = control.not_compared()
         if left:
             text += f" Not compared, no values yet: {', '.join(left)}."
+        text = " ".join([text, *control.app_setting_texts()])
         reason = control.refusal()
         return f"{text} {reason}" if reason and found else text
 
