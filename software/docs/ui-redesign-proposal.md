@@ -565,7 +565,14 @@ One function of the user interface calculates the hit state from the events that
 | 5 | NOT CALIBRATED | The strobe is not armed, and there is no camera calibration or no session calibration (`CalibrationStatusEvent`, `LiveCalibrationStatus`). | The button for the missing calibration, and "Hit without it". |
 | 6 | NOT READY | The strobe is not armed; or the tee state is not "open gate" (`TeeEvent`): no ball, more than one ball, the ball moves, too dark; or the calibration state is active. | The first missing condition: "Push R.", "Put a ball on the tee.", "Move the ball 12 mm left.", "Keep still.", "Remove the fixture." |
 | 7 | ARMED, TEE NOT WATCHED | The strobe is armed and the tee watcher is off or cannot operate. | "A trigger starts a shot. The app does not know if a ball is on the tee." and the button for the tee zones. |
-| 8 | READY | The strobe is armed, the arm state is confirmed, the ball gate is open (`TeeEvent.gate` "open"), and the tee status is not old. | "Hit the ball." |
+| 7a | NO TEE IMAGE | The strobe is armed, the arm state is confirmed, and the ball gate is open, but the tee status is old ("stale"). | "The ball gate is open: a trigger starts a shot." The colour and the symbol of state 7. |
+| 8 | READY | The strobe is armed, the arm state is confirmed, the ball gate is open (`TeeEvent.gate` "open"), the core knows the state of the gate (`TeeEvent.gate_known`), and the tee status is not old. | "Hit the ball." |
+
+The review of the build (pull request 563) added these rows and notes:
+
+- Row 7a. An old status never gives READY, but "Wait" is wrong: no watch frames come while the gate is open (issue #567 is the cause in the core).
+- NOT READY when the core does not know the state of the ball gate: "The app does not know the state of the ball gate. Wait."
+- NOT READY when a part of the controller did not start (`LinkStatus.failed`) and a hit gives no shot without it: `sequencer`, `strobe`, `adc` or `camera`, or `mic` and `radar` together. The text is the text of the core. This condition comes before the states 5, 7 and 8. It is a point for the owner: the first table had no row for it.
 
 Rules:
 

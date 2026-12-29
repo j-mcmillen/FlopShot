@@ -394,10 +394,10 @@ def test_continue_from_the_start_window_to_the_record(tmp_path: Path, sim_setup:
     assert window.history.button_texts()[0].startswith("#0001")
     assert window.labels_bar.current("club") == shot_record(1).labels.club
     ui.wait(
-        lambda: window.status_row.link_status is not None and window.status_row.link_status.ready,
+        lambda: window.top_bar.link_status is not None and window.top_bar.link_status.ready,
         what="the link is ready",
     )
-    ui.wait(lambda: len(window.status_row.cameras) == 2, what="the cameras")
+    ui.wait(lambda: len(window.top_bar.cameras) == 2, what="the cameras")
     # The stop of the session start is confirmed (design 9.1): it cannot disarm the simulator
     # after test_ready(). Without this wait the trigger was refused on the Windows runner.
     ui.wait(lambda: ui.arm is not None and ui.arm.state == "idle", what="the stop is confirmed")
