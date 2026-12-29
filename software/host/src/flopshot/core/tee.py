@@ -468,6 +468,7 @@ class TeeManager:
         self._blocked = BlockedTriggers()
         self._detectors_known = False  # the settings radar_enable and mic_enable of now
         self._detector_changes = 0  # changes of these settings on their way
+        self._block_run: WatchRun | None = None  # the newest watch run of the ``start`` records
 
         # TeeEvent
         self._event_key: tuple[Any, ...] | None = None
@@ -943,17 +944,43 @@ class TeeManager:
         if self.core.calibration.session_cal_active or self.core.board.holds_gate:
             return "calibration"
         if not self.active:
-            return "not_watched"
+            return "no_status" if self._arm_result_due() else "not_watched"
         if self._gate_unknown or self._gate_old:
             return "gate_not_known"
         if self.flash_ok is False:
             return "watch_fault"
         if self.gone is not None:
             return "after_shot"
+        status = self._status_of_run()
+        return "no_status" if status is None else _STATE_REASONS[status.state]
+
+    def _arm_result_due(self) -> bool:
+        """The ``watch`` records of an arm can come before the result of its arm command: it is
+        not known yet if the tee watcher operates."""
+        arm, prep = self.core.arm, self.arm_prep
+        if prep is None:
+            return arm.arm_jobs_out
+        return prep.on and arm.controller == "idle"
+
+    def _status_of_run(self) -> TeeStatus | None:
+        """The status, if it is a result of the watch frames of now. At their start, the detector
+        has the status of earlier watch frames, and then "stale" until each camera with a zone
+        gave a frame: no result yet."""
         status, since = self._shown_status(), self._status_since_s
-        if status is None or since is None or status.t < since:
-            return "no_status"
-        return _STATE_REASONS[status.state]
+        if status is None or since is None:
+            return None
+        run = self._block_run
+        start = None if run is None else self._run_start(run)
+        if run is not None and start is not None:
+            since = max(since, (start - run.period_ns // 4) / 1e9)
+        if status.t < since:
+            return None
+        if status.state == "stale":
+            for camera in self.zone_cameras(self._configured):
+                view = status.views.get(camera)
+                if view is None or view.t < since:
+                    return None
+        return status
 
     def _sample(self) -> None:
         settings = self.core.controller_settings
@@ -962,7 +989,7 @@ class TeeManager:
             names: tuple[out.TriggerSource, ...] = ("radar", "mic")
             sources = frozenset(n for n in names if settings.get(f"{n}_enable") != 0)
         self._blocked.sample(
-            Moment(self._block_reason(), self._shown_status(), self.core.arm.state, sources)
+            Moment(self._block_reason(), self._status_of_run(), self.core.arm.state, sources)
         )
 
     def detector_change(self, sent: bool) -> None:
@@ -992,6 +1019,10 @@ class TeeManager:
         elif not isinstance(done.error, NOT_SENT_ERRORS):
             blocked_ns = self.core.now_ns()
         self._tell_blocked(self._blocked.manual_done(blocked_ns))
+
+    def on_session_end(self) -> None:
+        """No answer to a manual trigger comes any more: the events do not wait for it."""
+        self._tell_blocked(self._blocked.ended(self.core.now_ns()))
 
     def _tell_blocked(self, events: list[out.TriggerBlocked]) -> None:
         for event in events:
@@ -1027,6 +1058,7 @@ class TeeManager:
             while len(self._run_ids) > KEEP_RUNS:
                 self._run_ids.pop(next(iter(self._run_ids)))
             self.runs.append(run)
+            self._block_run = run
             self.watch = True
             self._gate_ok = False
             start = self._run_start(run)

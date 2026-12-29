@@ -5,6 +5,7 @@ test_tee_core.py), then the complete core with the simulated controller."""
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import time
 from pathlib import Path
@@ -12,19 +13,22 @@ from typing import Any
 
 import pytest
 from core_rig import BOOT, S, make_hello
-from integration_rig import session_folder
-from test_tee_core import TeeRig
-from test_tee_integration import _start
+from integration_rig import session_folder, start_app
+from test_tee_core import DELAY_S, PERIOD_US, TeeRig
+from test_tee_integration import _config, _start, _wait
+from test_tee_stream_flashes import StreamRig
 
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core.arm import ArmNotSent
-from flopshot.core.blocked import BLOCK_TEXTS, MAX_MOMENTS, TRIG_GATE_TEXT, BlockedTriggers, Moment
+from flopshot.core.blocked import BLOCK_TEXTS, TRIG_GATE_TEXT, BlockedTriggers, Moment
+from flopshot.core.tee import make_tee_watcher
 from flopshot.link.client import ControllerRestart, LinkError, Reply
 from flopshot.link.protocol import Ack, dumps_record, parse_line
 from flopshot.runner.simulate import SimSetup
 from flopshot.sim.controller import REASON_GATE
 from flopshot.storage.reader import read_session
+from flopshot.teewatch.types import TeeStatus
 
 FIRMWARE = Path(__file__).parents[2] / "firmware" / "main" / "shot.c"
 BOTH: frozenset[out.TriggerSource] = frozenset({"radar", "mic"})
@@ -34,8 +38,10 @@ def _moment(
     reason: out.BlockReason = "no_ball",
     arm: str = "armed",
     sources: frozenset[out.TriggerSource] | None = BOTH,
+    t: float | None = None,
 ) -> Moment:
-    return Moment(reason, None, arm, sources)
+    status = None if t is None else TeeStatus(t, "no_ball", {}, None, None, 0.0, "")
+    return Moment(reason, status, arm, sources)
 
 
 def _counter(reason: out.BlockReason = "no_ball") -> BlockedTriggers:
@@ -151,13 +157,94 @@ def test_calibration_frames_and_then_a_new_arm() -> None:
     assert (e.since_ns, e.reason) == (900, "no_ball")
 
 
-def test_many_changes_keep_the_first_state() -> None:
-    b = _counter("moving")
-    for i in range(3 * MAX_MOMENTS):
-        b.sample(_moment("no_ball" if i % 2 else "outside"))
-    assert len(b._moments) == MAX_MOMENTS
-    [e] = b.counted(200, "tick", 19, 1)
-    assert e.reason == "moving"
+def test_many_changes_keep_the_first_state_and_the_source() -> None:
+    radar: frozenset[out.TriggerSource] = frozenset({"radar"})
+
+    def many(b: BlockedTriggers) -> out.TriggerBlocked:
+        for i in range(200):
+            b.sample(_moment("no_ball" if i % 2 else "outside", sources=radar))
+        return b.counted(200, "tick", 19, 1)[0]
+
+    b = BlockedTriggers()
+    b.started(100, 5)
+    b.sample(_moment("moving", sources=radar))
+    e = many(b)
+    assert (e.reason, e.source) == ("moving", "radar")
+    assert e.reasons == ("moving", "outside", "no_ball")
+    b.sample(_moment("calibration", sources=None))
+    b.started(300, 6)
+    b.sample(_moment("several", sources=radar))
+    b.sample(_moment("calibration", sources=None))
+    e = many(b)
+    assert (e.reason, e.source) == ("calibration", None)  # not lost after many changes
+    assert e.reasons == ("several", "calibration", "outside", "no_ball")
+
+
+def test_no_result_yet_loses_against_a_result() -> None:
+    def reason(*reasons: out.BlockReason) -> str:
+        b = _counter(reasons[0])
+        for x in reasons[1:]:
+            b.sample(_moment(x))
+        return b.counted(200, "tick", 19, 1)[0].reason
+
+    assert reason("not_watched", "no_status", "no_ball", "moving") == "no_ball"
+    assert reason("not_watched", "no_status") == "no_status"
+    assert reason("no_status", "after_shot") == "after_shot"
+    assert reason("no_frames", "no_ball") == "no_frames"
+    assert reason("not_watched") == "not_watched"
+    assert reason("no_ball", "not_watched", "no_status") == "no_ball"
+
+
+def test_the_status_is_the_newest_of_its_state() -> None:
+    b = _counter()
+    for t in range(1, 30):
+        b.sample(_moment(t=float(t)))
+    assert b.counted(200, "tick", 19, 0) == []
+    [e] = b.counted(300, "tick", 38, 1)
+    assert e.status is not None and e.status.t == 29.0
+    b.sample(_moment(t=30.0))
+    b.sample(_moment("moving", t=31.0))
+    b.sample(_moment(t=32.0))
+    [e] = b.counted(400, "tick", 57, 2)
+    assert e.status is not None and (e.reason, e.status.t) == ("no_ball", 30.0)
+
+
+@pytest.mark.parametrize(("frames", "gated"), [(5, 1), (5, 3), (40, 2)])
+def test_a_lost_start_record_after_a_stop_record(frames: int, gated: int) -> None:
+    b = _counter()
+    b.counted(200, "stop", frames, gated, "ball present")
+    assert b.counted(201, "stop", frames, gated, "ball present") == []  # the same record again
+    [e] = b.counted(5000, "tick", 19, 4)
+    assert (e.since_ns, e.count) == (200, 4)
+    [e] = b.counted(6000, "tick", 38, 5)
+    assert e.count == 1
+
+
+def test_the_same_numbers_after_a_stop_record_are_new() -> None:
+    b = _counter()
+    assert len(b.counted(200, "tick", 19, 1)) == 1
+    b.counted(300, "stop", 25, 1, "ball present")
+    [e] = b.counted(5000, "tick", 19, 1)  # its ``start`` record was lost
+    assert e.count == 1
+
+
+def test_a_lost_start_record_after_a_calibration() -> None:
+    """The count of the calibration frames is used one time, not in the next watch frames too."""
+    b = _counter("calibration")
+    b.counted(200, "stop", 5, 0, "calibration")
+    assert b.counted(300, "tick", 19, 1)[0].count == 1
+    b.sample(_moment("no_ball"))
+    b.started(900, 77)
+    b.sample(_moment("no_ball"))
+    [e] = b.counted(1000, "tick", 19, 1)
+    assert (e.since_ns, e.reason) == (900, "no_ball")
+
+
+def test_a_smaller_count_with_more_frames() -> None:
+    b = _counter()
+    b.counted(200, "tick", 19, 3)
+    [e] = b.counted(5000, "tick", 38, 2)
+    assert e.count == 2
 
 
 def test_the_source_only_if_the_other_detector_was_off() -> None:
@@ -395,13 +482,199 @@ def test_the_microphone_is_off(rig: BlockRig) -> None:
 
 def test_a_restart_of_the_controller(rig: BlockRig) -> None:
     rig.watch_frames(1.0)
+    rig.core.handle(cmd.ChangeSetting("mic_enable", 0))
+    rig.rig.run_jobs()
+    rig.record()
     rig.record(more=3)
+    assert [(e.count, e.source) for e in rig.blocked()] == [(3, "radar")]
     hello = make_hello(BOOT + 1, "0.5.0", 3)
     rig.core.handle(ControllerRestart(rig.rig.clock.now_ns(), BOOT, BOOT + 1, hello, 1))
-    rig.rig.run_jobs()
-    assert len(rig.blocked()) == 1
+    # The controller has its default settings again: the detectors are not known.
     rig.record(more=0)  # a count of 3 after the restart is new
-    assert rig.blocked()[-1].count == 3
+    assert [(e.count, e.source) for e in rig.blocked()] == [(3, "radar"), (3, None)]
+
+
+def _reason_of(rig: BlockRig) -> str:
+    """The reason of a trigger in a time with only the state of now."""
+    rig.core.tee.publish()
+    rig.frame_i += 19
+    rig.record()
+    rig.record(more=1)
+    return rig.blocked()[-1].reason
+
+
+def test_the_reason_of_each_other_state(rig: BlockRig) -> None:
+    rig.watch_frames(1.0)
+    tee = rig.core.tee
+    assert _reason_of(rig) == "no_ball"
+    tee.flash_ok = False
+    assert _reason_of(rig) == "watch_fault"
+    tee._gate_old = True  # the link was lost
+    assert _reason_of(rig) == "gate_not_known"
+    assert tee.arm_prep is not None
+    tee.arm_prep = dataclasses.replace(tee.arm_prep, on=False)
+    assert _reason_of(rig) == "not_watched"
+    rig.core.board.focus = True
+    assert _reason_of(rig) == "calibration"
+
+
+def test_after_a_shot(tmp_path: Path) -> None:
+    r = BlockRig(tmp_path)
+    r.armed_watch()
+    r.watch_frames(1.5)
+    assert r.core.tee.gate == "open"
+    r.record("stop", why="ball present")
+    r.state(gate="open", watch=False)
+    trigger_s = r.now + 0.5
+    lines = r.rig.lines(1, trigger_s)
+    lines[0] = dumps_record({**json.loads(lines[0][1:]), "gate": "open"})
+    r.rig.feed(lines, at_s=trigger_s + 0.2)
+    r.tick(trigger_s + 0.25)
+    r.gated = 0
+    r.watch_start(trigger_s + 0.8)
+    r.state(gate="closed", watch=True)
+    r.watch_frames(0.2)
+    r.record(more=1)
+    assert r.blocked()[-1].reason == "after_shot"
+
+
+def test_calibration_frames_through_the_records(rig: BlockRig) -> None:
+    rig.watch_frames(1.0)
+    rig.core.calibration.session_cal_active = True
+    rig.core.tick()
+    rig.record("stop", why="calibration")
+    stop = rig.rig.clock.now_ns()
+    rig.core.calibration.session_cal_active = False
+    rig.tick(rig.now + 1.0)
+    rig.gated = 0
+    rig.watch_start(rig.now + 0.01)
+    rig.watch_frames(0.5)
+    rig.record(more=2)
+    [e] = rig.blocked()
+    assert (e.since_ns, e.count, e.reason) == (stop, 2, "calibration")
+    # The end of the arm: the calibration frames are not in the counts of the next arm.
+    rig.record("stop", why="calibration")
+    rig.core.handle(cmd.Stop())
+    rig.rig.run_jobs()
+    rig.tick(rig.now + 0.1)
+    rig.arm()
+    rig.gated = 0
+    rig.watch_start(rig.now + 0.01)
+    start = rig.rig.clock.now_ns()
+    rig.watch_frames(0.5)
+    rig.record(more=1)
+    assert (rig.blocked()[-1].since_ns, rig.blocked()[-1].reason) == (start, "no_ball")
+
+
+def test_the_status_of_the_event_is_new(rig: BlockRig) -> None:
+    for _ in range(5):
+        rig.watch_frames(1.0)
+        rig.record()
+    since = rig.rig.clock.now_ns()
+    rig.watch_frames(1.0)
+    rig.record(more=1)
+    [e] = rig.blocked()
+    assert e.status is not None and since < e.status.t * S <= e.t_ns
+
+
+def test_the_frames_stopped(rig: BlockRig) -> None:
+    rig.watch_frames(1.0)
+    rig.record()
+    rig.rig.clock.set_ns(round((rig.now + 1.0) * S))  # no frame and no tick of the core
+    rig.record(more=1)
+    assert rig.blocked()[-1].reasons == ("no_ball", "no_frames")
+    rig.record(more=1)
+    e = rig.blocked()[-1]
+    assert e.reason == "no_frames" and e.status is not None and e.status.state == "stale"
+
+
+def _one_frame(rig: BlockRig, camera: str) -> None:
+    """The next watch frame, of one camera only."""
+    t = (rig.start_us + rig.frame_i * PERIOD_US) / 1e6 + DELAY_S
+    image, *_ = rig.scene.image_for(rig.frame_i, 0, "lit")
+    rig.rig.frame(camera, t, image=image)  # type: ignore[arg-type]
+    rig.tick(t)
+
+
+def test_the_first_moments_of_an_arm(tmp_path: Path) -> None:
+    """The records come before the result of the arm command, and camera A before camera B."""
+    r = BlockRig(tmp_path)
+    r.scene.remove()
+    r.enable()
+    r.core.handle(cmd.Ready())
+    r.rig.feed(
+        [
+            dumps_record(
+                {"t": "state", "state": "ready", "mode": "normal", "seconds": 300}
+                | {"gate": "closed", "watch": True}
+            )
+        ]
+    )
+    r.watch_start(r.now + 0.01)
+    r.core.tick()
+    r.record(more=1)
+    assert r.blocked()[-1].reasons == ("no_status",)  # not "not_watched"
+    r.rig.run_jobs()
+    _one_frame(r, "a")
+    assert r.core.tee.status is not None and r.core.tee.status.state == "stale"
+    r.record(more=1)
+    e = r.blocked()[-1]
+    assert e.reasons == ("no_status",) and e.status is None  # not "no_frames"
+    r.watch_frames(0.5)
+    r.record(more=1)
+    assert r.blocked()[-1].reason == "no_ball"
+    assert r.blocked()[-1].reasons == ("no_status", "no_ball")
+
+
+def test_new_watch_frames_without_a_shot(tmp_path: Path) -> None:
+    """The status of the watch frames from before the opening of the gate does not count."""
+    r = BlockRig(tmp_path)
+    r.armed_watch()
+    r.watch_frames(1.5)
+    assert r.core.tee.gate == "open"
+    r.record("stop", why="ball present")
+    r.scene.remove()
+    r.tick(r.now + 2.0)
+    r.gated = 0
+    r.watch_start(r.now + 0.01)
+    r.state(gate="closed", watch=True)
+    r.record(more=1)
+    assert r.blocked()[-1].reasons == ("no_status",) and r.blocked()[-1].status is None
+    r.watch_frames(0.5)
+    r.record(more=1)
+    assert r.blocked()[-1].reason == "no_ball"
+
+
+@pytest.mark.parametrize("ball", [False, True])
+def test_stream_mode_with_watch_flashes(tmp_path: Path, ball: bool) -> None:
+    """The real detector in stream mode: the reason in the first second."""
+    r = StreamRig(tmp_path, real=True)
+    if not ball:
+        r.scene.remove()
+    r.watch_on()
+    r.run(0.6)
+    rec = {"t": "watch", "ev": "tick", "frames": 11, "flashes": 6, "no_shutter": 0, "late": 0}
+    r.rig.feed([dumps_record({**rec, "gated": 1})])
+    [e] = r.rig.of(out.TriggerBlocked)
+    assert e.reason == ("moving" if ball else "no_ball"), e.reasons
+    assert e.reasons[0] == "no_status" and e.status is not None
+    assert "no_frames" not in e.reasons and "not_watched" not in e.reasons
+
+
+@pytest.mark.parametrize("sent", [False, True])
+def test_the_end_of_the_session_gives_the_events_that_wait(rig: BlockRig, sent: bool) -> None:
+    """``sent``: the answer to ``trig`` did not come before the end."""
+    rig.watch_frames(1.0)
+    rig.record()
+    rig.trig(rig.refusal(), run=False)
+    if sent:
+        rig.rig.link_jobs.queued.clear()
+    rig.record(more=2)
+    assert rig.blocked() == []
+    rig.core.end_session()
+    assert [(e.source, e.count) for e in rig.blocked()] == (
+        [("manual", 1), (None, 1)] if sent else [(None, 2)]
+    )
 
 
 def test_no_watch_frames_no_event(tmp_path: Path) -> None:
@@ -452,3 +725,43 @@ def test_simulated_controller(tmp_path: Path, tee_sim_setup: SimSetup) -> None:
     lines = [x for x in data.events if x["type"] == "trigger_blocked"]
     assert [x["source"] for x in lines] == [None, "manual", None]
     assert data.records == [] and data.orphans == []
+
+
+@pytest.mark.parametrize("ball", [False, True])
+def test_simulated_controller_the_first_second(
+    tmp_path: Path, tee_sim_setup: SimSetup, ball: bool
+) -> None:
+    """The reason of a hit in the first second of watch frames, with the real detector."""
+    s = tee_sim_setup
+    sim = s.server.controller
+    assert s.scenes is not None
+    if not ball:
+        for scene in s.scenes.values():
+            scene.remove()
+    app, events = start_app(tmp_path, s, tee_factory=make_tee_watcher)
+    result = ("moving", "just_placed") if ball else ("no_ball",)
+    try:
+        app.command(cmd.SetTeeWatch(True, _config()))
+        events.wait(out.TeeEvent, pred=lambda e: e.enabled)
+        arm: Any = app.core.arm  # type: ignore[union-attr]
+        for n in range(1, 4):
+            t0 = app.clock.now_ns()
+            app.command(cmd.Ready())
+            events.wait(
+                out.TeeEvent,
+                pred=lambda e, t0=t0: (
+                    e.t_ns > t0 and e.watch and e.status is not None and e.status.state in result
+                ),
+            )
+            assert not sim.inject_shot("mic")
+            e = events.wait(out.TriggerBlocked, n, timeout=5.0)[n - 1]
+            assert e.reason in result, e.reasons
+            assert e.status is not None and e.status.t * S >= e.since_ns - 0.5 * S
+            app.command(cmd.Stop())
+            _wait(lambda: not sim.armed and arm.controller == "idle", what="stopped")
+            # A frame of these watch frames that comes in the next ones gives them a wrong index
+            # of the lit frames for some seconds ("dark", until the index test).
+            time.sleep(0.5)
+    finally:
+        app.command(cmd.Stop())
+        app.end()

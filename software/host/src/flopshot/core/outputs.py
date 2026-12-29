@@ -472,8 +472,9 @@ TriggerSource = Literal["radar", "mic", "manual"]
 #: - ``watch_fault``: the health check of the tee watcher failed (``TeeEvent.flash_ok`` False).
 #: - ``gate_not_known``: the app did not know the gate (no answer, or the link was lost).
 #: - ``not_watched``: the tee watcher did not operate for this arm, or its detector was off.
-#: - ``no_status``: the tee watcher had no result of this arm yet (it just started).
-#: - ``no_frames``: the last result was old (the detector state "stale").
+#: - ``no_status``: the tee watcher had no result of the running watch frames yet (they just
+#:   started, or the result of the arm command is not here yet).
+#: - ``no_frames``: the last result was old (the detector state "stale"): the frames stopped.
 #: - ``dark``, ``no_ball``, ``outside``, ``several``: the states of the detector (``TeeState``).
 #: - ``moving``: the ball moved, or it was not still for ``still_s`` yet.
 #: - ``just_placed``: the ball was in the zone and still, but the gate was not open yet.
@@ -501,13 +502,15 @@ class TriggerBlocked:
     radar also counts a practice swing or a person who moves, and the microphone other sounds.
 
     ``since_ns``, ``t_ns``: the triggers came between these two app times (normally 1 s). The
-    controller does not tell the exact time without a dump.
+    controller does not tell the exact time without a dump. On a slow link (for example during a
+    dump), the triggers can be some seconds before ``since_ns``.
     ``count``: the number of the triggers. The radar detector counts at most 4 each second.
     ``source``: "manual": the manual trigger of the app, not a hit. "radar" or "mic": only if the
     settings of the controller had the other detector off. None: radar or microphone; the
     controller does not tell it.
     ``reason``: why the gate was closed in that time. ``text``: the same in words.
-    ``status``: the detector status of that time, or None.
+    ``status``: the newest detector status of the state that ``reason`` tells, or None if there
+    was no result yet.
     ``arm_state``: ``ArmState.state`` of that time (normally "armed").
     ``reasons``: all the reasons of that time, the oldest first (the state can change).
     """

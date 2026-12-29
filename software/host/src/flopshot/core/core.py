@@ -2793,6 +2793,7 @@ class Core:
         self.board.restore_at_end()
         self._end_camera_sync()
         self._drop_link_jobs()
+        self.tee.on_session_end()
         # The open shots and the dump: complete them now with the data that arrived.
         self.assembly.close_all(CLOSED_SESSION_END, force=True)
         if self.dumps.active:
@@ -2963,6 +2964,7 @@ class Core:
         dropped = self._link_jobs.drop_queued()
         if dropped:
             log.info("session end: link jobs not sent: %s", ", ".join(dropped))
+            self.tee.on_trig_dropped(dropped.count("trig"))
 
     def _grace(self, seconds: float) -> None:
         """Handle the inputs that arrive in the next ``seconds`` (not a second session end)."""
