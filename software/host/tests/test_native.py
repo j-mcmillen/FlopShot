@@ -1,0 +1,358 @@
+"""The compiled kernels (``flopshot.native``, issue #572) give the bits of the NumPy code.
+
+The tests that need the library are skipped if nobody built it (README, section "The compiled
+kernels"). With ``FLOPSHOT_TEST_NATIVE=require`` (a step of the workflow ``host.yml``), a library
+that is not there is a failure.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import logging
+import math
+import os
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any
+
+import core_set
+import numpy as np
+import pytest
+import test_analysis_detect_synth as synth
+
+from flopshot import native
+from flopshot.analysis import geometry
+from flopshot.analysis.calibration import CameraModel
+from flopshot.analysis.detect import classic, shading
+
+NUMPY = native.Status(None, "NumPy (the reference of the test)")
+LENS = CameraModel(
+    fx_px=1400.0,
+    fy_px=1405.0,
+    cx_px=635.0,
+    cy_px=405.0,
+    width_px=1280,
+    height_px=800,
+    dist=(-0.31, 0.12, 0.0008, -0.0011, -0.02),
+)
+NO_DISTORTION = dataclasses.replace(LENS, dist=(0.0, 0.0, 0.0, 0.0, 0.0))
+LENSES = pytest.mark.parametrize("model", [NO_DISTORTION, LENS], ids=["pinhole", "distortion"])
+
+
+@pytest.fixture
+def library(monkeypatch: pytest.MonkeyPatch) -> native.Status:
+    """The library, also if ``FLOPSHOT_NATIVE`` is 0 for this run of the tests."""
+    monkeypatch.delenv(native.VARIABLE, raising=False)
+    found = native.load()
+    if found.library is None:
+        if os.environ.get("FLOPSHOT_TEST_NATIVE", "").strip() == "require":
+            pytest.fail(f"FLOPSHOT_TEST_NATIVE is require, but: {found.text}")
+        pytest.skip(f"no compiled kernels: {found.text}")
+    return found
+
+
+def _with(status: native.Status, calculate: Callable[[], Any]) -> Any:
+    """The result of a calculation with this code."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(native._STATE, "status", status)
+        with np.errstate(all="ignore"):  # NumPy warns of a NaN, the library does not
+            return calculate()
+
+
+def _same(a: np.ndarray, b: np.ndarray) -> bool:
+    return a.shape == b.shape and a.dtype == b.dtype and np.array_equal(a, b, equal_nan=True)
+
+
+# ------------------------------------------------------------------------------ undistort
+
+
+def _points(shape: tuple[int, ...], seed: int = 1) -> tuple[np.ndarray, np.ndarray]:
+    rng = np.random.default_rng(seed)
+    return rng.uniform(-0.46, 0.46, shape), rng.uniform(-0.3, 0.3, shape)
+
+
+def _undistort_both(library: native.Status, model: CameraModel, x: Any, y: Any) -> None:
+    want = _with(NUMPY, lambda: geometry.undistort(model, x, y))
+    got = _with(library, lambda: geometry.undistort(model, x, y))
+    base = _with(
+        library, lambda: native.undistort(model.dist, x, y, geometry._NEWTON_ITERATIONS, 0)
+    )
+    for other in (got, base):
+        assert other is not None
+        assert _same(want[0], other[0]) and _same(want[1], other[1])
+
+
+@pytest.mark.parametrize(
+    "shape", [(0,), (1,), (3,), (511,), (512,), (513,), (9000,), (70, 33), (0, 4), ()]
+)
+def test_undistort_has_the_bits_of_numpy(library: native.Status, shape: tuple[int, ...]) -> None:
+    for seed in range(5):
+        x, y = _points(shape, seed)
+        _undistort_both(library, LENS, np.asarray(x), np.asarray(y))
+    small = np.asarray(x, dtype=np.float32), np.asarray(y, dtype=np.float32)
+    _undistort_both(library, LENS, *small)
+
+
+def test_undistort_far_from_the_axis_and_with_values_that_are_not_numbers(
+    library: native.Status,
+) -> None:
+    """There the iterations do not converge, or the result is not a number."""
+    x, y = _points((600,))
+    for scale in (3.0, 30.0, 1e80, 1e200):
+        _undistort_both(library, LENS, x * scale, y * scale)
+    for bad in (math.nan, math.inf, -math.inf):
+        for column in (0, 1):
+            xy = [x.copy(), y.copy()]
+            xy[column][[5, 550]] = bad
+            _undistort_both(library, LENS, *xy)
+            _undistort_both(library, LENS, np.array([xy[0][5]]), np.array([xy[1][5]]))
+
+
+def test_undistort_uses_numpy_for_an_array_that_is_not_contiguous(library: native.Status) -> None:
+    x, y = _points((40, 30))
+    k, n = LENS.dist, 12
+    for a, b in ((x[:, ::2], y[:, ::2]), (x.T, y.T), (x, y[:20]), (x, y[0])):
+        assert _with(library, lambda a=a, b=b: native.undistort(k, a, b, n)) is None
+    got = _with(library, lambda: geometry.undistort(LENS, x[:, ::2], y[:, ::2]))
+    want = _with(NUMPY, lambda: geometry.undistort(LENS, x[:, ::2], y[:, ::2]))
+    assert _same(got[0], want[0]) and _same(got[1], want[1])
+
+
+# ------------------------------------------------------------------------------ the light
+
+
+def _shades(
+    status: native.Status, lens: shading.Lens, s: shading.Samples, p: np.ndarray
+) -> list[np.ndarray]:
+    """The light and its derivatives, from the different calls of the detector."""
+
+    def calculate() -> list[np.ndarray]:
+        work = shading.ShadeWork()
+        later: list = []
+        first = shading._shade_pixels(lens, s, p, work=work, later=later)
+        assert first[1] is None and first[2] is None
+        out = [first[0]]
+        if later:
+            jl, jg = later[0]()
+        else:  # no lit sample, or NumPy with more than one part
+            _, jl, jg = shading._shade_pixels(lens, s, p, light_jac=True, geom_jac=True, work=work)
+        assert jl is not None and jg is not None
+        out += [*jl, *jg]
+        for light, geom in ((True, True), (True, False), (False, True)):
+            val, jl, jg = shading._shade_pixels(lens, s, p, light_jac=light, geom_jac=geom)
+            assert (jl is not None) == light and (jg is not None) == geom
+            out += [val, *(jl or ()), *(jg or ())]
+        return out
+
+    return _with(status, calculate)
+
+
+def _baseline(lens: shading.Lens, s: shading.Samples, p: np.ndarray) -> list[np.ndarray]:
+    """As ``_shades``, with the code for each processor."""
+    shade = native.shade_pixels
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(native, "shade_pixels", lambda *a: shade(*a, code=native.BASELINE_CODE))
+        return _shades(native.load(), lens, s, p)
+
+
+def _samples(lens: shading.Lens, p: np.ndarray, half: int) -> shading.Samples:
+    x0, y0 = round(float(p[0])), round(float(p[1]))
+    ys, xs = np.mgrid[y0 - half : y0 + half + 1, x0 - half : x0 + half + 1].astype(np.float64)
+    return shading.make_samples(lens, xs.ravel(), ys.ravel(), p)
+
+
+def _light_both(library: native.Status, lens: shading.Lens, s: Any, p: np.ndarray) -> np.ndarray:
+    want = _shades(NUMPY, lens, s, p)
+    for got in (_shades(library, lens, s, p), _baseline(lens, s, p)):
+        assert len(got) == len(want)
+        assert all(_same(a, b) for a, b in zip(want, got, strict=True))
+    return want[0]
+
+
+@LENSES
+def test_the_light_has_the_bits_of_numpy(library: native.Status, model: CameraModel) -> None:
+    lens = shading.Lens.of(model, (800, 1280))
+    rng = np.random.default_rng(7)
+    parts: set[bool] = set()
+    for k in range(40):
+        r = float(rng.uniform(4.0, 90.0))
+        light = rng.normal(0.0, (1.5, 1.5, 1.0)) * (0.1 if k % 3 else 1.0)
+        x, y = rng.uniform(150, 1130), rng.uniform(150, 650)
+        p = np.array([x, y, r, *light, 180.0, 12.0, 0.0, 0.0])
+        s = _samples(lens, p, math.ceil(r) + 4)
+        parts.add(s.owner.size > shading.SHADE_CHUNK)
+        light_dn = _light_both(library, lens, s, p)
+        # The fit moves the sphere and keeps the samples.
+        moved = p + np.array([0.7, -0.4, 0.5, 0.02, -0.01, 0.03, 0.0, 0.0, 0.0, 0.0])
+        _light_both(library, lens, s, moved)
+        if k % 3:
+            assert np.count_nonzero(light_dn) > 10
+    assert parts == {False, True}
+
+
+def test_the_light_of_the_edge_cases(library: native.Status) -> None:
+    lens = shading.Lens.of(LENS, (800, 1280))
+    p = np.array([640.0, 400.0, 30.0, -0.2, -0.15, -0.1, 180.0, 12.0, 0.0, 0.0])
+    s = _samples(lens, p, 36)
+    away = p.copy()
+    away[3:6] = (0.0, 0.0, 50.0)  # the light is behind the ball: no sample is lit
+    assert not _light_both(library, lens, s, away).any()
+    beside = p.copy()
+    beside[0] = 900.0  # the samples do not see the sphere
+    assert not _light_both(library, lens, s, beside).any()
+    for index, value in ((2, 1e-4), (2, 0.0), (2, 5000.0), (3, math.nan), (4, math.inf), (0, 1e9)):
+        odd = p.copy()
+        odd[index] = value
+        _light_both(library, lens, s, odd)
+    at_surface = p.copy()
+    at_surface[3:6] = np.array(shading._sphere(lens, p)[0]) / shading._sphere(lens, p)[1]
+    _light_both(library, lens, s, at_surface)  # the light is in the ball
+    none = np.empty(0, dtype=np.float64)
+    empty = shading.Samples((none, none, none), np.empty(0, dtype=np.intp), none, 0)
+    assert _light_both(library, lens, empty, p).size == 0
+    rays = [a.copy() for a in s.rays]
+    rays[0][100], rays[1][2000], rays[2][3000] = math.nan, math.inf, 0.0
+    _light_both(library, lens, dataclasses.replace(s, rays=tuple(rays)), p)
+
+
+def test_the_limb_has_the_bits_of_numpy(library: native.Status) -> None:
+    """Rays that touch the sphere: there the chord is zero or almost zero."""
+    lens = shading.Lens.of(NO_DISTORTION, (800, 1280))
+    p = np.array([635.0, 405.0, 40.0, -0.1, 0.2, -0.05, 180.0, 12.0, 0.0, 0.0])
+    _, dist, alpha = shading._sphere(lens, p)
+    turn = np.linspace(0.0, 2.0 * np.pi, 4000, endpoint=False)
+    angle = alpha + np.resize([0.0, 1e-16, -1e-16, 1e-12, -1e-12, 1e-6, -1e-6, 3e-4], turn.size)
+    sin = np.sin(angle)
+    rays = (sin * np.cos(turn), sin * np.sin(turn), np.cos(angle))
+    owner = np.arange(turn.size) // 16
+    s = shading.Samples(rays, owner, np.full(turn.size, 1 / 16), 250)
+    assert np.count_nonzero(_light_both(library, lens, s, p)) > 50
+    assert dist > 1.0
+
+
+def test_the_kernel_examines_its_arrays(library: native.Status) -> None:
+    lens = shading.Lens.of(LENS, (800, 1280))
+    p = np.array([640.0, 400.0, 20.0, -0.2, -0.15, -0.1, 180.0, 12.0, 0.0, 0.0])
+    s = _samples(lens, p, 25)
+    twice = np.repeat(s.weight, 2)[::2]  # not contiguous: NumPy does the work
+    _light_both(library, lens, dataclasses.replace(s, weight=twice), p)
+    sphere = tuple([1.0] * native.SPHERE_VALUES)
+
+    def call(**change: Any) -> Any:
+        given = {"rays": s.rays, "weight": s.weight, "owner": s.owner, **change}
+        return _with(
+            library,
+            lambda: native.shade_pixels(
+                change.get("sphere", sphere),
+                given["rays"],
+                given["weight"],
+                given["owner"],
+                s.n_pixels,
+            ),
+        )
+
+    assert call() is not None
+    assert call(weight=twice) is None
+    assert call(weight=s.weight.astype(np.float32)) is None
+    assert call(owner=s.owner.astype(np.int32)) is None
+    assert call(owner=s.owner[:-1]) is None
+    assert call(rays=(s.rays[0], s.rays[1], s.rays[2][:-1])) is None
+    with pytest.raises(ValueError, match="23 values"):
+        call(sphere=sphere[:-1])
+
+
+@pytest.mark.parametrize("bad", [10**6, -1])
+def test_a_pixel_out_of_the_image_is_an_error(library: native.Status, bad: int) -> None:
+    """The library examines each index: it does not write out of the array."""
+    lens = shading.Lens.of(LENS, (800, 1280))
+    p = np.array([640.0, 400.0, 20.0, -0.2, -0.15, -0.1, 180.0, 12.0, 0.0, 0.0])
+    s = _samples(lens, p, 25)
+    owner = s.owner.copy()
+    owner[:] = bad
+    with pytest.raises(native.NativeError):
+        _with(library, lambda: shading._shade_pixels(lens, dataclasses.replace(s, owner=owner), p))
+
+
+def test_two_threads_use_the_kernels_at_the_same_time(library: native.Status) -> None:
+    lens = shading.Lens.of(LENS, (800, 1280))
+    spheres = [
+        np.array([400.0 + 60 * k, 300.0 + 20 * k, 20.0 + 5 * k, -0.2, -0.1 * k, -0.1, 1, 0, 0, 0])
+        for k in range(8)
+    ]
+
+    def light(p: np.ndarray) -> list[np.ndarray]:
+        work, out = shading.ShadeWork(), []
+        s = _samples(lens, p, 60)
+        for _ in range(20):
+            later: list = []
+            val, _, _ = shading._shade_pixels(lens, s, p, work=work, later=later)
+            jl, jg = later[0]()
+            out = [val, *jl, *jg]
+        return out
+
+    want = _with(NUMPY, lambda: [light(p) for p in spheres])
+
+    def together() -> list[list[np.ndarray]]:
+        with ThreadPoolExecutor(4) as pool:
+            return list(pool.map(light, spheres))
+
+    for a, b in zip(want, _with(library, together), strict=True):
+        assert all(_same(x, y) for x, y in zip(a, b, strict=True))
+
+
+# ------------------------------------------------------------------------------ the detector
+
+
+@pytest.mark.parametrize("name", core_set.names("shot"))
+def test_the_detector_has_the_same_result(library: native.Status, name: str) -> None:
+    """``detect()`` on the core set, with the lens of the frame and with a lens with distortion."""
+    for frame in synth.core_frames([name]):
+        lenses = [frame.context, dataclasses.replace(frame.context, camera_model=LENS)]
+        for context in lenses:
+
+            def detect(image: np.ndarray = frame.image, context: Any = context) -> str:
+                return repr(classic.ClassicDetector().detect(image, context))
+
+            assert _with(library, detect) == _with(NUMPY, detect)
+
+
+# ------------------------------------------------------------------------------ the loader
+
+
+def test_the_app_uses_numpy_without_a_library(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv(native.VARIABLE, raising=False)
+    found = native.load(tmp_path / native.FILE_NAME)
+    assert found.library is None and "no compiled library" in found.text
+    (tmp_path / native.FILE_NAME).write_bytes(b"not a library")
+    found = native.load(tmp_path / native.FILE_NAME)
+    assert found.library is None and "not usable" in found.text
+    monkeypatch.setenv(native.VARIABLE, "0")
+    assert native.load().library is None
+    x, y = _points((8,))
+    assert _with(NUMPY, lambda: native.undistort(LENS.dist, x, y, 12)) is None
+    none = _with(NUMPY, lambda: native.shade_pixels((), (x, x, x), x, x, 1))
+    assert none is None
+
+
+def test_a_library_with_a_different_interface_is_not_used(
+    library: native.Status, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(native, "ABI", native.ABI + 1)
+    found = native.load()
+    assert found.library is None
+    assert f"the version {native.ABI - 1}, the app needs {native.ABI}" in found.text
+
+
+def test_the_state_is_found_one_time_and_has_one_log_line(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(native, "_STATE", native._State())
+    monkeypatch.setenv(native.VARIABLE, "0")
+    with caplog.at_level(logging.INFO, logger=native.log.name):
+        first = native.status()
+        assert native.status() is first
+    assert first.text == "NumPy (FLOPSHOT_NATIVE is 0)"
+    assert [r.getMessage() for r in caplog.records] == [f"kernels of the analysis: {first.text}"]

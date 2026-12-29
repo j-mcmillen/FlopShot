@@ -1,7 +1,8 @@
 name: Capture app release
 
-# A tag app-v<version> on a commit of main makes a GitHub release of the capture app: the wheel, the
-# source distribution, the locked dependencies with their hashes, and the SHA-256 sums (issue #430).
+# A tag app-v<version> on a commit of main makes a GitHub release of the capture app: the wheel for
+# each system, the wheel for Windows with the compiled kernels (issue #572), the source
+# distribution, the locked dependencies with their hashes, and the SHA-256 sums (issue #430).
 # The version in the tag must be __version__ in software/host/src/flopshot/__init__.py. A release
 # version is X.Y.Z: a development version makes no release. There is no publication to PyPI.
 #
@@ -75,6 +76,8 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
           FLOPSHOT_BUILD_COMMIT: ${{ steps.commit.outputs.commit }}
+          # The wheel for each system. The job "windows" builds the wheel with the kernels.
+          FLOPSHOT_BUILD_NATIVE: "off"
         run: |
           uv build --out-dir dist
           cd dist
@@ -85,10 +88,7 @@ jobs:
           fi
           uv export --quiet --project .. --locked --no-dev --no-emit-project \
             --format requirements-txt --output-file "flopshot-$VERSION-requirements.txt"
-          sha256sum "flopshot-$VERSION"* > SHA256SUMS
-          mv SHA256SUMS "flopshot-$VERSION-SHA256SUMS.txt"
           ls -l
-          cat "flopshot-$VERSION-SHA256SUMS.txt"
       - name: Text of the release
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -100,7 +100,7 @@ jobs:
           cat release-notes.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: capture-app-files
+          name: capture-app-part-common
           # Not the file .gitignore that uv writes in dist.
           path: software/host/dist/flopshot-*
           if-no-files-found: error
@@ -112,15 +112,79 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  smoke:
-    name: Test the wheel (${{ matrix.os }})
+  windows:
+    name: Build the wheel for Windows
     needs: build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+        working-directory: software/host
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+        with:
+          enable-cache: false
+      - name: Build the wheel with the compiled kernels
+        # The Rust of the runner builds the crate software/host/native. It has no dependency.
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          FLOPSHOT_BUILD_COMMIT: ${{ needs.build.outputs.commit }}
+          FLOPSHOT_BUILD_NATIVE: require
+        run: |
+          cargo --version
+          uv build --wheel --out-dir dist
+          ls -l dist
+          test -f "dist/flopshot-$VERSION-py3-none-win_amd64.whl"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: capture-app-part-windows
+          path: software/host/dist/flopshot-*
+          if-no-files-found: error
+          retention-days: 30
+
+  files:
+    name: SHA-256 sums of the files
+    needs: [build, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: capture-app-part-*
+          merge-multiple: true
+          path: dist
+      - name: Make the sums
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          cd dist
+          sha256sum "flopshot-$VERSION"* > SHA256SUMS
+          mv SHA256SUMS "flopshot-$VERSION-SHA256SUMS.txt"
+          ls -l
+          cat "flopshot-$VERSION-SHA256SUMS.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: capture-app-files
+          path: dist/flopshot-*
+          if-no-files-found: error
+          retention-days: 30
+
+  smoke:
+    name: Test the wheel (${{ matrix.os }}, ${{ matrix.wheel }})
+    needs: [build, files]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        include:
+          - { os: windows-latest, wheel: win_amd64, kernels: compiled }
+          - { os: windows-latest, wheel: any, kernels: numpy }
+          - { os: ubuntu-latest, wheel: any, kernels: numpy }
     defaults:
       run:
         shell: bash
@@ -148,12 +212,13 @@ jobs:
           COMMIT: ${{ needs.build.outputs.commit }}
         run: >-
           uv run --no-project --python 3.13 python tools/wheel_smoke.py
-          "dist/flopshot-$VERSION-py3-none-any.whl"
+          "dist/flopshot-$VERSION-py3-none-${{ matrix.wheel }}.whl"
           --requirements "dist/flopshot-$VERSION-requirements.txt"
           --source src/flopshot
           --work "$RUNNER_TEMP/wheel-smoke"
           --expect-commit "$COMMIT"
           --require-commit
+          --kernels ${{ matrix.kernels }}
 
   release:
     name: Release (tag app-v* only)

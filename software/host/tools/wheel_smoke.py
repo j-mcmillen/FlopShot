@@ -24,6 +24,9 @@ commands run in the work folder, thus a file that is only in the checkout cannot
    record with ``shot.json``;
 7. the commit of the build, if ``--expect-commit`` is given.
 
+``--kernels compiled`` or ``--kernels numpy``: ``flopshot --env`` must tell that the app uses the
+compiled kernels, or that it uses NumPy (the wheel ``py3-none-any``).
+
 THE SCRIPT USES ONLY THE SIMULATED CONTROLLER: no serial port, no camera, no OpenGolfSim. The
 commands get a home folder in the work folder. None of them reads the settings of the app
 (``flopshot-record`` reads the store only for real cameras). Standard library only.
@@ -55,6 +58,11 @@ SHOT_EVERY_S = 3.0
 SESSION_EXTRA_S = 2.0
 #: The file that the build hook puts in the wheel (flopshot.buildinfo reads it).
 COMMIT_FILE = "_build_commit.txt"
+#: The compiled kernels that the build hook puts in the wheel of one system (flopshot.native).
+LIBRARY_FILES = ("_flopshot_native.dll", "_flopshot_native.so", "_flopshot_native.dylib")
+#: ``--kernels``: the start of the text in the line of ``flopshot --env``.
+KERNELS_LINE = "Kernels of the analysis: "
+KERNELS = {"compiled": "compiled library", "numpy": "NumPy"}
 
 #: Runs in the new environment: the data of the installed distribution, as JSON.
 INSPECT = """
@@ -209,14 +217,16 @@ def tracked_files(source: Path) -> set[str]:
 
 def check_files(wheel: Path, source: Path) -> int:
     """The files of the package in the wheel must be the files that git tracks in ``source``. The
-    file of the commit is the one permitted extra file. Returns the number of the files."""
+    file of the commit and the compiled kernels are the permitted extra files. Returns the number
+    of the files."""
     source = source.resolve()
     tracked = tracked_files(source)
     with zipfile.ZipFile(wheel) as archive:
         names = {n for n in archive.namelist() if not n.endswith("/")}
     packed = {n for n in names if n.startswith(f"{source.name}/")}
     missing = sorted(tracked - packed)
-    extra = sorted(packed - tracked - {f"{source.name}/{COMMIT_FILE}"})
+    permitted = {f"{source.name}/{name}" for name in (COMMIT_FILE, *LIBRARY_FILES)}
+    extra = sorted(packed - tracked - permitted)
     parts = []
     if missing:
         parts.append("files of git that are not in the wheel: " + ", ".join(missing))
@@ -286,6 +296,13 @@ def check_session(root: Path) -> tuple[int, list[object]]:
     return len(shots), commits
 
 
+def check_kernels(env_text: str, expected: str) -> None:
+    """The line of ``flopshot --env`` with the kernels must tell the expected code."""
+    lines = [x for x in env_text.splitlines() if x.startswith(KERNELS_LINE)]
+    if len(lines) != 1 or not lines[0].startswith(KERNELS_LINE + KERNELS[expected]):
+        raise SmokeError(f"flopshot --env does not tell {KERNELS[expected]!r}: {lines}")
+
+
 def check_commit(package: Path, commits: list[object], expected: str, required: bool) -> None:
     """The commit in the wheel and in the records must be the commit of the build. A commit that
     is not there is an error only with ``--require-commit``."""
@@ -349,7 +366,9 @@ def smoke(args: argparse.Namespace) -> None:
     if version != f"flopshot {info['version']}":
         raise SmokeError(f"flopshot --version gives {version!r}, the wheel has {info['version']}")
     say(f"version {version}")
-    app(flopshot, "--env", show=True)
+    env_text = app(flopshot, "--env", show=True)
+    if args.kernels is not None:
+        check_kernels(env_text, args.kernels)
     app(python, "-c", IMPORT_ALL, show=True)
     app(python, "-c", LOAD_WINDOW, show=True)
 
@@ -397,6 +416,11 @@ def main(argv: list[str] | None = None) -> int:
         "--require-commit",
         action="store_true",
         help="--expect-commit: a wheel or a record without a commit is an error, not a notice",
+    )
+    p.add_argument(
+        "--kernels",
+        choices=sorted(KERNELS),
+        help="the kernels of the analysis that the installed app must use",
     )
     args = p.parse_args(argv)
     if args.shots < 1:

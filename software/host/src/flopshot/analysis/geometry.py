@@ -34,6 +34,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from flopshot import native
 from flopshot.analysis.calibration import CameraCalibration, CameraModel
 from flopshot.analysis.types import BALL_RADIUS_M, FOCAL_NOMINAL_PX, IMAGE_WIDTH_PX, Camera
 
@@ -83,9 +84,15 @@ def distort(model: CameraModel, xn: np.ndarray, yn: np.ndarray) -> tuple[np.ndar
 
 
 def undistort(model: CameraModel, xd: np.ndarray, yd: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """The inverse of ``distort`` (Newton iterations with the analytic Jacobian)."""
+    """The inverse of ``distort`` (Newton iterations with the analytic Jacobian).
+
+    The compiled kernel (``flopshot.native``) does the work if it is there. It gives the same
+    bits as the NumPy code below, which is the reference."""
     if not has_distortion(model):
         return xd, yd
+    done = native.undistort(model.dist, xd, yd, _NEWTON_ITERATIONS)
+    if done is not None:
+        return done
     k1, k2, p1, p2, k3 = model.dist
     x = np.array(xd, dtype=np.float64, copy=True)
     y = np.array(yd, dtype=np.float64, copy=True)

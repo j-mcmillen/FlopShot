@@ -199,6 +199,17 @@ jobs:
           name: vision-8-benchmark-small-part
           path: ${{ runner.temp }}/v8-report
           if-no-files-found: ignore
+      # The compiled kernels (software/host/native, issue #572): the tests above run with the NumPy
+      # code, and this step compares the two. The runner has Rust.
+      - name: Compiled kernels (build)
+        id: kernels
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: uv run python native/build_library.py
+      - name: Compiled kernels (the same bits as NumPy)
+        if: ${{ !cancelled() && steps.kernels.outcome == 'success' }}
+        env:
+          FLOPSHOT_TEST_NATIVE: require
+        run: uv run pytest -n 4 tests/test_native.py
       - name: Environment
         run: uv run flopshot --env
 

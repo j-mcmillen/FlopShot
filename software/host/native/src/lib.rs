@@ -1,0 +1,430 @@
+//! The edge between Python (`flopshot/native.py`, ctypes) and the kernels (`kernels.rs`).
+//!
+//! All the `unsafe` code of the library is here: the change of a pointer and a length to a slice,
+//! and the call of the code for AVX2. The caller promises that each pointer has the given number
+//! of elements and that an output array is not a different argument also. The library examines
+//! the remainder: null pointers, the alignment, the lengths, and each index in the arrays.
+//!
+//! A function returns a number that is not negative, or one of the values `ERROR_...`. A panic
+//! does not go into Python.
+//!
+//! **Increase `ABI` with each change of a function, of an argument or of a result.** Python uses
+//! NumPy when the number is not the number that it knows.
+
+mod kernels;
+
+use std::panic::{catch_unwind, AssertUnwindSafe};
+
+use kernels::{Rays, Sphere, Work, DERIVATIVES, SPHERE_VALUES, WORK_ARRAYS};
+
+/// The version of this interface: `ABI` of `flopshot/native.py`.
+pub const ABI: u32 = 1;
+/// A null pointer, a wrong alignment, or lengths that do not agree.
+pub const ERROR_ARGUMENT: i64 = -1;
+/// A panic: for example an index out of its array.
+pub const ERROR_PANIC: i64 = -2;
+
+/// The argument `code`: the best code for the processor, or the code for each processor.
+pub const CODE_BASELINE: u32 = 0;
+
+/// The slice of a C array.
+///
+/// # Safety
+/// `p` is null, or it has `n` elements that nothing writes during the call.
+unsafe fn view<'a, T>(p: *const T, n: usize) -> Option<&'a [T]> {
+    (!p.is_null() && p.is_aligned()).then(|| unsafe { std::slice::from_raw_parts(p, n) })
+}
+
+/// The slice of a C array for the results.
+///
+/// # Safety
+/// `p` is null, or it has `n` elements that only this slice uses during the call.
+unsafe fn view_mut<'a, T>(p: *mut T, n: usize) -> Option<&'a mut [T]> {
+    (!p.is_null() && p.is_aligned()).then(|| unsafe { std::slice::from_raw_parts_mut(p, n) })
+}
+
+fn has_avx2() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    return std::arch::is_x86_feature_detected!("avx2");
+    #[cfg(not(target_arch = "x86_64"))]
+    false
+}
+
+/// Runs `$body` two times in the library: compiled for each processor, and compiled for AVX2 (the
+/// closure is inlined there). AVX2 without FMA: the bits are the same.
+fn dispatch<R>(code: u32, body: impl FnOnce() -> R) -> R {
+    #[cfg(target_arch = "x86_64")]
+    {
+        #[target_feature(enable = "avx2")]
+        unsafe fn with_avx2<R>(body: impl FnOnce() -> R) -> R {
+            body()
+        }
+        if code != CODE_BASELINE && has_avx2() {
+            // SAFETY: the processor has AVX2.
+            return unsafe { with_avx2(body) };
+        }
+    }
+    let _ = code;
+    body()
+}
+
+/// The status of a call: a panic becomes `ERROR_PANIC`.
+fn guarded(body: impl FnOnce() -> Option<i64>) -> i64 {
+    match catch_unwind(AssertUnwindSafe(body)) {
+        Ok(status) => status.unwrap_or(ERROR_ARGUMENT),
+        Err(_) => ERROR_PANIC,
+    }
+}
+
+/// The five arrays of `Work` in one array of `WORK_ARRAYS` x `n` elements.
+fn split_work(all: &mut [f64], n: usize) -> Option<Work<'_>> {
+    let (u, all) = all.split_at_mut_checked(n)?;
+    let (ndot, all) = all.split_at_mut_checked(n)?;
+    let (uu, all) = all.split_at_mut_checked(n)?;
+    let (sq, t) = all.split_at_mut_checked(n)?;
+    (t.len() == n).then_some(Work { u, ndot, uu, sq, t })
+}
+
+/// The version of the interface.
+#[no_mangle]
+pub extern "C" fn flopshot_native_abi() -> u32 {
+    ABI
+}
+
+/// 1: the calls with `code` = 1 use AVX2. 0: they use the code for each processor.
+#[no_mangle]
+pub extern "C" fn flopshot_native_avx2() -> u32 {
+    u32::from(has_avx2())
+}
+
+/// `geometry.undistort` for `n` samples. `dist` has 5 values (k1, k2, p1, p2, k3).
+///
+/// # Safety
+/// `xd`, `yd`, `x` and `y` have `n` elements. `x` and `y` are two arrays of their own.
+#[no_mangle]
+pub unsafe extern "C" fn flopshot_undistort(
+    code: u32,
+    n: usize,
+    xd: *const f64,
+    yd: *const f64,
+    x: *mut f64,
+    y: *mut f64,
+    dist: *const f64,
+    iterations: u32,
+) -> i64 {
+    guarded(|| {
+        let (xd, yd, x, y, dist) = unsafe {
+            (
+                view(xd, n)?,
+                view(yd, n)?,
+                view_mut(x, n)?,
+                view_mut(y, n)?,
+                view(dist, 5)?,
+            )
+        };
+        let dist: &[f64; 5] = dist.try_into().ok()?;
+        dispatch(
+            code,
+            #[inline(always)]
+            || kernels::undistort(xd, yd, x, y, dist, iterations),
+        );
+        Some(0)
+    })
+}
+
+/// Step 1 of the light of `n` samples. Returns the number of the samples in `lit`; `on_edge` gets
+/// the number of the values in `edge`.
+///
+/// # Safety
+/// `sphere` has `SPHERE_VALUES` elements, `rays_*`, `lit` and `edge` have `n`, `work` has
+/// `WORK_ARRAYS` x `n`, `on_edge` has 1. Each output is an array of its own.
+#[no_mangle]
+pub unsafe extern "C" fn flopshot_shade_find(
+    code: u32,
+    sphere: *const f64,
+    n: usize,
+    rays_x: *const f64,
+    rays_y: *const f64,
+    rays_z: *const f64,
+    work: *mut f64,
+    lit: *mut u32,
+    edge: *mut f64,
+    on_edge: *mut i64,
+) -> i64 {
+    guarded(|| {
+        u32::try_from(n).ok()?; // the indices in ``lit`` have 32 bits
+        let (sphere, rays, work, lit, edge, on_edge) = unsafe {
+            (
+                view(sphere, SPHERE_VALUES)?,
+                Rays {
+                    x: view(rays_x, n)?,
+                    y: view(rays_y, n)?,
+                    z: view(rays_z, n)?,
+                },
+                view_mut(work, WORK_ARRAYS * n)?,
+                view_mut(lit, n)?,
+                view_mut(edge, n)?,
+                view_mut(on_edge, 1)?,
+            )
+        };
+        let sphere = Sphere::of(sphere.try_into().ok()?);
+        let mut work = split_work(work, n)?;
+        let (found, edges) = dispatch(
+            code,
+            #[inline(always)]
+            || kernels::shade_find(&sphere, rays, &mut work, lit, edge),
+        );
+        on_edge[0] = edges as i64;
+        Some(found as i64)
+    })
+}
+
+/// Step 2: the light of `n_pixels` pixels from the `found` samples of step 1. Returns the number
+/// of the samples that stay in `lit`.
+///
+/// # Safety
+/// As `flopshot_shade_find`. `weight` and `owner` have `n` elements, `lit` and `cover` have
+/// `found`, `angles` has `on_edge`, `pixels` has `n_pixels`.
+#[no_mangle]
+pub unsafe extern "C" fn flopshot_shade_light(
+    code: u32,
+    sphere: *const f64,
+    n: usize,
+    weight: *const f64,
+    owner: *const i64,
+    work: *mut f64,
+    found: usize,
+    lit: *mut u32,
+    cover: *mut f64,
+    on_edge: usize,
+    angles: *const f64,
+    n_pixels: usize,
+    pixels: *mut f64,
+) -> i64 {
+    guarded(|| {
+        let (sphere, weight, owner, work, lit, cover, angles, pixels) = unsafe {
+            (
+                view(sphere, SPHERE_VALUES)?,
+                view(weight, n)?,
+                view(owner, n)?,
+                view_mut(work, WORK_ARRAYS * n)?,
+                view_mut(lit, found)?,
+                view_mut(cover, found)?,
+                view(angles, on_edge)?,
+                view_mut(pixels, n_pixels)?,
+            )
+        };
+        let sphere = Sphere::of(sphere.try_into().ok()?);
+        let work = split_work(work, n)?;
+        let kept = dispatch(
+            code,
+            #[inline(always)]
+            || kernels::shade_light(&sphere, weight, owner, &work, lit, angles, cover, pixels),
+        );
+        Some(kept as i64)
+    })
+}
+
+/// Step 3: the derivatives of the light of `n_pixels` pixels, from the values of the steps 1 and 2.
+///
+/// # Safety
+/// As `flopshot_shade_light`. `lit` and `cover` have `kept` elements, `out` has `DERIVATIVES` x
+/// `n_pixels`.
+#[no_mangle]
+pub unsafe extern "C" fn flopshot_shade_derivatives(
+    code: u32,
+    sphere: *const f64,
+    n: usize,
+    rays_x: *const f64,
+    rays_y: *const f64,
+    rays_z: *const f64,
+    weight: *const f64,
+    owner: *const i64,
+    work: *mut f64,
+    kept: usize,
+    lit: *const u32,
+    cover: *const f64,
+    n_pixels: usize,
+    out: *mut f64,
+) -> i64 {
+    guarded(|| {
+        let (sphere, rays, weight, owner, work, lit, cover, out) = unsafe {
+            (
+                view(sphere, SPHERE_VALUES)?,
+                Rays {
+                    x: view(rays_x, n)?,
+                    y: view(rays_y, n)?,
+                    z: view(rays_z, n)?,
+                },
+                view(weight, n)?,
+                view(owner, n)?,
+                view_mut(work, WORK_ARRAYS * n)?,
+                view(lit, kept)?,
+                view(cover, kept)?,
+                view_mut(out, DERIVATIVES * n_pixels)?,
+            )
+        };
+        let sphere = Sphere::of(sphere.try_into().ok()?);
+        let work = split_work(work, n)?;
+        dispatch(
+            code,
+            #[inline(always)]
+            || {
+                kernels::shade_derivatives(&sphere, rays, weight, owner, &work, lit, cover, out);
+            },
+        );
+        Some(0)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DIST: [f64; 5] = [-0.12, 0.08, 0.001, -0.0007, 0.01];
+
+    fn points(n: usize) -> (Vec<f64>, Vec<f64>) {
+        let x = (0..n).map(|i| (i as f64 * 0.37).sin() * 0.5).collect();
+        let y = (0..n).map(|i| (i as f64 * 0.91).cos() * 0.3).collect();
+        (x, y)
+    }
+
+    fn undistorted(code: u32, xd: &[f64], yd: &[f64]) -> (Vec<u64>, Vec<u64>) {
+        let (mut x, mut y) = (vec![9.0; xd.len()], vec![9.0; xd.len()]);
+        let (px, py, dist) = (x.as_mut_ptr(), y.as_mut_ptr(), DIST.as_ptr());
+        let status = unsafe {
+            flopshot_undistort(code, xd.len(), xd.as_ptr(), yd.as_ptr(), px, py, dist, 12)
+        };
+        assert_eq!(status, 0);
+        let bits = |v: Vec<f64>| v.into_iter().map(f64::to_bits).collect();
+        (bits(x), bits(y))
+    }
+
+    #[test]
+    fn undistort_is_the_inverse_and_has_the_same_bits_with_avx2() {
+        for n in [0, 1, 3, 511, 512, 513, 2000] {
+            let (xd, yd) = points(n);
+            let base = undistorted(CODE_BASELINE, &xd, &yd);
+            assert_eq!(base, undistorted(1, &xd, &yd));
+            let [k1, k2, p1, p2, k3] = DIST;
+            for i in 0..n {
+                let (x, y) = (f64::from_bits(base.0[i]), f64::from_bits(base.1[i]));
+                let r2 = x * x + y * y;
+                let radial = 1.0 + r2 * (k1 + r2 * (k2 + r2 * k3));
+                let back = x * radial + 2.0 * p1 * x * y + p2 * (r2 + 2.0 * x * x);
+                assert!((back - xd[i]).abs() < 1e-14);
+            }
+        }
+    }
+
+    #[test]
+    fn a_null_pointer_and_a_wrong_alignment_are_errors() {
+        let (x, y) = points(4);
+        let (mut u, mut v) = (vec![0.0; 4], vec![0.0; 4]);
+        let null = std::ptr::null::<f64>();
+        let odd = x.as_ptr().cast::<u8>().wrapping_add(1).cast::<f64>();
+        for bad in [null, odd] {
+            let (px, py, dist) = (u.as_mut_ptr(), v.as_mut_ptr(), DIST.as_ptr());
+            let status = unsafe { flopshot_undistort(1, 4, bad, y.as_ptr(), px, py, dist, 12) };
+            assert_eq!(status, ERROR_ARGUMENT);
+        }
+    }
+
+    /// A sphere on the axis with the light at the camera: the samples are rays near the axis.
+    fn shade(owner: &[i64], n_pixels: usize, code: u32) -> (i64, Vec<u64>) {
+        let n = owner.len();
+        let dist = 20.0;
+        let alpha = (1.0f64 / dist).asin();
+        let mut sphere = [0.0; SPHERE_VALUES];
+        (sphere[2], sphere[5], sphere[6]) = (dist, 1.0, dist);
+        (sphere[7], sphere[8], sphere[9]) = (1.0 / dist, alpha, 1.0);
+        (sphere[18], sphere[19]) = ((alpha + 1e-3).cos(), (alpha - 1e-3).cos());
+        (sphere[20], sphere[21], sphere[22]) = (500.0, 1000.0, 1000.0);
+        let angle = |i: usize| 0.06 * i as f64 / n as f64;
+        let x: Vec<f64> = (0..n).map(|i| angle(i).sin()).collect();
+        let z: Vec<f64> = (0..n).map(|i| angle(i).cos()).collect();
+        let y = vec![0.0; n];
+        let weight = vec![1.0; n];
+        let mut work = vec![0.0; WORK_ARRAYS * n];
+        let (mut lit, mut edge, mut on_edge) = (vec![0u32; n], vec![0.0; n], 0i64);
+        let mut cover = vec![0.0; n];
+        let (sp, xp, yp, zp) = (sphere.as_ptr(), x.as_ptr(), y.as_ptr(), z.as_ptr());
+        let found = unsafe {
+            let (lit, edge) = (lit.as_mut_ptr(), edge.as_mut_ptr());
+            flopshot_shade_find(
+                code,
+                sp,
+                n,
+                xp,
+                yp,
+                zp,
+                work.as_mut_ptr(),
+                lit,
+                edge,
+                &mut on_edge,
+            )
+        };
+        assert!(found > 0 && on_edge > 0 && (found as usize) < n);
+        let angles: Vec<f64> = edge[..on_edge as usize].iter().map(|v| v.acos()).collect();
+        let mut pixels = vec![0.0; n_pixels * (1 + DERIVATIVES)];
+        let (light, slopes) = pixels.split_at_mut(n_pixels);
+        let kept = unsafe {
+            flopshot_shade_light(
+                code,
+                sp,
+                n,
+                weight.as_ptr(),
+                owner.as_ptr(),
+                work.as_mut_ptr(),
+                found as usize,
+                lit.as_mut_ptr(),
+                cover.as_mut_ptr(),
+                angles.len(),
+                angles.as_ptr(),
+                n_pixels,
+                light.as_mut_ptr(),
+            )
+        };
+        if kept < 0 {
+            return (kept, Vec::new());
+        }
+        assert!(kept <= found);
+        let status = unsafe {
+            flopshot_shade_derivatives(
+                code,
+                sp,
+                n,
+                xp,
+                yp,
+                zp,
+                weight.as_ptr(),
+                owner.as_ptr(),
+                work.as_mut_ptr(),
+                kept as usize,
+                lit.as_ptr(),
+                cover.as_ptr(),
+                n_pixels,
+                slopes.as_mut_ptr(),
+            )
+        };
+        (status, pixels.into_iter().map(f64::to_bits).collect())
+    }
+
+    #[test]
+    fn the_light_has_the_same_bits_with_avx2() {
+        let owner: Vec<i64> = (0..3000).map(|i| i / 4).collect();
+        let (status, base) = shade(&owner, 750, CODE_BASELINE);
+        assert_eq!(status, 0);
+        assert!(f64::from_bits(base[0]) > 0.0);
+        assert_eq!((status, base), shade(&owner, 750, 1));
+    }
+
+    #[test]
+    fn a_pixel_out_of_the_image_is_an_error_and_not_a_write() {
+        for bad in [750, -1, i64::MAX] {
+            let mut owner: Vec<i64> = (0..3000).map(|i| i / 4).collect();
+            owner[5] = bad;
+            assert_eq!(shade(&owner, 750, 1).0, ERROR_PANIC);
+        }
+    }
+}

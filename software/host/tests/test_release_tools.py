@@ -15,7 +15,7 @@ from types import ModuleType
 
 import pytest
 
-from flopshot import __version__
+from flopshot import __version__, native
 
 TOOLS = Path(__file__).resolve().parents[1] / "tools"
 CHANGELOG = """# Changelog
@@ -131,7 +131,8 @@ def test_the_text_of_the_release() -> None:
     assert f"[the link]({blob}/software/docs/controller-link.md)" in text
     assert "[web](https://example.com)" in text
     assert "--require-hashes -r flopshot-0.1.0-requirements.txt" in text
-    assert "--no-deps flopshot-0.1.0-py3-none-any.whl" in text
+    assert "--no-deps flopshot-0.1.0-py3-none-win_amd64.whl" in text
+    assert "`flopshot-0.1.0-py3-none-any.whl`" in text
     assert "{" not in text
 
 
@@ -169,6 +170,17 @@ def test_the_commit_of_the_wheel_and_of_the_records(tmp_path: Path) -> None:
             smoke.check_commit(tmp_path, commits, good, True)
 
 
+def test_the_kernels_that_the_installed_app_uses() -> None:
+    assert native.FILE_NAME in smoke.LIBRARY_FILES
+    compiled = f"Python\n{smoke.KERNELS_LINE}compiled library {native.FILE_NAME}, AVX2\n"
+    numpy = f"{smoke.KERNELS_LINE}{native.load(Path('no-library')).text}"
+    smoke.check_kernels(compiled, "compiled")
+    smoke.check_kernels(numpy, "numpy")
+    for text, expected in ((compiled, "numpy"), (numpy, "compiled"), ("Python", "numpy")):
+        with pytest.raises(smoke.SmokeError):
+            smoke.check_kernels(text, expected)
+
+
 def test_a_missing_wheel_is_an_error(tmp_path: Path) -> None:
     args = argparse.Namespace(wheel=tmp_path / "a.whl", requirements=tmp_path / "r.txt")
     with pytest.raises(smoke.SmokeError):
@@ -198,7 +210,8 @@ def test_the_wheel_has_the_files_that_git_tracks(tmp_path: Path) -> None:
     files = smoke.tracked_files(SOURCE)
     assert "flopshot/__init__.py" in files
     commit = {f"flopshot/{smoke.COMMIT_FILE}"}
-    for good in (files, files | commit):
+    library = {f"flopshot/{smoke.LIBRARY_FILES[0]}"}
+    for good in (files, files | commit, files | commit | library):
         assert smoke.check_files(_wheel(tmp_path / "good.whl", good), SOURCE) == len(files)
     for names in NOT_LOADED:
         gone = {f"flopshot/{name}" for name in names}
