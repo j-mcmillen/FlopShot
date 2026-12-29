@@ -57,7 +57,7 @@ def test_the_badge_shows_each_link_state(
 ) -> None:
     rig.start()
     rig.emit(ogs(link))
-    badge = rig.window.status_row.opengolfsim_label
+    badge = rig.window.top_bar.opengolfsim_label
     assert badge.text() == text and colour in badge.styleSheet()
     lines = badge.toolTip().splitlines()
     if link is LinkState.OFF:
@@ -75,7 +75,7 @@ def test_the_texts_of_the_badge_are_short() -> None:
 def test_the_last_error_goes_when_the_connection_is_back(rig: UiRig) -> None:
     """The badge and the OpenGolfSim tab show the same last error."""
     rig.start()
-    badge = rig.window.status_row.opengolfsim_label
+    badge = rig.window.top_bar.opengolfsim_label
     device = {"device_status": "ready", "device_reason": "armed"}
     rig.emit(ogs(LinkState.DISCONNECTED, last_error="no answer", **device))
     assert "Last error: no answer" in badge.toolTip()
@@ -99,7 +99,7 @@ def test_the_tooltip_gives_the_device_status_the_error_and_the_played_session(ri
             played_held=True,
         )
     )
-    assert rig.window.status_row.opengolfsim_label.toolTip().splitlines()[2:] == [
+    assert rig.window.top_bar.opengolfsim_label.toolTip().splitlines()[2:] == [
         "At the next connect: busy (not armed)",
         "Last error: connection refused",
         "Played session: shots held back",
@@ -107,7 +107,7 @@ def test_the_tooltip_gives_the_device_status_the_error_and_the_played_session(ri
 
 
 def test_the_badge_is_off_without_a_status_and_without_a_session(rig: UiRig) -> None:
-    badge = rig.window.status_row.opengolfsim_label
+    badge = rig.window.top_bar.opengolfsim_label
     assert badge.text() == "OGS OFF" and style.NEUTRAL in badge.styleSheet()
     rig.start()
     assert badge.text() == "OGS OFF"
@@ -122,7 +122,7 @@ def test_the_badge_is_off_without_a_status_and_without_a_session(rig: UiRig) -> 
 
 def assert_the_badge_is_complete(rig: UiRig) -> None:
     window = rig.window
-    badge = window.status_row.opengolfsim_label
+    badge = window.top_bar.opengolfsim_label
     for link in LinkState:
         rig.emit(ogs(link))
         hint = assert_fits_the_screen(window)

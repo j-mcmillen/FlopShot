@@ -905,7 +905,7 @@ def test_the_take_back_status_shows_not_connected(rig: UiRig) -> None:
     tab = open_tab(rig)
     connect(rig)
     rig.emit(LinkStatus(5, False, False, RELEASED_TEXT, None, PORT, released=True))
-    badge = rig.window.status_row.controller_label
+    badge = rig.window.top_bar.controller_label
     assert tab.state.text() == "RELEASED"
     assert "Controller RELEASED (firmware update)" in badge.text()
     rig.emit(LinkStatus(6, False, False, TAKE_BACK_TEXT, None, PORT))

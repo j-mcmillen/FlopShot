@@ -32,7 +32,7 @@ def _start_unknown(t_ns: int, can_arm: bool = False) -> out.ArmState:
 def _end_maybe_armed(rig: UiRig, wall: list[float]) -> str:
     """Session 1: armed, the link is lost, the session ends: MAYBE ARMED (proof setup)."""
     rig.proxy._wall_clock = lambda: wall[0]
-    rig.window.status_row.wall_clock = lambda: wall[0]
+    rig.window.top_bar.wall_clock = lambda: wall[0]
     rig.start()
     now = rig.clock.value
     rig.emit(out.ArmState(now, True, "armed", "armed", now + 300 * S, None, True, ""))
@@ -41,7 +41,7 @@ def _end_maybe_armed(rig: UiRig, wall: list[float]) -> str:
     rig.proxy.wait_worker(5)
     rig.drain()
     rig.window.tick()
-    text = rig.window.status_row.arm_label.text()
+    text = rig.window.top_bar.arm_label.text()
     assert text.startswith("MAYBE ARMED until ")
     return text
 
@@ -53,7 +53,7 @@ def test_new_session_keeps_maybe_armed_until_the_start_stop_is_confirmed(tmp_pat
         after_end = _end_maybe_armed(rig, wall)
         wall[0] += 10.0
         rig.start("second")
-        label = rig.window.status_row.arm_label
+        label = rig.window.top_bar.arm_label
         assert label.text() == after_end  # no ArmState yet: the time of the last session
         rig.emit(_start_unknown(rig.clock.value))
         rig.window.tick()
@@ -80,7 +80,7 @@ def test_the_time_of_the_last_session_passes_while_the_start_is_not_confirmed(
         rig.emit(_start_unknown(rig.clock.value))
         wall[0] += 303.0  # the arm of the last session ended (300 s + 2 s)
         rig.window.tick()
-        assert rig.window.status_row.arm_label.text() == "MAYBE ARMED (stop not confirmed)"
+        assert rig.window.top_bar.arm_label.text() == "MAYBE ARMED (stop not confirmed)"
 
 
 def test_first_session_start_shows_maybe_armed_not_not_armed(tmp_path: Path) -> None:
@@ -89,7 +89,7 @@ def test_first_session_start_shows_maybe_armed_not_not_armed(tmp_path: Path) -> 
         rig.start()
         rig.emit(_start_unknown(rig.clock.value))
         rig.window.tick()
-        label = rig.window.status_row.arm_label
+        label = rig.window.top_bar.arm_label
         assert label.text() == "MAYBE ARMED (stop not confirmed)"
         assert style.ARMED in label.styleSheet()
         rig.emit(out.LinkStatus(rig.clock.value, False, False, "The controller is disconnected."))
