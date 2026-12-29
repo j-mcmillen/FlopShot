@@ -19,6 +19,7 @@ import socket
 import threading
 import time
 from abc import ABC, abstractmethod
+from typing import NamedTuple
 
 import serial
 
@@ -62,6 +63,17 @@ def parse_host_port(text: str) -> tuple[str, int]:
             f"[::1]:7878, got {text!r}"
         )
     return match.group(1) or match.group(2), int(match.group(3))
+
+
+class FalseReads(NamedTuple):
+    """The counts of the false read errors of pyserial (``_false_read_error``). An error that is
+    the loss of the link is not in the counts."""
+
+    #: The errors in sequence, with no good read after them. An open of the port does not set the
+    #: count to 0.
+    in_sequence: int
+    #: All the errors since the start of the app.
+    total: int
 
 
 class LineSplitter:
@@ -130,6 +142,11 @@ class Transport(ABC):
     @property
     def bytes_received(self) -> int:
         return self._splitter.bytes_received
+
+    def false_read_counts(self) -> FalseReads | None:
+        """The false read errors up to now (issues #538 and #545). None: this kind of link has no
+        such errors."""
+        return None
 
     def read_line(self, timeout: float) -> str | None:
         """The next non-empty line without its line end, or None after ``timeout`` seconds."""
@@ -219,6 +236,9 @@ class SerialTransport(Transport):
     @property
     def name(self) -> str:
         return self._port
+
+    def false_read_counts(self) -> FalseReads:
+        return FalseReads(self._false_reads, self.false_read_errors)
 
     @property
     def is_open(self) -> bool:
