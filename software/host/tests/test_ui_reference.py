@@ -1140,7 +1140,7 @@ def test_the_badge_and_send_again_tell_the_mode_and_the_send_states_stay(rig: Ui
     sent = RecordSend(1, RecordSendState.SENT, kind=SendKind.SENT, again=SendAgain.CONFIRM)
     rig.emit(ogs_status(sent, last_record=1))
     assert badge.text() == "OGS OK" and again.isEnabled()
-    send_label = window.verdict_bar.send_label
+    send_label = window.shot_header.send_label
     assert send_label.text().startswith("OpenGolfSim: sent")
     rig.emit(out.ModeChanged(2, "capture"), ogs_status(sent, on=False, last_record=1))
     assert badge.text() == "OGS OFF" and OUTPUT_OFF_TEXT in badge.toolTip()

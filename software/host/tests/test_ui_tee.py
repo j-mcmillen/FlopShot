@@ -359,20 +359,20 @@ def auto_labels(on: bool = True, source: str = tee.AUTO_SOURCE) -> Labels:
     return Labels(club="7i", ball="normal", player="Jordan", false_trigger=on, history=history)
 
 
-def test_the_verdict_bar_shows_the_tee_result_of_a_record(rig: UiRig) -> None:
+def test_the_header_shows_the_tee_result_of_a_record(rig: UiRig) -> None:
     rig.start()
     rig.emit(fake.completed(fake.make_shot_record(1, tee=fake.tee_result("gone"))))
-    bar = rig.window.verdict_bar
-    assert "Tee: ball gone" in bar.labels_label.text()
-    assert "10 frames checked" in bar.labels_label.toolTip()
+    bar = rig.window.shot_header
+    assert "Tee: ball gone" in bar.reports_label.text()
+    assert "10 frames checked" in bar.reports_label.toolTip()
     rig.emit(fake.completed(fake.make_shot_record(2, tee=fake.tee_result("still_there"))))
-    assert "Tee: BALL STILL THERE" in bar.labels_label.text()
+    assert "Tee: BALL STILL THERE" in bar.reports_label.text()
     rig.emit(fake.completed(fake.make_shot_record(3, tee=fake.tee_result("unknown"))))
-    assert "Tee: not known" in bar.labels_label.text()
+    assert "Tee: not known" in bar.reports_label.text()
     rig.emit(fake.completed(fake.make_shot_record(4, tee=fake.tee_result(None))))
-    assert "Tee: not checked" in bar.labels_label.text()
+    assert "Tee: not checked" in bar.reports_label.text()
     rig.emit(fake.completed(fake.make_shot_record(5)))
-    assert "Tee:" not in bar.labels_label.text()
+    assert "Tee:" not in bar.reports_label.text()
 
 
 def test_the_automatic_false_trigger_report_shows_as_automatic(rig: UiRig) -> None:
@@ -389,18 +389,18 @@ def test_the_automatic_false_trigger_report_shows_as_automatic(rig: UiRig) -> No
         extra={"tee": fake.tee_result("still_there")},
     )
     rig.emit(out.LabelsChanged(1, 7, labels, False, ""))
-    bar = rig.window.verdict_bar
-    assert "FALSE TRIGGER (auto)" in bar.labels_label.text()
-    assert "Tee: BALL STILL THERE" in bar.labels_label.text()
-    assert "Push F" in bar.labels_label.toolTip()
-    assert rig.window.history.button_texts()[0].endswith("FT auto")
+    bar = rig.window.shot_header
+    assert "FALSE TRIGGER (auto)" in bar.reports_label.text()
+    assert "Tee: BALL STILL THERE" in bar.reports_label.text()
+    assert "Push F" in bar.reports_label.toolTip()
+    assert rig.window.history.results()[0].endswith("FT auto")
     # The user removes it as now: key F (a toggle of the last record).
     rig.clear_sent()
     rig.window.on_button(Action.FALSE_TRIGGER)
     assert app.command_names() == ["UserActivity", "ToggleReport"]
     rig.emit(out.LabelsChanged(2, 7, auto_labels(False, "key"), False, ""))
-    assert "FALSE TRIGGER" not in bar.labels_label.text()
-    assert "FT" not in rig.window.history.button_texts()[0]
+    assert "FALSE TRIGGER" not in bar.reports_label.text()
+    assert "FT" not in rig.window.history.results()[0]
 
 
 def test_a_false_trigger_of_the_user_is_not_automatic() -> None:

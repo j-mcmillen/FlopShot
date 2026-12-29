@@ -274,7 +274,7 @@ def test_arm_shots_extensions_and_esc(e2e: EndToEnd) -> None:
     e2e.shot(2)
     e2e.wait(lambda: e2e.arm_lines().count("ready auto 300") == 2, what="second ready auto")
     shots = [s for s in e2e.window.history.summaries if s.kind == "shot"]
-    assert len(shots) == 2 and e2e.window.verdict_bar.verdict_text == "PASS"
+    assert len(shots) == 2 and e2e.window.capture_checks.verdict_text == "PASS"
     assert e2e.window.image_pair.views["a"].has_image
 
     before = len(e2e.arm_lines())
@@ -471,9 +471,10 @@ def test_missed_shot_key_dumps_and_adds_a_missed_record(e2e: EndToEnd) -> None:
     e2e.wait(lambda: any(s.kind == "missed" for s in e2e.window.history.summaries), 30.0, "missed")
     assert progress, "no DumpProgress before the record"
     (missed,) = [s for s in e2e.window.history.summaries if s.kind == "missed"]
-    assert e2e.window.history.button_texts()[0].startswith(missed.strip_text())
-    assert e2e.window.verdict_bar.verdict_text == "MISSED"
-    assert e2e.window.verdict_bar.dump_number is None
+    assert e2e.window.history.row_texts()[0][0] == f"#{missed.number:04d}"
+    assert e2e.window.history.results()[0] == missed.verdict_text
+    assert e2e.window.capture_checks.verdict_text == "MISSED"
+    assert e2e.window.shot_header.dump_number is None
     e2e.wait(lambda: any(line.startswith("dump") for line in e2e.sent()), what="dump")
     assert e2e.arm_lines() == []
 

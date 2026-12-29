@@ -20,6 +20,7 @@ from flopshot.storage.model import Labels
 from flopshot.ui import fake, style
 from flopshot.ui.fit import PriorityRow
 from flopshot.ui.history import NO_OUTCOME_REASON, RecordSummary
+from flopshot.ui.shot_history import FIRST_VALUE, row_result
 from flopshot.ui.status import OPENGOLFSIM_BADGES
 
 pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
@@ -189,24 +190,30 @@ def test_the_send_state_of_the_shown_record(
 ) -> None:
     rig.start()
     shots(rig, 1)
-    label = rig.window.verdict_bar.send_label
-    before = rig.window.history.button_texts()[0]
+    label = rig.window.shot_header.send_label
+    before = rig.window.history.results()[0]
     assert label.text() == "" and label.isHidden()
     rig.emit(ogs(sends=(send,)))
     assert label.text() == f"OpenGolfSim: {text}" and label.isVisible()
     assert colour in label.styleSheet()
-    assert rig.window.history.button_texts()[0] == before + (" no OGS" if mark else "")
-    button = rig.window.history._buttons[0]
-    assert f"OpenGolfSim: {text}" in button.toolTip()
-    # The colour shows the mark also when a narrow entry cuts its text.
-    assert (f" color: {style.WARNING};" in button.styleSheet()) == mark
+    assert rig.window.history.results()[0] == before + (
+        ", no OGS"
+        if mark
+        else f", {text}".replace("sent", "sent to OpenGolfSim", 1)
+        if send.sent
+        else ""
+    )
+    item = rig.window.history.item(0, FIRST_VALUE)
+    assert f"OpenGolfSim: {text}" in item.toolTip()
+    # The colour shows the mark also when a narrow column cuts its text.
+    assert (item.foreground().color().name() == style.WARNING) == mark
 
 
 def test_the_notes_are_in_the_tooltip(rig: UiRig) -> None:
     rig.start()
     shots(rig, 1)
     rig.emit(ogs(sends=(sent(1, notes=("direction not measured: sent as 0", "second")),)))
-    label = rig.window.verdict_bar.send_label
+    label = rig.window.shot_header.send_label
     assert label.text() == "OpenGolfSim: sent"
     assert label.toolTip().splitlines() == [
         "OpenGolfSim: sent",
@@ -219,9 +226,9 @@ def test_the_output_is_off_and_a_record_shows_nothing(rig: UiRig) -> None:
     rig.start()
     shots(rig, 1)
     rig.emit(ogs(LinkState.OFF))
-    assert rig.window.verdict_bar.send_label.isHidden()
-    assert "OGS" not in rig.window.history.button_texts()[0]
-    assert "OpenGolfSim" not in rig.window.history._buttons[0].toolTip()
+    assert rig.window.shot_header.send_label.isHidden()
+    assert "OGS" not in rig.window.history.results()[0]
+    assert "OpenGolfSim" not in rig.window.history.item(0, 0).toolTip()
 
 
 def test_a_late_update_goes_to_its_own_record(rig: UiRig) -> None:
@@ -229,11 +236,11 @@ def test_a_late_update_goes_to_its_own_record(rig: UiRig) -> None:
     shots(rig, 1)
     rig.emit(ogs(sends=(pending(1),)))
     shots(rig, 2)
-    label = rig.window.verdict_bar.send_label
+    label = rig.window.shot_header.send_label
     assert rig.window.shown_number == 2 and label.isHidden()  # not the state of record 1
     rig.emit(ogs(sends=(not_sent(1, "no answer"), sent(2))))
     assert label.text() == "OpenGolfSim: sent"
-    texts = rig.window.history.button_texts()
+    texts = rig.window.history.results()
     assert "no OGS" not in texts[0] and texts[1].endswith("no OGS")
     rig.window.history.click(1)
     assert label.text() == "OpenGolfSim: not sent: no answer"
@@ -252,18 +259,18 @@ def test_a_late_update_goes_to_its_own_record(rig: UiRig) -> None:
 def test_a_status_before_the_record_is_kept(rig: UiRig) -> None:
     rig.start()
     rig.emit(ogs(sends=(not_sent(1),)))
-    assert rig.window.history.button_texts() == []
+    assert rig.window.history.row_texts() == []
     shots(rig, 1)
-    assert rig.window.verdict_bar.send_label.text() == f"OpenGolfSim: not sent: {NO_SPIN}"
+    assert rig.window.shot_header.send_label.text() == f"OpenGolfSim: not sent: {NO_SPIN}"
 
 
 def test_a_missed_shot_record_gets_no_mark() -> None:
     summary = RecordSummary(1, "missed", None, "ok", (), None, "", None, None, None)
-    assert summary.strip_text() == "#0001 MISSED"
+    assert row_result(summary, None).text == "MISSED"
     with_send = RecordSummary(
         1, "missed", None, "ok", (), None, "", None, None, None, send=not_sent(1)
     )
-    assert with_send.strip_text() == "#0001 MISSED"
+    assert row_result(with_send, None).text == "MISSED"
 
 
 def test_the_session_end_and_a_new_session(rig: UiRig) -> None:
@@ -282,14 +289,14 @@ def test_the_session_end_and_a_new_session(rig: UiRig) -> None:
     rig.proxy.end_session()
     rig.proxy.wait_worker(5.0)
     rig.drain()
-    label = rig.window.verdict_bar.send_label
+    label = rig.window.shot_header.send_label
     assert label.text() == f"OpenGolfSim: not sent: {NO_OUTCOME_REASON}"
     rig.window.history.click(1)
     assert label.text() == "OpenGolfSim: sent"
     rig.start("second")
     assert label.text() == "" and label.isHidden()
     shots(rig, 1)  # the same record number in the new session
-    assert label.isHidden() and "OGS" not in rig.window.history.button_texts()[0]
+    assert label.isHidden() and "OGS" not in rig.window.history.results()[0]
 
 
 def test_a_long_reason_does_not_make_the_window_wider(rig: UiRig) -> None:
@@ -297,7 +304,7 @@ def test_a_long_reason_does_not_make_the_window_wider(rig: UiRig) -> None:
     long = "a long reason of the output " * 10
     rig.emit(ogs(LinkState.DISCONNECTED, sends=tuple(not_sent(n, long) for n in range(3, 13))))
     assert_fits_the_screen(rig.window)
-    label = rig.window.verdict_bar.send_label
+    label = rig.window.shot_header.send_label
     assert label.isVisible() and label.is_elided()
     assert label.shown_text().startswith("OpenGolfSim")
     assert long in label.tooltip_text()
@@ -314,29 +321,21 @@ def test_a_long_reason_does_not_hide_the_reports(rig: UiRig, activity: str) -> N
     window = rig.window
     window.resize(SCREEN_WIDTH, window.height())
     shots(rig, 1)
-    bar = window.verdict_bar
+    bar = window.shot_header
     rig.emit(ogs(LinkState.DISCONNECTED, sends=(not_sent(1, "a long reason of the output " * 10),)))
     rig.emit(
         out.LabelsChanged(3, 1, Labels(club="7i", ball="normal", false_trigger=True), False, "")
     )
     bar.set_activity(activity)
     process_events()
-    labels = bar.labels_label
-    row = next(r for r in bar.findChildren(PriorityRow) if r.indexOf(labels) >= 0)
-    others = [bar.send_label, bar.activity_label]
-    assert row.count() == 3 and all(label.isVisible() for label in (labels, *others))
-    # The width for the labels does not come from their geometry: a wrong priority must fail.
-    least = sum(label.minimumSizeHint().width() for label in others)
-    room = row.geometry().width() - 2 * row.spacing() - least
-    assert "FALSE TRIGGER" in labels.text()
-    if labels.sizeHint().width() <= room:
-        assert "FALSE TRIGGER" in labels.shown_text()
-        assert not labels.is_elided()
-    else:
-        assert font_boxes()[0], "the labels must fit the line with a normal font"
-        assert bar.send_label.width() == bar.send_label.minimumSizeHint().width()
-        assert labels.width() == room
-        assert labels.is_elided() and labels.text() in labels.tooltip_text()
+    # The reports are in the first line, the send state is in the second line.
+    reports = bar.reports_label
+    first, second = bar.findChildren(PriorityRow)
+    assert first.indexOf(reports) >= 0 and second.indexOf(bar.send_label) >= 0
+    assert reports.isVisible() and reports.shown_text() == reports.text() == "FALSE TRIGGER"
+    assert bar.title_label.shown_text() == "Shot #0001"
+    if activity and not font_boxes()[0]:
+        assert bar.activity_label.shown_text() == activity
     assert bar.send_label.isVisible() and bar.send_label.is_elided()
     assert bar.send_label.shown_text().startswith("OpenGolfSim")
     assert "a long reason" in bar.send_label.tooltip_text()

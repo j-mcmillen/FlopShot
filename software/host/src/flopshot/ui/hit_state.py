@@ -69,7 +69,7 @@ from flopshot.core.health import FAILED_ACTION, PART_TEXTS
 from flopshot.dataset.shotdata import MEASURED, ShotData, ShotValue
 from flopshot.ui import style
 from flopshot.ui.fault_window import POWER_OFF_TEXT
-from flopshot.ui.shot_data_row import LIVE_OFF_TEXT, MISSED_TEXT
+from flopshot.ui.shot_entry import LIVE_OFF_TEXT, MISSED_TEXT
 from flopshot.ui.status import calibration_text, can_be_armed, is_unconfirmed, seconds_left
 from flopshot.ui.tee_status import (
     DARK_TEXT,

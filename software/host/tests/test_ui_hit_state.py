@@ -16,7 +16,7 @@ from flopshot.ui import fake, style
 from flopshot.ui import hit_state as hs
 from flopshot.ui import tee_status as ts
 from flopshot.ui.hit_state import HitInputs, HitKind, LastResult, ShotInWork, hit_state
-from flopshot.ui.shot_data_row import LIVE_OFF_TEXT
+from flopshot.ui.shot_entry import LIVE_OFF_TEXT
 from flopshot.ui.status import calibration_text
 
 S = 1_000_000_000

@@ -23,7 +23,14 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QTimer, QUrl
-from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QDesktopServices, QKeyEvent
+from PySide6.QtGui import (
+    QAction,
+    QActionGroup,
+    QCloseEvent,
+    QDesktopServices,
+    QKeyEvent,
+    QResizeEvent,
+)
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QApplication,
@@ -69,7 +76,7 @@ from flopshot.ui.calibration_warning import CalibrationWarningBar, calibration_w
 from flopshot.ui.fault_window import FaultWindow
 from flopshot.ui.firmware_panel import FirmwareUpdateControl
 from flopshot.ui.fit import ElidedButton
-from flopshot.ui.history import NO_OUTCOME_REASON, HistoryStrip, RecordSummary
+from flopshot.ui.history import NO_OUTCOME_REASON, RecordSummary
 from flopshot.ui.hit_state import (
     AFTER_FAULT_TEXT,
     AFTER_POWER_OFF_TEXT,
@@ -82,9 +89,10 @@ from flopshot.ui.hit_state import (
 )
 from flopshot.ui.keys import Action, ActionMapper, KeyAction, action_for_key
 from flopshot.ui.labels_bar import LabelsBar
-from flopshot.ui.last_shot import ChecksList, ImagePair, VerdictBar
+from flopshot.ui.last_shot import ChecksList, ImagePair
 from flopshot.ui.messages import MessagePanel
 from flopshot.ui.opengolfsim_panel import OpenGolfSimControl
+from flopshot.ui.play_screen import CaptureChecks, ShotColumn
 from flopshot.ui.preferences import Preferences
 from flopshot.ui.problem_report import CLOSE_TEXT, ReportSources, open_problem_report, saving_report
 from flopshot.ui.profile_window import ProfileControl
@@ -92,14 +100,15 @@ from flopshot.ui.radar_plot import RadarPlot
 from flopshot.ui.reference_panel import NOTHING_TYPED_TEXT, ReferencePanel
 from flopshot.ui.reference_settings import ReferenceSettingsDialog
 from flopshot.ui.session_dialog import SessionDialog
-from flopshot.ui.shot_data_row import (
+from flopshot.ui.shot_entry import (
+    EARLIER_TEXT,
     LIVE_OFF_TEXT,
     MISSED_TEXT,
     NOT_WRITTEN_TEXT,
     PENDING,
     SESSION_ENDED_TEXT,
     ShotDataEntry,
-    ShotDataRow,
+    calibration_reasons,
     entry_of_event,
     no_data_entry,
 )
@@ -113,16 +122,15 @@ log = logging.getLogger(__name__)
 #: Records kept in memory with their images and radar data (the history keeps 10 summaries).
 RECORDS_IN_MEMORY = 3
 COUNTDOWN_INTERVAL_MS = 250
-#: The lowest minimum height of the radar plot while the calibration warning shows (px).
-RADAR_LOWEST = 30
 #: The size of the window before it is maximised. The window also fits a 1366 x 768 screen.
 DEFAULT_SIZE = (1500, 1000)
 #: The space between the rows: the window fits a 1366 x 768 screen (design 10.1).
 ROW_SPACING_PX = 3
+#: The width of the left column (shot data and history), in parts of 100, and the space between
+#: the two columns.
+LEFT_PART, COLUMN_SPACING_PX = 58, 8
 
 NO_SESSION_TEXT = "No session. Start a session first (menu Session)."
-#: The shot data row for a record of the earlier part of a continued session (issue #428).
-EARLIER_TEXT = "before the continue: refer to the shot browser"
 END_TEXT = "End the session? The app sends stop to the controller."
 ENDING_TEXT = "The session ends: only Esc (Stop) operates now."
 
@@ -280,6 +288,10 @@ class MainWindow(QMainWindow):
             height = min(height, area.height())
         self.resize(width, height)
 
+    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 (Qt name)
+        super().resizeEvent(event)
+        self.messages.window_height_changed(self.height())
+
     def _build(self) -> None:
         central = QWidget()
         central.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -290,38 +302,42 @@ class MainWindow(QMainWindow):
         self.top_bar = TopBar()
         self.session_row = SessionRow()
         self.calibration_warning_bar = CalibrationWarningBar()
-        self.verdict_bar = VerdictBar()
-        self.shot_data_row = ShotDataRow()
+        #: The left column: the header, the shot data panel and the history table.
+        self.shot_column = ShotColumn()
+        self.shot_header = self.shot_column.header
+        self.shot_panel = self.shot_column.panel
+        self.history = self.shot_column.history
         self.labels_bar = LabelsBar()
         self.labels_bar.set_lists(self.prefs.clubs, self.prefs.players)
         self.reference_panel = ReferencePanel()
         self.reference_panel.hide()  # until key D (or auto_open) opens it
         self.image_pair = ImagePair()
         self.checks_list = ChecksList()
+        self.capture_checks = CaptureChecks(self.checks_list)
         self.radar_plot = RadarPlot()
-        self.radar_min_height = self.radar_plot.minimumHeight()
-        self.history = HistoryStrip()
         self.messages = MessagePanel()
-        top = QSplitter(Qt.Orientation.Horizontal)
-        top.addWidget(self.image_pair)
-        top.addWidget(self.checks_list)
-        top.setStretchFactor(0, 3)
-        top.setStretchFactor(1, 1)
-        top.setSizes([1000, 420])
-        middle = QSplitter(Qt.Orientation.Vertical)
-        middle.addWidget(top)
-        middle.addWidget(self.radar_plot)
-        middle.setStretchFactor(0, 3)
-        middle.setStretchFactor(1, 2)
+        # The right column: the images, the capture checks and the radar plot. The user can move
+        # the borders between them.
+        self.right_column = QSplitter(Qt.Orientation.Vertical)
+        for widget, stretch in (
+            (self.image_pair, 38),
+            (self.capture_checks, 22),
+            (self.radar_plot, 40),
+        ):
+            self.right_column.addWidget(widget)
+            self.right_column.setStretchFactor(self.right_column.count() - 1, stretch)
+        self.right_column.setSizes([380, 220, 400])
+        self.right_column.setChildrenCollapsible(False)
+        columns = QHBoxLayout()
+        columns.setSpacing(COLUMN_SPACING_PX)
+        columns.addWidget(self.shot_column, LEFT_PART)
+        columns.addWidget(self.right_column, 100 - LEFT_PART)
         layout.addWidget(self.top_bar)
         layout.addWidget(self.session_row)
         layout.addWidget(self.calibration_warning_bar)
-        layout.addWidget(self.verdict_bar)
-        layout.addWidget(self.shot_data_row)
+        layout.addLayout(columns, 1)
         layout.addWidget(self.labels_bar)
         layout.addWidget(self.reference_panel)
-        layout.addWidget(middle, 1)
-        layout.addWidget(self.history)
         layout.addLayout(self._build_buttons())
         layout.addWidget(self.messages)
 
@@ -440,7 +456,7 @@ class MainWindow(QMainWindow):
         ev.camera_status.connect(self.on_camera_status)
         ev.record_completed.connect(self.on_record_completed)
         ev.record_written.connect(self.on_record_written)
-        ev.dump_progress.connect(self.verdict_bar.show_dump)
+        ev.dump_progress.connect(self.shot_header.show_dump)
         ev.labels_changed.connect(self.on_labels_changed)
         ev.current_values.connect(self.on_current_values)
         ev.disk_status.connect(self.top_bar.set_disk)
@@ -1125,9 +1141,10 @@ class MainWindow(QMainWindow):
         self.checks_of.clear()
         self.shown_number = None
         self.shot_data.clear()
-        self.shot_data_row.clear()
-        self.history.clear()
-        self.verdict_bar.clear()
+        self.shot_panel.clear()
+        self.history.clear_records()
+        self.shot_header.clear()
+        self.capture_checks.show_verdict(None)
         self.image_pair.show_text("no image")
         self.checks_list.show_checks(None, "No record yet")
         self.radar_plot.clear_plot("No record yet")
@@ -1146,12 +1163,13 @@ class MainWindow(QMainWindow):
         """The last records of the earlier part go into the history (summaries only)."""
         for record in event.records:
             try:
-                self.history.add(RecordSummary.from_record(record))
+                summary = RecordSummary.from_record(record)
             except Exception:  # a record of the disk with strange values: the session continues
                 log.exception("history of record %s", getattr(record, "number", None))
                 continue
             text = MISSED_TEXT if record.kind == "missed" else EARLIER_TEXT
             self.shot_data[record.number] = no_data_entry(text)
+            self.history.add(summary, self.shot_data[record.number])
         self.messages.add("info", "app", event.text)
 
     def on_app_ended(self, event: Any) -> None:
@@ -1166,7 +1184,8 @@ class MainWindow(QMainWindow):
         self.top_bar.clear(self.proxy.maybe_armed_until_s)
         self.shot_in_work = self.last_result = None
         self.update_hit_state()
-        self.verdict_bar.clear_dump()
+        self.shot_header.clear_dump()
+        self.shot_header.set_activity("")
         self.hide_reference_panel()
         # All the events of the session came before this one: a record that still waits for
         # its analysis gets no result.
@@ -1294,14 +1313,8 @@ class MainWindow(QMainWindow):
                 self.opengolfsim.settings.allow_estimated,
             )
         )
-        # The minimum height of the window has no free space for the bar on a 1366 x 768
-        # screen: the radar plot can be lower by the height of the bar while the bar shows.
-        # On a larger screen the minimum of the plot has no effect.
-        bar = self.calibration_warning_bar
-        used = 0
-        if bar.warning is not None:
-            used = bar.minimumSizeHint().height() + self.centralWidget().layout().spacing()
-        self.radar_plot.setMinimumHeight(max(RADAR_LOWEST, self.radar_min_height - used))
+        # The tile CARRY has the same condition: the output is on.
+        self.shot_panel.set_carry(self.opengolfsim_on)
 
     def clear_calibration_warning(self) -> None:
         """The session is gone. Not at ``AppStarted``: the core can give the first states of
@@ -1343,6 +1356,7 @@ class MainWindow(QMainWindow):
             )
         )
         self.update_reason()
+        self._show_shot_in_work()
 
     def update_reason(self) -> None:
         """The session row does not repeat "Cannot arm: ..." when the banner shows all of the
@@ -1432,7 +1446,7 @@ class MainWindow(QMainWindow):
         self.update_hit_state()
 
     def on_shot_started(self, event: Any) -> None:
-        self.verdict_bar.set_activity(f"Shot #{event.number:04d}: receiving the data")
+        self.shot_header.set_activity(f"Shot #{event.number:04d}: receiving the data")
         self.record_seen(event.number)
         self.shot_in_work = ShotInWork(event.number, self.proxy.now_ns())
         self.last_result = None
@@ -1463,12 +1477,13 @@ class MainWindow(QMainWindow):
         else:
             entry = PENDING
         self.shot_data[event.number] = entry
+        self.history.set_entry(event.number, entry)
         in_history = {s.number for s in self.history.summaries}
         for old in [n for n in self.shot_data if n not in in_history]:
             del self.shot_data[old]
-        if event.kind == "missed" and self.verdict_bar.dump_number == event.number:
-            self.verdict_bar.clear_dump()
-        self.verdict_bar.set_activity("")
+        if event.kind == "missed" and self.shot_header.dump_number == event.number:
+            self.shot_header.clear_dump()
+        self.shot_header.set_activity("")
         self.show_record(event.number)
         self.record_seen(event.number)
         self.auto_open_reference(event.number)
@@ -1486,8 +1501,11 @@ class MainWindow(QMainWindow):
         self.shown_number = number
         record = self.records.get(number)
         last = self.history.summaries[0].number if self.history.summaries else None
-        self.verdict_bar.show_summary(summary, in_memory=record is not None, last_number=last)
-        self.shot_data_row.show_entry(number, self.shot_data.get(number, no_data_entry("")))
+        self.shot_header.show_summary(summary, in_memory=record is not None, last_number=last)
+        self.capture_checks.show_verdict(summary)
+        self.history.set_shown(number)
+        self._show_entry(number)
+        self._show_shot_in_work()
         if record is None:
             self.image_pair.show_text("the record is not in memory")
             failed = [
@@ -1507,10 +1525,26 @@ class MainWindow(QMainWindow):
             self.checks_list.show_checks(self.checks_of.get(number))
         self.radar_plot.show_record(record)
 
+    def _show_entry(self, number: int) -> None:
+        """The shot data of the shown record in the panel and in the header."""
+        entry = self.shot_data.get(number, no_data_entry(""))
+        summary = self.history.summary(number)
+        self.shot_panel.show_entry(number, entry, None if summary is None else summary.ball)
+        self.shot_header.show_entry(entry)
+
+    def _show_shot_in_work(self) -> None:
+        """While a newer shot is in work, the values of the shown record are dim, and the header
+        tells "Last shot": nobody must read them as the values of the new shot."""
+        shot, shown = self.shot_in_work, self.shown_number
+        newer = shot is not None and shown is not None and shot.number > shown
+        self.shot_header.set_shot_in_work(shot.number if newer and shot is not None else None)
+        self.shot_panel.set_dimmed(newer)
+
     def on_labels_changed(self, event: Any) -> None:
         summary = self.history.update_labels(event.number, event.labels, bool(event.queued))
         if summary is not None and self.shown_number == event.number:
-            self.verdict_bar.show_labels(summary)
+            self.shot_header.show_labels(summary)
+            self._show_entry(event.number)  # the ball type can tell why the spin axis is missing
         if event.text:
             self.messages.add("info", "labels", event.text)
 
@@ -1527,7 +1561,7 @@ class MainWindow(QMainWindow):
             # The writer has the record on the disk: the queued label changes follow it.
             summary = self.history.set_pending(event.number, False)
             if summary is not None and self.shown_number == event.number:
-                self.verdict_bar.show_labels(summary)
+                self.shot_header.show_labels(summary)
 
     def on_analysis_written(self, event: Any) -> None:
         """The live analysis of a record is done, or the record gets no result (issue #91).
@@ -1535,7 +1569,11 @@ class MainWindow(QMainWindow):
         history. It can come after the next record, and during the end of the session."""
         if self.history.summary(event.number) is None:
             return  # the record left the history
-        self.set_shot_data(event.number, entry_of_event(event))
+        # The core gives the calibration state of this result before the result.
+        entry = calibration_reasons(
+            entry_of_event(event), self.live_calibration, event.calibration_id
+        )
+        self.set_shot_data(event.number, entry)
 
     def on_opengolfsim_status(self, status: Any) -> None:
         """The state of the OpenGolfSim output: the badge and the send state of each record
@@ -1562,12 +1600,13 @@ class MainWindow(QMainWindow):
     def set_send(self, send: RecordSend) -> None:
         summary = self.history.set_send(send.record, send)
         if summary is not None and self.shown_number == send.record:
-            self.verdict_bar.show_send(summary)
+            self.shot_header.show_send(summary)
 
     def set_shot_data(self, number: int, entry: ShotDataEntry) -> None:
         self.shot_data[number] = entry
+        self.history.set_entry(number, entry)
         if self.shown_number == number:
-            self.shot_data_row.show_entry(number, entry)
+            self._show_entry(number)
         shot = self.shot_in_work
         if shot is not None and shot.number == number and not entry.pending:
             self.show_result(number, entry)

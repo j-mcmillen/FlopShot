@@ -1,8 +1,5 @@
-"""The summaries of the records and the history strip (design 10.1: the last 10 records).
-
-A click on an entry asks the main window to show that record. The main window keeps only
-the newest records in memory (with images and radar data); for an older record it shows the
-summary.
+"""The summaries of the records of the history (design 10.1: the last 10 records), and the texts
+of their send state. The history table (``ui/shot_history.py``) shows them.
 """
 
 from __future__ import annotations
@@ -12,17 +9,13 @@ from datetime import datetime
 from types import SimpleNamespace
 from typing import Any
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QWidget
-
 from flopshot.output.sendstate import RecordSend, RecordSendState
 from flopshot.ui import style
-from flopshot.ui.fit import ElidedButton
 from flopshot.ui.tee_settings import false_trigger_is_auto, tee_detail, tee_of, tee_text
 
 HISTORY_LENGTH = 10
 
-#: The mark of a record that did not go to OpenGolfSim, in the history strip (issue #425).
+#: The mark of a record that did not go to OpenGolfSim, in the history table (issue #425).
 NOT_SENT_MARK = "no OGS"
 #: The reason for a record with no outcome of its send when the session ended.
 NO_OUTCOME_REASON = "no outcome before the end of the session"
@@ -174,113 +167,3 @@ class RecordSummary:
         if self.send is None or self.kind == "missed" or self.send.earlier:
             return False
         return self.send.state is RecordSendState.NOT_SENT
-
-    def strip_text(self) -> str:
-        """``#0042 PASS 7i``, ``#0041 FAIL no frame_b``, ``#0040 MISSED``."""
-        parts = [f"#{self.number:04d}", self.verdict_text]
-        if self.kind == "shot" and self.verdict != "pass" and self.failed:
-            parts.append(failed_check_text(self.failed[0]))
-        elif self.club:
-            parts.append(self.club)
-        if self.false_trigger:
-            parts.append("FT auto" if self.false_trigger_auto else "FT")
-        if self.bad_capture:
-            parts.append("BAD")
-        if self.not_sent:
-            parts.append(NOT_SENT_MARK)
-        return " ".join(parts)
-
-
-class HistoryStrip(QFrame):
-    """The last 10 records, the newest first. ``selected`` gives the record number."""
-
-    selected = Signal(int)
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.summaries: list[RecordSummary] = []  # newest first
-        self._layout = QHBoxLayout(self)
-        self._layout.setContentsMargins(4, 2, 4, 2)
-        self._buttons: list[ElidedButton] = []
-        self._empty = QLabel("No records yet")
-        self._empty.setStyleSheet(f"color: {style.MUTED};")
-        self._layout.addWidget(self._empty)
-        self._layout.addStretch(1)
-
-    def add(self, summary: RecordSummary) -> None:
-        self.summaries = [s for s in self.summaries if s.number != summary.number]
-        self.summaries.insert(0, summary)
-        del self.summaries[HISTORY_LENGTH:]
-        self._rebuild()
-
-    def update_labels(self, number: int, labels: Any, pending: bool) -> RecordSummary | None:
-        for index, summary in enumerate(self.summaries):
-            if summary.number == number:
-                self.summaries[index] = summary.with_labels(labels, pending)
-                self._rebuild()
-                return self.summaries[index]
-        return None
-
-    def set_send(self, number: int, send: RecordSend) -> RecordSummary | None:
-        """The send state of a record (issue #425). Returns the new summary, or None when the
-        record is not in the history or its state did not change."""
-        for index, summary in enumerate(self.summaries):
-            if summary.number == number and summary.send != send:
-                self.summaries[index] = replace(summary, send=send)
-                self._rebuild()
-                return self.summaries[index]
-        return None
-
-    def set_pending(self, number: int, pending: bool) -> RecordSummary | None:
-        for index, summary in enumerate(self.summaries):
-            if summary.number == number:
-                self.summaries[index] = replace(summary, pending=pending)
-                self._rebuild()
-                return self.summaries[index]
-        return None
-
-    def summary(self, number: int) -> RecordSummary | None:
-        return next((s for s in self.summaries if s.number == number), None)
-
-    def clear(self) -> None:
-        self.summaries = []
-        self._rebuild()
-
-    def button_texts(self) -> list[str]:
-        return [b.text() for b in self._buttons]
-
-    def click(self, index: int) -> None:
-        """For tests: a click on an entry (0 = newest)."""
-        self._buttons[index].click()
-
-    def _rebuild(self) -> None:
-        for button in self._buttons:
-            self._layout.removeWidget(button)
-            button.hide()
-            button.deleteLater()
-        self._buttons = []
-        self._empty.setVisible(not self.summaries)
-        for index, summary in enumerate(self.summaries):
-            # Ten records fit a narrow window: a narrow entry shows the start of its text (the
-            # tooltip gives the record, the colour gives the verdict).
-            button = ElidedButton(summary.strip_text() + (" *" if summary.pending else ""))
-            button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            # Orange letters: not sent to OpenGolfSim (a narrow entry cuts the mark).
-            letters = f" color: {style.WARNING};" if summary.not_sent else ""
-            button.setStyleSheet(
-                f"QPushButton {{ border-left: 6px solid {summary.colour}; padding: 4px 8px; "
-                f"text-align: left;{letters} }}"
-            )
-            tip = f"Record {summary.number}: {summary.verdict_text} {summary.time_text}"
-            if summary.failed:
-                tip += "\nFailed: " + ", ".join(summary.failed)
-            if summary.tee_text:
-                tip += f"\n{summary.tee_text}"
-            if summary.false_trigger_auto:
-                tip += "\nFalse trigger: reported by the app (ball still on the tee)"
-            if summary.send is not None:
-                tip += f"\n{send_detail(summary.send)}"
-            button.setToolTip(tip)
-            button.clicked.connect(lambda _=False, n=summary.number: self.selected.emit(n))
-            self._layout.insertWidget(index, button)
-            self._buttons.append(button)
