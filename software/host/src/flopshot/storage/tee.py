@@ -64,32 +64,6 @@ DELAY_SEARCH_SESSIONS = 20
 IMAGE_SIDE_MAX = 20000
 
 
-def zones_for_record(
-    tee: Mapping[str, Any], camera_settings: Mapping[str, Mapping[str, Any] | None]
-) -> dict[str, Any]:
-    """The zones (as in the file) of ``settings.tee_watch`` that fit the images of one record.
-
-    session.json has one zone for each camera, but the rotation of a camera can change in the
-    session (issue #556). ``camera_settings``: ``ShotRecord.camera_settings``. A zone that was
-    saved with another rotation than that of the record is at the wrong place: it is left out. If
-    one of the two rotations is not known, the zone stays."""
-    zones, rotations = tee.get("zones"), tee.get("rotations")
-    if not isinstance(zones, Mapping):
-        return {}
-    out: dict[str, Any] = {}
-    for camera in CAMERAS:
-        if camera not in zones:
-            continue
-        saved = checked_rotation(rotations.get(camera)) if isinstance(rotations, Mapping) else None
-        settings = camera_settings.get(camera)
-        of_record = (
-            checked_rotation(settings.get("rotation")) if isinstance(settings, Mapping) else None
-        )
-        if saved is None or of_record is None or saved == of_record:
-            out[camera] = zones[camera]
-    return out
-
-
 def tee_settings_to_json(enabled: bool, config: TeeWatchConfig) -> dict[str, Any]:
     zones = {
         camera: {"cx": float(z.cx), "cy": float(z.cy), "r": float(z.r)}

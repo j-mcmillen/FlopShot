@@ -28,7 +28,7 @@ from flopshot.core import rotation as rot
 from flopshot.core.app import CameraSetup, SessionParams
 from flopshot.runner.simulate import SimSetup
 from flopshot.storage.reader import read_session_info
-from flopshot.storage.tee import zones_for_record
+from flopshot.storage.tee_zones import zones_for_record
 from flopshot.teewatch.types import TeeWatchConfig, TeeZone
 
 ZONES = {"a": TeeZone(40.0, 30.0, 10.0), "b": TeeZone(50.0, 30.0, 10.0)}

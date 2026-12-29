@@ -47,7 +47,7 @@ from flopshot.benchmark.targets import CENTRE_SIGMA_FLOOR_PX, SHOT_KEYS
 from flopshot.storage.fields import FLASH_KEY
 from flopshot.storage.model import Labels, ShotRecord
 from flopshot.storage.reader import SessionData
-from flopshot.storage.tee import zones_for_record
+from flopshot.storage.tee_zones import zones_for_record
 
 CAMERAS = ("a", "b")
 STATUSES = ("measured", "estimated", "none")

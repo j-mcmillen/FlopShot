@@ -136,7 +136,7 @@ from flopshot.analysis.types import (
 )
 from flopshot.storage.model import Labels, ShotRecord
 from flopshot.storage.reader import SessionData
-from flopshot.storage.tee import zones_for_record
+from flopshot.storage.tee_zones import zones_for_record
 
 log = logging.getLogger(__name__)
 
