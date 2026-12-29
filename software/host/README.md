@@ -19,6 +19,35 @@ The program on the capture computer. It records the shots of FlopShot and shows 
 3. Do the command `uv sync`. uv installs Python 3.13 and the packages of `uv.lock` in the folder `.venv`.
 4. Optional: the VLM labeller (vision plan, Vision 10) with the Claude API or the Gemini API needs the SDKs. Do the command `uv sync --extra vlm`. The command line backends (Claude Code, Gemini CLI) need no package, but the tool must be installed and logged in. Put an API key only in an environment variable (`ANTHROPIC_API_KEY`, `GEMINI_API_KEY` or `GOOGLE_API_KEY`), never in a file of the app.
 
+5. Optional: build the compiled kernels, see the next section. Without them the app does the same with more processor time.
+
+### The compiled kernels
+
+Two parts of the ball detector use most of the processor time of the analysis: the removal of the lens distortion, and the light on a sphere. The folder `native` has these two parts in Rust. The results have the same bits as the results of the NumPy code of the app, thus the library changes only the time ([vision design](../docs/vision-design.md), section 7.3, "The compiled kernels").
+
+- **A release for Windows** (`...-win_amd64.whl`) contains the library. There is nothing to do.
+- **The source code** (`uv sync`) has no library. To build it, install [Rust](https://rustup.rs) (on Windows also the C++ build tools that its installer asks for), stop the app, and do this command in this folder. Do it again after each change of the folder `native`:
+
+      uv run python native/build_library.py
+
+  The command writes the library to `src/flopshot` and its other files to `native/target`. Git ignores the two. To remove the library, delete `src/flopshot/_flopshot_native.dll` (Linux: `.so`).
+- **Without the library**, or if its version does not agree with the app, the app uses NumPy.
+
+`flopshot --env` shows which one is active, and each start of the analysis writes it to the log file. The environment variable `FLOPSHOT_NATIVE=0` makes the app use NumPy.
+
+`uv build` builds the library if cargo is there. The wheel is then only for the system of the build (for example `py3-none-win_amd64`). The environment variable `FLOPSHOT_BUILD_NATIVE` changes this: `off` makes the wheel for each system (`py3-none-any`) without the library, and `require` makes a build without the library fail. The default is `auto`.
+
+For a change of the kernels: the NumPy code is the reference. Change the two together. Increase `ABI` in `native/src/lib.rs` and in `src/flopshot/native.py`, and run:
+
+    uv run python native/build_library.py
+    uv run pytest tests/test_native.py
+    cd native
+    cargo test --release
+    cargo clippy --all-targets -- -D warnings
+    cargo fmt --check
+
+`tests/test_native.py` compares the library with the NumPy code bit for bit. Without the library these tests are skipped; with `FLOPSHOT_TEST_NATIVE=require` they fail. The workflow "Capture app checks" builds the library on Windows and runs them, after the other light tests, which use NumPy.
+
 ### Install from a release
 
 A release has the built app for a computer without the source code. The steps above are for the work on the code. **No release exists yet.**
@@ -27,16 +56,17 @@ A release on [the page "Releases"](https://github.com/j-mcmillen/flopshot/releas
 
 | File | Contents |
 | --- | --- |
-| `flopshot-<version>-py3-none-any.whl` | The app (the wheel) |
+| `flopshot-<version>-py3-none-win_amd64.whl` | The app (the wheel) for Windows on an x64 processor, with the compiled kernels |
+| `flopshot-<version>-py3-none-any.whl` | The app for each other system, without the compiled kernels. The results are the same. |
 | `flopshot-<version>-requirements.txt` | The exact versions and the hashes of the packages that the app needs, from `uv.lock` |
 | `flopshot-<version>-SHA256SUMS.txt` | The SHA-256 checksums of the other files |
 | `flopshot-<version>.tar.gz` | The source distribution. It is not necessary for the installation. |
 
-1. Download the first three files into one folder. Open PowerShell in that folder. The example is version 0.1.0.
+1. Download the wheel for Windows, the requirements file and the file of the checksums into one folder. On a computer with a different system or processor, use the wheel `py3-none-any` in each step. Open PowerShell in that folder. The example is version 0.1.0.
 2. Compare the checksums of the two files that you install. Each command must show `True`. Do not install a file if the result is `False`.
 
     ```powershell
-    foreach ($f in "flopshot-0.1.0-py3-none-any.whl", "flopshot-0.1.0-requirements.txt") {
+    foreach ($f in "flopshot-0.1.0-py3-none-win_amd64.whl", "flopshot-0.1.0-requirements.txt") {
         (Select-String -SimpleMatch $f .\flopshot-0.1.0-SHA256SUMS.txt).Line.Split(' ')[0] -eq (Get-FileHash $f).Hash
     }
     ```
@@ -46,7 +76,7 @@ A release on [the page "Releases"](https://github.com/j-mcmillen/flopshot/releas
     ```powershell
     py -3.13 -m venv flopshot-app
     .\flopshot-app\Scripts\python -m pip install --require-hashes -r flopshot-0.1.0-requirements.txt
-    .\flopshot-app\Scripts\python -m pip install --no-deps flopshot-0.1.0-py3-none-any.whl
+    .\flopshot-app\Scripts\python -m pip install --no-deps flopshot-0.1.0-py3-none-win_amd64.whl
     ```
 
     Or with uv, which also installs Python 3.13:
@@ -54,7 +84,7 @@ A release on [the page "Releases"](https://github.com/j-mcmillen/flopshot/releas
     ```powershell
     uv venv --python 3.13 flopshot-app
     uv pip install --python flopshot-app --require-hashes -r flopshot-0.1.0-requirements.txt
-    uv pip install --python flopshot-app --no-deps flopshot-0.1.0-py3-none-any.whl
+    uv pip install --python flopshot-app --no-deps flopshot-0.1.0-py3-none-win_amd64.whl
     ```
 
 4. Do the command `.\flopshot-app\Scripts\flopshot --version`. It must show the version of the release.
@@ -1490,13 +1520,13 @@ With small images (`--scale 0.25`) the analysis gives most values with the statu
 
 ## The check of the wheel in CI
 
-The other checks run the app from the checkout. The workflow "Capture app wheel" (`.github/workflows/host-wheel.yml`) tests the built package. It fails when a file of `src/flopshot` that git tracks is not in the wheel (a module or a data file), when the wheel has a file that git does not track, when a module cannot be imported (for example because its package is not in the dependencies), and when a step below fails. It does not find a fault that shows only in a function that no step calls, for example an import in that function of a package that is not in the dependencies. It runs on Windows and on Linux for each pull request and each push to `main` that changes `software/host` or the workflow, and by hand. The release workflow does the same check with the files of the release.
+The other checks run the app from the checkout. The workflow "Capture app wheel" (`.github/workflows/host-wheel.yml`) tests the built package. It fails when a file of `src/flopshot` that git tracks is not in the wheel (a module or a data file), when the wheel has a file that git does not track, when a module cannot be imported (for example because its package is not in the dependencies), and when a step below fails. It does not find a fault that shows only in a function that no step calls, for example an import in that function of a package that is not in the dependencies. It runs on Windows and on Linux for each pull request and each push to `main` that changes `software/host` or the workflow, and by hand. The release workflow does the same check with the files of the release. The job on Windows tests the wheel with the compiled kernels, and the job on Linux tests the wheel for each system. The job on Linux also runs the tests of the crate `native`.
 
 The script `tools/wheel_smoke.py` does the check:
 
-1. It compares the files of the package in the wheel with the files that git tracks in `src/flopshot` (`--source`). A missing file and an extra file are errors, and the message names the files. The file of the commit (`_build_commit.txt`) is the one permitted extra file. Without `--source` (no checkout), the script tells that it skipped this step.
+1. It compares the files of the package in the wheel with the files that git tracks in `src/flopshot` (`--source`). A missing file and an extra file are errors, and the message names the files. The file of the commit (`_build_commit.txt`) and the library of the compiled kernels are the permitted extra files. Without `--source` (no checkout), the script tells that it skipped this step.
 2. It makes a new environment out of the checkout and installs the locked dependencies with their hashes, then the wheel. These are the steps of a user (section "Install from a release"). `pip check` tells if the wheel needs a package or a version that is not in the lock.
-3. It runs each command of the installed package with `--help`, then `flopshot --version` and `flopshot --env`. The list of the commands comes from the package: a new command is tested with no change of the script.
+3. It runs each command of the installed package with `--help`, then `flopshot --version` and `flopshot --env`. The list of the commands comes from the package: a new command is tested with no change of the script. With `--kernels compiled` or `--kernels numpy`, `flopshot --env` must tell that the installed app uses this code.
 4. It imports each module of the installed package, in one process with no screen. The packages of the extra `vlm` are not installed: the app runs without them, thus a module that needs one of them for its import is an error (the modules of `flopshot.vlm` import them in functions).
 5. It loads the code of the main window with no screen (`QT_QPA_PLATFORM=offscreen`). It does not open the window: the window reads the settings of the user, and it has no option to end by itself.
 6. It records a session of 11 s with `flopshot-record --sim`. The session must have `session.json` and at least one record with `shot.json`.
@@ -1636,7 +1666,7 @@ The owner makes a release. The example is version 0.1.0.
        git tag app-v0.1.0 <tested commit>
        git push origin app-v0.1.0
 
-7. The release workflow "Capture app release" starts with the tag. It refuses a tag that differs from `__version__`, a development version, a version whose heading in `CHANGELOG.md` has no date, and a commit that is not on `main`. It builds the wheel and the source package, writes the file of the locked dependencies and the SHA-256 sums, and installs and tests the wheel on Windows and on Linux. Then it makes the GitHub release with these 4 files and with the part of the version in `CHANGELOG.md` as the text. The release is public at once: it is not a draft. The workflow does not run the test suite. Examine the release on GitHub.
+7. The release workflow "Capture app release" starts with the tag. It refuses a tag that differs from `__version__`, a development version, a version whose heading in `CHANGELOG.md` has no date, and a commit that is not on `main`. It builds the wheel for each system, the wheel for Windows with the compiled kernels and the source package, writes the file of the locked dependencies and the SHA-256 sums, and installs and tests the wheels on Windows and the wheel for each system also on Linux. Then it makes the GitHub release with these 5 files and with the part of the version in `CHANGELOG.md` as the text. The release is public at once: it is not a draft. The workflow does not run the test suite. Examine the release on GitHub.
 
     If the workflow fails, look if the page "Releases" shows a release for the tag:
 

@@ -32,6 +32,7 @@ Rules:
 
 ### Changed
 
+- The analysis of a shot uses less processor time: the wheel for Windows (`py3-none-win_amd64`) contains two parts of the ball detector as compiled code. The results are the same. `flopshot --env` shows if the compiled code is active, and `FLOPSHOT_NATIVE=0` stops it. The wheel `py3-none-any` has no compiled code (#572).
 - The analysis finds more real balls, mostly a ball at rest with the light of 2 flashes or more. The camera compresses the images, and the analysis then refused each real ball as "not a lit sphere". The uncertainty of such a ball is 2 % of its radius or more (#513).
 - The analysis of a record of the stream mode uses the frames with ball flashes, each with its own flashes (#512).
 - The analysis of a record of the stream mode accepts a ball flash between two exposures of a camera: it does not look for the image, and the other flash numbers stay correct. A ball image gets only a flash number of its own frame. The result tells the missing flashes (the quality flag `flash_not_exposed` and the text of the camera) (#515).

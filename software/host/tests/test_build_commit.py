@@ -6,7 +6,9 @@ repository of their own. One test builds the wheel of the app itself."""
 
 from __future__ import annotations
 
+import ctypes
 import os
+import runpy
 import shutil
 import subprocess
 import sysconfig
@@ -16,10 +18,9 @@ from pathlib import Path
 
 import pytest
 
-from flopshot import native
-
 HOST = Path(__file__).resolve().parents[1]
 IN_WHEEL = "flopshot/_build_commit.txt"
+LIBRARY = runpy.run_path(str(HOST / "native" / "build_library.py"))["FILE_NAME"]
 UV = os.environ.get("UV") or shutil.which("uv")
 
 pytestmark = pytest.mark.skipif(
@@ -155,21 +156,19 @@ def _wheel(project: Path, out: Path, mode: str) -> tuple[str, list[str]]:
 @pytest.mark.skipif(shutil.which("cargo") is None, reason="the build of the kernels needs cargo")
 def test_the_wheel_of_one_system_has_the_kernels(project: Path, tmp_path: Path) -> None:
     _add_crate(project)
-    old = project / "src" / "flopshot" / native.FILE_NAME
+    old = project / "src" / "flopshot" / LIBRARY
     old.write_bytes(b"old")
     tag, libraries = _wheel(project, tmp_path / "out", "require")
     system = sysconfig.get_platform().replace("-", "_").replace(".", "_")
     assert tag == f"py3-none-{system}"
-    assert libraries == [f"flopshot/{native.FILE_NAME}"]
+    assert libraries == [f"flopshot/{LIBRARY}"]
     (wheel,) = (tmp_path / "out").glob("*.whl")
     with zipfile.ZipFile(wheel) as z:
         z.extract(libraries[0], tmp_path)
-    assert native.load(tmp_path / libraries[0]).library is not None
+    assert ctypes.CDLL(str(tmp_path / libraries[0])).flopshot_native_abi() > 0
     # The build writes nothing to the source tree.
     assert old.read_bytes() == b"old"
-    assert _git(project, "status", "--porcelain", "src", "native") == (
-        f"?? src/flopshot/{native.FILE_NAME}"
-    )
+    assert _git(project, "status", "--porcelain", "src", "native") == (f"?? src/flopshot/{LIBRARY}")
     # No library, and not the old one.
     assert _wheel(project, tmp_path / "off", "off") == ("py3-none-any", [])
 

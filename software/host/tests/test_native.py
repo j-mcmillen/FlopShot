@@ -11,6 +11,7 @@ import dataclasses
 import logging
 import math
 import os
+import runpy
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -335,6 +336,12 @@ def test_the_app_uses_numpy_without_a_library(
     assert _with(NUMPY, lambda: native.undistort(LENS.dist, x, y, 12)) is None
     none = _with(NUMPY, lambda: native.shade_pixels((), (x, x, x), x, x, 1))
     assert none is None
+
+
+def test_the_build_gives_the_name_that_the_app_looks_for() -> None:
+    builder = runpy.run_path(str(Path(__file__).parents[1] / "native" / "build_library.py"))
+    assert builder["FILE_NAME"] == native.FILE_NAME
+    assert builder["PACKAGE"] == Path(native.__file__).resolve().parent
 
 
 def test_a_library_with_a_different_interface_is_not_used(
