@@ -17,8 +17,11 @@ import pytest
 from flopshot.analysis.fit import fit
 from flopshot.analysis.settings import AnalysisSettings
 from flopshot.analysis.types import (
+    Association,
     BallAtRest,
     BallFit,
+    BallImage,
+    BallObservation,
     BallPosition,
     BallPositions,
     FitChecks,
@@ -515,3 +518,169 @@ def test_a_count_of_0_contradicts_the_ball_at_rest_and_is_not_used():
     f = fit(pos, flashes=_flashes(), rest_count_range=(0, 0))
     assert f.checks.launch_outside_window is True
     assert _spacing(f)[0] == 10 and _spacing(f)[3] == ()
+
+
+# ---------------------------------------------------------------- the flash lists (issue #562)
+
+
+#: The frames of a stream window: saved frame to flash numbers.
+STREAM = {15: (0, 1), 16: (2, 3), 17: (4, 5), 18: (6,)}
+
+
+def _image(cam: str, frame: int, x: float, flash: int | None) -> BallImage:
+    obs = BallObservation(
+        cam, 0, x, 400.0, 45.0, 0.5, 1.0, 1.0, 20.0, 0.0, 360.0, False, image_frame=frame
+    )
+    return BallImage(obs, flash is None, flash, None if flash is None else _flashes()[flash].t_us)
+
+
+def _stream_fit(
+    true: tuple[int, ...],
+    given: tuple[int, ...],
+    *,
+    pair: tuple[int, int] = (0, 1),
+    rest: tuple[int, ...] = (),
+    lists: dict[int, tuple[int, ...]] = STREAM,
+    cameras: str = "ab",
+    lead_m: float = LEAD_M,
+    speed: float = SPEED_MPS,
+) -> BallFit:
+    """The fit of the 2 images ``pair`` of the moving images, which are at the flashes ``true``
+    and get the numbers ``given``. ``rest``: the saved frames that show the ball at rest."""
+    n = max(k for own in lists.values() for k in own) + 1
+    frame_of = {k: saved for saved, own in lists.items() for k in own}
+    assert all(frame_of[t] == frame_of[g] for t, g in zip(true, given, strict=True))
+    pos, _ = _shot(
+        tuple(true[k] for k in pair),
+        tuple(given[k] for k in pair),
+        speed=speed,
+        lead_m=lead_m,
+        flashes=_flashes(n),
+    )
+    moving, at_rest = {}, {}
+    for cam in "ab":
+        shown = [_image(cam, frame_of[g], 100.0 * k, g) for k, g in enumerate(given)]
+        moving[cam] = tuple(shown) if cam in cameras else ()
+        views = [_image(cam, f, -50.0, None).obs for f in rest] if cam in cameras else []
+        at_rest[cam] = (
+            BallImage(replace(views[0], other_frames=tuple(views[1:])), True, None, None)
+            if views
+            else None
+        )
+    used = tuple(
+        replace(p, images={c: moving[c][k] for c in cameras})
+        for p, k in zip(pos.moving, pair, strict=True)
+    )
+    found = Association(
+        flashes=_flashes(n), at_rest=at_rest, flashes_at_rest=None, moving=moving, pairs=(),
+        club={"a": (), "b": ()}, rejected=(), ambiguous=False,
+    )  # fmt: skip
+    return fit(
+        replace(pos, moving=used),
+        flashes=_flashes(n),
+        rest_count_independent=False,
+        association=found,
+        flash_frames={c: lists for c in cameras},
+    )
+
+
+def test_two_images_in_a_frame_of_two_flashes_have_its_two_flashes():
+    """The images at the flashes 4 and 5 are in one frame, thus the image of flash 5 cannot have
+    the number 4: the time to flash 6 is certain."""
+    f = _stream_fit((4, 5, 6), (4, 5, 6), pair=(1, 2))
+    assert _spacing(f) == (0, f.ball_speed_mps, f.ball_speed_mps, ("flash_lists",), False)
+    # The same positions without the lists.
+    pos, _ = _shot((5, 6), (5, 6), flashes=_flashes(7))
+    assert fit(pos, flashes=_flashes(7), rest_count_independent=False).checks.spacing_ambiguous
+
+
+@pytest.mark.parametrize("cameras", ["a", "b", "ab"])
+def test_a_ball_at_rest_in_the_frame_of_the_first_image_uses_a_flash(cameras):
+    """Shot 17 of issue #562: a frame with the flashes 4 and 5 shows the ball at rest and one
+    moving image. Flash 4 lit the ball at rest, thus the moving image has flash 5."""
+    kw = {"lead_m": 0.5 * PERIOD_US * 1e-6 * SPEED_MPS, "cameras": cameras}
+    f = _stream_fit((5, 6), (5, 6), rest=(15, 16, 17), **kw)
+    assert _spacing(f)[0] == 0 and _spacing(f)[4] is False
+    # If no image shows the ball at rest there, the number can be 4: half of the speed.
+    f = _stream_fit((5, 6), (5, 6), rest=(15, 16), **kw)
+    n, low, high, _, ambiguous = _spacing(f)
+    assert n == 1 and ambiguous is True
+    assert low == pytest.approx(SPEED_MPS / 2) and high == f.ball_speed_mps
+
+
+def test_a_wrong_flash_number_inside_its_frame_is_ambiguous():
+    """The true flashes 4 and 6 get the numbers 5 and 6: twice the true speed."""
+    f = _stream_fit((4, 6), (5, 6), rest=(15, 16))
+    assert f.ok and f.ball_speed_mps == pytest.approx(2 * SPEED_MPS)
+    n, low, _, _, ambiguous = _spacing(f)
+    assert n == 1 and ambiguous is True and low == pytest.approx(SPEED_MPS)
+
+
+def test_the_first_lit_frame_does_not_tell_that_a_ball_flash_lit_the_ball_at_rest():
+    """The club flashes come before the first ball flash and can be in its frame: they can light
+    the ball at rest there. The true flashes 0 and 2 get the numbers 1 and 2."""
+    lists = {15: (0, 1), 16: (2,)}
+    f = _stream_fit((0, 2), (1, 2), rest=(15,), lists=lists)
+    n, low, _, _, ambiguous = _spacing(f)
+    assert n == 1 and ambiguous is True and low == pytest.approx(SPEED_MPS)
+
+
+def test_an_object_that_stays_after_the_launch_is_not_the_ball_at_rest():
+    """Frame 18 shows it too, after the first moving image."""
+    f = _stream_fit((4, 6), (5, 6), rest=(16, 17, 18))
+    assert _spacing(f)[4] is True
+
+
+def test_no_wrong_speed_without_the_ambiguity_with_any_frames():
+    """Random frames, launches, lost images and lost frames of the ball at rest: if the fit has
+    numbers that give a wrong speed, the true numbers are always one of the possible pairs."""
+    rng = np.random.default_rng(562)
+    wrong = right = certain = 0
+    for _ in range(600):
+        lists, k = {}, 0
+        while k < 7:
+            size = int(rng.integers(1, 4))
+            lists[15 + len(lists)] = tuple(range(k, min(k + size, 7)))
+            k += size
+        first = int(rng.integers(0, 6))  # the first flash after the launch
+        seen = [n for n in range(first, 7) if rng.uniform() > 0.3]
+        if len(seen) < 2:
+            continue
+        given: list[int] = []
+        for n in seen:  # any increasing numbers in the frames
+            own = next(v for v in lists.values() if n in v)
+            free = [g for g in own if not given or g > given[-1]]
+            if free:
+                given.append(int(rng.choice(free)))
+        if len(given) < len(seen):
+            continue
+        rest = [f for f, own in lists.items() if own[0] < first and rng.uniform() > 0.3]
+        lead_m = float(rng.uniform(0.02, 0.98)) * PERIOD_US * 1e-6 * SPEED_MPS
+        lead_m += (seen[0] - first) * PERIOD_US * 1e-6 * SPEED_MPS
+        i, j = sorted(rng.choice(len(seen), 2, replace=False).tolist())
+        lead_m += (seen[i] - seen[0]) * PERIOD_US * 1e-6 * SPEED_MPS
+        f = _stream_fit(
+            tuple(seen), tuple(given), pair=(i, j), rest=tuple(rest), lists=lists, lead_m=lead_m
+        )
+        if not f.ok:
+            continue
+        if abs(f.ball_speed_mps / SPEED_MPS - 1.0) > 0.05:
+            wrong += 1
+            assert f.checks.spacing_ambiguous is True, (lists, seen, given, rest)
+        else:
+            right += 1
+            certain += f.checks.spacing_ambiguous is False
+    assert wrong > 50 and right > 100 and certain > 0.4 * right
+
+
+def test_without_lists_the_examination_does_not_change():
+    pos, _ = _shot((2, 7), (5, 7))
+    kw = {"flashes": _flashes(), **REPRODUCTION}
+    found = Association(
+        flashes=_flashes(), at_rest={"a": None, "b": None}, flashes_at_rest=None,
+        moving={"a": (), "b": ()}, pairs=(), club={"a": (), "b": ()}, rejected=(), ambiguous=False,
+    )  # fmt: skip
+    for lists in (None, {}, {"a": STREAM}):  # no camera of the positions has lists
+        assert _spacing(fit(pos, association=found, flash_frames=lists, **kw)) == _spacing(
+            fit(pos, **kw)
+        )

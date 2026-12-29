@@ -47,23 +47,31 @@ that are physically possible and give another ball speed (``FitChecks.spacing_al
 is such a pair, or if the radar contradicts the ball speed of the selected fit: the radar can
 exclude each other pair too, and then no flash spacing agrees with it.
 
+With the flash list of each frame (a stream window, issue #562) a pair must also agree with the
+lists (``_FlashLists``): each image has a flash of its own frame, the images of a camera have
+increasing flash numbers, and the ball did not move before the first flash of a frame that shows
+the ball at rest.
+
 A pure function: arguments in, ``BallFit`` out. No exception for any position values.
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 
 import numpy as np
 
 from flopshot.analysis.settings import AnalysisSettings
 from flopshot.analysis.types import (
+    CAMERAS,
     GRAVITY_MPS2,
+    Association,
     BallFit,
     BallPosition,
     BallPositions,
+    Camera,
     FitChecks,
     FitReason,
     FitResidual,
@@ -511,6 +519,79 @@ def _speed(
     return _Speed(speed, along(cov_fit), drag, cov_v, along(cov_v))
 
 
+@dataclass(frozen=True, slots=True)
+class _FlashLists:
+    """What the flash lists of the frames of a stream window tell about the flash numbers of 2
+    positions (issue #562). It does not use the flash numbers of the selected fit, only the
+    sequence of the images and the frame of each image."""
+
+    #: For each camera with lists: for each moving image, in their sequence, the flash numbers of
+    #: its frame, and the position (0 or 1) that uses it, or ``None``.
+    images: tuple[tuple[tuple[tuple[int, ...], int | None], ...], ...]
+    #: The first flash of the last frame that shows the ball at rest in the light of a ball flash:
+    #: this flash is at rest. ``None``: no such frame.
+    rest_flash: int | None
+
+    def permit(self, first: int, second: int) -> bool:
+        """True if the two positions can have the flash numbers ``first`` and ``second``."""
+        for images in self.images:
+            last = -1 if self.rest_flash is None else self.rest_flash
+            for numbers, position in images:
+                want = None if position is None else (first, second)[position]
+                # The smallest possible number leaves the most numbers for the next images.
+                free = [n for n in numbers if n > last and (want is None or n == want)]
+                if not free:
+                    return False
+                last = min(free)
+        return True
+
+
+def _flash_lists(
+    association: Association | None,
+    flash_frames: Mapping[Camera, Mapping[int, Collection[int]]] | None,
+    pair: Sequence[BallPosition],
+) -> _FlashLists | None:
+    """The ``_FlashLists`` of the two positions ``pair`` (the earlier one first), or ``None`` if
+    no camera of the two positions has flash lists (trigger mode, or a relation of the frames and
+    the flashes that the light did not confirm)."""
+    if association is None or not flash_frames:
+        return None
+    if not any(cam in flash_frames for p in pair for cam in p.images):
+        return None
+    cameras = []
+    rest_flash: int | None = None
+    for cam in CAMERAS:
+        own = flash_frames.get(cam)
+        if own is None:
+            continue
+        images = []
+        moving = sorted(association.moving.get(cam, ()), key=lambda i: i.t_us or 0.0)
+        for im in moving:
+            used = [
+                k for k, p in enumerate(pair) if cam in p.images and p.images[cam].obs is im.obs
+            ]
+            numbers = tuple(sorted(own.get(im.obs.real_frame, ())))
+            images.append((numbers, used[0] if used else None))
+        cameras.append(tuple(images))
+        rest = association.at_rest.get(cam)
+        lit = sorted((min(numbers), saved) for saved, numbers in own.items() if numbers)
+        if rest is None or not lit or not moving:
+            continue
+        start = {saved: number for number, saved in lit}
+        seen = [start[o.real_frame] for o in (rest.obs, *rest.obs.other_frames)
+                if o.real_frame in start]  # fmt: skip
+        first_moving = moving[0].flash
+        if first_moving is None or any(n >= first_moving for n in seen):
+            # The object is there after the launch too: possibly it is not the ball.
+            continue
+        # The club flashes come before the first ball flash. Thus only the first lit frame can
+        # have their light too, and it does not tell that a ball flash lit the ball at rest.
+        clean = [n for n in seen if n != lit[0][0]]
+        if clean:
+            rest_flash = max(clean) if rest_flash is None else max(rest_flash, *clean)
+    return _FlashLists(tuple(cameras), rest_flash)
+
+
 def _examine_spacings(
     data: Sequence[tuple[np.ndarray, np.ndarray, np.ndarray]],
     g: np.ndarray,
@@ -524,6 +605,7 @@ def _examine_spacings(
     radar: RadarValues | None,
     scale: float | None,
     settings: AnalysisSettings,
+    permitted: Collection[tuple[int, int]] | None = None,
 ) -> list[float]:
     """The ball speeds of the other pairs of flashes that ``FitChecks.spacing_alternatives``
     counts (issue #415; its comment gives the rules), one value for each pair.
@@ -539,6 +621,8 @@ def _examine_spacings(
     - ``rest_seen_from_us``: rule 2b, the first flash of the frame. The camera saw the ball at
       rest in the light of a flash of the frame, thus the launch is not before this flash.
       ``None``: not known, no such limit.
+    - ``permitted``: the pairs (indices into ``times``) that the flash lists of the frames permit
+      (issue #562), or ``None`` without lists: all pairs.
 
     The fit of a pair depends only on the time between its two flashes. Thus the function makes
     one fit for each different interval (with the time 0 at the flash ``a``), not one for each
@@ -567,8 +651,10 @@ def _examine_spacings(
 
     speeds = []
     for i, t_a in enumerate(times):
-        for t_b in times[i + 1 :]:
-            dt_us = t_b - t_a
+        for j in range(i + 1, len(times)):
+            if permitted is not None and (i, j) not in permitted:
+                continue
+            dt_us = times[j] - t_a
             if dt_us not in fits:
                 fits[dt_us] = fit_interval(dt_us)
             found = fits[dt_us]
@@ -605,6 +691,8 @@ def fit(
     rest_count_is_lower_limit: bool = False,
     rest_count_range: tuple[int, int] | None = None,
     rest_count_independent: bool = True,
+    association: Association | None = None,
+    flash_frames: Mapping[Camera, Mapping[int, Collection[int]]] | None = None,
 ) -> BallFit:
     """Step 4 (vision-design.md section 8.4): the velocity of the ball and the launch time.
 
@@ -632,6 +720,9 @@ def fit(
       of the flashes at rest comes from the flash numbers of the moving images, thus it is not
       evidence against another flash spacing (``FitChecks.spacing_alternatives``, issue #415).
       ``launch_outside_window`` does not change.
+    - ``association``, ``flash_frames``: the output of step 2 and its flash lists of a stream
+      window (issue #562), for ``FitChecks.spacing_alternatives``: a pair of flashes that does not
+      agree with the frames of the images is not possible. Without lists: each pair is possible.
     """
     settings = settings or AnalysisSettings()
     g = np.zeros(3)
@@ -766,27 +857,47 @@ def fit(
         and used[keep[0]].frame == used[keep[1]].frame
         and len(frame_times) >= 2
     ):
+        ordered = sorted(keep, key=lambda k: float(used[k].t_us))  # type: ignore[arg-type]
+        lists = _flash_lists(association, flash_frames, [used[k] for k in ordered])
         # Rule 2b. The ball at rest is from the first frame that shows it: with flashes of an
         # earlier frame, it is not known that a flash of this frame lit it.
         rest_seen_from = None
         if launch_us is not None and not any(f.frame < first.frame for f in flashes):
             rest_seen_from = frame_times[0]
+        permitted = None
+        if lists is not None:
+            usable = [f for f in flashes if f.frame == first.frame and _finite(f.t_us) is not None]
+            usable.sort(key=lambda f: f.t_us)  # the sequence of ``frame_times``
+            permitted = {
+                (i, j)
+                for i in range(len(usable))
+                for j in range(i + 1, len(usable))
+                if lists.permit(usable[i].flash, usable[j].flash)
+            }
+            # The first frame of the shot can have only the light of club flashes on the ball at
+            # rest: then the launch can be before the first ball flash.
+            if launch_us is not None:
+                rest_seen_from = next(
+                    (float(f.t_us) for f in usable if f.flash == lists.rest_flash), None
+                )
         # An independent count is evidence only if it limits the launch time. A count of 0 (no
         # flash before the launch) contradicts rule 2b: the count is then not used. The two
         # together would exclude each pair, and an ambiguous spacing would look certain.
         count_known = (
             rest_count_independent
+            and lists is None  # the light of a frame can include club flashes
             and launch_us is not None
             and count_window != _NO_WINDOW
             and (rest_seen_from is None or count_window[1] != rest_seen_from)
         )
         evidence = {
+            "flash_lists": lists is not None,
             "rest_count": count_known,
             "microphone": checks.get("mic_launch_z") is not None,
             "radar": checks["radar_ball_z"] is not None,
         }
         others = _examine_spacings(
-            [data[k] for k in sorted(keep, key=lambda k: float(used[k].t_us))],  # type: ignore[arg-type]
+            [data[k] for k in ordered],
             g,
             frame_times,
             speed=speed,
@@ -797,6 +908,7 @@ def fit(
             radar=radar,
             scale=scale,
             settings=settings,
+            permitted=permitted,
         )
         checks["spacing_alternatives"] = len(others)
         checks["spacing_speed_min_mps"] = min([speed, *others])
