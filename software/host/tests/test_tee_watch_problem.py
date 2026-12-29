@@ -27,12 +27,13 @@ from test_core_arm import (
 )
 from test_core_arm_fixes import finish, late_ack, lose_link, take_job
 from test_tee_core import TeeRig, _armed_and_watching
+from test_tee_stream_flashes import StreamRig
 
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core.arm import TAG_ARM, ArmNotSent, Sent
 from flopshot.core.jobs import JobDone, run_job
-from flopshot.link.client import RequestTimeout
+from flopshot.link.client import LinkDisconnected, LinkNotConnected, RequestTimeout
 from flopshot.link.protocol import dumps_record
 
 TEXT = "Watch flash not seen. The app stopped the strobe. Push R to arm again."
@@ -395,6 +396,14 @@ def _dark(tmp_path: Path) -> TeeRig:
     return t
 
 
+def _refuse_settings(t: TeeRig) -> None:
+    """The controller is armed still: it refuses the watch settings of an arm job."""
+    refused = "Refused: change the watch settings while the strobe is disarmed."
+    for c in ("watch_hz", "ball_gate", "watch_flash_div"):
+        for v in (0, 1, 2, 19):
+            t.rig.link.replies[f"set {c} {v}"] = reply("set", ok=False, text=refused)
+
+
 def test_the_tee_state_keeps_the_problem_until_the_next_arm(tmp_path: Path) -> None:
     t = _dark(tmp_path)
     event = t.tee_events()[-1]
@@ -441,10 +450,7 @@ def test_ready_when_the_stop_did_not_reach_the_controller(tmp_path: Path) -> Non
     assert len(tee_problems(t.rig)) == 1
     assert t.rig.of(out.ArmState)[-1].state == "stopped"
     del t.rig.link.replies["stop"]
-    refused = "Refused: change the watch settings while the strobe is disarmed."
-    for c in ("watch_hz", "ball_gate", "watch_flash_div"):
-        for v in (0, 1, 2, 19):
-            t.rig.link.replies[f"set {c} {v}"] = reply("set", ok=False, text=refused)
+    _refuse_settings(t)
     t.core.handle(cmd.Ready())
     t.rig.run_jobs()
     t.state(gate="closed", watch=True)  # an extension: the watch run did not end
@@ -456,20 +462,155 @@ def test_ready_when_the_stop_did_not_reach_the_controller(tmp_path: Path) -> Non
     assert len(tee_problems(t.rig)) == 2 and t.sent().count("stop") == n + 1
 
 
+def _ready_that_does_not_go(t: TeeRig) -> None:
+    """R, then the link is lost before its job runs. The link comes back."""
+    t.core.handle(cmd.Ready())
+    t.core.handle(LinkDisconnected(t.rig.clock.now_ns(), "x", "lost"))
+    t.rig.link.replies["get"] = LinkNotConnected("lost")
+    t.rig.run_jobs()
+    assert "Ready not sent" in last_arm(t.rig).text
+    del t.rig.link.replies["stop"], t.rig.link.replies["get"]
+    t.rig.ready(proto=3)
+    t.rig.run_jobs()
+    t.state(gate="closed", watch=True)
+    assert last_arm(t.rig).state == "armed" and t.core.tee.active
+
+
+def _armed_after_a_lost_stop_and_a_lost_ready(tmp_path: Path) -> TeeRig:
+    """The ``stop`` of the problem gets no answer, and the link is lost before the job of the
+    next R runs. The link is back: the strobe is armed still, with the same watch run."""
+    t = _armed_and_watching(tmp_path)
+    t.scene.remove()
+    t.rig.link.replies["stop"] = RequestTimeout("no ack for 'stop'")
+    t.watch_frames(4.3, lit_ok=False)
+    assert len(tee_problems(t.rig)) == 1
+    _ready_that_does_not_go(t)
+    return t
+
+
+def test_the_health_check_operates_again_after_a_ready_that_did_not_go(tmp_path: Path) -> None:
+    """The first R did not go. The second R is an extension with no tee watcher settings."""
+    t = _armed_after_a_lost_stop_and_a_lost_ready(tmp_path)
+    n = t.sent().count("stop")
+    t.core.handle(cmd.Ready())
+    t.rig.run_jobs()
+    assert t.sent()[-1] == "ready 300" and t.sent().count("stop") == n
+    event = t.tee_events()[-1]
+    assert event.flash_ok is None and event.reason == ""
+    t.watch_frames(1.8, lit_ok=False)
+    assert t.sent().count("stop") == n  # 2 s for the extension
+    t.watch_frames(0.6, lit_ok=False)
+    assert len(tee_problems(t.rig)) == 2 and t.sent().count("stop") == n + 1
+
+
+def test_a_working_strobe_is_not_stopped_after_that_ready(tmp_path: Path) -> None:
+    t = _armed_after_a_lost_stop_and_a_lost_ready(tmp_path)
+    n = t.sent().count("stop")
+    t.core.handle(cmd.Ready())
+    t.rig.run_jobs()
+    t.watch_frames(5.0)
+    assert len(tee_problems(t.rig)) == 1 and t.sent().count("stop") == n
+    assert t.tee_events()[-1].flash_ok is True
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_a_state_record_confirms_the_ready_when_its_ack_is_lost(tmp_path: Path, late: bool) -> None:
+    t = _armed_after_a_lost_stop_and_a_lost_ready(tmp_path)
+    n = t.sent().count("stop")
+    t.rig.link.replies["ready"] = RequestTimeout("no ack for 'ready'")
+    t.watch_frames(0.3, lit_ok=False)
+    t.core.handle(cmd.Ready())
+    if late:
+        t.rig.run_jobs()
+        assert t.core.tee.flash_ok is False  # the controller confirmed nothing yet
+    t.state(gate="closed", watch=True)
+    assert t.core.tee.flash_ok is None
+    t.watch_frames(2.4, lit_ok=False)
+    assert len(tee_problems(t.rig)) == 2 and t.sent().count("stop") == n + 1
+
+
+def test_an_older_ready_without_an_answer_does_not_count(tmp_path: Path) -> None:
+    """The R of before the problem got no answer. The R after the problem did not go."""
+    t = _armed_after_a_lost_stop_and_a_lost_ready(tmp_path)
+    t.rig.link.replies["ready"] = RequestTimeout("no ack for 'ready'")
+    t.watch_frames(0.3, lit_ok=False)
+    t.core.handle(cmd.Ready())
+    t.rig.run_jobs()
+    assert last_arm(t.rig).unconfirmed
+    t.rig.link.replies["stop"] = RequestTimeout("no ack for 'stop'")
+    problem(t.rig)
+    t.rig.run_jobs()
+    _ready_that_does_not_go(t)
+    assert t.core.tee.runs[-1].faulted and t.core.tee.flash_ok is False
+
+
+def test_only_a_confirmed_ready_starts_the_health_check_again(tmp_path: Path) -> None:
+    """Not the link that comes back, not a refused extension, and nothing after a new problem."""
+    t = _armed_after_a_lost_stop_and_a_lost_ready(tmp_path)
+    run = t.core.tee.runs[-1]
+    assert run.faulted and t.core.tee.flash_ok is False
+    t.rig.link.replies["ready"] = reply("ready", ok=False, text="Refused: bank low")
+    t.core.handle(cmd.Ready())
+    t.rig.run_jobs()
+    assert run.faulted and t.core.tee.flash_ok is False
+    problem(t.rig)
+    t.core.tee.on_user_arm()
+    assert run.faulted and t.core.tee.flash_ok is False
+
+
+def test_the_health_check_in_stream_mode_after_a_lost_stop(tmp_path: Path) -> None:
+    """As in trigger mode, the check starts again 2 s after the R: the dark windows of before do
+    not count for a strobe that operates again."""
+    t = StreamRig(tmp_path)
+    t.scene.remove()
+    t.dark = "ab"
+    t.watch_on()
+    t.rig.link.replies["stop"] = RequestTimeout("no ack for 'stop'")
+    t.run(4.7)
+    assert len(tee_problems(t.rig)) == 1
+    del t.rig.link.replies["stop"]
+    _refuse_settings(t)
+    t.core.handle(cmd.Ready())
+    t.rig.run_jobs()
+    n = t.sent().count("stop")
+    t.dark = ""
+    t.run(5.0)
+    assert len(tee_problems(t.rig)) == 1 and t.sent().count("stop") == n
+    assert t.core.tee.flash_ok is True and t.core.arm.controller == "armed"
+    t.dark = "ab"
+    t.run(3.0)
+    assert len(tee_problems(t.rig)) == 2 and t.sent().count("stop") == n + 1
+
+
 def test_the_result_of_an_older_ready_does_not_hide_the_problem(tmp_path: Path) -> None:
-    """A Ready job is on its way (R after Esc) when the old run gives the problem."""
+    """The job of a Ready (R after Esc) sends its settings when the old run gives the problem.
+    The job stops, and its result comes to the tee watcher after the problem."""
     t = _armed_and_watching(tmp_path)
     t.scene.remove()
     t.watch_frames(4.0)
     t.core.handle(cmd.Stop())
     t.core.handle(cmd.Ready())
-    job = t.rig.arm_jobs.queued.pop(0)
     run = t.core.tee.runs[-1]
-    t.core.tee._problem(run, "no_frames", "No watch frames (camera B)", "b")
-    done = run_job(*job)
-    t.core.handle(done)
+    inner = t.rig.link.request
+    prepared: list[object] = []
+    on_arm_prep = t.core.tee.on_arm_prep
+    given: list[str] = []
+
+    def request(command: str, timeout: float | None = None) -> Any:
+        if command == "get" and not given:
+            given.append(command)
+            t.core.tee._problem(run, "no_frames", "No watch frames (camera B)", "b")
+        return inner(command, timeout)
+
+    def result(prep: object) -> None:
+        prepared.append(prep)
+        on_arm_prep(prep)
+
+    t.rig.link.request = request  # type: ignore[method-assign]
+    t.core.tee.on_arm_prep = result  # type: ignore[method-assign]
     t.rig.run_jobs()
-    assert not [c for c in t.sent() if c.startswith("ready")][1:]  # it did not go
+    assert given and len(prepared) == 1  # the result came after the problem
+    assert not [c for c in t.sent() if c.startswith("ready")][1:]  # the arm command did not go
     event = t.tee_events()[-1]
     assert event.flash_ok is False and "No watch frames (camera B)" in event.reason
     assert tee_problems(t.rig)[0].camera == "b"

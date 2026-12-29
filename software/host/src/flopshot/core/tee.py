@@ -282,7 +282,7 @@ class WatchRun:
     #: The recent lit views of each camera for the health check: (time s, strobe light seen).
     seen: dict[CameraId, deque[tuple[float, bool]]] = field(default_factory=dict)
     #: The health check judges the views from this time (s): the grace, an index fix, or an arm
-    #: after a problem of this run.
+    #: after a problem of this run (``_judge_again``).
     judge_from_s: float | None = None
     #: Stream mode: the next window (one for each watch flash).
     window: int = 0
@@ -766,16 +766,27 @@ class TeeManager:
         self._idle_key = None if again else w.key
         self._report_prep(prep, "this arm")
         if not self.core.arm.tee_stopped:  # else: the problem came after the Ready of this job
-            self.flash_ok = None
-            run = self._open_run()
-            if run is not None and run.faulted:
-                # The ``stop`` of the problem did not reach the controller, and this arm is an
-                # extension: the same run goes on. The health check judges it again after 2 s.
-                run.faulted = False
-                run.seen.clear()
-                run.judge_from_s = self.core.now_ns() / 1e9
+            self._judge_again()
         self._configure()
         self.publish(force=True)
+
+    def on_user_arm(self) -> None:
+        """The controller confirmed an arm or an extension of the Ready key. An extension has no
+        tee watcher settings, thus no ``on_arm_prep``. After a problem whose ``stop`` did not
+        reach the controller, the watch flashes need their health check again."""
+        if self.flash_ok is False and not self.core.arm.tee_stopped:
+            self._judge_again()
+            self.publish(force=True)
+
+    def _judge_again(self) -> None:
+        """The user pushed Ready after a problem: the problem ends. If the same watch run goes
+        on (the ``stop`` did not reach the controller), the health check judges it again. The
+        check of the light has 2 s of new frames before it can give a problem."""
+        self.flash_ok = None
+        run = self._open_run()
+        if run is not None and run.faulted:
+            run.faulted = False
+            run.judge_from_s = self.core.now_ns() / 1e9
 
     def _report_prep(self, prep: TeePrep, when: str) -> None:
         if prep.settings is not None:  # the first ``get`` of the session possibly had no answer

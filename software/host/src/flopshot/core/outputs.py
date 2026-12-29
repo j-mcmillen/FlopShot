@@ -145,7 +145,8 @@ class TeeWatchProblem:
     ``AcknowledgeFault``. The next ``Ready`` of the user arms again.
 
     ``ArmState`` tells if the controller confirmed the stop ("stopped", then "idle").
-    ``TeeEvent.flash_ok`` is False and its ``reason`` tells the problem until that arm.
+    ``TeeEvent.flash_ok`` is False and its ``reason`` tells the problem until that ``Ready``
+    has an effect (see ``TeeEvent``). A bench arm also arms, but it does not end them.
     ``text``: the cause and what to do, for the user (also an error ``Message``).
     ``camera``: the camera that gives no frames ("no_frames"), else None: no one camera.
     """
@@ -464,7 +465,9 @@ class TeeEvent:
     ``watch``: the controller makes watch frames now (trigger mode).
     ``lit``: the watch frames have watch flashes.
     ``flash_ok``: False after a problem of the health check (``TeeWatchProblem``; ``reason``
-    tells it) until the next arm, None when not judged.
+    tells it), None when not judged. The False ends when the core has the result of the tee
+    watcher settings of the next ``Ready`` (also when the controller then refuses the arm), or
+    when the controller confirms the extension of that ``Ready``. A bench arm does not end it.
     """
 
     t_ns: int

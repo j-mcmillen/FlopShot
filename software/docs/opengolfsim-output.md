@@ -258,7 +258,7 @@ The first row that applies gives the status:
 
 A stop that is not confirmed has the arm state "stopped", thus row 5 applies before row 7. Its reason is not "not armed", because the strobe is possibly armed.
 
-A problem of the tee watcher ("Watch flash not seen", "No watch frames", [capture app design](capture-app-design.md), section 9.2) is not a fault: row 4 does not apply. The app sends `stop`, thus row 5 gives `busy` at once, first with "stop not confirmed", then with "not armed". The status can be `ready` again only after the next Ready key of the user.
+A problem of the tee watcher ("Watch flash not seen", "No watch frames", [capture app design](capture-app-design.md), section 9.2) is not a fault: row 4 does not apply. The app sends `stop`, thus row 5 gives `busy` at once, first with "stop not confirmed", then with "not armed". While the tee watcher operates, the status can be `ready` again only after the next Ready key of the user. If the controller reports an arm that nobody asked for and the tee watcher is off, `ready` can show for a moment before the app sends `stop`.
 
 **The inputs** (`DeviceInputs`) come from the events of the core:
 

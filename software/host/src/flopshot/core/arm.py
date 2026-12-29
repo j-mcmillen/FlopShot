@@ -351,6 +351,10 @@ class ArmHost(Protocol):
         """The result of ``tee_arm_prep`` (core thread)."""
         ...
 
+    def tee_user_arm(self) -> None:
+        """The controller confirmed an arm or an extension of the Ready key (core thread)."""
+        ...
+
 
 class ArmManager:
     """The arm state and the arm commands. Runs in the core thread (no locks).
@@ -403,6 +407,7 @@ class ArmManager:
         self._arm_no = 0  # the arm session: one more at each disarm (_set_idle)
         self._stop_no = 0  # one more at each stop(): a stop after an R wins over that R
         self._assumed = False  # an arm command without an answer: armed, not confirmed
+        self._ready_unanswered = False  # the same for a Ready, and no stop came after it
         self._ready_state_ns: int | None = None  # the last state record with "ready"
         self._stops_out = 0  # stop jobs in the queue or on their way
         self._stop_failures = 0  # failed stops since the last stop intention or link ready
@@ -642,7 +647,7 @@ class ArmManager:
         self.stop_after_record = False
         self._stop_no += 1
         # A user extension on its way must not absorb the next Ready (R after Esc).
-        self._user_pending = False
+        self._user_pending = self._ready_unanswered = False
         if self.ended or self._stop_link is None:
             return  # the session end sends its own stop
         # The intention first: an arm job that runs checks it before its write, and the tee
@@ -706,7 +711,9 @@ class ArmManager:
             )
             self._idle_reported = False
             self.controller = "bench" if mode == "bench" else "armed"
-            self._assumed = False
+            # The record of a Ready job (its ack can be late or lost).
+            ready_done = self._ready_jobs_out > 0 or self._ready_unanswered
+            self._assumed = self._ready_unanswered = False
             self._start_unknown = False  # the controller tells its arm state
             self._ready_state_ns = t_ns
             if isinstance(seconds, int) and not isinstance(seconds, bool):
@@ -721,6 +728,8 @@ class ArmManager:
             if new_arm:
                 self._stop_unexpected_arm("extension by a key")
                 return
+            if ready_done and self.controller == "armed" and not self.stop_pending:
+                self._host.tee_user_arm()
             self.publish("")
             self._enforce()
         elif state == "idle":
@@ -1040,7 +1049,7 @@ class ArmManager:
         # stays until its result (a doubt shows as armed).
         self.stop_pending = self._held_by_crossing = self.crossing
         self.stop_after_record = False
-        self._assumed = False
+        self._assumed = self._ready_unanswered = False
         self._stop_failures = 0
         self._arm_no += 1
 
@@ -1287,6 +1296,8 @@ class ArmManager:
             # If it was lost, this gives the end. Never earlier than the known end: the
             # display must not show "not armed" while the strobe can be armed.
             self._extend_end(self._host.now_ns() + seconds * S_NS)
+        if done.tag in READY_TAGS and not self.stop_pending:
+            self._host.tee_user_arm()
         self.publish("")
         self._enforce()
 
@@ -1368,6 +1379,7 @@ class ArmManager:
         confirmed = self._ready_state_ns is not None and self._ready_state_ns >= submitted
         if self.armed and not confirmed:
             self._assumed = True
+            self._ready_unanswered = self._ready_unanswered or done.tag in READY_TAGS
         if done.tag == TAG_AUTO:
             note = "The automatic extension is possibly done."
         elif done.tag == TAG_EXTEND:
