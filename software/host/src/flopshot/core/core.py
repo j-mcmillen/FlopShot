@@ -428,7 +428,7 @@ class Core:
         self._kept_tee_watch = tee_watch
         if arm_time_s is not None and _kept_arm_time(arm_time_s) is None:
             self.warn(
-                "arm",
+                "strobe",
                 f"The kept arm time {arm_time_s!r} is not valid and is not used. The arm time is "
                 f"{self.arm.arm_time_s} s.",
             )

@@ -1109,7 +1109,7 @@ class SessionTab(QWidget):
         try:
             save_arm_time(self.window_.store, seconds)  # for the next sessions (issue #555)
         except Exception as exc:
-            log.exception("arm time")
+            log.exception("the arm time was not stored")
             self.status.setText(f"Arm time sent: {seconds} s. It was not stored: {exc}")
 
     def on_arm_state(self, state: ArmState) -> None:
