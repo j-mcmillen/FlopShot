@@ -595,7 +595,11 @@ def test_health_check_no_watch_frames(tmp_path: Path) -> None:
     faults = tee_problems(t.rig)
     assert len(faults) == 1 and "No watch frames" in faults[0].text
     assert (faults[0].kind, faults[0].camera) == ("no_frames", "a")
-    assert t.sent().count("stop") == 2
+    # The one stop is in the queue at once (the later tick adds none), then it goes.
+    assert [tag for tag, *_ in t.rig.stop_jobs.queued] == ["arm_stop"]
+    assert t.core.arm.stop_pending and t.sent().count("stop") == 1  # the session start
+    t.rig.run_jobs()
+    assert t.sent()[-1] == "stop" and t.sent().count("stop") == 2
     # The tee state tells this problem, not "Watch flash not seen".
     assert t.tee_events()[-1].reason == "No watch frames (camera A). Push R to arm again."
 
