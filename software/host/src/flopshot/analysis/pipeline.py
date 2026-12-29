@@ -115,6 +115,7 @@ from flopshot.analysis.reference import reference
 from flopshot.analysis.settings import AnalysisSettings
 from flopshot.analysis.spin import SpinMeasurement, is_marked, measure_spin
 from flopshot.analysis.spinmodel import model_spin, select_spin
+from flopshot.analysis.streamflash import with_flash_times
 from flopshot.analysis.types import (
     CAMERAS,
     FOCAL_NOMINAL_PX,
@@ -173,7 +174,10 @@ log = logging.getLogger(__name__)
 #: 0.15.0: the associate step uses the flash list of each frame of a stream window and accepts a
 #: flash that a camera did not expose; the flag ``flash_not_exposed`` (issue #515). A record
 #: with one frame for each camera trigger gives the results of 0.14.0.
-ANALYSIS_VERSION = "0.15.0"
+#: 0.16.0: the flash times of a stream window without shutter edges, from the flash times of the
+#: controller and the levels of the frames (issue #533, ``flopshot.analysis.streamflash``). The
+#: other records give the results of 0.15.0.
+ANALYSIS_VERSION = "0.16.0"
 
 #: The most worker threads for parallel frame detection (issue #253; owner limit <= 4).
 _DETECT_WORKERS_MAX = 4
@@ -827,6 +831,8 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
 
     record, record_problems = _clean_record(inp.record)
     problems.extend(record_problems)
+    if record is not None:
+        record = with_flash_times(record)
     if record is not inp.record:
         inp = replace(inp, record=record)
     flashes = record_flashes(record) if record is not None else ()
