@@ -586,39 +586,44 @@ The top bar is the first row of the window (issue #554, `flopshot.ui.top_bar`). 
 | Word | Colour | When | Next action |
 | --- | --- | --- | --- |
 | `FAULT` | Red | A fault is open (`FaultRaised`, until the user closes the fault window or the core clears the fault), or the arm state is "fault". | The text of the fault. If the firmware tells the user to disconnect the power supply, this instruction is first. |
-| `NOT CONNECTED` | Grey | No session, a session that starts or ends, a controller link that is not ready, or a camera that is disconnected. | What to examine. Without a session: the button "Start a session...". |
+| `NOT CONNECTED` | Grey | No session, a session that starts or ends, a controller link that is not ready, or a camera that is disconnected. | What to examine. Without a session: the button "Start a session...". When the app does not open the link again by itself (for example a refused protocol version), the text of the core and "Push Connect to try again." While the strobe can be armed, the text about the lost link starts with "Keep away from the emitters until the end of the arm time." |
 | `SHOT #0042` | Blue | A shot started, and its record or its analysis is not complete. Also during a missed-shot transfer. | "Receiving the data..." or "Calculating the shot data...". |
-| `RESULT #0042`, `MISSED` | Blue-green with values, red without values, orange for a missed shot | The last shot is complete. This state stays for 8 s, or until a ball comes to the tee. | The ball speed, the VLA and the HLA, or "NO RESULT:" with the reason and what to do. |
-| `NOT CALIBRATED` | Amber | The strobe is not armed (and cannot be), and the camera calibration or the session calibration is missing, failed or cannot be used, or the unit moved. | What is missing. The button "Calibration...". "Push R to hit without it." only when the app can arm. |
+| `RESULT #0042`, `MISSED` | Blue-green with values, red without values, orange for a missed shot | The last shot is complete. This state stays for 8 s, or until a ball comes to the tee. | The ball speed, the VLA and the HLA, or "NO RESULT:" with the reason and what to do. The words "estimated" and "low confidence" show at each value that has these marks, or one time at the start when all the values have the same marks. A measured value has no word. |
+| `NOT CALIBRATED` | Amber | The strobe is not armed (and cannot be), and the camera calibration or the session calibration is missing, failed or cannot be used, or the unit moved. | What is missing. The button "Calibration...". "Push R to hit without it." only when the app can arm. When the app waits for the second camera before it uses the camera calibration, the text tells this and there is no button. |
 | `NOT READY` | Orange | A different condition is missing. | The first missing condition of the list below. |
 | `TEE NOT WATCHED` | Violet | A confirmed normal arm, but the tee watcher is off or has no tee zone. | "A trigger starts a shot. The app does not know if a ball is on the tee." The button "Setup preview...". |
-| `TEE READY` | Green | A confirmed normal arm that has time, and the tee indicator shows `TEE READY` (the ball gate is open and the tee image is not old). | "Hit the ball." |
+| `NO TEE IMAGE` | Violet | A confirmed normal arm that has time, and the core knows that the ball gate is open, but the tee status is "stale" (issue #567). A hit is recorded, but the app does not see the tee. | "The ball gate is open: a trigger starts a shot." |
+| `TEE READY` | Green | A confirmed normal arm that has time, and the tee indicator shows `TEE READY` (the ball gate is open and the tee image is not old). The core also knows the state of the gate (`TeeEvent.gate_known`). | "Hit the ball." |
 
-The conditions of `NOT READY`, in this sequence:
+The conditions of `NOT READY`, in this sequence. The third and the fourth condition (a closed fault and a start failure) come before `NOT CALIBRATED`, `TEE NOT WATCHED` and `TEE READY`:
 
 | Condition | Next action |
 | --- | --- |
 | The app sent `stop`, and the controller did not confirm it | Wait for the controller. Keep away from the emitters. |
 | The arm state is not confirmed | Keep away from the emitters. Push Stop to send stop again. |
+| The user closed the fault window, and the strobe is not armed after that | Do the steps of the fault text (or: disconnect the power supply first). |
+| A part of the controller did not start (`LinkStatus.failed`, section 12), and without it a hit gives no shot: `sequencer`, `strobe`, `adc` or `camera`, or `mic` and `radar` together | The text of the core about the part, and "Disconnect the controller from its power and connect it again." While the strobe can be armed: "Push Stop (Esc) first." before it. |
 | The session calibration state is active (the ball gate is locked) | The fixture is still on the mat. Remove the fixture. |
 | A bench arm | Push Stop (Esc), then push R. |
 | The app cannot arm (`ArmState.can_arm` is false) | The reason of the core, and what to do. |
 | The watch flash was not seen, or no watch frames came | The reason of the core. Push R to arm again. |
-| The user closed the fault window | Do the steps of the fault text. |
 | The last arm request did not arm | The message of the core. Push R to try again. |
 | Not armed | Push R to arm the strobe. |
 | The arm time is at its end | Push R. |
+| The core does not know the state of the ball gate (`TeeEvent.gate_known` is false) | "The app does not know the state of the ball gate. Wait." |
 | No tee image, no ball, more than one ball, the ball moves, too dark, or the ball gate is not open | The placement help of the tee watcher. |
 
 Rules of the hit state (safety):
 
 - It never tells that the strobe is not armed. Only the arm state in the safety block tells this.
 - When the arm state is in doubt, the hit state is `NOT READY` (or a state above it), never `TEE READY`.
+- `TEE READY` never shows with a ball gate that the core does not know, or with a start failure that stops the shots. This is stricter than the tee indicator, which shows the last gate value. The `radar` or the `mic` alone does not stop the shots: the other sensor starts them. Then only the mark of the controller is red.
 - A click on the hit state does nothing. Its button only opens a window. It sends no command and no user activity: it never arms, stops or triggers.
-- When the user hits without a calibration, the second line gives a mark, for example "Not calibrated: no horizontal launch angle".
+- When the user hits without a calibration, the second line gives a mark, for example "Not calibrated: no horizontal launch angle". When the session calibration was made with another camera calibration, the mark is the text of `LiveCalibrationStatus`, also while the strobe is not armed.
 - `SHOT` stays for a maximum of 30 s without an event of the shot. A lost analysis thus does not hide the next states.
 - A result does not end at each change of the tee state: after a shot, the tee state goes to "NO TEE IMAGE" and "NO BALL" before the player can read the values.
 - The word is 46 pixels high in a window of 1366 pixels and 64 pixels in a window of 1920 pixels. A text that is too long for its space gets smaller letters, then an ellipsis. The tooltip gives all of the texts.
+- The texts have priority over the button. When all of the texts do not fit beside the button, also with the smallest letters, the button hides and the texts get its space. The menus have the same functions.
 
 **The marks of the connections.** The controller, camera A, camera B, the free disk space, the calibration, the link to OpenGolfSim and the tee indicator. The button "Connect" shows only for a device that is not connected. The menu "Connection" always has the command. While the controller reports a start failure (section 12), its mark is red and shows the names of the parts, for example "Controller START FAILURE: radar", not a green "Controller OK". This stays until the controller starts again without a failure or the link is lost. A narrow window shows the start of the text and "...". The tooltip gives all of the names, what does not operate and what to do. "Controller DISCONNECTED", "Controller NO ANSWER" and "Controller RELEASED (firmware update)" come first: without a link, the health is not known.
 
@@ -638,7 +643,7 @@ Rules of the hit state (safety):
 | `MAYBE ARMED (stop not confirmed)` | A new session. The controller did not confirm the `stop` of the session start yet (section 9.1). The app does not know the arm state: for example, a crashed app can leave the strobe armed. With a controller that is connected, this text stays for less than 1 s. |
 | `Arm state not known (no session)` | No session. |
 
-If the link is lost while the strobe is armed, the text ends with "(link lost)". Then, and also when the strobe is possibly armed, the block shows this line: "The app cannot stop the strobe. The strobe stays armed until the end of the arm time."
+If the link is lost while the strobe is armed, the text ends with "(link lost)". Then, and also when the strobe is possibly armed, the block shows this line: "The app cannot stop the strobe. The strobe stays armed until the end of the arm time." After the end of the session, while the block shows `MAYBE ARMED until ...` for the last session, the line is "No session: the app cannot send stop. Keep away from the emitters.": without a session the app sends no command. The line is complete also at the minimum size of the window.
 
 The tooltip of the arm state gives the text of the core. When an arm request did not arm (for example the controller refused a tee watcher setting), the tooltip gives the message of the core ("Ready not sent: ...") until the next arm state or the next R.
 
