@@ -243,11 +243,11 @@ def test_from_the_start_to_the_active_camera_calibration(
     info = read_capture_info(folder)
     assert info["rotation"] == {"a": 0, "b": 0} and len(info["pictures"]) == event.pictures
     assert set(info["devices"]) == {"a", "b"}
-    assert info["flash"] == {
+    assert info["burst"] == {
         "count": 4,
         "period_us": 450,
         "width_us": 40,
-        "bursts_for_each_pose": 2,
+        "for_each_pose": 2,
     }
     assert t.cal_settings() == [*SET, *SET_BACK]
 

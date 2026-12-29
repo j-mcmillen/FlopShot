@@ -400,11 +400,11 @@ class BoardCaptureManager:
             note="pictures with the calibration flashes of the strobe",
             devices=devices,
         )
-        info["flash"] = {
+        info["burst"] = {
             "count": BURST_COUNT,
             "period_us": BURST_PERIOD_US,
             "width_us": (core.controller_settings or {}).get("cal_flash_width_us"),
-            "bursts_for_each_pose": BURSTS,
+            "for_each_pose": BURSTS,
         }
         stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
         base = core.calibration.calibration_root / PICTURES_DIR
