@@ -85,6 +85,7 @@ import numpy as np
 
 from flopshot.cameras.interface import CAMERA_IDS, CameraId, CameraMode, Frame
 from flopshot.cameras.rotation import zone_rotation_text
+from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core.arm import NOT_SENT_ERRORS, TAG_GATE_CLOSE, TAG_GATE_OPEN, ArmNotSent
 from flopshot.core.jobs import JobDone, JobRunner, Jobs
@@ -123,7 +124,7 @@ from flopshot.storage.tee import (
     with_camera_delays,
     with_tee_settings,
 )
-from flopshot.teewatch.limits import checked_rotation
+from flopshot.teewatch.limits import checked_config, checked_rotation, checked_size
 from flopshot.teewatch.types import (
     GoneResult,
     TeeStatus,
@@ -349,6 +350,22 @@ TEE_TAGS = frozenset({TAG_FEED, TAG_RESET, TAG_GONE, TAG_CONFIG})
 WatcherFactory = Callable[[], TeeWatcherLike]
 
 
+#: The messages of the kept tee zones at the start of a session (issue #555).
+KEPT_ZONES_TEXT = (
+    "The tee watcher uses the tee zones that the app kept from the last session: check the "
+    "circle in the pictures of the setup preview."
+)
+KEPT_ZONE_SIZE_TEXT = (
+    "The kept tee zone of camera {camera} is for {saved} images, but the camera now gives {now} "
+    "images. The zone is not used. Set the zone again in the setup preview, then push Save tee "
+    "zones."
+)
+KEPT_ZONE_UNKNOWN_TEXT = (
+    "The kept tee zone of camera {camera} has no saved rotation or no saved image size. The zone "
+    "is not used. Examine the zone in the setup preview, then push Save tee zones."
+)
+
+
 class TeeManager:
     """The tee watcher flow. Runs in the core thread (no locks); see the module text."""
 
@@ -365,9 +382,12 @@ class TeeManager:
         self.enabled = False  # the session setting
         #: The settings as the user saved them (session.json). ``config``: the settings in
         #: use, without a zone that was saved with another camera rotation (``_usable``).
+        #: ``kept``: the settings came from an earlier session at the start (``apply_kept``) and
+        #: no ``SetTeeWatch`` of this session replaced them (issue #555).
+        self.kept = False
         self.saved_config = TeeWatchConfig()
         self.config = TeeWatchConfig()
-        self._rotation_warned: set[tuple[CameraId, int, int]] = set()
+        self._zone_warned: set[str] = set()
         self.watcher: TeeWatcherLike | None = None
         self.unavailable = ""  # the reason if the detector is not there
         self._configured: TeeWatchConfig | None = None
@@ -598,15 +618,10 @@ class TeeManager:
             self.core.warn("tee", "SetTeeWatch: the config is not a TeeWatchConfig")
             return
         was_active = self.active
+        self.kept = False
         self._set(bool(enabled), config)
         self._config_known = True
-        session = self.core.session
-        enabled_now, config_now = self.enabled, self.saved_config
-
-        def write() -> None:
-            session.update(extra=with_tee_settings(session.info.extra, enabled_now, config_now))
-
-        self.core.write_task("session.json tee watcher", write)
+        self._write_settings()
         self.core.info("tee", "Tee watcher on." if self.enabled else "Tee watcher off.")
         if was_active and self.session_reason():
             self.core.arm.stop("the tee watcher was switched off")
@@ -616,32 +631,85 @@ class TeeManager:
         self._idle_key = None  # send the firmware settings again in IDLE
         self.publish(force=True)
 
-    def _rotation(self, camera: CameraId) -> int | None:
-        """The rotation of the frames of an open camera (its settings), or None."""
+    def apply_kept(self, command: cmd.SetTeeWatch) -> None:
+        """The tee watcher settings of an earlier session at the start of a new session (issue
+        #555), before the core thread runs. Settings of session.json have priority. This only
+        keeps the settings: it sends nothing to the controller. The settings go in IDLE and in
+        the arm job, as after a ``SetTeeWatch``; only the user arms."""
+        if self._config_known:
+            return
+        if not isinstance(command, cmd.SetTeeWatch) or not isinstance(
+            command.config, TeeWatchConfig
+        ):
+            self.core.warn("tee", "The kept tee watcher settings are not valid: not used.")
+            return
+        config, problems = checked_config(command.config)
+        for text in problems:
+            self.core.warn("tee", f"The kept tee watcher settings: {text}")
+        self.kept = True
+        self._set(bool(command.enabled) and bool(config.zones), config)
+        self._config_known = True
+        self._write_settings()
+        if self.enabled and self.zone_cameras():
+            self.core.info("tee", KEPT_ZONES_TEXT)
+        self.publish(force=True)
+
+    def _write_settings(self) -> None:
+        """session.json ``settings.tee_watch`` (format 6.1)."""
+        session = self.core.session
+        enabled, config = self.enabled, self.saved_config
+
+        def write() -> None:
+            session.update(extra=with_tee_settings(session.info.extra, enabled, config))
+
+        self.core.write_task("session.json tee watcher", write)
+
+    def _camera_settings(self, camera: CameraId) -> Mapping[str, Any]:
+        """The settings of an open camera, or an empty mapping."""
         try:
             settings = self.core.frames.settings(camera)
         except Exception:
-            return None
-        if not isinstance(settings, Mapping):
-            return None
-        return checked_rotation(settings.get("rotation"))
+            return {}
+        return settings if isinstance(settings, Mapping) else {}
+
+    def _zone_problem(self, camera: CameraId, config: TeeWatchConfig) -> str:
+        """Why the zone of the camera is not used (empty: it is used).
+
+        A zone that was saved with another rotation is at the wrong place in the image (review
+        F6). Nobody examined a kept zone in this session (issue #555), thus its image size must
+        agree too, and it must have a saved rotation and a saved image size."""
+        settings = self._camera_settings(camera)
+        rotation, rotation_now = (
+            config.rotations.get(camera),
+            checked_rotation(settings.get("rotation")),
+        )
+        size = config.image_sizes.get(camera)
+        if self.kept and (rotation is None or size is None):
+            return KEPT_ZONE_UNKNOWN_TEXT.format(camera=camera.upper())
+        if rotation is not None and rotation_now is not None and rotation != rotation_now:
+            return zone_rotation_text(camera, rotation, rotation_now)
+        size_now = checked_size((settings.get("width"), settings.get("height")))
+        if self.kept and size is not None and size_now is not None and size != size_now:
+            return KEPT_ZONE_SIZE_TEXT.format(
+                camera=camera.upper(),
+                saved=f"{size[0]} x {size[1]}",
+                now=f"{size_now[0]} x {size_now[1]}",
+            )
+        return ""
 
     def _usable(self, config: TeeWatchConfig) -> TeeWatchConfig:
         """The config without the zone of a camera that now turns its frames by another
-        rotation than when the user saved the zone: the zone is at the wrong place in the
-        image (review F6). A zone without a saved rotation (an older file) or of a camera
-        that is not open stays."""
+        rotation than when the user saved the zone (``_zone_problem``). A zone of a camera
+        that is not open stays: the check comes again when the camera connects."""
         drop: list[CameraId] = []
         for camera in self.zone_cameras(config):
-            saved = config.rotations.get(camera)
-            now = self._rotation(camera)
-            if saved is None or now is None or saved == now:
+            problem = self._zone_problem(camera, config)
+            if not problem:
                 continue
             drop.append(camera)
-            key = (camera, saved, now)
-            if key not in self._rotation_warned:
-                self._rotation_warned.add(key)
-                self.core.warn("tee", zone_rotation_text(camera, saved, now))
+            if problem not in self._zone_warned:
+                self._zone_warned.add(problem)
+                self.core.warn("tee", problem)
         if not drop:
             return config
 
@@ -1188,7 +1256,7 @@ class TeeManager:
             self._saved.pop(camera, None)  # review N7: a reconnect forgets the saved delay
         self._connected_once.add(camera)
         self._match_saved(camera)
-        # The rotation of the camera is known now: a zone of another rotation is not used.
+        # The rotation and the image size of the camera are known now: examine the zones again.
         usable = self._usable(self.saved_config)
         if usable != self.config:
             self.config = usable
@@ -2037,6 +2105,7 @@ class TeeManager:
             self.config if self._config_known else None,  # review N2
             self.enabled,
             not (self._gate_unknown or self._gate_old),
+            self.kept,
         )
         if key == self._event_key:
             self._event_dirty = False

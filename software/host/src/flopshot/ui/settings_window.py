@@ -39,6 +39,7 @@ window reads the controller settings again at the first ``ArmState`` after such 
 from __future__ import annotations
 
 import contextlib
+import logging
 import math
 import time
 from collections.abc import Callable, Mapping
@@ -88,6 +89,7 @@ from flopshot.ui import firmware_view
 from flopshot.ui import tee_settings as tee
 from flopshot.ui.firmware_panel import FirmwareTab, FirmwareUpdateControl
 from flopshot.ui.opengolfsim_panel import OpenGolfSimControl, OpenGolfSimTab
+from flopshot.ui.preferences import save_arm_time
 from flopshot.ui.status import can_be_armed
 from flopshot.ui.stop_path import StopRoute, is_stop_key, send_stop, stop_route
 
@@ -155,6 +157,8 @@ FIRST_CONTROLS: tuple[str, ...] = ("exposure", "gain")
 CONTROL_LIMIT = 1_000_000.0
 RANGE_NOT_KNOWN = "range not known"
 MIN_EXPOSURE_UNKNOWN_TEXT = "Minimum for the flash sequence: controller settings not known."
+
+log = logging.getLogger(__name__)
 
 INT_LIMIT = 2_147_483_647  # QSpinBox
 
@@ -988,12 +992,14 @@ class TeeWatchBox(QGroupBox):
         """Set the editors to the base settings (this session, else the last session)."""
         base, source = tee.base_tee_watch(self.window_.proxy)
         self._loaded = (base, source)
-        self.enabled.setChecked(base.enabled and source == "session")
+        self.enabled.setChecked(base.enabled and source in ("session", "kept"))
         self.lit.setChecked(base.config.lit)
         self.still.setValue(base.config.still_s)
         text = tee.zones_text(base.config)
         if source == "remembered":
             text += " (Zones of an earlier session. They are not sent in this session yet.)"
+        elif source == "kept" and base.config.zones:
+            text += " (Kept from the last session: check the circle in the pictures.)"
         elif not base.config.zones:
             text = "No zones. Set them in the setup preview (menu Tools)."
         self.zones.setText(text)
@@ -1100,6 +1106,11 @@ class SessionTab(QWidget):
             return
         _last_arm_time_s = seconds
         self.status.setText(f"Arm time sent: {seconds} s.")
+        try:
+            save_arm_time(self.window_.store, seconds)  # for the next sessions (issue #555)
+        except Exception as exc:
+            log.exception("arm time")
+            self.status.setText(f"Arm time sent: {seconds} s. It was not stored: {exc}")
 
     def on_arm_state(self, state: ArmState) -> None:
         """Show the arm time of the core. The editor follows it unless the user changed it."""

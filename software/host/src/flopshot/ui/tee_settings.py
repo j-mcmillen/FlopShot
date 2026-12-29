@@ -4,7 +4,8 @@ The UI sends the tee watcher settings with ``SetTeeWatch(enabled, config)``: the
 (the tee zones) and the settings window (on/off, watch flashes, still time). Each window starts
 from the same base (``base_tee_watch``):
 
-1. the ``SetTeeWatch`` that the app sent in this session (``AppProxy.tee_watch``), else
+1. the ``SetTeeWatch`` that the app sent in this session, or the kept settings that the core
+   applied at the start (``AppProxy.tee_watch``), else
 2. the last ``SetTeeWatch`` that the app sent in an earlier session (``AppProxy.
    remembered_tee_watch``, kept in the preference store), else
 3. the default: off, no zones.
@@ -13,10 +14,13 @@ The proxy also takes the settings that the core reports (``TeeEvent.config``), f
 for a session that the app opens again (review finding m5): they count as sent in this
 session.
 
-The app never sends the remembered settings by itself: a new session starts with the tee
-watcher off (contract section 3) until the user saves the zones in the setup preview. The
-settings window does not turn the tee watcher on with remembered zones (review finding m3):
-the user must check them in the setup preview and push Save tee zones.
+A new session of the real unit starts with the remembered settings (issue #555, decision D7):
+the factory of ui/app.py gives them to the core in ``SessionParams.tee_watch``. The core uses a
+zone only if its rotation and its image size agree with the camera, and it reports the settings
+with ``TeeEvent.kept``: nobody examined the zones in this session (``KeptTeeWatch``). This does
+not arm. A simulated session does not get them. If the core uses none of the remembered zones,
+the settings window does not turn the tee watcher on with them (review finding m3): the user
+must check them in the setup preview and push Save tee zones.
 
 The record texts: the ``tee`` object of a record (shot-record-format.md, new optional object)
 and the automatic false-trigger report (history source "auto").
@@ -194,20 +198,28 @@ def save_remembered(store: Store | None, value: SetTeeWatch) -> None:
 # ---------------------------------------------------------------- the base of an edit
 
 
+class KeptTeeWatch(SetTeeWatch):
+    """The settings of an earlier session that the core applied at the start of this session
+    (``TeeEvent.kept``): nobody examined the zones in this session (issue #555). It is not equal
+    to a ``SetTeeWatch`` with the same values."""
+
+
 def default_tee_watch() -> SetTeeWatch:
     return SetTeeWatch(False, TeeWatchConfig())
 
 
 def session_tee_watch(proxy: object) -> SetTeeWatch | None:
-    """The ``SetTeeWatch`` that the app sent in this session, or None."""
+    """The settings of this session (sent, or kept and applied by the core), or None."""
     value = getattr(proxy, "tee_watch", None)
     return value if isinstance(value, SetTeeWatch) else None
 
 
 def base_tee_watch(proxy: object) -> tuple[SetTeeWatch, str]:
     """The settings to start an edit from, and where they come from: ``"session"``,
-    ``"remembered"`` or ``"default"`` (see the module)."""
+    ``"kept"`` (``KeptTeeWatch``), ``"remembered"`` or ``"default"`` (see the module)."""
     current = session_tee_watch(proxy)
+    if isinstance(current, KeptTeeWatch):
+        return current, "kept"
     if current is not None:
         return current, "session"
     remembered = getattr(proxy, "remembered_tee_watch", None)
@@ -248,9 +260,10 @@ def with_zones(
 
 
 def zones_checked(proxy: object) -> bool:
-    """True when the zones of the base were sent in this session (the setup preview saved
-    them, or the core reports them). Remembered zones are not checked (review finding m3)."""
-    return base_tee_watch(proxy)[1] == "session"
+    """True when the core uses the zones of the base in this session: the setup preview saved
+    them, or the core reports them (also kept zones, after its check of the rotation and of the
+    image size). Remembered zones are not checked (review finding m3)."""
+    return base_tee_watch(proxy)[1] in ("session", "kept")
 
 
 def with_options(proxy: object, enabled: bool, lit: bool, still_s: float) -> SetTeeWatch:
@@ -264,11 +277,13 @@ def with_options(proxy: object, enabled: bool, lit: bool, still_s: float) -> Set
 
 def event_tee_watch(event: Any) -> SetTeeWatch | None:
     """The settings that the core reports in a ``TeeEvent`` (``config`` and
-    ``config_enabled``), or None when the event has none (review finding m5)."""
+    ``config_enabled``; a ``KeptTeeWatch`` with ``kept``), or None when the event has none (review
+    finding m5)."""
     config = getattr(event, "config", None)
     if not isinstance(config, TeeWatchConfig):
         return None
-    return SetTeeWatch(bool(getattr(event, "config_enabled", False)), config)
+    kind = KeptTeeWatch if getattr(event, "kept", False) is True else SetTeeWatch
+    return kind(bool(getattr(event, "config_enabled", False)), config)
 
 
 def zone_text(zone: TeeZone | None) -> str:

@@ -434,7 +434,7 @@ The firmware gives the flashes of a shot only when the signals of the two camera
 
 ### 10.5 Set the tee zones
 
-A new session starts with the tee watcher off. Thus do this step in each session, also when the app shows the zones of an earlier session. Put a ball on the tee and open the setup preview. Set a tee zone on the image of each camera and push "Save tee zones" ([capture app design, section 10.2](../software/docs/capture-app-design.md#102-other-windows)). The strobe is not armed in the preview, thus use a continuous 850 nm lamp to see the ball through the filters. The repository gives no procedure for the light in this step. Close the preview.
+A new session starts with the tee zones of the last session if the rotation and the image size of the cameras are the same. Thus do this step in the first session. In each later session, check the circle in the pictures, because the unit or the tee can be at another place. Put a ball on the tee and open the setup preview. Set a tee zone on the image of each camera and push "Save tee zones" ([capture app design, section 10.2](../software/docs/capture-app-design.md#102-other-windows)). The strobe is not armed in the preview, thus use a continuous 850 nm lamp to see the ball through the filters. The repository gives no procedure for the light in this step. Close the preview.
 
 **Result:** each image shows a solid circle and the ball that the detector found. The tee watcher is on.\
 **Status:** **not measured**.

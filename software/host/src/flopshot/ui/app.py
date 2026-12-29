@@ -28,6 +28,7 @@ before this module is imported.
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import logging
 import signal
 import sys
@@ -41,6 +42,7 @@ from PySide6.QtWidgets import QApplication
 
 from flopshot import applog, problemreport
 from flopshot.core import commands as cmd
+from flopshot.core.app import SessionParams
 from flopshot.sim.play import PlayError
 from flopshot.ui import opengolfsim_settings as ogs
 from flopshot.ui.bridge import AppFactory, AppProxy, Listener
@@ -55,9 +57,10 @@ from flopshot.ui.connection import (
 )
 from flopshot.ui.main_window import MainWindow
 from flopshot.ui.opengolfsim_played import PlayedQuestion
-from flopshot.ui.preferences import Preferences, settings_store
+from flopshot.ui.preferences import Preferences, load_arm_time, settings_store
 from flopshot.ui.qtlog import install_qt_message_handler
 from flopshot.ui.style import apply_dark_style
+from flopshot.ui.tee_settings import load_remembered
 
 log = logging.getLogger(__name__)
 
@@ -144,7 +147,9 @@ def make_factory(options: AppOptions, store: Any = None) -> tuple[AppFactory, Ca
     """The factory of the ``CaptureApp`` of each session, and a function for the app end.
 
     ``store``: the preference store. The factory reads the rotation of each camera from it at
-    the start of each session (cameras/rotation.py)."""
+    the start of each session (cameras/rotation.py), and the kept tee watcher settings and the
+    kept arm time (``with_kept_settings``). A simulated or played session does not use the kept
+    settings: they belong to the real unit, and its zones are not right for the test cameras."""
     from flopshot.core.app import CaptureApp
     from flopshot.link.transport import SerialTransport, TcpTransport, parse_host_port
 
@@ -203,10 +208,24 @@ def make_factory(options: AppOptions, store: Any = None) -> tuple[AppFactory, Ca
 
         cameras = real_cameras(options, load_rotations(store))
         return CaptureApp(
-            params, transport, cameras, listeners=listeners, live_analysis=options.live_analysis
+            with_kept_settings(params, store),
+            transport,
+            cameras,
+            listeners=listeners,
+            live_analysis=options.live_analysis,
         )
 
     return factory, lambda: None
+
+
+def with_kept_settings(params: SessionParams, store: Any) -> SessionParams:
+    """``params`` with the kept settings of the unit (issue #555): the tee watcher settings and
+    the arm time that the user set last. The core examines and applies them; they do not arm.
+    The factory calls this in the UI thread (``AppProxy.start_session``), as the other uses of
+    the store."""
+    return dataclasses.replace(
+        params, tee_watch=load_remembered(store), arm_time_s=load_arm_time(store)
+    )
 
 
 #: The text of the window after the last played record.

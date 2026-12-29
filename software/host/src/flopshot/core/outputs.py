@@ -459,6 +459,11 @@ class TeeEvent:
     #: answer, or the link was lost in this arm and no new gate value came from the controller.
     #: Only the device status for OpenGolfSim uses it (issue #425).
     gate_known: bool = True
+    #: True when the settings (``config``) are the kept settings of an earlier session, applied
+    #: at the start, and no ``SetTeeWatch`` of this session replaced them (issue #555). Nobody
+    #: examined the zones in this session. A kept zone that the core does not use is not in
+    #: ``config``.
+    kept: bool = False
 
 
 @dataclass(frozen=True, slots=True)

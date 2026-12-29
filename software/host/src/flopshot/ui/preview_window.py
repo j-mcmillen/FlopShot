@@ -871,7 +871,7 @@ class PreviewWindow(QDialog):
             self.views[c].zone_saved = self.zones_saved
             self.views[c].update()
             self.zone_rows[c].set_zone(zone)
-        if source == "remembered" and base.config.zones:
+        if source in ("remembered", "kept") and base.config.zones:
             self.tee_label.setText(REMEMBERED_TEXT)
         for c, size in self._image_sizes.items():
             self._check_size(c, size)

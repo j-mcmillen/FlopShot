@@ -29,7 +29,7 @@ from typing import Any, Protocol
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
-from flopshot.ui.tee_settings import event_tee_watch
+from flopshot.ui.tee_settings import KeptTeeWatch, event_tee_watch
 
 log = logging.getLogger(__name__)
 
@@ -509,7 +509,10 @@ class AppProxy(QObject):
         if sent is not None and value != sent[0] and self.now_ns() < sent[1]:
             return
         self._tee_watch_sent = None
-        self._tee_watch = value
+        # Kept settings without a zone that the core can use: the windows start from the
+        # remembered settings, as in a session without settings (issue #555).
+        unused = isinstance(value, KeptTeeWatch) and not value.config.zones
+        self._tee_watch = None if unused else value
 
     def _forget_session(self) -> None:
         """The session is gone. If its last ``ArmState`` said armed, keep the time until
