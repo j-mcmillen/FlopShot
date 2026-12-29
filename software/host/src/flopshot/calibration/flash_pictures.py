@@ -14,6 +14,11 @@ is more than ``CaptureSettings.still_px``. The median of the vectors counts, not
 the noise of a dim frame does not look like a movement. With only one lit frame the movement
 is not known, and the sharpness of the detection is the only check.
 
+**A bad picture.** One picture with a large error (the code ``outlier``: the board moved or bent)
+refuses the complete calibration, and more pictures do not repair it. The person cannot find it at
+the unit. Thus the app takes the worst one out and calculates again, at most ``DROP_MAX`` times.
+Its files go into the folder ``not-used``, and the result tells it (``dropped``).
+
 The other rules are those of the picture folder and of the guidance: a copy of an earlier pose
 is not kept (``check_picture``), the pictures go into the folder with ``capture.json``
 (``PictureFolder``), and ``guidance`` tells what is missing and when the pictures are enough.
@@ -37,6 +42,7 @@ from flopshot.calibration.capture import (
     frame_image,
 )
 from flopshot.calibration.detect import DEFAULT_DETECT, Detection, DetectSettings, detect_board
+from flopshot.calibration.folder import FolderSolve, solve_picture_folder
 from flopshot.calibration.guidance import (
     DEFAULT_GUIDANCE,
     Guidance,
@@ -56,6 +62,9 @@ FLASH_REASONS = {
 MOVED = "the board moved: hold it still"
 #: The width of the picture for the display (px).
 VIEW_WIDTH = 640
+#: The most pictures that the app takes out because of their error. More of them show another fault.
+DROP_MAX = 3
+NOT_USED_DIR = "not-used"
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -121,11 +130,55 @@ class FlashCapture:
     settings: CalibrationSettings = DEFAULT_SETTINGS
     guide: GuidanceSettings = DEFAULT_GUIDANCE
     pictures: list[Picture] = field(default_factory=list)
+    dropped: list[str] = field(default_factory=list)
+    _number: int = 0
 
     def __post_init__(self) -> None:
         self.guidance: Guidance = guidance(
             self.pictures, self.board, settings=self.settings, guide=self.guide
         )
+
+    def _drop_worst(self, result: Any) -> bool:
+        """Take the picture with the largest error out (module text). False: the result is not
+        refused because of a picture, or the limit is reached."""
+        bad = {(r.picture, r.camera) for r in result.refusals() if r.code == "outlier"}
+        errors: dict[str, float] = {}
+        for q in result.pictures:
+            if (q.name, q.camera) in bad:
+                errors[q.name] = max(q.rms_px, errors.get(q.name, 0.0))
+        if not errors or len(self.dropped) >= DROP_MAX:
+            return False
+        name = max(errors, key=lambda n: errors[n])
+        info = self.folder.info
+        (entry,) = [e for e in info["pictures"] if e["name"] == name]
+        place = self.folder.path / NOT_USED_DIR
+        place.mkdir(exist_ok=True)
+        for file in entry["files"].values():
+            (self.folder.path / file).replace(place / file)
+        info["pictures"].remove(entry)
+        info["not_used"] = [*info.get("not_used", []), {**entry, "rms_px": float(errors[name])}]
+        self.folder.save()
+        self.pictures = [p for p in self.pictures if p.name != name]
+        self.dropped.append(name)
+        return True
+
+    def _guide(self) -> None:
+        """The guidance again, without a bad picture that its trial calculation found."""
+        while True:
+            self.guidance = guidance(
+                self.pictures, self.board, settings=self.settings, guide=self.guide
+            )
+            trial = self.guidance.trial_result
+            if trial is None or not trial.refused or not self._drop_worst(trial):
+                return
+
+    def solve(self, **kwargs: Any) -> FolderSolve:
+        """``solve_picture_folder`` of the pictures, without the bad pictures."""
+        while True:
+            solved = solve_picture_folder(self.folder.path, **kwargs)
+            if not solved.result.refused or not self._drop_worst(solved.result):
+                return solved
+            solved.file.unlink()  # one result in the folder: that of the pictures in it
 
     def _choose(self, camera: str, frames: Sequence[Any]) -> _Choice | None:
         """The frame of a camera (``frames``: the brightest first)."""
@@ -190,7 +243,7 @@ class FlashCapture:
             return PoseResult(False, f"NOT USED: {MOVED}.", cameras)
         if not good:
             return PoseResult(False, "NOT USED: no camera found the board.", cameras)
-        name = f"pair_{len(self.pictures) + 1:04d}"
+        name = f"pair_{self._number + 1:04d}"
         picture = Picture(
             name,
             {c: dataclasses.replace(x.detection, name=name) for c, x in good.items()},  # type: ignore[union-attr]
@@ -205,10 +258,9 @@ class FlashCapture:
             {c: x.image for c, x in good.items()},  # type: ignore[union-attr]
             {c: x.frame.t_ns for c, x in good.items()},  # type: ignore[union-attr]
         )
+        self._number += 1
         self.pictures.append(picture)
-        self.guidance = guidance(
-            self.pictures, self.board, settings=self.settings, guide=self.guide
-        )
+        self._guide()
         if len(good) == 2:
             return PoseResult(True, "GOOD: the two cameras found the board.", cameras)
         (camera,) = good

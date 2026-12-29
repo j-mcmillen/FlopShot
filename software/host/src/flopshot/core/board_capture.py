@@ -17,7 +17,7 @@ a fault, the end of the arm time), it pauses and keeps the pictures; the user ar
 
 ``FlashCapture`` (no threads) examines each pose in the job runner of the calibration. When its
 guidance says that the pictures are enough, or after ``EndBoardCapture``, the same runner does the
-calculation (``solve_picture_folder``): the result goes into the calibration store, and the session
+calculation (``FlashCapture.solve``): the result goes into the calibration store, and the session
 uses it (``reload_camera_calibration``).
 
 **The focus step.** ``SetFocusStep``: the light is that of the watch flashes (approximately 10 each
@@ -34,7 +34,6 @@ from __future__ import annotations
 import logging
 import re
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -42,7 +41,7 @@ import numpy as np
 from flopshot.calibration.board import DEFAULT_BOARD, BoardSpec
 from flopshot.calibration.capture import PictureFolder, capture_info
 from flopshot.calibration.flash_pictures import FlashCapture, PoseResult
-from flopshot.calibration.folder import FolderSolve, solve_picture_folder
+from flopshot.calibration.folder import FolderSolve
 from flopshot.calibration.lens_focus import FocusMeter
 from flopshot.calibration.result import Optics
 from flopshot.cameras.interface import CAMERA_IDS, CameraId
@@ -277,14 +276,13 @@ class BoardCaptureManager:
     def _calculate(self) -> None:
         capture, command = self._capture, self._command
         assert capture is not None and command is not None
-        folder: Path = capture.folder.path
         root = self.core.calibration.calibration_root
         optics = Optics(command.optics, command.optics_note)
         self._set("calculating", "The app calculates the camera calibration.")
         self.core._calibration_jobs.submit(
             TAG_BOARD_SOLVE,
-            lambda: solve_picture_folder(
-                folder, optics=optics, jackknife=command.uncertainty, calibration_root=root
+            lambda: capture.solve(
+                optics=optics, jackknife=command.uncertainty, calibration_root=root
             ),
         )
 
@@ -410,9 +408,11 @@ class BoardCaptureManager:
             self._set("failed", f"{text}. Continue with more pictures, or start again.")
             return
         self.core.calibration.reload_camera_calibration(result.calibration_id)
+        bad = [] if self._capture is None else self._capture.dropped
+        not_used = f" Not used because of a large error: {', '.join(bad)}." if bad else ""
         text = (
             f"Camera calibration {result.calibration_id}: {result.status.upper()}. It is the "
-            "active camera calibration. Do the session calibration now."
+            f"active camera calibration.{not_used} Do the session calibration now."
         )
         self.core.info("calibration", text)
         self._set("done", text)

@@ -18,6 +18,7 @@ from test_core_safety import is_arm_command
 
 from flopshot.calibration.board import DEFAULT_BOARD
 from flopshot.calibration.capture import PictureFolder, capture_info, read_capture_info
+from flopshot.calibration.detect import detect_board
 from flopshot.calibration.flash_pictures import MOVED, FlashCapture
 from flopshot.calibration.result import Optics
 from flopshot.calibration.store import get_active_calibration_result
@@ -26,7 +27,13 @@ from flopshot.cameras.service import CameraEvent
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core.board_capture import CAMERAS_CHANGED, FAILURES_MAX, PICTURES_DIR
-from flopshot.synth.camcal import FastBoardRenderer, board_poses, calibration_rig, turn_180
+from flopshot.synth.camcal import (
+    FastBoardRenderer,
+    board_poses,
+    calibration_rig,
+    turn_180,
+    turned_rig,
+)
 
 ONE = "calframes 1"
 POSES = 22
@@ -174,19 +181,22 @@ def test_poses_that_are_not_used(t: BoardRig, pictures: list[Images]) -> None:
     assert (event.pictures, event.pairs, event.poses) == (2, 1, 4)
 
 
-def test_cameras_that_are_mounted_upside_down(tmp_path: Path, pictures: list[Images]) -> None:
-    """The camera layer turns the frames (rotation 180). The result is for the turned frames, and
-    the session uses it. The pictures are here those of a rig that was turned as a whole."""
+def test_cameras_that_are_mounted_upside_down(tmp_path: Path) -> None:
+    """The two cameras are upside down (``turned_rig``). The camera layer turns their frames
+    (rotation 180) before the core gets them. The result is for the turned frames."""
     t = BoardRig(tmp_path, rotation=180)
+    raw = FastBoardRenderer(turned_rig(calibration_rig())).pictures(board_poses(14, seed=3), seed=1)
     t.begin(uncertainty=False)
-    for images in pictures[:14]:
+    for _, images in raw:
         t.pose({c: turn_180(image) for c, image in images.items()})
     t.core.handle(cmd.EndBoardCapture(True))
     t.rig.run_jobs()
     event = t.last()
     assert event.phase == "done", event.text
     assert event.result is not None
-    assert {lens.rotation for lens in event.result.cameras.values()} == {180}
+    assert dict(event.result.rotation) == {"a": 180, "b": 180}
+    assert event.result.stereo is not None
+    assert event.result.stereo.baseline_m == pytest.approx(0.25, abs=0.002)
     assert t.cal.camera_calibration is not None
     assert t.cal.camera_calibration.calibration_id == event.calibration_id
 
@@ -348,6 +358,30 @@ def test_a_frame_with_less_light_replaces_a_saturated_one(
     assert np.array_equal(cv2.imread(str(name), cv2.IMREAD_GRAYSCALE), good)
     only = capture.offer({"a": frames_of([bright])})
     assert not only.taken and "too bright" in only.cameras["a"].text
+
+
+def test_a_bad_picture_does_not_refuse_the_calibration(
+    capture: FlashCapture, pictures: list[Images], tmp_path: Path
+) -> None:
+    """The board bent or moved in one pose: the app takes this picture out and calculates again."""
+    for k, images in enumerate(pictures[:14]):
+        if k == 4:  # a part of the picture is moved, thus the corners are not on one plane
+            image = images["a"].copy()
+            row = round(float(np.median(detect_board(image, DEFAULT_BOARD).corners_px[:, 1])))
+            image[row:] = np.roll(image[row:], 3, axis=1)
+            images = {**images, "a": image}
+        assert capture.offer({c: frames_of([im]) for c, im in images.items()}).taken
+    solved = capture.solve(jackknife=False, calibration_root=tmp_path / "store")
+    assert solved.stored is not None, [r.text for r in solved.result.refusals()]
+    assert capture.dropped == ["pair_0005"] and len(capture.pictures) == 13
+    folder = capture.folder.path
+    assert (folder / "not-used" / "pair_0005_a.png").is_file()
+    assert list(folder.glob("pair_0005*")) == [] and len(list(folder.glob("camera_*.json"))) == 1
+    info = read_capture_info(folder)
+    assert [e["name"] for e in info["not_used"]] == ["pair_0005"] and len(info["pictures"]) == 13
+    # The next picture does not get the name of an earlier one.
+    capture.offer({c: frames_of([im]) for c, im in pictures[15].items()})
+    assert capture.pictures[-1].name == "pair_0015"
 
 
 @pytest.mark.parametrize(("shift", "taken"), [(0, True), (2, False)])
