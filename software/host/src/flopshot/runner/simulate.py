@@ -133,8 +133,12 @@ def _stream_setup(
     """The set-up with two cameras in stream mode."""
     server = SimServer(port=port, seed=seed, stream=stream, **sim_args)
     clock = server.controller.clock
+
+    def wait_flashes(t_ns: int) -> None:
+        server.controller.wait_stepped(clock.from_perf_ns(t_ns))
+
     scenes = {
-        c: StreamScene(stream, y, calibration=calibration_images.get(c))
+        c: StreamScene(stream, y, calibration=calibration_images.get(c), wait_flashes=wait_flashes)
         for c, y in (("a", 380), ("b", 420))
     }
     width_us = int(server.controller.settings["flash_width_us"])
