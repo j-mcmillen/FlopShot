@@ -1,0 +1,1230 @@
+"""Makes screenshots of the windows of the capture app (issue #542).
+
+The script operates the real windows on the offscreen platform of Qt and writes one PNG file for
+each state. It uses the simulated controller, the test cameras and synthetic pictures. It opens no
+serial port and no real camera, it sends nothing to OpenGolfSim (a simulated server on a free port
+takes its place), and it does not read or write the settings file of the app: each scene has its
+own settings file in the work folder.
+
+Run it in the folder ``software/host``::
+
+    uv run python tools/ui_screenshots.py                    all the scenes
+    uv run python tools/ui_screenshots.py --only main,fault  the scenes with these words
+    uv run python tools/ui_screenshots.py --list             the names of the scenes
+    uv run python tools/ui_screenshots.py <folder>           another output folder
+
+How it is made:
+
+- ``Stage`` has the output folder, the waits and ``grab`` (one PNG and one row of the table that
+  the script prints at the end).
+- ``App`` is the main window on the real core (``CaptureApp``) with a simulated set-up, as
+  ``flopshot --sim`` makes it.
+- A scene is a function with the decorator ``@scene``. It makes its own app and closes it. A scene
+  that fails does not stop the other scenes. The exit code is then 1.
+
+A new screen needs a new scene, or a new ``grab`` in a scene. The helpers of the tests (folder
+``tests``) give the simulated OpenGolfSim, the fake flasher and the fake ports.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import json
+import os
+import shutil
+import sys
+import time
+import traceback
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import Any
+
+HOST_DIR = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(HOST_DIR / "tests"))
+
+SCREEN = (1920, 1080)
+SMALL_SCREEN = (1366, 768)
+#: A neutral folder: some windows show the path of the data, and a path must not have a user name.
+DEFAULT_WORK = Path("C:/flopshot-demo" if os.name == "nt" else "/tmp/flopshot-demo")
+DEFAULT_OUTPUT = HOST_DIR.parent / "docs" / "ui-redesign" / "present"
+#: Only a folder with this file is emptied.
+MARK = "made-by-ui_screenshots.txt"
+
+
+def prepare_qt(work: Path) -> None:
+    """The offscreen platform with a screen of ``SCREEN``. Before the import of Qt."""
+    config = work / "screen.json"
+    screen = {"name": "demo", "x": 0, "y": 0, "logicalDpi": 96, "logicalBaseDpi": 96, "dpr": 1}
+    screen |= {"width": SCREEN[0], "height": SCREEN[1]}
+    config.write_text(json.dumps({"screens": [screen]}), encoding="utf-8")
+    # A relative path: the ":" of a Windows drive is the separator of the options.
+    os.chdir(work)
+    os.environ["QT_QPA_PLATFORM"] = f"offscreen:configfile={config.name}"
+
+
+# ------------------------------------------------------------------------ the stage
+
+
+class SceneError(Exception):
+    """A state of a scene did not come."""
+
+
+@dataclass
+class Stage:
+    work: Path
+    out: Path
+    rows: list[tuple[str, str, str]] = field(default_factory=list)
+    _folders: int = 0
+
+    def folder(self, name: str) -> Path:
+        """A new empty folder for the data of one scene."""
+        self._folders += 1
+        path = self.work / "run" / f"{self._folders:02d}-{name}"
+        path.mkdir(parents=True)
+        return path
+
+    def pump(self, seconds: float = 0.1) -> None:
+        """Run the event loop of Qt for this time."""
+        from PySide6.QtWidgets import QApplication
+
+        end = time.monotonic() + seconds
+        while True:
+            QApplication.processEvents()
+            if time.monotonic() >= end:
+                return
+            time.sleep(0.005)
+
+    def wait(self, condition: Callable[[], Any], what: str, timeout: float = 30.0) -> None:
+        end = time.monotonic() + timeout
+        while not condition():
+            if time.monotonic() > end:
+                raise SceneError(f"this did not come in {timeout:g} s: {what}")
+            self.pump(0.02)
+
+    def grab(self, name: str, widget: Any, state: str) -> None:
+        """Write ``<name>.png``. ``state``: the text of the table."""
+        self.pump(0.05)
+        self.save(name, widget.grab(), state)
+
+    def save(self, name: str, pixmap: Any, state: str) -> None:
+        self.out.mkdir(parents=True, exist_ok=True)
+        path = self.out / f"{name}.png"
+        if not pixmap.toImage().save(str(path), "PNG", 20):
+            raise SceneError(f"{path} was not written")
+        self.rows.append((path.name, f"{pixmap.width()} x {pixmap.height()}", state))
+        print(f"  {path.name}", flush=True)
+
+    def modal(
+        self,
+        trigger: Callable[[], Any],
+        show: Callable[[Any], Any],
+        timeout: float = 20.0,
+    ) -> None:
+        """``trigger`` opens a modal dialog and waits for its end. ``show`` gets the dialog; it
+        makes the screenshots. Then the dialog is rejected, if ``show`` did not close it."""
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QApplication
+
+        errors: list[BaseException] = []
+        seen: list[Any] = []
+        end = time.monotonic() + timeout
+
+        def look() -> None:
+            dialog = QApplication.activeModalWidget()
+            if dialog is None:
+                if time.monotonic() <= end:
+                    QTimer.singleShot(30, look)
+                return
+            seen.append(dialog)
+            try:
+                show(dialog)
+            except BaseException as exc:  # it must not go into the event loop of Qt
+                errors.append(exc)
+            import shiboken6
+
+            if shiboken6.isValid(dialog) and dialog.isVisible():
+                dialog.reject()
+
+        QTimer.singleShot(0, look)
+        trigger()
+        # A dialog that ``open`` shows does not wait in ``trigger``.
+        self.wait(lambda: seen or time.monotonic() > end, "a dialog", timeout + 5.0)
+        if errors:
+            raise errors[0]
+        if not seen:
+            raise SceneError("no dialog opened")
+
+    def modal_grab(self, name: str, trigger: Callable[[], Any], state: str) -> None:
+        self.modal(trigger, lambda dialog: self.grab(name, dialog, state))
+
+
+@dataclass(frozen=True)
+class Scene:
+    name: str
+    run: Callable[[Stage], None]
+
+
+SCENES: list[Scene] = []
+
+
+def scene(name: str) -> Callable[[Callable[[Stage], None]], Callable[[Stage], None]]:
+    """Puts the function in the list of the scenes."""
+
+    def add(function: Callable[[Stage], None]) -> Callable[[Stage], None]:
+        SCENES.append(Scene(name, function))
+        return function
+
+    return add
+
+
+# ------------------------------------------------------------------------ the synthetic data
+
+
+def synthetic_session(stage: Stage, name: str, count: int) -> Path:
+    """A synthetic session of ``flopshot-synth sets`` at the full size of the pictures. It stays
+    in the work folder for the next run of the script."""
+    from flopshot.synth.cli import main as synth_main
+
+    out = stage.work / "source"
+    args = ["sets", str(out), "--set", name, "--distance", "0.6", "--count", str(count)]
+    if synth_main([*args, "--workers", "auto"]) != 0:
+        raise SceneError(f"flopshot-synth did not make the set {name}")
+    (folder,) = (out / "study" / name / "0.60m").iterdir()
+    return folder
+
+
+def tee_zones(source: Path) -> dict[str, Any]:
+    """The tee zones around the ball of the first record of a synthetic session."""
+    from flopshot.synth.truth import read_truth
+    from flopshot.teewatch.types import TeeZone
+
+    ball = read_truth(source / "records" / "0001_shot")["ball_at_rest"]["cameras"]
+    return {c: TeeZone(ball[c]["x"], ball[c]["y"], 45.0) for c in ("a", "b")}
+
+
+# ------------------------------------------------------------------------ the app
+
+
+class App:
+    """The main window on the real core with a simulated set-up (``runner/simulate.py``)."""
+
+    def __init__(
+        self,
+        stage: Stage,
+        name: str,
+        *,
+        play: Path | None = None,
+        play_every: float = 1.0,
+        setup: Any = None,
+        offer: bool = False,
+        live: bool = False,
+        size: tuple[int, int] = SCREEN,
+        data_root: Path | None = None,
+    ) -> None:
+        """``play``: the synthetic session that the simulated controller plays. ``setup``: another
+        ``SimSetup``. Without the two: the test cameras of ``flopshot --sim``, no automatic
+        shots. ``live``: with the live analysis (a played session always has it)."""
+        from PySide6.QtCore import QSettings
+
+        from flopshot.core.app import CaptureApp
+        from flopshot.link.transport import TcpTransport
+        from flopshot.ui import app as ui_app
+        from flopshot.ui.bridge import AppProxy
+        from flopshot.ui.main_window import MainWindow
+        from flopshot.ui.preferences import Preferences
+
+        self.stage = stage
+        folder = stage.folder(name)
+        self.root = folder if data_root is None else data_root
+        self.store = QSettings(str(folder / "ui.ini"), QSettings.Format.IniFormat)
+        if play is not None:
+            options = ui_app.AppOptions(
+                sim=True, play=play, play_every=play_every, data_root=self.root
+            )
+            factory, self._cleanup = ui_app.make_factory(options)
+            self.sim = factory.sim  # type: ignore[attr-defined]
+        else:
+            from flopshot.runner.simulate import make_sim_setup
+
+            self.sim = sim = make_sim_setup(seed=11) if setup is None else setup
+            self._cleanup = sim.close
+
+            def factory(params: Any, listeners: Any) -> Any:
+                transport = TcpTransport("127.0.0.1", sim.server.port)
+                return CaptureApp(
+                    params,
+                    transport,
+                    sim.cameras,
+                    listeners=listeners,
+                    link_options={"reconnect_s": 0.2},
+                    live_analysis=live,
+                )
+
+        self.ctl = self.sim.server.controller
+        self.ctl.settings["lockout_ms"] = 100
+        self.proxy = AppProxy(factory)
+        self.prefs = Preferences(name="session-demo", players=["Player 1", "Player 2"], club="7i")
+        self.prefs.player = "Player 1"
+        self.window = MainWindow(
+            self.proxy,
+            self.prefs,
+            store=self.store,
+            data_root=self.root,
+            offer_open_sessions=offer,
+            log_dir=folder / "logs",
+        )
+        self.window.resize(*size)
+        self.window.show()
+        self.window.activateWindow()
+        self.window.centralWidget().setFocus()
+        stage.pump()
+
+    def __enter__(self) -> App:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    # ---- the session
+
+    def start(self, *, club: str = "7i", mode: str | None = None, ready: bool = True) -> None:
+        from flopshot.core.app import SessionParams
+
+        params = SessionParams(
+            "session-demo",
+            self.root,
+            players=["Player 1", "Player 2"],
+            club=club,
+            ball="normal",
+            player="Player 1",
+            mode=mode,
+        )
+        if not self.window.start_with(params, self.prefs):
+            raise SceneError("the session did not start")
+        self.stage.wait(lambda: self.proxy.state != "starting", "the start of the session")
+        if not self.proxy.running:
+            raise SceneError(f"no session: {self.messages()[:3]}")
+        if ready:
+            self.wait_can_arm()
+
+    def wait_can_arm(self) -> None:
+        def can() -> bool:
+            state = self.proxy.arm_state
+            return state is not None and state.can_arm and state.state == "idle"
+
+        self.stage.wait(can, "the app can arm")
+
+    def messages(self) -> list[str]:
+        return list(self.window.messages.entries())
+
+    def key(self, key: Any, *, control: bool = False) -> None:
+        """A key of the main window, as the user pushes it."""
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        self.window.activateWindow()
+        self.window.centralWidget().setFocus()
+        modifier = Qt.KeyboardModifier
+        used = modifier.ControlModifier if control else modifier.NoModifier
+        QTest.keyClick(self.window.centralWidget(), key, used)
+        self.stage.pump(0.05)
+
+    def arm(self) -> None:
+        from PySide6.QtCore import Qt
+
+        self.key(Qt.Key.Key_R)
+        self.stage.wait(lambda: self.ctl.armed and self.proxy.arm_state.state == "armed", "the arm")
+
+    def stop(self) -> None:
+        from PySide6.QtCore import Qt
+
+        self.key(Qt.Key.Key_Escape)
+        self.stage.wait(lambda: not self.ctl.armed, "the stop")
+        self.wait_can_arm()
+
+    def shot_shown(self, number: int, *, data: bool = True) -> None:
+        """Wait for a record in the window (``data``: also for its shot data)."""
+
+        def shown() -> bool:
+            if self.window.shown_number != number:
+                return False
+            entry = self.window.shot_data.get(number)
+            return not data or (entry is not None and not entry.pending)
+
+        self.stage.wait(shown, f"record {number}", 60.0)
+
+    def tee_text(self) -> str:
+        return self.window.status_row.tee_label.state_text
+
+    def watch_the_tee(self, zones: dict[str, Any], *, still_s: float = 1.0) -> None:
+        from flopshot.core import commands as cmd
+        from flopshot.teewatch.types import TeeWatchConfig
+
+        self.proxy.command(cmd.SetTeeWatch(True, TeeWatchConfig(zones=zones, still_s=still_s)))
+        self.stage.wait(
+            lambda: self.proxy.tee_event is not None and self.proxy.tee_event.enabled,
+            "the tee watcher",
+        )
+
+    def grab(self, name: str, state: str) -> None:
+        self.stage.grab(name, self.window, state)
+
+    # ---- the end
+
+    def close(self) -> None:
+        from PySide6.QtCore import QEvent
+        from PySide6.QtWidgets import QApplication, QDialog
+
+        for dialog in self.window.findChildren(QDialog):
+            with contextlib.suppress(RuntimeError):
+                dialog.close()
+        self.proxy.wait_worker(30.0)
+        self.stage.pump()
+        if self.proxy.running:
+            self.window.end_session()
+            self.proxy.wait_worker(60.0)
+            self.stage.pump()
+        self.window.close_after_end = False
+        self.window.close()
+        QApplication.instance().removeEventFilter(self.window)  # type: ignore[union-attr]
+        self.window.deleteLater()
+        self.stage.pump()
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        self._cleanup()
+
+
+# ------------------------------------------------------------------------ the start
+
+
+@scene("connection")
+def connection_scene(stage: Stage) -> None:
+    from test_ui_connection_page import CAMERAS as DEVICES
+    from test_ui_connection_page import COM5, COM7, STORED
+
+    from flopshot.cameras.test_layer import SyntheticImages, TestCameraLayer
+    from flopshot.ui.connection import CameraList
+    from flopshot.ui.connection_page import ConnectionPage
+
+    def layers(_selection: Any) -> dict[str, Any]:
+        return {
+            c: TestCameraLayer(SyntheticImages(blobs=[(420, y), (560, y), (700, y)], radius=14))
+            for c, y in (("a", 380), ("b", 420))
+        }
+
+    def page(stored: Any, ports: list[Any], devices: list[Any]) -> Any:
+        made = ConnectionPage(
+            stored, ports=lambda: ports, cameras=lambda: CameraList(devices, ()), layers=layers
+        )
+        made.show()
+        stage.wait(lambda: not made.searching, "the list of the cameras")
+        return made
+
+    def close(made: Any) -> None:
+        made.release_cameras()
+        made.deleteLater()
+
+    first = page(None, [COM5, COM7], DEVICES)
+    stage.grab("01-connection-first-start", first, "Connection page, first start")
+    first.connect_button.click()
+    stage.grab("02-connection-no-port", first, "Connection page, Connect without a port")
+    close(first)
+    live = page(replace(STORED, camera_mode="stream"), [COM5, COM7], DEVICES)
+    live.live_check.click()
+    stage.wait(lambda: all(v.has_image for v in live.views.values()), "the live images")
+    stage.grab("03-connection-live-images", live, "Connection page, live images on")
+    close(live)
+    gone = page(STORED, [COM7], [])
+    stage.grab("04-connection-devices-gone", gone, "Connection page, stored devices not there")
+    close(gone)
+
+
+# ------------------------------------------------------------------------ the shots
+
+
+@scene("main-shots")
+def main_shots_scene(stage: Stage) -> None:
+    """Played synthetic shots: ready, PASS with shot data, the small screen, an older record."""
+    from PySide6.QtCore import Qt
+
+    source = synthetic_session(stage, "full-scene", 3)
+    with App(stage, "shots", play=source, play_every=2.0) as app:
+        app.grab("10-main-no-session", "Main window, no session")
+        app.start(club="DR")
+        app.grab("20-main-session-started", "Main window, session started, not armed")
+        app.arm()
+        app.grab("21-main-armed", "Main window, armed, tee watcher off")
+        app.shot_shown(1, data=False)
+        app.shot_shown(3)
+        stage.pump(0.5)
+        app.stop()
+        app.grab("22-main-pass", "Main window, PASS with shot data")
+        app.window.resize(*SMALL_SCREEN)
+        app.grab("23-main-pass-1366x768", "Main window, PASS, small screen")
+        app.window.resize(*SCREEN)
+        app.window.show_record(1)
+        app.grab("24-main-older-record", "Main window, an older record of the history")
+        app.key(Qt.Key.Key_N)
+        app.grab("25-main-note", "Main window, note field open (key N)")
+
+
+@scene("main-menus")
+def menus_scene(stage: Stage) -> None:
+    """The four menus side by side, at the place where they open."""
+    from PySide6.QtCore import QPoint
+    from PySide6.QtGui import QColor, QPainter, QPixmap
+
+    with App(stage, "menus") as app:
+        app.start()
+        bar = app.window.menuBar()
+        menus = [action.menu() for action in bar.actions()]
+        pictures = []
+        for menu in menus:
+            menu.popup(bar.mapToGlobal(QPoint(0, bar.height())))
+            stage.pump(0.05)
+            pictures.append((menu.title().replace("&", ""), menu.grab()))
+            menu.close()
+        width = sum(p.width() + 20 for _, p in pictures) + 20
+        whole = QPixmap(width, max(p.height() for _, p in pictures) + 60)
+        whole.fill(QColor("#30343c"))
+        painter = QPainter(whole)
+        painter.setPen(QColor("#e8e8e8"))
+        painter.setFont(app.window.font())
+        x = 20
+        for title, picture in pictures:
+            painter.drawText(x, 25, title)
+            painter.drawPixmap(x, 40, picture)
+            x += picture.width() + 20
+        painter.end()
+        stage.save("11-main-menus", whole, "The four menus of the main window, side by side")
+
+
+@scene("session-dialog")
+def session_dialog_scene(stage: Stage) -> None:
+    from PySide6.QtWidgets import QApplication
+    from test_ui_continue import crashed
+
+    with App(stage, "dialog") as app:
+
+        def show(dialog: Any) -> None:
+            stage.grab("12-session-dialog", dialog, "Start a session")
+            dialog.name_edit.setText("")
+            dialog._on_ok()
+            stage.grab("13-session-dialog-no-name", dialog, "Start a session, OK without a name")
+
+        stage.modal(app.window.start_action.trigger, show)
+
+    root = stage.folder("open-sessions")
+    crashed(root, "driver-tests", 20, records=2, players=["Player 1"])
+    crashed(root, "wedges", 21, records=1)
+    with App(stage, "continue", offer=True, data_root=root) as app:
+
+        def show_offer(dialog: Any) -> None:
+            stage.wait(lambda: not dialog.offer.isHidden(), "the offer to continue")
+            stage.pump(0.3)
+            stage.grab(
+                "14-session-dialog-continue", dialog, "Start a session, sessions with no end"
+            )
+            stage.modal(
+                dialog.offer.end_button.click,
+                lambda box: stage.grab("15-end-old-session-question", box, "End an old session"),
+            )
+
+        stage.modal(app.window.start_action.trigger, show_offer)
+        assert QApplication.activeModalWidget() is None
+
+
+@scene("main-faults")
+def main_faults_scene(stage: Stage) -> None:
+    """FAIL, missed shot, reasons that block the arm, the fault window, the lost link."""
+    from PySide6.QtCore import Qt
+
+    from flopshot.ui.preview_window import find_preview
+
+    with App(stage, "faults") as app:
+        app.start()
+        layer = app.sim.layers["b"]
+        app.arm()
+        app.ctl.inject_shot("radar")
+        app.shot_shown(1, data=False)
+        layer.trigger_drop = 1.0
+        stage.wait(lambda: app.proxy.arm_state.state == "armed", "ready for the next shot")
+        stage.pump(0.3)
+        app.ctl.inject_shot("radar")
+        app.shot_shown(2, data=False)
+        stage.pump(0.5)
+        app.grab("30-main-fail", "Main window, FAIL (no frame of camera B), armed")
+        layer.trigger_drop = 0.0
+        faults = app.sim.server.faults
+        faults.rate_bytes_per_s = 60_000.0
+        app.key(Qt.Key.Key_M)
+        stage.pump(0.6)
+        app.grab("31-main-missed-receiving", "Main window, key M, the data come")
+        faults.rate_bytes_per_s = 0.0
+        app.shot_shown(3, data=False)
+        stage.pump(0.5)
+        app.grab("32-main-missed", "Main window, record of a missed shot")
+        app.stop()
+
+        layer.unplug()
+        stage.wait(lambda: any("Camera B is disc" in m for m in app.messages()), "camera B gone")
+        app.key(Qt.Key.Key_R)
+        stage.pump(0.4)
+        app.grab("33-main-camera-disconnected", "Main window, camera B disconnected, after key R")
+        app.stop()
+        layer.plug()
+        app.window.reconnect("b")
+        app.wait_can_arm()
+
+        app.window.preview_action.trigger()
+        stage.wait(lambda: not app.proxy.arm_state.can_arm, "the block of the arm")
+        app.key(Qt.Key.Key_R)
+        stage.pump(0.4)
+        app.grab("38-main-cannot-arm", "Main window, the setup preview is open, key R refused")
+        find_preview(app.window).close()
+        app.wait_can_arm()
+
+        app.arm()
+        faults.silent = True
+        stage.wait(lambda: not app.proxy.arm_state.can_arm, "the lost link", 40.0)
+        stage.pump(0.3)
+        app.grab("34-main-link-silent", "Main window, armed, then no answer of the controller")
+        faults.silent = False
+        stage.wait(lambda: app.proxy.arm_state.can_arm, "the link again", 40.0)
+        app.stop()
+
+        app.arm()
+        app.ctl.inject_fault()
+        stage.wait(lambda: app.window.fault_window is not None, "the fault window")
+        stage.grab("40-fault-window", app.window.fault_window, "Fault window")
+        app.window.fault_window.close()
+        stage.pump(0.3)
+        app.grab("41-main-fault", "Main window, fault of the controller after the fault window")
+
+    with App(stage, "disconnected") as app:
+        app.start()
+        app.arm()
+        app.sim.server.close()
+        stage.wait(lambda: not app.proxy.arm_state.can_arm, "the lost link")
+        stage.pump(0.6)
+        app.grab("35-main-controller-disconnected", "Main window, controller disconnected")
+
+
+@scene("main-tee")
+def main_tee_scene(stage: Stage) -> None:
+    """The states of the tee watcher with the synthetic tee scene."""
+    from PySide6.QtCore import Qt
+
+    from flopshot.runner.simulate import TEE_BALL, make_sim_setup
+    from flopshot.teewatch.types import TeeZone
+
+    setup = make_sim_setup(seed=11, tee_scene=True)
+    with App(stage, "tee", setup=setup) as app:
+        app.start()
+        zones = {c: TeeZone(*TEE_BALL[c], 45.0) for c in ("a", "b")}
+        for tee in setup.scenes.values():
+            tee.remove()
+        app.watch_the_tee(zones, still_s=2.0)
+        app.arm()
+
+        def shown(text: str) -> None:
+            stage.wait(lambda: app.tee_text() == text, f"the tee state {text}")
+
+        shown("NO BALL")
+        stage.pump(0.4)
+        app.grab("26-main-armed-no-ball", "Main window, armed, tee watcher on, no ball")
+        for c, tee in setup.scenes.items():
+            tee.place(*TEE_BALL[c])
+        shown("KEEP STILL")
+        app.grab("27-main-armed-keep-still", "Main window, armed, the ball is not still yet")
+        shown("TEE READY")
+        stage.pump(0.3)
+        app.grab("28-main-armed-tee-ready", "Main window, armed, ball ready, gate open")
+        app.stop()
+        app.grab("29-main-tee-not-armed", "Main window, ball on the tee, not armed")
+        for tee in setup.scenes.values():
+            tee.flash_lights = False
+        app.key(Qt.Key.Key_R)
+        stage.wait(lambda: app.window.fault_window is not None, "the fault window")
+        stage.pump(0.3)
+        name = "43-fault-window-watch-flash"
+        stage.grab(name, app.window.fault_window, "Fault window, watch flash not seen")
+        app.window.fault_window.close()
+
+
+@scene("reference")
+def reference_scene(stage: Stage) -> None:
+    """The capture mode: the panel of the reference values (key D) and its settings."""
+    from PySide6.QtCore import Qt
+
+    from flopshot.ui.reference_settings import ReferenceSettingsDialog
+
+    with App(stage, "reference") as app:
+        app.start(mode="capture")
+        app.arm()
+        app.ctl.inject_shot("radar")
+        app.shot_shown(1, data=False)
+        stage.pump(0.5)
+        app.stop()
+        app.key(Qt.Key.Key_D)
+        app.grab("36-main-reference-panel", "Main window, capture mode, reference panel (key D)")
+        app.window.reference_settings_action.trigger()
+        dialog = app.window.findChild(ReferenceSettingsDialog)
+        stage.grab("37-reference-settings", dialog, "Settings of the reference device")
+
+
+@scene("settings")
+def settings_scene(stage: Stage) -> None:
+    """Each tab of the settings window, a changed value, a refused value, the bench arm."""
+    from flopshot.core import commands as cmd
+    from flopshot.ui.settings_window import find_settings
+
+    with App(stage, "settings") as app:
+        app.window.settings_action.trigger()
+        window = find_settings(app.window)
+        stage.pump(0.2)
+        stage.grab("50-settings-no-session", window, "Settings, no session")
+        window.close()
+        app.start()
+        app.window.settings_action.trigger()
+        window = find_settings(app.window)
+        editors = window.controller_tab.editors
+        stage.wait(lambda: editors, "the settings of the controller")
+        stage.pump(0.3)
+        stage.grab("51-settings-controller", window, "Settings, tab Controller")
+        editors["flash_count"].widget.setValue(6)
+        stage.grab("52-settings-controller-changed", window, "Settings, value changed, not applied")
+        editors["flash_count"].widget.setValue(8)
+
+        cameras = window.cameras_tab
+        window.tabs.setCurrentWidget(cameras)
+        stage.grab("54-settings-cameras", window, "Settings, tab Cameras")
+        rotation = cameras.boxes["b"].rotation
+        rotation.setCurrentIndex((rotation.currentIndex() + 1) % rotation.count())
+        stage.pump(0.3)
+        stage.grab("55-settings-camera-rotation", window, "Settings, rotation of camera B changed")
+        window.tabs.setCurrentWidget(window.session_tab)
+        stage.grab("56-settings-session", window, "Settings, tab Session")
+        window.session_tab.tee_box.enabled.setChecked(True)
+        window.session_tab.tee_box.apply()
+        stage.pump(0.4)
+        stage.grab("57-settings-tee-no-zones", window, "Settings, tee watcher on without zones")
+        window.tabs.setCurrentWidget(window.strobe_tab)
+        stage.grab("58-settings-strobe", window, "Settings, tab Strobe")
+        stage.modal_grab(
+            "59-bench-arm-question", window.strobe_tab.bench_button.click, "Bench arm question"
+        )
+        # The input field does not permit a value out of the range: the command goes directly.
+        window.tabs.setCurrentWidget(window.controller_tab)
+        window.send(cmd.ChangeSetting("flash_count", 99))
+        stage.wait(lambda: "Refused" in window.controller_tab.status.text(), "the refusal")
+        stage.grab("53-settings-controller-refused", window, "Settings, value refused by the core")
+
+
+@scene("preview")
+def preview_scene(stage: Stage) -> None:
+    """The setup preview with the synthetic tee scene: the tee zones."""
+    from flopshot.runner.simulate import TEE_BALL, make_sim_setup
+    from flopshot.teewatch.types import TeeZone
+    from flopshot.ui.preview_window import find_preview
+
+    setup = make_sim_setup(seed=11, tee_scene=True)
+    with App(stage, "preview", setup=setup) as app:
+        app.start()
+        app.window.preview_action.trigger()
+        window = find_preview(app.window)
+        stage.wait(lambda: all(f.image is not None for f in window.feeds.values()), "the images")
+        stage.pump(1.0)
+        stage.grab("60-preview", window, "Setup preview, no tee zones")
+        for c in ("a", "b"):
+            window.views[c]._set_drawn_zone(TeeZone(*TEE_BALL[c], 60.0))
+        stage.pump(2.0)
+        stage.grab("61-preview-zones-drawn", window, "Setup preview, zones drawn, not saved")
+        window.save_zones_button.click()
+        stage.pump(0.5)
+        stage.grab("62-preview-zones-saved", window, "Setup preview, zones saved")
+
+
+@scene("profiles")
+def profiles_scene(stage: Stage) -> None:
+    """The window of the unit profiles: without a profile, and at the start of a session."""
+    from flopshot.sim import settings as sim_settings
+    from flopshot.ui import profiles
+
+    with App(stage, "profiles") as app:
+        app.start()
+        app.window.profile_action.trigger()
+        window = app.window.profiles.window
+        stage.pump(0.5)
+        stage.grab("63-profile-none", window, "Unit profile, no stored profile")
+        window.close()
+    with App(stage, "profile-differs") as app:
+        values = {**sim_settings.default_settings(), "flash_count": 6, "lockout_ms": 700}
+        cameras = {"a": {"gain": 3}, "b": {"gain": 0}}
+        profiles.save_profile(app.store, profiles.UnitProfile("Unit 1", values, cameras))
+        profiles.set_active(app.store, "Unit 1")
+        app.start()
+        stage.wait(lambda: app.window.profiles.window is not None, "the profile window")
+        window = app.window.profiles.window
+        stage.pump(0.8)
+        stage.grab("64-profile-differences", window, "Unit profile, differences at the start")
+        stage.modal_grab("65-profile-apply", window.apply_button.click, "Unit profile, Apply")
+
+
+@scene("firmware")
+def firmware_scene(stage: Stage) -> None:
+    """The Firmware tab. The controller is a fake (no port is opened, no update starts)."""
+    import test_ui_firmware as fw
+    from firmware_images import ImageSpec
+    from ui_rig import UiRig
+
+    from flopshot.ui.settings_window import find_settings
+
+    folder = stage.folder("firmware")
+    rig = UiRig(folder)
+    try:
+        rig.window.firmware.port_lookup = lambda _port: None
+        fw.connect(rig)
+        tab = fw.open_tab(rig)
+        window = find_settings(rig.window)
+        window.tabs.setCurrentWidget(tab)
+        stage.grab("66-settings-firmware", window, "Settings, tab Firmware, no file")
+        other = folder / "other.bin"
+        other.write_bytes(fw.merged_image(ImageSpec(project="other")))
+        fw.select(rig, other)
+        stage.grab("67-settings-firmware-refused", window, "Settings, Firmware, file refused")
+        fw.select(rig, fw.write_file(folder))
+        stage.grab("68-settings-firmware-file", window, "Settings, Firmware, good file")
+        if tab.update_button.isEnabled():
+            stage.modal_grab("69-firmware-question", tab.ask_update, "Firmware update question")
+        window.close()
+    finally:
+        rig.close()
+
+
+@scene("opengolfsim")
+def opengolfsim_scene(stage: Stage) -> None:
+    """The OpenGolfSim output with the simulated server of the tests (a free port of this
+    computer, never the port of the real program)."""
+    from ogs_server import SimOpenGolfSim
+
+    from flopshot.core import commands as cmd
+    from flopshot.ui import app as ui_app
+    from flopshot.ui.settings_window import find_settings
+
+    source = synthetic_session(stage, "full-scene", 3)
+    with (
+        SimOpenGolfSim() as server,
+        App(stage, "opengolfsim", play=source, play_every=2.0) as app,
+    ):
+        app.start(club="DR", mode="opengolfsim")
+        app.window.opengolfsim_action.trigger()
+        window = find_settings(app.window)
+        tab = window.opengolfsim_tab
+        stage.pump(0.3)
+        stage.grab("70-settings-opengolfsim-off", window, "Settings, OpenGolfSim, not connected")
+        control = app.window.opengolfsim
+        settings = replace(control.settings, host=server.host, port=server.port)
+        texts: list[str] = []
+
+        def answer(text: str) -> bool:
+            # The real question box; the scene then answers Yes.
+            from flopshot.ui.opengolfsim_played import ask_box
+
+            texts.append(text)
+            stage.modal_grab(
+                "71-opengolfsim-played-question",
+                lambda: ask_box(app.window, text),
+                "Question before played shots go to OpenGolfSim",
+            )
+            return True
+
+        question = ui_app.ask_before_played_shots(app.window, ask=answer)
+        control.turn_on(settings)
+        stage.wait(lambda: control.connected and texts, "the connection and the question")
+        stage.pump(0.5)
+        window.tabs.setCurrentWidget(tab)
+        stage.grab("72-settings-opengolfsim-connected", window, "Settings, OpenGolfSim connected")
+        window.close()
+        app.arm()
+        app.shot_shown(1)
+        stage.wait(lambda: server.shots, "the shot in the simulated OpenGolfSim")
+        app.stop()
+        stage.pump(0.5)
+        app.grab("74-main-opengolfsim-shot", "Main window, OpenGolfSim mode, after a shot")
+        stage.modal_grab(
+            "75-opengolfsim-again-question",
+            app.window.ogs_again_action.trigger,
+            "Send the last shot again",
+        )
+        app.proxy.command(cmd.SetOpenGolfSim(control.config(False)))
+        question.deleteLater()
+
+
+@scene("browser")
+def browser_scene(stage: Stage) -> None:
+    """The shot browser on a synthetic session, the export, the VLM question, the report."""
+    from flopshot.ui.browser_window import find_browser
+
+    source = synthetic_session(stage, "full-scene", 3)
+    root = stage.folder("browser-data")
+    shutil.copytree(source, root / source.name)
+    with App(stage, "browser", data_root=root) as app:
+        app.window.browser_action.trigger()
+        window = find_browser(app.window)
+        stage.wait(lambda: window.session_list.count() > 0, "the sessions")
+        stage.pump(0.5)
+        if not window.model.records:
+            window.session_list.setCurrentRow(window.session_list.count() - 1)
+        stage.wait(lambda: window.model.records, "the records")
+        window.table.selectRow(0)
+        stage.pump(1.5)
+        for i in range(window.tabs.count()):
+            title = window.tabs.tabText(i)
+            window.tabs.setCurrentIndex(i)
+            stage.pump(0.8)
+            name = title.lower().replace(" ", "-")
+            stage.grab(f"{80 + i}-browser-{name}", window, f"Shot browser, tab {title}")
+        window.tabs.setCurrentIndex(0)
+        window.side_tabs.setCurrentIndex(1)
+        stage.pump(0.3)
+        stage.grab("84-browser-reference", window, "Shot browser, side tab Reference")
+        window.export_button.click()
+        stage.pump(0.2)
+        stage.grab("85-browser-export", window.export_dialog, "Shot browser, export")
+        window.export_dialog.close()
+        window.tabs.setCurrentIndex(1)
+        stage.pump(0.5)
+        stage.modal_grab(
+            "86-vlm-dialog", window.label_panel.vlm_records_button.click, "Label with a VLM"
+        )
+        window.close()
+
+        from flopshot.ui.problem_report import ProblemReportDialog
+
+        app.window.problem_report_action.trigger()
+        stage.pump(1.5)
+        dialog = app.window.findChild(ProblemReportDialog)
+        stage.grab("87-problem-report", dialog, "Save a problem report")
+        dialog.close()
+
+
+# ------------------------------------------------------------------------ the calibration
+
+
+def fixture_source(stage: Stage) -> tuple[Any, dict[str, Any], dict[str, Any]]:
+    """A synthetic scene, the ball zones, and the pictures of the fixture at the place of its
+    ball."""
+    from flopshot.sim.play import load_source
+    from flopshot.synth.replay import calibration_frames, replay_scene
+
+    source = synthetic_session(stage, "full-scene", 3)
+    truth = load_source(source).records[0].truth
+    scene = replay_scene(truth)
+    (frame,) = calibration_frames(scene)
+    return scene, tee_zones(source), dict(frame.images)
+
+
+@scene("calibration-warning")
+def calibration_warning_scene(stage: Stage) -> None:
+    """The bar of the main window: OpenGolfSim is on and there is no camera calibration."""
+    from ogs_server import SimOpenGolfSim
+
+    with SimOpenGolfSim() as server, App(stage, "warning", live=True) as app:
+        app.start(mode="opengolfsim")
+        control = app.window.opengolfsim
+        control.turn_on(replace(control.settings, host=server.host, port=server.port))
+        bar = app.window.calibration_warning_bar
+        stage.wait(lambda: control.connected and bar.isVisible(), "the warning bar")
+        stage.pump(0.3)
+        app.grab("73-main-calibration-warning", "Main window, OpenGolfSim on, no calibration (bar)")
+
+
+@scene("board-calibration")
+def board_calibration_scene(stage: Stage) -> None:
+    """The camera calibration: the focus step and the pictures of the board. The test cameras in
+    stream mode show synthetic pictures of the board, one for each pose."""
+    import numpy as np
+    from PySide6.QtCore import Qt
+    from test_calibration_calframes_e2e import SHUTTERS
+
+    from flopshot.calibration.board import DEFAULT_BOARD, write_board
+    from flopshot.runner.simulate import make_sim_setup
+    from flopshot.synth.camcal import FastBoardRenderer, board_poses, calibration_rig
+    from flopshot.teewatch.types import TeeZone
+    from flopshot.ui.calibration_window import CalibrationWindow
+
+    renderer = FastBoardRenderer(calibration_rig())
+    pictures = [images for _, images in renderer.pictures(board_poses(14, seed=3), seed=1)]
+    setup = make_sim_setup(seed=13, stream=SHUTTERS, calibration_images=pictures[0], proto=9)
+    scenes = setup.stream_scenes
+    board_folder = stage.folder("board")
+    write_board(DEFAULT_BOARD, board_folder)
+    with App(stage, "board", setup=setup) as app:
+        app.start()
+        app.window.calibration_action.trigger()
+        window = app.window.findChild(CalibrationWindow)
+        events: list[Any] = []
+        app.proxy.events.board_capture.connect(events.append)
+        window.tabs.setCurrentWidget(window.camera_tab)
+        stage.pump(0.3)
+        stage.grab("100-camera-calibration", window, "Calibration, tab Camera calibration, opened")
+        stage.grab(
+            "101-camera-calibration-all",
+            window.camera_tab.widget(),
+            "The complete content of the tab Camera calibration (without the scroll area)",
+        )
+        window.start_board_btn.click()
+        window.camera_tab.verticalScrollBar().setValue(480)
+        stage.pump(0.3)
+        stage.grab("102-camera-calibration-no-board", window, "Start without a board file")
+        window.board_edit.setText(str(board_folder / "board.json"))
+        window.start_board_btn.click()
+        stage.pump(0.6)
+        stage.grab("103-board-not-armed", window, "Start with the strobe not armed")
+        window.board_view.end()
+
+        zones = {c: TeeZone(640.0, 600.0, 30.0) for c in ("a", "b")}
+        app.watch_the_tee(zones)
+        for c, item in scenes.items():
+            item.watch = (pictures[0][c] * 0.3).astype(np.uint8)
+        app.arm()
+        window.activateWindow()
+        window.tabs.setCurrentWidget(window.camera_tab)
+        window.focus_first_check.setChecked(True)
+        window.start_board_btn.click()
+        view = window.board_view
+        stage.wait(lambda: view.focus, "the focus step")
+        stage.pump(3.0)
+        stage.grab("104-focus-step", window, "Focus step")
+
+        window.pose_spin.setValue(4.0)
+        view.focus_done_btn.click()
+        stage.wait(lambda: events and events[-1].phase == "start", "the start of the pictures")
+        stage.grab("105-board-start", window, "Pictures of the board, go to the unit")
+
+        def pose(number: int, images: dict[str, Any], grabs: tuple[str, str] = ("", "")) -> None:
+            stage.wait(
+                lambda: events[-1].phase == "still" and events[-1].poses == number - 1,
+                f"hold still, pose {number}",
+            )
+            for c, item in scenes.items():
+                item.calibration = images[c]
+            if grabs[0]:
+                stage.pump(0.2)
+                stage.grab(grabs[0], window, "Pictures of the board, hold still")
+            stage.wait(
+                lambda: events[-1].poses == number and events[-1].phase == "move",
+                f"the result of pose {number}",
+            )
+            if grabs[1]:
+                stage.pump(0.2)
+                state = "good" if events[-1].pose_good else "not used"
+                stage.grab(grabs[1], window, f"Pictures of the board, move, last pose {state}")
+
+        pose(1, pictures[0], ("106-board-hold-still", ""))
+        pose(2, pictures[1], ("", "107-board-move"))
+        dark = {c: np.zeros_like(image) for c, image in pictures[0].items()}
+        pose(3, dark, ("", "108-board-pose-not-used"))
+        pose(4, pictures[2])
+        view.stop_btn.click()
+        stage.wait(lambda: events[-1].phase == "paused", "the pause")
+        stage.pump(0.3)
+        stage.grab("109-board-paused", window, "Pictures of the board, paused after Stop")
+        app.wait_can_arm()
+        view.calculate_btn.click()
+        stage.wait(lambda: events[-1].phase == "failed", "the refused result", 90.0)
+        stage.pump(0.3)
+        stage.grab("110-board-refused", window, "Camera calibration refused (3 pictures)")
+
+        app.key(Qt.Key.Key_R)
+        stage.wait(lambda: app.ctl.armed, "the arm")
+        window.activateWindow()
+        done = events[-1].poses
+        view.continue_btn.click()
+        for k, images in enumerate(pictures[3:], start=done + 1):
+            pose(k, images)
+        view.calculate_btn.click()
+        stage.wait(lambda: events[-1].phase == "calculating", "the calculation")
+        stage.grab("111-board-calculating", window, "Camera calibration, the app calculates")
+        stage.wait(lambda: events[-1].phase in ("done", "failed"), "the result", 120.0)
+        stage.pump(0.3)
+        stage.grab("112-board-result", window, f"Camera calibration, result {events[-1].status}")
+        window.tabs.setCurrentWidget(window.camera_tab)
+        stage.pump(0.2)
+        stage.grab(
+            "113-camera-calibration-result-all",
+            window.camera_tab.widget(),
+            "The complete content of the tab Camera calibration after the result",
+        )
+        app.stop()
+
+
+@scene("session-calibration")
+def session_calibration_scene(stage: Stage) -> None:
+    """The session calibration with the synthetic pictures of the ball fixture."""
+    import numpy as np
+    from test_calibration_calframes_e2e import SHUTTERS
+    from test_calibration_integration import _write_test_fixture
+
+    from flopshot.calibration.store import save_camera_calibration
+    from flopshot.core import commands as cmd
+    from flopshot.runner.simulate import make_sim_setup
+    from flopshot.synth.calibration import synthetic_camera_calibration
+    from flopshot.synth.camcal import exact_result
+    from flopshot.ui.calibration_window import CalibrationWindow
+
+    with App(stage, "session-none") as app:
+        app.start()
+        app.window.calibration_action.trigger()
+        window = app.window.findChild(CalibrationWindow)
+        stage.pump(0.3)
+        stage.grab(
+            "120-session-calibration", window, "Calibration, tab Session calibration, opened"
+        )
+        window.run_sess_btn.click()
+        stage.pump(0.5)
+        stage.grab("121-session-calibration-refused", window, "Run without a camera calibration")
+
+    scene_, zones, images = fixture_source(stage)
+    setup = make_sim_setup(seed=13, stream=SHUTTERS, calibration_images=images, proto=9)
+    root = stage.folder("session-data")
+    store = root / "calibrations"
+    camera = synthetic_camera_calibration(scene_.rig, calibration_id="cam-demo")
+    save_camera_calibration(exact_result(camera), store, active=True)
+    _write_test_fixture(store)
+    with App(stage, "session", setup=setup, data_root=root) as app:
+        app.start()
+        app.watch_the_tee(zones)
+        for c, item in setup.stream_scenes.items():
+            item.watch = (images[c] * 0.7).astype(np.uint8)
+        app.window.calibration_action.trigger()
+        window = app.window.findChild(CalibrationWindow)
+        stage.pump(0.3)
+        stage.grab("122-session-calibration-idle", window, "Camera calibration and fixture present")
+        window.run_sess_btn.click()
+        stage.pump(0.6)
+        stage.grab("123-session-calibration-not-armed", window, "Run with the strobe not armed")
+        app.arm()
+        window.activateWindow()
+        stage.pump(1.0)
+        window.run_sess_btn.click()
+        stage.wait(lambda: window._frames_running, "the calibration frames")
+        stage.pump(0.5)
+        stage.grab("124-session-calibration-frames", window, "The calibration frames run")
+        stage.wait(lambda: window.sess_status_label.text() in ("ok", "warning", "fail"), "result")
+        stage.pump(0.3)
+        state = window.sess_status_label.text()
+        stage.grab("125-session-calibration-result", window, f"Session calibration, result {state}")
+        app.grab("126-main-calibration-state", "Main window in the session calibration state")
+        stage.modal_grab(
+            "127-leave-calibration-question", window.unlock_gate_btn.click, "Leave the state"
+        )
+        # The cameras give no light: the reason of a failure.
+        window.proxy.command(cmd.SetSessionCalibrationState(False))
+        for item in setup.stream_scenes.values():
+            item.LIGHT = 0
+            item.calibration = np.zeros_like(item.calibration)
+        stage.pump(1.0)
+        window.run_sess_btn.click()
+        stage.wait(lambda: window._frames_running, "the calibration frames")
+        stage.wait(lambda: not window._frames_running, "the end of the frames")
+        stage.pump(1.0)
+        stage.grab("128-session-calibration-failed", window, "Session calibration without light")
+
+
+@scene("end-of-session")
+def end_scene(stage: Stage) -> None:
+    with App(stage, "end") as app:
+        app.start()
+        stage.modal_grab(
+            "90-end-session-question", app.window.end_action.trigger, "Session, End the session"
+        )
+        stage.modal_grab("91-close-app-question", app.window.close, "Close the app in a session")
+        app.window.end_session()
+        stage.wait(lambda: app.proxy.state == "none", "the end of the session")
+        stage.pump(0.3)
+        app.grab("92-main-session-ended", "Main window, after the end of the session")
+
+
+# ------------------------------------------------------------------------ the program
+
+
+def selected_scenes(only: str | None) -> list[Scene]:
+    if only is None:
+        return SCENES
+    words = [w.strip() for w in only.split(",") if w.strip()]
+    return [s for s in SCENES if any(w in s.name for w in words)]
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Screenshots of the capture app (simulated).")
+    parser.add_argument("output", nargs="?", type=Path, default=DEFAULT_OUTPUT)
+    parser.add_argument("--only", help="words of the names of the scenes, with commas")
+    parser.add_argument("--list", action="store_true", help="show the names of the scenes")
+    parser.add_argument(
+        "--work", type=Path, default=DEFAULT_WORK, help=f"the work folder (default {DEFAULT_WORK})"
+    )
+    args = parser.parse_args(argv)
+    if args.list:
+        print("\n".join(s.name for s in SCENES))
+        return 0
+    out, work = args.output.resolve(), args.work.absolute()
+    if work.exists() and any(work.iterdir()) and not (work / MARK).exists():
+        parser.error(f"the work folder {work} has other files: give another one with --work")
+    work.mkdir(parents=True, exist_ok=True)
+    (work / MARK).write_text("ui_screenshots.py deletes the folder 'run' here.\n", encoding="utf-8")
+    shutil.rmtree(work / "run", ignore_errors=True)
+    prepare_qt(work)
+    return run_scenes(Stage(work, out), selected_scenes(args.only))
+
+
+@contextlib.contextmanager
+def simulated_computer() -> Iterator[None]:
+    """No request to the system to stay awake, and the usual switch interval of Python (the core
+    makes it very short in stream mode, for real cameras)."""
+    from sleep_fake import SimulatedSleepSystem
+
+    from flopshot.core import app as core_app
+    from flopshot.core import power
+
+    old = power.session_sleep_block, core_app.STREAM_SWITCH_S
+    power.session_sleep_block = lambda: power.SleepBlock(SimulatedSleepSystem())  # type: ignore
+    core_app.STREAM_SWITCH_S = sys.getswitchinterval()
+    try:
+        yield
+    finally:
+        power.session_sleep_block, core_app.STREAM_SWITCH_S = old
+
+
+def run_scenes(stage: Stage, scenes: list[Scene]) -> int:
+    from PySide6.QtWidgets import QApplication
+
+    from flopshot.ui.style import apply_dark_style
+
+    app = QApplication(["flopshot-screenshots"])
+    app.setQuitOnLastWindowClosed(False)
+    apply_dark_style(app)
+    failed: list[str] = []
+    begin = time.monotonic()
+    with simulated_computer():
+        for item in scenes:
+            start = time.monotonic()
+            print(f"{item.name}", flush=True)
+            try:
+                item.run(stage)
+            except Exception:
+                failed.append(item.name)
+                traceback.print_exc()
+            print(f"  {time.monotonic() - start:.1f} s", flush=True)
+    print("\n| File | Size | State |\n| --- | --- | --- |")
+    for name, size, state in stage.rows:
+        print(f"| `{name}` | {size} | {state} |")
+    total = time.monotonic() - begin
+    print(f"\n{len(stage.rows)} screenshots in {total:.0f} s. Failed scenes: {failed or 'none'}.")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

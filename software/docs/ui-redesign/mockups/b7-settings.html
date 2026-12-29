@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FlopShot mockup: direction B, settings page</title>
+<link rel="stylesheet" href="mock.css">
+</head>
+<body class="dir-b">
+<svg class="defs" aria-hidden="true"><defs>
+<radialGradient id="ball" cx="38%" cy="32%" r="75%"><stop offset="0" stop-color="#fff"/><stop offset=".45" stop-color="#d9dbde"/><stop offset="1" stop-color="#5c6066"/></radialGradient>
+<radialGradient id="glow" cx="50%" cy="45%" r="65%"><stop offset="0" stop-color="#43474d"/><stop offset=".6" stop-color="#25282c"/><stop offset="1" stop-color="#121315"/></radialGradient>
+<radialGradient id="mat" cx="45%" cy="25%" r="80%"><stop offset="0" stop-color="#74787f"/><stop offset=".55" stop-color="#3b3e44"/><stop offset="1" stop-color="#17181b"/></radialGradient>
+<linearGradient id="club" x1="0" x2="1"><stop offset="0" stop-color="#8b9097"/><stop offset="1" stop-color="#4a4e55"/></linearGradient>
+<marker id="ah" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="4" markerHeight="4" orient="auto"><path d="M0 0L10 5L0 10z" fill="#fff"/></marker>
+<marker id="ahc" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="4" markerHeight="4" orient="auto"><path d="M0 0L10 5L0 10z" fill="#35c8e0"/></marker>
+</defs></svg>
+<div class="frame"><header class="top"><section class="banner st-orange"><svg viewBox="0 0 24 24" class="ico"><path d="M8 2h8l6 6v8l-6 6H8l-6-6V8z" fill="currentColor"/><path d="M8.2 13V8.2M10.8 12V6.4M13.4 12V6.4M16 13V8.2M8.2 12.5c0 3.6 1.5 5.4 4 5.4s3.8-1.8 3.8-5.4z" stroke="#e67e22" stroke-width="1.9" stroke-linecap="round" fill="#e67e22"/></svg><div class="txt"><div class="word">NOT READY</div>
+<div><div class="line">The strobe is not armed. Push R.</div>
+<div class="sub">Put a ball on the tee.</div></div></div>
+<div class="acts"></div></section>
+<section class="chips"><span class="chip "><svg viewBox="0 0 24 24" ><path d="M4 13l5.5 5.5L20 6" fill="none" stroke="#4fd07b" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/></svg>Camera A OK stream</span><span class="chip "><svg viewBox="0 0 24 24" ><path d="M4 13l5.5 5.5L20 6" fill="none" stroke="#4fd07b" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/></svg>Camera B OK stream</span><div style="grid-column:1/3;display:grid;grid-template-columns:1.72fr 1fr;gap:.6rem"><span class="chip "><svg viewBox="0 0 24 24" ><path d="M4 13l5.5 5.5L20 6" fill="none" stroke="#4fd07b" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/></svg>Controller OK fw 0.13.0</span><span class="chip "><svg viewBox="0 0 24 24" ><path d="M4 13l5.5 5.5L20 6" fill="none" stroke="#4fd07b" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/></svg>412 GB free</span></div><span class="chip "><svg viewBox="0 0 24 24" ><path d="M4 13l5.5 5.5L20 6" fill="none" stroke="#4fd07b" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/></svg>Cal ok 0.60 m</span><span class="chip "><svg viewBox="0 0 24 24" ><path d="M4 13l5.5 5.5L20 6" fill="none" stroke="#4fd07b" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/></svg>OGS OK</span></section>
+<section class="safety"><div class="arm"><div class="st">NOT ARMED</div></div>
+<div class="keys"><span class="btn go"><kbd>R</kbd> Ready</span><span class="btn stop"><kbd>Esc</kbd> Stop</span></div></section></header><nav class="tabs"><div class="tab ">Play</div>
+<div class="tab ">Setup<span class="badge done"><svg viewBox="0 0 24 24" ><path d="M4 13l5.5 5.5L20 6" fill="none" stroke="#fff" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/></svg>ready</span></div>
+<div class="tab ">Shots</div>
+<div class="tab on">Settings</div>
+<div class="right"><span><b>driver-tests</b> &nbsp;<span class="muted">OpenGolfSim mode</span></span><span class="sel">Session</span></div></nav><main class="setgrid"><nav class="panel nav"><div class="">Session and player</div>
+<div class="on">Tee watcher</div>
+<div class="">Cameras</div>
+<div class="">OpenGolfSim</div>
+<div class="on">Trigger (radar and microphone)</div>
+<div class="">Strobe and flashes<em>expert</em></div>
+<div class="">Firmware<em>expert</em></div>
+<div class="">Unit profile</div>
+<div style="margin-top:auto;border-top:1px solid var(--line);border-radius:0"><span>Show expert settings</span><span class="switch"></span></div></nav>
+<section class="page" style="grid-template-rows:auto auto minmax(0,3fr) auto minmax(0,5fr) auto auto"><div class="small muted">The app keeps these values for the next session and sends them again after a restart of the controller.</div>
+<div class="sect">Tee watcher</div>
+<div class="steps" style="grid-template-rows:repeat(3,minmax(0,1fr))"><div class="set "><span class="nm">Arm time</span><span class="nowrap"><span class="field">300 <span class="muted" style="font-weight:400">s</span></span></span><span class="df">10 to 600 s, default 300 s</span><span class="hp">The strobe disarms itself after this time without a key or a shot.</span><span class="fw"></span></div>
+<div class="set "><span class="nm">Tee watcher</span><span class="nowrap"><span class="row"><span class="switch"></span><b>On</b></span></span><span class="df">default: On</span><span class="hp">The app looks for a ball on the tee and blocks the trigger when there is none.</span><span class="fw"></span></div>
+<div class="set chg"><span class="nm">Still time</span><span class="nowrap"><s>1.0 s</s><span class="field">1.5 <span class="muted" style="font-weight:400">s</span></span></span><span class="df">0.5 to 3.0 s, default 1.0 s</span><span class="hp">The ball must be still for this time before READY.</span><span class="fw"></span></div></div>
+<div class="sect">Trigger (radar and microphone)</div>
+<div class="steps" style="grid-template-rows:repeat(5,minmax(0,1fr))"><div class="set "><span class="nm">Start a shot with the radar</span><span class="nowrap"><span class="row"><span class="switch"></span><b>On</b></span></span><span class="df">default: On</span><span class="hp">The radar sees the club and starts the shot.</span><span class="fw">radar_enable</span></div>
+<div class="set "><span class="nm">Start a shot with the microphone</span><span class="nowrap"><span class="row"><span class="switch"></span><b>On</b></span></span><span class="df">default: On</span><span class="hp">The microphone hears the hit and starts the shot.</span><span class="fw">mic_enable</span></div>
+<div class="set chg"><span class="nm">Radar sensitivity</span><span class="nowrap"><s>6.0</s><span class="field">5.0 <span class="muted" style="font-weight:400"></span></span></span><span class="df">1.5 to 1000, default 6.0</span><span class="hp">A lower value triggers more easily.</span><span class="fw">radar_threshold</span></div>
+<div class="set "><span class="nm">Ignore triggers after a shot</span><span class="nowrap"><span class="field">500 <span class="muted" style="font-weight:400">ms</span></span></span><span class="df">0 to 5000 ms, default 500 ms</span><span class="hp">A second sound or movement does not start a new shot.</span><span class="fw">lockout_ms</span></div>
+<div class="set "><span class="nm">Limit of the automatic extension</span><span class="nowrap"><span class="field">3600 <span class="muted" style="font-weight:400">s</span></span></span><span class="df">0 to 3600 s, default 3600 s</span><span class="hp">Shots extend the arm time, but not longer than this after your last key.</span><span class="fw">auto_limit_s</span></div></div>
+<div class="panel" style="border-style:dashed;background:#1a1c21"><div class="ph" style="margin:0 0 .4rem">EXPERT: set by the app for the tee watcher (you cannot change them here)</div>
+<div class="row small" style="gap:3rem;color:var(--dim)"><span class="nowrap">watch_hz &nbsp;<b>19</b></span><span class="nowrap">watch_flash_div &nbsp;<b>2</b></span><span class="nowrap">watch_flash_width_us &nbsp;<b>40</b></span><span class="nowrap">ball_gate &nbsp;<b>1</b></span><span class="nowrap">ball_hold_s &nbsp;<b>120</b></span></div></div>
+<div class="apply"><b class="nowrap">2 changes not applied:</b><span class="grow nowrap">Still time 1.0 → 1.5 s, Radar sensitivity 6.0 → 5.0</span><span class="btn ">Discard</span><span class="btn pri">Apply</span></div></section></main><div class="msg ">14:20:02 &nbsp;<b>Values from the controller.</b></div></div>
+</body>
+</html>

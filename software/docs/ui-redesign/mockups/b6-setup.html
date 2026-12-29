@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FlopShot mockup: direction B, setup page</title>
+<link rel="stylesheet" href="mock.css">
+</head>
+<body class="dir-b">
+<svg class="defs" aria-hidden="true"><defs>
+<radialGradient id="ball" cx="38%" cy="32%" r="75%"><stop offset="0" stop-color="#fff"/><stop offset=".45" stop-color="#d9dbde"/><stop offset="1" stop-color="#5c6066"/></radialGradient>
+<radialGradient id="glow" cx="50%" cy="45%" r="65%"><stop offset="0" stop-color="#43474d"/><stop offset=".6" stop-color="#25282c"/><stop offset="1" stop-color="#121315"/></radialGradient>
+<radialGradient id="mat" cx="45%" cy="25%" r="80%"><stop offset="0" stop-color="#74787f"/><stop offset=".55" stop-color="#3b3e44"/><stop offset="1" stop-color="#17181b"/></radialGradient>
+<linearGradient id="club" x1="0" x2="1"><stop offset="0" stop-color="#8b9097"/><stop offset="1" stop-color="#4a4e55"/></linearGradient>
+<marker id="ah" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="4" markerHeight="4" orient="auto"><path d="M0 0L10 5L0 10z" fill="#fff"/></marker>
+<marker id="ahc" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="4" markerHeight="4" orient="auto"><path d="M0 0L10 5L0 10z" fill="#35c8e0"/></marker>
+</defs></svg>
+<div class="frame"><header class="top"><section class="banner st-orange dense"><svg viewBox="0 0 24 24" class="ico"><path d="M2.5 15.5L15.5 2.5l6 6-13 13zM6 12l2.5 2.5M9 9l3 3M12 6l2.5 2.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg><div class="txt"><div class="word">NOT CALIBRATED</div>
+<div><div class="line">No session calibration: the shots have no horizontal launch angle.</div>
+<div class="sub">2 steps to do: 1 is necessary, 1 is optional.</div></div></div>
+<div class="acts"><span class="btn dark">Do the session calibration</span><span class="link">Hit without it</span></div></section>
+<section class="chips"><span class="chip "><svg viewBox="0 0 24 24" ><path d="M4 13l5.5 5.5L20 6" fill="none" stroke="#4fd07b" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/></svg>Camera A OK stream</span><span class="chip "><svg viewBox="0 0 24 24" ><path d="M4 13l5.5 5.5L20 6" fill="none" stroke="#4fd07b" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/></svg>Camera B OK stream</span><div style="grid-column:1/3;display:grid;grid-template-columns:1.72fr 1fr;gap:.6rem"><span class="chip "><svg viewBox="0 0 24 24" ><path d="M4 13l5.5 5.5L20 6" fill="none" stroke="#4fd07b" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/></svg>Controller OK fw 0.13.0</span><span class="chip "><svg viewBox="0 0 24 24" ><path d="M4 13l5.5 5.5L20 6" fill="none" stroke="#4fd07b" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/></svg>412 GB free</span></div><span class="chip todo"><svg viewBox="0 0 24 24" ><circle cx="12" cy="12" r="11" fill="#e67e22"/><path d="M12 6v7.5M12 17.4v.2" stroke="#16181c" stroke-width="3" stroke-linecap="round"/></svg>No session cal</span><span class="chip off"><svg viewBox="0 0 24 24" ><path d="M6 12h12" stroke="#6b6f76" stroke-width="2.6" stroke-linecap="round"/></svg>OGS OFF</span></section>
+<section class="safety"><div class="arm on "><div class="st">ARMED 262 s</div>
+<div class="auto">auto 58 min</div>
+<div class="bar"><i style="width:87.3%"></i></div></div>
+<div class="keys"><span class="btn go"><kbd>R</kbd> Ready</span><span class="btn stop"><kbd>Esc</kbd> Stop</span></div></section></header><nav class="tabs"><div class="tab ">Play</div>
+<div class="tab on">Setup<span class="badge todo">2 to do</span></div>
+<div class="tab ">Shots</div>
+<div class="tab ">Settings</div>
+<div class="right"><span><b>driver-tests</b> &nbsp;<span class="muted">OpenGolfSim mode</span></span><span class="sel">Session</span></div></nav>
+<main class="page" style="grid-template-columns:62fr 38fr;gap:1.2rem"><section class="col"><div class="shead"><span class="n">Setup of this session</span><span class="muted">6 of 8 steps done</span></div>
+<div class="steps grow" style="grid-template-rows:repeat(8,minmax(0,1fr))"><div class="step "><div class="no">1</div>
+<div class="ic"><svg viewBox="0 0 24 24" ><circle cx="12" cy="12" r="11" fill="#1e9e48"/><path d="M6.5 12.5l4 4 7-8.5" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+<div><div class="t">Connection<em class="ok-t">done</em></div>
+<div class="v">Controller COM5, firmware 0.13.0. Camera A and camera B, stream mode.</div></div><span class="btn ">Change...</span></div>
+<div class="step "><div class="no">2</div>
+<div class="ic"><svg viewBox="0 0 24 24" ><circle cx="12" cy="12" r="11" fill="#1e9e48"/><path d="M6.5 12.5l4 4 7-8.5" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+<div><div class="t">Camera pictures<em class="ok-t">done</em></div>
+<div class="v">Rotation: A 180 degrees, B 0 degrees. Exposure 1/512 s.</div></div><span class="btn ">Adjust...</span></div>
+<div class="step "><div class="no">3</div>
+<div class="ic"><svg viewBox="0 0 24 24" ><circle cx="12" cy="12" r="11" fill="#1e9e48"/><path d="M6.5 12.5l4 4 7-8.5" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+<div><div class="t">Focus of the lenses<em class="ok-t">done</em></div>
+<div class="v">Set on 14 December. Do it again only after a change of a lens.</div></div><span class="btn ">Open</span></div>
+<div class="step "><div class="no">4</div>
+<div class="ic"><svg viewBox="0 0 24 24" ><circle cx="12" cy="12" r="11" fill="#1e9e48"/><path d="M6.5 12.5l4 4 7-8.5" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+<div><div class="t">Camera calibration<em class="ok-t">done</em></div>
+<div class="v">cal-20261229-1 (provisional), 49 pairs, 0.59 px. For this unit, kept between sessions.</div></div><span class="btn ">New calibration...</span></div>
+<div class="step "><div class="no">5</div>
+<div class="ic"><svg viewBox="0 0 24 24" ><circle cx="12" cy="12" r="11" fill="#1e9e48"/><path d="M6.5 12.5l4 4 7-8.5" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+<div><div class="t">Tee zones<em class="ok-t">done</em></div>
+<div class="v">Camera A and camera B. Kept from the last session: check the circle in the pictures.</div></div><span class="btn ">Change...</span></div>
+<div class="step "><div class="no">6</div>
+<div class="ic"><svg viewBox="0 0 24 24" ><circle cx="12" cy="12" r="11" fill="#1e9e48"/><path d="M6.5 12.5l4 4 7-8.5" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+<div><div class="t">Tee watcher<em class="ok-t">done</em></div>
+<div class="v">On. The strobe flashes at low power while it is armed.</div></div>
+<div class="row" style="width:19rem;justify-content:center"><b>On</b><span class="switch"></span></div></div>
+<div class="step todo"><div class="no">7</div>
+<div class="ic"><svg viewBox="0 0 24 24" ><circle cx="12" cy="12" r="11" fill="#e67e22"/><path d="M12 6v7.5M12 17.4v.2" stroke="#16181c" stroke-width="3" stroke-linecap="round"/></svg></div>
+<div><div class="t">Session calibration<em class="or-t">TO DO</em></div>
+<div class="v">Necessary for each session and after each movement of the unit: without it there is no horizontal launch angle.</div></div><span class="btn pri big">Start</span></div>
+<div class="step "><div class="no">8</div>
+<div class="ic"><svg viewBox="0 0 24 24" ><circle cx="12" cy="12" r="10" fill="none" stroke="#8a8f98" stroke-width="2" stroke-dasharray="3.5 3"/><path d="M8 12h8" stroke="#8a8f98" stroke-width="2.4" stroke-linecap="round"/></svg></div>
+<div><div class="t">OpenGolfSim<em class="muted">to do (optional)</em></div>
+<div class="v">Not connected. 127.0.0.1:3111</div></div><span class="btn ">Connect</span></div></div>
+<div class="panel bold" style="display:block">When all necessary steps are done: push <span class="key">R</span>, put a ball on the tee, wait for <b class="ok-t">READY</b>.</div></section>
+<section class="panel"><div class="ph">WHAT THE CAMERAS SEE NOW<span class="r">live, with the light of the watch flashes</span></div>
+<div class="fillpics"><div class="pic"><div class="im"><svg viewBox="0 0 1280 800" preserveAspectRatio="xMidYMid slice"><rect width="1280" height="800" fill="url(#glow)"/><path d="M0 520L1280 490V800H0z" fill="url(#mat)"/><path d="M0 520L1280 490" stroke="#8a8f96" stroke-width="3" opacity=".5"/><path d="M-60 690L1380 638" stroke="#c9ccd1" stroke-width="7" opacity=".35"/><path d="M614 564h52l-14 16v52h-24v-52z" fill="#9a9ea5"/><ellipse cx="640" cy="632" rx="60" ry="10" fill="#000" opacity=".35"/><circle cx="640" cy="520" r="46" fill="url(#ball)" opacity="1"/><circle cx="640" cy="520" r="128" fill="none" stroke="#35c8e0" stroke-width="6"/><path d="M490 520h34M756 520h34M640 370v34M640 636v34" stroke="#35c8e0" stroke-width="5"/><text x="640" y="356" text-anchor="middle" font-size="34" font-weight="700" fill="#35c8e0">tee zone</text><circle cx="640" cy="520" r="56" fill="none" stroke="#2fb35a" stroke-width="7"/><text x="1262" y="694" text-anchor="end" font-size="26" fill="#8f959e">simulated picture</text></svg></div>
+<div class="cap"><b>Camera A</b><span>Ball in the tee zone, still</span></div></div>
+<div class="pic"><div class="im"><svg viewBox="0 0 1280 800" preserveAspectRatio="xMidYMid slice"><rect width="1280" height="800" fill="url(#glow)"/><path d="M0 520L1280 490V800H0z" fill="url(#mat)"/><path d="M0 520L1280 490" stroke="#8a8f96" stroke-width="3" opacity=".5"/><path d="M-60 680L1380 628" stroke="#c9ccd1" stroke-width="7" opacity=".35"/><path d="M524 564h52l-14 16v52h-24v-52z" fill="#9a9ea5"/><ellipse cx="550" cy="632" rx="60" ry="10" fill="#000" opacity=".35"/><circle cx="550" cy="520" r="46" fill="url(#ball)" opacity="1"/><circle cx="550" cy="520" r="128" fill="none" stroke="#35c8e0" stroke-width="6"/><path d="M400 520h34M666 520h34M550 370v34M550 636v34" stroke="#35c8e0" stroke-width="5"/><text x="550" y="356" text-anchor="middle" font-size="34" font-weight="700" fill="#35c8e0">tee zone</text><circle cx="550" cy="520" r="56" fill="none" stroke="#2fb35a" stroke-width="7"/><text x="1262" y="694" text-anchor="end" font-size="26" fill="#8f959e">simulated picture</text></svg></div>
+<div class="cap"><b>Camera B</b><span>Ball in the tee zone, still</span></div></div></div></section></main><div class="msg ">14:22:18 &nbsp;<b>The tee zones of the last session are in use. Check the circle in the pictures.</b></div></div>
+</body>
+</html>
