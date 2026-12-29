@@ -108,6 +108,8 @@ LOST_PX = (11, 16)  # the smallest and the largest size of the line about the lo
 NO_SESSION_LOST_TEXT = f"{NO_SESSION_STOP_TEXT} Keep away from the emitters."
 LOST_TEXTS = (LINK_LOST_DETAIL, NO_SESSION_LOST_TEXT)
 MARK_POINTS = 10
+#: The space between two values of a result (``values_text``).
+GAP = "   "
 BUTTON_POINTS = 14  # Ready and Stop
 #: Stop is the easiest control to hit: two times as high as Ready. The minimum heights, and
 #: (small, large) the width of the two buttons (px).
@@ -142,11 +144,18 @@ def _pixel_font(widget: QWidget, pixels: int, bold: bool = True) -> QFont:
 
 
 def _wrap(fm: QFontMetrics, text: str, width: int) -> list[str]:
-    """As ``wrap_words``, but a text that fits in one line keeps its spaces (the gaps between
-    the values of a result)."""
-    if text and fm.horizontalAdvance(text) <= width:
-        return [text]
-    return wrap_words(fm, text, width)
+    """As ``wrap_words``, but the values of a result (with gaps of three spaces between them)
+    keep their gaps, and a line does not end in a value: "2.7 deg" without its "R" is wrong."""
+    values = text.split(GAP) if text else []
+    if any(fm.horizontalAdvance(value) > width for value in values):
+        return wrap_words(fm, text, width)
+    lines: list[str] = []
+    for value in values:
+        if lines and fm.horizontalAdvance(f"{lines[-1]}{GAP}{value}") <= width:
+            lines[-1] = f"{lines[-1]}{GAP}{value}"
+        else:
+            lines.append(value)
+    return lines
 
 
 # ---------------------------------------------------------------- the symbols

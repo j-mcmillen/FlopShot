@@ -147,6 +147,10 @@ def test_the_values_of_a_result_keep_their_gaps() -> None:
     text = "Ball speed 125.3 mph   Launch 17.8 deg   1.6 deg L"
     banner.show_state(HitState(HitKind.RESULT, "RESULT #0042", text, style.RESULT, "flag"))
     assert banner.action_lines == [text]
+    # In more than one line, the side stays with its value.
+    for width in range(1390, 300, -30):
+        banner.resize(width, 140)
+        assert any("1.6 deg L" in line for line in banner.action_lines) or font_boxes()[0], width
     banner.deleteLater()
 
 
