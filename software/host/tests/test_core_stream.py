@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 from core_rig import Rig, shot_head
 
-from flopshot.analysis.streamflash import with_flash_times
+from flopshot.analysis.streamflash import exposure_setting_us, with_flash_times
 from flopshot.cameras.ring import RingLimits
 from flopshot.cameras.service import CameraEvent
 from flopshot.cameras.test_layer import synthetic_image
@@ -695,7 +695,7 @@ def test_a_flash_at_the_edge_of_an_exposure() -> None:
     ],
 )
 def test_the_exposure_of_the_settings(settings: Any, want: float | None) -> None:
-    assert st.exposure_setting_us(settings) == want
+    assert exposure_setting_us(settings) == want
 
 
 # ---------------------------------------------------------------- the modes
@@ -773,11 +773,19 @@ def test_a_stream_camera_without_a_ball_frame_does_not_see_the_ball() -> None:
 # ---------------------------------------------------------------- without shutter edges (#533)
 
 
+def open_rig(tmp_path: Path, exposure: float = -6.0) -> Rig:
+    """The exposure setting is longer than the period: the shutter is always open."""
+    rig = stream_rig(tmp_path)
+    for c in ("a", "b"):
+        rig.frames.controls[c]["exposure"] = exposure  # type: ignore[index]
+    return rig
+
+
 def test_the_flash_times_without_edges_agree_with_the_truth(tmp_path: Path) -> None:
     """The live record has the flash times, and the analysis of a stored record without them
     finds the same."""
     shutters = StreamShutters(exposure_us=8290)  # the shutter is always open
-    rig = stream_rig(tmp_path)
+    rig = open_rig(tmp_path)
     lines = club_lines(rig, shutters)
     head = shot_head(lines)
     for c in ("a", "b"):
@@ -808,7 +816,7 @@ def test_the_flash_times_without_edges_agree_with_the_truth(tmp_path: Path) -> N
 
 def test_a_lost_frame_without_edges_gives_no_flash_times(tmp_path: Path) -> None:
     shutters = StreamShutters(exposure_us=8290)
-    rig = stream_rig(tmp_path)
+    rig = open_rig(tmp_path)
     lines = club_lines(rig, shutters)
     head = shot_head(lines)
     for c in ("a", "b"):
@@ -819,3 +827,22 @@ def test_a_lost_frame_without_edges_gives_no_flash_times(tmp_path: Path) -> None
     assert (a.stream.shutter_source, a.stream.shutter_reason) == ("none", "frame_lost")
     assert not any(f.lit for f in a.frames)
     assert b.stream.shutter_source == "flashes"
+
+
+def test_a_short_exposure_without_edges_gives_no_flash_times(tmp_path: Path) -> None:
+    """With the setting -7 (7.8 ms) the shutter is closed for a part of each period. The levels
+    and the times are the same as with -6: only the setting tells it."""
+    shutters = StreamShutters(exposure_us=8290)
+    rig = open_rig(tmp_path, -7.0)
+    rig.frames.controls["b"]["exposure"] = -6.0
+    lines = club_lines(rig, shutters)
+    head = shot_head(lines)
+    for c in ("a", "b"):
+        head[f"shutter_{c}"].update(edges=0, edge_us=[], edge_level=[], open_us=None)
+    r, _ = play(rig, [dumps_record(head), *lines[1:]], shutters, start_s=3.5)
+    a, b = r.cameras["a"], r.cameras["b"]
+    assert (a.stream.shutter_source, a.stream.shutter_reason) == ("none", "exposure_short")
+    assert not any(f.lit for f in a.frames)
+    assert b.stream.shutter_source == "flashes"
+    # The stored record has the settings: the analysis gives the same reason.
+    assert with_flash_times(r).cameras["a"].stream.shutter_reason == "exposure_short"

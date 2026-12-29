@@ -10,7 +10,9 @@ from typing import Any
 import numpy as np
 import pytest
 
+from flopshot.analysis import analyse_record
 from flopshot.analysis import streamflash as sf
+from flopshot.analysis.detect import ClassicDetector
 from flopshot.analysis.frames import (
     NO_SHUTTER_TIMES,
     ball_frames,
@@ -20,6 +22,7 @@ from flopshot.analysis.frames import (
     image_flashes,
     lit_frames,
 )
+from flopshot.analysis.types import AnalysisInput
 from flopshot.link.clock import format_utc_us
 from flopshot.storage.model import (
     AppInfo,
@@ -27,6 +30,7 @@ from flopshot.storage.model import (
     ClockInfo,
     ControllerInfo,
     FrameRecord,
+    Labels,
     ShotRecord,
     StreamInfo,
 )
@@ -85,7 +89,7 @@ def data(name: str) -> tuple[list[int], list[float], list[int], float, tuple[int
 # ---------------------------------------------------------------- real numbers
 
 
-@pytest.mark.parametrize("name", list(RECORDS))
+@pytest.mark.parametrize("name", ["11a", "17b", "24b"])
 def test_the_real_records(name: str) -> None:
     arrivals, levels, flashes, period, counts = data(name)
     found = sf.flash_times(arrivals, levels, flashes, 12, period)
@@ -127,14 +131,49 @@ def test_a_flash_in_two_frames_is_not_certain() -> None:
     assert found.reason == sf.NO_PATTERN
 
 
-def test_two_patterns_that_agree_are_not_certain() -> None:
-    """8 flashes in two frames, the levels between (4, 4) and (5, 3)."""
+def test_few_frames_with_many_flashes_are_not_certain() -> None:
+    """8 flashes in 3 frames, 5 in one of them: one pattern agrees, but the line through 3 levels
+    also agrees with wrong patterns when the light of the frames differs."""
     arrivals, levels, flashes, period, _ = data("4a")
-    levels[7:10] = [9.6, 7.4, 0.0]
     found = sf.flash_times(arrivals, levels, flashes, 12, period)
-    assert found.reason in (sf.MORE_PATTERNS, sf.NO_PATTERN)
-    levels[7:10] = [8.0, 7.9, 0.0]
-    assert sf.flash_times(arrivals, levels, flashes, 12, period).counts == (4, 4)
+    assert found.reason == sf.FEW_FRAMES and found.places == () and found.counts == ()
+
+
+@pytest.mark.parametrize(
+    ("step", "counts", "reason"),
+    [
+        (4400, (2, 2, 2, 2), None),
+        (3000, (3, 3, 2), sf.FEW_FRAMES),  # 3 frames
+        (2000, (2, 4, 4, 4), sf.FEW_FRAMES),  # 4 frames, 4 flashes in one of them
+    ],
+)
+def test_the_limits_of_the_frames_and_of_the_flashes(
+    step: int, counts: tuple[int, ...], reason: str | None
+) -> None:
+    flashes = [50_000 + step * n for n in range(sum(counts))]
+    first = flashes[counts[0]] - 8250 - step // 2  # the opening of exposure 0
+    where = [(t - first) // 8250 for t in flashes]
+    assert tuple(where.count(k) for k in range(len(counts))) == counts
+    arrivals = [first + 8250 * k + 33_000 for k in range(-12, 12)]
+    levels = [0.0] * 12 + [2.0 * n for n in counts] + [0.0] * (12 - len(counts))
+    found = sf.flash_times(arrivals, levels, flashes, 12, 8250.0)
+    assert (found.reason, found.counts) == (reason, () if reason else counts)
+
+
+@pytest.mark.parametrize("light", [1.0, 0.7, 0.5])
+def test_falling_light_gives_no_wrong_result(light: float) -> None:
+    """8 ball flashes 1750 us apart: the light falls from the first to the last lit frame. Before
+    the limits of the frames, up to 70 % of the results were wrong."""
+    rng = np.random.default_rng(551)
+    for _ in range(20):
+        opens = -rng.uniform(0, 8250) + np.arange(-12, 13) * 8250
+        flashes = [1750 * n for n in range(8)]
+        counts = np.array([sum(o <= t < o + 8250 for t in flashes) for o in opens])
+        levels = np.interp(counts, [0, 1, 2, 3, 4, 5], [0, 0.37, 2.4, 5.4, 8.6, 11.6])
+        lit = counts > 0
+        levels[lit] *= np.linspace(1, light, np.count_nonzero(lit))
+        found = sf.flash_times((opens + 33_000).tolist(), levels.tolist(), flashes, 0, 8250.0)
+        assert found.reason is not None
 
 
 def test_the_other_reasons() -> None:
@@ -149,11 +188,39 @@ def test_the_other_reasons() -> None:
     assert reason(a=[], v=[]) == sf.NO_LIGHT
     assert reason(v=[0.0] * len(levels)) == reason(v=[None, *levels[1:]]) == sf.NO_LIGHT
     assert reason(f=[0, 10_000_000]) == sf.NO_PATTERN
+    assert reason(f=[*flashes, 10**400]) == reason(f=[10**300]) == sf.NO_PATTERN
     assert reason(a=[i * 20_000 for i in range(len(levels))]) == sf.MANY_GAPS
     assert set(sf.REASON_TEXTS) == {
         sf.NO_FLASHES, sf.NO_PERIOD, sf.NO_LIGHT, sf.NO_PATTERN, sf.MORE_PATTERNS, sf.FRAME_LOST,
-        sf.MANY_GAPS,
+        sf.MANY_GAPS, sf.FEW_FRAMES, sf.EXPOSURE_SHORT,
     }  # fmt: skip
+
+
+def test_an_exposure_shorter_than_the_period_is_not_certain() -> None:
+    """A flash can be in the closed time. The patterns do not have a closed time."""
+    arrivals, levels, flashes, period, counts = data("11a")
+    found = sf.flash_times(arrivals, levels, flashes, 12, period, 7812.5)
+    assert found.reason == sf.EXPOSURE_SHORT and found.places == ()
+    for exposure in (None, period, 15_625.0):
+        assert sf.flash_times(arrivals, levels, flashes, 12, period, exposure).counts == counts
+
+
+@pytest.mark.parametrize("name", ["11a", "17b", "24b"])
+def test_the_phase_window_has_all_the_possible_periods(name: str) -> None:
+    """The largest distance of a possible border from the border of the result, over the periods:
+    calculated here again with small steps of the period and of the phase."""
+    arrivals, levels, flashes, period, counts = data(name)
+    found = sf.flash_times(arrivals, levels, flashes, 12, period)
+    middles = np.array(flashes) + 6.0
+    place = np.repeat(np.arange(len(counts)), counts)
+    far = 0.0
+    for p in np.linspace(0.99 * period, 1.04 * period, 101):
+        for first in np.arange(middles[0] - p, middles[0], 10.0):
+            if (np.floor((middles - first) / p) == place).all():
+                for k in range(len(counts) + 1):
+                    far = max(far, abs(first + k * p - found.first_open_us - k * found.period_us))
+    assert far <= found.window_us / 2 + 1
+    assert found.window_us / 2 == pytest.approx(far, abs=60)
 
 
 def test_the_patterns_of_one_period() -> None:
@@ -265,6 +332,57 @@ def test_a_stored_record_gets_its_flash_times() -> None:
     assert old.cameras["a"].stream.shutter_source == "none"  # type: ignore[union-attr]
     assert not old.cameras["a"].frames[17].ball_flashes
     assert sf.with_flash_times(new) is new
+
+
+class Spy(ClassicDetector):
+    """The frames that the analysis gives to the detector, with their number of flashes."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.seen: dict[int, int] = {}
+
+    def detect(self, image: Any, ctx: Any) -> Any:
+        self.seen[ctx.frame] = ctx.flash_count
+        return super().detect(image, ctx)
+
+
+def test_the_analysis_uses_the_flash_times_of_a_stored_record() -> None:
+    """``analyse_record`` with a record without shutter times: the frames with ball flashes go to
+    the detector."""
+    record = stored()
+    for frame in record.cameras["a"].frames:
+        frame.image = np.full((80, 128), 2, np.uint8)
+    spy = Spy()
+    res = analyse_record(AnalysisInput(record, None, Labels()), spy)
+    assert spy.seen == {15: 1, 16: 1, 17: 2, 18: 2, 19: 1}
+    assert not res.camera_text["a"].startswith(NO_SHUTTER_TIMES)
+
+
+def test_a_stored_record_with_a_flash_time_that_is_too_large() -> None:
+    for key in ("flash_us", "club_flash_us"):
+        record = stored()
+        record.controller_record[key].append(10**400)  # type: ignore[index]
+        info = sf.with_flash_times(record).cameras["a"].stream
+        assert info is not None and info.shutter_reason == sf.NO_PATTERN
+    record = stored()
+    record.controller_record["flash"]["width_us"] = 10**400  # type: ignore[index]
+    info = sf.with_flash_times(record).cameras["a"].stream  # as a record without a width
+    assert info is not None and info.shutter_source == sf.SOURCE
+
+
+@pytest.mark.parametrize(
+    ("exposure", "reason"), [(-7, sf.EXPOSURE_SHORT), (-6, None), (None, None), (10**400, None)]
+)
+def test_a_stored_record_with_an_exposure_setting(exposure: Any, reason: str | None) -> None:
+    record = stored()
+    record.camera_settings["a"] = {
+        "exposure": exposure, "exposure_auto": False, "exposure_unit": "log2 s: 2^v s",
+    }  # fmt: skip
+    info = sf.with_flash_times(record).cameras["a"].stream
+    assert info is not None and info.shutter_reason == reason
+    record.camera_settings["a"] = "x"  # type: ignore[assignment]
+    info = sf.with_flash_times(record).cameras["a"].stream
+    assert info is not None and info.shutter_reason is None
 
 
 def test_the_new_fields_go_to_the_disk_and_back() -> None:

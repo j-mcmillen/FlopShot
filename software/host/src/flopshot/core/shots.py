@@ -14,6 +14,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from flopshot.analysis.streamflash import exposure_setting_us
 from flopshot.cameras.interface import CAMERA_IDS, CameraId, CameraMode, DeviceIdentity, Frame
 from flopshot.core.checks import ChecksInput, FrameInput, run_checks
 from flopshot.core.clock import AppClock, delay_ms, format_utc_us
@@ -25,7 +26,6 @@ from flopshot.core.stream import (
     CameraMemory,
     ShotTimes,
     StreamResult,
-    exposure_setting_us,
     shutter_of,
     stream_frames,
 )
@@ -380,11 +380,12 @@ def fill_stream(
     kept = sorted(take.frames.values(), key=lambda f: f.t_ns)
     record = None if open_shot.shot is None else open_shot.shot.raw
     shutter = None
+    exposure_us = exposure_setting_us(frames.settings(camera))
     if record is not None:
         shutter = shutter_of(
             record.get(f"shutter_{camera}"),
             record.get("shutter_open_level"),
-            exposure_setting_us(frames.settings(camera)),
+            exposure_us,
         )
     learned = memory[camera]
     observe_period(learned, camera, frames, now_ns)
@@ -396,6 +397,7 @@ def fill_stream(
         ShotTimes.of(record),
         known_delay_us=learned.delay_us,
         known_period=learned.period(),
+        exposure_us=exposure_us,
         first_delay_us=config.stream_delay_first_ms * 1000,
         delay_max_us=delay_max_us,
     )

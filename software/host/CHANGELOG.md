@@ -67,8 +67,9 @@ Rules:
   armed session (issue #538).
 - In stream mode, a shot record has the flash times of each frame, also if the controller did not
   give the shutter times (the normal case). The analysis can then use the frames. If the flash
-  times are not certain, the record and the analysis tell the reason. A new analysis of an older
-  record (`flopshot-analyse`) finds the flash times too (#533).
+  times are not certain, the record and the analysis tell the reason. This is always so for a shot
+  with only 8 ball flashes 1750 us apart (the default): the flashes are then in too few frames. A
+  new analysis of an older record (`flopshot-analyse`) finds the flash times too (#533).
 
 ## [0.1.0] - not released yet
 

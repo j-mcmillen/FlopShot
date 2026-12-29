@@ -173,19 +173,6 @@ def _ints(values: object) -> list[int]:
     return [v for v in values if isinstance(v, int) and not isinstance(v, bool)]
 
 
-def exposure_setting_us(settings: Mapping[str, Any] | None) -> float | None:
-    """The exposure of the camera settings (us), or None if it is automatic or not known. The
-    drivers give the value ``v`` for ``2^v`` seconds."""
-    if not settings or settings.get("exposure_auto") is not False:
-        return None
-    value, unit = settings.get("exposure"), settings.get("exposure_unit")
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        return None
-    if not str(unit or "").startswith("log2 s") or not -20.0 <= value <= 0.0:
-        return None
-    return 2.0 ** float(value) * 1e6
-
-
 def shutter_of(
     edges: Mapping[str, Any] | None,
     open_level: int | None = None,
@@ -572,6 +559,7 @@ def _flashes_without_edges(
     kept: Sequence[StreamFrame],
     info: StreamInfo,
     times: ShotTimes,
+    exposure_us: float | None,
 ) -> None:
     """The flash lists of the frames ``kept`` from the flash times and the levels (issue #533).
     ``info`` gets the exposures, or the reason why they are not known."""
@@ -582,6 +570,7 @@ def _flashes_without_edges(
         [*times.club_us, *times.ball_us],
         times.width_us,
         info.missing_period_us,
+        exposure_us,
     )
     found.fill(info)
     if found.reason is not None:
@@ -605,6 +594,7 @@ def stream_frames(
     *,
     known_delay_us: float | None = None,
     known_period: tuple[float, str] | None = None,
+    exposure_us: float | None = None,
     first_delay_us: float,
     delay_max_us: float,
 ) -> StreamResult:
@@ -613,7 +603,7 @@ def stream_frames(
     ``frames``: the candidates, oldest first: the frames that arrived from the start of the
     window to ``delay_max_us`` after its end. ``arrivals_us``: their times in controller us.
     ``known_period``: the period of the camera and its source (``CameraMemory.period``), for a shot
-    without shutter times.
+    without shutter times. ``exposure_us``: the exposure setting of the camera, or None (not known).
     ``info`` gets the shutter times, the delay and the flashes that are in no frame.
     """
     assert info.from_us is not None and info.to_us is not None
@@ -655,7 +645,7 @@ def stream_frames(
         if kept and info.frames_missing:
             total = len(kept) + info.frames_missing
             problem = f"{info.frames_missing} of {total} frames of the window are missing"
-        _flashes_without_edges(items, arrivals_us, kept, info, times)
+        _flashes_without_edges(items, arrivals_us, kept, info, times, exposure_us)
         return StreamResult(info, kept, problem)
 
     info.shutter_source = "edges"

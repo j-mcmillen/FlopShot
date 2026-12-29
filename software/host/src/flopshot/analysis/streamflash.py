@@ -10,7 +10,8 @@ no pixels, no files, no clock.
    of the camera. Its phase against the clock of the controller is not known. The sweep of the
    phase over one period gives all the patterns (the number of flashes in each exposure) that are
    possible. The period of the session is not exact (``PERIOD_RANGE``), thus the sweep also goes
-   over the period.
+   over the period. The patterns have no closed time between the exposures: with an exposure
+   setting that is shorter than the period, the module gives no result (``EXPOSURE_SHORT``).
 2. **The places** (``_placements``). A pattern can start at each frame of the window. Frames that
    follow each other are successive exposures. Between two frames with a long time between them
    (``GAP_MIN``), an exposure can be lost, or not: see below.
@@ -24,7 +25,9 @@ no pixels, no files, no clock.
      fixed, because the levels depend on the flash width and on the scene.
 4. **The result.** Only if exactly one pattern agrees, the frames get flash times. If only a
    pattern with flashes in a lost frame agrees, or if no pattern or more than one agrees, the
-   result has only the ``reason``. The module does not guess.
+   result has only the ``reason``. The module does not guess. It also gives only a reason if the
+   flashes are in fewer than ``LIT_FRAMES_MIN`` frames or if a frame has more than
+   ``FRAME_FLASHES_MAX`` flashes: the levels are then not sufficient to see a wrong pattern.
 
 A long time between two frames is not always a lost frame. Of the 26 camera records of 29 December
 2026 with club flashes, four had a time of two periods between two frames with flashes, and no
@@ -63,6 +66,8 @@ NO_PATTERN = "no_pattern"
 MORE_PATTERNS = "more_patterns"
 FRAME_LOST = "frame_lost"
 MANY_GAPS = "many_gaps"
+EXPOSURE_SHORT = "exposure_short"
+FEW_FRAMES = "few_frames"
 REASON_TEXTS: dict[str, str] = {
     NO_FLASHES: "The controller record has no flash time.",
     NO_PERIOD: "The period of the camera or the arrival times of its frames are not known.",
@@ -71,6 +76,10 @@ REASON_TEXTS: dict[str, str] = {
     MORE_PATTERNS: "More than one relation of the flashes and the frames agrees with the levels.",
     FRAME_LOST: "A frame with a flash is lost.",
     MANY_GAPS: "Too many frames are late or lost.",
+    EXPOSURE_SHORT: "The exposure setting is shorter than the period of the camera: a flash can be"
+    " between two exposures.",
+    FEW_FRAMES: "The flashes are in too few frames, or too many flashes are in one frame: wrong flash"
+    " times can then agree with the levels too.",
 }
 
 #: The real period, as a part of the period of the session (``CameraMemory.period``). In the
@@ -78,6 +87,8 @@ REASON_TEXTS: dict[str, str] = {
 #: 8.14 ms to 8.39 ms. The shutter edges of the same camera model gave 8.29 ms.
 PERIOD_RANGE = (0.99, 1.04)
 PERIOD_STEPS = 21
+#: The periods of ``phase_window``: steps of approximately 1 us.
+WINDOW_STEPS = 401
 #: From this time between two frames (in periods), an exposure can be lost between them. In the
 #: records: 1.3 or less, and 1.8 to 2.1.
 GAP_MIN = 1.4
@@ -91,6 +102,11 @@ COUNT_ERROR_MAX = 0.3
 #: A second pattern with this error or less makes the result not certain. In the same records:
 #: 0.55 or more.
 COUNT_ERROR_OTHER = 0.5
+#: A result needs this number of frames with flashes or more, and this number of flashes in one
+#: frame or less. Else a line through the levels also agrees with wrong patterns when the light of
+#: the frames differs (review of pull request #551, finding 1).
+LIT_FRAMES_MIN = 4
+FRAME_FLASHES_MAX = 3
 #: The levels of the frames with ONE flash can differ by this factor: the line cannot examine
 #: them if all the frames have one flash. In all the records together: 3.8.
 SINGLE_SPREAD_MAX = 4.0
@@ -132,7 +148,8 @@ class FlashTimes:
     counts: tuple[int, ...] = ()  # the flashes of exposure 0, 1, ...
     first_open_us: float = 0.0
     period_us: float = 0.0
-    window_us: float = 0.0  # each border can be half of this earlier or later
+    #: Each border of the exposures 0 to the last one can be half of this earlier or later.
+    window_us: float = 0.0
     delay_us: float = 0.0  # the median time from the opening to the arrival, lit frames
     count_error: float = 0.0  # the largest error of the number of flashes from the levels
 
@@ -167,6 +184,19 @@ class FlashTimes:
         info.lit_without_flash = info.flash_without_light = 0
 
 
+def exposure_setting_us(settings: Mapping[str, Any] | None) -> float | None:
+    """The exposure of the camera settings (us), or None if it is automatic or not known. The
+    drivers give the value ``v`` for ``2^v`` seconds."""
+    if not settings or settings.get("exposure_auto") is not False:
+        return None
+    value, unit = settings.get("exposure"), settings.get("exposure_unit")
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    if not str(unit or "").startswith("log2 s") or not -20.0 <= value <= 0.0:
+        return None
+    return 2.0 ** float(value) * 1e6
+
+
 def patterns(middles_us: Sequence[float], period_us: float) -> list[Pattern]:
     """All the patterns of the flashes (their middles, increasing) for one period."""
     first, p = middles_us[0], period_us
@@ -193,6 +223,30 @@ def all_patterns(middles_us: Sequence[float], known_period_us: float) -> list[Pa
         for pattern in patterns(middles_us, known_period_us * float(part)):
             found.setdefault(pattern.counts, []).append(pattern)
     return [group[len(group) // 2] for group in found.values()]
+
+
+def phase_window(middles_us: Sequence[float], pattern: Pattern, known_period_us: float) -> float:
+    """The width of the range in which each border of the exposures 0 to the last one can be, for
+    all the periods of ``PERIOD_RANGE`` that permit the pattern. The range is symmetrical about
+    the borders that ``pattern`` gives (the middle of its phases, its period)."""
+    middles = np.asarray(middles_us, dtype=float)
+    k = np.repeat(np.arange(len(pattern.counts)), pattern.counts)
+    low, high = PERIOD_RANGE
+    periods = np.append(
+        np.linspace(low * known_period_us, high * known_period_us, WINDOW_STEPS),
+        pattern.period_us,
+    )
+    # Exposure 0 opens from ``first`` to ``last`` for one period: each flash is in its exposure.
+    zero = middles - k * periods[:, None]
+    first, last = zero.max(axis=1) - periods, zero.min(axis=1)
+    possible = first < last
+    possible[-1] = True  # the period of the pattern
+    borders = np.arange(len(pattern.counts) + 1)
+    move = borders * (periods[possible, None] - pattern.period_us)
+    middle = (pattern.low_us + pattern.high_us) / 2
+    early = middle - (first[possible, None] + move)
+    late = last[possible, None] + move - middle
+    return 2.0 * float(max(early.max(), late.max()))
 
 
 def _placements(
@@ -255,16 +309,20 @@ def flash_times(
     starts_us: Sequence[int],
     width_us: float,
     period_us: float | None,
+    exposure_us: float | None = None,
 ) -> FlashTimes:
     """The exposures of the frames of one camera from the flash times and the levels.
 
     ``arrivals_us``: the arrival times of the frames of the window (controller time, increasing).
     ``starts_us``: the start of each flash, club and ball. ``period_us``: the period of the camera
-    from the session (``CameraMemory.period``)."""
+    from the session (``CameraMemory.period``). ``exposure_us``: the exposure setting of the camera
+    (``exposure_setting_us``), or None: not known."""
     if not starts_us:
         return FlashTimes(NO_FLASHES)
     if period_us is None or not period_us > 0.0 or len(arrivals_us) != len(levels):
         return FlashTimes(NO_PERIOD)
+    if exposure_us is not None and exposure_us < period_us:
+        return FlashTimes(EXPOSURE_SHORT)  # the patterns have no closed time
     if len(levels) == 0 or any(v is None for v in levels):
         return FlashTimes(NO_LIGHT)
     # The record has the levels with 2 decimals: the live app must give the same result.
@@ -278,7 +336,10 @@ def flash_times(
     lost_max = [0, *(max(1, round(s) - 1) if s >= GAP_MIN else 0 for s in steps.tolist())]
     if sum(1 for n in lost_max if n) > GAPS_MAX or len(times) > FRAMES_MAX:
         return FlashTimes(MANY_GAPS)
-    middles = sorted(t + width_us / 2 for t in starts_us)
+    try:
+        middles = sorted(float(t) + width_us / 2 for t in starts_us)
+    except OverflowError:  # a time that is too large for a float: a damaged record
+        return FlashTimes(NO_PATTERN)
     if middles[-1] - middles[0] > times[-1] - times[0]:
         return FlashTimes(NO_PATTERN)
 
@@ -313,13 +374,15 @@ def flash_times(
     error, pattern, placement, delay = good[0]
     if error > COUNT_ERROR_MAX:
         return FlashTimes(NO_PATTERN)
+    if np.count_nonzero(pattern.counts) < LIT_FRAMES_MIN or max(pattern.counts) > FRAME_FLASHES_MAX:
+        return FlashTimes(FEW_FRAMES)
     return FlashTimes(
         None,
         _places(placement, lost_max),
         pattern.counts,
         (pattern.low_us + pattern.high_us) / 2,
         pattern.period_us,
-        pattern.high_us - pattern.low_us,
+        phase_window(middles, pattern, period_us),
         delay,
         error,
     )
@@ -355,8 +418,13 @@ def _ints(values: Any) -> list[int]:
 
 
 def _number(value: Any) -> float | None:
-    good = isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
-    return float(value) if good else None
+    if not isinstance(value, int | float) or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except OverflowError:  # an integer that is too large
+        return None
+    return number if math.isfinite(number) else None
 
 
 def with_flash_times(record: ShotRecord) -> ShotRecord:
@@ -379,7 +447,11 @@ def with_flash_times(record: ShotRecord) -> ShotRecord:
             continue
         if cam.stream.shutter_source != "none" or not cam.frames:
             continue
-        cameras[name] = _camera_with_times(cam, cam.stream, ball, club, width or 0.0, offset)
+        settings = record.camera_settings.get(name)
+        exposure = exposure_setting_us(settings if isinstance(settings, Mapping) else None)
+        cameras[name] = _camera_with_times(
+            cam, cam.stream, ball, club, width or 0.0, offset, exposure
+        )
         changed = True
     return replace(record, cameras=cameras) if changed else record
 
@@ -391,6 +463,7 @@ def _camera_with_times(
     club: Sequence[int],
     width_us: float,
     offset_us: float,
+    exposure_us: float | None,
 ) -> CameraRecord:
     info = replace(stream)
     try:
@@ -404,6 +477,7 @@ def _camera_with_times(
         [*club, *ball],
         width_us,
         _number(info.missing_period_us),
+        exposure_us,
     )
     found.fill(info)
     if found.reason is not None:
@@ -431,6 +505,8 @@ def _camera_with_times(
 
 
 __all__ = [
+    "EXPOSURE_SHORT",
+    "FEW_FRAMES",
     "FRAME_LOST",
     "MANY_GAPS",
     "MORE_PATTERNS",
@@ -444,6 +520,7 @@ __all__ = [
     "Pattern",
     "all_patterns",
     "count_error",
+    "exposure_setting_us",
     "flash_times",
     "patterns",
     "with_flash_times",
