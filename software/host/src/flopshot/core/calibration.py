@@ -779,6 +779,8 @@ class CalibrationManager:
             self._fixture_seen = self._not_seen_told = False
         if active:
             self._state_entered_ns = self.core.clock.now_ns()
+            # This state holds the gate now, and its presence check needs the images.
+            self.core.board.session_calibration_starts()
         if active and (self.core.tee.gate == "open" or self.core.arm.gate_open_out):
             self.core.arm.ball_absent("session calibration")
         elif not active:
@@ -1081,7 +1083,7 @@ class CalibrationManager:
         if self._session_run is not None:
             self._refuse("Session calibration not started: a session calibration is in progress.")
             return
-        if self.core.board.holds_gate:
+        if self.core.board.in_use:
             self._refuse(
                 "Session calibration not started: the camera calibration takes pictures of the "
                 "board. End it first."

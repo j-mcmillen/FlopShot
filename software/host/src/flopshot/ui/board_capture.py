@@ -35,9 +35,12 @@ from flopshot.ui.stop_path import send_stop
 #: The safety rule on the display (docs/safety.md, section 2.5).
 SAFETY_TEXT = (
     "SAFETY: hold the board 0.3 m or more from the unit. Keep 100 mm or more between the emitters "
-    "and the eyes. A continuous light of the lamp IR ON (D8) shows a fault: disconnect the USB-C "
-    "power supply."
+    "and the eyes. Do not put your head between the board and the unit. Keep children and animals "
+    "away. A continuous light of the lamp IR ON (D8) shows a fault: disconnect the USB-C power "
+    "supply."
 )
+#: A person must be able to read the safety rule from the unit (points).
+SAFETY_POINTS = 20
 #: The large word and its colour for each phase.
 WORDS: dict[str, tuple[str, str]] = {
     "off": ("NOT STARTED", style.NEUTRAL),
@@ -200,6 +203,8 @@ class BoardCaptureView(QWidget):
         self.proxy = proxy
         self.phase = "off"
         self.focus = False
+        #: The window sent a start command: the end must go also before the first event of the core.
+        self._started = False
         self._end_ns: int | None = None
         layout = QVBoxLayout(self)
         self.word = QLabel()
@@ -233,7 +238,8 @@ class BoardCaptureView(QWidget):
         layout.addWidget(self.missing)
         self.safety = QLabel(SAFETY_TEXT)
         self.safety.setWordWrap(True)
-        self.safety.setStyleSheet(f"color: {style.WARNING}; font-weight: bold;")
+        style.set_font(self.safety, SAFETY_POINTS, bold=True)
+        self.safety.setStyleSheet(f"color: {style.WARNING};")
         layout.addWidget(self.safety)
 
         buttons = QHBoxLayout()
@@ -275,17 +281,31 @@ class BoardCaptureView(QWidget):
     def reset(self) -> None:
         """No session: nothing is in work."""
         self.phase, self.focus, self._end_ns = "off", False, None
+        self._started = False
         self.instruction.setText("")
         self.pose.setText("")
         self.missing.setText("")
         self._show_state()
 
     def end(self) -> None:
-        """End the pictures and the focus step (also when the window closes)."""
-        if self.focus:
+        """End the pictures and the focus step (also when the window closes). After a start command
+        of the window, the two ends always go: the first event of the core is possibly on its way,
+        and then this display does not know the state. The core ignores an end with no effect."""
+        if self._started or self.focus:
             self.proxy.command(cmd.SetFocusStep(False))
-        if self.phase not in ("off", "done"):
+        if self._started or self.phase != "off":
             self.proxy.command(cmd.EndBoardCapture(False))
+        self._started = False
+
+    def started(self) -> None:
+        """The window sent a start command."""
+        self._started = True
+
+    @property
+    def takes_esc(self) -> bool:
+        """Esc stops the strobe, but does not close the window: the user continues after the stop,
+        or reads the result on this tab."""
+        return self.in_work or (self.phase in ("done", "failed") and self.isVisible())
 
     def _stop(self) -> None:
         result = send_stop(self.proxy)
@@ -361,7 +381,9 @@ class BoardCaptureView(QWidget):
         self.focus_done_btn.setVisible(focus)
         cycle = self.phase in CYCLE or self.phase in ("paused", "failed")
         self.calculate_btn.setVisible(not focus and cycle)
-        self.end_btn.setVisible(focus or cycle)
+        result = self.phase == "done" and not focus
+        self.end_btn.setText("End" if result else "End without a result")
+        self.end_btn.setVisible(focus or cycle or result)
         if self.phase not in ("paused", "failed"):
             self.continue_btn.setVisible(False)
         if not focus and self._end_ns is not None:

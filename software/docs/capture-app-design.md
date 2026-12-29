@@ -900,8 +900,8 @@ The shot browser:
 
 | Command | Function |
 | --- | --- |
-| `StartBoardCapture(board, optics, optics_note, pose_s, start_delay_s, max_pictures, uncertainty, resume)` | Start the cycle, or continue it with the pictures until now (`resume`). Refused without a normal arm of the user, in trigger mode, and during a session calibration. |
-| `EndBoardCapture(calculate)` | End the cycle: calculate with the pictures (true), or only end (false). |
+| `StartBoardCapture(board, optics, optics_note, pose_s, start_delay_s, max_pictures, uncertainty, resume)` | Start the cycle, or continue it with the pictures until now (`resume`; a `board` with other sizes is used for them too, another layout is refused). Refused without a normal arm of the user, in trigger mode, and during a session calibration. |
+| `EndBoardCapture(calculate, board)` | End the cycle: calculate with the pictures (true), or only end (false). After a result, false ends the procedure, and the ball gate can open again. `board`: the board as measured now, for the calculation. |
 | `SetFocusStep(active, board)` | Start or end the focus step. |
 
 | Event | Content |
@@ -910,7 +910,8 @@ The shot browser:
 | `FocusEvent` | For each camera with a new value: the source (`board` or `centre`), the value, the best value, the trend, a small picture. |
 
 - The flash sequence goes through the calibration manager (`CalibrationManager.board_flash`) and the arm manager, as the calibration frames of the session calibration. The manager never arms and never extends the arm.
-- `holds_gate` is true during the cycle, a pause and the focus step: the core does not open the ball gate, a session calibration does not start, and the presence check and the movement check do not use the images.
+- `holds_gate` is true during the focus step, the cycle and a pause, and also in the phases `calculating`, `done` and `failed` until `EndBoardCapture(False)`, a new arm or the start of a session calibration: the core does not open the ball gate, and the presence check and the movement check do not use the images. A session calibration does not start during the focus step, the cycle and a pause.
+- The window sends `SetFocusStep(False)` and `EndBoardCapture(False)` when it closes after it sent a start command, also before the first event of the core.
 - The detection and the calculation run in the thread of the calibration jobs.
 
 ### 10.3 Capture mode and OpenGolfSim mode

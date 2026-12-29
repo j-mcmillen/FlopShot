@@ -199,6 +199,48 @@ def test_a_closed_window_ends_the_pictures(rig: UiRig, win: CalibrationWindow) -
     assert commands(rig, cmd.EndBoardCapture) == [cmd.EndBoardCapture(False)]
 
 
+@pytest.mark.parametrize("focus", [False, True])
+def test_a_window_that_closes_before_the_first_event(
+    rig: UiRig, win: CalibrationWindow, focus: bool
+) -> None:
+    """The core possibly started: the window ends what it started."""
+    win.focus_first_check.setChecked(focus)
+    win.start_board_btn.click()
+    win.close()
+    start, *end = rig.fake_app.commands
+    assert isinstance(start, cmd.SetFocusStep if focus else cmd.StartBoardCapture)
+    assert end == [cmd.SetFocusStep(False), cmd.EndBoardCapture(False)]
+
+
+def test_a_window_that_started_nothing_ends_nothing(rig: UiRig, win: CalibrationWindow) -> None:
+    win.close()
+    assert rig.fake_app.commands == []
+
+
+def test_the_end_after_a_result(rig: UiRig, win: CalibrationWindow) -> None:
+    """The core holds the ball gate until the end. Esc stops the strobe, and the result stays."""
+    view = win.board_view
+    win.tabs.setCurrentWidget(view)
+    rig.emit(event("done"))
+    assert view.end_btn.isVisible() and view.end_btn.text() == "End"
+    key = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier, "")
+    QApplication.sendEvent(win, key)
+    process_events()
+    assert win.isVisible()
+    view.end_btn.click()
+    assert commands(rig, cmd.EndBoardCapture) == [cmd.EndBoardCapture(False)]
+    rig.emit(event("off"))
+    assert not view.end_btn.isVisible()
+
+
+def test_the_safety_text_is_large_and_complete(rig: UiRig, win: CalibrationWindow) -> None:
+    label = win.board_view.safety
+    assert label.font().pointSize() >= 20 and label.font().bold()
+    # The two sentences of docs/safety.md, section 2.5 ("the board" is the calibration target).
+    assert "Do not put your head between the board and the unit." in label.text()
+    assert "Keep children and animals away." in label.text()
+
+
 def test_the_session_end_resets_the_display(rig: UiRig, win: CalibrationWindow) -> None:
     rig.emit(event("move"))
     rig.proxy.end_session()

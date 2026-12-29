@@ -24,6 +24,12 @@ uses it (``reload_camera_calibration``).
 second), which the tee watch gives in an arm with the closed ball gate. The step sends nothing to
 the controller. The tee watcher gives the lit stream frames; ``FocusMeter`` measures them.
 
+**The ball gate** (``holds_gate``). It stays closed in the focus step, in the cycle and in a pause.
+The calculation starts by itself, when the user is still at the unit with the board. Thus the gate
+also stays closed in the calculation and after the result, until the user ends the procedure
+(``EndBoardCapture``, also from the window that closes), makes a new arm, or starts a session
+calibration, which holds the gate itself.
+
 **The ball gate.** A person is in front of the unit. The ball gate stays closed during the cycle, a
 pause and the focus step (``holds_gate``), and the images do not go to the presence check of the
 fixture and to the movement check.
@@ -95,7 +101,12 @@ NO_WATCH_LIGHT = (
     "its watch flashes on."
 )
 
+#: The user can still be at the unit when the calculation starts and ends.
+STOP_TEXT = "Push Stop (Esc)."
+
 _CYCLE = frozenset({"start", "still", "picture", "move", "wait"})
+#: After the cycle: the ball gate stays closed until ``_release``.
+_AFTER = frozenset({"calculating", "done", "failed"})
 
 
 class BoardCaptureManager:
@@ -118,6 +129,10 @@ class BoardCaptureManager:
         self._checking = False
         self._last: PoseResult | None = None
         self._solved: FolderSolve | None = None
+        #: The phases of ``_AFTER`` do not hold the ball gate any more (``_release``).
+        self._released = False
+        #: The arm session at the start of the calculation, and if the strobe was armed.
+        self._arm_seen: tuple[int, bool] = (0, False)
         self._meters: dict[CameraId, FocusMeter] = {}
         self._focus_images: dict[CameraId, np.ndarray] = {}
         self._focus_busy = False
@@ -129,8 +144,29 @@ class BoardCaptureManager:
 
     @property
     def holds_gate(self) -> bool:
-        """The ball gate stays closed: a person is in front of the unit. Any thread."""
+        """The ball gate stays closed: a person is possibly in front of the unit (module text).
+        Any thread."""
+        return self.in_use or (self.phase in _AFTER and not self._released)
+
+    @property
+    def in_use(self) -> bool:
+        """The focus step, the cycle or a pause."""
         return self.focus or self.phase in _CYCLE or self.phase == "paused"
+
+    def _arm_state(self) -> tuple[int, bool]:
+        arm = self.core.arm
+        return arm.arm_no, arm.controller == "armed"
+
+    def _release(self) -> None:
+        """The phases of ``_AFTER`` do not hold the ball gate any more."""
+        held = self.holds_gate
+        self._released = True
+        self._gate(held)
+
+    def session_calibration_starts(self) -> None:
+        """The user starts a session calibration after the result: its state holds the gate."""
+        if self.phase in _AFTER:
+            self._release()
 
     def _set(self, phase: out.BoardPhase, text: str, seconds: float | None = None) -> None:
         held = self.holds_gate
@@ -254,8 +290,10 @@ class BoardCaptureManager:
 
     def end(self, command: cmd.EndBoardCapture) -> None:
         """Calculate with the pictures, or end without a calculation (the pictures stay in the
-        folder)."""
+        folder). A calculation that runs goes to its end; the end releases only the ball gate."""
         if self.phase == "calculating":
+            if not command.calculate:
+                self._release()
             return
         self.core.calibration.drop_board_flash()
         if command.calculate:
@@ -267,18 +305,23 @@ class BoardCaptureManager:
             self._calculate()
         elif self.phase != "off":
             capture = self._capture
-            kept = ""
+            text = "Camera calibration ended without a calculation."
+            if self.phase == "done":
+                text = "Camera calibration ended. Its result stays the active camera calibration."
+            elif self.phase == "failed":
+                text = "Camera calibration ended without a new camera calibration."
             if capture is not None and capture.pictures:
-                kept = f" The pictures are in {capture.folder.path}."
+                text += f" The pictures are in {capture.folder.path}."
             self._capture = self._last = self._solved = None
-            self._set("off", f"Camera calibration ended without a calculation.{kept}")
+            self._set("off", text)
 
     def _calculate(self) -> None:
         capture, command = self._capture, self._command
         assert capture is not None and command is not None
         root = self.core.calibration.calibration_root
         optics = Optics(command.optics, command.optics_note)
-        self._set("calculating", "The app calculates the camera calibration.")
+        self._released, self._arm_seen = False, self._arm_state()
+        self._set("calculating", f"The app calculates the camera calibration. {STOP_TEXT}")
         self.core._calibration_jobs.submit(
             TAG_BOARD_SOLVE,
             lambda: capture.solve(
@@ -305,6 +348,10 @@ class BoardCaptureManager:
             return
         if self.focus:
             self._poll_focus(now)
+        if self.phase in _AFTER and not self._released:
+            arm_no, armed = self._arm_state()
+            if armed and (arm_no != self._arm_seen[0] or not self._arm_seen[1]):
+                self._release()  # a new arm of the user
         if self.phase not in _CYCLE or self.phase == "picture":
             return  # the end of a flash sequence comes with ``_flashed``
         reason = self._blocked()
@@ -393,7 +440,7 @@ class BoardCaptureManager:
 
     def _on_solved(self, done: JobDone) -> None:
         if done.error is not None:
-            text = f"The calculation of the camera calibration stopped: {done.error}"
+            text = f"The calculation of the camera calibration stopped: {done.error}. {STOP_TEXT}"
             self.core.error("calibration", text)
             self._set("failed", text)
             return
@@ -405,14 +452,16 @@ class BoardCaptureManager:
                 r.text for r in result.refusals()
             )
             self.core.warn("calibration", text)
-            self._set("failed", f"{text}. Continue with more pictures, or start again.")
+            self._set(
+                "failed", f"{text}. {STOP_TEXT} Or continue with more pictures, or start again."
+            )
             return
         self.core.calibration.reload_camera_calibration(result.calibration_id)
         bad = [] if self._capture is None else self._capture.dropped
         not_used = f" Not used because of a large error: {', '.join(bad)}." if bad else ""
         text = (
             f"Camera calibration {result.calibration_id}: {result.status.upper()}. It is the "
-            f"active camera calibration.{not_used} Do the session calibration now."
+            f"active camera calibration.{not_used} {STOP_TEXT} Then do the session calibration."
         )
         self.core.info("calibration", text)
         self._set("done", text)

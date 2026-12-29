@@ -14,7 +14,7 @@ Owner decisions of 11 December 2026 for this task:
 
 1. **Pictures.** The user holds the board in front of the two cameras. The cameras run free in stream mode (section 5). The app gives the light with the calibration flashes of the strobe, one flash sequence for each position of the board (section 5.5, issue #528). A picture can also have only one camera.
 2. **Detection.** OpenCV finds the markers and the inner corners of the board (`cv2.aruco.CharucoDetector`). The tool refines each corner with `cv2.cornerSubPix`, measures the sharpness and the saturation, and rejects a bad picture (section 5.1). The window of `cornerSubPix` does not reach the markers of the board: on a steep board far from the camera a larger window moved corners by up to 1.7 px.
-3. **Order and copies.** The calculation sorts the pictures by their names: the order of the input does not change the result or its identifier. A picture that shows the same view as an earlier picture in each camera is a copy (the rule of `check_picture`, section 4.3: the same corners within 25 px). The calculation does not use a copy and names it in the warning `copies`. Copies (for example frames of a video) would make the uncertainty of step 6 too small.
+3. **Order and copies.** The calculation sorts the pictures by their names: the order of the input does not change the result or its identifier. A picture that shows the same pose of the board as an earlier picture is a copy (the rule of `check_picture`, section 4.3). The calculation does not use a copy and names it in the warning `copies`. Copies (for example frames of a video) would make the uncertainty of step 6 too small.
 4. **Lens of each camera and shape of the board.** `cv2.calibrateCameraExtended` with all the accepted pictures of the camera. The model is a pinhole with the radial and tangential distortion of OpenCV (section 2.1). The scale comes only from the board numbers. The board can be bent (section 6.4): the calculation estimates one shape of the board for the two cameras and corrects the corner positions of the board for it.
 5. **Camera B.** `cv2.stereoCalibrateExtended` from the pairs, with the two lenses of step 3 fixed. The corners of a pair are matched by their identifiers: a part of the board is sufficient. The result is `R_unit_cam_b` and `t_unit_cam_b` in the unit frame (the frame of camera A, [vision frames](vision-frames.md), section 5.2).
 6. **Quality numbers** (section 6.2) and an uncertainty from a grouped jackknife: the calculation is done again 10 times, each time without one tenth of the pictures (and with the shape of the board estimated again). The spread gives the standard deviations of the position of camera B and of the effect on the shot values (section 7).
@@ -126,7 +126,8 @@ The pictures must have:
   - `ready`: the rules of the calculation for the number of pictures and pairs, the coverage and the tilt do not refuse the pictures. This is necessary, not sufficient: the result can still be refused, for example by its uncertainty (section 6.1).
   - `enough`: ready, 20 pairs, and a trial calculation with the uncertainty (`calibrate` with the jackknife, approximately 2 s for 20 pairs) does not refuse the pictures. Its result is `trial_result`. If the trial calculation refuses, `missing` tells its reasons and asks for pictures at other distances and tilts. Example (review finding U2 of pull request #201): 24 pairs, all at 0.78 m, pass the rules of `ready`, and the calculation refuses them (2 standard deviations of the speed 0.13 % to 0.19 %); the guidance does not say enough.
   - The instructions count the pictures in words ("1 more picture", "8 more pictures").
-- `check_picture(picture, previous, board)` tells if a new picture is useful: accepted by the detection, not a copy of an earlier picture (the same corners within 25 px), and the number of new cells of the coverage grid.
+- `check_picture(picture, previous, board)` tells if a new picture is useful: accepted by the detection, not a copy of an earlier picture, and the number of new cells of the coverage grid.
+  - **The rule of a copy** (`same_pose`). A camera can compare two pictures if they have 80 % or more of the corners of the smaller one in common. The board did not move in this camera if the median distance of the common corners is less than 25 px. The picture is a copy if one camera or more can compare the two pictures, and the board did not move in each of these cameras. Thus a board that did not move is a copy also when one camera finds fewer corners, or does not find the board (the light of the flashes can be weak).
 
 The guidance estimates the tilt and the distance with the nominal lens (1333.3 px, the principal point at the centre, no distortion). The values are approximate (a few degrees); the calculation measures them again with the calibrated lens.
 
@@ -200,13 +201,13 @@ This is the procedure for the camera calibration (owner decision, issue #528). I
 | WAIT | 4 s | The firmware refused a sequence because of its limit. The cycle continues by itself. |
 | PAUSED | Until the user continues | The strobe is not armed any more (Stop, a fault, the end of the arm time), or 5 sequences one after the other gave no picture. The app keeps the good pictures. |
 | CALCULATING | Some seconds | The calculation of this document. |
-| DONE, NO RESULT | | The result with its errors, or the reasons of the refusal. |
+| DONE, NO RESULT | | The result with its errors, or the reasons of the refusal. The strobe is still armed: push Stop (Esc). |
 
 - One pose takes 5 s (the user can select 4 s to 30 s). Thus there are at most 15 sequences in 60 s. The firmware permits 16 (rule R14).
 - The cycle stops when the guidance says enough, or at 40 pictures. The user can also push "Calculate now".
 - After a result that is refused, and after a pause, "Continue with these pictures" adds pictures to the same folder. The cycle does not continue when the rotation or the identity of a camera changed.
-- The ball gate stays closed during the cycle, a pause and the focus step. The presence check of the fixture and the movement check do not use the images of this time.
-- Esc sends `stop`, as in each window. It does not close the calibration window during the cycle. When the window closes, the cycle ends.
+- The ball gate stays closed during the focus step, the cycle and a pause. The calculation starts without a key, when the user is still at the unit. Thus the gate also stays closed during the calculation and after the result, until the user ends the procedure (the button "End", or the window closes), makes a new arm, or starts a session calibration (which keeps the gate closed itself). The presence check of the fixture and the movement check do not use the images of this time.
+- Esc sends `stop`, as in each window. It does not close the calibration window during the cycle, and also not when the tab "Pictures of the board" shows the result. When the window closes, the cycle and the focus step end. A calculation that runs goes to its end.
 
 **The picture of a pose** (`flopshot.calibration.flash_pictures`). The lit stream frames come from the same selection as for the session calibration ([calibration fixture specification](calibration-fixture-spec.md)). The flashes of one sequence are in one to three frames of a camera.
 
@@ -239,7 +240,7 @@ The vision design gives no limit for the camera calibration (open item 7 of the 
 | Reprojection error of a camera (RMS) | warning above 0.3 px, refused above 0.5 px | warning / refused | The detection gives 0.14 px RMS (0.1 px in x and in y). 0.5 px means a wrong model, a bent board or wrong detections. |
 | Bend of the board (section 6.4) | the change of the shot values by the bend: warning above 0.5 times the budget, refused above 5 times the budget | warning / refused | The budget of this table (0.1 %, 0.1°). The tool corrects a smooth bend; the refusal limit keeps the part that the correction cannot model small. |
 | Orientation | camera B turned by more than 90° about its optical axis relative to camera A, or camera B on the -x side of camera A | refused | The analysis expects upright images and camera B toward the target ([vision frames](vision-frames.md), sections 4.4 and 14). A camera image turned by 180° or mirrored, or cameras A and B exchanged. |
-| Copies | a picture with the same view as an earlier picture | warning, the copy is not used | Section 2, step 3. |
+| Copies | a picture with the same pose of the board as an earlier picture | warning, the copy is not used | Section 2, step 3. |
 | An error of OpenCV in a step | - | refused (`failed`), the step is named | For example corners that do not give a pose. |
 | Epipolar error of the pairs (RMS) | warning above 0.3 px, refused above 0.5 px | warning / refused | Pairs with a moving board or wrong pairs. |
 | One picture | RMS more than 3 times the median of the pictures and more than 0.3 px | refused, the picture is named | A picture with a moving or bent board. Remove it (`--exclude`) and calculate again. |
@@ -467,8 +468,9 @@ The rotation of each camera (0 or 180) is an input of the window. The values com
 - Hold the board 0.3 m or more from the unit. Keep 100 mm or more between the emitters and the eyes, also when you turn a lens in the focus step.
 - Do not put your head between the board and the unit. Keep children and animals away.
 - The lamp IR ON (D8) blinks at each watch flash and at each flash sequence: this is normal. A continuous light shows a fault: disconnect the USB-C power supply immediately.
-- The app never arms the strobe for these pictures. The firmware enforces its limit of 16 flash sequences in 60 s. The ball gate stays closed: a trigger does not start a shot.
-- Push Esc or the Stop button at the end.
+- The app never arms the strobe for these pictures. The firmware enforces its limit of 16 flash sequences in 60 s. The ball gate stays closed until the end of the procedure (section 5.5): a trigger does not start a shot.
+- Push Stop (Esc) after the result, before you do other work at the unit.
+- If the app stops by itself, the watch flashes continue until the arm time ends. Step back, and obey section 2.5 of the safety document.
 
 The command `flopshot-calibrate capture` uses a continuous 850 nm lamp and does not talk to the controller. For this command only: disconnect the USB-C power supply of the strobe board, and obey the rules of the maker of the lamp.
 

@@ -384,7 +384,7 @@ class CalibrationWindow(QDialog):
             return
         # Esc stops the strobe (the main window sends it, ``stop_path``). It must not also close
         # the window during the pictures of the board: the user continues after the stop.
-        if event.key() == Qt.Key.Key_Escape and self.board_view.in_work:
+        if event.key() == Qt.Key.Key_Escape and self.board_view.takes_esc:
             event.accept()
             return
         super().keyPressEvent(event)
@@ -847,6 +847,7 @@ class CalibrationWindow(QDialog):
             self.board_message.setText(f"The board is not valid: {exc}")
             return
         self._show_board_view()
+        self.board_view.started()
         self.proxy.command(cmd.SetFocusStep(True, board))
 
     def start_board_capture(self, resume: bool) -> None:
@@ -867,6 +868,7 @@ class CalibrationWindow(QDialog):
             self.tabs.setCurrentWidget(self.camera_tab)
             return
         self._show_board_view()
+        self.board_view.started()
         self.proxy.command(
             cmd.StartBoardCapture(
                 board=board,

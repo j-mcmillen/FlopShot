@@ -332,7 +332,8 @@ class StartBoardCapture:
 @dataclass(frozen=True, slots=True)
 class EndBoardCapture:
     """End the pictures of the board. ``calculate``: with the calculation, else without a result
-    (the pictures stay in their folder)."""
+    (the pictures stay in their folder). Without ``calculate`` it is also the end of the procedure
+    after a result: the ball gate can open again."""
 
     calculate: bool = False
 

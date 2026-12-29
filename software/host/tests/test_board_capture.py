@@ -34,10 +34,12 @@ from flopshot.synth.camcal import (
     turn_180,
     turned_rig,
 )
+from flopshot.teewatch.types import TeeStatus
 
 ONE = "calframes 1"
 POSES = 22
 BUDGET = "Refused: No more calibration frames are permitted in this 60 s (16 in each 60 s)."
+HELD = "The camera calibration is active: a person is in front of the unit."
 Images = dict[str, np.ndarray]
 
 
@@ -77,6 +79,18 @@ class BoardRig(CalRig):
     def disarm(self) -> None:
         """The controller confirms the stop."""
         self.record("state", state="idle", mode=None, reason="stop command", fault=False)
+
+    def ball(self) -> int:
+        """A still ball is on the tee. Returns the number of ``ball present`` until now."""
+        for _ in range(2):
+            now = self.core.now_ns() / 1e9
+            tee = self.core.tee
+            tee.flash_ok = True
+            tee._status_since_s = now - 1.0
+            tee.status = TeeStatus(now, "placed", {}, 0.0, 0.0, 1.0, "")
+            tee._gate_decision()
+            self.rig.run_jobs()
+        return self.sent().count("ball present")
 
     def last(self) -> out.BoardCaptureEvent:
         return self.rig.of(out.BoardCaptureEvent)[-1]
@@ -129,7 +143,7 @@ def test_from_the_start_to_the_active_camera_calibration(
     end_ns = t.core.arm.arm_end_ns
     t.begin(optics="final", optics_note="filters installed, focus locked")
     assert t.last().phase == "start" and t.board.holds_gate
-    assert t.core.tee_may_open() != ""
+    assert t.core.tee_may_open() == HELD
     event = t.pose(pictures[0])
     assert event.phase == "move" and event.pose_good and event.pictures == event.pairs == 1
     assert event.pairs_wanted == 20 and event.missing
@@ -157,7 +171,7 @@ def test_from_the_start_to_the_active_camera_calibration(
     assert all(b - a >= 3.95 for a, b in zip(times, times[1:], strict=False))
     assert all(sum(a <= x < a + 60.0 for x in times) <= 16 for a in times)
     t.synced()
-    assert not t.board.holds_gate and not t.cal.session_cal_active
+    assert t.board.holds_gate and not t.cal.session_cal_active and "Push Stop (Esc)" in event.text
     # The folder can be calculated again.
     folder = Path(event.folder or "")
     assert folder.parent == t.cal.calibration_root / PICTURES_DIR
@@ -179,6 +193,25 @@ def test_poses_that_are_not_used(t: BoardRig, pictures: list[Images]) -> None:
     event = t.pose(pictures[1])
     assert event.pose_good is False and "same pose" in event.pose_text
     assert (event.pictures, event.pairs, event.poses) == (2, 1, 4)
+
+
+def test_the_same_pose_with_fewer_corners_in_one_camera(
+    t: BoardRig, pictures: list[Images]
+) -> None:
+    """Finding 2 of the review: the board does not move, and a part of it is dark in camera A."""
+    images = pictures[4]
+    t.begin()
+    first = t.pose(images)
+    assert first.pairs == 1
+    x = detect_board(images["a"], DEFAULT_BOARD).corners_px[:, 0]
+    for part in (0.35, 0.5):
+        dark = images["a"].copy()
+        dark[:, int(np.quantile(x, part)) :] = 12
+        event = t.pose({"a": dark, "b": images["b"]})
+        assert event.cameras["a"].ok and event.cameras["a"].corners < first.cameras["a"].corners / 2
+        assert "same pose" in event.pose_text and (event.pictures, event.pairs) == (1, 1)
+    event = t.pose(images, dark="a")
+    assert "same pose" in event.pose_text and event.pictures == 1
 
 
 def test_cameras_that_are_mounted_upside_down(tmp_path: Path) -> None:
@@ -267,7 +300,7 @@ def test_a_refused_result_can_continue(t: BoardRig, pictures: list[Images]) -> N
     event = t.last()
     assert event.phase == "failed" and event.status == "refused" and event.can_continue
     assert "REFUSED" in event.text and t.cal.camera_result is active
-    assert not t.board.holds_gate
+    assert t.board.holds_gate and "Push Stop (Esc)" in event.text
     t.begin(resume=True)
     assert t.pose(pictures[2]).pictures == 3
 
@@ -296,6 +329,105 @@ def test_another_rotation_ends_the_pictures(t: BoardRig, pictures: list[Images])
     t.wait(0.05)
     assert t.last().phase == "paused" and not t.last().can_continue
     assert CAMERAS_CHANGED in t.last().text
+
+
+# ====================================================================== the ball gate
+
+
+def refused(t: BoardRig, pictures: list[Images]) -> None:
+    """The cycle, then a calculation that refuses the pictures. The user is still at the unit."""
+    t.begin(uncertainty=False)
+    assert t.ball() == 0
+    t.pose(pictures[0])
+    assert t.ball() == 0 and t.board.phase == "move"
+    t.core.handle(cmd.EndBoardCapture(True))
+    assert t.board.phase == "calculating" and t.core.tee_may_open() == HELD
+    assert t.ball() == 0 and t.board.phase == "failed"
+    assert t.core.tee_may_open() == HELD
+
+
+def test_the_rig_opens_the_gate_without_a_camera_calibration(t: BoardRig) -> None:
+    """The control of the tests below: this ball opens the gate if nothing holds it."""
+    assert t.ball() == 1
+
+
+def test_the_gate_stays_closed_after_the_calculation_until_the_end(
+    t: BoardRig, pictures: list[Images]
+) -> None:
+    refused(t, pictures)
+    t.wait(5.0)
+    assert t.ball() == 0
+    t.core.handle(cmd.EndBoardCapture())
+    assert t.board.phase == "off" and t.ball() == 1
+
+
+def test_the_gate_stays_closed_after_the_calculation_until_a_new_arm(
+    t: BoardRig, pictures: list[Images]
+) -> None:
+    refused(t, pictures)
+    t.core.handle(cmd.Stop())
+    t.rig.run_jobs()
+    t.disarm()
+    t.wait(0.05)
+    assert t.board.holds_gate
+    t.arm()
+    t.wait(0.05)
+    assert t.board.phase == "failed" and not t.board.holds_gate
+    t.begin(resume=True)  # the next cycle and its calculation hold it again
+    assert t.board.holds_gate and t.pose(pictures[1]).pictures == 2
+    t.core.handle(cmd.EndBoardCapture(True))
+    t.rig.run_jobs()
+    t.wait(0.05)
+    assert t.board.phase == "failed" and t.board.holds_gate
+
+
+def test_a_calculation_after_a_stop_holds_the_gate_until_the_arm(
+    t: BoardRig, pictures: list[Images]
+) -> None:
+    """Stop, then "Calculate now" from the pause: the next arm is a new one."""
+    t.begin(uncertainty=False)
+    t.pose(pictures[0])
+    t.core.handle(cmd.Stop())
+    t.rig.run_jobs()
+    t.disarm()
+    t.wait(0.05)
+    assert t.board.phase == "paused" and t.board.holds_gate
+    t.core.handle(cmd.EndBoardCapture(True))
+    t.rig.run_jobs()
+    t.wait(0.05)
+    assert t.board.phase == "failed" and t.board.holds_gate
+    t.arm()
+    t.wait(0.05)
+    assert not t.board.holds_gate
+
+
+def test_a_pause_holds_the_gate(t: BoardRig, pictures: list[Images]) -> None:
+    """A pause with the strobe armed: no picture from some flash sequences."""
+    t.begin()
+    for _ in range(FAILURES_MAX):
+        t.pose(pictures[0], dark="ab")
+    assert t.board.phase == "paused" and t.core.tee_may_open() == HELD
+    assert t.ball() == 0
+
+
+def test_the_window_that_closes_in_the_calculation_releases_the_gate(
+    t: BoardRig, pictures: list[Images]
+) -> None:
+    t.begin(uncertainty=False)
+    t.pose(pictures[0])
+    t.core.handle(cmd.EndBoardCapture(True))
+    t.core.handle(cmd.EndBoardCapture())
+    assert t.board.phase == "calculating" and not t.board.holds_gate
+    t.rig.run_jobs()
+    assert t.last().phase == "failed" and not t.board.holds_gate
+
+
+def test_a_session_calibration_after_the_result(t: BoardRig, pictures: list[Images]) -> None:
+    """It starts without an end of the camera calibration, and its state holds the gate."""
+    refused(t, pictures)
+    t.run()
+    assert t.sent()[-1] == CALFRAMES and t.cal.session_cal_active
+    assert not t.board.holds_gate and "Session calibration" in t.core.tee_may_open()
 
 
 # ====================================================================== the session calibration
@@ -416,7 +548,7 @@ def blurs(pictures: list[Images]) -> Callable[[float, float], tuple[Any, ...]]:
 def test_the_focus_step(t: BoardRig, blurs: Callable[..., tuple[Any, ...]]) -> None:
     sent = t.sent()
     t.core.handle(cmd.SetFocusStep(True))
-    assert t.board.holds_gate and t.core.tee_may_open() != ""
+    assert t.board.holds_gate and t.core.tee_may_open() == HELD
 
     def readings(sigma: float, light: float = 0.3, n: int = 3) -> dict[str, Any]:
         for _ in range(n):
