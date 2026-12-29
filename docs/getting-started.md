@@ -302,7 +302,7 @@ A camera without a serial number has the identity of its USB port. Do not move i
 3. Do the check "Shade from the cap" for each filter cap ([filter cap, checks](../hardware/filter-cap/README.md#checks)). Remove the filter disc and the ring for this check. Install them again after it.
 4. End the session. Set the rotation before you calibrate: a calibration is valid only for the rotation of its pictures.
 
-With the 850 nm filters, the image is dark in room light. Use the infrared lamp of step 8.1 to see an image.
+With the 850 nm filters, the image is dark in room light. Use an 850 nm lamp to see an image. For the focus, the app can use the light of the strobe (step 8.2).
 
 **Result:** the status row shows the controller with its firmware version and the two cameras. The two images are upright. The corners of the images are not darker with the cap. The arm state is "NOT ARMED".\
 **Status:** **not measured** ([capture app, status](../software/host/README.md#flopshot-capture-app)).
@@ -313,32 +313,47 @@ Do the camera calibration one time. Do it again after you loosen a camera, chang
 
 ### 8.1 Prepare the light
 
-Disconnect the USB-C power supply of the board. The cameras get their power from USB. With the filters, the cameras need a continuous 850 nm lamp ([calibration, section 11](../software/docs/calibration.md#11-light-and-safety)). Put it at the side, not behind the cameras. The radiation of this lamp is also not visible: obey the rules of its maker, and do not look into it from near. The repository does not give a lamp model or its power.
+The strobe of the unit gives the light. A lamp is not necessary. The strobe will be armed while you hold the calibration target in front of the unit:
 
-Look at the calibration target through one camera ([calibration target, checks](../hardware/calibration-target/README.md#checks-after-the-print), "Infrared contrast").
+- Hold the calibration target 0.3 m or more from the unit. Keep 100 mm or more between the emitters and the eyes ([safety, section 2.5](safety.md#25-calibration-flashes-of-the-session-calibration)).
+- The lamp IR ON blinks: this is normal. If it gives a continuous light, disconnect the USB-C power supply immediately.
 
-**Result:** the white squares are bright and the black squares are dark.\
-**Status:** the cameras found the calibration target of the owner with the filters and an infrared lamp on 12 December 2026 ([calibration target, status](../hardware/calibration-target/README.md#status)). Your filament and your lamp: **not measured**.
+1. Connect the USB-C power supply of the board. Start the capture app and a session with the two cameras in stream mode (the default) and firmware 0.8.0 or later.
+2. Put the computer display where you can read it from the unit.
+3. Set the tee zones and switch the tee watcher on, with its watch flashes ([step 10.5](#105-set-the-tee-zones)). There is no ball on the tee. The position of the zones is not important for this calibration.
+
+**Result:** the app shows the controller and the two cameras as connected.\
+**Status:** the light of the strobe on the calibration target: **not measured**. The cameras found the calibration target of the owner with the filters and an infrared lamp on 12 December 2026 ([calibration target, status](../hardware/calibration-target/README.md#status)).
 
 ### 8.2 Set the focus and lock it
 
-Close the capture app. Use the bench tool `focus_gui.py` with the calibration target ([bench tool](../software/tools/bench/README.md#focus_guipy-set-the-focus)). It is a rough tool: it opens camera index 0 and 1 and turns each image 180 degrees. You can also use the focus value of the setup preview. Put the calibration target at approximately 0.58 m: this one focus is sharp from 0.5 m to 0.7 m by calculation ([camera geometry study, section 11](../software/docs/camera-geometry-study.md#11-focus)). Lock each lens. The filter cap README tells you to use the light of the strobe, but the setup preview does not arm the strobe. Use the lamp.
+Do this step one time, or when a picture is not sharp. A new focus makes each earlier camera calibration not valid.
 
-**Result:** the focus score stays at its best value after you lock the lens.\
-**Status:** the owner set the focus of the two lenses with this tool, the filters and an infrared lamp on 12 December 2026 ([bench tool](../software/tools/bench/README.md#bench-tool-for-the-cameras)). The focus with the printed filter cap: **not measured**.
+1. Open the menu "Tools", "Calibration...", tab "Camera calibration". Select the file `hardware/calibration-target/board.json` in the field "Board".
+2. Select "Set the focus of the lenses first". Push R in the main window to arm the strobe, then push "Start".
+3. Put the calibration target at approximately 0.58 m: this one focus is sharp from 0.5 m to 0.7 m by calculation ([camera geometry study, section 11](../software/docs/camera-geometry-study.md#11-focus)).
+4. Turn the lens of one camera. The display shows a large number, BETTER or WORSE, and the best value. Turn the lens until the number is at its best value. Lock the lens. Do the same for the other camera.
+5. Push "The focus is set: take the pictures", and continue with step 8.3.
+
+**Result:** the number stays at its best value after you lock the lens.\
+**Status:** this step of the app with real cameras: **not measured**. The owner set the focus of the two lenses with the bench tool `focus_gui.py` ([bench tool](../software/tools/bench/README.md#focus_guipy-set-the-focus)), the filters and an infrared lamp on 12 December 2026. The focus with the printed filter cap: **not measured**.
 
 ### 8.3 Do the camera calibration
 
-Hold the calibration target at its edges, 0.3 m or more from the unit. In the folder `software\host`, do this command with a new folder, your two cameras and your measured square size:
+1. Open the menu "Tools", "Calibration...", tab "Camera calibration". Select the file `hardware/calibration-target/board.json` in the field "Board". Measure some squares and some markers, and give their sizes.
+2. Set "Optics" to "Final", and select "IR filters installed" and "Focus locked", if this is correct.
+3. Push R in the main window to arm the strobe. Then push "Start" in the calibration window, take the calibration target at its edges and go to the unit. You have 10 s.
+4. Obey the large word on the display. HOLD STILL: do not move the calibration target; the strobe flashes one time. MOVE: go to the next position. Do not push a key. The display shows the two pictures, GOOD or NOT USED, the count, and what is missing.
+5. The app stops when it has sufficient pictures (20 with the two cameras or more; approximately 2 to 3 minutes), and calculates.
+6. If the display shows PAUSED (for example at the end of the arm time), push R, then "Continue with these pictures".
+7. Push Esc to disarm the strobe.
 
-    uv run flopshot-calibrate capture <new folder> --board ..\..\hardware\calibration-target\board.json --square-mm <measured size> --camera-a <text> --camera-b <text> --optics final --filters-installed --focus-locked --store
-
-[Calibration, section 4](../software/docs/calibration.md#4-the-pictures) tells how to hold the calibration target, and [section 10](../software/docs/calibration.md#10-the-command) gives the options. The option `--board` is necessary: the default board of the tool is a different one. Measure some markers too, and give their size with `--marker-mm`.
+[Calibration, section 4](../software/docs/calibration.md#4-the-pictures) tells how to hold the calibration target, and [section 5.5](../software/docs/calibration.md#55-the-pictures-with-the-strobe-in-the-app) tells what the app does.
 
 The tool compares the distance between the cameras with 250 mm. It gives a warning above 1 % and refuses above 2 % ([section 6.1](../software/docs/calibration.md#61-limits)). The unit of the owner had 245.4 mm, which is 1.8 % less. Thus a warning is possible with a correct unit. First examine the measured square size if you get this result.
 
 **Result:** the status is `ok` or `warning`, not `refused`. The tab "Camera calibration" of the app (menu "Tools", "Calibration...") shows the calibration as the active one.\
-**Status:** the owner's cameras were calibrated on 12 December 2026 with a different, rough script on camera bar revision 2 ([enclosure, measured arrangement](../hardware/enclosure/README.md#measured-arrangement)). The command `flopshot-calibrate` with real cameras, and camera bar revision 3: **not measured**.
+**Status:** the owner's cameras were calibrated on 12 December 2026 with a different, rough script on camera bar revision 2 ([enclosure, measured arrangement](../hardware/enclosure/README.md#measured-arrangement)). The procedure of the app with the strobe, and camera bar revision 3: **not measured**.
 
 ### 8.4 Assemble and measure the calibration fixture
 
@@ -419,7 +434,7 @@ The firmware gives the flashes of a shot only when the signals of the two camera
 
 ### 10.5 Set the tee zones
 
-A new session starts with the tee watcher off. Thus do this step in each session, also when the app shows the zones of an earlier session. Put a ball on the tee and open the setup preview. Set a tee zone on the image of each camera and push "Save tee zones" ([capture app design, section 10.2](../software/docs/capture-app-design.md#102-other-windows)). The strobe is not armed in the preview, thus use the lamp of step 8.1. The repository gives no procedure for the light in this step. Close the preview.
+A new session starts with the tee watcher off. Thus do this step in each session, also when the app shows the zones of an earlier session. Put a ball on the tee and open the setup preview. Set a tee zone on the image of each camera and push "Save tee zones" ([capture app design, section 10.2](../software/docs/capture-app-design.md#102-other-windows)). The strobe is not armed in the preview, thus use a continuous 850 nm lamp to see the ball through the filters. The repository gives no procedure for the light in this step. Close the preview.
 
 **Result:** each image shows a solid circle and the ball that the detector found. The tee watcher is on.\
 **Status:** **not measured**.

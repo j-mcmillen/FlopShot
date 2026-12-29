@@ -290,8 +290,14 @@ class PictureFolder:
         self.save()
 
     def write_picture(
-        self, name: str, images: Mapping[str, np.ndarray], t_ns: Mapping[str, int]
+        self,
+        name: str,
+        images: Mapping[str, np.ndarray],
+        t_ns: Mapping[str, int],
+        movement_px: Mapping[str, float | None] | None = None,
     ) -> None:
+        """``movement_px``: the movement check of each camera, None without a check (the pictures
+        with the strobe, ``flash_pictures``)."""
         from flopshot.storage.fileio import write_bytes_durable
 
         files = {}
@@ -302,9 +308,14 @@ class PictureFolder:
             file_name = f"{name}_{cam}.png"
             write_bytes_durable(self.path / file_name, data.tobytes())
             files[cam] = file_name
-        self.info["pictures"].append(
-            {"name": name, "files": files, "t_ns": {c: int(v) for c, v in t_ns.items()}}
-        )
+        entry: dict[str, Any] = {
+            "name": name,
+            "files": files,
+            "t_ns": {c: int(v) for c, v in t_ns.items()},
+        }
+        if movement_px is not None:
+            entry["movement_px"] = dict(movement_px)
+        self.info["pictures"].append(entry)
         self.save()
 
     def save(self) -> None:

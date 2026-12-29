@@ -66,6 +66,7 @@ from flopshot.core.arm import (
 )
 from flopshot.core.arm import TAGS as ARM_TAGS
 from flopshot.core.assembly import ShotAssembly
+from flopshot.core.board_capture import BOARD_TAGS, BoardCaptureManager
 from flopshot.core.calibration import (
     CAL_TAGS,
     TAG_CAL_SHOT_MOVE,
@@ -422,6 +423,9 @@ class Core:
         self.tee.load()  # a session that the app opens again keeps its settings
         # The calibration store follows the data root of the session (review F9 of #202): the
         # folder ``calibrations`` in the data root, the folder above the session folder.
+        #: The camera calibration with the strobe (issue #528). Before the calibration manager,
+        #: which asks it for ``holds_gate``.
+        self.board = BoardCaptureManager(self)
         self.calibration = CalibrationManager(
             self,
             calibration_root=calibration_root
@@ -689,6 +693,7 @@ class Core:
             self.arm.on_tick(now)
             self.tee.on_tick(now)
             self.calibration.poll()
+            self.board.poll()
             self._preview_mode_after_record()
             self.controls.on_tick()
             self._check_stale(now)
@@ -1063,6 +1068,8 @@ class Core:
         """For the arm manager (any thread): why ``ball present`` must not go now."""
         if self.calibration.session_cal_active:
             return "Session calibration is active: remove the fixture."
+        if self.board.holds_gate:
+            return "The camera calibration is active: a person is in front of the unit."
         return self.tee.may_open()
 
     def calibration_frames_reason(self, at_send: bool) -> str:
@@ -1075,6 +1082,7 @@ class Core:
 
     def on_lit_watch_images(self, lit_images: tuple[tuple[CameraId, int, Any], ...]) -> None:
         self.calibration.on_lit_watch_images(lit_images)
+        self.board.on_lit_watch_images(lit_images)
 
     def tee_arm_prep(self) -> ArmPrep | None:
         return self.tee.arm_prep_fn()
@@ -1411,6 +1419,8 @@ class Core:
             self.tee.on_settings_job(done)
         elif tag in CAL_TAGS:
             self.calibration.on_job(done)
+        elif tag in BOARD_TAGS:
+            self.board.on_job(done)
         elif tag == "settings_read":
             self._on_settings_read(done)
         elif tag == "settings_change":
@@ -2189,6 +2199,12 @@ class Core:
             self.calibration.run_session_calibration(c)
         elif isinstance(c, cmd.ReloadCameraCalibration):
             self.calibration.reload_camera_calibration(c.calibration_id)
+        elif isinstance(c, cmd.StartBoardCapture):
+            self.board.start(c)
+        elif isinstance(c, cmd.EndBoardCapture):
+            self.board.end(c)
+        elif isinstance(c, cmd.SetFocusStep):
+            self.board.set_focus(c)
         else:
             self._on_reference_command(c)
 
@@ -2725,6 +2741,7 @@ class Core:
         # then 'stop' goes at once, and again after it.
         gate_busy = self.arm.shutdown()
         self.calibration.poll()  # calibration frames that run: their session calibration ends
+        self.board.poll()
         self._drop_link_jobs()
         # A shot that the stop ends still sends its records: take them during a short grace
         # time.

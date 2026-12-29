@@ -726,7 +726,7 @@ A click on a record of the history shows that record. The keys F, B, L and N alw
 | Setup preview | The live image of each camera in stream mode, with a centre cross, a focus value and the tee zone tool. Refer to the list below. |
 | Fault | Section 9. The power-off instruction is first, and the title is "STROBE FAULT. THE EMITTERS CAN STILL BE ON." when the text tells the user to disconnect the power supply. Only a click on its button or on the close button of its title bar closes the window. Esc, Space and Enter do not close it. After the close, the app tells the user to do the steps of the fault text before the next arm (the firmware can need a restart of the controller). |
 | Shot browser | The recorded sessions and records, the labels, the statistics and the export (issues #39 and #40). Refer to the list below. |
-| Calibration | The menu "Tools", "Calibration...". Two tabs: "Session calibration" and "Camera calibration" (code `ui/calibration_window.py`). [The camera calibration](calibration.md), section 10.1, gives the details. When the window closes (the Close button, the close button of the title bar, or Esc), the app releases it: the window stops getting the events of the core, its job runner stops, and the window is deleted. Esc also sends `Stop()` one time, through the main window. A window that is closed during its camera calculation stays until the calculation ends (the menu item shows it again); then the app releases it, if it is not shown again (issue #345). The window reads the picture folder (`capture.json`) when the user stops typing in the folder field (0.4 s) or leaves the field, not at each key. It reads the calibration store one time for each refresh of the list. |
+| Calibration | The menu "Tools", "Calibration...". Three tabs: "Session calibration", "Camera calibration" (code `ui/calibration_window.py`) and "Pictures of the board" (code `ui/board_capture.py`; refer to "The camera calibration with the strobe" below). [The camera calibration](calibration.md), sections 5.5 and 10.1, gives the details. When the window closes (the Close button, the close button of the title bar, or Esc), the app releases it: the window stops getting the events of the core, its job runner stops, and the window is deleted. Esc also sends `Stop()` one time, through the main window. A window that is closed during its camera calculation stays until the calculation ends (the menu item shows it again); then the app releases it, if it is not shown again (issue #345). The window reads the picture folder (`capture.json`) when the user stops typing in the folder field (0.4 s) or leaves the field, not at each key. It reads the calibration store one time for each refresh of the list. |
 
 The connection page (issue #422, `ui/connection_page.py`):
 
@@ -895,6 +895,24 @@ The shot browser:
 - The browser does its file work in its own threads. Thus the capture does not wait for the browser. After a record of the session that this app records, the browser calculates the statistics again only for that session and for the total. A burst of label changes (a change of many records) changes the table one time.
 - The browser does not close while an export runs or while a label change is not complete. The main window asks the browser before it closes. If the browser cannot close, the main window does not close.
 - The keys of the main window do not operate in the browser. Esc in the browser sends `stop`. The browser stays open.
+
+**The camera calibration with the strobe** (issue #528; [camera calibration](calibration.md), section 5.5). The manager `core/board_capture.py` has the state. The window sends three commands and shows two events; a script can do the same.
+
+| Command | Function |
+| --- | --- |
+| `StartBoardCapture(board, optics, optics_note, pose_s, start_delay_s, max_pictures, uncertainty, resume)` | Start the cycle, or continue it with the pictures until now (`resume`; a `board` with other sizes is used for them too, another layout is refused). Refused without a normal arm of the user, in trigger mode, and during a session calibration. |
+| `EndBoardCapture(calculate, board)` | End the cycle: calculate with the pictures (true), or only end (false). After a result, false ends the procedure, and the ball gate can open again. `board`: the board as measured now, for the calculation. |
+| `SetFocusStep(active, board)` | Start or end the focus step. |
+
+| Event | Content |
+| --- | --- |
+| `BoardCaptureEvent` | `phase` (`off`, `start`, `still`, `picture`, `move`, `wait`, `paused`, `calculating`, `done`, `failed`), `text`, the end of the phase, the counts, what is missing, the last pose with a small picture of each camera, the folder, and at the end the result with its status. |
+| `FocusEvent` | For each camera with a new value: the source (`board` or `centre`), the value, the best value, the trend, a small picture. |
+
+- The flash sequence goes through the calibration manager (`CalibrationManager.board_flash`) and the arm manager, as the calibration frames of the session calibration. The manager never arms and never extends the arm.
+- `holds_gate` is true during the focus step, the cycle and a pause, and also in the phases `calculating`, `done` and `failed` until `EndBoardCapture(False)`, a new arm or the start of a session calibration: the core does not open the ball gate, and the presence check and the movement check do not use the images. A session calibration does not start during the focus step, the cycle and a pause.
+- The window sends `SetFocusStep(False)` and `EndBoardCapture(False)` when it closes after it sent a start command, also before the first event of the core.
+- The detection and the calculation run in the thread of the calibration jobs.
 
 ### 10.3 Capture mode and OpenGolfSim mode
 

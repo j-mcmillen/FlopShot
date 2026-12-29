@@ -1,0 +1,596 @@
+"""The camera calibration in the app: the pictures of the board with the calibration flashes of the
+strobe, with a timed guidance, and the optional focus step before them (issue #528;
+software/docs/calibration.md section 5, capture-app-design.md section 10.2).
+
+**The pictures.** ``StartBoardCapture`` starts the cycle: "start" (the user goes to the unit), then
+for each pose "still" (hold the board still), "picture" (one flash sequence) and "move" (the result
+of the pose, and the time to move the board). No key is necessary for a pose. The flash sequence is
+``calframes 1``, and it goes through the same path as the calibration frames of a session
+calibration (``CalibrationManager.board_flash``): the same rules, the same selection of the lit
+stream frames. A pose starts ``POSE_MIN_S`` or more after the one before it, thus the cycle obeys
+the limit of the firmware (rule R14: 16 sequences in each 60 s). If sequences of before used a part
+of the limit, the firmware refuses, and the cycle waits ("wait").
+
+The cycle never arms and never extends the arm time. When the strobe is not armed any more (Stop,
+a fault, the end of the arm time), it pauses and keeps the pictures; the user arms and continues
+(``StartBoardCapture`` with ``resume``).
+
+``FlashCapture`` (no threads) examines each pose in the job runner of the calibration. When its
+guidance says that the pictures are enough, or after ``EndBoardCapture``, the same runner does the
+calculation (``FlashCapture.solve``): the result goes into the calibration store, and the session
+uses it (``reload_camera_calibration``).
+
+**The focus step.** ``SetFocusStep``: the light is that of the watch flashes (approximately 10 each
+second), which the tee watch gives in an arm with the closed ball gate. The step sends nothing to
+the controller. The tee watcher gives the lit stream frames; ``FocusMeter`` measures them.
+
+**The ball gate** (``holds_gate``). It stays closed in the focus step, in the cycle and in a pause.
+The calculation starts by itself, when the user is still at the unit with the board. Thus the gate
+also stays closed in the calculation and after the result, until the user ends the procedure
+(``EndBoardCapture``, also from the window that closes), makes a new arm, or starts a session
+calibration, which holds the gate itself.
+
+**The ball gate.** A person is in front of the unit. The ball gate stays closed during the cycle, a
+pause and the focus step (``holds_gate``), and the images do not go to the presence check of the
+fixture and to the movement check.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+
+from flopshot.calibration.board import DEFAULT_BOARD, BoardSpec
+from flopshot.calibration.capture import PictureFolder, capture_info
+from flopshot.calibration.flash_pictures import (
+    OTHER_LAYOUT,
+    START_AGAIN,
+    FlashCapture,
+    PoseResult,
+)
+from flopshot.calibration.folder import FolderSolve
+from flopshot.calibration.lens_focus import FocusMeter
+from flopshot.calibration.result import Optics
+from flopshot.cameras.interface import CAMERA_IDS, CameraId
+from flopshot.core import commands as cmd
+from flopshot.core import outputs as out
+from flopshot.core.calibration import BoardFlash
+from flopshot.core.jobs import JobDone
+
+if TYPE_CHECKING:
+    from flopshot.core.core import Core
+
+log = logging.getLogger(__name__)
+
+TAG_BOARD_POSE = "board_pose"
+TAG_BOARD_SOLVE = "board_solve"
+TAG_BOARD_FOCUS = "board_focus"
+BOARD_TAGS = frozenset({TAG_BOARD_POSE, TAG_BOARD_SOLVE, TAG_BOARD_FOCUS})
+
+#: The folder of the pictures in the calibration store: one folder for each calibration.
+PICTURES_DIR = "board-pictures"
+
+S_NS = 1_000_000_000
+#: The shortest time of one pose: 16 flash sequences in 60 s are one in 3.75 s.
+POSE_MIN_S = 4.0
+POSE_MAX_S = 30.0
+#: "hold still" starts this time before the flash sequence.
+HOLD_S = 1.5
+#: The user has this time or more to move the board, also after a slow examination of the pictures.
+MOVE_MIN_S = 1.5
+#: The wait after the firmware refused a sequence because of its limit.
+WAIT_S = 4.0
+#: This many flash sequences one after the other without a flash or a frame: pause.
+FAILURES_MAX = 5
+#: No light from a watch flash for this time: the focus step tells it.
+FOCUS_QUIET_NS = 2 * S_NS
+
+#: The answer and the flash error of the firmware when the limit of rule R14 is reached.
+_LIMIT = re.compile(r"in (?:this|the last) 60 s")
+NEEDS_STREAM = (
+    "The camera calibration needs the two cameras in the stream mode. Start the app without "
+    "'--camera-mode trigger' (the stream mode is the default)."
+)
+NEEDS_FIRMWARE = (
+    "The camera calibration needs the controller firmware 0.8.0 or later. Write the newer firmware "
+    "to the controller."
+)
+CAMERAS_CHANGED = (
+    "The rotation or a camera changed after the first pictures. Start the camera calibration again."
+)
+WAIT_TEXT = (
+    "The strobe reached its limit of 16 flash sequences in 60 s. The app continues by itself."
+)
+NO_WATCH_LIGHT = (
+    "No light from the watch flashes. The strobe must be armed (Ready key), with the tee watch and "
+    "its watch flashes on."
+)
+
+#: The user can still be at the unit when the calculation starts and ends.
+STOP_TEXT = "Push Stop (Esc)."
+
+_CYCLE = frozenset({"start", "still", "picture", "move", "wait"})
+#: After the cycle: the ball gate stays closed until ``_release``.
+_AFTER = frozenset({"calculating", "done", "failed"})
+
+
+class BoardCaptureManager:
+    """The state of the camera calibration in the core (module text). Core thread only, except
+    ``holds_gate``."""
+
+    def __init__(self, core: Core) -> None:
+        self.core = core
+        self.phase: out.BoardPhase = "off"
+        self.focus = False
+        self._text = ""
+        self._deadline_ns: int | None = None
+        self._capture: FlashCapture | None = None
+        self._command: cmd.StartBoardCapture | None = None
+        #: The rotation and the identity of each camera at the first picture.
+        self._cameras: tuple[Any, Any] | None = None
+        self._poses = 0
+        self._failures = 0
+        self._flash_ns = 0
+        self._checking = False
+        self._last: PoseResult | None = None
+        self._solved: FolderSolve | None = None
+        #: The phases of ``_AFTER`` do not hold the ball gate any more (``_release``).
+        self._released = False
+        #: The arm session at the start of the calculation, and if the strobe was armed.
+        self._arm_seen: tuple[int, bool] = (0, False)
+        self._meters: dict[CameraId, FocusMeter] = {}
+        self._focus_images: dict[CameraId, np.ndarray] = {}
+        self._focus_busy = False
+        self._focus_no = 0
+        self._focus_seen_ns = 0
+        self._focus_text: str | None = None
+
+    # ------------------------------------------------------------------ state
+
+    @property
+    def holds_gate(self) -> bool:
+        """The ball gate stays closed: a person is possibly in front of the unit (module text).
+        Any thread."""
+        return self.in_use or (self.phase in _AFTER and not self._released)
+
+    @property
+    def in_use(self) -> bool:
+        """The focus step, the cycle or a pause."""
+        return self.focus or self.phase in _CYCLE or self.phase == "paused"
+
+    def _arm_state(self) -> tuple[int, bool]:
+        arm = self.core.arm
+        return arm.arm_no, arm.controller == "armed"
+
+    def _release(self) -> None:
+        """The phases of ``_AFTER`` do not hold the ball gate any more."""
+        held = self.holds_gate
+        self._released = True
+        self._gate(held)
+
+    def session_calibration_starts(self) -> None:
+        """The user starts a session calibration after the result: its state holds the gate."""
+        if self.phase in _AFTER:
+            self._release()
+
+    def _set(self, phase: out.BoardPhase, text: str, seconds: float | None = None) -> None:
+        held = self.holds_gate
+        self.phase, self._text = phase, text
+        now = self.core.clock.now_ns()
+        self._deadline_ns = None if seconds is None else now + round(seconds * S_NS)
+        self._gate(held)
+        self._emit()
+
+    def _gate(self, held: bool) -> None:
+        if self.holds_gate == held:
+            return
+        if self.holds_gate:
+            if self.core.tee.gate == "open" or self.core.arm.gate_open_out:
+                self.core.arm.ball_absent("camera calibration")
+        else:
+            self.core.calibration.forget_watch_images()
+            self.core.tee._gate_decision()
+
+    def _emit(self) -> None:
+        capture, last, solved = self._capture, self._last, self._solved
+        guide = None if capture is None else capture.guidance
+        missing = () if guide is None else guide.missing
+        if capture is not None and capture.start_again:
+            missing = (START_AGAIN,)
+        result = None if solved is None else solved.result
+        self.core.emit(
+            out.BoardCaptureEvent(
+                t_ns=self.core.clock.now_ns(),
+                phase=self.phase,
+                text=self._text,
+                phase_end_ns=self._deadline_ns,
+                poses=self._poses,
+                pictures=0 if capture is None else len(capture.pictures),
+                pairs=0 if guide is None else guide.pairs,
+                pairs_wanted=0 if capture is None else capture.guide.recommended_pairs,
+                unchecked=0 if capture is None else capture.unchecked,
+                missing=missing,
+                pose_good=None if last is None else last.taken,
+                pose_text="" if last is None else last.text,
+                cameras={} if last is None else dict(last.cameras),
+                can_continue=capture is not None and self.phase in ("paused", "failed"),
+                folder=None if capture is None else str(capture.folder.path),
+                calibration_id=None if result is None else result.calibration_id,
+                status=None if result is None else result.status,
+                result=result,
+            )
+        )
+
+    def _refuse(self, text: str) -> None:
+        self.core.warn("calibration", text)
+        self._text = text
+        self._emit()
+
+    def _blocked(self) -> str:
+        """Why no flash sequence can go now (empty: it can, after the ball gate is closed)."""
+        core = self.core
+        reason = core.arm.calibration_reason()
+        modes = core.session_camera_modes
+        if core.hello is not None and not core.arm.has_calibration_frames:
+            reason = NEEDS_FIRMWARE
+        if core.arm.has_calibration_frames and any(modes.get(c) != "stream" for c in CAMERA_IDS):
+            reason = NEEDS_STREAM
+        return reason
+
+    def _camera_state(self) -> tuple[Any, Any]:
+        cal = self.core.calibration
+        return dict(cal.frame_rotations()), dict(cal.frame_devices())
+
+    # ------------------------------------------------------------------ commands
+
+    def start(self, command: cmd.StartBoardCapture) -> None:
+        if self.phase in _CYCLE or self.phase == "calculating" or self._checking:
+            # The display keeps its instruction: the user is possibly at the unit.
+            self.core.warn("calibration", "The camera calibration is in progress already.")
+            self._emit()
+            return
+        reason = self._blocked()
+        if not reason and self.core.calibration.frames_in_work:
+            reason = "A session calibration is in progress."
+        if not reason and command.resume:
+            if self._capture is None or self.phase not in ("paused", "failed"):
+                reason = "There are no pictures to continue with."
+            elif self._cameras != self._camera_state():
+                reason = CAMERAS_CHANGED
+        if not reason and not POSE_MIN_S <= command.pose_s <= POSE_MAX_S:
+            reason = f"The time for each pose must be {POSE_MIN_S:.0f} s to {POSE_MAX_S:.0f} s."
+        new_sizes = ""
+        if not reason and command.resume and command.board is not None:
+            assert self._capture is not None
+            try:
+                if self._capture.use_board(command.board):
+                    new_sizes = f"{_sizes_text(command.board)} "
+            except (OSError, ValueError) as exc:
+                reason = str(exc)
+        if reason:
+            self._refuse(f"Camera calibration not started: {reason}")
+            return
+        if not command.resume:
+            try:
+                self._capture = self._new_capture(command)
+            except (OSError, ValueError) as exc:
+                self._refuse(f"Camera calibration not started: {exc}")
+                return
+            self._cameras = self._camera_state()
+            self._poses = 0
+        self.set_focus(cmd.SetFocusStep(False))
+        self._command, self._failures = command, 0
+        self._last = self._solved = None
+        self._set(
+            "start",
+            f"{new_sizes}Take the board and go to the unit. The first flash sequence comes soon.",
+            max(0.0, command.start_delay_s),
+        )
+
+    def _new_capture(self, command: cmd.StartBoardCapture) -> FlashCapture:
+        core = self.core
+        rotations, devices = self._camera_state()
+        if set(rotations) != set(CAMERA_IDS):
+            raise ValueError("the two cameras must be connected.")
+        board = command.board if command.board is not None else DEFAULT_BOARD
+        info = capture_info(
+            board,
+            rotations,
+            Optics(command.optics, command.optics_note),
+            {c: dict(s or {}) for c, s in core._camera_settings.items()},
+            note="pictures with the calibration flashes of the strobe",
+            devices=devices,
+        )
+        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
+        base = core.calibration.calibration_root / PICTURES_DIR
+        path, n = base / stamp, 1
+        while path.exists():
+            n += 1
+            path = base / f"{stamp}-{n}"
+        return FlashCapture(board, PictureFolder(path, info))
+
+    def end(self, command: cmd.EndBoardCapture) -> None:
+        """Calculate with the pictures, or end without a calculation (the pictures stay in the
+        folder). A calculation that runs goes to its end; the end releases only the ball gate."""
+        if self.phase == "calculating":
+            if not command.calculate:
+                self._release()
+            return
+        board = command.board if command.calculate else None
+        first = None if self._capture is None else self._capture.board
+        if board is not None and first is not None and not first.same_layout(board):
+            self._refuse(OTHER_LAYOUT)
+            return
+        self.core.calibration.drop_board_flash()
+        if command.calculate:
+            if self._capture is None or not (self._capture.pictures or self._checking):
+                self._refuse("There are no good pictures of the board to calculate with.")
+                if self.phase in _CYCLE:
+                    self._pause("no good pictures of the board until now.")
+                return
+            self._calculate(board)
+        elif self.phase != "off":
+            capture = self._capture
+            text = "Camera calibration ended without a calculation."
+            if self.phase == "done":
+                text = "Camera calibration ended. Its result stays the active camera calibration."
+            elif self.phase == "failed":
+                text = "Camera calibration ended without a new camera calibration."
+            if capture is not None and capture.pictures:
+                text += f" The pictures are in {capture.folder.path}."
+            self._capture = self._last = self._solved = None
+            self._set("off", text)
+
+    def _calculate(self, board: BoardSpec | None = None) -> None:
+        """``board``: its new sizes for the pictures."""
+        capture, command = self._capture, self._command
+        assert capture is not None and command is not None
+        root = self.core.calibration.calibration_root
+        optics = Optics(command.optics, command.optics_note)
+
+        if board is not None and board != capture.board:
+            self.core.info("calibration", _sizes_text(board))
+
+        def job() -> FolderSolve:
+            # After the pose that is possibly still in work: the same thread.
+            if board is not None:
+                capture.use_board(board)
+            return capture.solve(
+                optics=optics, jackknife=command.uncertainty, calibration_root=root
+            )
+
+        self._released, self._arm_seen = False, self._arm_state()
+        self._set("calculating", f"The app calculates the camera calibration. {STOP_TEXT}")
+        self.core._calibration_jobs.submit(TAG_BOARD_SOLVE, job)
+
+    def _pause(self, reason: str) -> None:
+        capture = self._capture
+        count = 0 if capture is None else len(capture.pictures)
+        text = f"Camera calibration paused: {reason}"
+        if capture is not None:
+            text += f" The app keeps the {count} good pictures. Continue, or calculate with them."
+        self.core.warn("calibration", text)
+        self._set("paused", text)
+
+    # ------------------------------------------------------------------ the cycle
+
+    def poll(self) -> None:
+        """The next step (each tick)."""
+        now = self.core.clock.now_ns()
+        if self.core.ending:
+            self.phase, self.focus = "off", False
+            return
+        if self.focus:
+            self._poll_focus(now)
+        if self.phase in _AFTER and not self._released:
+            arm_no, armed = self._arm_state()
+            if armed and (arm_no != self._arm_seen[0] or not self._arm_seen[1]):
+                self._release()  # a new arm of the user
+        if self.phase not in _CYCLE or self.phase == "picture":
+            return  # the end of a flash sequence comes with ``_flashed``
+        reason = self._blocked()
+        if not reason and self._cameras != self._camera_state():
+            reason, self._capture = CAMERAS_CHANGED, None
+        if reason:
+            self._pause(reason)
+            return
+        if self._deadline_ns is None or now < self._deadline_ns or self._checking:
+            return
+        if self.phase == "still":
+            self._flash_ns = now
+            self._set("picture", "Hold the board still.")
+            if not self.core.calibration.board_flash(self._flashed):
+                self._pause("a session calibration is in progress.")
+            return
+        self._set("still", "Hold the board still.", HOLD_S)
+
+    def _flashed(self, flash: BoardFlash) -> None:
+        """The end of a flash sequence (``CalibrationManager.board_flash``)."""
+        if self.phase != "picture":
+            return
+        if any(_LIMIT.search(t) for t in (flash.reason, *flash.problems.values())):
+            self._set("wait", WAIT_TEXT, WAIT_S)
+            return
+        if self._blocked():
+            self._pause(flash.reason or self._blocked())
+            return
+        self._poses += 1
+        assert self._command is not None and self._capture is not None
+        if not flash.lit:
+            self._failures += 1
+            why = flash.reason or "; ".join(
+                f"camera {c.upper()}: {t}" for c, t in flash.problems.items() if t
+            )
+            if self._failures >= FAILURES_MAX:
+                self._pause(f"no picture from {FAILURES_MAX} sequences of the strobe: {why}")
+                return
+            self._last = PoseResult(False, f"NOT USED: {why}", {})
+        else:
+            self._failures = 0
+            self._checking = True
+            capture = self._capture
+            self.core._calibration_jobs.submit(
+                TAG_BOARD_POSE,
+                lambda: (capture, capture.offer(flash.lit, flash.problems)),
+                capture=capture,
+            )
+        now = self.core.clock.now_ns()
+        left = (self._flash_ns - now) / S_NS + self._command.pose_s - HOLD_S
+        self._set("move", self._move_text(), max(MOVE_MIN_S, left))
+
+    def _move_text(self) -> str:
+        capture = self._capture
+        if capture is not None and capture.start_again:
+            return START_AGAIN
+        missing = () if capture is None else capture.guidance.missing
+        return f"Move the board. Next: {missing[0]}." if missing else "Move the board."
+
+    def on_job(self, done: JobDone) -> None:
+        if done.tag == TAG_BOARD_FOCUS:
+            self._on_focus(done)
+        elif done.tag == TAG_BOARD_SOLVE:
+            self._on_solved(done)
+        elif done.tag == TAG_BOARD_POSE:
+            self._checking = False
+            if done.data.get("capture") is not self._capture or self._capture is None:
+                return
+            if done.error is not None:
+                log.error("calibration: a pose failed: %s", done.error)
+                if self.phase in _CYCLE:
+                    self._pause(f"the pictures could not be examined or kept: {done.error}.")
+                return
+            self._last = done.result[1]
+            if self.phase in _CYCLE and (
+                self._capture.guidance.enough
+                or len(self._capture.pictures) >= (self._command or _DEFAULT).max_pictures
+            ):
+                self.core.calibration.drop_board_flash()
+                self._calculate()
+                return
+            if self.phase == "move":
+                self._text = self._move_text()
+                now = self.core.clock.now_ns()  # the user must see the result, then move
+                soonest = now + round(MOVE_MIN_S * S_NS)
+                self._deadline_ns = max(self._deadline_ns or 0, soonest)
+            self._emit()
+
+    def _on_solved(self, done: JobDone) -> None:
+        if done.error is not None:
+            text = f"The calculation of the camera calibration stopped: {done.error}. {STOP_TEXT}"
+            self.core.error("calibration", text)
+            self._set("failed", text)
+            return
+        solved: FolderSolve = done.result
+        self._solved = solved
+        result = solved.result
+        if solved.stored is None:
+            text = "The camera calibration is REFUSED and not used: " + "; ".join(
+                r.text for r in result.refusals()
+            )
+            self.core.warn("calibration", text)
+            after = f"{STOP_TEXT} Or continue with more pictures, or start again."
+            if self._capture is not None and self._capture.start_again:
+                after = f"{STOP_TEXT} {START_AGAIN}"
+            self._set("failed", f"{text}. {self._unchecked_text()}{after}")
+            return
+        self.core.calibration.reload_camera_calibration(result.calibration_id)
+        bad = [] if self._capture is None else self._capture.dropped
+        not_used = f" Not used because of a large error: {', '.join(bad)}." if bad else ""
+        text = (
+            f"Camera calibration {result.calibration_id}: {result.status.upper()}. It is the "
+            f"active camera calibration.{not_used} {self._unchecked_text()}{STOP_TEXT} Then do the "
+            "session calibration."
+        )
+        self.core.info("calibration", text)
+        self._set("done", text)
+
+    def _unchecked_text(self) -> str:
+        capture = self._capture
+        if capture is None or not capture.unchecked:
+            return ""
+        return (
+            f"{capture.unchecked} of {len(capture.pictures)} pictures had no check of the movement "
+            "of the board. "
+        )
+
+    # ------------------------------------------------------------------ the focus step
+
+    def set_focus(self, command: cmd.SetFocusStep) -> None:
+        if command.active and (self.phase in _CYCLE or self.phase == "calculating"):
+            self._refuse("End the pictures of the board before you set the focus.")
+            return
+        if command.active == self.focus:
+            return
+        held = self.holds_gate
+        self.focus = command.active
+        self._focus_no += 1
+        self._focus_images.clear()
+        self._focus_seen_ns = self.core.clock.now_ns()
+        self._focus_text = None
+        if command.active:
+            board: BoardSpec = command.board if command.board is not None else DEFAULT_BOARD
+            self._meters = {c: FocusMeter(board) for c in CAMERA_IDS}
+        self._gate(held)
+        self._emit_focus({}, "" if command.active else "The focus step ended.")
+
+    def _emit_focus(self, readings: dict[CameraId, Any], text: str) -> None:
+        self._focus_text = text
+        self.core.emit(out.FocusEvent(self.core.clock.now_ns(), self.focus, dict(readings), text))
+
+    def _poll_focus(self, now: int) -> None:
+        if now - self._focus_seen_ns < FOCUS_QUIET_NS:
+            return
+        modes = self.core.session_camera_modes
+        text = NO_WATCH_LIGHT
+        if any(modes.get(c) != "stream" for c in CAMERA_IDS):
+            text = NEEDS_STREAM
+        if text != self._focus_text:
+            self._emit_focus({}, text)
+
+    def on_lit_watch_images(self, images: tuple[tuple[CameraId, int, Any], ...]) -> None:
+        """The stream frames with the light of a watch flash (``Core.on_lit_watch_images``)."""
+        if not self.focus:
+            return
+        for camera, _, image in images:
+            if camera in CAMERA_IDS and isinstance(image, np.ndarray) and image.ndim == 2:
+                self._focus_images[camera] = image
+                self._focus_seen_ns = self.core.clock.now_ns()
+        self._measure_focus()
+
+    def _measure_focus(self) -> None:
+        """One job at a time, with the newest image of each camera."""
+        if self._focus_busy or not self._focus_images:
+            return
+        images, self._focus_images = self._focus_images, {}
+        meters, number = self._meters, self._focus_no
+        self._focus_busy = True
+        self.core._calibration_jobs.submit(
+            TAG_BOARD_FOCUS,
+            lambda: {c: meters[c].add(image) for c, image in images.items()},
+            number=number,
+        )
+
+    def _on_focus(self, done: JobDone) -> None:
+        self._focus_busy = False
+        if not self.focus:
+            return
+        if done.data.get("number") == self._focus_no:
+            if done.error is not None:
+                log.error("calibration: the focus measurement failed: %s", done.error)
+            else:
+                self._emit_focus(done.result, "")
+        self._measure_focus()
+
+
+def _sizes_text(board: BoardSpec) -> str:
+    return (
+        f"All the pictures use the new sizes of the board: square {board.square_m * 1000:.3f} mm, "
+        f"marker {board.marker_m * 1000:.3f} mm."
+    )
+
+
+_DEFAULT = cmd.StartBoardCapture()

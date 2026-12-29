@@ -181,6 +181,20 @@ Firmware 0.8.0 and later can give calibration frames for the session calibration
 
 The calibration flashes do not change the distances: 100 mm or more between the emitters and the eyes of persons and animals, and 77 mm for the failure condition (section 2.1). Point the fixture before you arm the strobe. Then go to the computer. Do not put your head between the unit and the fixture.
 
+**The camera calibration** (issue #528) uses the same calibration flashes. In one cycle of the app there is one calibration frame each 4 seconds or more. If a user or a script starts the cycle again and again, the time between two calibration frames can be shorter. The app does not prevent this: the limit of rule R14 in the firmware (16 calibration frames in each 60 seconds) is the protection. The watch flashes of section 2.3 occur between them. A person holds the calibration target in front of the unit while the strobe is armed. This person also turns the lenses in the optional focus step.
+
+**CAUTION: DURING THE CAMERA CALIBRATION, HOLD THE CALIBRATION TARGET 0.3 M OR MORE FROM THE UNIT. KEEP 100 MM OR MORE BETWEEN THE EMITTERS AND THE EYES, ALSO WHEN YOU TURN A LENS. DO NOT PUT YOUR HEAD BETWEEN THE CALIBRATION TARGET AND THE UNIT. KEEP CHILDREN AND ANIMALS AWAY.**
+
+The calculation of this section includes this use: the quantity of calibration frames is below the limit of rule R14, and the calculation is for that limit with 10 watch flashes per second.
+
+The app keeps the ball gate closed during the camera calibration, also during the calculation and after its result. The gate can open again only when the user ends the procedure, closes the calibration window, or arms the strobe again. Push Stop (Esc) after the result, before you do other work at the unit.
+
+**If the app stops by itself (a crash) during the camera calibration,** nothing sends `stop`. The strobe stays armed, and the watch flashes continue until the arm time ends: 300 seconds after the last push of the Ready key as standard, and never more than 600 seconds. The firmware gives no more calibration frames, because only the app asks for them. The ball gate stays closed. The watch flashes stay inside the limits of this section and of section 2.3. If the display stops or the window goes away while you are at the unit:
+
+1. Step back from the unit. Keep 100 mm or more between the emitters and the eyes.
+2. Disconnect the USB-C power supply of the board, or wait 10 minutes: the arm time is then at its end. A dark lamp IR ON (D8) is no proof that the emitters are off (section 2.1). You can also start the app and a session again: the app sends `stop` at the start of each session.
+3. If the lamp IR ON (D8) gives a continuous light, disconnect the USB-C power supply immediately (section 2.1).
+
 The rules of the firmware:
 
 - The firmware gives calibration flashes only after the user arms the strobe (key R in the capture app). The command for the calibration frames never arms the strobe and never extends the arm time.

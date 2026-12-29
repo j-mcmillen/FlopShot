@@ -200,6 +200,26 @@ def test_copies_of_the_pictures_do_not_make_the_uncertainty_smaller(rig) -> None
     assert rejected["pair_0001_copy2"] == "copy" and rejected["pair_0001"] is None
 
 
+def test_copies_with_fewer_corners_do_not_count(rig) -> None:
+    """Finding 2 of the review of pull request 537: the board did not move, but camera A found
+    only a part of the corners, or not the board."""
+    pics = truth_pictures(rig, board_poses(13))
+    copies = []
+    for k, p in enumerate(pics[:11]):
+        dets = dict(p.detections)
+        if len(dets) == 2 and k % 3 == 0:
+            del dets["a"]
+        elif "a" in dets:
+            d, n = dets["a"], max(12, dets["a"].count // 2)
+            dets["a"] = dataclasses.replace(d, ids=d.ids[:n], corners_px=d.corners_px[:n])
+        copies.append(Picture(f"zcopy_{k:02d}", dets))
+    once = calibrate(pics, DEFAULT_BOARD, created_utc=WHEN)
+    more = calibrate(pics + copies, DEFAULT_BOARD, created_utc=WHEN)
+    assert more.budget_sigma == once.budget_sigma
+    assert codes(more) == codes(once) | {"copies"}
+    assert more.stereo.pairs == once.stereo.pairs
+
+
 def test_twenty_copies_of_one_picture_are_refused_without_a_baseline_reason(rig) -> None:
     pic = truth_pictures(rig, board_poses(1))[0]
     r = calibrate([Picture(f"p{i:02d}", pic.detections) for i in range(20)], DEFAULT_BOARD)

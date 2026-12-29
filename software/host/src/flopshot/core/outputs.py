@@ -6,6 +6,7 @@ A listener must return quickly. Each event has ``t_ns``, the app time of the eve
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -539,6 +540,58 @@ class CalibrationStatusEvent:
     frames_running: bool = False
 
 
+#: The phases of the pictures of the calibration board (core/board_capture.py).
+BoardPhase = Literal[
+    "off", "start", "still", "picture", "move", "wait", "paused", "calculating", "done", "failed"
+]
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class BoardCaptureEvent:
+    """The camera calibration with the strobe (issue #528): at each change of the phase and after
+    each pose."""
+
+    t_ns: int
+    phase: BoardPhase
+    text: str
+    #: The planned end of the phase (app clock), or None.
+    phase_end_ns: int | None = None
+    #: The flash sequences, the good pictures, and those where the two cameras saw the board.
+    poses: int = 0
+    pictures: int = 0
+    pairs: int = 0
+    pairs_wanted: int = 0
+    #: The good pictures without a check of the movement of the board (only one lit frame).
+    unchecked: int = 0
+    #: What the pictures still need, the most important first (``Guidance.missing``).
+    missing: tuple[str, ...] = ()
+    #: The last pose: True if its pictures are kept, None before the first one; and for each
+    #: camera a ``CameraPose`` (calibration/flash_pictures.py) with the picture for the display.
+    pose_good: bool | None = None
+    pose_text: str = ""
+    cameras: Mapping[str, Any] = field(default_factory=dict)
+    #: ``StartBoardCapture`` with ``resume`` is possible.
+    can_continue: bool = False
+    #: The folder of the pictures.
+    folder: str | None = None
+    #: The result: its identifier, its status ("ok", "warning" or "refused") and the
+    #: ``CalibrationResult``.
+    calibration_id: str | None = None
+    status: str | None = None
+    result: Any = None
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class FocusEvent:
+    """The focus step of the camera calibration (issue #528). ``cameras``: a ``FocusReading``
+    (calibration/lens_focus.py) for each camera with a new value. ``text``: why there is none."""
+
+    t_ns: int
+    active: bool
+    cameras: Mapping[str, Any] = field(default_factory=dict)
+    text: str = ""
+
+
 # ---------------------------------------------------------------- capture mode and the
 # reference data (design section 10.3, issue #140; core/referencing.py)
 
@@ -628,6 +681,8 @@ CoreEvent = (
     | TeeEvent
     | OpenGolfSimStatus
     | CalibrationStatusEvent
+    | BoardCaptureEvent
+    | FocusEvent
     | ModeChanged
     | ReferenceSettingsChanged
     | ReferenceChanged

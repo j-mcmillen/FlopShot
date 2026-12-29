@@ -25,7 +25,7 @@ from flopshot.calibration.capture import (
     read_folder,
 )
 from flopshot.calibration.detect import detect_board, from_points
-from flopshot.calibration.guidance import check_picture, guidance, rough_pose
+from flopshot.calibration.guidance import check_picture, guidance, rough_pose, same_pose
 from flopshot.calibration.result import Optics, read_calibration
 from flopshot.calibration.solve import Picture
 from flopshot.cameras.interface import Frame
@@ -119,6 +119,44 @@ def test_the_picture_check_finds_a_copy_and_a_rejected_picture(rig) -> None:
     few = from_points("x", "a", (1280, 800), d.ids[:4], d.corners_px[:4], DEFAULT_BOARD)
     bad = check_picture(Picture("x", {"a": few}), [], DEFAULT_BOARD)
     assert not bad.useful and "too few corners" in bad.messages[0]
+
+
+def part(d, ids):
+    """The detection ``d`` with only the corners at the positions ``ids``, and some noise."""
+    noise = np.random.default_rng(7).normal(0.0, 0.05, (len(ids), 2))
+    return dataclasses.replace(d, ids=d.ids[ids], corners_px=d.corners_px[ids] + noise)
+
+
+def test_a_board_that_did_not_move_is_a_copy_also_with_fewer_corners(rig) -> None:
+    """Finding 2 of the review of pull request 537: one camera finds fewer corners, or not the
+    board. The pose is the same, thus the picture adds nothing."""
+    pics = [p for p in truth_pictures(rig, board_poses(12)) if p.is_pair]
+    for pic in pics[:4]:
+        a, b = pic.detections["a"], pic.detections["b"]
+        for count in (a.count, a.count - 5, a.count // 2, 14, 8):
+            fewer = Picture("x", {"a": part(a, np.arange(count)), "b": b})
+            assert check_picture(fewer, [pic], DEFAULT_BOARD).duplicate_of == pic.name
+            assert check_picture(pic, [fewer], DEFAULT_BOARD).duplicate_of == "x"
+            # The smaller count is the measure: also when this camera alone can tell it.
+            assert same_pose(fewer.detections, {"a": a}, 25.0)
+            assert same_pose({"a": a}, {"a": fewer.detections["a"]}, 25.0)
+        for one in ({"a": a}, {"b": b}):  # the other camera does not find the board
+            assert not check_picture(Picture("x", one), [pic], DEFAULT_BOARD).useful
+    # The board moved in one camera: a new pose, also if the other camera sees no movement.
+    a, b = pics[0].detections["a"], pics[0].detections["b"]
+    moved = dataclasses.replace(b, corners_px=b.corners_px + [30.0, 0.0])
+    assert check_picture(Picture("x", {"a": a, "b": moved}), pics[:1], DEFAULT_BOARD).useful
+    assert not same_pose({"a": a}, {"b": b}, 25.0)  # no camera can compare them
+    # Two different parts of the board: the camera cannot tell if the board moved.
+    half = a.count // 2
+    first, last = part(a, np.arange(half)), part(a, np.arange(half, a.count))
+    assert not same_pose({"a": first}, {"a": last}, 25.0)
+
+
+def test_real_poses_are_no_copies(rig) -> None:
+    pics = truth_pictures(rig, board_poses(40, seed=5))
+    for k, pic in enumerate(pics):
+        assert check_picture(pic, pics[:k], DEFAULT_BOARD).useful, pic.name
 
 
 # ---------------------------------------------------------------------------- capture

@@ -143,9 +143,8 @@ class CalibrationSettings:
     #: smooth bend only.
     bend_warning: float = 0.5
     bend_limit: float = 5.0
-    #: A picture is a copy of an earlier picture when, in each camera, the median distance of
-    #: the common corners is less than this (px) and the two pictures have 80 % or more of
-    #: their corners in common (the rule and the value of ``GuidanceSettings.duplicate_px``).
+    #: A picture is a copy of an earlier picture when the median distance of the common corners is
+    #: less than this (px): ``guidance.same_pose``, the value of ``GuidanceSettings.duplicate_px``.
     duplicate_px: float = 25.0
     #: The jackknife over the pictures (groups), and the limits of the shot-value effect of the
     #: uncertainty: 2 standard deviations must be less than these values.
@@ -614,8 +613,8 @@ def calibrate(
             Reason(
                 "warning",
                 "copies",
-                f"{len(copies)} pictures show the same view as an earlier picture in each "
-                f"camera (copies): the calculation does not use them: {listed}{more}. A copy "
+                f"{len(copies)} pictures show the same pose of the board as an earlier picture "
+                f"(copies): the calculation does not use them: {listed}{more}. A copy "
                 "adds no information and makes the uncertainty look too small",
             )
         )
@@ -943,9 +942,8 @@ def _failed(step: str, exc: Exception, camera: str | None = None) -> Reason:
 
 def _copies(pictures: Sequence[Picture], limit_px: float) -> dict[str, str]:
     """The copies among ``pictures`` (in their order): ``{copy name: name of the earlier
-    picture}``. The rule of ``guidance.check_picture``: the same cameras accept the board, and
-    in each of them the two detections show the same view (``guidance._same_view``)."""
-    from flopshot.calibration.guidance import _same_view
+    picture}``. The rule of ``guidance.check_picture``: ``guidance.same_pose``."""
+    from flopshot.calibration.guidance import same_pose
 
     kept: list[tuple[str, dict[str, Detection]]] = []
     out: dict[str, str] = {}
@@ -954,7 +952,7 @@ def _copies(pictures: Sequence[Picture], limit_px: float) -> dict[str, str]:
         if not ok:
             continue
         for name, prev in kept:
-            if set(prev) == set(ok) and all(_same_view(ok[c], prev[c], limit_px) for c in ok):
+            if same_pose(ok, prev, limit_px):
                 out[p.name] = name
                 break
         else:

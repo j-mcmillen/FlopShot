@@ -128,14 +128,20 @@ A person saw these rows on hardware on 11 and 12 December 2026 with the 0C45:636
 
 The repository gives no record of a calibration of real cameras with the command `flopshot-calibrate`, or of a session calibration with a printed fixture. All the rows are **not measured**. One value is from hardware: an earlier script gave a baseline of 245.4 mm for camera bar revision 2 (12 December 2026, [enclosure README](../hardware/enclosure/README.md#measured-arrangement)).
 
-**WARNING: DISCONNECT THE USB-C POWER SUPPLY OF THE BOARD DURING THE CAMERA CALIBRATION ([CAMERA CALIBRATION, SECTION 11](../software/docs/calibration.md#11-light-and-safety)).**
+**WARNING: THE STROBE IS ARMED DURING THE CAMERA CALIBRATION. HOLD THE CALIBRATION TARGET 0.3 M OR MORE FROM THE UNIT, AND KEEP 100 MM OR MORE BETWEEN THE EMITTERS AND THE EYES ([CAMERA CALIBRATION, SECTION 11](../software/docs/calibration.md#11-light-and-safety)).**
 
 ### Camera calibration
 
 | Symptom | Cause | Action |
 | --- | --- | --- |
 | `camera <A or B> gave no frames for <n> s. Probable causes:` | Another program uses the camera, the two cameras are on one USB host controller, or the camera is not connected | Read [camera calibration, section 5.2](../software/docs/calibration.md#52-camera-mode). |
-| The image is almost black with the 850 nm filters | The filters stop the room light | Use an 850 nm lamp, not the strobe: [camera calibration, section 11](../software/docs/calibration.md#11-light-and-safety). |
+| The image is almost black with the 850 nm filters | The filters stop the room light | Take the pictures with the strobe in the calibration window: [camera calibration, section 5.5](../software/docs/calibration.md#55-the-pictures-with-the-strobe-in-the-app). |
+| `NOT USED: no camera found the board.` for each pose | The file of the board is wrong, or the calibration target is not in the view | Select the file `board.json` of your calibration target. Look at the two pictures in the window. |
+| `too bright: hold the board farther away, or tilt it` | The strobe is too bright on the white squares | Hold the calibration target farther away, or tilt it. If this is not sufficient, decrease the setting `cal_flash_count`. |
+| `NOT USED: the board moved: hold it still.` | The calibration target moved between two camera frames | Hold it with two hands, and put your elbows on your body. Select a longer time for each pose. |
+| `The app took 3 pictures out because of a large error, and one more picture has a large error.` | The board moved or bent in some pictures | More pictures do not repair this. Push "End without a result", then start again. Hold the calibration target still and do not bend it. |
+| The camera calibration is refused because of the distance between the cameras | The size of the squares is probably wrong | Measure the calibration target, give the sizes in the tab "Camera calibration", then push "Calculate now". New pictures are not necessary. |
+| `Camera calibration paused: ...` | The strobe is not armed any more, or some flash sequences gave no picture | Read the reason. Push R, then "Continue with these pictures". |
 | `the board is not in the picture` | The calibration target is not in the view, or the image is too dark | Move the calibration target. Examine the light: [camera calibration, section 4](../software/docs/calibration.md#4-the-pictures). |
 | `markers of the board are found, but no corner: ...` | The image is mirrored, the numbers of the calibration target are wrong, or only a small part is in the view | Give the file `board.json` of your calibration target with the option `--board`: [calibration target README, "Pattern"](../hardware/calibration-target/README.md#pattern). |
 | `the picture is not sharp: ...` | The calibration target moved, or it is out of focus | Hold it still: [camera calibration, section 4.2](../software/docs/calibration.md#42-holding-the-board). |

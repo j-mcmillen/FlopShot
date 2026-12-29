@@ -135,7 +135,7 @@ If you move the folder of the repository, do `uv sync` and make the shortcut aga
 | History | The last 10 records. Click a record to see it again. The app keeps the images and the radar data of the last 3 records only. For an older record, it shows the summary and the shot data. |
 | Messages | The warnings and the errors of the app. Errors are red. The large line shows the newest message in one line; a long message ends with "..." (the tooltip and the list give all of it). |
 
-The menu "Tools" opens the settings window, the unit profile window, the setup preview, the shot browser and the calibration window (tabs "Session calibration" and "Camera calibration"). The menu "Connection" connects the controller or a camera again, opens the OpenGolfSim tab and sends the last shot to OpenGolfSim again.
+The menu "Tools" opens the settings window, the unit profile window, the setup preview, the shot browser and the calibration window (tabs "Session calibration", "Camera calibration" and "Pictures of the board"). The menu "Connection" connects the controller or a camera again, opens the OpenGolfSim tab and sends the last shot to OpenGolfSim again.
 
 The arm state shows "ARMED" only when the controller reported the arm. It never shows "NOT ARMED" when the strobe can be armed:
 
@@ -618,7 +618,17 @@ A camera of an unknown model: the software does not guess.
 
 ## Camera calibration (flopshot-calibrate)
 
-The command `flopshot-calibrate` calibrates the two cameras with a ChArUco board (issue #75). [Camera calibration](../docs/calibration.md) gives the method, the board, the pictures, the limits and the safety rules.
+**The procedure** is in the calibration window of the app (Tools, Calibration, tab "Camera calibration"), with the light of the strobe (issue #528):
+
+1. Start a session with the two cameras in stream mode (firmware 0.8.0 or later). Switch the tee watch on with its watch flashes.
+2. Select the file `board.json` of your board, and give the measured sizes of the squares and the markers.
+3. Optional: select "Set the focus of the lenses first".
+4. Arm the strobe (key R), then push "Start". Hold the board 0.3 m or more from the unit, and keep 100 mm or more between the emitters and the eyes. The display tells when to hold the board still and when to move it. No key is necessary for a pose.
+5. The app calculates when the pictures are enough, and uses the result immediately. Then do the session calibration.
+
+[Camera calibration](../docs/calibration.md), section 5.5, gives the details.
+
+The command `flopshot-calibrate` makes the board and calculates again from a folder of pictures (issue #75). Its part `capture` needs a continuous 850 nm lamp and is not a part of the procedure. [Camera calibration](../docs/calibration.md) gives the method, the board, the pictures, the limits and the safety rules.
 
     uv run flopshot-calibrate board --out board
     uv run flopshot-calibrate capture <new folder> [--rotation-a 180] [--rotation-b 180] [--square-mm 17.95]
@@ -632,7 +642,7 @@ The result is `camera_calibration_<calibration_id>.json` in the folder (shot rec
 
 - The calibration is provisional unless `--optics final --filters-installed --focus-locked`. The infrared filters are now fitted: with the focus locked, do the calibration with these options to get a final calibration.
 - The calibration is valid only for the rotation of each camera at the pictures. Without `--rotation-a` and `--rotation-b`, `capture` uses the rotation that the capture app stored.
-- Disconnect the USB-C power supply of the strobe board during the camera calibration. The command does not talk to the controller.
+- For `capture` only: disconnect the USB-C power supply of the strobe board. The command does not talk to the controller.
 - `--store` (with `solve` or `capture`) also keeps a result that is not refused in the calibration store of the app and makes it the active camera calibration. The calibration window of the app (Tools, Calibration, tab "Camera calibration") does the same from a folder of pictures. The store and the rules for its use: [camera calibration](../docs/calibration.md), section 10.1.
 - The analysis (`--calibration real`) and the session calibration do not use a camera calibration for frames of another rotation or another image size: the analysis of such a record fails with the reason.
 

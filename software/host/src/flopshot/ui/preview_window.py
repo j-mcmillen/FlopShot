@@ -77,13 +77,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from flopshot.cameras.focus import BestFocus, focus_value
 from flopshot.cameras.payload import jpeg_info
 from flopshot.cameras.rotation import zone_rotation_text
 from flopshot.core import commands as cmd
 from flopshot.teewatch.limits import checked_rotation
 from flopshot.teewatch.types import CameraId, TeeView, TeeWatchConfig, TeeZone
 from flopshot.ui import tee_settings as tee
-from flopshot.ui.focus import BestFocus, focus_value
 from flopshot.ui.status import can_be_armed
 from flopshot.ui.tee_zone import (
     CLICK_PX,

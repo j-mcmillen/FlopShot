@@ -22,7 +22,7 @@ calculation measures them again with the calibrated lens.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -53,9 +53,8 @@ class GuidanceSettings:
     #: 2 standard deviations of 0.03 % to 0.08 % of the speed and 0.02 to 0.05 degrees of the
     #: angles (limit 0.1 % and 0.1 degrees); 12 pairs gave up to 0.09 degrees.
     recommended_pairs: int = 20
-    #: A picture is a copy of an earlier picture when, in each camera that sees the board, the
-    #: median distance of the common corners is less than this (px) and the two pictures have
-    #: 80 % or more of their corners in common.
+    #: A picture is a copy of an earlier picture when the median distance of the common corners is
+    #: less than this (px) in each camera that can tell it (``same_pose``).
     duplicate_px: float = 25.0
     nominal_focal_px: float = NOMINAL_FOCAL_PX
     #: Before "enough": a trial calculation with the uncertainty (``calibrate`` with the
@@ -272,12 +271,23 @@ class PictureCheck:
     poses: dict[str, RoughPose] = field(default_factory=dict)
 
 
-def _same_view(a: Detection, b: Detection, limit_px: float) -> bool:
+def _view_moved(a: Detection, b: Detection, limit_px: float) -> bool | None:
+    """If the board moved between two pictures of one camera. None: the camera cannot tell it,
+    because the pictures have less than 80 % of the corners of the smaller one in common. The
+    smaller one counts: a dim picture of a board that did not move has fewer corners."""
     common, ia, ib = np.intersect1d(a.ids, b.ids, return_indices=True)
-    if common.size < 0.8 * max(a.count, b.count) or common.size == 0:
-        return False
+    if common.size < 0.8 * min(a.count, b.count) or common.size == 0:
+        return None
     d = np.linalg.norm(a.corners_px[ia] - b.corners_px[ib], axis=1)
-    return float(np.median(d)) < limit_px
+    return float(np.median(d)) >= limit_px
+
+
+def same_pose(a: Mapping[str, Detection], b: Mapping[str, Detection], limit_px: float) -> bool:
+    """If two pictures (the accepted detections of each camera) show the same pose of the board:
+    one camera or more can compare them, and in none of these cameras the board moved. The board is
+    rigid, thus a camera that sees it in only one of the two pictures does not make a new pose."""
+    moved = [_view_moved(a[c], b[c], limit_px) for c in sorted(set(a) & set(b))]
+    return False in moved and True not in moved
 
 
 def check_picture(
@@ -299,9 +309,7 @@ def check_picture(
     duplicate = None
     for prev in reversed(previous):
         prev_ok = {c: d for c, d in prev.detections.items() if d.accepted}
-        if set(prev_ok) != set(accepted):
-            continue
-        if all(_same_view(accepted[c], prev_ok[c], guide.duplicate_px) for c in accepted):
+        if same_pose(accepted, prev_ok, guide.duplicate_px):
             duplicate = prev.name
             break
     new_cells: dict[str, int] = {}
@@ -336,4 +344,5 @@ __all__ = [
     "check_picture",
     "guidance",
     "rough_pose",
+    "same_pose",
 ]
