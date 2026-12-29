@@ -304,7 +304,7 @@ A camera without a serial number has the identity of its USB port. Do not move i
 
 With the 850 nm filters, the image is dark in room light. Use an 850 nm lamp to see an image. For the focus, the app can use the light of the strobe (step 8.2).
 
-**Result:** the status row shows the controller with its firmware version and the two cameras. The two images are upright. The corners of the images are not darker with the cap. The arm state is "NOT ARMED".\
+**Result:** the top bar shows the controller with its firmware version and the two cameras. The two images are upright. The corners of the images are not darker with the cap. The arm state is "NOT ARMED".\
 **Status:** the owner used the app with the board and the two cameras on 29 December 2026 (issue #546). The check of the filter cap: **not measured**.
 
 ## 8. Calibrate the cameras

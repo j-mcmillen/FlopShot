@@ -11,6 +11,11 @@ MISSED = "#e67e22"
 ARMED = "#d0312d"
 WARNING = "#e6a118"
 OK = "#2fb35a"
+#: The colours of the hit state (ui/hit_state.py) that no other part has: a shot in progress, a
+#: result with values, and the armed strobe without the tee watcher.
+SHOT = "#2d6cdf"
+RESULT = "#0f7683"
+NOT_WATCHED = "#7446b8"
 MUTED = "#8a8f98"
 NEUTRAL = "#3a3f47"
 BACKGROUND = "#16181c"

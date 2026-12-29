@@ -1154,7 +1154,7 @@ Examples:
 
 ### 12.2 What the app does
 
-- A `failed` list with names: one error message with the names, what does not operate, and what to do. It is also an `error` line in `events.jsonl`. The status row shows the names in red until the controller starts again without a failure or the link is lost.
+- A `failed` list with names: one error message with the names, what does not operate, and what to do. It is also an `error` line in `events.jsonl`. The top bar shows the names in red until the controller starts again without a failure or the link is lost.
 - `reset` is `brownout`, `panic`, `int_wdt`, `task_wdt` or `wdt`: one warning. It comes before the error.
 - The messages come one time for each `boot` value in a session: not again at a new connection to the same start-up, but again after a restart.
 - The arm rules of the app do not use the two fields.

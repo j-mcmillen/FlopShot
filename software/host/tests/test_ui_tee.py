@@ -232,7 +232,7 @@ def test_the_badge_shows_the_hint_in_the_free_lines_and_shortens_it() -> None:
 
 
 def tee_label(rig: UiRig) -> ts.TeeBadge:
-    return rig.window.status_row.tee_label
+    return rig.window.top_bar.tee_label
 
 
 def test_the_status_row_shows_the_tee_events(rig: UiRig) -> None:
@@ -264,7 +264,7 @@ def test_the_arm_badge_keeps_its_rules_while_the_tee_watcher_watches(rig: UiRig)
     rig.start()
     now = rig.clock.value
     rig.emit(armed(now), fake.tee_event("no_ball", watch=True, lit=True))
-    row = rig.window.status_row
+    row = rig.window.top_bar
     assert row.arm_label.text() == "ARMED 287 s"
     assert ts.WATCH_FLASH_DETAIL in tee_label(rig).toolTip()
     rig.emit(fake.tee_event(enabled=False, reason="A set was refused"))

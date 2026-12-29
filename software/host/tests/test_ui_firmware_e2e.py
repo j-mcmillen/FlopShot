@@ -226,4 +226,4 @@ def test_a_controller_that_does_not_come_back_does_not_stay_released(bench: Benc
     status = bench.proxy.link_status
     assert status is not None and not status.released and not status.connected
     assert tab.state.text() == "NOT CONNECTED"
-    assert "RELEASED" not in bench.window.status_row.controller_label.text()
+    assert "RELEASED" not in bench.window.top_bar.controller_label.text()

@@ -20,7 +20,7 @@ from flopshot.ui.fit import ElidedLabel
 
 MAX_MESSAGES = 300
 #: The largest height of the message area, and the smallest height of its list.
-MAX_PX = 140
+MAX_PX = 120
 LOG_MIN_PX = 36
 
 

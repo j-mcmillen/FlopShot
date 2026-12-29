@@ -243,7 +243,7 @@ def test_buttons(rig: UiRig, action: Action, text: str, tip: str) -> None:
 
 def test_reconnect_buttons_and_selectors_send_user_activity_first(rig: UiRig) -> None:
     app = rig.start()
-    rig.window.status_row.reconnect_buttons["b"].click()
+    rig.window.top_bar.reconnect_buttons["b"].click()
     assert app.commands == [cmd.UserActivity(), cmd.Reconnect("b")]
     app.commands.clear()
     combo = rig.window.labels_bar.combos["club"]
