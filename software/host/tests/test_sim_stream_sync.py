@@ -4,13 +4,18 @@ and the watch flashes light the stream frames. The clock is that of the tests: n
 
 from __future__ import annotations
 
+import threading
+import time
 from typing import Any
 
 import numpy as np
 import pytest
 from test_sim_calframes import Rig
 
+from flopshot.cameras.opencv_layer import STREAM_READ_AHEAD
+from flopshot.cameras.test_layer import STREAM_KEPT_FRAMES
 from flopshot.core.checks import check_flashes_in_exposure
+from flopshot.runner.simulate import make_sim_setup
 from flopshot.sim.records import SHUTTER_TIMEOUT_TEXT
 from flopshot.sim.stream import StreamScene, StreamShutters
 
@@ -79,3 +84,28 @@ def test_the_scene_shows_a_watch_flash_in_one_frame() -> None:
     assert levels() == [2, 2, 40, 2, 2]  # the light of one calibration flash
     scene.watch = np.full((80, 128), 90, dtype=np.uint8)
     assert levels() == [2, 2, 90, 2, 2]
+
+
+def test_a_late_controller_thread_loses_no_light() -> None:
+    """Issue #540: the thread of the simulated controller is 60 ms late (a slow computer). The
+    camera thread waits for its flashes, and does not make a dark image."""
+    setup = make_sim_setup(seed=1, stream=STREAM)
+    try:
+        ctl, scene = setup.server.controller, setup.stream_scenes["a"]
+        images: list[np.ndarray] = []
+        with ctl._lock:  # no step of the controller
+            frame = 2 + (ctl.clock.now_us() - STREAM.phase_us["a"]) // STREAM.period_us
+            opens_us = STREAM.open_us("a", frame)
+            arrival_ns = ctl.clock.to_perf_ns(opens_us + STREAM.delay_us)
+            reader = threading.Thread(target=lambda: images.append(scene.image(0, arrival_ns)[0]))
+            reader.start()
+            time.sleep(0.06)
+            scene.add_calibration([ctl.clock.to_perf_ns(opens_us + 500)])
+        reader.join(5)
+        assert int(images[0].max()) > scene.DARK
+    finally:
+        setup.close()
+
+
+def test_the_test_camera_keeps_the_late_frames_of_the_real_layer() -> None:
+    assert STREAM_KEPT_FRAMES == STREAM_READ_AHEAD

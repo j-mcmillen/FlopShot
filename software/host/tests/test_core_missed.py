@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import numpy as np
+import pytest
 from core_rig import BOOT, Rig, make_hello, reply
 
+from flopshot.analysis.calibration import MovementStatus
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core.config import CoreConfig
@@ -22,6 +25,8 @@ from flopshot.sim.radar import SyntheticRadar, sample_us
 from flopshot.sim.records import det_record, radar_record
 from flopshot.storage.model import MissedRecord, ShotRecord
 from flopshot.storage.reader import read_missed
+from flopshot.synth.arrangement import Arrangement, place
+from flopshot.synth.calibration import synthetic_session_calibration
 
 FIRST = 48_000  # radar sample index of the first row of the dump (a multiple of 240)
 N = 1000  # rows: 3 chunks (450, 450, 100)
@@ -106,6 +111,41 @@ def test_missed_shot_ok(tmp_path: Any) -> None:
     rig.written()
     back = read_missed(rig.session.records_dir / "0001_missed")
     assert back.status == "ok" and back.radar.samples.shape == (N, 2)
+
+
+@pytest.mark.parametrize("before", ["not_run", "moved"])
+def test_missed_shot_with_a_session_calibration_in_use(tmp_path: Any, before: str) -> None:
+    """Issue #543: a missed record has no cameras. The movement check of the session calibration
+    must accept it, and the record must get each step after that check (the event, the counts,
+    the reference data) and ``movement.json`` (shot-record-format.md section 6.5)."""
+    rig = Rig(tmp_path)
+    rig.ready()
+    p = place(Arrangement(0.25, "toed"), 0.60)
+    mgr = rig.core.calibration
+    sc_id = "sc-2026-12-29-1"
+    mgr.session_calibration = synthetic_session_calibration(
+        p.geometry, p.rig, session_calibration_id=sc_id
+    )
+    mgr.reference_images = {c: np.zeros((8, 16), np.uint8) for c in ("a", "b")}
+    if before == "moved":  # an earlier check found a movement: the latched state
+        mgr.movement_status = MovementStatus("moved", session_calibration_id=sc_id)
+    press(rig, 3.0)
+    rig.run_jobs()
+    rig.feed([ack_line(), *dump_lines()], at_s=3.5)
+    assert not rig.messages("error")
+    done = rig.of(out.RecordCompleted)[-1]
+    assert (done.number, done.kind, done.status) == (1, "missed", "ok")
+    assert rig.of(out.SessionCountsEvent)[-1].missed == 1
+    rig.written()  # the record
+    rig.run_jobs()  # the movement check
+    rig.written()  # movement.json
+    movement = json.loads((rig.session.records_dir / "0001_missed" / "movement.json").read_text())
+    # No picture of the record can show a movement: only an earlier check gives "moved".
+    assert movement["movement"] == ("moved" if before == "moved" else "not_known")
+    assert movement["session_calibration_id"] == sc_id
+    assert not mgr.movement_pending(1)
+    assert mgr.movement_status.movement == before
+    assert not rig.messages("error")
 
 
 def test_second_press_during_a_dump_gives_wait(tmp_path: Any) -> None:

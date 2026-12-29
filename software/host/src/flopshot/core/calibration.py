@@ -78,6 +78,7 @@ from flopshot.storage.model import (
     CameraRecord,
     ClockInfo,
     FrameRecord,
+    MissedRecord,
     ShotRecord,
 )
 from flopshot.storage.reader import FormatError, list_records, read_session_info
@@ -1961,7 +1962,9 @@ class CalibrationManager:
                     lambda: check_movement(refs, cur, session_calibration_id=sc_id, **kwargs),
                 )
 
-    def on_shot_record(self, record: ShotRecord) -> None:
+    def on_shot_record(self, record: ShotRecord | MissedRecord) -> None:
+        """The movement check of a completed record (shot-record-format.md section 6.5). A missed
+        record has no cameras (issue #543): its check has no picture and gives "not_known"."""
         self._frame_sizes.update(record_frames(record)[1])
         scal = self.session_calibration
         if scal is None or scal.status == "fail" or not self.reference_images:
@@ -1971,9 +1974,10 @@ class CalibrationManager:
             self._queue_write_movement(record.number, record.kind, mv, {"reason": "latched"})
             return
 
+        cameras = getattr(record, "cameras", None) or {}
         payloads: dict[str, Any] = {}
         for cam_name in ("a", "b"):
-            cam_rec = record.cameras.get(cam_name)
+            cam_rec = cameras.get(cam_name)
             frame = cam_rec.main_frame() if cam_rec else None
             if frame is not None:
                 payloads[cam_name] = frame.image

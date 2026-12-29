@@ -3,6 +3,7 @@ the test cameras and the real storage writer."""
 
 from __future__ import annotations
 
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -11,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from flopshot.core import app as core_app
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core.app import CameraSetup, CaptureApp, SessionParams
@@ -19,6 +21,17 @@ from flopshot.link.transport import TcpTransport
 from flopshot.runner.simulate import SimSetup
 
 HOST_DIR = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture
+def usual_switch_interval(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A session in stream mode does not change the switch interval of Python (issue #540).
+
+    The app uses 0.5 ms (``STREAM_SWITCH_S``) so that a real camera loses no frame. On Windows, each
+    thread that waits for the interpreter then uses a processor all the time. On the GitHub runner
+    (4 processors) this stopped the core, the controller and the cameras for up to 2.2 s; with the
+    usual 5 ms, the longest stop was 0.05 s. The test cameras do not need the short interval."""
+    monkeypatch.setattr(core_app, "STREAM_SWITCH_S", sys.getswitchinterval())
 
 
 class Events:
