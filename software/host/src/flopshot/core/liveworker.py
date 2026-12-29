@@ -114,7 +114,7 @@ class _Stopped:
     text: str
 
 
-_READY = "ready"
+_READY = "worker-started"
 _WARM_UP = "warm up"
 
 
