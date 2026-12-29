@@ -25,7 +25,7 @@ PACKAGE = CRATE.parent / "src" / "flopshot"
 CARGO_NAME, FILE_NAME = {
     "win32": ("flopshot_native.dll", "_flopshot_native.dll"),
     "darwin": ("libflopshot_native.dylib", "_flopshot_native.dylib"),
-}.get(sys.platform, ("libflopshot_native.so", "_flopshot_native.so"))
+}.get(sys.platform, ("libflopshot_native.so", "_flopshot_native.elf"))
 BUILD_LIMIT_S = 600
 
 

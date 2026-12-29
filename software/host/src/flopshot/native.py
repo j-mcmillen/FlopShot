@@ -43,8 +43,9 @@ VARIABLE = "FLOPSHOT_NATIVE"
 #: The interface that this module knows: ``ABI`` of ``native/src/lib.rs``.
 ABI = 1
 #: The name of the library in the folder of the package. ``hatch_build.py`` and
-#: ``tools/build_native.py`` have the same names.
-FILE_NAME = "_flopshot_native" + {"win32": ".dll", "darwin": ".dylib"}.get(sys.platform, ".so")
+#: ``native/build_library.py`` have the same names. Not ``.so`` on Linux: Python looks at a file
+#: with that end in a package as a module that it can import.
+FILE_NAME = "_flopshot_native" + {"win32": ".dll", "darwin": ".dylib"}.get(sys.platform, ".elf")
 
 #: The code of the kernels: the best code for the processor, or the code for each processor (only
 #: for the tests: the results are the same).

@@ -6,7 +6,9 @@ name: Capture app checks
 # - "changed": all tests of the test files that can see a changed file, in up to 4 groups that run
 #   at the same time. tests/tiers.py selects the files from the imports.
 # - "render-cache": joins the new rendered frames of the groups in one cache for the next runs.
-# - "checks": the result of the two. Use this one as the required check of a branch rule.
+# - "kernels": builds the compiled kernels and compares their results with NumPy. Always.
+# - "checks": the result of "light", "changed" and "kernels". Use this one as the required check
+#   of a branch rule.
 # All tests run each day on main: workflow "Capture app full tests" (host-full.yml).
 
 on:
@@ -199,17 +201,6 @@ jobs:
           name: vision-8-benchmark-small-part
           path: ${{ runner.temp }}/v8-report
           if-no-files-found: ignore
-      # The compiled kernels (software/host/native, issue #572): the tests above run with the NumPy
-      # code, and this step compares the two. The runner has Rust.
-      - name: Compiled kernels (build)
-        id: kernels
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: uv run python native/build_library.py
-      - name: Compiled kernels (the same bits as NumPy)
-        if: ${{ !cancelled() && steps.kernels.outcome == 'success' }}
-        env:
-          FLOPSHOT_TEST_NATIVE: require
-        run: uv run pytest -n 4 tests/test_native.py
       - name: Environment
         run: uv run flopshot --env
 
@@ -262,6 +253,30 @@ jobs:
         with:
           group: changed-${{ strategy.job-index }}
 
+  # The compiled kernels (software/host/native, issue #572) give the bits of the NumPy code. The
+  # tests of the other jobs run without the library. The runner has Rust. These tests render no
+  # frames (they use the core set of tests/data), thus the job does not use the render cache.
+  kernels:
+    name: Compiled kernels (the same bits as NumPy)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: software/host
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - name: Install
+        run: uv sync --locked
+      - name: Build the library
+        run: uv run python native/build_library.py
+      - name: Compare with NumPy
+        env:
+          FLOPSHOT_TEST_NATIVE: require
+        run: uv run pytest -n 4 tests/test_native.py
+      - name: Environment
+        run: uv run flopshot --env
+
   # One cache of the rendered frames for all the groups. It is not a part of "checks", and a fault
   # here does not make the run fail: the cache is only a help. It runs also when a test failed (the
   # frames are good), but not in a cancelled run (the next run of the pull request waits for the
@@ -286,20 +301,21 @@ jobs:
   # needs is "cancelled" (not "success"). Thus a cancelled run never shows a green "checks".
   checks:
     name: checks
-    needs: [plan, light, changed]
+    needs: [plan, light, changed, kernels]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Result of the light tests and of the changed tests
+      - name: Result of the light tests, of the changed tests and of the compiled kernels
         env:
           PLAN: ${{ needs.plan.result }}
           LIGHT: ${{ needs.light.result }}
           CHANGED: ${{ needs.changed.result }}
+          KERNELS: ${{ needs.kernels.result }}
           COUNT: ${{ needs.plan.outputs.count }}
         run: |
-          echo "plan: $PLAN, light: $LIGHT, changed: $CHANGED, selected test files: $COUNT"
-          [ "$PLAN" = "success" ] && [ "$LIGHT" = "success" ] || exit 1
+          echo "plan: $PLAN, light: $LIGHT, changed: $CHANGED, kernels: $KERNELS, selected test files: $COUNT"
+          [ "$PLAN" = "success" ] && [ "$LIGHT" = "success" ] && [ "$KERNELS" = "success" ] || exit 1
           # "changed" is skipped only when the change selects no test file. Another skip (for
           # example in a cancelled run) is a failure.
           [ "$CHANGED" = "success" ] || { [ "$CHANGED" = "skipped" ] && [ "$COUNT" = "0" ]; } || exit 1

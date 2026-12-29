@@ -59,7 +59,7 @@ SESSION_EXTRA_S = 2.0
 #: The file that the build hook puts in the wheel (flopshot.buildinfo reads it).
 COMMIT_FILE = "_build_commit.txt"
 #: The compiled kernels that the build hook puts in the wheel of one system (flopshot.native).
-LIBRARY_FILES = ("_flopshot_native.dll", "_flopshot_native.so", "_flopshot_native.dylib")
+LIBRARY_FILES = ("_flopshot_native.dll", "_flopshot_native.elf", "_flopshot_native.dylib")
 #: ``--kernels``: the start of the text in the line of ``flopshot --env``.
 KERNELS_LINE = "Kernels of the analysis: "
 KERNELS = {"compiled": "compiled library", "numpy": "NumPy"}

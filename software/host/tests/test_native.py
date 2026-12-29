@@ -1,8 +1,8 @@
 """The compiled kernels (``flopshot.native``, issue #572) give the bits of the NumPy code.
 
 The tests that need the library are skipped if nobody built it (README, section "The compiled
-kernels"). With ``FLOPSHOT_TEST_NATIVE=require`` (a step of the workflow ``host.yml``), a library
-that is not there is a failure.
+kernels"). With ``FLOPSHOT_TEST_NATIVE=require`` (the job ``kernels`` of the workflow
+``host.yml``), a library that is not there is a failure.
 """
 
 from __future__ import annotations

@@ -30,7 +30,7 @@ Two parts of the ball detector use most of the processor time of the analysis: t
 
       uv run python native/build_library.py
 
-  The command writes the library to `src/flopshot` and its other files to `native/target`. Git ignores the two. To remove the library, delete `src/flopshot/_flopshot_native.dll` (Linux: `.so`).
+  The command writes the library to `src/flopshot` and its other files to `native/target`. Git ignores the two. To remove the library, delete `src/flopshot/_flopshot_native.dll` (Linux: `.elf`).
 - **Without the library**, or if its version does not agree with the app, the app uses NumPy.
 
 `flopshot --env` shows which one is active, and each start of the analysis writes it to the log file. The environment variable `FLOPSHOT_NATIVE=0` makes the app use NumPy.
@@ -46,7 +46,7 @@ For a change of the kernels: the NumPy code is the reference. Change the two tog
     cargo clippy --all-targets -- -D warnings
     cargo fmt --check
 
-`tests/test_native.py` compares the library with the NumPy code bit for bit. Without the library these tests are skipped; with `FLOPSHOT_TEST_NATIVE=require` they fail. The workflow "Capture app checks" builds the library on Windows and runs them, after the other light tests, which use NumPy.
+`tests/test_native.py` compares the library with the NumPy code bit for bit. Without the library these tests are skipped; with `FLOPSHOT_TEST_NATIVE=require` they fail. The workflow "Capture app checks" builds the library on Windows and runs them in the job "Compiled kernels". The tests of its other jobs use NumPy.
 
 ### Install from a release
 
@@ -1595,7 +1595,7 @@ Step 3 is necessary because of a limit of the rule. A test that uses a result th
 
 A new test is not a light test until the list is made again. It runs in the tier "Changed" of its pull request, because its test file is a changed file. The report of the full run of each day lists the light tests that became slow in the full run and the test files without a light test.
 
-GitHub Actions runs lint, format, the tier "Light" and the tier "Changed" on Windows for each pull request that changes this folder (also the example records, the workflow `host-full.yml`, the actions of `.github/actions`, and the files out of this folder that tests read), and for each push to `main` that changes one of them. The job "Light" also runs the small parts of the benchmarks of Vision 4 and Vision 8 with the check of the targets (`--part ci --check`). The job `checks` is the result of all of them.
+GitHub Actions runs lint, format, the tier "Light" and the tier "Changed" on Windows for each pull request that changes this folder (also the example records, the workflow `host-full.yml`, the actions of `.github/actions`, and the files out of this folder that tests read), and for each push to `main` that changes one of them. The job "Light" also runs the small parts of the benchmarks of Vision 4 and Vision 8 with the check of the targets (`--part ci --check`). The job "Compiled kernels" compares the compiled kernels with the NumPy code. The job `checks` is the result of all of them.
 
 A later push to the same pull request cancels the run of the earlier push (workflow `host.yml`, `concurrency`). A run of a push to `main` is never cancelled, and it does not cancel another run. In a cancelled run the job `checks` fails: a cancelled run never gives a passed `checks`. The check of the newest push is the one that counts. All runs of a pull request share the group: a re-run of an older run cancels the run of the newest push, thus re-run only the newest run. The full run of each day (`host-full.yml`) is not cancelled.
 
