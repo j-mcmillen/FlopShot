@@ -352,8 +352,17 @@ WatcherFactory = Callable[[], TeeWatcherLike]
 
 #: The messages of the kept tee zones at the start of a session (issue #555).
 KEPT_ZONES_TEXT = (
-    "The tee watcher uses the tee zones that the app kept from the last session: check the "
-    "circle in the pictures of the setup preview."
+    "The app kept the tee zones of the last session. Check the circle in the pictures of the "
+    "setup preview."
+)
+KEPT_ZONE_WAITS_TEXT = (
+    "The kept tee zone of camera {camera} is not used for this arm: the camera is not connected. "
+    "The app examines the zone when the camera connects."
+)
+KEPT_ZONE_NEXT_ARM_TEXT = "The kept tee zone of camera {camera} is used from the next arm."
+KEPT_CAMERA_UNKNOWN_TEXT = (
+    "Camera {camera} does not tell its rotation or its image size. Its kept tee zone is not used. "
+    "Examine the zone in the setup preview, then push Save tee zones."
 )
 KEPT_ZONE_SIZE_TEXT = (
     "The kept tee zone of camera {camera} is for {saved} images, but the camera now gives {now} "
@@ -380,11 +389,18 @@ class TeeManager:
         self._factory = factory or make_tee_watcher
         self._jobs: Jobs | None = jobs
         self.enabled = False  # the session setting
-        #: The settings as the user saved them (session.json). ``config``: the settings in
-        #: use, without a zone that was saved with another camera rotation (``_usable``).
+        #: The settings as the user saved them. ``config``: the settings in use, without the
+        #: zones that the core does not use (``_usable``).
         #: ``kept``: the settings came from an earlier session at the start (``apply_kept``) and
         #: no ``SetTeeWatch`` of this session replaced them (issue #555).
         self.kept = False
+        #: The kept zones that nobody examined in this session, and the result of their check:
+        #: None (the zone waits: its camera did not connect in this session), "" (good) or the
+        #: problem in words. The core uses only a zone with the result "" (``_usable``).
+        self._kept_zones: dict[CameraId, str | None] = {}
+        #: The good kept zones that wait for the end of the arm (``on_camera_connected``).
+        self._late_zones: set[CameraId] = set()
+        self._settings_written = False  # session.json has settings of ``_write_settings``
         self.saved_config = TeeWatchConfig()
         self.config = TeeWatchConfig()
         self._zone_warned: set[str] = set()
@@ -516,12 +532,24 @@ class TeeManager:
         if self.unavailable:
             return self.unavailable
         if not self.zone_cameras():
-            return "No tee zone: set a zone in the setup preview."
+            return self._no_zone_reason()
         if len(self._zone_modes()) > 1:
             return MIXED_MODES
         if self.core.hello is not None and not self.proto3:
             return OLD_FIRMWARE
         return ""
+
+    def _no_zone_reason(self) -> str:
+        """Why the core has no zone to use: also a kept zone that waits (issue #555)."""
+        waits = [c.upper() for c, result in self._kept_zones.items() if result is None]
+        if self._late_zones:
+            return "The kept tee zone is used from the next arm."
+        if waits:
+            return (
+                f"The kept tee zone of camera {' and '.join(waits)} is not used: the camera is "
+                "not connected."
+            )
+        return "No tee zone: set a zone in the setup preview."
 
     @property
     def active(self) -> bool:
@@ -611,7 +639,9 @@ class TeeManager:
         """Review N7: only a trigger-mode session with the tee watcher on, not the simulator."""
         return self.enabled and self.session_mode() == "trigger" and not self._sim_session()
 
-    def set_tee_watch(self, enabled: bool, config: TeeWatchConfig) -> None:
+    def set_tee_watch(
+        self, enabled: bool, config: TeeWatchConfig, zones_examined: bool = True
+    ) -> None:
         """``SetTeeWatch``: save, configure, send the firmware settings if in IDLE. Off while
         the app's arm uses the tee watcher: ``stop`` (the arm ends; R arms again)."""
         if not isinstance(config, TeeWatchConfig):
@@ -619,6 +649,7 @@ class TeeManager:
             return
         was_active = self.active
         self.kept = False
+        config = self._still_kept(config, zones_examined)
         self._set(bool(enabled), config)
         self._config_known = True
         self._write_settings()
@@ -631,11 +662,31 @@ class TeeManager:
         self._idle_key = None  # send the firmware settings again in IDLE
         self.publish(force=True)
 
+    def _still_kept(self, config: TeeWatchConfig, examined: bool) -> TeeWatchConfig:
+        """A kept zone that comes back in a ``SetTeeWatch`` without a check by the user keeps the
+        result of its check (issue #555): the command is an edit of another value
+        (``zones_examined`` False), or the setup preview had no picture of the camera (no image
+        size). The config keeps the rotation and the image size of such a zone."""
+        old = self.saved_config
+        sizes, rotations = dict(config.image_sizes), dict(config.rotations)
+        for camera in tuple(self._kept_zones):
+            same = config.zones.get(camera) == old.zones.get(camera)
+            if not same or (examined and camera in config.image_sizes):
+                del self._kept_zones[camera]
+                self._late_zones.discard(camera)
+                continue
+            if camera in old.image_sizes:
+                sizes[camera] = old.image_sizes[camera]
+            if camera in old.rotations:
+                rotations[camera] = old.rotations[camera]
+        return dataclasses.replace(config, image_sizes=sizes, rotations=rotations)
+
     def apply_kept(self, command: cmd.SetTeeWatch) -> None:
         """The tee watcher settings of an earlier session at the start of a new session (issue
         #555), before the core thread runs. Settings of session.json have priority. This only
-        keeps the settings: it sends nothing to the controller. The settings go in IDLE and in
-        the arm job, as after a ``SetTeeWatch``; only the user arms."""
+        keeps the settings: it sends nothing to the controller. Each zone waits until its camera
+        connects and the check is good (``on_camera_connected``). Then the settings go in IDLE
+        and in the arm job, as after a ``SetTeeWatch``; only the user arms."""
         if self._config_known:
             return
         if not isinstance(command, cmd.SetTeeWatch) or not isinstance(
@@ -647,17 +698,19 @@ class TeeManager:
         for text in problems:
             self.core.warn("tee", f"The kept tee watcher settings: {text}")
         self.kept = True
+        self._kept_zones = {camera: None for camera in self.zone_cameras(config)}
         self._set(bool(command.enabled) and bool(config.zones), config)
         self._config_known = True
-        self._write_settings()
-        if self.enabled and self.zone_cameras():
-            self.core.info("tee", KEPT_ZONES_TEXT)
+        if not self._kept_zones:
+            self._write_settings()  # else after the first good check
         self.publish(force=True)
 
     def _write_settings(self) -> None:
-        """session.json ``settings.tee_watch`` (format 6.1)."""
-        session = self.core.session
-        enabled, config = self.enabled, self.saved_config
+        """session.json ``settings.tee_watch`` (format 6.1). A kept zone goes in the file only
+        after its check was good: a continued session does not check the zones of its file."""
+        session, enabled = self.core.session, self.enabled
+        config = _without(self.saved_config, {c for c, v in self._kept_zones.items() if v != ""})
+        self._settings_written = True
 
         def write() -> None:
             session.update(extra=with_tee_settings(session.info.extra, enabled, config))
@@ -673,56 +726,95 @@ class TeeManager:
         return settings if isinstance(settings, Mapping) else {}
 
     def _zone_problem(self, camera: CameraId, config: TeeWatchConfig) -> str:
-        """Why the zone of the camera is not used (empty: it is used).
+        """Why the zone that the user saved is not used (empty: it is used): it was saved with
+        another rotation, thus it is at the wrong place in the image (review F6). A zone without
+        a saved rotation (an older file) or of a camera that is not open is used."""
+        rotation = config.rotations.get(camera)
+        now = checked_rotation(self._camera_settings(camera).get("rotation"))
+        if rotation is None or now is None or rotation == now:
+            return ""
+        return zone_rotation_text(camera, rotation, now)
 
-        A zone that was saved with another rotation is at the wrong place in the image (review
-        F6). Nobody examined a kept zone in this session (issue #555), thus its image size must
-        agree too, and it must have a saved rotation and a saved image size."""
-        settings = self._camera_settings(camera)
-        rotation, rotation_now = (
-            config.rotations.get(camera),
-            checked_rotation(settings.get("rotation")),
-        )
-        size = config.image_sizes.get(camera)
-        if self.kept and (rotation is None or size is None):
-            return KEPT_ZONE_UNKNOWN_TEXT.format(camera=camera.upper())
-        if rotation is not None and rotation_now is not None and rotation != rotation_now:
-            return zone_rotation_text(camera, rotation, rotation_now)
+    def _kept_problem(self, camera: CameraId) -> str:
+        """The check of a kept zone when its camera connects (issue #555; empty: good). Nobody
+        examined the zone in this session, thus the rotation and the image size must be known and
+        must agree."""
+        name, config, settings = camera.upper(), self.saved_config, self._camera_settings(camera)
+        rotation, size = config.rotations.get(camera), config.image_sizes.get(camera)
+        if rotation is None or size is None:
+            return KEPT_ZONE_UNKNOWN_TEXT.format(camera=name)
+        rotation_now = checked_rotation(settings.get("rotation"))
         size_now = checked_size((settings.get("width"), settings.get("height")))
-        if self.kept and size is not None and size_now is not None and size != size_now:
+        if rotation_now is None or size_now is None:
+            return KEPT_CAMERA_UNKNOWN_TEXT.format(camera=name)
+        if rotation != rotation_now:
+            return zone_rotation_text(camera, rotation, rotation_now)
+        if size != size_now:
             return KEPT_ZONE_SIZE_TEXT.format(
-                camera=camera.upper(),
+                camera=name,
                 saved=f"{size[0]} x {size[1]}",
                 now=f"{size_now[0]} x {size_now[1]}",
             )
         return ""
 
+    def _warn_zone(self, text: str) -> None:
+        """A warning about a tee zone, once in the session."""
+        if text not in self._zone_warned:
+            self._zone_warned.add(text)
+            self.core.warn("tee", text)
+
     def _usable(self, config: TeeWatchConfig) -> TeeWatchConfig:
-        """The config without the zone of a camera that now turns its frames by another
-        rotation than when the user saved the zone (``_zone_problem``). A zone of a camera
-        that is not open stays: the check comes again when the camera connects."""
-        drop: list[CameraId] = []
+        """The config without the zones that the core does not use: a kept zone without a good
+        check or that waits for the end of the arm, and a zone of the user that was saved with
+        another rotation (``_zone_problem``)."""
+        drop: set[CameraId] = set()
         for camera in self.zone_cameras(config):
-            problem = self._zone_problem(camera, config)
-            if not problem:
-                continue
-            drop.append(camera)
-            if problem not in self._zone_warned:
-                self._zone_warned.add(problem)
-                self.core.warn("tee", problem)
-        if not drop:
-            return config
+            if camera in self._kept_zones:
+                if self._kept_zones[camera] != "" or camera in self._late_zones:
+                    drop.add(camera)
+            elif problem := self._zone_problem(camera, config):
+                drop.add(camera)
+                self._warn_zone(problem)
+        return _without(config, drop)
 
-        def without(values: Mapping[CameraId, Any]) -> dict[CameraId, Any]:
-            return {c: v for c, v in values.items() if c not in drop}
+    def _check_kept(self, camera: CameraId) -> None:
+        """The camera connected: the check of its kept zone. A zone that becomes good while the
+        strobe is armed (or an arm command is on its way) does not disturb that arm: no other
+        settings and no health check of the late camera. It is used from the next arm."""
+        if camera not in self._kept_zones:
+            return
+        arm = self.core.arm
+        problem = self._kept_problem(camera)
+        self._kept_zones[camera] = problem
+        self._late_zones.discard(camera)
+        if problem:
+            self._warn_zone(problem)
+        else:
+            if self.enabled and KEPT_ZONES_TEXT not in self._zone_warned:
+                self._zone_warned.add(KEPT_ZONES_TEXT)
+                self.core.info("tee", KEPT_ZONES_TEXT)
+            if (arm.armed or arm.arm_jobs_out) and camera not in self.config.zones:
+                self._late_zones.add(camera)
+                if self.enabled:
+                    self.core.info("tee", KEPT_ZONE_NEXT_ARM_TEXT.format(camera=camera.upper()))
+        if self._settings_written or "" in self._kept_zones.values():
+            self._write_settings()
 
-        return dataclasses.replace(
-            config,
-            zones=without(config.zones),
-            ball_r_ref_px=without(config.ball_r_ref_px),
-            image_sizes=without(config.image_sizes),
-            rotations=without(config.rotations),
-        )
+    def _take_late_zones(self) -> None:
+        """No arm: the kept zones whose camera connected during the last arm are used now."""
+        arm = self.core.arm
+        if self._late_zones and not arm.armed and not arm.arm_jobs_out:
+            self._late_zones.clear()
+            self._use_zones()
+
+    def _use_zones(self) -> None:
+        """Examine which of the saved zones the core uses now."""
+        usable = self._usable(self.saved_config)
+        if usable != self.config:
+            self.config = usable
+            self._trigger_rate()
+            self._configure()
+        self.publish(force=True)
 
     def _set(self, enabled: bool, config: TeeWatchConfig) -> None:
         self.enabled, self.saved_config = enabled, config
@@ -783,6 +875,11 @@ class TeeManager:
         job raises ``ArmNotSent`` if the settings of the controller are not known."""
         if self.core.hello is None or not self.proto3:
             return None
+        self._take_late_zones()
+        if self.enabled:
+            for camera, result in self._kept_zones.items():
+                if result is None:
+                    self._warn_zone(KEPT_ZONE_WAITS_TEXT.format(camera=camera.upper()))
         want = self.want()
         self._configure()
         core, lock, arm = self.core, self._fw_lock, self.core.arm
@@ -1257,12 +1354,8 @@ class TeeManager:
         self._connected_once.add(camera)
         self._match_saved(camera)
         # The rotation and the image size of the camera are known now: examine the zones again.
-        usable = self._usable(self.saved_config)
-        if usable != self.config:
-            self.config = usable
-            self._trigger_rate()
-            self._configure()
-            self.publish(force=True)
+        self._check_kept(camera)
+        self._use_zones()
 
     # ================================================================== watch runs
 
@@ -2052,6 +2145,7 @@ class TeeManager:
 
     def on_tick(self, now_ns: int) -> None:
         self.sync_arm()
+        self._take_late_zones()
         self._check_idle_settings()
         if self.runs:
             self.collect()
@@ -2106,6 +2200,7 @@ class TeeManager:
             self.enabled,
             not (self._gate_unknown or self._gate_old),
             self.kept,
+            self.saved_config if self._config_known else None,
         )
         if key == self._event_key:
             self._event_dirty = False
@@ -2123,6 +2218,23 @@ class TeeManager:
         if jobs is not None:
             jobs.drop_queued(None)
             jobs.close(timeout)
+
+
+def _without(config: TeeWatchConfig, drop: set[CameraId]) -> TeeWatchConfig:
+    """The config without the zones of the cameras ``drop``."""
+    if not drop:
+        return config
+
+    def rest(values: Mapping[CameraId, Any]) -> dict[CameraId, Any]:
+        return {c: v for c, v in values.items() if c not in drop}
+
+    return dataclasses.replace(
+        config,
+        zones=rest(config.zones),
+        ball_r_ref_px=rest(config.ball_r_ref_px),
+        image_sizes=rest(config.image_sizes),
+        rotations=rest(config.rotations),
+    )
 
 
 def _rounded(value: float | None, digits: int = 1) -> float | None:

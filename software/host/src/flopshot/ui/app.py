@@ -57,10 +57,10 @@ from flopshot.ui.connection import (
 )
 from flopshot.ui.main_window import MainWindow
 from flopshot.ui.opengolfsim_played import PlayedQuestion
-from flopshot.ui.preferences import Preferences, load_arm_time, settings_store
+from flopshot.ui.preferences import ARM_TIME_KEY, Preferences, load_arm_time, settings_store
 from flopshot.ui.qtlog import install_qt_message_handler
 from flopshot.ui.style import apply_dark_style
-from flopshot.ui.tee_settings import load_remembered
+from flopshot.ui.tee_settings import STORE_KEY, load_remembered
 
 log = logging.getLogger(__name__)
 
@@ -149,7 +149,8 @@ def make_factory(options: AppOptions, store: Any = None) -> tuple[AppFactory, Ca
     ``store``: the preference store. The factory reads the rotation of each camera from it at
     the start of each session (cameras/rotation.py), and the kept tee watcher settings and the
     kept arm time (``with_kept_settings``). A simulated or played session does not use the kept
-    settings: they belong to the real unit, and its zones are not right for the test cameras."""
+    settings: they belong to the real unit, and its zones are not right for the test cameras. Its
+    windows keep their settings apart (``SimStore``)."""
     from flopshot.core.app import CaptureApp
     from flopshot.link.transport import SerialTransport, TcpTransport, parse_host_port
 
@@ -226,6 +227,29 @@ def with_kept_settings(params: SessionParams, store: Any) -> SessionParams:
     return dataclasses.replace(
         params, tee_watch=load_remembered(store), arm_time_s=load_arm_time(store)
     )
+
+
+class SimStore:
+    """The preference store of a simulated or played session (issue #555). The tee watcher
+    settings and the arm time have their own keys (``sim/...``): the next session of the real
+    unit starts with the values of the real unit. All other values are common."""
+
+    OWN_KEYS = frozenset({STORE_KEY, ARM_TIME_KEY})
+
+    def __init__(self, store: Any) -> None:
+        self._store = store
+
+    def _key(self, key: str) -> str:
+        return f"sim/{key}" if key in self.OWN_KEYS else key
+
+    def value(self, key: str, *args: Any) -> Any:
+        return self._store.value(self._key(key), *args)
+
+    def setValue(self, key: str, value: Any) -> None:  # noqa: N802 (Qt name)
+        self._store.setValue(self._key(key), value)
+
+    def __getattr__(self, name: str) -> Any:  # sync, allKeys, contains, remove ...
+        return getattr(self._store, name)
 
 
 #: The text of the window after the last played record.
@@ -353,7 +377,7 @@ def _run_window(options: AppOptions, qt_args: Sequence[str] | None, ask: AskConn
     assert isinstance(app, QApplication)
     app.setApplicationName("FlopShot capture")
     apply_dark_style(app)
-    store = settings_store()
+    store: Any = SimStore(settings_store()) if options.sim else settings_store()
     if not options.sim and options.port is None and options.tcp is None:
         connection = ask(stored_connection(store), options)
         if connection is None:

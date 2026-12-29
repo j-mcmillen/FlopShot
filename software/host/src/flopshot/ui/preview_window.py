@@ -762,6 +762,8 @@ class PreviewWindow(QDialog):
         # Tee zones: start from the settings of this session (or of an earlier session).
         self.detector = PreviewDetector(make_detector())
         self._tee_base = tee.base_tee_watch(proxy)[0].config
+        #: The cameras whose zone the core does not use (``tee.unused_zones``), as shown.
+        self._unused: tuple[CameraId, ...] = ()
         self.zones_saved = False
         self._show_base()
         if not self.detector.available and self.tee_label.text() == TEE_HELP_TEXT:
@@ -865,14 +867,18 @@ class PreviewWindow(QDialog):
         self._tee_base = base.config
         self.zones_saved = source == "session"
         self.zones_edited = False
+        self._unused = tee.unused_zones(self.proxy)
         for c in CAMERAS:
             zone = base.config.zones.get(c)
             self.views[c].zone = zone
-            self.views[c].zone_saved = self.zones_saved
+            self.views[c].zone_saved = self.zones_saved and c not in self._unused
             self.views[c].update()
             self.zone_rows[c].set_zone(zone)
-        if source in ("remembered", "kept") and base.config.zones:
-            self.tee_label.setText(REMEMBERED_TEXT)
+        texts = [REMEMBERED_TEXT] if source in ("remembered", "kept") and base.config.zones else []
+        if unused := tee.unused_zones_text(self.proxy):
+            texts.append(unused)
+        if texts:
+            self.tee_label.setText(" ".join(texts))
         for c, size in self._image_sizes.items():
             self._check_size(c, size)
         self._check_rotations(base.config)
@@ -999,9 +1005,10 @@ class PreviewWindow(QDialog):
         """The core reports the settings of the session (``AppProxy.tee_watch``): show its
         zones if they are new and the user did not change the zones here."""
         base, source = tee.base_tee_watch(self.proxy)
-        if source != "session" or self.zones_edited:
+        if source not in ("session", "kept") or self.zones_edited:
             return
-        if base.config == self._tee_base and self.zones_saved:
+        same = base.config == self._tee_base and self.zones_saved == (source == "session")
+        if same and tee.unused_zones(self.proxy) == self._unused:
             return
         self._show_base()
 

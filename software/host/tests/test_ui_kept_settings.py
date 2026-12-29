@@ -43,9 +43,25 @@ def new_store(tmp_path: Path) -> QSettings:
     return QSettings(str(tmp_path / "ui.ini"), QSettings.Format.IniFormat)
 
 
-def kept_event(config: TeeWatchConfig = CONFIG, enabled: bool = True) -> Any:
-    event = fake.tee_event(config=config, config_enabled=enabled, gate=None, watch=False)
-    return replace(event, kept=True)
+#: Kept zones of the two cameras, and the part that the core uses while the zone of A waits.
+BOTH = TeeWatchConfig(
+    zones={"a": TeeZone(640.0, 400.0, 80.0), "b": TeeZone(600.0, 300.0, 70.0)},
+    rotations={"a": 180, "b": 180},
+    image_sizes={"a": (1280, 800), "b": (1280, 800)},
+)
+ONLY_B = replace(
+    BOTH, zones={"b": BOTH.zones["b"]}, rotations={"b": 180}, image_sizes={"b": (1280, 800)}
+)
+NO_ZONE = replace(BOTH, zones={}, rotations={}, image_sizes={})
+NOT_IN_USE = "Not in use now: the tee zone of camera A."
+
+
+def kept_event(
+    config: TeeWatchConfig = CONFIG, enabled: bool = True, used: TeeWatchConfig | None = None
+) -> Any:
+    """``used``: the settings in use (None: all the zones)."""
+    event = fake.tee_event(config=used or config, config_enabled=enabled, gate=None, watch=False)
+    return replace(event, kept=True, saved_config=config)
 
 
 # ---------------------------------------------------------------- the store and the factory
@@ -97,6 +113,52 @@ def test_a_simulated_session_does_not_get_the_kept_values(
     assert got[-1].tee_watch is None and got[-1].arm_time_s is None
 
 
+def test_a_simulated_session_does_not_change_the_values_of_the_real_unit(
+    rig: UiRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """F4: the windows of a simulated session have the store of ``_run_window`` for ``--sim``."""
+    real = rig.store
+    tee.save_remembered(real, KEPT)
+    save_arm_time(real, 300)
+    sim: Any = ui_app.SimStore(real)
+    assert tee.load_remembered(sim) is None and load_arm_time(sim) is None
+    rig.window.store = sim
+    rig.start()
+    simulated = cmd.SetTeeWatch(True, replace(CONFIG, rotations={}, still_s=2.0))
+    rig.proxy.command(simulated)
+    window = open_settings(rig)
+    window.session_tab.arm_time.setValue(20)
+    window.session_tab.arm_apply.click()
+    window.close()
+    assert tee.load_remembered(sim) == simulated and load_arm_time(sim) == 20  # they stay
+    params = ui_app.with_kept_settings(SessionParams("s"), real)
+    assert params.tee_watch == KEPT and params.arm_time_s == 300
+    sim.setValue("name", "common")
+    assert real.value("name") == "common" == sim.value("name")
+
+
+@pytest.mark.parametrize("sim", [True, False])
+def test_the_window_of_a_simulated_session_gets_the_other_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sim: bool
+) -> None:
+    class Done(Exception):
+        pass
+
+    got: list[Any] = []
+
+    def window(proxy: Any, prefs: Any, **kw: Any) -> Any:
+        got.append(kw["store"])
+        raise Done
+
+    monkeypatch.setattr(ui_app, "settings_store", lambda: new_store(tmp_path))
+    monkeypatch.setattr(ui_app, "make_factory", lambda *a: (lambda *b: None, lambda: None))
+    monkeypatch.setattr(ui_app, "MainWindow", window)
+    options = ui_app.AppOptions(sim=sim, tcp=None if sim else "127.0.0.1:1")
+    with pytest.raises(Done):
+        ui_app._run_window(options, None, lambda *a: None)
+    assert isinstance(got[0], ui_app.SimStore) is sim
+
+
 # ---------------------------------------------------------------- the windows
 
 
@@ -137,20 +199,78 @@ def test_the_settings_window_shows_and_changes_kept_settings(rig: UiRig) -> None
     window.close()
 
 
-def test_kept_settings_that_the_core_does_not_use_stay_remembered(rig: UiRig) -> None:
-    """The core used no kept zone (another rotation): the user must examine the zones."""
-    rig.proxy.remembered_tee_watch = KEPT
+def test_an_apply_keeps_the_zone_that_is_not_in_use(rig: UiRig) -> None:
+    """F5: a new still time does not remove the zone of camera A from the store, also with a
+    second Apply. The window tells that the zone is not in use."""
     app = rig.start()
-    rig.emit(kept_event())  # before the cameras connected
-    rig.emit(kept_event(replace(CONFIG, zones={}, rotations={}, image_sizes={})))
-    assert tee.base_tee_watch(rig.proxy) == (KEPT, "remembered")
+    rig.emit(kept_event(BOTH, used=ONLY_B))
     window = open_settings(rig)
     box = tee_box(window)
-    assert not box.enabled.isChecked()
-    box.enabled.setChecked(True)
-    box.apply_button.click()
-    assert tee_commands(app) == [] and box.status.text() == sw.TEE_REMEMBERED_ON_TEXT
+    assert box.enabled.isChecked() and NOT_IN_USE in box.zones.text()
+    for still in (1.5, 2.0):
+        box.still.setValue(still)
+        box.apply_button.click()
+        sent = tee_commands(app)[-1]
+        assert sent == cmd.SetTeeWatch(True, replace(BOTH, still_s=still))  # F9: it stays on
+        assert not sent.zones_examined  # the core continues its check of the zones
+        assert tee.load_remembered(rig.store) == sent
+        event = kept_event(sent.config, used=replace(ONLY_B, still_s=still))
+        rig.emit(replace(event, kept=False))
+        assert NOT_IN_USE in box.zones.text()
+    rig.emit(replace(kept_event(sent.config), kept=False))  # camera A connected
+    assert "Not in use" not in box.zones.text()
     window.close()
+
+
+def test_off_goes_into_the_store_while_no_kept_zone_is_in_use(rig: UiRig) -> None:
+    """F6: the core gets it too: a camera that connects later does not switch the watcher on."""
+    tee.save_remembered(rig.store, cmd.SetTeeWatch(True, BOTH))
+    app = rig.start()
+    rig.emit(kept_event(BOTH, used=NO_ZONE))
+    window = open_settings(rig)
+    box = tee_box(window)
+    assert box.enabled.isChecked()
+    assert "Not in use now: the tee zone of camera A and B." in box.zones.text()
+    box.enabled.setChecked(False)
+    box.apply_button.click()
+    assert tee_commands(app) == [cmd.SetTeeWatch(False, BOTH)]
+    assert tee.load_remembered(rig.store) == cmd.SetTeeWatch(False, BOTH)
+    window.close()
+
+
+def test_off_with_remembered_zones_goes_into_the_store(rig: UiRig) -> None:
+    """F6: a session without kept settings (for example a continued session)."""
+    tee.save_remembered(rig.store, KEPT)
+    rig.proxy.remembered_tee_watch = KEPT
+    app = rig.start()
+    window = open_settings(rig)
+    box = tee_box(window)
+    box.still.setValue(2.0)
+    box.apply_button.click()
+    assert tee_commands(app) == [] and box.status.text() == sw.TEE_REMEMBERED_KEPT_TEXT
+    assert tee.load_remembered(rig.store) == cmd.SetTeeWatch(False, replace(CONFIG, still_s=2.0))
+    window.close()
+
+
+def test_the_preview_shows_a_zone_that_is_not_in_use(rig: UiRig) -> None:
+    """F5: the circle of camera A stays, and a text tells that the core does not use it."""
+    app = rig.start()
+    rig.emit(kept_event(BOTH, used=ONLY_B))
+    window = preview_window.PreviewWindow(rig.window, rig.proxy)
+    try:
+        assert window.zones() == BOTH.zones
+        text = window.tee_label.text()
+        assert preview_window.REMEMBERED_TEXT in text and NOT_IN_USE in text
+        rig.emit(kept_event(BOTH))  # camera A connected
+        assert window.tee_label.text() == preview_window.REMEMBERED_TEXT
+        rig.emit(kept_event(BOTH, used=ONLY_B))
+        window.save_zones()  # without a picture: the core does not use the zone of A yet
+        sent = tee_commands(app)[-1]
+        assert sent == cmd.SetTeeWatch(True, BOTH) and not sent.zones_examined
+        rig.emit(replace(kept_event(BOTH, used=ONLY_B), kept=False, t_ns=1))
+        assert window.zones() == BOTH.zones
+    finally:
+        window.close()
 
 
 def test_a_late_kept_event_does_not_undo_a_new_setting(rig: UiRig) -> None:

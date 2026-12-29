@@ -425,9 +425,9 @@ The firmware gives the flashes of a shot only when the signals of the two camera
 
 1. Push Esc and disconnect the USB-C power supply. Wait 30 seconds and measure TP1 ([safety, section 3](safety.md#3-electrical-energy)). Put the cover on the emitters.
 2. Connect the logic analyser to the trigger (TP12) and the strobe signal (TP13) of camera A. For camera B, use TP22 and TP14. Read the CAUTION of [instruments](../hardware/docs/hardware-design.md#61-instruments) first.
-3. Connect the USB-C power supply, start the app with the option `--camera-mode trigger` and go away from the unit. Push R, then push Ctrl+T (manual trigger, [keys](../software/host/README.md#keys)). The tee watcher is off in a new session, thus no ball is necessary.
+3. Connect the USB-C power supply, start the app with the option `--camera-mode trigger` and start a session. If the app has tee zones of an earlier session, switch the tee watcher off in the settings window (tab "Session"). If it is on, the ball gate is closed without a ball, and the controller refuses the manual trigger. Go away from the unit. Push R, then push Ctrl+T (manual trigger, [keys](../software/host/README.md#keys)). No ball is necessary.
 4. Find the level of the strobe signal while the shutter is open. The default of `shutter_open_level` is 0 (low). If the level is high, set it to 1 in the tab "Controller" of the settings window ([settings](../software/firmware/README.md#settings)). Then do item 3 again.
-5. Push Esc and disconnect the USB-C power supply. Wait 30 seconds and measure TP1. Remove the logic analyser and the cover. Connect the USB-C power supply again. Start the app without the option.
+5. Push Esc. If you switched the tee watcher off in item 3, switch it on again. Disconnect the USB-C power supply. Wait 30 seconds and measure TP1. Remove the logic analyser and the cover. Connect the USB-C power supply again. Start the app without the option.
 
 **Result:** the strobe signal changes after the trigger. The check `flashes_in_exposure` of the record is satisfactory ([checks](../software/docs/capture-app-design.md#13-checks-first-set)).\
 **Status:** **not measured**.

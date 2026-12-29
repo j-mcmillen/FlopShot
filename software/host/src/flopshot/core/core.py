@@ -2196,7 +2196,7 @@ class Core:
         elif isinstance(c, cmd.ReleaseController):
             self._release_controller(bool(c.release))
         elif isinstance(c, cmd.SetTeeWatch):
-            self.tee.set_tee_watch(c.enabled, c.config)
+            self.tee.set_tee_watch(c.enabled, c.config, c.zones_examined)
         elif isinstance(c, cmd.SetOpenGolfSim) and self._ogs_refused(c.config):
             self.warn("opengolfsim", OUTPUT_OFF_TEXT)
         elif isinstance(c, cmd.SendOpenGolfSimAgain) and self.reference.capture_mode:
