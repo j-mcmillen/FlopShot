@@ -219,12 +219,13 @@ class App:
         play_every: float = 1.0,
         setup: Any = None,
         offer: bool = False,
+        live: bool = False,
         size: tuple[int, int] = SCREEN,
         data_root: Path | None = None,
     ) -> None:
         """``play``: the synthetic session that the simulated controller plays. ``setup``: another
         ``SimSetup``. Without the two: the test cameras of ``flopshot --sim``, no automatic
-        shots."""
+        shots. ``live``: with the live analysis (a played session always has it)."""
         from PySide6.QtCore import QSettings
 
         from flopshot.core.app import CaptureApp
@@ -252,9 +253,13 @@ class App:
 
             def factory(params: Any, listeners: Any) -> Any:
                 transport = TcpTransport("127.0.0.1", sim.server.port)
-                options = {"reconnect_s": 0.2}
                 return CaptureApp(
-                    params, transport, sim.cameras, listeners=listeners, link_options=options
+                    params,
+                    transport,
+                    sim.cameras,
+                    listeners=listeners,
+                    link_options={"reconnect_s": 0.2},
+                    live_analysis=live,
                 )
 
         self.ctl = self.sim.server.controller
@@ -842,7 +847,6 @@ def opengolfsim_scene(stage: Stage) -> None:
         window.tabs.setCurrentWidget(tab)
         stage.grab("72-settings-opengolfsim-connected", window, "Settings, OpenGolfSim connected")
         window.close()
-        app.grab("73-main-calibration-warning", "Main window, OpenGolfSim on, no calibration (bar)")
         app.arm()
         app.shot_shown(1)
         stage.wait(lambda: server.shots, "the shot in the simulated OpenGolfSim")
@@ -904,6 +908,230 @@ def browser_scene(stage: Stage) -> None:
         dialog = app.window.findChild(ProblemReportDialog)
         stage.grab("87-problem-report", dialog, "Save a problem report")
         dialog.close()
+
+
+# ------------------------------------------------------------------------ the calibration
+
+
+def fixture_source(stage: Stage) -> tuple[Any, dict[str, Any], dict[str, Any]]:
+    """A synthetic scene, the ball zones, and the pictures of the fixture at the place of its
+    ball."""
+    from flopshot.sim.play import load_source
+    from flopshot.synth.replay import calibration_frames, replay_scene
+
+    source = synthetic_session(stage, "full-scene", 3)
+    truth = load_source(source).records[0].truth
+    scene = replay_scene(truth)
+    (frame,) = calibration_frames(scene)
+    return scene, tee_zones(source), dict(frame.images)
+
+
+@scene("calibration-warning")
+def calibration_warning_scene(stage: Stage) -> None:
+    """The bar of the main window: OpenGolfSim is on and there is no camera calibration."""
+    from ogs_server import SimOpenGolfSim
+
+    with SimOpenGolfSim() as server, App(stage, "warning", live=True) as app:
+        app.start(mode="opengolfsim")
+        control = app.window.opengolfsim
+        control.turn_on(replace(control.settings, host=server.host, port=server.port))
+        bar = app.window.calibration_warning_bar
+        stage.wait(lambda: control.connected and bar.isVisible(), "the warning bar")
+        stage.pump(0.3)
+        app.grab("73-main-calibration-warning", "Main window, OpenGolfSim on, no calibration (bar)")
+
+
+@scene("board-calibration")
+def board_calibration_scene(stage: Stage) -> None:
+    """The camera calibration: the focus step and the pictures of the board. The test cameras in
+    stream mode show synthetic pictures of the board, one for each pose."""
+    import numpy as np
+    from PySide6.QtCore import Qt
+    from test_calibration_calframes_e2e import SHUTTERS
+
+    from flopshot.calibration.board import DEFAULT_BOARD, write_board
+    from flopshot.runner.simulate import make_sim_setup
+    from flopshot.synth.camcal import FastBoardRenderer, board_poses, calibration_rig
+    from flopshot.teewatch.types import TeeZone
+    from flopshot.ui.calibration_window import CalibrationWindow
+
+    renderer = FastBoardRenderer(calibration_rig())
+    pictures = [images for _, images in renderer.pictures(board_poses(14, seed=3), seed=1)]
+    setup = make_sim_setup(seed=13, stream=SHUTTERS, calibration_images=pictures[0], proto=9)
+    scenes = setup.stream_scenes
+    board_folder = stage.folder("board")
+    write_board(DEFAULT_BOARD, board_folder)
+    with App(stage, "board", setup=setup) as app:
+        app.start()
+        app.window.calibration_action.trigger()
+        window = app.window.findChild(CalibrationWindow)
+        events: list[Any] = []
+        app.proxy.events.board_capture.connect(events.append)
+        window.tabs.setCurrentWidget(window.camera_tab)
+        stage.pump(0.3)
+        stage.grab("100-camera-calibration", window, "Calibration, tab Camera calibration, opened")
+        stage.grab(
+            "101-camera-calibration-all",
+            window.camera_tab.widget(),
+            "The complete content of the tab Camera calibration (without the scroll area)",
+        )
+        window.start_board_btn.click()
+        window.camera_tab.verticalScrollBar().setValue(480)
+        stage.pump(0.3)
+        stage.grab("102-camera-calibration-no-board", window, "Start without a board file")
+        window.board_edit.setText(str(board_folder / "board.json"))
+        window.start_board_btn.click()
+        stage.pump(0.6)
+        stage.grab("103-board-not-armed", window, "Start with the strobe not armed")
+        window.board_view.end()
+
+        zones = {c: TeeZone(640.0, 600.0, 30.0) for c in ("a", "b")}
+        app.watch_the_tee(zones)
+        for c, item in scenes.items():
+            item.watch = (pictures[0][c] * 0.3).astype(np.uint8)
+        app.arm()
+        window.activateWindow()
+        window.tabs.setCurrentWidget(window.camera_tab)
+        window.focus_first_check.setChecked(True)
+        window.start_board_btn.click()
+        view = window.board_view
+        stage.wait(lambda: view.focus, "the focus step")
+        stage.pump(3.0)
+        stage.grab("104-focus-step", window, "Focus step")
+
+        window.pose_spin.setValue(4.0)
+        view.focus_done_btn.click()
+        stage.wait(lambda: events and events[-1].phase == "start", "the start of the pictures")
+        stage.grab("105-board-start", window, "Pictures of the board, go to the unit")
+
+        def pose(number: int, images: dict[str, Any], grabs: tuple[str, str] = ("", "")) -> None:
+            stage.wait(
+                lambda: events[-1].phase == "still" and events[-1].poses == number - 1,
+                f"hold still, pose {number}",
+            )
+            for c, item in scenes.items():
+                item.calibration = images[c]
+            if grabs[0]:
+                stage.pump(0.2)
+                stage.grab(grabs[0], window, "Pictures of the board, hold still")
+            stage.wait(
+                lambda: events[-1].poses == number and events[-1].phase == "move",
+                f"the result of pose {number}",
+            )
+            if grabs[1]:
+                stage.pump(0.2)
+                state = "good" if events[-1].pose_good else "not used"
+                stage.grab(grabs[1], window, f"Pictures of the board, move, last pose {state}")
+
+        pose(1, pictures[0], ("106-board-hold-still", ""))
+        pose(2, pictures[1], ("", "107-board-move"))
+        dark = {c: np.zeros_like(image) for c, image in pictures[0].items()}
+        pose(3, dark, ("", "108-board-pose-not-used"))
+        pose(4, pictures[2])
+        view.stop_btn.click()
+        stage.wait(lambda: events[-1].phase == "paused", "the pause")
+        stage.pump(0.3)
+        stage.grab("109-board-paused", window, "Pictures of the board, paused after Stop")
+        app.wait_can_arm()
+        view.calculate_btn.click()
+        stage.wait(lambda: events[-1].phase == "failed", "the refused result", 90.0)
+        stage.pump(0.3)
+        stage.grab("110-board-refused", window, "Camera calibration refused (3 pictures)")
+
+        app.key(Qt.Key.Key_R)
+        stage.wait(lambda: app.ctl.armed, "the arm")
+        window.activateWindow()
+        done = events[-1].poses
+        view.continue_btn.click()
+        for k, images in enumerate(pictures[3:], start=done + 1):
+            pose(k, images)
+        view.calculate_btn.click()
+        stage.wait(lambda: events[-1].phase == "calculating", "the calculation")
+        stage.grab("111-board-calculating", window, "Camera calibration, the app calculates")
+        stage.wait(lambda: events[-1].phase in ("done", "failed"), "the result", 120.0)
+        stage.pump(0.3)
+        stage.grab("112-board-result", window, f"Camera calibration, result {events[-1].status}")
+        window.tabs.setCurrentWidget(window.camera_tab)
+        stage.pump(0.2)
+        stage.grab(
+            "113-camera-calibration-result-all",
+            window.camera_tab.widget(),
+            "The complete content of the tab Camera calibration after the result",
+        )
+        app.stop()
+
+
+@scene("session-calibration")
+def session_calibration_scene(stage: Stage) -> None:
+    """The session calibration with the synthetic pictures of the ball fixture."""
+    import numpy as np
+    from test_calibration_calframes_e2e import SHUTTERS
+    from test_calibration_integration import _write_test_fixture
+
+    from flopshot.calibration.store import save_camera_calibration
+    from flopshot.core import commands as cmd
+    from flopshot.runner.simulate import make_sim_setup
+    from flopshot.synth.calibration import synthetic_camera_calibration
+    from flopshot.synth.camcal import exact_result
+    from flopshot.ui.calibration_window import CalibrationWindow
+
+    with App(stage, "session-none") as app:
+        app.start()
+        app.window.calibration_action.trigger()
+        window = app.window.findChild(CalibrationWindow)
+        stage.pump(0.3)
+        stage.grab(
+            "120-session-calibration", window, "Calibration, tab Session calibration, opened"
+        )
+        window.run_sess_btn.click()
+        stage.pump(0.5)
+        stage.grab("121-session-calibration-refused", window, "Run without a camera calibration")
+
+    scene_, zones, images = fixture_source(stage)
+    setup = make_sim_setup(seed=13, stream=SHUTTERS, calibration_images=images, proto=9)
+    root = stage.folder("session-data")
+    store = root / "calibrations"
+    camera = synthetic_camera_calibration(scene_.rig, calibration_id="cam-demo")
+    save_camera_calibration(exact_result(camera), store, active=True)
+    _write_test_fixture(store)
+    with App(stage, "session", setup=setup, data_root=root) as app:
+        app.start()
+        app.watch_the_tee(zones)
+        for c, item in setup.stream_scenes.items():
+            item.watch = (images[c] * 0.7).astype(np.uint8)
+        app.window.calibration_action.trigger()
+        window = app.window.findChild(CalibrationWindow)
+        stage.pump(0.3)
+        stage.grab("122-session-calibration-idle", window, "Camera calibration and fixture present")
+        window.run_sess_btn.click()
+        stage.pump(0.6)
+        stage.grab("123-session-calibration-not-armed", window, "Run with the strobe not armed")
+        app.arm()
+        window.activateWindow()
+        stage.pump(1.0)
+        window.run_sess_btn.click()
+        stage.wait(lambda: window._frames_running, "the calibration frames")
+        stage.pump(0.5)
+        stage.grab("124-session-calibration-frames", window, "The calibration frames run")
+        stage.wait(lambda: window.sess_status_label.text() in ("ok", "warning", "fail"), "result")
+        stage.pump(0.3)
+        state = window.sess_status_label.text()
+        stage.grab("125-session-calibration-result", window, f"Session calibration, result {state}")
+        app.grab("126-main-calibration-state", "Main window in the session calibration state")
+        stage.modal_grab(
+            "127-leave-calibration-question", window.unlock_gate_btn.click, "Leave the state"
+        )
+        # The cameras give no light: the reason of a failure.
+        window.proxy.command(cmd.SetSessionCalibrationState(False))
+        for item in setup.stream_scenes.values():
+            item.LIGHT = 0
+            item.calibration = np.zeros_like(item.calibration)
+        stage.pump(1.0)
+        window.run_sess_btn.click()
+        stage.wait(lambda: window._frames_running, "the calibration frames")
+        stage.wait(lambda: not window._frames_running, "the end of the frames")
+        stage.pump(1.0)
+        stage.grab("128-session-calibration-failed", window, "Session calibration without light")
 
 
 @scene("end-of-session")
