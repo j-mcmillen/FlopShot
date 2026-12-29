@@ -60,6 +60,9 @@ The parts:
   watch frame of the schedule, stay in the rings until the ``shot`` record (the frames near
   a camera trigger of the shot stay for the shot) or until ``radar_post_ms`` +
   ``lockout_ms`` + 0.5 s (then they are watch frames).
+- **Blocked triggers** (issue #559): the ``watch`` records count the triggers that the closed
+  gate blocked. The core gives a ``TriggerBlocked`` for the new ones (``core/blocked.py``). This
+  changes nothing in the gate, the arm or the tee watcher.
 - **Each arm** starts with a cleared status and a reset detector (the still time too).
 
 The detector runs in its own job thread (``tee_jobs``): the core thread does no image work.
@@ -87,6 +90,7 @@ from flopshot.cameras.interface import CAMERA_IDS, CameraId, CameraMode, Frame
 from flopshot.cameras.rotation import zone_rotation_text
 from flopshot.core import outputs as out
 from flopshot.core.arm import NOT_SENT_ERRORS, TAG_GATE_CLOSE, TAG_GATE_OPEN, ArmNotSent
+from flopshot.core.blocked import TRIG_GATE_TEXT, BlockedTriggers, Moment
 from flopshot.core.jobs import JobDone, JobRunner, Jobs
 from flopshot.core.safety import SafeLink
 from flopshot.core.tee_fw import (
@@ -126,6 +130,7 @@ from flopshot.storage.tee import (
 from flopshot.teewatch.limits import checked_rotation
 from flopshot.teewatch.types import (
     GoneResult,
+    TeeState,
     TeeStatus,
     TeeView,
     TeeWatchConfig,
@@ -212,6 +217,18 @@ DELAY_WRITE_MS = 0.5
 PHASE_FRAMES = 64
 #: Keep the recent runs (the frames that leave the rings late are still found).
 KEEP_RUNS = 16
+
+#: The reason of a blocked trigger for each state of the detector.
+_STATE_REASONS: dict[TeeState, out.BlockReason] = {
+    "placed": "just_placed",
+    "no_ball": "no_ball",
+    "outside": "outside",
+    "moving": "moving",
+    "several": "several",
+    "dark": "dark",
+    "stale": "no_frames",
+    "off": "not_watched",
+}
 
 NOT_AVAILABLE = "Tee watcher not available"
 FLASH_NOT_SEEN = "Watch flash not seen"
@@ -446,6 +463,11 @@ class TeeManager:
         self._written_ms: dict[CameraId, float] = {}
         self._sources: dict[CameraId, DelaySource] = {}
         self._trigger_hz: float | None = None
+
+        # The triggers that the closed gate blocked (issue #559).
+        self._blocked = BlockedTriggers()
+        self._detectors_known = False  # the settings radar_enable and mic_enable of now
+        self._detector_changes = 0  # changes of these settings on their way
 
         # TeeEvent
         self._event_key: tuple[Any, ...] | None = None
@@ -914,7 +936,80 @@ class TeeManager:
             self._absent_sent = False
             self.publish(force=True)
 
+    # ------------------------------------------------------------------ blocked triggers
+
+    def _block_reason(self) -> out.BlockReason:
+        """Why the gate is closed now (issue #559), in the sequence of ``may_open``."""
+        if self.core.calibration.session_cal_active or self.core.board.holds_gate:
+            return "calibration"
+        if not self.active:
+            return "not_watched"
+        if self._gate_unknown or self._gate_old:
+            return "gate_not_known"
+        if self.flash_ok is False:
+            return "watch_fault"
+        if self.gone is not None:
+            return "after_shot"
+        status, since = self._shown_status(), self._status_since_s
+        if status is None or since is None or status.t < since:
+            return "no_status"
+        return _STATE_REASONS[status.state]
+
+    def _sample(self) -> None:
+        settings = self.core.controller_settings
+        sources: frozenset[out.TriggerSource] | None = None
+        if settings is not None and self._detectors_known and not self._detector_changes:
+            names: tuple[out.TriggerSource, ...] = ("radar", "mic")
+            sources = frozenset(n for n in names if settings.get(f"{n}_enable") != 0)
+        self._blocked.sample(
+            Moment(self._block_reason(), self._shown_status(), self.core.arm.state, sources)
+        )
+
+    def detector_change(self, sent: bool) -> None:
+        """A ``set`` of ``radar_enable`` or ``mic_enable`` goes to the controller (``sent``), or
+        its result is here: between the two, the detectors are not known."""
+        self._detector_changes = max(0, self._detector_changes + (1 if sent else -1))
+        self._sample()
+
+    def detectors_known(self, known: bool) -> None:
+        """The controller told its settings (True), or it possibly has other ones (False)."""
+        self._detectors_known = known
+        self._sample()
+
+    def on_trig_sent(self) -> None:
+        self._blocked.manual_sent()
+
+    def on_trig_dropped(self, number: int) -> None:
+        self._tell_blocked(self._blocked.manual_done(None, number))
+
+    def on_trig_done(self, done: JobDone) -> None:
+        """The answer to the manual trigger. No answer: the gate possibly blocked it."""
+        blocked_ns: int | None = None
+        reply = done.result
+        if isinstance(reply, Reply):
+            if not reply.ok and TRIG_GATE_TEXT in reply.text.lower():
+                blocked_ns = reply.received_ns
+        elif not isinstance(done.error, NOT_SENT_ERRORS):
+            blocked_ns = self.core.now_ns()
+        self._tell_blocked(self._blocked.manual_done(blocked_ns))
+
+    def _tell_blocked(self, events: list[out.TriggerBlocked]) -> None:
+        for event in events:
+            log.info(
+                "ball gate closed: %d trigger(s) blocked, source %s, %s",
+                event.count,
+                event.source or "radar or microphone",
+                event.reason,
+            )
+            self.core.jsonl_trigger_blocked(event)
+            self.core.emit(event)
+
+    # ------------------------------------------------------------------ watch records
+
     def on_watch(self, t_ns: int, rec: Watch) -> None:
+        if rec.ev in ("tick", "stop"):  # first: the state of before this record
+            self._sample()
+            self._tell_blocked(self._blocked.counted(t_ns, rec.ev, rec.frames, rec.gated, rec.why))
         if rec.ev in ("start", "tick"):
             self._watch_proves_closed()
         if rec.ev == "start":
@@ -922,6 +1017,7 @@ class TeeManager:
                 self.core.warn("tee", "a watch start record without start_us or period_us")
                 return
             self._arm_started()
+            self._blocked.started(t_ns, rec.start_us)
             self._close_runs(t_ns)
             run = WatchRun(
                 self.core.boot_id, rec.start_us, rec.period_us, max(0, rec.flash_div or 0), t_ns
@@ -1149,6 +1245,8 @@ class TeeManager:
         self._reset_detector()
 
     def on_restart(self) -> None:
+        self._blocked.restarted(self.core.now_ns())
+        self.detectors_known(False)
         self.sync_arm()
         self._end_arm(self.core.now_ns())
         self._ended_open_gate = None
@@ -2025,6 +2123,7 @@ class TeeManager:
 
     def publish(self, force: bool = False) -> None:
         """A ``TeeEvent`` when a value changed, at most 10 each second."""
+        self._sample()
         core = self.core
         key = (
             self._shown_enabled(),
