@@ -34,6 +34,7 @@ from flopshot.link.client import (
     RequestTimeout,
 )
 from flopshot.link.protocol import dumps_record
+from flopshot.link.transport import FalseReads
 
 PORT = "COM_TEST_SILENT"
 NO_HELLO = "no hello record after 'info'"
@@ -129,9 +130,29 @@ def test_no_answer_gives_the_status_and_one_warning(rig: Rig) -> None:
         and "stays armed until the end" in NO_ANSWER_TEXT
     )
     assert not rig.core.link_ready
-    line = rig.jsonl()[-1]  # the format does not change: no field for the cause
+    line = rig.jsonl()[-1]
     assert line["event"] == "disconnect"
-    assert not {"no_answer", "reason"} & set(line)
+    assert line["reason"] == f"{NO_ANSWER_REASON}: test" and "no_answer" not in line
+
+
+@pytest.mark.parametrize("counts", [FalseReads(5, 12), None])
+def test_a_lost_link_writes_its_cause_to_the_log_and_to_the_session(
+    rig: Rig, caplog: pytest.LogCaptureFixture, counts: FalseReads | None
+) -> None:
+    """Issue #545: the error text of the serial port and the counts of the false read errors. The
+    text for the user does not change. A link that is not a serial port has no counts."""
+    error = "COM_TEST: ReadFile failed (OSError(22, 'The operation completed.', None, 0))"
+    before = len(rig.messages("warning"))
+    rig.core.handle(LinkDisconnected(rig.clock.now_ns(), PORT, error, false_reads=counts))
+    assert rig.messages("warning")[before:] == [DISCONNECT_TEXT]
+    (record,) = [r for r in caplog.records if DISCONNECT_TEXT in r.getMessage()]
+    assert record.levelname == "WARNING" and error in record.getMessage()
+    told = "False read errors: 5 in sequence before it, 12 since the start" in record.getMessage()
+    assert told is (counts is not None)
+    line = rig.jsonl()[-1]
+    assert (line["type"], line["event"], line["reason"]) == ("controller", "disconnect", error)
+    found = (line["false_reads_in_sequence"], line["false_reads_total"])
+    assert found == (tuple(counts) if counts is not None else (None, None))
 
 
 def test_the_next_cycles_change_no_status_and_fill_no_list(rig: Rig) -> None:

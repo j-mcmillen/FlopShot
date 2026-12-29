@@ -6,8 +6,10 @@ import socket
 import threading
 
 import pytest
+from helpers import wait_item
 
 from flopshot.link import transport as tr
+from flopshot.link.client import LinkClient, LinkDisconnected
 from flopshot.link.transport import LineSplitter, SerialTransport, TcpTransport, TransportError
 
 
@@ -241,3 +243,53 @@ def test_many_false_read_errors_in_sequence_are_a_loss_of_the_link() -> None:
         script += [_false_error(), b"a"]
     transport, _ = _serial_with([*script, b"\n"])
     assert transport.read_line(1.0) == "a" * (tr.FALSE_READS_MAX + 3)
+
+
+class _OpenSerial(_ReadSerial):
+    """The port of the script for ``SerialTransport.open``. At the end of the script: no bytes."""
+
+    is_open = False
+
+    def open(self) -> None:
+        self.is_open = True
+
+    def close(self) -> None:
+        self.is_open = False
+
+    def read(self, size: int) -> bytes:
+        if self.script:
+            return super().read(size)
+        threading.Event().wait(0.01)
+        return b""
+
+    def write(self, data: bytes) -> int:
+        return len(data)
+
+
+@pytest.mark.parametrize("false_errors", [1 + tr.FALSE_READS_MAX, 2])
+def test_the_lost_link_tells_the_error_text_and_the_false_read_errors(
+    monkeypatch: pytest.MonkeyPatch, false_errors: int
+) -> None:
+    """Issue #545: the event of the lost link tells if the cause was too many false read errors
+    in sequence, or another error after them. The limit does not change."""
+    script: list = [_false_error(), b"a"]  # a good read ends the first sequence
+    script += [_false_error() for _ in range(false_errors)]
+    many = false_errors > tr.FALSE_READS_MAX
+    if not many:
+        script.append(_lost_error())
+    port = _OpenSerial(script)
+    monkeypatch.setattr(tr.serial, "serial_for_url", lambda *_a, **_k: port)
+    client = LinkClient(SerialTransport("COM_TEST"))
+    client.start()
+    try:
+        lost = wait_item(client.items, lambda i: isinstance(i, LinkDisconnected))
+    finally:
+        client.stop()
+    before = tr.FALSE_READS_MAX if many else false_errors
+    assert lost.false_reads == tr.FalseReads(in_sequence=before, total=before + 1)
+    text = "The operation completed successfully" if many else "does not recognize the command"
+    assert lost.reason.startswith("COM_TEST: ReadFile failed") and text in lost.reason
+
+
+def test_a_link_without_a_serial_port_has_no_false_read_errors() -> None:
+    assert TcpTransport("127.0.0.1", 1).false_read_counts() is None

@@ -1237,7 +1237,8 @@ class Core:
         asked, self._reconnect_asked = self._reconnect_asked, False
         refused, self._refused_text = self._refused_text, ""
         silent = item.no_answer
-        self._jsonl("controller", "disconnect", max(self.boot, 1), None)
+        self._jsonl("disconnect", max(self.boot, 1), item.reason, item.false_reads)
+        level, text = logging.INFO, ""  # the log line: also the cause (issue #545)
         if self.link_released:
             # The app closed the port itself for the firmware update: no reconnect text.
             self.emit(
@@ -1254,10 +1255,10 @@ class Core:
             # that the user asked for does not change it.
             if not self.link_silent:
                 self.link_silent = True
-                text = f"{NO_ANSWER_TEXT} ({item.reason})"
+                status = f"{NO_ANSWER_TEXT} ({item.reason})"
                 self.emit(
                     out.LinkStatus(
-                        item.t_ns, False, False, text, None, self.link_port, no_answer=True
+                        item.t_ns, False, False, status, None, self.link_port, no_answer=True
                     )
                 )
             self._warn_silent(NO_ANSWER_TEXT)
@@ -1270,9 +1271,11 @@ class Core:
             )
         else:
             self.link_silent = False  # the port itself is gone
-            text = f"{DISCONNECT_TEXT} ({item.reason})"
-            self.emit(out.LinkStatus(item.t_ns, False, False, text, None, self.link_port))
-            self.warn("link", DISCONNECT_TEXT)
+            status = f"{DISCONNECT_TEXT} ({item.reason})"
+            self.emit(out.LinkStatus(item.t_ns, False, False, status, None, self.link_port))
+            self.message("warning", "link", DISCONNECT_TEXT)
+            level, text = logging.WARNING, f"{DISCONNECT_TEXT} "
+        log.log(level, "link: %s%s", text, _loss_text(item))
         self.dumps.finish(f"the link was lost: {item.reason}")
         self.arm.on_link()
         self.tee.on_link()
@@ -2948,6 +2951,17 @@ class Core:
 
 
 # ====================================================================== helpers
+
+
+def _loss_text(item: LinkDisconnected) -> str:
+    """The cause of the end of a connection for the log (issue #545)."""
+    text = f"Cause: {item.reason}."
+    if item.false_reads is not None:
+        text += (
+            f" False read errors: {item.false_reads.in_sequence} in sequence before it, "
+            f"{item.false_reads.total} since the start of the app."
+        )
+    return text
 
 
 def _continues(new: Labels, known: Labels) -> bool:
