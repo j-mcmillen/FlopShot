@@ -141,6 +141,16 @@ def test_a_calibration_in_the_time_comes_first() -> None:
     assert (e.since_ns, e.count, e.reason) == (300, 2, "calibration")
 
 
+def test_calibration_frames_and_then_a_new_arm() -> None:
+    b = _counter("calibration")
+    b.counted(300, "stop", 25, 0, "calibration")
+    b.arm_ended()
+    b.started(900, 77)
+    b.sample(_moment("no_ball"))
+    [e] = b.counted(1000, "tick", 19, 1)
+    assert (e.since_ns, e.reason) == (900, "no_ball")
+
+
 def test_many_changes_keep_the_first_state() -> None:
     b = _counter("moving")
     for i in range(3 * MAX_MOMENTS):

@@ -1219,6 +1219,7 @@ class TeeManager:
             self._ended_open_gate = (before, lit)
         else:
             self._ended_open_gate = None
+        self._blocked.arm_ended()
         self._close_runs(t_ns)
         self.gate, self.watch = None, False
         self._gate_ok = self._gate_unknown = self._gate_old = False

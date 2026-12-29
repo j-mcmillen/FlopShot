@@ -140,6 +140,10 @@ class BlockedTriggers:
         if not self._held:
             self._manual = [t for t in self._manual if t >= t_ns]
 
+    def arm_ended(self) -> None:
+        """The triggers during the calibration frames are not in the counts of a later arm."""
+        self._cal_stop_ns = None
+
     def restarted(self, t_ns: int) -> None:
         """The controller restarted: its counts are 0."""
         self._new_run(t_ns)
