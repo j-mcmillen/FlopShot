@@ -35,7 +35,9 @@ analysis code: it can read the truth. The analysis does not read it.
    analysis of the shot before).
 4. ``read``: to the start of the calculation (the analysis thread reads the record from the
    disk; for the first shot it also loads the analysis code and makes the detector).
-5. ``analysis``: the calculation (``times.duration_ms`` of ``analysis.json``).
+5. ``analysis``: the calculation (``times.duration_ms`` of ``analysis.json``). It runs in the
+   worker processes of the live analysis (issue #571): the time contains the transfer of the
+   data to them and back, and for the first shot the wait until they are ready.
 6. ``result``: to the end of the write of ``analysis.json`` in the storage writer.
 7. ``event``: to the event ``AnalysisWritten`` at a listener of the app. This is the moment
    "the shot data is available". The user interface gets its events from a queue that a timer
@@ -81,15 +83,16 @@ tool sets the club of the next source record (``SetCurrent``, as a person does i
 Thus the live analysis runs the spin step with the spin model of the club, as for a real marked
 shot. The app makes the warm-up of the spin step itself when the ball label is marked
 (``LiveAnalysis.ball_type``, capture app design section 16.1): the tool does not do it. The
-mark fields stay in the memory of the process: only the first marked session of a run pays
-the warm-up (``spin_warm_up_s`` of each session; the report also gives the time of the warm-up
+mark fields stay in the memory of the worker processes of one session: each marked session
+pays the warm-up (``spin_warm_up_s`` of each session; the report also gives the time of the warm-up
 in a new process). A plain session is played as before (no ball label, no club label). The
 column ``ball`` of each shot and of each session tells ``marked`` or ``plain``; the groups are
 the sets, thus a marked set is a group of its own.
 
 **The loop of the simulated controller (issue #325).** The simulated controller runs in the
 process of the tool, and its loop runs each 2 ms. Each turn needs the lock of the Python
-interpreter that the calculation also uses. The real app has no simulated controller in its
+interpreter that a calculation in the process of the app also uses (the calculation in the worker
+processes does not use it). The real app has no simulated controller in its
 process. Thus the loop runs each 20 ms while a calculation runs (``quiet_sim``). The measured
 effect (a cloud container with Linux and 4 cores, no other work, 22 shots for each number):
 the fast loop makes the calculation of a marked shot approximately 60 ms to 150 ms longer. For
@@ -104,13 +107,16 @@ OpenGolfSim plays each synthetic shot as a real shot.
 
 **Live against offline (issue #325).** With ``--compare`` the tool does not make the report of
 issue #93. It measures the calculation of the same played records live and offline, in turn, in
-some variants (``VARIANTS``: a pause between two shots, the threads of the app, one BLAS
-thread, one thread in the pool of the spin step). Each variant of each round is a new Python
+some variants (``VARIANTS``: the calculation in the process of the app and not in the worker
+processes, a pause between two shots, the threads of the app, one BLAS thread, one thread in the
+pool of the spin step). Each variant of each round is a new Python
 process, thus no variant gets the caches or the threads of another one. The offline variants
 use the records that the first live run of the session wrote, and the same functions of
 ``LiveAnalysis``; they write no file into the session. The report (``live-compare.md`` and
 ``live-compare.json``) has the time of the calculation, the times of its parts
-(``CalcTimer``), the processor time of the threads of the app and the number of BLAS threads.
+(``CalcTimer``), the processor time of the threads of the app and the number of BLAS threads. In
+a variant with the worker processes, ``CalcTimer`` runs in the main worker (``WorkerTimer``), and
+the processor time of the calculation is that of the two workers.
 This mode sends nothing to OpenGolfSim.
 
 This module does not import Qt.
@@ -767,7 +773,7 @@ def computer_info() -> dict[str, Any]:
     }
 
 
-#: The modules that the analysis thread loads at the first shot of a session.
+#: The modules that the live analysis loads at the start of a session.
 ANALYSIS_MODULES = (
     "flopshot.analysis.detect",
     "flopshot.analysis.pipeline",
@@ -793,9 +799,8 @@ def spin_warm_up_s() -> float | None:
 def analysis_load_s() -> float | None:
     """The time to load the analysis code in a new Python process (seconds), else None.
 
-    The analysis thread of the app loads this code at the first shot of a session
-    (``LiveAnalysis._prepare``). The process of this tool has loaded it before the first shot
-    (the session player uses a part of it), so stage 4 of the first shot does not show it."""
+    The app and its worker processes load this code at the start of a session. A shot that comes
+    before they are ready waits for them (stage 5 of the first shot)."""
     code = (
         "import time; t = time.perf_counter(); import "
         + ", ".join(ANALYSIS_MODULES)
@@ -988,17 +993,21 @@ def play_session(
     say: Say,
     end_wait_s: float = END_WAIT_S,
     quiet: bool = True,
+    workers: bool | None = None,
+    on_analysis: Callable[[Any], None] | None = None,
 ) -> tuple[Probe, dict[str, Any]]:
     """Play one synthetic session as live shots and measure each shot. The path is that of
     ``flopshot-record --sim --play`` (``flopshot.runner.cli``), with the live analysis on.
 
     ``quiet``: the loop of the simulated controller is slower during a calculation
-    (``quiet_sim``).
+    (``quiet_sim``). ``workers``: the live analysis calculates in its worker processes (None: as
+    the app). ``on_analysis`` gets the ``LiveAnalysis`` object before the first shot.
 
     Ctrl+C or an error during the play does not lose the shots: the function ends the session
     of the app, stops the simulated controller and returns the shots that it has. Then
     ``stopped`` of the information tells the cause (None for a complete session)."""
     from flopshot.core.app import CaptureApp, SessionParams
+    from flopshot.core.config import CoreConfig
     from flopshot.link.transport import TcpTransport
     from flopshot.runner.play import PlayError, TruthWriter, load_player, played_params
     from flopshot.runner.simulate import make_sim_setup
@@ -1065,6 +1074,7 @@ def play_session(
             params,
             TcpTransport("127.0.0.1", port),
             sim.cameras,
+            config=CoreConfig(live_analysis_workers=workers),
             listeners=[probe, truth_writer] + ([feeder] if feeder is not None else []),
             opengolfsim=ogs_config,
             live_analysis=True,
@@ -1077,6 +1087,8 @@ def play_session(
         folder = Path(app.session.folder)
         probe.controller = sim.server.controller if quiet else None
         probe.bind(app, player, sim.server.controller.clock)
+        if on_analysis is not None:
+            on_analysis(probe.analysis)
         done_at: float | None = None
         while True:
             time.sleep(0.05)
@@ -1139,6 +1151,8 @@ def play_session(
             "computer_load_percent": cpu_load_percent(load_before, cpu_times()),
             # The processor time of this process, as a part of one core.
             "process_cores": round((time.process_time() - process_before) / wall, 2),
+            # The same for the calculations in the worker processes of the live analysis.
+            "workers_cores": round(getattr(analysis, "workers_cpu_s", 0.0) / wall, 2),
             "end_errors": list(app.end_errors) if app is not None else [],
             "messages": messages,
         }
@@ -1582,7 +1596,7 @@ def markdown(report: Mapping[str, Any]) -> str:
         "## Sessions",
         "",
         "| Session | Ball | Shots | Image | Time (s) | Load of the computer (%) "
-        "| This process (cores) | Spin warm-up (s) |",
+        "| This process (cores) | Analysis workers (cores) | Spin warm-up (s) |",
         "| --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for s in report["sessions"]:
@@ -1590,6 +1604,7 @@ def markdown(report: Mapping[str, Any]) -> str:
             f"| {s['session']} | {s.get('ball') or 'plain'} | {s['played']} of {s['records']} "
             f"| {s['width']} x {s['height']} | {s['seconds']:.0f} "
             f"| {_text(s['computer_load_percent'])} | {s['process_cores']} "
+            f"| {_text(s.get('workers_cores'))} "
             f"| {_text(s.get('spin_warm_up_s'))} |"
         )
     out += ["", "## Groups", ""]
@@ -1672,12 +1687,12 @@ def markdown(report: Mapping[str, Any]) -> str:
         text = ", ".join(f"{r['read_ms']:.0f}" for r in firsts)
         out += [
             "",
-            f'Stage 4 "read" of the first shot of each session (ms): {text}. This tool has '
-            "loaded the analysis code before the first shot. The app loads it in the analysis "
-            "thread at the first shot of a session: in a new Python process on this computer "
-            "that took "
+            f'Stage 4 "read" of the first shot of each session (ms): {text}. The '
+            "app and its worker processes load the analysis code at the start of a session (a "
+            "shot that comes before that waits, in stage 5): in a new Python process on this "
+            "computer that took "
             + ("a time that is not known" if load_s is None else f"{load_s:g} s")
-            + " (not in the table; only the first shot of a session has it).",
+            + ".",
         ]
     if any(s.get("ball") == "marked" for s in report["sessions"]):
         warm = report.get("spin_warm_up_s")
@@ -1687,8 +1702,8 @@ def markdown(report: Mapping[str, Any]) -> str:
             "the ball label of its source records, and each shot the club of its source record). "
             "The app makes the warm-up of the spin step (the mark fields and the grid) in its own "
             "thread when the ball label becomes marked: here at the start of the session. The "
-            'column "Spin warm-up" of the sessions is the time of that thread (0: the fields '
-            "were already in the memory of the process from an earlier session). In a new "
+            'column "Spin warm-up" of the sessions is its time in the '
+            "worker process of the live analysis, while the worker also starts. In a new "
             "Python process on this computer the warm-up took "
             + ("a time that is not known" if warm is None else f"{warm:g} s")
             + ". Groups of marked sets and of plain sets are apart.",
@@ -1769,7 +1784,9 @@ class Variant:
     no shot). ``pause``: a record starts each ``--every`` seconds, as live; else the records
     run one after the other. ``one_blas``: the BLAS library has one thread. ``one_worker``: the
     spin step uses no thread pool (``SpinSettings.workers`` 1). ``quiet_sim``: False: the loop
-    of the simulated controller is not slower during a calculation."""
+    of the simulated controller is not slower during a calculation. ``workers``: a live variant
+    calculates in the worker processes of the live analysis, as the app does; False: in the process
+    of the app. The offline variants always calculate in their own process."""
 
     kind: str
     text: str
@@ -1777,12 +1794,19 @@ class Variant:
     one_blas: bool = False
     one_worker: bool = False
     quiet_sim: bool = True
+    workers: bool = True
 
 
 #: The variants of ``--compare``, in the sequence of a round.
 VARIANTS: dict[str, Variant] = {
     "live": Variant("live", "the app plays the session", pause=True),
     "offline": Variant("offline", "no app, the records one after the other"),
+    "live-app-process": Variant(
+        "live",
+        "as live, the calculation in the process of the app and not in the worker processes",
+        pause=True,
+        workers=False,
+    ),
     "offline-pause": Variant("offline", "no app, a pause between two records as live", pause=True),
     "app-threads": Variant("app", "as offline, in a process with the threads of a started app"),
     "live-sim-loop": Variant(
@@ -1791,7 +1815,13 @@ VARIANTS: dict[str, Variant] = {
         pause=True,
         quiet_sim=False,
     ),
-    "live-blas1": Variant("live", "as live, one BLAS thread", pause=True, one_blas=True),
+    "live-blas1": Variant(
+        "live",
+        "as live-app-process, one BLAS thread (the worker processes always have one)",
+        pause=True,
+        one_blas=True,
+        workers=False,
+    ),
     "offline-blas1": Variant("offline", "as offline, one BLAS thread", one_blas=True),
     "live-workers1": Variant("live", "as live, no pool in the spin step", True, one_worker=True),
     "offline-workers1": Variant("offline", "as offline, no pool in the spin step", one_worker=True),
@@ -1862,7 +1892,10 @@ class CalcTimer:
     searches of the two anchors, no pool; ``spin_track``: the other images, in the second pool,
     with the fits between; ``spin_fits``: the rest of the spin step). ``cpu_ms``: the processor
     time of the process. ``app_cpu_ms``: the part of it of each other Python thread that lived
-    during the full calculation (the threads of the app)."""
+    during the full calculation (the threads of the app).
+
+    In a live variant with the worker processes, ``WorkerTimer`` uses it in the main worker, and
+    ``time_workers`` replaces ``cpu_ms`` and ``app_cpu_ms``."""
 
     def __init__(self, one_worker: bool = False) -> None:
         self.one_worker = one_worker
@@ -1963,6 +1996,50 @@ class CalcTimer:
         return analyse
 
 
+@dataclass(frozen=True, slots=True)
+class WorkerTimer:
+    """``flopshot.core.liveworker.Run``: one calculation in the main worker with a ``CalcTimer``.
+    The second value is its row, with the threads of the libraries of the worker."""
+
+    one_worker: bool = False
+
+    def __call__(self, calculate: Callable[[], Any]) -> tuple[Any, dict[str, Any]]:
+        timer = CalcTimer(self.one_worker)
+        timer.install()
+        try:
+            result = calculate()
+        finally:
+            timer.remove()
+        return result, {**timer.calls[-1], "libraries": library_threads()}
+
+
+def time_workers(analysis: Any, one_worker: bool, calls: list[dict[str, Any]]) -> None:
+    """Measure each calculation of ``analysis`` (``LiveAnalysis``) in its worker processes: a row
+    of ``CalcTimer`` goes to ``calls``. ``cpu_ms`` is the processor time of the two workers.
+    ``app_cpu_ms`` is that of the threads of the app from the request to the answer: it is not a
+    part of ``cpu_ms``. A calculation that the app does itself (lost workers) has no row here."""
+    analysis.worker_run = WorkerTimer(one_worker)
+    calculate = analysis._calculate
+
+    def timed(inp: Any) -> Any:
+        answers: list[Any] = []
+        analysis.worker_answer = answers.append
+        before = thread_cpu_s()
+        try:
+            return calculate(inp)
+        finally:
+            if answers:
+                app: dict[str, float] = {}
+                for tid, (name, seconds) in thread_cpu_s().items():
+                    if tid in before:
+                        used = (seconds - before[tid][1]) * 1000.0
+                        app[name] = round(app.get(name, 0.0) + used, 2)
+                cpu = round(answers[0].cpu_s * 1000.0, 2)
+                calls.append({**answers[0].extra, "cpu_ms": cpu, "app_cpu_ms": app})
+
+    analysis._calculate = timed
+
+
 def library_threads() -> dict[str, Any]:
     """The threads of the calculation libraries of this process."""
     import cv2
@@ -2008,7 +2085,11 @@ def _offline_records(folder: Path, every_s: float | None) -> list[dict[str, Any]
     from flopshot.storage.reader import list_records, read_shot
 
     analysis = LiveAnalysis(
-        folder, app=AppInfo("live-time", "0"), submit_write=lambda *a, **k: None, put=lambda m: None
+        folder,
+        app=AppInfo("live-time", "0"),
+        submit_write=lambda *a, **k: None,
+        put=lambda m: None,
+        worker_processes=False,
     )
     rows: list[dict[str, Any]] = []
     errors: list[BaseException] = []
@@ -2084,6 +2165,7 @@ def compare_job(job: Mapping[str, Any], say: Say) -> dict[str, Any]:
         limit_blas_threads()
     timer = CalcTimer(variant.one_worker)
     timer.install()
+    in_workers: list[dict[str, Any]] = []
     load = cpu_times()
     root = Path(job["root"])
     try:
@@ -2097,6 +2179,12 @@ def compare_job(job: Mapping[str, Any], say: Say) -> dict[str, Any]:
                 opengolfsim=None,
                 say=say,
                 quiet=variant.quiet_sim,
+                workers=variant.workers,
+                on_analysis=(
+                    (lambda analysis: time_workers(analysis, variant.one_worker, in_workers))
+                    if variant.workers
+                    else None
+                ),
             )
             if info["stopped"] is not None:
                 raise LiveTimeError(f"the live run stopped: {info['stopped']}")
@@ -2122,7 +2210,12 @@ def compare_job(job: Mapping[str, Any], say: Say) -> dict[str, Any]:
         threads = library_threads()
     finally:
         timer.remove()
-    calls = {c["record"]: c for c in timer.calls}
+    if in_workers:
+        threads = in_workers[-1]["libraries"]
+    calls = {
+        c["record"]: {k: v for k, v in c.items() if k != "libraries"}
+        for c in [*timer.calls, *in_workers]
+    }
     # The first calculation loads code and data (a lost shot had no calculation).
     first = next((r["record"] for r in rows if r["duration_ms"] is not None), None)
     for row in rows:
@@ -2393,7 +2486,9 @@ def compare_markdown(report: Mapping[str, Any]) -> str:
         "images (`prepare`, thread pool), the searches of the two anchors (`anchors`, one "
         "thread), the other images (`track`, thread pool) and the last fits (`fits`). `CPU`: "
         "the processor time of the process during the calculation. `App threads`: the part of "
-        "it of the threads of the app (the mean, see the next section). `Pool`: the time to make "
+        "it of the threads of the app (the mean, see the next section). In a live variant with "
+        "the worker processes (`live`, `live-sim-loop`, `live-workers1`), `CPU` is the processor "
+        "time of the two workers, and `App threads` is not a part of it. `Pool`: the time to make "
         "a pool of 4 threads, to run 4 empty jobs and to end it (measured after the shots).",
         "",
         "| Session | Variant | Detect | Spin | Prepare | Anchors | Track | Fits | Other | CPU "
@@ -2436,10 +2531,13 @@ READING = (
     "processor before the calculation). In `live` the processor is not idle there: the app does "
     "the work of the shot itself (the frames, the write and the read of the record) directly "
     "before the calculation.",
+    "`live-app-process` minus `live` is the gain of the worker processes (issue #571). `offline` "
+    "calculates in one process with threads, as `live-app-process`: `live` can be faster than "
+    "`offline`.",
     "`app-threads` minus `offline` is the effect of the threads of the app.",
     "`live-sim-loop` minus `live` is the effect of the fast loop of the simulated controller "
     "(only in this tool).",
-    "`live` minus `offline-pause` is the rest of the live path.",
+    "`live-app-process` minus `offline-pause` is the rest of the live path.",
     "When a variant with one BLAS thread or without the pool has no difference between live and "
     "offline, but the usual variants have one, these threads are a part of the cause.",
     "When one BLAS thread makes live AND offline faster, the threads of the calculation compete "

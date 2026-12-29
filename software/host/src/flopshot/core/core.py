@@ -456,6 +456,7 @@ class Core:
                 submit_write=writer.submit_task,
                 put=self.put,
                 calibration_root=self.calibration.calibration_root,
+                worker_processes=self.config.live_analysis_workers,
             )
         else:
             self.analysis = None

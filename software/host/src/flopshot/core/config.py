@@ -104,3 +104,6 @@ class CoreConfig:
     arm_time_s: int = ARM_TIME_S
     #: The longest wait of the session end for the live analysis (issue #90).
     live_analysis_close_s: float = LIVE_CLOSE_WAIT_S
+    #: The live analysis calculates in worker processes (issue #571, core/analysis.py). None: yes,
+    #: if the environment variable FLOPSHOT_LIVE_WORKERS is not 0. False: in the app process.
+    live_analysis_workers: bool | None = None

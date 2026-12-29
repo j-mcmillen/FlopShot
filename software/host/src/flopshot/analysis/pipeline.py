@@ -378,8 +378,14 @@ def detect_frames(
         if images is not None:
             images[(cam, fr.frame)] = image
     # ``ClassicDetector`` is stateless; run up to 4 frames in parallel without altering custom
-    # or recording test detectors that may rely on sequential calls.
-    if type(detector) is ClassicDetector and len(work) >= 2:
+    # or recording test detectors that may rely on sequential calls. A detector with
+    # ``detect_all`` divides the frames itself (``flopshot.core.liveworker``, two processes).
+    detect_all = getattr(detector, "detect_all", None)
+    if detect_all is not None:
+        found = detect_all([(image, ctx) for _, image, ctx in work])
+        for (idx, _, _), one in zip(work, found, strict=True):
+            detections[idx] = one
+    elif type(detector) is ClassicDetector and len(work) >= 2:
         workers = min(_DETECT_WORKERS_MAX, len(work))
         with ThreadPoolExecutor(max_workers=workers) as pool:
             futures = [(idx, pool.submit(detector.detect, image, ctx)) for idx, image, ctx in work]
