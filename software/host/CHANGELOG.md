@@ -65,6 +65,10 @@ Rules:
 - Link: a false read error of pyserial on Windows ("ReadFile failed" with the Windows error 0)
   is not a loss of the link. Before, the app disconnected the controller for 2 s during an
   armed session (issue #538).
+- In stream mode, a shot record has the flash times of each frame, also if the controller did not
+  give the shutter times (the normal case). The analysis can then use the frames. If the flash
+  times are not certain, the record and the analysis tell the reason. A new analysis of an older
+  record (`flopshot-analyse`) finds the flash times too (#533).
 
 ## [0.1.0] - not released yet
 
