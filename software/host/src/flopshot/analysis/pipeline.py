@@ -134,7 +134,7 @@ from flopshot.analysis.types import (
     RadarValues,
     SpinResult,
 )
-from flopshot.storage.model import Labels, ShotRecord
+from flopshot.storage.model import FrameRecord, Labels, ShotRecord
 from flopshot.storage.reader import SessionData
 
 log = logging.getLogger(__name__)
@@ -177,7 +177,9 @@ log = logging.getLogger(__name__)
 #: 0.16.0: the flash times of a stream window without shutter edges, from the flash times of the
 #: controller and the levels of the frames (issue #533, ``flopshot.analysis.streamflash``). The
 #: other records give the results of 0.15.0.
-ANALYSIS_VERSION = "0.16.0"
+#: 0.17.0: detector 1.12.0, the dim ball images of a stream window (issue #562). A record with one
+#: frame for each camera trigger gives the results of 0.16.0.
+ANALYSIS_VERSION = "0.17.0"
 
 #: The most worker threads for parallel frame detection (issue #253; owner limit <= 4).
 _DETECT_WORKERS_MAX = 4
@@ -331,6 +333,11 @@ def _frames(record: ShotRecord) -> list[tuple[Camera, Any]]:
     return out
 
 
+def _stream_flashes(frame: FrameRecord) -> int:
+    """The number of all the flashes of a frame of a stream window; 1 if they are not known."""
+    return max(1, len(frame.ball_flashes or ()) + len(frame.club_flashes or ()))
+
+
 def detect_frames(
     inp: AnalysisInput,
     detector: Detector,
@@ -350,6 +357,8 @@ def detect_frames(
     sizes: dict[Camera, tuple[int, int]] = {}
     notes: dict[Camera, str] = {}
     zones = _zones(inp)
+    # Only the frames of a stream window get the search for dim ball images (issue #562).
+    stream = {cam: is_stream(inp.record, cam) for cam in CAMERAS}
     work: list[tuple[int, np.ndarray, DetectContext]] = []
     for idx, (cam, fr) in enumerate(raw_frames):
         image = None if getattr(fr, "status", None) != "ok" else frame_image(fr, inp.record_dir)
@@ -373,6 +382,7 @@ def detect_frames(
             ball_r_max_px=hi,
             tee_zone=zones.get(cam),
             camera_model=model,
+            stream_flashes=_stream_flashes(fr) if stream[cam] else 0,
         )
         work.append((idx, image, ctx))
         if images is not None:

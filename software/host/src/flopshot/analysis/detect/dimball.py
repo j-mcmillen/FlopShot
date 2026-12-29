@@ -21,15 +21,16 @@ Method:
 
 1. Edge pixels and circles as in step 13 (``clublight.edge_pixels``, ``clublight.
    circle_candidates``: each edge pixel votes for the centres on its line toward the bright side),
-   with a small limit of the gradient, in the full frame.
+   with a small limit of the gradient, in the image at half size (``start_circles``).
 2. For each circle, the most votes first: a least-squares fit of the model (a lit sphere through
    the lens of the camera, facts 1 to 3) to the grey levels, together with the ball images that
-   touch it. The fit is robust, and its last runs use only the pixels that agree with the model:
-   a club head in front of the ball or beside it does not move the circle.
-3. Gates: the radius, the level, the part of the disc and the part of the outline that agree.
+   touch it (``fit_balls``). The last runs use only the pixels that agree with the model: a club
+   head in front of the ball or beside it does not move the circle.
+3. The gates (``passes``): the radius, the level, the noise, the part of the light of the disc and
+   the part of the outline that agree.
 
-The uncertainty has the part of the fit and the part of the model (``MODEL_*_FRACTION``), which is
-the larger one for a full image. It becomes larger for a ball image that is partly hidden.
+The uncertainty is the sum of the fit, of the model (``MODEL_*_FRACTION``; the largest part for a
+full image), of the hidden part of the disc and of a large overlap with a different image.
 
 The detector (classic.py, step 14) uses this step only for the frames of a stream window.
 
@@ -42,6 +43,7 @@ import math
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
+import cv2
 import numpy as np
 
 from flopshot.analysis.calibration import CameraModel
@@ -59,6 +61,10 @@ LIGHT_TILT_MAX = 0.5
 #: edge relative to the radius of the ball, and the smallest part of the outline with edge pixels.
 EDGE_SMOOTH_PX = 2.0
 EDGE_MIN_GRADIENT = 0.6
+#: Part 1: only the edge pixels where the mean of a square of this side (px at half size) has
+#: this grey level: the dark background has none. (It saves time.)
+AREA_PX = 21
+AREA_MIN_DN = 3
 EDGE_RADIUS_FRACTION = 0.87
 EDGE_RADIUS_MIN_FRACTION = 0.75
 ARC_MIN = 0.2
@@ -69,26 +75,44 @@ KNOWN_FRACTION = 0.35
 START_CONTRAST_DN = 4.0
 #: Part 2: the pixels of the fit: each ``STEP``-th pixel of a diagonal grid to this distance outside
 #: the circle (px), and the ring of the background outside that (px).
-FIT_STEP = 3
+FIT_STEP = 5
 FIT_OUTSIDE_PX = 6.0
 RING_IN_PX = 6.0
 RING_OUT_PX = 18.0
-#: Part 2: the robust weight (Huber, grey levels), the iterations of a run, the runs with only the
-#: pixels that agree, and their limit: this many times the noise, not below the smallest value (grey
-#: levels) and not below this part of the level of the ball.
+PIXELS_MIN = 60
+#: Part 2: the robust weight (Huber, grey levels), the iterations of a run, the trials of one
+#: iteration and the smallest relative decrease of the cost.
 HUBER_DN = 2.0
 ITERATIONS = 25
+TRIALS = 6
 COST_RTOL = 1e-3
+#: Part 2: the pixels that agree with the circle of the edge pixels at the start of the second way:
+#: a residual below the first value (grey levels) or below the second value x the grey level.
+START_AGREE_DN = 5.0
+START_AGREE_FRACTION = 0.35
+#: Part 2: the runs with only the pixels that agree, and their limit: this many times the noise, not
+#: below the smallest value (grey levels) and not below this part of the grey level of the model.
 AGREE_RUNS = 2
 AGREE_NOISES = 3.0
 AGREE_MIN_DN = 2.5
 AGREE_LEVEL_FRACTION = 0.1
+#: Part 2: a result of the first way with this share of its light or more gets no second way.
+CLEAN_SHARE = 0.95
+#: Part 2: a fit stops after its first run if the level is below this part of ``LEVEL_MIN_DN``, or
+#: if the noise of the disc is more than this part of the level. (It saves time: such a circle does
+#: not pass the gates.)
+STOP_LEVEL_FRACTION = 0.7
+STOP_NOISE_LEVEL = 0.35
 #: Part 3: the smallest grey level at the centre of the ball, the smallest part of the disc and of
 #: the sectors of the outline that agree, the angle bins and the ring inside the outline (px).
 LEVEL_MIN_DN = 10.0
-#: Part 3: the largest noise of the disc relative to the grey level at the centre. The real ball
-#: images have 0.02 to 0.10, the texture of the mat, a shoe and a sleeve 0.2 or more.
+#: Part 3: the largest noise of the disc relative to the grey level at the centre: for a level below
+#: ``BRIGHT_LEVEL_DN``, and for the other levels. Measured: ball images 0.02 to 0.10 (0.16 for a
+#: ball that the club head half hides), a flat object with holes 0.12 to 0.15 at a level of 9, the
+#: texture of the mat 0.2 or more.
 NOISE_LEVEL_MAX = 0.115
+NOISE_LEVEL_MAX_BRIGHT = 0.17
+BRIGHT_LEVEL_DN = 20.0
 #: The noise of the disc is this percentile of the absolute residuals divided by its value for a
 #: normal distribution: a club head that hides a third of the ball does not change it much.
 NOISE_PERCENTILE = 35.0
@@ -102,15 +126,17 @@ SECTOR_RING_PX = 10.0
 MODEL_CENTRE_FRACTION = 0.02
 MODEL_RADIUS_FRACTION = 0.035
 FIT_SIGMA_FACTOR = 4.0
-#: The part of the uncertainty for a hidden part of the disc (relative to the radius).
-HIDDEN_FRACTION = 0.06
+#: The part of the uncertainty for a hidden part of the disc (relative to the radius): the
+#: rays of the two cameras to the images with a share of 0.70 to 0.86 pass at up to 5 mm, which is
+#: 8 px in each image.
+HIDDEN_FRACTION = 0.2
 #: Two images of one frame that overlap much (``_overlap``), relative to the radius.
 SAME_FRACTION = 0.6
 OVERLAP_FRACTION = 0.1
 
 _N = 6
-#: The steps of the numeric derivatives: the centre and the radius (px), the light, the brightness.
-_STEPS = np.array([0.3, 0.3, 0.3, 0.02, 0.02, 0.5])
+#: The step of the numeric derivatives of the centre and of the radius (px).
+_STEP_PX = 0.3
 
 
 @dataclass(frozen=True, slots=True)
@@ -175,6 +201,8 @@ class _Problem:
         use = (gap < FIT_OUTSIDE_PX) & ((gx + gy) % FIT_STEP == 0)
         self.x, self.y, self.grey = gx[use], gy[use], grey[use]
         self.lens = lens
+        #: The circle of the new image.
+        self.start = starts[0]
         self.rays = np.stack(lens.rays(self.x, self.y), axis=1)
         self.background = np.zeros(self.x.size)
         weight = np.zeros(self.x.size)
@@ -206,19 +234,42 @@ class _Problem:
         e1 = np.array([axis[2] / n, 0.0, -axis[0] / n])
         e2 = np.array([axis[1] * e1[2], axis[2] * e1[0] - axis[0] * e1[2], -axis[1] * e1[0]])
         return _Sphere(
-            cover, t * (self.rays @ e1) / sin_r, t * (self.rays @ e2) / sin_r, (1.0 - t * cos_b) / sin_r
+            cover,
+            t * (self.rays @ e1) / sin_r,
+            t * (self.rays @ e2) / sin_r,
+            (1.0 - t * cos_b) / sin_r,
         )
 
     def ball(self, s: _Sphere, p: np.ndarray) -> np.ndarray:
-        """The light of one ball image (its parameters 3 to 5), minus the background that it hides."""
+        """The light of one ball image (its parameters 3 to 5), minus the background it hides."""
         lx, ly = float(p[3]), float(p[4])
         toward = math.sqrt(max(1.0 - lx * lx - ly * ly, 0.01))
         cosine = np.maximum(lx * s.right + ly * s.down + toward * s.near, 0.0)
         return s.cover * (float(p[5]) * cosine**LIGHT_POWER - self.hidden)
 
+    def by_light(self, s: _Sphere, p: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """The derivatives of ``ball`` for the parameters 3 to 5."""
+        lx, ly = float(p[3]), float(p[4])
+        toward = math.sqrt(max(1.0 - lx * lx - ly * ly, 0.01))
+        cosine = np.maximum(lx * s.right + ly * s.down + toward * s.near, 1e-6)
+        shade = s.cover * cosine**LIGHT_POWER
+        slope = float(p[5]) * LIGHT_POWER * shade / cosine
+        return (
+            slope * (s.right - lx / toward * s.near),
+            slope * (s.down - ly / toward * s.near),
+            shade,
+        )
+
     def pixels(self, parts: Sequence[np.ndarray]) -> np.ndarray:
         light = np.maximum(self.background + sum(parts), 0.0)
         return np.clip(light - BLACK_DN, 0.0, 255.0)
+
+
+def _noise(res: np.ndarray) -> float:
+    """The robust standard deviation of residuals (``NOISE_PERCENTILE``)."""
+    if res.size == 0:
+        return math.inf
+    return float(np.percentile(np.abs(res), NOISE_PERCENTILE)) / NOISE_NORMAL
 
 
 def _plane(u: np.ndarray, v: np.ndarray, z: np.ndarray) -> np.ndarray:
@@ -233,11 +284,13 @@ def _plane(u: np.ndarray, v: np.ndarray, z: np.ndarray) -> np.ndarray:
 
 
 def _minimise(
-    prob: _Problem, p: np.ndarray, use: np.ndarray
+    prob: _Problem, p: np.ndarray, use: np.ndarray, *, move: bool = True
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """One robust run (Levenberg-Marquardt) with the pixels ``use``: the parameters, the residuals of
-    all the pixels and the inverse of the normal matrix."""
+    """One robust run (Levenberg-Marquardt) with the pixels ``use``: the parameters, the residuals
+    of all the pixels and the inverse of the normal matrix. ``move`` false: the circles stay, only
+    the light changes."""
     n = len(p)
+    count = int(np.count_nonzero(use))
     spheres = [prob.sphere(q) for q in p]
     parts = [prob.ball(s, q) for s, q in zip(spheres, p, strict=True)]
     res = prob.pixels(parts) - prob.grey
@@ -246,28 +299,34 @@ def _minimise(
         a = np.abs(r[use])
         return float(np.where(a < HUBER_DN, 0.5 * a * a, HUBER_DN * (a - 0.5 * HUBER_DN)).sum())
 
-    now, lam = cost(res), 1e-2
+    now, lam = cost(res), 1e-3
     matrix = np.eye(n * _N)
     for _ in range(ITERATIONS):
-        jac = np.empty((int(np.count_nonzero(use)), n * _N))
+        jac = np.zeros((count, n * _N))
+        value = res + prob.grey
+        free = ((value > 0.0) & (value < 255.0))[use]
         for i in range(n):
-            for k in range(_N):
+            column = i * _N
+            for k in range(3 if move else 0):
                 q = p[i].copy()
-                q[k] += _STEPS[k]
-                part = prob.ball(prob.sphere(q) if k < 3 else spheres[i], q)
-                moved = prob.pixels([*parts[:i], part, *parts[i + 1 :]]) - prob.grey
-                jac[:, i * _N + k] = (moved - res)[use] / _STEPS[k]
+                q[k] += _STEP_PX
+                part = prob.ball(prob.sphere(q), q)
+                jac[:, column + k] = free * (part - parts[i])[use] / _STEP_PX
+            for k, d in enumerate(prob.by_light(spheres[i], p[i]), start=3):
+                jac[:, column + k] = free * d[use]
         weight = np.minimum(1.0, HUBER_DN / np.maximum(np.abs(res[use]), 1e-9))
         matrix = (jac.T * weight) @ jac
         gradient = (jac.T * weight) @ res[use]
         scale = np.diag(np.diag(matrix) + 1e-6)
         better = None
-        for _ in range(8):
+        for _ in range(TRIALS):
             try:
                 step = np.linalg.solve(matrix + lam * scale, gradient)
             except np.linalg.LinAlgError:
-                lam *= 5.0
+                lam *= 10.0
                 continue
+            if 0.5 * float(step @ gradient) < COST_RTOL * now:
+                break  # the step cannot decrease the cost by more than the limit
             q = p - step.reshape(n, _N)
             if np.all(np.isfinite(q)) and np.all(q[:, 2] > 5.0):
                 tilt = np.hypot(q[:, 3], q[:, 4])
@@ -279,11 +338,11 @@ def _minimise(
                 if c < now:
                     better = (q, shapes, trial, got, c)
                     break
-            lam *= 5.0
+            lam *= 10.0
         if better is None:
             break
         p, spheres, parts, res, c = better
-        lam = max(0.2 * lam, 1e-7)
+        lam = max(0.1 * lam, 1e-7)
         done = now - c < COST_RTOL * now
         now = c
         if done:
@@ -298,36 +357,64 @@ def fit_balls(
     camera_model: CameraModel | None,
 ) -> list[DimBall] | None:
     """Part 2: the fit of the ball images that start at the circles ``starts`` (true radius), in
-    the same sequence; ``None`` if there is no result."""
+    the same sequence; ``None`` if there is no result.
+
+    Two ways. The first run of the first way uses all the pixels: it finds two images from a start
+    between them. The first run of the second way uses only the pixels that agree with the circle of
+    the edge pixels: a club head that hides a part of the ball does not move it. The result is the
+    one whose ball images explain more light."""
     lens = shading.Lens.of(camera_model, image.shape)
     prob = _Problem(image, lens, starts, flash_count)
-    if prob.grey.size < 200:
+    if prob.grey.size < PIXELS_MIN:
         return None
     rows = []
     for x, y, r in starts:
         inner = np.hypot(prob.x - x, prob.y - y) < 0.6 * r
-        if np.count_nonzero(inner) < 30:
+        if np.count_nonzero(inner) < 20:
             return None
         level = float(np.percentile(prob.grey[inner], 60))
         rows.append([*shading.start_sphere(lens, x, y, r), 0.0, 0.0, max(level, 5.0) + BLACK_DN])
-    p, res, inverse = _minimise(prob, np.array(rows), np.ones(prob.grey.size, dtype=bool))
-    if p[0, 5] - BLACK_DN < LEVEL_MIN_DN:
-        return None  # the gate of the level: the other runs do not change it much
-    agree = np.ones(prob.grey.size, dtype=bool)
+    first = np.array(rows)
+    everything = np.ones(prob.grey.size, dtype=bool)
+    best = _fit_from(prob, first, everything)
+    if best is None or best[0].share >= CLEAN_SHARE:
+        return best
+    p, res, _ = _minimise(prob, first, everything, move=False)
+    start = np.abs(res) < np.maximum(START_AGREE_DN, START_AGREE_FRACTION * (res + prob.grey))
+    if np.count_nonzero(start) < PIXELS_MIN:
+        return best
+    other = _fit_from(prob, p, start)
+    if other is not None and _explained(other) > _explained(best):
+        return other
+    return best
+
+
+def _explained(balls: Sequence[DimBall]) -> float:
+    """The light that the ball images explain (grey levels x pixels)."""
+    return sum(b.share * b.brightness * b.r * b.r for b in balls)
+
+
+def _fit_from(prob: _Problem, p: np.ndarray, use: np.ndarray) -> list[DimBall] | None:
+    """The runs of one way from the parameters ``p``; the first run uses the pixels ``use``."""
+    p, res, inverse = _minimise(prob, p, use)
+    level = float(p[0, 5]) - BLACK_DN
+    inner = np.hypot(prob.x - prob.start[0], prob.y - prob.start[1]) < 0.8 * prob.start[2]
+    if level < STOP_LEVEL_FRACTION * LEVEL_MIN_DN or _noise(res[inner]) > STOP_NOISE_LEVEL * level:
+        return None
+    agree = use
     for k in range(AGREE_RUNS + 1):
         lit = prob.grey > 0
         noise = 1.4826 * float(np.median(np.abs(res[lit]))) if lit.any() else 0.0
-        limit = np.maximum(
+        agree = np.abs(res) < np.maximum(
             max(AGREE_MIN_DN, AGREE_NOISES * min(noise, AGREE_MIN_DN)),
             AGREE_LEVEL_FRACTION * (res + prob.grey),
         )
-        agree = np.abs(res) < limit
-        if k == AGREE_RUNS or np.count_nonzero(agree) < 100:
+        if k == AGREE_RUNS or np.count_nonzero(agree) < PIXELS_MIN:
             break
         p, res, inverse = _minimise(prob, p, agree)
     out = []
     for i, q in enumerate(p):
-        circle = shading.outline_circle(lens, q)
+        circle = shading.outline_circle(prob.lens, q)
         if circle is None:
             return None
         block = slice(i * _N, i * _N + 3)
@@ -352,7 +439,7 @@ def _describe(
     dx, dy = prob.x - x, prob.y - y
     d = np.hypot(dx, dy)
     disc = d < r - 1.0
-    if np.count_nonzero(disc) < 50:
+    if np.count_nonzero(disc) < PIXELS_MIN:
         return None
     sphere = prob.sphere(q)
     own = np.maximum(prob.ball(sphere, q) + prob.hidden * sphere.cover - BLACK_DN, 0.0)
@@ -370,7 +457,7 @@ def _describe(
         return (k >= 0.7 * n) & (n > 0)
 
     good = part((d < r) & (d > r - SECTOR_RING_PX)) & part((d >= r) & (d < r + 4.0))
-    noise = float(np.percentile(np.abs(res[disc]), NOISE_PERCENTILE)) / NOISE_NORMAL
+    noise = _noise(res[disc])
     var = FIT_SIGMA_FACTOR**2 * max(noise, 0.3) ** 2 * inverse
     hidden = HIDDEN_FRACTION * max(0.0, 1.0 - share) * r
     centre = math.sqrt(max(float(np.linalg.eigvalsh(var[:2, :2])[-1]), 0.0))
@@ -379,7 +466,9 @@ def _describe(
         y=y,
         r=r,
         centre_sigma_px=math.hypot(centre, MODEL_CENTRE_FRACTION * r, hidden),
-        r_sigma_px=math.hypot(math.sqrt(max(float(var[2, 2]), 0.0)), MODEL_RADIUS_FRACTION * r, hidden),
+        r_sigma_px=math.hypot(
+            math.sqrt(max(float(var[2, 2]), 0.0)), MODEL_RADIUS_FRACTION * r, hidden
+        ),
         brightness=float(own[disc].mean()),
         level=float(q[5]) - BLACK_DN,
         share=min(1.0, share),
@@ -390,10 +479,11 @@ def _describe(
 
 def passes(ball: DimBall, r_min: float, r_max: float) -> bool:
     """Part 3: the gates."""
+    noise = NOISE_LEVEL_MAX_BRIGHT if ball.level >= BRIGHT_LEVEL_DN else NOISE_LEVEL_MAX
     return (
         r_min <= ball.r <= r_max
         and ball.level >= LEVEL_MIN_DN
-        and ball.noise_dn <= NOISE_LEVEL_MAX * ball.level
+        and ball.noise_dn <= noise * ball.level
         and ball.share >= SHARE_MIN
         and ball.sectors >= SECTORS_MIN
         and ball.centre_sigma_px < KNOWN_FRACTION * ball.r
@@ -437,6 +527,28 @@ def _near(a: Sequence[float], b: Sequence[float], distance: float) -> bool:
     return math.hypot(a[0] - b[0], a[1] - b[1]) < distance
 
 
+def start_circles(
+    image: np.ndarray, r_min: float, r_max: float
+) -> list[tuple[float, float, float]]:
+    """Part 1: the circles for the fits (the radius of the ball, not of its edge), the one with the
+    most votes first. The image at half size has less noise and is sufficient for a start."""
+    small = cv2.resize(image, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
+    area = cv2.blur(small, (AREA_PX, AREA_PX)) >= AREA_MIN_DN
+    edges = clublight.edge_pixels(
+        small, area, min_gradient=2.0 * EDGE_MIN_GRADIENT, smooth_px=0.5 * EDGE_SMOOTH_PX
+    )
+    found = clublight.circle_candidates(
+        edges, small.shape, 0.5 * EDGE_RADIUS_MIN_FRACTION * r_min, 0.5 * r_max
+    )
+    out = []
+    for c in found:
+        x, y = 2.0 * c.x + 0.5, 2.0 * c.y + 0.5
+        r = min(max(2.0 * c.r / EDGE_RADIUS_FRACTION, r_min), r_max)
+        if c.arc >= ARC_MIN and _contrast(image, x, y, r) >= START_CONTRAST_DN:
+            out.append((x, y, r))
+    return out
+
+
 def find_dim_balls(
     image: np.ndarray,
     r_min: float,
@@ -447,54 +559,47 @@ def find_dim_balls(
 ) -> list[DimBall]:
     """The dim ball images of a frame that are not in ``known`` (the circles that the detector has).
 
-    A frame has at most one ball image for each flash, thus the search stops there."""
-    edges = clublight.edge_pixels(
-        image,
-        np.ones(image.shape, dtype=bool),
-        min_gradient=EDGE_MIN_GRADIENT,
-        smooth_px=EDGE_SMOOTH_PX,
-    )
-    found = clublight.circle_candidates(edges, image.shape, EDGE_RADIUS_MIN_FRACTION * r_min, r_max)
-    starts = []
-    for c in found:
-        r = min(max(c.r / EDGE_RADIUS_FRACTION, r_min), r_max)
-        if c.arc < ARC_MIN or _contrast(image, c.x, c.y, r) < START_CONTRAST_DN:
-            continue
-        if not any(_near((c.x, c.y), k, KNOWN_FRACTION * k[2]) for k in known):
-            starts.append((c.x, c.y, r))
+    ``flash_count``: all the flashes of the frame, also the club flashes. A frame has at most one
+    ball image for each flash, thus the search stops there."""
+    starts = [
+        c
+        for c in start_circles(image, r_min, r_max)
+        if not any(_near(c, k, KNOWN_FRACTION * k[2]) for k in known)
+    ]
     limit = max(1, flash_count)
     balls: list[DimBall] = []
-    # Two passes: a circle that fails alone can pass when the image that touches it is known.
-    for _ in range(2):
-        failed = []
-        for start in starts:
-            if len(known) + len(balls) >= limit:
-                break
-            if any(_near(start, (b.x, b.y), KNOWN_FRACTION * b.r) for b in balls):
-                continue
-            touch = [k for k, b in enumerate(balls) if _near(start, (b.x, b.y), start[2] + b.r)]
-            old = [k for k in known if _near(start, k, start[2] + k[2])]
-            fit = fit_balls(
-                image,
-                [start, *((balls[k].x, balls[k].y, balls[k].r) for k in touch), *old],
-                flash_count,
-                camera_model,
-            )
-            if fit is None:
-                failed.append(start)
-                continue
-            new = fit[: 1 + len(touch)]
-            others = [(b.x, b.y, b.r) for k, b in enumerate(balls) if k not in touch] + list(known)
-            others += [(b.x, b.y, b.r) for b in new[1:]]
-            if not all(passes(b, r_min, r_max) for b in new) or any(
-                _near((new[0].x, new[0].y), o, KNOWN_FRACTION * o[2]) for o in others
-            ):
-                failed.append(start)
-                continue
-            for k, b in zip(touch, new[1:], strict=True):
-                balls[k] = b
-            balls.append(new[0])
-        if not failed or not balls:
-            break
-        starts = failed
+    failed: list[tuple[tuple[float, float, float], int]] = []
+
+    def room() -> bool:
+        return len(known) + len(balls) < limit
+
+    def add(start: tuple[float, float, float]) -> bool:
+        """Fit the start with the images that touch it. True if it is a new ball image."""
+        if any(_near(start, (b.x, b.y), KNOWN_FRACTION * b.r) for b in balls):
+            return False
+        touch = [k for k, b in enumerate(balls) if _near(start, (b.x, b.y), start[2] + b.r)]
+        old = [k for k in known if _near(start, k, start[2] + k[2])]
+        circles = [start, *((balls[k].x, balls[k].y, balls[k].r) for k in touch), *old]
+        fit = fit_balls(image, circles, flash_count, camera_model)
+        if fit is None:
+            return False
+        new = fit[: 1 + len(touch)]
+        others = [(b.x, b.y, b.r) for k, b in enumerate(balls) if k not in touch] + list(known)
+        others += [(b.x, b.y, b.r) for b in new[1:]]
+        if not all(passes(b, r_min, r_max) for b in new):
+            return False
+        if any(_near((new[0].x, new[0].y), o, KNOWN_FRACTION * o[2]) for o in others):
+            return False
+        for k, b in zip(touch, new[1:], strict=True):
+            balls[k] = b
+        balls.append(new[0])
+        return True
+
+    for start in starts:
+        if room() and not add(start):
+            failed.append((start, len(balls)))
+    # A circle that fails alone can pass when the image that touches it is known.
+    for start, before in failed:
+        if room() and any(_near(start, (b.x, b.y), start[2] + b.r) for b in balls[before:]):
+            add(start)
     return _overlap(balls)
