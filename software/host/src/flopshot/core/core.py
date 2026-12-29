@@ -192,6 +192,9 @@ Record = ShotRecord | MissedRecord
 RecordConsumer = Callable[[Record], None]
 Listener = Callable[[out.CoreEvent], None]
 
+#: The settings that switch a detector on or off (issue #559: the source of a blocked trigger).
+DETECTOR_SETTINGS = frozenset({"radar_enable", "mic_enable"})
+
 RESTART_TEXT = (
     "The controller restarted. The strobe is not armed. It uses its default settings until "
     "the app sends the session settings again. Push R again."
@@ -312,8 +315,12 @@ class Core:
         calibration_root: Path | None = None,
         live_analysis: bool | LiveAnalysis = False,
         earlier: EarlierRecords | None = None,
+        tee_watch: cmd.SetTeeWatch | None = None,
+        arm_time_s: int | None = None,
     ) -> None:
-        """``earlier``: the part of a continued session that is on the disk (issue #428)."""
+        """``earlier``: the part of a continued session that is on the disk (issue #428).
+        ``tee_watch`` and ``arm_time_s``: the kept settings of the unit (issue #555). The values
+        in session.json have priority over them."""
         self.session = session
         self.clock = clock
         self.config = config or CoreConfig()
@@ -413,7 +420,7 @@ class Core:
             self,
             link,
             arm_jobs or JobRunner(self.put, "core-arm-jobs"),
-            _stored_arm_time(session) or self.config.arm_time_s,
+            _stored_arm_time(session) or _kept_arm_time(arm_time_s) or self.config.arm_time_s,
             gate_jobs=gate_jobs or JobRunner(self.put, "core-gate-jobs"),
             # Owner rule: stop always goes at once (its own runner, review N10 and N11).
             stop_jobs=stop_jobs or JobRunner(self.put, "core-stop-jobs"),
@@ -421,6 +428,13 @@ class Core:
         # The tee watcher (issues #53 and #54): its detector runs in its own job thread.
         self.tee = TeeManager(self, factory=tee_factory, jobs=tee_jobs)
         self.tee.load()  # a session that the app opens again keeps its settings
+        self._kept_tee_watch = tee_watch
+        if arm_time_s is not None and _kept_arm_time(arm_time_s) is None:
+            self.warn(
+                "strobe",
+                f"The kept arm time {arm_time_s!r} is not valid and is not used. The arm time is "
+                f"{self.arm.arm_time_s} s.",
+            )
         # The calibration store follows the data root of the session (review F9 of #202): the
         # folder ``calibrations`` in the data root, the folder above the session folder.
         #: The camera calibration with the strobe (issue #528). Before the calibration manager,
@@ -513,6 +527,8 @@ class Core:
     def start(self) -> None:
         if _stored_arm_time(self.session) != self.arm.arm_time_s:
             self._write_arm_time()
+        if self._kept_tee_watch is not None:
+            self.tee.apply_kept(self._kept_tee_watch)
         if self._earlier is not None:
             self._emit_continued(self._earlier)
         # The session row: zero, or the counts of the earlier part of a continued session.
@@ -1091,6 +1107,9 @@ class Core:
     def tee_arm_prepared(self, prep: object) -> None:
         self.tee.on_arm_prep(prep)
 
+    def tee_user_arm(self) -> None:
+        self.tee.on_user_arm()
+
     def submit_link_job(self, tag: str, fn: Callable[[SafeLink], object]) -> None:
         """A job with the SafeLink of the core in the link job thread (no arm command)."""
         link = self._link
@@ -1106,6 +1125,18 @@ class Core:
 
     def jsonl_settings(self, name: str, old: object, new: object) -> None:
         self._jsonl("settings", "controller", name, old, new)
+
+    def jsonl_trigger_blocked(self, event: out.TriggerBlocked) -> None:
+        fields = {
+            "since_utc": self.utc_text(event.since_ns),
+            "until_utc": self.utc_text(event.t_ns),
+            "count": event.count,
+            "source": event.source,
+            "reason": event.reason,
+            "reasons": list(event.reasons),
+            "arm_state": event.arm_state,
+        }
+        self._jsonl("trigger_blocked", fields)
 
     def tee_label_change(
         self,
@@ -1135,6 +1166,7 @@ class Core:
         dropped = self._link_jobs.drop_queued({"trig"})
         if dropped:
             log.info("stop: %d queued 'trig' not sent", len(dropped))
+            self.tee.on_trig_dropped(len(dropped))
 
     def _link_job(self, tag: str, command: str, **data: Any) -> None:
         link = self._link
@@ -1439,6 +1471,8 @@ class Core:
         elif tag == "restore":
             self._on_restore(done)
         elif tag in ("trig", "stop"):
+            if tag == "trig":
+                self.tee.on_trig_done(done)
             if done.error is not None:
                 self.warn("link", f"'{tag}' was not done: {done.error}")
             elif isinstance(done.result, Reply) and not done.result.ok:
@@ -1461,6 +1495,7 @@ class Core:
             self.warn("controller", f"'get' gave no settings: {reply.text}")
             return
         self.controller_settings = dict(settings)
+        self.tee.detectors_known(True)
         self.first_settings(settings)
         self.controls.check_exposures()
 
@@ -1590,6 +1625,7 @@ class Core:
             return
         result: RestoreResult = done.result
         self.controller_settings = result.after
+        self.tee.detectors_known(True)
         for name, old, new, ok, text in result.changes:
             if ok:
                 self._jsonl("settings", "controller", name, old, new)
@@ -2153,6 +2189,7 @@ class Core:
         elif isinstance(c, cmd.SetCurrent):
             self._set_current(c.field, c.value)
         elif isinstance(c, cmd.ManualTrigger):
+            self.tee.on_trig_sent()
             self._link_job("trig", "trig")
         elif isinstance(c, cmd.Stop | cmd.StopController):
             self.arm.stop("user")
@@ -2184,7 +2221,7 @@ class Core:
         elif isinstance(c, cmd.ReleaseController):
             self._release_controller(bool(c.release))
         elif isinstance(c, cmd.SetTeeWatch):
-            self.tee.set_tee_watch(c.enabled, c.config)
+            self.tee.set_tee_watch(c.enabled, c.config, c.zones_examined)
         elif isinstance(c, cmd.SetOpenGolfSim) and self._ogs_refused(c.config):
             self.warn("opengolfsim", OUTPUT_OFF_TEXT)
         elif isinstance(c, cmd.SendOpenGolfSimAgain) and self.reference.capture_mode:
@@ -2463,6 +2500,8 @@ class Core:
         if link is None:
             self.message("error", "link", f"setting {name} not changed: no link")
             return
+        if name in DETECTOR_SETTINGS:
+            self.tee.detector_change(True)
         self._link_jobs.submit(
             "settings_change",
             lambda: change_setting(link, name, text),
@@ -2480,12 +2519,20 @@ class Core:
             self.message("error", "controller", f"'get' gave no settings: {reply.text}")
             return
         self.controller_settings = dict(reply.ack.settings)
+        self.tee.detectors_known(True)
         self.first_settings(reply.ack.settings)
         self._emit_reply(reply, "", int(done.data.get("request", 0)))
         self.arm.publish()
         self.controls.check_exposures()
 
     def _on_setting_changed(self, done: JobDone) -> None:
+        self._take_setting_change(done)
+        if done.data.get("name") in DETECTOR_SETTINGS:
+            get = done.result.get_reply if isinstance(done.result, SettingChange) else None
+            self.tee.detectors_known(get is not None and get.ack.settings is not None)
+            self.tee.detector_change(False)
+
+    def _take_setting_change(self, done: JobDone) -> None:
         name = str(done.data.get("name"))
         if done.error is not None or not isinstance(done.result, SettingChange):
             self.message("error", "link", f"setting {name} not changed: {done.error}")
@@ -2589,6 +2636,7 @@ class Core:
             result = _after_restart(result)
         else:
             self.controller_settings = result.after
+            self.tee.detectors_known(result.known)
         for outcome in result.outcomes:
             old, new = result.before.get(outcome.name), result.after.get(outcome.name)
             if outcome.state == "set" and old != new and outcome.name not in self.app_settings:
@@ -2762,6 +2810,7 @@ class Core:
         self.board.restore_at_end()
         self._end_camera_sync()
         self._drop_link_jobs()
+        self.tee.on_session_end()
         # The open shots and the dump: complete them now with the data that arrived.
         self.assembly.close_all(CLOSED_SESSION_END, force=True)
         if self.dumps.active:
@@ -2932,6 +2981,7 @@ class Core:
         dropped = self._link_jobs.drop_queued()
         if dropped:
             log.info("session end: link jobs not sent: %s", ", ".join(dropped))
+            self.tee.on_trig_dropped(dropped.count("trig"))
 
     def _grace(self, seconds: float) -> None:
         """Handle the inputs that arrive in the next ``seconds`` (not a second session end)."""
@@ -3206,6 +3256,14 @@ def _stored_arm_time(session: Session) -> int | None:
     value = settings.get("arm_time_s") if isinstance(settings, dict) else None
     try:
         return check_arm_time(value)  # type: ignore[arg-type]
+    except ValueError:
+        return None
+
+
+def _kept_arm_time(seconds: int | None) -> int | None:
+    """The kept arm time of the unit if it is valid (issue #555), else None."""
+    try:
+        return check_arm_time(seconds)  # type: ignore[arg-type]
     except ValueError:
         return None
 

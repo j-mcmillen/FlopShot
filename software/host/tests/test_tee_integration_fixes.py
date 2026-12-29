@@ -7,6 +7,7 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
+from core_rig import tee_problems
 from test_tee_integration import _start, _wait
 
 from flopshot.core import commands as cmd
@@ -31,14 +32,14 @@ def test_missing_frame_0_and_late_frames_give_no_false_fault(
         app.command(cmd.Ready())
         events.wait(out.TeeEvent, pred=lambda e: e.watch)
         time.sleep(4.5)
-        assert not events.of(out.FaultRaised)
+        assert not tee_problems(events)
         assert events.of(out.TeeEvent)[-1].flash_ok is True
         assert sim.watch_on and sim.armed
         # The ball comes: the gate opens.
         s.scenes["a"].place(*TEE_BALL["a"])
         s.scenes["b"].place(*TEE_BALL["b"])
         events.wait(out.TeeEvent, pred=lambda e: e.gate == "open", timeout=10)
-        assert not events.of(out.FaultRaised)
+        assert not tee_problems(events)
     finally:
         app.command(cmd.Stop())
         time.sleep(0.3)

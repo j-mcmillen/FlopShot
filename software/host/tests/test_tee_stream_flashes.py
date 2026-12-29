@@ -10,11 +10,10 @@ from typing import Any
 
 import numpy as np
 import pytest
-from core_rig import S
+from core_rig import S, tee_problems
 from test_tee_core import PERIOD_US, H, TeeRig, W
 
 from flopshot.cameras.interface import Frame
-from flopshot.core import outputs as out
 from flopshot.core.tee import FLASH_NOT_SEEN, NO_WATCH_FRAMES
 from flopshot.core.tee_light import WATCH_LIGHT_MIN, lit_frame
 from flopshot.link.protocol import dumps_record
@@ -175,7 +174,7 @@ def test_the_gate_opens_for_a_still_ball(tmp_path: Path, real: bool) -> None:
     assert t.present() and t.core.tee.gate == "open"
     event = [e for e in t.tee_events() if e.lit][-1]
     assert event.watch and event.flash_ok is True and event.status is not None
-    assert not t.rig.of(out.FaultRaised)
+    assert not tee_problems(t.rig)
     # Not each frame goes to the detector, and the lit frames have the light.
     if not real:
         lit = [c for c in t.w.feeds("a") if c[3] is True]
@@ -195,7 +194,7 @@ def test_no_ball_opens_no_gate_and_the_status_stays_fresh(tmp_path: Path) -> Non
             assert status is not None
             states.add(status.state)
     assert states == {"no_ball"} and not t.present()
-    assert not t.rig.of(out.FaultRaised)
+    assert not tee_problems(t.rig)
 
 
 def test_the_gate_stays_open_without_watch_flashes(tmp_path: Path) -> None:
@@ -243,9 +242,9 @@ def test_no_light_stops_the_strobe(tmp_path: Path) -> None:
     t.dark = "ab"
     t.watch_on()
     t.run(3.5)
-    assert not t.rig.of(out.FaultRaised) and "stop" not in t.sent()[-1:]
+    assert not tee_problems(t.rig) and "stop" not in t.sent()[-1:]
     t.run(1.2)
-    assert any(FLASH_NOT_SEEN in f.text for f in t.rig.of(out.FaultRaised))
+    assert any(FLASH_NOT_SEEN in f.text for f in tee_problems(t.rig))
     assert t.sent()[-1] == "stop" and t.core.tee.flash_ok is False
 
 
@@ -256,7 +255,7 @@ def test_the_light_of_one_camera_is_sufficient(tmp_path: Path) -> None:
     t.scene.remove()
     t.watch_on()
     t.run(6.0)
-    assert not t.rig.of(out.FaultRaised) and t.core.tee.flash_ok is True
+    assert not tee_problems(t.rig) and t.core.tee.flash_ok is True
 
 
 def test_the_light_that_ends_stops_the_strobe(tmp_path: Path) -> None:
@@ -264,21 +263,23 @@ def test_the_light_that_ends_stops_the_strobe(tmp_path: Path) -> None:
     t.scene.remove()
     t.watch_on()
     t.run(5.0)
-    assert t.core.tee.flash_ok is True and not t.rig.of(out.FaultRaised)
+    assert t.core.tee.flash_ok is True and not tee_problems(t.rig)
     t.dark = "ab"
     t.run(2.5)
-    assert any(FLASH_NOT_SEEN in f.text for f in t.rig.of(out.FaultRaised))
+    assert any(FLASH_NOT_SEEN in f.text for f in tee_problems(t.rig))
+    assert t.sent()[-1] == "stop"
 
 
-def test_a_camera_without_frames_is_a_fault(tmp_path: Path) -> None:
+def test_a_camera_without_frames_stops_the_strobe(tmp_path: Path) -> None:
     t = StreamRig(tmp_path)
     t.scene.remove()
     t.watch_on()
     t.run(3.0)
     t.cameras = "a"
     t.run(2.5)
-    texts = [f.text for f in t.rig.of(out.FaultRaised)]
+    texts = [f.text for f in tee_problems(t.rig)]
     assert any(f"{NO_WATCH_FRAMES} (camera B)" in x for x in texts), texts
+    assert t.sent()[-1] == "stop"
 
 
 # ====================================================================== after a shot

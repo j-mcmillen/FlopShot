@@ -21,6 +21,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+from core_rig import tee_problems
 from core_set import read_png
 from integration_rig import Events, start_app, usual_switch_interval  # noqa: F401
 from test_calibration_calframes import SYNC, SYNC_BACK
@@ -230,7 +231,7 @@ def test_the_session_records_its_aim_its_level_and_its_distance(start: Start) ->
     rig.app.command(cmd.SetSessionCalibrationState(False))
     _wait(lambda: not cal.session_cal_active, what="the end of the state")
     assert events.of(out.CalibrationStatusEvent)[-1].status == "ok"
-    assert events.of(out.FaultRaised) == []
+    assert tee_problems(events) == []
     rig.end()
 
     assert rig.arm_lines() == ["ready 300", CALFRAMES]
@@ -302,7 +303,7 @@ def test_calibration_tee_watcher_and_shot_in_one_stream_session(start: Start) ->
     )[0]
     assert gone.labels.tee.gone == "gone", gone.labels.tee.gone_reason
     assert not gone.labels.false_trigger
-    assert events.of(out.FaultRaised) == []
+    assert tee_problems(events) == []
     results = {r["name"]: r for r in done.record.checks["results"]}
     assert results["flashes_in_exposure"]["pass"]
     assert done.record.controller_record["flash_us"] != []

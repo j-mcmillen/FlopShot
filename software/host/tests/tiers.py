@@ -201,7 +201,9 @@ READ_BY_TESTS = {
     # The tests of the radar bench compile the detectors of the folder and the C side of the tool
     # (``FIRMWARE`` of ``flopshot.radarbench.replay``).
     # ``test_firmware_contract.py`` compiles the host test of the firmware with these sources.
+    # ``test_core_blocked.py`` reads the text of a refused ``trig`` in ``shot.c``.
     "software/firmware/main/": (
+        "test_core_blocked.py",
         "test_firmware_contract.py",
         "test_link_ack_time.py",
         "test_link_health.py",
