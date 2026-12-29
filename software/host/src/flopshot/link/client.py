@@ -45,7 +45,7 @@ from flopshot.link.protocol import (
     format_request,
     parse_line,
 )
-from flopshot.link.transport import Transport, TransportError, WriteTimeout
+from flopshot.link.transport import FalseReads, Transport, TransportError, WriteTimeout
 
 # --- Time-outs (controller link section 7.1, "Longest time to the ack record") -----------
 #: The longest time of one record of the firmware while the port is busy (a slow dump):
@@ -277,6 +277,9 @@ class LinkDisconnected:
     #: port itself. False: each other cause (the port disappeared, release, refused, stop,
     #: a reconnect on request).
     no_answer: bool = False
+    #: The false read errors of the serial port at this moment (issue #545). None: a link that is
+    #: not a serial port.
+    false_reads: FalseReads | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -879,7 +882,8 @@ class LinkClient:
         self._fail_pending(f"the link closed: {reason}")
         if was and emit:
             name = self.transport.name
-            self._emit(LinkDisconnected(self.clock.now_ns(), name, reason, no_answer))
+            counts = self.transport.false_read_counts()
+            self._emit(LinkDisconnected(self.clock.now_ns(), name, reason, no_answer, counts))
 
     def _fail_pending(self, reason: str) -> None:
         with self._lock:

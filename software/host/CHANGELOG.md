@@ -65,6 +65,7 @@ Rules:
 - Link: a false read error of pyserial on Windows ("ReadFile failed" with the Windows error 0)
   is not a loss of the link. Before, the app disconnected the controller for 2 s during an
   armed session (issue #538).
+- When the link to the controller is lost, the log file and `events.jsonl` tell the cause: the error text of the serial port and the counts of the false read errors (#545).
 
 ## [0.1.0] - not released yet
 
