@@ -65,6 +65,7 @@ Rules:
 - Link: a false read error of pyserial on Windows ("ReadFile failed" with the Windows error 0)
   is not a loss of the link. Before, the app disconnected the controller for 2 s during an
   armed session (issue #538).
+- The missed-shot key M operates without an error while a session calibration is in use. Before, the record was on the disk, but the app showed an error, and the missed shot was not in the counts and not in the main window (#543).
 - In stream mode, a shot record has the flash times of each frame, also if the controller did not
   give the shutter times (the normal case). The analysis can then use the frames. If the flash
   times are not certain, the record and the analysis tell the reason. This is always so for a shot

@@ -468,6 +468,7 @@ class SimController:
         self.stop_shot_before_ack = stop_shot_before_ack
         self.output = output
         self._rng = random.Random(seed)
+        self._stepped_us = 0  # the time of the last complete step, see wait_stepped
         self._seed = self._rng.randrange(2**31)
         self.bank_mv = bank_mv
         self.ring_s = ring_s
@@ -1812,6 +1813,18 @@ class SimController:
             self._next_auto_us = now + int(self.shot_every_s * 1_000_000)
             self._trigger("radar", swing=True)
         self.radar.forget_before(sample_index(now) - self.ring_s * FS)
+        self._stepped_us = now
+
+    def wait_stepped(self, t_us: int, timeout_s: float = 2.0) -> bool:
+        """Wait until the sequencer did all its work up to ``t_us`` (controller time): the hooks
+        then got each flash up to this time. NOT A FIRMWARE FUNCTION: the thread of the simulated
+        controller can be late, the real one is not. False: the time-out, or no thread runs."""
+        end = time.monotonic() + timeout_s
+        while self._stepped_us < t_us:
+            if self._stop.is_set() or not self._thread.is_alive() or time.monotonic() > end:
+                return False
+            time.sleep(self._tick_s)
+        return True
 
     # --- shot records --------------------------------------------------------------------------
 
