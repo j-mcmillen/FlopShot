@@ -137,6 +137,9 @@ def test_a_board_that_did_not_move_is_a_copy_also_with_fewer_corners(rig) -> Non
             fewer = Picture("x", {"a": part(a, np.arange(count)), "b": b})
             assert check_picture(fewer, [pic], DEFAULT_BOARD).duplicate_of == pic.name
             assert check_picture(pic, [fewer], DEFAULT_BOARD).duplicate_of == "x"
+            # The smaller count is the measure: also when this camera alone can tell it.
+            assert same_pose(fewer.detections, {"a": a}, 25.0)
+            assert same_pose({"a": a}, {"a": fewer.detections["a"]}, 25.0)
         for one in ({"a": a}, {"b": b}):  # the other camera does not find the board
             assert not check_picture(Picture("x", one), [pic], DEFAULT_BOARD).useful
     # The board moved in one camera: a new pose, also if the other camera sees no movement.

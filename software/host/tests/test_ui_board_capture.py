@@ -122,7 +122,10 @@ def test_the_display_of_the_cycle(rig: UiRig, win: CalibrationWindow) -> None:
     assert view.word.text() == "MOVE" and "GOOD" in view.pose.text()
     assert "Good poses: 3" in view.count.text() and "2 of 20" in view.count.text()
     assert "Movement not checked: 1." in view.count.text()
-    assert win.minimumSizeHint().width() <= 1000
+    # The long texts of this tab wrap, thus the window is not wider than the screen. (Only this tab:
+    # the other tabs show paths, and the test has no real font.)
+    assert view.count.wordWrap() and view.safety.wordWrap()
+    assert view.minimumSizeHint().width() <= 1000
     assert "tilt the board" in view.missing.text()
     assert view.panels["b"].text.text() == "board not found"
     assert not view.panels["a"].picture.pixmap().isNull()
