@@ -16,10 +16,11 @@ from stream_split import FlashPictures, split_record
 
 from flopshot.analysis import analyse_record, record_input
 from flopshot.analysis import frames as fr
-from flopshot.analysis.associate import _same_ball_range, associate
+from flopshot.analysis.associate import _rest_candidates, _same_ball_range, associate
 from flopshot.analysis.detect import ClassicDetector
 from flopshot.analysis.quality import FLAG_NAMES, NOT_EXPOSED_FLAG
 from flopshot.analysis.result import to_json
+from flopshot.analysis.settings import AnalysisSettings
 from flopshot.analysis.types import ClubObservation
 from flopshot.storage.model import AppInfo
 from flopshot.storage.reader import read_session, read_shot
@@ -160,6 +161,46 @@ def test_a_lost_flash_in_the_frame_of_the_ball_at_rest() -> None:
     assert (kind, wrong) == ("correct", []) and result.flashes_at_rest_range == (2, 2)
     _, _, both, _ = run(shot, a, a)  # the list of the flashes then does not have flash 1
     assert both.flashes_at_rest == 1
+
+
+@pytest.mark.parametrize("name", ["4+4", "3+4+1", "different", "missing-b"])
+def test_the_light_that_falls_along_the_path(name: str) -> None:
+    """Issue #562: the light of the last image is one fifth of the light of the first one. The
+    first moving image has more than 1.5 times the median, but it is not the ball at rest."""
+    shot = replace(SHOT, first_after_us=1500.0)  # no image overlaps the ball at rest
+    kind, wrong, result, lists = run(shot, *CASES[name], decline=0.115)
+    assert (kind, wrong) == ("correct", [])
+    for cam, own in lists.items():
+        exposed = {n for group in own.values() for n in group if n >= 2}
+        labels = {im.flash for im in result.moving[cam]}
+        assert exposed - {7} <= labels <= exposed  # camera B does not see the image of flash 7
+        assert result.at_rest[cam] is not None
+
+
+def _bright(levels: list[float], lists: bool, *, merged: int | None = None) -> list[bool]:
+    """``bright`` of each image: ``levels`` is their light, from the left to the right."""
+    balls = [
+        rig.observation("a", 200.0 + 150.0 * k, 400.0, 45.0, level, merged=k == merged)
+        for k, level in enumerate(levels)
+    ]
+    found = _rest_candidates(balls, None, AnalysisSettings(), lists)
+    # The candidates for the ball at rest are the same in the two modes.
+    assert [c for c, _ in found] == [
+        c for c, _ in _rest_candidates(balls, None, AnalysisSettings(), not lists)
+    ]
+    return [b for _, b in found]
+
+
+def test_the_first_moving_image_is_not_too_bright_in_stream_mode() -> None:
+    # The ball at rest with the light of 2 flashes, then 4 images with less and less light.
+    levels = [48.0, 24.0, 18.0, 12.0, 5.0]
+    assert _bright(levels, True) == [True, False, False, False, False]
+    assert _bright([48.0, 32.0, 17.0, 10.0], True) == [True, False, False, False]
+    # Without the ball at rest, the first moving image is the brightest one.
+    assert _bright([22.0, 20.0, 6.0], True) == [False, False, False]
+    # Trigger mode (and a camera without flash lists): the median, as before.
+    assert _bright([48.0, 32.0, 17.0, 10.0], False) == [True, True, False, False]
+    assert _bright([22.0, 20.0, 6.0], False) == [True, False, False]
 
 
 def still(shot: rig.Shot, radii: float, light: float = 0.8) -> dict[str, list[Any]]:
@@ -382,6 +423,18 @@ def test_a_ball_at_rest_alone_in_a_frame(driver: Any) -> None:
     (other,) = rest.other_frames
     assert other.brightness == pytest.approx(rest.brightness, rel=0.1)
     assert res.association.flashes_at_rest_range == (2, 2) and not res.association.ambiguous
+
+
+def test_two_positions_with_the_flash_lists_give_a_ball_speed(driver: Any) -> None:
+    """Issue #562: the cameras exposed only the flashes 0 to 3, and the ball moves at 2 and 3. The
+    2 images are in one frame of 2 flashes, thus the time between them is certain."""
+    inp, truth, detector, _, pictures = driver
+    groups = [(0, 1), (2, 3)]
+    record = split_record(inp.record, truth, {"a": groups, "b": groups}, pictures=pictures)
+    res = analyse_record(replace(inp, record=record), detector)
+    checks = res.fit.checks
+    assert res.fit.n_positions == 2 and "flash_lists" in checks.spacing_evidence
+    assert checks.spacing_ambiguous is False and "spacing" not in res.ambiguous_reasons
 
 
 @pytest.mark.parametrize("radii", [-2.0, 0.0])

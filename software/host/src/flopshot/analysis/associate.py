@@ -358,13 +358,23 @@ def _rest_candidates(
     step 10) is a candidate: the ball at rest and the first image after the impact can be one
     region. Its brightness is the mean of its circle, and an other image that overlaps it adds
     light to it: then its brightness does not exclude it from the lines (it can be a moving
-    image beside the ball at rest)."""
+    image beside the ball at rest).
+
+    In stream mode (``lists``: the camera has flash lists) the median is not the light of one
+    flash (issue #562): the pattern is long, the light of the strobe falls along the path (a grey
+    level of 24 near the tee and 5 at the edge of the view), and the first moving image can have
+    2 times the median. Thus there an image is ``bright`` only if it has the ratio to each other
+    image, also to the one with the most light. The first moving image is the nearest to the ball
+    at rest: if one of the two has the light of more flashes, it is the ball at rest."""
     out = []
     for k, b in enumerate(balls):
         others = [o.brightness for j, o in enumerate(balls) if j != k]
         bright = bool(others) and b.brightness >= settings.rest_brightness_ratio * float(
             np.median(others)
         )
+        candidate = bright
+        if bright and lists:
+            bright = b.brightness >= settings.rest_brightness_ratio * max(others)
         if bright and b.merged:
             bright = not any(
                 j != k and f == g and _touches(u, v)
@@ -374,7 +384,7 @@ def _rest_candidates(
             )
         saturated = b.saturated_fraction > settings.rest_saturated_fraction
         in_zone = zone is not None and math.hypot(b.x - zone.x, b.y - zone.y) <= zone.r
-        out.append((bright or saturated or in_zone or b.merged, bright))
+        out.append((candidate or saturated or in_zone or b.merged, bright))
     return out
 
 
