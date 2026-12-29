@@ -14,7 +14,7 @@ Facts that this step uses (measured on the real cameras, 29 December 2026, issue
    the power ``LIGHT_POWER``. With facts 1 and 2 the largest gradient is at approximately 0.87 of
    the radius, and the visible disc of a ball that is lit from one side moves toward the light by up
    to 10 px. The model below gives the radius that the distance from the two cameras gives, with an
-   error of 1.1 px (camera A) and 1.6 px (camera B) (standard deviation of 18 images each).
+   error of 1.5 px (camera A) and 2.0 px (camera B) (standard deviation, 34 images each).
 3. The light adds. Images that overlap are the sum of their light.
 
 Method:

@@ -177,6 +177,11 @@ Steps (all thresholds are first values):
    the observations of a frame without a club. In a frame without a long, thin, bright object it
    does not run (all the benchmark frames without a club).
 
+14. The dim ball images of a stream window (version 1.12.0, issue #562; ``dimball.py``,
+   ``with_dim_balls``). Only if ``DetectContext.stream_flashes`` is 1 or more: a frame of trigger
+   mode does not have this step. It adds observations and does not change those of the other steps,
+   except their ``merged``.
+
 ``FrameDetections.occluders``: the box of each region (not a piece of step 3a) that gives no
 ball, by the rule of the club head of detector 1.2.0 (2 ball images or more, ``occluder``). The
 associate step uses these boxes, not the club observations, as the explanation of a missing

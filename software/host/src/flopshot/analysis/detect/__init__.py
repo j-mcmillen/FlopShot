@@ -13,6 +13,8 @@ Modules (section 12.1):
     side light from the circle (section 7.3 step 6a). Public.
 ``classic``
     ``ClassicDetector``: the first detector (section 7.3), and ``edge_points`` (step 4).
+``dimball``
+    ``find_dim_balls``: the dim ball images of a stream window (section 7.3 step 14).
 
 The fixture solver (task V3-T4) uses ``find_regions``, ``edge_points``, ``fit_circle`` and
 ``refine_circle``.

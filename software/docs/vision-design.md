@@ -56,6 +56,7 @@ Each assumption has a number (A1, A2, ...). Section 15 lists them.
 | - | 27 December 2026 | Issue #514, without a new revision number: the club heads of a stream window from the comparison of its lit frames (section 8.6.1); analysis version 0.15.0. A record with one frame for each camera trigger gives the same result as before. |
 | - | 28 December 2026 | Issue #515, without a new revision number: the associate step uses the flash list of each frame of a stream window and accepts a flash that a camera did not expose (sections 6.3 and 8.2, "Flash lists of a stream window"); the flag `flash_not_exposed` (section 10.1); analysis version 0.15.0. A record with one frame for each camera trigger gives the same result as before. |
 | - | 29 December 2026 | Issue #533, without a new revision number: the flash times of a stream window without shutter edges (section 6.3); analysis version 0.16.0. The other records give the same result as before. |
+| - | 29 December 2026 | Issue #562, without a new revision number: detector 1.12.0, the dim ball images of a stream window (section 7.3, step 14, and the field `stream_flashes` in section 7.1); analysis version 0.17.0. A record with one frame for each camera trigger gives the same result as before. |
 
 Two reviewers examine this document.
 
@@ -446,6 +447,7 @@ class Detector(Protocol):
 | `ball_r_min_px`, `ball_r_max_px` | float | px | The range of the radius of a ball image (section 11.2) |
 | `tee_zone` | `Circle` or `None` | px | The tee zone of this camera, if known. A hint only. |
 | `camera_model` | `CameraModel` or `None` | - | The lens of this camera from the camera calibration (section 6.5), if known. Without a camera calibration that applies, the pipeline gives the default lens of section 11.4 (the radius range `ball_r_min_px` to `ball_r_max_px` then uses the focal length of the default lens). `None` (a caller that is not the pipeline): the nominal lens of section 6.5. The first detector uses it for the image of the ball (section 7.3, step 6a). |
+| `stream_flashes` | int | - | Only for a frame of a stream window: the number of all its flashes, the ball flashes and the club flashes, 1 or more. The first detector then also does step 14 of section 7.3. 0 (the default): a different frame, without step 14. |
 
 ### 7.2 Output types
 
@@ -796,6 +798,35 @@ The ball finder of the capture checks (`flopshot.core.ballfind`) uses the backgr
    Most changed circles are nearer to the truth; the new circles far from each true ball image are the round bright objects of `difficult-round`. A limit was measured and not used: search only the bright regions with pixels of the club that step 9 found (its heads and shafts). It changes few of these frames (28, 10, 39 and 25 become 27, 10, 34 and 25), because the object is then the club. With the club head it loses almost no image (741 → 741 moving images on the 128 shots, 931 → 927 on the 208), but the circles that the light of the club moved in the other regions stay: 85 → 81 and 119 → 116 shots with all three values inside the limits, and `measured` values outside the limits 1 → 3 and 0 → 2.
 
    **Limits.** A ball image in the light of several driver heads is not found: the frame is saturated there, or no part of the ball image is alone. With the first image after the impact in the contact phase and camera A behind the face plane (`club-cover`), a driver shot at 0.5 m has no more than two moving images, and it frequently still gives no value. A ball image on a uniform light of the club (the body of a driver) is also lost: the search permits only the background level of the frame. The numbers are from synthetic frames: a club head that reflects like a mirror, or a shaft that is not visible (then the step does not run), is not measured.
+
+14. The dim ball images of a stream window (added by version 1.12.0, issue #562; module `flopshot.analysis.detect.dimball`, `find_dim_balls`). **The cause.** In stream mode a moving ball has the light of one short flash (12 us in the shots below) in each image. The grey level of its image is 13 to 37 on a background of 0 to 2, and its outline has a gradient of 1.8 to 3.1 grey levels for each pixel. Step 2 (background + 40) does not see it: steps 1 to 13 find 0 of 74 images of a moving ball in 13 real shots. Lower limits in steps 2 to 6 are not sufficient: they find half of the images, with circles that are up to 25 % too small. **When:** after all other steps, only if `stream_flashes` of the context is 1 or more. The pipeline gives this number for a camera with a stream window (`frames.is_stream`), and 0 for each other record. Thus trigger mode does not run this step.
+
+   **Three facts of the real cameras** (13 shots of one room and one pair of cameras, 29 December 2026):
+   - The camera subtracts a black level of approximately 7 grey levels (`BLACK_DN`): a pixel of 0 can have light. Measured with the same ball at rest in the light of 1 flash and of 2 flashes, for the levels below approximately 45.
+   - The light of a real ball at 850 nm falls faster to the outline than Lambert light: approximately the cosine to the power 1.4 (`LIGHT_POWER`).
+   - Thus the largest gradient of a dim image is at approximately 0.87 × `r`, not at the outline, and the visible disc of a ball with light from the side moves toward the light by up to 10 px. A circle through the visible edge is too small and at a wrong place.
+
+   **Method:**
+   - *Start circles.* The edge pixels and the votes of step 13 (`clublight.edge_pixels`, `clublight.circle_candidates`) in the image at half size, with a smallest gradient of 0.6 grey levels for each pixel. A circle needs an arc of 0.2 and a contrast of 4 grey levels.
+   - *Fit.* For each start circle, the most votes first: a least-squares fit of the grey levels with the model of a lit sphere through the lens, with the three facts above. Each ball image has its centre, its radius, the direction of its light and its level. The images that touch the new image (also those of the other steps) are in the same fit, because their light adds. The last runs use only the pixels that agree with the model. Thus a club head beside the ball or in front of it does not move the circle.
+   - *Two ways.* The runs start with all the pixels. If less than 0.95 of the light of the disc then agrees, a second way starts with only the pixels that agree with the circle of the votes. The way that explains more light wins.
+   - *Gates* (`passes`): the radius is in the range of the context (with the part of its uncertainty), the level is 10 grey levels or more, the noise in the disc is 0.115 × the level or less (0.17 for a level of 20 or more), 0.4 of the light of the disc and 0.25 of the outline agree. The search stops when the frame has one ball image for each flash.
+
+   **The result** is a normal `BallObservation` (`refined` true). The later steps do not know which step made it. The observations of the other steps do not change, but their `merged` becomes true if a dim image touches them. A box of `occluders` inside a dim image is the ball itself, thus it is removed. **The uncertainty** is the sum of the squares of: the fit; the error of the model (0.02 × `r` for the centre, 0.035 × `r` for the radius); 0.2 × `r` × the hidden part of the disc; and a part for a large overlap with a different image.
+
+   **Measured on the 13 real shots** (the pictures are private and not in the repository; the list of the true images is a reading by eye and with votes, not a measurement):
+
+   | Quantity | Steps 1 to 13 | With step 14 |
+   | --- | --- | --- |
+   | Images of the moving ball found | 0 of 74 | 72 of 74 |
+   | Images that are not a ball | 0 | 0 in 102 frames |
+   | Distance of the centre to the list, median / largest | - | 3.3 px / 15.5 px |
+   | Distance between the rays of the two cameras, median / largest (34 pairs) | - | 0.6 mm / 5.1 mm |
+   | Error of the radius against the distance from the two cameras (standard deviation, A / B) | - | 1.5 px / 2.0 px (0.8 / 1.0 of the uncertainty) |
+
+   The list itself has an error of 2 to 10 px (the third fact), thus the last two rows are the better check of the circles. The two missed images are behind the club for the largest part. The constants were selected with the same 13 shots: a check with new shots is necessary.
+
+   **Limits.** One room, one pair of cameras, one type of ball and one flash width. A ball image below a level of 10 is not found. A ball image that the club or the edge of the frame hides for more than half is frequently not found, or it has a large uncertainty. The black level is a constant: a camera with a different black level needs a different value. The step needs approximately 0.2 s of processor time for a frame (2 to 4 lit frames for each camera).
 
 **The time of the detector by step (issue #323; synthetic frames).** Measured with `tests/bench_detect_profile.py` on a Linux computer with 4 processors and no other work (not the development PC). Before: commit 76a0284, the first 1.10.0 with step 13. After: the same detector, faster. 8 shots with a marked ball and the same 8 shots with a plain ball (the scene `placed-cover` of step 13, profile `measured`), thus 32 frames for each column; the smallest of 3 runs; the linear algebra library with its default number of threads (4). Mean time for a frame (ms), before → after:
 
@@ -2615,6 +2646,8 @@ The analysis uses the default lens of each camera, and the radius method of one 
             classic.py     the first detector (section 7.3), edge_points (step 4), the saturated core (step 11)
             club.py        find_clubs: the club head images (section 7.3.2, step 9 of section 7.3, task V6-T1)
             overlap.py     balls_in_chain: the fit of ball images that overlap (section 7.3, step 12, issue #100)
+            clublight.py   balls_in_club_light: the ball images in the light of the club head (section 7.3, step 13, issue #327)
+            dimball.py     find_dim_balls: the dim ball images of a stream window (section 7.3, step 14, issue #562)
             labels.py      the image label detector (section 7.4). Not made yet: issue #455, no task of the vision plan yet. The benchmark does not use it.
         frames.py          the frames of a stream window for the steps (section 6.3, issue #512)
         streamflash.py     the flash times of a stream window without shutter edges (section 6.3, issue #533)
