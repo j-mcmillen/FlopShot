@@ -133,6 +133,8 @@ class UiEvents(QObject):
     # proxy sent a SetTeeWatch (the windows show it, the main window remembers it).
     tee_event = Signal(object)
     tee_watch_sent = Signal(object)
+    # The closed ball gate blocked a trigger (issue #559): the TriggerBlocked of the core.
+    trigger_blocked = Signal(object)
     opengolfsim_status = Signal(object)
     # The firmware update (issue #195): the answer of the core to ReleaseController.
     controller_released = Signal(object)
@@ -180,6 +182,7 @@ SIGNAL_FOR_TYPE: dict[str, str] = {
     "AppStarted": "app_started",
     "AppEnded": "app_ended",
     "TeeEvent": "tee_event",
+    "TriggerBlocked": "trigger_blocked",
     "OpenGolfSimStatus": "opengolfsim_status",
     "ControllerReleased": "controller_released",
     "AnalysisWritten": "analysis_written",

@@ -1007,6 +1007,7 @@ Each object has `utc` (time) and `type` (text). The other fields depend on the t
 | `error` | An error. Fields: `source`, `text`. The source `"storage"` is the storage writer: a record or a file that it could not write, a problem in the data of a record (section 3), or a rename that Windows refused. |
 | `calibration` | The app completed a calibration record (section 6.5). Fields: `calibration_number`, `status`. The field `recovered` (`true`) as for `record`. |
 | `opengolfsim_send` | One attempt to send a shot to OpenGolfSim ended (issue #425). Fields: the table below. |
+| `trigger_blocked` | The controller blocked triggers because the ball gate was closed (issue #559). It is not certain that there was a hit. Fields: `since_utc`, `until_utc` (the triggers came between these times), `count`, `source` (`"manual"`, `"radar"`, `"mic"`, or `null`: radar or microphone, not known), `reason`, `reasons` (list of texts), `arm_state`. [Capture app design](capture-app-design.md), section 7.3, gives the meaning and the values. |
 
 The fields of `opengolfsim_send`. The app writes one event for each attempt, also for an attempt that sent nothing. [OpenGolfSim shot output](opengolfsim-output.md), section 12.1, tells when. The code that reads these events is `flopshot.output.sendlog`.
 
@@ -1300,6 +1301,7 @@ These limits use the unit that Windows Explorer shows as GB: 1 GB = 1024 x 1024 
 | 1 | 2026-12 | Watch flashes in stream mode (issue #527). No new field: `tee.lit` and `settings.tee_watch.lit` can be `true` with cameras in stream mode, and the controller setting `camera_sync` of a shot is `delay` there. No change of `format_version`. |
 | 1 | 2026-12 | The cause of a lost controller link (issue #545). New optional fields of the `controller` event `"disconnect"`: `reason`, `false_reads_in_sequence` and `false_reads_total` (section 6.2). No change of `format_version` (section 10). |
 | 2 | 2026-12 | Flash times without shutter edges (issue #533). New value `"flashes"` of `shutter.source` and new optional fields `shutter.phase_window_us` and `shutter.reason` of a stream window (section 5.7). No change of `format_version` (section 10): an old reader uses the flash lists of the frames as before. |
+| 1 | 2026-12 | Blocked triggers (issue #559). New event type `trigger_blocked` (section 6.2). A reader that does not know the type ignores the event. No change of `format_version` (section 10). |
 
 ## 12. Analysis result (`analysis.json`)
 

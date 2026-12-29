@@ -192,6 +192,9 @@ Record = ShotRecord | MissedRecord
 RecordConsumer = Callable[[Record], None]
 Listener = Callable[[out.CoreEvent], None]
 
+#: The settings that switch a detector on or off (issue #559: the source of a blocked trigger).
+DETECTOR_SETTINGS = frozenset({"radar_enable", "mic_enable"})
+
 RESTART_TEXT = (
     "The controller restarted. The strobe is not armed. It uses its default settings until "
     "the app sends the session settings again. Push R again."
@@ -1106,6 +1109,18 @@ class Core:
     def jsonl_settings(self, name: str, old: object, new: object) -> None:
         self._jsonl("settings", "controller", name, old, new)
 
+    def jsonl_trigger_blocked(self, event: out.TriggerBlocked) -> None:
+        fields = {
+            "since_utc": self.utc_text(event.since_ns),
+            "until_utc": self.utc_text(event.t_ns),
+            "count": event.count,
+            "source": event.source,
+            "reason": event.reason,
+            "reasons": list(event.reasons),
+            "arm_state": event.arm_state,
+        }
+        self._jsonl("trigger_blocked", fields)
+
     def tee_label_change(
         self,
         number: int,
@@ -1134,6 +1149,7 @@ class Core:
         dropped = self._link_jobs.drop_queued({"trig"})
         if dropped:
             log.info("stop: %d queued 'trig' not sent", len(dropped))
+            self.tee.on_trig_dropped(len(dropped))
 
     def _link_job(self, tag: str, command: str, **data: Any) -> None:
         link = self._link
@@ -1438,6 +1454,8 @@ class Core:
         elif tag == "restore":
             self._on_restore(done)
         elif tag in ("trig", "stop"):
+            if tag == "trig":
+                self.tee.on_trig_done(done)
             if done.error is not None:
                 self.warn("link", f"'{tag}' was not done: {done.error}")
             elif isinstance(done.result, Reply) and not done.result.ok:
@@ -1460,6 +1478,7 @@ class Core:
             self.warn("controller", f"'get' gave no settings: {reply.text}")
             return
         self.controller_settings = dict(settings)
+        self.tee.detectors_known(True)
         self.first_settings(settings)
         self.controls.check_exposures()
 
@@ -1589,6 +1608,7 @@ class Core:
             return
         result: RestoreResult = done.result
         self.controller_settings = result.after
+        self.tee.detectors_known(True)
         for name, old, new, ok, text in result.changes:
             if ok:
                 self._jsonl("settings", "controller", name, old, new)
@@ -2152,6 +2172,7 @@ class Core:
         elif isinstance(c, cmd.SetCurrent):
             self._set_current(c.field, c.value)
         elif isinstance(c, cmd.ManualTrigger):
+            self.tee.on_trig_sent()
             self._link_job("trig", "trig")
         elif isinstance(c, cmd.Stop | cmd.StopController):
             self.arm.stop("user")
@@ -2462,6 +2483,8 @@ class Core:
         if link is None:
             self.message("error", "link", f"setting {name} not changed: no link")
             return
+        if name in DETECTOR_SETTINGS:
+            self.tee.detector_change(True)
         self._link_jobs.submit(
             "settings_change",
             lambda: change_setting(link, name, text),
@@ -2479,12 +2502,20 @@ class Core:
             self.message("error", "controller", f"'get' gave no settings: {reply.text}")
             return
         self.controller_settings = dict(reply.ack.settings)
+        self.tee.detectors_known(True)
         self.first_settings(reply.ack.settings)
         self._emit_reply(reply, "", int(done.data.get("request", 0)))
         self.arm.publish()
         self.controls.check_exposures()
 
     def _on_setting_changed(self, done: JobDone) -> None:
+        self._take_setting_change(done)
+        if done.data.get("name") in DETECTOR_SETTINGS:
+            get = done.result.get_reply if isinstance(done.result, SettingChange) else None
+            self.tee.detectors_known(get is not None and get.ack.settings is not None)
+            self.tee.detector_change(False)
+
+    def _take_setting_change(self, done: JobDone) -> None:
         name = str(done.data.get("name"))
         if done.error is not None or not isinstance(done.result, SettingChange):
             self.message("error", "link", f"setting {name} not changed: {done.error}")
@@ -2588,6 +2619,7 @@ class Core:
             result = _after_restart(result)
         else:
             self.controller_settings = result.after
+            self.tee.detectors_known(result.known)
         for outcome in result.outcomes:
             old, new = result.before.get(outcome.name), result.after.get(outcome.name)
             if outcome.state == "set" and old != new and outcome.name not in self.app_settings:
@@ -2761,6 +2793,7 @@ class Core:
         self.board.restore_at_end()
         self._end_camera_sync()
         self._drop_link_jobs()
+        self.tee.on_session_end()
         # The open shots and the dump: complete them now with the data that arrived.
         self.assembly.close_all(CLOSED_SESSION_END, force=True)
         if self.dumps.active:
@@ -2931,6 +2964,7 @@ class Core:
         dropped = self._link_jobs.drop_queued()
         if dropped:
             log.info("session end: link jobs not sent: %s", ", ".join(dropped))
+            self.tee.on_trig_dropped(dropped.count("trig"))
 
     def _grace(self, seconds: float) -> None:
         """Handle the inputs that arrive in the next ``seconds`` (not a second session end)."""

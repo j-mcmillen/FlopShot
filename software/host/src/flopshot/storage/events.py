@@ -35,6 +35,7 @@ ERROR = "error"
 #: ``flopshot.output.sendstate`` (this package does not import ``flopshot.output``; a test
 #: compares the two).
 OPENGOLFSIM_SEND = "opengolfsim_send"
+TRIGGER_BLOCKED = "trigger_blocked"
 EVENT_TYPES = (
     SESSION_START,
     SESSION_END,
@@ -48,6 +49,7 @@ EVENT_TYPES = (
     CONTROLLER,
     ERROR,
     OPENGOLFSIM_SEND,
+    TRIGGER_BLOCKED,
 )
 
 
@@ -176,6 +178,10 @@ class EventLog:
         """One finished send attempt. ``fields``: ``SendEvent.fields()`` of
         ``flopshot.output.sendstate``."""
         return self.append(OPENGOLFSIM_SEND, utc, **fields)
+
+    def trigger_blocked(self, fields: Mapping[str, Any], utc: str | None = None) -> dict[str, Any]:
+        """The closed ball gate blocked triggers (issue #559)."""
+        return self.append(TRIGGER_BLOCKED, utc, **fields)
 
     def close(self) -> None:
         with self._lock:

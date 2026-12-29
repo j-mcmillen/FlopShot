@@ -461,6 +461,71 @@ class TeeEvent:
     gate_known: bool = True
 
 
+#: The source of a trigger (``TriggerBlocked.source``).
+TriggerSource = Literal["radar", "mic", "manual"]
+
+#: Why the ball gate was closed when it blocked a trigger (``TriggerBlocked.reason``):
+#:
+#: - ``calibration``: a session calibration or a camera calibration holds the gate closed. The
+#:   triggers can come from its flashes or from a person at the unit.
+#: - ``after_shot``: the check after the last shot was not complete.
+#: - ``watch_fault``: the health check of the tee watcher failed (``TeeEvent.flash_ok`` False).
+#: - ``gate_not_known``: the app did not know the gate (no answer, or the link was lost).
+#: - ``not_watched``: the tee watcher did not operate for this arm, or its detector was off.
+#: - ``no_status``: the tee watcher had no result of the running watch frames yet (they just
+#:   started, or the result of the arm command is not here yet).
+#: - ``no_frames``: the last result was old (the detector state "stale"): the frames stopped.
+#: - ``dark``, ``no_ball``, ``outside``, ``several``: the states of the detector (``TeeState``).
+#: - ``moving``: the ball moved, or it was not still for ``still_s`` yet.
+#: - ``just_placed``: the ball was in the zone and still, but the gate was not open yet.
+BlockReason = Literal[
+    "calibration",
+    "after_shot",
+    "watch_fault",
+    "gate_not_known",
+    "not_watched",
+    "no_status",
+    "no_frames",
+    "dark",
+    "no_ball",
+    "outside",
+    "several",
+    "moving",
+    "just_placed",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class TriggerBlocked:
+    """The controller blocked one or more triggers because the ball gate was closed (issue
+    #559; ``core/blocked.py`` tells the rules). It is not certain that there was a hit: the
+    radar also counts a practice swing or a person who moves, and the microphone other sounds.
+
+    ``since_ns``, ``t_ns``: the triggers came between these two app times (normally 1 s). The
+    controller does not tell the exact time without a dump. On a slow link (for example during a
+    dump), the triggers can be some seconds before ``since_ns``.
+    ``count``: the number of the triggers. The radar detector counts at most 4 each second.
+    ``source``: "manual": the manual trigger of the app, not a hit. "radar" or "mic": only if the
+    settings of the controller had the other detector off. None: radar or microphone; the
+    controller does not tell it.
+    ``reason``: why the gate was closed in that time. ``text``: the same in words.
+    ``status``: the newest detector status of the state that ``reason`` tells, or None if there
+    was no result yet.
+    ``arm_state``: ``ArmState.state`` of that time (normally "armed").
+    ``reasons``: all the reasons of that time, the oldest first (the state can change).
+    """
+
+    t_ns: int
+    since_ns: int
+    count: int
+    source: TriggerSource | None
+    reason: BlockReason
+    text: str
+    status: TeeStatus | None
+    arm_state: str
+    reasons: tuple[BlockReason, ...]
+
+
 @dataclass(frozen=True, slots=True)
 class OpenGolfSimStatus:
     """OpenGolfSim output state for the UI and headless runner (issues #59 and #61)."""
@@ -680,6 +745,7 @@ CoreEvent = (
     | SettingsApplied
     | SessionCountsEvent
     | TeeEvent
+    | TriggerBlocked
     | OpenGolfSimStatus
     | CalibrationStatusEvent
     | BoardCaptureEvent
