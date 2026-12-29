@@ -1,6 +1,6 @@
 # FlopShot hardware specifications
 
-Applies to: timing and strobe board, revision O (design of 17 December 2026) and revision N (ordered on 6 December 2026, in use since 27 December 2026). Where the two revisions are different, the text tells the revision.
+Applies to: timing and strobe board, revision O (design of 17 December 2026) and revision N (ordered on 6 December 2026, in use since 26 December 2026). Where the two revisions are different, the text tells the revision.
 
 ## 1. About this document
 

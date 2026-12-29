@@ -80,7 +80,7 @@ Rules:
 
 ## [0.1.0] - not released yet
 
-The first version. The owner operates the app with the timing and strobe board and recorded the first real shots with it in December 2026. The analysis did not give a ball speed or a club speed for a real shot yet (#516, #523). All accuracy numbers of the analysis come from synthetic images.
+The first version. The owner operates the app with the timing and strobe board and recorded the first real shots with it in December 2026. The analysis did not give a ball speed for a real shot yet (#523, #562). All accuracy numbers of the analysis come from synthetic images.
 
 ### Added
 

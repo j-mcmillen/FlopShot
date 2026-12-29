@@ -1,6 +1,6 @@
 # FlopShot hardware design
 
-Applies to: timing and strobe board, revision N (ordered on 6 December 2026, in use since 27 December 2026). Section 2.1 gives the differences of revision O (a design of 17 December 2026). For revision O, the procedures of section 9 and section 10 are in [the assembly guide for revision O](assembly-guide-rev-O.md).
+Applies to: timing and strobe board, revision N (ordered on 6 December 2026, in use since 26 December 2026). Section 2.1 gives the differences of revision O (a design of 17 December 2026). For revision O, the procedures of section 9 and section 10 are in [the assembly guide for revision O](assembly-guide-rev-O.md).
 
 ## 1. About this document
 
@@ -45,7 +45,7 @@ Revision O is a design (issue #313). No board of revision O exists. No person me
 
 ### 2.2 Revision N
 
-The owner has a board of revision N. It is in use with two cameras since 27 December 2026.
+The owner has a board of revision N. The first bring-up was on 26 December 2026 (issue #37). It is in use with two cameras since 27 December 2026.
 The owner ordered revision N from JLCPCB on 6 December 2026, with the Economic assembly service. Section 8.1 gives the risk of this service for the emitters.
 Ten independent reviewers examined revision M on 6 December 2026. The file `docs/design-review-rev-M.md` in the KiCad project folder gives the result.
 Revision N includes all the corrections of the design review but one: R2 and R3 stay at 68 ohm.
@@ -420,7 +420,7 @@ If a part is incorrect in the preview, do not pay. Tell the assembler, or change
 ## 9. Procedure: install the parts by hand
 
 Do the checks in section 9.1 and section 9.2 before you install parts and before you connect a power supply.
-The repository has no record of the results of these checks on a real board.
+The 5 V check of the emitters (section 9.2) was not done on the board of the owner. All twelve emitters of that board gave light on 26 December 2026 (issue #37). There is no record of the other checks.
 
 ### 9.1 Resistance checks
 
@@ -499,7 +499,7 @@ If you install the emitters by hand, obey these steps:
 
 **WARNING: THE EMITTERS GIVE INFRARED RADIATION THAT YOU CANNOT SEE. DO NOT LOOK AT THE EMITTERS WHEN THE BOARD HAS POWER. PUT A COVER ON THE EMITTERS DURING THESE PROCEDURES.**
 
-The repository has no complete record of these procedures on a real board. The board of the owner operates since 27 December 2026.
+The bring-up of the first board on 26 December 2026 did only a part of these procedures (issue #37). The first power came from the USB-C power supply, not from a laboratory power supply (section 10.1). **The check of the hardware limit of the flash time (section 10.3, steps 6 to 10) was not done: no measurement shows that the hardware stops a flash that is too long.**
 
 ### 10.1 First power from a laboratory power supply
 
@@ -558,7 +558,7 @@ The value from the bank voltage is an estimate. The capacitors have a tolerance 
 
 ## 11. Items that are open
 
-The owner ordered the board on 6 December 2026 (JLCPCB, Economic assembly service). The board is in use since 27 December 2026.
+The owner ordered the board on 6 December 2026 (JLCPCB, Economic assembly service). The board is in use since 26 December 2026.
 
 The owner did these items before the order:
 
@@ -582,12 +582,12 @@ These items are complete (6 December 2026):
 - Three independent reviewers examined revision N. They found no fault that prevents an order. The report recommends a layout change at C20 and C103 and nine smaller changes. The owner decided to order revision N without these changes. The procedures in sections 6, 9 and 10 contain the precautions. The report keeps the list for a subsequent revision.
 - Ten independent reviewers examined revision M. Revision N includes the corrections, with one exception: R2 and R3 stay at 68 ohm.
 
-A board exists, but the repository has no record of a complete result for these items:
+A board exists since 26 December 2026. These items are open, or only a part is done (then the item tells it):
 
-- No person tested the polarity of a real emitter. Do the polarity check in section 9.2 before you apply power.
+- All twelve emitters of the first board gave light (issue #37), but no person did the check of section 9.2 on it. For a new board, do the polarity check in section 9.2 before you apply power.
 - The emitters of the first boards got a reflow temperature above their limit (section 8.1). Compare the brightness of the twelve emitters in section 9.2. Make sure that the result of section 10.4 is in its limits. Examine the tops of C3 and C4: a top that is not flat shows damage.
 - Compare the noise of the radar signal with the radio of the controller on and with the radio off. The present firmware does not start the radio, thus this is necessary only before a firmware uses it. The antenna of the controller is approximately 10 mm from the radar module.
-- The CH224A with a 56 kilohm resistor was not tested.
+- The CH224A with a 56 kilohm resistor gave the 15 V supply on the first board: the bank had 14.6 V to 14.8 V from the USB-C power supply (26 December 2026, issue #37). One power supply was examined.
 - The footprint of the CH224A has a centre pad of 2.1 mm x 3.3 mm. The package dimension sheet of WCH gives this dimension for the eSSOP10 package. No person compared the footprint with a real part. Examine the solder joint of the centre pad on the first board.
 - The eye safety result is a calculation. No person measured the radiation of the emitters.
 - The current in the strings at 2.4 A is an estimate. Section 10.4 gives an estimate of the flash current from the bank voltage. An accurate measurement at TP4 needs an oscilloscope.

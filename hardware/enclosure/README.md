@@ -8,7 +8,7 @@ It holds the timing and strobe board and the two cameras in a fixed position. Yo
 
 ## Status
 
-The board of revision N exists and is in use since 27 December 2026. No person recorded a measurement of its dimensions.
+The board of revision N exists and is in use since 26 December 2026. No person recorded a measurement of its dimensions.
 The owner printed the camera bar of revision 2 and installed the two cameras in it. A camera calibration measured the arrangement of these cameras on 12 December 2026 (section "Measured arrangement").
 Camera bar revision 3 and tower revision 2 (issue #282) are designed and checked by the script. No person printed them.
 In revision 3 the board is on the camera bar, upside down, with the emitters level with the cameras. The camera mounts are the same as in revision 2.

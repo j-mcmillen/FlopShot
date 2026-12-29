@@ -2,7 +2,7 @@
 
 KiCad project for the FlopShot golf launch monitor's timing and strobe board.
 
-**This folder now holds revision O, a design (issue #313).** Rev O is made for hand assembly by a beginner (stencil, solder paste, hot plate, soldering iron; no assembly service), on two copper layers, 150 x 100 mm (second layout: emitters at the top edge), with four camera ports and two radar expansion ports; the radar circuit moved to daughterboards. **No rev O board exists and nobody has measured anything on it.** **Revision N is the revision that the owner has** (ordered from JLCPCB on 6 December 2026, in use since 27 December 2026) and the firmware targets it: its project is in `archive/rev-N/` and its order files stay in `fab/rev-N/`. The section "The board (rev O)" below is the rev O record; the sections after it are the record of the earlier revisions.
+**This folder now holds revision O, a design (issue #313).** Rev O is made for hand assembly by a beginner (stencil, solder paste, hot plate, soldering iron; no assembly service), on two copper layers, 150 x 100 mm (second layout: emitters at the top edge), with four camera ports and two radar expansion ports; the radar circuit moved to daughterboards. **No rev O board exists and nobody has measured anything on it.** **Revision N is the revision that the owner has** (ordered from JLCPCB on 6 December 2026, in use since 26 December 2026) and the firmware targets it: its project is in `archive/rev-N/` and its order files stay in `fab/rev-N/`. The section "The board (rev O)" below is the rev O record; the sections after it are the record of the earlier revisions.
 
 The controller is an ESP32-S3 development board (DevKitC-1 pin order) on two socket strips. The board takes its strobe power from a USB-C port with USB Power Delivery at 15 V and carries twelve JNJ 3838 emitters and a microphone trigger.
 
@@ -92,7 +92,7 @@ Rev O keeps every function below. Rev O changes only the parts of the flash limi
 ## What was not checked
 
 - KiCad's Electrical Rules Checker was run in KiCad 10 on rev A, before the emitter footprint was assigned. It gave seven library warnings and no electrical errors. The warnings say that symbols differ from, or are missing in, the KiCad 10 libraries, because the symbols embedded here come from the KiCad 7 library. Do not update U2, U3 or U5 from the library without checking that the pins stay on their wires.
-- Nothing has been simulated. A rev N board exists and operates since 27 December 2026; no rev O board exists. Component values are calculated, not measured.
+- Nothing has been simulated. A rev N board exists and operates since 26 December 2026; no rev O board exists. Component values are calculated, not measured.
 - The Electrical Rules Checker and the Design Rules Checker were run on rev K in KiCad 10.0.8 on 6 December 2026, on the owner's computer.
   - **Design rules (board):** no issues.
   - **Electrical rules (schematic):** one error and 24 warnings.
