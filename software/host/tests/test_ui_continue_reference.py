@@ -70,7 +70,7 @@ def make(tmp_path: Path, sim_setup: SimSetup) -> Iterator[Make]:
 
 def ready(ui: EndToEnd) -> None:
     ui.wait(lambda: ui.proxy.running, what="the session runs")
-    ui.wait(lambda: len(ui.window.status_row.cameras) == 2, what="the cameras")
+    ui.wait(lambda: len(ui.window.top_bar.cameras) == 2, what="the cameras")
     ui.wait(lambda: ui.arm is not None and ui.arm.state == "idle", what="the stop is confirmed")
     ui.folder = Path(ui.proxy.session.folder)
 

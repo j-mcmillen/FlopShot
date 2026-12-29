@@ -1,4 +1,4 @@
-"""The tee indicator of the status row (design 10.1; issues #53 and #54).
+"""The tee indicator of the top bar (design 10.1; issues #53 and #54).
 
 The indicator shows the last ``TeeEvent`` of the core: where the ball is, and when the ball
 gate of the controller is open ("TEE READY": a trigger can start a shot now). Its second line
@@ -187,12 +187,14 @@ class TeeBadge(QLabel):
     tooltip gives all of it). The text is never cut.
     """
 
-    #: Three lines of 14 pt are not higher than the two lines of 20 pt of the arm badge.
     LINES = 3
     POINT_SIZE = 14
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(
+        self, parent: QWidget | None = None, *, point_size: int = POINT_SIZE, lines: int = LINES
+    ) -> None:
         super().__init__(parent)
+        self.POINT_SIZE, self.LINES = point_size, lines
         style.set_font(self, self.POINT_SIZE, bold=True)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setTextFormat(Qt.TextFormat.PlainText)
@@ -203,7 +205,7 @@ class TeeBadge(QLabel):
 
     def show_indicator(self, view: TeeIndicator) -> None:
         if view == self.indicator:
-            return  # the status row calls this at each tick of the countdown
+            return  # the top bar calls this at each tick of the countdown
         self.indicator = view
         self.state_text, self.hint_text, self.detail = view.text, view.hint, view.detail
         self.setStyleSheet(style.badge_css(view.colour))

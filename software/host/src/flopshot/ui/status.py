@@ -1,9 +1,5 @@
-"""The status row and the session row of the main window (design 10.1, issue #32).
-
-The status row: the controller (with the firmware version), camera A, camera B (with the
-mode), the free disk space, the calibration, the link to OpenGolfSim (issue #425), the tee
-indicator (ui/tee_status.py) and the arm state with a countdown. Each connection has a button
-to connect again (``Reconnect``).
+"""The texts of the arm state and of the connections, and the session row of the main window
+(design 10.1, issue #32). The top bar (ui/top_bar.py) shows the texts.
 
 The arm indicator never says "NOT ARMED" when the strobe can be armed (design 10.1):
 
@@ -24,10 +20,7 @@ start failure (``LinkStatus.failed``, issue #429).
 The session row: the session name and the counts of critical path stage 3
 (``SessionCountsEvent``): the ball images in a row (target 100), the first-trigger complete
 sets in the last 100 attempts (target 95 of 100), the false triggers, the attempts and the
-missed shots. It also gives the time that remains for automatic extensions and the reason
-why the app cannot arm.
-
-The countdowns use the app clock: ``tick(now_ns)`` updates them.
+missed shots. It also gives the reason why the app cannot arm.
 """
 
 from __future__ import annotations
@@ -35,12 +28,12 @@ from __future__ import annotations
 import functools
 import itertools
 import time
-from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, cast, get_args
+from typing import Any, get_args
 
-from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtWidgets import QFrame, QGridLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QFont, QFontMetrics, QResizeEvent
+from PySide6.QtWidgets import QFrame, QLabel, QWidget
 
 from flopshot.core.health import failed_text
 from flopshot.core.outputs import ArmState, ArmStateName
@@ -48,8 +41,7 @@ from flopshot.core.referencing import OUTPUT_OFF_TEXT
 from flopshot.output.sendstate import LinkState
 from flopshot.ui import style
 from flopshot.ui.bridge import ARM_END_GRACE_S
-from flopshot.ui.fit import ElidedButton, ElidedLabel, PriorityRow, two_line_width
-from flopshot.ui.tee_status import TeeBadge, tee_indicator
+from flopshot.ui.fit import ElidedLabel, PriorityRow, two_line_width
 
 #: Critical path stage 3 (docs/critical-path.md): 100 ball images in a row, and 95 of 100
 #: attempts with a complete set from the first trigger.
@@ -469,7 +461,7 @@ def opengolfsim_text(
 # ---------------------------------------------------------------- widgets
 
 
-def _badge(point_size: int = 14, *, elide: bool = True) -> QLabel:
+def badge(point_size: int = 14, *, elide: bool = True) -> QLabel:
     """A coloured badge. A narrow window shows the start of the text of a badge that can
     elide (the tooltip gives all of it)."""
     label = ElidedLabel() if elide else QLabel()
@@ -479,231 +471,78 @@ def _badge(point_size: int = 14, *, elide: bool = True) -> QLabel:
     return label
 
 
+def _lines_height(fm: QFontMetrics, lines: int) -> int:
+    """The height of the lines as ``QLabel`` measures it (it can be more than the sum of
+    ``lineSpacing``, which is rounded)."""
+    return fm.size(0, "\n".join("X" * lines)).height()
+
+
 class ArmBadge(QLabel):
     """The arm indicator. It can wrap its text to two lines, but it never cuts it: its
-    minimum size shows each text of ``arm_text_samples`` in two lines."""
+    minimum size shows each text of ``arm_text_samples`` in two lines with the smallest
+    letters. With more space, the letters are larger, up to ``set_target_px``."""
+
+    MIN_PX = 14
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        style.set_font(self, 20, bold=True)
+        self.target_px = self.MIN_PX
+        self.setFont(self._font(self.MIN_PX))
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setTextFormat(Qt.TextFormat.PlainText)
         self.setWordWrap(True)
 
+    def _font(self, pixels: int) -> QFont:
+        font = QFont(self.font())
+        font.setPixelSize(pixels)
+        font.setBold(True)
+        return font
+
+    def set_target_px(self, pixels: int) -> None:
+        """The size of the letters when the badge has the space for it."""
+        self.target_px = max(pixels, self.MIN_PX)
+        self.fit()
+
+    def fit(self) -> None:
+        """The largest letters that show all of the text in two lines or fewer."""
+        self.ensurePolished()  # the padding of the style sheet counts
+        room = self.contentsRect()
+        for pixels in range(self.target_px, self.MIN_PX - 1, -1):
+            font = self._font(pixels)
+            fm = QFontMetrics(font)
+            text = self.text()
+            lines = 1 if fm.horizontalAdvance(f"{text} ") <= room.width() else 2
+            wide = lines == 2 and two_line_width(fm, text) > room.width()
+            high = _lines_height(fm, lines) > room.height()
+            if not (wide or high) or pixels == self.MIN_PX:
+                if font != self.font():
+                    self.setFont(font)
+                return
+
+    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 (Qt name)
+        super().resizeEvent(event)
+        self.fit()
+
     def minimumSizeHint(self) -> QSize:  # noqa: N802 (Qt name)
-        fm = self.fontMetrics()
+        self.ensurePolished()
+        fm = QFontMetrics(self._font(self.MIN_PX))
         contents = self.contentsRect()
         width = max(two_line_width(fm, text) for text in arm_text_samples())
         width += self.width() - contents.width() + 2 * self.margin()
-        height = 2 * fm.lineSpacing() + self.height() - contents.height() + 2 * self.margin()
+        height = _lines_height(fm, 2) + self.height() - contents.height() + 2 * self.margin()
         return QSize(width, height)
 
     def sizeHint(self) -> QSize:  # noqa: N802 (Qt name)
-        # Not wider: the other badges get the free width first (they can elide, this one
-        # cannot).
         return self.minimumSizeHint()
 
+    def hasHeightForWidth(self) -> bool:  # noqa: N802 (Qt name)
+        return False  # the letters follow the height, not the height the letters
 
-def _set_badge(label: QLabel, text: str, colour: str, tooltip: str = "") -> None:
+
+def set_badge(label: QLabel, text: str, colour: str, tooltip: str = "") -> None:
     label.setText(text)
     label.setStyleSheet(style.badge_css(colour))
     label.setToolTip(tooltip)
-
-
-class StatusRow(QFrame):
-    """Controller, cameras, free disk space, tee, arm state; reconnect buttons. (The session
-    row gives the time for automatic extensions.)"""
-
-    reconnect = Signal(str)  # "controller", "a" or "b"
-    calibration_clicked = Signal()
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.link_status: Any | None = None
-        self.cameras: dict[str, Any | None] = {"a": None, "b": None}
-        self.arm: Any | None = None
-        self.maybe_armed_until_s: float | None = None
-        self.tee: Any | None = None
-        self.disk: Any | None = None
-        self.cal_status: Any | None = None
-        self.opengolfsim: Any | None = None
-        self.opengolfsim_error: str | None = None
-        #: The session is in capture mode: the output stays off (issue #140).
-        self.capture_mode = False
-        #: The core message of an arm request that did not arm, after the last ``ArmState``
-        #: (review note N13), or "".
-        self.arm_not_sent = ""
-        self.wall_clock: Callable[[], float] = time.time
-        self._now_ns = 0
-        # Two lines: each connection with its button below it, then the tee badge and the arm
-        # badge (both two lines high, so that the long texts can wrap). The free disk space
-        # is in the free column between the connections and the tee badge: a badge that
-        # elides to its number of GB or TB. A column of its own (and the automatic extensions,
-        # which are in the session row) made the window too wide for a 1366 x 768 screen on
-        # the Windows runner of CI (no fonts: each character is 1 em wide, a space too). In
-        # the session row, the disk badge cut the session name and the counts (review F3).
-        layout = QGridLayout(self)
-        layout.setContentsMargins(4, 2, 4, 2)
-        layout.setHorizontalSpacing(6)
-        layout.setVerticalSpacing(2)
-        self.controller_label = _badge()
-        self.camera_labels = {"a": _badge(), "b": _badge()}
-        self.tee_label = TeeBadge()
-        self.arm_label = ArmBadge()
-        self.disk_label = cast(ElidedLabel, _badge(12))
-        self.cal_button = ElidedButton("Calibration", min_text="Cal")
-        self.cal_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.cal_button.clicked.connect(self.calibration_clicked.emit)
-        self.opengolfsim_label = cast(ElidedLabel, _badge(9))
-        self.reconnect_buttons: dict[str, ElidedButton] = {}
-        for column, (target, label) in enumerate(
-            (
-                ("controller", self.controller_label),
-                ("a", self.camera_labels["a"]),
-                ("b", self.camera_labels["b"]),
-            )
-        ):
-            layout.addWidget(label, 0, column)
-            button = ElidedButton("Connect")
-            button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            what = "the controller" if target == "controller" else f"camera {target.upper()}"
-            button.setToolTip(f"Connect {what} again now")
-            button.clicked.connect(lambda _=False, t=target: self.reconnect.emit(t))
-            self.reconnect_buttons[target] = button
-            layout.addWidget(button, 1, column)
-        layout.setColumnStretch(3, 1)  # the free space is between the connections and the arm
-        # Three small lines in the height of the tee badge: the OpenGolfSim badge (issue #425)
-        # costs no height (on a 1366 x 768 screen the window has 2 px of free height with the
-        # style of the app) and almost no width.
-        free = QVBoxLayout()
-        free.setSpacing(2)
-        for widget in (self.disk_label, self.cal_button, self.opengolfsim_label):
-            free.addWidget(widget, 0, Qt.AlignmentFlag.AlignLeft)
-        layout.addLayout(free, 0, 3, 2, 1)
-        layout.addWidget(self.tee_label, 0, 4, 2, 1)
-        layout.addWidget(self.arm_label, 0, 5, 2, 1)
-        self.refresh()
-
-    def set_link(self, status: Any) -> None:
-        self.link_status = status
-        self.refresh()
-
-    def set_camera(self, status: Any) -> None:
-        if status.camera in self.cameras:
-            self.cameras[status.camera] = status
-        self.refresh()
-
-    def set_arm(self, arm: Any, maybe_armed_until_s: float | None = None) -> None:
-        """The arm state of the session. ``maybe_armed_until_s``: the arm of the last session
-        that can still be on (``AppProxy.maybe_armed_until_s``), until the controller confirms
-        the stop of the session start."""
-        self.arm = arm
-        self.maybe_armed_until_s = maybe_armed_until_s
-        self.arm_not_sent = ""  # a new arm state: the core text is current again
-        self.refresh()
-
-    def set_arm_not_sent(self, text: str) -> None:
-        """The core message of an arm request that did not arm (``is_arm_not_sent``). It
-        stays until the next ``ArmState`` or the next Ready of the user."""
-        self.arm_not_sent = text
-        self._refresh_arm()
-
-    def set_disk(self, status: Any) -> None:
-        """The last ``DiskStatusEvent`` of the core."""
-        self.disk = status
-        self._refresh_disk()
-
-    def set_tee(self, event: Any) -> None:
-        """The last ``TeeEvent`` of the core (tee watcher, issues #53 and #54)."""
-        self.tee = event
-        self._refresh_arm()
-
-    def set_calibration(self, event: Any) -> None:
-        """Update the calibration and movement indicator."""
-        self.cal_status = event
-        self._refresh_cal()
-
-    def set_opengolfsim(self, status: Any | None, last_error: str | None = None) -> None:
-        """The last ``OpenGolfSimStatus`` of the core (issue #425), and the last error that the
-        OpenGolfSim tab shows. ``status`` None: OFF."""
-        self.opengolfsim = status
-        self.opengolfsim_error = last_error
-        self._refresh_opengolfsim()
-
-    def set_capture_mode(self, on: bool) -> None:
-        """In capture mode the tooltip of the OpenGolfSim badge tells why the output is off."""
-        self.capture_mode = on
-        self._refresh_opengolfsim()
-
-    def clear(self, maybe_armed_until_s: float | None = None) -> None:
-        """No session. ``maybe_armed_until_s``: the arm of the last session that can still
-        be on (``AppProxy.maybe_armed_until_s``)."""
-        self.link_status, self.arm, self.tee, self.disk, self.cal_status = (
-            None,
-            None,
-            None,
-            None,
-            None,
-        )
-        self.opengolfsim = None
-        self.arm_not_sent = ""
-        self.maybe_armed_until_s = maybe_armed_until_s
-        self.cameras = {"a": None, "b": None}
-        self.refresh()
-
-    def tick(self, now_ns: int) -> None:
-        self._now_ns = now_ns
-        self._refresh_arm()
-
-    def refresh(self) -> None:
-        link = self.link_status
-        text, colour = link_text(link)
-        _set_badge(self.controller_label, text, colour, link_tooltip(link))
-        for camera, label in self.camera_labels.items():
-            status = self.cameras[camera]
-            text, colour = camera_text(camera, status)
-            _set_badge(label, text, colour, "" if status is None else status.text)
-        self._refresh_disk()
-        self._refresh_cal()
-        self._refresh_opengolfsim()
-        self._refresh_arm()
-
-    def _refresh_cal(self) -> None:
-        text, colour, tip = calibration_text(self.cal_status)
-        self.cal_button.setText(text)
-        self.cal_button.setToolTip(tip)
-        self.cal_button.setStyleSheet(style.button_css(colour, padding=2))
-
-    def _refresh_opengolfsim(self) -> None:
-        # The status row reads the field itself: the scan of tests/test_core_safety.py permits
-        # ``.link`` only for the own objects of a widget.
-        link = LinkState.OFF if self.opengolfsim is None else self.opengolfsim.link
-        text, colour, tip = opengolfsim_text(link, self.opengolfsim, self.opengolfsim_error)
-        if self.capture_mode:
-            tip = tip.replace(OPENGOLFSIM_OFF_TIP, OPENGOLFSIM_CAPTURE_TIP)
-        self.opengolfsim_label.min_text = text  # the text is short: show all of it
-        _set_badge(self.opengolfsim_label, text, colour, tip)
-
-    def _refresh_disk(self) -> None:
-        text, colour = disk_text(self.disk)
-        # The minimum text first: setText updates the geometry.
-        self.disk_label.min_text = disk_min_text(self.disk)
-        _set_badge(self.disk_label, text, colour, "" if self.disk is None else self.disk.text)
-
-    def _refresh_arm(self) -> None:
-        link = self.link_status
-        connected = link is None or bool(link.connected)
-        view = arm_view(
-            self.arm,
-            self._now_ns,
-            connected,
-            wall_now_s=self.wall_clock(),
-            maybe_armed_until_s=self.maybe_armed_until_s,
-            not_sent=self.arm_not_sent,
-        )
-        _set_badge(self.arm_label, view.text, view.colour, view.detail)
-        # The tee indicator depends on the arm state too (the watch flashes while armed).
-        self.tee_label.show_indicator(tee_indicator(self.tee, can_be_armed(self.arm)))
 
 
 MODE_TEXTS = {"capture": "Capture mode", "opengolfsim": "OpenGolfSim mode"}
@@ -722,19 +561,20 @@ def reference_count_text(mode: str | None, count: Any | None) -> str:
 
 
 class SessionRow(QFrame):
-    """Session name, the counts of critical path stage 3 (``SessionCountsEvent``), the time
-    for automatic extensions and the reason why the app cannot arm."""
+    """Session name, the counts of critical path stage 3 (``SessionCountsEvent``) and the reason
+    why the app cannot arm, when the hit state does not show it."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.name = ""
         self.counts: Any | None = None
         self.arm: Any | None = None
-        self._now_ns = 0
+        #: The hit state shows the reason why the app cannot arm: the row does not repeat it.
+        self.reason_shown = False
         # One line (design 10.1). A narrow window shows the start of each text; the tooltip
-        # gives all of it. The width goes first to the counts and the time for automatic
-        # extensions, then to the session name, the mode and the reason why the app cannot arm
-        # (which also has the free width). Thus at 1366 px the counts are complete (review F3).
+        # gives all of it. The width goes first to the counts, then to the session name, the
+        # mode and the reason why the app cannot arm (which also has the free width). Thus at
+        # 1366 px the counts are complete (review F3).
         layout = PriorityRow(self)
         layout.setContentsMargins(6, 2, 6, 2)
         layout.setSpacing(SESSION_ROW_GAP_PX)
@@ -743,7 +583,6 @@ class SessionRow(QFrame):
         self.first_trigger_label = ElidedLabel()
         self.false_label = ElidedLabel()
         self.attempts_label = ElidedLabel()
-        self.auto_label = ElidedLabel()
         #: The mode of the session, and in capture mode the records with reference data (design
         #: 10.3, issue #140).
         self.mode: str | None = None
@@ -752,9 +591,6 @@ class SessionRow(QFrame):
         self.reference_label = ElidedLabel()
         self.reference_label.setToolTip(
             "Records of the session with reference data (values or 'no reading')"
-        )
-        self.auto_label.setToolTip(
-            "Time that remains for automatic extensions of the arm time after real shots"
         )
         self.reason_label = ElidedLabel(min_text="Cannot arm")
         self.reason_label.setStyleSheet(f"color: {style.WARNING};")
@@ -775,7 +611,6 @@ class SessionRow(QFrame):
             self.first_trigger_label,
             self.false_label,
             self.attempts_label,
-            self.auto_label,
         ):
             style.set_font(label, 12, bold=label is self.name_label)
             priority = {self.name_label: 1, self.mode_label: 2}.get(label, 0)
@@ -795,6 +630,12 @@ class SessionRow(QFrame):
         self.arm = arm
         self.refresh()
 
+    def set_reason_shown(self, shown: bool) -> None:
+        """``shown``: the hit state shows all of the reason why the app cannot arm."""
+        if shown != self.reason_shown:
+            self.reason_shown = shown
+            self.refresh()
+
     def set_mode(self, mode: str | None) -> None:
         self.mode = mode
         self.refresh()
@@ -808,10 +649,6 @@ class SessionRow(QFrame):
         self.name, self.counts, self.arm = "", None, None
         self.mode, self.reference_count = None, None
         self.refresh()
-
-    def tick(self, now_ns: int) -> None:
-        self._now_ns = now_ns
-        self.auto_label.setText(f"auto {auto_text(self.arm, now_ns)}")
 
     def refresh(self) -> None:
         name = f"Session: {self.name}" if self.name else "No session"
@@ -830,5 +667,4 @@ class SessionRow(QFrame):
         self.first_trigger_label.setText(first)
         self.false_label.setText(false)
         self.attempts_label.setText(attempts)
-        self.auto_label.setText(f"auto {auto_text(self.arm, self._now_ns)}")
-        self.reason_label.setText(cannot_arm_text(self.arm))
+        self.reason_label.setText("" if self.reason_shown else cannot_arm_text(self.arm))
