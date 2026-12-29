@@ -360,7 +360,7 @@ def test_the_app_refuses_camera_sync_strobe(start: Start) -> None:
     rig.synced()
 
 
-@pytest.mark.parametrize("_n", range(12))
+@pytest.mark.parametrize("_n", range(24))
 def test_stop_ends_the_frames_and_the_next_arm_calibrates(start: Start, _n: int) -> None:
     rig = start()
     ctl = rig.ctl

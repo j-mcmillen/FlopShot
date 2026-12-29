@@ -170,6 +170,12 @@ threading.Thread(target=_spin, daemon=True).start()
 
 @pytest.fixture(autouse=True)
 def stall_report(request: pytest.FixtureRequest) -> Any:
+    # A/B of the switch interval: an odd number has the 5 ms of Python.
+    from flopshot.core import app as _app
+
+    n = getattr(getattr(request.node, "callspec", None), "params", {}).get("_n", 0)
+    _app.STREAM_SWITCH_S = 0.005 if n % 2 else 0.0005
+    print("SWITCH", n, _app.STREAM_SWITCH_S)
     for x in (pauses, late, lost, slow, collections_ms, stacks):
         x.clear()
     t = time.perf_counter()
@@ -177,7 +183,7 @@ def stall_report(request: pytest.FixtureRequest) -> Any:
     if late:
         q = sorted(late)
         r = {
-            "test": request.node.name,
+            "switch": _app.STREAM_SWITCH_S, "test": request.node.name,
             "s": round(time.perf_counter() - t, 1),
             "frames": len(q),
             "late_ms_50_99_max": [round(q[int(p * (len(q) - 1))], 1) for p in (0.5, 0.99, 1)],
