@@ -1158,6 +1158,7 @@ class Core:
             self.calibration.on_link_line(item.t_ns, item.line, rec)
         elif isinstance(rec, Cal | CalFrame):
             self.calibration.on_link_line(item.t_ns, item.line, rec)
+            self.board.on_cal(rec)
             self.calibration.on_cal(rec)
         elif isinstance(rec, Dump | DumpRadar | DumpDet | DumpEnd | DumpGated):
             self.dumps.on_line(self.boot_id, item.t_ns, item.line, rec)
@@ -2757,6 +2758,7 @@ class Core:
                     self.warn("link", "'ball present' did not end at the session end")
                 if self.link_ready:
                     self.arm.session_stop_done(self._session_stop())  # stop is the last command
+        self.board.restore_at_end()
         self._end_camera_sync()
         self._drop_link_jobs()
         # The open shots and the dump: complete them now with the data that arrived.

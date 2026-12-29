@@ -556,12 +556,13 @@ class BoardCaptureEvent:
     text: str
     #: The planned end of the phase (app clock), or None.
     phase_end_ns: int | None = None
-    #: The flash sequences, the good pictures, and those where the two cameras saw the board.
+    #: The poses (two bursts each), the good pictures, and those of them with the board in the two
+    #: cameras.
     poses: int = 0
     pictures: int = 0
     pairs: int = 0
     pairs_wanted: int = 0
-    #: The good pictures without a check of the movement of the board (only one lit frame).
+    #: The good pictures with a movement that is not known in one camera (only one burst).
     unchecked: int = 0
     #: What the pictures still need, the most important first (``Guidance.missing``).
     missing: tuple[str, ...] = ()

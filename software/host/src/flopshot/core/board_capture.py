@@ -3,17 +3,30 @@ strobe, with a timed guidance, and the optional focus step before them (issue #5
 software/docs/calibration.md section 5, capture-app-design.md section 10.2).
 
 **The pictures.** ``StartBoardCapture`` starts the cycle: "start" (the user goes to the unit), then
-for each pose "still" (hold the board still), "picture" (one flash sequence) and "move" (the result
-of the pose, and the time to move the board). No key is necessary for a pose. The flash sequence is
-``calframes 1``, and it goes through the same path as the calibration frames of a session
-calibration (``CalibrationManager.board_flash``): the same rules, the same selection of the lit
-stream frames. A pose starts ``POSE_MIN_S`` or more after the one before it, thus the cycle obeys
-the limit of the firmware (rule R14: 16 sequences in each 60 s). If sequences of before used a part
-of the limit, the firmware refuses, and the cycle waits ("wait").
+for each pose "still" (hold the board still), "picture" (two flash sequences, ``BURSTS``) and
+"move" (the result of the pose, and the time to move the board). No key is necessary for a
+pose. A sequence is a short burst (``flash_pictures``): the two cameras see the board at the same
+time (issue #541). The second one goes when the pictures of the first one are there, 0.3 s after
+it. Each one is ``calframes 1``, and it goes through the same path as the calibration frames of a
+session calibration (``CalibrationManager.board_flash``): the same rules, the same measure of the
+lit stream frames. The core gives all the lit frames of the window of a burst, and a frame with the
+light of a watch flash from the time before the pose (``_watch_frame``); ``flash_pictures`` finds
+the frame of the burst. A pose starts ``POSE_MIN_S`` or more after the one before it, thus the cycle
+obeys the limit of the firmware (rule R14: 16 sequences in each 60 s, thus 8 poses). If sequences
+of before used a part of the limit, the firmware refuses, and the cycle waits ("wait").
 
 The cycle never arms and never extends the arm time. When the strobe is not armed any more (Stop,
 a fault, the end of the arm time), it pauses and keeps the pictures; the user arms and continues
 (``StartBoardCapture`` with ``resume``).
+
+**The settings of the burst** (``BURST``). The app sets them when the cycle starts, and sets the
+values of the session (``Core.session_settings``) again when the cycle does not run any more: a
+pause, a stop, a fault, the calculation, the end. ``_settings_step`` does it in each tick, thus also
+after a lost link or a ``set`` that failed. Until the values of the session are back, a session
+calibration does not send its calibration frames (``restore_reason``). A restart of the controller
+clears the values, and the core sends those of the session. ``restore_at_end`` does it at the
+session end. The app does not change the width of the flashes. Each ``calframe`` record tells if the
+burst had these settings.
 
 ``FlashCapture`` (no threads) examines each pose in the job runner of the calibration. When its
 guidance says that the pictures are enough, or after ``EndBoardCapture``, the same runner does the
@@ -37,8 +50,12 @@ fixture and to the movement check.
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import re
+import threading
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -47,36 +64,51 @@ import numpy as np
 from flopshot.calibration.board import DEFAULT_BOARD, BoardSpec
 from flopshot.calibration.capture import PictureFolder, capture_info
 from flopshot.calibration.flash_pictures import (
+    BURST_COUNT,
+    BURST_PERIOD_US,
+    BURSTS,
     OTHER_LAYOUT,
     START_AGAIN,
+    Burst,
     FlashCapture,
     PoseResult,
 )
 from flopshot.calibration.folder import FolderSolve
 from flopshot.calibration.lens_focus import FocusMeter
 from flopshot.calibration.result import Optics
-from flopshot.cameras.interface import CAMERA_IDS, CameraId
+from flopshot.cameras.interface import CAMERA_IDS, CameraId, Frame
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core.calibration import BoardFlash
 from flopshot.core.jobs import JobDone
+from flopshot.core.stream import brightness, mean_level
+from flopshot.link.client import LinkError
+from flopshot.link.protocol import Cal, CalFrame
 
 if TYPE_CHECKING:
     from flopshot.core.core import Core
+    from flopshot.core.safety import SafeLink
 
 log = logging.getLogger(__name__)
 
 TAG_BOARD_POSE = "board_pose"
 TAG_BOARD_SOLVE = "board_solve"
 TAG_BOARD_FOCUS = "board_focus"
-BOARD_TAGS = frozenset({TAG_BOARD_POSE, TAG_BOARD_SOLVE, TAG_BOARD_FOCUS})
+TAG_BOARD_SETTINGS = "board_settings"
+BOARD_TAGS = frozenset({TAG_BOARD_POSE, TAG_BOARD_SOLVE, TAG_BOARD_FOCUS, TAG_BOARD_SETTINGS})
 
 #: The folder of the pictures in the calibration store: one folder for each calibration.
 PICTURES_DIR = "board-pictures"
 
 S_NS = 1_000_000_000
-#: The shortest time of one pose: 16 flash sequences in 60 s are one in 3.75 s.
-POSE_MIN_S = 4.0
+#: The controller settings of the burst.
+BURST = {"cal_flash_count": BURST_COUNT, "cal_flash_period_us": BURST_PERIOD_US}
+#: The starts of the flashes of a burst can have this error (us).
+BURST_TOLERANCE_US = 100
+#: The next try after the values of the session were not set again.
+RESTORE_RETRY_S = 5.0
+#: The shortest time of one pose: 16 flash sequences in 60 s are two in 7.5 s.
+POSE_MIN_S = 8.0
 POSE_MAX_S = 30.0
 #: "hold still" starts this time before the flash sequence.
 HOLD_S = 1.5
@@ -84,8 +116,13 @@ HOLD_S = 1.5
 MOVE_MIN_S = 1.5
 #: The wait after the firmware refused a sequence because of its limit.
 WAIT_S = 4.0
-#: This many flash sequences one after the other without a flash or a frame: pause.
+#: This many poses one after the other without the pictures of a burst: pause.
 FAILURES_MAX = 5
+#: The frames of the watch flashes for ``Burst.watch`` came in this time before the first burst of
+#: the pose. The user holds the board still for longer (``HOLD_S``), thus they show the same scene.
+WATCH_BEFORE_NS = S_NS // 2
+#: Such a frame is this much above the dark frames, or more (grey levels). One watch flash gave 6.
+WATCH_LIGHT_MIN = 1.0
 #: No light from a watch flash for this time: the focus step tells it.
 FOCUS_QUIET_NS = 2 * S_NS
 
@@ -110,12 +147,92 @@ NO_WATCH_LIGHT = (
     "its watch flashes on."
 )
 
+BURST_NOT_USED = (
+    "the controller did not use the settings of the burst for the flashes (another change of "
+    "cal_flash_count or cal_flash_period_us, or a lost command)."
+)
+#: The cycle started or ended during a job of the settings: the next job follows.
+CANCELLED = "cancelled"
+SETTINGS_STAY = (
+    "The controller possibly keeps the calibration flashes of the camera calibration "
+    f"(cal_flash_count {BURST_COUNT}, cal_flash_period_us {BURST_PERIOD_US}). A restart of the "
+    "controller sets the default values."
+)
+
+NOT_RESTORED = (
+    "The controller does not have the calibration flashes of the session again: the app sets them "
+    "after the camera calibration, and the controller did not confirm it yet. Try again after some "
+    "seconds. If this text stays, restart the controller."
+)
+
 #: The user can still be at the unit when the calculation starts and ends.
 STOP_TEXT = "Push Stop (Esc)."
 
 _CYCLE = frozenset({"start", "still", "picture", "move", "wait"})
 #: After the cycle: the ball gate stays closed until ``_release``.
 _AFTER = frozenset({"calculating", "done", "failed"})
+
+
+@dataclass(slots=True)
+class _SetResult:
+    """The result of ``_set_values``. ``error``: why not all the values were sent."""
+
+    before: dict[str, Any] = field(default_factory=dict)
+    after: dict[str, Any] = field(default_factory=dict)
+    error: str = ""
+
+
+def _watch_frame(frames: Sequence[Frame]) -> Frame | None:
+    """The brightest frame with the light of a watch flash (``frames``: from a time without another
+    flash, oldest first), or None. The brightest one: a larger light of the watch flash makes the
+    rule of the burst more strict."""
+    above, lit = brightness(range(len(frames)), [mean_level(f.payload) for f in frames])
+    if not lit.any():
+        return None
+    best = int(np.where(lit, above, 0.0).argmax())
+    return frames[best] if above[best] >= WATCH_LIGHT_MIN else None
+
+
+def _examine_pose(
+    capture: FlashCapture, bursts: Sequence[Burst], before: Mapping[CameraId, Sequence[Frame]]
+) -> tuple[FlashCapture, PoseResult]:
+    """The job of a pose. ``before``: the frames before its first burst."""
+    watch = {c: f for c, frames in before.items() if (f := _watch_frame(frames)) is not None}
+    return capture, capture.offer([dataclasses.replace(b, watch=watch) for b in bursts])
+
+
+def _set_values(
+    link: SafeLink,
+    wanted: Callable[[], dict[str, Any]],
+    cancel: Callable[[], bool],
+    lock: threading.Lock,
+) -> _SetResult:
+    """``get``, then ``set`` for each value that differs. Never raises ``LinkError``. ``cancel``
+    is examined before each ``set``, with ``lock``. The count goes before the period: in this
+    order, each step obeys the rule of the flash pattern (0.5 s at most) in the two directions."""
+    res = _SetResult()
+    try:
+        reply = link.request("get")
+        if not reply.ok or reply.ack.settings is None:
+            res.error = f"'get' gave no settings: {reply.text}"
+            return res
+        res.before = dict(reply.ack.settings)
+        res.after = dict(res.before)
+        for name, value in wanted().items():
+            if res.before.get(name) == value:
+                continue
+            with lock:
+                if cancel():
+                    res.error = CANCELLED
+                    return res
+                answer = link.request(f"set {name} {value}")
+            if not answer.ok:
+                res.error = f"the controller refused 'set {name} {value}': {answer.text}"
+                return res
+            res.after[name] = value
+    except LinkError as exc:
+        res.error = str(exc)
+    return res
 
 
 class BoardCaptureManager:
@@ -135,6 +252,21 @@ class BoardCaptureManager:
         self._poses = 0
         self._failures = 0
         self._flash_ns = 0
+        #: The bursts of the pose until now, if the next one must go, and the last record.
+        self._bursts: list[Burst] = []
+        self._before: dict[CameraId, list[Frame]] = {}
+        self._next_burst = False
+        self._calframe: CalFrame | None = None
+        #: The controller has the settings of the burst / possibly has them (they must go back).
+        self._burst_on = False
+        self._burst_left = False
+        self._burst_boot: int | None = None
+        self._settings_busy = False
+        #: Of the job on its way: the values of the burst, and the first change since the restore.
+        self._settings_for = (False, False)
+        self._settings_retry_ns = 0
+        self._settings_told = False
+        self._settings_lock = threading.Lock()
         self._checking = False
         self._last: PoseResult | None = None
         self._solved: FolderSolve | None = None
@@ -161,6 +293,13 @@ class BoardCaptureManager:
     def in_use(self) -> bool:
         """The focus step, the cycle or a pause."""
         return self.focus or self.phase in _CYCLE or self.phase == "paused"
+
+    @property
+    def restore_reason(self) -> str:
+        """Why the calibration frames of a session calibration must not go now (empty: they can):
+        the controller possibly has the settings of the burst."""
+        left = self._burst_left and self.core.boot_id == self._burst_boot
+        return NOT_RESTORED if left or self._settings_busy else ""
 
     def _arm_state(self) -> tuple[int, bool]:
         arm = self.core.arm
@@ -305,6 +444,12 @@ class BoardCaptureManager:
             note="pictures with the calibration flashes of the strobe",
             devices=devices,
         )
+        info["burst"] = {
+            "count": BURST_COUNT,
+            "period_us": BURST_PERIOD_US,
+            "width_us": (core.controller_settings or {}).get("cal_flash_width_us"),
+            "for_each_pose": BURSTS,
+        }
         stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
         base = core.calibration.calibration_root / PICTURES_DIR
         path, n = base / stamp, 1
@@ -376,6 +521,96 @@ class BoardCaptureManager:
         self.core.warn("calibration", text)
         self._set("paused", text)
 
+    # ------------------------------------------------------------------ the settings of the burst
+
+    def _session_values(self) -> dict[str, Any]:
+        """The values that go back (core thread and link job thread)."""
+        settings = self.core.session_settings or {}
+        return {n: settings[n] for n in BURST if n in settings}
+
+    def _settings_step(self, now: int) -> None:
+        """The settings of the burst while the cycle runs, else those of the session."""
+        core = self.core
+        if self._settings_busy:
+            return
+        if core.boot_id != self._burst_boot:
+            self._burst_on = self._burst_left = False  # a restart cleared the values
+        cycle = self.phase in _CYCLE
+        if not cycle:
+            self._burst_on = False
+        if cycle == self._burst_on and (cycle or not self._burst_left):
+            return
+        if (
+            core._link is None
+            or not core.link_ready
+            or (not cycle and now < self._settings_retry_ns)
+        ):
+            return
+        first = not self._burst_left
+        self._settings_busy = self._burst_left = True
+        self._burst_boot = core.boot_id
+        lock = self._settings_lock
+
+        def job(link: SafeLink) -> _SetResult:
+            if cycle:
+                return _set_values(link, lambda: dict(BURST), self._not_in_cycle, lock)
+            return _set_values(link, self._session_values, self._in_cycle, lock)
+
+        self._settings_for = (cycle, first)
+        core.submit_link_job(TAG_BOARD_SETTINGS, job)
+
+    def _in_cycle(self) -> bool:
+        return self.core.ending or self.phase in _CYCLE
+
+    def _not_in_cycle(self) -> bool:
+        return self.core.ending or self.phase not in _CYCLE
+
+    def _on_settings(self, done: JobDone) -> None:
+        self._settings_busy = False
+        burst, first = self._settings_for
+        core = self.core
+        self._burst_boot = core.boot_id  # also after a restart during the job: they go back
+        res = done.result if isinstance(done.result, _SetResult) else _SetResult()
+        error = res.error or ("" if done.error is None else str(done.error))
+        if first and res.before:
+            core.first_settings(res.before)
+        for name in BURST:
+            old, new = res.before.get(name), res.after.get(name)
+            if old != new:
+                core.jsonl_settings(name, old, new)
+                core.controller_values({name: new})
+        if burst:
+            self._burst_on = not error
+            if error and error != CANCELLED and self.phase in _CYCLE:
+                self._pause(f"the settings of the flashes were not set: {error}.")
+        elif not error:
+            self._burst_left = self._settings_told = False
+        elif not self._in_cycle():
+            self._settings_retry_ns = core.clock.now_ns() + round(RESTORE_RETRY_S * S_NS)
+            if not self._settings_told:
+                self._settings_told = True
+                core.warn("controller", f"{SETTINGS_STAY} The app tries again. Cause: {error}.")
+        if not core.ending:
+            self._settings_step(core.clock.now_ns())
+
+    def restore_at_end(self) -> None:
+        """The session end, after ``stop``: the values of the session go back. ``stop`` stays the
+        last command (as for ``camera_sync``, ``Core._end_camera_sync``)."""
+        core = self.core
+        if not self._burst_left or core.boot_id != self._burst_boot:
+            return
+        if core._link is None or not core.link_ready:
+            core.warn("controller", f"{SETTINGS_STAY} Cause: the controller is not connected.")
+            return
+        # A job on its way sends no ``set`` after this one: it examines ``core.ending``.
+        with self._settings_lock:
+            res = _set_values(core._link, self._session_values, lambda: False, threading.Lock())
+        if res.error:
+            core.warn("controller", f"{SETTINGS_STAY} Cause: {res.error}.")
+        else:
+            self._burst_left = False
+        core.arm.session_stop_done(core._session_stop())
+
     # ------------------------------------------------------------------ the cycle
 
     def poll(self) -> None:
@@ -384,13 +619,17 @@ class BoardCaptureManager:
         if self.core.ending:
             self.phase, self.focus = "off", False
             return
+        self._cycle_step(now)
+        self._settings_step(now)
+
+    def _cycle_step(self, now: int) -> None:
         if self.focus:
             self._poll_focus(now)
         if self.phase in _AFTER and not self._released:
             arm_no, armed = self._arm_state()
             if armed and (arm_no != self._arm_seen[0] or not self._arm_seen[1]):
                 self._release()  # a new arm of the user
-        if self.phase not in _CYCLE or self.phase == "picture":
+        if self.phase not in _CYCLE or (self.phase == "picture" and not self._next_burst):
             return  # the end of a flash sequence comes with ``_flashed``
         reason = self._blocked()
         if not reason and self._cameras != self._camera_state():
@@ -398,15 +637,44 @@ class BoardCaptureManager:
         if reason:
             self._pause(reason)
             return
+        if self.phase == "picture":
+            self._flash()
+            return
         if self._deadline_ns is None or now < self._deadline_ns or self._checking:
             return
         if self.phase == "still":
+            if not self._burst_on:
+                return  # the settings are on their way
             self._flash_ns = now
+            self._bursts, self._before = [], {}
             self._set("picture", "Hold the board still.")
-            if not self.core.calibration.board_flash(self._flashed):
-                self._pause("a session calibration is in progress.")
+            self._flash()
             return
         self._set("still", "Hold the board still.", HOLD_S)
+
+    def _flash(self) -> None:
+        """The next burst of the pose."""
+        self._next_burst, self._calframe = False, None
+        if not self.core.calibration.board_flash(self._flashed):
+            self._pause("a session calibration is in progress.")
+
+    def on_cal(self, rec: Cal | CalFrame) -> None:
+        """A ``cal`` or ``calframe`` record, before the calibration manager gets it."""
+        if self.phase == "picture" and isinstance(rec, CalFrame):
+            self._calframe = rec
+
+    def _burst_of(self, flash: BoardFlash) -> Burst | None:
+        """The burst with the times of its flashes. None: the flashes are not those of ``BURST``."""
+        rec, relation = self._calframe, self.core.relation(self.core.boot_id)
+        times = None
+        if rec is not None and rec.flash_us:
+            span = rec.flash_us[-1] - rec.flash_us[0]
+            wrong = abs(span - (BURST_COUNT - 1) * BURST_PERIOD_US) > BURST_TOLERANCE_US
+            if len(rec.flash_us) != BURST_COUNT or wrong:
+                return None
+            if relation is not None:
+                times = relation.to_app_ns(rec.flash_us[0]), relation.to_app_ns(rec.flash_us[-1])
+        return Burst(dict(flash.lit), times, dict(flash.problems))
 
     def _flashed(self, flash: BoardFlash) -> None:
         """The end of a flash sequence (``CalibrationManager.board_flash``)."""
@@ -418,29 +686,48 @@ class BoardCaptureManager:
         if self._blocked():
             self._pause(flash.reason or self._blocked())
             return
+        burst = self._burst_of(flash)
+        if burst is None:
+            self._burst_on = False
+            self._pause(BURST_NOT_USED)
+            return
+        if not self._bursts and burst.flash_ns is not None:
+            first = burst.flash_ns[0]
+            for c in CAMERA_IDS:
+                self._before[c] = self.core.frames.between(c, first - WATCH_BEFORE_NS, first)
+        self._bursts.append(burst)
+        if len(self._bursts) < BURSTS:
+            self._next_burst = True  # with the next tick
+            return
         self._poses += 1
         assert self._command is not None and self._capture is not None
-        if not flash.lit:
-            self._failures += 1
+        bursts, before = tuple(self._bursts), self._before
+        if not any(b.frames for b in bursts):
             why = flash.reason or "; ".join(
                 f"camera {c.upper()}: {t}" for c, t in flash.problems.items() if t
             )
-            if self._failures >= FAILURES_MAX:
-                self._pause(f"no picture from {FAILURES_MAX} sequences of the strobe: {why}")
+            if self._failed(why):
                 return
             self._last = PoseResult(False, f"NOT USED: {why}", {})
         else:
-            self._failures = 0
             self._checking = True
             capture = self._capture
             self.core._calibration_jobs.submit(
                 TAG_BOARD_POSE,
-                lambda: (capture, capture.offer(flash.lit, flash.problems)),
+                lambda: _examine_pose(capture, bursts, before),
                 capture=capture,
             )
         now = self.core.clock.now_ns()
         left = (self._flash_ns - now) / S_NS + self._command.pose_s - HOLD_S
         self._set("move", self._move_text(), max(MOVE_MIN_S, left))
+
+    def _failed(self, why: str) -> bool:
+        """One more pose without the pictures of a burst. True: too many, the cycle pauses."""
+        self._failures += 1
+        if self._failures < FAILURES_MAX:
+            return False
+        self._pause(f"no picture from {FAILURES_MAX} poses with the strobe: {why}")
+        return True
 
     def _move_text(self) -> str:
         capture = self._capture
@@ -450,7 +737,9 @@ class BoardCaptureManager:
         return f"Move the board. Next: {missing[0]}." if missing else "Move the board."
 
     def on_job(self, done: JobDone) -> None:
-        if done.tag == TAG_BOARD_FOCUS:
+        if done.tag == TAG_BOARD_SETTINGS:
+            self._on_settings(done)
+        elif done.tag == TAG_BOARD_FOCUS:
             self._on_focus(done)
         elif done.tag == TAG_BOARD_SOLVE:
             self._on_solved(done)
@@ -463,7 +752,15 @@ class BoardCaptureManager:
                 if self.phase in _CYCLE:
                     self._pause(f"the pictures could not be examined or kept: {done.error}.")
                 return
-            self._last = done.result[1]
+            pose = self._last = done.result[1]
+            if pose.complete:
+                self._failures = 0
+            elif self.phase in _CYCLE:
+                why = "; ".join(
+                    f"camera {c.upper()}: {p.text}" for c, p in pose.cameras.items() if not p.ok
+                )
+                if self._failed(why):
+                    return
             if self.phase in _CYCLE and (
                 self._capture.guidance.enough
                 or len(self._capture.pictures) >= (self._command or _DEFAULT).max_pictures
@@ -513,8 +810,8 @@ class BoardCaptureManager:
         if capture is None or not capture.unchecked:
             return ""
         return (
-            f"{capture.unchecked} of {len(capture.pictures)} pictures had no check of the movement "
-            "of the board. "
+            f"{capture.unchecked} of {len(capture.pictures)} pictures do not tell the movement of "
+            "the board between the two bursts. "
         )
 
     # ------------------------------------------------------------------ the focus step

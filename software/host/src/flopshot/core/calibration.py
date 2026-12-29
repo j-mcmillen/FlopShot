@@ -131,9 +131,9 @@ CAL_FRAMES_MIN = 4
 #: (grey levels) above the dark frames around it, and if ``brightness`` tells that it is lit. In
 #: the trial with the real cameras (issue #527), the weakest lit frame had 6 levels.
 CAL_LIGHT_MIN = 3.0
-#: The lit frames this near (arrival time) to the brightest one have flashes of the same sequence.
-#: A sequence is approximately 12 ms long, thus in at most three frames of 8 ms.
-SAME_SEQUENCE_NS = 25_000_000
+#: The time window of a flash sequence of the camera calibration ends this long after its last
+#: flash. On a computer with a high load, a frame arrived 67 ms after its flash (issue #541).
+BOARD_DELAY_NS = 200_000_000
 #: The time between two camera triggers if the start record does not give it.
 CAL_PERIOD_NS = 255_000_000
 #: The time limits: the closed ball gate; the answer and the start record; the end record, after
@@ -224,7 +224,8 @@ class _FrameSlot:
     levels: dict[CameraId, float] = field(default_factory=dict)  # the mean level of ``picked``
     #: How much the brightest frame is above the dark frames (grey levels).
     above: dict[CameraId, float] = field(default_factory=dict)
-    #: The lit frames of the sequence, the brightest first (the first one is ``picked``).
+    #: All the lit frames of the window, the brightest first (the first one is ``picked``). Also
+    #: the frames of the watch flashes.
     lit: dict[CameraId, list[Frame]] = field(default_factory=dict)
 
     def problem(self, camera: CameraId) -> str:
@@ -291,9 +292,10 @@ class _SessionRun(_FrameRun):
 
 @dataclass(frozen=True, slots=True)
 class BoardFlash:
-    """The result of one flash sequence for the camera calibration: the lit stream frames of each
-    camera (the brightest first), and why a camera has none. ``reason``: why the sequence ended
-    early (empty: it did not)."""
+    """The result of one flash sequence for the camera calibration: all the lit stream frames of
+    each camera in its time window (the brightest first; also those with the light of a watch
+    flash: ``calibration/flash_pictures.py`` selects), and why a camera has none. ``reason``: why
+    the sequence ended early (empty: it did not)."""
 
     lit: dict[CameraId, list[Frame]]
     problems: dict[CameraId, str]
@@ -1090,6 +1092,11 @@ class CalibrationManager:
                 "board. End it first."
             )
             return
+        if command.frames_a is None or command.frames_b is None:
+            reason = self.core.board.restore_reason
+            if reason:
+                self._refuse(f"Session calibration not started: {_lower(reason)}")
+                return
         if command.camera_calibration_id:
             self._reload_camera_calibration(command.camera_calibration_id)
         started = self._run_session_calibration(command)
@@ -1581,12 +1588,15 @@ class CalibrationManager:
         to ``stream_delay_max_ms`` after the last flash, and not after the next camera trigger).
         The window of sequence 0 can also have the frame of a watch flash that came just before
         the sequence. That has no bad effect: the fixture does not move, thus that frame shows
-        the same fixture, and the frames of the sequence are brighter."""
+        the same fixture, and the frames of the sequence are brighter. For the camera calibration
+        the window is longer (``BOARD_DELAY_NS``), and it gets all the lit frames."""
         relation = self.core.relation(run.boot_id)
         if relation is None:
             return
         margin = round(self.core.config.frame_delivery_margin_s * 1e9)
         delay = round(self.core.config.stream_delay_max_ms * 1e6)
+        if isinstance(run, _BoardRun):
+            delay = BOARD_DELAY_NS
         for index in sorted(run.slots):
             slot = run.slots[index]
             rec = slot.rec
@@ -1619,12 +1629,8 @@ class CalibrationManager:
             slot.above[camera] = float(above[best])
             if lit[best] and above[best] >= CAL_LIGHT_MIN:
                 slot.picked[camera], slot.levels[camera] = frames[best], levels[best] or 0.0
-                near = [
-                    k
-                    for k in range(len(frames))
-                    if lit[k] and abs(frames[k].t_ns - frames[best].t_ns) <= SAME_SEQUENCE_NS
-                ]
-                slot.lit[camera] = [frames[k] for k in sorted(near, key=lambda k: -above[k])]
+                order = sorted(np.flatnonzero(lit), key=lambda k: -above[k])
+                slot.lit[camera] = [frames[k] for k in order]
                 self._frame_sizes[camera] = (frames[best].width, frames[best].height)
 
     def _end_frame_run(self, run: _FrameRun, reason: str, *, solve: bool) -> None:
