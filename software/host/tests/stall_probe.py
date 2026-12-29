@@ -83,8 +83,6 @@ stacks: list[str] = []
 def _spin() -> None:
     n, before = 0, _thread_ms()
     while True:
-        # Without the GIL: the stacks 60 ms after the last turn of this loop.
-        faulthandler.dump_traceback_later(0.06, file=_dump, exit=False)
         t, c = time.perf_counter(), time.process_time()
         time.sleep(0.001)
         x = time.perf_counter() - t
@@ -93,11 +91,6 @@ def _spin() -> None:
             now = _thread_ms()
             used = {k: round(v - before.get(k, 0)) for k, v in now.items()}
             pauses.append((round(x * 1000), cpu, {k: v for k, v in used.items() if v > 9}))
-            faulthandler.cancel_dump_traceback_later()
-            _dump.seek(0)
-            stacks.append(f"PAUSE {round(x * 1000)}\n" + _dump.read())
-            _dump.seek(0)
-            _dump.truncate()
         n += 1
         if n % 20 == 0 or x > 0.03:
             before = _thread_ms()
@@ -170,12 +163,9 @@ threading.Thread(target=_spin, daemon=True).start()
 
 @pytest.fixture(autouse=True)
 def stall_report(request: pytest.FixtureRequest) -> Any:
-    # A/B of the switch interval: an odd number has the 5 ms of Python.
     from flopshot.core import app as _app
 
-    n = getattr(getattr(request.node, "callspec", None), "params", {}).get("_n", 0)
-    _app.STREAM_SWITCH_S = 0.005 if n % 2 else 0.0005
-    print("SWITCH", n, _app.STREAM_SWITCH_S)
+    _app.STREAM_SWITCH_S = float(os.environ.get("AB_SWITCH", "0.0005"))
     for x in (pauses, late, lost, slow, collections_ms, stacks):
         x.clear()
     t = time.perf_counter()

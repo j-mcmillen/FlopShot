@@ -42,7 +42,7 @@ def setup(pictures: list[Images]) -> Iterator[SimSetup]:
     s.close()
 
 
-@pytest.mark.parametrize("_n", range(6))
+@pytest.mark.parametrize("_n", range(2))
 def test_the_focus_step_then_the_camera_calibration(
     tmp_path: Path,
     setup: SimSetup,
