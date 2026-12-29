@@ -65,6 +65,7 @@ Rules:
 - Link: a false read error of pyserial on Windows ("ReadFile failed" with the Windows error 0)
   is not a loss of the link. Before, the app disconnected the controller for 2 s during an
   armed session (issue #538).
+- When the link to the controller is lost, the log file and `events.jsonl` tell the cause: the error text of the serial port and the counts of the false read errors (#545).
 - The missed-shot key M operates without an error while a session calibration is in use. Before, the record was on the disk, but the app showed an error, and the missed shot was not in the counts and not in the main window (#543).
 - The two pictures of a pose of the camera calibration have the light of the same 1.4 ms. Before,
   the light of the two pictures was up to 10.5 ms apart, and a board in the hand moved in that time.

@@ -148,6 +148,27 @@ class EventLog:
             raise ValueError(f"bad controller event {event!r}")
         return self.append(CONTROLLER, utc, event=event, boot=boot, hello=hello)
 
+    def disconnect(
+        self,
+        boot: int,
+        reason: str,
+        false_reads: tuple[int, int] | None,
+        utc: str | None = None,
+    ) -> dict[str, Any]:
+        """The ``controller`` event ``"disconnect"`` with its cause (issue #545). ``false_reads``:
+        the false read errors of the serial port, in sequence and all, or None (no serial port)."""
+        in_sequence, total = (None, None) if false_reads is None else false_reads
+        return self.append(
+            CONTROLLER,
+            utc,
+            event="disconnect",
+            boot=boot,
+            hello=None,
+            reason=reason,
+            false_reads_in_sequence=in_sequence,
+            false_reads_total=total,
+        )
+
     def error(self, source: str, text: str, utc: str | None = None) -> dict[str, Any]:
         return self.append(ERROR, utc, source=source, text=text)
 
