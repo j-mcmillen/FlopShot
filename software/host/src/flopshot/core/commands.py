@@ -257,6 +257,9 @@ class SetTeeWatch:
 
     enabled: bool
     config: TeeWatchConfig
+    #: False: the command changes another value and nobody examined the zones (Apply of the
+    #: settings window). A kept zone that did not change then stays under its check (issue #555).
+    zones_examined: bool = field(default=True, compare=False)
 
 
 @dataclass(frozen=True, slots=True)

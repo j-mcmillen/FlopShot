@@ -1530,6 +1530,8 @@ class CalibrationManager:
             return "the controller restarted."
         if arm.fault_active:
             return "a fault occurred."
+        if arm.tee_stopped:
+            return "the tee watcher stopped the strobe."
         if not core.link_ready:
             return "the link to the controller was lost."
         if arm.stop_no != run.stop_no or arm.stop_pending:

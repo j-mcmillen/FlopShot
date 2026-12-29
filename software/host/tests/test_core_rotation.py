@@ -725,3 +725,43 @@ def test_a_shot_after_the_change_and_a_continue(tmp_path: Path, sim_setup: SimSe
     info = read_session_info(folder)
     assert (info.camera_settings["a"] or {})["rotation"] == 0
     assert rotations(folder, 2) == {"a": 180, "b": 0}
+
+
+# ---------------------------------------------------------------- the kept tee zones (issue #555)
+
+
+def kept_rig(tmp_path: Path, rotation: int) -> tuple[Rig, Frames]:
+    """A session that starts with a kept zone of camera A, saved with ``rotation``. The two
+    cameras connect with the rotation 0 (images of 16 x 8 pixels)."""
+    rig = Rig(tmp_path, tee_factory=FakeTeeWatcher)
+    frames = Frames(dict(rig.modes))
+    rig.frames = rig.core.frames = frames  # type: ignore[assignment]
+    config = TeeWatchConfig(
+        zones={"a": ZONES["a"]}, rotations={"a": rotation}, image_sizes={"a": (16, 8)}
+    )
+    rig.core.tee.apply_kept(cmd.SetTeeWatch(True, config))
+    for c in ("a", "b"):
+        detail = {"mode": "trigger", "settings": frames.settings(c)}  # type: ignore[arg-type]
+        rig.core.handle(CameraEvent(c, "connected", rig.clock.now_ns(), "", detail))  # type: ignore[arg-type]
+    rig.ready(proto=3)
+    rig.at(2.0)
+    rig.run_jobs()
+    rig.at(LATER)
+    rig.run_jobs()
+    return rig, frames
+
+
+@pytest.mark.parametrize("saved", [180, 0])
+def test_a_kept_zone_follows_the_rotation_of_its_camera(tmp_path: Path, saved: int) -> None:
+    rig, frames = kept_rig(tmp_path, saved)
+    for rotation in (0, 180, 0, 180):
+        if rotation != frames.rotation["a"]:
+            turn(rig, "a", rotation)
+            frames.finish(rig)
+        assert frames.rotation["a"] == rotation
+        used = {"a"} if rotation == saved else set()
+        assert set(rig.core.tee.config.zones) == used
+        rig.run_jobs()
+        if used:
+            assert set(stored_tee(rig)["zones"]) == {"a"}
+    assert set(rig.core.tee.saved_config.zones) == {"a"}  # the zone is not lost

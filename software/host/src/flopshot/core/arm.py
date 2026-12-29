@@ -67,12 +67,17 @@ The rules (design 9 and 9.1):
   on its way first).
 - At each sign of an arm (the ack of an arm command or its "possibly done", a ``state``
   record with ``ready``, the link ready again) the manager checks again (``_enforce``): an
-  arm while the fault window or the setup preview is open, or while a stop intention has no
-  ``stop`` on its way, gets a ``stop``; an arm with less than 2 GB free gets the disk stop.
+  arm while the fault window or the setup preview is open, after a problem of the tee watcher
+  without a new ``Ready``, or while a stop intention has no ``stop`` on its way, gets a
+  ``stop``; an arm with less than 2 GB free gets the disk stop.
 - Fault (a ``fault`` record, or a ``state`` record with ``fault`` true): one ``FaultRaised``
   and one ``stop`` for each fault, also when the firmware reports it twice. A report belongs
   to the same fault until the controller reports a new arm after the disarm of the fault, or
   restarts. No arm until ``AcknowledgeFault``.
+- Problem of the tee watcher (its health check, issue #560): not a fault of the strobe. The
+  same ``stop``, with its stop intention, and one ``TeeWatchProblem``. No fault window and no
+  acknowledgement: the next ``Ready`` (or bench arm) of the user arms, with the usual checks.
+  Until then (``tee_stopped``) nothing else arms: an arm that shows gets a ``stop``.
 - Setup preview open: ``stop`` always, also when the app thinks that the strobe is idle (an
   arm command can be on its way).
 - Less than 2 GB free: ``stop`` after the current shot record if armed with a shot open, else
@@ -116,6 +121,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
+from flopshot.cameras.interface import CameraId
 from flopshot.core import outputs as out
 from flopshot.core.checks import is_real_shot
 from flopshot.core.jobs import JobDone, Jobs
@@ -345,6 +351,10 @@ class ArmHost(Protocol):
         """The result of ``tee_arm_prep`` (core thread)."""
         ...
 
+    def tee_user_arm(self) -> None:
+        """The controller confirmed an arm or an extension of the Ready key (core thread)."""
+        ...
+
 
 class ArmManager:
     """The arm state and the arm commands. Runs in the core thread (no locks).
@@ -389,12 +399,15 @@ class ArmManager:
         # A stop intention that the controller did not confirm yet.
         self.stop_pending = self._start_unknown
         self.fault_active = False
+        # The tee watcher stopped the strobe, and no Ready or bench arm came after it (#560).
+        self.tee_stopped = False
         self.preview_open = False
         self.stop_after_record = False
         self.ended = False
         self._arm_no = 0  # the arm session: one more at each disarm (_set_idle)
         self._stop_no = 0  # one more at each stop(): a stop after an R wins over that R
         self._assumed = False  # an arm command without an answer: armed, not confirmed
+        self._ready_unanswered = False  # the same for a Ready, and no stop came after it
         self._ready_state_ns: int | None = None  # the last state record with "ready"
         self._stops_out = 0  # stop jobs in the queue or on their way
         self._stop_failures = 0  # failed stops since the last stop intention or link ready
@@ -540,6 +553,8 @@ class ArmManager:
             text = "Armed (BENCH ARM)."
         else:
             text = "Not armed."
+        if self.tee_stopped and not self.fault_active:
+            text += " Cause: a problem of the tee watcher. Push R to arm again."
         if self.armed and self._assumed:
             text += " Possibly armed: the controller did not confirm the arm command."
         if self.armed and not self._host.link_ready:
@@ -615,6 +630,7 @@ class ArmManager:
     def _end_stop_intention(self) -> None:
         """The user wants to arm: a stop that waits in the queue still goes first. An arm
         command on its way that crossed the stop is what the user wants now."""
+        self.tee_stopped = False
         self.stop_pending = self._held_by_crossing = False
         self._stop_failures = 0
         for job in self._arm_running:
@@ -631,7 +647,7 @@ class ArmManager:
         self.stop_after_record = False
         self._stop_no += 1
         # A user extension on its way must not absorb the next Ready (R after Esc).
-        self._user_pending = False
+        self._user_pending = self._ready_unanswered = False
         if self.ended or self._stop_link is None:
             return  # the session end sends its own stop
         # The intention first: an arm job that runs checks it before its write, and the tee
@@ -695,7 +711,9 @@ class ArmManager:
             )
             self._idle_reported = False
             self.controller = "bench" if mode == "bench" else "armed"
-            self._assumed = False
+            # The record of a Ready job (its ack can be late or lost).
+            ready_done = self._ready_jobs_out > 0 or self._ready_unanswered
+            self._assumed = self._ready_unanswered = False
             self._start_unknown = False  # the controller tells its arm state
             self._ready_state_ns = t_ns
             if isinstance(seconds, int) and not isinstance(seconds, bool):
@@ -710,6 +728,8 @@ class ArmManager:
             if new_arm:
                 self._stop_unexpected_arm("extension by a key")
                 return
+            if ready_done and self.controller == "armed" and not self.stop_pending:
+                self._host.tee_user_arm()
             self.publish("")
             self._enforce()
         elif state == "idle":
@@ -735,20 +755,18 @@ class ArmManager:
         self._host.emit(out.FaultRaised(t_ns, text, needs_power_off(text)))
         self.stop("fault")
 
-    def app_fault(self, source: str, text: str) -> None:
-        """A fault that the app found (the health check of the tee watcher: no watch flash
-        seen). As a fault of the controller: one fault window and one ``stop``; no arm until
-        ``AcknowledgeFault``. The user must push R again."""
-        if text not in self._fault_texts:
-            self._fault_texts.add(text)
-            self._host.error(source, text)
-        if self.fault_active and self._fault_episode_open:
-            return
-        self.fault_active = True
-        self._fault_episode_open = True
-        self._fault_disarm_seen = self.controller == "idle"
-        self._host.emit(out.FaultRaised(self._host.now_ns(), text, False))
-        self.stop("fault")
+    def tee_problem(self, kind: out.TeeProblemKind, text: str, camera: CameraId | None) -> None:
+        """The health check of the tee watcher found a problem (issue #560): ``stop`` as for a
+        fault, and one ``TeeWatchProblem``. It is not a fault of the strobe: no fault window.
+        The user pushes R to arm again (``tee_stopped`` until then).
+
+        While a fault of the controller is open, its ``stop`` went already and its window tells
+        what to do: only the message."""
+        self.tee_stopped = True
+        if not (self.fault_active and self._fault_episode_open):
+            self.stop("tee watcher")
+            self._host.emit(out.TeeWatchProblem(self._host.now_ns(), kind, text, camera))
+        self._host.error("tee", text)
 
     # ================================================================== calibration frames
 
@@ -782,6 +800,8 @@ class ArmManager:
         reason = self.block_reason()
         if reason:
             return reason
+        if self.tee_stopped:
+            return "The tee watcher stopped the strobe. Push Ready to arm again."
         if self.stop_pending or self._stops_out:
             return "A stop waits for the confirmation of the controller."
         if self.controller != "armed":
@@ -968,6 +988,8 @@ class ArmManager:
             return
         if self.fault_active:
             self.stop("fault window open")
+        elif self.tee_stopped:
+            self.stop("tee watcher: no new Ready")
         elif self.preview_open:
             self.stop("setup preview")
         elif self.stop_pending and self._stops_out == 0:
@@ -1027,7 +1049,7 @@ class ArmManager:
         # stays until its result (a doubt shows as armed).
         self.stop_pending = self._held_by_crossing = self.crossing
         self.stop_after_record = False
-        self._assumed = False
+        self._assumed = self._ready_unanswered = False
         self._stop_failures = 0
         self._arm_no += 1
 
@@ -1274,6 +1296,8 @@ class ArmManager:
             # If it was lost, this gives the end. Never earlier than the known end: the
             # display must not show "not armed" while the strobe can be armed.
             self._extend_end(self._host.now_ns() + seconds * S_NS)
+        if done.tag in READY_TAGS and not self.stop_pending:
+            self._host.tee_user_arm()
         self.publish("")
         self._enforce()
 
@@ -1355,6 +1379,7 @@ class ArmManager:
         confirmed = self._ready_state_ns is not None and self._ready_state_ns >= submitted
         if self.armed and not confirmed:
             self._assumed = True
+            self._ready_unanswered = self._ready_unanswered or done.tag in READY_TAGS
         if done.tag == TAG_AUTO:
             note = "The automatic extension is possibly done."
         elif done.tag == TAG_EXTEND:
