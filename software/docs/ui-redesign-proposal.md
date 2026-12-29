@@ -667,7 +667,11 @@ The core parts C1, C5 and C6 are small. They can be built as their own pull requ
 
 ## 11. Decisions for the owner
 
-The main session made these decisions for the proposal. The owner can change each one.
+The main session made these decisions for the proposal. **The owner answered on 29 December 2026.** The owner agreed with the proposal of each decision of the table below that was asked (D1 to D5, D7 to D15 and D19), with one change:
+
+- **D5:** the tiles of the club path and of the face angle are hidden until the app has the values. The mockups still show them as "not measured by this unit". The smash factor is calculated in the user interface from two measured speeds, and the carry is the value that OpenGolfSim sends back.
+
+Thus the direction is B, and the core parts C1 to C6 of section 9 are approved: the kept tee zones at the start of a session (D7), the rotation during a session (D10), the watch light without a tee zone (D9), the live view of the board after pull request 549 is merged (D11), the event for a hit while the ball gate is closed (D12), and the tee watcher problem as a state and not as the strobe fault window (D13). The decisions D6, D16, D17 and D18 were not asked: they stay proposals of the main session.
 
 | ID | Decision | Proposal |
 | --- | --- | --- |

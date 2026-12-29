@@ -2,20 +2,49 @@
 software/docs/calibration.md section 5). No thread, no camera and no window: the core
 (``flopshot.core.board_capture``) gives the lit frames of each flash sequence.
 
-One flash sequence is one pose of the board. The cameras run free in stream mode, thus the
-flashes of a sequence are in one to three frames of a camera. ``FlashCapture.offer`` takes for
-each camera the brightest frame. If a frame is too bright (saturated), or if its board cannot be
-used, it takes the next one: that frame has fewer flashes, thus less light.
+**One pose is two short bursts** (issue #541): ``BURST_COUNT`` flashes, ``BURST_PERIOD_US`` apart,
+thus 1.39 ms from the first flash to the end of the last one. The cameras run free in stream mode:
+a burst is in one frame of a camera, or in two consecutive frames. ``burst_picture`` adds these
+frames. All the light of the picture of camera A and of camera B is then inside the same 1.39 ms.
+The two pictures of a pose are always from the same burst. A burst without a picture of the two
+cameras (a lost frame) is not used; the pose is refused if no burst is complete.
 
-**Still.** The two cameras do not take their pictures at the same time. With the brightest frame
-of each camera the light of the two pictures is up to approximately 5 ms apart, and with another
-lit frame up to the length of the flash sequence (10.5 ms with the default pattern). A person holds
-the board, thus it can move in this time. When two lit frames of a camera
-show the board, their distance tells the movement: the pose is refused if the median movement
-is more than ``CaptureSettings.still_px``. The median of the vectors counts, not of the lengths:
-the noise of a dim frame does not look like a movement. With only one lit frame the movement
-is not known, and the sharpness of the detection is the only check: ``unchecked`` counts these
-pictures.
+**The frame of the burst** (``burst_picture``). The tee watch gives a flash each 105 ms, 50 ms or
+more before and after a burst, and its frames are also in the time window of the burst. The arrival
+time does not tell which frame has the burst: on a computer with a high load a frame came 37 ms to
+67 ms after the flash, the frame of the next watch flash 91 ms to 99 ms after it, and many frames
+were lost. The light tells it. A watch flash is one flash and a burst is four: a complete burst gave
+4.5 to 5.1 times the light of a watch flash. ``Burst.watch`` is a frame with the light of a watch
+flash in the same scene: the core takes the brightest frame that came in the half second before the
+first burst of the pose, when no burst was possible. The rules:
+
+- The brightest lit frame of the window, with its brighter lit neighbour (the sequence numbers),
+  is the burst if it has ``BURST_MIN`` times the light of the watch flash, or more. One watch flash
+  has 1 time that light. Two frames with a watch flash, which are neighbours only when all the
+  frames between them were lost, have 2 times.
+- The sequence number counts the frames that arrived, not the lost ones. Thus a frame of a watch
+  flash can also be the neighbour of a burst. A frame that has the light of all the flashes
+  (``BURST_FULL``) gets no neighbour.
+- If one of the two frames of a divided burst was lost, the other one can have three flashes. That
+  is a good picture.
+- Without a frame of a watch flash the app cannot tell the difference, and there is no picture.
+- The light of the two bursts of a pose must agree (``LIGHT_AGREES``).
+
+**The light of the room** is assumed to be much less than that of a watch flash (0.0 grey levels
+with the filters of the unit). It makes the ratio smaller, and it counts two times in the sum of two
+frames. It never makes a picture of a watch flash: the ratio of such frames stays 2 or less. With a
+room light of 1.3 times a watch flash or more, a burst in one frame does not have the ratio
+``BURST_MIN`` any more, and the pose is refused.
+
+**Movement.** The app compares the board of the two bursts in each camera. The median movement is
+information in the text of the pose and in ``capture.json``. It does not refuse the pose: the light
+of the pair is inside 1.39 ms, and the bursts are approximately 0.3 s apart. ``unchecked`` counts
+the pictures without this information in one camera or more. The median of the vectors counts, not
+of the lengths: the noise does not look like a movement. It does not see a turn of the board in its
+plane. The second burst is a spare for a lost frame.
+
+**Too bright.** The number of the flashes is the same for each pose. A picture that is too bright is
+refused, and the text tells to hold the board farther away.
 
 **A bad picture.** One picture with a large error (the code ``outlier``: the board moved or bent)
 refuses the complete calibration, and more pictures do not repair it. The person cannot find it at
@@ -39,12 +68,7 @@ import cv2
 import numpy as np
 
 from flopshot.calibration.board import BoardSpec
-from flopshot.calibration.capture import (
-    DEFAULT_CAPTURE,
-    CaptureSettings,
-    PictureFolder,
-    frame_image,
-)
+from flopshot.calibration.capture import PictureFolder, frame_image
 from flopshot.calibration.detect import DEFAULT_DETECT, Detection, DetectSettings, detect_board
 from flopshot.calibration.folder import FolderSolve, solve_picture_folder
 from flopshot.calibration.guidance import (
@@ -60,10 +84,37 @@ from flopshot.calibration.solve import DEFAULT_SETTINGS, CalibrationSettings, Pi
 #: The texts of a rejected detection for a person that holds the board in the flashes.
 FLASH_REASONS = {
     "no_board": "board not found",
-    "saturated": "too bright: hold the board farther away, or tilt it",
+    "saturated": "too bright (too near): hold the board farther away, or tilt it",
     "blurred": "not sharp: hold the board still (or the focus is not correct)",
 }
-MOVED = "the board moved: hold it still"
+NO_LIGHT = "no picture with the light of the flashes"
+NO_BURST = (
+    "no picture with the complete light of the burst (a picture with only a watch flash, or with a "
+    "part of the burst, is not used)"
+)
+NO_WATCH = (
+    "no picture of a watch flash before the burst, thus the app cannot tell which picture has the "
+    "burst"
+)
+TWO_BURSTS = "two pictures with the light of a burst in the time of one burst"
+NOT_READ = "the picture of the camera cannot be read"
+
+#: The burst: the settings ``cal_flash_count`` and ``cal_flash_period_us`` of the controller, and
+#: the bursts of one pose.
+BURST_COUNT = 4
+BURST_PERIOD_US = 450
+BURSTS = 2
+#: The light of a burst and of one frame that has all its flashes, in units of the light of a watch
+#: flash (module text). Measured: 4.5 to 5.1 for a complete burst, 3.4 to 4.1 for three flashes.
+BURST_MIN = 2.6
+BURST_FULL = 4.3
+#: The light of the two bursts of a pose in one camera: the smaller one is this part of the larger
+#: one, or more.
+LIGHT_AGREES = 0.5
+#: A pixel with this grey level or more does not tell its light: it is possibly at its limit.
+CLIPPED = 250
+#: The light uses each 8th pixel of each 8th row.
+LIGHT_STEP = 8
 #: The width of the picture for the display (px).
 VIEW_WIDTH = 640
 #: The most pictures that the app takes out because of their error. More of them show another fault.
@@ -82,9 +133,9 @@ OTHER_LAYOUT = (
 @dataclass(frozen=True, slots=True, eq=False)
 class CameraPose:
     """One pose in one camera. ``ok``: the calibration can use the picture. ``text``: the reason,
-    or the number of the corners. ``view``: the picture for the display (BGR, smaller, with a mark
-    at each corner), or None without a lit frame. ``movement_known``: False if the camera has only
-    one lit frame with the board, thus no check of the movement."""
+    or the number of the corners with the movement. ``view``: the picture for the display (BGR,
+    smaller, with a mark at each corner), or None without a picture. ``movement_known``: False if
+    only one burst shows the board in this camera."""
 
     ok: bool
     corners: int
@@ -95,11 +146,13 @@ class CameraPose:
 
 @dataclass(frozen=True, slots=True)
 class PoseResult:
-    """One pose. ``taken``: the pictures are kept."""
+    """One pose. ``taken``: the pictures are kept. ``complete``: False if no burst has a picture of
+    the two cameras."""
 
     taken: bool
     text: str
     cameras: dict[str, CameraPose]
+    complete: bool = True
 
 
 def board_view(image: np.ndarray, detection: Detection | None) -> np.ndarray:
@@ -125,12 +178,78 @@ def movement_px(a: Detection, b: Detection) -> float | None:
     return float(np.linalg.norm(np.median(a.corners_px[ia] - b.corners_px[ib], axis=0)))
 
 
+@dataclass(frozen=True, slots=True)
+class Burst:
+    """One burst. ``frames``: the lit frames of each camera in its time window (``Frame``), the
+    brightest first. ``flash_ns``: the start of the first and of the last flash (the clock of the
+    frames), None without a flash. ``problems``: why a camera has no lit frame. ``watch``: a frame
+    of each camera with the light of a watch flash in the same scene (module text)."""
+
+    frames: Mapping[str, Sequence[Any]] = field(default_factory=dict)
+    flash_ns: tuple[int, int] | None = None
+    problems: Mapping[str, str] = field(default_factory=dict)
+    watch: Mapping[str, Any] = field(default_factory=dict)
+
+
 @dataclass(slots=True)
-class _Choice:
-    frame: Any
+class BurstPicture:
+    """The picture of one burst in one camera. ``t_ns``: the arrival of its brightest frame."""
+
     image: np.ndarray
-    detection: Detection
-    moved_px: float | None
+    t_ns: int
+    detection: Detection | None = None
+
+    @property
+    def light(self) -> float:
+        """The mean grey level. The light of the room is in it, two times in a sum of two frames
+        (module text)."""
+        return float(self.image[::LIGHT_STEP, ::LIGHT_STEP].mean())
+
+
+def watch_flashes(image: np.ndarray, watch: np.ndarray) -> float:
+    """The light of ``image`` in units of the light of ``watch`` (module text). The pixels that are
+    at their limit in ``image`` do not count, thus a picture that is too bright stays a burst."""
+    light = image[::LIGHT_STEP, ::LIGHT_STEP].astype(np.float64)
+    unit = watch[::LIGHT_STEP, ::LIGHT_STEP].astype(np.float64)
+    open_ = light < CLIPPED
+    if not open_.any():
+        open_[:] = True
+    return float(light[open_].mean() / max(unit[open_].mean(), 0.01))
+
+
+def _examine(burst: Burst, camera: str) -> tuple[BurstPicture | None, str]:
+    """The picture of ``burst_picture``, or why there is none."""
+    if burst.flash_ns is None:
+        return None, burst.problems.get(camera) or NO_LIGHT
+    # A frame cannot arrive before its light.
+    frames = [f for f in burst.frames.get(camera, ()) if f.t_ns >= burst.flash_ns[0]]
+    if not frames:
+        early = bool(burst.frames.get(camera))
+        return None, burst.problems.get(camera) or (NO_BURST if early else NO_LIGHT)
+    if burst.watch.get(camera) is None:
+        return None, NO_WATCH
+    main = frames[0]
+    try:
+        watch, image = frame_image(burst.watch[camera]), frame_image(main)
+        other = None
+        if watch_flashes(image, watch) < BURST_FULL:
+            # The burst is shorter than an exposure: at most one more frame has its light.
+            other = next((f for f in frames[1:] if abs(f.sequence - main.sequence) == 1), None)
+        if other is not None:
+            image = cv2.add(image, frame_image(other))
+        if watch_flashes(image, watch) < BURST_MIN:
+            return None, NO_BURST
+        for frame in frames[1:]:  # for example a very late frame of the burst before this one
+            if frame is not other and watch_flashes(frame_image(frame), watch) >= BURST_MIN:
+                return None, TWO_BURSTS
+    except ValueError:  # a JPEG frame that is not complete
+        return None, NOT_READ
+    return BurstPicture(image, main.t_ns), ""
+
+
+def burst_picture(burst: Burst, camera: str) -> BurstPicture | None:
+    """The sum of the frames of the burst (module text), at most 255. None: no frame has it."""
+    return _examine(burst, camera)[0]
 
 
 @dataclass
@@ -139,7 +258,6 @@ class FlashCapture:
 
     board: BoardSpec
     folder: PictureFolder
-    capture: CaptureSettings = DEFAULT_CAPTURE
     detect: DetectSettings = DEFAULT_DETECT
     settings: CalibrationSettings = DEFAULT_SETTINGS
     guide: GuidanceSettings = DEFAULT_GUIDANCE
@@ -157,7 +275,7 @@ class FlashCapture:
 
     @property
     def unchecked(self) -> int:
-        """The pictures without a movement check in one camera or more (module text)."""
+        """The pictures with a movement that is not known in one camera or more (module text)."""
         return sum(p.name in self._unchecked for p in self.pictures)
 
     def use_board(self, board: BoardSpec) -> bool:
@@ -229,77 +347,83 @@ class FlashCapture:
                 return solved
             solved.file.unlink()  # one result in the folder: that of the pictures in it
 
-    def _choose(self, camera: str, frames: Sequence[Any]) -> _Choice | None:
-        """The frame of a camera (``frames``: the brightest first)."""
-        found: list[_Choice] = []
-        for frame in frames:
-            try:
-                image = frame_image(frame)
-            except ValueError:
-                continue
-            det = detect_board(image, self.board, camera=camera, settings=self.detect)
-            found.append(_Choice(frame, image, det, None))
-            if det.accepted:
-                break
-        if not found:
-            return None
-        best = next((c for c in found if c.detection.accepted), None)
-        if best is None:  # show the reason of the frame that has the most of the board
-            return max(found, key=lambda c: c.detection.count)
-        seen = {id(c.frame): c.detection for c in found}
-        others = sorted(
-            (f for f in frames if f is not best.frame),
-            key=lambda f: abs(f.t_ns - best.frame.t_ns),
-        )
-        for frame in others:
-            det = seen.get(id(frame))
-            if det is None:
-                try:
-                    image = frame_image(frame)
-                except ValueError:
-                    continue
-                det = detect_board(image, self.board, camera=camera, settings=self.detect)
-            best.moved_px = movement_px(best.detection, det)
-            if best.moved_px is not None:
-                break
-        return best
+    def _pictures(self, bursts: Sequence[Burst]) -> list[dict[str, BurstPicture]]:
+        """The pictures of each burst by camera, with their detections. A picture with much less
+        light than the other one of its camera is not there: it is not the complete burst."""
+        found: list[dict[str, BurstPicture]] = []
+        for burst in bursts:
+            pictures = {c: burst_picture(burst, c) for c in CAMERAS}
+            found.append({c: p for c, p in pictures.items() if p is not None})
+        for c in CAMERAS:
+            light = [p[c].light if c in p else 0.0 for p in found]
+            for pictures_of, value in zip(found, light, strict=True):
+                if value < LIGHT_AGREES * max(light):
+                    pictures_of.pop(c, None)
+        for pictures_of in found:
+            for c, p in pictures_of.items():
+                p.detection = detect_board(p.image, self.board, camera=c, settings=self.detect)
+        return found
 
-    def offer(
-        self, frames: Mapping[str, Sequence[Any]], problems: Mapping[str, str] | None = None
+    def _not_complete(
+        self, bursts: Sequence[Burst], found: Sequence[Mapping[str, BurstPicture]]
     ) -> PoseResult:
-        """One pose: the lit frames of each camera (``Frame``), the brightest first.
-        ``problems``: why a camera has none."""
-        problems = problems or {}
-        chosen = {c: self._choose(c, frames.get(c, ())) for c in CAMERAS}
+        """No burst has a picture of the two cameras."""
         cameras: dict[str, CameraPose] = {}
-        moved = False
-        for c, choice in chosen.items():
-            if choice is None:
-                text = problems.get(c) or "no picture with the light of the flashes"
-                cameras[c] = CameraPose(False, 0, text)
+        for c in CAMERAS:
+            if all(c in p for p in found):
+                shown = found[0][c]
+                det = shown.detection
+                assert det is not None
+                view = board_view(shown.image, det)
+                cameras[c] = CameraPose(det.accepted, det.count, f"{det.count} corners", view)
                 continue
-            det, view = choice.detection, board_view(choice.image, choice.detection)
+            burst = next(b for b, p in zip(bursts, found, strict=True) if c not in p)
+            cameras[c] = CameraPose(False, 0, _examine(burst, c)[1] or NO_BURST)
+        names = " and ".join(c.upper() for c in CAMERAS if any(c not in p for p in found))
+        text = f"NOT USED: no burst with a picture of the two cameras (camera {names})."
+        return PoseResult(False, text, cameras, complete=False)
+
+    def offer(self, bursts: Sequence[Burst]) -> PoseResult:
+        """One pose: its bursts (module text)."""
+        found = self._pictures(bursts)
+        complete = [p for p in found if len(p) == len(CAMERAS)]
+        if not complete:
+            return self._not_complete(bursts, found)
+
+        def boards(pictures: Mapping[str, BurstPicture]) -> int:
+            return sum(p.detection is not None and p.detection.accepted for p in pictures.values())
+
+        chosen = max(complete, key=boards)  # the first one of equals
+        cameras: dict[str, CameraPose] = {}
+        movement: dict[str, float | None] = {}
+        for c in CAMERAS:
+            det = chosen[c].detection
+            assert det is not None
+            view = board_view(chosen[c].image, det)
             if not det.accepted:
                 text = FLASH_REASONS.get(det.reason or "", det.reason_text)
                 cameras[c] = CameraPose(False, det.count, text, view)
-            elif choice.moved_px is not None and choice.moved_px > self.capture.still_px:
-                moved = True
-                cameras[c] = CameraPose(False, det.count, MOVED, view)
+                continue
+            moves = [
+                movement_px(det, other)
+                for p in found
+                if p is not chosen and c in p and (other := p[c].detection) is not None
+            ]
+            move = max((m for m in moves if m is not None), default=None)
+            movement[c] = move
+            text = f"board found, {det.count} corners"
+            if move is None:
+                text += " (movement not known)"
             else:
-                known = choice.moved_px is not None
-                text = f"board found, {det.count} corners"
-                if not known:
-                    text += " (movement not known)"
-                cameras[c] = CameraPose(True, det.count, text, view, known)
+                text += f", moved {move:.1f} px between the two bursts"
+            cameras[c] = CameraPose(True, det.count, text, view, move is not None)
         good = {c: chosen[c] for c, pose in cameras.items() if pose.ok}
-        if moved:
-            return PoseResult(False, f"NOT USED: {MOVED}.", cameras)
         if not good:
             return PoseResult(False, "NOT USED: no camera found the board.", cameras)
         name = f"pair_{self._number + 1:04d}"
         picture = Picture(
             name,
-            {c: dataclasses.replace(x.detection, name=name) for c, x in good.items()},  # type: ignore[union-attr]
+            {c: dataclasses.replace(x.detection, name=name) for c, x in good.items()},  # type: ignore[type-var]
         )
         check = check_picture(
             picture, self.pictures, self.board, settings=self.settings, guide=self.guide
@@ -308,9 +432,9 @@ class FlashCapture:
             return PoseResult(False, "NOT USED: the same pose as before. Move the board.", cameras)
         self.folder.write_picture(
             name,
-            {c: x.image for c, x in good.items()},  # type: ignore[union-attr]
-            {c: x.frame.t_ns for c, x in good.items()},  # type: ignore[union-attr]
-            {c: x.moved_px for c, x in good.items()},  # type: ignore[union-attr]
+            {c: x.image for c, x in good.items()},
+            {c: x.t_ns for c, x in good.items()},
+            {c: movement[c] for c in good},
         )
         self._number += 1
         if not all(cameras[c].movement_known for c in good):
@@ -324,11 +448,18 @@ class FlashCapture:
 
 
 __all__ = [
+    "BURSTS",
+    "BURST_COUNT",
+    "BURST_PERIOD_US",
     "OTHER_LAYOUT",
     "START_AGAIN",
+    "Burst",
+    "BurstPicture",
     "CameraPose",
     "FlashCapture",
     "PoseResult",
     "board_view",
+    "burst_picture",
     "movement_px",
+    "watch_flashes",
 ]
