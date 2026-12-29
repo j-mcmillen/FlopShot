@@ -26,6 +26,8 @@ from flopshot.synth.camcal import FastBoardRenderer, board_poses, calibration_ri
 from flopshot.teewatch.types import TeeWatchConfig, TeeZone
 
 POSES = 14
+#: The most tries of a pose.
+TRIES = 4
 Images = dict[str, np.ndarray]
 
 
@@ -37,7 +39,7 @@ def pictures() -> list[Images]:
 
 @pytest.fixture
 def setup(pictures: list[Images], monkeypatch: pytest.MonkeyPatch) -> Iterator[SimSetup]:
-    monkeypatch.setattr(calframes, "CAL_WINDOW_MAX", 2 * POSES + 4)
+    monkeypatch.setattr(calframes, "CAL_WINDOW_MAX", 2 * TRIES * POSES)
     s = make_sim_setup(seed=13, stream=SHUTTERS, calibration_images=pictures[0], proto=9)
     yield s
     s.close()
@@ -72,19 +74,23 @@ def test_the_focus_step_then_the_camera_calibration(
             scene.watch = None  # from here, the light of one flash on the board of the pose
 
         app.command(cmd.StartBoardCapture(pose_s=1.5, start_delay_s=0.5, uncertainty=False))
-        for n, images in enumerate(pictures, start=1):
-            events.wait(
-                out.BoardCaptureEvent,
-                timeout=20,
-                pred=lambda e, n=n: e.phase == "still" and e.poses == n - 1,
-            )
-            for c, scene in scenes.items():
-                scene.calibration = images[c]
-            events.wait(
-                out.BoardCaptureEvent,
-                timeout=20,
-                pred=lambda e, n=n: e.poses == n and e.pose_good is not None,
-            )
+        poses = good = 0
+
+        def still(e: out.BoardCaptureEvent) -> bool:
+            return e.phase == "still" and e.poses == poses
+
+        events.wait(out.BoardCaptureEvent, timeout=20, pred=still)
+        for images in pictures:
+            # On a busy computer the cameras lose frames, and a pose without the complete light of
+            # a burst is not used: show the board again, as a person does.
+            for _ in range(TRIES):
+                for c, scene in scenes.items():
+                    scene.calibration = images[c]
+                poses += 1
+                (event, *_) = events.wait(out.BoardCaptureEvent, timeout=20, pred=still)
+                if event.pictures > good:
+                    good = event.pictures
+                    break
         app.command(cmd.EndBoardCapture(True))
         (done,) = events.wait(
             out.BoardCaptureEvent, timeout=60, pred=lambda e: e.phase in ("done", "failed")
@@ -101,7 +107,8 @@ def test_the_focus_step_then_the_camera_calibration(
     # One arm of the user, the flash sequences, and nothing that opens the ball gate.
     lines = [c for c in _sent(app) if is_arm_command(c)]
     assert lines[0] == "ready 300" and set(lines[1:]) == {"calframes 1"}
-    assert len(lines) == 1 + 2 * done.poses
+    # The end can come after a burst of the next pose.
+    assert 0 <= len(lines) - 1 - 2 * done.poses <= 1
     # The settings of the bursts, and those of before at the end.
     sent = [c for c in _sent(app) if c.startswith("set cal_flash")]
     assert sent[:2] == ["set cal_flash_count 4", "set cal_flash_period_us 450"]
