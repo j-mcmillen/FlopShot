@@ -192,6 +192,13 @@ def test_two_patterns_that_agree_are_not_certain() -> None:
     assert sf.flash_times(arrivals, levels, flashes, 12, 8250.0).counts == (2, 2, 2, 2)
 
 
+def test_a_pattern_with_a_large_error_is_not_certain() -> None:
+    """Only one pattern agrees, with an error of 0.4 flash."""
+    arrivals, levels, flashes, period, _ = data("11a")
+    levels[17] = 1.55
+    assert sf.flash_times(arrivals, levels, flashes, 12, period).reason == sf.NO_PATTERN
+
+
 def test_a_second_pattern_with_a_lost_frame_is_not_certain() -> None:
     """One pattern has all the flashes in the frames (error 0.3 or less). A second one, with a
     flash in a lost frame at the long time, has an error between 0.3 and 0.5."""
