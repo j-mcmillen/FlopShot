@@ -572,6 +572,7 @@ Rules:
 - Each state has its own word, its own symbol and its own colour. A state is never told by the colour alone.
 - The hit state never tells that the strobe is not armed. Only the safety block tells the arm state. In a state of doubt ("MAYBE ARMED ..."), the hit state is NOT READY.
 - The words of the tee indicator stay as they are ("TEE READY", "NO BALL", "KEEP STILL", ...). The tee panel shows them with a drawing of the tee zone and of the found ball.
+- The word of the state READY. The mockups show "READY". The safety scan of the source (`tests/test_core_safety.py`) refuses each text of the user interface that starts with the word of the arm command, and its allow list changes only with a decision of the owner. Thus the build shows this state with the present text "TEE READY" and the action "Hit the ball." (decision D19).
 - When the user armed without a session calibration ("Hit without it"), the states 6 to 8 apply, and the hit state has the mark "not calibrated: no horizontal launch angle".
 
 ### 8.2 The safety block and the safety functions
@@ -688,6 +689,7 @@ The main session made these decisions for the proposal. The owner can change eac
 | D16 | The settings of the controller | The sections "Trigger" and "Tee watcher" show for all users. The 30 values of the flashes and the times are behind "Expert". The five values that the app writes itself are read only. The app sends the kept values again after a restart of the controller; the window "Unit profile" stays for the comparison. |
 | D17 | The mode | The mode of the last session is the default of the next one. Today each session starts in capture mode. |
 | D18 | The store of the kept values | The values of the board (file, measured square, measured marker, optics) go to the store of the app (`capture.ini`), with the fields of the session dialog. The values that the core must apply (C1) need a field in `SessionParams`. |
+| D19 | The word of the ready state | The build uses "TEE READY", the text of today for this condition. The single word "READY" needs a new entry in the allow list of the safety scan (`DECIDED_ARM_WORD_ALLOWED`), which only the owner decides. |
 
 ## 12. What was not checked
 
