@@ -78,8 +78,8 @@ REASON_TEXTS: dict[str, str] = {
     MANY_GAPS: "Too many frames are late or lost.",
     EXPOSURE_SHORT: "The exposure setting is shorter than the period of the camera: a flash can be"
     " between two exposures.",
-    FEW_FRAMES: "The flashes are in too few frames, or too many flashes are in one frame: wrong flash"
-    " times can then agree with the levels too.",
+    FEW_FRAMES: "The flashes are in too few frames, or too many flashes are in one frame: wrong"
+    " flash times can then agree with the levels too.",
 }
 
 #: The real period, as a part of the period of the session (``CameraMemory.period``). In the
