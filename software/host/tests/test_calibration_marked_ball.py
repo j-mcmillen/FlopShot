@@ -311,9 +311,9 @@ def test_the_stated_uncertainty_agrees_with_the_true_error(
     near: _Fixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The surface does not follow the law of Lambert exactly: the fit has an error of its model,
-    which it does not see. The true error divided by the stated uncertainty is 0.76 (root mean
+    which it does not see. The true error divided by the stated uncertainty is 0.77 (root mean
     square). It is approximately two times larger if the uncertainty has only the value of the fit
-    itself, and below 0.5 if the uncertainty is 1.6 times larger."""
+    itself, and 0.52 if the uncertainty is 1.6 times larger."""
     monkeypatch.setattr(near, "light", {cam: light**0.85 for cam, light in near.light.items()})
     ratios: list[float] = []
     for seed, cam in ((100, "a"), (100, "b"), (101, "a"), (101, "b")):
@@ -324,5 +324,21 @@ def test_the_stated_uncertainty_agrees_with_the_true_error(
         ):
             assert obs is not old.obs
             ratios += [(obs.x - x) / obs.centre_sigma_px, (obs.y - y) / obs.centre_sigma_px]
-    assert 0.5 < math.sqrt(float(np.mean(np.square(ratios)))) < 1.1
+    assert 0.6 < math.sqrt(float(np.mean(np.square(ratios)))) < 1.1
     assert float(np.max(np.abs(ratios))) < 2.0
+
+
+def test_only_a_shadow_gives_a_dark_arc(near: _Fixture) -> None:
+    """A lit object at the outline also has no weight in the fit, but it is not a dark arc: real
+    balls have such objects behind them."""
+    dark = _fit(near, "a", near.picture("a", seed=3, shadow=(1, 1.0, 0.25, 0.7)), 0.0)
+    assert dark[1].dark_arc_deg >= 45.0
+    assert max(dark[k].dark_arc_deg for k in (0, 2, 3)) <= 22.5
+    picture = near.picture("a", seed=3)
+    x, y, r = near.circles["a"][1]
+    yy, xx = np.mgrid[0:H, 0:W]
+    picture[(np.hypot(xx - x, yy - y) > r) & (xx > x + 0.3 * r) & (xx < x + 1.3 * r) & (yy < y)] = (
+        200
+    )
+    lit = _fit(near, "a", picture, 0.0)
+    assert max(f.dark_arc_deg for f in lit) <= 22.5
