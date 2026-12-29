@@ -54,7 +54,7 @@ def test_a_refused_tee_prep_shows_the_reason_in_the_arm_badge(tmp_path: Path, ri
     events = _refused_prep_events(tmp_path / "core")
     rig.start()
     rig.emit(*events)
-    badge = rig.window.status_row.arm_label
+    badge = rig.window.top_bar.arm_label
     assert badge.text() == "NOT ARMED"
     tip = badge.toolTip()
     assert "Arm requested" not in tip
@@ -64,7 +64,7 @@ def test_a_refused_tee_prep_shows_the_reason_in_the_arm_badge(tmp_path: Path, ri
     # The next R: the note of the message ends (the core sends no new ArmState for the same
     # text). The core of round 2 also puts the reason in the ArmState text itself.
     rig.window.do_action(KeyAction(Action.READY))
-    assert rig.window.status_row.arm_not_sent == ""
+    assert rig.window.top_bar.arm_not_sent == ""
 
 
 def test_the_not_sent_reason_ends_with_the_next_arm_state(rig: UiRig) -> None:
@@ -72,7 +72,7 @@ def test_the_not_sent_reason_ends_with_the_next_arm_state(rig: UiRig) -> None:
     now = rig.clock.value
     rig.emit(out.ArmState(now, False, "Not armed. Arm requested.", "idle", can_arm=True))
     rig.emit(out.Message(now, "info", "arm", "Ready not sent: the reason"))
-    badge = rig.window.status_row.arm_label
+    badge = rig.window.top_bar.arm_label
     assert badge.toolTip().startswith("Ready not sent: the reason")
     rig.emit(out.ArmState(now, True, "Armed (normal arm).", "armed", now + 300 * S, None, True))
     assert badge.text() == "ARMED 300 s" and "not sent" not in badge.toolTip()
@@ -94,7 +94,7 @@ def test_tee_ready_only_while_the_strobe_can_be_armed(rig: UiRig) -> None:
     the arm (link lost); the indicator showed "TEE READY" with the arm state idle."""
     rig.start()
     now = rig.clock.value
-    label = rig.window.status_row.tee_label
+    label = rig.window.top_bar.tee_label
     rig.emit(out.ArmState(now, True, "Armed (normal arm).", "armed", now + 300 * S, None, True))
     rig.emit(fake.tee_event("placed", gate="open", watch=True, lit=True))
     assert label.state_text == ts.GATE_OPEN_TEXT

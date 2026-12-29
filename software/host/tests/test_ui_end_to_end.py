@@ -142,7 +142,7 @@ class EndToEnd:
         process_events()
 
     def arm_text(self) -> str:
-        return self.window.status_row.arm_label.text()
+        return self.window.top_bar.arm_label.text()
 
     @property
     def arm(self) -> Any:
@@ -204,7 +204,7 @@ class EndToEnd:
         )
         self.wait(
             lambda: all(
-                s is not None and s.connected for s in self.window.status_row.cameras.values()
+                s is not None and s.connected for s in self.window.top_bar.cameras.values()
             ),
             what="cameras",
         )
@@ -338,7 +338,7 @@ def test_preview_stops_refuses_r_and_restores_the_mode(e2e: EndToEnd) -> None:
     e2e.wait(lambda: not e2e.ctl.armed, what="disarmed")
     e2e.wait(
         lambda: all(
-            s is not None and s.mode == "stream" for s in e2e.window.status_row.cameras.values()
+            s is not None and s.mode == "stream" for s in e2e.window.top_bar.cameras.values()
         ),
         what="stream mode",
     )
@@ -352,7 +352,7 @@ def test_preview_stops_refuses_r_and_restores_the_mode(e2e: EndToEnd) -> None:
     preview.close_button.click()
     e2e.wait(
         lambda: all(
-            s is not None and s.mode == "trigger" for s in e2e.window.status_row.cameras.values()
+            s is not None and s.mode == "trigger" for s in e2e.window.top_bar.cameras.values()
         ),
         what="trigger mode again",
     )

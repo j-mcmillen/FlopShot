@@ -53,7 +53,6 @@ def _counts_labels(window: MainWindow) -> list[ElidedLabel]:
         row.first_trigger_label,
         row.false_label,
         row.attempts_label,
-        row.auto_label,
     ]
 
 
@@ -97,7 +96,7 @@ def test_the_counts_are_complete_at_1366_px(rig: UiRig, name: str, armed: bool) 
     if not armed:
         assert row.reason_label.shown_text().startswith("Cannot arm")
         assert _inside(window, row.reason_label)
-    disk = window.status_row.disk_label
+    disk = window.top_bar.disk_label
     assert disk.shown_text() == "1 GB free" and _inside(window, disk)
     assert style.FAIL in disk.styleSheet()
 
@@ -118,7 +117,7 @@ def assert_disk_badge_shows_whole_numbers(rig: UiRig) -> QSize:
     full text. Valid with and without fonts (tests/fit_without_fonts.py calls it too).
     Returns the largest minimum size of the window."""
     window = rig.window
-    disk = window.status_row.disk_label
+    disk = window.top_bar.disk_label
     largest = QSize(0, 0)
     for free_gb, text, number in DISK_CASES:
         rig.emit(out.DiskStatusEvent(2, free_gb, "ok", True, f"{text} (core)"))
@@ -148,7 +147,7 @@ def test_the_disk_badge_elides_to_its_number(
     rig.emit(out.DiskStatusEvent(2, free_gb, "ok", True, f"{text} (core)"))
     window = rig.window
     hint = assert_fits_the_screen(window)
-    disk = window.status_row.disk_label
+    disk = window.top_bar.disk_label
     assert disk.text() == text and disk.min_text == number and len(number) <= 4
     for width in (hint.width(), 1366):
         # The connections are cut too: this scene has the widest texts of each badge.
@@ -187,9 +186,9 @@ def test_disk_amounts() -> None:
 def test_no_session_clears_the_disk_badge(rig: UiRig) -> None:
     rig.start()
     rig.emit(out.DiskStatusEvent(1, 412.0, "ok", False, "412 GB free"))
-    disk = rig.window.status_row.disk_label
+    disk = rig.window.top_bar.disk_label
     assert disk.text() == "412 GB free" and style.OK in disk.styleSheet()
-    rig.window.status_row.clear()
+    rig.window.top_bar.clear()
     assert disk.text() == "Disk -" and disk.min_text == "Disk"
 
 

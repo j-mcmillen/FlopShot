@@ -102,6 +102,10 @@ STOP_SENT_TEXT = "The app sent stop. Wait until the controller confirms it."
 BENCH_TEXT = "A bench test runs. Push Stop (Esc), then push R."
 TIME_END_TEXT = "The arm time is at its end. Push R."
 NO_ARM_STATE_TEXT = "Wait for the arm state of the controller."
+AFTER_FAULT_TEXT = "Do the steps of the fault text. Then push R."
+AFTER_POWER_OFF_TEXT = (
+    "Disconnect the power supply first. Do the steps of the fault text. Restart the controller."
+)
 MARK_NO_HLA = "not calibrated: no horizontal launch angle"
 MARK_NOMINAL = "not calibrated: the shot data is estimated"
 MARK_MOVED = "not calibrated: the unit moved after the session calibration"

@@ -281,7 +281,7 @@ A stop that is not confirmed has the arm state "stopped", thus row 5 applies bef
 
 The main window shows the state of the link and the result of each send. The user does not have to open the settings. The code is `flopshot.ui.status` (the badge), `flopshot.ui.last_shot` and `flopshot.ui.history` (the send state of a record). The data come from the event `OpenGolfSimStatus`.
 
-**The badge.** The status row has a small badge below the button of the calibration. It shows `OpenGolfSimStatus.link`:
+**The badge.** The top bar has a small badge next to the free disk space. It shows `OpenGolfSimStatus.link`:
 
 | Text | Colour | `link` | When |
 | --- | --- | --- | --- |
