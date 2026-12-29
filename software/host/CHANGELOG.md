@@ -46,6 +46,9 @@ Rules:
 
 ### Fixed
 
+- Link: a false read error of pyserial on Windows ("ReadFile failed" with the Windows error 0)
+  is not a loss of the link. Before, the app disconnected the controller for 2 s during an
+  armed session (issue #538).
 - The session calibration finds the real balls of the calibration fixture: balls with a drawn line or a logo, and balls with a lit object behind them. The centre of such a ball has a larger uncertainty. If one ball or more in the two pictures is of this type, the result ends with `uncertainty_high`, until the error of these centres is smaller or measured (#530).
 
 ### Removed
