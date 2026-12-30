@@ -5,6 +5,8 @@
   before anything imports ``cv2`` (this module does not import ``cv2`` at the top).
 - The first OpenCV call of a process takes approximately 300 ms. ``warm_up_opencv`` does it
   once at the start, so the first shot does not wait for it.
+- OpenCV gets one thread in the process of the app (issue #604). The start of each session comes
+  here, from ``flopshot``, ``flopshot-app`` and ``flopshot-record``: the only place of the limit.
 """
 
 from __future__ import annotations
@@ -19,14 +21,19 @@ _warm_up_s: float | None = None
 def warm_up_opencv() -> float:
     """Do the first OpenCV calls once in the process (the ball check and the PNG encoder).
 
-    Returns the seconds of the first warm-up; later calls do nothing.
+    Each call sets the limit of one OpenCV thread for the process: its other threads use processor
+    time beside the tee watcher and the camera threads, with no gain for them.
+
+    Returns the seconds of the first warm-up; later calls do no warm-up.
     """
     global _warm_up_s
-    if _warm_up_s is not None:
-        return _warm_up_s
     prepare_environment()  # no effect if cv2 is loaded already; the entry point calls it first
     t0 = time.perf_counter()
     import cv2
+
+    cv2.setNumThreads(1)
+    if _warm_up_s is not None:
+        return _warm_up_s
     import numpy as np
 
     from flopshot.core.ballfind import find_balls
