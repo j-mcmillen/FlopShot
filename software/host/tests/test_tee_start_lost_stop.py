@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 import pytest
-from core_rig import tee_problems
+from core_rig import S, tee_problems
 from test_tee_core import DELAY_S, PERIOD_US, TeeRig, _armed_and_watching
 from test_tee_gate_proof import _held_ack, _hold_over, _now_s, _opened, _ready
 from test_tee_integration import _gate, _sent_without_clock, _start, _wait
@@ -136,6 +136,41 @@ def test_no_stop_between_a_ready_and_its_answer(tmp_path: Path) -> None:
     assert len(tee_problems(t.rig)) == 1 and not t.core.arm.stop_pending
 
 
+def test_no_stop_for_a_ready_after_a_stop_on_its_way(tmp_path: Path) -> None:
+    """The user pushes Stop, then R 2.9 s after the lost record. The answer of that ``stop`` is not
+    there yet when the old time ends: the new Ready stays, and it arms."""
+    t, n = _lost(tmp_path)
+    _run(t, STOP_S - 0.1)
+    t.core.handle(cmd.Stop())
+    t.core.handle(cmd.Ready())
+    for _ in range(5):
+        t.rig.at(_now_s(t) + 0.1)  # the jobs of the two commands do not run yet
+    assert not tee_problems(t.rig) and not t.core.arm.tee_stopped
+    t.rig.run_jobs()
+    sent = [c for c in t.sent()[n:] if not c.startswith(("set", "get"))]
+    assert sent == ["stop", "ready 300"] and t.core.arm.controller == "armed"
+    t.state(gate="closed", watch=True)
+    t.watch_start(_now_s(t) + 0.005)
+    t.watch_frames(5.0)
+    assert t.sent()[-1] == "ball present" and not tee_problems(t.rig)
+
+
+@pytest.mark.parametrize("answer_s", [0.0, 0.5])
+def test_the_time_starts_again_at_ready(tmp_path: Path, answer_s: float) -> None:
+    """R in the state only extends the arm. No ``stop`` while it is on its way."""
+    t, n = _lost(tmp_path)
+    _run(t, STOP_S - 0.1)
+    t.core.handle(cmd.Ready())
+    for _ in range(round(answer_s * 10)):
+        t.rig.at(_now_s(t) + 0.1)
+    assert t.sent()[n:] == [] and not tee_problems(t.rig)
+    t.rig.run_jobs()
+    _run(t, STOP_S - 0.2)
+    assert t.sent()[n:] == ["ready 300"] and not tee_problems(t.rig)
+    _run(t, 0.4)
+    assert t.sent()[n:] == ["ready 300", "stop"] and len(tee_problems(t.rig)) == 1
+
+
 # ====================================================================== no stop
 
 
@@ -157,6 +192,51 @@ def test_without_a_tick_record_the_stop_comes_later(tmp_path: Path) -> None:
     assert t.sent()[n:] == []
     _run(t, 0.2, ticks=False)
     assert t.sent()[n:] == ["stop"] and len(tee_problems(t.rig)) == 1
+
+
+def test_a_tick_of_an_earlier_state_does_not_count(tmp_path: Path) -> None:
+    """The first lost start record had tick records. The second start record is only late, without
+    a tick record: it has 20 s, not 3 s."""
+    t, n = _lost(tmp_path)
+    _run(t, 2.5)
+    t.watch_stop("calibration")
+    t.state(gate="closed", watch=False)
+    t.tick(_now_s(t) + 0.5)
+    t.state(gate="closed", watch=True)
+    _run(t, 10.0, ticks=False)
+    assert t.sent()[n:] == [] and not tee_problems(t.rig)
+    t.watch_start(_now_s(t) + 0.005)
+    t.watch_frames(4.0)
+    assert t.sent()[n:] == ["ball present"] and not tee_problems(t.rig)
+
+
+def test_no_stop_before_the_link_is_ready(tmp_path: Path) -> None:
+    """The records can come before the link is ready: they show the state, but no ``stop`` can
+    go. The time starts when the link is ready."""
+    t, n = _lost(tmp_path)
+    ready = _down(t)
+    t.state(gate="closed", watch=True)
+    _run(t, 10.0)
+    assert t.core.tee.gate_known_closed and t.core.tee.watch
+    assert t.sent()[n:] == [] and not tee_problems(t.rig)
+    t.core.handle(ready)
+    t.rig.run_jobs()
+    _run(t, STOP_S - 0.2)
+    assert t.sent()[n:] == [] and not tee_problems(t.rig)
+
+
+@pytest.mark.parametrize("end", ["state", "arm"])
+def test_the_check_examines_the_state_itself(tmp_path: Path, end: str) -> None:
+    """``publish`` and ``sync_arm`` clear the time of an ended state before the check. The check
+    does not depend on that: it looks at the state and at the arm of now."""
+    t, n = _lost(tmp_path)
+    _run(t, 2.5)
+    if end == "state":
+        t.core.tee.watch = False
+    else:
+        t.core.arm.controller = "idle"
+    t.core.tee._check_start_lost(t.rig.clock.now_ns() + 60 * S)
+    assert not tee_problems(t.rig) and not t.core.arm.stop_pending
 
 
 @pytest.mark.parametrize("end", ["watch stop", "gate open", "idle"])

@@ -494,6 +494,8 @@ class TeeManager:
         self.watch = False
         #: The controller makes watch frames without a known start record since (``_no_start``).
         self._no_start_ns: int | None = None
+        #: ``_check_start_lost`` counts its time from here, or from ``_no_start_ns`` if it is later.
+        self._no_start_from_ns = 0
         self._no_start_tick = False  # a tick record came in this state: the start does not come
         self.runs: deque[WatchRun] = deque(maxlen=KEEP_RUNS)
         self._run_ids: dict[int, WatchRun] = {}
@@ -721,8 +723,12 @@ class TeeManager:
             # The ``stop`` went already; the arm manager sends it again if necessary. After a new
             # ``Ready``: not before the controller confirmed it.
             return
+        if arm.ready_or_stop_out:
+            # The answer changes the state: a ``stop`` now would drop the new Ready of the user.
+            self._no_start_from_ns = now_ns
+            return
         limit = START_LOST_STOP_S if self._no_start_tick else START_LOST_NO_TICK_S
-        if now_ns - since < round(limit * S_NS):
+        if now_ns - max(since, self._no_start_from_ns) < round(limit * S_NS):
             return
         text = f"{START_LOST_PROBLEM}. The app stopped the strobe. Push R to arm again."
         self._tell_problem("start_lost", START_LOST_PROBLEM, text)
@@ -1137,7 +1143,9 @@ class TeeManager:
     def on_user_arm(self) -> None:
         """The controller confirmed an arm or an extension of the Ready key. An extension has no
         tee watcher settings, thus no ``on_arm_prep``. After a problem whose ``stop`` did not
-        reach the controller, the watch flashes need their health check again."""
+        reach the controller, the watch flashes need their health check again. The time of a lost
+        start record starts again (``_check_start_lost``)."""
+        self._no_start_from_ns = self.core.now_ns()
         if self.flash_ok is False and not self.core.arm.tee_stopped:
             self._judge_again()
             self.publish(force=True)
