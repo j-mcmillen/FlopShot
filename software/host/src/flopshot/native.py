@@ -4,8 +4,9 @@ The library is written in Rust. It calculates the parts of the detector that use
 time: ``geometry.undistort``, the light of one sphere with its derivatives
 (``shading._shade_pixels``), and for the dim ball images of stream mode the fit and the circle
 through the edge pixels (``dimfit.minimise`` and ``dimfit.edge_circle``, issue #587).
-**Its results have the same bits as the NumPy code.** The NumPy code stays: it is the reference, and the app uses it when the library is not there. Thus the library
-changes only the time, and it changes no version of an algorithm.
+**Its results have the same bits as the NumPy code.** The NumPy code stays: it is the reference,
+and the app uses it when the library is not there. Thus the library changes only the time, and it
+changes no version of an algorithm.
 
 Which code runs (``status``, and ``flopshot --env`` shows it):
 
