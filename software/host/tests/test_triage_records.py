@@ -13,7 +13,7 @@ import dataset_rig as rig
 import pytest
 import triage_rig as tr
 
-from flopshot.analysis.quality import FLAG_NAMES, NOT_EXPOSED_FLAG
+from flopshot.analysis.quality import FLAG_NAMES, NOT_EXPOSED_FLAG, PATH_MISSES_REST
 from flopshot.analysis.result import failed_json
 from flopshot.storage.model import AppInfo
 from flopshot.storage.reader import FormatError
@@ -249,6 +249,12 @@ def test_a_flag_of_the_exposure_is_a_warning(session, name):
     r = one(session)
     assert r.ok and warnings(r) == [f"flag:{name}"]
     assert r.causes[0].step == m.EXPOSURE and r.causes[0].value == 0.2
+
+
+def test_a_path_that_misses_the_ball_at_rest_fails_the_fit(session):
+    tr.shot_with_result(session, quality=tr.quality(tr.flag("path_misses_rest", value=39.7)))
+    r = one(session)
+    assert r.first_failed == m.FIT and "flag:path_misses_rest" in fails(r)
 
 
 @pytest.mark.parametrize("cam", ["a", "b"])
@@ -854,7 +860,7 @@ def test_two_faults_give_the_earlier_step(session):
 
 
 def test_the_table_has_each_flag_of_the_analysis():
-    assert set(FLAG_RULES) == {*FLAG_NAMES, NOT_EXPOSED_FLAG}
+    assert set(FLAG_RULES) == {*FLAG_NAMES, NOT_EXPOSED_FLAG, PATH_MISSES_REST}
 
 
 def test_an_unknown_flag_is_a_warning_with_its_text(session):

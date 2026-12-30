@@ -177,6 +177,11 @@ Steps (all thresholds are first values):
    the observations of a frame without a club. In a frame without a long, thin, bright object it
    does not run (all the benchmark frames without a club).
 
+14. The dim ball images of a stream window (version 1.12.0, issue #562; ``dimball.py``,
+   ``with_dim_balls``). Only if ``DetectContext.stream_flashes`` is 1 or more: a frame of trigger
+   mode does not have this step. It adds observations and does not change those of the other steps,
+   except their ``merged``.
+
 ``FrameDetections.occluders``: the box of each region (not a piece of step 3a) that gives no
 ball, by the rule of the club head of detector 1.2.0 (2 ball images or more, ``occluder``). The
 associate step uses these boxes, not the club observations, as the explanation of a missing
@@ -198,7 +203,7 @@ from functools import partial
 import cv2
 import numpy as np
 
-from flopshot.analysis.detect import clublight, overlap, shading
+from flopshot.analysis.detect import clublight, dimball, overlap, shading
 from flopshot.analysis.detect.circlefit import SIGMA_MIN_PX, CircleFit, circle_only, fit_circle
 from flopshot.analysis.detect.club import (
     CLUB_CONFIDENCE_NO_SHAFT,
@@ -250,8 +255,13 @@ DETECTOR_NAME = "classic"
 #: fit ratio of 2 % of its grey level (``shading.limit_noise_dn``; steps 6a, 10 and 13, not step
 #: 12), and an uncertainty of ``EDGE_BIAS_FRACTION`` x ``r`` or more (``_replaced_noise_sigma``).
 #: 1.11.1 (issue #513): a refined circle whose centre uncertainty is more than its radius is not
-#: used (``REFINED_SIGMA_MAX_FRACTION``).
-DETECTOR_VERSION = "1.11.1"
+#: used (``REFINED_SIGMA_MAX_FRACTION``). 1.12.0 (issue #562): step 14, the dim ball images of a
+#: frame of a stream window (``dimball.py``, only with ``DetectContext.stream_flashes``). Without
+#: it the results are those of 1.11.1.
+#: 1.13.0 (issue #562, review of pull request #570): step 14 has a smaller limit of the noise at the
+#: end (``dimball.like_a_ball``) and a larger uncertainty for a ball that is partly hidden and for
+#: an outline that does not agree. Without a stream window nothing changes.
+DETECTOR_VERSION = "1.13.0"
 
 # --- First values (vision-design.md section 7.3) ------------------------------------------------
 
@@ -2322,6 +2332,74 @@ def _club_light_observations(
     return out
 
 
+def with_dim_balls(
+    image: np.ndarray, context: DetectContext, found: FrameDetections
+) -> FrameDetections:
+    """Step 14 (version 1.12.0, issue #562): ``found`` with the dim ball images of a frame of a
+    stream window that the other steps did not find (``dimball.find_dim_balls``). The observations
+    of the other steps stay; only their ``merged`` becomes true if a dim image touches them. A box
+    of ``occluders`` that is inside a dim image is the ball itself: it is removed."""
+    dim = dimball.find_dim_balls(
+        image,
+        context.ball_r_min_px,
+        context.ball_r_max_px,
+        context.stream_flashes,
+        context.camera_model,
+        [(b.x, b.y, b.r) for b in found.balls],
+    )
+    if not dim:
+        return found
+    circles = [(b.x, b.y, b.r) for b in found.balls] + [(b.x, b.y, b.r) for b in dim]
+
+    def touches(k: int) -> bool:
+        x, y, r = circles[k]
+        return any(
+            math.hypot(x - ox, y - oy) < r + o_r + MERGED_OUTSIDE_PX
+            for i, (ox, oy, o_r) in enumerate(circles)
+            if i != k
+        )
+
+    balls = [
+        b if b.merged or not touches(k) else replace(b, merged=True)
+        for k, b in enumerate(found.balls)
+    ]
+    for k, d in enumerate(dim, start=len(balls)):
+        extra = cut_sigma_px(cut_part(d.x, d.y, d.r, image.shape), d.r)
+        balls.append(
+            BallObservation(
+                camera=context.camera,
+                frame=context.frame,
+                x=d.x,
+                y=d.y,
+                r=d.r,
+                confidence=float(
+                    d.share
+                    * math.exp(-d.noise_dn / d.level / dimball.NOISE_LEVEL_MAX)
+                    * min(1.0, d.level / CONFIDENCE_CONTRAST)
+                ),
+                centre_sigma_px=math.hypot(d.centre_sigma_px, extra),
+                r_sigma_px=math.hypot(d.r_sigma_px, extra),
+                brightness=d.brightness,
+                saturated_fraction=_disc_stats(image, d.x, d.y, d.r)[1],
+                arc_deg=360.0 * d.sectors,
+                merged=touches(k),
+                refined=True,
+            )
+        )
+    boxes = found.occluders
+    if boxes is not None:
+        boxes = tuple(
+            o
+            for o in boxes
+            if not any(
+                max(o.box_x_max - d.x, d.x - o.box_x_min, o.box_y_max - d.y, d.y - o.box_y_min)
+                <= d.r + MERGED_OUTSIDE_PX
+                for d in dim
+            )
+        )
+    return replace(found, status="ok", balls=tuple(balls), occluders=boxes)
+
+
 def occluder(region: Region, context: DetectContext) -> ClubObservation | None:
     """The box of a region that gave no ball, by the rule of detector 1.2.0 (the club head of
     version 1.2.0): an area of ``OCCLUDER_MIN_BALL_AREAS`` ball images or more (``r`` the
@@ -2361,6 +2439,13 @@ class ClassicDetector:
     version: str = DETECTOR_VERSION
 
     def detect(self, image: np.ndarray, context: DetectContext) -> FrameDetections:
+        found = self._detect(image, context)
+        if context.stream_flashes > 0 and found.status != "no_image":
+            return with_dim_balls(image, context, found)
+        return found
+
+    def _detect(self, image: np.ndarray, context: DetectContext) -> FrameDetections:
+        """Steps 1 to 13."""
         if not _valid_image(image):
             return self._result(context, "no_image", (), (), 0.0)
         search: RegionSearch = find_regions(image, context)

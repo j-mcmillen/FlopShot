@@ -33,8 +33,9 @@ from dataclasses import dataclass
 #: the value of the flag ``spin_few_flashes`` (section 10.1, issue #307). 0.10.0:
 #: ``spacing_speed_tolerance``, the value of the examination of the other flash spacings of a
 #: fit of 2 positions (section 8.4, issue #415). 0.11.0: ``mic_hint``, off (section 8.4, issue
-#: #335).
-SETTINGS_VERSION = "0.11.0"
+#: #335). 0.12.0: ``stream_black_dn`` (section 8.2), ``rest_miss_max_m`` and
+#: ``rest_miss_chi2_max`` (section 8.4), only for a stream window (issue #562).
+SETTINGS_VERSION = "0.12.0"
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,6 +63,11 @@ class AnalysisSettings:
     #: Step 6: the count of the flashes at rest is exact only if the brightness ratio is this
     #: near an integer (else ``flashes_at_rest_range`` gives the two integers around it).
     rest_count_tolerance: float = 0.3
+    #: Steps 5 and 6, only for a camera with flash lists (stream mode, issue #562): the black level
+    #: (grey levels) that the camera subtracts from the light (``detect.dimball.BLACK_DN``). The
+    #: light of an image is its brightness plus this value: a ball at rest in 2 flashes has a
+    #: brightness of 48 where a moving image has 18 to 19 (55 / 26 = 2.1, not 48 / 18.5 = 2.6).
+    stream_black_dn: float = 7.0
     #: The ratio of the radius of the ball at rest to the radius of the first moving image:
     #: smallest and largest value (blooming can make the ball at rest larger).
     rest_radius_ratio_min: float = 0.75
@@ -220,6 +226,12 @@ class AnalysisSettings:
     #: ``FitChecks.launch_outside_window``: the launch time is more than this number of its
     #: standard uncertainties outside the window of the flash timing (review of task V4-T4).
     launch_window_z_max: float = 3.0
+    #: ``FitChecks.path_misses_rest`` (only a stream window, issue #562): the ball at rest is more
+    #: than this distance (m) from the fitted path, and the chi-square of the distance (2 degrees of
+    #: freedom) is above the second value (the probability 0.001). The real shots of 29 December
+    #: 2026: 1.4 mm to 3.5 mm for the good fits, 14 mm to 59 mm for the path after a bounce.
+    rest_miss_max_m: float = 0.008
+    rest_miss_chi2_max: float = 13.82
     #: ``FitChecks.mic_contradiction``: the launch time differs from the launch time of the
     #: microphone by more than this number of the combined standard uncertainties.
     mic_launch_z_max: float = 3.0

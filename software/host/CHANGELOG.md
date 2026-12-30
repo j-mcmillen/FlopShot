@@ -38,6 +38,12 @@ Rules:
 
 - The analysis of a shot uses less processor time: the wheel for Windows (`py3-none-win_amd64`) contains two parts of the ball detector as compiled code. The results are the same. `flopshot --env` shows if the compiled code is active, and `FLOPSHOT_NATIVE=0` stops it. The wheel `py3-none-any` has no compiled code. In a checkout, the app uses compiled code only if it is from the Rust sources of that checkout (#572).
 - The main window has a new top bar. One large word tells if a hit is recorded now (for example TEE READY or NOT READY), with the next action. The buttons Ready and Stop, the arm state, a bar of the arm time and the time for automatic extensions are together at the right. If the link is lost while the strobe is armed, a line tells that the app cannot stop the strobe. "Connect" shows only for a device that is not connected (#554).
+- In stream mode, the analysis finds the dim images of the moving ball (one short flash for each image). Before, it found none of them in the real shots, and thus gave no ball speed. The results of trigger mode do not change (#562).
+- In stream mode, a shot with two ball positions gives a ball speed when the frames of the images leave only one possible time between them. Before, the analysis compared the images with all the flashes of the shot and removed correct ball speeds (#562).
+- In stream mode, the analysis does not take the first image of the moving ball as the ball at rest when the light falls along the path (#562).
+- In stream mode, the analysis counts the club flashes that light the ball at rest, and permits a launch shortly before the last frame of the ball at rest. Before, it could select a wrong time between two images and give a wrong ball speed (#562).
+- In stream mode, a shot whose ball images do not pass the place of the ball at rest gives no ball speed, no launch angles and no spin, for example after a bounce on the mat. The quality has the new flag `path_misses_rest` (#562).
+- The finder for dim ball images does not take a shoe, a leg or a club head as a ball so frequently, and a ball that is partly hidden has a larger uncertainty (#562).
 - The analysis finds more real balls, mostly a ball at rest with the light of 2 flashes or more. The camera compresses the images, and the analysis then refused each real ball as "not a lit sphere". The uncertainty of such a ball is 2 % of its radius or more (#513).
 - The analysis of a record of the stream mode uses the frames with ball flashes, each with its own flashes (#512).
 - The analysis of a record of the stream mode accepts a ball flash between two exposures of a camera: it does not look for the image, and the other flash numbers stay correct. A ball image gets only a flash number of its own frame. The result tells the missing flashes (the quality flag `flash_not_exposed` and the text of the camera) (#515).
@@ -59,6 +65,7 @@ Rules:
 
 ### Fixed
 
+- The state of the tee watcher does not change to "stale" ("Camera A did not see the last watch flashes") when the last watch frames come after the ball gate opened (#567).
 - The session calibration finds the real balls of the calibration fixture: balls with a drawn line or a logo, and balls with a lit object behind them (#530).
 - The session calibration can end with `ok` or with a warning with the real balls of the fixture, if the pictures are bright. A new fit gives an accurate centre for balls with marks, and for a camera that compresses the bright grey levels. Before, each such calibration ended with `uncertainty_high`. A shadow or a large mark on one ball still ends with a failure: put the fixture where the light reaches each ball. The true error on real balls is not measured until a camera calibration exists (#535).
 

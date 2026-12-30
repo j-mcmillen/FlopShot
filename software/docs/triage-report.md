@@ -89,6 +89,7 @@ More rules:
 | `few_ball_images` | Association | Fail if the flash numbers are not certain and limit the values, else warning. Fail of the step "fit" if the fit has fewer than 3 positions and this is the reason why a value is not measured (section 4.2). |
 | `one_camera` | Association | Fail for the ball. Warning if it is only for the club speed, if there is no camera calibration (the analysis then always uses one camera), or if a camera does not show the ball (an earlier step has the cause). |
 | `fit_rejected` | Fit | Fail |
+| `path_misses_rest` | Fit | Fail (the path of the ball images is not the launch, for example after a bounce on the mat) |
 | `radius_contradiction` | Fit | Fail |
 | `launch_outside_window` | Fit | Fail |
 | `mic_disagrees` | Fit | Fail |

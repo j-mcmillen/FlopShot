@@ -31,6 +31,13 @@ Two parts of the ball detector use most of the processor time of the analysis: t
       uv run python native/build_library.py
 
   The command writes the library to `src/flopshot` and its other files to `native/target`. Git ignores the two. To remove the library, delete `src/flopshot/_flopshot_native.dll` (Linux: `.elf`).
+
+  **Windows without the C++ build tools.** The usual Rust for Windows (`stable-x86_64-pc-windows-msvc`) needs the linker of the C++ build tools of Microsoft. Without them the command stops with ``linking with `link.exe` failed``. The installation of these tools is large and can need the rights of an administrator. The GNU variant of Rust has its own linker and needs no other program and no such rights:
+
+      rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
+      rustup default stable-x86_64-pc-windows-gnu
+
+  Then do the build command again. To use the GNU variant for one command only, set the environment variable `RUSTUP_TOOLCHAIN` to `stable-x86_64-pc-windows-gnu`. The tests of `tests/test_native.py` must pass with the library (with `FLOPSHOT_TEST_NATIVE=require`, see below): the results are then the same bits. A library from the GNU variant uses the C runtime of Windows and is for this computer; a release is built with the usual variant. The profile `minimal` has no documents of Rust: the installation of these documents (many small files) can take a very long time on Windows.
 - **Without the library**, or if its version does not agree with the app, the app uses NumPy.
 - **An old library** in the source code: the library contains a hash of its Rust sources, and the app compares it with the files of the folder `native`. If they are different, the app uses NumPy, and `flopshot --env` and the log file tell the command of the build. An installed wheel has no sources, thus it has no such check.
 - **A second checkout** (for example a git worktree) has no library in its folder. The build command also puts a copy into a store of the user: `%LOCALAPPDATA%\FlopShot\native` (Linux: `~/.cache/flopshot/native`, or the folder `flopshot/native` in `XDG_CACHE_HOME`). A checkout without its own library, or with an old one, uses the library of the store that was built from the same Rust sources and the same NumPy code. If the store has none, the checkout uses NumPy: the app and the tests never start a build. An installed wheel does not use the store.

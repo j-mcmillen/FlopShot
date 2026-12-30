@@ -29,7 +29,16 @@ from test_analysis_position import _association
 
 from flopshot.analysis.fit import NOMINAL_R_UNIT_FIXTURE, fit, nominal_r_unit_fixture
 from flopshot.analysis.position import position
-from flopshot.analysis.quality import LIMITS, quality, shot_value
+from flopshot.analysis.quality import (
+    FLAG_NAMES,
+    LIMITS,
+    PATH_MISSES_REST,
+    examined_flags,
+    flags_of,
+    quality,
+    shot_value,
+    with_flags,
+)
 from flopshot.analysis.reference import reference
 from flopshot.analysis.settings import AnalysisSettings
 from flopshot.analysis.types import (
@@ -906,6 +915,63 @@ def test_the_nominal_orientation_of_parallel_cameras_is_that_of_vision_frames():
 
 
 # ---------------------------------------------------------------- the value status
+
+
+def _beside_the_rest(miss_m: float, sigma_m: float = SIGMA_M, *, stream: bool):
+    """A path at 20 m/s, and a ball at rest ``miss_m`` below it (the image Y axis is down)."""
+    path = _line(20.0, (1.0, 0.0, 0.0))
+    rest = _rest((-0.02, miss_m, 0.7), np.eye(3) * sigma_m**2)
+    pos = replace(path, at_rest=rest)
+    f = fit(pos, scale_sigma_ratio=0.0, stream=stream)
+    angles = reference(f, None)
+    q = quality(None, pos, f, angles)
+    flags = flags_of(
+        association=None,
+        positions=pos,
+        fit=f,
+        angles=angles,
+        club=None,
+        session_calibration=None,
+        movement=None,
+        radar=None,
+        settings=AnalysisSettings(),
+    )
+    return f, q, with_flags(q, flags, examined_flags(None, f))
+
+
+@pytest.mark.parametrize("miss_mm", [14.0, 31.0, 59.0])
+def test_a_path_that_misses_the_ball_at_rest_is_not_the_launch(miss_mm):
+    """Issue #562, finding 2 of the review of pull request #570: the ball touched the mat after the
+    launch, and the images show the movement after the bounce (shots 14, 21 and 22)."""
+    f, q, final = _beside_the_rest(miss_mm * 1e-3, stream=True)
+    assert f.ok and f.ball_speed_mps == pytest.approx(20.0)
+    assert f.checks.rest_miss_m == pytest.approx(miss_mm * 1e-3, rel=0.01)
+    assert f.checks.path_misses_rest is True and PATH_MISSES_REST in _causes(q)
+    assert q.launch_status == "none"
+    for key in ("ball_speed_mps", "vla_deg", "hla_deg"):
+        assert q.values[key].status == "none" and q.values[key].value is None
+    (flag,) = [x for x in final.flags if x.name == PATH_MISSES_REST]
+    assert flag.keys == ("ball_speed_mps", "vla_deg", "hla_deg", "spin_rate_rpm", "spin_axis_deg")
+    assert flag.value == pytest.approx(miss_mm, abs=0.2) and "not the launch" in flag.text
+    assert final.examined == (*FLAG_NAMES, PATH_MISSES_REST)
+
+
+@pytest.mark.parametrize(
+    ("miss_mm", "sigma_m"),
+    [(0.0, SIGMA_M), (4.0, SIGMA_M), (7.0, SIGMA_M), (20.0, 0.02)],  # the last one: one camera
+)
+def test_a_small_or_an_uncertain_miss_is_not_a_bounce(miss_mm, sigma_m):
+    f, q, final = _beside_the_rest(miss_mm * 1e-3, sigma_m, stream=True)
+    assert f.checks.path_misses_rest is False and PATH_MISSES_REST not in _causes(q)
+    assert PATH_MISSES_REST not in [x.name for x in final.flags]
+    assert q.values["ball_speed_mps"].status == "measured"
+
+
+def test_trigger_mode_does_not_examine_the_place_of_the_ball_at_rest():
+    f, q, final = _beside_the_rest(0.031, stream=False)
+    assert f.checks.path_misses_rest is None and final.examined == FLAG_NAMES
+    assert PATH_MISSES_REST not in _causes(q)
+    assert q.values["ball_speed_mps"].status == "measured"
 
 
 def _ok_fit(t, session, method="stereo"):
