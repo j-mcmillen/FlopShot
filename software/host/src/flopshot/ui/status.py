@@ -31,7 +31,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, get_args
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QEvent, QSize, Qt
 from PySide6.QtGui import QFont, QFontMetrics, QResizeEvent
 from PySide6.QtWidgets import QLabel, QWidget
 
@@ -41,7 +41,7 @@ from flopshot.core.referencing import OUTPUT_OFF_TEXT
 from flopshot.output.sendstate import LinkState
 from flopshot.ui import style
 from flopshot.ui.bridge import ARM_END_GRACE_S
-from flopshot.ui.fit import ElidedLabel, two_line_width
+from flopshot.ui.fit import SCREEN_CHANGES, ElidedLabel, two_line_width
 
 #: Critical path stage 3 (docs/critical-path.md): 100 ball images in a row, and 95 of 100
 #: attempts with a complete set from the first trigger.
@@ -241,7 +241,8 @@ def arm_text_samples() -> tuple[str, ...]:
             unconfirmed=unconfirmed,
         )
         texts.add(arm_view(arm, 0, connected, wall_now_s=wall, maybe_armed_until_s=until))
-    return tuple(sorted(view.text for view in texts))
+    # Some views have the same text with another colour or tooltip.
+    return tuple(sorted({view.text for view in texts}))
 
 
 def auto_text(arm: Any | None, now_ns: int) -> str:
@@ -483,6 +484,9 @@ class ArmBadge(QLabel):
     letters. With more space, the letters are larger, up to ``set_target_px``."""
 
     MIN_PX = 14
+    #: The key and the size (px) of the widest and highest text of ``arm_text_samples``. The
+    #: measurement takes some milliseconds, and each layout asks for it (issue #604).
+    _samples: tuple[object, tuple[int, int]] | None = None
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -525,12 +529,29 @@ class ArmBadge(QLabel):
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802 (Qt name)
         self.ensurePolished()
-        fm = QFontMetrics(self._font(self.MIN_PX))
+        width, height = self._samples_size()
+        # The padding of the style sheet and the margin are not in the kept size.
         contents = self.contentsRect()
-        width = max(two_line_width(fm, text) for text in arm_text_samples())
         width += self.width() - contents.width() + 2 * self.margin()
-        height = _lines_height(fm, 2) + self.height() - contents.height() + 2 * self.margin()
+        height += self.height() - contents.height() + 2 * self.margin()
         return QSize(width, height)
+
+    def _samples_size(self) -> tuple[int, int]:
+        font = self._font(self.MIN_PX)
+        key = (font.key(), self.logicalDpiX(), self.logicalDpiY(), self.devicePixelRatioF())
+        if self._samples is None or self._samples[0] != key:
+            fm = QFontMetrics(font)
+            width = max(two_line_width(fm, text) for text in arm_text_samples())
+            self._samples = (key, (width, _lines_height(fm, 2)))
+        return self._samples[1]
+
+    def event(self, event: QEvent) -> bool:
+        kind = event.type()
+        if kind in (QEvent.Type.FontChange, QEvent.Type.StyleChange) or kind in SCREEN_CHANGES:
+            self._samples = None
+            if kind in SCREEN_CHANGES:
+                self.updateGeometry()  # Qt does this itself only for the font and the style
+        return super().event(event)
 
     def sizeHint(self) -> QSize:  # noqa: N802 (Qt name)
         return self.minimumSizeHint()
@@ -541,7 +562,9 @@ class ArmBadge(QLabel):
 
 def set_badge(label: QLabel, text: str, colour: str, tooltip: str = "") -> None:
     label.setText(text)
-    label.setStyleSheet(style.badge_css(colour))
+    css = style.badge_css(colour)
+    if css != label.styleSheet():  # Qt makes a new layout also for the same style (issue #604)
+        label.setStyleSheet(css)
     label.setToolTip(tooltip)
 
 

@@ -4,10 +4,12 @@ its text (design 10.1: the main window fits a 1366 x 768 screen, also with wide 
 from __future__ import annotations
 
 import pytest
+from PySide6.QtCore import QEvent
+from PySide6.QtGui import QFont, QFontMetrics
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QWidget
 from ui_rig import process_events, qapp
 
-from flopshot.ui import style
+from flopshot.ui import status, style
 from flopshot.ui.fit import ELLIPSIS, ElidedButton, ElidedLabel, two_line_width
 from flopshot.ui.status import ArmBadge, arm_text_samples
 
@@ -124,4 +126,91 @@ def test_the_arm_badge_shows_each_arm_text_in_two_lines_at_its_minimum_size() ->
         badge.setText(text)
         assert badge.heightForWidth(badge.width()) <= minimum.height(), text
         assert max(fm.horizontalAdvance(word) for word in text.split()) <= room, text
+    row.deleteLater()
+
+
+def test_the_arm_badge_measures_its_texts_again_only_after_a_change(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #604: the measurement takes some milliseconds. The kept size must follow the font, the
+    style and the screen."""
+    measured: list[str] = []
+    real = status.two_line_width
+
+    def counting(fm: QFontMetrics, text: str) -> int:
+        measured.append(text)
+        return real(fm, text)
+
+    monkeypatch.setattr(status, "two_line_width", counting)
+    badge = ArmBadge()
+    badge.setStyleSheet(style.badge_css(style.ARMED))
+    small = badge.minimumSizeHint()
+    samples = arm_text_samples()
+    assert sorted(measured) == sorted(samples) and len(set(samples)) == len(samples)
+    measured.clear()
+    assert badge.minimumSizeHint() == badge.sizeHint() == small and not measured
+    # The padding is not in the kept size.
+    badge.setMargin(5)
+    assert badge.minimumSizeHint().width() == small.width() + 10
+    badge.setMargin(0)
+    # The font: the smallest letters keep their pixels, thus the width comes from the spacing here.
+    font = badge.font()
+    font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 3)
+    badge.setFont(font)
+    wide = badge.minimumSizeHint()
+    assert measured and wide.width() > small.width()
+    fresh = ArmBadge()
+    fresh.setFont(font)
+    fresh.setStyleSheet(style.badge_css(style.ARMED))
+    assert fresh.minimumSizeHint() == wide
+    for change in (
+        lambda: badge.setStyleSheet("padding: 2px 30px;"),
+        lambda: QApplication.sendEvent(badge, QEvent(QEvent.Type.ScreenChangeInternal)),
+        lambda: QApplication.sendEvent(badge, QEvent(QEvent.Type.DevicePixelRatioChange)),
+    ):
+        measured.clear()
+        change()
+        badge.minimumSizeHint()
+        assert measured
+    assert badge.minimumSizeHint().width() == wide.width() + 2 * (30 - 8)
+
+
+@pytest.mark.parametrize("kind", [ElidedLabel, ElidedButton])
+def test_the_same_text_makes_no_new_layout_and_a_new_minimum_does(kind: type) -> None:
+    requests: list[object] = []
+
+    class Row(QWidget):
+        def event(self, event: QEvent) -> bool:
+            if event.type() == QEvent.Type.LayoutRequest:
+                requests.append(event)
+            return super().event(event)
+
+    widget = kind(TEXT, min_text="Con")
+    row = Row()
+    layout = QHBoxLayout(row)
+    layout.addWidget(widget)
+    row.show()
+    process_events()
+    requests.clear()
+    widget.min_text = "Con"
+    widget.setText(TEXT)
+    process_events()
+    assert not requests
+    least = widget.minimumSizeHint().width()
+    widget.min_text = "Controller OK"  # the text stays
+    widget.setText(TEXT)
+    process_events()
+    assert requests and widget.minimumSizeHint().width() > least
+    set_width(row, 10)
+    assert widget.width() == widget.minimumSizeHint().width()
+    assert widget.shown_text().startswith("Controller OK")
+    requests.clear()
+    widget.setText("OK")
+    process_events()
+    assert requests and widget.text() == widget.shown_text() == "OK"
+    # A larger font: the size and the text on the screen follow with no new ``setText``.
+    before = widget.sizeHint().width()
+    style.set_font(widget, 40)
+    process_events()
+    assert widget.sizeHint().width() > before
     row.deleteLater()
