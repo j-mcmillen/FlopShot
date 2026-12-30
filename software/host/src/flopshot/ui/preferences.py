@@ -83,6 +83,9 @@ class Preferences:
     #: The mode of the last session (issue #593): the next start begins with it. The option
     #: ``--opengolfsim`` always gives OpenGolfSim mode.
     mode: str = "capture"
+    #: The values come from a new start of a session: "New session with the same values" can use
+    #: them. A session that only continued does not give them.
+    from_start: bool = False
 
     @classmethod
     def load(cls, store: QSettings | None) -> Preferences:
@@ -105,6 +108,7 @@ class Preferences:
             prefs.reference = settings_from_text(str(reference))
         mode = str(store.value("mode") or "")
         prefs.mode = mode if mode in MODES else "capture"
+        prefs.from_start = str(store.value("from_start") or "") == "1"
         return prefs
 
     def save(self, store: QSettings | None) -> None:
@@ -120,4 +124,5 @@ class Preferences:
             store.setValue(key, getattr(self, key))
         store.setValue("reference", settings_to_text(self.reference))
         store.setValue("mode", self.mode)
+        store.setValue("from_start", "1" if self.from_start else "")
         store.sync()

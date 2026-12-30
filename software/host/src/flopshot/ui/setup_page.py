@@ -4,7 +4,7 @@ At the left: the list of the steps (``ui/setup_steps.py`` calculates them), the 
 one line that tells what comes after the steps. At the right: what the cameras see now
 (``ui/setup_pictures.py``).
 
-Safety: the page sends no command. A button of a step gives its action to the main window, which
+Safety: this module sends no command. A button of a step gives its action to the main window, which
 uses the same functions as the menus. No button takes the keyboard focus: Space and Enter push
 none of them.
 """
@@ -26,11 +26,18 @@ from PySide6.QtWidgets import (
 )
 
 from flopshot.ui import style
-from flopshot.ui.fit import ElidedButton, ElidedLabel, PriorityRow, cut_lines, wrap_words
+from flopshot.ui.fit import (
+    ElidedButton,
+    ElidedLabel,
+    PriorityRow,
+    cut_lines,
+    text_width,
+    wrap_words,
+)
 from flopshot.ui.hit_state import Symbol
 from flopshot.ui.session_box import SessionBox
 from flopshot.ui.setup_pictures import CameraPictures
-from flopshot.ui.setup_steps import Step, StepKey, StepState, first_open_step
+from flopshot.ui.setup_steps import BUTTON_TEXTS, Step, StepKey, StepState, first_open_step
 from flopshot.ui.top_bar import SMALL_WIDTH, draw_symbol, scaled
 
 #: The width of the list, in parts of 100. The pictures have the rest.
@@ -40,7 +47,10 @@ PICTURES_MIN_WIDTH = 900
 #: (small, large): the letters (px), the button, and the space between two rows.
 TITLE_PX, TEXT_PX = (15, 19), (13, 16)
 BUTTON_WIDTH_PX = (170, 220)
+#: The space of a button for its border and its style sheet padding, with some reserve.
+BUTTON_SPACE_PX = 14
 ROW_GAP_PX = 3
+COLUMN_GAP_PX = 8
 #: The largest height of a row, in parts of its smallest height.
 ROW_GROWTH = 1.7
 
@@ -211,7 +221,10 @@ class StepRow(QFrame):
         _set_px(self.text_label, text, False)
         _set_px(self.button, text, True)
         self.symbol.setFixedWidth(round(title * 1.5))
-        self.button.setFixedWidth(scaled(BUTTON_WIDTH_PX, width))
+        # The same width in each row, and wide enough for each text: also with wide fonts.
+        fm = self.button.fontMetrics()
+        widest = max(text_width(fm, text) for text in BUTTON_TEXTS) + BUTTON_SPACE_PX
+        self.button.setFixedWidth(max(scaled(BUTTON_WIDTH_PX, width), widest))
         lines = self.title_label.fontMetrics().height() + self.text_label.fontMetrics().height()
         self.setMinimumHeight(lines + 6)
         self.setMaximumHeight(round((lines + 6) * ROW_GROWTH))
@@ -277,13 +290,12 @@ class SetupPage(QWidget):
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.pictures = CameraPictures(proxy)
-        columns = QGridLayout(self)
+        self.columns = columns = QGridLayout(self)
         columns.setContentsMargins(0, 0, 0, 0)
-        columns.setHorizontalSpacing(8)
+        columns.setHorizontalSpacing(COLUMN_GAP_PX)
         columns.addWidget(self.scroll, 0, 0)
         columns.addWidget(self.pictures, 0, 1)
         columns.setColumnStretch(0, LIST_PART)
-        columns.setColumnStretch(1, 100 - LIST_PART)
         self._width = 0
 
     def show_steps(self, steps: tuple[Step, ...]) -> None:
@@ -308,7 +320,11 @@ class SetupPage(QWidget):
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 (Qt name)
         super().resizeEvent(event)
         width = self.window().width()
-        self.pictures.setVisible(self.width() >= PICTURES_MIN_WIDTH)
+        pictures = self.width() >= PICTURES_MIN_WIDTH
+        self.pictures.setVisible(pictures)
+        # Without the pictures, the list gets all the width.
+        self.columns.setColumnStretch(1, 100 - LIST_PART if pictures else 0)
+        self.columns.setHorizontalSpacing(COLUMN_GAP_PX if pictures else 0)
         if width != self._width:
             self._width = width
             for row in self.rows.values():

@@ -143,9 +143,10 @@ class OpenGolfSimControl(QObject):
 
     # ------------------------------------------------------------------ user actions
 
-    def turn_on(self, settings: ogs.OgsSettings) -> bool:
+    def turn_on(self, settings: ogs.OgsSettings, *, activity: bool = False) -> bool:
         """Connect: check the values, keep them, and send ``SetOpenGolfSim`` (enabled). A bad
-        value sends nothing (``notice`` tells it)."""
+        value sends nothing (``notice`` tells it). ``activity``: a button of the main window, which
+        sends the user activity before its command (design 9.1)."""
         try:
             ogs.make_config(settings, True)
         except ValueError as exc:
@@ -160,16 +161,16 @@ class OpenGolfSimControl(QObject):
             return False
         self.wanted, self._each_session = True, self._option
         self.notice = ""
-        self._send_config()
+        self._send_config(activity)
         self.changed.emit()
         return True
 
-    def turn_off(self) -> None:
-        """Disconnect: send ``SetOpenGolfSim`` (not enabled)."""
+    def turn_off(self, *, activity: bool = False) -> None:
+        """Disconnect: send ``SetOpenGolfSim`` (not enabled). ``activity``: as in ``turn_on``."""
         self.wanted = self._each_session = False
         self.send_played = False
         self.notice = ""
-        self._send_config()
+        self._send_config(activity)
         self.changed.emit()
 
     def set_options(self, settings: ogs.OgsSettings) -> None:
@@ -213,10 +214,12 @@ class OpenGolfSimControl(QObject):
         self.changed.emit()
         return True
 
-    def _send_config(self) -> bool:
+    def _send_config(self, activity: bool = False) -> bool:
         if not self.running:
             self.notice = ogs.NO_SESSION_TEXT if self.wanted else ""
             return False
+        if activity:
+            self.send_command(cmd.UserActivity())
         return self.send_command(cmd.SetOpenGolfSim(self.config()))
 
     def send_command(self, command: Any) -> bool:

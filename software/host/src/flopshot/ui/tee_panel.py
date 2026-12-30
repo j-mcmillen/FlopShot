@@ -221,21 +221,24 @@ def _ball_of(view: Any, zone: Any, tee_state: str, held: bool) -> DrawnBall:
     )
 
 
-def sketch(event: Any | None, view: TeeIndicator, now_ns: int) -> Sketch:
-    """The drawing for the last ``TeeEvent`` and its indicator (the module text has the rules)."""
-    words = EMPTY_WORDS.get(view.text, "no ball in view")
+def zones_in_use(event: Any | None) -> dict[Any, Any]:
+    """The zones of ``TeeEvent.config``: the camera and its zone."""
     config = getattr(event, "config", None)
-    zones = {c: z for c, z in (getattr(config, "zones", None) or {}).items() if z.r > 0}
-    first = min(zones, default="")
-    if config is not None and not zones and view.text not in (FLASH_FAULT_TEXT, FRAMES_FAULT_TEXT):
-        return Sketch(words="no zone")  # also while the core tells "off" or no image
-    if event is None or view.text in NO_RESULT:
-        return Sketch("" if view.text in (OFF_TEXT, NO_ZONE_TEXT) else first, words=words)
-    status = event.status
-    if status is None or status.state == "stale":
-        return Sketch(first, words="no result")
-    now_s, held = now_ns / S_NS, _is_held(event, view)
-    found = {
+    return {c: z for c, z in (getattr(config, "zones", None) or {}).items() if z.r > 0}
+
+
+def ball_views(
+    event: Any | None, view: TeeIndicator, now_ns: int, *, held: bool = False
+) -> dict[Any, Any]:
+    """The ``TeeView`` with a ball of each camera that a drawing can show as a ball of now: not from
+    a status without a result, not from a "stale" status, and not from a view that is older than
+    ``VIEW_MAX_AGE_S``. ``held``: also an old view (``_is_held``). The page Setup uses it too
+    (``ui/setup_pictures.py``)."""
+    status = getattr(event, "status", None)
+    if status is None or status.state == "stale" or view.text in NO_RESULT:
+        return {}
+    zones, now_s = zones_in_use(event), now_ns / S_NS
+    return {
         camera: v
         for camera, v in sorted(status.views.items())
         if camera in zones
@@ -245,6 +248,23 @@ def sketch(event: Any | None, view: TeeIndicator, now_ns: int) -> Sketch:
         and v.ball.r > 0
         and (held or now_s - v.t <= VIEW_MAX_AGE_S)
     }
+
+
+def sketch(event: Any | None, view: TeeIndicator, now_ns: int) -> Sketch:
+    """The drawing for the last ``TeeEvent`` and its indicator (the module text has the rules)."""
+    words = EMPTY_WORDS.get(view.text, "no ball in view")
+    config = getattr(event, "config", None)
+    zones = zones_in_use(event)
+    first = min(zones, default="")
+    if config is not None and not zones and view.text not in (FLASH_FAULT_TEXT, FRAMES_FAULT_TEXT):
+        return Sketch(words="no zone")  # also while the core tells "off" or no image
+    if event is None or view.text in NO_RESULT:
+        return Sketch("" if view.text in (OFF_TEXT, NO_ZONE_TEXT) else first, words=words)
+    status = event.status
+    if status is None or status.state == "stale":
+        return Sketch(first, words="no result")
+    now_s, held = now_ns / S_NS, _is_held(event, view)
+    found = ball_views(event, view, now_ns, held=held)
     old = status.views and all(now_s - v.t > VIEW_MAX_AGE_S for v in status.views.values())
     if old and not (held and found):
         return Sketch(first, words="no new image")

@@ -43,7 +43,8 @@ def arm_time_text(arm: Any | None, kept_s: int | None, session: bool) -> str:
 
 
 class SessionBox(QFrame):
-    """Three lines: the session, its counts, and its folder with the reason "Cannot arm"."""
+    """Three lines: the session, its counts, and the count of the reference data, the reason "Cannot
+    arm" and the folder."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -92,9 +93,9 @@ class SessionBox(QFrame):
                 (self.first_trigger_label, 0),
                 (self.false_label, 0),
                 (self.attempts_label, 0),
-                (self.reference_label, 1),
             ),
-            ((self.reason_label, 0), (self.folder_label, 1)),
+            # The count of the reference data first: the second line has no space for it at 1366 px.
+            ((self.reference_label, 0), (self.reason_label, 1), (self.folder_label, 2)),
         ):
             row = PriorityRow()
             row.setContentsMargins(0, 0, 0, 0)
@@ -154,7 +155,9 @@ class SessionBox(QFrame):
         self.name_label.setText(name)
         self.mode_label.setText(mode_text(self.mode) if self.name else "")
         self.arm_time_label.setText(arm_time_text(self.arm, self.kept_arm_time_s, bool(self.name)))
-        self.reference_label.setText(reference_count_text(self.mode, self.reference_count))
+        count = reference_count_text(self.mode, self.reference_count)
+        self.reference_label.min_text = count  # never cut
+        self.reference_label.setText(count)
         row, first, false, attempts = counts_texts(self.counts)
         self.row_label.setText(row)
         self.first_trigger_label.setText(first)

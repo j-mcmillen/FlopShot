@@ -254,6 +254,20 @@ def test_the_option_opengolfsim_has_priority_over_the_last_mode(rig: UiRig) -> N
     assert modes == ["opengolfsim"]
 
 
+def test_the_option_opengolfsim_also_comes_first_for_the_same_values(rig: UiRig) -> None:
+    rig.start(mode="capture")
+    end(rig)
+    start_opengolfsim(rig.window, AppOptions(sim=True, opengolfsim=True))
+    asked: list[str] = []
+    rig.window.confirm = lambda text: asked.append(text) or True  # type: ignore[method-assign]
+    rig.window.same_action.trigger()
+    rig.proxy.wait_worker(5.0)
+    rig.drain()
+    assert "OpenGolfSim mode" in asked[0] and "Capture mode" not in asked[0]
+    assert rig.proxy.running and rig.proxy.params.mode == "opengolfsim"
+    assert rig.window.opengolfsim.wanted
+
+
 def test_a_damaged_mode_gives_capture_mode(tmp_path: Path) -> None:
     store = QSettings(str(tmp_path / "p.ini"), QSettings.Format.IniFormat)
     assert Preferences.load(store).mode == "capture"
@@ -366,6 +380,58 @@ def test_the_menu_entry_needs_an_earlier_start(rig: UiRig) -> None:
     rig.app.removeEventFilter(again)
     again.close()
     again.deleteLater()
+
+
+def test_a_start_that_failed_keeps_the_end_bar(rig: UiRig) -> None:
+    window = rig.window
+    rig.factory.fail_start = "the port is in use"
+    window.start_with(params_of(PREFS, None), replace(PREFS))
+    rig.proxy.wait_worker(5.0)
+    rig.drain()
+    assert not window.end_bar.isVisible()  # no session ended before
+    rig.factory.fail_start = None
+    rig.start("range")
+    end(rig)
+    text = window.end_bar.text_label.text()
+    rig.factory.fail_start = "the port is in use"
+    window.end_bar.same_button.click()
+    rig.proxy.wait_worker(5.0)
+    rig.drain()
+    assert rig.proxy.state == "none"
+    assert window.end_bar.isVisible() and not window.labels_bar.isVisible()
+    assert window.end_bar.text_label.text() == text and '"range"' in text
+    rig.factory.fail_start = None
+    window.end_bar.same_button.click()
+    rig.proxy.wait_worker(5.0)
+    rig.drain()
+    assert rig.proxy.running and window.labels_bar.isVisible()
+
+
+def test_a_session_that_only_continued_gives_no_same_values(rig: UiRig, tmp_path: Path) -> None:
+    window = rig.window
+    params = replace(params_of(Preferences(), None), continue_folder=tmp_path / "old")
+    assert window.start_with(params, Preferences())
+    rig.proxy.wait_worker(5.0)
+    rig.drain()
+    end(rig)
+    assert not window.same_action.isEnabled() and not window.end_bar.same_button.isVisible()
+    assert window.end_bar.start_button.isVisible()
+    window.start_same_session()  # nothing to start
+    assert rig.proxy.state == "none"
+    again = MainWindow(rig.proxy, Preferences.load(rig.store), store=rig.store)
+    assert not again.same_action.isEnabled()  # also in the next run of the app
+    rig.app.removeEventFilter(again)
+    again.close()
+    again.deleteLater()
+    # A new start with the form gives them. A later session that continues keeps them.
+    rig.start("one")
+    end(rig)
+    assert window.same_action.isEnabled() and window.end_bar.same_button.isVisible()
+    assert window.start_with(params, window.prefs)
+    rig.proxy.wait_worker(5.0)
+    rig.drain()
+    end(rig)
+    assert window.same_action.isEnabled() and window.end_bar.same_button.isVisible()
 
 
 def test_space_and_enter_push_no_button_after_the_end(rig: UiRig) -> None:

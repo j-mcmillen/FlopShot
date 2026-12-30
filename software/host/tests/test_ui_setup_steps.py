@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 from dataclasses import replace
 from typing import Any
 
@@ -12,6 +13,7 @@ from flopshot.teewatch.types import TeeWatchConfig, TeeZone
 from flopshot.ui import fake, style
 from flopshot.ui import opengolfsim_settings as ogs
 from flopshot.ui import setup_steps as ss
+from flopshot.ui.hit_state import HitInputs, HitKind, hit_state
 from flopshot.ui.setup_steps import (
     NECESSARY,
     OutputView,
@@ -55,6 +57,28 @@ def tee(
         config=config, enabled=enabled, config_enabled=on, reason=reason, flash_ok=flash_ok
     )
     return replace(event, saved_config=saved or config, kept=kept)
+
+
+MIXED = "The tee watcher needs the cameras with a zone in one mode (all trigger or all stream)."
+NO_ZONE_REASON = "No tee zone: set a zone in the setup preview."
+
+
+def quiet(event: Any) -> Any:
+    """An event without a watch run: not armed, or armed without the tee watcher."""
+    return replace(event, status=None, gate=None, watch=False, lit=False, flash_ok=None)
+
+
+#: Events of the real core, as (not armed, armed): test_ui_setup_page.py compares them with it.
+#: Camera A in trigger mode and camera B in stream mode, with zones.
+MIXED_MODES = (quiet(tee(reason=MIXED)), quiet(tee(reason=MIXED, enabled=False)))
+#: Kept zones that the core refuses: no zone is in use.
+REFUSED_ZONES = tuple(
+    quiet(tee(NO_ZONES, saved=CONFIG, kept=True, enabled=enabled, reason=NO_ZONE_REASON))
+    for enabled in (True, False)
+)
+#: The link was lost while the strobe was armed: the core keeps the values of the arm.
+LINK_LOST = replace(tee(reason="The controller is not connected."), gate_known=False)
+NO_LINK = out.LinkStatus(2, False, False, "port lost")
 
 
 def live(mode: str, text: str = "", code: str = "") -> Any:
@@ -209,12 +233,14 @@ SIZE = "The kept tee zone of camera B is for 1280 x 800 images. The zone is not 
         (tee(None, enabled=False, on=False), {}, TO_DO, ss.NO_ZONES_TEXT),
         (tee(None), {}, NOT_KNOWN, ss.WAIT_TEXT),
         (None, {}, NOT_KNOWN, ss.WAIT_TEXT),
+        (MIXED_MODES[0], {}, DONE, "Camera A and camera B."),
+        (REFUSED_ZONES[0], {"a": SIZE, "b": SIZE}, PROBLEM, SIZE),
     ],
 )
 def test_tee_zones(event: Any, texts: dict[str, str], state: StepState, text: str) -> None:
     got = step(StepKey.TEE_ZONES, replace(ALL_DONE, tee=event, zone_texts=texts))
     assert got.state is state and text in got.text and got.action == "tee_zones"
-    kept = event is not None and event.kept
+    kept = event is not None and event.kept and state is DONE
     assert got.state_word == ("done, check it" if kept else state.value)
 
 
@@ -244,15 +270,90 @@ def test_zones_of_an_earlier_session_that_the_core_does_not_have() -> None:
         (tee(NO_ZONES, enabled=False, reason="No tee zone"), TO_DO, "No tee zone.", "tee_off"),
         (tee(flash_ok=False, reason="no watch flash"), PROBLEM, "No watch flash.", "tee_off"),
         (None, NOT_KNOWN, ss.WAIT_TEXT, ""),
+        (MIXED_MODES[0], PROBLEM, f"It cannot operate. {MIXED}", "tee_off"),
+        (MIXED_MODES[1], PROBLEM, f"It cannot operate. {MIXED}", "tee_off"),
+        (REFUSED_ZONES[0], TO_DO, f"It cannot operate. {NO_ZONE_REASON}", "tee_off"),
+        (REFUSED_ZONES[1], TO_DO, f"It cannot operate. {NO_ZONE_REASON}", "tee_off"),
+        (tee(NO_ZONES), TO_DO, ss.ZONES_FIRST_TEXT, "tee_off"),
+        (tee(None), NOT_KNOWN, ss.WAIT_TEXT, ""),
     ],
 )
 def test_tee_watcher(event: Any, state: StepState, text: str, action: str) -> None:
     got = step(StepKey.TEE_WATCHER, replace(ALL_DONE, tee=event))
     assert got.state is state and text in got.text and got.action == action
     assert NEXT_ARM_TEXT not in got.text
-    if event is not None:
+    if got.action:
         later = step(StepKey.TEE_WATCHER, replace(ALL_DONE, tee=event, waits_for_arm=True))
         assert later.text.endswith(NEXT_ARM_TEXT)
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        None,
+        NO_LINK,
+        out.LinkStatus(2, True, False, "opening"),
+        out.LinkStatus(2, False, False, "x", released=True),
+    ],
+)
+@pytest.mark.parametrize("event", [tee(), LINK_LOST, tee(NO_ZONES, enabled=False, on=False)])
+def test_the_tee_steps_are_not_known_without_the_controller(link: Any, event: Any) -> None:
+    """The last event of the core is old then: it is not a state of now."""
+    inputs = replace(ALL_DONE, link_status=link, tee=event)
+    for key in (StepKey.TEE_ZONES, StepKey.TEE_WATCHER):
+        got = step(key, inputs)
+        assert got.state is NOT_KNOWN and "controller" in got.text, got
+    text = mark(inputs)[0]
+    assert text == ("1 problem" if link is NO_LINK else "3 not known")
+
+
+def test_the_tee_watcher_that_waits_for_the_next_arm_is_no_problem() -> None:
+    """The user switched it on while the strobe was armed without it (event of the real core)."""
+    event = quiet(tee(enabled=False, reason="The tee watcher is off."))
+    got = step(StepKey.TEE_WATCHER, replace(ALL_DONE, tee=event, waits_for_arm=True))
+    assert got.state is TO_DO and got.text.endswith(NEXT_ARM_TEXT)
+    assert "watcher is off" not in got.text and "cannot" not in got.text
+
+
+def test_all_steps_done_never_shows_when_the_hit_state_tells_that_it_is_not() -> None:
+    """Each combination of these events, not armed and armed, against the hit state."""
+    tees = [
+        (quiet(tee()), tee()),
+        (quiet(tee(ONLY_A)), tee(ONLY_A)),
+        MIXED_MODES,
+        REFUSED_ZONES,
+        (LINK_LOST, LINK_LOST),
+        (quiet(tee(NO_ZONES)), quiet(tee(NO_ZONES, enabled=False, reason=NO_ZONE_REASON))),
+        (quiet(tee(enabled=False, on=False)), quiet(tee(enabled=False, on=False))),
+        (None, None),
+    ]
+    links = [LINK, None, NO_LINK, out.LinkStatus(2, True, False, "opening")]
+    cals = [
+        CAL,
+        NO_CAL,
+        None,
+        replace(CAL, movement="moved"),
+        replace(CAL, status="fail"),
+        replace(CAL, camera_problem="x"),
+        replace(CAL, session_calibration_id=None, status=None),
+    ]
+    lives = [None, live("full"), live("nominal", "x"), live("no_session", "x"), live("synthetic")]
+    idle = out.ArmState(1, False, "Not armed.", "idle", None, None, True, "")
+    armed = out.ArmState(1, True, "Armed.", "armed", 10**12, 10**12, True, "")
+    never = (HitKind.NOT_CONNECTED, HitKind.NOT_CALIBRATED, HitKind.ARMED_NOT_WATCHED)
+    done = 0
+    for link, cameras, cal, mode, events in itertools.product(
+        links, [CAMERAS, lost("a")], cals, lives, tees
+    ):
+        for shown in events:
+            inputs = SetupInputs("running", link, cameras, calibration=cal, live=mode, tee=shown)
+            if not mark(inputs)[0].endswith("all steps done"):
+                continue
+            done += 1
+            for arm, event in zip((idle, armed), events, strict=True):
+                state = hit_state(HitInputs(1, "running", link, cameras, arm, event, cal, mode))
+                assert state.kind not in never and not state.mark, (inputs, state)
+    assert done >= 4
 
 
 @pytest.mark.parametrize(

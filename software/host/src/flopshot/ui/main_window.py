@@ -143,6 +143,7 @@ from flopshot.ui.stop_path import StopRoute, send_stop, stop_route
 from flopshot.ui.tee_panel import TeePanel
 from flopshot.ui.tee_settings import (
     apply_options,
+    arm_uses_tee_watcher,
     base_tee_watch,
     load_remembered,
     save_remembered,
@@ -303,8 +304,8 @@ class MainWindow(QMainWindow):
         self.new_session_mode: str | None = None
         #: The name of the session that runs or that ended last.
         self.session_name = ""
-        #: The app has the values of an earlier start: "New session with the same values".
-        self.has_last_values = store is not None and store.contains("name")
+        #: The page Play showed the end of a session before the start that runs now.
+        self._end_shown = False
         #: The newest record number of the session (a shot that starts counts), as the core has it.
         self.last_number: int | None = None
         #: The reference data of the records that changed in this run (issue #140).
@@ -661,17 +662,20 @@ class MainWindow(QMainWindow):
                     output.reason,
                     output.capture_mode,
                 ),
+                bar.arm,
             )
         )
         self.setup_page.show_steps(steps)
-        self.setup_page.pictures.set_tee(bar.tee)
+        self.setup_page.pictures.set_tee(bar.tee, can_be_armed(bar.arm))
         mark = setup_mark(proxy.state, steps)
         self.tab_bar.show_mark(mark.text, mark.colour, mark.tooltip)
 
     def on_setup_action(self, _key: StepKey, action: str) -> None:
         """The button of a step: the same functions as the menus and the settings window. None of
-        them arms, stops or triggers. (The setup preview, which the user opens with its button,
-        stops the strobe while it is open, as from the menu Tools.)"""
+        them arms or triggers. "Switch off" of the tee watcher makes the core stop the strobe when
+        the present arm uses it. (The setup preview, which the user opens with its button, stops the
+        strobe while it is open, as from the menu Tools.) A button that sends a command sends the
+        user activity first, as the other buttons of the window (design 9.1)."""
         if action.startswith("reconnect:"):
             self.reconnect(action.partition(":")[2])
             return
@@ -696,7 +700,7 @@ class MainWindow(QMainWindow):
         result = apply_options(
             self.proxy,
             self.store,
-            lambda command: self.proxy.command(command) is not False,
+            self._send_after_activity,
             on,
             config.lit,
             config.still_s,
@@ -704,13 +708,17 @@ class MainWindow(QMainWindow):
         )
         self.messages.add("info" if result.done else "warning", "tee watcher", result.text)
 
+    def _send_after_activity(self, command: Any) -> bool:
+        """``UserActivity()``, then the command. False: no session."""
+        return all(self.proxy.command(c) is not False for c in (cmd.UserActivity(), command))
+
     def switch_output(self) -> None:
         """The button of the step "OpenGolfSim": the path of the button "Connect" of the settings
         window, with the stored values."""
         if self.opengolfsim.wanted:
-            self.opengolfsim.turn_off()
+            self.opengolfsim.turn_off(activity=True)
         else:
-            self.opengolfsim.turn_on(self.opengolfsim.settings)
+            self.opengolfsim.turn_on(self.opengolfsim.settings, activity=True)
         if self.opengolfsim.notice:
             self.messages.add("info", "opengolfsim", self.opengolfsim.notice)
 
@@ -1184,7 +1192,8 @@ class MainWindow(QMainWindow):
     def update_session_state(self) -> None:
         state = self.proxy.state
         self.start_action.setEnabled(state == "none")
-        self.same_action.setEnabled(state == "none" and self.has_last_values)
+        self.same_action.setEnabled(state == "none" and self.prefs.from_start)
+        self.end_bar.same_button.setVisible(self.prefs.from_start)
         self.end_action.setEnabled(state == "running")
         # The setup preview needs a running session: only the core can block the arm.
         self.preview_action.setEnabled(state == "running")
@@ -1216,11 +1225,16 @@ class MainWindow(QMainWindow):
 
     def start_same_session(self) -> None:
         """ "New session with the same values" (issue #593): the values of the last start and the
-        mode of the last session, after one question. The path is that of the window."""
+        mode of the last session (the option ``--opengolfsim`` comes first), after one question.
+        The path is that of the window."""
         if self.proxy.state != "none":
             self.messages.add("info", "", "A session is open. End it first.")
             return
+        if not self.prefs.from_start:
+            return  # no new start gave the values: the menu entry and the button do not show it
         params = params_of(self.prefs, self.data_root)
+        if self.new_session_mode is not None:  # --opengolfsim: as in the start-session window
+            params = replace(params, mode=self.new_session_mode)
         values = [
             params.player or "no player",
             f"club {params.club}" if params.club else "no club",
@@ -1237,6 +1251,8 @@ class MainWindow(QMainWindow):
         self.prefs = prefs
         if params.mode in MODES:
             self.prefs.mode = params.mode
+        if params.continue_folder is None:
+            self.prefs.from_start = True
         self.prefs.save(self.store)
         players = list(params.players)
         if params.player is not None and params.player not in players:
@@ -1249,8 +1265,8 @@ class MainWindow(QMainWindow):
         if not self.proxy.start_session(params):
             self.messages.add("warning", "", "A session is open. End it first.")
             return False
-        self.has_last_values = True
         self.session_name = params.name
+        self._end_shown = self.labels_place.currentWidget() is self.end_bar
         self.labels_place.setCurrentWidget(self.labels_bar)
         self.clear_records()  # before the first event of the new session
         self.session_box.set_name(params.name)
@@ -1381,6 +1397,8 @@ class MainWindow(QMainWindow):
                 self.end_session()
             return
         self.messages.add("error", "app", event.text)
+        if self._end_shown:  # the start failed: the buttons for the next session come back
+            self.labels_place.setCurrentWidget(self.end_bar)
         self.clear_calibration_warning()
         self._clear_session_box()
         self.top_bar.clear(self.proxy.maybe_armed_until_s)
@@ -1661,9 +1679,13 @@ class MainWindow(QMainWindow):
 
     def step_of_action(self, action: str) -> StepKey:
         """The step for the button of the hit state. "calibration": the session calibration, except
-        when the camera calibration, which comes first, is to do or has a problem."""
+        when the camera calibration, which comes first, is to do or has a problem. While the
+        calibration state is active, the hit state tells "Remove the fixture": the text of the step
+        "Session calibration" has this too."""
         if action == "tee_zones":
             return StepKey.TEE_ZONES
+        if getattr(self.top_bar.cal_status, "session_cal_active", False):
+            return StepKey.SESSION_CALIBRATION
         states = {step.key: step.state for step in self.setup_page.steps}
         if states.get(StepKey.CAMERA_CALIBRATION) in (StepState.TO_DO, StepState.PROBLEM):
             return StepKey.CAMERA_CALIBRATION
@@ -1799,7 +1821,9 @@ class MainWindow(QMainWindow):
     def on_tee_watch_sent(self, command: Any) -> None:
         """``SetTeeWatch`` went to the core: keep it. The next session starts with it (issue
         #555)."""
-        self.tee_waits_for_arm = can_be_armed(self.top_bar.arm)
+        arm = self.top_bar.arm
+        stops = not command.enabled and arm_uses_tee_watcher(arm, self.top_bar.tee)
+        self.tee_waits_for_arm = can_be_armed(arm) and not stops  # the core stops the strobe now
         try:
             save_remembered(self.store, command)
         except Exception as exc:  # the capture continues without the remembered settings

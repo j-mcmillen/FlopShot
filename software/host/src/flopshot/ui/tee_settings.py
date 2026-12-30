@@ -54,6 +54,10 @@ STILL_DEFAULT_S = 1.0
 AUTO_SOURCE = "auto"
 
 NEXT_ARM_TEXT = "The tee watcher settings apply at the next arm."
+#: The core stops the strobe when the tee watcher goes off while the present arm uses it
+#: (``arm_uses_tee_watcher``): the page Setup before the click, and each window after it.
+STOPS_TEXT = "This stops the strobe. Push R to arm again."
+CANNOT_STOP_TEXT = "The controller is not connected: the app cannot stop the strobe now."
 #: The answers of ``apply_options`` that send nothing.
 NO_ZONE_TEXT = "Set a tee zone in the setup preview first. Nothing is sent."
 REMEMBERED_ON_TEXT = (
@@ -298,6 +302,20 @@ def with_options(proxy: object, enabled: bool, lit: bool, still_s: float) -> Set
     return SetTeeWatch(on, replace(base.config, lit=bool(lit), still_s=still), False)
 
 
+def arm_uses_tee_watcher(arm: Any | None, event: Any | None) -> bool:
+    """The strobe is armed (a normal arm), and this arm uses the tee watcher: then "off" stops the
+    strobe (``TeeManager.set_tee_watch`` of the core, design 7.3). While the strobe is armed,
+    ``TeeEvent.enabled`` tells what the firmware does for this arm, not what the switch tells."""
+    return bool(
+        arm is not None
+        and arm.armed
+        and arm.state == "armed"
+        and event is not None
+        and event.enabled
+        and event.config_enabled
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class OptionsResult:
     """What ``apply_options`` did. ``done``: the command went to the core, or the values were
@@ -323,7 +341,8 @@ def apply_options(
     It refuses "on" without a zone, and "on" with the zones of an earlier session that the core
     does not have (review finding m3): the user must check them in the setup preview. With such
     zones, "off" sends nothing: the values are kept for the next Save of the zones and for the
-    next session. ``armed``: the strobe is or can be armed, thus the settings wait."""
+    next session. ``armed``: the strobe is or can be armed, thus the settings wait. "Off" while
+    the present arm uses the tee watcher does not wait: the core stops the strobe."""
     base, source = base_tee_watch(proxy)
     if enabled and not base.config.zones:
         return OptionsResult(False, NO_ZONE_TEXT)
@@ -339,9 +358,16 @@ def apply_options(
             return OptionsResult(True, f"{REMEMBERED_KEPT_TEXT} They were not stored: {exc}")
         return OptionsResult(True, REMEMBERED_KEPT_TEXT)
     command = with_options(proxy, enabled, lit, still_s)
+    in_use = arm_uses_tee_watcher(
+        getattr(proxy, "arm_state", None), getattr(proxy, "tee_event", None)
+    )
     if not send(command):
         return OptionsResult(False, NOT_SENT_TEXT)
     text = "Sent: tee watcher " + ("on." if command.enabled else "off.")
+    if in_use and not command.enabled:
+        link = getattr(proxy, "link_status", None)
+        connected = link is None or (link.connected and link.ready)
+        return OptionsResult(True, f"{text} {STOPS_TEXT if connected else CANNOT_STOP_TEXT}")
     return OptionsResult(True, f"{text} {NEXT_ARM_TEXT}" if armed else text)
 
 

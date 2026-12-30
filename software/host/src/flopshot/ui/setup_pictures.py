@@ -14,6 +14,16 @@ Thus a picture is not always possible, and the part tells it:
   flash is black. While the strobe is armed, some of the frames have a watch flash. The part keeps
   the last picture with light for ``HOLD_S``, then it tells "no light".
 
+- While the ball gate is open, the controller makes no watch frames, thus no watch flashes. The text
+  tells it, and how the user gets a picture again.
+
+The light: with a tee zone in use, the part measures the light in the zone, not in all of the image.
+A ball on a dark mat has only a small part of the pixels of the image.
+
+The ball of the last tee status is in the picture and in the drawing while it is fresh: the rule of
+the tee panel (``tee_panel.ball_views``). An old status draws no ball, also not the ball of the
+moment when the gate opened, which the tee panel shows with dashes.
+
 Without a picture, the part draws the zone at its place in an empty image: a drawing, not a camera
 picture. It never shows an old picture as a present one.
 """
@@ -29,12 +39,14 @@ from PySide6.QtCore import QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QImage, QPainter, QPaintEvent
 from PySide6.QtWidgets import QSizePolicy, QVBoxLayout, QWidget
 
-from flopshot.teewatch.types import TeeZone
+from flopshot.teewatch.types import TeeView, TeeZone
 from flopshot.ui import style
 from flopshot.ui.fit import ElidedLabel, wrap_words
 from flopshot.ui.preview_window import decode_payload
 from flopshot.ui.shot_panel import pixel_font
-from flopshot.ui.tee_zone import paint_zone
+from flopshot.ui.tee_panel import ball_views
+from flopshot.ui.tee_status import tee_indicator
+from flopshot.ui.tee_zone import STATE_WORDS, paint_zone
 
 log = logging.getLogger(__name__)
 
@@ -45,7 +57,8 @@ INTERVAL_MS = 100
 #: darker frames come (s).
 HOLD_S = 3.0
 S_NS = 1_000_000_000
-#: An image has light when 0.5 % of its pixels are brighter than this grey value (0 to 255).
+#: An image has light when 0.5 % of its pixels (with a tee zone in use: of the pixels of the zone)
+#: are brighter than this grey value (0 to 255).
 LIGHT_LEVEL = 24
 LIGHT_PERCENTILE = 99.5
 #: The largest side of the picture that the part keeps (px).
@@ -58,6 +71,10 @@ NO_LIGHT_TEXT = (
     "No light: the cameras see the tee only during a flash, thus only while the strobe is armed "
     "and the tee watcher operates."
 )
+GATE_OPEN_TEXT = (
+    "The ball gate is open: no watch flashes now. To see the picture, push Stop (Esc), then R: it "
+    "shows until the gate opens again."
+)
 TRIGGER_TEXT = (
     "Drawing, no picture: in trigger mode this page gets no pictures. The setup preview (step 5) "
     "shows them."
@@ -67,9 +84,27 @@ NOT_CONNECTED_TEXT = "The camera is not connected."
 NO_ZONE_TEXT = "no tee zone"
 
 
-def has_light(image: np.ndarray) -> bool:
-    """True when a person can see something in the image (each 4th pixel is sufficient)."""
-    return bool(np.percentile(image[::4, ::4], LIGHT_PERCENTILE) >= LIGHT_LEVEL)
+def zone_pixels(image: np.ndarray, zone: TeeZone) -> np.ndarray:
+    """The pixels in the circle of the zone (in the pixels of the image). For a large zone not each
+    pixel. Empty when the zone is not in the image."""
+    height, width = image.shape
+    x0, x1 = max(int(zone.cx - zone.r), 0), min(int(zone.cx + zone.r) + 1, width)
+    y0, y1 = max(int(zone.cy - zone.r), 0), min(int(zone.cy + zone.r) + 1, height)
+    if x0 >= x1 or y0 >= y1:
+        return image[:0, :0].ravel()
+    step = max(1, int(zone.r) // 40)
+    ys, xs = np.ogrid[y0:y1:step, x0:x1:step]
+    inside = (xs - zone.cx) ** 2 + (ys - zone.cy) ** 2 <= zone.r**2
+    return image[y0:y1:step, x0:x1:step][inside]
+
+
+def has_light(image: np.ndarray, zone: TeeZone | None = None) -> bool:
+    """True when a person can see something in the image (each 4th pixel is sufficient). ``zone``:
+    the tee zone in use: something in the zone."""
+    look = image[::4, ::4] if zone is None else zone_pixels(image, zone)
+    if not look.size:
+        look = image[::4, ::4]
+    return bool(np.percentile(look, LIGHT_PERCENTILE) >= LIGHT_LEVEL)
 
 
 @dataclass(slots=True)
@@ -82,9 +117,18 @@ class Look:
     sequence: int | None = None
     text: str = NO_SESSION_TEXT
 
-    def take(self, frame: Any | None, now_ns: int, *, trigger: bool = False) -> bool:
-        """Take the newest frame. ``trigger``: the camera is in trigger mode. True: the view must
-        paint again."""
+    def take(
+        self,
+        frame: Any | None,
+        now_ns: int,
+        *,
+        trigger: bool = False,
+        gate_open: bool = False,
+        zone: TeeZone | None = None,
+    ) -> bool:
+        """Take the newest frame. ``trigger``: the camera is in trigger mode. ``gate_open``: the
+        open ball gate is the cause of a dark frame. ``zone``: the tee zone in use. True: the view
+        must paint again."""
         before = (self.t_ns if self.image is not None else None, self.text)
         old = HOLD_S * S_NS
         if frame is None or now_ns - frame.t_ns > old:
@@ -94,13 +138,14 @@ class Look:
             image = decode_payload(frame.payload, frame.encoding, (frame.width, frame.height))
             if image is None:
                 self.text = "The picture of the camera cannot be read."
-            elif has_light(image):
+            elif has_light(image, zone):
                 step = max(1, -(-max(image.shape) // KEEP_PX))
                 # A copy: the ring of the camera can use the memory again.
                 self.image = np.ascontiguousarray(image[::step, ::step]).copy()
                 self.t_ns, self.full_width = frame.t_ns, image.shape[1]
             else:
-                self.text = TRIGGER_TEXT if trigger else NO_LIGHT_TEXT
+                dark = GATE_OPEN_TEXT if gate_open else NO_LIGHT_TEXT
+                self.text = TRIGGER_TEXT if trigger else dark
         if self.image is not None and now_ns - self.t_ns > old:
             self.image = None
         return before != (self.t_ns if self.image is not None else None, self.text)
@@ -120,6 +165,8 @@ class PictureView(QWidget):
         self.look = Look()
         self.zone: TeeZone | None = None
         self.in_use = True
+        #: The view of the last tee status with a ball of now, or None.
+        self.ball: TeeView | None = None
         self.size_px = DEFAULT_SIZE
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
@@ -133,8 +180,16 @@ class PictureView(QWidget):
             self.zone, self.in_use, self.size_px = new
             self.update()
 
+    def set_ball(self, view: TeeView | None) -> None:
+        old, self.ball = self.ball, view
+        if (old and (old.ball, old.state)) != (view and (view.ball, view.state)):
+            self.update()
+
     def caption(self) -> str:
+        """The zone, and the state of the ball in words: it is not only a colour."""
         zone = "tee zone" if self.in_use else "tee zone not in use"
+        if self.ball is not None:
+            zone += f", {STATE_WORDS.get(self.ball.state, self.ball.state)}"
         return f"Camera {self.camera.upper()}: {NO_ZONE_TEXT if self.zone is None else zone}"
 
     def text(self) -> str:
@@ -169,7 +224,7 @@ class PictureView(QWidget):
             painter.fillRect(target, QColor("#101216"))
             painter.setPen(QColor(style.NEUTRAL))
             painter.drawRect(target.adjusted(0, 0, -1, -1))
-        paint_zone(painter, target, full, self.zone, self.in_use, None)
+        paint_zone(painter, target, full, self.zone, self.in_use, self.ball, words=False)
         painter.setFont(pixel_font(self, 12, bold=True))
         fm = painter.fontMetrics()
         self._line(painter, target.left() + 6, target.top() + 4, self.caption())
@@ -205,6 +260,8 @@ class CameraPictures(QWidget):
     def __init__(self, proxy: Any, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.proxy = proxy
+        self._tee: Any | None = None
+        self._armed = False
         self.views = {camera: PictureView(camera) for camera in ("a", "b")}
         self.title_label = ElidedLabel(TITLE_TEXT)
         style.set_font(self.title_label, 10, bold=True)
@@ -228,8 +285,10 @@ class CameraPictures(QWidget):
         super().hideEvent(event)
         self.timer.stop()
 
-    def set_tee(self, event: Any | None) -> None:
-        """The zones of the last ``TeeEvent``: also a zone that the core does not use now."""
+    def set_tee(self, event: Any | None, armed: bool = False) -> None:
+        """The last ``TeeEvent``: its zones, also a zone that the core does not use now, its ball
+        and its gate. ``armed``: the strobe is or can be armed (an old gate does not count)."""
+        self._tee, self._armed = event, armed
         used = getattr(event, "config", None)
         saved = getattr(event, "saved_config", None) or used
         for camera, view in self.views.items():
@@ -237,9 +296,31 @@ class CameraPictures(QWidget):
             in_use = used is not None and camera in used.zones
             size = None if saved is None else saved.image_sizes.get(camera)
             view.set_zone(zone, in_use, size)
+        self._show_balls()
+
+    def _show_balls(self) -> None:
+        """The balls of a fresh status. ``look`` calls this too: a status gets old without a new
+        event."""
+        event = self._tee
+        balls = ball_views(event, tee_indicator(event, self._armed), self.proxy.now_ns())
+        for camera, view in self.views.items():
+            view.set_ball(balls.get(camera))
+
+    def _gate_open(self) -> bool:
+        """No watch flash comes, because the ball gate is open."""
+        event = self._tee
+        return bool(
+            self._armed
+            and event is not None
+            and event.gate == "open"
+            and event.gate_known
+            and event.config is not None
+            and event.config.lit
+        )
 
     def look(self) -> None:
         """Read the newest frames. A failure of one camera does not stop the page."""
+        self._show_balls()
         for camera, view in self.views.items():
             try:
                 changed = self._look_at(camera, view)
@@ -258,4 +339,10 @@ class CameraPictures(QWidget):
             return view.look.clear(NOT_CONNECTED_TEXT)
         trigger = getattr(status, "mode", None) == "trigger"
         frame = self.proxy.latest_frame(camera)
-        return view.look.take(frame, self.proxy.now_ns(), trigger=trigger)
+        return view.look.take(
+            frame,
+            self.proxy.now_ns(),
+            trigger=trigger,
+            gate_open=self._gate_open(),
+            zone=view.zone if view.in_use else None,
+        )

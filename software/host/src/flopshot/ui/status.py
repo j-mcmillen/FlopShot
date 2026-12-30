@@ -105,11 +105,15 @@ def can_be_armed(arm: Any | None) -> bool:
 #: of tests/test_core_safety.py. The arm badge uses the message only while the strobe cannot
 #: be armed, thus the messages of the extensions do not change it.)
 ARM_NOT_SENT_MARK = " not sent: "
+EXTENSION_START = "Extension by a key"
 
 
 def is_arm_not_sent(message: Any) -> bool:
-    """True for the core message that tells why a request of the arm manager did not go."""
+    """True for the core message that tells why a request of the arm manager did not go. Not for the
+    extension of a user activity (each key and button): it is no request to arm."""
     text = str(getattr(message, "text", ""))
+    if text.startswith(EXTENSION_START):
+        return False
     return getattr(message, "source", "") == "arm" and ARM_NOT_SENT_MARK in text
 
 

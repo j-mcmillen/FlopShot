@@ -10,9 +10,14 @@ window has. The rules:
   "OpenGolfSim" never count: the app works without them, and it cannot know if a focus is good.
 - The kept tee zones of the last session (owner decision D7) are done, with the words "check it":
   the core uses them, but nobody examined them in this session.
+- While the controller is not connected, the tee zones and the tee watcher are "not known": the
+  last ``TeeEvent`` is old.
+- The tee watcher is "done" only when it is on, a zone is in use and the core gives no reason. When
+  the strobe is not armed, ``TeeEvent.enabled`` alone does not tell that it can operate.
 
 The button of a step has an ``action``. The main window gives it to the function that the menus
-and the settings window use. No action arms, stops or triggers.
+and the settings window use. No action arms or triggers. One action stops the strobe: "tee_off"
+while the present arm uses the tee watcher. The step tells it before the click.
 """
 
 from __future__ import annotations
@@ -35,7 +40,12 @@ from flopshot.teewatch.types import TeeWatchConfig
 from flopshot.ui import opengolfsim_settings as ogs
 from flopshot.ui import style
 from flopshot.ui.hit_state import sentence, waits_for_camera
-from flopshot.ui.tee_settings import NEXT_ARM_TEXT, unused_zones_text
+from flopshot.ui.tee_settings import (
+    NEXT_ARM_TEXT,
+    STOPS_TEXT,
+    arm_uses_tee_watcher,
+    unused_zones_text,
+)
 
 CAMERAS = ("a", "b")
 
@@ -90,6 +100,7 @@ NO_SESSION_STEP_TEXT = "Start a session: then the app can tell the state."
 STARTING_TEXT = "The session starts. Wait."
 ENDING_TEXT = "The session ends. Wait."
 WAIT_TEXT = "Wait: the app has no state yet."
+NO_LINK_TEXT = "The controller is not connected: the app does not know the state."
 OTHER_DEVICE_TEXT = "To change the port or the cameras, start the app again."
 FOCUS_TEXT = "Do this after a change of a lens."
 NO_CAMERA_CALIBRATION_TEXT = "No camera calibration: the app can only estimate the shot data."
@@ -109,9 +120,33 @@ EARLIER_ZONES_TEXT = (
 )
 WATCHER_OFF_TEXT = "Off: the app cannot see if a ball is on the tee."
 ZONES_FIRST_TEXT = "Set a tee zone first."
+WATCHER_WAITS_TEXT = "On, but the strobe was armed without it."
+OFF_STOPS_TEXT = f'"Switch off": {STOPS_TEXT}'
 CAPTURE_TEXT = (
     "The session is in capture mode: the output stays off. Select OpenGolfSim mode (button "
     "Session, Mode)."
+)
+#: All the texts of the buttons: the page makes its buttons wide enough for each of them.
+START, DETAILS, CONNECT_AGAIN = "Start a session...", "Details...", "Connect again"
+ADJUST, FOCUS = "Adjust...", "Focus..."
+CALIBRATE, CALIBRATE_AGAIN = "Calibrate...", "Calibrate again..."
+SET_ZONES, CHANGE_ZONES = "Set the zones...", "Change..."
+SWITCH_ON, SWITCH_OFF = "Switch on", "Switch off"
+CONNECT, DISCONNECT = "Connect", "Disconnect"
+BUTTON_TEXTS = (
+    START,
+    DETAILS,
+    CONNECT_AGAIN,
+    ADJUST,
+    FOCUS,
+    CALIBRATE,
+    CALIBRATE_AGAIN,
+    SET_ZONES,
+    CHANGE_ZONES,
+    SWITCH_ON,
+    SWITCH_OFF,
+    CONNECT,
+    DISCONNECT,
 )
 #: The end of the text of the core (core/tee.py) about a kept zone that is good, but that waits
 #: for the end of this arm.
@@ -150,6 +185,7 @@ class SetupInputs:
     #: Tee watcher settings went to the core while the strobe was, or could be, armed.
     waits_for_arm: bool = False
     output: OutputView = field(default_factory=OutputView)
+    arm: Any | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,7 +233,7 @@ def setup_steps(i: SetupInputs) -> tuple[Step, ...]:
             StepKey.FOCUS,
             StepState.OPTIONAL,
             FOCUS_TEXT,
-            "Focus...",
+            FOCUS,
             "camera_calibration",
             "Open the calibration window: the focus step is in the tab Camera calibration",
         ),
@@ -260,7 +296,7 @@ def _reconnect(target: str, text: str) -> Step:
         StepKey.CONNECTION,
         StepState.PROBLEM,
         f"{text} {OTHER_DEVICE_TEXT}",
-        f"Connect {what} again",
+        CONNECT_AGAIN,  # the text and the tooltip name the device
         f"reconnect:{target}",
         f"Connect {what} again now",
     )
@@ -269,14 +305,14 @@ def _reconnect(target: str, text: str) -> Step:
 def _connection(i: SetupInputs) -> Step:
     def step(state: StepState, text: str) -> Step:
         tip = f"Open the settings window: the controller and the cameras. {OTHER_DEVICE_TEXT}"
-        return Step(StepKey.CONNECTION, state, text, "Details...", "controller", tip)
+        return Step(StepKey.CONNECTION, state, text, DETAILS, "controller", tip)
 
     if i.session == "none":
         return Step(
             StepKey.CONNECTION,
             StepState.NOT_KNOWN,
             NO_SESSION_CONNECTION_TEXT,
-            "Start a session...",
+            START,
             "start_session",
             "Open the window for a new session",
         )
@@ -287,7 +323,9 @@ def _connection(i: SetupInputs) -> Step:
         return step(StepState.NOT_KNOWN, "A firmware update uses the controller. Wait.")
     lost = [c for c in CAMERAS if i.cameras.get(c) is not None and not i.cameras[c].connected]  # type: ignore[union-attr]
     if link is not None and not link.connected:
-        return _reconnect("controller", sentence(link.text) or "The controller is disconnected.")
+        text = sentence(link.text) or "The controller is disconnected."
+        name = "" if "controller" in text.lower() else "Controller: "
+        return _reconnect("controller", f"{name}{text}")
     if link is not None and link.ready and (failure := failed_text(getattr(link, "failed", ()))):
         return step(StepState.PROBLEM, failure)
     if lost:
@@ -336,7 +374,7 @@ def _pictures(i: SetupInputs) -> Step:
         StepKey.PICTURES,
         StepState.OPTIONAL,
         " ".join(parts),
-        "Adjust...",
+        ADJUST,
         "cameras",
         "Open the settings window at the tab Cameras",
     )
@@ -352,7 +390,7 @@ def _camera_calibration(i: SetupInputs) -> Step:
             StepKey.CAMERA_CALIBRATION,
             state,
             text,
-            "Calibrate again..." if state is StepState.DONE else "Calibrate...",
+            CALIBRATE_AGAIN if state is StepState.DONE else CALIBRATE,
             "camera_calibration",
             "Open the calibration window at the tab Camera calibration",
         )
@@ -386,15 +424,23 @@ def _camera_calibration(i: SetupInputs) -> Step:
     return step(StepState.DONE, f"{name}, final." if cal.camera_optics == "final" else f"{name}.")
 
 
+def _no_tee_state(i: SetupInputs) -> str:
+    """Why the last ``TeeEvent`` is not a state of now, or ``""``."""
+    if text := _no_session(i):
+        return text
+    link = i.link_status
+    if link is None or not link.connected or not link.ready:
+        return NO_LINK_TEXT
+    return WAIT_TEXT if i.tee is None else ""
+
+
 def _zone_state(i: SetupInputs) -> tuple[StepState, str, bool]:
     """(the state, the text, the zones are kept) of the tee zones."""
-    if text := _no_session(i):
+    if text := _no_tee_state(i):
         return StepState.NOT_KNOWN, text, False
-    tee = i.tee
+    tee: Any = i.tee
     used = getattr(tee, "config", None)
     saved = getattr(tee, "saved_config", None) or used
-    if tee is None:
-        return StepState.NOT_KNOWN, WAIT_TEXT, False
     # A session without tee watcher settings: the core tells no config (``TeeEvent.config`` None),
     # and it uses no zone.
     if saved is None and not tee.enabled and not tee.config_enabled:
@@ -431,7 +477,7 @@ def _tee_zones(i: SetupInputs) -> Step:
         StepKey.TEE_ZONES,
         state,
         text,
-        "Change..." if state is StepState.DONE else "Set the zones...",
+        CHANGE_ZONES if state is StepState.DONE else SET_ZONES,
         "tee_zones",
         "Open the setup preview. While it is open, it stops the strobe, and the app cannot arm.",
         "done, check it" if kept else "",
@@ -439,46 +485,47 @@ def _tee_zones(i: SetupInputs) -> Step:
 
 
 def _tee_watcher(i: SetupInputs) -> Step:
-    tee = i.tee
-    on = bool(getattr(tee, "config_enabled", False) or getattr(tee, "enabled", False))
+    if text := _no_tee_state(i):
+        return Step(StepKey.TEE_WATCHER, StepState.NOT_KNOWN, text)
+    tee: Any = i.tee
+    on, config, reason = bool(tee.config_enabled), tee.config, sentence(tee.reason)
+    stops = arm_uses_tee_watcher(i.arm, tee)
 
     def step(state: StepState, text: str) -> Step:
+        tip = 'The same switch as "Tee watcher on" in the settings window, tab Session'
         if i.waits_for_arm:
             text = f"{text} {NEXT_ARM_TEXT}"
+        if stops:  # first: a cut text shows it too
+            text, tip = f"{OFF_STOPS_TEXT} {text}", f"{STOPS_TEXT}\n{tip}"
         return Step(
             StepKey.TEE_WATCHER,
             state,
             text,
-            "Switch off" if on else "Switch on",
+            SWITCH_OFF if on else SWITCH_ON,
             "tee_off" if on else "tee_on",
-            'The same switch as "Tee watcher on" in the settings window, tab Session',
+            tip,
         )
 
-    if text := _no_session(i):
-        return Step(StepKey.TEE_WATCHER, StepState.NOT_KNOWN, text)
-    if tee is None:
-        return Step(StepKey.TEE_WATCHER, StepState.NOT_KNOWN, WAIT_TEXT)
-    reason = sentence(tee.reason)
+    if not on:
+        text = WATCHER_OFF_TEXT
+        if _zone_state(i)[0] is StepState.TO_DO:
+            text += f" {ZONES_FIRST_TEXT}"
+        elif reason and "tee watcher is off" not in reason.lower():
+            text += f" {reason}"
+        return step(StepState.TO_DO, text)
     if tee.enabled and tee.flash_ok is False:
         return step(StepState.PROBLEM, reason or "The tee watcher has a problem.")
-    if tee.enabled:
-        config = tee.config
-        if not isinstance(config, TeeWatchConfig):
-            return step(StepState.DONE, "On.")
-        lit = "with watch flashes" if config.lit else "without watch flashes"
-        return step(StepState.DONE, f"On, {lit}, still time {config.still_s:g} s.")
-    zones = _zone_state(i)[0]
-    if tee.config_enabled:
-        # Without a zone in use, the step before it tells the cause: this one follows it.
-        used = getattr(tee.config, "zones", None)
-        state = StepState.PROBLEM if used else StepState.TO_DO
-        return step(state, f"It cannot operate. {reason}".rstrip())
-    text = WATCHER_OFF_TEXT
-    if zones is StepState.TO_DO:
-        text += f" {ZONES_FIRST_TEXT}"
-    elif reason and "tee watcher is off" not in reason.lower():
-        text += f" {reason}"
-    return step(StepState.TO_DO, text)
+    if not isinstance(config, TeeWatchConfig):
+        return Step(StepKey.TEE_WATCHER, StepState.NOT_KNOWN, WAIT_TEXT)
+    if not config.zones:
+        # No zone is in use. The step before it tells the cause: this one follows it.
+        return step(StepState.TO_DO, f"It cannot operate. {reason or ZONES_FIRST_TEXT}")
+    if i.waits_for_arm and not tee.enabled and "tee watcher is off" in reason.lower():
+        return step(StepState.TO_DO, WATCHER_WAITS_TEXT)  # the reason is that of the present arm
+    if reason or not tee.enabled:
+        return step(StepState.PROBLEM, f"It cannot operate. {reason}".rstrip())
+    lit = "with watch flashes" if config.lit else "without watch flashes"
+    return step(StepState.DONE, f"On, {lit}, still time {config.still_s:g} s.")
 
 
 def _session_calibration(i: SetupInputs) -> Step:
@@ -487,7 +534,7 @@ def _session_calibration(i: SetupInputs) -> Step:
             StepKey.SESSION_CALIBRATION,
             state,
             text,
-            "Calibrate again..." if state is StepState.DONE else "Calibrate...",
+            CALIBRATE_AGAIN if state is StepState.DONE else CALIBRATE,
             "session_calibration",
             "Open the calibration window at the tab Session calibration",
         )
@@ -545,7 +592,7 @@ def _output(i: SetupInputs) -> Step:
         StepKey.OPENGOLFSIM,
         state,
         text,
-        "Disconnect" if out.wanted else "Connect",
+        DISCONNECT if out.wanted else CONNECT,
         "output",
         "Stop the OpenGolfSim output" if out.wanted else "Start the OpenGolfSim output",
     )
