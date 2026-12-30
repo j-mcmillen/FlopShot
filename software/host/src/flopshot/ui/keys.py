@@ -63,10 +63,11 @@ class Action(Enum):
     NO_READING = auto()  # Ctrl+D: the reference device did not read the last shot
     PAGE_PLAY = auto()  # Ctrl+1: show the page Play (no command)
     PAGE_SETUP = auto()  # Ctrl+2: show the page Setup (no command)
+    PAGE_SETTINGS = auto()  # Ctrl+3: show the page Settings (no command)
 
 
 #: The actions that change only the view: they send no command, also no user activity.
-VIEW_ACTIONS = frozenset({Action.PAGE_PLAY, Action.PAGE_SETUP})
+VIEW_ACTIONS = frozenset({Action.PAGE_PLAY, Action.PAGE_SETUP, Action.PAGE_SETTINGS})
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,6 +118,8 @@ def action_for_key(key: int, modifiers: Any = Qt.KeyboardModifier.NoModifier) ->
             return KeyAction(Action.PAGE_PLAY)
         if key == Qt.Key.Key_2.value:
             return KeyAction(Action.PAGE_SETUP)
+        if key == Qt.Key.Key_3.value:
+            return KeyAction(Action.PAGE_SETTINGS)
         return None
     if key == Qt.Key.Key_C.value:
         return KeyAction(Action.CLUB_PREVIOUS if shift else Action.CLUB_NEXT)

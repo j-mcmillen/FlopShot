@@ -98,17 +98,31 @@ def test_the_top_bar_is_the_same_widget_on_each_page_and_in_each_state(rig: UiRi
         return [(p.x(), p.y(), w.width(), w.height()) for p, w in zip(spots, parts, strict=True)]
 
     def look() -> None:
-        for size in ((1920, 1040), (SCREEN_WIDTH, SCREEN_HEIGHT)):
+        for size in ((1920, 1040), (SCREEN_WIDTH, SCREEN_HEIGHT), (SCREEN_WIDTH, 650)):
             window.resize(*size)
             window.show_page(Page.PLAY)
             process_events()
             before, text = places(), window.top_bar.arm_label.text()
-            window.show_page(Page.SETUP)
+            for page in (Page.SETUP, Page.SETTINGS):
+                window.show_page(page)
+                process_events()
+                assert places() == before and window.top_bar.arm_label.text() == text, page
+                assert all(part.isVisible() for part in parts)
+                assert stop.isEnabled() and stop.shown_text() == "Esc  Stop"
+                assert not window.pages.isAncestorOf(stop)
+                assert not window.pages.isAncestorOf(ready)
+            # The question about the changes of the page Settings moves nothing of the top bar.
+            settings = window.settings_page
+            settings.arm_time.arm_time.setValue(77)
             process_events()
-            assert places() == before and window.top_bar.arm_label.text() == text
-            assert all(part.isVisible() for part in parts)
-            assert stop.isEnabled() and stop.shown_text() == "Esc  Stop"
-            assert not window.pages.isAncestorOf(stop) and not window.pages.isAncestorOf(ready)
+            assert places() == before
+            window.show_page(Page.PLAY)
+            process_events()
+            assert settings.question.isVisible() and places() == before, size
+            assert not settings.bar.apply_button.isEnabled()  # one place to answer
+            settings.stay()
+            assert settings.bar.discard_button.isEnabled()
+            settings.discard()
 
     look()  # no session
     rig.start()
@@ -152,11 +166,14 @@ def test_r_and_esc_operate_on_each_page(rig: UiRig, page: Page) -> None:
     assert window.page is page  # no key of these changes the page
 
 
-def test_a_key_that_changes_a_record_does_nothing_on_the_page_setup(rig: UiRig) -> None:
+@pytest.mark.parametrize("page", [Page.SETUP, Page.SETTINGS])
+def test_a_key_that_changes_a_record_does_nothing_on_the_other_pages(
+    rig: UiRig, page: Page
+) -> None:
     """The user does not see the record there. The message tells where the key operates."""
     rig.start()
     rig.emit(fake.completed(fake.make_shot_record(1)))
-    show(rig, Page.SETUP)
+    show(rig, page)
     for key, modifiers in PLAY_KEYS:
         action = action_for_key(key, modifiers)
         assert action is not None and action.action not in SETUP_ACTIONS
@@ -165,20 +182,21 @@ def test_a_key_that_changes_a_record_does_nothing_on_the_page_setup(rig: UiRig) 
         press(rig, key, modifiers)
         assert rig.sent() == [], action
         assert rig.window.messages.line.text() == PLAY_ONLY_TEXT
-        assert rig.window.page is Page.SETUP
+        assert rig.window.page is page
         # The same key operates on the page Play.
         show(rig, Page.PLAY)
         press(rig, key, modifiers)
         assert rig.sent()[0] == "UserActivity", action
         press(rig, KEY.Key_Escape)  # leaves a text field
         rig.window.hide_reference_panel()
-        show(rig, Page.SETUP)
+        show(rig, page)
 
 
-def test_a_missed_shot_can_be_recorded_on_each_page(rig: UiRig) -> None:
+@pytest.mark.parametrize("page", list(Page))
+def test_a_missed_shot_can_be_recorded_on_each_page(rig: UiRig, page: Page) -> None:
     """M makes a new record, and the controller has the radar data only for some seconds."""
     rig.start()
-    show(rig, Page.SETUP)
+    show(rig, page)
     rig.clear_sent()
     press(rig, KEY.Key_M)
     assert rig.sent() == ["UserActivity", "MissedShot"]
@@ -306,12 +324,13 @@ def test_the_menu_bar_keeps_all_its_entries(rig: UiRig) -> None:
     assert texts["Help"] == {"Open the log folder", "Save a problem report..."}
 
 
-def test_the_minimum_size_is_not_larger_with_the_page_setup(rig: UiRig) -> None:
+@pytest.mark.parametrize("page", [Page.SETUP, Page.SETTINGS])
+def test_the_minimum_size_is_not_larger_with_the_other_pages(rig: UiRig, page: Page) -> None:
     """The window fits a 1366 x 768 screen on each page, also with long texts."""
     fill_with_long_texts(rig)
     window = rig.window
     hint = window.minimumSizeHint()
-    window.show_page(Page.SETUP)
+    window.show_page(page)
     process_events()
     assert window.minimumSizeHint() == hint
     assert hint.width() <= SCREEN_WIDTH and hint.height() <= SCREEN_HEIGHT

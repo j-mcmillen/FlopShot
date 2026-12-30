@@ -20,7 +20,6 @@ from flopshot.link import transport
 from flopshot.teewatch.types import TeeWatchConfig, TeeZone
 from flopshot.ui import app as ui_app
 from flopshot.ui import fake, preview_window
-from flopshot.ui import settings_window as sw
 from flopshot.ui import tee_settings as tee
 from flopshot.ui.preferences import ARM_TIME_KEY, load_arm_time, save_arm_time
 
@@ -33,8 +32,7 @@ KEPT = cmd.SetTeeWatch(True, CONFIG)
 
 
 @pytest.fixture
-def rig(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[UiRig]:
-    monkeypatch.setattr(sw, "_last_arm_time_s", sw.ARM_TIME_DEFAULT_S)
+def rig(tmp_path: Path) -> Iterator[UiRig]:
     with UiRig(tmp_path) as r:
         yield r
 
@@ -122,14 +120,13 @@ def test_a_simulated_session_does_not_change_the_values_of_the_real_unit(
     save_arm_time(real, 300)
     sim: Any = ui_app.SimStore(real)
     assert tee.load_remembered(sim) is None and load_arm_time(sim) is None
-    rig.window.store = sim
+    rig.window.store = rig.window.settings_page.store = sim  # as at the start of the app
     rig.start()
     simulated = cmd.SetTeeWatch(True, replace(CONFIG, rotations={}, still_s=2.0))
     rig.proxy.command(simulated)
-    window = open_settings(rig)
-    window.session_tab.arm_time.setValue(20)
-    window.session_tab.arm_apply.click()
-    window.close()
+    page = open_settings(rig)
+    page.arm_time.arm_time.setValue(20)
+    page.apply()
     assert tee.load_remembered(sim) == simulated and load_arm_time(sim) == 20  # they stay
     params = ui_app.with_kept_settings(SessionParams("s"), real)
     assert params.tee_watch == KEPT and params.arm_time_s == 300
@@ -170,41 +167,38 @@ def test_the_window_of_a_simulated_session_gets_the_other_store(
 # ---------------------------------------------------------------- the windows
 
 
-def test_the_settings_window_stores_the_arm_time_that_the_user_sets(rig: UiRig) -> None:
+def test_the_page_settings_stores_the_arm_time_that_the_user_sets(rig: UiRig) -> None:
     rig.start()
-    window = open_settings(rig)
+    page = open_settings(rig)
     assert load_arm_time(rig.store) is None  # not before the user set it
-    window.session_tab.arm_time.setValue(120)
-    window.session_tab.arm_apply.click()
+    page.arm_time.arm_time.setValue(120)
+    page.apply()
     assert rig.fake_app.commands[-1] == cmd.SetArmTime(120)
     assert load_arm_time(rig.store) == 120
-    window.close()
 
 
 def test_an_arm_time_that_was_not_sent_is_not_stored(rig: UiRig) -> None:
     rig.start()
-    window = open_settings(rig)
+    page = open_settings(rig)
     rig.proxy.command = lambda command: False  # type: ignore[method-assign]
-    window.session_tab.arm_time.setValue(120)
-    window.session_tab.arm_apply.click()
+    page.arm_time.arm_time.setValue(120)
+    page.apply()
     assert load_arm_time(rig.store) is None
-    window.close()
 
 
-def test_the_settings_window_shows_and_changes_kept_settings(rig: UiRig) -> None:
+def test_the_page_settings_shows_and_changes_kept_settings(rig: UiRig) -> None:
     """The switch shows the state of the core, and the user can switch it off."""
     app = rig.start()
     rig.emit(kept_event())
     assert tee.base_tee_watch(rig.proxy)[1] == "kept"
-    window = open_settings(rig)
-    box = tee_box(window)
+    page = open_settings(rig)
+    box = tee_box(page)
     assert box.enabled.isChecked()
     assert "Kept from the last session" in box.zones.text()
     box.enabled.setChecked(False)
-    box.apply_button.click()
+    page.apply()
     assert tee_commands(app) == [cmd.SetTeeWatch(False, CONFIG)]
     assert tee.base_tee_watch(rig.proxy) == (cmd.SetTeeWatch(False, CONFIG), "session")
-    window.close()
 
 
 def test_an_apply_keeps_the_zone_that_is_not_in_use(rig: UiRig) -> None:
@@ -212,12 +206,12 @@ def test_an_apply_keeps_the_zone_that_is_not_in_use(rig: UiRig) -> None:
     second Apply. The window tells that the zone is not in use."""
     app = rig.start()
     rig.emit(kept_event(BOTH, used=ONLY_B))
-    window = open_settings(rig)
-    box = tee_box(window)
+    page = open_settings(rig)
+    box = tee_box(page)
     assert box.enabled.isChecked() and NOT_IN_USE in box.zones.text()
     for still in (1.5, 2.0):
         box.still.setValue(still)
-        box.apply_button.click()
+        page.apply()
         sent = tee_commands(app)[-1]
         assert sent == cmd.SetTeeWatch(True, replace(BOTH, still_s=still))  # F9: it stays on
         assert not sent.zones_examined  # the core continues its check of the zones
@@ -227,7 +221,6 @@ def test_an_apply_keeps_the_zone_that_is_not_in_use(rig: UiRig) -> None:
         assert NOT_IN_USE in box.zones.text()
     rig.emit(replace(kept_event(sent.config), kept=False))  # camera A connected
     assert "Not in use" not in box.zones.text()
-    window.close()
 
 
 def test_off_goes_into_the_store_while_no_kept_zone_is_in_use(rig: UiRig) -> None:
@@ -235,15 +228,14 @@ def test_off_goes_into_the_store_while_no_kept_zone_is_in_use(rig: UiRig) -> Non
     tee.save_remembered(rig.store, cmd.SetTeeWatch(True, BOTH))
     app = rig.start()
     rig.emit(kept_event(BOTH, used=NO_ZONE))
-    window = open_settings(rig)
-    box = tee_box(window)
+    page = open_settings(rig)
+    box = tee_box(page)
     assert box.enabled.isChecked()
     assert "Not in use now: the tee zone of camera A and B." in box.zones.text()
     box.enabled.setChecked(False)
-    box.apply_button.click()
+    page.apply()
     assert tee_commands(app) == [cmd.SetTeeWatch(False, BOTH)]
     assert tee.load_remembered(rig.store) == cmd.SetTeeWatch(False, BOTH)
-    window.close()
 
 
 def test_off_with_remembered_zones_goes_into_the_store(rig: UiRig) -> None:
@@ -251,13 +243,12 @@ def test_off_with_remembered_zones_goes_into_the_store(rig: UiRig) -> None:
     tee.save_remembered(rig.store, KEPT)
     rig.proxy.remembered_tee_watch = KEPT
     app = rig.start()
-    window = open_settings(rig)
-    box = tee_box(window)
+    page = open_settings(rig)
+    box = tee_box(page)
     box.still.setValue(2.0)
-    box.apply_button.click()
-    assert tee_commands(app) == [] and box.status.text() == sw.TEE_REMEMBERED_KEPT_TEXT
+    page.apply()
+    assert tee_commands(app) == [] and box.status.text() == tee.REMEMBERED_KEPT_TEXT
     assert tee.load_remembered(rig.store) == cmd.SetTeeWatch(False, replace(CONFIG, still_s=2.0))
-    window.close()
 
 
 def test_the_preview_shows_a_zone_that_is_not_in_use(rig: UiRig) -> None:

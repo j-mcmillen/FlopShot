@@ -7,9 +7,8 @@ Keys (design 11): they operate when the main window has the focus and no text fi
 active. Exception (safety): Esc always sends ``Stop()`` in the main window, also from a text
 field. Esc in a dialog of the main window also sends ``Stop()``; the dialog then gets the key
 as usual (the setup preview closes, the fault window stays open). A window that sends
-``Stop()`` for Esc itself (the settings window and the shot browser, ``SENDS_STOP_ON_ESC``) gets
-no second one. The Stop button always operates. The Stop path never raises: a failure is shown
-as a message.
+``Stop()`` for Esc itself (the shot browser, ``SENDS_STOP_ON_ESC``) gets no second one. The Stop
+button always operates. The Stop path never raises: a failure is shown as a message.
 """
 
 from __future__ import annotations
@@ -33,6 +32,8 @@ from PySide6.QtGui import (
     QResizeEvent,
 )
 from PySide6.QtWidgets import (
+    QAbstractButton,
+    QAbstractSlider,
     QAbstractSpinBox,
     QApplication,
     QComboBox,
@@ -72,7 +73,6 @@ from flopshot.ui import (
     calibration_window,
     firmware_view,
     preview_window,
-    settings_window,
     style,
 )
 from flopshot.ui.bridge import AppProxy
@@ -102,16 +102,24 @@ from flopshot.ui.labels_bar import LabelsBar
 from flopshot.ui.last_shot import ChecksList, ImagePair
 from flopshot.ui.messages import MessagePanel
 from flopshot.ui.opengolfsim_panel import OpenGolfSimControl
-from flopshot.ui.page_frame import PLAY_ONLY_TEXT, SETUP_ACTIONS, Page, TabBar
+from flopshot.ui.page_frame import (
+    PAGE_OF_ACTION,
+    PAGE_TITLES,
+    PLAY_ONLY_TEXT,
+    SETUP_ACTIONS,
+    Page,
+    TabBar,
+)
 from flopshot.ui.play_screen import CaptureChecks, ShotColumn
 from flopshot.ui.preferences import Preferences, load_arm_time
 from flopshot.ui.problem_report import CLOSE_TEXT, ReportSources, open_problem_report, saving_report
 from flopshot.ui.profile_window import ProfileControl
 from flopshot.ui.radar_plot import RadarPlot
 from flopshot.ui.reference_panel import NOTHING_TYPED_TEXT, ReferencePanel
-from flopshot.ui.reference_settings import ReferenceSettingsDialog
 from flopshot.ui.session_dialog import SessionDialog, params_of
 from flopshot.ui.session_end import SAME_TEXT, SAME_TIP, SessionEndBar, counts_sentence
+from flopshot.ui.settings_catalog import SectionKey
+from flopshot.ui.settings_page import SettingsPage
 from flopshot.ui.setup_page import SetupPage
 from flopshot.ui.setup_steps import (
     OutputView,
@@ -145,7 +153,9 @@ from flopshot.ui.tee_settings import (
     apply_options,
     arm_uses_tee_watcher,
     base_tee_watch,
+    event_tee_watch,
     load_remembered,
+    only_still_time,
     save_remembered,
 )
 from flopshot.ui.tee_status import GATE_OPEN_TEXT, tee_indicator
@@ -221,6 +231,15 @@ def is_text_field(widget: QObject | None) -> bool:
     return isinstance(widget, QComboBox) and widget.isEditable()
 
 
+def field_key_text(letter: str) -> str:
+    """The message for key R or M while a control of the page Settings has the focus."""
+    text = (
+        f"Key {letter} did not operate: a field of the page Settings has the focus. Click beside "
+        f"the field, then push {letter} again. (Esc also leaves the field, but it sends Stop.)"
+    )
+    return f"{text} The button Ready always operates." if letter == "R" else text
+
+
 class MainWindow(QMainWindow):
     def __init__(
         self,
@@ -290,9 +309,9 @@ class MainWindow(QMainWindow):
             # session of the real unit starts with them (``with_kept_settings`` of ui/app.py).
             proxy.remembered_tee_watch = load_remembered(store)
         # The OpenGolfSim output of this run of the app (issue #61): off until the user pushes
-        # Connect in the OpenGolfSim tab of the settings window, or the option --opengolfsim.
+        # Connect in the section "OpenGolfSim" of the page Settings, or the option --opengolfsim.
         self.opengolfsim = OpenGolfSimControl(proxy, store, self)
-        # The firmware update of the settings window (issue #195). While it runs, the window
+        # The firmware update of the page Settings (issue #195). While it runs, the window
         # does not arm, does not end the session and does not close.
         self.firmware = FirmwareUpdateControl(proxy, store, self)
         self.close_after_update: str | None = None
@@ -327,6 +346,9 @@ class MainWindow(QMainWindow):
         self.countdown.setInterval(COUNTDOWN_INTERVAL_MS)
         self.countdown.timeout.connect(self.tick)
         self.countdown.start()
+        self._leave_timer = QTimer(self)
+        self._leave_timer.setSingleShot(True)
+        self._leave_timer.timeout.connect(self._leave_control)
         app = QApplication.instance()
         if app is not None:
             app.installEventFilter(self)
@@ -420,6 +442,15 @@ class MainWindow(QMainWindow):
         self.pages = QStackedWidget()
         self.pages.addWidget(self.play_page)
         self.pages.addWidget(self.setup_page)
+        self.settings_page = SettingsPage(
+            self.proxy,
+            self.store,
+            opengolfsim=self.opengolfsim,
+            firmware=self.firmware,
+            reference=lambda: self.reference_settings,
+            keep_reference=self.keep_reference_settings,
+        )
+        self.pages.addWidget(self.settings_page)
         layout.addWidget(self.top_bar)
         layout.addWidget(self.tab_bar)
         layout.addWidget(self.calibration_warning_bar)
@@ -512,7 +543,7 @@ class MainWindow(QMainWindow):
         self.opengolfsim_action = QAction("OpenGolfSim...", self)
         self.opengolfsim_action.triggered.connect(self.open_opengolfsim)
         connection.addAction(self.opengolfsim_action)
-        # The same action object as the button of the OpenGolfSim tab (issue #425).
+        # The same action object as the button of the OpenGolfSim section (issue #425).
         self.ogs_again_action = QAction("", self)
         self.ogs_again_action.triggered.connect(lambda: self.opengolfsim.again.trigger(self))
         connection.addAction(self.ogs_again_action)
@@ -541,7 +572,9 @@ class MainWindow(QMainWindow):
             self.mode_menu.addAction(action)
             self.mode_actions[mode] = action
         self.reference_settings_action = QAction("Reference data settings...", self)
-        self.reference_settings_action.triggered.connect(self.open_reference_settings)
+        self.reference_settings_action.triggered.connect(
+            lambda: self.open_settings(SectionKey.REFERENCE)
+        )
         session.addAction(self.reference_settings_action)
 
     def _connect_events(self) -> None:
@@ -592,6 +625,12 @@ class MainWindow(QMainWindow):
         )
         self.tab_bar.page_requested.connect(lambda page: self.show_page(Page(page)))
         self.setup_page.action_requested.connect(self.on_setup_action)
+        self.settings_page.reported.connect(
+            lambda level, text: self.messages.add(level, "settings", text)
+        )
+        self.settings_page.question_asked.connect(lambda: self._switch_page(Page.SETTINGS))
+        self.settings_page.counted.connect(self.tab_bar.show_changes)
+        self.settings_page.profiles_requested.connect(self.profiles.show_window)
         self.opengolfsim.changed.connect(self.update_setup)
         self.top_bar.reconnect.connect(self.reconnect)
         self.top_bar.calibration_clicked.connect(lambda: self.open_calibration())
@@ -616,9 +655,22 @@ class MainWindow(QMainWindow):
     def page(self) -> Page:
         return Page(self.pages.currentIndex())
 
-    def show_page(self, page: Page) -> None:
-        """Show a page. This is only a change of the view: no command goes to the core. The focus
-        goes to the window: the keys operate, and no hidden field takes them."""
+    def show_page(self, page: Page, then: Callable[[], None] | None = None) -> None:
+        """Show a page, then run ``then``. This is only a change of the view: no command goes to the
+        core. With changes on the page Settings that are not applied, the page asks first: it
+        shows the other page after Apply or Discard (issue #599)."""
+
+        def go() -> None:
+            self._switch_page(page)
+            if then is not None:
+                then()
+
+        leaves = self.page is Page.SETTINGS and page is not Page.SETTINGS
+        if not leaves or self.settings_page.leave(f"go to the page {PAGE_TITLES[page]}", go):
+            go()
+
+    def _switch_page(self, page: Page) -> None:
+        """The focus goes to the window: the keys operate, and no hidden field takes them."""
         if page is not self.page:
             self.pages.setCurrentIndex(int(page))
             self.tab_bar.show_page(page)
@@ -630,8 +682,7 @@ class MainWindow(QMainWindow):
 
     def open_note(self) -> None:
         """Menu Session: the note field is on the page Play."""
-        self.show_page(Page.PLAY)
-        self.do_action(KeyAction(Action.NOTE))
+        self.show_page(Page.PLAY, lambda: self.do_action(KeyAction(Action.NOTE)))
 
     # ================================================================== the page Setup (#593)
 
@@ -671,7 +722,7 @@ class MainWindow(QMainWindow):
         self.tab_bar.show_mark(mark.text, mark.colour, mark.tooltip)
 
     def on_setup_action(self, _key: StepKey, action: str) -> None:
-        """The button of a step: the same functions as the menus and the settings window. None of
+        """The button of a step: the same functions as the menus and the page Settings. None of
         them arms or triggers. "Switch off" of the tee watcher makes the core stop the strobe when
         the present arm uses it. (The setup preview, which the user opens with its button, stops the
         strobe while it is open, as from the menu Tools.) A button that sends a command sends the
@@ -681,8 +732,8 @@ class MainWindow(QMainWindow):
             return
         does: dict[str, Callable[[], Any]] = {
             "start_session": self.start_session_dialog,
-            "controller": lambda: self.open_settings("Controller"),
-            "cameras": lambda: self.open_settings("Cameras"),
+            "controller": lambda: self.open_settings(SectionKey.TRIGGER),
+            "cameras": lambda: self.open_settings(SectionKey.CAMERAS),
             "camera_calibration": lambda: self.open_calibration("Camera calibration"),
             "session_calibration": lambda: self.open_calibration("Session calibration"),
             "tee_zones": self.open_preview,
@@ -694,8 +745,8 @@ class MainWindow(QMainWindow):
         self.update_setup()
 
     def switch_tee_watcher(self, on: bool) -> None:
-        """The switch of the step "Tee watcher": the path of "Tee watcher on" in the settings
-        window (``tee_settings.apply_options``), with the values in use now."""
+        """The switch of the step "Tee watcher": the path of "Tee watcher on" in the page
+        Settings (``tee_settings.apply_options``), with the values in use now."""
         config = base_tee_watch(self.proxy)[0].config
         result = apply_options(
             self.proxy,
@@ -713,8 +764,8 @@ class MainWindow(QMainWindow):
         return all(self.proxy.command(c) is not False for c in (cmd.UserActivity(), command))
 
     def switch_output(self) -> None:
-        """The button of the step "OpenGolfSim": the path of the button "Connect" of the settings
-        window, with the stored values."""
+        """The button of the step "OpenGolfSim": the path of the button "Connect" of the page
+        Settings, with the stored values."""
         if self.opengolfsim.wanted:
             self.opengolfsim.turn_off(activity=True)
         else:
@@ -725,33 +776,53 @@ class MainWindow(QMainWindow):
     # ================================================================== keys and buttons
 
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802 (Qt name)
-        if event.type() != QEvent.Type.KeyPress or not isinstance(obj, QWidget):
+        kind = event.type()
+        if kind == QEvent.Type.MouseButtonRelease and isinstance(obj, QWidget):
+            if self.settings_page.control_of(obj) is not None:
+                self._leave_timer.start(0)  # after the control had its click
+            return False
+        if kind != QEvent.Type.KeyPress or not isinstance(obj, QWidget):
             return False
         assert isinstance(event, QKeyEvent)
         route = stop_route(self, obj, event)  # the one Stop path of the windows (stop_path.py)
         if route is StopRoute.OWN:
             self.send_stop()
             self._no_automatic_open()
+            self.settings_page.stay()  # the question of the page: the changes stay
             focus = QApplication.focusWidget()
-            if is_text_field(focus) and focus is not None and focus.window() is self:
+            in_field = is_text_field(focus) or self.settings_page.control_of(focus) is not None
+            if in_field and focus is not None and focus.window() is self:
                 focus.clearFocus()
                 self.centralWidget().setFocus()
             return True
         if route is StopRoute.DIALOG:
             self.send_stop()  # the dialog gets the key too (for example to close)
             self._no_automatic_open()
+            if self.settings_page.control_of(obj) is not None:
+                self._leave_timer.start(0)  # an open list of the page: it closes now
             return False
         if route is StopRoute.OTHER:
             return False
         key_action = action_for_key(event.key(), event.modifiers())
         if key_action is None:
             return False
+        focus = QApplication.focusWidget()
+        page = self.settings_page
+        in_page = page.control_of(obj) is not None
+        if in_page or (obj.window() is self and page.control_of(focus) is not None):
+            # Safety: while a control of the page Settings has the focus, only Esc operates (design
+            # 11). The rule is the place of the control, not its kind: a letter that selects an
+            # entry of a choice must not arm.
+            popup = QApplication.activePopupWidget()
+            first = focus if popup is None else popup.focusWidget() or popup
+            if obj is first and not event.isAutoRepeat():  # not again at each parent
+                self._tell_field_has_the_key(key_action.action)
+            return False
         if obj.window() is not self:
             return False
         # A text field of the main window takes the key. The focus widget of another window
         # (for example the hidden start-session dialog, which the platform can report as
         # active for a short time) does not stop the key of the main window.
-        focus = QApplication.focusWidget()
         if is_text_field(obj) or (
             focus is not None and focus.window() is self and is_text_field(focus)
         ):
@@ -760,6 +831,28 @@ class MainWindow(QMainWindow):
             return True  # a held key sends its command one time
         self.do_action(key_action)
         return True
+
+    def _tell_field_has_the_key(self, action: Action) -> None:
+        """The user possibly wanted to arm or to record a missed shot: tell why it did not occur.
+        The same message does not come again while it is the newest one."""
+        letter = {Action.READY: "R", Action.MISSED: "M"}.get(action)
+        if letter is not None:
+            text = field_key_text(letter)
+            if not self.messages.line.text().endswith(text):
+                self.messages.add("warning", "", text)
+
+    def _leave_control(self) -> None:
+        """After a click on a control of the page Settings: a choice, a check box or a button needs
+        no focus any more, thus the keys (R) operate again. Each other control keeps it."""
+        if QApplication.activePopupWidget() is not None:  # the list of the choice is open
+            self._leave_timer.start(20)
+            return
+        focus = QApplication.focusWidget()
+        control = self.settings_page.control_of(focus)
+        if isinstance(control, QAbstractButton | QAbstractSlider) or (
+            isinstance(control, QComboBox) and not control.isEditable()
+        ):
+            self.centralWidget().setFocus()
 
     def on_button(self, action: Action) -> None:
         self.do_action(KeyAction(action))
@@ -782,9 +875,9 @@ class MainWindow(QMainWindow):
             self._no_automatic_open()
             return
         if key_action.action in VIEW_ACTIONS:
-            self.show_page(Page.PLAY if key_action.action is Action.PAGE_PLAY else Page.SETUP)
+            self.show_page(PAGE_OF_ACTION[key_action.action])
             return
-        if self.page is Page.SETUP and key_action.action not in SETUP_ACTIONS:
+        if self.page is not Page.PLAY and key_action.action not in SETUP_ACTIONS:
             self.messages.add("info", "", PLAY_ONLY_TEXT)
             return
         try:
@@ -1066,18 +1159,11 @@ class MainWindow(QMainWindow):
         for name, action in self.mode_actions.items():
             action.setChecked(name == mode)
 
-    def open_reference_settings(self) -> None:
-        if self.proxy.state != "running":
-            self.messages.add("info", "", NO_SESSION_TEXT)
-            return
-        dialog = ReferenceSettingsDialog(self.reference_settings, self)
-        dialog.applied.connect(self.apply_reference_settings)
-        dialog.show()
-
-    def apply_reference_settings(self, settings: ReferenceSettings) -> None:
-        self.prefs.reference = settings  # also for the next sessions
+    def keep_reference_settings(self, settings: ReferenceSettings) -> None:
+        """The page Settings sent new settings of the reference data: the next sessions use them
+        too."""
+        self.prefs.reference = settings
         self.prefs.save(self.store)
-        self.send_with_activity(lambda: cmd.SetReferenceSettings(settings))
 
     def on_reference_settings(self, _event: Any) -> None:
         """The texts that the user typed stay, but not those of a field that is not there any
@@ -1198,7 +1284,6 @@ class MainWindow(QMainWindow):
         # The setup preview needs a running session: only the core can block the arm.
         self.preview_action.setEnabled(state == "running")
         self.mode_menu.setEnabled(state == "running")
-        self.reference_settings_action.setEnabled(state == "running")
         self._show_mode()
         self.update_hit_state()
 
@@ -1285,6 +1370,8 @@ class MainWindow(QMainWindow):
             return
         if self._firmware_refuses():
             return
+        if not self.settings_page.leave("end the session", self.end_session_from_menu):
+            return
         if self.confirm(self._end_question(END_TEXT)):
             self.end_session()
 
@@ -1300,9 +1387,7 @@ class MainWindow(QMainWindow):
         if not self.firmware.busy:
             return False
         self.messages.add("warning", "firmware", text)
-        settings_window.open_settings(
-            self, self.proxy, opengolfsim=self.opengolfsim, firmware=self.firmware, tab="Firmware"
-        )
+        self.open_settings(SectionKey.FIRMWARE)
         return True
 
     def on_firmware_finished(self, _result: Any) -> None:
@@ -1346,6 +1431,10 @@ class MainWindow(QMainWindow):
         if self._firmware_refuses():
             event.ignore()
             self.close_after_end = False
+            return
+        # Not for the end that the user confirmed before, and not for Ctrl+C in the console.
+        if not self.close_after_end and not self.settings_page.leave("close the app", self.close):
+            event.ignore()
             return
         state = self.proxy.state
         if state == "none":
@@ -1392,6 +1481,9 @@ class MainWindow(QMainWindow):
             folder = f" Folder: {event.folder}." if event.folder else ""
             self.session_box.set_folder(str(event.folder or ""))
             self.messages.add("info", "", f"{event.text}{folder} Push R to arm the strobe.")
+            kept = self.settings_page.kept_changes_text()
+            if kept:
+                self.messages.add("warning", "", kept)
             if self.end_after_start:
                 self.end_after_start = False
                 self.end_session()
@@ -1495,15 +1587,15 @@ class MainWindow(QMainWindow):
 
     # ================================================================== other windows
 
-    def open_settings(self, tab: str | None = None) -> None:
-        """The settings window, with the tab of this title in front."""
-        settings_window.open_settings(
-            self, self.proxy, opengolfsim=self.opengolfsim, firmware=self.firmware, tab=tab
-        )
+    def open_settings(self, section: SectionKey | None = None) -> None:
+        """The page Settings, with this section. It sends nothing."""
+        if section is not None:
+            self.settings_page.show_section(section)
+        self.show_page(Page.SETTINGS)
 
     def open_opengolfsim(self) -> None:
-        """Menu Connection: the settings window with the OpenGolfSim tab in front."""
-        self.open_settings("OpenGolfSim")
+        """Menu Connection: the page Settings with the section "OpenGolfSim"."""
+        self.open_settings(SectionKey.OPENGOLFSIM)
 
     def open_browser(self) -> None:
         root = self.data_root if self.data_root is not None else default_data_root()
@@ -1674,8 +1766,8 @@ class MainWindow(QMainWindow):
         if action == "start_session":
             self.start_session_dialog()
             return
-        self.show_page(Page.SETUP)
-        self.setup_page.mark(self.step_of_action(action))
+        step = self.step_of_action(action)
+        self.show_page(Page.SETUP, lambda: self.setup_page.mark(step))
 
     def step_of_action(self, action: str) -> StepKey:
         """The step for the button of the hit state. "calibration": the session calibration, except
@@ -1822,8 +1914,11 @@ class MainWindow(QMainWindow):
         """``SetTeeWatch`` went to the core: keep it. The next session starts with it (issue
         #555)."""
         arm = self.top_bar.arm
-        stops = not command.enabled and arm_uses_tee_watcher(arm, self.top_bar.tee)
-        self.tee_waits_for_arm = can_be_armed(arm) and not stops  # the core stops the strobe now
+        if not only_still_time(event_tee_watch(self.top_bar.tee), command):
+            # The still time operates at once. For the other values: the core stops the strobe now,
+            # or the firmware settings wait for the next arm.
+            stops = not command.enabled and arm_uses_tee_watcher(arm, self.top_bar.tee)
+            self.tee_waits_for_arm = can_be_armed(arm) and not stops
         try:
             save_remembered(self.store, command)
         except Exception as exc:  # the capture continues without the remembered settings
@@ -1991,7 +2086,7 @@ class MainWindow(QMainWindow):
         """The state of the OpenGolfSim output: the badge and the send state of each record
         (issue #425; a send state can come after the next record), and the calibration
         warning (issue #411)."""
-        # The control got this status before the window: its last error is the one of the tab.
+        # The control got this status before the window: its last error is the one of the section.
         self.top_bar.set_opengolfsim(status, self.opengolfsim.last_error)
         self.update_sends(status)
         # The calibration warning of issue #411 shows only while the output is on.
