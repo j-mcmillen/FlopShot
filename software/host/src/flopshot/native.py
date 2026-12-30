@@ -89,6 +89,7 @@ _FUNCTIONS = {
         *(_CODE, _PTR, _SIZE, *[_PTR] * 6),
         *(_SIZE, _PTR, _PTR, _SIZE, _PTR),
     ],
+    "flopshot_dim_circle": [_CODE, _PTR, _CODE, _SIZE, *[_PTR] * 5],
     "flopshot_dim_minimise": [
         *(_CODE, _PTR, _PTR, _SIZE, _CODE, _CODE, _CODE),
         *(_SIZE, *[_PTR] * 7, _SIZE, _PTR, _PTR, _PTR),
@@ -383,3 +384,26 @@ def dim_minimise(
         )
     )
     return out, residuals, matrix
+
+
+def dim_circle(
+    settings: np.ndarray,
+    newton_steps: int,
+    edges: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray],
+    circle: tuple[float, float, float],
+    code: int = BEST_CODE,
+) -> tuple[float, ...] | None:
+    """The result of ``dimfit.edge_circle``: the circle and its arc, or an empty tuple for no circle.
+    None: use NumPy. ``edges``: the places (2) and the directions (2) of the edge pixels."""
+    library = status().library
+    n = edges[0].size
+    if library is None or not all(_usable(a, np.float64, n) for a in edges):
+        return None
+    values = np.array([*circle, 0.0], dtype=np.float64)
+    found = _examine(
+        library.flopshot_dim_circle(
+            *(code, settings.ctypes.data, newton_steps, n),
+            *(*(a.ctypes.data for a in edges), values.ctypes.data),
+        )
+    )
+    return tuple(values.tolist()) if found else ()

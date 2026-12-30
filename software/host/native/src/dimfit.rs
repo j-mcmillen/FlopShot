@@ -19,8 +19,8 @@ pub const POWER_TABLE: usize = (COSINE_BITS as usize) * (1 << PARTS_BITS) + 1;
 const SHIFT: u32 = 52 - PARTS_BITS;
 const FIRST_PART: u64 = (1023 - COSINE_BITS) << PARTS_BITS;
 
-type Lane = [f64; LANES];
-const ZERO: Lane = [0.0; LANES];
+pub type Lane = [f64; LANES];
+pub const ZERO: Lane = [0.0; LANES];
 
 /// The number of the values of `Settings`.
 pub const SETTINGS: usize = 12 + SERIES;
@@ -247,7 +247,7 @@ fn part_of(s: &Settings, px: &Block, b: &Ball, out: &mut Part) {
 
 /// `_lane_sum` of the reference, after the values are in their lanes.
 #[inline(always)]
-fn total(mut lanes: Lane) -> f64 {
+pub fn total(mut lanes: Lane) -> f64 {
     let mut half = LANES / 2;
     while half > 0 {
         for k in 0..half {
@@ -396,11 +396,11 @@ fn normal_of(
     }
 }
 
-/// `_solve` of the reference for the matrix with `lam` x `scale` on its diagonal: the solution in
-/// `x`. False: the matrix is not positive. `low`: the space for two matrices.
-fn solve(
+/// `_solve` of the reference: the solution in `x`. With `lam` the matrix has `lam` x `scale` more on
+/// its diagonal. False: the matrix is not positive. `low`: the space for two matrices.
+pub fn solve(
     matrix: &[f64],
-    lam: f64,
+    lam: Option<f64>,
     right: &[f64],
     low: &mut [f64],
     diagonal: &mut [f64],
@@ -411,7 +411,7 @@ fn solve(
     for j in 0..n {
         for i in j..n {
             let mut v = matrix[i * n + j];
-            if i == j {
+            if let (true, Some(lam)) = (i == j, lam) {
                 v += lam * (v + 1e-6);
             }
             for k in 0..j {
@@ -474,7 +474,14 @@ pub fn minimise(
         normal_of(s, px, p, &res, &mut rows, &mut sums, matrix, &mut gradient);
         let mut better = None;
         for _ in 0..s.trials {
-            if !solve(matrix, lam, &gradient, &mut low, &mut diagonal, &mut step) {
+            if !solve(
+                matrix,
+                Some(lam),
+                &gradient,
+                &mut low,
+                &mut diagonal,
+                &mut step,
+            ) {
                 lam *= 10.0;
                 continue;
             }

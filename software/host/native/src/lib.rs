@@ -11,6 +11,7 @@
 //! **Increase `ABI` with each change of a function, of an argument or of a result.** Python uses
 //! NumPy when the number is not the number that it knows.
 
+mod dimcircle;
 mod dimfit;
 mod kernels;
 
@@ -371,6 +372,51 @@ pub unsafe extern "C" fn flopshot_dim_minimise(
             to.copy_from_slice(from);
         }
         Some(0)
+    })
+}
+
+/// `dimfit.edge_circle` for `n` edge pixels. `circle`: the circle at the start, and then the result
+/// and the part of its outline. Returns 1, or 0: no circle.
+///
+/// # Safety
+/// `settings` has `dimcircle::CIRCLE_SETTINGS` elements, the four arrays of the edge pixels have `n`
+/// and `circle` has 4. `circle` is an array of its own.
+#[no_mangle]
+pub unsafe extern "C" fn flopshot_dim_circle(
+    code: u32,
+    settings: *const f64,
+    newton_steps: u32,
+    n: usize,
+    x: *const f64,
+    y: *const f64,
+    dx: *const f64,
+    dy: *const f64,
+    circle: *mut f64,
+) -> i64 {
+    guarded(|| {
+        let (settings, edges, circle) = unsafe {
+            (
+                view(settings, dimcircle::CIRCLE_SETTINGS)?,
+                dimcircle::Edges {
+                    x: view(x, n)?,
+                    y: view(y, n)?,
+                    dx: view(dx, n)?,
+                    dy: view(dy, n)?,
+                },
+                view_mut(circle, 4)?,
+            )
+        };
+        let settings = dimcircle::CircleSettings::of(settings.try_into().ok()?, newton_steps);
+        let start = [circle[0], circle[1], circle[2]];
+        let found = dispatch(
+            code,
+            #[inline(always)]
+            || dimcircle::edge_circle(&settings, &edges, start),
+        );
+        if let Some(found) = found {
+            circle.copy_from_slice(&found);
+        }
+        Some(i64::from(found.is_some()))
     })
 }
 

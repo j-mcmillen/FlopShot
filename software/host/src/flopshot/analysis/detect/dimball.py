@@ -220,21 +220,38 @@ class _Problem:
         )
 
 
+def _between(low: float, high: float, part: float) -> float:
+    """The value between two neighbours in a sorted sequence, as ``numpy.percentile`` gives it."""
+    step = high - low
+    return high - step * (1.0 - part) if part >= 0.5 else low + step * part
+
+
+def _percentile(values: np.ndarray, percent: float) -> float:
+    """``numpy.percentile`` of one or more finite values (the same bits, in much less time)."""
+    place = (values.size - 1) * (percent / 100.0)
+    k = min(math.floor(place), values.size - 2)
+    if k < 0:
+        return float(values[0])
+    sorted_there = np.partition(values, (k, k + 1))
+    return _between(float(sorted_there[k]), float(sorted_there[k + 1]), place - k)
+
+
 def _noise(res: np.ndarray) -> float:
     """The robust standard deviation of residuals (``NOISE_PERCENTILE``)."""
     if res.size == 0:
         return math.inf
-    return float(np.percentile(np.abs(res), NOISE_PERCENTILE)) / NOISE_NORMAL
+    return _percentile(np.abs(res), NOISE_PERCENTILE) / NOISE_NORMAL
 
 
 def _plane(u: np.ndarray, v: np.ndarray, z: np.ndarray) -> np.ndarray:
     """A robust plane (level and two slopes) through the ring of the background."""
-    a = np.column_stack([np.ones(u.size), u, v])
+    a = np.stack([np.ones(u.size), u, v])
     w = np.ones(u.size)
     q = np.zeros(3)
     for _ in range(6):
-        q = np.linalg.lstsq(a * w[:, None], z * w, rcond=None)[0]
-        w = np.sqrt(np.minimum(1.0, 3.0 / np.maximum(np.abs(z - a @ q), 1e-6)))
+        weighted = a * w
+        q = np.linalg.solve(weighted @ a.T, weighted @ z)
+        w = np.minimum(1.0, 3.0 / np.maximum(np.abs(z - q @ a), 1e-6))
     return q
 
 
@@ -260,7 +277,7 @@ def fit_balls(
         inner = np.hypot(prob.x - x, prob.y - y) < 0.6 * r
         if np.count_nonzero(inner) < 20:
             return None
-        level = float(np.percentile(prob.grey[inner], 60))
+        level = _percentile(prob.grey[inner], 60.0)
         rows.append([*shading.start_sphere(lens, x, y, r), 0.0, 0.0, max(level, 5.0) + BLACK_DN])
     first = np.array(rows)
     everything = np.ones(prob.grey.size, dtype=bool)
@@ -292,7 +309,7 @@ def _fit_from(prob: _Problem, p: np.ndarray, use: np.ndarray) -> list[DimBall] |
     agree = use
     for k in range(AGREE_RUNS + 1):
         lit = prob.grey > 0
-        noise = 1.4826 * float(np.median(np.abs(res[lit]))) if lit.any() else 0.0
+        noise = 1.4826 * _percentile(np.abs(res[lit]), 50.0) if lit.any() else 0.0
         agree = np.abs(res) < np.maximum(
             max(AGREE_MIN_DN, AGREE_NOISES * min(noise, AGREE_MIN_DN)),
             AGREE_LEVEL_FRACTION * (res + prob.grey),
@@ -422,36 +439,55 @@ def _contrast(image: np.ndarray, x: float, y: float, r: float) -> float:
     reach = r + RING_OUT_PX
     x0, x1 = max(0, math.floor(x - reach)), min(image.shape[1], math.ceil(x + reach) + 1)
     y0, y1 = max(0, math.floor(y - reach)), min(image.shape[0], math.ceil(y + reach) + 1)
-    d = np.hypot(np.arange(x0, x1)[None, :] - x, np.arange(y0, y1)[:, None] - y)
+    dx, dy = np.arange(x0, x1) - x, np.arange(y0, y1) - y
+    d2 = (dx * dx)[None, :] + (dy * dy)[:, None]
     grey = image[y0:y1, x0:x1]
-    inner, ring = grey[d < 0.6 * r], grey[(d > r + RING_IN_PX) & (d < reach)]
-    if inner.size == 0 or ring.size == 0:
+    inner = np.bincount(grey[d2 < (0.6 * r) ** 2], minlength=256)
+    ring = np.bincount(grey[(d2 > (r + RING_IN_PX) ** 2) & (d2 < reach * reach)], minlength=256)
+    if not inner.any() or not ring.any():
         return 0.0
-    return float(np.percentile(inner, 70)) - float(np.percentile(ring, 30))
+    return _grey_percentile(inner, 70.0) - _grey_percentile(ring, 30.0)
+
+
+def _grey_percentile(counts: np.ndarray, percent: float) -> float:
+    """``numpy.percentile`` of pixels, from the number of the pixels with each grey level."""
+    below = np.cumsum(counts)
+    place = (int(below[-1]) - 1) * (percent / 100.0)
+    k = math.floor(place)
+    low, high = np.searchsorted(below, (k, min(k + 1, int(below[-1]) - 1)), side="right")
+    return _between(float(low), float(high), place - k)
 
 
 def _near(a: Sequence[float], b: Sequence[float], distance: float) -> bool:
     return math.hypot(a[0] - b[0], a[1] - b[1]) < distance
 
 
+def _edge_circle(
+    edges: clublight.EdgePixels, x: float, y: float, r: float
+) -> clublight.Candidate | None:
+    got = dimfit.edge_circle(edges, x, y, r)
+    return None if got is None else clublight.Candidate(*got)
+
+
 def start_circles(
     image: np.ndarray, r_min: float, r_max: float
 ) -> list[tuple[float, float, float]]:
     """Part 1: the circles for the fits (the radius of the ball, not of its edge), the one with the
-    most votes first. The image at half size has less noise and is sufficient for a start."""
+    most votes first. The image at half size has less noise and is sufficient for a start. (The
+    circles without contrast are still there: ``find_dim_balls`` removes them.)"""
     small = cv2.resize(image, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
     area = cv2.blur(small, (AREA_PX, AREA_PX)) >= AREA_MIN_DN
     edges = clublight.edge_pixels(
         small, area, min_gradient=2.0 * EDGE_MIN_GRADIENT, smooth_px=0.5 * EDGE_SMOOTH_PX
     )
     found = clublight.circle_candidates(
-        edges, small.shape, 0.5 * EDGE_RADIUS_MIN_FRACTION * r_min, 0.5 * r_max
+        edges, small.shape, 0.5 * EDGE_RADIUS_MIN_FRACTION * r_min, 0.5 * r_max, _edge_circle
     )
     out = []
     for c in found:
         x, y = 2.0 * c.x + 0.5, 2.0 * c.y + 0.5
         r = min(max(2.0 * c.r / EDGE_RADIUS_FRACTION, r_min), r_max)
-        if c.arc >= ARC_MIN and _contrast(image, x, y, r) >= START_CONTRAST_DN:
+        if c.arc >= ARC_MIN:
             out.append((x, y, r))
     return out
 
@@ -476,6 +512,7 @@ def find_dim_balls(
     limit = max(1, flash_count)
     balls: list[DimBall] = []
     failed: list[tuple[tuple[float, float, float], int]] = []
+    flat: set[tuple[float, float, float]] = set()
 
     def room() -> bool:
         return len(known) + len(balls) < limit
@@ -483,6 +520,9 @@ def find_dim_balls(
     def add(start: tuple[float, float, float]) -> bool:
         """Fit the start with the images that touch it. True if it is a new ball image."""
         if any(_near(start, (b.x, b.y), KNOWN_FRACTION * b.r) for b in balls):
+            return False
+        if start in flat or _contrast(image, *start) < START_CONTRAST_DN:
+            flat.add(start)
             return False
         touch = [k for k, b in enumerate(balls) if _near(start, (b.x, b.y), start[2] + b.r)]
         old = [k for k in known if _near(start, k, start[2] + k[2])]

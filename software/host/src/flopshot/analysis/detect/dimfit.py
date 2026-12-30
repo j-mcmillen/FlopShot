@@ -28,6 +28,7 @@ from decimal import Decimal
 import numpy as np
 
 from flopshot import native
+from flopshot.analysis.detect import circlefit, clublight
 
 #: The black level of the camera (grey levels) and the power of the cosine (facts 1 and 2 of
 #: ``dimball.py``).
@@ -345,6 +346,140 @@ def minimise(
     return np.array(balls), res, normal
 
 
+#: The tangents of the angles of the bins of the arc in one eighth of a turn, without 0.
+_TANGENTS = np.array(
+    [math.tan(2.0 * math.pi * k / clublight.ARC_BINS) for k in range(1, clublight.ARC_BINS // 8)]
+)
+#: ``_start_circle``: the most Newton steps. ``_circle_run``: the step of the end (px).
+_NEWTON_STEPS = 20
+_STEP_END_PX = 1e-7
+
+_Circle = tuple[float, float, float]
+
+
+def edge_circle(
+    edges: clublight.EdgePixels, x: float, y: float, r: float
+) -> tuple[float, ...] | None:
+    """The circle through the edge pixels near the circle ``(x, y, r)`` whose gradient points to its
+    centre, and the part of its outline that has edge pixels (0 to 1). None: no circle.
+
+    The method is that of ``clublight._fit_near`` with ``circlefit.circle_only``, and the constants
+    are the same. The last digits are not: those functions use LAPACK."""
+    done = _circle_by_kernel(edges, x, y, r)
+    if done is not None:
+        return done or None
+    circle = (x, y, r)
+    for tolerance in clublight.FIT_TOLERANCES_PX:
+        near = _near(edges, circle, tolerance)
+        if near.size < clublight.POINTS_MIN:
+            return None
+        circle = _robust_circle(edges.x[near], edges.y[near])
+        if not (math.isfinite(circle[0] + circle[1] + circle[2]) and circle[2] > 0.0):
+            return None
+    near = _near(edges, circle, clublight.FIT_TOLERANCES_PX[-1])
+    return (*circle, _arc(edges.x[near] - circle[0], edges.y[near] - circle[1]))
+
+
+def _near(edges: clublight.EdgePixels, circle: _Circle, tolerance: float) -> np.ndarray:
+    vx, vy = circle[0] - edges.x, circle[1] - edges.y
+    d = np.sqrt(vx * vx + vy * vy)
+    along = vx * edges.dx + vy * edges.dy
+    near = (np.abs(d - circle[2]) < tolerance) & (along > clublight.DIRECTION_COS_MIN * d)
+    return np.flatnonzero(near)
+
+
+def _robust_circle(x: np.ndarray, y: np.ndarray) -> _Circle:
+    """Steps 1 to 3 of ``circlefit``. A circle that is not possible has a radius of NaN."""
+    everything = np.ones(x.size)
+    circle = _circle_run(x, y, everything, _start_circle(x, y))
+    res = np.abs(_distance(x, y, circle) - circle[2])
+    limit = circlefit.REJECT_MADS * 1.4826 * float(np.median(res))
+    keep = res <= max(limit, circlefit.REJECT_MIN_PX)
+    if not keep.all() and np.count_nonzero(keep) >= circlefit.MIN_POINTS:
+        circle = _circle_run(x, y, np.where(keep, 1.0, 0.0), circle)
+    return circle
+
+
+def _distance(x: np.ndarray, y: np.ndarray, circle: _Circle) -> np.ndarray:
+    dx, dy = x - circle[0], y - circle[1]
+    return np.sqrt(dx * dx + dy * dy)
+
+
+def _start_circle(x: np.ndarray, y: np.ndarray) -> _Circle:
+    """The algebraic fit of Taubin (1991): the smallest root of its cubic equation with the steps of
+    Newton from 0 (N. Chernov, Circular and linear regression, 2010, section 5.10)."""
+    n = float(x.size)
+    mean_x, mean_y = (float(v) / n for v in _lane_sum(np.stack([x, y])))
+    u, v = x - mean_x, y - mean_y
+    z = u * u + v * v
+    products = np.stack([u * u, v * v, u * v, u * z, v * z, z * z])
+    uu, vv, uv, uz, vz, zz = (float(v) / n for v in _lane_sum(products))
+    mz = uu + vv
+    cov, var = uu * vv - uv * uv, zz - mz * mz
+    a3, a2 = 4.0 * mz, -3.0 * mz * mz - zz
+    a1 = var * mz + 4.0 * cov * mz - uz * uz - vz * vz
+    a0 = uz * (uz * vv - vz * uv) + vz * (vz * uu - uz * uv) - var * cov
+    root, value = 0.0, a0
+    for _ in range(_NEWTON_STEPS):
+        slope = a1 + root * (2.0 * a2 + 3.0 * a3 * root)
+        if slope == 0.0:
+            break
+        new = root - value / slope
+        got = a0 + new * (a1 + new * (a2 + new * a3))
+        if not abs(got) < abs(value):
+            break
+        root, value = new, got
+    det = 2.0 * (root * root - root * mz + cov)
+    if det == 0.0:
+        return math.nan, math.nan, math.nan
+    cx = (uz * (vv - root) - vz * uv) / det
+    cy = (vz * (uu - root) - uz * uv) / det
+    return cx + mean_x, cy + mean_y, math.sqrt(cx * cx + cy * cy + mz)
+
+
+def _circle_run(x: np.ndarray, y: np.ndarray, weights: np.ndarray, circle: _Circle) -> _Circle:
+    """The geometric least-squares circle (Gauss-Newton) with the robust weight of ``circlefit``."""
+    h = circlefit.HUBER_PX
+    products = np.empty((9, x.size))
+    for _ in range(circlefit.ITERATIONS):
+        cx, cy, r = circle
+        dx, dy = x - cx, y - cy
+        d = np.maximum(np.sqrt(dx * dx + dy * dy), 1e-9)
+        res = d - r
+        a = np.abs(res)
+        w = weights * np.where(a <= h, 1.0, h / np.maximum(a, 1e-12))
+        jx, jy = dx / d, dy / d
+        wx, wy = w * jx, w * jy
+        # The normal matrix (its lower half) and the gradient, for the derivatives jx, jy and 1.
+        products[0] = wx * jx
+        products[1] = wx * jy
+        products[2] = wx
+        products[3] = wy * jy
+        products[4] = wy
+        products[5] = w
+        products[6] = wx * res
+        products[7] = wy * res
+        products[8] = w * res
+        xx, xy, x1, yy, y1, one, gx, gy, g1 = _lane_sum(products).tolist()
+        step = _solve([[xx, xy, x1], [xy, yy, y1], [x1, y1, one]], [gx, gy, g1])
+        if step is None:
+            break
+        circle = (cx + step[0], cy + step[1], r + step[2])
+        if max(abs(step[0]), abs(step[1]), abs(step[2])) < _STEP_END_PX:
+            break
+    return circle
+
+
+def _arc(dx: np.ndarray, dy: np.ndarray) -> float:
+    """The part of the ``ARC_BINS`` angle bins that have a point."""
+    a, b = np.abs(dx), np.abs(dy)
+    tangent = np.minimum(a, b) / np.maximum(np.maximum(a, b), 1e-9)
+    bins = np.searchsorted(_TANGENTS, tangent, side="right")
+    bins += (_TANGENTS.size + 1) * ((b > a) + 2 * (dx < 0.0) + 4 * (dy < 0.0))
+    found = np.bincount(bins, minlength=clublight.ARC_BINS)
+    return float(np.count_nonzero(found)) / clublight.ARC_BINS
+
+
 def _settings(lens: tuple[float, float, float, float]) -> np.ndarray:
     """The lens and the constants for the library, in the sequence of ``Settings`` of
     ``native/src/dimfit.rs``."""
@@ -376,4 +511,31 @@ def _by_kernel(
         (px.right, px.down, px.forward, px.grey, px.background, px.hidden),
         use,
         p,
+    )
+
+
+def _circle_settings() -> np.ndarray:
+    """The constants for the library, in the sequence of ``CircleSettings`` of
+    ``native/src/dimcircle.rs``."""
+    return np.array(
+        [
+            circlefit.HUBER_PX,
+            circlefit.REJECT_MIN_PX,
+            circlefit.REJECT_MADS,
+            clublight.DIRECTION_COS_MIN,
+            _STEP_END_PX,
+            clublight.POINTS_MIN,
+            circlefit.MIN_POINTS,
+            circlefit.ITERATIONS,
+            *clublight.FIT_TOLERANCES_PX,
+            *_TANGENTS,
+        ]
+    )
+
+
+def _circle_by_kernel(
+    edges: clublight.EdgePixels, x: float, y: float, r: float
+) -> tuple[float, ...] | None:
+    return native.dim_circle(
+        _circle_settings(), _NEWTON_STEPS, (edges.x, edges.y, edges.dx, edges.dy), (x, y, r)
     )
