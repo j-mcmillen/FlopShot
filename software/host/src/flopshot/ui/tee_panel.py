@@ -11,19 +11,30 @@ The drawing is a schematic from the numbers of the last ``TeeEvent``. It is not 
 - The ball is the ball of the ``TeeView`` of this camera (``TeeEvent.status``): its position and
   its size are to the scale of the zone. A word tells its state, thus no colour is alone: "still"
   (green), "moves" or "outside" (yellow).
-- The arrow goes from the ball to the centre while the user places the ball: the state of the tee is
-  "outside" or "moving", this camera does not see a still ball in the zone, and the offset is
-  ``HINT_MIN_MM`` or more. That is the limit of the words of the placement help. A ball that is
-  still in the zone gets no arrow: the tee watcher accepts each position in the zone.
+- The arrow goes from the ball to the centre when the user must move the ball: the state of the tee
+  is "outside" (then the placement help gives the direction too), and the offset is ``HINT_MIN_MM``
+  or more. That is the limit of the words of the placement help. A ball in the zone gets no arrow,
+  also not when it moves ("Keep the ball still"): the tee watcher accepts each position in the zone.
 
 One camera is in the drawing: the first camera (A before B) that sees a ball. The placement help
 gives the directions in the image of camera A too, thus the arrow and the words agree. When the
 state comes from the other camera, the small line tells it.
 
-The drawing never shows a ball without a present result: not for a status that is "stale" or that
-has an old view (``VIEW_MAX_AGE_S``; the core keeps the last status after the end of the watch
+The drawing never shows a ball as a present result without one: not for a status that is "stale" or
+that has an old view (``VIEW_MAX_AGE_S``; the core keeps the last status after the end of the watch
 frames), not after a problem of the tee watcher, and not when the tee watcher is off. Then the
 outline of the zone is a line of dashes, with the state in words.
+
+One old ball shows, in its own style (``_is_held``): while the ball gate is open, the controller
+makes no watch frames, and the core keeps the status of the moment when the gate opened. The zone
+and the ball of that moment are lines of dashes, the ball has no green, and the small line tells
+"Ball seen when the gate opened.". It goes away when the gate closes, or when the core does not know
+the gate.
+
+The panel has not always the space for all the texts. The state is always complete. Then come the
+lines that tell what the app did to the strobe, that a trigger starts a shot, and that the ball is
+not a present one (``must_text``): the word gets smaller before such a line goes away. The small
+line never has the words "off" and "safe" (the safety rules of the tee indicator).
 
 The panel has no button, takes no keyboard focus and sends nothing.
 """
@@ -31,6 +42,7 @@ The panel has no button, takes no keyboard focus and sends nothing.
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -48,7 +60,7 @@ from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from flopshot.teewatch.hints import HINT_MIN_MM
 from flopshot.ui import style
-from flopshot.ui.fit import lines_width, shown_text, wrap_words
+from flopshot.ui.fit import cut_lines, lines_width, text_width, wrap_words
 from flopshot.ui.hit_state import sentence
 from flopshot.ui.shot_panel import pixel_font
 from flopshot.ui.tee_status import (
@@ -58,6 +70,7 @@ from flopshot.ui.tee_status import (
     FRAMES_FAULT_TEXT,
     GATE_OPEN_DETAIL,
     GATE_OPEN_STALE_DETAIL,
+    GATE_OPEN_TEXT,
     NO_BALL_TEXT,
     NO_IMAGE_TEXT,
     NO_ZONE_TEXT,
@@ -83,6 +96,9 @@ S_NS = 1_000_000_000
 ZONE_COLOUR, CROSS_COLOUR, EMPTY_COLOUR = "#35c8e0", "#4a505b", "#8a8f98"
 SKETCH_COLOUR = "#14161a"
 STILL_COLOUR, MOVES_COLOUR = "#3cdc5a", "#ffc800"
+#: The ball of the moment when the ball gate opened: not a colour of a present ball.
+HELD_COLOUR = "#c3c7ce"
+HELD_WORD = "earlier"
 #: The word at the ball for each state of a view with one ball.
 BALL_WORDS = {"still": "still", "moving": "moves", "outside": "outside"}
 #: The words in the empty zone for each state of the tee indicator without a ball in the drawing.
@@ -115,6 +131,21 @@ SMALL_DETAILS: dict[str, str] = {
 }
 
 FIRST_DETAILS = (GATE_OPEN_STALE_DETAIL, FAULT_DETAIL, WATCH_FLASH_DETAIL, WATCH_DARK_DETAIL)
+HELD_TEXT = "Ball seen when the gate opened."
+#: The end of a reason of the core (core/tee_fw.py) that tells what the app did to the strobe.
+DID_NOT_ARM_TEXT = "The app did not arm."
+#: The lines that come before the size of the word (``TeePanel._fit``).
+MUST_DETAILS = (GATE_OPEN_STALE_DETAIL, FAULT_DETAIL)
+#: The states with such a line: the panel has the space for them also at its minimum size.
+MUST_STATES = (
+    (FLASH_FAULT_TEXT, SMALL_DETAILS[FAULT_DETAIL]),
+    (FRAMES_FAULT_TEXT, SMALL_DETAILS[FAULT_DETAIL]),
+    (NO_IMAGE_TEXT, SMALL_DETAILS[GATE_OPEN_STALE_DETAIL]),
+    (GATE_OPEN_TEXT, HELD_TEXT),
+)
+#: The small line in place of a reason of the core with one of ``REFUSED_WORDS``.
+NOT_WATCHING_TEXT = "The app does not watch the tee."
+REFUSED_WORDS = re.compile(r"\b(off|safe)\b", re.IGNORECASE)
 
 #: (small, large): the letters (px) at a window width of 1366 and of 1920.
 WORD_PX, HINT_PX, SMALL_PX = (22, 30), (14, 18), (12, 15)
@@ -126,25 +157,30 @@ MIN_HEIGHT = 72
 PAD, GAP = 4, 8
 #: The part of the drawing that the zone uses when the ball is in it.
 ZONE_PART = 0.76
+DASHES = (3.0, 2.5)
 
 
 @dataclass(frozen=True, slots=True)
 class DrawnBall:
     """The ball in parts of the zone radius, from the centre of the zone. +x is right and +y is
-    down in the image, as the arrow and the words of the placement help."""
+    down in the image, as the arrow and the words of the placement help. ``held``: the ball of the
+    moment when the ball gate opened, not a present one."""
 
     x: float
     y: float
     r: float
     state: str  # a key of ``BALL_WORDS``
     arrow: bool
+    held: bool = False
 
     @property
     def word(self) -> str:
-        return BALL_WORDS[self.state]
+        return HELD_WORD if self.held else BALL_WORDS[self.state]
 
     @property
     def colour(self) -> str:
+        if self.held:
+            return HELD_COLOUR
         return STILL_COLOUR if self.state == "still" else MOVES_COLOUR
 
 
@@ -161,16 +197,27 @@ class Sketch:
     other: str = ""
 
 
-def _ball_of(view: Any, zone: Any, tee_state: str) -> DrawnBall:
+def _is_held(event: Any, view: TeeIndicator) -> bool:
+    """The gate is open now ("TEE READY": the strobe is armed or can be armed), the core knows this,
+    and it keeps the status of the moment when the gate opened."""
+    return (
+        view.text == GATE_OPEN_TEXT
+        and event.gate == "open"
+        and getattr(event, "gate_known", True)
+        and event.status.state == "placed"
+    )
+
+
+def _ball_of(view: Any, zone: Any, tee_state: str, held: bool) -> DrawnBall:
     ball = view.ball
     offset = max(round(abs(ball.dx_mm)), round(abs(ball.dy_mm)))  # as ``hints.move_hint``
-    places = tee_state == "outside" or (tee_state == "moving" and view.state != "still")
     return DrawnBall(
         (ball.x - zone.cx) / zone.r,
         (ball.y - zone.cy) / zone.r,
         ball.r / zone.r,
         view.state,
-        places and offset >= HINT_MIN_MM,
+        tee_state == "outside" and offset >= HINT_MIN_MM,
+        held,
     )
 
 
@@ -187,7 +234,7 @@ def sketch(event: Any | None, view: TeeIndicator, now_ns: int) -> Sketch:
     status = event.status
     if status is None or status.state == "stale":
         return Sketch(first, words="no result")
-    now_s = now_ns / S_NS
+    now_s, held = now_ns / S_NS, _is_held(event, view)
     found = {
         camera: v
         for camera, v in sorted(status.views.items())
@@ -195,10 +242,11 @@ def sketch(event: Any | None, view: TeeIndicator, now_ns: int) -> Sketch:
         and v.ball is not None
         and v.state in BALL_WORDS
         and all(math.isfinite(n) for n in (v.ball.x, v.ball.y, v.ball.r))
-        and now_s - v.t <= VIEW_MAX_AGE_S
+        and v.ball.r > 0
+        and (held or now_s - v.t <= VIEW_MAX_AGE_S)
     }
     old = status.views and all(now_s - v.t > VIEW_MAX_AGE_S for v in status.views.values())
-    if old:
+    if old and not (held and found):
         return Sketch(first, words="no new image")
     if not found:
         return Sketch(first, "solid", words=words)
@@ -211,20 +259,43 @@ def sketch(event: Any | None, view: TeeIndicator, now_ns: int) -> Sketch:
         ),
         "",
     )
-    return Sketch(camera, "solid", _ball_of(shown, zones[camera], status.state), other=other)
+    earlier = now_s - shown.t > VIEW_MAX_AGE_S
+    ball = _ball_of(shown, zones[camera], status.state, earlier)
+    return Sketch(camera, "dashes" if earlier else "solid", ball, other=other)
 
 
-def detail_text(view: TeeIndicator, other: str = "") -> str:
-    """The small line: ``other`` (the other camera), then the details in their sequence."""
+def reason_text(line: str, state: str) -> str:
+    """A reason of the core for the small line: without a sentence that has "off" or "safe" (the
+    tooltip has it). ``state``: the state text of the indicator."""
+    parts = re.split(r"(?<=[.!?])\s+", sentence(line))
+    good = " ".join(part for part in parts if not REFUSED_WORDS.search(part))
+    return good or (NOT_WATCHING_TEXT if state == OFF_TEXT else "")
+
+
+def must_text(view: TeeIndicator, held: bool = False) -> str:
+    """The start of the small line that shows before the word gets its size (``MUST_DETAILS``).
+    ``held``: the drawing shows the ball of the moment when the gate opened."""
     lines = [line for line in view.detail.split("\n") if line]
+    texts = [HELD_TEXT] if held else []
+    texts += [SMALL_DETAILS[detail] for detail in MUST_DETAILS if detail in lines]
+    if any(DID_NOT_ARM_TEXT in line for line in lines):
+        texts.append(DID_NOT_ARM_TEXT)
+    return " ".join(texts)
+
+
+def detail_text(view: TeeIndicator, other: str = "", held: bool = False) -> str:
+    """The small line: ``must_text``, then ``other`` (the other camera), then the details in their
+    sequence."""
+    must = must_text(view, held)
+    lines = [line for line in view.detail.replace(DID_NOT_ARM_TEXT, "").split("\n") if line]
     known = [(detail, text) for detail, text in SMALL_DETAILS.items() if detail in lines and text]
-    first = [text for detail, text in known if detail in FIRST_DETAILS]
+    first = [text for detail, text in known if detail in FIRST_DETAILS and text not in must]
     last = [text for detail, text in known if detail not in FIRST_DETAILS]
     # Between them: the reason of the core, and the time that the ball is still.
-    rest = [sentence(line) for line in lines if line not in SMALL_DETAILS]
+    rest = [reason_text(line, view.text) for line in lines if line not in SMALL_DETAILS]
     if any("setup preview" in line for line in rest):
         last = []  # the reason of the core tells the same
-    return " ".join(t for t in (other, *first, *rest, *last) if t)
+    return " ".join(t for t in (must, other, *first, *rest, *last) if t)
 
 
 class TeePanel(QWidget):
@@ -238,6 +309,8 @@ class TeePanel(QWidget):
         self.indicator = tee_indicator(None)
         self.sketch = Sketch()
         self.word_px, self.hint_px, self.small_px = WORD_PX[0], HINT_PX[0], SMALL_PX[0]
+        self.has_title = True
+        self._side = SKETCH_MIN
         self.word_lines: list[str] = []
         self.hint_lines: list[str] = []
         self.small_lines: list[str] = []
@@ -255,7 +328,12 @@ class TeePanel(QWidget):
 
     @property
     def small_text(self) -> str:
-        return detail_text(self.indicator, self.sketch.other)
+        return detail_text(self.indicator, self.sketch.other, self.held)
+
+    @property
+    def held(self) -> bool:
+        """The drawing shows the ball of the moment when the ball gate opened."""
+        return self.sketch.ball is not None and self.sketch.ball.held
 
     @property
     def title(self) -> str:
@@ -270,10 +348,12 @@ class TeePanel(QWidget):
         drawing = sketch(event, view, now_ns)
         if (view, drawing) == (self.indicator, self.sketch) and not force:
             return
-        texts = force or view != self.indicator or drawing.other != self.sketch.other
+        before = self.indicator, self.small_text
         self.indicator, self.sketch = view, drawing
-        if texts:
-            tip = "\n".join(t for t in (view.text, view.hint, drawing.other, view.detail) if t)
+        if force or before != (view, self.small_text):
+            held = HELD_TEXT if self.held else ""
+            parts = (view.text, view.hint, held, drawing.other, view.detail)
+            tip = "\n".join(t for t in parts if t)
             self.setToolTip(tip)
             self.setAccessibleName(tip)
             self._fit()
@@ -282,8 +362,18 @@ class TeePanel(QWidget):
     # ---- the layout
 
     def _sketch_side(self) -> int:
+        return self._side
+
+    def _find_side(self) -> int:
+        """The side of the drawing: the texts keep the width of the minimum size."""
+        room = self.width() - 2 * PAD - GAP - self._least_text_width()
         height = self.height() - 2 * PAD
-        return max(min(height, self.width() * 2 // 5, SKETCH_MAX), SKETCH_MIN)
+        return max(min(height, room, self.width() * 2 // 5, SKETCH_MAX), SKETCH_MIN)
+
+    def _least_text_width(self) -> int:
+        """Each state fits in three lines with the smallest letters."""
+        fm = self._metrics(WORD_MIN_PX, True)
+        return max(lines_width(fm, text, 3) for text in STATE_TEXTS) + 2 * PAD
 
     def _text_rect(self) -> QRect:
         left = PAD + self._sketch_side() + GAP
@@ -297,8 +387,13 @@ class TeePanel(QWidget):
 
     def _fit(self) -> None:
         """The largest letters that show all the texts. The state is always complete. When the
-        space is small, first the small letters get smaller, then the word (to ``WORD_KEEP``),
-        then the small line and at last the placement help end with "..."."""
+        space is small, the small letters get smaller, then the word (to ``WORD_KEEP``), and then:
+
+        1. The texts after ``must_text`` end with "...".
+        2. The title goes away.
+        3. The word gets smaller than ``WORD_KEEP``.
+        4. The placement help ends with "...", and at last ``must_text``."""
+        self._side = self._find_side()
         width = self.window().width()
         target, hint_px, small_px = (scaled(p, width) for p in (WORD_PX, HINT_PX, SMALL_PX))
         keep = max(round(target * WORD_KEEP), WORD_MIN_PX)
@@ -306,45 +401,58 @@ class TeePanel(QWidget):
             (max(hint_px - n, HINT_MIN_PX), max(small_px - n, SMALL_MIN_PX))
             for n in range(max(hint_px - HINT_MIN_PX, small_px - SMALL_MIN_PX) + 1)
         ]
-        for words in range(target, keep - 1, -1):
+        for word in range(target, keep - 1, -1):
             for hint, small in sizes:
-                if self._try(words, hint, small, cut=False):
+                if self._try(word, hint, small, "all"):
                     return
-        for words in range(target, WORD_MIN_PX - 1, -1):
-            if self._try(words, *sizes[-1], cut=True):
-                return
-        self._try(WORD_MIN_PX, *sizes[-1], cut=True, always=True)
+        for words in (range(target, keep - 1, -1), range(keep - 1, WORD_MIN_PX - 1, -1)):
+            for title in (True, False):
+                for word in words:
+                    if self._try(word, *sizes[-1], "must", title):
+                        return
+        self._try(WORD_MIN_PX, *sizes[-1], "what fits", False)
 
-    def _try(self, word: int, hint: int, small: int, *, cut: bool, always: bool = False) -> bool:
-        """Put the texts in lines with these sizes. False: they do not fit. ``cut``: the small line
-        can lose words."""
+    def _try(
+        self,
+        word: int,
+        hint: int,
+        small: int,
+        shows: Literal["all", "must", "what fits"],
+        title: bool = True,
+    ) -> bool:
+        """Put the texts in lines with these sizes. False: they do not fit. ``shows``: "all" the
+        texts, or the state, the placement help and ``must_text`` ("must")."""
         room = self._text_rect()
+        width = room.width()
         fms = (self._metrics(word, True), self._metrics(hint, True), self._metrics(small, False))
-        inner = room.width() - 2 * PAD  # the word is on a background with its colour
-        lines = (
-            wrap_words(fms[0], self.indicator.text, inner),
-            wrap_words(fms[1], self.indicator.hint, room.width()),
-            wrap_words(fms[2], self.small_text, room.width()),
-        )
-        fits = all(fms[0].horizontalAdvance(t) <= inner for t in lines[0])
-        free = room.height() - self._metrics(small, True).height()
-        free -= self._word_box(word, len(lines[0]))
-        rows = max(free // fms[1].height(), 0)
-        wide = any(
-            fm.horizontalAdvance(t) > room.width()
-            for fm, part in zip(fms[1:], lines[1:], strict=True)
-            for t in part
-        )
-        used = len(lines[1]) * fms[1].height()
-        small_rows = max((free - used) // fms[2].height(), 0)
-        if not cut and (wide or not fits or used > free or small_rows < len(lines[2])):
-            return False
-        if cut and not always and (not fits or free < 0 or rows < len(lines[1])):
-            return False
-        self.word_px, self.hint_px, self.small_px = word, hint, small
-        self.word_lines = lines[0]
-        self.hint_lines = _cut(fms[1], lines[1], rows, room.width())
-        self.small_lines = _cut(fms[2], lines[2], small_rows, room.width())
+        state = wrap_words(fms[0], self.indicator.text, width - 2 * PAD)  # in its background
+        help_lines = wrap_words(fms[1], self.indicator.hint, width)
+        rows = wrap_words(fms[2], self.small_text, width)
+        first = must_text(self.indicator, self.held)
+        first_rows = wrap_words(fms[2], first, width)
+        must = len(first_rows)
+        needed = len(rows) if shows == "all" else must
+        free = room.height() - self._word_box(word, len(state))
+        if title:
+            free -= self._metrics(small, True).height()
+        used = len(help_lines) * fms[1].height() + needed * fms[2].height()
+        if shows != "what fits":
+            parts = ((fms[1], help_lines), (fms[2], rows[:needed]))
+            if (
+                used > free
+                or any(text_width(fms[0], t) > width - 2 * PAD for t in state)
+                or any(text_width(fm, t) > width for fm, part in parts for t in part)
+            ):
+                return False
+        else:  # the lines about the strobe come before the placement help
+            left = max(free - min(must * fms[2].height(), free), 0)
+            help_lines = cut_lines(fms[1], help_lines, left // fms[1].height(), width)
+        free = max(free - len(help_lines) * fms[1].height(), 0)
+        self.word_px, self.hint_px, self.small_px, self.has_title = word, hint, small, title
+        self.word_lines, self.hint_lines = state, help_lines
+        self.small_lines = cut_lines(fms[2], rows, free // fms[2].height(), width)
+        if not " ".join(self.small_lines).startswith(first):  # no "..." in place of its last word
+            self.small_lines = cut_lines(fms[2], first_rows, free // fms[2].height(), width)
         return True
 
     def _word_box(self, pixels: int, lines: int) -> int:
@@ -356,10 +464,16 @@ class TeePanel(QWidget):
         self._fit()
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802 (Qt name)
-        """It does not depend on the state: each state fits in three lines."""
-        fm = self._metrics(WORD_MIN_PX, True)
-        widest = max(lines_width(fm, text, 3) for text in STATE_TEXTS)
-        return QSize(PAD + SKETCH_MIN + GAP + widest + 3 * PAD, MIN_HEIGHT)
+        """It does not depend on the state: each state fits in three lines, and there is space for
+        the word and for the lines of ``must_text``."""
+        width = self._least_text_width()
+        word, small = self._metrics(WORD_MIN_PX, True), self._metrics(SMALL_MIN_PX, False)
+        heights = [
+            self._word_box(WORD_MIN_PX, len(wrap_words(word, state, width - 2 * PAD)))
+            + len(wrap_words(small, text, width)) * small.height()
+            for state, text in MUST_STATES
+        ]
+        return QSize(2 * PAD + SKETCH_MIN + GAP + width, max(MIN_HEIGHT, max(heights) + 2 * PAD))
 
     def sizeHint(self) -> QSize:  # noqa: N802 (Qt name)
         return QSize(260, 120)
@@ -379,7 +493,8 @@ class TeePanel(QWidget):
     def _paint_texts(self, painter: QPainter) -> None:
         room = self._text_rect()
         y = float(room.top())
-        y = self._paint_lines(painter, [self.title], self.small_px, True, "#a4a9b2", y)
+        if self.has_title:
+            y = self._paint_lines(painter, [self.title], self.small_px, True, "#a4a9b2", y)
         background = QColor(self.indicator.colour)
         box = QRectF(room.left(), y, room.width(), self._word_box(self.word_px, 0))
         box.setHeight(self._word_box(self.word_px, len(self.word_lines)))
@@ -424,11 +539,11 @@ class TeePanel(QWidget):
         radius = half * ZONE_PART
         if ball is not None:  # all of the ball is in the drawing, and the scale is one scale
             reach = max(abs(ball.x), abs(ball.y)) + ball.r
-            radius = min(radius, (half - 2 * line) / reach)
+            radius = min(radius, (half - 2 * line) / reach) if reach > 0 else radius
         solid = self.sketch.zone == "solid"
-        pen = QPen(QColor(ZONE_COLOUR if solid else EMPTY_COLOUR), line)
+        pen = QPen(QColor(EMPTY_COLOUR if ball is None and not solid else ZONE_COLOUR), line)
         if not solid:
-            pen.setDashPattern([3, 2.5])
+            pen.setDashPattern(DASHES)
         painter.setPen(pen)
         painter.drawEllipse(centre, radius, radius)
         if ball is None:
@@ -441,7 +556,11 @@ class TeePanel(QWidget):
         colour = QColor(ball.colour)
         fill = QColor(colour)
         fill.setAlphaF(0.35)
-        painter.setPen(QPen(colour, line))
+        pen = QPen(colour, line)
+        if ball.held:  # not the full circle of a present ball
+            pen.setDashPattern(DASHES)
+            fill.setAlphaF(0.0)
+        painter.setPen(pen)
         painter.setBrush(fill)
         size = max(ball.r * radius, 2.0)
         painter.drawEllipse(place, size, size)
@@ -475,7 +594,7 @@ class TeePanel(QWidget):
         for pixels in range(max(min(14, self.small_px + 1), 7), 6, -1):
             fm = self._metrics(pixels, True)
             high = len(texts) * fm.height() <= height
-            if high and all(fm.horizontalAdvance(t) <= width for t in texts):
+            if high and all(text_width(fm, t) <= width for t in texts):
                 return pixels
         return 6
 
@@ -484,7 +603,7 @@ class TeePanel(QWidget):
         pixels = self._word_font_px([ball.word], box.width() - 6, box.height() / 3)
         font = pixel_font(self, pixels, bold=True)
         fm = QFontMetrics(font)
-        x = box.right() - 3 - fm.horizontalAdvance(ball.word) if ball.x < 0 else box.left() + 3
+        x = box.right() - 3 - text_width(fm, ball.word) if ball.x < 0 else box.left() + 3
         y = box.bottom() - 2 - fm.descent() if ball.y <= 0 else box.top() + 1 + fm.ascent()
         painter.setFont(font)
         painter.setPen(QColor(ball.colour))
@@ -501,13 +620,6 @@ class TeePanel(QWidget):
         painter.setPen(QColor(EMPTY_COLOUR))
         y = box.center().y() - len(texts) * fm.height() / 2
         for text in texts:
-            x = box.center().x() - fm.horizontalAdvance(text) / 2
+            x = box.center().x() - text_width(fm, text) / 2
             painter.drawText(QPointF(x, y + fm.ascent()), text)
             y += fm.height()
-
-
-def _cut(fm: QFontMetrics, lines: list[str], rows: int, width: int) -> list[str]:
-    """``rows`` lines at most. The last one ends with "..." when the text is longer."""
-    if len(lines) > rows:
-        lines = [*lines[: rows - 1], " ".join(lines[rows - 1 :])] if rows else []
-    return [shown_text(fm, text, width) for text in lines]

@@ -42,7 +42,9 @@ _PROBE = "X" * 24
 
 
 def text_width(fm: QFontMetrics, text: str) -> int:
-    """The width of a line of text, as the labels and buttons of Qt measure it."""
+    """The width of a line of text, as the labels and buttons of Qt measure it. The wrap
+    (``wrap_words``, ``lines_width``) and the cut (``shown_text``) use only this function: thus a
+    line that the wrap accepts is never cut."""
     return fm.size(0, text).width()
 
 
@@ -79,7 +81,7 @@ def wrap_words(fm: QFontMetrics, text: str, width: int) -> list[str]:
     the left (the fewest lines). A word that is wider than ``width`` gets a line of its own."""
     lines: list[str] = []
     for word in text.split():
-        if lines and fm.horizontalAdvance(f"{lines[-1]} {word}") <= width:
+        if lines and text_width(fm, f"{lines[-1]} {word}") <= width:
             lines[-1] = f"{lines[-1]} {word}"
         else:
             lines.append(word)
@@ -91,13 +93,26 @@ def lines_width(fm: QFontMetrics, text: str, lines: int) -> int:
     lines (plus the width of a space, as ``two_line_width``). For short texts (each split of
     the words is tried)."""
     words = text.split()
-    best = fm.horizontalAdvance(" ".join(words))
+    best = text_width(fm, " ".join(words))
     for count in range(1, min(lines, len(words))):
         for cuts in itertools.combinations(range(1, len(words)), count):
             edges = (0, *cuts, len(words))
             parts = (" ".join(words[a:b]) for a, b in itertools.pairwise(edges))
-            best = min(best, max(fm.horizontalAdvance(part) for part in parts))
+            best = min(best, max(text_width(fm, part) for part in parts))
     return best + fm.horizontalAdvance(" ")
+
+
+def cut_lines(fm: QFontMetrics, lines: list[str], rows: int, width: int) -> list[str]:
+    """``rows`` lines at most. Only the last one can end with "...": then the text is longer."""
+    if rows < 1:
+        return []
+    shown: list[str] = []
+    for index, line in enumerate(lines):
+        rest = " ".join(lines[index:])
+        if text_width(fm, line) > width or (len(shown) == rows - 1 and rest != line):
+            return [*shown, shown_text(fm, rest, width)]
+        shown.append(line)
+    return shown
 
 
 # A plain Python mixin: a second Qt base class crashes shiboken. The type checker sees QWidget.

@@ -55,6 +55,7 @@ from flopshot.ui.fit import (
     ElidedButton,
     ElidedLabel,
     PriorityRow,
+    cut_lines,
     shown_text,
     text_width,
     two_line_width,
@@ -150,11 +151,11 @@ def _wrap(fm: QFontMetrics, text: str, width: int) -> list[str]:
     """As ``wrap_words``, but the values of a result (with gaps of three spaces between them)
     keep their gaps, and a line does not end in a value: "2.7 deg" without its "R" is wrong."""
     values = text.split(GAP) if text else []
-    if any(fm.horizontalAdvance(value) > width for value in values):
+    if any(text_width(fm, value) > width for value in values):
         return wrap_words(fm, text, width)
     lines: list[str] = []
     for value in values:
-        if lines and fm.horizontalAdvance(f"{lines[-1]}{GAP}{value}") <= width:
+        if lines and text_width(fm, f"{lines[-1]}{GAP}{value}") <= width:
             lines[-1] = f"{lines[-1]}{GAP}{value}"
         else:
             lines.append(value)
@@ -368,17 +369,15 @@ class HitStateBanner(QWidget):
             action = _wrap(large, self.state.action, width)
             detail = _wrap(small, second, width)
             needed = len(action) * large.height() + len(detail) * small.height()
-            if needed <= height and all(large.horizontalAdvance(t) <= width for t in action):
+            if needed <= height and all(text_width(large, t) <= width for t in action):
                 self.action_px, self.action_lines, self.detail_lines = pixels, action, detail
                 self.complete = True
                 return True
         self.action_px, self.complete = ACTION_MIN_PX, False
         large, small = self._line_fonts(ACTION_MIN_PX)
         room = max(height // large.height(), 1)
-        action = _wrap(large, self.state.action, width)
-        if len(action) > room:
-            action = [*action[: room - 1], " ".join(action[room - 1 :])]
-        self.action_lines = [shown_text(large, t, width) for t in action]
+        action = cut_lines(large, _wrap(large, self.state.action, width), room, width)
+        self.action_lines = action
         rest = height - len(action) * large.height()
         self.detail_lines = [shown_text(small, second, width)] if rest >= small.height() else []
         return False
