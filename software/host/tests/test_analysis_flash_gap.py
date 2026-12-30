@@ -16,7 +16,12 @@ from stream_split import FlashPictures, split_record
 
 from flopshot.analysis import analyse_record, record_input
 from flopshot.analysis import frames as fr
-from flopshot.analysis.associate import _rest_candidates, _same_ball_range, associate
+from flopshot.analysis.associate import (
+    _rest_candidates,
+    _rest_count_range,
+    _same_ball_range,
+    associate,
+)
 from flopshot.analysis.detect import ClassicDetector
 from flopshot.analysis.quality import FLAG_NAMES, NOT_EXPOSED_FLAG, PATH_MISSES_REST
 from flopshot.analysis.result import to_json
@@ -252,6 +257,18 @@ def test_the_club_flashes_light_the_ball_at_rest_too(
 def test_without_the_club_flashes_the_light_of_the_ball_at_rest_is_too_large() -> None:
     kind, wrong, _ = _with_club_flashes(replace(SHOT, first_after_us=1500.0), (0, 1), tell=False)
     assert kind != "correct" or wrong
+
+
+def test_the_light_ratio_includes_the_black_level_of_the_camera() -> None:
+    """A real shot: the ball at rest in 2 flashes has 47.6 grey levels, the moving image 18.5."""
+    settings = AnalysisSettings()
+    rest = rig.observation("a", 720.0, 530.0, 47.0, 47.6)
+    first = rig.observation("a", 935.0, 480.0, 46.0, 18.5)
+    lo, hi = _rest_count_range(rest, first, settings, 0.0, settings.stream_black_dn)
+    assert lo <= 2.0 <= hi < 3.0
+    # The ratio of the grey levels gives 3 flashes.
+    lo, hi = _rest_count_range(rest, first, settings, 0.0, 0.0)
+    assert lo > 2.0 and hi > 3.0
 
 
 def test_the_first_moving_image_is_not_the_ball_at_rest_before_a_bounce() -> None:
