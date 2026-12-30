@@ -261,7 +261,10 @@ DETECTOR_NAME = "classic"
 #: 1.13.0 (issue #562, review of pull request #570): step 14 has a smaller limit of the noise at the
 #: end (``dimball.like_a_ball``) and a larger uncertainty for a ball that is partly hidden and for
 #: an outline that does not agree. Without a stream window nothing changes.
-DETECTOR_VERSION = "1.13.0"
+#: 1.13.1 (issue #587): less time in step 14: the fit and the circles of the edge pixels are in
+#: ``dimfit.py``, with a compiled kernel, and only the part of the frame with light is searched. The
+#: balls are those of 1.13.0; a centre and a radius change by less than 0.001 px.
+DETECTOR_VERSION = "1.13.1"
 
 # --- First values (vision-design.md section 7.3) ------------------------------------------------
 

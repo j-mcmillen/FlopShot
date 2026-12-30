@@ -297,8 +297,9 @@ def minimise(
     px: FitPixels, p: np.ndarray, use: np.ndarray, *, move: bool = True
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """One robust run (Levenberg-Marquardt) with the pixels ``use`` for the ball images ``p`` (one
-    or more, one row of ``PARAMETERS`` for each): the parameters, the residuals of all the pixels and the normal
-    matrix of the last iteration. ``move`` false: the circles stay, only the light changes.
+    or more, one row of ``PARAMETERS`` for each): the parameters, the residuals of all the pixels
+    and the normal matrix of the last iteration. ``move`` false: the circles stay, only the light
+    changes.
     ``ValueError``: a parameter is not a number, or it is ``PARAMETER_MAX`` or more."""
     if not np.all(np.abs(p) < PARAMETER_MAX):
         raise ValueError("the parameters of a ball image must be finite")

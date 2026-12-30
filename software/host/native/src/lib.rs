@@ -1,4 +1,5 @@
-//! The edge between Python (`flopshot/native.py`, ctypes) and the kernels (`kernels.rs`).
+//! The edge between Python (`flopshot/native.py`, ctypes) and the kernels (`kernels.rs`,
+//! `dimfit.rs`, `dimcircle.rs`).
 //!
 //! All the `unsafe` code of the library is here: the change of a pointer and a length to a slice,
 //! and the call of the code for AVX2. The caller promises that each pointer has the given number
@@ -583,5 +584,105 @@ mod tests {
             owner[5] = bad;
             assert_eq!(shade(&owner, 750, 1).0, ERROR_PANIC);
         }
+    }
+
+    /// A fit of two spheres with constants near those of `dimfit.py`.
+    fn dim_fit(code: u32, n: usize, n_table: usize) -> (i64, Vec<u64>) {
+        let mut settings = [0.0; dimfit::SETTINGS];
+        settings[..13].copy_from_slice(&[
+            800.0, 800.0, 640.0, 400.0, 7.0, 1.4, 0.5, 2.0, 1e-3, 0.3, 5.0, 1e9, 1e-6,
+        ]);
+        settings[13..].copy_from_slice(&[0.0224, -0.056, 0.28, 1.4, 1.0]);
+        let parts = dimfit::POWER_TABLE / 2;
+        let centre =
+            |k: usize| 2f64.powi((k / 32) as i32 - 20) * (1.0 + ((k % 32) as f64 + 0.5) / 32.0);
+        let mut table: Vec<f64> = (0..parts).map(|k| centre(k).powf(1.4)).collect();
+        table.extend((0..parts).map(|k| 1.0 / centre(k)));
+        table.truncate(n_table);
+        let x: Vec<f64> = (0..n).map(|i| ((i % 90) as f64 - 45.0) / 800.0).collect();
+        let y: Vec<f64> = (0..n).map(|i| ((i / 90) as f64 - 20.0) / 800.0).collect();
+        let z: Vec<f64> = (0..n)
+            .map(|i| 1.0 / (1.0 + x[i] * x[i] + y[i] * y[i]).sqrt())
+            .collect();
+        let right: Vec<f64> = (0..n).map(|i| x[i] * z[i]).collect();
+        let down: Vec<f64> = (0..n).map(|i| y[i] * z[i]).collect();
+        let grey: Vec<f64> = (0..n)
+            .map(|i| if x[i].hypot(y[i]) < 0.05 { 20.0 } else { 0.0 })
+            .collect();
+        let (zero, usable) = (vec![0.0; n], vec![1u8; n]);
+        let mut p = [
+            641.0, 399.0, 38.0, 0.0, 0.0, 30.0, 670.0, 400.0, 40.0, 0.1, 0.0, 9.0,
+        ];
+        let (mut res, mut matrix) = (vec![0.0; n], vec![0.0; 144]);
+        let status = unsafe {
+            flopshot_dim_minimise(
+                code,
+                settings.as_ptr(),
+                table.as_ptr(),
+                n_table,
+                4,
+                4,
+                1,
+                n,
+                right.as_ptr(),
+                down.as_ptr(),
+                z.as_ptr(),
+                grey.as_ptr(),
+                zero.as_ptr(),
+                zero.as_ptr(),
+                usable.as_ptr(),
+                2,
+                p.as_mut_ptr(),
+                res.as_mut_ptr(),
+                matrix.as_mut_ptr(),
+            )
+        };
+        let all = p.iter().chain(&res).chain(&matrix);
+        (status, all.map(|v| v.to_bits()).collect())
+    }
+
+    #[test]
+    fn the_dim_fit_has_the_same_bits_with_avx2() {
+        for n in [0, 1, 63, 64, 65, 3600] {
+            let (status, base) = dim_fit(CODE_BASELINE, n, dimfit::POWER_TABLE);
+            assert_eq!(status, 0);
+            assert!(n < 3600 || f64::from_bits(base[0]) != 641.0, "no trial");
+            assert_eq!((status, base), dim_fit(1, n, dimfit::POWER_TABLE));
+        }
+        assert_eq!(dim_fit(1, 10, dimfit::POWER_TABLE - 1).0, ERROR_ARGUMENT);
+    }
+
+    #[test]
+    fn the_dim_circle_has_the_same_bits_with_avx2_and_examines_its_arguments() {
+        let angle = |i: usize| i as f64 * 0.05;
+        let far = |i: usize| 25.0 + 0.2 * (i as f64 * 1.7).sin();
+        let dx: Vec<f64> = (0..200).map(|i| -angle(i).cos()).collect();
+        let dy: Vec<f64> = (0..200).map(|i| -angle(i).sin()).collect();
+        let x: Vec<f64> = (0..200).map(|i| 200.0 - far(i) * dx[i]).collect();
+        let y: Vec<f64> = (0..200).map(|i| 150.0 - far(i) * dy[i]).collect();
+        let settings = [1.0; dimcircle::CIRCLE_SETTINGS];
+        let run = |code: u32, n: usize, settings: *const f64| {
+            let mut circle = [200.5, 149.5, 24.5, 0.0];
+            let status = unsafe {
+                flopshot_dim_circle(
+                    code,
+                    settings,
+                    20,
+                    n,
+                    x.as_ptr(),
+                    y.as_ptr(),
+                    dx.as_ptr(),
+                    dy.as_ptr(),
+                    circle.as_mut_ptr(),
+                )
+            };
+            (status, circle.map(f64::to_bits))
+        };
+        for n in [0, 10, 64, 200] {
+            let base = run(CODE_BASELINE, n, settings.as_ptr());
+            assert!(base.0 == 0 || base.0 == 1);
+            assert_eq!(base, run(1, n, settings.as_ptr()));
+        }
+        assert_eq!(run(1, 200, std::ptr::null()).0, ERROR_ARGUMENT);
     }
 }
