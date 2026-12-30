@@ -1957,7 +1957,7 @@ class TeeManager:
     def _on_feed(self, result: FeedResult) -> None:
         if result.epoch != self._epoch:
             return  # frames of an arm that ended: the status does not count
-        if result.status is not None:
+        if result.status is not None and not self._status_kept():
             self.status = result.status
         run = self._run_ids.get(result.run_id) if result.run_id is not None else None
         if run is not None:
@@ -1970,6 +1970,16 @@ class TeeManager:
             self.core.on_lit_watch_images(result.lit_images)
         self._gate_decision()
         self.publish()
+
+    def _status_kept(self) -> bool:
+        """While the gate is open with the ok ack of ``ball present``, no detector result replaces
+        the status of the opening (issue #567). ``ball present`` ended the watch frames, but the
+        last ones can come to the detector after its reset (``_bounds``: they wait for a ``shot``
+        record). The rule also drops the results of frames from before the reset that were still
+        in the detector thread, for example of a ball that left during the wait for the ack. The
+        status operates again when the gate closes. Not in a raw stream: its frames go on and
+        can close the gate."""
+        return self._gate_ok and not self.raw_stream
 
     # ================================================================== health check
 
