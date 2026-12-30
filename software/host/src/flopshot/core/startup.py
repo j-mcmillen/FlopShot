@@ -7,6 +7,7 @@
   once at the start, so the first shot does not wait for it.
 - OpenCV gets one thread in the process of the app (issue #604). The start of each session comes
   here, from ``flopshot``, ``flopshot-app`` and ``flopshot-record``: the only place of the limit.
+  ``flopshot.runner.livetime --compare`` also comes here, for its variants without an app.
 """
 
 from __future__ import annotations
