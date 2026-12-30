@@ -35,6 +35,9 @@ from PySide6.QtWidgets import (
 )
 
 ELLIPSIS = "…"
+#: The events of a window that goes to another screen, or of a new scale of its screen: a text can
+#: get another width.
+SCREEN_CHANGES = (QEvent.Type.ScreenChangeInternal, QEvent.Type.DevicePixelRatioChange)
 #: ``QFontMetrics.elidedText`` measures with fractions of a pixel: it can need 1 px more.
 ELIDE_SLACK = 2
 #: A long text to measure the space around the text of a button (without the style minimum).
@@ -125,7 +128,7 @@ class _Elides(_MixinBase):
     The Qt widget shows ``shown_text()``; ``text()`` gives the full text."""
 
     _full: str
-    min_text: str
+    _min_text: str = ""
 
     def _qt_text(self) -> str:
         raise NotImplementedError
@@ -137,10 +140,23 @@ class _Elides(_MixinBase):
         """The width of the widget less the width for its text."""
         raise NotImplementedError
 
+    @property
+    def min_text(self) -> str:
+        return self._min_text
+
+    @min_text.setter
+    def min_text(self, text: str) -> None:
+        # Here and not in ``setText``: the minimum can change while the text stays.
+        if text != self._min_text:
+            self._min_text = text
+            self.updateGeometry()
+
     def text(self) -> str:
         return self._full
 
     def setText(self, text: str) -> None:  # noqa: N802 (Qt name)
+        if text == self._full:
+            return  # no new layout of the window for the same text (issue #604)
         self._full = text
         self.updateGeometry()
         self._elide()
@@ -184,6 +200,9 @@ class _Elides(_MixinBase):
         if event.type() == QEvent.Type.ToolTip and self.is_elided():
             QToolTip.showText(cast(QHelpEvent, event).globalPos(), self.tooltip_text(), self)
             return True
+        if event.type() in SCREEN_CHANGES:
+            self.updateGeometry()
+            self._elide()
         return super().event(event)
 
 
