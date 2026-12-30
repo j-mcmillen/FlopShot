@@ -439,7 +439,7 @@ class WatchLight:
         if self.core.tee.light_left or (arm.arm_no != self._arm_told and self._asked_reason()):
             arm.stop("no request for the light of the watch flashes")
         elif arm.controller != "bench" and (reason := self._no_gate_reason()):
-            self.core.warn("arm", f"{NO_GATE_STOP} {reason}")
+            self.core.warn("light", f"{NO_GATE_STOP} {reason}")
             arm.stop("no ball gate in the camera calibration")
 
     def _poll(self) -> None:
