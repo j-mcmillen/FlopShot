@@ -353,9 +353,10 @@ def observe_period(
     memory.use_settings(frames.settings(camera), now_ns)
     recent = frames.between(camera, max(memory.since_ns, now_ns - PERIOD_SEARCH_NS), now_ns)
     if recent:
-        memory.use_source(is_clocked(recent[-1]))
-        # Frames with only the time of arrival come in groups: their times are no period.
-        recent = [f for f in recent if f.time_source == recent[-1].time_source]
+        reader = recent[-1].arrival_ns is not None
+        memory.use_source(reader)
+        # The reader gives also frames with only an estimate of the time: they are no period.
+        recent = [f for f in recent if is_clocked(f) or not reader]
     memory.observe([f.t_ns / 1000 for f in recent])
 
 
@@ -421,7 +422,12 @@ def fill_stream(
         delay_max_us=delay_max_us,
         tolerance_us=clock_tolerance_us(relation.rtt_ns / 1000, relation.age_s(now_ns)),
     )
-    if result.info.delay_source == "light" and result.info.frame_delay_us is not None:
+    by_clock = result.info.shutter_source == FRAME_CLOCK or all(is_clocked(f) for f in kept)
+    if (
+        result.info.delay_source == "light"
+        and result.info.frame_delay_us is not None
+        and not by_clock  # that delay is not to the arrival
+    ):
         learned.delay_us = float(result.info.frame_delay_us)
     if shutter is not None:
         learned.edges_us = shutter.period_us

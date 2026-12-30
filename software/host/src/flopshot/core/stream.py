@@ -326,18 +326,22 @@ def shortest_period_us(arrivals_us: Sequence[float]) -> float | None:
     return period if PERIOD_US[0] <= period <= PERIOD_US[1] else None
 
 
+#: The camera reader changes these settings while it runs: they tell a state (issue #603).
+STATE_SETTINGS = frozenset({"fps", "frame_clock", "frames_lost", "frames_damaged"})
+
+
 @dataclass(slots=True)
 class CameraMemory:
     """What the app learned about a camera in stream mode during the session."""
 
-    #: The frame delay of an earlier shot whose light confirmed it.
+    #: The frame delay of an earlier shot whose light confirmed it, from the times of arrival.
     delay_us: float | None = None
     #: The period from the shutter edges of an earlier shot.
     edges_us: float | None = None
     #: The shortest stable period of the arrival times (``shortest_period_us``).
     shortest_us: float | None = None
-    #: The frames had the time of the frame clock. Another source gives other times and delays.
-    clocked: bool | None = None
+    #: The frames came from the camera reader. Another source gives other delays.
+    reader: bool | None = None
     #: The camera settings of the periods. Other settings can change the period of the camera.
     settings: Mapping[str, Any] | None = None
     #: The periods use only the frames after this time (app clock).
@@ -345,19 +349,22 @@ class CameraMemory:
 
     def use_settings(self, settings: Mapping[str, Any] | None, now_ns: int) -> None:
         """Forget the periods if the settings of the camera changed."""
-        if settings is None or settings == self.settings:
+        if settings is None:
+            return
+        settings = {k: v for k, v in settings.items() if k not in STATE_SETTINGS}
+        if settings == self.settings:
             return
         if self.settings is not None:
             self.edges_us = self.shortest_us = None
             self.since_ns = now_ns
         self.settings = settings
 
-    def use_source(self, clocked: bool) -> None:
-        """Forget the delay and the period of the arrivals if the source of the times changed."""
-        if clocked != self.clocked:
-            if self.clocked is not None:
+    def use_source(self, reader: bool) -> None:
+        """Forget the delay and the period of the arrivals if the source of the frames changed."""
+        if reader != self.reader:
+            if self.reader is not None:
                 self.delay_us = self.shortest_us = None
-            self.clocked = clocked
+            self.reader = reader
 
     def observe(self, arrivals_us: Sequence[float]) -> None:
         period = shortest_period_us(arrivals_us)

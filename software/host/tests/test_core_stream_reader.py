@@ -185,3 +185,22 @@ def test_the_memory_of_a_camera_is_for_one_source() -> None:
     assert memory.delay_us == 14_000.0
     memory.use_source(True)
     assert memory.delay_us is None and memory.shortest_us is None
+
+
+def test_the_state_of_the_reader_is_no_change_of_the_settings() -> None:
+    """The reader renews its measured rate and its lost frames each second."""
+    memory = CameraMemory()
+    memory.use_settings({"exposure": -6.0, "fps": None, "frames_lost": 0}, 1)
+    memory.edges_us = 8290.0
+    memory.use_settings({"exposure": -6.0, "fps": 120.6, "frames_lost": 3}, 2)
+    assert memory.edges_us == 8290.0 and memory.since_ns == 0
+    memory.use_settings({"exposure": -7.0, "fps": 120.6, "frames_lost": 3}, 3)
+    assert memory.edges_us is None and memory.since_ns == 3
+
+
+def test_the_delay_to_the_frame_clock_is_not_kept(tmp_path: Path) -> None:
+    rig, r, _ = shot(tmp_path)
+    assert r.cameras["a"].stream.delay_source == "light"
+    memory = rig.core.assembly._memory["a"]
+    assert memory.delay_us is None and memory.reader is True
+    assert memory.shortest_us == pytest.approx(8290, abs=1)
