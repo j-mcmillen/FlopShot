@@ -54,7 +54,6 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Protocol
 
-import cv2
 import numpy as np
 from PySide6.QtCore import QCoreApplication, QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import (
@@ -78,9 +77,11 @@ from PySide6.QtWidgets import (
 )
 
 from flopshot.cameras.focus import BestFocus, focus_value
+from flopshot.cameras.jpeg import Reduce, decode_grey
 from flopshot.cameras.payload import jpeg_info
 from flopshot.cameras.rotation import zone_rotation_text
 from flopshot.core import commands as cmd
+from flopshot.core.frame_pictures import grey_picture
 from flopshot.teewatch.limits import checked_rotation
 from flopshot.teewatch.types import CameraId, TeeView, TeeWatchConfig, TeeZone
 from flopshot.ui import tee_settings as tee
@@ -189,13 +190,16 @@ def decode_payload(
     payload: np.ndarray | bytes,
     encoding: str,
     expected: tuple[int, int] | None = None,
+    reduce: Reduce = 1,
 ) -> np.ndarray | None:
     """A 2-D uint8 image from a frame payload, or None if it cannot be decoded.
 
-    A "png-gray8" payload is shown as it is (no copy). A "jpeg" payload is decoded to grey:
+    A "png-gray8" payload is shown as it is (no copy). A "jpeg" payload is decoded to grey
+    and turned:
     the cameras are monochrome, and the focus value needs grey. A JPEG is decoded only if its
     header gives ``expected`` (width, height), when given, and not more than ``MAX_PIXELS``:
-    a corrupt header could make the decoder take seconds and gigabytes.
+    a corrupt header could make the decoder take seconds and gigabytes. ``reduce``: a JPEG
+    comes in 1/2, 1/4 or 1/8 of its width and height, for a small view.
     """
     if encoding == "png-gray8" and isinstance(payload, np.ndarray):
         return payload if payload.ndim == 2 and payload.dtype == np.uint8 else None
@@ -205,9 +209,7 @@ def decode_payload(
             return None
         if expected is not None and size != expected:
             return None
-        data = np.frombuffer(payload, dtype=np.uint8)
-        image = cv2.imdecode(data, cv2.IMREAD_GRAYSCALE)
-        return image if image is not None and image.ndim == 2 else None
+        return grey_picture(payload) if reduce == 1 else decode_grey(payload, reduce)
     return None
 
 

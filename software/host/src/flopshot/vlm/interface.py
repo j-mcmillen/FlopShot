@@ -13,8 +13,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
+from flopshot.cameras.jpeg import JpegImage
 from flopshot.storage import annotations as an
 from flopshot.storage.annotations import NewBall, NewClub, NewTag
+from flopshot.storage.payload import upright_file
 
 Kind = Literal["ball", "club"]
 KINDS: tuple[Kind, ...] = ("ball", "club")
@@ -45,6 +47,7 @@ class LabelRequest:
     ``image``: the PNG or JPEG data, or the path of the image file. ``width``, ``height``: the
     frame size of ``shot.json`` (section 5.4). ``kinds``: the kinds to examine (``"ball"``,
     ``"club"``). The model can also give image tags.
+    ``rotation``: the turn (``file_rotation`` of the frame) that the file of a path needs.
     """
 
     image: bytes | Path
@@ -53,6 +56,7 @@ class LabelRequest:
     width: int
     height: int
     kinds: tuple[Kind, ...] = KINDS
+    rotation: int = 0
 
     def __post_init__(self) -> None:
         if self.camera not in ("a", "b"):
@@ -65,9 +69,11 @@ class LabelRequest:
         object.__setattr__(self, "kinds", tuple(dict.fromkeys(kinds)))
 
     def image_bytes(self) -> bytes:
-        if isinstance(self.image, bytes | bytearray):
-            return bytes(self.image)
-        return Path(self.image).read_bytes()
+        """The PNG or JPEG data, the right way up: a model knows nothing of a turn."""
+        image = self.image
+        if isinstance(image, Path):
+            image = JpegImage(image.read_bytes(), self.rotation)
+        return upright_file(image)
 
     def media_type(self, data: bytes | None = None) -> str:
         """``image/png`` or ``image/jpeg``, from the first bytes. ValueError for other data."""

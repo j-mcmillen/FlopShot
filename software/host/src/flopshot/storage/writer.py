@@ -67,6 +67,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from flopshot.cameras.jpeg import decode_grey, rotation_of
 from flopshot.storage import annotations as image_labels
 from flopshot.storage import fileio, names
 from flopshot.storage import reference as reference_data
@@ -727,7 +728,12 @@ class StorageWriter:
             problem(f"{error}; no image file")
             first_error = first_error or error
             frames[i] = dataclasses.replace(
-                frame, status="error", error=f"storage: {error}", image=None, file=None
+                frame,
+                status="error",
+                error=f"storage: {error}",
+                image=None,
+                file=None,
+                file_rotation=0,
             )
         if first_error is None:
             return dataclasses.replace(cam, frames=frames)
@@ -770,10 +776,21 @@ class StorageWriter:
 
     # ------------------------------------------------------------ orphans
 
+    def _upright_orphan(self, frame: OrphanFrame) -> OrphanFrame:
+        """No JSON file tells the turn of an orphan frame: a picture with a turn that is not done
+        yet is turned and becomes a grey PNG file."""
+        if rotation_of(frame.image) == 0:
+            return frame
+        grey = decode_grey(frame.image)
+        if grey is None:
+            raise ValueError("the JPEG data cannot be decoded, thus the picture cannot be turned")
+        return dataclasses.replace(frame, encoding=names.PNG_GRAY8, image=grey)
+
     def _write_orphan(self, frame: OrphanFrame, t0: float) -> WriteResult:
         orphans = self.folder / names.ORPHANS_DIR
         warnings: list[str] = []
         try:
+            frame = self._upright_orphan(frame)
             data, _, soft = encode_image(
                 frame.image, frame.encoding, None, None, self._png_compression
             )

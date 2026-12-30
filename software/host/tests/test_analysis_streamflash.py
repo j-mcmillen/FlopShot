@@ -274,7 +274,7 @@ def test_the_other_reasons() -> None:
     assert reason(a=[i * 20_000 for i in range(len(levels))]) == sf.MANY_GAPS
     assert set(sf.REASON_TEXTS) == {
         sf.NO_FLASHES, sf.NO_PERIOD, sf.NO_LIGHT, sf.NO_PATTERN, sf.MORE_PATTERNS, sf.FRAME_LOST,
-        sf.MANY_GAPS, sf.FEW_FRAMES, sf.EXPOSURE_SHORT,
+        sf.MANY_GAPS, sf.FEW_FRAMES, sf.EXPOSURE_SHORT, sf.BORDER_FLASH, sf.FRAME_TIMES,
     }  # fmt: skip
 
 

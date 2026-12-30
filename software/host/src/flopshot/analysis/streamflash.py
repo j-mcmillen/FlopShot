@@ -15,7 +15,7 @@ no pixels, no files, no clock.
 2. **The places** (``_placements``). A pattern can start at each frame of the window. Frames that
    follow each other are successive exposures. Between two frames with a long time between them
    (``GAP_MIN``), an exposure can be lost, or not: see below.
-3. **The selection** (``_agrees``). A pattern agrees if
+3. **The selection** (``count_agrees``). A pattern agrees if
    - each frame with a flash is brighter than each frame without a flash;
    - a frame with more flashes is brighter than a frame with fewer flashes;
    - a straight line that changes the level into a number of flashes gives the number of each
@@ -53,7 +53,14 @@ import numpy as np
 
 from flopshot.link.clock import parse_utc
 from flopshot.storage.fields import FLASH_KEY
-from flopshot.storage.model import CameraRecord, FrameFlash, FrameRecord, ShotRecord, StreamInfo
+from flopshot.storage.model import (
+    CameraRecord,
+    ClockInfo,
+    FrameFlash,
+    FrameRecord,
+    ShotRecord,
+    StreamInfo,
+)
 
 #: ``StreamInfo.shutter_source`` if this module found the exposures.
 SOURCE = "flashes"
@@ -68,6 +75,9 @@ FRAME_LOST = "frame_lost"
 MANY_GAPS = "many_gaps"
 EXPOSURE_SHORT = "exposure_short"
 FEW_FRAMES = "few_frames"
+#: Of ``clockflash``, for frames with the times of the frame clock.
+BORDER_FLASH = "border_flash"
+FRAME_TIMES = "frame_times"
 REASON_TEXTS: dict[str, str] = {
     NO_FLASHES: "The controller record has no flash time.",
     NO_PERIOD: "The period of the camera or the arrival times of its frames are not known.",
@@ -80,6 +90,9 @@ REASON_TEXTS: dict[str, str] = {
     " between two exposures.",
     FEW_FRAMES: "The flashes are in too few frames, or too many flashes are in one frame: wrong"
     " flash times can then agree with the levels too.",
+    BORDER_FLASH: "A flash is too near to the start or the end of an exposure, and the light of the"
+    " frames does not tell its frame.",
+    FRAME_TIMES: "The frame clock gave no time for a frame that can have a flash.",
 }
 
 #: The real period, as a part of the period of the session (``CameraMemory.period``). In the
@@ -280,9 +293,9 @@ def count_error(counts: np.ndarray, light: np.ndarray) -> float:
     return float(np.abs(start + slope * x - y).max())
 
 
-def _agrees(count: np.ndarray, levels: np.ndarray) -> float | None:
-    """The error of the numbers of flashes ``count`` of the frames, or None: they do not agree
-    with the levels."""
+def lit_apart(count: np.ndarray, levels: np.ndarray) -> np.ndarray | None:
+    """The levels above the frames without a flash, or None: a frame with a flash is not brighter
+    than the frames without one. ``count``: the number of flashes of each frame."""
     lit = count > 0
     dark = ~lit
     if np.count_nonzero(dark) < DARK_MIN:
@@ -292,6 +305,16 @@ def _agrees(count: np.ndarray, levels: np.ndarray) -> float | None:
     degree = 2 if np.count_nonzero(dark) >= 6 else 0
     light = levels - np.polyval(np.polyfit(t[dark], levels[dark], degree), t)
     if light[lit].min() <= max(LIT_MIN, LIT_NOISE * float(np.abs(light[dark]).max())):
+        return None
+    return light
+
+
+def count_agrees(count: np.ndarray, levels: np.ndarray) -> float | None:
+    """The error of the numbers of flashes ``count`` of the frames, or None: they do not agree
+    with the levels."""
+    lit = count > 0
+    light = lit_apart(count, levels)
+    if light is None:
         return None
     for less, more in itertools.pairwise(np.unique(count[lit])):
         if light[count == less].max() >= light[count == more].min():
@@ -359,7 +382,7 @@ def flash_times(
                 count[i] = pattern.counts[k]
             key = tuple(count.tolist())
             if key not in seen:
-                seen[key] = _agrees(count, level) if count.any() else None
+                seen[key] = count_agrees(count, level) if count.any() else None
             error = seen[key]
             if error is None:
                 continue
@@ -435,6 +458,7 @@ def with_flash_times(record: ShotRecord) -> ShotRecord:
     if not isinstance(controller, Mapping) or clock is None:
         return record
     offset = _number(clock.offset_us)
+    tolerance = _tolerance_us(record, clock)
     head = controller.get(FLASH_KEY)
     width = _number(head.get("width_us")) if isinstance(head, Mapping) else None
     if offset is None:
@@ -450,10 +474,86 @@ def with_flash_times(record: ShotRecord) -> ShotRecord:
         settings = record.camera_settings.get(name)
         exposure = exposure_setting_us(settings if isinstance(settings, Mapping) else None)
         cameras[name] = _camera_with_times(
-            cam, cam.stream, ball, club, width or 0.0, offset, exposure
+            cam, cam.stream, ball, club, width or 0.0, offset, exposure, tolerance
         )
         changed = True
     return replace(record, cameras=cameras) if changed else record
+
+
+def _tolerance_us(record: ShotRecord, clock: ClockInfo) -> float:
+    from flopshot.analysis.clockflash import clock_tolerance_us
+
+    try:
+        age_s = (parse_utc(record.created_utc) - parse_utc(clock.measured_utc or "")) / 1e6
+    except (TypeError, ValueError):
+        age_s = 0.0
+    return clock_tolerance_us(_number(clock.rtt_us) or 0.0, age_s)
+
+
+def _with_clock_times(
+    cam: CameraRecord,
+    info: StreamInfo,
+    ball: Sequence[int],
+    club: Sequence[int],
+    width_us: float,
+    offset_us: float,
+    exposure_us: float | None,
+    tolerance_us: float,
+) -> CameraRecord | None:
+    """The flash times from the frame clock (``clockflash``), as the live app makes them. None: the
+    frames have no such times, or they are not sufficient."""
+    from flopshot.analysis import clockflash as cf
+
+    try:
+        times = [
+            cf.FrameTime(
+                parse_utc(f.frame_time_utc or f.frame_utc or "") - offset_us,
+                f.frame_time_source == cf.SOURCE and f.frame_time_utc is not None,
+            )
+            for f in cam.frames
+        ]
+    except (TypeError, ValueError):
+        return None
+    if not any(t.clocked for t in times):
+        return None
+    lit = [f.light for f in cam.frames]
+    levels = [_number(f.level) for f in cam.frames]
+    found = cf.clock_flash_times(
+        times,
+        levels,
+        lit,
+        [*club, *ball],
+        width_us,
+        exposure_us,
+        tolerance_us,
+        _number(info.missing_period_us),
+    )
+    if found is None:
+        return None
+    found.fill(info)
+    if found.reason is not None:
+        return replace(cam, stream=info)
+    balls, info.ball_outside = found.flashes(ball, width_us)
+    clubs, info.club_outside = found.flashes(club, width_us)
+    frames: list[FrameRecord] = []
+    for frame, k in zip(cam.frames, found.places, strict=True):
+        if k is None:
+            frames.append(frame)
+            continue
+        opens, closes = found.window(k)
+        mine = balls.get(k, [])
+        frames.append(
+            replace(
+                frame,
+                open_us=opens,
+                close_us=closes,
+                ball_flashes=mine,
+                club_flashes=clubs.get(k, []),
+                flash_us=[b.start_us for b in mine],
+            )
+        )
+    cf.compare_light(info, [bool(f.ball_flashes or f.club_flashes) for f in frames], lit)
+    return replace(cam, stream=info, frames=frames)
 
 
 def _camera_with_times(
@@ -464,10 +564,18 @@ def _camera_with_times(
     width_us: float,
     offset_us: float,
     exposure_us: float | None,
+    tolerance_us: float,
 ) -> CameraRecord:
     info = replace(stream)
+    args = (cam, info, ball, club, width_us, offset_us, exposure_us, tolerance_us)
+    if (by_clock := _with_clock_times(*args)) is not None:
+        return by_clock
+    clocked = all(f.frame_time_utc is not None for f in cam.frames)
     try:
-        times = [parse_utc(f.frame_utc or "") - offset_us for f in cam.frames]
+        times = [
+            parse_utc((f.frame_time_utc if clocked else f.frame_utc) or "") - offset_us
+            for f in cam.frames
+        ]
     except (TypeError, ValueError):  # a frame without a usable time
         FlashTimes(NO_PERIOD).fill(info)
         return replace(cam, stream=info)

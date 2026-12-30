@@ -77,12 +77,14 @@ from flopshot.calibration.flash_pictures import (
 from flopshot.calibration.folder import FolderSolve
 from flopshot.calibration.lens_focus import FocusMeter
 from flopshot.calibration.result import Optics
+from flopshot.cameras.frame_times import light_from
 from flopshot.cameras.interface import CAMERA_IDS, CameraId, Frame
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core.calibration import BoardFlash
+from flopshot.core.frame_pictures import mean_level
 from flopshot.core.jobs import JobDone
-from flopshot.core.stream import brightness, mean_level
+from flopshot.core.stream import brightness
 from flopshot.link.client import LinkError
 from flopshot.link.protocol import Cal, CalFrame
 
@@ -695,7 +697,8 @@ class BoardCaptureManager:
         if not self._bursts and burst.flash_ns is not None:
             first = burst.flash_ns[0]
             for c in CAMERA_IDS:
-                self._before[c] = self.core.frames.between(c, first - WATCH_BEFORE_NS, first)
+                found = self.core.frames.between(c, first - WATCH_BEFORE_NS, first)
+                self._before[c] = [f for f in found if not light_from(f, first)]
         self._bursts.append(burst)
         if len(self._bursts) < BURSTS:
             self._next_burst = True  # with the next tick
