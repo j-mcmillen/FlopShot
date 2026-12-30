@@ -299,6 +299,31 @@ def test_a_new_arm_has_no_light_without_a_new_request(tmp_path: Path) -> None:
     assert t.arms() == ["ready 300"] * 2 and t.sent()[-2] != "ready 300"
 
 
+def test_an_arm_after_the_end_of_the_light_gets_a_stop(tmp_path: Path) -> None:
+    """Not a Ready of the app (for example a command that crossed the end of the arm): the focus
+    step is still on, and the arm can have no gate."""
+    t = LightRig(tmp_path)
+    t.focus()
+    t.lit()
+    _time_limit(t)
+    t.tick(8.0)
+    n = len(t.sent())
+    t.state(gate="none", watch=False)
+    assert t.since(n)[:1] == ["stop"]
+
+
+def test_an_arm_with_the_settings_of_the_light_gets_a_stop(tmp_path: Path) -> None:
+    """The focus step ended too, but the controller has the settings of the light."""
+    t = LightRig(tmp_path)
+    t.focus()
+    t.lit()
+    t.do(cmd.SetFocusStep(False))
+    t.rig.feed([dumps_record({"t": "state", "state": "idle", "reason": "stop", "fault": False})])
+    n = len(t.sent())
+    t.state(gate="closed", watch=True)
+    assert t.since(n)[:1] == ["stop"]
+
+
 @pytest.mark.parametrize("how", ["release", "end"])
 def test_the_block_ends_with_the_user_of_the_light(tmp_path: Path, how: str) -> None:
     t = LightRig(tmp_path)
@@ -349,8 +374,34 @@ def test_the_preview_lets_go_and_the_calibration_stays(tmp_path: Path) -> None:
     assert t.since(n)[0] == "stop" and not t.core.light.requested
 
 
-def test_no_picture_with_light_ends_the_light(tmp_path: Path) -> None:
+def test_a_restart_ends_a_request_that_waits(tmp_path: Path) -> None:
     t = LightRig(tmp_path)
+    t.preview()
+    _restart(t)
+    assert not t.core.light.requested and "restarted" in t.light.text
+
+
+def test_a_normal_arm_after_the_light(tmp_path: Path) -> None:
+    """The tee watcher is on: after the light, the next Ready is the usual one."""
+    t = LightRig(tmp_path)
+    t.enable()
+    t.focus()
+    t.lit()
+    t.do(cmd.SetFocusStep(False))
+    t.idle()
+    t.tick(8.0)
+    n = len(t.sent())
+    t.lit(3.0)
+    assert t.since(n) == ["set watch_hz 0", *LIGHT_SETS, "ready 300", "ball present"]
+    assert t.core.tee.active
+
+
+@pytest.mark.parametrize("tee_on", [False, True])
+def test_no_picture_with_light_ends_the_light(tmp_path: Path, tee_on: bool) -> None:
+    """Also with the tee watcher on: this is not its problem, it does not operate in this arm."""
+    t = LightRig(tmp_path)
+    if tee_on:
+        t.enable()
     t.preview()
     t.arm()
     t.state(gate="closed", watch=True)
@@ -436,6 +487,8 @@ def test_the_gate_stays_closed(tmp_path: Path, user: str) -> None:
     t.lit(4.0)
     assert "ball present" not in t.sent() and t.core.tee.gate == "closed"
     assert t.core.tee_may_open()
+    assert not t.core.tee.active and t.core.tee.reason() == LIGHT_ONLY
+    assert t.core.tee._shown_status() is None and t.w.count("feed") == 0
     rec = {"t": "watch", "ev": "tick", "frames": 60, "flashes": 30, "no_shutter": 0, "late": 0}
     t.rig.feed([dumps_record({**rec, "gated": 1})])
     assert not t.rig.of(out.ShotStarted) and len(t.rig.of(out.TriggerBlocked)) == 1
@@ -460,6 +513,7 @@ def test_a_request_closes_the_open_gate(tmp_path: Path) -> None:
     t.watch_start(now + 0.05)
     t.watch_frames(4.0)
     assert t.since(n) == ["ball absent"] * 2 and t.light.state == "on"
+    assert t.core.light.latest("a") is not None
     t.do(cmd.SetFocusStep(False))
     assert not t.core.light.requested and t.since(n) == ["ball absent"] * 2
     t.watch_frames(3.0)

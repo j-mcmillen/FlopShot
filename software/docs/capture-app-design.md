@@ -573,7 +573,7 @@ Guards at the send. The arm manager sends the commands in its own job thread. Ju
 Checks at each sign of an arm. When an arm command gets its `ack` (or no answer), when a `state` record shows an arm, and when the link is ready again, the arm manager checks the rules again:
 
 - If the fault window or the setup preview is open, it sends `stop`. The exception is the arm for the setup light that the setup preview asked for (section 7.3).
-- If the controller is armed with the settings of the setup light and nobody asks for the light, it sends `stop`.
+- If the controller is armed with the settings of the setup light and nobody asks for the light, it sends `stop`. The same applies to each arm while the Ready key is blocked after the end of the setup light (section 7.3, rule 4).
 - If the tee watcher stopped the strobe and the user did not push Ready after that (section 9.2), it sends `stop`.
 - If a stop waits and no `stop` is on its way, it sends `stop`.
 - If the free disk space is less than 2 GB, it applies the disk rule below.

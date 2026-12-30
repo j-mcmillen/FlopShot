@@ -241,8 +241,10 @@ class WatchLight:
         core, arm, tee = self.core, self.core.arm, self.core.tee
         if not self._users:
             self._ended = frozenset(u for u in self._ended if self._holds(u))
-            if tee.light_left:
-                # The controller armed with the settings of the light, and nobody asks for it.
+            quiet = arm.armed and not arm.arm_jobs_out and not arm.stop_pending
+            if tee.light_left or (quiet and self.arm_reason()):
+                # An arm that nobody asked for after the end of the light: with the settings of the
+                # light, or possibly without a ball gate while a person is at the unit.
                 arm.stop("no request for the light of the watch flashes")
             return
         for user in USERS:
