@@ -1115,9 +1115,15 @@ Exit status: 0; 1 when a record had an error; 2 for a bad argument; 3 when the e
 
     uv run python tools/compare_detector.py <folder>... [--old <revision>] [--calibration auto|real|synthetic|none]
 
-The script answers one question: does a changed detector, for example a faster one, still find the same balls in your recorded shots (issue #587)? It takes the code of the old revision from git into a temporary folder (without `--old`: the commit of `main` that the branch comes from), analyses each shot with the old and with the new code, and prints one line for each shot: the ball images, the lost and the new ones, the largest change of a centre and of a radius, the ball speed, HLA and VLA, and the time of the detect step. The last line is `SAME BALLS` (exit status 0) or `DIFFERENT` with the list of the differences before it (exit status 1); 2 is an error. The text at the start of the script gives the limits. A ball image that is mostly hidden can move by some pixels because of a change in the last digit of a number; the line of the difference then shows a large uncertainty.
+The script answers one question: does a changed detector, for example a faster one, still find the same balls in your recorded shots (issue #587)? It takes the code of the old revision from git into a temporary folder (without `--old`: the commit of `main` that the branch comes from), analyses each shot with the old and with the new code, and prints one line for each shot: the ball images, the lost and the new ones, the largest change of a centre and of a radius, the ball speed, HLA and VLA, and the time of the detect step. The last line is one of these:
 
-It writes nothing into the sessions. Compare the times only if the two versions use compiled kernels: the first lines of the output tell it. Real shots are the important ones: the synthetic frames of the tests do not have the light and the compression of a real camera.
+- `SAME BALLS` (exit status 0).
+- `DIFFERENT`, with the list of the differences before it (exit status 1).
+- `NO RESULT`, with the reason (exit status 2): a frame cannot be read (the list is before it), or no frame of a stream window was compared, or the two versions found no ball image in these frames. Only shots from stream mode use the finder for dim ball images. Other shots in the same folder are permitted.
+
+An error also has the exit status 2. If the old code is the same as the code in the folder, the script stops: on `main` after a merge, give the revision before the change with `--old` (for example `--old HEAD~1`). A revision from before the compiled kernels (issue #572) is not possible. The text at the start of the script gives the limits. A ball image that is mostly hidden can move by some pixels because of a change in the last digit of a number; the line of the difference then shows a large uncertainty.
+
+It writes nothing into the sessions. It compares the times only if the two versions used their compiled kernels. For the old code, build them one time in a second checkout of the old revision: the output gives the commands. Real shots are the important ones: the synthetic frames of the tests do not have the light and the compression of a real camera.
 
 ### Stored detections
 
