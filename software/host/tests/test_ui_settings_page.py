@@ -32,7 +32,7 @@ from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.sim.settings import default_settings, ranges
 from flopshot.teewatch.types import TeeWatchConfig, TeeZone
-from flopshot.ui import bench_arm, fake
+from flopshot.ui import bench_arm, fake, settings_page
 from flopshot.ui import settings_catalog as cat
 from flopshot.ui.fit import ElidedButton, ElidedLabel
 from flopshot.ui.keys import Action, KeyAction, action_for_key
@@ -105,6 +105,13 @@ def change(page: SettingsPage, name: str = "radar_threshold", value: float = 8.0
     return widget
 
 
+def answer_change(rig: UiRig, **values: Any) -> None:
+    """The controller took the values."""
+    name, value = next(iter(values.items()))
+    rig.emit(controller(f"{name} {value} applies now", **values))
+    process_events()
+
+
 def click(button: QPushButton) -> None:
     QTest.mouseClick(button, Qt.MouseButton.LeftButton)
     process_events()
@@ -171,21 +178,75 @@ def test_the_page_makes_no_window_for_a_moment(rig: UiRig) -> None:
     page.deleteLater()
 
 
-def test_the_page_reads_the_settings_one_time_for_each_connection(rig: UiRig) -> None:
-    """The core gives the settings only to a request. No user activity goes with it."""
+LINK = out.LinkStatus(1, True, True, "Ready", {"fw": "0.7.0", "proto": 4}, "COM3")
+
+
+def test_the_page_reads_the_settings_each_time_it_shows(rig: UiRig) -> None:
+    """The core gives the settings only to a request, and the app itself changes values (the watch
+    settings before an arm). No user activity goes with the read."""
     rig.start()
-    link = out.LinkStatus(1, True, True, "Ready", {"fw": "0.7.0", "proto": 4}, "COM3")
-    rig.emit(link)
+    rig.emit(LINK)
     assert rig.sent() == []  # the page does not show
     rig.window.open_settings()
     assert rig.sent() == ["ReadSettings"]
-    rig.emit(controller(), link)
-    rig.window.show_page(Page.PLAY)
-    rig.window.open_settings(SectionKey.FLASHES)
+    rig.window.open_settings(SectionKey.FLASHES)  # it shows already
+    rig.emit(controller(), LINK)
     assert rig.sent() == ["ReadSettings"]
-    rig.emit(out.LinkStatus(2, False, False, "port lost"))
-    rig.emit(link)  # connected again: the controller can have other values
+    rig.window.show_page(Page.PLAY)
+    rig.window.open_settings()
     assert rig.sent() == ["ReadSettings"] * 2
+    rig.emit(controller(), out.LinkStatus(2, False, False, "port lost"))
+    rig.emit(LINK)  # connected again: the controller can have other values
+    assert rig.sent() == ["ReadSettings"] * 3
+
+
+def test_a_fast_change_of_pages_gives_one_read_for_each_answer(
+    rig: UiRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig.start()
+    rig.emit(LINK)
+    for _ in range(10):
+        rig.window.open_settings()
+        rig.window.show_page(Page.PLAY)
+    assert rig.sent() == ["ReadSettings"]
+    # The answer to a change is not the answer to the read.
+    rig.emit(controller("flash_count 8 applies now"))
+    rig.window.open_settings()
+    assert rig.sent() == ["ReadSettings"]
+    rig.emit(controller())
+    rig.window.show_page(Page.PLAY)
+    rig.window.open_settings()
+    assert rig.sent() == ["ReadSettings"] * 2
+    # A lost answer does not prevent the reads for ever.
+    monkeypatch.setattr(settings_page, "READ_LIMIT_S", 0.0)
+    rig.window.show_page(Page.PLAY)
+    rig.window.open_settings()
+    assert rig.sent() == ["ReadSettings"] * 3
+
+
+def test_a_read_that_failed_does_not_prevent_the_next_one(rig: UiRig) -> None:
+    rig.start()
+    rig.emit(LINK)
+    rig.window.open_settings()
+    rig.emit(
+        out.Message(1, "error", "controller", "the controller settings were not read: no answer")
+    )
+    rig.window.show_page(Page.PLAY)
+    rig.window.open_settings()
+    assert rig.sent() == ["ReadSettings"] * 2
+
+
+@pytest.mark.parametrize(
+    "section", [SectionKey.SESSION, SectionKey.TEE, SectionKey.TRIGGER, SectionKey.FLASHES]
+)
+def test_each_section_with_controller_values_has_read_again(
+    rig: UiRig, section: SectionKey
+) -> None:
+    page = opened(rig, section)
+    buttons = [b for b in page.views[section].findChildren(QPushButton) if b.text() == "Read again"]
+    assert len(buttons) == 1 and buttons[0].isVisible()
+    click(buttons[0])
+    assert rig.sent() == ["UserActivity", "ReadSettings"]
 
 
 # ---------------------------------------------------------------- the table old control -> new
@@ -402,6 +463,9 @@ def test_the_question_at_each_way_to_leave(rig: UiRig, way: str, answer: str) ->
     assert "1 change is not applied" in page.question.label.text()
     q = page.question
     click({"Apply": q.apply_button, "Discard": q.discard_button, "Stay": q.stay_button}[answer])
+    if answer == "Apply":  # the page waits for the answer of the controller
+        assert page.asking and not left(rig, way) and questions == []
+        answer_change(rig, radar_threshold=8.0)
     assert not page.asking and not page.question.isVisible()
     changes = [c for c in rig.fake_app.commands if isinstance(c, cmd.ChangeSetting)]
     assert changes == ([cmd.ChangeSetting("radar_threshold", 8.0)] if answer == "Apply" else [])
@@ -434,9 +498,267 @@ def test_the_question_stays_while_a_change_is_not_possible(rig: UiRig) -> None:
     change(page, "flash_count", 5)
     click(page.question.apply_button)
     assert rig.sent() == ["UserActivity", "ChangeSetting"]
+    answer_change(rig, flash_count=5)
     assert page.asking and rig.window.page is Page.SETTINGS  # the other change is not lost
+    assert "The app did not" in rig.window.messages.line.text()
     click(page.question.discard_button)
     assert rig.window.page is Page.PLAY
+
+
+REFUSED = "Refused: flash_period_us must be flash_width_us + 400 us or more"
+
+
+def refuse(rig: UiRig, name: str) -> None:
+    """The core: the message of the refusal, then the values of the controller."""
+    rig.emit(
+        out.Message(1, "error", "controller", f"setting {name}: {REFUSED}"), controller(REFUSED)
+    )
+    process_events()
+
+
+@pytest.mark.parametrize("way", WAYS)
+def test_a_refused_change_keeps_the_page(rig: UiRig, way: str) -> None:
+    """Review, finding 5: the app went on before the answer, and the reason was not visible."""
+    page = opened(rig)
+    rig.emit(fake.completed(fake.make_shot_record(1)))
+    rig.window.confirm = lambda _text: True  # type: ignore[method-assign]
+    change(page, "cal_flash_period_us", 1700)  # below "More" of another section
+    ask_by(rig, way)
+    page.show_section(SectionKey.CAMERAS)
+    click(page.question.apply_button)
+    assert not left(rig, way) and "waits for the answers" in page.question.label.text()
+    refuse(rig, "cal_flash_period_us")
+    row = page.controller.rows["cal_flash_period_us"]
+    assert not left(rig, way) and rig.window.page is Page.SETTINGS and rig.proxy.running
+    assert REFUSED in row.problem_label.text() and row.isVisible()  # its section and its More
+    assert page.question.isVisible() and page.question.apply_button.isEnabled()
+    assert "The app did not" in rig.window.messages.line.text()
+
+
+def test_no_answer_in_the_time_limit_keeps_the_page(rig: UiRig) -> None:
+    page = opened(rig, SectionKey.SESSION)
+    assert page._limit.interval() == 5000
+    page._limit.setInterval(120)
+    page.arm_time.arm_time.setValue(77)
+    change(page)
+    page.cameras.boxes["a"].editors["gain"].setValue(12)
+    ask_by(rig, "tab")
+    click(page.question.apply_button)
+    QTest.qWait(70)
+    answer_change(rig, radar_threshold=8.0)  # an answer: the time starts again
+    QTest.qWait(80)
+    assert "waits for the answers" in page.question.label.text()
+    QTest.qWait(100)
+    assert rig.window.page is Page.SETTINGS and page.asking and len(page.changes()) == 2
+    assert "no answer" in page.arm_time.row.problem_label.text()
+    assert "no answer" in page.cameras.boxes["a"].rows["gain"].problem_label.text()
+    # A late answer: the values are in use.
+    now = rig.proxy.now_ns()
+    rig.proxy.camera_settings = lambda _c: dict(CAMERA) | {"gain": 12.0}  # type: ignore[method-assign]
+    rig.emit(
+        out.ArmState(now, False, "Not armed.", "idle", can_arm=True, arm_time_s=77),
+        out.CameraStatus(1, "a", True, "stream", ""),
+    )
+    assert page.changes() == [] and page.arm_time.row.problem_label.text() == ""
+    assert page.cameras.boxes["a"].rows["gain"].problem_label.text() == ""
+
+
+def test_the_keys_operate_during_the_wait_and_a_new_target_replaces_the_first(
+    rig: UiRig,
+) -> None:
+    page = opened(rig)
+    change(page)
+    ask_by(rig, "tab")
+    click(page.question.apply_button)
+    rig.clear_sent()
+    window = rig.window
+    QTest.keyClick(window.centralWidget(), KEY.Key_R)
+    click(window.buttons[Action.READY])
+    click(window.buttons[Action.STOP])
+    assert rig.sent() == ["UserActivity", "Ready"] * 2 + ["Stop"] and page.asking
+    ask_by(rig, "Ctrl+2")
+    assert window.page is Page.SETTINGS and "waits for the answers" in page.question.label.text()
+    answer_change(rig, radar_threshold=8.0)
+    assert window.page is Page.SETUP
+
+
+@pytest.mark.parametrize("by", ["Esc", "Stay"])
+def test_esc_and_stay_end_the_wait(rig: UiRig, by: str) -> None:
+    page = opened(rig)
+    change(page)
+    ask_by(rig, "tab")
+    click(page.question.apply_button)
+    rig.clear_sent()
+    if by == "Esc":
+        QTest.keyClick(rig.window.centralWidget(), KEY.Key_Escape)
+    else:
+        click(page.question.stay_button)
+    assert rig.sent() == (["Stop"] if by == "Esc" else []) and not page.asking
+    answer_change(rig, radar_threshold=8.0)
+    assert rig.window.page is Page.SETTINGS and page.changes() == []
+
+
+def test_the_end_of_the_session_ends_the_wait(rig: UiRig) -> None:
+    """The session ended for another reason: the app does not go on alone."""
+    page = opened(rig)
+    change(page)
+    ask_by(rig, "Ctrl+2")
+    click(page.question.apply_button)
+    rig.proxy.end_session()
+    rig.proxy.wait_worker(5.0)
+    rig.drain()
+    process_events()
+    assert rig.window.page is Page.SETTINGS and not page.asking
+    assert not page.question.isVisible()
+
+
+def test_a_camera_that_is_not_connected_does_not_hold_the_app(rig: UiRig) -> None:
+    page = opened(rig, SectionKey.CAMERAS)
+    kept = out.CameraStatus(2, "a", False, "stream", "The app sets the controls when it connects.")
+    rig.emit(kept)
+    page.cameras.boxes["a"].editors["gain"].setValue(12)
+    ask_by(rig, "tab")
+    click(page.question.apply_button)
+    rig.emit(kept)
+    process_events()
+    assert rig.window.page is Page.PLAY
+
+
+# ---------------------------------------------------------------- the notes at the rows
+
+
+def test_the_note_of_a_control_that_waits_for_the_camera(rig: UiRig) -> None:
+    page = opened(rig, SectionKey.CAMERAS)
+    box = page.cameras.boxes["a"]
+    gone = out.CameraStatus(2, "a", False, "stream", "The app sets the controls when it connects.")
+    rig.emit(gone)
+    box.editors["gain"].setValue(3)
+    page.apply()
+    rig.emit(gone)
+    note = box.rows["gain"].note_label
+    assert "Waits for the camera: 3" in note.text() and note.isVisible()
+    assert "(10)" in note.text() and box.editors["gain"].value() == 3 and page.changes() == []
+    # Take it back: the earlier value replaces the one that waits.
+    rig.clear_sent()
+    box.editors["gain"].setValue(10)
+    assert len(page.changes()) == 1
+    page.apply()
+    rig.emit(gone)
+    sent = [c for c in rig.fake_app.commands if isinstance(c, cmd.SetCameraControls)]
+    assert [c.controls for c in sent] == [{"gain": 10.0}]
+    assert "Waits for the camera: 10" in note.text()
+    rig.emit(out.CameraStatus(3, "a", True, "stream", ""))
+    assert note.text() == "" and page.changes() == [] and box.editors["gain"].value() == 10
+
+
+def test_a_new_range_that_removes_a_change_tells_it(rig: UiRig) -> None:
+    page = opened(rig)
+    change(page, value=20.0)
+    page.apply()
+    refuse(rig, "radar_threshold")
+    row = page.controller.rows["radar_threshold"]
+    assert REFUSED in row.problem_label.text()
+    new = ranges() | {"radar_threshold": (1.0, 15.0)}
+    rig.emit(out.ControllerSettings(1, default_settings(), new, ""))
+    text = row.problem_label.text()
+    assert "20" in text and "is removed" in text and REFUSED not in text and page.changes() == []
+    rig.emit(out.ControllerSettings(1, default_settings(), new, ""))
+    assert row.problem_label.text() == text  # the next read does not remove it
+    change(page, value=9.0)
+    assert row.problem_label.text() == ""
+
+
+def test_a_new_range_of_a_camera_control_tells_it(rig: UiRig) -> None:
+    page = opened(rig, SectionKey.CAMERAS)
+    box = page.cameras.boxes["a"]
+    box.editors["gain"].setValue(77)
+    small = dict(CAMERA) | {"ranges": {"exposure": [-13, -1], "gain": [0, 50]}}
+    rig.proxy.camera_settings = lambda _camera: small  # type: ignore[method-assign]
+    rig.emit(out.CameraStatus(3, "a", True, "stream", ""))
+    text = box.rows["gain"].problem_label.text()
+    assert "77" in text and "is removed" in text and page.changes() == []
+
+
+NO_ANSWER = (
+    "setting radar_threshold: no answer to 'set' (timeout). The controller possibly took the "
+    "value: the app reads the settings again."
+)
+
+
+@pytest.mark.parametrize(("value", "taken"), [(8.0, True), (6.0, False)])
+def test_no_answer_does_not_tell_that_the_value_is_not_changed(
+    rig: UiRig, value: float, taken: bool
+) -> None:
+    page = opened(rig)
+    change(page)
+    page.apply()
+    rig.emit(out.Message(1, "error", "link", NO_ANSWER))
+    row = page.controller.rows["radar_threshold"]
+    text = row.problem_label.text()
+    assert text.startswith("No answer to 'set'") and "possibly took" in text
+    assert "Not changed" not in text and row.note_label.text() == ""  # one text only
+    assert len(page.changes()) == 1
+    rig.emit(controller(radar_threshold=value))
+    assert (page.changes() == []) is taken
+    text = row.problem_label.text()
+    assert text == "" if taken else "another value" in text
+
+
+def test_the_settings_that_were_not_read_after_set(rig: UiRig) -> None:
+    page = opened(rig)
+    change(page)
+    page.apply()
+    row = page.controller.rows["radar_threshold"]
+    text = "the settings were not read after 'set': no answer"
+    rig.emit(out.Message(1, "warning", "controller", text))
+    assert "were not read" in row.problem_label.text() and row.note_label.text() == ""
+    assert row.problem_label.isVisible() and len(page.changes()) == 1
+    assert page.bar.apply_button.isEnabled()
+    rig.emit(controller(radar_threshold=8.0))
+    assert page.changes() == [] and row.problem_label.text() == ""
+
+
+# ---------------------------------------------------------------- the mark of the tab
+
+
+def test_the_tab_shows_the_number_of_the_changes(rig: UiRig) -> None:
+    page = opened(rig)
+    bar = rig.window.tab_bar
+    mark = bar.changes_button
+    rig.window.resize(1366, 768)
+    process_events()
+    assert not mark.isVisible()
+    height = bar.height()
+    change(page)
+    assert mark.isVisible() and mark.text() == "1 to apply" and "1 change is" in mark.toolTip()
+    page.arm_time.arm_time.setValue(77)
+    assert mark.text() == "2 to apply" and "2 changes are" in mark.toolTip()
+    assert bar.height() == height and mark.focusPolicy() is Qt.FocusPolicy.NoFocus
+    # The other pages show it too, for example when the firmware or an error opened them.
+    rig.window._switch_page(Page.PLAY)
+    process_events()
+    assert mark.isVisible() and mark.width() >= mark.sizeHint().width()
+    click(mark)
+    assert rig.window.page is Page.SETTINGS
+    page.discard()
+    process_events()
+    assert not mark.isVisible() and mark.toolTip() == ""
+
+
+def test_the_start_of_a_session_tells_the_changes_that_are_not_applied(rig: UiRig) -> None:
+    page = opened(rig)
+    change(page)
+    page.arm_time.arm_time.setValue(77)
+    rig.window.end_and_close("test")  # no question, as Ctrl+C
+    rig.window.close_after_end = False
+    rig.proxy.wait_worker(5.0)
+    rig.drain()
+    kept = len(page.changes())
+    assert kept >= 1
+    rig.window.show()
+    rig.start()
+    text = "\n".join(rig.window.messages.entries())
+    assert "not applied on the page Settings (" in text and SectionKey.SESSION.value in text
 
 
 def test_ctrl_c_in_the_console_does_not_ask(rig: UiRig) -> None:

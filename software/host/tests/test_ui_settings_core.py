@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 from ogs_server import SimOpenGolfSim
 from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 from test_ui_end_to_end import EndToEnd
 
 from flopshot.core import commands as cmd
@@ -22,6 +23,7 @@ from flopshot.sim.settings import SPEC_BY_NAME, ranges
 from flopshot.teewatch.types import TeeWatchConfig, TeeZone
 from flopshot.ui import settings_catalog as cat
 from flopshot.ui import tee_settings as tee
+from flopshot.ui.page_frame import Page
 from flopshot.ui.settings_catalog import Applies, SectionKey
 from flopshot.ui.settings_page import SettingsPage
 
@@ -297,6 +299,7 @@ def test_apply_at_the_end_of_the_session_reaches_the_controller(e2e: EndToEnd) -
     e2e.window.end_session_from_menu()
     assert page.asking and e2e.proxy.running
     page.question.apply_button.click()
+    e2e.wait(lambda: not e2e.proxy.running, what="the end starts after the answer")
     e2e.proxy.wait_worker(60.0)
     e2e.wait(lambda: e2e.proxy.state == "none", what="the end")
     assert "set radar_threshold 7.5" in e2e.sent()
@@ -366,3 +369,125 @@ def test_a_camera_that_is_not_connected_gets_its_control_when_it_connects(
     e2e.wait(lambda: box.connected, what="camera B again")
     e2e.wait(lambda: e2e.proxy.camera_settings("b").get("gain") == gain, what="the gain")
     assert layer.settings()["gain"] == gain
+
+
+@pytest.mark.parametrize("way", ["Ctrl+1", "end", "close"])
+def test_a_refused_change_keeps_the_page_with_the_real_core(e2e: EndToEnd, way: str) -> None:
+    page = opened(e2e, SectionKey.FLASHES)
+    edit(page, "flash_period_us", 401)
+    if way == "Ctrl+1":
+        e2e.key(K.Key_1, Qt.KeyboardModifier.ControlModifier)
+    elif way == "end":
+        e2e.window.end_session_from_menu()
+    else:
+        e2e.window.close()
+    assert page.asking
+    page.question.apply_button.click()
+    row = page.controller.rows["flash_period_us"]
+    e2e.wait(lambda: "Refused" in row.problem_label.text(), what="the refusal")
+    e2e.settle(0.3)
+    assert e2e.window.page is Page.SETTINGS and e2e.proxy.running and e2e.window.isVisible()
+    assert page.question.isVisible() and row.isVisible() and len(page.changes()) == 1
+    assert "The app did not" in e2e.window.messages.line.text()
+
+
+def test_an_applied_change_continues_to_the_page(e2e: EndToEnd) -> None:
+    page = opened(e2e)
+    edit(page, "radar_threshold", 7.5)
+    page.arm_time.arm_time.setValue(200)
+    page.cameras.boxes["a"].editors["gain"].setValue(
+        page.cameras.boxes["a"].editors["gain"].value() + 1
+    )
+    e2e.key(K.Key_1, Qt.KeyboardModifier.ControlModifier)
+    page.question.apply_button.click()
+    e2e.wait(lambda: e2e.window.page is Page.PLAY, what="the page Play")
+    assert e2e.ctl.settings["radar_threshold"] == 7.5 and page.changes() == []
+    assert e2e.arm.arm_time_s == 200
+
+
+def test_r_in_a_choice_does_not_arm_the_controller(e2e: EndToEnd) -> None:
+    """Safety (review, finding 1): R selected "RCT" and armed the strobe."""
+    page = opened(e2e, SectionKey.REFERENCE)
+    e2e.wait(lambda: e2e.arm.can_arm, what="can arm")
+    combo = page.reference.form.ball_combo
+    e2e.window.activateWindow()
+    assert QTest.qWaitForWindowActive(e2e.window)
+    combo.setFocus(Qt.FocusReason.TabFocusReason)
+    QTest.keyClick(combo, K.Key_R)
+    e2e.settle(0.5)
+    assert e2e.arm_lines() == [] and not e2e.ctl.armed
+    QTest.keyClick(combo, K.Key_Escape)
+    e2e.wait(lambda: e2e.sent()[-1] == "stop", what="stop")
+
+
+def test_the_watch_settings_show_the_values_after_an_arm(e2e: EndToEnd) -> None:
+    page = opened(e2e, SectionKey.TEE)
+    config = TeeWatchConfig(zones={"a": TeeZone(640.0, 400.0, 80.0)})
+    e2e.proxy.command(cmd.SetTeeWatch(True, config))
+    e2e.wait(lambda: e2e.proxy.tee_event is not None and e2e.proxy.tee_event.enabled, what="on")
+    e2e.window.show_page(Page.PLAY)
+    e2e.arm_with_r()
+    names = [n for n in page.controller.editors if n.startswith("watch_") or n == "ball_gate"]
+
+    def differs() -> list[str]:
+        return [n for n in names if page.controller.editors[n].present != e2e.ctl.settings[n]]
+
+    assert len(names) >= 3 and differs()  # the page has the old values
+    lines = list(e2e.arm_lines())
+    e2e.window.open_settings(SectionKey.TEE)
+    e2e.wait(lambda: not differs(), what="the values of the controller")
+    assert e2e.arm_lines() == lines and e2e.ctl.armed  # the read is not a user activity
+    print({n: page.controller.editors[n].present for n in names})
+
+
+def test_what_a_lost_controller_and_a_missing_session_block(
+    e2e: EndToEnd, arm_sim_setup: SimSetup
+) -> None:
+    """The sentence of the design document, 10.2: without the controller only its own settings are
+    not possible; without a session also the cameras, the arm time and the reference device."""
+    page = opened(e2e)
+    box = page.cameras.boxes["a"]
+    e2e.wait(lambda: box.connected, what="camera A")
+    edit(page, "radar_threshold", 7.5)
+    gain = box.editors["gain"].value() + 1
+    box.editors["gain"].setValue(gain)
+    page.arm_time.arm_time.setValue(200)
+    page.reference.form.unit_combos["speed"].setCurrentText("km/h")
+    arm_sim_setup.server.close()
+    e2e.wait(lambda: not page.state.connected, what="the lost link")
+    assert [c.title for c in page.changes() if c.when.blocked] == [
+        cat.controller_text("radar_threshold").title
+    ]
+    apply(page)
+    e2e.wait(lambda: e2e.arm.arm_time_s == 200, what="the arm time")
+    e2e.wait(lambda: e2e.proxy.camera_settings("a")["gain"] == gain, what="the gain")
+    e2e.wait(lambda: e2e.proxy.reference_settings.units["speed"] == "km/h", what="the reference")
+    page.discard()
+    e2e.window.end_session_from_menu()
+    e2e.proxy.wait_worker(60.0)
+    e2e.wait(lambda: e2e.proxy.state == "none", what="the end")
+    page.arm_time.arm_time.setValue(100)
+    page.reference.form.unit_combos["speed"].setCurrentText("m/s")
+    changes = page.changes()
+    assert len(changes) == 2 and all(c.when.blocked for c in changes)
+
+
+def test_a_control_that_waits_for_the_camera_can_be_taken_back(
+    e2e: EndToEnd, arm_sim_setup: SimSetup
+) -> None:
+    page = opened(e2e, SectionKey.CAMERAS)
+    box = page.cameras.boxes["b"]
+    e2e.wait(lambda: box.connected, what="camera B")
+    old = box.editors["gain"].value()
+    layer = arm_sim_setup.layers["b"]
+    layer.unplug()
+    e2e.wait(lambda: not box.connected, what="the lost camera")
+    note = box.rows["gain"].note_label
+    for value in (old + 3, old):
+        box.editors["gain"].setValue(value)
+        apply(page)
+        e2e.wait(lambda v=value: f"Waits for the camera: {v:g}" in note.text(), what="the note")
+    layer.plug()
+    e2e.wait(lambda: box.connected, what="camera B again")
+    e2e.settle(0.3)
+    assert layer.settings()["gain"] == old and note.text() == "" and page.changes() == []

@@ -265,7 +265,8 @@ CONTROLLER_TEXTS: dict[str, SettingText] = {
     "ball_predict_us": SettingText(
         "Club: ball flashes without a microphone",
         "From the radar detection to the ball flashes of a shot with club flashes, if the "
-        "microphone gave no signal. 0: off.",
+        "microphone gave no signal. 0: off. It has no effect if it is later than "
+        '"Longest wait for the microphone" (with the default values, it is later).',
         _F,
         Applies.NEXT_ARM,
     ),

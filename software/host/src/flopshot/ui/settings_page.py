@@ -11,23 +11,27 @@ reason. The buttons that do an action (Connect, Send test shot, Read again, the 
 firmware update) are no settings: they operate at once and do not wait for Apply.
 
 When the user leaves the page, ends the session or closes the app with changes that are not applied,
-the page asks one question at its top: Apply, Discard or Stay. The question is a part of the page
-and not a window: Ready, Stop, R and Esc operate while it shows, and never wait for it. Esc is Stop,
-as on each page; it also answers "Stay", and the changes stay.
+the page asks one question at its top: Apply, Discard or Stay. After "Apply", the page waits for the
+answers of the core, ``ANSWER_LIMIT_S`` after the last one or less, and then the app goes on. If a
+change is refused, the page stays and tells it. The question is a part of the page and not a window,
+and the wait is only a timer: Ready, Stop, R and Esc operate while it shows, and never wait for it.
+Esc is Stop, as on each page; it also answers "Stay", and the changes stay.
 
 Safety: to show the page or a section does nothing to the strobe and sends no user activity. The
-page only reads the settings of the controller one time for each connection, when it shows
-(``ReadSettings``: the core gives them only to a request). A click that sends a command sends the
-user activity first, one time (design 9.1). No button takes the keyboard focus.
+page only reads the settings of the controller each time it shows (``ReadSettings``: the core gives
+them only to a request). A click that sends a command sends the user activity first, one time
+(design 9.1). No button takes the keyboard focus. While a control of the page has the focus, only
+Esc operates (``control_of``, ``ui/main_window.py``).
 """
 
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable
 from typing import Any
 
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
     QFrame,
@@ -47,7 +51,7 @@ from flopshot.ui.firmware_panel import FirmwareBox, FirmwareUpdateControl
 from flopshot.ui.fit import ElidedButton, ElidedLabel, text_width
 from flopshot.ui.opengolfsim_panel import OpenGolfSimBox, OpenGolfSimControl
 from flopshot.ui.profiles import active_name
-from flopshot.ui.setting_editors import MoreBox, set_bold, set_css, text_label
+from flopshot.ui.setting_editors import MoreBox, SettingRow, set_bold, set_css, text_label
 from flopshot.ui.settings_catalog import (
     SECTION_INTROS,
     Change,
@@ -77,6 +81,13 @@ NO_CHANGES_TEXT = "No changes. A setting that you change operates only after App
 NO_VALUES_TEXT = "The app reads these settings from the controller when a session starts."
 READ_TIP = "Read the settings of the controller again. It changes nothing."
 PROFILE_BUTTON_TEXT = "Open the unit profiles..."
+#: The core tells with these words that a read of the settings failed.
+READ_FAILED = ("the controller settings were not read", "'get' gave no settings")
+#: "Apply" in the question: the longest wait after the last answer. The core waits 1.7 s for the
+#: answer to ``set`` and the same time for the read after it (``flopshot.link.client``).
+ANSWER_LIMIT_S = 5.0
+#: A read of the settings without an answer after this time does not prevent the next one.
+READ_LIMIT_S = 10.0
 
 
 def changes_text(count: int) -> str:
@@ -217,6 +228,7 @@ class SettingsPage(QWidget):
     reported = Signal(str, str)  # a level and a text for the messages of the main window
     question_asked = Signal()  # the main window shows the page: the question is on it
     profiles_requested = Signal()
+    counted = Signal(int)  # the number of the changes that are not applied, when it changes
 
     def __init__(
         self,
@@ -236,10 +248,23 @@ class SettingsPage(QWidget):
         self.firmware = firmware
         self.output = opengolfsim
         self._activity_sent = False
-        self._read = False  # the settings of this connection are read, or the app asks for them
+        self._read_due = False  # the page shows: read the settings when it is possible
+        self._read_since: float | None = None  # a read of the page is on its way
         self._ready = False  # the parts report their changes while the page is made
         self._after: Callable[[], None] | None = None  # what the question waits for
         self._what = ""
+        self._waiting = False  # "Apply" in the question: the answers are not complete
+        self._answers_left = 0
+        self._limit = QTimer(self)
+        self._limit.setSingleShot(True)
+        self._limit.setInterval(round(ANSWER_LIMIT_S * 1000))
+        self._limit.timeout.connect(self._give_up)
+        # The next step can open a window: it must not come inside an event of the core.
+        self._look = QTimer(self)
+        self._look.setSingleShot(True)
+        self._look.setInterval(0)
+        self._look.timeout.connect(self._look_at_the_answers)
+        self._count = 0
         self.views = {key: SectionView(key) for key in SectionKey}
         self.controller = ControllerValues(self, self._place, self)
         self.arm_time = ArmTime(self)
@@ -259,6 +284,8 @@ class SettingsPage(QWidget):
         if self.opengolfsim is not None:
             self.parts.append(self.opengolfsim)
         self.parts.append(self.reference)
+        #: The parts whose changes the core answers. The others are accepted at once.
+        self.answering = (self.controller, *self.cameras.boxes.values(), self.arm_time)
 
         self.question = LeaveQuestion()
         self.question.apply_button.clicked.connect(self._answer_apply)
@@ -323,6 +350,8 @@ class SettingsPage(QWidget):
         for key in (SectionKey.TRIGGER, SectionKey.FLASHES):
             self.no_values[key] = text_label(NO_VALUES_TEXT, style.WARNING)
             views[key].add(self.no_values[key])
+        # Each section with values of the controller.
+        for key in (SectionKey.SESSION, SectionKey.TEE, SectionKey.TRIGGER, SectionKey.FLASHES):
             views[key].head.addWidget(read_button(self.read_settings, READ_TIP))
         if self.opengolfsim is not None:
             views[SectionKey.OPENGOLFSIM].add(self.opengolfsim)
@@ -408,18 +437,31 @@ class SettingsPage(QWidget):
         self.update_changes()
 
     def read_once(self) -> None:
-        """The core gives the settings only to a request. No user activity: the user pushed no
+        """One read each time the page shows: the app itself changes values (the watch settings
+        before an arm). No second read while one is on its way. No user activity: the user pushed no
         button for it, and the arm time does not start again."""
         link = getattr(self.proxy, "link_status", None)
-        if self._read or not self.isVisible() or link is None:
+        if not self._read_due or not self.isVisible() or link is None:
+            return
+        since = self._read_since
+        if since is not None and time.monotonic() - since < READ_LIMIT_S:
+            self._read_due = False  # its answer comes now, thus the values are new
             return
         state = self.state
         if state.running and state.connected and not state.firmware_busy:
-            self._read = self.proxy.command(cmd.ReadSettings()) is not False
+            self._read_due = False
+            if self.proxy.command(cmd.ReadSettings()) is not False:
+                self._read_since = time.monotonic()
+
+    def _read_again_when_possible(self) -> None:
+        """Another connection or session: the controller can have other values."""
+        self._read_due, self._read_since = True, None
 
     def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 (Qt name)
         super().showEvent(event)
-        self.read_once()
+        if not event.spontaneous():  # not when the user makes the window large again
+            self._read_due = True
+            self.read_once()
 
     def update_changes(self) -> None:
         if not self._ready:
@@ -432,7 +474,13 @@ class SettingsPage(QWidget):
             button.min_text = text
             button.setText(text)
             self._style_list_button(key)
-        if self._after is not None:
+        if len(changes) != self._count:
+            self._count = len(changes)
+            self.counted.emit(self._count)
+        if self._waiting:
+            self._show_waiting()
+            self._look.start()
+        elif self._after is not None:
             if changes:
                 self._show_question(changes)
             else:
@@ -538,12 +586,15 @@ class SettingsPage(QWidget):
         if focus is not None:
             focus.clearFocus()  # as in ``apply``
         changes = self.changes()
-        if not changes:
+        if not changes and not self._waiting:
             self._after = None
             self.question.hide()
             return True
         self._what, self._after = what, then
-        self._show_question(changes)
+        if self._waiting:
+            self._show_waiting()  # the answers still come: only the target is new
+        else:
+            self._show_question(changes)
         self.question_asked.emit()
         return False
 
@@ -557,6 +608,18 @@ class SettingsPage(QWidget):
         self.question.label.setText(text)
         # With a change that is not possible now, Apply cannot end the question.
         self.question.apply_button.setEnabled(blocked < len(changes))
+        self.question.discard_button.setEnabled(True)
+        self._question_in_place_of_the_bar()
+
+    def _show_waiting(self) -> None:
+        self.question.label.setText(
+            f"The app waits for the answers to your changes before you {self._what}."
+        )
+        self.question.apply_button.setEnabled(False)
+        self.question.discard_button.setEnabled(False)
+        self._question_in_place_of_the_bar()
+
+    def _question_in_place_of_the_bar(self) -> None:
         self.question.show()
         # One place to answer: the question. The bar still names the changes.
         self.bar.apply_button.setEnabled(False)
@@ -568,8 +631,10 @@ class SettingsPage(QWidget):
         return self._after is not None
 
     def stay(self) -> None:
-        """Stay on the page. The changes stay. Esc does this too, after Stop."""
+        """Stay on the page. The changes stay. Esc does this too, after Stop. During the wait for
+        the answers: the changes are sent, but the app does not go on."""
         self._after = None
+        self._end_wait()
         self.question.hide()
         self.bar.show_changes(self.changes())
 
@@ -577,12 +642,66 @@ class SettingsPage(QWidget):
         then, what = self._after, self._what
         self._after = None
         self.apply()
-        changes = self.changes()
-        if changes and then is not None:  # not possible now, or not sent: the user decides
-            self._what, self._after = what, then
-            self._show_question(changes)
+        self._what, self._after = what, then
+        self._waiting, self._answers_left = True, self._answers()
+        self._limit.start()
+        self._look_at_the_answers()
+
+    def _answers(self) -> int:
+        """The number of the answers that did not come yet."""
+        return sum(part.waiting() for part in self.answering)
+
+    def _end_wait(self) -> None:
+        self._waiting = False
+        self._limit.stop()
+        self._look.stop()
+
+    def _look_at_the_answers(self) -> None:
+        """Go on when each change is applied. Stay when one is not."""
+        if not self._waiting:
             return
-        self._go_on(then)
+        left = self._answers()
+        if left:
+            if left < self._answers_left:
+                self._limit.start()  # an answer came: the time starts again
+            self._answers_left = left
+            self._show_waiting()
+            return
+        self._end_wait()
+        changes = self.changes()
+        if not changes:
+            self._go_on(self._after)
+            return
+        self._show_question(changes)
+        self._show_first_problem()
+        self.report(
+            "warning",
+            f"The app did not {self._what}: {changes_text(len(changes))}. The page Settings tells "
+            "why.",
+        )
+
+    def _give_up(self) -> None:
+        """The time limit: a value without an answer is a change again."""
+        for part in self.answering:
+            part.give_up()
+        self._look_at_the_answers()
+
+    def _show_first_problem(self) -> None:
+        """Show the row that tells why a change is not applied."""
+        rows = [row for row in self.findChildren(SettingRow) if row.changed]
+        rows.sort(key=lambda row: not row.problem_label.text())  # a reason in red first
+        if not rows:
+            return
+        row = rows[0]
+        key, view = next((k, v) for k, v in self.views.items() if v.isAncestorOf(row))
+        self.show_section(key)
+        parent = row.parentWidget()
+        while parent is not None and parent is not self:
+            if isinstance(parent, MoreBox):
+                parent.set_open(True)
+            parent = parent.parentWidget()
+        # After the layout: the place of the row is not known before it.
+        QTimer.singleShot(0, row, lambda: view.ensureWidgetVisible(row))
 
     def _answer_discard(self) -> None:
         then, self._after = self._after, None
@@ -591,6 +710,7 @@ class SettingsPage(QWidget):
 
     def _go_on(self, then: Callable[[], None] | None) -> None:
         self._after = None
+        self._end_wait()
         self.question.hide()
         if then is not None:
             then()
@@ -598,7 +718,8 @@ class SettingsPage(QWidget):
     # ------------------------------------------------------------------ core events
 
     def on_controller_settings(self, event: Any) -> None:
-        self._read = True
+        if not getattr(event, "text", ""):  # with a text, it is the answer to a change
+            self._read_since = None
         values = dict(getattr(event, "values", {}) or {})
         ranges = dict(getattr(event, "ranges", {}) or {})
         text = getattr(event, "text", "") or ""
@@ -613,7 +734,7 @@ class SettingsPage(QWidget):
 
     def on_link_status(self, status: Any) -> None:
         if not (status.connected and status.ready):
-            self._read = False
+            self._read_again_when_possible()
             self.controller.link_lost()
         self.show_state()
 
@@ -623,6 +744,8 @@ class SettingsPage(QWidget):
             box.on_status(status)
 
     def on_message(self, message: Any) -> None:
+        if message.level == "error" and message.text.startswith(READ_FAILED):
+            self._read_since = None  # no values follow
         self.controller.on_message(message)
         for box in self.cameras.boxes.values():
             box.on_message(message)
@@ -641,16 +764,30 @@ class SettingsPage(QWidget):
         self.show_state()
 
     def on_app_started(self, _event: object) -> None:
-        self._read = False
+        self._read_again_when_possible()
         self.arm_time.refresh()
         self.tee_box.load()
         self.cameras.refresh()
         self.reference.refresh()
         self.show_state()
 
+    def kept_changes_text(self) -> str:
+        """The message at the start of a session while changes of an earlier time are not applied,
+        or an empty text."""
+        changes = self.changes()
+        if not changes:
+            return ""
+        names = ", ".join(dict.fromkeys(change.section.value for change in changes))
+        return (
+            f"{changes_text(len(changes))} on the page Settings ({names}). This session does not "
+            "use a change before you push Apply."
+        )
+
     def on_session_ended(self, _event: object = None) -> None:
         """The values of the session are gone. A change that is not applied stays."""
-        self._read = False
+        self._read_again_when_possible()
+        if self._waiting:
+            self.stay()  # no answer comes any more: the app does not go on alone
         for part in (self.controller, *self.cameras.boxes.values(), self.arm_time, self.tee_box):
             part.session_ended()
         self.cameras.set_controller_settings(None)

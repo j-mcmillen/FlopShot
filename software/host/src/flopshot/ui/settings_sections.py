@@ -17,6 +17,8 @@ The functions of each part: ``changes()`` (what is not applied, with the time wh
 effect), ``apply()`` (sends what is possible now), ``discard()``, ``show_state()`` (the state of the
 session changed) and the signal ``changed``. A value that the core has not answered yet is not in
 ``changes()``. If the core refuses it, the value is a change again, and its row shows the reason.
+A part that waits for answers also has ``waiting()`` (how many) and ``give_up()`` (the page waited
+long enough: the values are changes again).
 """
 
 from __future__ import annotations
@@ -101,6 +103,12 @@ BY_APP_TEXT = "The app sets this value for the tee watcher before each arm: read
 STREAM_TEXT = "set by the app for the cameras in stream mode"
 OUT_OF_RANGE_TEXT = "the controller value {value} is outside the range"
 NOT_READ_BACK_TEXT = "The settings were not read after the change. Push Read again."
+#: No answer to ``set``: the controller possibly has the value. The read that follows tells it.
+NO_ANSWER_START = "no answer to 'set'"
+NO_ANSWER_NOT_READ_TEXT = f"The controller did not answer. {NOT_READ_BACK_TEXT}"
+OTHER_VALUE_TEXT = "Not changed. The controller did not answer, and it has another value."
+GIVE_UP_TEXT = "There was no answer in the time limit. Push Read again."
+GIVE_UP_ARM_TIME_TEXT = "There was no answer in the time limit. Push Apply again."
 
 # Camera values that are shown as information.
 CAMERA_INFO_FIELDS: tuple[tuple[str, str], ...] = (
@@ -159,6 +167,11 @@ class Page(Protocol):
     def report(self, level: str, text: str) -> None: ...
 
 
+def gone_text(value: str) -> str:
+    """The line at a row whose change does not fit any more."""
+    return f"Your change ({value}) is removed: the range is different now. Enter the value again."
+
+
 def change_note(old: str, when: When) -> str:
     """The line below a value that is not applied."""
     return f"Not applied. Now: {old}. {when.text}"
@@ -188,6 +201,12 @@ class ControllerValues(QObject):
         self.order: list[str] = []
         #: The values that the core got and did not answer.
         self.sent: dict[str, object] = {}
+        #: The values that the controller possibly has: no answer to ``set``, or no read after it.
+        #: The next read tells it.
+        self.unknown: dict[str, object] = {}
+        #: The rows whose red text stays while they have no change (a warning, a removed change).
+        self.notes: set[str] = set()
+        self._failed = ""  # the setting of the last error: its missing read is not a new problem
 
     # ---- the values of the controller
 
@@ -203,6 +222,7 @@ class ControllerValues(QObject):
         controller took the value)."""
         self.app_settings = dict(app_settings or {})
         self.order = list(values)
+        self._failed = ""
         answered = text.split(maxsplit=1)[0] if text.strip() else ""
         for name in [n for n in self.editors if n not in values]:
             self._remove(name)
@@ -228,12 +248,27 @@ class ControllerValues(QObject):
                 editor.rebase(value)
             else:
                 editor.set_value(value)
+            if not self.editors[name].changed():
+                if name not in self.notes:
+                    self.rows[name].set_problem("")  # the controller has the value of the field
+            elif name in self.unknown:
+                self.rows[name].set_problem(OTHER_VALUE_TEXT)
+            self.unknown.pop(name, None)
         if answered in self.rows and "Warning:" in text:  # the controller took the value
-            self.rows[answered].set_problem(f"Applied. {text[text.index('Warning:') :].strip()}")
+            self._note(answered, f"Applied. {text[text.index('Warning:') :].strip()}")
         self.show_state()
 
+    def _note(self, name: str, text: str) -> None:
+        self.notes.add(name)
+        self.rows[name].set_problem(text)
+
     def _add(self, name: str, value: object, rng: Range | None) -> None:
+        before = self.editors.get(name)
+        removed = "" if before is None or self._waits(name) else before.text()
+        if before is not None and not before.changed():
+            removed = ""
         self.sent.pop(name, None)
+        self.unknown.pop(name, None)
         words = cat.controller_text(name)
         editor = SettingEditor(name, value, rng, self._widget_parent(), words.labels)
         editor.on_change = self._edited
@@ -241,6 +276,10 @@ class ControllerValues(QObject):
         if old is not None:  # another range: the new editor takes the place of the old one
             old.editor_box.replaceWidget(self.editors[name].widget, editor.widget)
             self.editors[name].widget.deleteLater()
+            self.notes.discard(name)
+            old.set_problem("")  # it was about the old change
+            if removed and removed != editor.text():
+                self._note(name, gone_text(removed))
         else:
             self.rows[name] = SettingRow(
                 words.title,
@@ -260,6 +299,8 @@ class ControllerValues(QObject):
     def _remove(self, name: str) -> None:
         """This controller does not have the setting (another firmware)."""
         self.sent.pop(name, None)
+        self.unknown.pop(name, None)
+        self.notes.discard(name)
         self.editors.pop(name)
         row = self.rows.pop(name)
         row.hide()
@@ -269,18 +310,44 @@ class ControllerValues(QObject):
     def on_message(self, message: Any) -> None:
         """The core tells a refusal as a message "setting <name>: <reason>"."""
         if message.level == "warning" and "settings were not read after 'set'" in message.text:
-            for name in list(self.sent)[:1]:
-                del self.sent[name]
-                self.rows[name].set_problem(NOT_READ_BACK_TEXT)
+            self._not_read_back()
+            self.show_state()
+            return
         found = _SETTING_MESSAGE.match(message.text)
         if message.level != "error" or found is None or found[1] not in self.sent:
             return
-        self._refused(found[1], found[2])
+        name, reason = found[1], f"{found[2][:1].upper()}{found[2][1:]}"
+        self._failed = name
+        if found[2].startswith(NO_ANSWER_START):
+            self._not_known(name, reason)
+        else:
+            self.sent.pop(name)
+            same = reason.startswith("Not changed")
+            self.rows[name].set_problem(reason if same else f"Not changed. {reason}")
         self.show_state()
 
-    def _refused(self, name: str, reason: str) -> None:
-        self.sent.pop(name, None)
-        self.rows[name].set_problem(f"Not changed. {reason[:1].upper()}{reason[1:]}")
+    def _not_read_back(self) -> None:
+        """No values after ``set``. The core does the changes one after the other, thus this is for
+        the setting of the last error, else for the first one that waits."""
+        name, self._failed = self._failed, ""
+        if name in self.unknown:
+            self.rows[name].set_problem(NO_ANSWER_NOT_READ_TEXT)
+        elif not name and self.sent:
+            self._not_known(next(iter(self.sent)), NOT_READ_BACK_TEXT)
+
+    def _not_known(self, name: str, text: str) -> None:
+        """The controller possibly has the value. It is a change until the next read tells it."""
+        self.unknown[name] = self.sent.pop(name)
+        if self.editors[name].changed():
+            self.rows[name].set_problem(text)
+
+    def waiting(self) -> int:
+        return len(self.sent)
+
+    def give_up(self) -> None:
+        for name in list(self.sent):
+            self._not_known(name, GIVE_UP_TEXT)
+        self.show_state()
 
     def link_lost(self) -> None:
         """No answer comes any more: a value that waits is a change again."""
@@ -290,7 +357,10 @@ class ControllerValues(QObject):
         """The values belong to the session. Only the changes that are not sent stay."""
         for name in [n for n in self.sent if self._waits(n)]:
             self.editors[name].set_value(self.editors[name].present)
+        for name in self.unknown:
+            self.rows[name].set_problem("")  # "Push Read again" is not possible any more
         self.sent.clear()
+        self.unknown.clear()
         for name in [n for n, e in self.editors.items() if not e.changed()]:
             self._remove(name)
         self.show_state()
@@ -298,6 +368,8 @@ class ControllerValues(QObject):
     # ---- the changes of the user
 
     def _edited(self, editor: SettingEditor) -> None:
+        self.notes.discard(editor.name)
+        self.unknown.pop(editor.name, None)
         self.rows[editor.name].set_problem("")
         self.show_state()
 
@@ -342,6 +414,9 @@ class ControllerValues(QObject):
             self.rows[name].set_problem("")
             if not self.page.send(cmd.ChangeSetting(name=name, value=value)):  # type: ignore[arg-type]
                 return False
+            self.notes.discard(name)
+            self.unknown.pop(name, None)
+            self.sent.pop(name, None)  # the last place: the core answers in the order of the sends
             self.sent[name] = value
         self.show_state()
         return True
@@ -351,6 +426,8 @@ class ControllerValues(QObject):
             if editor.changed() and not self._waits(name):
                 editor.set_value(editor.present)
             self.rows[name].set_problem("")
+        self.unknown.clear()
+        self.notes.clear()
         self.show_state()
 
     def show_state(self) -> None:
@@ -371,6 +448,8 @@ class ControllerValues(QObject):
             row.set_info(self._range_info(name, editor))
         if self._waits(name):
             row.set_change(True, WAITS_TEXT)
+        elif editor.changed() and name in self.unknown:
+            row.set_change(True)  # one text: the red one tells that the value is not known
         elif editor.changed():
             when = self.when(name)
             old = value_text(editor.present, words.labels)
@@ -412,6 +491,12 @@ class CameraBox(QGroupBox):
         #: The controls and values of the last Apply: at the next refresh, a control whose
         #: field still has the sent value shows the read value (review A4 of #384).
         self.sent_values: dict[str, float] = {}
+        #: The controls that the core keeps until the camera connects, and the value of the camera
+        #: before them ("" if it is not known).
+        self.kept_values: dict[str, float] = {}
+        self.values_before: dict[str, str] = {}
+        #: The controls without an answer in the time limit.
+        self.no_answer: set[str] = set()
         #: The last known range of each control (a read without a range, for example while
         #: the camera is disconnected, does not change it): an edit is kept only while the
         #: range does not change (review A3 of #384).
@@ -474,6 +559,14 @@ class CameraBox(QGroupBox):
         the sent value shows the read value; an edit made after the Apply stays (review A4 of
         #384). An edit is dropped when the range of its control changes (review A3 of #384)."""
         sent, self.sent_values = self.sent_values, {}
+        if self.connected:
+            self.kept_values.clear()  # the camera gets them now
+        else:
+            for name in sent:
+                if name not in self.kept_values:
+                    known = name not in self.not_read
+                    self.values_before[name] = self._old_text(name) if known else ""
+            self.kept_values.update(sent)
         kept = {
             name: spin.value()
             for name, spin in self.editors.items()
@@ -489,12 +582,15 @@ class CameraBox(QGroupBox):
         self._has_camera_settings = bool(settings)
         self._exposure_unit = settings.get("exposure_unit")
         ranges = settings.get("ranges") if isinstance(settings.get("ranges"), Mapping) else {}
+        removed: dict[str, str] = {}
         # The device controls (DirectShow) are whole numbers (cameras/opencv_layer.py).
         integers = settings.get("controls_source") == "device"
         for name in control_names(settings):
             rng = parse_range((ranges or {}).get(name), control_value(settings, name))
             if rng is not None and self.read_ranges.get(name, rng) != rng:
-                kept.pop(name, None)  # a new range: the edit of the user is dropped
+                old = kept.pop(name, None)  # a new range: the edit of the user is dropped
+                if old is not None:
+                    removed[name] = self._value_text(name, old)
         self._exposure_user_edited = "exposure" in kept
         for name in control_names(settings):
             value = control_value(settings, name)
@@ -512,6 +608,9 @@ class CameraBox(QGroupBox):
             spin.setSingleStep(1.0 if whole else 0.1)
             spin.setRange(lo, hi)
             spin.setValue(float(value) if finite else max(lo, min(hi, 0.0)))  # type: ignore[arg-type]
+            if name in self.kept_values:  # the value that the core keeps is the value in use
+                spin.setValue(self.kept_values[name])
+                value, finite = self.kept_values[name], True
             read_value = spin.value()
             if name in kept:
                 spin.setValue(kept[name])  # the edit of the user stays (in the new range)
@@ -526,8 +625,12 @@ class CameraBox(QGroupBox):
                 self.not_read.discard(name)
             else:
                 self.not_read.add(name)
-            if name in sent and name not in kept:
+            answered = name in self.no_answer and spin.value() == read_value
+            if answered or (name in sent and name not in kept):
+                self.no_answer.discard(name)
                 self.rows[name].set_problem("")
+            if name in removed:
+                self.rows[name].set_problem(gone_text(removed[name]))
         self._apply_exposure_limit()
         width, height = settings.get("width"), settings.get("height")
         settings["size"] = f"{width} x {height}" if width and height else None
@@ -564,7 +667,19 @@ class CameraBox(QGroupBox):
             self.rows[name].set_problem(f"Not changed. {message.text}")
         self.show_state()
 
+    def waiting(self) -> int:
+        return len(self.sent_values)
+
+    def give_up(self) -> None:
+        sent, self.sent_values = self.sent_values, {}
+        for name in sent:
+            self.no_answer.add(name)
+            self.rows[name].set_problem(GIVE_UP_TEXT)
+        self.show_state()
+
     def session_ended(self) -> None:
+        self.kept_values.clear()  # the core kept them only for the session
+        self.sent_values.clear()
         self.refresh()
 
     def set_controller_settings(self, values: Mapping[str, object] | None) -> None:
@@ -623,6 +738,7 @@ class CameraBox(QGroupBox):
     def _edited(self, name: str) -> None:
         if name == "exposure":
             self._exposure_user_edited = True
+        self.no_answer.discard(name)
         self.rows[name].set_problem("")
         self.show_state()
 
@@ -654,7 +770,18 @@ class CameraBox(QGroupBox):
     def _old_text(self, name: str) -> str:
         if name in self.not_read:
             return "not read"
-        return self._value_text(name, self.baselines.get(name, 0.0))
+        text = self._value_text(name, self.baselines.get(name, 0.0))
+        return f"{text}, it waits for the camera" if name in self.kept_values else text
+
+    def _kept_note(self, name: str) -> str:
+        """The note of a control that the core keeps for the camera, and how to take it back: the
+        core has no command for it, but a new value replaces the one that waits."""
+        before = self.values_before.get(name)
+        value = f"the value from before ({before})" if before else "another value"
+        return (
+            f"Waits for the camera: {self._value_text(name, self.kept_values[name])}. To take it "
+            f"back, enter {value} and push Apply."
+        )
 
     def changes(self) -> list[Change]:
         before = f"Camera {self.camera.upper()}: "
@@ -694,10 +821,12 @@ class CameraBox(QGroupBox):
             self.sent_values.update(controls)
             for name in controls:
                 self.rows[name].set_problem("")
+            self.no_answer -= set(controls)
         self.show_state()
         return True
 
     def discard(self) -> None:
+        self.no_answer.clear()
         for name in self.controls_to_send():
             spin = self.editors[name]
             spin.blockSignals(True)
@@ -722,7 +851,10 @@ class CameraBox(QGroupBox):
             if changed:
                 row.set_change(True, change_note(self._old_text(name), when), blocked=when.blocked)
             else:
-                row.set_change(waits, WAITS_TEXT if waits else "")
+                kept = name in self.kept_values and not waits
+                row.set_change(
+                    waits, WAITS_TEXT if waits else self._kept_note(name) if kept else ""
+                )
             if name == "exposure":
                 log2 = is_log2_s_unit(self._exposure_unit)
                 value = self.editors[name].value()
@@ -825,6 +957,7 @@ class ArmTime(QWidget):
         #: The value of the core, or (without a session) the value for the next session.
         self.present = self._kept()
         self._sent: int | None = None
+        self._no_answer = False
         self.arm_time.setValue(self.present)
         self.arm_time.valueChanged.connect(self._edited)
         self.row = SettingRow(
@@ -884,7 +1017,19 @@ class ArmTime(QWidget):
             self.arm_time.blockSignals(True)
             self.arm_time.setValue(seconds)
             self.arm_time.blockSignals(False)
+        if self._no_answer and not self._edit_open():
+            self._no_answer = False
+            self.row.set_problem("")
         self.show_state()
+
+    def waiting(self) -> int:
+        return int(self._sent is not None)
+
+    def give_up(self) -> None:
+        if self._sent is not None:
+            self._sent, self._no_answer = None, True
+            self.row.set_problem(GIVE_UP_ARM_TIME_TEXT)
+            self.show_state()
 
     def session_ended(self) -> None:
         self._sent = None
@@ -892,6 +1037,7 @@ class ArmTime(QWidget):
         self._set_present(self._kept(), follow=not self._edit_open())
 
     def _edited(self, _value: int) -> None:
+        self._no_answer = False
         self.row.set_problem("")
         self.show_state()
 

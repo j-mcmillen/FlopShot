@@ -222,7 +222,7 @@ Esc is different. Esc always stops the strobe:
 
 The Stop button always operates.
 
-On the pages `Setup` and `Settings`, only R, Esc, M, Ctrl+1, Ctrl+2 and Ctrl+3 operate. In a field of the page `Settings`, only Esc operates. The other keys change a record or the values of the next shots, thus they operate only on the page `Play`. A message tells this.
+On the pages `Setup` and `Settings`, only R, Esc, M, Ctrl+1, Ctrl+2 and Ctrl+3 operate. While a field, a choice, a check box or another control of the page `Settings` has the focus, only Esc operates; a message tells this for R and M. Click beside the field, and the keys operate again. After a selection or a click with the mouse, this is not necessary. The other keys change a record or the values of the next shots, thus they operate only on the page `Play`. A message tells this.
 
 | Key | Function |
 | --- | --- |
@@ -255,13 +255,15 @@ The page `Settings` (Ctrl+3, or the menu "Tools") has the settings in sections: 
 2. Change the values. A changed row is blue. It tells when the change takes effect, and if it stops the strobe or is not possible now.
 3. Push "Apply" at the bottom. It sends the changes of all the sections. "Discard" shows the values in use again.
 
-- If the controller refuses a value, the row shows the reason and the change stays. The controller loses its settings at each restart: use a unit profile to keep them.
-- If you leave the page with changes that are not applied, it asks "Apply", "Discard" or "Stay". R, Ready and Stop never wait for this question.
+- If the controller refuses a value, the row shows the reason and the change stays. If the controller gives no answer, the row tells it: push "Read again" to see the value that the controller has. The controller loses its settings at each restart: use a unit profile to keep them.
+- If you leave the page with changes that are not applied, it asks "Apply", "Discard" or "Stay". After "Apply", it waits for the answers (5 s after the last one or less). If a change is refused, the app does not go on, and the page shows the reason. R, Ready and Stop never wait for this question.
+- The mark beside the tab `Settings` (for example "3 to apply") shows on each page how many changes are not applied.
+- A value for a camera that is not connected waits for the camera. To take it back, enter the value from before and push "Apply".
 - Without a session you can change the values, but most of them cannot be applied. The row tells the reason.
 - Exposure: when the flash settings are known, the core ensures that connected `log2 s` cameras have a manual exposure long enough for the full flash sequence (at least 12 462 us, `exposure >= -6`, for the default 8 flashes). The section "Cameras" shows this minimum and prevents a lower value.
 - Rotation: 0 or 180 degrees for each camera. Use 180 degrees for a camera that is mounted upside down (the 0C45:636D cameras of the owner: set 180 degrees for camera A and camera B one time). "Apply" stores the value for this computer (in `capture.ini`, key `cameras/a/rotation` and `cameras/b/rotation`). It applies when the cameras open at the start of the next session. The camera layer turns each frame, thus the preview, the records and the tee watcher get the turned frames. After a change of the rotation, set the tee zones again: a zone that was set on frames with the other rotation is at the wrong position. The default is 0 degrees; the app does not set 180 degrees by the camera model, because the mounting is a property of the enclosure, not of the camera.
 - Tee watcher: on or off, the watch flashes, and the time that the ball must be still (0.5 s to 3 s, default 1 s). The tee watcher finds the ball in the tee zone, and the controller starts a shot only when the ball is there. It needs firmware 0.5.0 or later. First set the tee zones in the setup preview. "Off" stops the strobe when the present arm uses the tee watcher.
-- First power: the bench arm, only for the first-power procedure of the timing and strobe board. Read [the safety document](../../docs/safety.md) before you use it. A click on its button opens a warning. Only a click on "Yes" arms the strobe. The default answer is "No". No key starts the bench arm: Enter, Space, Esc and Y give "No".
+- First power: the bench arm, only for the first-power procedure of the timing and strobe board. Read [the safety document](../../docs/safety.md) before you use it. A click on its button opens a warning. Only a click on "Yes" arms the strobe. The default answer is "No". No key starts the bench arm, also not with Tab: use the mouse for "Yes".
 
 The menu "Tools" opens these windows:
 

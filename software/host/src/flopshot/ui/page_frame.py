@@ -34,6 +34,7 @@ INFO_TEXT_PX = (13, 16)
 #: The line below the tab of the page on show.
 LINE_PX = 4
 ACTIVE_LINE = "#4f8cf0"
+CHANGES_COLOUR = "#2f62b8"
 NO_SESSION_NAME = "No session"
 #: The start of the session name that also shows at the minimum width.
 NAME_MIN_CHARS = 8
@@ -68,6 +69,13 @@ def _set_px(widget: QWidget, pixels: int, bold: bool) -> None:
     font.setPixelSize(pixels)
     font.setBold(bold)
     widget.setFont(font)
+
+
+def _mark_css(colour: str, ink: str) -> str:
+    return (
+        f"QPushButton {{ background-color: {colour}; color: {ink}; border: none; "
+        "border-radius: 8px; padding: 1px 9px; }"
+    )
 
 
 class TabButton(ElidedButton):
@@ -105,8 +113,8 @@ class TabButton(ElidedButton):
 
 
 class TabBar(QFrame):
-    """``Play`` | ``Setup`` with its mark | ``Settings``; at the right the session, its mode and a
-    menu."""
+    """``Play`` | ``Setup`` with its mark | ``Settings`` with its mark; at the right the session,
+    its mode and a menu."""
 
     page_requested = Signal(int)  # a ``Page``
 
@@ -124,6 +132,12 @@ class TabBar(QFrame):
         self.mark_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.mark_button.clicked.connect(lambda: self.page_requested.emit(int(Page.SETUP)))
         self.mark_button.hide()
+        #: The mark of the page Settings: the number of the changes that are not applied.
+        self.changes_button = ElidedButton("", min_text="")
+        self.changes_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.changes_button.clicked.connect(lambda: self.page_requested.emit(int(Page.SETTINGS)))
+        self.changes_button.setStyleSheet(_mark_css(CHANGES_COLOUR, "#ffffff"))
+        self.changes_button.hide()
         self.name_label = ElidedLabel()
         self.name_label.setMaximumWidth(420)
         self.mode_label = ElidedLabel(min_text="")
@@ -138,6 +152,7 @@ class TabBar(QFrame):
         row.add(self.tabs[Page.SETUP])
         row.add(self.mark_button)
         row.add(self.tabs[Page.SETTINGS])
+        row.add(self.changes_button)
         row.add(QWidget(), priority=9, stretch=1)
         row.add(self.name_label, priority=1)
         row.add(self.mode_label, priority=2)
@@ -165,11 +180,20 @@ class TabBar(QFrame):
         self.mark_button.setToolTip(tooltip)
         self.mark_button.setAccessibleName(f"Setup: {text}")
         ink = style.BACKGROUND if colour in (style.WARNING, style.MISSED) else "#ffffff"
-        self.mark_button.setStyleSheet(
-            f"QPushButton {{ background-color: {colour}; color: {ink}; border: none; "
-            "border-radius: 8px; padding: 1px 9px; }"
-        )
+        self.mark_button.setStyleSheet(_mark_css(colour, ink))
         self.mark_button.setVisible(bool(text))
+
+    def show_changes(self, count: int) -> None:
+        """The mark of the page Settings. The number is the text: the colour does not tell it
+        alone."""
+        text = f"{count} to apply" if count else ""
+        self.changes_button.min_text = text
+        self.changes_button.setText(text)
+        words = "1 change is" if count == 1 else f"{count} changes are"
+        tip = f"{words} not applied on the page Settings. Click to show the page." if count else ""
+        self.changes_button.setToolTip(tip)
+        self.changes_button.setAccessibleName(f"Settings: {text}" if count else "")
+        self.changes_button.setVisible(bool(count))
 
     def show_session(self, name: str, mode: str | None) -> None:
         text = name or NO_SESSION_NAME
@@ -190,12 +214,13 @@ class TabBar(QFrame):
         for tab in self.tabs.values():
             _set_px(tab, min(scaled(TAB_TEXT_PX, width), round(bar * 0.58)), True)
         info = min(scaled(INFO_TEXT_PX, width), round(bar * 0.5))
-        _set_px(self.mark_button, info, True)
+        for mark in (self.mark_button, self.changes_button):
+            _set_px(mark, info, True)
+            mark.setMaximumHeight(round(bar * 0.72))
         _set_px(self.name_label, info, True)
         _set_px(self.mode_label, info, False)
         _set_px(self.session_button, info, True)
         # The size hint of the style is too small for the text and the arrow of the menu.
         self.session_button.setMinimumWidth(self.session_button.sizeHint().width() + info + 4)
         self.setFixedHeight(bar)
-        self.mark_button.setMaximumHeight(round(bar * 0.72))
         self.session_button.setMaximumHeight(bar - 4)

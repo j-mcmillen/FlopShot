@@ -629,6 +629,7 @@ class MainWindow(QMainWindow):
             lambda level, text: self.messages.add(level, "settings", text)
         )
         self.settings_page.question_asked.connect(lambda: self._switch_page(Page.SETTINGS))
+        self.settings_page.counted.connect(self.tab_bar.show_changes)
         self.settings_page.profiles_requested.connect(self.profiles.show_window)
         self.opengolfsim.changed.connect(self.update_setup)
         self.top_bar.reconnect.connect(self.reconnect)
@@ -1480,6 +1481,9 @@ class MainWindow(QMainWindow):
             folder = f" Folder: {event.folder}." if event.folder else ""
             self.session_box.set_folder(str(event.folder or ""))
             self.messages.add("info", "", f"{event.text}{folder} Push R to arm the strobe.")
+            kept = self.settings_page.kept_changes_text()
+            if kept:
+                self.messages.add("warning", "", kept)
             if self.end_after_start:
                 self.end_after_start = False
                 self.end_session()

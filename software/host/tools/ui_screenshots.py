@@ -1576,7 +1576,25 @@ def new_settings_page_scene(stage: Stage) -> None:
         stage.wait(lambda: "Refused" in problem.text(), "the refusal")
         stage.pump(0.3)
         app.grab("16-refused", "The controller refused one of the changes")
+        window.show_page(Page.SETUP)  # nothing else than the question
+        page.question.apply_button.click()
+        stage.wait(lambda: page.question.apply_button.isEnabled(), "the answers")
+        stage.pump(0.3)
+        app.grab("18-not-continued", "Apply in the question, and the controller refused the change")
         page.discard()
+        page.stay()
+
+        show(SectionKey.CAMERAS)
+        box = page.cameras.boxes["b"]
+        app.sim.layers["b"].unplug()
+        stage.wait(lambda: not box.connected, "the lost camera")
+        box.editors["gain"].setValue(box.editors["gain"].value() + 3)
+        page.apply()
+        stage.wait(lambda: "Waits for" in box.rows["gain"].note_label.text(), "the note")
+        stage.pump(0.3)
+        app.grab("19-waits-for-the-camera", "A control that waits for its camera")
+        app.sim.layers["b"].plug()
+        stage.wait(lambda: box.connected, "camera B")
 
         app.arm()
         show(SectionKey.TRIGGER)
