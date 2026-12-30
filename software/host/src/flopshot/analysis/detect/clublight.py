@@ -152,9 +152,16 @@ class SpherePixels:
     brightness: float
 
 
-def edge_pixels(image: np.ndarray, area: np.ndarray) -> EdgePixels:
-    """Part 1. ``area``: the pixels of the lost regions (bool, the shape of the image)."""
-    smooth = cv2.GaussianBlur(image.astype(np.float32), (0, 0), EDGE_SMOOTH_PX)
+def edge_pixels(
+    image: np.ndarray,
+    area: np.ndarray,
+    *,
+    min_gradient: float = EDGE_MIN_GRADIENT,
+    smooth_px: float = EDGE_SMOOTH_PX,
+) -> EdgePixels:
+    """Part 1. ``area``: the pixels of the lost regions (bool, the shape of the image). The dim ball
+    images (``dimball``) have other values of ``min_gradient`` and ``smooth_px``."""
+    smooth = cv2.GaussianBlur(image.astype(np.float32), (0, 0), smooth_px)
     gx = cv2.Scharr(smooth, cv2.CV_32F, 1, 0) / 32.0
     gy = cv2.Scharr(smooth, cv2.CV_32F, 0, 1) / 32.0
     # Not cv2.magnitude: its last bits depend on the place of the arrays in the memory, thus the
@@ -163,7 +170,7 @@ def edge_pixels(image: np.ndarray, area: np.ndarray) -> EdgePixels:
     side = 2 * EDGE_REACH_PX + 1
     near = cv2.dilate(area.astype(np.uint8), np.ones((side, side), np.uint8)) != 0
     near[0, :] = near[-1, :] = near[:, 0] = near[:, -1] = False
-    yy, xx = np.nonzero((size > EDGE_MIN_GRADIENT) & near)
+    yy, xx = np.nonzero((size > min_gradient) & near)
     m = size[yy, xx]
     dx, dy = gx[yy, xx] / m, gy[yy, xx] / m
     before = _bilinear(size, xx - dx, yy - dy)

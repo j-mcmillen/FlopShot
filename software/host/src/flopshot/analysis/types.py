@@ -583,6 +583,11 @@ class FitChecks:
     #: The same distance normalised with its covariance (the fit and the ball at rest), in the
     #: plane perpendicular to the path: a chi-square with 2 degrees of freedom.
     rest_miss_chi2: float | None = None
+    #: Issue #562, only for a record with a stream window: True if the ball at rest is not on the
+    #: fitted path (``rest_miss_max_m`` and ``rest_miss_chi2_max`` of the settings). The path is
+    #: then not the launch, for example after the ball touched the mat, or the ball at rest is a
+    #: different object. ``None``: not examined (trigger mode, or no launch time).
+    path_misses_rest: bool | None = None
     #: The number of flashes of the frame before ``launch_us``. The associate step gives the
     #: number of flashes at rest from the brightness (``BallAtRest.flashes_at_rest``): they must
     #: agree.
@@ -669,8 +674,10 @@ class FitChecks:
     spacing_speed_min_mps: float | None = None
     spacing_speed_max_mps: float | None = None
     #: The independent evidence of the time scale that the examination had, in this sequence:
-    #: ``"rest_count"`` (rule 2, an independent count), ``"microphone"`` (rule 3) and
-    #: ``"radar"`` (rule 4). Empty: no evidence, or not examined.
+    #: ``"flash_lists"`` (stream mode, issue #562: a pair agrees with the flash list of the frame
+    #: of each image; rule 2 then does not use the count), ``"rest_count"`` (rule 2, an
+    #: independent count), ``"microphone"`` (rule 3) and ``"radar"`` (rule 4). Empty: no evidence,
+    #: or not examined.
     spacing_evidence: tuple[str, ...] = ()
     #: True if ``spacing_alternatives`` is more than 0, or if ``radar_contradiction`` of the
     #: selected fit is True (also with ``spacing_alternatives`` 0: the radar and the other rules
