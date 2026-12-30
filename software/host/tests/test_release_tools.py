@@ -15,7 +15,7 @@ from types import ModuleType
 
 import pytest
 
-from flopshot import __version__
+from flopshot import __version__, native
 
 TOOLS = Path(__file__).resolve().parents[1] / "tools"
 CHANGELOG = """# Changelog
@@ -131,7 +131,8 @@ def test_the_text_of_the_release() -> None:
     assert f"[the link]({blob}/software/docs/controller-link.md)" in text
     assert "[web](https://example.com)" in text
     assert "--require-hashes -r flopshot-0.1.0-requirements.txt" in text
-    assert "--no-deps flopshot-0.1.0-py3-none-any.whl" in text
+    assert "--no-deps flopshot-0.1.0-py3-none-win_amd64.whl" in text
+    assert "`flopshot-0.1.0-py3-none-any.whl`" in text
     assert "{" not in text
 
 
@@ -169,6 +170,64 @@ def test_the_commit_of_the_wheel_and_of_the_records(tmp_path: Path) -> None:
             smoke.check_commit(tmp_path, commits, good, True)
 
 
+def test_the_kernels_that_the_installed_app_uses() -> None:
+    assert native.FILE_NAME in smoke.LIBRARY_FILES
+    compiled = f"Python\n{smoke.KERNELS_LINE}compiled library {native.FILE_NAME}, AVX2\n"
+    numpy = f"{smoke.KERNELS_LINE}{native.load(Path('no-library')).text}"
+    smoke.check_kernels(compiled, "compiled")
+    smoke.check_kernels(numpy, "numpy")
+    for text, expected in ((compiled, "numpy"), (numpy, "compiled"), ("Python", "numpy")):
+        with pytest.raises(smoke.SmokeError):
+            smoke.check_kernels(text, expected)
+
+
+#: Runs before the comparison of the kernels: an object in the place of the library. The kernel of
+#: the lens gives the result of NumPy with the change ``CHANGE``.
+FAKE_KERNELS = """
+import numpy as np
+from flopshot import native
+from flopshot.analysis import geometry
+from flopshot.analysis.calibration import CameraModel
+native.load = lambda: native.Status(object(), "a fake library")
+def undistort(dist, xd, yd, iterations):
+    if native._STATE.status.library is None:
+        return None
+    model = CameraModel(1.0, 1.0, 0.0, 0.0, dist, 1, 1)
+    watched, native.undistort = native.undistort, lambda *args: None
+    x, y = geometry.undistort(model, xd, yd)
+    native.undistort = watched
+    CHANGE
+    return x, y
+native.undistort = undistort
+native.shade_pixels = lambda *args: None
+"""
+
+
+@pytest.mark.parametrize(
+    ("change", "error"),
+    [
+        ("y[7] = np.nextafter(y[7], 1.0)", "undistort does not give the bits of NumPy"),
+        ("return None", "uses NumPy and not the compiled kernel undistort"),
+        # The lens is correct: then the light, which has no kernel here, is the fault.
+        ("pass", "uses NumPy and not the compiled kernel shade_pixels"),
+    ],
+)
+def test_the_comparison_of_the_kernels_finds_a_fault(
+    tmp_path: Path, change: str, error: str
+) -> None:
+    """``test_native.py`` has the tests with the library."""
+    code = FAKE_KERNELS.replace("CHANGE", change) + smoke.COMPARE_KERNELS
+    with pytest.raises(smoke.SmokeError, match=error):
+        smoke.run([sys.executable, "-c", code], cwd=tmp_path, env=dict(os.environ), limit_s=120)
+
+
+def test_the_comparison_of_the_kernels_needs_the_library(tmp_path: Path) -> None:
+    env = {**os.environ, native.VARIABLE: "0"}
+    command = [sys.executable, "-c", smoke.COMPARE_KERNELS]
+    with pytest.raises(smoke.SmokeError, match="has no compiled kernels: NumPy"):
+        smoke.run(command, cwd=tmp_path, env=env, limit_s=120)
+
+
 def test_a_missing_wheel_is_an_error(tmp_path: Path) -> None:
     args = argparse.Namespace(wheel=tmp_path / "a.whl", requirements=tmp_path / "r.txt")
     with pytest.raises(smoke.SmokeError):
@@ -198,7 +257,8 @@ def test_the_wheel_has_the_files_that_git_tracks(tmp_path: Path) -> None:
     files = smoke.tracked_files(SOURCE)
     assert "flopshot/__init__.py" in files
     commit = {f"flopshot/{smoke.COMMIT_FILE}"}
-    for good in (files, files | commit):
+    library = {f"flopshot/{smoke.LIBRARY_FILES[0]}"}
+    for good in (files, files | commit, files | commit | library):
         assert smoke.check_files(_wheel(tmp_path / "good.whl", good), SOURCE) == len(files)
     for names in NOT_LOADED:
         gone = {f"flopshot/{name}" for name in names}

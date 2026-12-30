@@ -39,15 +39,20 @@ INSTALL = """\
 [THE SAFETY DOCUMENT]({blob}/docs/safety.md) BEFORE YOU OPERATE THE STROBE.**
 
 1. Install [Python 3.13](https://www.python.org/downloads/) (64-bit).
-2. Download the wheel (`.whl`) and the requirements file from the list "Assets" into one folder.
+2. Download the wheel for Windows (`{name}-py3-none-win_amd64.whl`) and the requirements file from \
+the list "Assets" into one folder.
 3. Open PowerShell in that folder and do these commands:
 
 ```powershell
 py -3.13 -m venv flopshot-app
 .\\flopshot-app\\Scripts\\python -m pip install --require-hashes -r {name}-requirements.txt
-.\\flopshot-app\\Scripts\\python -m pip install --no-deps {name}-py3-none-any.whl
+.\\flopshot-app\\Scripts\\python -m pip install --no-deps {name}-py3-none-win_amd64.whl
 .\\flopshot-app\\Scripts\\flopshot --version
 ```
+
+The wheel for Windows contains the compiled kernels of the analysis. For a computer with a \
+different processor or system, use `{name}-py3-none-any.whl`: it gives the same results, and its \
+analysis uses more processor time.
 
 The requirements file has the exact versions and the hashes of the packages that the tests of \
 this version used. The [README]({blob}/software/host/README.md) tells the same steps with `uv`, \

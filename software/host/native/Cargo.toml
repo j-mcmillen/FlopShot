@@ -1,0 +1,22 @@
+[package]
+name = "flopshot-native"
+version = "1.0.0"
+edition = "2021"
+rust-version = "1.80"
+description = "Kernels of the FlopShot shot analysis, with the bits of the NumPy code"
+publish = false
+
+# No dependency: the build needs no network and Cargo.lock has only this crate.
+[dependencies]
+
+[lib]
+name = "flopshot_native"
+crate-type = ["cdylib", "rlib"]
+
+# A panic must unwind: the edge (src/lib.rs) catches it and returns a status.
+[profile.release]
+opt-level = 3
+codegen-units = 1
+lto = true
+panic = "unwind"
+strip = true
