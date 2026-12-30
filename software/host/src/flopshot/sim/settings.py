@@ -59,6 +59,14 @@ CLUB_AUTO_WAIT = (
     "of a slow swing or the predicted start can come later than mic_wait_ms, and the shot then has "
     "no ball flash."
 )
+#: club_logic.h ``CLUB_CURVE_PASS_MAX_MS``, ``CLUB_CURVE_MPS_MIN`` and ``CLUB_TEXT_CURVE_WAIT``
+#: (protocol 10).
+CLUB_CURVE_PASS_MAX_MS, CLUB_CURVE_MPS_MIN = 140, 8
+CLUB_CURVE_WAIT = (
+    "Warning: mic_wait_ms is less than 140 ms plus impact_offset_mm / 8 plus impact_margin_us. "
+    "With club_auto 2, the impact of a slow swing or the predicted start can come later than "
+    "mic_wait_ms, and the shot then has no ball flash."
+)
 BAD_LENGTH = (
     "The sequence is longer than 500 ms: (count - 1) x period + width must be 500000 us or less."
 )
@@ -450,6 +458,7 @@ CLUB_WARN_NAMES = (
     "club_auto",
     "impact_margin_us",
     "radar_detector",
+    "impact_offset_mm",  # protocol 10
 )
 #: The smallest speed band (settings.h ``RADAR_BAND_MIN_HZ``).
 MIN_BAND_HZ = 200
@@ -542,7 +551,12 @@ def club_applies(settings: Mapping[str, Any]) -> bool:
 def club_wait_warning(settings: Mapping[str, Any]) -> str | None:
     """The warning of ``set`` for the settings ``CLUB_WARN_NAMES`` (``club_wait_warning`` in
     club_logic.c)."""
-    if club_auto_applies(settings):
+    if club_curve_applies(settings):
+        way_us = settings["impact_offset_mm"] * 1000 // CLUB_CURVE_MPS_MIN
+        limit_us = CLUB_CURVE_PASS_MAX_MS * 1000 + way_us + settings["impact_margin_us"]
+        if settings["mic_wait_ms"] * 1000 < limit_us:
+            return CLUB_CURVE_WAIT
+    elif club_auto_applies(settings):
         limit_us = CLUB_AUTO_WAIT_MS * 1000 + settings["impact_margin_us"]
         if settings["mic_wait_ms"] * 1000 < limit_us:
             return CLUB_AUTO_WAIT

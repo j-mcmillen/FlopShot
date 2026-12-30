@@ -64,6 +64,13 @@ def test_a_record_that_is_not_usable_has_a_reason(fields: dict[str, Any], reason
     assert isinstance(shot_times(None), Rejected)
 
 
+def test_an_estimate_after_the_ball_flashes_gives_the_prediction() -> None:
+    """The controller then has no ``impact_pred_us`` (controller link, section 15.3)."""
+    late = record(impact_pred_us=None, settings={"impact_offset_mm": 100})
+    times = shot_times(late)
+    assert isinstance(times, ShotTimes) and times.predicted_us == 1_008_000
+
+
 @pytest.mark.parametrize("sign", [-1, 1])
 def test_a_microphone_edge_far_from_the_prediction_is_not_a_reference(sign: int) -> None:
     near = ShotTimes(1_000_000, 10.0, 1_020_000 + sign * MIC_LIMIT_US, 1_020_000)

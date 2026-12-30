@@ -99,6 +99,11 @@ def shot_times(record: Mapping[str, Any] | None) -> ShotTimes | Rejected:
     if not MIN_MPS <= speed <= MAX_MPS:
         return Rejected(f"the club speed {speed:.1f} m/s is not plausible")
     mic, predicted = _number(record.get("mic_us")), _number(record.get("impact_pred_us"))
+    used = _number((record.get("settings") or {}).get("impact_offset_mm"))
+    if predicted is None and used is not None:
+        # The first estimate came after the start of the ball flashes: the same calculation as in
+        # the controller, with the distance of this shot.
+        predicted = passed + used * 1000 / speed
     return ShotTimes(
         int(passed),
         float(speed),

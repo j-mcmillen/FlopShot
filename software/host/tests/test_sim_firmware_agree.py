@@ -86,6 +86,11 @@ CONSTANTS: dict[str, float] = {
 #: Protocol 9 (issue #286).
 CONSTANTS |= {
     "CLUB_AUTO_WAIT_MS": cfg.CLUB_AUTO_WAIT_MS,
+    # 0.14.0 (issue #546)
+    "CLUB_CURVE_WAIT_US": records.CLUB_CURVE_WAIT_US,
+    "CLUB_CURVE_PASS_MAX_MS": cfg.CLUB_CURVE_PASS_MAX_MS,
+    "CLUB_CURVE_MPS_MIN": cfg.CLUB_CURVE_MPS_MIN,
+    "CLUB_EARLY_HOLDOFF_US": records.CLUB_EARLY_HOLDOFF_US,
     "CLUB_SPEED_WAIT_US": records.CLUB_SPEED_WAIT_US,
     "RADAR_CLUB_RATIO": records.CLUB_RATIO,
 }
@@ -107,6 +112,7 @@ STRING_DEFINES = {
     "CLUB_TEXT_MIC_OFF": records.CLUB_MIC_OFF,
     "CLUB_TEXT_SHORT_WAIT": cfg.CLUB_SHORT_WAIT,
     "CLUB_TEXT_AUTO_WAIT": cfg.CLUB_AUTO_WAIT,
+    "CLUB_TEXT_CURVE_WAIT": cfg.CLUB_CURVE_WAIT,
 }
 #: Texts of the simulator that are complete string literals of the firmware.
 TEXT_LITERALS = [

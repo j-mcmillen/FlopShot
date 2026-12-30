@@ -102,6 +102,12 @@ CLUB_MIC_OFF = (
 #: the detector).
 CLUB_SPEED_WAIT_US = 40_000
 SPEED_KNOWN_US = 31_000
+#: Protocol 10 (``club_auto`` 2). club_logic.h ``CLUB_CURVE_WAIT_US``: the longest wait for the
+#: first estimate of the radar curve, and ``CLUB_EARLY_HOLDOFF_US``: after an early edge, the
+#: microphone listens again after this time. In the simulator, an estimate is known at
+#: ``SPEED_KNOWN_US``.
+CLUB_CURVE_WAIT_US = 100_000
+CLUB_EARLY_HOLDOFF_US = 2000
 #: radar_speed.c ``radar_impact_defaults``: a_ms, b, min_mps, max_mps, min_ms, max_ms.
 IMPACT = (7.0, 676.0, 4.0, 60.0, 30.0, 180.0)
 #: radar_speed.h ``RADAR_CLUB_RATIO``: the speed for the table / the speed of the radar.
@@ -205,7 +211,9 @@ def predicted_us(head: Mapping[str, Any]) -> int | None:
     else:
         return None
     if club_auto_applies(s):  # no predicted start before the end of the wait for the speed
-        at = max(at, min(trigger + SPEED_KNOWN_US, deadline + 1))
+        no_curve = impact is None and club_curve_applies(s)
+        wait = CLUB_CURVE_WAIT_US if no_curve else SPEED_KNOWN_US
+        at = max(at, min(trigger + wait, deadline + 1))
     mic = start_edge_us(head)
     return at if mic is None or mic > at else None
 
@@ -606,6 +614,20 @@ def _auto_values(run: ShotRun) -> _Auto:
     return _Auto(mps, run.trigger_us + impact, row, pass_us)
 
 
+def _early_edges(edges: list[int], limit: int) -> tuple[int, int | None]:
+    """Protocol 10: the number of the edges before ``limit`` that start nothing, and the first edge
+    that can start the ball flashes. The microphone does not listen for a short time after an early
+    edge."""
+    early, listens = 0, None
+    for t in sorted(edges):
+        if listens is not None and t < listens:
+            continue
+        if t >= limit:
+            return early, t
+        early, listens = early + 1, t + CLUB_EARLY_HOLDOFF_US
+    return early, None
+
+
 def _club_plan(
     run: ShotRun, earliest: int
 ) -> tuple[tuple[int, ...], int | None, str | None, _Auto]:
@@ -625,14 +647,17 @@ def _club_plan(
     first = max(run.trigger_us + int(s["club_delay_us"]), earliest)
     auto = _Auto()
     if club_auto_applies(s):
-        known = min(run.trigger_us + SPEED_KNOWN_US, deadline + 1)
+        values = _auto_values(run)
+        no_curve = curve and values.row is None
+        wait = CLUB_CURVE_WAIT_US if no_curve else SPEED_KNOWN_US
+        known = min(run.trigger_us + wait, deadline + 1)
         if edge is not None and edge <= min(known, deadline):
             auto.mic_us = edge
             return (), max(edge, earliest), "mic", auto  # an edge before the speed is known
         earliest = max(earliest, known)
         first = max(first, earliest)
         if known <= deadline:
-            auto = _auto_values(run)
+            auto = values
         if auto.row is not None and auto.impact_us is not None:
             period = auto.row[3]
             first = max(auto.impact_us - count * period, earliest)
@@ -641,8 +666,7 @@ def _club_plan(
                 fit = max(0, min(count, (auto.impact_us - earliest) // period))
                 count, first = fit, auto.impact_us - fit * period
                 limit = auto.impact_us - int(s["mic_early_us"])
-                auto.mic_early = sum(t < limit for t in edges)
-                edge = min((t for t in edges if t >= limit), default=None)
+                auto.mic_early, edge = _early_edges(edges, limit)
             start = auto.impact_us + int(s["impact_margin_us"])  # not for the club flashes
             predicted = start if s["ball_predict_us"] and start <= deadline else None
     auto.mic_us = edge if edge is not None else min(edges, default=None)
