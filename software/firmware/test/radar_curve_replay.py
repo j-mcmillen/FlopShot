@@ -1,6 +1,6 @@
 """Runs the C code of the curve fit (main/radar_curve.c) on session records (issue #546).
 
-    python radar_curve_replay.py --test <session> [...] [--train <session> [...]] [--each]
+    python radar_curve_replay.py --test <session> [...] [--train <session> [...]] [--each] [--shift N]
 
 Without --train: the table of the repository. With --train: a table of these sessions; a session
 that is also under test is not in its own table. Do not compare results on a session that is in
@@ -13,7 +13,7 @@ The columns (ms after the detection): zero: the reference of the pass (radar_cur
 the microphone edge; first: the time of the first estimate; ok: the time of the first estimate
 from which all estimates up to the pass are 5 ms or less from the zero; at L: the first estimate
 that gives the pass L ms or less after the end of the block, and the time that is then left up to
-the zero; fw: the prediction of the impact in the record (club_auto 1).
+the zero; impact: the pass plus the learned offset distance (impact_error()); fw: the prediction of the impact in the record (club_auto 1).
 """
 
 from __future__ import annotations
@@ -50,17 +50,18 @@ def build(folder: Path, header: Path | None) -> Path:
     return program
 
 
-def replay(program: Path, shot, shift: int = 0, flashes: bool = True) -> np.ndarray:
+def replay(program: Path, shot, shift: int = 0) -> np.ndarray:
     """Rows: time, valid, pass, speed, score. shift: blocks later by this number of samples."""
     end = round((shot["det_us"] - shot["first_us"]) * 0.048) + shift
-    flash = [us - shot["first_us"] for us in shot["flash_us"]] if flashes else []
+    flash = [us - shot["first_us"] for us in shot["flash_us"]]
     head = struct.pack("<5If", 0x56435346, len(shot["iq"]), len(flash), end % 240, end // 240 - 1, -1.0)
     data = head + np.array(flash, "<i8").tobytes() + shot["iq"].astype("<i4").tobytes()
     done = subprocess.run([str(program)], input=data, capture_output=True, check=True)
     rows = np.array([line.split() for line in done.stdout.decode().splitlines()], float)
     rows = rows.reshape(-1, 5)
-    ms = shift / 48.0
-    return rows + np.array([ms, 0, ms, 0, 0]) * (rows[:, 1:2] + np.array([1, 0, 0, 0, 0]) * (1 - rows[:, 1:2]))
+    rows[:, 0] += shift / 48.0
+    rows[rows[:, 1] == 1, 2] += shift / 48.0
+    return rows
 
 
 def result(rows, shot):
@@ -89,6 +90,18 @@ def line(name, e):
             f"largest {np.abs(e).max():.1f} ms")
 
 
+def impact_error(res, n):
+    """The error of the predicted impact against the microphone. Impact = pass + distance / speed; the
+    distance is the median of the OTHER shots of the session, as the app learns it."""
+    out = []
+    for k, r in enumerate(res):
+        rest = [(o["mic"] - o[f"p{n}"]) * o[f"v{n}"] for i, o in enumerate(res)
+                if i != k and o["session"] == r["session"]]
+        rest = [d for d in rest if d == d]
+        out.append(r[f"p{n}"] + np.median(rest) / r[f"v{n}"] - r["mic"] if len(rest) > 2 else NONE)
+    return out
+
+
 def report(name, res):
     a = {k: np.array([r[k] for r in res]) for k in res[0]}
     print(f"{name}: {len(res)} shots")
@@ -99,7 +112,7 @@ def report(name, res):
         if m.sum() > 4:
             print(f"      time left up to the zero: smallest {np.nanmin((a['zero'] - a[f't{n}'])):.1f} ms; "
                   f"error against speed: {np.polyfit(a['fw_mps'][m], e[m], 1)[0]:+.2f} ms for each m/s")
-        print(line(f"fit at {n:2d} ms of notice - microphone", a[f"p{n}"] - a["mic"]))
+        print(line(f"impact at {n:2d} ms of notice of the pass - microphone", impact_error(res, n)))
     print(line("last estimate - zero", a["last"] - a["zero"]))
     print(line("firmware 0.13.0 - zero", a["fw"] - a["zero"]))
     print(line("firmware 0.13.0 - microphone", a["fw"] - a["mic"]))
@@ -114,6 +127,7 @@ def main():
     ap.add_argument("--test", nargs="+", type=Path, required=True)
     ap.add_argument("--train", nargs="+", type=Path)
     ap.add_argument("--each", action="store_true")
+    ap.add_argument("--shift", type=int, default=0, help="the blocks and the detection later by N samples of 48 kHz")
     args = ap.parse_args()
     data = {p.resolve(): table.load_session(p) for p in [*args.test, *(args.train or [])]}
     everything = []
@@ -130,7 +144,7 @@ def main():
             res = []
             for shot in data[folder.resolve()]:
                 shot["zero"] = table.find_zero(shot)
-                r = result(replay(program, shot), shot)
+                r = result(replay(program, shot, args.shift), shot) | {"session": n}
                 res.append(r)
                 if args.each:
                     print(shot["name"], " ".join(f"{k} {r[k]:.1f}" for k in
