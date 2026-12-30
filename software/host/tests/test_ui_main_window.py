@@ -30,6 +30,7 @@ from flopshot.ui.fit import ElidedLabel
 from flopshot.ui.history import HISTORY_LENGTH
 from flopshot.ui.keys import Action
 from flopshot.ui.main_window import RECORDS_IN_MEMORY, MainWindow
+from flopshot.ui.page_frame import Page
 from flopshot.ui.shot_panel import pixel_font
 
 pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
@@ -755,28 +756,15 @@ def test_start_with_sets_the_lists_and_saves_the_preferences(rig: UiRig) -> None
 def test_settings_and_preview_open_with_the_proxy(
     rig: UiRig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from flopshot.ui import preview_window, settings_window
+    from flopshot.ui import preview_window
 
-    calls: list[tuple[str, object, object]] = []
-
-    def fake_settings(p: object, x: object, **kwargs: object) -> None:
-        # The main window also gives the controls of the OpenGolfSim tab (issue #61) and of
-        # the Firmware tab (issue #195).
-        assert kwargs == {
-            "opengolfsim": rig.window.opengolfsim,
-            "firmware": rig.window.firmware,
-            "tab": None,
-        }
-        calls.append(("settings", p, x))
-
-    monkeypatch.setattr(settings_window, "open_settings", fake_settings)
-    monkeypatch.setattr(
-        preview_window, "open_preview", lambda p, x: calls.append(("preview", p, x)) or p
-    )
+    calls: list[tuple[object, object]] = []
+    monkeypatch.setattr(preview_window, "open_preview", lambda p, x: calls.append((p, x)) or p)
     rig.start()
     rig.window.settings_action.trigger()
+    assert rig.window.page is Page.SETTINGS and rig.window.settings_page.proxy is rig.proxy
     rig.window.preview_action.trigger()
-    assert calls == [("settings", rig.window, rig.proxy), ("preview", rig.window, rig.proxy)]
+    assert calls == [(rig.window, rig.proxy)]
 
 
 def test_preview_only_while_a_session_runs(rig: UiRig) -> None:

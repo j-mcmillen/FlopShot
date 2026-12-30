@@ -13,13 +13,14 @@ from typing import Any
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+import pytest  # noqa: E402
 from PySide6.QtCore import QSettings  # noqa: E402
 from PySide6.QtGui import QFont, QFontMetrics  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from flopshot.core.app import SessionParams  # noqa: E402
 from flopshot.storage.reference import ReferenceSettings  # noqa: E402
-from flopshot.ui import fake  # noqa: E402
+from flopshot.ui import bench_arm, fake, firmware_panel  # noqa: E402
 from flopshot.ui.bridge import AppProxy  # noqa: E402
 from flopshot.ui.main_window import MainWindow  # noqa: E402
 from flopshot.ui.preferences import Preferences  # noqa: E402
@@ -50,6 +51,17 @@ def font_boxes() -> tuple[bool, dict[str, int], float]:
     em = 14 * app.primaryScreen().logicalDotsPerInchY() / 72
     boxes = len(set(widths.values())) == 1 and min(widths.values()) >= 0.98 * em
     return boxes, widths, em
+
+
+def forbid_confirmation_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A test must not open the real confirmation window of the bench arm or of the firmware update:
+    its event loop would hold the test. A test that wants an answer replaces the function again."""
+
+    def fail(*_args: object) -> bool:
+        pytest.fail("the app opened a confirmation window that this test does not expect")
+
+    monkeypatch.setattr(bench_arm, "run_confirm_box", fail)
+    monkeypatch.setattr(firmware_panel, "run_confirm_box", fail)
 
 
 def process_events(rounds: int = 3) -> None:

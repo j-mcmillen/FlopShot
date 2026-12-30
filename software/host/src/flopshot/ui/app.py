@@ -17,7 +17,7 @@
 - ``--opengolfsim`` (issue #61): the OpenGolfSim output is on from the start
   (``--opengolfsim-host``, ``--opengolfsim-port``), and the start-session window shows
   OpenGolfSim mode (issue #140). Without it the output is off until the
-  user pushes Connect in the OpenGolfSim tab of the settings window.
+  user pushes Connect in the page Settings.
 - With ``--play`` and the OpenGolfSim output on, the app asks before the played shots go
   (issue #425, ``flopshot.ui.opengolfsim_played``).
 
@@ -94,7 +94,7 @@ class AppOptions:
     play_every: float | None = None
     speed: float = 1.0
     #: ``--opengolfsim``: the OpenGolfSim output is on from the start (issue #61). Host and
-    #: port: the options, else the values of the OpenGolfSim tab (default 127.0.0.1:3111).
+    #: port: the options, else the values of the page Settings (default 127.0.0.1:3111).
     opengolfsim: bool = False
     opengolfsim_host: str | None = None
     opengolfsim_port: int | None = None
@@ -117,7 +117,7 @@ class AppOptions:
 def real_cameras(options: AppOptions, rotations: dict[str, int] | None = None) -> dict[str, Any]:
     """The OpenCV cameras in the mode of ``camera_mode`` (default stream, as
     ``flopshot-record``), or none. ``rotations``: the rotation of each camera (0 or 180,
-    the Cameras tab of the settings window; default 0)."""
+    the page Settings; default 0)."""
     if options.no_cameras:
         return {}
     if options.camera_mode not in CAMERA_MODES:
@@ -452,14 +452,14 @@ def ask_before_played_shots(
     window: MainWindow, ask: Callable[[str], bool] | None = None
 ) -> PlayedQuestion:
     """The question before the shots of a played session go to OpenGolfSim (issue #425), for
-    ``--opengolfsim`` and for Connect in the OpenGolfSim tab. ``ask``: for the tests."""
+    ``--opengolfsim`` and for Connect in the page Settings. ``ask``: for the tests."""
     return PlayedQuestion(window.opengolfsim, window.messages.add, ask=ask, parent=window)
 
 
 def start_opengolfsim(window: MainWindow, options: AppOptions) -> None:
     """``--opengolfsim``: the OpenGolfSim output is on from the start of the app (it connects
     when the session starts). Without the option the output is off until the user pushes
-    Connect in the OpenGolfSim tab."""
+    Connect in the page Settings."""
     if not options.opengolfsim:
         return
     window.new_session_mode = "opengolfsim"  # the output needs this mode (design 10.3)

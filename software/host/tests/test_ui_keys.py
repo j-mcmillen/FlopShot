@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QLineEdit, QVBoxLayout
 from ui_rig import UiRig, process_events
 
 from flopshot.core import commands as cmd
-from flopshot.ui import fake, preview_window, settings_window
+from flopshot.ui import fake, preview_window
 from flopshot.ui.keys import DEFAULT_CLUBS, Action, ActionMapper, KeyAction, action_for_key
 from flopshot.ui.main_window import BUTTONS
 
@@ -308,18 +308,16 @@ def test_the_core_has_all_contract_names() -> None:
     assert not hasattr(fake, "install_stand_ins")
 
 
-def test_esc_in_the_settings_window_sends_one_stop_and_keeps_it_open(rig: UiRig) -> None:
+def test_esc_on_the_page_settings_sends_one_stop_and_keeps_the_page(rig: UiRig) -> None:
     app = rig.start()
     rig.window.settings_action.trigger()
     process_events()
-    window = settings_window.find_settings(rig.window)
-    assert window is not None and window.isVisible()
-    app.commands.clear()
-    QTest.keyClick(window, K.Key_Escape)
+    page = rig.window.settings_page
+    assert page.isVisible() and app.commands == []
+    QTest.keyClick(page, K.Key_Escape)
     process_events()
-    assert app.commands == [cmd.Stop()]  # the main window sends no second Stop
-    assert window.isVisible()
-    window.close()
+    assert app.commands == [cmd.Stop()]
+    assert page.isVisible()
 
 
 def test_esc_in_the_preview_stops_and_closes_it(rig: UiRig) -> None:

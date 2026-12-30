@@ -19,8 +19,12 @@ from flopshot.cameras.interface import Frame
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.teewatch.types import BallSpot, TeeView, TeeWatchConfig, TeeZone
-from flopshot.ui import fake, preview_window, settings_window, tee_zone
+from flopshot.ui import fake, preview_window, tee_zone
 from flopshot.ui import tee_settings as tee
+from flopshot.ui.page_frame import Page
+from flopshot.ui.settings_catalog import NO_SESSION_TEXT, SectionKey
+from flopshot.ui.settings_page import SettingsPage
+from flopshot.ui.settings_sections import TeeWatchBox
 
 pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
@@ -317,60 +321,58 @@ def test_clamp_zone_keeps_the_centre_in_the_image() -> None:
     assert tee_zone.clamp_zone(TeeZone(10, 10, 9999), 1280, 800).r == 1280
 
 
-# ---------------------------------------------------------------- settings window
+# ---------------------------------------------------------------- page Settings
 
 
-def tee_box(window: settings_window.SettingsWindow) -> settings_window.TeeWatchBox:
-    return window.session_tab.tee_box
+def tee_box(page: SettingsPage) -> TeeWatchBox:
+    return page.tee_box
 
 
-def open_settings(rig: UiRig) -> settings_window.SettingsWindow:
-    settings_window.open_settings(rig.window, rig.proxy)
-    window = settings_window.find_settings(rig.window)
-    assert window is not None
-    return window
+def open_settings(rig: UiRig) -> SettingsPage:
+    rig.window.open_settings(SectionKey.TEE)
+    assert rig.window.page is Page.SETTINGS
+    return rig.window.settings_page
 
 
 def test_the_settings_start_off_with_the_default_still_time(rig: UiRig) -> None:
     rig.start()
-    window = open_settings(rig)
-    box = tee_box(window)
+    page = open_settings(rig)
+    box = tee_box(page)
     assert not box.enabled.isChecked() and box.lit.isChecked()
     assert box.still.value() == tee.STILL_DEFAULT_S
     assert (box.still.minimum(), box.still.maximum()) == (tee.STILL_MIN_S, tee.STILL_MAX_S)
     assert "setup preview" in box.zones.text()
-    window.close()
 
 
 def test_the_tee_watcher_cannot_be_turned_on_without_a_zone(rig: UiRig) -> None:
     app = rig.start()
-    window = open_settings(rig)
-    box = tee_box(window)
+    page = open_settings(rig)
+    box = tee_box(page)
     box.enabled.setChecked(True)
-    box.apply_button.click()
-    assert tee_commands(app) == [] and "zone" in box.status.text()
-    window.close()
+    assert not page.bar.apply_button.isEnabled()
+    page.apply()
+    assert tee_commands(app) == [] and tee.NO_ZONE_TEXT in box.enabled_row.note_label.text()
+    assert box.enabled.isChecked()  # the change stays
 
 
 def test_the_settings_send_set_tee_watch_with_the_zones(rig: UiRig) -> None:
     zones = {"a": TeeZone(640.0, 400.0, 80.0)}
     app = rig.start()
     assert rig.proxy.command(cmd.SetTeeWatch(True, TeeWatchConfig(zones=zones)))
-    window = open_settings(rig)
-    box = tee_box(window)
+    page = open_settings(rig)
+    box = tee_box(page)
     assert box.enabled.isChecked() and "640" in box.zones.text()
     box.lit.setChecked(False)
     box.still.setValue(2.5)
-    box.apply_button.click()
+    page.apply()
     sent = tee_commands(app)[-1]
     assert sent.enabled and sent.config.zones == zones
     assert not sent.config.lit and sent.config.still_s == 2.5
     assert box.status.text() == "Sent: tee watcher on."
     box.enabled.setChecked(False)
-    box.apply_button.click()
+    page.apply()
     assert not tee_commands(app)[-1].enabled
     assert tee_commands(app)[-1].config.zones == zones  # the zones stay for later
-    window.close()
 
 
 def test_a_change_while_armed_applies_at_the_next_arm(rig: UiRig) -> None:
@@ -379,51 +381,48 @@ def test_a_change_while_armed_applies_at_the_next_arm(rig: UiRig) -> None:
     app = rig.start()
     now = rig.clock.value
     rig.emit(out.ArmState(now, True, "armed", "armed", arm_end_ns=now + 100 * S))
-    window = open_settings(rig)
-    box = tee_box(window)
+    page = open_settings(rig)
+    box = tee_box(page)
     assert not box.enabled.isChecked()  # remembered settings are not sent: off
     assert "earlier session" in box.zones.text()
     # The zones of this session (the preview saved them, the user turned the watcher off).
     assert rig.proxy.command(cmd.SetTeeWatch(False, TeeWatchConfig(zones=zones)))
     box.enabled.setChecked(True)
-    box.apply_button.click()
+    page.apply()
     assert tee_commands(app)[-1] == cmd.SetTeeWatch(True, TeeWatchConfig(zones=zones))
     assert tee.NEXT_ARM_TEXT in box.status.text()
-    window.close()
 
 
 def test_the_settings_show_the_tee_state_of_the_core(rig: UiRig) -> None:
     rig.start()
     reason = "The controller firmware is older than 0.5.0"
     rig.emit(fake.tee_event(enabled=False, reason=reason))
-    window = open_settings(rig)  # starts from the last TeeEvent
-    assert reason in tee_box(window).state.text()
+    page = open_settings(rig)  # starts from the last TeeEvent
+    assert reason in tee_box(page).state_label.text()
     rig.emit(fake.tee_event("no_ball"))
-    assert tee_box(window).state.text() == "Tee watcher of the session: on."
+    assert tee_box(page).state_label.text() == "Tee watcher of the session: on."
     rig.emit(fake.tee_event("dark", flash_ok=False, reason="Watch flash not seen"))
-    text = tee_box(window).state.text()
+    text = tee_box(page).state_label.text()
     assert text == "Tee watcher of the session: problem. Watch flash not seen"
-    window.close()
 
 
 def test_the_settings_follow_the_zones_that_the_preview_saves(
     rig: UiRig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     rig.start()
-    settings = open_settings(rig)
+    page = open_settings(rig)
     preview = open_preview(rig, monkeypatch)
     preview.zone_rows["a"].spins["r"].setValue(70.0)
     preview.save_zones_button.click()
-    assert tee_box(settings).enabled.isChecked()
-    assert "radius 70 px" in tee_box(settings).zones.text()
+    assert tee_box(page).enabled.isChecked()
+    assert "radius 70 px" in tee_box(page).zones.text()
     preview.close()
-    settings.close()
 
 
 def test_without_a_session_the_settings_say_not_sent(rig: UiRig) -> None:
-    window = open_settings(rig)
-    box = tee_box(window)
-    box.enabled.setChecked(False)
-    box.apply_button.click()
-    assert box.status.text() == settings_window.NOT_SENT_TEXT
-    window.close()
+    page = open_settings(rig)
+    box = tee_box(page)
+    box.still.setValue(2.0)
+    page.apply()
+    assert NO_SESSION_TEXT in box.still_row.note_label.text()
+    assert box.still.value() == 2.0 and len(page.changes()) == 1

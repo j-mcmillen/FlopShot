@@ -1,7 +1,7 @@
 """The path from Esc and the Stop button to ``Stop()`` (design section 11; issue #365).
 
 This is the safety path of the user interface. The main window, the shot browser and the
-settings window use these functions, so that the rules are the same in each window:
+page Settings use these functions, so that the rules are the same in each window:
 
 - ``send_stop`` sends only ``Stop()`` (never an activity before it) and never raises. Each
   result that is not true means that Stop was not sent (no session). An error of the proxy is
