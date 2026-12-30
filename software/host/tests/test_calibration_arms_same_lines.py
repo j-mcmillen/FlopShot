@@ -1,13 +1,11 @@
 """Issue #614: without ``ArmForCalibration``, the app sends the same commands as before it.
 
-``data/lines_before_issue_614.json`` has the commands of each flow below from the code before the
-command (commit 7165e9d7, the merge of pull request 610). A later change that changes them with
-intention makes the file again: ``FLOPSHOT_WRITE_LINES=1 pytest`` with this file."""
+``BEFORE`` has the commands of each flow below, from this file with the code before the command
+(commit 7165e9d7, the merge of pull request 610). A later change that changes them with intention
+changes ``BEFORE``: the message of the failed test has the new lines."""
 
 from __future__ import annotations
 
-import json
-import os
 from collections.abc import Callable
 from itertools import groupby
 from pathlib import Path
@@ -19,8 +17,6 @@ from test_tee_start_lost_stop import _session
 from test_watch_light import LightRig
 
 from flopshot.core import commands as cmd
-
-LINES = Path(__file__).parent / "data" / "lines_before_issue_614.json"
 
 
 def _with_tee_zones(tmp_path: Path, images: list[Images]) -> list[str]:
@@ -83,6 +79,161 @@ def _pause_of_the_pictures(tmp_path: Path, images: list[Images]) -> list[str]:
     return t.sent()
 
 
+#: "<number> x <command>", in their sequence.
+BEFORE: dict[str, list[str]] = {
+    "calibration_windows": [
+        "1 x get",
+        "1 x stop",
+        "1 x get",
+        "1 x set camera_sync delay",
+        "1 x set watch_flash_div 2",
+        "1 x set watch_hz 19",
+        "1 x set watch_flash_width_us 40",
+        "1 x set ball_gate 1",
+        "1 x set ball_hold_s 120",
+        "1 x get",
+        "1 x set watch_hz 0",
+        "1 x set watch_flash_div 2",
+        "1 x set watch_hz 19",
+        "1 x set watch_flash_width_us 40",
+        "1 x set ball_gate 1",
+        "1 x set ball_hold_s 120",
+        "1 x ready 300",
+        "1 x get",
+        "1 x set cal_flash_count 4",
+        "1 x set cal_flash_period_us 450",
+        "4 x calframes 1",
+        "1 x stop",
+        "1 x get",
+        "1 x set cal_flash_count 8",
+        "1 x set cal_flash_period_us 1500",
+        "1 x get",
+        "1 x set watch_hz 0",
+        "1 x set watch_flash_div 2",
+        "1 x set watch_hz 19",
+        "1 x set watch_flash_width_us 40",
+        "1 x set ball_gate 1",
+        "1 x set ball_hold_s 120",
+        "1 x ready 300",
+        "1 x get",
+        "1 x set cal_flash_count 4",
+        "1 x set cal_flash_period_us 450",
+        "2 x calframes 1",
+        "1 x get",
+        "1 x set cal_flash_count 8",
+        "1 x set cal_flash_period_us 1500",
+        "1 x calframes 8",
+        "1 x stop",
+    ],
+    "focus_step": [
+        "1 x get",
+        "1 x stop",
+        "1 x get",
+        "1 x ready 300",
+        "1 x stop",
+        "1 x get",
+        "1 x set watch_flash_div 2",
+        "1 x set watch_hz 19",
+        "1 x set watch_flash_width_us 12",
+        "1 x set ball_gate 1",
+        "1 x set ball_hold_s 120",
+        "1 x ready 300",
+        "1 x stop",
+        "1 x get",
+        "1 x set ball_gate 0",
+        "1 x set watch_hz 0",
+        "1 x set watch_flash_div 0",
+        "1 x ready 300",
+    ],
+    "no_tee_watcher": [
+        "1 x get",
+        "1 x stop",
+        "1 x get",
+        "2 x ready 300",
+        "1 x trig",
+        "1 x stop",
+        "1 x ready bench 10",
+        "1 x stop",
+        "1 x get",
+        "1 x ready 300",
+    ],
+    "pause_of_the_pictures": [
+        "1 x get",
+        "1 x stop",
+        "1 x get",
+        "1 x set camera_sync delay",
+        "1 x set watch_flash_div 2",
+        "1 x set watch_hz 19",
+        "1 x set watch_flash_width_us 40",
+        "1 x set ball_gate 1",
+        "1 x set ball_hold_s 120",
+        "1 x get",
+        "1 x set watch_hz 0",
+        "1 x set watch_flash_div 2",
+        "1 x set watch_hz 19",
+        "1 x set watch_flash_width_us 40",
+        "1 x set ball_gate 1",
+        "1 x set ball_hold_s 120",
+        "1 x ready 300",
+        "1 x get",
+        "1 x set cal_flash_count 4",
+        "1 x set cal_flash_period_us 450",
+        "2 x calframes 1",
+        "1 x get",
+        "1 x set cal_flash_count 8",
+        "1 x set cal_flash_period_us 1500",
+    ],
+    "setup_preview": [
+        "1 x get",
+        "1 x stop",
+        "1 x get",
+        "1 x ready 300",
+        "1 x stop",
+        "1 x get",
+        "1 x set watch_flash_div 2",
+        "1 x set watch_hz 19",
+        "1 x set watch_flash_width_us 12",
+        "1 x set ball_gate 1",
+        "1 x set ball_hold_s 120",
+        "1 x ready 300",
+        "1 x stop",
+        "1 x get",
+        "1 x set ball_gate 0",
+        "1 x set watch_hz 0",
+        "1 x set watch_flash_div 0",
+        "1 x ready 300",
+    ],
+    "with_tee_zones": [
+        "1 x get",
+        "1 x stop",
+        "1 x get",
+        "1 x set watch_flash_div 2",
+        "1 x set watch_hz 19",
+        "1 x set watch_flash_width_us 12",
+        "1 x set ball_gate 1",
+        "1 x set ball_hold_s 120",
+        "1 x get",
+        "1 x set watch_hz 0",
+        "1 x set watch_flash_div 2",
+        "1 x set watch_hz 19",
+        "1 x set watch_flash_width_us 12",
+        "1 x set ball_gate 1",
+        "1 x set ball_hold_s 120",
+        "1 x ready 300",
+        "6 x ball present",
+        "1 x stop",
+        "1 x get",
+        "1 x set watch_hz 0",
+        "1 x set watch_flash_div 2",
+        "1 x set watch_hz 19",
+        "1 x set watch_flash_width_us 12",
+        "1 x set ball_gate 1",
+        "1 x set ball_hold_s 120",
+        "1 x ready 300",
+        "1 x ball present",
+    ],
+}
+
 FLOWS: list[Callable[[Path, list[Images]], list[str]]] = [
     _with_tee_zones,
     _no_tee_watcher,
@@ -100,10 +251,4 @@ def test_the_commands_are_those_of_before(
     flow: Callable[[Path, list[Images]], list[str]],
 ) -> None:
     lines = [f"{len(list(same))} x {c}" for c, same in groupby(flow(tmp_path, pictures))]
-    name = flow.__name__.strip("_")
-    known = json.loads(LINES.read_text(encoding="utf-8")) if LINES.exists() else {}
-    if os.environ.get("FLOPSHOT_WRITE_LINES"):
-        text = json.dumps({**known, name: lines}, indent=1, sort_keys=True)
-        LINES.write_text(text + "\n", encoding="utf-8")
-        return
-    assert lines == known[name]
+    assert lines == BEFORE[flow.__name__.strip("_")]
