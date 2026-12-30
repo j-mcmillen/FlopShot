@@ -32,6 +32,7 @@ Rules:
 - The calibration window takes the pictures for the camera calibration with the flashes of the strobe, and calculates. A large display tells when to hold the board still and when to move it. A continuous infrared lamp is not necessary. An optional step before it helps to set the focus of the lenses. This needs firmware 0.8.0 and the stream mode (#528).
 - `events.jsonl` has a line `trigger_blocked` when the controller blocked a trigger because the ball gate was closed, with the reason (for example no ball on the tee) (#559).
 - The main window has a tee panel. A drawing shows the tee zone, the ball and the direction to move it, beside the state of the tee watcher in large letters. The state of the tee is no longer in the top bar. When the closed ball gate blocks a trigger, the window tells "Hit heard, but no shot recorded" with the reason, the history has a row for it, and a button records a missed shot (as the key M). A problem of the tee watcher shows as NOT READY until the next arm (#588).
+- The main window has the pages Play and Setup (Ctrl+1 and Ctrl+2). The page Setup shows each step before the first hit, its state and a button for it, and the session counts. The window "Start a session" is short, with the other values below "More...", and it keeps the mode. After the end of a session, "New session with the same values" starts the next one (#593).
 
 ### Changed
 

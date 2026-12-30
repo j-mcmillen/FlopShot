@@ -627,7 +627,26 @@ The main window must be easy to read from the mat. The hit state and the numbers
 
 The main window fits a screen of 1366 x 768 pixels. The app opens it maximised.
 
-The top bar is the first row of the window (issue #554, `flopshot.ui.top_bar`). It has three parts, from left to right: the hit state, the marks of the connections, and the safety block. Ready and Stop are in the safety block. The other buttons (M, F, B, Ctrl+Z) are in the button bar at the bottom.
+**The page frame** (issue #593, `flopshot.ui.page_frame`). The window has the two pages `Play` and `Setup`. From top to bottom, the window has these parts:
+
+| Part | On each page the same? |
+| --- | --- |
+| The menu bar | Yes |
+| The top bar: the hit state, the connections and the safety block | Yes. It is outside the pages: the arm state, Ready and Stop show on each page and in each state of the window (owner decision D8). |
+| The tab bar | Yes |
+| The warning of the live calibration | Yes |
+| The page | `Play` is the screen for the hits. `Setup` has the steps before the first hit. |
+| The message area | Yes |
+
+- The tab bar is 40 pixels high in a window of 1920 x 1080 pixels, 30 pixels in a window that is lower than 960 pixels, and 26 pixels in a window that is lower than 850 pixels. Thus the numbers of the shot data keep their size.
+- At the left, the tab bar has the tabs `Play` and `Setup`, and beside them the mark of the setup (refer to "The page Setup"). A click on the mark shows the page `Setup`.
+- At the right, it has the session name, the mode ("Capture mode" or "OpenGolfSim mode", section 10.3) and the button `Session`. The button has a menu: "Start a session...", "End the session", "New session with the same values" and "Mode". The menu "Session" of the menu bar has the same entries.
+- A click on a tab and the keys Ctrl+1 and Ctrl+2 change the page. A change of the page is not a user activity, and it sends no command to the core.
+- The tabs and the buttons of the tab bar take no keyboard focus.
+- The app starts with the page `Play`. It never changes the page by itself: only a user action does this. Section 11 gives the keys that operate on each page.
+- When the page `Setup` shows, the reference panel does not open automatically. It opens when the user goes back to the page `Play`.
+
+The top bar is the first row of the window (issue #554, `flopshot.ui.top_bar`). It has three parts, from left to right: the hit state, the marks of the connections, and the safety block. Ready and Stop are in the safety block. The other buttons (M, F, B, Ctrl+Z) are in the button bar at the bottom of the page `Play`.
 
 **The hit state.** One large word tells if a hit is recorded now. Below the word, one or two short sentences give the next action. A second, smaller line can give more. Each state has its own word, its own symbol and its own colour: the state does not rely on the colour. The function `flopshot.ui.hit_state.hit_state` calculates the state from the last events of the core. It is a pure function, without a window. The first row of this table that is true gives the state:
 
@@ -638,9 +657,9 @@ The top bar is the first row of the window (issue #554, `flopshot.ui.top_bar`). 
 | `SHOT #0042` | Blue | A shot started, and its record or its analysis is not complete. Also during a missed-shot transfer. | "Receiving the data..." or "Calculating the shot data...". |
 | `RESULT #0042`, `MISSED` | Blue-green with values, red without values, orange for a missed shot | The last shot is complete. This state stays for 8 s, or until a ball comes to the tee. A problem of the tee watcher comes before it. | The ball speed, the VLA and the HLA, or "NO RESULT:" with the reason and what to do. The words "estimated" and "low confidence" show at each value that has these marks, or one time at the start when all the values have the same marks. A measured value has no word. |
 | `NOT READY`, "Hit heard, but no shot recorded: ..." | Orange | The closed ball gate blocked a trigger in the last 15 s (`TriggerBlocked`, owner decision D12). The rules are below. | The reason, for example "there was no ball on the tee", and the next action, for example "Put a ball on the tee and wait for TEE READY." The button "M  Record it as a missed shot", for 8 s after the time of the event. |
-| `NOT CALIBRATED` | Amber | The strobe is not armed (and cannot be), and the camera calibration or the session calibration is missing, failed or cannot be used, or the unit moved. | What is missing. The button "Calibration...". "Push R to hit without it." only when the app can arm. When the app waits for the second camera before it uses the camera calibration, the text tells this and there is no button. |
+| `NOT CALIBRATED` | Amber | The strobe is not armed (and cannot be), and the camera calibration or the session calibration is missing, failed or cannot be used, or the unit moved. | What is missing. The button "Setup: calibration". "Push R to hit without it." only when the app can arm. When the app waits for the second camera before it uses the camera calibration, the text tells this and there is no button. |
 | `NOT READY` | Orange | A different condition is missing. | The first missing condition of the list below. |
-| `TEE NOT WATCHED` | Violet | A confirmed normal arm, but the tee watcher is off or has no tee zone. | "A trigger starts a shot. The app does not know if a ball is on the tee." The button "Setup preview...". |
+| `TEE NOT WATCHED` | Violet | A confirmed normal arm, but the tee watcher is off or has no tee zone. | "A trigger starts a shot. The app does not know if a ball is on the tee." The button "Setup: tee zones". |
 | `NO TEE IMAGE` | Violet | A confirmed normal arm that has time, and the core knows that the ball gate is open, but the tee status is "stale". A hit is recorded, but the app does not see the tee. The rules of the tee indicator below tell when this can occur. | "The ball gate is open: a trigger starts a shot." |
 | `TEE READY` | Green | A confirmed normal arm that has time, and the tee indicator shows `TEE READY` (the ball gate is open and the tee status is not "stale"). With watch frames, this is the status of the moment when the gate opened: see the rules of the tee indicator below. The core also knows the state of the gate (`TeeEvent.gate_known`). | "Hit the ball." |
 
@@ -668,7 +687,7 @@ Rules of the hit state (safety):
 - It never tells that the strobe is not armed. Only the arm state in the safety block tells this.
 - When the arm state is in doubt, the hit state is `NOT READY` (or a state above it), never `TEE READY`.
 - `TEE READY` never shows with a ball gate that the core does not know, or with a start failure that stops the shots. This is stricter than the tee indicator, which shows the last gate value. The `radar` alone is such a failure (owner decision of 29 December 2026): the microphone still starts a shot, but each such shot fails the required check `radar_data`. When the `mic` failed too, the text tells the two. The `mic` alone or the `dump` alone does not stop the shots. Then only the mark of the controller is red.
-- A click on the hit state does nothing. Its button opens a window and sends nothing, with one exception: "M  Record it as a missed shot" does the same as the key M (the command `MissedShot` and the user activity). No button of the hit state arms, stops or triggers. The buttons do not take the keyboard focus.
+- A click on the hit state does nothing. The button "Start a session..." opens the start-session window. The buttons "Setup: calibration" and "Setup: tee zones" show the page `Setup` and mark the step with a blue frame until the user goes back to the page `Play`. They do not open the calibration window or the setup preview: the row tells what is missing, and the setup preview stops the strobe, thus only its own button opens it. "Setup: calibration" marks the step "Camera calibration" when that step is to do or has a problem, and the step "Session calibration" in all other cases. These buttons send nothing. There is one exception: "M  Record it as a missed shot" does the same as the key M (the command `MissedShot` and the user activity). No button of the hit state arms, stops or triggers. The buttons do not take the keyboard focus.
 - When the user hits without a calibration, the second line gives a mark, for example "Not calibrated: no horizontal launch angle". When the session calibration was made with another camera calibration, the mark is the text of `LiveCalibrationStatus`, also while the strobe is not armed.
 - The hit state for a problem of the tee watcher does not tell that the strobe is stopped as a fact of now: the text of the core tells what the app did. The safety block tells the arm state.
 - `SHOT` stays for a maximum of 30 s without an event of the shot. A lost analysis thus does not hide the next states.
@@ -766,7 +785,44 @@ Rules of the tee indicator (safety):
 - `NO TEE IMAGE` with an open gate can occur in a raw stream (stream mode without watch flashes), because its frames continue while the gate is open. With watch frames, it can occur only if the ok acknowledgement of `ball present` did not come, or if the status was already "stale" when the acknowledgement came.
 - The indicator does not arm and does not stop the strobe. It only shows the state.
 
-The session row gives the counts for critical path stage 3. An attempt is a shot record with the trigger "radar" or "mic" and no false-trigger report, or a missed-shot record. Manual-trigger records and records with a false-trigger report are not attempts.
+**The page Setup** (issue #593, `flopshot.ui.setup_steps` and `flopshot.ui.setup_page`). At the left, the page has the list of the steps and the box "Session". At the right, it has the part "What the cameras see now". A window that is narrower than 900 pixels shows only the left part.
+
+Each step has one row: the number, a symbol with a word, the title, a text and one button. The state is thus never only a colour. The states are "done" (green), "to do" (orange), "problem" (red), "optional" (grey) and "not known" (grey). The function `setup_steps` calculates the rows from the last events of the core. It is a pure function, without a window. A step tells "done" only when a value of this session shows it. Without a session, or before the first event, a step tells "not known".
+
+| Step | Source of the state | States and texts | Button |
+| --- | --- | --- | --- |
+| 1 Connection (necessary) | `LinkStatus`, `CameraStatus` | Done: the port, the firmware and the mode of each camera. Problem: the controller or a camera is disconnected, or a part of the controller did not start. Not known: no session, or the app waits for the connection. | "Details..." (settings window, tab Controller), "Connect the controller again" or "Connect camera A again" (the command of the menu "Connection"), or "Start a session..." |
+| 2 Camera pictures | The settings of the open cameras and the stored rotations | Always optional: the rotation and the exposure of each camera, or "The exposure is not known." A rotation that applies from the next session shows too. | "Adjust..." (settings window, tab Cameras) |
+| 3 Focus of the lenses | None: the app cannot know if the focus is good | Always optional: "Do this after a change of a lens." | "Focus..." (calibration window, tab Camera calibration) |
+| 4 Camera calibration (necessary) | `CalibrationStatus`, `LiveCalibrationStatus` | Done: the calibration and "final" or "provisional". To do: there is none. Problem: it cannot be used, with the reason. Not known: the app waits for the second camera. | "Calibrate..." or "Calibrate again..." (calibration window, tab Camera calibration) |
+| 5 Tee zones (necessary) | `TeeEvent.config`, `saved_config`, `kept` | Done: the cameras with a zone. "Done, check it": the zones come from the last session (owner decision D7): "Kept from the last session: check the circle in the pictures." To do: no zone. Problem: the app does not use a saved zone, with the reason. | "Set the zones..." or "Change..." (setup preview) |
+| 6 Tee watcher (necessary) | `TeeEvent.enabled`, `config_enabled`, `flash_ok`, `reason` | Done: on, with or without watch flashes, and the still time. To do: off, or on without a zone. Problem: it cannot operate, or the watch flash was not seen. A change while the strobe is armed adds the text that it applies from the next arm. | "Switch on" or "Switch off": the same path and the same command as the switch "Tee watcher on" in the settings window |
+| 7 Session calibration (necessary) | `CalibrationStatus`, `LiveCalibrationStatus` | Done: "Cal ok" or "Cal warn" and the distance. To do: none in this session, the analysis does not use it, or the fixture is still on the mat. Problem: it failed, or the unit moved. | "Calibrate..." or "Calibrate again..." (calibration window, tab Session calibration) |
+| 8 OpenGolfSim | The state of the output (section 10.2) | Optional: not connected, or the session is in capture mode. Done: connected. Problem: the connection was lost. | "Connect" or "Disconnect": the same path as the buttons of the tab OpenGolfSim |
+
+With the pictures of a synthetic session, the steps 4 and 7 are done: no calibration is necessary.
+
+Below the steps, a line tells the next action: "When all necessary steps are done: push R, put a ball on the tee, wait for TEE READY."
+
+**The mark of the setup** in the tab bar counts only the necessary steps (1, 4, 5, 6 and 7). Without one of them, a hit gives no record, or it gives no shot data with all its values. The other steps never count. The tooltip gives the steps that are not done.
+
+| Mark | Colour | When |
+| --- | --- | --- |
+| "1 problem", "1 problem, 2 to do" | Red | One necessary step or more has a problem. |
+| "2 to do" | Orange | One necessary step or more is to do. |
+| "1 not known" | Grey | No step is to do, but the app does not know the state of one step or more. |
+| "(check mark) all steps done" | Green | Each necessary step is done. The text does not start with "ready": the source scan of the app refuses a text that starts with the word of the arm command. The hit state, not this mark, tells if a hit is recorded. |
+| "no session", "wait" | Grey | No session, or the session starts or ends. |
+
+**What the cameras see now** (`flopshot.ui.setup_pictures`). This part shows the pictures that the app has without a command. It never opens the setup preview, because `SetPreview` stops the strobe and blocks the arm. It reads the newest frame of each camera while the page shows, and it draws the tee zone and the ball of the last tee status on it.
+
+- In stream mode, the cameras see the tee only during a flash. A picture with light stays for 3 s. Thus the part shows pictures while the strobe is armed and the tee watcher operates with watch flashes. In other cases the text is "No light: ...", or the pictures of the light in the room.
+- In trigger mode, the tee watcher and the shot use each frame, thus the page gets no pictures. It shows a drawing of the tee zone, and the text tells this: "Drawing, no picture: ...".
+- Without a session, or with a camera that is not connected, the text tells this. An old picture never shows as a picture of now.
+
+**The page Setup and the safety.** The page never arms, extends, stops or triggers. It sends no command when it opens. Only these buttons send a command: "Connect ... again", "Switch on", "Switch off", "Connect" and "Disconnect". The other buttons open a window. The buttons take no keyboard focus.
+
+**The box "Session"** of the page `Setup` (`flopshot.ui.session_box`, owner decision D4) has the session name, the mode, the arm time, the folder and the counts for critical path stage 3. The page `Play` does not show the counts. Without a session, the box shows the arm time of the last session. An attempt is a shot record with the trigger "radar" or "mic" and no false-trigger report, or a missed-shot record. Manual-trigger records and records with a false-trigger report are not attempts.
 
 | Count | Meaning |
 | --- | --- |
@@ -775,9 +831,9 @@ The session row gives the counts for critical path stage 3. An attempt is a shot
 | False triggers | The records with a false-trigger report. |
 | Attempts, missed | All the attempts of the session, and the missed-shot records. |
 
-The session row also gives the reason why the app cannot arm ("Cannot arm: ..."), but only when the hit state does not show all of this reason. A new session starts with an empty window: the counts, the history, the shot data, the reference data, the images, the checks and the radar data of the last session do not stay. A session that the app continues starts with the counts and with the last 10 records (in the history) of its earlier part (section 10.2). The start-session window offers to continue a session only when the app runs with a controller (`--port` or `--tcp`). With `--sim` or `--play` there is no offer, and the app does not examine the data root: simulated shots must not go into a session of real shots, and a played session is always a new session.
+The box "Session" also gives the reason why the app cannot arm ("Cannot arm: ..."), but only when the hit state does not show all of this reason. A new session starts with an empty window: the counts, the history, the shot data, the reference data, the images, the checks and the radar data of the last session do not stay. A session that the app continues starts with the counts and with the last 10 records (in the history) of its earlier part (section 10.2). The start-session window offers to continue a session only when the app runs with a controller (`--port` or `--tcp`). With `--sim` or `--play` there is no offer, and the app does not examine the data root: simulated shots must not go into a session of real shots, and a played session is always a new session.
 
-After the session name, the session row gives the mode of the session: "Capture" or "OpenGolfSim" (section 10.3). The tooltip gives the full name. In capture mode it also gives the count of the reference data, for example "reference 12 of 41": the records with reference data (values or "no reading") of all the complete records of the session. For a session that the app continues (section 10.2), this count includes the records of its earlier part.
+After the session name, the box gives the mode of the session (section 10.3). In capture mode it also gives the count of the reference data, for example "reference 12 of 41": the records with reference data (values or "no reading") of all the complete records of the session. For a session that the app continues (section 10.2), this count includes the records of its earlier part.
 
     +----------------------------------------------------------------------------+
     | (v) TEE READY               | Controller OK Cal ok | ARMED 287 s [R Ready] |
@@ -785,9 +841,7 @@ After the session name, the session row gives the mode of the session: "Capture"
     |                             | Camera B OK          | auto 41 min            |
     |                             | 80 GB         OGS OK |            [Esc Stop]  |
     +----------------------------------------------------------------------------+
-    | Session: driver-tests  Capture  reference 12 of 41                         |
-    |   ball images in a row 37 / 100   first-trigger complete 38 of 40          |
-    |   false triggers 2   attempts 41  missed 1                                 |
+    | [ Play ] [ Setup ] (v) all steps done     driver-tests  Capture  [Session] |
     +--------------------------------------------+-------------------------------+
     | Shot #0042  14:31:05  radar trigger        | +-----------+ +-------------+ |
     |   Club 7i  Ball normal  Player Jordan      | | Camera A  | | Camera B    | |
@@ -818,20 +872,20 @@ After the session name, the session row gives the mode of the session: "Capture"
     | The last message, and the list of the messages                             |
     +----------------------------------------------------------------------------+
 
-**The layout** (issue #576, `flopshot.ui.play_screen`). Below the session row the window has two columns. The left column has 58 % of the width: the header of the record, the shot data panel and the history table. The right column has the images of the cameras, a row with the tee panel and the box "Capture checks" (each with half of the width), and the radar plot. The rows below the columns use the full width: the warning of the live calibration, the labels, the reference panel, the buttons and the messages. The minimum size of a part does not go with the state of the app or with the texts.
+**The layout** (issue #576, `flopshot.ui.play_screen`). The page `Play` has two columns. The left column has 58 % of the width: the header of the record, the shot data panel and the history table. The right column has the images of the cameras, a row with the tee panel and the box "Capture checks" (each with half of the width), and the radar plot. The rows below the columns use the full width: the labels, the reference panel and the buttons. The warning of the live calibration (above the page) and the messages (below the page) are not a part of the page. The minimum size of a part does not go with the state of the app or with the texts.
 
 **The sizes of the letters in the left column** come from the width of the window (from 1366 to 1920 pixels) and from the height of the column. The app takes the largest sizes with which the header, the panel and the history table fit (the table with 3 rows for the smallest sizes to 6 rows for the largest sizes). The sizes are never larger than the width of the window permits. All the texts of the column get smaller together, and a wide and low window does not have smaller numbers than a narrow window with the same height. The height that remains gives more rows. When the smallest sizes do not fit, the numbers get smaller. The table keeps 3 rows while the panel has 90 % of its height or more, then it has 2 rows. The table gives the height of the numbers and the rows of the table, measured with the fonts of a Linux computer. The other fonts of a computer can change these numbers a little.
 
 | Window | No other row | With the warning of the live calibration | With the reference panel |
 | --- | --- | --- | --- |
 | 1920 x 1080 | 108 px, 8 rows | 108 px, 6 rows | 108 px, 7 rows |
-| 1920 x 900 | 90 px, 5 rows | 85 px, 4 rows | 90 px, 4 rows |
-| 1920 x 850 | 85 px, 4 rows | 78 px, 3 rows | 85 px, 4 rows |
-| 1920 x 800 | 78 px, 3 rows | 63 px, 3 rows | 78 px, 3 rows |
-| 1366 x 768 | 72 px, 5 rows | 71 px, 3 rows | 72 px, 5 rows |
-| 1366 x 698 | 72 px, 3 rows | 57 px, 2 rows | 67 px, 3 rows |
+| 1920 x 900 | 90 px, 4 rows | 83 px, 4 rows | 90 px, 4 rows |
+| 1920 x 850 | 83 px, 4 rows | 78 px, 3 rows | 83 px, 4 rows |
+| 1920 x 800 | 78 px, 3 rows | 61 px, 3 rows | 78 px, 3 rows |
+| 1366 x 768 | 72 px, 5 rows | 70 px, 3 rows | 72 px, 5 rows |
+| 1366 x 698 | 71 px, 3 rows | 55 px, 2 rows | 66 px, 3 rows |
 
-The session row is one line in the window. The mock-up shows it in three lines because of the width of this page. For the same reason some texts of the mock-up are shorter than in the window. When the window is too narrow for all of the session row, the texts become shorter in this order: first the reason why the app cannot arm, then the mode, then the session name, then the counts (also the count of the reference data). A shorter text shows its start and "...". The tooltip gives all of the text. At a width of 1366 pixels, the counts are complete. The targets of the counts are in the tooltips (the row shows "/ 100" for the ball images in a row).
+Some texts of the mock-up are shorter than in the window, because of the width of this page. When the tab bar is too narrow for all of its texts, the mode and the session name become shorter. A shorter text shows its start and "...", and the tooltip gives all of the text. The targets of the counts in the box "Session" are in the tooltips (the box shows "/ 100" for the ball images in a row).
 
 In the top bar, the arm state has two lines at most and is never cut: a long text gets smaller letters. The hit state and the safety block get their width first, then the marks. The free disk space is a mark. Its colour is green when the space is sufficient, orange when the space is low, and red when the app cannot arm because of the space. Above 999 GB the badge shows TB (1 TB = 1024 GB, as Windows Explorer) with one decimal below 100 TB, for example "11.7 TB free". Thus the number has four characters or fewer. When the window is narrow, the badge shows only the number and "...". The tooltip gives the text of the core. The other marks are the button of the calibration and the badge of the link to OpenGolfSim ("OGS OFF", "OGS ...", "OGS OK" or "OGS ERR"; [OpenGolfSim output](opengolfsim-output.md), section 11). The time for automatic extensions is only in the safety block. The window must also fit the screen when each character is 1 em wide (the test platform of CI on Windows has no fonts).
 
@@ -912,7 +966,7 @@ A click on a record of the history shows that record. The keys F, B, L and N alw
 | Window | Contents |
 | --- | --- |
 | Connection | Only at the start of the app without `--sim`, `--port` and `--tcp` (section 5): the controller (simulated, serial port or TCP), camera A, camera B and the camera mode. The stored connection is selected. Refer to the list below. |
-| Start session | Name, players, current club, ball type, notes (location, light, setup). At the right: the mode of the session and the settings of the reference data (section 10.3). When the data root has sessions with no end: the offer to continue one of them (not with `--sim` or `--play`). Refer to "A session with no end" below. |
+| Start session | The short form: name, current player, current club, ball type and mode. "More..." shows the other values. When the data root has sessions with no end: the offer to continue one of them (not with `--sim` or `--play`). Refer to "The start and the end of a session" and "A session with no end" below. |
 | Reference data settings | The menu "Session", "Reference data settings...": the settings of the reference data of the running session, with the same fields as the start-session window. The window does not block the other windows. "Save" sends `SetReferenceSettings`. The settings apply to the next entries; the stored values do not change. A text that the user typed in the reference panel stays when its field stays. If the unit of a typed text changed, a message tells the user to check the typed values. If the field of a typed text goes, a message gives the text. |
 | Settings | Six tabs: Controller, Cameras, Session, Strobe, OpenGolfSim and Firmware. Refer to the list below. |
 | Unit profile | The stored settings of the unit, and their differences from the present values (issue #427). Refer to the list below. |
@@ -935,6 +989,16 @@ The connection page (issue #422, `ui/connection_page.py`):
 - With "Simulator", the cameras and the camera mode are not enabled. The page keeps their selection.
 - Connect is the default button. It examines the selection: an error shows a text and the page stays open. The page opens no port, sends nothing to the controller and never arms.
 
+**The start and the end of a session** (issue #593, owner decision D14; `ui/session_dialog.py`, `ui/session_end.py`).
+
+- The window "Start a session" opens with a short form: the name, the current player, the current club, the ball type and the mode. The fields have the values of the last start. The button "More..." shows the other values in the same window: the club list, the players, the notes (location, light, setup and a text), and the settings of the reference data (section 10.3). "Less" hides them again. The app also uses the values that are hidden.
+- The mode starts with the mode of the last session. At the first start of the app it is capture mode. The option `--opengolfsim` comes before the kept mode.
+- An error shows in red below its field, and the window stays open. If the field is hidden, "More..." opens.
+- Enter starts the session. It does nothing else in this window, and it does not push "More...". The start of a session never arms the strobe. Esc sends `Stop()` and closes the window (section 11).
+- When the window offers a session with no end, the values of the form are for a new session only. A text tells this: "Continue the session" does not use them.
+- After the end of a session, the page `Play` shows a bar in place of the labels. It has the name of the session, its counts in words (for example "12 shots (10 passed the capture checks, 2 failed), 1 missed shot.") and two buttons: "New session with the same values" and "Start a session...". The last records stay on the page until the next session starts. The labels have no function without a session, thus the other parts keep their height.
+- "New session with the same values" is also in the menu "Session" and in the menu of the button `Session`, without a session. It asks one question, with the name, the player, the club, the ball type and the mode. "Yes" starts the session on the same path as the window. The values are those of the last new start, with the last mode. The app keeps the location, the light and the setup, but not the text of the notes: the new session has no such text. A session that the app continued does not change these values.
+
 **A session with no end** (issue #428). After a crash, the app can continue the session ([shot record format](shot-record-format.md), section 6.1). The offer is a widget of its own (`ui/continue_offer.py`, `ContinueOffer`): the data root goes in, the folder of the selected session comes out. The start-session window shows it, but not when the app runs with the simulated controller (`--sim`) or with a played session (`--play`): section 10.1.
 
 - The widget examines the data root in a worker thread. It completes the `.partial` records of each session with no end, then shows these sessions, the newest first: the start time, the number of records and of records that are not complete, then the name. A long name is shortened, and the tooltip has the full name. It does not show a session that an app has open. A damaged session folder gives a line in the log and is not shown. Without such a session the widget is hidden.
@@ -953,12 +1017,12 @@ The connection page (issue #422, `ui/connection_page.py`):
 
 The limits of this check: only a record gets a file with its movement check. A movement that the app found on the watch frames, between two shots, is only in memory, so after a crash the app does not know it. The app also cannot know if the unit moved while the app was off. After the continue, the app does the movement check on the watch frames again with the same reference images, but this check does not find each movement. If the unit moved, the user does the session calibration again. The text tells all this.
 
-What a continued session has again from its earlier part: the record numbers, the counts of the session row, the last 10 records in the history (their summaries, not their images), the labels of the last records (a report key changes the last record, also before the first new shot), the current club, ball type and player (those of the last record), the players, the arm time, the settings of the tee watcher, the session calibration with its reference images and its state, and the number of the controller start-up. The strobe is not armed: the user pushes Ready.
+What a continued session has again from its earlier part: the record numbers, the counts of the box "Session", the last 10 records in the history (their summaries, not their images), the labels of the last records (a report key changes the last record, also before the first new shot), the current club, ball type and player (those of the last record), the players, the arm time, the settings of the tee watcher, the session calibration with its reference images and its state, and the number of the controller start-up. The strobe is not armed: the user pushes Ready.
 
 The mode and the reference data of a continued session (issue #140):
 
 - The mode is the mode of its `session.json`, and the settings of the reference data are those of its `settings.reference`. The mode and the settings that the start-session window shows are for a new session only. The option `--opengolfsim` and the stored settings of the app do not change them either. Section 10.3 gives the effect on the OpenGolfSim output.
-- The records of the earlier part keep their `reference.json`, and the count of the session row includes them. Until the first new shot, the last record of the earlier part is also the last record for the reference panel: key D opens the panel with its stored values. For the other records of the earlier part, use the shot browser.
+- The records of the earlier part keep their `reference.json`, and the count of the box "Session" includes them. Until the first new shot, the last record of the earlier part is also the last record for the reference panel: key D opens the panel with its stored values. For the other records of the earlier part, use the shot browser.
 - A text of the reference panel that was not saved before the crash is lost. The panel starts hidden and empty.
 
 The core tells the user about these differences, and does not change them:
@@ -1125,10 +1189,10 @@ Issue #138 defines the two modes, and issue #140 made the code. The mode, the se
 
 Rules:
 
-- The mode is a setting of the session: `settings.mode` in `session.json`. The user selects it in the start-session window. The window starts with capture mode selected.
+- The mode is a setting of the session: `settings.mode` in `session.json`. The user selects it in the start-session window. The window starts with the mode of the last session selected, and with capture mode at the first start.
 - The option `--opengolfsim` of `flopshot` makes OpenGolfSim mode the mode of each new session of the run: the start-session window starts with this mode selected, and the user can change it. At the start of each new session in OpenGolfSim mode the app turns the output on, as before. (As before, Disconnect ends this: the output then stays off until Connect.)
 - The user can change the mode during the session, in the menu "Session" of the main window. The app writes each change to `session.json` and as a `settings` event.
-- The main window shows the mode in the session row.
+- The main window shows the mode in the tab bar.
 - When the mode becomes capture mode, the core turns the OpenGolfSim output off. While the mode is capture mode, the core refuses `SetOpenGolfSim` with the output on, and a message tells the reason. Thus a capture session does not send shots into a round of the simulator. The core also refuses "Send the last shot again" in capture mode. The tooltip of the OpenGolfSim badge and of this action tells the mode. [OpenGolfSim shot output](opengolfsim-output.md), section 9 ("Mode"), gives the effect of the mode on each part of the output.
 - A session that starts in capture mode, and a change to capture mode, clear the wish "output on" of the run (section 10.2). The app then sends no `SetOpenGolfSim` with the output on. A Connect of an earlier session does not apply after that. (With the option `--opengolfsim`, the next new session in OpenGolfSim mode turns the output on again: the rule above.)
 - When the mode of an open session becomes OpenGolfSim mode, the output does not start automatically. The user pushes Connect, also if the output was on before.
@@ -1137,7 +1201,7 @@ Rules:
 
 The settings of the reference data are also settings of the session (`settings.reference`): the device, its position, the ball type of the device, the units, the sequence of the fields, and the automatic open of the panel. Each change of the reference data goes through the queue of the storage writer (`StorageWriter.submit_reference_command`). The reference data has its own history and its own undo. "Undo the last label" of the main window does not change it. The analysis does not read it.
 
-The start-session window keeps the settings of the reference data for the next session (as the club list). It does not keep the mode.
+The start-session window keeps the settings of the reference data for the next session (as the club list). The app also keeps the mode of the last session: the mode of the last start, or the last change in the menu "Mode".
 
 The entry in the reference panel:
 
@@ -1166,6 +1230,13 @@ The keys operate when the main window has the focus and no text field of the mai
 
 With firmware 0.7.0 or later (protocol version 5), the user activity extends the arm time while the app's normal arm runs. With older firmware, the core ignores the user activity for the arm: only R and the Ready button extend a normal arm. The user activity never arms. The automatic extension after a real shot stays (section 9).
 
+The pages of the main window (issue #593, section 10.1):
+
+- R, Esc, M, Ctrl+1 and Ctrl+2 operate on the two pages.
+- M operates on the page `Setup` because it makes a new record and changes none. The controller keeps the radar data of a hit only for some seconds: the user has no time to change the page.
+- The other keys of the table operate only on the page `Play`. They change the labels or the reference data of a record, or the club, the ball type and the player of the next shots. The user must see these values. Ctrl+T is one of these keys too. On the page `Setup` they send nothing, also no user activity, and a message tells "This key operates only on the page Play. Push Ctrl+1 to go to it."
+- Ctrl+1 and Ctrl+2 are not a user activity: they do not extend the arm time.
+
 Rules for Esc (safety):
 
 - Esc in the main window always sends `stop`. This is also true when a text field has the focus.
@@ -1180,6 +1251,8 @@ Rules for Esc (safety):
 
 | Key | Function |
 | --- | --- |
+| Ctrl+1 | Show the page `Play` |
+| Ctrl+2 | Show the page `Setup` |
 | R | Ready: arm, or extend the arm time |
 | Esc | Stop: disarm now |
 | M | Missed shot |
