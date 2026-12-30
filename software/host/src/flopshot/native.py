@@ -9,13 +9,18 @@ changes only the time, and it changes no version of an algorithm.
 Which code runs (``status``, and ``flopshot --env`` shows it):
 
 - NumPy, if the environment variable ``FLOPSHOT_NATIVE`` is ``0``;
-- NumPy, if the folder of the package has no library (the wheel ``py3-none-any``, or a checkout
-  where nobody built it), if it does not load, or if its interface has a different version
-  (``ABI``);
-- NumPy, in a checkout, if the library is not from the Rust sources of the checkout
-  (``native_sources``): it can give old results. An installed wheel has no sources and no such
-  check: its build makes the library from the sources of the same package;
-- else the library. It uses AVX2 if the processor has it; the results are the same without it.
+- the library in the folder of the package;
+- in a checkout, else the library in the store of this user (``native_store``, issue #582):
+  ``native/build_library.py`` puts each library there too, for the other worktrees of git. An
+  installed wheel never uses the store;
+- else NumPy: the wheel ``py3-none-any``, or a checkout where nobody built the library.
+
+The app does not use a library that does not load or whose interface has a different version
+(``ABI``). In a checkout, it also does not use a library from other sources (``native_sources``):
+other Rust sources give old results, and with other NumPy code the library hides the change of that
+code. An installed wheel has no sources and no such check: its build makes the library from the
+sources of the same package. The library uses AVX2 if the processor has it; the results are the
+same without it.
 
 The first call loads the library and writes one line in the log. README, section "The compiled
 kernels", tells how to build it.
@@ -39,7 +44,7 @@ from pathlib import Path
 
 import numpy as np
 
-from flopshot import native_sources
+from flopshot import native_sources, native_store
 
 log = logging.getLogger(__name__)
 
@@ -67,6 +72,8 @@ _SAMPLES_MAX = 2**32 - 1
 
 #: The command that builds the library, for the text of ``status``.
 BUILD_COMMAND = "uv run python native/build_library.py"
+#: After the name of a library of ``native_store``, in the text of ``status``.
+IN_STORE = " of the store of this user"
 
 _SIZE = ctypes.c_size_t
 _CODE = ctypes.c_uint32
@@ -116,40 +123,67 @@ def _open(path: Path) -> ctypes.CDLL:
     return library
 
 
-def _hash_in(library: ctypes.CDLL) -> str:
-    """The hash of the sources from which the library was built. Empty: it does not know it."""
-    function = library.flopshot_native_sources
-    function.argtypes, function.restype = [_PTR, _SIZE], ctypes.c_int64
-    text = ctypes.create_string_buffer(256)
-    length = _examine(function(ctypes.addressof(text), len(text)))
-    return text.raw[:length].decode("ascii", "replace")
+def _fault_of_sources(built_from: str, crate: Path, any_reference: bool) -> str | None:
+    """Why the checkout does not use a library with this text (``native_sources.text_in``)."""
+    again = f"to build it again, do this in software/host: {BUILD_COMMAND}"
+    wanted = native_sources.built_text(crate)
+    if wanted is None or built_from == wanted:
+        return None
+    if not built_from:
+        return f"does not tell its Rust sources; {again}"
+    if built_from.partition("-")[0] != wanted.partition("-")[0]:
+        return f"is not from the Rust sources of this checkout; {again}"
+    if any_reference:
+        return None
+    return (
+        "is from a different version of the NumPy code of the kernels; if the results of that code "
+        f"changed, change the Rust code too; {again}"
+    )
 
 
-def load(path: Path | None = None, crate: Path = native_sources.CRATE) -> Status:
+def _examine_library(path: Path, place: str, crate: Path, any_reference: bool) -> Status:
+    name = path.name + place
+    try:
+        library = _open(path)
+        built_from = native_sources.text_in(library)
+    except (OSError, AttributeError) as exc:
+        # The text goes into problem reports: without the folder of the user.
+        text = str(exc).replace(repr(str(path))[1:-1], path.name).replace(str(path), path.name)
+        return Status(None, f"NumPy (the library {name} is not usable: {text})")
+    fault = _fault_of_sources(built_from, crate, any_reference)
+    if fault is not None:
+        return Status(None, f"NumPy (the library {name} {fault})")
+    code = "AVX2" if library.flopshot_native_avx2() else "no AVX2"
+    return Status(library, f"compiled library {name}, interface {ABI}, {code}")
+
+
+def load(
+    path: Path | None = None, crate: Path = native_sources.CRATE, *, any_reference: bool = False
+) -> Status:
     """Look for the library and load it. Use ``status`` for the state of the process.
 
-    ``crate``: the folder of the Rust sources. If it is there, the library must be from it."""
+    ``path``: the library in the folder of the package. ``crate``: the folder of the Rust sources.
+    If it is there, the library must be from it, and the store of the user is examined too.
+    ``any_reference``: also use a library that was built with other NumPy code (only for the tests
+    that compare the two)."""
     if os.environ.get(VARIABLE, "").strip() == "0":
         return Status(None, f"NumPy ({VARIABLE} is 0)")
     path = Path(__file__).with_name(FILE_NAME) if path is None else path
-    if not path.is_file():
-        return Status(None, "NumPy (this installation has no compiled library)")
-    try:
-        library = _open(path)
-        sources, built_from = native_sources.sources_hash(crate), _hash_in(library)
-    except (OSError, AttributeError, NativeError) as exc:
-        return Status(None, f"NumPy (the library {path.name} is not usable: {exc})")
-    if sources is not None and built_from != sources:
-        fault = "is not from the Rust sources of this checkout"
-        if not built_from:
-            fault = "does not tell its Rust sources"
-        return Status(
-            None,
-            f"NumPy (the library {path.name} {fault}; to build it again, do this in "
-            f"software/host: {BUILD_COMMAND})",
-        )
-    code = "AVX2" if library.flopshot_native_avx2() else "no AVX2"
-    return Status(library, f"compiled library {path.name}, interface {ABI}, {code}")
+    fault: Status | None = None
+    if path.is_file():
+        found = _examine_library(path, "", crate, any_reference)
+        if found.library is not None:
+            return found
+        fault = found
+    wanted = native_sources.built_text(crate)
+    if wanted is not None:
+        for shared in native_store.find(FILE_NAME, wanted, ABI):
+            found = _examine_library(shared, IN_STORE, crate, any_reference)
+            if found.library is not None:
+                native_store.note_use(shared)
+                return found
+            fault = fault or found
+    return fault or Status(None, "NumPy (this installation has no compiled library)")
 
 
 class _State:
