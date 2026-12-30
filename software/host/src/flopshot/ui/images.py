@@ -103,6 +103,11 @@ class ImageView(QGraphicsView):
         self.setToolTip("")
         self.fit()
 
+    def set_opacity(self, opacity: float) -> None:
+        """Below 1: the image and the text are dim (the main window: an older shot)."""
+        self._pixmap.setOpacity(opacity)
+        self._text.setOpacity(opacity)
+
     def fit(self) -> None:
         """Show the whole image (the fit button and each new image)."""
         self.fit_mode = True

@@ -35,7 +35,7 @@ from flopshot.ui.history import (
     send_detail,
 )
 from flopshot.ui.shot_entry import EARLIER_TEXT, LIVE_OFF_TEXT, ShotDataEntry
-from flopshot.ui.shot_panel import ESTIMATED_COLOUR, pixel_font
+from flopshot.ui.shot_panel import ESTIMATED_COLOUR, pixel_font, space_width
 from flopshot.ui.top_bar import scaled
 
 COLUMNS = ("Shot", "Time", "Club", "Ball speed", "Launch", "Direct.", "Spin", "Result")
@@ -46,9 +46,21 @@ VALUE_COLUMNS: tuple[tuple[int, str], ...] = (
     (5, "hla_deg"),
     (6, "spin_rate_rpm"),
 )
-FIRST_VALUE, RESULT = 3, 7
-#: The texts that give each column its width (the last column gets the rest).
-SAMPLES = ("#0000", "00:00:00", "PW", "000.0 mph", "00.0", "00.0 R", "00000 rpm")
+TIME, CLUB, FIRST_VALUE, RESULT = 1, 2, 3, 7
+#: The signs of a value in its cell (the panel has the words). The header explains them.
+ESTIMATED_SIGN, LOW_SIGN = "~", "?"
+#: The header of the last column with the legend of the signs: the first one that fits. The tooltip
+#: always gives the legend.
+RESULT_HEADS = ("Result (~ estimated, ? low confidence)", "Result (~ est., ? low conf.)", "Result")
+LEGEND_TIP = "~ : the value is estimated\n? : the value has a low confidence"
+#: The headers of the values when their cells have no unit (a narrow table).
+UNIT_HEADS = {3: "Ball mph", 6: "Spin rpm"}
+UNITS = {3: " mph", 6: " rpm"}
+#: The texts that give each column its width (the last column gets the rest). The signs count.
+SAMPLES = ("#0000", "00:00:00", "PW", "~000.0 mph ?", "~00.0 ?", "~00.0 R ?", "~00000 rpm ?")
+#: The column "Result" shows this text at least, before a narrow table keeps the time and the club.
+RESULT_SAMPLE = "FAIL: no frame B"
+CELL_SPACE_PX, NARROW_SPACE_PX = 12, 6
 
 #: (small, large): the letters and the height of a row (px) at a window width of 1366 and 1920.
 TEXT_PX = (13, 17)
@@ -168,13 +180,16 @@ class HistoryTable(QTableWidget):
         header.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
         self.cellClicked.connect(self._on_click)
         self._font_px = self._head_px = 0
-        self._set_sizes()
+        self._units = True  # the cells of the speed and of the spin have their unit
+        self.set_sizes()
 
     # ---- the records (the main window calls these)
 
     def add(self, summary: RecordSummary, entry: ShotDataEntry | None = None) -> None:
         self.summaries = [s for s in self.summaries if s.number != summary.number]
-        self.summaries.insert(0, summary)
+        self.summaries.append(summary)
+        # The order of the numbers: an older missed-shot transfer can end after a newer shot.
+        self.summaries.sort(key=lambda s: s.number, reverse=True)
         del self.summaries[HISTORY_LENGTH:]
         if entry is not None:
             self.entries[summary.number] = entry
@@ -298,11 +313,14 @@ class HistoryTable(QTableWidget):
         for column, key in VALUE_COLUMNS:
             value = entry.data.value(key)
             estimated = value.status == ESTIMATED
-            unit = f" {value.unit}" if value.unit in ("mph", "rpm") else ""
+            unit = UNITS.get(column, "") if value.has_value and self._units else ""
             self._put(
                 row,
                 column,
-                value.text + unit,
+                (ESTIMATED_SIGN if estimated else "")
+                + value.text
+                + unit
+                + (f" {LOW_SIGN}" if value.low_confidence else ""),
                 tip=tip,
                 background=background,
                 colour=ESTIMATED_COLOUR if estimated else style.TEXT,
@@ -340,17 +358,20 @@ class HistoryTable(QTableWidget):
     # ---- the sizes
 
     def _scaled(self, sizes: tuple[int, int]) -> int:
-        return scaled(sizes, self.window().width())
+        return scaled(sizes, space_width(self))
 
-    def _row_height(self) -> int:
-        return max(self._scaled(ROW_PX), self.fontMetrics().height() + 2)
+    def _row_height(self, width: int = 0) -> int:
+        """``width``: for this ``space_width``, or 0: for the present one."""
+        width = width or space_width(self)
+        text = QFontMetrics(pixel_font(self, scaled(TEXT_PX, width))).height()
+        return max(scaled(ROW_PX, width), text + 2)
 
-    def height_of(self, rows: int) -> int:
-        return self._head_height() + rows * self._row_height()
+    def height_of(self, rows: int, width: int = 0) -> int:
+        return self._head_height(width) + rows * self._row_height(width)
 
-    def _head_height(self) -> int:
+    def _head_height(self, width: int = 0) -> int:
         """The table sets this height itself: the size hint of the header is for its old font."""
-        font = pixel_font(self, self._head_px, bold=True)
+        font = pixel_font(self, scaled(HEAD_PX, width or space_width(self)), bold=True)
         return QFontMetrics(font).height() + HEAD_SPACE_PX
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802 (Qt name)
@@ -375,9 +396,9 @@ class HistoryTable(QTableWidget):
 
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 (Qt name)
         super().resizeEvent(event)
-        self._set_sizes()
+        self.set_sizes()
 
-    def _set_sizes(self) -> None:
+    def set_sizes(self) -> None:
         px = self._scaled(TEXT_PX)
         if px != self._font_px:
             self._font_px = px
@@ -395,13 +416,60 @@ class HistoryTable(QTableWidget):
                 "padding: 1px 2px; }"
             )
             self._rebuild()
-        bold = QFont(self.font())
-        bold.setBold(True)
-        fm = QFontMetrics(bold)
-        head_fm = QFontMetrics(pixel_font(self, self._head_px, bold=True))
-        left = self.viewport().width()
+        elif self.rowCount() and self.rowHeight(0) != self._row_height():
+            for row in range(self.rowCount()):  # the letters stay, but the rows get another height
+                self.setRowHeight(row, self._row_height())
+        self._set_columns()
+
+    def _set_columns(self) -> None:
+        """Each column gets the width of its sample, and "Result" gets the rest. In a narrow table
+        the result comes first: the time goes away, then the club, then the units of the values
+        go from the cells into the header."""
+        cell = QFontMetrics(pixel_font(self, self._font_px, bold=True))
+        head = QFontMetrics(pixel_font(self, self._head_px, bold=True))
+        room = self.viewport().width()
+        wanted = cell.horizontalAdvance(RESULT_SAMPLE) + CELL_SPACE_PX
+        widths: list[int] = []
+        units, hidden = True, 0
+        for units, hidden in ((True, 0), (True, 1), (True, 2), (False, 2)):
+            widths = self._widths(cell, head, units, hidden)
+            if room - sum(widths) >= wanted:
+                break
+        if units != self._units:
+            self._units = units
+            self._rebuild()
+        for column, width in enumerate(widths):
+            self.setColumnHidden(column, width == 0)
+            self.setColumnWidth(column, width)
+        left = max(room - sum(widths), 40)
+        self.setColumnWidth(RESULT, left)
+        for column in range(len(COLUMNS)):
+            self._set_head(column, self._head_text(column, units))
+        fits = (t for t in RESULT_HEADS if head.horizontalAdvance(t) + NARROW_SPACE_PX <= left)
+        self._set_head(RESULT, next(fits, RESULT_HEADS[-1]))
+
+    @staticmethod
+    def _head_text(column: int, units: bool) -> str:
+        return COLUMNS[column] if units else UNIT_HEADS.get(column, COLUMNS[column])
+
+    def _widths(
+        self, cell: QFontMetrics, head: QFontMetrics, units: bool, hidden: int
+    ) -> list[int]:
+        """The widths of the columns before "Result". ``hidden``: 1: without the time, 2: also
+        without the club."""
+        widths = []
         for column, sample in enumerate(SAMPLES):
-            width = max(fm.horizontalAdvance(sample), head_fm.horizontalAdvance(COLUMNS[column]))
-            self.setColumnWidth(column, width + 12)
-            left -= width + 12
-        self.setColumnWidth(RESULT, max(left, 40))
+            if column in (TIME, CLUB)[:hidden]:
+                widths.append(0)
+                continue
+            text = sample if units else sample.replace(UNITS.get(column, " mph"), "")
+            title = self._head_text(column, units)
+            space = CELL_SPACE_PX if units else NARROW_SPACE_PX
+            widths.append(max(cell.horizontalAdvance(text), head.horizontalAdvance(title)) + space)
+        return widths
+
+    def _set_head(self, column: int, text: str) -> None:
+        item = self.horizontalHeaderItem(column)
+        if item.text() != text:
+            item.setText(text)
+        item.setToolTip(LEGEND_TIP)

@@ -947,7 +947,8 @@ def fill_with_long_texts(rig: UiRig) -> None:
     assert panel.number == 9 and header.result_label.text() == "Shot data: partial, one camera (b)"
     assert panel.texts()["spin_rate_rpm"] == ("12345", "rpm", "± <1", "estimated, low confidence")
     assert "(link lost)" in rig.window.top_bar.arm_label.text()
-    assert "#0012" in header.older_label.text()  # an older record
+    # An older record. The missed shot 13 is open: the keys change it (core/labelling.py).
+    assert "change #0013" in header.older_label.text()
 
 
 def assert_fits_the_screen(window: MainWindow) -> QSize:
@@ -1017,7 +1018,7 @@ def test_the_window_fits_a_1366_x_768_screen_with_wide_fonts(
         hint = assert_fits_the_screen(rig.window)
         # The texts elide (start and "..."): the full text stays in text() and the tooltip.
         label = rig.window.shot_header.older_label
-        assert "F, B, L, N change the last record #0012" in label.text()
+        assert "F, B, L and N change #0013" in label.text()
         rig.window.resize(hint.width(), hint.height())
         process_events()
         assert label.is_elided() and label.tooltip_text().startswith(label.text())

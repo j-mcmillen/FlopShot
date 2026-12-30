@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QFontMetrics
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QHeaderView, QScrollBar, QWidget
 from test_ui_main_window import SCREEN_HEIGHT, SCREEN_WIDTH
@@ -21,7 +22,7 @@ from test_ui_shot_panel import (
     value,
     written,
 )
-from ui_rig import UiRig, process_events
+from ui_rig import UiRig, font_boxes, process_events
 
 from flopshot.core import outputs as out
 from flopshot.output.sendstate import RecordSend, RecordSendState
@@ -30,12 +31,15 @@ from flopshot.ui import fake
 from flopshot.ui.history import HISTORY_LENGTH
 from flopshot.ui.keys import Action
 from flopshot.ui.shot_history import (
+    CLUB,
     COLUMNS,
     FAIL_ROW,
     FIRST_VALUE,
     MISSED_ROW,
     RESULT,
+    RESULT_HEADS,
     SHOWN_ROW,
+    TIME,
     HistoryTable,
 )
 from flopshot.ui.shot_panel import ESTIMATED_COLOUR
@@ -59,6 +63,11 @@ def background(table: HistoryTable, row: int) -> str:
     return table.item(row, 0).background().color().name()
 
 
+def cells(table: HistoryTable, index: int = 0) -> tuple[str, ...]:
+    """The texts of a row without the units: in a narrow table the header has them."""
+    return tuple(t.replace(" mph", "").replace(" rpm", "") for t in table.row_texts()[index])
+
+
 def sends(*items: RecordSend) -> out.OpenGolfSimStatus:
     return out.OpenGolfSimStatus(1, True, True, "127.0.0.1", 1, "connected", "", sends=items)
 
@@ -69,7 +78,10 @@ def test_an_empty_table_tells_that_there_is_no_record(rig: UiRig) -> None:
     table.cellClicked.emit(0, 0)  # a click on this row does nothing
     assert rig.window.shown_number is None
     names = [table.horizontalHeaderItem(c).text() for c in range(table.columnCount())]
-    assert tuple(names) == COLUMNS
+    # The header of the last column also has the legend of the signs.
+    assert (names[:3], names[4:6]) == (list(COLUMNS[:3]), list(COLUMNS[4:6]))
+    assert names[3] in ("Ball speed", "Ball mph") and names[6] in ("Spin", "Spin rpm")
+    assert names[-1].startswith(COLUMNS[-1])
 
 
 def test_a_row_with_values(rig: UiRig) -> None:
@@ -78,16 +90,100 @@ def test_a_row_with_values(rig: UiRig) -> None:
     row = table.row_texts()[0]
     assert (row[0], row[2], row[-1]) == ("#0042", "7i", "analysis...") and len(row) == 4
     rig.emit(written(42))
-    row = table.row_texts()[0]
-    assert row[3:] == ("125.3 mph", "17.8", "1.6 L", "7100 rpm", "ok")
+    row = cells(table)
+    assert row[3:] == ("125.3", "17.8", "~1.6 L", "~7100 ?", "ok")
     assert row[1].count(":") == 2
-    # An estimated value: another colour and italic letters. The tooltip has the words.
+    # An estimated value: a sign, another colour and italic letters. The tooltip has the words.
     launch, direction = table.item(0, 4), table.item(0, 5)
     assert not launch.font().italic() and direction.font().italic()
     assert direction.foreground().color().name() == ESTIMATED_COLOUR
     assert "Horizontal launch angle: 1.6° L, estimated" in direction.toolTip()
     rig.emit(written(42, shot(spin_rate_rpm=value(None, "none")), "partial"))
     assert table.row_texts()[0][-2:] == ("-", "partial")
+
+
+def test_the_signs_of_an_estimated_value_and_of_a_low_confidence(rig: UiRig) -> None:
+    """A value is never told by its colour or by italic letters alone (issue #576)."""
+    table = rig.window.history
+    shot_record(rig, 1)
+    obj = shot(
+        ball_speed_mps=value(56.0, "measured", 0.5),
+        vla_deg=value(17.8, "estimated", 0.9),
+        hla_deg=value(-1.6, "estimated", 0.5),
+        spin_rate_rpm=value(7100, "measured", 0.8),
+    )
+    rig.emit(written(1, obj))
+    assert cells(table)[3:7] == ("125.3 ?", "~17.8", "~1.6 L ?", "7100")
+    # A value that is missing has no sign.
+    rig.emit(written(1, shot(spin_rate_rpm=value(None, "none")), "partial"))
+    assert table.row_texts()[0][6] == "-"
+
+
+@pytest.mark.parametrize("size", [(1366, 698), (1366, 768), (1920, 1080)])
+def test_the_header_explains_the_signs(
+    app_style: None,  # noqa: F811
+    tmp_path: Path,
+    size: tuple[int, int],
+) -> None:
+    with UiRig(tmp_path) as rig:
+        table = rig.window.history
+        rig.window.resize(*size)
+        process_events()
+        head = table.horizontalHeaderItem(RESULT)
+        assert "~ : the value is estimated" in head.toolTip()
+        assert "? : the value has a low confidence" in head.toolTip()
+        if font_boxes()[0]:
+            return  # each character is 1 em wide: only the tooltip has the legend
+        assert head.text() == RESULT_HEADS[0] == "Result (~ estimated, ? low confidence)"
+        font = table.horizontalHeader().font()
+        font.setPixelSize(table._head_px)
+        font.setBold(True)
+        assert QFontMetrics(font).horizontalAdvance(head.text()) <= table.columnWidth(RESULT)
+
+
+@pytest.mark.parametrize("width", [0, 880, 1000, 1366])
+def test_the_result_stays_in_a_narrow_table(
+    app_style: None,  # noqa: F811
+    tmp_path: Path,
+    width: int,
+) -> None:
+    """The time goes away first, then the club. ``width`` 0: the minimum width of the window."""
+    with UiRig(tmp_path) as rig:
+        start_live(rig)
+        for number in (1, 2):
+            shot_record(rig, number, verdict="fail")
+            rig.emit(written(number))
+        w, table = rig.window, rig.window.history
+        w.resize(width or w.minimumSizeHint().width(), 698)
+        process_events()
+        assert font_boxes()[0] or width == 0 or w.width() == width
+        widths = [table.columnWidth(c) for c in range(len(COLUMNS))]
+        assert sum(widths) == table.viewport().width()  # no part of a column is outside
+        fm = QFontMetrics(table.item(0, RESULT).font())
+        assert widths[RESULT] >= fm.horizontalAdvance("FAIL: ")
+        if width >= 880:
+            assert widths[RESULT] >= fm.horizontalAdvance("FAIL: no frame B")
+        for column in range(FIRST_VALUE, RESULT):  # each value is complete, with its signs
+            text = table.item(0, column).text()
+            assert (
+                QFontMetrics(table.item(0, column).font()).horizontalAdvance(text) + 4
+                <= (widths[column])
+            )
+        if not font_boxes()[0]:
+            hidden = {0: (True, True), 880: (True, True), 1000: (True, False)}
+            assert (table.isColumnHidden(TIME), table.isColumnHidden(CLUB)) == hidden.get(
+                width, (False, False)
+            )
+        # A cell without its unit: the header has it.
+        head = [table.horizontalHeaderItem(c).text() for c in range(len(COLUMNS))]
+        for column, unit in ((3, "mph"), (6, "rpm")):
+            assert (unit in table.item(0, column).text()) != (unit in head[column])
+        # A wide window shows all the columns again.
+        w.resize(1920, 1080)
+        process_events()
+        if not font_boxes()[0]:
+            assert not any(table.isColumnHidden(c) for c in range(len(COLUMNS)))
+            assert "mph" in table.item(0, 3).text()
 
 
 def test_the_rows_without_values_use_the_columns_of_the_values(rig: UiRig) -> None:
@@ -114,7 +210,7 @@ def test_the_rows_without_values_use_the_columns_of_the_values(rig: UiRig) -> No
     for row in range(6):
         across = row != 2
         assert table.columnSpan(row, FIRST_VALUE) == (len(COLUMNS) - FIRST_VALUE if across else 1)
-    assert table.item(2, 3).text() == "125.3 mph"
+    assert cells(table, 2)[3] == "125.3"
     # The words tell the kind of the row, and its background too.
     assert background(table, 0) == SHOWN_ROW
     assert background(table, 1) == MISSED_ROW

@@ -18,7 +18,6 @@ from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QFontMetrics, QResizeEvent
 from PySide6.QtWidgets import (
     QFrame,
-    QHBoxLayout,
     QLabel,
     QProgressBar,
     QSizePolicy,
@@ -30,11 +29,11 @@ from flopshot.output.sendstate import RecordSendState
 from flopshot.ui import style
 from flopshot.ui.fit import ELLIPSIS, ElidedLabel, PriorityRow, text_width
 from flopshot.ui.history import RecordSummary, send_detail, send_text
-from flopshot.ui.last_shot import TRIGGER_TEXT, ChecksList, dump_progress_text
+from flopshot.ui.last_shot import PREVIOUS_TEXT, TRIGGER_TEXT, ChecksList, dump_progress_text
 from flopshot.ui.shot_entry import ShotDataEntry
-from flopshot.ui.shot_history import HistoryTable
-from flopshot.ui.shot_panel import GAP_PX, ShotPanel, pixel_font
-from flopshot.ui.top_bar import scaled
+from flopshot.ui.shot_history import MIN_ROWS, ROWS_SHOWN, HistoryTable
+from flopshot.ui.shot_panel import GAP_PX, ShotPanel, pixel_font, space_width
+from flopshot.ui.top_bar import LARGE_WIDTH, SMALL_WIDTH, scaled
 
 SEND_COLOURS = {
     RecordSendState.PENDING: style.MUTED,
@@ -64,9 +63,10 @@ class ShotHeader(QFrame):
         super().__init__(parent)
         self.summary: RecordSummary | None = None
         self.dump_number: int | None = None
-        self._last: int | None = None
+        #: The last record of the core, the name of it while its data come ("Shot", "Missed
+        #: shot") or "", and if the shown record is the one before a shot in work.
+        self._last: tuple[int | None, str, bool] = (None, "", False)
         self._in_memory = True
-        self._work: int | None = None
         self.title_label = ElidedLabel(min_text="#0000")
         self.reports_label = ElidedLabel()
         self.reports_label.setStyleSheet(f"color: {style.MISSED};")
@@ -94,26 +94,27 @@ class ShotHeader(QFrame):
         first.add(self.title_label, priority=0)
         first.add(self.reports_label, priority=1)
         first.add(self.info_label, priority=2, stretch=1)
-        # What the app does now, then the rule of an older record, then the send state (its reason
-        # can be long), and at last the calibration and the time of the calculation.
-        second.add(self.result_label, priority=1)
-        second.add(self.older_label, priority=1)
-        second.add(self.send_label, priority=2)
-        second.add(self.detail_label, priority=3, stretch=1)
-        second.add(self.activity_label, priority=0)
-        second.add(self.dump_label, priority=0)
-        second.add(self.dump_bar, priority=0)
+        # The record that the keys change comes first, then what the app does now, the result, the
+        # send state (its reason can be long), and at last the calibration and the time of the
+        # calculation.
+        second.add(self.result_label, priority=2)
+        second.add(self.older_label, priority=0)
+        second.add(self.send_label, priority=3)
+        second.add(self.detail_label, priority=4, stretch=1)
+        second.add(self.activity_label, priority=1)
+        second.add(self.dump_label, priority=1)
+        second.add(self.dump_bar, priority=1)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(1)
         layout.addLayout(first)
         layout.addLayout(second)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-        self._set_sizes()
+        self.set_sizes()
         self.clear()
 
-    def _set_sizes(self) -> None:
-        width = self.window().width()
+    def set_sizes(self) -> None:
+        width = space_width(self)
         title, info, line = (scaled(px, width) for px in (TITLE_PX, INFO_PX, LINE_PX))
         _set_px(self.title_label, title, bold=True)
         _set_px(self.reports_label, info, bold=True)
@@ -138,15 +139,18 @@ class ShotHeader(QFrame):
 
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 (Qt name)
         super().resizeEvent(event)
-        self._set_sizes()
+        self.set_sizes()
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802 (Qt name)
         """It depends neither on the texts nor on the width of the window."""
         return QSize(320, self._height_for(TITLE_PX[0], LINE_PX[0]))
 
     def sizeHint(self) -> QSize:  # noqa: N802 (Qt name)
-        width = self.window().width()
-        return QSize(640, self._height_for(scaled(TITLE_PX, width), scaled(LINE_PX, width)))
+        return QSize(640, self.design_height(space_width(self)))
+
+    def design_height(self, width: int) -> int:
+        """The height with the letters for ``width`` (``space_width``)."""
+        return self._height_for(scaled(TITLE_PX, width), scaled(LINE_PX, width))
 
     def _height_for(self, title: int, line: int) -> int:
         fonts = (pixel_font(self, px, bold=True) for px in (title, line))
@@ -154,7 +158,7 @@ class ShotHeader(QFrame):
 
     def clear(self) -> None:
         """No record yet."""
-        self.summary, self._last, self._in_memory, self._work = None, None, True, None
+        self.summary, self._last, self._in_memory = None, (None, "", False), True
         self._show_title()
         self.info_label.setText("")
         self._show_reports(None)
@@ -165,44 +169,43 @@ class ShotHeader(QFrame):
 
     # ---- the record
 
-    def show_summary(
-        self, summary: RecordSummary, in_memory: bool = True, last_number: int | None = None
-    ) -> None:
-        """Show a record. ``last_number``: the newest record; if the shown record is older, the
-        header says that the keys F, B, L and N change the newest record (core rule)."""
-        self.summary, self._in_memory, self._last = summary, in_memory, last_number
+    def show_summary(self, summary: RecordSummary, in_memory: bool = True) -> None:
+        self.summary, self._in_memory = summary, in_memory
         self._show_title()
         self.show_labels(summary)
         self.show_send(summary)
 
-    def set_shot_in_work(self, number: int | None) -> None:
-        """A newer shot than the shown record is in work, or None."""
-        if number != self._work:
-            self._work = number
+    def set_last(self, number: int | None, coming: str = "", previous: bool = False) -> None:
+        """``number``: the last record of the core (the highest number, from the moment when the
+        record opens). The keys F, B, L and N change it, and the header tells this when the window
+        shows another record. ``coming``: its name while its data come, else "". ``previous``: the
+        shown record is the one before a shot in work."""
+        if (number, coming, previous) != self._last:
+            self._last = (number, coming, previous)
             self._show_title()
 
     @property
     def older(self) -> bool:
-        """The shown record is not the newest one."""
-        number = None if self.summary is None else self.summary.number
-        return number is not None and self._last is not None and number != self._last
+        """The shown record is not the last one: the keys change another record."""
+        last = self._last[0]
+        return self.summary is not None and last is not None and self.summary.number != last
 
     def _show_title(self) -> None:
         summary = self.summary
+        last, coming, previous = self._last
         if summary is None:
             self.title_label.setText(NO_RECORD_TEXT)
-            self.older_label.setText("")
-            self.older_label.hide()
-            return
-        kind = "Missed shot" if summary.kind == "missed" else "Shot"
-        if self._work is not None and not self.older:
-            kind = "Last missed shot" if summary.kind == "missed" else "Last shot"
-        self.title_label.setText(f"{kind} #{summary.number:04d}")
+        else:
+            kind = "Missed shot" if summary.kind == "missed" else "Shot"
+            if previous:
+                kind = f"Previous {kind.lower()}"
+            self.title_label.setText(f"{kind} #{summary.number:04d}")
         texts = []
-        if self.older:
-            texts.append(
-                f"Not the last record. F, B, L, N change the last record #{self._last:04d}"
-            )
+        if coming:
+            name = f"#{last:04d}"
+            texts.append(f"{coming} {name} comes: F, B, L and N change {name}.")
+        elif self.older:
+            texts.append(f"Not the last record. F, B, L, N change the last record #{last:04d}")
         if not self._in_memory:
             texts.append("(summary only)")
         self.older_label.setText("  ".join(texts))
@@ -280,8 +283,9 @@ class ShotHeader(QFrame):
     # ---- what the app does now
 
     def set_activity(self, text: str) -> None:
-        self.activity_label.setText(text)
-        self.activity_label.setVisible(bool(text))
+        if text != self.activity_label.text() or not text:
+            self.activity_label.setText(text)
+            self.activity_label.setVisible(bool(text))
 
     def show_dump(self, progress: Any) -> None:
         text, value, maximum = dump_progress_text(progress)
@@ -302,7 +306,9 @@ class ShotHeader(QFrame):
 
 
 class CaptureChecks(QFrame):
-    """The box "CAPTURE CHECKS": the verdict PASS, FAIL or MISSED in the title, then the list."""
+    """The box "CAPTURE CHECKS #0042": the record number and the verdict PASS, FAIL or MISSED in the
+    title, then the list. While a newer shot is in work, the verdict has no colour, the list is dim
+    and the title tells "previous shot"."""
 
     def __init__(self, checks: ChecksList, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -310,21 +316,34 @@ class CaptureChecks(QFrame):
         self.setStyleSheet(f"#captureChecks {{ background-color: {style.PANEL}; }}")
         self.checks_list = checks
         checks.setFrameShape(QFrame.Shape.NoFrame)
-        self.title_label = QLabel("CAPTURE CHECKS")
-        style.set_font(self.title_label, 11, bold=True)
-        self.title_label.setStyleSheet("color: #a4a9b2;")
+        self._summary: RecordSummary | None = None
+        self.dimmed = False
+        # The number is never cut: in a narrow window the words before it get shorter.
+        self.title_label = ElidedLabel("CAPTURE CHECKS", min_text="CHECKS")
+        self.number_label = QLabel()
+        self.previous_label = ElidedLabel()
+        for label in (self.title_label, self.number_label, self.previous_label):
+            style.set_font(label, 11, bold=True)
+            label.setStyleSheet("color: #a4a9b2;")
+        # The space of the number stays also without a record: the minimum width does not change.
+        digits = text_width(self.number_label.fontMetrics(), "#0000")
+        self.number_label.setMinimumWidth(digits)
+        self.previous_label.setStyleSheet(f"color: {style.WARNING};")
+        dots = text_width(self.previous_label.fontMetrics(), ELLIPSIS)
+        self.previous_label.setMinimumWidth(dots)
         self.verdict_label = ElidedLabel(min_text="PASS")
         style.set_font(self.verdict_label, 13, bold=True)
         self.verdict_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         # One minimum width for each verdict: the minimum width of the window does not change.
         widest = text_width(self.verdict_label.fontMetrics(), f"MISSED{ELLIPSIS}")
         self.verdict_label.setMinimumWidth(widest + 2 * BADGE_PADDING_PX)
-        title = QHBoxLayout()
+        title = PriorityRow()
         title.setContentsMargins(6, 0, 0, 0)
         title.setSpacing(8)
-        title.addWidget(self.title_label)
-        title.addWidget(self.verdict_label)
-        title.addStretch(1)
+        title.add(self.title_label, priority=0)
+        title.add(self.number_label, priority=0)
+        title.add(self.verdict_label, priority=1)
+        title.add(self.previous_label, priority=2, stretch=1)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 2, 0, 0)
         layout.setSpacing(2)
@@ -339,62 +358,119 @@ class CaptureChecks(QFrame):
     def verdict_text(self) -> str:
         return self.verdict_label.text()
 
+    @property
+    def title_text(self) -> str:
+        """The title without the verdict: "CAPTURE CHECKS #0042"."""
+        return f"{self.title_label.text()} {self.number_label.text()}".rstrip()
+
     def show_verdict(self, summary: RecordSummary | None) -> None:
+        self._summary = summary
+        self._show()
+
+    def set_dimmed(self, dimmed: bool) -> None:
+        """A newer shot is in work: the verdict is not the verdict of that shot."""
+        if dimmed != self.dimmed:
+            self.dimmed = dimmed
+            self.checks_list.set_dimmed(dimmed)
+            self._show()
+
+    def _show(self) -> None:
+        summary, dimmed = self._summary, self.dimmed
         text = "-" if summary is None else summary.verdict_text
-        colour = style.NEUTRAL if summary is None else summary.colour
+        colour = style.NEUTRAL if summary is None or dimmed else summary.colour
+        self.number_label.setText("" if summary is None else f"#{summary.number:04d}")
         self.verdict_label.setText(text)
-        self.verdict_label.setStyleSheet(style.badge_css(colour))
+        letters = style.MUTED if dimmed else "#ffffff"
+        self.verdict_label.setStyleSheet(style.badge_css(colour, letters))
+        self.previous_label.setText(PREVIOUS_TEXT if dimmed else "")
+
+
+#: (small, large): the rows of the history table for which the sizes of the letters leave the space.
+ROWS_KEPT = (3, 6)
+#: The table keeps 3 rows while the panel has this part of its design height, then 2.
+PANEL_PART = 0.9
 
 
 class ShotColumn(QWidget):
     """The header, the shot data panel and the history table, one above the other.
 
-    With sufficient height, the numbers have their size of the design and the table shows the rows
-    of the design (4 to 8). More height gives more rows, then larger tiles. With less height, the
-    table first gives up its rows down to 3, then the tiles get lower, and at last the table has 2
-    rows. A scroll bar gives the other rows."""
+    The sizes of all the letters come from the width of the window and from the height of the
+    column (``space_width``): they are the largest ones with which the three parts fit, and never
+    larger than the width of the window permits. Thus the numbers in a low window get smaller in
+    proportion with the other texts, and a wide window never has smaller numbers than a narrow
+    window with the same height.
+
+    The height that remains gives more rows of the table, then larger tiles. When the smallest
+    sizes do not fit, the table first gives up its rows down to 3, then the tiles get a little
+    lower, then the table has 2 rows, and at last the tiles get all of the difference. A scroll bar
+    gives the other rows."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        #: The width for ``top_bar.scaled``, for all the parts (``shot_panel.space_width``).
+        self.space_width = 0
         self.header = ShotHeader(self)
         self.panel = ShotPanel(self)
         self.history = HistoryTable(self)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
-    def _gap(self) -> int:
-        return scaled(GAP_PX, self.window().width())
-
-    def _sum(self, sizes: list[QSize], gap: int) -> QSize:
-        width = max(size.width() for size in sizes)
-        return QSize(width, sum(size.height() for size in sizes) + gap * (len(sizes) - 1))
+    def _sum(self, heights: tuple[int, ...], gap: int) -> int:
+        return sum(heights) + gap * (len(heights) - 1)
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802 (Qt name)
-        parts = (self.header, self.panel, self.history)
-        return self._sum([part.minimumSizeHint() for part in parts], GAP_PX[0])
+        sizes = [p.minimumSizeHint() for p in (self.header, self.panel, self.history)]
+        height = self._sum(tuple(size.height() for size in sizes), GAP_PX[0])
+        return QSize(max(size.width() for size in sizes), height)
 
     def sizeHint(self) -> QSize:  # noqa: N802 (Qt name)
+        """For the width of the window: it does not depend on the present height."""
+        width = self.window().width()
         parts = (self.header, self.panel, self.history)
-        return self._sum([part.sizeHint() for part in parts], self._gap())
+        height = self._height_with(scaled(ROWS_SHOWN, width), width)
+        return QSize(max(part.sizeHint().width() for part in parts), height)
+
+    def _height_with(self, rows: int, width: int) -> int:
+        """The height of the column with ``rows`` rows and the sizes for ``width``."""
+        header, panel = self.header.design_height(width), self.panel.design_height(width)
+        table = self.history.height_of(rows, width)
+        return self._sum((header, panel, table), scaled(GAP_PX, width))
+
+    def _best_width(self) -> int:
+        """The largest ``space_width`` that fits, not more than the width of the window."""
+        window, low = self.window().width(), SMALL_WIDTH
+        if window <= low:
+            return window
+
+        def fits(width: int) -> bool:
+            return self._height_with(scaled(ROWS_KEPT, width), width) <= self.height()
+
+        high = min(window, LARGE_WIDTH)
+        if fits(high):
+            return window
+        while high - low > 1:
+            middle = (low + high) // 2
+            low, high = (middle, high) if fits(middle) else (low, middle)
+        return low
 
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 (Qt name)
         super().resizeEvent(event)
         self.arrange()
 
     def arrange(self) -> None:
-        width, gap = self.width(), self._gap()
-        head = self.header.sizeHint().height()
+        width = self._best_width()
+        if width != self.space_width:
+            self.space_width = width
+            for part in (self.header, self.panel, self.history):
+                part.set_sizes()
+        gap, table = scaled(GAP_PX, width), self.history
+        head = self.header.design_height(width)
         room = self.height() - head - 2 * gap
-        panel, rows = self.panel.sizeHint().height(), self.history.sizeHint().height()
-        low_rows = self.history.minimumSizeHint().height()
-        three = min(self.history.height_of(3), rows)
-        if room >= panel + rows:
-            rows = min(room - panel, self.history.largest_height())
-        elif room >= panel + three:
-            rows = room - panel
-        else:
-            low_panel = self.panel.minimumSizeHint().height()
-            rows = max(min(three, room - low_panel), low_rows)
-        rows = max(self.history.whole_rows(rows), low_rows)
-        self.header.setGeometry(0, 0, width, head)
-        self.panel.setGeometry(0, head + gap, width, max(room - rows, 0))
-        self.history.setGeometry(0, self.height() - rows, width, rows)
+        panel = self.panel.design_height(width)
+        rows = table.whole_rows(room - panel)
+        if rows < table.height_of(3):
+            three = room - table.height_of(3) >= PANEL_PART * panel
+            rows = table.height_of(3 if three else MIN_ROWS)
+        rows = min(rows, table.largest_height())
+        self.header.setGeometry(0, 0, self.width(), head)
+        self.panel.setGeometry(0, head + gap, self.width(), max(room - rows, 0))
+        table.setGeometry(0, self.height() - rows, self.width(), rows)

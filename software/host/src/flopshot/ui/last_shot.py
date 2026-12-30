@@ -21,6 +21,10 @@ from flopshot.ui import style
 from flopshot.ui.fit import ElidedLabel
 from flopshot.ui.images import ImageView
 
+#: The mark of the parts of the shown record while a newer shot is in work, and their opacity.
+PREVIOUS_TEXT = "previous shot"
+DIM_OPACITY = 0.4
+
 TRIGGER_TEXT = {"radar": "radar trigger", "mic": "mic trigger", "manual": "manual trigger"}
 
 
@@ -36,6 +40,9 @@ def dump_progress_text(progress: Any) -> tuple[str, int, int]:
     return text, min(received, expected), expected
 
 
+STATUS_ROLE = Qt.ItemDataRole.UserRole
+
+
 class ChecksList(QTreeWidget):
     """The checks of the record: ok or FAIL, required checks in bold, the texts."""
 
@@ -48,6 +55,23 @@ class ChecksList(QTreeWidget):
         # The box is low: a scroll bar at its bottom hides a check. The tooltip has a long text.
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         style.set_font(self, 12)
+        self.dimmed = False
+
+    def set_dimmed(self, dimmed: bool) -> None:
+        """The main window: a newer shot is in work, and the checks are not the checks of it."""
+        if dimmed != self.dimmed:
+            self.dimmed = dimmed
+            for index in range(self.topLevelItemCount()):
+                self._colour(self.topLevelItem(index))
+
+    def _colour(self, item: QTreeWidgetItem) -> None:
+        """The colour of the status (``STATUS_ROLE``), and the usual colour of the texts."""
+        for column in range(3):
+            name = (item.data(0, STATUS_ROLE) if column == 0 else None) or style.TEXT
+            colour = QColor(name)
+            if self.dimmed:
+                colour.setAlphaF(DIM_OPACITY)
+            item.setForeground(column, QBrush(colour))
 
     def show_checks(self, checks: dict[str, Any] | None, empty_text: str = "No checks") -> None:
         self.clear()
@@ -55,6 +79,7 @@ class ChecksList(QTreeWidget):
         if not results:
             item = QTreeWidgetItem(["", empty_text, ""])
             item.setToolTip(1, empty_text)  # a long text (missed-shot status) is cut
+            self._colour(item)
             self.addTopLevelItem(item)
             self.resizeColumnToContents(0)
             self.resizeColumnToContents(1)
@@ -69,7 +94,8 @@ class ChecksList(QTreeWidget):
                 ["ok" if ok else "FAIL", str(result.get("name", "")), str(result.get("text") or "")]
             )
             colour = style.OK if ok else (style.FAIL if required else style.WARNING)
-            item.setForeground(0, QBrush(QColor(colour)))
+            item.setData(0, STATUS_ROLE, colour)
+            self._colour(item)
             if required:
                 for column in range(3):
                     font = QFont(item.font(column))
@@ -121,12 +147,15 @@ class ImagePair(QWidget):
         super().__init__(parent)
         self.views = {"a": ImageView("Camera A"), "b": ImageView("Camera B")}
         self.captions = {"a": ElidedLabel(), "b": ElidedLabel()}
+        #: The number of the record in the captions ("#0042"), or "", and the texts after it.
+        self._name = ""
+        self._texts = {"a": "", "b": ""}
+        self.dimmed = False
         layout = QGridLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         for column, camera in enumerate(("a", "b")):
             layout.addWidget(self.views[camera], 0, column)
-            caption = self.captions[camera]
-            caption.setStyleSheet(f"color: {style.MUTED};")
+            self.captions[camera].setStyleSheet(f"color: {style.MUTED};")
         self.fit_button = QPushButton("Fit images")
         self.fit_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.fit_button.setToolTip("Show the whole images (mouse wheel: zoom, drag: pan)")
@@ -145,13 +174,33 @@ class ImagePair(QWidget):
         for view in self.views.values():
             view.fit()
 
-    def show_record(self, record: Any) -> None:
+    def set_dimmed(self, dimmed: bool) -> None:
+        """The main window: a newer shot is in work, and the images are not the images of it."""
+        if dimmed != self.dimmed:
+            self.dimmed = dimmed
+            for view in self.views.values():
+                view.set_opacity(DIM_OPACITY if dimmed else 1.0)
+            self._show_captions()
+
+    def _show_captions(self) -> None:
+        mark = f" ({PREVIOUS_TEXT})" if self.dimmed and self._name else ""
+        colour = style.WARNING if mark else style.MUTED
+        for camera, caption in self.captions.items():
+            caption.setText(f"{self._name}{mark}  {self._texts[camera]}".strip())
+            caption.setStyleSheet(f"color: {colour};")
+
+    def show_record(self, record: Any, name: str = "") -> None:
+        """``name``: the record number at the start of the captions (the main window)."""
+        self._name = name
         for camera in ("a", "b"):
             payload, caption = frame_payload(record, camera)
             self.views[camera].show_image(payload, caption)
-            self.captions[camera].setText(f"Camera {camera.upper()}: {caption}")
+            self._texts[camera] = f"Camera {camera.upper()}: {caption}"
+        self._show_captions()
 
-    def show_text(self, text: str) -> None:
+    def show_text(self, text: str, name: str = "") -> None:
+        self._name = name
         for camera, view in self.views.items():
             view.show_text(f"Camera {camera.upper()}: {text}")
-            self.captions[camera].setText("")
+            self._texts[camera] = ""
+        self._show_captions()

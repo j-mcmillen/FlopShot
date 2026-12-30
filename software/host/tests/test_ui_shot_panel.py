@@ -9,10 +9,11 @@ import json
 import time
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 from PySide6.QtCore import QPoint, QSettings, Qt
+from PySide6.QtGui import QFontMetrics, QPainter
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QWidget
 from test_core_safety import is_arm_command
@@ -32,7 +33,7 @@ from flopshot.storage.model import Labels
 from flopshot.storage.reader import read_session
 from flopshot.synth.cli import main as synth_main
 from flopshot.ui import app as ui_app
-from flopshot.ui import fake, style
+from flopshot.ui import fake, shot_panel, style
 from flopshot.ui.bridge import AppProxy
 from flopshot.ui.fit import ELLIPSIS
 from flopshot.ui.history import HISTORY_LENGTH
@@ -60,6 +61,7 @@ from flopshot.ui.shot_panel import (
     MAIN_TILES,
     NAME_PX,
     NO_SHOT_TEXT,
+    NUMBER_PX,
     SMASH,
     SMASH_MARK,
     SMASH_REASON,
@@ -251,6 +253,80 @@ def test_an_estimated_value_is_different_from_a_measured_value_in_text_and_style
     assert style.TEXT in painted_colours(measured)
 
 
+# ---- what the tiles paint
+
+
+class Pen(QPainter):
+    """A painter that keeps each text with its place and its colour."""
+
+    texts: ClassVar[list[tuple[str, float, float, str]]] = []
+
+    def drawText(self, *args: Any) -> None:  # noqa: N802 (Qt name)
+        place = args[0]
+        self.texts.append((args[-1], place.x(), place.y(), self.pen().color().name()))
+        super().drawText(*args)
+
+
+def painted(monkeypatch: pytest.MonkeyPatch, tile: QWidget) -> list[tuple[str, float, float, str]]:
+    """The texts that the tile gives to its painter."""
+    monkeypatch.setattr(shot_panel, "QPainter", Pen)
+    Pen.texts.clear()
+    tile.grab()
+    return list(Pen.texts)
+
+
+def test_the_tiles_paint_the_number_the_side_the_unit_and_the_mark(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The tests of the content do not see a tile that paints something else (review, finding 8)."""
+    panel = shown_panel(shot(spin_axis_deg=value(4.3, "estimated", 0.5)))
+    expected = {
+        "ball_speed_mps": ["BALL SPEED", "125.3", "measured", "± 0.4"],
+        "vla_deg": ["LAUNCH", "deg", "17.8", "measured", "± 0.2"],
+        "hla_deg": ["DIRECTION", "deg", "1.6", "L", "estimated", "± 0.2"],
+        "club_speed_mps": ["CLUB SPEED", "85.2", "measured", "± 0.4"],
+        "spin_rate_rpm": ["SPIN", "rpm", "7100", "estimated, low confidence", "± <1"],
+        "spin_axis_deg": ["SPIN AXIS", "deg", "4.3", "L", "estimated, low confidence", "± 0.2"],
+    }
+    for key, texts in expected.items():
+        tile = panel.tiles[key]
+        rows = painted(monkeypatch, tile)
+        shown = [row[0] for row in rows]
+        words = " ".join(shown)
+        assert all(text in words for text in texts), (key, shown)
+        number = next(row for row in rows if row[0] == tile.content.number)
+        colour = ESTIMATED_COLOUR if tile.content.status == "estimated" else style.TEXT
+        assert number[3] == colour, key
+        if tile.content.side:  # the letter is at the right of the number, on the same line
+            side = next(row for row in rows if row[0] == tile.content.side)
+            assert side[1] > number[1] + tile.number_px and side[2] == number[2]
+        if key.endswith("_mps"):
+            assert "mph" in words and "m/s" in words
+        assert words.index(tile.content.name) < words.index(tile.content.number)
+    smash = [row[0] for row in painted(monkeypatch, panel.small[SMASH])]
+    assert smash[:2] == ["SMASH FACTOR", "1.47"] and " ".join(smash[2:]) == SMASH_MARK
+    # A missing value: a dash (no text) and "not available".
+    panel.show_entry(1, data_entry(shot(vla_deg=value(None, "none"))), "normal")
+    missing = [row[0] for row in painted(monkeypatch, panel.tiles["vla_deg"])]
+    assert missing == ["LAUNCH", "deg", "not available"]
+
+
+def test_different_values_give_different_pictures() -> None:
+    """Another number, another side, and another status change the picture on the screen."""
+
+    def picture(**changes: dict[str, Any]) -> Any:
+        panel = shown_panel(shot(**changes))
+        return panel.tiles["hla_deg"].grab().toImage()
+
+    first = picture(hla_deg=value(-1.6, "estimated"))
+    assert picture(hla_deg=value(-1.6, "estimated")) == first
+    assert picture(hla_deg=value(-1.6, "measured")) != first
+    assert picture(hla_deg=value(-1.6, "estimated", 0.5)) != first
+    if not font_boxes()[0]:  # without fonts, each character is the same box
+        assert picture(hla_deg=value(-1.8, "estimated")) != first
+        assert picture(hla_deg=value(1.6, "estimated")) != first
+
+
 def test_low_confidence_is_below_0_8_and_has_a_mark_and_a_border() -> None:
     obj = shot(
         ball_speed_mps=value(56.0, "measured", 0.79),
@@ -354,7 +430,8 @@ def test_the_carry_shows_no_number_and_only_while_the_output_is_on() -> None:
     assert CARRY not in panel.texts()
     wide = panel.small[SMASH].width()
     panel.set_carry(True)
-    assert panel.texts()[CARRY] == ("-", "yd", "", "not available")
+    reason = "not available: OpenGolfSim does not name the shot"
+    assert panel.texts()[CARRY] == ("-", "yd", "", reason)
     assert "cannot tell which shot" in panel.small[CARRY].toolTip()
     assert panel.small[SMASH].width() < wide
     panel.set_carry(False)
@@ -523,7 +600,7 @@ def test_the_values_of_the_last_shot_are_dim_while_a_new_shot_is_in_work(rig: Ui
     assert title.text() == "Shot #0041" and not panel.dimmed
     bright = panel.tiles["vla_deg"].grab().toImage()
     rig.emit(out.ShotStarted(1, 42, 1))
-    assert title.text() == "Last shot #0041" and panel.dimmed
+    assert title.text() == "Previous shot #0041" and panel.dimmed
     assert w.shot_header.activity_label.text() == "Shot #0042: receiving the data"
     assert w.shot_header.activity_label.isVisible()
     assert all(tile.dimmed for tile in panel.tiles.values())
@@ -545,7 +622,7 @@ def test_a_missed_shot_in_work_dims_the_values_and_shows_its_progress(rig: UiRig
     shot_record(rig, 1)
     rig.emit(written(1))
     rig.emit(out.DumpProgress(1, 2, 500, 1067, 0, 12, "receiving data"))
-    assert header.title_label.text() == "Last shot #0001" and panel.dimmed
+    assert header.title_label.text() == "Previous shot #0001" and panel.dimmed
     assert header.dump_label.isVisible() and header.dump_bar.isVisible()
     rig.emit(fake.completed(fake.make_missed_record(2)))
     assert header.title_label.text() == "Missed shot #0002" and not panel.dimmed
@@ -569,7 +646,7 @@ def test_an_older_record_tells_that_it_is_not_the_last_one(rig: UiRig) -> None:
     rig.emit(out.ShotStarted(1, 3, 1))
     assert header.title_label.text() == "Shot #0001" and panel.dimmed
     rig.window.history.click(0)
-    assert header.title_label.text() == "Last shot #0002" and panel.dimmed
+    assert header.title_label.text() == "Previous shot #0002" and panel.dimmed
 
 
 def test_a_failed_check_is_visible_in_the_low_box(rig: UiRig) -> None:
@@ -797,7 +874,14 @@ def test_the_carry_follows_the_output(rig: UiRig) -> None:
         last_result={"carry": 212.0},
     )
     rig.emit(on)
-    assert panel.texts()[CARRY] == ("-", "yd", "", "not available")
+    assert panel.texts()[CARRY][0] == "-" and "212" not in str(panel.texts()[CARRY])
+    # The reason is complete in the tile, also in a small window.
+    for size in ((1366, 698), (1920, 1080)):
+        rig.window.resize(*size)
+        process_events()
+        assert panel.small[CARRY].shown_mark() == (
+            "not available: OpenGolfSim does not name the shot"
+        )
     rig.emit(out.OpenGolfSimStatus(2, False, False, "127.0.0.1", 1, "disabled", ""))
     assert CARRY not in panel.texts()
     rig.emit(on)
@@ -926,6 +1010,86 @@ def test_the_numbers_are_large_and_complete(app_style: None, tmp_path: Path, wid
                     assert sizes.pop() >= 34, name
                 else:
                     assert sizes.pop() >= pixels, name
+
+
+#: No calibration applies: with the output on, the window shows its warning.
+NO_CALIBRATION = out.LiveCalibrationStatus(1, "nominal", "", "no camera calibration", None, None)
+OUTPUT_ON = out.OpenGolfSimStatus(1, True, True, "127.0.0.1", 1, "connected", "")
+OUTPUT_OFF = out.OpenGolfSimStatus(1, False, False, "127.0.0.1", 1, "disabled", "")
+
+#: The size of the window, and the smallest number (px) and the smallest count of the history rows
+#: without another row of the window, with the calibration warning, and with the reference panel.
+LOW_WINDOWS = {
+    (1920, 1080): ((108, 8), (108, 6), (108, 6)),
+    (1920, 900): ((86, 4), (80, 3), (84, 4)),
+    (1920, 850): ((80, 4), (74, 3), (76, 3)),
+    (1920, 800): ((74, 3), (60, 3), (68, 3)),
+    (1366, 768): ((72, 4), (68, 3), (70, 4)),
+    (1366, 698): ((70, 3), (54, 2), (64, 3)),
+}
+
+
+def test_the_numbers_get_smaller_in_proportion_in_a_low_window(
+    app_style: None, tmp_path: Path
+) -> None:
+    """The sizes come from the width and from the height (review, finding 4). A wide window never
+    has smaller numbers than a narrow window with the same height or less."""
+    with UiRig(tmp_path) as rig:
+        start_live(rig)
+        for number in range(1, HISTORY_LENGTH + 1):
+            shot_record(rig, number)
+            rig.emit(written(number))
+        w = rig.window
+        for state in range(3):
+            rig.emit(NO_CALIBRATION, OUTPUT_ON if state == 1 else OUTPUT_OFF)
+            if state == 2:
+                w.open_reference_panel()
+            assert w.calibration_warning_bar.isVisible() == (state == 1)
+            assert w.reference_panel.isVisible() == (state == 2)
+            seen = {}
+            for size, limits in LOW_WINDOWS.items():
+                w.resize(*size)
+                process_events()
+                name = f"{size}, state {state}"
+                assert (w.width(), w.height()) == size, name
+                px = seen[size] = w.shot_panel.tiles["vla_deg"].number_px
+                assert px <= scaled(NUMBER_PX, size[0]), name  # not more than for the width
+                if font_boxes()[0]:
+                    assert px >= 40, name
+                    continue
+                assert_the_texts_are_complete(w, name)
+                pixels, rows = limits[state]
+                assert px >= pixels and w.history.rows_visible() >= rows, (name, px)
+            if font_boxes()[0]:
+                continue
+            assert seen[1920, 1080] >= seen[1920, 900] >= seen[1920, 850] >= seen[1920, 800]
+            assert seen[1920, 800] >= seen[1366, 698]
+            # A higher window gives the large sizes again.
+            w.resize(1920, 1080)
+            process_events()
+            assert w.shot_panel.tiles["vla_deg"].number_px == seen[1920, 1080]
+
+
+def test_the_unit_of_a_tile_is_always_complete(
+    app_style: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also at the minimum width of the window: the letters get smaller, or the name shorter."""
+    with UiRig(tmp_path) as rig:
+        show_wide_values(rig)
+        w = rig.window
+        for width in (w.minimumSizeHint().width(), 854, 880, 1100, 1366):
+            w.resize(width, 698)
+            process_events()
+            for key, tile in w.shot_panel.tiles.items():
+                texts = [row[0].split(" ")[0] for row in painted(monkeypatch, tile)]
+                assert tile.content.unit in texts, (width, key, texts)
+                px, name, unit = tile.head()
+                assert unit.startswith(tile.content.unit) and tile.content.unit, (width, key)
+                fm = QFontMetrics(shot_panel.pixel_font(tile, px))
+                bold = QFontMetrics(shot_panel.pixel_font(tile, px, bold=True))
+                used = bold.horizontalAdvance(name) + fm.horizontalAdvance(unit)
+                assert used <= tile._inner().width(), (width, key)
+                assert name == tile.content.name or font_boxes()[0], (width, key)
 
 
 def test_the_window_with_the_shot_data_fits_a_1366_x_768_screen(rig: UiRig) -> None:

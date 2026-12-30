@@ -67,6 +67,8 @@ ANALYSIS_TEXT = "analysis..."
 NOT_AVAILABLE = "not available"
 SMASH_MARK = "calculated: ball speed / club speed"
 SMASH_REASON = "needs two measured speeds"
+#: Short, because the tile is small. ``CARRY_TIP`` (the tooltip) gives all of it.
+CARRY_REASON = "OpenGolfSim does not name the shot"
 CARRY_TIP = (
     "OpenGolfSim sends the carry back without the number of the shot record. Thus the app cannot "
     "tell which shot the carry belongs to, and does not show it."
@@ -79,7 +81,8 @@ MARK_COLOURS = {MEASURED: style.OK, ESTIMATED: ESTIMATED_COLOUR, NONE: "#a4a9b2"
 DETAIL_COLOUR = "#a4a9b2"
 NAME_COLOUR = "#c3c7ce"
 
-#: (small, large): the sizes (px) at a window width of 1366 and of 1920 (``top_bar.scaled``).
+#: (small, large): the sizes (px) at a width of 1366 and of 1920 (``top_bar.scaled``). The width is
+#: ``space_width``: in a low window it is smaller than the width of the window.
 NUMBER_PX = (72, 108)
 NAME_PX = (14, 19)
 FOOT_PX = (13, 16)
@@ -91,6 +94,8 @@ PAD_X, PAD_Y = (8, 14), (4, 7)
 #: The letters below the number do not get smaller than this. The number gives way before them.
 FOOT_MIN_PX = 10
 NUMBER_MIN_PX = 16
+#: The smallest letters of the name and of the unit, and the space between them.
+HEAD_MIN_PX, HEAD_GAP_PX = 9, 8
 #: The part of the size of a number that its digits need as height, with a small space.
 DIGIT_PART = 0.84
 #: The letter R or L after the number, and the space before it.
@@ -122,6 +127,18 @@ class TileContent:
     @property
     def details(self) -> str:
         return DETAIL_GAP.join(t for t in (self.detail, self.second) if t)
+
+
+def space_width(widget: QWidget) -> int:
+    """The width for ``top_bar.scaled``: the ``space_width`` of the column that has the widget
+    (``play_screen.ShotColumn``: it also counts the height), else the width of the window."""
+    parent: QWidget | None = widget
+    while parent is not None:
+        width = getattr(parent, "space_width", 0)
+        if width:
+            return int(width)
+        parent = parent.parentWidget()
+    return widget.window().width()
 
 
 def not_available(reason: str) -> str:
@@ -200,7 +217,8 @@ def smash_content(data: ShotData) -> TileContent:
 def carry_content() -> TileContent:
     """The carry of OpenGolfSim. The present events do not tell the record of a result, thus the
     app shows no number (``CARRY_TIP``)."""
-    return TileContent("CARRY", "yd", mark=NOT_AVAILABLE, tip=f"Carry: {CARRY_TIP}")
+    mark = not_available(CARRY_REASON)
+    return TileContent("CARRY", "yd", mark=mark, tip=f"Carry: {NOT_AVAILABLE}. {CARRY_TIP}")
 
 
 def pixel_font(
@@ -242,7 +260,7 @@ class _Painted(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
 
     def _scaled(self, sizes: tuple[int, int]) -> int:
-        return scaled(sizes, self.window().width())
+        return scaled(sizes, space_width(self))
 
     def _inner(self) -> QRect:
         x, y = self._scaled(PAD_X), self._scaled(PAD_Y)
@@ -314,10 +332,24 @@ class ShotTile(_Painted):
             text = f"{content.unit} ({content.second})"
             name = QFontMetrics(pixel_font(self, self._scaled(NAME_PX), bold=True))
             unit = QFontMetrics(pixel_font(self, self._scaled(NAME_PX)))
-            used = text_width(name, content.name) + 8 + text_width(unit, text)
+            used = text_width(name, content.name) + HEAD_GAP_PX + text_width(unit, text)
             if used <= self._inner().width():
                 return text
         return content.unit
+
+    def head(self) -> tuple[int, str, str]:
+        """The line above the number: the size of its letters (px), the name and the unit. The unit
+        is always complete: a number without its unit is not a value. In a narrow tile the letters
+        get smaller first, then the name ends with "..."."""
+        width, unit = self._inner().width(), self.unit_text()
+        name, rest, size = self.content.name, 0, self._scaled(NAME_PX)
+        for px in range(size, HEAD_MIN_PX - 1, -1):
+            size = px
+            rest = width - text_width(QFontMetrics(pixel_font(self, px)), unit) - HEAD_GAP_PX
+            if text_width(QFontMetrics(pixel_font(self, px, bold=True)), name) <= rest:
+                return px, name, unit
+        fm = QFontMetrics(pixel_font(self, size, bold=True))
+        return size, shown_text(fm, name, rest), unit
 
     def _detail(self) -> str:
         """The text at the right below the number."""
@@ -418,18 +450,13 @@ class ShotTile(_Painted):
         # The name and the unit.
         name_height = self._name_height()
         line = QRect(inner.x(), inner.y(), inner.width(), name_height)
-        font = pixel_font(self, self._scaled(NAME_PX), bold=True)
-        painter.setFont(font)
+        px, name, unit = self.head()
+        painter.setFont(pixel_font(self, px, bold=True))
         painter.setPen(QColor(NAME_COLOUR))
-        name = shown_text(QFontMetrics(font), content.name, inner.width())
         painter.drawText(line, left | middle, name)
-        used = text_width(QFontMetrics(font), name)
-        font = pixel_font(self, self._scaled(NAME_PX))
-        unit = self.unit_text()
-        if used + 8 + text_width(QFontMetrics(font), unit) <= inner.width():
-            painter.setFont(font)
-            painter.setPen(QColor(DETAIL_COLOUR))
-            painter.drawText(line, right | middle, unit)
+        painter.setFont(pixel_font(self, px))
+        painter.setPen(QColor(DETAIL_COLOUR))
+        painter.drawText(line, right | middle, unit)
         # The number.
         painter.setOpacity(DIM_NUMBER if self.dimmed else 1.0)
         box = QRect(inner.x(), inner.y() + name_height, inner.width(), self.box_height)
@@ -715,7 +742,7 @@ class ShotPanel(QWidget):
     # ---- the sizes
 
     def _scaled(self, sizes: tuple[int, int]) -> int:
-        return scaled(sizes, self.window().width())
+        return scaled(sizes, space_width(self))
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802 (Qt name)
         """It does not depend on the texts, on the state or on the width of the window."""
@@ -725,15 +752,27 @@ class ShotPanel(QWidget):
         )
 
     def sizeHint(self) -> QSize:  # noqa: N802 (Qt name)
-        """The height in which each number has its size of the design, with one line below it."""
-        height = QFontMetrics(pixel_font(self, self._scaled(NAME_PX), bold=True)).height()
-        height += QFontMetrics(pixel_font(self, self._scaled(FOOT_PX), bold=True)).height()
-        height += round(self._scaled(NUMBER_PX) * DIGIT_PART) + 1 + 2 * self._scaled(PAD_Y)
-        total = 2 * height + self._scaled(SMALL_HEIGHT) + 2 * self._scaled(GAP_PX)
-        return QSize(self.minimumSizeHint().width(), total).expandedTo(self.minimumSizeHint())
+        return QSize(self.minimumSizeHint().width(), self.design_height(space_width(self)))
+
+    def design_height(self, width: int) -> int:
+        """The height in which each number has the size of the design for ``width``
+        (``space_width``), with one line below it."""
+
+        def size(sizes: tuple[int, int]) -> int:
+            return scaled(sizes, width)
+
+        height = QFontMetrics(pixel_font(self, size(NAME_PX), bold=True)).height()
+        height += QFontMetrics(pixel_font(self, size(FOOT_PX), bold=True)).height()
+        height += round(size(NUMBER_PX) * DIGIT_PART) + 1 + 2 * size(PAD_Y)
+        total = 2 * height + size(SMALL_HEIGHT) + 2 * size(GAP_PX)
+        return max(total, self.minimumSizeHint().height())
 
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 (Qt name)
         super().resizeEvent(event)
+        self._arrange()
+
+    def set_sizes(self) -> None:
+        """The ``space_width`` changed."""
         self._arrange()
 
     def _arrange(self) -> None:

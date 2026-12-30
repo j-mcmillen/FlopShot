@@ -482,6 +482,35 @@ def test_missed_shot_key_dumps_and_adds_a_missed_record(e2e: EndToEnd) -> None:
     assert e2e.arm_lines() == []
 
 
+def test_a_shot_during_a_missed_shot_transfer(e2e: EndToEnd) -> None:
+    """Issue #576: while the data of the missed shot 2 and of shot 3 come, key F changes the record
+    that the header names (controller-link.md 7.6, core/labelling.py)."""
+    e2e.start_from_the_dialog()
+    w, header = e2e.window, e2e.window.shot_header
+    e2e.arm_with_r()
+    e2e.shot(1)
+    e2e.wait(lambda: e2e.arm.state == "armed", what="the next arm")
+    faults = e2e.sim.server.faults
+    faults.rate_bytes_per_s = 20_000  # a slow link: the two transfers take some seconds
+    e2e.key(K.Key_M)
+    e2e.wait(lambda: header.dump_number == 2, what="the transfer of the missed shot")
+    assert header.title_label.text() == "Previous shot #0001" and w.shot_panel.dimmed
+    assert header.older_label.text() == "Missed shot #0002 comes: F, B, L and N change #0002."
+    e2e.wait(lambda: e2e.ctl.inject_shot("radar"), what="the simulator took the trigger")
+    e2e.wait(lambda: w.last_number == 3, 30.0, "the start of shot 3")
+    assert w.history.summary(3) is None
+    assert header.older_label.text() == "Shot #0003 comes: F, B, L and N change #0003."
+    e2e.key(K.Key_F)
+    faults.rate_bytes_per_s = 0.0
+    e2e.wait(lambda: len(w.history.summaries) == 3, 30.0, "the two records")
+    reports = {s.number: s.false_trigger for s in w.history.summaries}
+    assert reports == {1: False, 2: False, 3: True}
+    assert w.shown_number == 3 and header.title_label.text() == "Shot #0003"
+    assert not w.shot_panel.dimmed and not header.older_label.isVisible()
+    e2e.key(K.Key_Escape)
+    e2e.wait(lambda: not e2e.ctl.armed and e2e.arm.state == "idle", what="idle")
+
+
 def test_the_play_screen_with_the_real_core(e2e: EndToEnd) -> None:
     """Issue #576: a shot without values, a shot with a failed check, a missed shot, an older
     record, the reference panel at 1366 x 768, and an empty play screen for the next session. The

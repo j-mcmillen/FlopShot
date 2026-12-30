@@ -20,7 +20,7 @@ from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QTimer, QUrl
 from PySide6.QtGui import (
@@ -80,6 +80,9 @@ from flopshot.ui.history import NO_OUTCOME_REASON, RecordSummary
 from flopshot.ui.hit_state import (
     AFTER_FAULT_TEXT,
     AFTER_POWER_OFF_TEXT,
+    RESULT_S,
+    S_NS,
+    SHOT_WAIT_S,
     HitInputs,
     LastResult,
     ShotInWork,
@@ -224,10 +227,12 @@ class MainWindow(QMainWindow):
         self.opengolfsim_on = False
         self.fault_window: FaultWindow | None = None
         #: For the hit state (ui/hit_state.py): the open fault (text, power off), what to do
-        #: after a closed fault, the shot in progress and the last result.
+        #: after a closed fault, the shots in progress and the last result.
         self.open_fault: tuple[str, bool] | None = None
         self.after_fault = ""
-        self.shot_in_work: ShotInWork | None = None
+        #: The shots and the missed-shot transfers that are not complete, by record number: a shot
+        #: can occur during a transfer (docs/controller-link.md, section 7.6).
+        self.shots_in_work: dict[int, ShotInWork] = {}
         self.last_result: LastResult | None = None
         self.close_after_end = False
         self.end_after_start = False
@@ -583,8 +588,9 @@ class MainWindow(QMainWindow):
         if commands and not all(sent):
             self.messages.add("info", "", self._not_sent_text())
         if key_action.action is Action.NOTE:
-            # SetNote goes to the last record (core): show the note of the last record.
-            last = self.history.summaries[0] if self.history.summaries else None
+            # SetNote goes to the last record (core): show the note of that record. A record that
+            # is not complete is not in the history: the field starts empty.
+            last = None if self.last_number is None else self.history.summary(self.last_number)
             self.labels_bar.open_note(last.note if last and last.note else "")
         elif key_action.action is Action.REFERENCE and all(sent):
             self.open_reference_panel()
@@ -784,7 +790,7 @@ class MainWindow(QMainWindow):
         that is not saved keeps the panel at the record of its title, also without the focus."""
         if self.last_number is not None and number <= self.last_number:
             return
-        self.last_number = number
+        self._set_last_number(number)
         panel = self.reference_panel
         if panel.isHidden() or panel.number is None or not panel.typed:
             self.settle_reference_panel()
@@ -799,6 +805,12 @@ class MainWindow(QMainWindow):
             )
             panel.set_status(text, "warning")
             self.messages.add("warning", "reference", text)
+
+    def _set_last_number(self, number: int | None) -> None:
+        """The last record of the core (``LabelBook.last``): the highest number, from the moment
+        when the record opens. The keys F, B, L and N change it."""
+        self.last_number = number
+        self.labels_bar.set_last(number)
 
     def auto_open_reference(self, number: int) -> None:
         """``settings.reference.auto_open``: a record is complete."""
@@ -1129,7 +1141,8 @@ class MainWindow(QMainWindow):
         self.clear_calibration_warning()
         self.session_row.clear()
         self.top_bar.clear(self.proxy.maybe_armed_until_s)
-        self.shot_in_work = self.last_result = None
+        self.shots_in_work.clear()
+        self.last_result = None
         self.update_hit_state()
         self.end_after_start = False
         if self.close_after_end:
@@ -1149,8 +1162,9 @@ class MainWindow(QMainWindow):
         self.checks_list.show_checks(None, "No record yet")
         self.radar_plot.clear_plot("No record yet")
         self.session_row.set_counts(None)
-        self.last_number = None
-        self.shot_in_work = self.last_result = None
+        self._set_last_number(None)
+        self.shots_in_work.clear()
+        self.last_result = None
         self.after_fault = ""
         self.references.clear()
         self._undo_requests.clear()
@@ -1170,6 +1184,7 @@ class MainWindow(QMainWindow):
             text = MISSED_TEXT if record.kind == "missed" else EARLIER_TEXT
             self.shot_data[record.number] = no_data_entry(text)
             self.history.add(summary, self.shot_data[record.number])
+            self.record_seen(record.number)  # the keys F, B, L and N change the last one
         self.messages.add("info", "app", event.text)
 
     def on_app_ended(self, event: Any) -> None:
@@ -1182,10 +1197,14 @@ class MainWindow(QMainWindow):
         self.clear_calibration_warning()
         self.session_row.clear()
         self.top_bar.clear(self.proxy.maybe_armed_until_s)
-        self.shot_in_work = self.last_result = None
+        self.shots_in_work.clear()
+        self.last_result = None
+        # A shot that never got its record: no key changes it any more.
+        if self.last_number is not None and self.history.summary(self.last_number) is None:
+            newest = self.history.summaries[0].number if self.history.summaries else None
+            self._set_last_number(newest)
         self.update_hit_state()
         self.shot_header.clear_dump()
-        self.shot_header.set_activity("")
         self.hide_reference_panel()
         # All the events of the session came before this one: a record that still waits for
         # its analysis gets no result.
@@ -1350,7 +1369,7 @@ class MainWindow(QMainWindow):
                     power_off,
                     self.after_fault,
                     bar.arm_not_sent,
-                    self.shot_in_work,
+                    self._shot_for_hit_state(),
                     self.last_result,
                 )
             )
@@ -1379,17 +1398,43 @@ class MainWindow(QMainWindow):
         self.update_hit_state()
 
     def on_dump_progress(self, event: Any) -> None:
-        self.record_seen(event.number)
-        self.shot_in_work = ShotInWork(event.number, self.proxy.now_ns(), "missed")
-        self.last_result = None
+        self._shot_comes(event.number, "missed")
+
+    def _shot_comes(self, number: int, phase: Literal["receiving", "missed"]) -> None:
+        """A record is open and its data come. Its number is the last record from now."""
+        self.record_seen(number)
+        self.shots_in_work[number] = ShotInWork(number, self.proxy.now_ns(), phase)
+        if number == self.last_number:  # a transfer does not end the result of a newer shot
+            self.last_result = None
         self.update_hit_state()
 
+    def _shot_for_hit_state(self) -> ShotInWork | None:
+        """The one shot that the hit state gets (its rules are for one shot): the newest one that is
+        in work. The analysis of an older record does not count. While the result of a newer shot
+        shows, a transfer that still runs does not hide it."""
+        now = self.proxy.now_ns()
+        shots = [
+            shot
+            for shot in self.shots_in_work.values()
+            if now - shot.t_ns <= SHOT_WAIT_S * S_NS
+            and (shot.phase != "analysis" or shot.number == self.last_number)
+        ]
+        shot = max(shots, key=lambda s: s.number, default=None)
+        result = self.last_result
+        if shot is None or result is None or shot.number > result.number:
+            return shot
+        return None if now - result.t_ns < RESULT_S * S_NS else shot
+
     def show_result(self, number: int, entry: ShotDataEntry) -> None:
-        """The last shot is complete: show its result in the hit state."""
+        """A shot is complete. The hit state shows its result only when it is the last record: the
+        result of an older one must not hide the newer shot."""
+        self.shots_in_work.pop(number, None)
+        if number != self.last_number:
+            self.update_hit_state()
+            return
         missed = entry.data is not None and entry.data.error == MISSED_TEXT
         summary = self.history.summary(number)
         failed = summary is not None and bool(summary.failed)
-        self.shot_in_work = None
         self.last_result = LastResult(
             number,
             self.proxy.now_ns(),
@@ -1446,11 +1491,7 @@ class MainWindow(QMainWindow):
         self.update_hit_state()
 
     def on_shot_started(self, event: Any) -> None:
-        self.shot_header.set_activity(f"Shot #{event.number:04d}: receiving the data")
-        self.record_seen(event.number)
-        self.shot_in_work = ShotInWork(event.number, self.proxy.now_ns())
-        self.last_result = None
-        self.update_hit_state()
+        self._shot_comes(event.number, "receiving")
 
     def on_session_ended(self, event: Any) -> None:
         self.messages.add("info", "app", f"Session folder: {event.folder}")
@@ -1460,13 +1501,19 @@ class MainWindow(QMainWindow):
         self.labels_bar.set_current(values.club, values.ball, values.player)
 
     def on_record_completed(self, event: Any) -> None:
+        """A record is complete. It shows in the window, but not when a newer record is complete
+        already: then it only goes into the history (a missed-shot transfer can take longer than
+        the shot that came after it)."""
         summary = RecordSummary.from_completed(event)
+        newest = all(s.number <= event.number for s in self.history.summaries)
+        self.record_seen(event.number)
         self.history.add(summary)
         self.update_sends(self.top_bar.opengolfsim)
         self.records[event.number] = event.record
         self.checks_of[event.number] = event.checks
         while len(self.records) > RECORDS_IN_MEMORY:
-            old, _ = self.records.popitem(last=False)
+            old = min(self.records)
+            del self.records[old]
             self.checks_of.pop(old, None)
         # The shot data of this record, not of the record before (issue #91). A missed-shot
         # record gets no analysis. Without the live analysis, no result comes.
@@ -1483,12 +1530,13 @@ class MainWindow(QMainWindow):
             del self.shot_data[old]
         if event.kind == "missed" and self.shot_header.dump_number == event.number:
             self.shot_header.clear_dump()
-        self.shot_header.set_activity("")
-        self.show_record(event.number)
-        self.record_seen(event.number)
+        self.shots_in_work.pop(event.number, None)
+        if newest:
+            self.show_record(event.number)
         self.auto_open_reference(event.number)
         if entry.pending:
-            self.shot_in_work = ShotInWork(event.number, self.proxy.now_ns(), "analysis")
+            now = self.proxy.now_ns()
+            self.shots_in_work[event.number] = ShotInWork(event.number, now, "analysis")
             self.update_hit_state()
         else:
             self.show_result(event.number, entry)
@@ -1500,30 +1548,30 @@ class MainWindow(QMainWindow):
             return
         self.shown_number = number
         record = self.records.get(number)
-        last = self.history.summaries[0].number if self.history.summaries else None
-        self.shot_header.show_summary(summary, in_memory=record is not None, last_number=last)
+        name = f"#{number:04d}"
+        self.shot_header.show_summary(summary, in_memory=record is not None)
         self.capture_checks.show_verdict(summary)
         self.history.set_shown(number)
         self._show_entry(number)
         self._show_shot_in_work()
         if record is None:
-            self.image_pair.show_text("the record is not in memory")
+            self.image_pair.show_text("the record is not in memory", name)
             failed = [
                 {"name": n, "pass": False, "required": True, "text": "failed"}
                 for n in summary.failed
             ]
             self.checks_list.show_checks({"results": failed}, "No failed check")
-            self.radar_plot.clear_plot("The record is not in memory.")
+            self.radar_plot.clear_plot("The record is not in memory.", name)
             return
         if summary.kind == "missed":
-            self.image_pair.show_text("a missed-shot record has no images")
+            self.image_pair.show_text("a missed-shot record has no images", name)
             self.checks_list.show_checks(
                 None, f"Missed-shot record: status {summary.status or '-'}"
             )
         else:
-            self.image_pair.show_record(record)
+            self.image_pair.show_record(record, name)
             self.checks_list.show_checks(self.checks_of.get(number))
-        self.radar_plot.show_record(record)
+        self.radar_plot.show_record(record, name)
 
     def _show_entry(self, number: int) -> None:
         """The shot data of the shown record in the panel and in the header."""
@@ -1533,12 +1581,21 @@ class MainWindow(QMainWindow):
         self.shot_header.show_entry(entry)
 
     def _show_shot_in_work(self) -> None:
-        """While a newer shot is in work, the values of the shown record are dim, and the header
-        tells "Last shot": nobody must read them as the values of the new shot."""
-        shot, shown = self.shot_in_work, self.shown_number
-        newer = shot is not None and shown is not None and shot.number > shown
-        self.shot_header.set_shot_in_work(shot.number if newer and shot is not None else None)
-        self.shot_panel.set_dimmed(newer)
+        """What the app does now, and which record the keys change. While a newer shot than the
+        shown record is in work (it has no record yet), all the parts of the shown record are dim
+        and tell "previous shot": nobody must read them as the data of the new shot."""
+        shown, last, header = self.shown_number, self.last_number, self.shot_header
+        coming = {n: s.phase for n, s in self.shots_in_work.items() if s.phase != "analysis"}
+        newer = shown is not None and any(n > shown for n in coming)
+        newest = self.history.summaries[0].number if self.history.summaries else None
+        phase = None if last is None else coming.get(last)
+        name = "" if phase is None else "Missed shot" if phase == "missed" else "Shot"
+        header.set_last(last, name, newer and shown == newest)
+        receiving = max((n for n, p in coming.items() if p == "receiving"), default=None)
+        text = "" if receiving is None else f"Shot #{receiving:04d}: receiving the data"
+        header.set_activity(text)
+        for part in (self.shot_panel, self.image_pair, self.capture_checks, self.radar_plot):
+            part.set_dimmed(newer)
 
     def on_labels_changed(self, event: Any) -> None:
         summary = self.history.update_labels(event.number, event.labels, bool(event.queued))
@@ -1607,8 +1664,7 @@ class MainWindow(QMainWindow):
         self.history.set_entry(number, entry)
         if self.shown_number == number:
             self._show_entry(number)
-        shot = self.shot_in_work
-        if shot is not None and shot.number == number and not entry.pending:
+        if number in self.shots_in_work and not entry.pending:
             self.show_result(number, entry)
 
     def on_fault_raised(self, event: Any) -> None:
