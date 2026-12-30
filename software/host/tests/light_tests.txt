@@ -3359,13 +3359,48 @@ tests/test_ui_settings.py::test_yes_after_the_state_changed_sends_nothing[armed]
 tests/test_ui_settings.py::test_yes_after_the_state_changed_sends_nothing[fault]
 tests/test_ui_settings.py::test_yes_after_the_state_changed_sends_nothing[not-connected]
 tests/test_ui_settings.py::test_yes_after_the_state_changed_sends_nothing[stopped]
-tests/test_ui_shot_panel.py::test_a_result_from_one_camera_says_one_camera
+tests/test_ui_shot_history.py::test_an_empty_table_tells_that_there_is_no_record
+tests/test_ui_shot_history.py::test_the_header_explains_the_signs[size1]
+tests/test_ui_shot_history.py::test_the_live_analysis_is_off
+tests/test_ui_shot_panel.py::test_a_missing_value_shows_a_dash_and_not_available
+tests/test_ui_shot_panel.py::test_a_record_without_any_value_shows_its_reason_in_large_letters
 tests/test_ui_shot_panel.py::test_a_value_with_the_status_none_keeps_its_tile
 tests/test_ui_shot_panel.py::test_an_estimated_value_is_different_from_a_measured_value_in_text_and_style
+tests/test_ui_shot_panel.py::test_different_values_give_different_pictures
 tests/test_ui_shot_panel.py::test_low_confidence_is_below_0_8_and_has_a_mark_and_a_border
+tests/test_ui_shot_panel.py::test_no_part_of_the_panel_takes_the_focus
+tests/test_ui_shot_panel.py::test_no_tile_for_the_club_path_and_the_face_angle
 tests/test_ui_shot_panel.py::test_the_capture_app_tells_if_the_live_analysis_is_on
+tests/test_ui_shot_panel.py::test_the_carry_shows_no_number_and_only_while_the_output_is_on
 tests/test_ui_shot_panel.py::test_the_entry_of_an_event
+tests/test_ui_shot_panel.py::test_the_panel_shows_each_value_with_its_unit_its_mark_and_its_uncertainty
+tests/test_ui_shot_panel.py::test_the_reason_of_a_missing_direction[None-False]
+tests/test_ui_shot_panel.py::test_the_reason_of_a_missing_direction[status0-True]
+tests/test_ui_shot_panel.py::test_the_reason_of_a_missing_direction[status1-False]
+tests/test_ui_shot_panel.py::test_the_reason_of_a_missing_direction[status2-False]
+tests/test_ui_shot_panel.py::test_the_reason_of_a_missing_direction[status3-False]
+tests/test_ui_shot_panel.py::test_the_reason_of_a_missing_direction[status4-False]
+tests/test_ui_shot_panel.py::test_the_reason_of_a_missing_spin_axis[None-model-]
+tests/test_ui_shot_panel.py::test_the_reason_of_a_missing_spin_axis[a new type-model-]
+tests/test_ui_shot_panel.py::test_the_reason_of_a_missing_spin_axis[marked-model-]
+tests/test_ui_shot_panel.py::test_the_reason_of_a_missing_spin_axis[normal-model-ball has no marks]
+tests/test_ui_shot_panel.py::test_the_reason_of_a_missing_spin_axis[normal-pattern-]
+tests/test_ui_shot_panel.py::test_the_reason_of_a_missing_spin_axis[radar-marked-model-]
+tests/test_ui_shot_panel.py::test_the_reason_of_a_missing_spin_axis[radar-model-ball has no marks]
 tests/test_ui_shot_panel.py::test_the_reason_of_an_event_without_values_is_the_text_of_the_core
+tests/test_ui_shot_panel.py::test_the_side_letters_of_the_direction_and_of_the_spin_axis
+tests/test_ui_shot_panel.py::test_the_smash_factor_needs_two_measured_speeds
+tests/test_ui_shot_panel.py::test_the_tiles_paint_the_number_the_side_the_unit_and_the_mark
+tests/test_ui_shot_panel.py::test_the_uncertainty[ball_speed_mps-0.18-\xb1 0.4   10.0 m/s]
+tests/test_ui_shot_panel.py::test_the_uncertainty[ball_speed_mps-None-10.0 m/s]
+tests/test_ui_shot_panel.py::test_the_uncertainty[spin_rate_rpm-312.0-\xb1 312]
+tests/test_ui_shot_panel.py::test_the_uncertainty[vla_deg-0.0-]
+tests/test_ui_shot_panel.py::test_the_uncertainty[vla_deg-0.02-\xb1 <0.1]
+tests/test_ui_shot_panel.py::test_the_uncertainty[vla_deg-0.34-\xb1 0.3]
+tests/test_ui_shot_panel.py::test_the_uncertainty[vla_deg-None-]
+tests/test_ui_shots_in_work.py::test_a_transfer_shows_again_after_the_result_of_the_newer_shot
+tests/test_ui_shots_in_work.py::test_the_first_shot_of_a_session
+tests/test_ui_shots_in_work.py::test_the_session_ends_while_a_shot_is_in_work
 tests/test_ui_stop_path.py::test_send_stop_never_raises_and_logs_the_error
 tests/test_ui_stop_path.py::test_send_stop_sends_only_stop_and_reads_each_false_result_as_not_sent
 tests/test_ui_stop_path.py::test_the_route_of_esc
