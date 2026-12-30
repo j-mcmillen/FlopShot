@@ -6,11 +6,14 @@ or a state. Each test compares with a reference: the step as it was before issue
 
 from __future__ import annotations
 
+import math
+
 import cv2
 import numpy as np
 import pytest
 
-from flopshot.teewatch import finder
+from flopshot.teewatch import TeeWatcher, finder, watcher
+from flopshot.teewatch.types import TeeWatchConfig, TeeZone
 
 
 @pytest.fixture(autouse=True)
@@ -121,3 +124,85 @@ def test_random_scenes_give_the_same_spots() -> None:
         dark += int(image.max() < fast.threshold)
         balls += bool(fast.spots)
     assert dark > 30 and balls > 30  # the scenes have the two cases
+
+
+# --- the strobe light level --------------------------------------------------------------------
+
+
+def _slow_light(a: np.ndarray, b: np.ndarray, zone_mask: np.ndarray) -> float:
+    """``_light`` before issue #604 (``zone_mask``: that of the region)."""
+    count = np.count_nonzero(zone_mask)
+    step = max(1, math.ceil(math.sqrt(count / watcher.LIGHT_MAX_SAMPLES)))
+    mask = zone_mask[::step, ::step] != 0
+    diff = a[::step, ::step].astype(np.int16) - b[::step, ::step].astype(np.int16)
+    values = diff[mask]
+    if values.size == 0:
+        return 0.0
+    percent = watcher.LIGHT_PERCENTILE
+    high, low = np.percentile(values, (percent, 100.0 - percent))
+    return float(high) + min(float(low), 0.0)
+
+
+def _region(zone: TeeZone, shape: tuple[int, int]) -> watcher._Region | None:
+    tee = TeeWatcher(TeeWatchConfig(zones={"a": zone}, ball_r_max_px=20.0))
+    return tee._region(tee._cams["a"], shape)
+
+
+def _pair(rng: np.random.Generator, shape: tuple[int, int]) -> tuple[np.ndarray, np.ndarray]:
+    kind = int(rng.integers(0, 5))
+    if kind == 0:
+        a, b = rng.integers(0, 256, (2, *shape))
+    elif kind == 1:  # saturated and black: differences of 255
+        a, b = 255 * rng.integers(0, 2, (2, *shape))
+    elif kind == 2:  # all pixels equal, or one level
+        a, b = (np.full(shape, int(v)) for v in rng.integers(0, 256, 2))
+    else:  # dark noise, possibly with light on a part
+        a, b = rng.normal(8.0, float(rng.choice([0.6, 2.0, 5.0])), (2, *shape))
+        if kind == 4:
+            a[: shape[0] // 2] += float(rng.integers(1, 200))
+    return tuple(np.clip(np.rint(v), 0, 255).astype(np.uint8) for v in (a, b))  # type: ignore
+
+
+def test_the_light_level_is_that_of_the_percentiles() -> None:
+    """Zones of one pixel up to zones with a step of 2 pixels, also cut by the image edge."""
+    rng = np.random.default_rng(604)
+    shape = (330, 400)
+    steps = set()
+    sizes = set()
+    for i in range(300):
+        r = float(rng.choice([0.3, 0.8, 1.5, 6.0, 25.3, 40.0, 78.0, 81.0, 120.0]))
+        zone = TeeZone(float(rng.integers(0, 400)), float(rng.integers(0, 330)), r)
+        region = _region(zone, shape)
+        assert region is not None
+        frames = _pair(rng, shape)
+        a, b = (f[region.y0 : region.y1, region.x0 : region.x1] for f in frames)
+        up, down = _slow_light(a, b, region.zone_mask), _slow_light(b, a, region.zone_mask)
+        assert watcher._light(a, b, region) == up, (i, zone)
+        counts = watcher._light_counts(b, a, region)
+        assert watcher._light_level(counts) == down, (i, zone)
+        assert watcher._light_level(counts[::-1]) == up, (i, zone)  # the opposite direction
+        steps.add(region.light_box[0].step)
+        sizes.add(min(region.light_index.size, 3))
+    assert {1, 2} <= steps and {1, 3} <= sizes
+
+
+def test_a_zone_without_a_sample_has_no_light() -> None:
+    """The step can go past a zone of one pixel row at an odd position: the level is 0."""
+    inside = np.zeros((9, 9), bool)
+    inside[3] = True
+    box, index = watcher._light_samples(inside, 2)
+    empty = watcher._Region((9, 9), 0, 0, 9, 9, inside.astype(np.uint8), box, index)
+    image = np.full((9, 9), 200, np.uint8)
+    assert index.size == 0
+    assert watcher._light(image, np.zeros_like(image), empty) == 0.0
+
+
+def test_the_percentile_of_the_counts_is_that_of_numpy() -> None:
+    rng = np.random.default_rng(1)
+    for n in [*range(1, 45), 5027, 20001]:
+        for span in (1, 3, 511):
+            values = rng.integers(-255, -255 + span, n)
+            cumulative = np.cumsum(np.bincount(values + 255, minlength=511))
+            for p in (0.0, 5.0, 37.5, 50.0, 95.0, 100.0):
+                got = finder.percentile_of_counts(cumulative, p, 255)
+                assert got == float(np.percentile(values.astype(np.int16), p)), (n, p)

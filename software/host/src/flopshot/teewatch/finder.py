@@ -766,8 +766,26 @@ def percentile(values: np.ndarray, p: float) -> float:
     hi = min(lo + 1, n - 1)
     part = np.partition(values, [lo, hi]) if hi != lo else np.partition(values, lo)
     a, b = float(part[lo]), float(part[hi])
-    t = float(virtual - lo)
-    # The interpolation of numpy (``_lerp``): from the nearer of the two values.
+    return _interpolate(a, b, float(virtual - lo))
+
+
+def percentile_of_counts(cumulative: np.ndarray, p: float, offset: int = 0) -> float:
+    """The same value as ``np.percentile`` (linear interpolation) for integers that are
+    ``-offset`` or more, from the cumulative count of each value
+    (``np.cumsum(np.bincount(values + offset))``; issue #604).
+
+    Limits of the input (the function does not check them): one value or more was counted, and
+    ``p`` is 0 to 100."""
+    last = int(cumulative[-1]) - 1
+    virtual = np.true_divide(p, 100) * last
+    lo = int(np.floor(virtual))
+    a, b = np.searchsorted(cumulative, (lo, min(lo + 1, last)), side="right").tolist()
+    # The offset goes before the interpolation: after it, the last bits can differ.
+    return _interpolate(float(a - offset), float(b - offset), float(virtual - lo))
+
+
+def _interpolate(a: float, b: float, t: float) -> float:
+    """The interpolation of numpy (``_lerp``): from the nearer of the two values."""
     return b - (b - a) * (1.0 - t) if t >= 0.5 else a + (b - a) * t
 
 
