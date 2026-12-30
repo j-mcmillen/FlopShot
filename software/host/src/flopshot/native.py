@@ -1,8 +1,9 @@
 """The compiled kernels of the shot analysis (issue #572): the library of ``software/host/native``.
 
-The library is written in Rust. It calculates two parts of the detector that use most of its
-time: ``geometry.undistort``, and the light of one sphere with its derivatives
-(``shading._shade_pixels``). **Its results have the same bits as the NumPy code.** The NumPy code
+The library is written in Rust. It calculates the parts of the detector that use most of its
+time: ``geometry.undistort``, the light of one sphere with its derivatives
+(``shading._shade_pixels``), and for the dim ball images of stream mode the fit and the circle
+through the edge pixels (``dimfit.minimise`` and ``dimfit.edge_circle``, issue #587). **Its results have the same bits as the NumPy code.** The NumPy code
 stays: it is the reference, and the app uses it when the library is not there. Thus the library
 changes only the time, and it changes no version of an algorithm.
 
@@ -25,7 +26,7 @@ same without it.
 The first call loads the library and writes one line in the log. README, section "The compiled
 kernels", tells how to build it.
 
-``undistort`` and ``shade_pixels`` examine their arrays before the call. They return None for an
+The functions examine their arrays before the call. They return None for an
 array that the library cannot use (a different type, not contiguous): the caller then uses NumPy.
 More than one thread can use the functions at the same time: the library has no state, and the
 workspace (``ShadeBuffers``) belongs to the caller.

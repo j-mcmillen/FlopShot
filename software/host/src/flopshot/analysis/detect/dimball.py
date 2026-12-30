@@ -36,6 +36,9 @@ a large overlap with a different image.
 
 The detector (classic.py, step 14) uses this step only for the frames of a stream window.
 
+The time (issue #587): the fit and the circle through the edge pixels are in ``dimfit.py`` and exist
+as compiled kernels with the same bits. The search uses only the part of the frame with light.
+
 No I/O, no state. NumPy and OpenCV only.
 """
 

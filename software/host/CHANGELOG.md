@@ -62,6 +62,7 @@ Rules:
 - The live analysis calculates the shots in two worker processes, not in the process of the app: the shot data comes earlier, uses less processor time, and the camera threads wait less for the calculation. The results do not change (on some computers, the last digits of a value in `analysis.json` can be different). The app uses approximately 0.2 GB more memory during a session (#571).
 - "Watch flash not seen" and "No watch frames" of the tee watcher are not a strobe fault. The app stops the strobe as before and shows an error message, but no fault window opens. Push R to arm again (#560).
 - `flopshot-benchmark-v4` and `flopshot-benchmark-v8` with more than one process use one thread for each process and a low priority: they need less processor time, and other programs come first. The results do not depend on `--jobs`; in a few shots the last digits are different from an earlier report (#582).
+- In stream mode, the search for dim ball images needs approximately one fifth of the processor time with the compiled kernels (synthetic frames), and a little less than before without them. The balls are the same: a centre changes by less than 0.001 px, with rare exceptions for a ball that is mostly hidden. In a checkout, build the library again one time after this change (#587).
 
 ### Fixed
 
