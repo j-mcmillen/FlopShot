@@ -357,7 +357,7 @@ pub unsafe extern "C" fn flopshot_dim_minimise(
             iterations,
             trials,
             moves != 0,
-        );
+        )?;
         let pixels = dimfit::Pixels::of(arrays, usable)?;
         let mut rows: Vec<[f64; dimfit::PARAMETERS]> = p
             .chunks_exact(dimfit::PARAMETERS)

@@ -62,6 +62,9 @@ EDGE_MIN_GRADIENT = 0.6
 #: this grey level: the dark background has none. (It saves time.)
 AREA_PX = 21
 AREA_MIN_DN = 3
+#: Part 1: the pixels around that area that the search uses (px at half size), more than the largest
+#: radius: the edge pixels outside the area, the step of the radius and the smoothing of the votes.
+AREA_REACH_PX = 24
 EDGE_RADIUS_FRACTION = 0.87
 EDGE_RADIUS_MIN_FRACTION = 0.75
 ARC_MIN = 0.2
@@ -187,13 +190,26 @@ class _Problem:
         x1 = min(w, math.ceil(max(x + r for x, _, r in starts) + reach) + 1)
         y0 = max(0, math.floor(min(y - r for _, y, r in starts) - reach))
         y1 = min(h, math.ceil(max(y + r for _, y, r in starts) + reach) + 1)
-        gx, gy = np.meshgrid(np.arange(x0, x1, dtype=float), np.arange(y0, y1, dtype=float))
-        grey = image[y0:y1, x0:x1].astype(np.float64)
         # The distance to the nearest outline (negative inside a disc).
-        gaps = np.stack([np.hypot(gx - x, gy - y) - r for x, y, r in starts])
-        gap = gaps.min(axis=0)
-        use = (gap < FIT_OUTSIDE_PX) & ((gx + gy) % FIT_STEP == 0)
-        self.x, self.y, self.grey = gx[use], gy[use], grey[use]
+        gaps = []
+        for x, y, r in starts:
+            dx, dy = np.arange(x0, x1) - x, np.arange(y0, y1) - y
+            gaps.append(np.sqrt((dx * dx)[None, :] + (dy * dy)[:, None]) - r)
+        gap = gaps[0] if len(gaps) == 1 else np.min(gaps, axis=0)
+        # The pixels with a sum of the coordinates that is a multiple of ``FIT_STEP``.
+        use = np.zeros(gap.shape, dtype=bool)
+        for k in range(FIT_STEP):
+            use[k::FIT_STEP, -(x0 + y0 + k) % FIT_STEP :: FIT_STEP] = True
+        use &= gap < FIT_OUTSIDE_PX
+        rows, columns = np.nonzero(use)
+        if len(gaps) > 1:
+            # The pixels of one ball image one after the other: the kernel skips the blocks of
+            # pixels outside a ball image.
+            order = np.argsort(np.argmin([g[use] for g in gaps], axis=0), kind="stable")
+            rows, columns = rows[order], columns[order]
+        self.x, self.y = columns + float(x0), rows + float(y0)
+        window = image[y0:y1, x0:x1]
+        self.grey = window[rows, columns].astype(np.float64)
         self.lens = lens
         #: The circle of the new image.
         self.start = starts[0]
@@ -201,9 +217,11 @@ class _Problem:
         weight = np.zeros(self.x.size)
         for (x, y, r), g in zip(starts, gaps, strict=True):
             ring = (gap > RING_IN_PX) & (g < RING_OUT_PX)
-            if np.count_nonzero(ring) < 30:
+            rows, columns = np.nonzero(ring)
+            if rows.size < 30:
                 continue
-            plane = _plane((gx[ring] - x) / r, (gy[ring] - y) / r, light_of(grey[ring]))
+            u, v = (columns + (x0 - x)) / r, (rows + (y0 - y)) / r
+            plane = _plane(u, v, light_of(window[ring]))
             u, v = (self.x - x) / r, (self.y - y) / r
             near = 1.0 / (0.01 + u * u + v * v)
             background += near * np.maximum(plane[0] + plane[1] * u + plane[2] * v, 0.0)
@@ -251,7 +269,10 @@ def _plane(u: np.ndarray, v: np.ndarray, z: np.ndarray) -> np.ndarray:
     for _ in range(6):
         weighted = a * w
         q = np.linalg.solve(weighted @ a.T, weighted @ z)
-        w = np.minimum(1.0, 3.0 / np.maximum(np.abs(z - q @ a), 1e-6))
+        new = np.minimum(1.0, 3.0 / np.maximum(np.abs(z - q @ a), 1e-6))
+        if np.array_equal(new, w):
+            break  # the next plane is the same one
+        w = new
     return q
 
 
@@ -353,16 +374,18 @@ def _describe(
     full = min(1.0, float(np.count_nonzero(disc)) * FIT_STEP / (math.pi * (r - 1.0) ** 2))
     share = full * float(own[agree & disc].sum()) / max(float(own[disc].sum()), 1e-9)
     # The sectors of the outline whose pixels agree inside it and outside it.
-    bins = np.floor((np.arctan2(dy, dx) / (2.0 * math.pi) + 0.5) * SECTOR_BINS).astype(np.intp)
-    bins %= SECTOR_BINS
+    outline = (d > r - SECTOR_RING_PX) & (d < r + 4.0)
+    turn = np.arctan2(dy[outline], dx[outline]) / (2.0 * math.pi) + 0.5
+    bins = np.floor(turn * SECTOR_BINS).astype(np.intp) % SECTOR_BINS
+    agrees, inside = agree[outline], d[outline] < r
 
     def part(ring: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         n = np.bincount(bins[ring], minlength=SECTOR_BINS)
-        k = np.bincount(bins[ring & agree], minlength=SECTOR_BINS)
+        k = np.bincount(bins[ring & agrees], minlength=SECTOR_BINS)
         return (k >= 0.7 * n) & (n > 0), k < 0.7 * n
 
-    good_in, bad_in = part((d < r) & (d > r - SECTOR_RING_PX))
-    good_out, bad_out = part((d >= r) & (d < r + 4.0))
+    good_in, bad_in = part(inside)
+    good_out, bad_out = part(~inside)
     good, bad = good_in & good_out, bad_in | bad_out
     noise = _noise(res[disc])
     var = FIT_SIGMA_FACTOR**2 * max(noise, 0.3) ** 2 * inverse
@@ -477,6 +500,16 @@ def start_circles(
     circles without contrast are still there: ``find_dim_balls`` removes them.)"""
     small = cv2.resize(image, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
     area = cv2.blur(small, (AREA_PX, AREA_PX)) >= AREA_MIN_DN
+    rows, columns = np.flatnonzero(area.any(axis=1)), np.flatnonzero(area.any(axis=0))
+    if rows.size == 0:
+        return []
+    # Only the part of the image that can have an edge pixel or a centre. It starts at a cell of
+    # the votes.
+    cell = round(clublight.VOTE_CELL_PX)
+    reach = math.ceil(0.5 * r_max) + AREA_REACH_PX
+    x0, y0 = (max(0, int(v[0]) - reach) // cell * cell for v in (columns, rows))
+    part = (slice(y0, int(rows[-1]) + reach + 1), slice(x0, int(columns[-1]) + reach + 1))
+    small, area = small[part], area[part]
     edges = clublight.edge_pixels(
         small, area, min_gradient=2.0 * EDGE_MIN_GRADIENT, smooth_px=0.5 * EDGE_SMOOTH_PX
     )
@@ -485,7 +518,7 @@ def start_circles(
     )
     out = []
     for c in found:
-        x, y = 2.0 * c.x + 0.5, 2.0 * c.y + 0.5
+        x, y = 2.0 * (c.x + x0) + 0.5, 2.0 * (c.y + y0) + 0.5
         r = min(max(2.0 * c.r / EDGE_RADIUS_FRACTION, r_min), r_max)
         if c.arc >= ARC_MIN:
             out.append((x, y, r))

@@ -68,14 +68,16 @@ _FIRST_PART = (1023 - _COSINE_BITS) << _PARTS_BITS
 
 
 def _power_table(power: float) -> np.ndarray:
-    """The power of the centre of each part. ``Decimal``: the same bits on each system."""
+    """For the centre ``c`` of each part: ``c ** power`` and ``1 / c`` (two rows). ``Decimal``: the
+    same bits on each system."""
     parts = 1 << _PARTS_BITS
     exponent = Decimal(repr(power))
-    values = []
+    values, inverse = [], []
     for k in range(_COSINE_BITS * parts + 1):
         centre = 2.0 ** (k // parts - _COSINE_BITS) * (1.0 + (k % parts + 0.5) / parts)
         values.append(float(Decimal(centre) ** exponent))
-    return np.array(values)
+        inverse.append(1.0 / centre)
+    return np.array([values, inverse])
 
 
 def _power_series(power: float) -> np.ndarray:
@@ -95,18 +97,16 @@ def power_of(cosine: np.ndarray) -> np.ndarray:
     2e-11.
 
     Each power of two has 32 parts. With the centre ``c`` of the part, ``x ** p`` is
-    ``c ** p * (1 + d) ** p`` with ``d = (x - c) / c``: less than 1/64."""
+    ``c ** p * (1 + d) ** p`` with ``d = x / c - 1``: less than 1/64."""
     x = np.minimum(np.maximum(cosine, COSINE_MIN), 1.0)
-    bits = x.view(np.int64) >> _SHIFT
-    centre = ((bits << _SHIFT) + (1 << (_SHIFT - 1))).view(np.float64)
-    bits -= _FIRST_PART
-    x -= centre
-    x /= centre
+    part = (x.view(np.int64) >> _SHIFT) - _FIRST_PART
+    x *= _POWER_TABLE[1].take(part, mode="clip")
+    x -= 1.0
     series = _POWER_SERIES[0] * x + _POWER_SERIES[1]
     for term in _POWER_SERIES[2:]:
         series *= x
         series += term
-    series *= _POWER_TABLE.take(bits, mode="clip")
+    series *= _POWER_TABLE[0].take(part, mode="clip")
     return series
 
 
@@ -178,7 +178,7 @@ class _Ball:
     """The numbers of one ball image: a sphere at the distance 1 in the direction ``axis`` with the
     radius ``sin_r``, and its light."""
 
-    __slots__ = ("axis", "sin_r", "e1", "e2", "lx", "ly", "toward", "light", "level")
+    __slots__ = ("axis", "sin_r", "inverse", "e1", "e2", "lx", "ly", "toward", "light", "level")
 
     def __init__(self, lens: tuple[float, float, float, float], p: Sequence[float]) -> None:
         fx, fy, cx, cy = lens
@@ -188,6 +188,7 @@ class _Ball:
         v = max(p[2], 1.0) / fx
         self.axis = (ax, ay, az)
         self.sin_r = v / math.sqrt(1.0 + v * v)
+        self.inverse = 1.0 / self.sin_r
         # The directions across the axis: right and down.
         n = math.sqrt(ax * ax + az * az)
         ex, ez = az / n, -ax / n
@@ -231,7 +232,7 @@ def _part(px: FitPixels, b: _Ball) -> SpherePart:
     cover = np.minimum(np.maximum((b.sin_r - np.sqrt(sin_sq)) * px.lens[0] + 0.5, 0.0), 1.0)
     # The point of the sphere on each ray. Its normal is (distance x ray - axis) / sin_r.
     distance = along - np.sqrt(np.maximum(b.sin_r * b.sin_r - sin_sq, 0.0))
-    cosine = np.maximum((distance * _dot(px, b.light) + b.toward) / b.sin_r, COSINE_MIN)
+    cosine = np.maximum((distance * _dot(px, b.light) + b.toward) * b.inverse, COSINE_MIN)
     shade = cover * power_of(cosine)
     return SpherePart(cover, b.level * shade - cover * px.hidden, along, distance, cosine, shade)
 
@@ -262,9 +263,9 @@ def _derivatives(px: FitPixels, p: list[float], s: SpherePart, move: bool) -> li
         else:
             out.append(np.zeros(px.grey.size))
     slope = b.level * LIGHT_POWER * s.shade / s.cosine
-    near = (1.0 - s.distance * s.along) / b.sin_r
+    near = (1.0 - s.distance * s.along) * b.inverse
     for e, tilt in ((b.e1, b.lx), (b.e2, b.ly)):
-        out.append(slope * (s.distance * _dot(px, e) / b.sin_r - tilt / b.toward * near))
+        out.append(slope * (s.distance * _dot(px, e) * b.inverse - tilt / b.toward * near))
     out.append(s.shade)
     return out
 

@@ -15,7 +15,9 @@ pub const PARAMETERS: usize = 6;
 const PARTS_BITS: u32 = 5;
 const COSINE_BITS: u64 = 20;
 const SERIES: usize = 5;
-pub const POWER_TABLE: usize = (COSINE_BITS as usize) * (1 << PARTS_BITS) + 1;
+const POWER_PARTS: usize = (COSINE_BITS as usize) * (1 << PARTS_BITS) + 1;
+/// The table: the powers of the parts, and then their inverse centres.
+pub const POWER_TABLE: usize = 2 * POWER_PARTS;
 const SHIFT: u32 = 52 - PARTS_BITS;
 const FIRST_PART: u64 = (1023 - COSINE_BITS) << PARTS_BITS;
 
@@ -41,7 +43,8 @@ pub struct Settings<'a> {
     radius_min: f64,
     cosine_min: f64,
     series: [f64; SERIES],
-    table: &'a [f64; POWER_TABLE],
+    power: &'a [f64; POWER_PARTS],
+    inverse: &'a [f64; POWER_PARTS],
     pub iterations: u32,
     pub trials: u32,
     /// False: the circles stay, only the light changes.
@@ -55,10 +58,11 @@ impl<'a> Settings<'a> {
         iterations: u32,
         trials: u32,
         moves: bool,
-    ) -> Self {
+    ) -> Option<Self> {
         let mut series = [0.0; SERIES];
         series.copy_from_slice(&v[12..]);
-        Self {
+        let (power, inverse) = table.split_at(POWER_PARTS);
+        Some(Self {
             fx: v[0],
             fy: v[1],
             cx: v[2],
@@ -72,11 +76,12 @@ impl<'a> Settings<'a> {
             radius_min: v[10],
             cosine_min: v[11],
             series,
-            table,
+            power: power.try_into().ok()?,
+            inverse: inverse.try_into().ok()?,
             iterations,
             trials,
             moves,
-        }
+        })
     }
 }
 
@@ -134,6 +139,7 @@ impl Pixels {
 struct Ball {
     axis: [f64; 3],
     sin_r: f64,
+    inverse: f64,
     e1: [f64; 3],
     e2: [f64; 3],
     lx: f64,
@@ -161,6 +167,7 @@ impl Ball {
         Self {
             axis,
             sin_r,
+            inverse: 1.0 / sin_r,
             e1,
             e2,
             lx,
@@ -202,16 +209,18 @@ fn dot(rays: &[Lane; 3], v: &[f64; 3], out: &mut Lane) {
 /// `power_of` of the reference.
 #[inline(always)]
 fn power_of(s: &Settings, cosine: &Lane, out: &mut Lane) {
-    let (mut d, mut part) = (ZERO, [0u32; LANES]);
+    let (mut d, mut inverse, mut part) = (ZERO, ZERO, [0u32; LANES]);
     for k in 0..LANES {
-        let x = at_most(at_least(cosine[k], s.cosine_min), 1.0);
-        let bits = x.to_bits() >> SHIFT;
-        let centre = f64::from_bits((bits << SHIFT) + (1 << (SHIFT - 1)));
-        part[k] = bits.wrapping_sub(FIRST_PART) as u32;
-        d[k] = (x - centre) / centre;
+        d[k] = at_most(at_least(cosine[k], s.cosine_min), 1.0);
+        part[k] = (d[k].to_bits() >> SHIFT).wrapping_sub(FIRST_PART) as u32;
     }
     for k in 0..LANES {
-        out[k] = s.table[(part[k] as usize).min(POWER_TABLE - 1)];
+        let part = (part[k] as usize).min(POWER_PARTS - 1);
+        out[k] = s.power[part];
+        inverse[k] = s.inverse[part];
+    }
+    for k in 0..LANES {
+        d[k] = d[k] * inverse[k] - 1.0;
     }
     for k in 0..LANES {
         let mut v = s.series[0] * d[k] + s.series[1];
@@ -225,18 +234,27 @@ fn power_of(s: &Settings, cosine: &Lane, out: &mut Lane) {
 /// `_part` of the reference.
 #[inline(always)]
 fn part_of(s: &Settings, px: &Block, b: &Ball, out: &mut Part) {
-    let mut light = ZERO;
-    let mut cover = ZERO;
+    let (mut light, mut cover, mut sin_sq) = (ZERO, ZERO, ZERO);
     dot(&px.rays, &b.axis, &mut out.along);
-    dot(&px.rays, &b.light, &mut light);
     let sin_r = b.sin_r;
+    let mut some = false;
     for k in 0..LANES {
-        let along = out.along[k];
-        let sin_sq = at_least(1.0 - along * along, 0.0);
-        cover[k] = at_most(at_least((sin_r - sin_sq.sqrt()) * s.fx + 0.5, 0.0), 1.0);
-        let distance = along - at_least(sin_r * sin_r - sin_sq, 0.0).sqrt();
+        sin_sq[k] = at_least(1.0 - out.along[k] * out.along[k], 0.0);
+        let inside = (sin_r - sin_sq[k].sqrt()) * s.fx + 0.5;
+        cover[k] = at_most(at_least(inside, 0.0), 1.0);
+        some |= cover[k] != 0.0;
+    }
+    if !some {
+        // No pixel of the block is in the disc: the light and its derivatives are zeros.
+        (out.part, out.shade) = (ZERO, ZERO);
+        (out.distance, out.cosine) = (ZERO, [1.0; LANES]);
+        return;
+    }
+    dot(&px.rays, &b.light, &mut light);
+    for k in 0..LANES {
+        let distance = out.along[k] - at_least(sin_r * sin_r - sin_sq[k], 0.0).sqrt();
         out.distance[k] = distance;
-        out.cosine[k] = at_least((distance * light[k] + b.toward) / sin_r, s.cosine_min);
+        out.cosine[k] = at_least((distance * light[k] + b.toward) * b.inverse, s.cosine_min);
     }
     power_of(s, &out.cosine, &mut out.shade);
     for k in 0..LANES {
@@ -312,9 +330,9 @@ fn derivatives(s: &Settings, px: &Block, b: &Ball, moved: &[Ball; 3], out: &mut 
     for k in 0..LANES {
         let distance = here.distance[k];
         let slope = level * here.shade[k] / here.cosine[k];
-        let near = (1.0 - distance * here.along[k]) / b.sin_r;
-        by_right[k] = slope * (distance * right[k] / b.sin_r - tilt_x * near);
-        by_down[k] = slope * (distance * down[k] / b.sin_r - tilt_y * near);
+        let near = (1.0 - distance * here.along[k]) * b.inverse;
+        by_right[k] = slope * (distance * right[k] * b.inverse - tilt_x * near);
+        by_down[k] = slope * (distance * down[k] * b.inverse - tilt_y * near);
         by_level[k] = here.shade[k];
     }
 }

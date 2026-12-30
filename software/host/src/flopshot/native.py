@@ -393,7 +393,7 @@ def dim_circle(
     circle: tuple[float, float, float],
     code: int = BEST_CODE,
 ) -> tuple[float, ...] | None:
-    """The result of ``dimfit.edge_circle``: the circle and its arc, or an empty tuple for no circle.
+    """The result of ``dimfit.edge_circle``: the circle and its arc, or an empty tuple: no circle.
     None: use NumPy. ``edges``: the places (2) and the directions (2) of the edge pixels."""
     library = status().library
     n = edges[0].size
