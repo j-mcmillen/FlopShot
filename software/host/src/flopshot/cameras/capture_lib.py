@@ -17,7 +17,7 @@ command that builds it. The app then uses DirectShow. It is not there:
 - if the environment variable ``FLOPSHOT_CAPTURE_LIBRARY`` is ``0``;
 - if nobody built it. As for the kernels of the analysis (``flopshot.native``), a checkout uses the
   library in the folder of the package, else the one of the store of this user (``native_store``);
-- if its interface has a different version (``ABI``), or if it is not from the sources of the checkout.
+- if its interface has a different version (``ABI``), or, in a checkout, if other sources made it.
 
 The import of this module loads no library. Each camera is a number of the library: a call after
 the ``close``, or with a wrong number, is an error and not an access to free memory.
@@ -78,6 +78,8 @@ _STAGES = {
 }
 #: The usual errors, for a person.
 _REASONS = {
+    0x80070002: "no camera has this link",
+    0x80070003: "no camera has this link",
     0x80070005: "no access: the privacy settings of Windows can block the camera",
     0xC00D3704: "a different program uses the camera",
     0xC00D3E84: "the stream ended",

@@ -1,5 +1,5 @@
 """Build hook of hatchling: writes the git commit of the build into the wheel and the sdist, and
-puts the compiled kernels into the wheel.
+puts the compiled libraries into the wheel.
 
 **The commit.** The file is ``flopshot/_build_commit.txt`` (one line: the commit of 40 hexadecimal
 characters, with ``-dirty`` at the end if tracked files have changes that are not in the commit).
@@ -14,19 +14,21 @@ characters, with ``-dirty`` at the end if tracked files have changes that are no
 If none of them is known, the package has no file. An editable installation (``uv sync``) gets no
 file: its code changes after the installation, thus the app asks git each time it starts.
 
-**The compiled kernels** (issue #572; ``flopshot.native``). The environment variable
-``FLOPSHOT_BUILD_NATIVE`` selects what the hook does for a wheel:
+**The compiled libraries**: the kernels of the analysis (issue #572; ``flopshot.native``), and in a
+wheel for Windows the reader of the stream cameras (issue #603; ``flopshot.cameras.capture_lib``).
+The environment variable ``FLOPSHOT_BUILD_NATIVE`` selects what the hook does for a wheel:
 
-- ``auto`` (also without the variable): the hook builds the crate ``native`` with cargo. Without
-  cargo, or if the build fails, it shows a warning and makes the wheel without the library;
-- ``require``: as ``auto``, but a wheel without the library is an error;
+- ``auto`` (also without the variable): the hook builds the crates ``native`` and
+  ``native/capture`` with cargo. Without cargo, or if a build fails, it shows a warning and makes
+  the wheel without that library;
+- ``require``: as ``auto``, but a wheel without one of the libraries is an error;
 - ``off``: no library.
 
-A wheel with the library is only for the system of the build: its tag is ``py3-none-<system>``, for
-example ``py3-none-win_amd64``. A wheel without it is for each system (``py3-none-any``): the app
-then uses its NumPy code, with the same results. The sdist contains the sources of the crate, not
-the library. An editable installation gets no library from the hook: ``native/build_library.py``
-builds it (README, section "The compiled kernels").
+A wheel with a library is only for the system of the build: its tag is ``py3-none-<system>``, for
+example ``py3-none-win_amd64``. A wheel without them is for each system (``py3-none-any``): the app
+then uses its NumPy code, with the same results, and DirectShow for the cameras. The sdist contains
+the sources of the crates, not the libraries. An editable installation gets no library from the
+hook: ``native/build_library.py`` builds them (README, section "The compiled libraries").
 
 The hook writes only to a temporary folder, never to the source tree.
 """
@@ -112,7 +114,7 @@ class BuildHook(BuildHookInterface):
         try:
             self._add_commit(build_data)
             if self.target_name == "wheel":
-                self._add_library(build_data)
+                self._add_libraries(build_data)
         except BaseException:
             self._remove_folder()
             raise
@@ -133,28 +135,31 @@ class BuildHook(BuildHookInterface):
         package = "src/flopshot" if self.target_name == "sdist" else "flopshot"
         build_data["force_include"][str(source)] = f"{package}/{FILE_NAME}"
 
-    def _add_library(self, build_data: dict[str, Any]) -> None:
+    def _add_libraries(self, build_data: dict[str, Any]) -> None:
         mode = native_mode()
         if mode == "off":
             return
-        crate = Path(self.root) / "native"
-        builder = crate / "build_library.py"
+        builder = Path(self.root) / "native" / "build_library.py"
         if not builder.is_file():
             if mode == "require":
                 raise FileNotFoundError(f"{NATIVE_VARIABLE} is require, but there is no {builder}")
             return
         tools = runpy.run_path(str(builder))  # writes no __pycache__ in the source tree
-        try:
-            library = tools["build"](crate, self._new_folder() / "target")
-        except tools["BuildError"] as exc:
-            if mode == "require":
-                raise
-            self.app.display_warning(f"The wheel has no compiled kernels: {exc}")
-            return
-        build_data["force_include"][str(library)] = f"flopshot/{tools['FILE_NAME']}"
-        build_data["pure_python"] = False
-        system = re.sub(r"[^0-9A-Za-z]", "_", sysconfig.get_platform())
-        build_data["tag"] = f"py3-none-{system}"
+        failed = []
+        for what in tools["LIBRARIES"]:
+            try:
+                library = tools["build"](what.crate, self._new_folder() / what.key, what)
+            except tools["BuildError"] as exc:
+                failed.append(f"The wheel does not have {what.title}: {exc}")
+                continue
+            build_data["force_include"][str(library)] = f"flopshot/{what.file_name}"
+            build_data["pure_python"] = False
+            system = re.sub(r"[^0-9A-Za-z]", "_", sysconfig.get_platform())
+            build_data["tag"] = f"py3-none-{system}"
+        if failed and mode == "require":
+            raise tools["BuildError"]("\n".join(failed))  # each fault, not only the first
+        for text in failed:
+            self.app.display_warning(text)
 
     def _remove_folder(self) -> None:
         if self._folder is not None:
