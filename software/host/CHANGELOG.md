@@ -23,15 +23,18 @@ Rules:
 - The settings window and the unit profiles have the six settings of the club detector of the radar (`radar_detector` and five settings of detector v1). This needs firmware 0.11.0 (#413).
 - The app accepts protocol version 8 (firmware 0.12.0). The settings window and the unit profiles have the four settings of the club flashes, with the predicted start of the ball flashes (#504).
 - The radar analysis and the replay tool ignore the radar data near the club flashes (#504).
+- The core of the app can change the rotation of a camera during a session, without a new session. It refuses the change while the strobe is armed, during a shot and during a calibration. The settings window does not use it yet: there, a change still applies at the start of the next session (#556).
 - The app accepts protocol version 9 (firmware 0.13.0). The settings window and the unit profiles have the settings `club_auto` (the club speed gives the times of the flashes) and `impact_margin_us` (the time from the predicted impact to the predicted ball flashes). The owner recorded the first real chip shots with it on 29 December 2026 (#286).
 - The triage report tells "not known" for the exposure when the controller did not know the exposures (#504).
 - The check `flashes_in_exposure` does not fail when the controller does not know the exposures (`camera_sync delay`, firmware 0.12.0) (#504).
 - In stream mode, a shot record has all the frames of each camera from 50 ms before the radar detection to 150 ms after it, with the shutter time and the flashes of each frame. Before, it had one frame, which could be dark. Such a `shot.json` has format version 2; an older app cannot read it (#512).
 
 - The calibration window takes the pictures for the camera calibration with the flashes of the strobe, and calculates. A large display tells when to hold the board still and when to move it. A continuous infrared lamp is not necessary. An optional step before it helps to set the focus of the lenses. This needs firmware 0.8.0 and the stream mode (#528).
+- `events.jsonl` has a line `trigger_blocked` when the controller blocked a trigger because the ball gate was closed, with the reason (for example no ball on the tee). The main window does not show it yet (#559).
 
 ### Changed
 
+- The analysis of a shot uses less processor time: the wheel for Windows (`py3-none-win_amd64`) contains two parts of the ball detector as compiled code. The results are the same. `flopshot --env` shows if the compiled code is active, and `FLOPSHOT_NATIVE=0` stops it. The wheel `py3-none-any` has no compiled code. In a checkout, the app uses compiled code only if it is from the Rust sources of that checkout (#572).
 - The main window has a new top bar. One large word tells if a hit is recorded now (for example TEE READY or NOT READY), with the next action. The buttons Ready and Stop, the arm state, a bar of the arm time and the time for automatic extensions are together at the right. If the link is lost while the strobe is armed, a line tells that the app cannot stop the strobe. "Connect" shows only for a device that is not connected (#554).
 - In stream mode, the analysis finds the dim images of the moving ball (one short flash for each image). Before, it found none of them in the real shots, and thus gave no ball speed. The results of trigger mode do not change (#562).
 - In stream mode, a shot with two ball positions gives a ball speed when the frames of the images leave only one possible time between them. Before, the analysis compared the images with all the flashes of the shot and removed correct ball speeds (#562).
@@ -43,6 +46,7 @@ Rules:
 - The analysis of a record of the stream mode uses the frames with ball flashes, each with its own flashes (#512).
 - The analysis of a record of the stream mode accepts a ball flash between two exposures of a camera: it does not look for the image, and the other flash numbers stay correct. A ball image gets only a flash number of its own frame. The result tells the missing flashes (the quality flag `flash_not_exposed` and the text of the camera) (#515).
 - The checks `frame_a`, `frame_b`, `ball_seen_a` and `ball_seen_b` of a record of the stream mode examine the frames with a flash (#512).
+- A new session starts with the tee watcher settings and the arm time that the user set last. Before, it started with the tee watcher off and an arm time of 300 s. The app uses a tee zone only after its camera connected with the same rotation and image size, and it tells the zone that it does not use. The app does not arm: check the circle in the pictures, then push R (#555).
 - The app refuses a controller with a later protocol version than it knows, and tells the user to update the app. Before, it connected with no message (#429).
 - The app waits longer for the answer to a command that does not arm and does not stop the strobe (1.7 s for most of these commands, before 0.5 s), because the firmware can answer late during a slow missed-shot dump. For `stop` and the arm commands (`ready`) the app still waits 0.5 s, so that a lost `stop` goes again fast. Thus during a slow dump the app can send a second `stop`, or tell that the controller did not confirm the arm: then push R again. The time to find a controller that does not answer did not change (#429).
 - The result of the analysis has the difference between the microphone and the images (`times.mic_difference_us` of `analysis.json`) when a session calibration applies. Before, the value was always `null`. The microphone does not change the other values of the result (#335).
@@ -53,6 +57,8 @@ Rules:
 - The tee watcher operates with watch flashes in stream mode too. A watch flash is then 40 µs long. Thus one session in stream mode is sufficient for the tee watcher, the session calibration and the shots (#527).
 - The camera calibration finds a picture of a board that did not move also when one camera found fewer corners of the board, or did not find it. It does not use such a picture. Thus an old folder of pictures can give a result with fewer pictures (#528).
 - In stream mode, the app asks the cameras for MJPG with 60 frames each second. The cameras then give a frame each 8 ms. Before, they gave 10 frames each second: a shot had 2 frames for each camera, and the app stopped the strobe with "Watch flash not seen" (#532).
+- The live analysis calculates the shots in two worker processes, not in the process of the app: the shot data comes earlier, uses less processor time, and the camera threads wait less for the calculation. The results do not change (on some computers, the last digits of a value in `analysis.json` can be different). The app uses approximately 0.2 GB more memory during a session (#571).
+- "Watch flash not seen" and "No watch frames" of the tee watcher are not a strobe fault. The app stops the strobe as before and shows an error message, but no fault window opens. Push R to arm again (#560).
 
 ### Fixed
 

@@ -1,7 +1,8 @@
-"""Build hook of hatchling: writes the git commit of the build into the wheel and the sdist.
+"""Build hook of hatchling: writes the git commit of the build into the wheel and the sdist, and
+puts the compiled kernels into the wheel.
 
-The file is ``flopshot/_build_commit.txt`` (one line: the commit of 40 hexadecimal characters,
-with ``-dirty`` at the end if tracked files have changes that are not in the commit).
+**The commit.** The file is ``flopshot/_build_commit.txt`` (one line: the commit of 40 hexadecimal
+characters, with ``-dirty`` at the end if tracked files have changes that are not in the commit).
 ``flopshot.buildinfo`` reads it. The commit comes from the first of these that is known:
 
 1. the environment variable ``FLOPSHOT_BUILD_COMMIT`` (a text that is not a commit stops the
@@ -10,17 +11,34 @@ with ``-dirty`` at the end if tracked files have changes that are not in the com
    sdist has no git: a repository around its folder is not its repository;
 3. git, if it tracks this file.
 
-If none of them is known, the package has no file. The hook writes only to a temporary folder,
-never to the source tree. An editable installation (``uv sync``) gets no file: its code changes
-after the installation, thus the app asks git each time it starts.
+If none of them is known, the package has no file. An editable installation (``uv sync``) gets no
+file: its code changes after the installation, thus the app asks git each time it starts.
+
+**The compiled kernels** (issue #572; ``flopshot.native``). The environment variable
+``FLOPSHOT_BUILD_NATIVE`` selects what the hook does for a wheel:
+
+- ``auto`` (also without the variable): the hook builds the crate ``native`` with cargo. Without
+  cargo, or if the build fails, it shows a warning and makes the wheel without the library;
+- ``require``: as ``auto``, but a wheel without the library is an error;
+- ``off``: no library.
+
+A wheel with the library is only for the system of the build: its tag is ``py3-none-<system>``, for
+example ``py3-none-win_amd64``. A wheel without it is for each system (``py3-none-any``): the app
+then uses its NumPy code, with the same results. The sdist contains the sources of the crate, not
+the library. An editable installation gets no library from the hook: ``native/build_library.py``
+builds it (README, section "The compiled kernels").
+
+The hook writes only to a temporary folder, never to the source tree.
 """
 
 from __future__ import annotations
 
 import os
 import re
+import runpy
 import shutil
 import subprocess
+import sysconfig
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -29,6 +47,8 @@ from hatchling.builders.hooks.plugin.interface import BuildHookInterface
 
 VARIABLE = "FLOPSHOT_BUILD_COMMIT"
 FILE_NAME = "_build_commit.txt"
+NATIVE_VARIABLE = "FLOPSHOT_BUILD_NATIVE"
+NATIVE_MODES = ("auto", "require", "off")
 COMMIT = re.compile(r"[0-9a-f]{40}(-dirty)?")
 #: Git sets these variables for a hook of git. They make git use a different repository.
 GIT_VARIABLES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX")
@@ -74,7 +94,14 @@ def build_commit(root: Path) -> str | None:
     return head + ("-dirty" if changes else "")
 
 
-class CommitHook(BuildHookInterface):
+def native_mode() -> str:
+    mode = os.environ.get(NATIVE_VARIABLE, "").strip().lower() or "auto"
+    if mode not in NATIVE_MODES:
+        raise ValueError(f"{NATIVE_VARIABLE} is {mode!r}, not one of {', '.join(NATIVE_MODES)}")
+    return mode
+
+
+class BuildHook(BuildHookInterface):
     PLUGIN_NAME = "custom"
 
     _folder: str | None = None
@@ -82,17 +109,57 @@ class CommitHook(BuildHookInterface):
     def initialize(self, version: str, build_data: dict[str, Any]) -> None:
         if version == "editable":
             return
+        try:
+            self._add_commit(build_data)
+            if self.target_name == "wheel":
+                self._add_library(build_data)
+        except BaseException:
+            self._remove_folder()
+            raise
+
+    def _new_folder(self) -> Path:
+        """The temporary folder of the build."""
+        if self._folder is None:
+            self._folder = tempfile.mkdtemp(prefix="flopshot-build-")
+        return Path(self._folder)
+
+    def _add_commit(self, build_data: dict[str, Any]) -> None:
         commit = build_commit(Path(self.root))
         if commit is None:
             self.app.display_warning("The git commit is not known: the package has no commit.")
             return
-        self._folder = tempfile.mkdtemp(prefix="flopshot-build-")
-        source = Path(self._folder) / FILE_NAME
+        source = self._new_folder() / FILE_NAME
         source.write_text(commit + "\n", encoding="utf-8", newline="\n")
         package = "src/flopshot" if self.target_name == "sdist" else "flopshot"
         build_data["force_include"][str(source)] = f"{package}/{FILE_NAME}"
 
-    def finalize(self, version: str, build_data: dict[str, Any], artifact_path: str) -> None:
+    def _add_library(self, build_data: dict[str, Any]) -> None:
+        mode = native_mode()
+        if mode == "off":
+            return
+        crate = Path(self.root) / "native"
+        builder = crate / "build_library.py"
+        if not builder.is_file():
+            if mode == "require":
+                raise FileNotFoundError(f"{NATIVE_VARIABLE} is require, but there is no {builder}")
+            return
+        tools = runpy.run_path(str(builder))  # writes no __pycache__ in the source tree
+        try:
+            library = tools["build"](crate, self._new_folder() / "target")
+        except tools["BuildError"] as exc:
+            if mode == "require":
+                raise
+            self.app.display_warning(f"The wheel has no compiled kernels: {exc}")
+            return
+        build_data["force_include"][str(library)] = f"flopshot/{tools['FILE_NAME']}"
+        build_data["pure_python"] = False
+        system = re.sub(r"[^0-9A-Za-z]", "_", sysconfig.get_platform())
+        build_data["tag"] = f"py3-none-{system}"
+
+    def _remove_folder(self) -> None:
         if self._folder is not None:
             shutil.rmtree(self._folder, ignore_errors=True)
             self._folder = None
+
+    def finalize(self, version: str, build_data: dict[str, Any], artifact_path: str) -> None:
+        self._remove_folder()

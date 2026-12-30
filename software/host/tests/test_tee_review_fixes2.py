@@ -15,7 +15,7 @@ from typing import Any
 
 import numpy as np
 import pytest
-from core_rig import Rig, S, reply
+from core_rig import Rig, S, reply, tee_problems
 from tee_fake import FakeTeeWatcher
 from test_tee_core import DELAY_S, PERIOD_US, ZONES, TeeRig, _armed_and_watching
 from test_tee_review_fixes import _shot_lines
@@ -366,7 +366,8 @@ def test_a_lost_ack_of_the_arm_command_keeps_the_health_check(tmp_path: Path) ->
     t.state(gate="closed", watch=True)
     t.scene.remove()
     t.watch_frames(5.0, lit_ok=False)
-    assert t.rig.of(out.FaultRaised)
+    assert tee_problems(t.rig)
+    assert t.sent().count("stop") == 2  # the session start, and the problem
 
 
 # ====================================================================== X4 and X5
@@ -577,18 +578,19 @@ def test_the_index_test_threshold_follows_the_noise() -> None:
     assert ranked[0][1] < tee_mod.INDEX_NOISE_FACTOR * noise
 
 
-def test_a_slow_detector_gives_no_watch_frames_fault(tmp_path: Path) -> None:
+def test_a_slow_detector_gives_no_watch_frames_problem(tmp_path: Path) -> None:
     """Review note: the detector falls behind (the feeds are dropped) while the health check
-    is due: after 2 s a fault "No watch frames", not silence."""
+    is due: after 2 s the problem "No watch frames", not silence."""
     t = _armed_and_watching(tmp_path)
     t.scene.remove()  # no ball: the gate stays closed, the watch frames go on
     t.watch_frames(2.2)  # the grace time of the run
-    assert not t.rig.of(out.FaultRaised)
+    assert not tee_problems(t.rig)
     real_run = t.rig.tee_jobs.run
     t.rig.tee_jobs.run = lambda: []  # type: ignore[method-assign]  # the detector hangs
     t.watch_frames(3.0)
     t.rig.tee_jobs.run = real_run  # type: ignore[method-assign]
-    faults = [f.text for f in t.rig.of(out.FaultRaised)]
+    assert [p.kind for p in tee_problems(t.rig)] == ["too_slow"]
+    faults = [f.text for f in tee_problems(t.rig)]
     assert faults and tee_mod.NO_WATCH_FRAMES in faults[0] and "too slow" in faults[0]
     assert "stop" in t.sent()[-3:] or t.rig.stop_jobs.tags.count("arm_stop") >= 2
 

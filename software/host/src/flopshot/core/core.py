@@ -86,6 +86,7 @@ from flopshot.core.labelling import FAILED, OPEN, WRITING, Change, LabelBook
 from flopshot.core.missed import OpenDump
 from flopshot.core.ogs_device import DeviceTracker
 from flopshot.core.referencing import OUTPUT_OFF_TEXT, ReferenceManager
+from flopshot.core.rotation import CameraRotations
 from flopshot.core.safety import Requester, SafeLink
 from flopshot.core.settings_rules import next_setting, plan_settings, same_value
 from flopshot.core.shots import CLOSED_SESSION_END, ShotContext
@@ -191,6 +192,9 @@ LIVE_CHECK_TASK = "live calibration check"
 Record = ShotRecord | MissedRecord
 RecordConsumer = Callable[[Record], None]
 Listener = Callable[[out.CoreEvent], None]
+
+#: The settings that switch a detector on or off (issue #559: the source of a blocked trigger).
+DETECTOR_SETTINGS = frozenset({"radar_enable", "mic_enable"})
 
 RESTART_TEXT = (
     "The controller restarted. The strobe is not armed. It uses its default settings until "
@@ -312,8 +316,12 @@ class Core:
         calibration_root: Path | None = None,
         live_analysis: bool | LiveAnalysis = False,
         earlier: EarlierRecords | None = None,
+        tee_watch: cmd.SetTeeWatch | None = None,
+        arm_time_s: int | None = None,
     ) -> None:
-        """``earlier``: the part of a continued session that is on the disk (issue #428)."""
+        """``earlier``: the part of a continued session that is on the disk (issue #428).
+        ``tee_watch`` and ``arm_time_s``: the kept settings of the unit (issue #555). The values
+        in session.json have priority over them."""
         self.session = session
         self.clock = clock
         self.config = config or CoreConfig()
@@ -361,6 +369,7 @@ class Core:
         self._stored_camera_settings = dict(session.info.camera_settings)
         # The camera controls and the automatic exposure (core/controls.py).
         self.controls = CameraControls(self)
+        self.rotation = CameraRotations(self)
         # The device status for OpenGolfSim (issue #425): ``emit`` gives it each event, also
         # while there is no output. It only reads the events.
         self._ogs_device = DeviceTracker()
@@ -413,7 +422,7 @@ class Core:
             self,
             link,
             arm_jobs or JobRunner(self.put, "core-arm-jobs"),
-            _stored_arm_time(session) or self.config.arm_time_s,
+            _stored_arm_time(session) or _kept_arm_time(arm_time_s) or self.config.arm_time_s,
             gate_jobs=gate_jobs or JobRunner(self.put, "core-gate-jobs"),
             # Owner rule: stop always goes at once (its own runner, review N10 and N11).
             stop_jobs=stop_jobs or JobRunner(self.put, "core-stop-jobs"),
@@ -421,6 +430,13 @@ class Core:
         # The tee watcher (issues #53 and #54): its detector runs in its own job thread.
         self.tee = TeeManager(self, factory=tee_factory, jobs=tee_jobs)
         self.tee.load()  # a session that the app opens again keeps its settings
+        self._kept_tee_watch = tee_watch
+        if arm_time_s is not None and _kept_arm_time(arm_time_s) is None:
+            self.warn(
+                "strobe",
+                f"The kept arm time {arm_time_s!r} is not valid and is not used. The arm time is "
+                f"{self.arm.arm_time_s} s.",
+            )
         # The calibration store follows the data root of the session (review F9 of #202): the
         # folder ``calibrations`` in the data root, the folder above the session folder.
         #: The camera calibration with the strobe (issue #528). Before the calibration manager,
@@ -456,6 +472,7 @@ class Core:
                 submit_write=writer.submit_task,
                 put=self.put,
                 calibration_root=self.calibration.calibration_root,
+                worker_processes=self.config.live_analysis_workers,
             )
         else:
             self.analysis = None
@@ -512,6 +529,8 @@ class Core:
     def start(self) -> None:
         if _stored_arm_time(self.session) != self.arm.arm_time_s:
             self._write_arm_time()
+        if self._kept_tee_watch is not None:
+            self.tee.apply_kept(self._kept_tee_watch)
         if self._earlier is not None:
             self._emit_continued(self._earlier)
         # The session row: zero, or the counts of the earlier part of a continued session.
@@ -607,6 +626,8 @@ class Core:
                 _refuse_after_end(item)
             elif isinstance(item, _REFERENCE_CHANGES):
                 self.reference.refuse_after_end(item)
+            elif isinstance(item, cmd.SetCameraRotation):
+                self.rotation.refuse_after_end(item)
             return
         if isinstance(item, LineReceived):
             self._on_line(item)
@@ -691,6 +712,7 @@ class Core:
             self.assembly.on_tick(now)
             self.dumps.on_tick(now)
             self.arm.on_tick(now)
+            self.rotation.on_tick(now)
             self.tee.on_tick(now)
             self.calibration.poll()
             self.board.poll()
@@ -1090,6 +1112,9 @@ class Core:
     def tee_arm_prepared(self, prep: object) -> None:
         self.tee.on_arm_prep(prep)
 
+    def tee_user_arm(self) -> None:
+        self.tee.on_user_arm()
+
     def submit_link_job(self, tag: str, fn: Callable[[SafeLink], object]) -> None:
         """A job with the SafeLink of the core in the link job thread (no arm command)."""
         link = self._link
@@ -1105,6 +1130,18 @@ class Core:
 
     def jsonl_settings(self, name: str, old: object, new: object) -> None:
         self._jsonl("settings", "controller", name, old, new)
+
+    def jsonl_trigger_blocked(self, event: out.TriggerBlocked) -> None:
+        fields = {
+            "since_utc": self.utc_text(event.since_ns),
+            "until_utc": self.utc_text(event.t_ns),
+            "count": event.count,
+            "source": event.source,
+            "reason": event.reason,
+            "reasons": list(event.reasons),
+            "arm_state": event.arm_state,
+        }
+        self._jsonl("trigger_blocked", fields)
 
     def tee_label_change(
         self,
@@ -1134,6 +1171,7 @@ class Core:
         dropped = self._link_jobs.drop_queued({"trig"})
         if dropped:
             log.info("stop: %d queued 'trig' not sent", len(dropped))
+            self.tee.on_trig_dropped(len(dropped))
 
     def _link_job(self, tag: str, command: str, **data: Any) -> None:
         link = self._link
@@ -1438,6 +1476,8 @@ class Core:
         elif tag == "restore":
             self._on_restore(done)
         elif tag in ("trig", "stop"):
+            if tag == "trig":
+                self.tee.on_trig_done(done)
             if done.error is not None:
                 self.warn("link", f"'{tag}' was not done: {done.error}")
             elif isinstance(done.result, Reply) and not done.result.ok:
@@ -1460,6 +1500,7 @@ class Core:
             self.warn("controller", f"'get' gave no settings: {reply.text}")
             return
         self.controller_settings = dict(settings)
+        self.tee.detectors_known(True)
         self.first_settings(settings)
         self.controls.check_exposures()
 
@@ -1589,6 +1630,7 @@ class Core:
             return
         result: RestoreResult = done.result
         self.controller_settings = result.after
+        self.tee.detectors_known(True)
         for name, old, new, ok, text in result.changes:
             if ok:
                 self._jsonl("settings", "controller", name, old, new)
@@ -1639,12 +1681,17 @@ class Core:
             self.camera_modes[camera] = mode
         if ev.kind == "connected":
             self.camera_connected[camera] = True
+            self.rotation.on_connected(camera, ev.detail)
             self.tee.on_camera_connected(camera)
             self._camera_known(camera, ev.detail)
             self.controls.on_connected(camera, ev.detail.get("settings"))
         elif ev.kind in ("disconnected", "stopped"):
             self.camera_connected[camera] = False
             self.controls.on_disconnected(camera)
+            if ev.kind == "stopped":
+                self.rotation.on_stopped(camera)
+        elif ev.kind == "rotation":
+            self.rotation.on_event(camera, ev.detail)
         elif ev.kind == "controls":
             self.controls.on_applied(camera, ev.detail)
         elif ev.kind == "error" and ev.detail.get("what") == "controls":
@@ -1710,6 +1757,18 @@ class Core:
 
     def jsonl_camera_setting(self, camera: CameraId, name: str, old: object, new: object) -> None:
         self._jsonl("settings", f"camera_{camera}", name, old, new)
+
+    def jsonl_camera_rotation(self, camera: CameraId, old: object, new: int) -> None:
+        """The ``settings`` event of a rotation change, with the first record that can have it
+        (format 6.2)."""
+        events, utc = self.session.events, self.utc_text()
+        number = self.session.last_record_number + 1
+        self._write_task(
+            "events.jsonl settings",
+            lambda: events.settings(
+                f"camera_{camera}", "rotation", old, new, utc=utc, from_record=number
+            ),
+        )
 
     def write_camera_settings(self) -> None:
         self._write_session_cameras()
@@ -2152,6 +2211,7 @@ class Core:
         elif isinstance(c, cmd.SetCurrent):
             self._set_current(c.field, c.value)
         elif isinstance(c, cmd.ManualTrigger):
+            self.tee.on_trig_sent()
             self._link_job("trig", "trig")
         elif isinstance(c, cmd.Stop | cmd.StopController):
             self.arm.stop("user")
@@ -2178,12 +2238,14 @@ class Core:
             self._change_setting(c.name, c.value)
         elif isinstance(c, cmd.SetCameraControls):
             self.controls.request(c.camera, c.controls)
+        elif isinstance(c, cmd.SetCameraRotation):
+            self.rotation.request(c.camera, c.rotation)
         elif isinstance(c, cmd.Reconnect):
             self._reconnect(c.target)
         elif isinstance(c, cmd.ReleaseController):
             self._release_controller(bool(c.release))
         elif isinstance(c, cmd.SetTeeWatch):
-            self.tee.set_tee_watch(c.enabled, c.config)
+            self.tee.set_tee_watch(c.enabled, c.config, c.zones_examined)
         elif isinstance(c, cmd.SetOpenGolfSim) and self._ogs_refused(c.config):
             self.warn("opengolfsim", OUTPUT_OFF_TEXT)
         elif isinstance(c, cmd.SendOpenGolfSimAgain) and self.reference.capture_mode:
@@ -2430,6 +2492,11 @@ class Core:
         last = self._last_trigger_frame_ns
         return last is not None and self.clock.now_ns() - last < PREVIEW_MODE_WAIT_NS
 
+    @property
+    def shot_in_work(self) -> bool:
+        """The frames of a shot are possibly in work. Any thread."""
+        return self._shot_needs_its_mode()
+
     def _preview_mode_after_record(self) -> None:
         if self._preview_mode_pending and not self._shot_needs_its_mode():
             self._preview_mode_pending = False
@@ -2462,6 +2529,8 @@ class Core:
         if link is None:
             self.message("error", "link", f"setting {name} not changed: no link")
             return
+        if name in DETECTOR_SETTINGS:
+            self.tee.detector_change(True)
         self._link_jobs.submit(
             "settings_change",
             lambda: change_setting(link, name, text),
@@ -2479,12 +2548,20 @@ class Core:
             self.message("error", "controller", f"'get' gave no settings: {reply.text}")
             return
         self.controller_settings = dict(reply.ack.settings)
+        self.tee.detectors_known(True)
         self.first_settings(reply.ack.settings)
         self._emit_reply(reply, "", int(done.data.get("request", 0)))
         self.arm.publish()
         self.controls.check_exposures()
 
     def _on_setting_changed(self, done: JobDone) -> None:
+        self._take_setting_change(done)
+        if done.data.get("name") in DETECTOR_SETTINGS:
+            get = done.result.get_reply if isinstance(done.result, SettingChange) else None
+            self.tee.detectors_known(get is not None and get.ack.settings is not None)
+            self.tee.detector_change(False)
+
+    def _take_setting_change(self, done: JobDone) -> None:
         name = str(done.data.get("name"))
         if done.error is not None or not isinstance(done.result, SettingChange):
             self.message("error", "link", f"setting {name} not changed: {done.error}")
@@ -2588,6 +2665,7 @@ class Core:
             result = _after_restart(result)
         else:
             self.controller_settings = result.after
+            self.tee.detectors_known(result.known)
         for outcome in result.outcomes:
             old, new = result.before.get(outcome.name), result.after.get(outcome.name)
             if outcome.state == "set" and old != new and outcome.name not in self.app_settings:
@@ -2720,12 +2798,27 @@ class Core:
         try:
             self._end_capture()
         finally:
+            self._close_live_analysis()
             self.ended = True
+            self.rotation.end()
             self._refuse_late_annotations()
+
+    def _close_live_analysis(self) -> None:
+        """The end of the live analysis also after a step that failed: without it, its worker
+        processes run until the app closes (issue #571). ``_finish_live_analysis`` usually
+        closed it before: a second close changes nothing. It does not wait, and it never raises:
+        the error of the step that failed goes on."""
+        if self.analysis is None:
+            return
+        try:
+            self.analysis.close(0.0)
+        except Exception:
+            log.exception("core: the live analysis did not close")
 
     def _refuse_late_annotations(self) -> None:
         """After the end (any thread): the changes of the image labels in the inbox fail at once
-        (issue #339). The caller of such a command waits for its result.
+        (issue #339). The caller of such a command waits for its result. The other commands of
+        ``_LATE_COMMANDS`` also get their answer.
 
         The core calls it after it sets ``ended``, and ``put`` calls it after it puts a command
         in the inbox and reads ``ended``. Thus one of the two finds each command.
@@ -2735,6 +2828,8 @@ class Core:
                 _refuse_after_end(item)
             elif isinstance(item, _REFERENCE_CHANGES):
                 self.reference.refuse_after_end(item)
+            elif isinstance(item, cmd.SetCameraRotation):
+                self.rotation.refuse_after_end(item)
 
     def _end_capture(self) -> None:
         # Design 9: the end of a session sends stop. It never arms. stop is the last command:
@@ -2761,6 +2856,7 @@ class Core:
         self.board.restore_at_end()
         self._end_camera_sync()
         self._drop_link_jobs()
+        self.tee.on_session_end()
         # The open shots and the dump: complete them now with the data that arrived.
         self.assembly.close_all(CLOSED_SESSION_END, force=True)
         if self.dumps.active:
@@ -2865,6 +2961,12 @@ class Core:
             return
         rule.handle(self, item)
 
+    def _on_end_camera(self, ev: CameraEvent) -> None:
+        """The session end: a change of the rotation that the camera did before the end gets its
+        answer, and it goes into the session files. The other camera events are dropped."""
+        if ev.kind == "rotation":
+            self.rotation.on_event(ev.camera, ev.detail)
+
     def _on_end_job(self, done: JobDone) -> None:
         """The session end: a shot record can still wait for its movement check (issue #411).
         The results of the other jobs are dropped."""
@@ -2931,6 +3033,7 @@ class Core:
         dropped = self._link_jobs.drop_queued()
         if dropped:
             log.info("session end: link jobs not sent: %s", ", ".join(dropped))
+            self.tee.on_trig_dropped(dropped.count("trig"))
 
     def _grace(self, seconds: float) -> None:
         """Handle the inputs that arrive in the next ``seconds`` (not a second session end)."""
@@ -3209,6 +3312,14 @@ def _stored_arm_time(session: Session) -> int | None:
         return None
 
 
+def _kept_arm_time(seconds: int | None) -> int | None:
+    """The kept arm time of the unit if it is valid (issue #555), else None."""
+    try:
+        return check_arm_time(seconds)  # type: ignore[arg-type]
+    except ValueError:
+        return None
+
+
 def _set_app_setting(session: Session, arm_time_s: int) -> None:
     """session.json ``settings`` (format 6.1): the app settings of the session."""
     extra = dict(session.info.extra)
@@ -3308,6 +3419,11 @@ _END_INPUTS: dict[type, _EndInput] = {
     cmd.EnterReference: _EndInput(Core._on_reference_command, _EndStep.LAST),
     cmd.UndoReference: _EndInput(Core._on_reference_command, _EndStep.LAST),
     cmd.EditRecordReference: _EndInput(Core._on_reference_command, _EndStep.LAST),
+    # Each command gets one answer (issue #556).
+    CameraEvent: _EndInput(Core._on_end_camera, _EndStep.CAPTURE),
+    cmd.SetCameraRotation: _EndInput(
+        lambda core, c: core.rotation.request(c.camera, c.rotation), _EndStep.LAST
+    ),
     # Each shot gets its message, its status and its send event (issues #243 and #425).
     _OgsStatus: _EndInput(Core._on_ogs_status, _EndStep.OUTPUT),
     _OgsMessage: _EndInput(Core._on_ogs_message, _EndStep.OUTPUT),
@@ -3326,7 +3442,7 @@ _END_INPUTS: dict[type, _EndInput] = {
 #: The changes of the reference data (issue #140), and all the commands that get an answer also
 #: after the session end.
 _REFERENCE_CHANGES = (cmd.EnterReference, cmd.UndoReference, cmd.EditRecordReference)
-_LATE_COMMANDS = (cmd.EditRecordAnnotations, *_REFERENCE_CHANGES)
+_LATE_COMMANDS = (cmd.EditRecordAnnotations, cmd.SetCameraRotation, *_REFERENCE_CHANGES)
 
 
 def _refuse_after_end(c: cmd.EditRecordAnnotations) -> None:

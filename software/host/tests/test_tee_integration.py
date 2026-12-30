@@ -253,7 +253,7 @@ def test_protocol_2_firmware_tee_watcher_off(tmp_path: Path) -> None:
         s.close()
 
 
-def test_health_check_fault_when_the_flash_does_not_light(
+def test_health_check_problem_when_the_flash_does_not_light(
     tmp_path: Path, tee_sim_setup: SimSetup
 ) -> None:
     s = tee_sim_setup
@@ -267,14 +267,24 @@ def test_health_check_fault_when_the_flash_does_not_light(
         _wait(lambda: "stop" in _sent(app), what="the stop of the session start in link.log")
         stops = _sent(app).count("stop")
         app.command(cmd.Ready())
-        fault = events.wait(out.FaultRaised, timeout=10)[0]
-        assert "Watch flash not seen" in fault.text and not fault.power_off
+        problem = events.wait(out.TeeWatchProblem, timeout=10)[0]
+        assert "Watch flash not seen" in problem.text and problem.kind == "flash_not_seen"
         events.wait(out.TeeEvent, pred=lambda e: e.flash_ok is False)
-        # The fault sends one more stop.
-        _wait(lambda: _sent(app).count("stop") > stops, what="the stop of the fault in link.log")
+        # The problem sends one more stop.
+        _wait(lambda: _sent(app).count("stop") > stops, what="the stop of the problem in link.log")
         _wait(lambda: not s.server.controller.armed, what="disarmed")
-        events.wait(out.ArmState, pred=lambda e: e.state == "fault")
+        events.wait(out.ArmState, pred=lambda e: e.state == "stopped")
+        events.wait(out.ArmState, pred=lambda e: e.state == "idle" and e.can_arm)
         assert "ball present" not in _sent(app)
+        assert _sent(app).count("stop") == stops + 1
+        assert not events.of(out.FaultRaised)  # no fault window (issue #560)
+        assert "Watch flash not seen" in events.of(out.TeeEvent)[-1].reason
+        # R arms again, with no acknowledgement. The strobe is still dark: stopped again.
+        app.command(cmd.Ready())
+        _wait(lambda: s.server.controller.armed, what="armed again")
+        _wait(lambda: len(events.of(out.TeeWatchProblem)) == 2, what="the second problem")
+        _wait(lambda: not s.server.controller.armed, what="disarmed again")
+        assert _sent(app).count("stop") == stops + 2 and not events.of(out.FaultRaised)
     finally:
         app.end()
 

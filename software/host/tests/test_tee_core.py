@@ -15,7 +15,7 @@ from typing import Any
 
 import numpy as np
 import pytest
-from core_rig import Rig, S, reply
+from core_rig import Rig, S, reply, tee_problems
 from tee_fake import FakeTeeWatcher
 
 from flopshot.cameras.test_layer import TeeScene
@@ -559,9 +559,9 @@ def test_health_check_flash_not_seen(tmp_path: Path) -> None:
     t = _armed_and_watching(tmp_path)
     t.scene.remove()  # no ball: the gate stays closed
     t.watch_frames(1.9, lit_ok=False)
-    assert not t.rig.of(out.FaultRaised)  # the first 2 s do not count
+    assert not tee_problems(t.rig)  # the first 2 s do not count
     t.watch_frames(2.4, lit_ok=False)
-    faults = t.rig.of(out.FaultRaised)
+    faults = tee_problems(t.rig)
     assert len(faults) == 1 and "Watch flash not seen" in faults[0].text
     assert (
         t.core.arm.stop_pending
@@ -569,14 +569,16 @@ def test_health_check_flash_not_seen(tmp_path: Path) -> None:
         or ("stop" in t.sent())
     )
     assert t.tee_events()[-1].flash_ok is False
-    assert t.core.arm.fault_active
+    assert t.sent().count("stop") == 2  # the session start, and one for the problem
+    assert faults[0].kind == "flash_not_seen" and faults[0].camera is None
+    assert not t.core.arm.fault_active and t.rig.of(out.ArmState)[-1].state == "idle"
 
 
 def test_health_check_flash_seen_no_fault(tmp_path: Path) -> None:
     t = _armed_and_watching(tmp_path)
     t.scene.remove()
     t.watch_frames(4.5)
-    assert not t.rig.of(out.FaultRaised)
+    assert not tee_problems(t.rig)
     assert t.tee_events()[-1].flash_ok is True
 
 
@@ -590,8 +592,16 @@ def test_health_check_no_watch_frames(tmp_path: Path) -> None:
         tick = {"t": "watch", "ev": "tick", "frames": 100 + k * 20, "flashes": 0}
         tick.update({"no_shutter": 0, "gated": 0})
         t.rig.feed([dumps_record(tick)])
-    faults = t.rig.of(out.FaultRaised)
+    faults = tee_problems(t.rig)
     assert len(faults) == 1 and "No watch frames" in faults[0].text
+    assert (faults[0].kind, faults[0].camera) == ("no_frames", "a")
+    # The one stop is in the queue at once (the later tick adds none), then it goes.
+    assert [tag for tag, *_ in t.rig.stop_jobs.queued] == ["arm_stop"]
+    assert t.core.arm.stop_pending and t.sent().count("stop") == 1  # the session start
+    t.rig.run_jobs()
+    assert t.sent()[-1] == "stop" and t.sent().count("stop") == 2
+    # The tee state tells this problem, not "Watch flash not seen".
+    assert t.tee_events()[-1].reason == "No watch frames (camera A). Push R to arm again."
 
 
 def test_tee_events_at_most_10_each_second(tmp_path: Path) -> None:

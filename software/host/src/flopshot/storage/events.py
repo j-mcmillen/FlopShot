@@ -35,6 +35,7 @@ ERROR = "error"
 #: ``flopshot.output.sendstate`` (this package does not import ``flopshot.output``; a test
 #: compares the two).
 OPENGOLFSIM_SEND = "opengolfsim_send"
+TRIGGER_BLOCKED = "trigger_blocked"
 EVENT_TYPES = (
     SESSION_START,
     SESSION_END,
@@ -48,6 +49,7 @@ EVENT_TYPES = (
     CONTROLLER,
     ERROR,
     OPENGOLFSIM_SEND,
+    TRIGGER_BLOCKED,
 )
 
 
@@ -104,11 +106,21 @@ class EventLog:
         return self.append(SESSION_END, utc, **extra)
 
     def settings(
-        self, target: str, name: str, old: Any, new: Any, utc: str | None = None
+        self,
+        target: str,
+        name: str,
+        old: Any,
+        new: Any,
+        utc: str | None = None,
+        *,
+        from_record: int | None = None,
     ) -> dict[str, Any]:
+        """``from_record``: the first record number that can have the new value (the rotation of a
+        camera only)."""
         if target not in ("controller", "camera_a", "camera_b", "app"):
             raise ValueError(f"bad settings target {target!r}")
-        return self.append(SETTINGS, utc, target=target, name=name, old=old, new=new)
+        more = {} if from_record is None else {"from_record": from_record}
+        return self.append(SETTINGS, utc, target=target, name=name, old=old, new=new, **more)
 
     def state(self, record: dict[str, Any], utc: str | None = None) -> dict[str, Any]:
         return self.append(STATE, utc, record=record)
@@ -176,6 +188,10 @@ class EventLog:
         """One finished send attempt. ``fields``: ``SendEvent.fields()`` of
         ``flopshot.output.sendstate``."""
         return self.append(OPENGOLFSIM_SEND, utc, **fields)
+
+    def trigger_blocked(self, fields: Mapping[str, Any], utc: str | None = None) -> dict[str, Any]:
+        """The closed ball gate blocked triggers (issue #559)."""
+        return self.append(TRIGGER_BLOCKED, utc, **fields)
 
     def close(self) -> None:
         with self._lock:

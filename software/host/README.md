@@ -19,6 +19,38 @@ The program on the capture computer. It records the shots of FlopShot and shows 
 3. Do the command `uv sync`. uv installs Python 3.13 and the packages of `uv.lock` in the folder `.venv`.
 4. Optional: the VLM labeller (vision plan, Vision 10) with the Claude API or the Gemini API needs the SDKs. Do the command `uv sync --extra vlm`. The command line backends (Claude Code, Gemini CLI) need no package, but the tool must be installed and logged in. Put an API key only in an environment variable (`ANTHROPIC_API_KEY`, `GEMINI_API_KEY` or `GOOGLE_API_KEY`), never in a file of the app.
 
+5. Optional: build the compiled kernels, see the next section. Without them the app does the same with more processor time.
+
+### The compiled kernels
+
+Two parts of the ball detector use most of the processor time of the analysis: the removal of the lens distortion, and the light on a sphere. The folder `native` has these two parts in Rust. The results have the same bits as the results of the NumPy code of the app, thus the library changes only the time ([vision design](../docs/vision-design.md), section 7.3, "The compiled kernels").
+
+- **A release for Windows** (`...-win_amd64.whl`) contains the library. There is nothing to do.
+- **The source code** (`uv sync`) has no library. To build it, install [Rust](https://rustup.rs) (on Windows also the C++ build tools that its installer asks for), stop the app, and do this command in this folder. Do it again after each change of the folder `native`:
+
+      uv run python native/build_library.py
+
+  The command writes the library to `src/flopshot` and its other files to `native/target`. Git ignores the two. To remove the library, delete `src/flopshot/_flopshot_native.dll` (Linux: `.elf`).
+- **Without the library**, or if its version does not agree with the app, the app uses NumPy.
+- **An old library** in the source code: the library contains a hash of its Rust sources, and the app compares it with the files of the folder `native`. If they are different, the app uses NumPy, and `flopshot --env` and the log file tell the command of the build. An installed wheel has no sources, thus it has no such check.
+
+`flopshot --env` shows which one is active, and each start of the analysis writes it to the log file. The environment variable `FLOPSHOT_NATIVE=0` makes the app use NumPy.
+
+`uv build` builds the library if cargo is there. The wheel is then only for the system of the build (for example `py3-none-win_amd64`). The environment variable `FLOPSHOT_BUILD_NATIVE` changes this: `off` makes the wheel for each system (`py3-none-any`) without the library, and `require` makes a build without the library fail. The default is `auto`.
+
+For a change of the kernels: the NumPy code is the reference. Change the two together. If a function of the library, an argument or a result changes, also increase `ABI` in `native/src/lib.rs` and in `src/flopshot/native.py`. Then run:
+
+    uv run python native/build_library.py
+    uv run pytest tests/test_native.py
+    cd native
+    cargo test --release
+    cargo clippy --all-targets
+    cargo fmt --check
+
+**After a change of only the NumPy code** of these two parts (`undistort` in `src/flopshot/analysis/geometry.py`, and `_shade_pixels` with the functions that it calls in `src/flopshot/analysis/detect/shading.py`), a checkout with the library continues to use the old calculation: the hash is only of the Rust sources. Set `FLOPSHOT_NATIVE=0` to use the new NumPy code. Then run `uv run pytest tests/test_native.py`: it fails while the two are different (it uses the library also with `FLOPSHOT_NATIVE=0`). Make the same change in Rust and build the library again. If you do not know Rust, tell it in the pull request: do not merge the change of only one of the two.
+
+`tests/test_native.py` compares the library with the NumPy code bit for bit. Without the library these tests are skipped; with `FLOPSHOT_TEST_NATIVE=require` they fail. The workflow "Capture app checks" builds the library on Windows and runs them in the job "Compiled kernels". The tests of its other jobs use NumPy.
+
 ### Install from a release
 
 A release has the built app for a computer without the source code. The steps above are for the work on the code. **No release exists yet.**
@@ -27,16 +59,17 @@ A release on [the page "Releases"](https://github.com/j-mcmillen/flopshot/releas
 
 | File | Contents |
 | --- | --- |
-| `flopshot-<version>-py3-none-any.whl` | The app (the wheel) |
+| `flopshot-<version>-py3-none-win_amd64.whl` | The app (the wheel) for Windows on an x64 processor, with the compiled kernels |
+| `flopshot-<version>-py3-none-any.whl` | The app for each other system, without the compiled kernels. The results are the same. |
 | `flopshot-<version>-requirements.txt` | The exact versions and the hashes of the packages that the app needs, from `uv.lock` |
 | `flopshot-<version>-SHA256SUMS.txt` | The SHA-256 checksums of the other files |
 | `flopshot-<version>.tar.gz` | The source distribution. It is not necessary for the installation. |
 
-1. Download the first three files into one folder. Open PowerShell in that folder. The example is version 0.1.0.
+1. Download the wheel for Windows, the requirements file and the file of the checksums into one folder. On a computer with a different system or processor, use the wheel `py3-none-any` in each step. Open PowerShell in that folder. The example is version 0.1.0.
 2. Compare the checksums of the two files that you install. Each command must show `True`. Do not install a file if the result is `False`.
 
     ```powershell
-    foreach ($f in "flopshot-0.1.0-py3-none-any.whl", "flopshot-0.1.0-requirements.txt") {
+    foreach ($f in "flopshot-0.1.0-py3-none-win_amd64.whl", "flopshot-0.1.0-requirements.txt") {
         (Select-String -SimpleMatch $f .\flopshot-0.1.0-SHA256SUMS.txt).Line.Split(' ')[0] -eq (Get-FileHash $f).Hash
     }
     ```
@@ -46,7 +79,7 @@ A release on [the page "Releases"](https://github.com/j-mcmillen/flopshot/releas
     ```powershell
     py -3.13 -m venv flopshot-app
     .\flopshot-app\Scripts\python -m pip install --require-hashes -r flopshot-0.1.0-requirements.txt
-    .\flopshot-app\Scripts\python -m pip install --no-deps flopshot-0.1.0-py3-none-any.whl
+    .\flopshot-app\Scripts\python -m pip install --no-deps flopshot-0.1.0-py3-none-win_amd64.whl
     ```
 
     Or with uv, which also installs Python 3.13:
@@ -54,7 +87,7 @@ A release on [the page "Releases"](https://github.com/j-mcmillen/flopshot/releas
     ```powershell
     uv venv --python 3.13 flopshot-app
     uv pip install --python flopshot-app --require-hashes -r flopshot-0.1.0-requirements.txt
-    uv pip install --python flopshot-app --no-deps flopshot-0.1.0-py3-none-any.whl
+    uv pip install --python flopshot-app --no-deps flopshot-0.1.0-py3-none-win_amd64.whl
     ```
 
 4. Do the command `.\flopshot-app\Scripts\flopshot --version`. It must show the version of the release.
@@ -259,6 +292,8 @@ The tab "Labels" is the labelling view (task V9-T2): mark the ball images and th
 
 If the firmware reports a fault of the strobe, a red window opens over the main window. It shows the text of the firmware. If the text tells you to disconnect the power supply, the window shows this instruction first, and the title says that the emitters can still be on. Do it immediately. The app does not arm the strobe until you close the window. Esc, Space and Enter do not close this window: click its button. Do the steps of the fault text before you arm again. If the text tells you to restart the controller, restart it first.
 
+"Watch flash not seen" and "No watch frames" are not faults of the strobe. The tee watcher does not see the watch flashes, or a camera gives no images. The app stops the strobe and shows an error message, but no window opens. Examine the cameras, the zones and the strobe, then push R to arm again.
+
 ### Continue a session after a crash
 
 If the app stopped before the end of a session, the start-session window shows the session in "Sessions with no end". There is no such offer when the app runs with `--sim` or `--play`.
@@ -357,7 +392,7 @@ Menu "Connection", "OpenGolfSim..." (or the tab "OpenGolfSim" of the settings wi
 
 ## Live analysis (issue #90)
 
-`flopshot` and `flopshot-record` analyse each shot record after it is written, in a thread of their own: the capture does not wait. The result is the file `analysis.json` of the record, with `origin` `"live"` (shot record format, section 12). One line in the log gives the result, for example `record 3 analysis (analysis.json): partial: ball 56.0 m/s (estimated), VLA 11.8 deg (estimated), HLA 2.1 deg (estimated)`. The OpenGolfSim output sends a shot only after its file is on the disk. The main window of `flopshot` shows the result in its shot data row (section "Main window").
+`flopshot` and `flopshot-record` analyse each shot record after it is written, in two worker processes of their own: the capture does not wait. The result is the file `analysis.json` of the record, with `origin` `"live"` (shot record format, section 12). One line in the log gives the result, for example `record 3 analysis (analysis.json): partial: ball 56.0 m/s (estimated), VLA 11.8 deg (estimated), HLA 2.1 deg (estimated)`. The OpenGolfSim output sends a shot only after its file is on the disk. The main window of `flopshot` shows the result in its shot data row (section "Main window").
 
 - Calibration: a real session uses the stored camera calibration and the newest session calibration made before the shot, as `flopshot-analyse --calibration real`. A session calibration that you make during the session is used from the next shot. When you select a new camera calibration after a session calibration, the app solves the session calibration again with it, from the fixture frames in memory, and the next shots use the result. If the app cannot do this (for example after a restart of the app, or when the unit moved), the main window shows a warning: do the session calibration again. Without a session calibration, a new camera calibration is used from the next shot. A played synthetic session uses the synthetic calibration.
 - Without a camera calibration that can be used (none, another rotation or image size, a file that is missing or damaged), the live analysis uses the nominal calibration for that shot: the default lens and one camera, and the values are estimated. With a camera calibration but no session calibration that applies (none made yet, or the newest one failed), the result has no horizontal launch angle, and OpenGolfSim gets 0. These two cases do not block the send to OpenGolfSim, but the rules of the output apply: with the switch "Send estimated values" off, a shot with an estimated ball speed or launch angle is not sent. The main window shows a warning that stays while the OpenGolfSim output is on. The warning gives the reason, and its tooltip gives the rules of the output. Do the calibration in the calibration window (menu "Tools").
@@ -365,6 +400,7 @@ Menu "Connection", "OpenGolfSim..." (or the tab "OpenGolfSim" of the settings wi
 - In a session with a session calibration, the analysis of each shot waits for the movement check of that shot, with a time limit of 2 s. Thus the first shot after a movement of the unit has the flag `unit_moved`. The usual time of one check was 0.25 s to 0.55 s (two images of 1280 x 800, a cloud computer with 4 processors while other processes ran, not the capture computer). A shot that reaches the limit does not meet the time target of less than 2 s.
 - Each shot gets its analysis, in sequence. When 5 shots wait, the log gives a warning. When 50 shots wait, the next shot gets no live result (the warning names it): use `flopshot-analyse` on the session later.
 - At the session end the app waits at most 10 s for the shots that wait; the last shots also go to OpenGolfSim. A warning names the shots that the wait did not cover.
+- The two worker processes (two more Python processes in the task manager) start with the session and end with it. If they do not start or stop, the app calculates the shot itself, and one message tells it: no result is lost. To keep the calculation in the process of the app for the search of a fault, set the environment variable `FLOPSHOT_LIVE_WORKERS` to `0` before the start.
 - `--no-live-analysis` switches it off. The shot data row of the main window then shows "No shot data".
 
 ## Time test of the live analysis (issue #93)
@@ -449,21 +485,21 @@ The total is the sum of the stages. Not in the total:
 - The real calibration. A played synthetic session uses the synthetic calibration with two cameras. A real session reads its stored calibration files for each shot. Thus a real shot can take a different time.
 - The wait for the movement check. In a real session with a session calibration, the analysis of each shot waits for the movement check of the shot (usually 0.25 s to 0.55 s on a cloud computer, at most 2 s; section "Live analysis"). The played sessions have no movement check, thus the tool does not measure this wait.
 - The screen. The user interface reads its events each 30 ms (`DRAIN_INTERVAL_MS` of `ui/bridge.py`), then it draws.
-- The load of the analysis code at the first shot of a session. The tool has loaded this code before the first shot. The report gives the time that a new Python process needs to load it.
+- The load of the analysis code. The app and its worker processes load it at the start of a session. Only a shot that comes before the workers are ready waits for them; that wait is in stage 5 of the first shot. The report gives the time that a new Python process needs to load the code.
 
-**A marked ball (issue #306).** A set of a marked ball (the spin sets `spin-placed` and `spin-nominal` of `flopshot-synth sets`, profile `measured`) is played as a marked session. The tool knows it from the ball label of the first source record (`marked` or `radar-marked`). The app starts the session with that ball label and the club of the first record; before each next shot the tool sets the club of the next source record (`SetCurrent`, as a person does). Thus the live analysis runs the spin step with the spin model of the club, as for a real marked shot. The app makes the warm-up of the spin step itself (its own thread, when the ball label becomes marked; capture app design section 16.1): the tool does not do it. The mark fields stay in the memory of the process, thus only the first marked session of a run has a warm-up. The report gives the warm-up time of each session (column "Spin warm-up") and the time of the warm-up in a new process. Each shot and each session has the column "Ball" (`marked` or `plain`); the groups are the sets, thus a marked set is a group of its own. A plain session is played as before (no ball label, no club label). Example (the time of the marked shot at 0.5 m and 0.7 m, and a plain set for the comparison):
+**A marked ball (issue #306).** A set of a marked ball (the spin sets `spin-placed` and `spin-nominal` of `flopshot-synth sets`, profile `measured`) is played as a marked session. The tool knows it from the ball label of the first source record (`marked` or `radar-marked`). The app starts the session with that ball label and the club of the first record; before each next shot the tool sets the club of the next source record (`SetCurrent`, as a person does). Thus the live analysis runs the spin step with the spin model of the club, as for a real marked shot. The app makes the warm-up of the spin step itself (its own thread, when the ball label becomes marked; capture app design section 16.1): the tool does not do it. The mark fields stay in the memory of the worker processes of one session, thus each marked session has a warm-up. The report gives the warm-up time of each session (column "Spin warm-up") and the time of the warm-up in a new process. Each shot and each session has the column "Ball" (`marked` or `plain`); the groups are the sets, thus a marked set is a group of its own. A plain session is played as before (no ball label, no club label). Example (the time of the marked shot at 0.5 m and 0.7 m, and a plain set for the comparison):
 
     uv run python -m flopshot.runner.livetime --set spin-placed --set full-irons --profile measured --note "no other program"
 
 **Live against offline (issue #325).** With `--compare` the tool does not make the report of issue #93. It measures the calculation of the same records live and offline, in turn, to find why a shot is slower in the live analysis. It sends nothing to OpenGolfSim. The two commands for the issue (PowerShell, in the folder `software\host`). Start with the short one: only the marked set, and the variants that matter most:
 
-    uv run python -m flopshot.runner.livetime --compare --set spin-placed:12 --profile measured --variants "live,offline,live-sim-loop,live-blas1,offline-blas1" --note "no other program"
+    uv run python -m flopshot.runner.livetime --compare --set spin-placed:12 --profile measured --variants "live,offline,live-app-process,live-blas1,offline-blas1" --note "no other program"
 
 The full one, with a plain set and all the variants:
 
     uv run python -m flopshot.runner.livetime --compare --set spin-placed:12 --set full-irons:12 --profile measured --note "no other program"
 
-**The duration.** The computer must be idle for the full time: start no other program and do not use the computer. A measured run (3 sessions of 12 shots, 2 rounds, the 5 variants of the short command, a shot each 4 s) took 26 minutes on a cloud container with 4 cores. From this, the short command (2 sessions: 0.5 m and 0.7 m) takes approximately 20 minutes, and the full command (all 9 variants) approximately 45 to 60 minutes. The first run also renders the sets, which takes more time. These two times are estimates: another computer has other times.
+**The duration.** The computer must be idle for the full time: start no other program and do not use the computer. A measured run (3 sessions of 12 shots, 2 rounds, the 5 variants of the short command, a shot each 4 s) took 26 minutes on a cloud container with 4 cores. From this, the short command (2 sessions: 0.5 m and 0.7 m) takes approximately 20 minutes, and the full command (all 10 variants) approximately 50 to 70 minutes. The first run also renders the sets, which takes more time. These two times are estimates: another computer has other times.
 
 Each variant of each round runs in a new Python process. The first live run of a session writes the played records; the offline variants calculate these records with the same functions of the live analysis and write no file into the session. The first shot of each process does not count. The even rounds have the reversed sequence.
 
@@ -471,10 +507,11 @@ Each variant of each round runs in a new Python process. The first live run of a
 | --- | --- |
 | `live` | The app plays the session, a shot each `--every` seconds (default with `--compare`: 4) |
 | `offline` | No app, the records one after the other |
+| `live-app-process` | As `live`, the calculation in the process of the app and not in the worker processes (as before issue #571) |
 | `offline-pause` | As `offline`, with the pause of `live` between two records (an idle processor before the calculation) |
 | `app-threads` | As `offline`, in a process with a started app that gets no shot (the threads of the app) |
 | `live-sim-loop` | As `live`, but the simulated controller keeps its fast loop (each 2 ms) during a calculation, as before issue #325 |
-| `live-blas1`, `offline-blas1` | As `live` and `offline`, with one thread in the BLAS library |
+| `live-blas1`, `offline-blas1` | As `live-app-process` and `offline`, with one thread in the BLAS library (the worker processes of `live` always have one) |
 | `live-workers1`, `offline-workers1` | As `live` and `offline`, the spin step without its thread pool |
 
 Options: `--rounds N` (default 2), `--variants NAMES` (names with commas; `live` and `offline` always run), and `--set`, `--sessions`, `--every`, `--output`, `--note` as above. The report is `live-compare.md` and `live-compare.json` in the output folder; the text is also on the console. It has the time of the calculation, the difference from `offline` for the same record, the times of the parts (the detector, and the parts of the spin step), the processor time of the threads of the app and the number of BLAS threads. "Different results" counts the shots whose values are not the same as offline, only for the same record files, thus not for the other live runs ("-"). The exit code is 1 if the run was stopped or if the tables were not made. The tool refuses an output folder that already has a comparison.
@@ -482,12 +519,14 @@ Options: `--rounds N` (default 2), `--variants NAMES` (names with commas; `live`
 - **Missing shots.** The line "Result" tells `COMPLETE`, `SHOTS ARE MISSING` or `STOPPED`. A shot is missing if it has no result `ok` or `partial` (the analysis failed, or the shot is lost), or if the app halted it. The report gives the numbers for each session and variant, and the warnings and the errors of the app. A missing shot is not in the medians: a failed analysis is fast.
 - **The data stays.** The tool writes the measured data into `live-compare.json` before it makes the tables. If a table cannot be made, a message tells it, and the data is in the file (`jobs`).
 - **Two sessions with the same name** (for example the same set with two counts) are two sessions in the report. Their names get the number of the session in the run and the number of its shots.
+- **The processor time.** For the variants with the worker processes (`live`, `live-sim-loop`, `live-workers1`) the column "CPU" is the processor time of the two workers, and the time of the threads of the app is not a part of it. For the other variants it is the processor time of the one process, with its threads. The report of issue #93 (without `--compare`) also has the two values apart: "This process (cores)" and "Analysis workers (cores)".
 - **The threads of the app.** The time of a thread is the sum over all the counted shots divided by their number. Windows counts this time in steps of approximately 15.6 ms: there, one shot tells nothing, and with few shots a small value (or no value) is not exact. The threads `sim-...` are the simulated controller: the real app does not have them.
 
 How to read the differences (the report has the same text):
 
 - `offline-pause` minus `offline` is the effect of the pause between two shots (an idle processor before the calculation). In `live` the processor is not idle there: the app does the work of the shot itself (the frames, the write and the read of the record) directly before the calculation.
-- `app-threads` minus `offline` is the effect of the threads of the app. `live-sim-loop` minus `live` is the effect of the fast loop of the simulated controller (only in this tool). `live` minus `offline-pause` is the rest of the live path.
+- `live-app-process` minus `live` is the gain of the worker processes (issue #571). `offline` calculates in one process with threads, as `live-app-process`: `live` can be faster than `offline`.
+- `app-threads` minus `offline` is the effect of the threads of the app. `live-sim-loop` minus `live` is the effect of the fast loop of the simulated controller (only in this tool). `live-app-process` minus `offline-pause` is the rest of the live path.
 - When a variant with one BLAS thread or without the pool has no difference between live and offline, but the usual variants have one, these threads are a part of the cause.
 - When one BLAS thread makes live AND offline faster, the threads of the calculation compete for the processor (more on a busy computer). Then a limit of the BLAS threads is a gain for both paths, but it is not the cause of a difference between live and offline.
 - One BLAS thread can change the last digits of a result (the column "Different results").
@@ -1492,13 +1531,13 @@ With small images (`--scale 0.25`) the analysis gives most values with the statu
 
 ## The check of the wheel in CI
 
-The other checks run the app from the checkout. The workflow "Capture app wheel" (`.github/workflows/host-wheel.yml`) tests the built package. It fails when a file of `src/flopshot` that git tracks is not in the wheel (a module or a data file), when the wheel has a file that git does not track, when a module cannot be imported (for example because its package is not in the dependencies), and when a step below fails. It does not find a fault that shows only in a function that no step calls, for example an import in that function of a package that is not in the dependencies. It runs on Windows and on Linux for each pull request and each push to `main` that changes `software/host` or the workflow, and by hand. The release workflow does the same check with the files of the release.
+The other checks run the app from the checkout. The workflow "Capture app wheel" (`.github/workflows/host-wheel.yml`) tests the built package. It fails when a file of `src/flopshot` that git tracks is not in the wheel (a module or a data file), when the wheel has a file that git does not track, when a module cannot be imported (for example because its package is not in the dependencies), and when a step below fails. It does not find a fault that shows only in a function that no step calls, for example an import in that function of a package that is not in the dependencies. It runs on Windows and on Linux for each pull request and each push to `main` that changes `software/host` or the workflow, and by hand. The release workflow does the same check with the files of the release. The job on Windows tests the wheel with the compiled kernels, and the job on Linux tests the wheel for each system. The job on Linux also runs the tests of the crate `native`.
 
 The script `tools/wheel_smoke.py` does the check:
 
-1. It compares the files of the package in the wheel with the files that git tracks in `src/flopshot` (`--source`). A missing file and an extra file are errors, and the message names the files. The file of the commit (`_build_commit.txt`) is the one permitted extra file. Without `--source` (no checkout), the script tells that it skipped this step.
+1. It compares the files of the package in the wheel with the files that git tracks in `src/flopshot` (`--source`). A missing file and an extra file are errors, and the message names the files. The file of the commit (`_build_commit.txt`) and the library of the compiled kernels are the permitted extra files. Without `--source` (no checkout), the script tells that it skipped this step.
 2. It makes a new environment out of the checkout and installs the locked dependencies with their hashes, then the wheel. These are the steps of a user (section "Install from a release"). `pip check` tells if the wheel needs a package or a version that is not in the lock.
-3. It runs each command of the installed package with `--help`, then `flopshot --version` and `flopshot --env`. The list of the commands comes from the package: a new command is tested with no change of the script.
+3. It runs each command of the installed package with `--help`, then `flopshot --version` and `flopshot --env`. The list of the commands comes from the package: a new command is tested with no change of the script. With `--kernels compiled` or `--kernels numpy`, `flopshot --env` must tell that the installed app uses this code. With `compiled`, a short calculation with each compiled kernel must also give the bits of the NumPy code of the installed app.
 4. It imports each module of the installed package, in one process with no screen. The packages of the extra `vlm` are not installed: the app runs without them, thus a module that needs one of them for its import is an error (the modules of `flopshot.vlm` import them in functions).
 5. It loads the code of the main window with no screen (`QT_QPA_PLATFORM=offscreen`). It does not open the window: the window reads the settings of the user, and it has no option to end by itself.
 6. It records a session of 11 s with `flopshot-record --sim`. The session must have `session.json` and at least one record with `shot.json`.
@@ -1567,7 +1606,7 @@ Step 3 is necessary because of a limit of the rule. A test that uses a result th
 
 A new test is not a light test until the list is made again. It runs in the tier "Changed" of its pull request, because its test file is a changed file. The report of the full run of each day lists the light tests that became slow in the full run and the test files without a light test.
 
-GitHub Actions runs lint, format, the tier "Light" and the tier "Changed" on Windows for each pull request that changes this folder (also the example records, the workflow `host-full.yml`, the actions of `.github/actions`, and the files out of this folder that tests read), and for each push to `main` that changes one of them. The job "Light" also runs the small parts of the benchmarks of Vision 4 and Vision 8 with the check of the targets (`--part ci --check`). The job `checks` is the result of all of them.
+GitHub Actions runs lint, format, the tier "Light" and the tier "Changed" on Windows for each pull request that changes this folder (also the example records, the workflow `host-full.yml`, the actions of `.github/actions`, and the files out of this folder that tests read), and for each push to `main` that changes one of them. The job "Light" also runs the small parts of the benchmarks of Vision 4 and Vision 8 with the check of the targets (`--part ci --check`). The job "Compiled kernels" compares the compiled kernels with the NumPy code. The job `checks` is the result of all of them.
 
 A later push to the same pull request cancels the run of the earlier push (workflow `host.yml`, `concurrency`). A run of a push to `main` is never cancelled, and it does not cancel another run. In a cancelled run the job `checks` fails: a cancelled run never gives a passed `checks`. The check of the newest push is the one that counts. All runs of a pull request share the group: a re-run of an older run cancels the run of the newest push, thus re-run only the newest run. The full run of each day (`host-full.yml`) is not cancelled.
 
@@ -1638,7 +1677,7 @@ The owner makes a release. The example is version 0.1.0.
        git tag app-v0.1.0 <tested commit>
        git push origin app-v0.1.0
 
-7. The release workflow "Capture app release" starts with the tag. It refuses a tag that differs from `__version__`, a development version, a version whose heading in `CHANGELOG.md` has no date, and a commit that is not on `main`. It builds the wheel and the source package, writes the file of the locked dependencies and the SHA-256 sums, and installs and tests the wheel on Windows and on Linux. Then it makes the GitHub release with these 4 files and with the part of the version in `CHANGELOG.md` as the text. The release is public at once: it is not a draft. The workflow does not run the test suite. Examine the release on GitHub.
+7. The release workflow "Capture app release" starts with the tag. It refuses a tag that differs from `__version__`, a development version, a version whose heading in `CHANGELOG.md` has no date, and a commit that is not on `main`. It builds the wheel for each system, the wheel for Windows with the compiled kernels and the source package, writes the file of the locked dependencies and the SHA-256 sums, and installs and tests the wheels on Windows and the wheel for each system also on Linux. Then it makes the GitHub release with these 5 files and with the part of the version in `CHANGELOG.md` as the text. The release is public at once: it is not a draft. The workflow does not run the test suite. Examine the release on GitHub.
 
     If the workflow fails, look if the page "Releases" shows a release for the tag:
 

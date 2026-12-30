@@ -136,6 +136,7 @@ from flopshot.analysis.types import (
 )
 from flopshot.storage.model import FrameRecord, Labels, ShotRecord
 from flopshot.storage.reader import SessionData
+from flopshot.storage.tee_zones import zones_for_record
 
 log = logging.getLogger(__name__)
 
@@ -192,17 +193,16 @@ _DETECT_WORKERS_MAX = 4
 # ---------------------------------------------------------------- the input
 
 
-def _tee_zones(session: SessionData) -> dict[Camera, Circle]:
+def _tee_zones(session: SessionData, record: ShotRecord) -> dict[Camera, Circle]:
     """The tee zones of ``settings.tee_watch.zones`` of the session (shot record format section
-    6.1: ``cx``, ``cy``, ``r`` in pixels). A zone with bad values is not used."""
+    6.1: ``cx``, ``cy``, ``r`` in pixels). A zone with bad values is not used, and a zone of
+    another camera rotation than that of the record is not used (issue #556)."""
     settings = (
         session.info.extra.get("settings") if isinstance(session.info.extra, Mapping) else None
     )
     tee = settings.get("tee_watch") if isinstance(settings, Mapping) else None
-    zones = tee.get("zones") if isinstance(tee, Mapping) else None
+    zones = zones_for_record(tee, record.camera_settings) if isinstance(tee, Mapping) else {}
     out: dict[Camera, Circle] = {}
-    if not isinstance(zones, Mapping):
-        return out
     for cam in CAMERAS:
         z = zones.get(cam)
         if not isinstance(z, Mapping):
@@ -282,7 +282,7 @@ def record_input(
         camera_calibration=cal.camera_calibration,
         session_calibration=cal.session_calibration,
         movement=cal.movement,
-        tee_zones=_tee_zones(session),
+        tee_zones=_tee_zones(session, record),
         settings=settings or AnalysisSettings(),
         radar=radar_input(record),
         sound_delay_us=sound_delay_us(cal.camera_calibration, cal.session_calibration),
@@ -392,8 +392,14 @@ def detect_frames(
         if images is not None:
             images[(cam, fr.frame)] = image
     # ``ClassicDetector`` is stateless; run up to 4 frames in parallel without altering custom
-    # or recording test detectors that may rely on sequential calls.
-    if type(detector) is ClassicDetector and len(work) >= 2:
+    # or recording test detectors that may rely on sequential calls. A detector with
+    # ``detect_all`` divides the frames itself (``flopshot.core.liveworker``, two processes).
+    detect_all = getattr(detector, "detect_all", None)
+    if detect_all is not None:
+        found = detect_all([(image, ctx) for _, image, ctx in work])
+        for (idx, _, _), one in zip(work, found, strict=True):
+            detections[idx] = one
+    elif type(detector) is ClassicDetector and len(work) >= 2:
         workers = min(_DETECT_WORKERS_MAX, len(work))
         with ThreadPoolExecutor(max_workers=workers) as pool:
             futures = [(idx, pool.submit(detector.detect, image, ctx)) for idx, image, ctx in work]

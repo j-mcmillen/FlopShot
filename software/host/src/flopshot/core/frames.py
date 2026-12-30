@@ -20,7 +20,7 @@ Rules:
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any, Protocol
 
 from flopshot.cameras.interface import CameraId, CameraMode, DeviceIdentity, Frame
@@ -117,6 +117,16 @@ class ServiceFrames:
         if service is None:
             raise ValueError(f"camera {camera.upper()} has no camera service")
         service.set_controls(controls)
+
+    def set_rotation(
+        self, camera: CameraId, rotation: int, request: int, refusal: Callable[[], str]
+    ) -> None:
+        """Ask the service for another rotation (``CameraService.set_rotation``). Does not wait; a
+        ``rotation`` event follows. Optional in a ``FrameSource``, as ``set_trigger_rate``."""
+        service = self._services.get(camera)
+        if service is None:
+            raise ValueError(f"camera {camera.upper()} has no camera service")
+        service.set_rotation(rotation, request, refusal)
 
     def set_trigger_rate(self, camera: CameraId, hz: float) -> None:
         """The watch frames (tee watcher): the trigger rate that is not a shot. Optional in a
