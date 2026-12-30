@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 import shiboken6
 from fake_camera import FakeDevice
-from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtGui import QKeySequence
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 from test_camera_service_opencv import make_layer
+from ui_rig import forbid_confirmation_windows
 
 from flopshot.cameras.windows.dshow import FLAG_MANUAL
 from flopshot.core import commands, outputs
@@ -58,6 +59,11 @@ def make_arm_state(**kwargs: Any) -> outputs.ArmState:
 
 def sent(proxy: FakeProxy, name: str) -> list[Any]:
     return [c for c in proxy.commands if isinstance(c, getattr(commands, name))]
+
+
+@pytest.fixture(autouse=True)
+def no_confirmation_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    forbid_confirmation_windows(monkeypatch)
 
 
 # ----- fake proxy -----------------------------------------------------------------------------
@@ -748,24 +754,25 @@ def answer(monkeypatch: pytest.MonkeyPatch, yes: bool) -> list[str]:
     return texts
 
 
-def in_box(qapp: QApplication, action: Callable[[QMessageBox], None], log: list[str]) -> None:
-    """Run ``action`` on the real confirmation window when it is open (its own event loop)."""
+def in_box(
+    monkeypatch: pytest.MonkeyPatch, action: Callable[[QMessageBox], None], log: list[str]
+) -> None:
+    """Run ``action`` on the real confirmation window. It shows without its own event loop: a
+    fault of the app fails the test and does not hold it."""
 
-    def step() -> None:
-        box = QApplication.activeModalWidget()
-        if not isinstance(box, QMessageBox):
-            QTimer.singleShot(10, step)
-            return
+    def run(box: QMessageBox) -> bool:
         default, escape = box.defaultButton(), box.escapeButton()
         log.append(f"default={default.text() if default else None}")
         log.append(f"escape={escape.text() if escape else None}")
-        try:
-            action(box)
-        finally:
-            if shiboken6.isValid(box) and box.isVisible():
-                box.done(0)
+        box.open()
+        QApplication.processEvents()
+        action(box)
+        yes = bench_arm.is_yes(box)
+        if shiboken6.isValid(box) and box.isVisible():
+            box.done(0)
+        return yes
 
-    QTimer.singleShot(0, step)
+    monkeypatch.setattr(bench_arm, "run_confirm_box", run)
 
 
 def ready_page(parent: QWidget, proxy: FakeProxy) -> SettingsPage:
@@ -791,7 +798,7 @@ def test_bench_arm_sends_nothing_without_yes(
 
 
 def test_real_box_default_no_plain_texts_and_keys_send_nothing(
-    parent: QWidget, proxy: FakeProxy, qapp: QApplication
+    parent: QWidget, proxy: FakeProxy, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Review S-F3: "&Yes" had the mnemonic Y. The texts are plain; Enter, Space, Esc, Y and
     Alt+Y give "No"."""
@@ -811,7 +818,7 @@ def test_real_box_default_no_plain_texts_and_keys_send_nothing(
             log.append(f"buttons={sorted(texts)}")
             QTest.keyClick(box.focusWidget() or box, k, m)
 
-        in_box(qapp, push, log)
+        in_box(monkeypatch, push, log)
         page.bench.bench_button.click()
     assert sent(proxy, "BenchArm") == []
     assert all(entry == "buttons=['No', 'Yes']" for entry in log if entry.startswith("buttons"))
@@ -819,11 +826,11 @@ def test_real_box_default_no_plain_texts_and_keys_send_nothing(
 
 
 def test_real_box_yes_click_sends_bench_arm(
-    parent: QWidget, proxy: FakeProxy, qapp: QApplication
+    parent: QWidget, proxy: FakeProxy, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     page = ready_page(parent, proxy)
     log: list[str] = []
-    in_box(qapp, lambda box: box.button(QMessageBox.StandardButton.Yes).click(), log)
+    in_box(monkeypatch, lambda box: box.button(QMessageBox.StandardButton.Yes).click(), log)
     page.bench.bench_button.click()
     assert sent(proxy, "BenchArm") == [commands.BenchArm(seconds=30, confirmed=True)]
 
@@ -839,7 +846,11 @@ def test_real_box_yes_click_sends_bench_arm(
     ids=["armed", "fault", "not-connected", "stopped"],
 )
 def test_yes_after_the_state_changed_sends_nothing(
-    parent: QWidget, proxy: FakeProxy, qapp: QApplication, state: dict[str, Any]
+    parent: QWidget,
+    proxy: FakeProxy,
+    qapp: QApplication,
+    state: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Review S-F2 (inverted): the window checks the state again after the answer."""
     page = ready_page(parent, proxy)
@@ -851,14 +862,17 @@ def test_yes_after_the_state_changed_sends_nothing(
         emit_arm(proxy, **state)
         box.button(QMessageBox.StandardButton.Yes).click()
 
-    in_box(qapp, change_then_yes, log)
+    in_box(monkeypatch, change_then_yes, log)
     page.bench.bench_button.click()
     assert sent(proxy, "BenchArm") == []
     assert "Nothing is sent" in reports[-1][1]
 
 
 def test_session_end_while_the_box_is_open_sends_nothing_and_does_not_crash(
-    parent: QWidget, proxy: FakeProxy, qapp: QApplication
+    parent: QWidget,
+    proxy: FakeProxy,
+    qapp: QApplication,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Review S-F1 (inverted): a session end while the box was open crashed the app (the box
     was freed two times). The box is a heap object now, and nothing is sent."""
@@ -873,7 +887,7 @@ def test_session_end_while_the_box_is_open_sends_nothing_and_does_not_crash(
         if shiboken6.isValid(box) and box.isVisible():
             box.button(QMessageBox.StandardButton.Yes).click()
 
-    in_box(qapp, end_then_yes, log)
+    in_box(monkeypatch, end_then_yes, log)
     page.bench.bench_button.click()
     for _ in range(3):
         qapp.processEvents()

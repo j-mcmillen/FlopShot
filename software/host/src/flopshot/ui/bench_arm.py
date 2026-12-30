@@ -1,9 +1,11 @@
 """The bench arm of the page "Settings" (design 9 and 10.2): only for the first-power procedure.
 
-Only the "Yes" answer of the confirmation window sends ``BenchArm(seconds, confirmed=True)``. No key
-starts the bench arm: the button takes no focus, the answers have no mnemonic ("Yes", not "&Yes"),
-the default answer is "No", and the section checks the state again after the answer. The button is
-not enabled until an ``ArmState`` says that the core can arm and the strobe is in IDLE.
+Only a click with the mouse on "Yes" of the confirmation window sends
+``BenchArm(seconds, confirmed=True)``. No key starts the bench arm: the button of the section and
+the answer "Yes" take no keyboard focus (Tab and the arrow keys do not go to them), the answers have
+no mnemonic ("Yes", not "&Yes"), and the default answer is "No". The section checks the state again
+after the answer. The button is not enabled until an ``ArmState`` says that the core can arm and
+the strobe is in IDLE.
 """
 
 from __future__ import annotations
@@ -129,8 +131,9 @@ class BenchArmBox(QWidget):
         self.resend_block.timeout.connect(self._end_resend_block)
 
     def confirm_box(self, seconds: int) -> QMessageBox:
-        """The confirmation window: on the heap (a child of this box), default answer "No",
-        and the answers without a mnemonic, thus no key gives "Yes"."""
+        """The confirmation window: on the heap (a child of this box). The default answer is "No".
+        "Yes" takes no keyboard focus and has no mnemonic, thus no key gives "Yes": only a click
+        does."""
         box = QMessageBox(
             QMessageBox.Icon.Warning,
             "Confirm the bench arm",
@@ -139,6 +142,8 @@ class BenchArmBox(QWidget):
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             self,
         )
+        # A window of the operating system (macOS) has its own rules for the keys.
+        box.setOption(QMessageBox.Option.DontUseNativeDialog)
         box.setDefaultButton(QMessageBox.StandardButton.No)
         box.setEscapeButton(QMessageBox.StandardButton.No)
         for button, text in (
@@ -148,6 +153,9 @@ class BenchArmBox(QWidget):
             widget = box.button(button)
             if widget is not None:
                 widget.setText(text)
+        yes = box.button(QMessageBox.StandardButton.Yes)
+        yes.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        yes.setAutoDefault(False)
         return box
 
     def ask_bench_arm(self) -> None:
@@ -231,9 +239,14 @@ class BenchArmBox(QWidget):
 
 
 def run_confirm_box(box: QMessageBox) -> bool:
-    """Show the confirmation window and wait. True only for a click on "Yes" (Enter, Space
-    and Esc give "No"). The tests replace this function."""
+    """Show the confirmation window and wait. True only for "Yes". (In the window of the bench arm,
+    no key gives "Yes": ``confirm_box``.) The tests replace this function."""
     box.exec()
+    return is_yes(box)
+
+
+def is_yes(box: QMessageBox) -> bool:
+    """The answer of the closed confirmation window."""
     if not shiboken6.isValid(box):
         return False
     yes = box.button(QMessageBox.StandardButton.Yes)

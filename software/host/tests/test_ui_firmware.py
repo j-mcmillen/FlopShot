@@ -23,7 +23,7 @@ from firmware_fakes import ESPRESSIF_PORT, UART_BRIDGE_PORT, SimFlasher
 from firmware_images import ImageSpec, merged_image
 from PySide6.QtWidgets import QLabel, QMessageBox
 from test_core_safety import is_arm_command
-from ui_rig import UiRig, process_events
+from ui_rig import UiRig, forbid_confirmation_windows, process_events
 
 from flopshot.core import commands as cmd
 from flopshot.core.outputs import ArmState, ControllerReleased, LinkStatus
@@ -39,7 +39,7 @@ from flopshot.firmware import (
 from flopshot.firmware.image import inspect_bytes
 from flopshot.link.transport import TcpTransport
 from flopshot.sim import SimServer
-from flopshot.ui import firmware_panel
+from flopshot.ui import bench_arm, firmware_panel
 from flopshot.ui import firmware_view as fv
 from flopshot.ui.firmware_panel import FirmwareBox, FirmwareUpdateControl
 from flopshot.ui.keys import Action
@@ -150,6 +150,11 @@ def answer_release(rig: UiRig, *, ok: bool = True, text: str = "") -> None:
 
 def arm_commands(rig: UiRig) -> list[str]:
     return [n for n in rig.sent() if n in ("Ready", "BenchArm")]
+
+
+@pytest.fixture(autouse=True)
+def no_confirmation_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    forbid_confirmation_windows(monkeypatch)
 
 
 @pytest.fixture
@@ -553,10 +558,16 @@ def test_the_progress_bar_and_the_stage_follow_the_update(
 
 
 def test_the_app_does_not_close_end_or_arm_during_the_update(
-    rig: UiRig, tmp_path: Path, server: SimServer, confirm: list[str]
+    rig: UiRig,
+    tmp_path: Path,
+    server: SimServer,
+    confirm: list[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     tab = open_tab(rig)
     page = rig.window.settings_page
+    asked: list[object] = []  # the bench arm must not come to its question
+    monkeypatch.setattr(bench_arm, "run_confirm_box", lambda box: asked.append(box) or True)
     connect(rig)
     select(rig, write_file(tmp_path))
     control = rig.window.firmware
@@ -581,6 +592,7 @@ def test_the_app_does_not_close_end_or_arm_during_the_update(
     rig.window.on_button(Action.READY)
     page.bench.bench_button.setEnabled(True)
     page.bench.ask_bench_arm()
+    assert asked == []
     assert rig.sent() == [] and arm_commands(rig) == []
     # Ctrl+C in the console: the app closes after the update.
     rig.window.end_and_close("Ctrl+C in the console")

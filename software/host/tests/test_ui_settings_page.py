@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 )
 from test_ui_main_window import NO_FONTS_CONF
 from test_ui_opengolfsim import status
-from ui_rig import UiRig, process_events
+from ui_rig import UiRig, forbid_confirmation_windows, process_events
 
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
@@ -53,6 +53,11 @@ CAMERA = {
     "ranges": {"exposure": [-13, -1], "gain": [0, 100]},
 }
 ZONES = TeeWatchConfig(zones={"a": TeeZone(640.0, 400.0, 80.0)})
+
+
+@pytest.fixture(autouse=True)
+def no_confirmation_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    forbid_confirmation_windows(monkeypatch)
 
 
 @pytest.fixture

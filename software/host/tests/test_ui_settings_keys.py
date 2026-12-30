@@ -20,14 +20,17 @@ from PySide6.QtWidgets import (
     QComboBox,
     QLineEdit,
     QListWidget,
+    QMessageBox,
     QRadioButton,
     QSlider,
     QWidget,
 )
 from test_ui_settings_page import CAMERA, click, controller, opened
-from ui_rig import UiRig, process_events
+from ui_rig import UiRig, forbid_confirmation_windows, process_events
 
+from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
+from flopshot.ui import bench_arm
 from flopshot.ui.keys import Action
 from flopshot.ui.main_window import field_key_text
 from flopshot.ui.page_frame import Page
@@ -45,6 +48,11 @@ KEYS = (
     *((key, CTRL) for key in (K.Key_T, K.Key_Z, K.Key_D)),
     *((key, NONE) for key in (K.Key_1, K.Key_0)),
 )
+
+
+@pytest.fixture(autouse=True)
+def no_confirmation_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    forbid_confirmation_windows(monkeypatch)
 
 
 @pytest.fixture
@@ -122,9 +130,7 @@ def test_only_esc_operates_while_a_control_has_the_focus(rig: UiRig, name: str) 
 
 
 @pytest.mark.parametrize(("key", "letter"), [(K.Key_R, "R"), (K.Key_M, "M")])
-def test_a_message_tells_why_the_key_did_not_operate(
-    rig: UiRig, key: Qt.Key, letter: str
-) -> None:
+def test_a_message_tells_why_the_key_did_not_operate(rig: UiRig, key: Qt.Key, letter: str) -> None:
     page = opened(rig, SectionKey.TEE)
     messages = rig.window.messages
     focus(rig, page.tee_box.enabled)
@@ -297,3 +303,91 @@ def test_the_other_pages_keep_their_rule(rig: UiRig) -> None:
     rig.window.centralWidget().setFocus()
     push(K.Key_R)
     assert rig.sent() == ["UserActivity", "Ready"]
+
+
+# ---------------------------------------------------------------- the confirmation of the bench arm
+
+
+#: The key sequences that could give "Yes" without the mouse.
+SEQUENCES = {
+    "Enter": [(K.Key_Return, NONE)],
+    "Space": [(K.Key_Space, NONE)],
+    "Tab, Space": [(K.Key_Tab, NONE), (K.Key_Space, NONE)],
+    "Tab, Enter": [(K.Key_Tab, NONE), (K.Key_Return, NONE)],
+    "Shift+Tab, Space": [(K.Key_Backtab, Qt.KeyboardModifier.ShiftModifier), (K.Key_Space, NONE)],
+    "Left, Space": [(K.Key_Left, NONE), (K.Key_Space, NONE)],
+    "Right, Enter": [(K.Key_Right, NONE), (K.Key_Return, NONE)],
+    "Up, Space": [(K.Key_Up, NONE), (K.Key_Space, NONE)],
+    "Down, Enter": [(K.Key_Down, NONE), (K.Key_Enter, NONE)],
+    "Y": [(K.Key_Y, NONE)],
+    "Alt+Y": [(K.Key_Y, Qt.KeyboardModifier.AltModifier)],
+    "R": [(K.Key_R, NONE)],
+}
+
+
+def bench_question(rig: UiRig, monkeypatch: pytest.MonkeyPatch, act: Callable[[Any], None]) -> Any:
+    """Push the button of the bench arm. ``act`` gets the confirmation window. The window shows
+    without its own event loop: a fault of the app fails the test and does not hold it."""
+    page = opened(rig, SectionKey.BENCH)
+    boxes: list[Any] = []
+    errors: list[BaseException] = []
+
+    def run(box: Any) -> bool:
+        boxes.append(box)
+        box.open()
+        process_events()
+        try:
+            act(box)
+        except BaseException as exc:  # Qt does not give the error of a slot to the test
+            errors.append(exc)
+        process_events()
+        yes = bench_arm.is_yes(box)
+        box.close()
+        return yes
+
+    monkeypatch.setattr(bench_arm, "run_confirm_box", run)
+    click(page.bench.bench_button)
+    if errors:
+        raise errors[0]
+    assert len(boxes) == 1
+    return page
+
+
+@pytest.mark.parametrize("name", SEQUENCES)
+def test_no_key_gives_yes_in_the_confirmation_of_the_bench_arm(
+    rig: UiRig, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    def act(box: Any) -> None:
+        yes = box.button(QMessageBox.StandardButton.Yes)
+        assert not yes.isDefault()
+        assert box.defaultButton() is box.button(QMessageBox.StandardButton.No)
+        for key, modifiers in SEQUENCES[name]:
+            if box.isVisible():
+                QTest.keyClick(box.focusWidget() or box, key, modifiers)
+                process_events()
+
+    bench_question(rig, monkeypatch, act)
+    assert rig.sent() == []
+
+
+def test_only_a_click_with_the_mouse_gives_yes(rig: UiRig, monkeypatch: pytest.MonkeyPatch) -> None:
+    def act(box: Any) -> None:
+        yes = box.button(QMessageBox.StandardButton.Yes)
+        QTest.mouseClick(yes, Qt.MouseButton.LeftButton)
+
+    bench_question(rig, monkeypatch, act)
+    assert rig.fake_app.commands == [cmd.UserActivity(), cmd.BenchArm(30, confirmed=True)]
+
+
+def test_esc_in_the_confirmation_is_stop_and_closes_it(
+    rig: UiRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    visible: list[bool] = []
+
+    def act(box: Any) -> None:
+        QTest.keyClick(box.focusWidget() or box, K.Key_Escape)
+        process_events()
+        visible.append(box.isVisible())
+
+    bench_question(rig, monkeypatch, act)
+    assert rig.sent() == ["Stop"] and visible == [False]
