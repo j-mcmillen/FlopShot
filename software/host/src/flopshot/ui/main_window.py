@@ -97,6 +97,7 @@ from flopshot.ui.hit_state import (
     first_failed_check,
     follow_tee,
     hit_state,
+    page_words,
     shows_blocked,
 )
 from flopshot.ui.keys import VIEW_ACTIONS, Action, ActionMapper, KeyAction, action_for_key
@@ -187,6 +188,7 @@ ZONE_MESSAGE = re.compile(r"tee zone of camera ([AB])\b|^Camera ([AB]) does not 
 
 NO_SESSION_TEXT = "No session. Start a session first (menu Session)."
 END_TEXT = "End the session? The app sends stop to the controller."
+LIGHT_BLOCKED_TEXT = "the light for the pictures was on, thus no shot."
 ENDING_TEXT = "The session ends: only Esc (Stop) operates now."
 
 #: The minimum height of the buttons (px).
@@ -545,7 +547,7 @@ class MainWindow(QMainWindow):
         self.calibration_action.triggered.connect(lambda: self.open_calibration())
         tools.addAction(self.settings_action)
         self.profile_action = QAction("Unit profile...", self)
-        self.profile_action.triggered.connect(self.profiles.show_window)
+        self.profile_action.triggered.connect(self.open_profiles)
         tools.addAction(self.profile_action)
         tools.addAction(self.preview_action)
         tools.addAction(self.browser_action)
@@ -653,7 +655,7 @@ class MainWindow(QMainWindow):
         )
         self.settings_page.question_asked.connect(lambda: self._switch_page(Page.SETTINGS))
         self.settings_page.counted.connect(self.tab_bar.show_changes)
-        self.settings_page.profiles_requested.connect(self.profiles.show_window)
+        self.settings_page.profiles_requested.connect(self.open_profiles)
         self.opengolfsim.changed.connect(self.update_setup)
         self.setup_light.changed.connect(self.update_hit_state)
         self.top_bar.reconnect.connect(self.reconnect)
@@ -788,6 +790,7 @@ class MainWindow(QMainWindow):
         bar, link, light = self.top_bar, self.top_bar.link_status, self.setup_light
         unconfirmed = bar.arm is not None and is_unconfirmed(bar.arm)
         self.camera_page.pictures.set_tee(bar.tee, can_be_armed(bar.arm))
+        self.camera_page.pictures.set_live(light.on)
         self.camera_page.show_light(
             light_view(
                 LightInputs(
@@ -861,6 +864,9 @@ class MainWindow(QMainWindow):
 
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802 (Qt name)
         kind = event.type()
+        if kind == QEvent.Type.Show and self._is_other_window(obj):
+            self.setup_light.release()  # the user looks at that window now, not at the pictures
+            return False
         if kind == QEvent.Type.MouseButtonRelease and isinstance(obj, QWidget):
             if self.control_of(obj) is not None:
                 self._leave_timer.start(0)  # after the control had its click
@@ -914,6 +920,17 @@ class MainWindow(QMainWindow):
             return True  # a held key sends its command one time
         self.do_action(key_action)
         return True
+
+    def _is_other_window(self, obj: QObject) -> bool:
+        """A window or a dialog of the app that is not this one. A menu, the list of a choice and a
+        tooltip are none."""
+        kinds = (Qt.WindowType.Window, Qt.WindowType.Dialog, Qt.WindowType.Sheet)
+        return (
+            isinstance(obj, QWidget)
+            and obj is not self
+            and obj.isWindow()
+            and obj.windowType() in kinds
+        )
 
     def control_of(self, widget: QWidget | None) -> QWidget | None:
         """``widget`` if it is a control of the page Settings or of a step page, else None."""
@@ -1455,6 +1472,7 @@ class MainWindow(QMainWindow):
 
     def confirm(self, text: str) -> bool:
         """A yes/no question. Tests replace this method."""
+        self.setup_light.release()  # also for a question that the system itself draws
         answer = QMessageBox.question(self, "FlopShot", text)
         return answer == QMessageBox.StandardButton.Yes
 
@@ -1693,6 +1711,7 @@ class MainWindow(QMainWindow):
         self.open_settings(SectionKey.OPENGOLFSIM)
 
     def open_browser(self) -> None:
+        self.setup_light.release()  # an open browser comes to the front without a new window
         root = self.data_root if self.data_root is not None else default_data_root()
         try:
             browser_window.open_browser(self, self.proxy, root)
@@ -1726,6 +1745,7 @@ class MainWindow(QMainWindow):
     def open_log_folder(self) -> None:
         if self.log_dir is None:
             return
+        self.setup_light.release()  # the window of another program covers the page
         try:
             self.log_dir.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
@@ -1734,7 +1754,12 @@ class MainWindow(QMainWindow):
         if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.log_dir))):
             self.messages.add("warning", "app", f"Open this folder yourself: {self.log_dir}")
 
+    def open_profiles(self) -> None:
+        self.setup_light.release()  # as for the shot browser
+        self.profiles.show_window()
+
     def open_problem_report(self) -> None:
+        self.setup_light.release()  # as for the shot browser
         root = self.data_root if self.data_root is not None else default_data_root()
         folder = getattr(self.proxy.session, "folder", None)
         try:
@@ -1905,6 +1930,13 @@ class MainWindow(QMainWindow):
                 text = f"{hit.heard} directly after a shot, and not recorded: {hit.why}."
                 self.messages.add("info", "tee", text)
             return
+        if self.setup_light.was_there(event.since_ns, event.t_ns):
+            # As for a calibration: a person is at the unit. No row and no blocked hit: the
+            # page tells "no shot". The triggers can come each second: the same line comes one time.
+            text = f"{hit.heard}: {LIGHT_BLOCKED_TEXT}"
+            if not self.messages.line.text().endswith(text):
+                self.messages.add("info", "tee", text)
+            return
         row = BlockedRow(
             self.proxy.utc_s(event.since_ns),
             self.proxy.utc_s(event.t_ns),
@@ -2025,13 +2057,16 @@ class MainWindow(QMainWindow):
             self.messages.add("warning", "app", f"The tee settings were not stored: {exc}")
 
     def on_message(self, message: Any) -> None:
-        self.messages.add(message.level, message.source, message.text)
+        text = message.text
+        if message.source == "arm":  # a refused arm or extension: who has the cameras
+            text = page_words(text, self.setup_light.held)
+        self.messages.add(message.level, message.source, text)
         zone = ZONE_MESSAGE.search(message.text) if message.source == "tee" else None
         if zone is not None:
             self.zone_texts[(zone[1] or zone[2]).lower()] = message.text
             self.update_setup()
         if is_arm_not_sent(message):
-            self.top_bar.set_arm_not_sent(message.text)
+            self.top_bar.set_arm_not_sent(text)
             self.update_hit_state()
 
     def on_controller_restarted(self, event: Any) -> None:

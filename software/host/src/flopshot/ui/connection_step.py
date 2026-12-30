@@ -55,6 +55,7 @@ CONNECTS_TEXT = "The app connects to the controller. Wait."
 NO_STATE_TEXT = "The app has no state of this camera yet. Wait."
 CONTROLLER_CABLE_TEXT = "Examine the USB cable and the power supply."
 CAMERA_CABLE_TEXT = "Examine its USB cable, then push Connect again."
+STOP_FIRST_TEXT = "Push Stop (Esc) first: the strobe can be armed."
 CONNECT_TEXT = "Then push Connect again."
 #: A page that is narrower than this puts the two cameras one below the other.
 WIDE_PX = 760
@@ -157,7 +158,10 @@ def _camera(i: ConnectionInputs, camera: str) -> DeviceView:
         return DeviceView(StepState.NOT_KNOWN, "wait", facts, NO_STATE_TEXT)
     if status.connected:
         return DeviceView(StepState.DONE, "connected", facts)
-    away = f"{KEEP_AWAY_TEXT} " if i.can_be_armed else ""
+    # With the link, the user can end the arm: the cable is at the unit.
+    link = i.link_status
+    linked = link is not None and link.connected and link.ready
+    away = f"{STOP_FIRST_TEXT if linked else KEEP_AWAY_TEXT} " if i.can_be_armed else ""
     text = sentence(status.text) or "The camera is disconnected."
     return DeviceView(
         StepState.PROBLEM, "not connected", facts, f"{away}{text} {CAMERA_CABLE_TEXT}", connect=True

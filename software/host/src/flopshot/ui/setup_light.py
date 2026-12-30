@@ -15,7 +15,9 @@ It is only possible while the setup preview is open (``SetPreview``), and that s
   extend the arm time, and the core refuses the light while such a command is on its way. Thus after
   a click in an armed state, the request waits for the confirmed stop.
 - ``release`` gives everything back with one ``SetPreview(False)``: the core then ends the request
-  and stops the strobe if it is armed for the light. The page calls it each time it hides.
+  and stops the strobe if it is armed for the light. The page calls it each time it hides, and the
+  main window calls it each time another window of the app opens: the light is on only while the
+  page is what the user looks at.
 - While the setup preview window is open, the button does not operate: the two would share one
   ``SetPreview``, and the close of one would end the other.
 
@@ -26,7 +28,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from PySide6.QtCore import QObject, Signal
@@ -39,17 +41,20 @@ log = logging.getLogger(__name__)
 
 USER = "preview"  # ``commands.SetWatchLight``: the user of the light in the core
 
+POSSIBLY_ON_WORD = "possibly on"
 ASK_BUTTON = "Stop the strobe, prepare the light"
 AGAIN_BUTTON = "Ask for the light again"
 END_BUTTON = "End the light"
+#: The warning of docs/safety.md, section 2.3, "The setup light". Do not make it shorter.
 EYES_TEXT = (
-    "Keep the eyes of persons and animals 100 mm or more away from the emitters. You cannot see "
-    "the flashes."
+    "A person is at the unit while the strobe is armed. Keep 100 mm or more between the emitters "
+    "and the eyes of persons and animals, also when you turn a lens. You cannot see the flashes. "
+    "Keep children and animals away."
 )
 BEFORE_TEXT = (
-    "The cameras see only a flash. This button stops the strobe. Then push R: the strobe flashes "
-    "only for the pictures (approximately 10 times each second). The ball gate stays closed: no "
-    "shot. When you leave this page, the app stops the strobe again."
+    "The cameras see only a flash. This button stops the strobe, also a shot that is in work. Then "
+    "push R: the strobe flashes only for the pictures (approximately 10 times each second). The "
+    "ball gate stays closed: no shot. When you leave this page, the app stops the strobe again."
 )
 ARMED_NOW_TEXT = "The strobe is armed now. "
 DOUBT_NOW_TEXT = "The app does not know if the strobe is armed. "
@@ -78,7 +83,7 @@ class LightInputs:
 
 @dataclass(frozen=True, slots=True)
 class LightView:
-    word: str
+    word: str  # never "off" or "ended" alone while the strobe possibly flashes
     colour: str
     text: str
     ask: str = ""  # the text of the button that asks, or "": no button
@@ -88,6 +93,13 @@ class LightView:
 
 
 def light_view(i: LightInputs) -> LightView:
+    view = _light_view(i)
+    # The end of the light is not always the end of the flashes (a stop without an answer).
+    possibly = bool(getattr(i.event, "possibly_on", False))
+    return replace(view, word=POSSIBLY_ON_WORD, colour=style.WARNING) if possibly else view
+
+
+def _light_view(i: LightInputs) -> LightView:
     grey = "#a4a9b2"
     if not i.held:
         blocked = (
@@ -104,7 +116,9 @@ def light_view(i: LightInputs) -> LightView:
         now = DOUBT_NOW_TEXT if i.unconfirmed else ARMED_NOW_TEXT if i.armed else ""
         possibly = bool(getattr(i.event, "possibly_on", False))
         text = i.event.text if possibly and i.event is not None else blocked or now + BEFORE_TEXT
-        return LightView("off", grey, text, ASK_BUTTON, not blocked, problem=possibly)
+        # Without a session the app does not know the strobe: the safety block tells what it knows.
+        word = "off" if i.session == "running" else "no session"
+        return LightView(word, grey, text, ASK_BUTTON, not blocked, problem=possibly)
     event = i.event
     if event is None:
         text = ASKED_TEXT if i.connected else NO_LINK_TEXT
@@ -144,12 +158,31 @@ class SetupLight(QObject):
         self.held = False
         self.event: Any | None = None
         self._due = False  # the request of the last click waits for the confirmed stop
+        #: The start of the last light (its request) and its end, or None: it goes on.
+        self._since_ns: int | None = None
+        self._until_ns: int | None = None
         proxy.events.watch_light.connect(self._on_event)
         proxy.events.arm_state.connect(lambda _arm: self._send_request())
 
     def _on_event(self, event: Any) -> None:
         self.event = event
+        if event.state != "off":
+            if self._since_ns is None or self._until_ns is not None:
+                self._since_ns, self._until_ns = event.t_ns, None
+        elif self._until_ns is None:
+            self._until_ns = event.t_ns
         self.changed.emit()
+
+    @property
+    def on(self) -> bool:
+        """The page has the light, and the core tells "on"."""
+        return self.held and getattr(self.event, "state", "") == "on"
+
+    def was_there(self, since_ns: int, until_ns: int) -> bool:
+        """The light was asked for or on at a time between the two: a trigger of that time started
+        no shot because of the light."""
+        start, end = self._since_ns, self._until_ns
+        return start is not None and start <= until_ns and (end is None or end >= since_ns)
 
     def ask(self) -> None:
         """The button. The user activity first (design 9.1). ``SetPreview`` stops the strobe."""
@@ -193,5 +226,5 @@ class SetupLight(QObject):
     def session_gone(self) -> None:
         """The session ended or starts: the core has no request any more."""
         self.held = self._due = False
-        self.event = None
+        self.event = self._since_ns = self._until_ns = None
         self.changed.emit()

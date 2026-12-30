@@ -12,29 +12,40 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QAbstractButton, QApplication, QWidget
+from PySide6.QtWidgets import (
+    QAbstractButton,
+    QApplication,
+    QLabel,
+    QMessageBox,
+    QToolTip,
+    QWidget,
+)
+from test_calibration_calframes_e2e import SHUTTERS
 from test_ui_end_to_end import EndToEnd
 from test_ui_settings_keys import KEYS
 from test_ui_setup_steps import CAL, CAMERAS, LINK, NO_CAL, NO_ZONES, tee
 from test_ui_top_bar import armed, idle
-from ui_rig import UiRig, process_events
+from ui_rig import UiRig, font_boxes, process_events
 
 from flopshot.calibration.store import save_camera_calibration
+from flopshot.cameras.interface import Frame
 from flopshot.cameras.rotation import load_rotations, save_rotation
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core import watch_light
 from flopshot.core.rotation import AFTER_ARM_NS
+from flopshot.link.transport import TcpTransport
 from flopshot.runner.simulate import SimSetup, make_sim_setup
 from flopshot.synth.calibration import synthetic_camera_calibration
 from flopshot.synth.camcal import exact_result
 from flopshot.synth.sets import profiles
 from flopshot.teewatch.types import TeeWatchConfig, TeeZone
 from flopshot.ui import hit_state as hs
-from flopshot.ui import preview_window
+from flopshot.ui import preview_window, style
 from flopshot.ui import settings_catalog as cat
 from flopshot.ui import setup_light as sl
 from flopshot.ui.camera_step import CameraStepPage
@@ -195,6 +206,47 @@ def test_the_rotation_is_not_possible_while_armed(rig: UiRig, unconfirmed: bool)
     assert rig.sent() == []
 
 
+def test_the_rotation_is_locked_until_the_answer(rig: UiRig) -> None:
+    """An edit in this time would be lost: the answer sets the field."""
+    page = shown(rig)
+    here, box = page.values["a"], page.values["a"].box
+    here.rotation.setCurrentIndex(1)
+    page.bar.apply_button.click()
+    for combo, row in ((here.rotation, here.rotation_row), (box.rotation, box.rotation_row)):
+        assert not combo.isEnabled()
+        assert "waits for the answer" in row.note_label.text()
+    assert page.values["b"].rotation.isEnabled() and here.exposure.isEnabled()
+    page.settings.cameras.refresh()  # another event does not unlock it
+    assert not here.rotation.isEnabled()
+    answer(rig, "a", 180)
+    assert here.rotation.isEnabled() and box.rotation.isEnabled()
+    assert here.rotation.currentData() == 180 and page.changes() == 0
+    here.rotation.setCurrentIndex(0)
+    page.bar.apply_button.click()
+    answer(rig, "a", 0, "The app still works on a shot.")
+    assert here.rotation.isEnabled() and "Not changed" in here.rotation_row.problem_label.text()
+
+
+def test_the_lock_of_the_rotation_has_a_time_limit(rig: UiRig) -> None:
+    page = shown(rig)
+    here, box = page.values["a"], page.values["a"].box
+    assert box.rotation_limit.interval() == 5000
+    box.rotation_limit.setInterval(50)
+    here.rotation.setCurrentIndex(1)
+    page.bar.apply_button.click()
+    assert not here.rotation.isEnabled()
+    QTest.qWait(150)
+    assert here.rotation.isEnabled() and box.rotation.isEnabled() and page.changes() == 1
+    assert "no answer in the time limit" in here.rotation_row.problem_label.text()
+
+
+def test_the_bar_tells_only_about_this_page(rig: UiRig) -> None:
+    page = shown(rig)
+    rig.window.settings_page.cameras.boxes["a"].editors["gain"].setValue(33)
+    assert page.bar.count_label.text() == "No changes on this page."
+    assert rig.window.tab_bar.changes_button.text() == "1 to apply"
+
+
 def test_a_late_answer_counts_too(rig: UiRig) -> None:
     page = shown(rig)
     box = page.values["a"].box
@@ -292,6 +344,12 @@ LEAVES: dict[str, Callable[[UiRig], object]] = {
     "minimised": lambda r: r.window.showMinimized(),
     "calibration window": lambda r: r.window.open_calibration(),
     "end of the session": lambda r: r.window.end_session(),
+    "shot browser": lambda r: r.window.browser_action.trigger(),
+    "problem report": lambda r: r.window.problem_report_action.trigger(),
+    "unit profile": lambda r: r.window.profile_action.trigger(),
+    "log folder": lambda r: r.window.open_log_folder(),
+    "a question": lambda r: QMessageBox(parent=r.window).show(),
+    "fault window": lambda r: r.emit(out.FaultRaised(1, "Strobe on time", False)),
 }
 
 
@@ -300,6 +358,8 @@ def test_each_way_out_gives_the_light_back_one_time(
     rig: UiRig, way: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr("flopshot.ui.calibration_window.open_calibration", lambda *a, **k: None)
+    monkeypatch.setattr("PySide6.QtGui.QDesktopServices.openUrl", lambda *_a: True)
+    rig.window.log_dir = rig.data_root / "log"
     ask(rig)
     LEAVES[way](rig)
     process_events()
@@ -308,6 +368,126 @@ def test_each_way_out_gives_the_light_back_one_time(
     names = rig.sent()
     assert names[: names.index("SetPreview")] in ([], ["Stop"])  # Stop first at the end
     assert "UserActivity" not in names[: names.index("SetPreview")]
+    close_windows(rig)
+
+
+def windows(rig: UiRig | EndToEnd) -> list[QWidget]:
+    """The windows and the dialogs of the app that show, without the main window."""
+    kinds = (Qt.WindowType.Window, Qt.WindowType.Dialog, Qt.WindowType.Sheet)
+    return [
+        w
+        for w in QApplication.topLevelWidgets()
+        if w.isVisible() and w is not rig.window and w.windowType() in kinds
+    ]
+
+
+def close_windows(rig: UiRig | EndToEnd) -> None:
+    for window in windows(rig):
+        window.close()
+    process_events()
+
+
+def menu_actions(menu: Any) -> list[Any]:
+    found = []
+    for action in menu.actions():
+        if action.menu() is not None:
+            found += menu_actions(action.menu())
+        elif not action.isSeparator():
+            found.append(action)
+    return found
+
+
+def test_each_menu_action_that_shows_another_window_ends_the_light(
+    rig: UiRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The actions are found at run time: a new one with a window obeys the rule too."""
+    monkeypatch.setattr("PySide6.QtGui.QDesktopServices.openUrl", lambda *_a: True)
+    rig.window.log_dir = rig.data_root / "log"
+    rig.window.log_folder_action.setEnabled(True)
+    shown(rig)
+    ended, kept = set(), set()
+    for action in menu_actions(rig.window.menuBar()):
+        name = action.text()
+        if name in ("Quit", "End the session"):
+            continue  # they end the session: the test above
+        rig.window.show_step(StepKey.PICTURES)
+        rig.clear_sent()
+        rig.window.camera_page.ask_button.click()
+        assert rig.window.setup_light.held, name
+        rig.clear_sent()
+        action.trigger()
+        process_events()
+        away = bool(windows(rig)) or not rig.window.camera_page.isVisible()
+        sent = [c for c in rig.fake_app.commands if c == cmd.SetPreview(False)]
+        if away:
+            assert len(sent) == 1 and not rig.window.setup_light.held, name
+        (ended if sent else kept).add(name)
+        close_windows(rig)
+        rig.window.setup_light.release()
+    assert {
+        "Note for the last record (N)",
+        "Reference data settings...",
+        "Settings...",
+        "Unit profile...",
+        "Setup preview...",
+        "Shot browser...",
+        "Calibration...",
+        "OpenGolfSim...",
+        "Open the log folder",
+        "Save a problem report...",
+    } == ended
+    assert "Connect the controller again" in kept  # no window: the light stays
+
+
+def test_an_open_window_that_comes_to_the_front_ends_the_light(rig: UiRig) -> None:
+    shown(rig)
+    for action in (
+        rig.window.browser_action,
+        rig.window.problem_report_action,
+        rig.window.profile_action,
+    ):
+        action.trigger()
+        process_events()
+        assert windows(rig)
+        rig.window.camera_page.ask_button.click()
+        rig.clear_sent()
+        action.trigger()
+        assert rig.fake_app.commands.count(cmd.SetPreview(False)) == 1, action.text()
+        close_windows(rig)
+
+
+def test_a_menu_a_list_and_a_tooltip_do_not_end_the_light(rig: UiRig) -> None:
+    page = ask(rig)
+    page.values["a"].rotation.showPopup()
+    process_events()
+    page.values["a"].rotation.hidePopup()
+    rig.window.session_menu.popup(rig.window.mapToGlobal(rig.window.rect().center()))
+    process_events()
+    rig.window.session_menu.hide()
+    QToolTip.showText(rig.window.mapToGlobal(rig.window.rect().center()), "text", rig.window)
+    process_events()
+    assert rig.sent() == [] and rig.window.setup_light.held
+
+
+def test_the_end_of_a_session_forgets_the_request(rig: UiRig) -> None:
+    """The session can end without ``end_session`` of the window (an error of the core)."""
+    page = shown(rig)
+    now = rig.proxy.now_ns()
+    rig.emit(armed(now))
+    page.ask_button.click()  # the request waits for the stop
+    rig.emit(light("on"))
+    assert rig.window.setup_light.held
+    rig.proxy.end_session()
+    rig.proxy.wait_worker(5.0)
+    rig.drain()
+    assert not rig.window.setup_light.held and rig.window.setup_light.event is None
+    assert page.light_label.text() == sl.NO_SESSION_TEXT and not page.end_button.isVisible()
+    assert page.light_card.word_label.text() == "no session"
+    # Nothing of the old request goes to the next session, and its page does not block the arm.
+    rig.start("second")
+    rig.emit(LINK, *CAMERAS.values(), idle(now), NO_CAL)
+    assert "SetWatchLight" not in rig.sent() and "SetPreview" not in rig.sent()
+    assert page.light_card.word_label.text() == "off" and page.ask_button.isEnabled()
 
 
 def test_the_close_of_the_app_gives_the_light_back(rig: UiRig) -> None:
@@ -346,11 +526,16 @@ def test_the_states_of_the_light(rig: UiRig) -> None:
     # R does not start a normal arm now: the hit state tells it too.
     assert hs.LIGHT_WAITS_TEXT in rig.window.top_bar.banner.state.text
     in_light = replace(tee(NO_ZONES, enabled=True, on=False), gate="closed", lit=True)
-    rig.emit(armed(rig.proxy.now_ns()), in_light, light("on", watch_light.ON_TEXT))
+    rig.emit(armed(rig.proxy.now_ns()), in_light)  # the light is still "waiting"
+    assert hs.LIGHT_COMES_TEXT in rig.window.top_bar.banner.state.text
+    rig.emit(light("on", watch_light.ON_TEXT))
     assert page.light_card.word_label.text() == "on"
     assert hs.LIGHT_ON_TEXT in rig.window.top_bar.banner.state.text
     blocked = replace(idle(rig.proxy.now_ns()), can_arm=False, reason=hs.PREVIEW_REASON)
     rig.emit(light("off", "The light ended.", possibly_on=True), blocked)
+    assert page.light_card.word_label.text() == "possibly on"
+    rig.emit(light("off", "The light ended."))
+    assert page.light_card.word_label.text() == "ended"
     assert page.light_label.text() == f"The light ended. {sl.ENDED_TEXT}"
     assert hs.LIGHT_PAGE_TEXT in rig.window.top_bar.banner.state.text
     # The app does not ask again by itself.
@@ -384,6 +569,86 @@ def test_a_click_while_armed_asks_after_the_confirmed_stop(rig: UiRig) -> None:
     assert rig.sent() == []
 
 
+LIGHT_TEXTS = [
+    (light("waiting"), "waiting"),
+    (light("on"), "on"),
+]
+
+
+@pytest.mark.parametrize(("event", "name"), LIGHT_TEXTS)
+def test_the_banner_shows_all_of_the_text_for_the_light(rig: UiRig, event: Any, name: str) -> None:
+    """At the smallest window (only with real fonts) and at 1366 x 768, also without a
+    calibration."""
+    ask(rig)
+    in_light = replace(tee(NO_ZONES, enabled=True, on=False), gate="closed", lit=True)
+    rig.emit(armed(rig.proxy.now_ns()), in_light, event)
+    banner = rig.window.top_bar.banner
+    if name == "on":
+        assert banner.state.detail == (
+            "Push Stop (Esc) to end it. To hit, leave this page, then push R."
+        )
+    smallest = rig.window.minimumSizeHint().expandedTo(rig.window.minimumSize())
+    sizes = [(1366, 768)] if font_boxes()[0] else [(smallest.width(), smallest.height())]
+    for size in [*sizes, (1366, 768)]:
+        rig.window.resize(*size)
+        process_events(6)
+        assert banner.complete, size
+
+
+REFUSED = "The app does not arm the strobe: The setup preview is open."
+NOT_EXTENDED = "Extension by a key not sent: The setup preview is open."
+
+
+@pytest.mark.parametrize("text", [REFUSED, NOT_EXTENDED])
+def test_a_refused_arm_names_the_page_that_has_the_light(rig: UiRig, text: str) -> None:
+    ask(rig)
+    line = rig.window.messages.line
+    rig.emit(out.Message(1, "warning", "arm", text))
+    assert "setup preview" not in line.text() and text.split(":")[0] in line.text()
+    assert "The page Camera pictures is open." in line.text()
+    assert "Ask for the light again, or leave Camera pictures." in line.text()
+    # Without the page, and with the window of the setup preview: the text of the core.
+    rig.window.show_page(Page.PLAY)
+    rig.emit(out.Message(1, "warning", "arm", text))
+    assert line.text().endswith(text)
+    rig.window.show_step(StepKey.PICTURES)
+    rig.window.open_preview()
+    process_events()
+    rig.emit(out.Message(1, "warning", "arm", text))
+    assert line.text().endswith(text)
+
+
+def blocked_by(rig: UiRig, reason: str = "not_watched", source: Any = "radar") -> Any:
+    now = rig.proxy.now_ns()
+    return out.TriggerBlocked(
+        now, now - 1_000_000_000, 1, source, reason, "", None, "armed", (reason,)
+    )  # type: ignore[arg-type]
+
+
+def test_a_trigger_during_the_light_has_the_light_as_its_cause(rig: UiRig) -> None:
+    rig_page = light_on(rig)
+    bar, line = rig.window.top_bar, rig.window.messages.line
+    rig.clock.advance(2)
+    rig.emit(blocked_by(rig), blocked_by(rig, "no_ball", None))
+    assert rig.window.blocked_hit is None and hs.LIGHT_ON_TEXT in bar.banner.state.text
+    assert line.text().endswith("the light for the pictures was on, thus no shot.")
+    entries = len(rig.window.messages.entries())
+    rig.emit(blocked_by(rig, "no_ball", None))  # each second: one line
+    assert len(rig.window.messages.entries()) == entries
+    # After the end: the event of a trigger from before it.
+    now = rig.proxy.now_ns()
+    blocked = replace(idle(now), can_arm=False, reason=hs.PREVIEW_REASON)
+    rig.emit(replace(light("off"), t_ns=now), blocked)
+    rig.clock.advance(0.5)
+    rig.emit(blocked_by(rig))
+    assert hs.LIGHT_PAGE_TEXT in bar.banner.state.text and rig.window.blocked_hit is None
+    # Later, without the light: the usual text.
+    rig_page.end_button.click()
+    rig.clock.advance(3)
+    rig.emit(armed(rig.proxy.now_ns()), blocked_by(rig, "no_ball"))
+    assert rig.window.blocked_hit is not None
+
+
 def test_a_refusal_of_the_light_shows_its_reason(rig: UiRig) -> None:
     page = ask(rig)
     rig.emit(armed(rig.proxy.now_ns()))
@@ -413,6 +678,138 @@ def test_the_doubt_and_the_strobe_that_possibly_flashes_show_before_the_click() 
     assert sl.light_view(inputs).text.startswith(sl.DOUBT_NOW_TEXT)
     view = sl.light_view(replace(inputs, event=light("off", "possibly", possibly_on=True)))
     assert view.text == "possibly" and view.problem and view.ask_enabled
+    assert (view.word, view.colour) == ("possibly on", style.WARNING)
+
+
+@pytest.mark.parametrize("held", [False, True])
+@pytest.mark.parametrize("connected", [False, True])
+def test_the_word_is_never_off_while_the_strobe_possibly_flashes(
+    held: bool, connected: bool
+) -> None:
+    inputs = sl.LightInputs("running", connected, held=held)
+    event = light("off", "The strobe possibly still flashes.", possibly_on=True)
+    view = sl.light_view(replace(inputs, event=event))
+    assert (view.word, view.colour) == ("possibly on", style.WARNING)
+    assert "possibly still flashes" in view.text and view.problem
+    end = sl.light_view(replace(inputs, event=replace(event, possibly_on=False)))
+    assert end.word == ("ended" if held else "off")
+
+
+# ---------------------------------------------------------------- the warning for the eyes
+
+
+def test_the_page_has_all_of_the_warning_for_the_eyes_above_the_button(rig: UiRig) -> None:
+    """docs/safety.md, section 2.3, "The setup light"."""
+    page = shown(rig)
+    smallest = rig.window.minimumSizeHint().expandedTo(rig.window.minimumSize())
+    for size in ((smallest.width(), smallest.height()), (1366, 768), (1920, 1080)):
+        rig.window.resize(*size)
+        process_events(6)
+        labels = [w for w in page.light_card.findChildren(QLabel) if w.isVisible()]
+        (label,) = [w for w in labels if "100 mm" in w.text()]
+        text = label.text().lower()
+        for part in (
+            "while the strobe is armed",
+            "keep 100 mm or more between the emitters and the eyes of persons and animals",
+            "also when you turn a lens",
+            "you cannot see the flashes",
+            "keep children and animals away",
+        ):
+            assert part in text, part
+        assert label.height() >= label.heightForWidth(label.width()), size
+        assert label.y() + label.height() <= page.ask_button.y(), size
+
+
+def test_the_text_of_the_button_tells_that_it_cuts_a_shot(rig: UiRig) -> None:
+    assert "stops the strobe, also a shot that is in work" in shown(rig).light_label.text()
+
+
+# ---------------------------------------------------------------- the pictures in the light
+
+
+def give(rig: UiRig, level: int, age_s: float = 0.0, ball: int | None = None) -> None:
+    """A new frame of the two cameras with this grey level, with a ball at 100, 100."""
+    now = rig.proxy.now_ns() - round(age_s * 1e9)
+    for camera in "ab":
+        image = np.full((800, 1280), level, np.uint8)
+        if ball is not None:
+            image[90:110, 90:110] = ball
+        frame = Frame(camera, now, now, image, "png-gray8", 1280, 800)  # type: ignore[arg-type]
+        rig.fake_app.frames[camera] = frame
+
+
+def light_on(rig: UiRig) -> CameraStepPage:
+    page = ask(rig)
+    in_light = replace(tee(NO_ZONES, enabled=True, on=False), gate="closed", lit=True)
+    rig.emit(armed(rig.proxy.now_ns()), in_light, light("on", watch_light.ON_TEXT))
+    return page
+
+
+@pytest.mark.parametrize("zone", [False, True])
+@pytest.mark.parametrize("level", [0, 8, 14, 20, 30])
+def test_a_dark_picture_shows_with_its_text_while_the_light_is_on(
+    rig: UiRig, level: int, zone: bool
+) -> None:
+    page = light_on(rig)
+    if zone:
+        rig.emit(zones("a", "b"))
+    give(rig, level)
+    page.pictures.look()
+    for view in page.pictures.views.values():
+        assert view.shows_picture and view.in_use is zone
+        assert int(view.look.image.max()) == level  # type: ignore[union-attr]
+        dark = "The picture is dark: make the exposure time longer."
+        assert view.text() == view.toolTip() == (dark if level < 24 else "")
+
+
+def test_a_bright_ball_on_a_dark_mat_is_no_dark_picture(rig: UiRig) -> None:
+    page = light_on(rig)
+    rig.emit(zones("a"))  # the centre 100, 100 and the radius 20
+    give(rig, 8, ball=200)
+    page.pictures.look()
+    assert page.pictures.views["a"].text() == ""
+    rig.emit(zones("b"))  # without its zone, the ball is less than 0.5 % of the image
+    rig.clock.advance(0.1)
+    give(rig, 8, ball=200)
+    page.pictures.look()
+    assert page.pictures.views["a"].text().startswith("The picture is dark")
+
+
+def test_the_newest_frame_replaces_a_brighter_one_and_no_old_frame_shows(rig: UiRig) -> None:
+    page = light_on(rig)
+    view = page.pictures.views["a"]
+    give(rig, 90)
+    page.pictures.look()
+    assert view.shows_picture and view.text() == ""
+    rig.clock.advance(0.1)
+    give(rig, 10)  # the user made the exposure shorter
+    page.pictures.look()
+    assert int(view.look.image.max()) == 10  # type: ignore[union-attr]
+    rig.clock.advance(1.1)
+    page.pictures.look()
+    assert not view.shows_picture
+    assert view.text() == "No new picture came from the camera in the last second."
+    give(rig, 90, age_s=1.1)
+    page.pictures.look()
+    assert not view.shows_picture
+    give(rig, 10)
+    page.pictures.look()
+    assert view.shows_picture
+    # After the light: the rule of the page Setup, and no picture of the light stays.
+    rig.emit(light("off"))
+    page.pictures.look()
+    assert not view.shows_picture and view.text() != ""
+
+
+def test_the_page_setup_keeps_its_rule_for_a_dark_picture(rig: UiRig) -> None:
+    light_on(rig)
+    rig.window.resize(1366, 768)
+    rig.window.show_page(Page.SETUP)
+    process_events()
+    give(rig, 14)
+    pictures = rig.window.setup_page.pictures
+    pictures.look()
+    assert not pictures.views["a"].shows_picture
 
 
 # ---------------------------------------------------------------- the keys
@@ -498,6 +895,10 @@ def assert_the_step_pages_fit(rig: UiRig) -> None:
                     left = widget.mapTo(step_page.content, widget.rect().topLeft()).x()
                     right = left + widget.width()
                     assert left >= 0 and right <= view.width() + 1, (key, size, widget)
+            for label in step_page.content.findChildren(QLabel):
+                if label.isVisible() and label.wordWrap() and label.text():
+                    needed = label.heightForWidth(label.width())
+                    assert label.height() >= needed, (key, size, label.text())
             for button in step_page.findChildren(QAbstractButton):
                 if button.isVisible():
                     assert button.height() >= 12 and button.width() >= 12, (key, size)
@@ -664,3 +1065,157 @@ def test_the_two_places_agree_with_the_real_core(tee_e2e: EndToEnd) -> None:
     rig.window.show_step(StepKey.PICTURES)
     assert rig.window.camera_page.values["b"].rotation.currentData() == 180
     assert settings.changes() == []
+
+
+# ---------------------------------------------------------------- the real light
+
+
+def ask_and_arm(rig: EndToEnd) -> CameraStepPage:
+    rig.window.show_step(StepKey.PICTURES)
+    page = rig.window.camera_page
+    page.ask_button.click()
+    rig.wait(lambda: page.light_card.word_label.text() == "push R", what="waiting")
+    rig.arm_with_r()
+    rig.wait(lambda: page.light_card.word_label.text() == "on", what="the light")
+    return page
+
+
+@pytest.mark.parametrize("zone", [False, True])
+def test_the_real_light_shows_a_dark_picture(tmp_path: Path, zone: bool) -> None:
+    sim = make_sim_setup(seed=13, stream=SHUTTERS)
+    rig = EndToEnd(tmp_path, sim)
+    try:
+        rig.start_from_the_dialog()
+        if zone:
+            after_the_first_stop(rig)
+            config = TeeWatchConfig(
+                zones={c: TeeZone(640, 400, 100) for c in "ab"},
+                rotations={"a": 0, "b": 0},
+                image_sizes=dict.fromkeys("ab", (1280, 800)),
+            )
+            rig.proxy.command(cmd.SetTeeWatch(True, config))
+            rig.wait(lambda: rig.proxy.tee_event.config.zones, what="the zones")
+        assert sim.stream_scenes is not None
+        for item in sim.stream_scenes.values():
+            item.watch = np.full((800, 1280), 8, np.uint8)
+        page = ask_and_arm(rig)
+        for level in (8, 14, 20, 30):
+            for item in sim.stream_scenes.values():
+                item.watch = np.full((800, 1280), level, np.uint8)
+            dark = "" if level >= 24 else "The picture is dark: make the exposure time longer."
+            rig.wait(
+                lambda level=level, dark=dark: all(
+                    v.shows_picture and int(v.look.image.max()) == level and v.text() == dark
+                    for v in page.pictures.views.values()
+                ),
+                what=f"the picture with the grey level {level}",
+            )
+            assert all(v.in_use is zone for v in page.pictures.views.values())
+        assert page.light_card.word_label.text() == "on"
+    finally:
+        rig.close()
+        sim.close()
+
+
+def test_the_real_words_after_a_lost_link(
+    tee_e2e: EndToEnd, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The strobe flashes, and no stop can go: the card never tells "off"."""
+    rig = tee_e2e
+    rig.start_from_the_dialog()
+    page = ask_and_arm(rig)
+    word = page.light_card.word_label
+    real = TcpTransport.open
+
+    def lost(_transport: Any) -> None:
+        raise OSError("the port is not there")
+
+    monkeypatch.setattr(TcpTransport, "open", lost)
+    rig.sim.server.disconnect()
+    rig.wait(lambda: not rig.window.top_bar.link_status.connected, what="the lost link")
+    rig.wait(lambda: rig.window.setup_light.event.possibly_on, what="the doubt")
+    rig.settle(0.1)
+    assert word.text() == "possibly on" and rig.ctl.armed and rig.ctl.watch_on
+    page.end_button.click()
+    rig.settle(0.3)
+    assert word.text() == "possibly on" and "possibly still flashes" in page.light_label.text()
+    rig.window.show_page(Page.PLAY)
+    rig.settle(0.1)
+    rig.window.show_step(StepKey.PICTURES)
+    rig.settle(0.1)
+    assert word.text() == "possibly on" and rig.ctl.armed
+    # The link is back: the app sends stop, and the controller confirms it.
+    monkeypatch.setattr(TcpTransport, "open", real)
+    rig.wait(lambda: word.text() == "off", what="the confirmed stop")
+    assert not rig.ctl.armed
+
+
+def test_the_real_word_while_a_stop_has_no_answer(tee_e2e: EndToEnd) -> None:
+    rig = tee_e2e
+    rig.start_from_the_dialog()
+    page = ask_and_arm(rig)
+    word, server = page.light_card.word_label, rig.sim.server
+    held: list[str] = []
+    real = server._on_line
+
+    def no_stop(line: str) -> None:
+        if line.split(" ", 1)[-1].strip() == "stop":
+            held.append(line)
+        else:
+            real(line)
+
+    server._on_line = no_stop  # type: ignore[method-assign]
+    page.end_button.click()
+    rig.wait(lambda: bool(held), what="the stop")
+    rig.settle(0.2)
+    assert word.text() == "possibly on" and rig.ctl.armed
+    server._on_line = real  # type: ignore[method-assign]
+    for line in held:
+        real(line)
+    rig.wait(lambda: word.text() == "off", what="the confirmed stop")
+    assert not rig.ctl.armed
+
+
+def test_the_real_texts_of_a_trigger_and_of_a_refused_arm(tee_e2e: EndToEnd) -> None:
+    rig = tee_e2e
+    rig.start_from_the_dialog()
+    bar, line = rig.window.top_bar, rig.window.messages.line
+    page = ask_and_arm(rig)
+    on = hs.LIGHT_ON_TEXT
+    assert on in bar.banner.state.text
+    assert not rig.ctl.inject_shot("radar")
+    rig.wait(lambda: "the light for the pictures was on" in line.text(), what="the cause")
+    assert on in bar.banner.state.text and rig.window.blocked_hit is None
+    assert not rig.ctl.inject_shot("mic")  # just before the stop: its event comes after it
+    rig.key(K.Key_Escape)
+    rig.wait(lambda: page.light_card.word_label.text() == "ended", what="the end of the light")
+    for _ in range(15):
+        rig.settle(0.1)
+        assert hs.LIGHT_PAGE_TEXT in bar.banner.state.text, bar.banner.state
+    assert rig.window.blocked_hit is None
+    # R and the extension by the click: the core refuses, and the line names this page.
+    lines = len(rig.arm_lines())
+    rig.key(K.Key_R)
+    rig.wait(lambda: hs.LIGHT_PAGE_REASON in line.text(), what="the refusal")
+    assert "setup preview" not in line.text() and len(rig.arm_lines()) == lines
+    rig.window.show_page(Page.PLAY)
+    rig.wait(lambda: rig.arm.can_arm, what="R operates again")
+    rig.arm_with_r()
+    assert not rig.window.history.summaries
+
+
+@pytest.mark.parametrize("way", ["shot browser", "problem report", "unit profile"])
+def test_the_real_strobe_stops_when_a_window_opens(tee_e2e: EndToEnd, way: str) -> None:
+    rig = tee_e2e
+    rig.start_from_the_dialog()
+    page = ask_and_arm(rig)
+    action = {
+        "shot browser": rig.window.browser_action,
+        "problem report": rig.window.problem_report_action,
+        "unit profile": rig.window.profile_action,
+    }[way]
+    action.trigger()
+    rig.wait(lambda: not rig.ctl.armed, what="the stop")
+    rig.wait(lambda: page.light_card.word_label.text() == "off", what="the word")
+    close_windows(rig)
+    rig.wait(lambda: rig.arm.can_arm and rig.arm.state == "idle", what="R operates again")

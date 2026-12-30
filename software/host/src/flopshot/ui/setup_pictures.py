@@ -24,6 +24,10 @@ The ball of the last tee status is in the picture and in the drawing while it is
 the tee panel (``tee_panel.ball_views``). An old status draws no ball, also not the ball of the
 moment when the gate opened, which the tee panel shows with dashes.
 
+The step page "Camera pictures" is different while its light is on (``CameraPictures.set_live``):
+there the user sets the exposure, thus the newest frame always shows, also a dark one, with a text
+that tells it. No frame that is older than ``LIVE_S`` shows there.
+
 Without a picture, the part draws the zone at its place in an empty image: a drawing, not a camera
 picture. It never shows an old picture as a present one.
 """
@@ -57,6 +61,8 @@ INTERVAL_MS = 100
 #: A frame that is older than this is not "now". A picture with light stays for this time while
 #: darker frames come (s).
 HOLD_S = 3.0
+#: With the light of the step page on, no frame that is older than this shows (s).
+LIVE_S = 1.0
 S_NS = 1_000_000_000
 #: An image has light when 0.5 % of its pixels (with a tee zone in use: of the pixels of the zone)
 #: are brighter than this grey value (0 to 255).
@@ -81,7 +87,10 @@ TRIGGER_TEXT = (
     "shows them."
 )
 NO_FRAME_TEXT = "No picture came from the camera in the last seconds."
+DARK_NOW_TEXT = "The picture is dark: make the exposure time longer."
+NOT_NEW_TEXT = "No new picture came from the camera in the last second."
 NOT_CONNECTED_TEXT = "The camera is not connected."
+UNREADABLE_TEXT = "The picture of the camera cannot be read."
 NO_ZONE_TEXT = "no tee zone"
 
 
@@ -110,13 +119,16 @@ def has_light(image: np.ndarray, zone: TeeZone | None = None) -> bool:
 
 @dataclass(slots=True)
 class Look:
-    """The last picture with light of one camera, and why there is none now."""
+    """The last picture with light of one camera, and why there is none now. ``live``: the newest
+    picture, also a dark one."""
 
     image: np.ndarray | None = None
     t_ns: int = 0
     full_width: int = 0  # the width of the frame: the zone is in its pixels
     sequence: int | None = None
     text: str = NO_SESSION_TEXT
+    live: bool = False
+    note: str = ""  # a text that shows with the picture
 
     def take(
         self,
@@ -140,12 +152,9 @@ class Look:
             self.sequence = frame.sequence
             image = decode_payload(frame.payload, frame.encoding, (frame.width, frame.height))
             if image is None:
-                self.text = "The picture of the camera cannot be read."
+                self.text = UNREADABLE_TEXT
             elif has_light(image, zone):
-                step = max(1, -(-max(image.shape) // KEEP_PX))
-                # A copy: the ring of the camera can use the memory again.
-                self.image = np.ascontiguousarray(image[::step, ::step]).copy()
-                self.t_ns, self.full_width = frame.t_ns, image.shape[1]
+                self._keep(image, frame.t_ns)
             else:
                 dark = GATE_OPEN_TEXT if gate_open else dark_text
                 self.text = trigger_text if trigger else dark
@@ -153,9 +162,39 @@ class Look:
             self.image = None
         return before != (self.t_ns if self.image is not None else None, self.text)
 
-    def clear(self, text: str) -> bool:
+    def take_newest(self, frame: Any | None, now_ns: int, zone: TeeZone | None = None) -> bool:
+        """``live``: take the newest frame, dark or not. A picture is dark when there is no light in
+        all of it (``has_light``) and none in the tee zone in use: a ball on a dark mat is enough.
+        True: the view must paint again."""
+        before = (self.t_ns if self.image is not None else None, self.text, self.note)
+        if frame is None or now_ns - frame.t_ns > LIVE_S * S_NS:
+            self.image, self.sequence, self.text, self.note = None, None, NOT_NEW_TEXT, ""
+        elif (frame.sequence, frame.t_ns) != (self.sequence, self.t_ns):
+            # The frames with light have a sequence of their own: the time is a part of the key.
+            self.sequence, self.t_ns = frame.sequence, frame.t_ns
+            image = decode_payload(frame.payload, frame.encoding, (frame.width, frame.height))
+            if image is None:
+                self.image, self.text, self.note = None, UNREADABLE_TEXT, ""
+            else:
+                self._keep(image, frame.t_ns)
+                light = has_light(image) or (zone is not None and has_light(image, zone))
+                self.note = "" if light else DARK_NOW_TEXT
+        return before != (self.t_ns if self.image is not None else None, self.text, self.note)
+
+    def set_live(self, live: bool) -> bool:
+        """The rule changes: no picture of the other rule stays."""
+        return live is not self.live and self.clear(self.text, live=live)
+
+    def _keep(self, image: np.ndarray, t_ns: int) -> None:
+        step = max(1, -(-max(image.shape) // KEEP_PX))
+        # A copy: the ring of the camera can use the memory again.
+        self.image = np.ascontiguousarray(image[::step, ::step]).copy()
+        self.t_ns, self.full_width = t_ns, image.shape[1]
+
+    def clear(self, text: str, *, live: bool | None = None) -> bool:
         changed = self.image is not None or self.text != text
-        self.image, self.sequence, self.text = None, None, text
+        self.image, self.sequence, self.text, self.note = None, None, text, ""
+        self.live = self.live if live is None else live
         return changed
 
 
@@ -198,8 +237,8 @@ class PictureView(QWidget):
         return f"Camera {self.camera.upper()}: {NO_ZONE_TEXT if self.zone is None else zone}"
 
     def text(self) -> str:
-        """The reason why there is no picture, or ``""``."""
-        return "" if self.shows_picture else self.look.text
+        """The reason why there is no picture, or the note of the picture, or ``""``."""
+        return self.look.note if self.shows_picture else self.look.text
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802 (Qt name)
         return QSize(120, 60)
@@ -282,6 +321,7 @@ class CameraPictures(QWidget):
         self._texts = {"trigger_text": trigger_text, "dark_text": dark_text}
         self._tee: Any | None = None
         self._armed = False
+        self._live = False
         self.views = {camera: PictureView(camera) for camera in ("a", "b")}
         self.title_label = ElidedLabel(TITLE_TEXT)
         style.set_font(self.title_label, 10, bold=True)
@@ -339,6 +379,13 @@ class CameraPictures(QWidget):
             view.set_zone(zone, in_use, size)
         self._show_balls()
 
+    def set_live(self, live: bool) -> None:
+        """The light of the step page is on: each camera shows its newest frame, also a dark one."""
+        if live is not self._live:
+            self._live = live
+            if self.isVisible():
+                self.look()
+
     def _show_balls(self) -> None:
         """The balls of a fresh status. ``look`` calls this too: a status gets old without a new
         event."""
@@ -367,12 +414,16 @@ class CameraPictures(QWidget):
                 changed = self._look_at(camera, view)
             except Exception:
                 log.exception("the picture of camera %s", camera)
-                changed = view.look.clear("The picture of the camera cannot be read.")
+                changed = view.look.clear(UNREADABLE_TEXT)
             if changed:
                 view.setToolTip(view.text())
                 view.update()
 
     def _look_at(self, camera: str, view: PictureView) -> bool:
+        ruled = view.look.set_live(self._live)
+        return self._take(camera, view) or ruled
+
+    def _take(self, camera: str, view: PictureView) -> bool:
         if self.proxy.state != "running":
             return view.look.clear(NO_SESSION_TEXT)
         status = self.proxy.camera_status(camera)
@@ -380,11 +431,14 @@ class CameraPictures(QWidget):
             return view.look.clear(NOT_CONNECTED_TEXT)
         trigger = getattr(status, "mode", None) == "trigger"
         frame = self.proxy.latest_frame(camera)
+        zone = view.zone if view.in_use else None
+        if self._live:
+            return view.look.take_newest(frame, self.proxy.now_ns(), zone)
         return view.look.take(
             frame,
             self.proxy.now_ns(),
             trigger=trigger,
             gate_open=self._gate_open(),
-            zone=view.zone if view.in_use else None,
+            zone=zone,
             **self._texts,
         )

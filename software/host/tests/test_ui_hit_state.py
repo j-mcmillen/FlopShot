@@ -628,3 +628,96 @@ def test_an_open_gate_without_a_tee_image_tells_that_a_trigger_starts_a_shot() -
 @pytest.mark.parametrize("gate", ["closed", None])
 def test_only_an_open_gate_gives_ready(gate: str | None) -> None:
     assert hit_state(inputs(tee=fake.tee_event("placed", gate=gate))).kind is HitKind.NOT_READY
+
+
+# ---------------------------------------------------------------- the setup light (issue #613)
+
+#: Each input of the tee that changes the state while the strobe is armed.
+TEES: dict[str, Any] = {
+    "no event": None,
+    "off": fake.tee_event(None, enabled=False),
+    "off, gate open": fake.tee_event(None, enabled=False, gate="open"),
+    "off, gate closed": fake.tee_event(None, enabled=False, gate="closed"),
+    "no zone": fake.tee_event("off"),
+    "no status": fake.tee_event(None),
+    "no status, gate open": fake.tee_event(None, gate="open"),
+    "stale": fake.tee_event("stale"),
+    "stale, gate open": fake.tee_event("stale", gate="open"),
+    "stale, no gate": fake.tee_event("stale", gate=None),
+    "no ball": fake.tee_event("no_ball"),
+    "several": fake.tee_event("several"),
+    "moving": fake.tee_event("moving"),
+    "dark": fake.tee_event("dark"),
+    "placed": fake.tee_event("placed"),
+    "placed, no gate": fake.tee_event("placed", gate=None),
+    "open": OPEN,
+    "open, not known": replace(OPEN, gate_known=False),
+    "flash fault": fake.tee_event("dark", flash_ok=False, reason="Watch flash not seen."),
+}
+
+
+def light(state: str) -> Any:
+    users = () if state == "off" else ("preview",)
+    return out.WatchLightEvent(NOW, state, users, "text")  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("name", TEES)
+@pytest.mark.parametrize("calibration", [CAL, NO_CAL])
+def test_an_arm_for_the_light_never_tells_that_a_trigger_starts_a_shot(
+    name: str, calibration: Any
+) -> None:
+    """Also in the short time between the arm and the event "on" (review finding 5)."""
+    for state in ("waiting", "on"):
+        shown = hit_state(inputs(tee=TEES[name], light=light(state), calibration=calibration))
+        assert shown.kind is HitKind.NOT_READY, (state, shown)
+        assert "starts a shot" not in shown.text and "Hit the ball" not in shown.text
+        if state == "waiting":  # the gate is possibly open: no promise
+            assert "no shot" not in shown.text.lower()
+        if name != "flash fault":
+            assert "light" in shown.action.lower() and shown.mark == ""
+
+
+def test_the_doubt_about_the_arm_comes_before_the_light() -> None:
+    for state in ("waiting", "on"):
+        assert hit_state(inputs(arm=MAYBE, light=light(state))).action == hs.DOUBT_TEXT
+
+
+#: The states without the light, as they were before issue #613 (calculated with the module of
+#: ``main`` of that time): armed, with a calibration. The word, and the start of the action.
+WITHOUT_THE_LIGHT = {
+    "no event": "TEE NOT WATCHED: A trigger starts a shot.",
+    "off": "TEE NOT WATCHED: A trigger starts a shot.",
+    "off, gate open": "TEE NOT WATCHED: A trigger starts a shot.",
+    "off, gate closed": "TEE NOT WATCHED: A trigger starts a shot.",
+    "no zone": "TEE NOT WATCHED: A trigger starts a shot.",
+    "no status": "NOT READY: Wait for the watch frames.",
+    "no status, gate open": "TEE READY: Hit the ball.",
+    "stale": "NOT READY: Wait for the watch frames.",
+    "stale, gate open": "NO TEE IMAGE: The ball gate is open: a trigger starts a shot.",
+    "stale, no gate": "NOT READY: Wait for the watch frames.",
+    "no ball": "NOT READY: Put a ball on the tee.",
+    "several": "NOT READY: More than one ball near the tee.",
+    "moving": "NOT READY: Keep the ball still.",
+    "dark": "NOT READY: No usable image of the tee zone.",
+    "placed": "NOT READY: The ball is on the tee.",
+    "placed, no gate": "NOT READY: The ball is on the tee.",
+    "open": "TEE READY: Hit the ball.",
+    "open, not known": "NOT READY: The app does not know the state of the ball gate.",
+    "flash fault": "NOT READY: Watch flash not seen.",
+}
+
+
+def test_without_the_light_the_states_are_those_of_before() -> None:
+    for name, tee in TEES.items():
+        for lamp in (None, light("off")):
+            shown = hit_state(inputs(tee=tee, light=lamp))
+            assert f"{shown.word}: {shown.action}".startswith(WITHOUT_THE_LIGHT[name]), shown
+
+
+def test_the_page_of_the_light_has_its_own_words_for_the_reason_of_the_core() -> None:
+    refused = "The app does not arm the strobe: The setup preview is open."
+    assert hs.page_words(refused, False) == refused
+    text = hs.page_words(refused, True)
+    assert "setup preview" not in text and "The page Camera pictures is open" in text
+    assert "Ask for the light again, or leave Camera pictures." in text
+    assert hs.page_words("The free disk space is less than 2 GB.", True).startswith("The free")

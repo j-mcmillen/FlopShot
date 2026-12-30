@@ -31,7 +31,7 @@ from collections.abc import Callable, Collection, Mapping
 from dataclasses import replace
 from typing import Any, Protocol
 
-from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QDoubleSpinBox,
@@ -109,6 +109,9 @@ NOT_READ_BACK_TEXT = "The settings were not read after the change. Push Read aga
 NO_ANSWER_START = "no answer to 'set'"
 NO_ANSWER_NOT_READ_TEXT = f"The controller did not answer. {NOT_READ_BACK_TEXT}"
 OTHER_VALUE_TEXT = "Not changed. The controller did not answer, and it has another value."
+#: The core did not answer ``SetCameraRotation`` in this time (s): the choice operates again. An
+#: answer that comes later still counts.
+ROTATION_LIMIT_S = 5.0
 GIVE_UP_TEXT = "There was no answer in the time limit. Push Read again."
 GIVE_UP_ARM_TIME_TEXT = "There was no answer in the time limit. Push Apply again."
 
@@ -534,7 +537,13 @@ class CameraBox(QGroupBox):
         #: The rotation that the camera of this session uses, or None (no session, not known).
         self.open_rotation: int | None = None
         #: The rotation of the last Apply that the core did not answer yet.
+        #: Until the answer or ``ROTATION_LIMIT_S`` the choice is locked: the answer would replace
+        #: an edit of that time.
         self.sent_rotation: int | None = None
+        self.rotation_limit = QTimer(self)
+        self.rotation_limit.setSingleShot(True)
+        self.rotation_limit.setInterval(round(ROTATION_LIMIT_S * 1000))
+        self.rotation_limit.timeout.connect(self._give_up_rotation)
         self.rotation.currentIndexChanged.connect(self._rotation_edited)
         self.rotation_row = SettingRow(
             "Rotation",
@@ -736,6 +745,9 @@ class CameraBox(QGroupBox):
         for name in sent:
             self.no_answer.add(name)
             self.rows[name].set_problem(GIVE_UP_TEXT)
+        self._give_up_rotation()
+
+    def _give_up_rotation(self) -> None:
         if self.sent_rotation is not None:
             self.sent_rotation = None
             self.rotation_row.set_problem(GIVE_UP_ARM_TIME_TEXT)
@@ -910,6 +922,7 @@ class CameraBox(QGroupBox):
         if not self.page.send(cmd.SetCameraRotation(self.camera, rotation)):  # type: ignore[arg-type]
             return False
         self.sent_rotation = rotation
+        self.rotation_limit.start()
         self.rotation_row.set_problem("")
         return True
 
@@ -960,10 +973,14 @@ class CameraBox(QGroupBox):
 
     def _show_rotation_row(self) -> None:
         row, used = self.rotation_row, self.rotation_in_use()
+        waits = self.sent_rotation is not None
+        if not waits:
+            self.rotation_limit.stop()
+        self.rotation.setEnabled(self.page.store is not None and not waits)
         if self._rotation_changed():
             when = self._rotation_when()
             row.set_change(True, change_note(f"{used} degrees", when), blocked=when.blocked)
-        elif self.sent_rotation is not None:
+        elif waits:
             row.set_change(True, WAITS_TEXT)
         else:  # for example after a change of the unit profile during the session
             other = used != self.stored_rotation

@@ -143,10 +143,12 @@ class SectionView(QScrollArea):
 
 
 class ChangesBar(QFrame):
-    """The changes that are not applied, Discard and Apply."""
+    """The changes that are not applied, Discard and Apply. ``no_changes``: the text without
+    one."""
 
-    def __init__(self) -> None:
+    def __init__(self, no_changes: str = NO_CHANGES_TEXT) -> None:
         super().__init__()
+        self.no_changes = no_changes
         self.setObjectName("changesBar")
         self.count_label = ElidedLabel(min_text=changes_text(99))
         set_bold(self.count_label, True)
@@ -170,7 +172,7 @@ class ChangesBar(QFrame):
 
     def show_changes(self, changes: list[Change]) -> None:
         count = len(changes)
-        self.count_label.setText(changes_text(count) if count else NO_CHANGES_TEXT)
+        self.count_label.setText(changes_text(count) if count else self.no_changes)
         parts = []
         if any(c.when.stops for c in changes):
             parts.append("Apply stops the strobe")

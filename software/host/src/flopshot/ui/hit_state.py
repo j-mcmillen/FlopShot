@@ -26,6 +26,8 @@ reads no clock and sends nothing. The first row that is true gives the state:
    tee watcher (``TeeWatchProblem``, owner decision D13): the text of the core, with "Push R to arm
    again.", until the next arm. It is not a fault. It also comes before the result (row 4): the
    text of a failed result would hide it.
+   While the setup light (issue #613) is asked for or on, an arm is only for the pictures: the
+   states 8 and 9 never come, and the text tells the light.
 8. ``armed_not_watched``: a confirmed normal arm, but the tee watcher is off or has no tee zone,
    or its status is "stale" while the ball gate is open: a trigger starts a shot, but the app
    does not see the tee.
@@ -50,7 +52,9 @@ up to 1 s after the trigger, or later on a slow link.
   fault, a start failure, the fixture, a bench arm and a problem of the tee watcher.
 - ``BLOCK_REASONS`` has the words and the next action for each reason. ``shows_blocked`` tells which
   events show: not "manual" (the user pushed the button of the manual trigger), not "calibration"
-  (the flashes of the calibration, or a person at the unit) and not "after_shot" (normally a sound
+  (the flashes of the calibration, or a person at the unit), also not while the setup light is
+  asked for or on (the same reason; ``MainWindow`` writes a line in the message list) and not
+  "after_shot" (normally a sound
   or a movement of the shot that was recorded: a line in the message list tells it).
 
 The start failures (``LinkStatus.failed``, core/health.py) that stop the shots
@@ -174,11 +178,17 @@ USUAL_LOST_TEXTS = (
     "The app connects to the controller again.",
 )
 #: The setup light (issue #613): the watch flashes are only for the pictures of the setup.
-LIGHT_ON_TEXT = "The strobe flashes only for the pictures: no shot."
+#: Short texts: the smallest window shows all of them.
+LIGHT_ON_TEXT = "Light for the pictures: no shot."
 LIGHT_WAITS_TEXT = "Push R for the light of the pictures. No shot."
-LIGHT_ON_DETAIL = "Push Stop (Esc) to end it. Then push R to hit."
+LIGHT_ON_DETAIL = "Push Stop (Esc) to end it. To hit, leave this page, then push R."
+#: Armed, but the light is not "on": the gate can still be open (core/watch_light.py), thus this
+#: text does not tell "no shot".
+LIGHT_COMES_TEXT = "The light is not on yet. Wait."
+LIGHT_COMES_DETAIL = "Do not go to the unit before it is on."
 PREVIEW_REASON = "The setup preview is open."
 LIGHT_PAGE_TEXT = "Ask for the light again, or leave Camera pictures."
+LIGHT_PAGE_REASON = f"The page Camera pictures is open. {LIGHT_PAGE_TEXT}"
 DOUBT_TEXT = "The controller did not confirm the arm state. Keep away from the emitters."
 DOUBT_DETAIL = "Push Stop (Esc) to send stop again."
 STOP_SENT_TEXT = "The app sent stop. Wait until the controller confirms it."
@@ -577,14 +587,24 @@ def _result(i: HitInputs, after: HitState) -> HitState | None:
 
 def _light_waits(i: HitInputs) -> bool:
     """The next arm is only light for the setup: R gives no shot."""
-    return getattr(i.light, "state", "") == "waiting"
+    return _light_state(i) == "waiting"
+
+
+def page_words(text: str, light_page: bool, words: str = LIGHT_PAGE_REASON) -> str:
+    """A text of the core about the arm. The core names the setup preview: for the step page "Camera
+    pictures" (``light_page``), which uses the same command, the text names the page and the way
+    out. While the window of the setup preview is open, the page never has the light."""
+    return text.replace(PREVIEW_REASON, words) if light_page else text
 
 
 def _reason(i: HitInputs) -> str:
-    """``ArmState.reason``. The core names the setup preview: for the step page "Camera pictures",
-    which uses the same command, the text names the page."""
-    reason = getattr(i.arm, "reason", "")
-    return LIGHT_PAGE_TEXT if i.light_page and reason == PREVIEW_REASON else reason
+    """``ArmState.reason``, short: the banner has little space."""
+    return page_words(getattr(i.arm, "reason", ""), i.light_page, LIGHT_PAGE_TEXT)
+
+
+def _light_state(i: HitInputs) -> str:
+    """ "waiting" or "on": this arm is, or gets, only light for the setup. Else "off"."""
+    return getattr(i.light, "state", "off")
 
 
 def _before_blocked(i: HitInputs) -> bool:
@@ -711,8 +731,11 @@ def _not_ready(i: HitInputs) -> HitState:
         return state(TIME_END_TEXT)
     if tee.text in (FLASH_FAULT_TEXT, FRAMES_FAULT_TEXT):
         return state(_tee_fault_text(i.tee, tee.hint))
-    if getattr(i.light, "state", "") == "on":
-        return state(LIGHT_ON_TEXT, LIGHT_ON_DETAIL)
+    if _light_state(i) == "on":
+        # Without the mark of the calibration: nobody hits now, and the space is small.
+        return replace(state(LIGHT_ON_TEXT, LIGHT_ON_DETAIL), mark="")
+    if _light_waits(i):
+        return replace(state(LIGHT_COMES_TEXT, LIGHT_COMES_DETAIL), mark="")
     if _gate_unknown(i.tee):
         return state(GATE_UNKNOWN_TEXT)
     if tee.text == SEVERAL_TEXT:
@@ -758,6 +781,7 @@ def _armed_states(i: HitInputs) -> HitState | None:
         or seconds_left(arm.arm_end_ns, i.now_ns) == 0
         or getattr(i.calibration, "session_cal_active", False)
         or _gate_unknown(i.tee)
+        or _light_state(i) != "off"  # the app closes the gate: no text about a shot is true
     ):
         return None
     _, mark = missing_calibration(i.calibration, i.live_calibration)

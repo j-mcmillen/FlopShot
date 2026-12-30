@@ -302,7 +302,7 @@ A camera without a serial number has the identity of its USB port. Do not move i
 3. Do the check "Shade from the cap" for each filter cap ([filter cap, checks](../hardware/filter-cap/README.md#checks)). Remove the filter disc and the ring for this check. Install them again after it.
 4. Set the rotation before you calibrate: a calibration is valid only for the rotation of its pictures.
 
-With the 850 nm filters, the image is dark in room light. Use an 850 nm lamp to see an image. When the strobe operates, the page `Camera pictures` can also use its light: read the text above the button before you push it. For the focus, the app can use the light of the strobe (step 8.2).
+With the 850 nm filters, the image is dark in room light. In stream mode, use an 850 nm lamp to see an image. In trigger mode, the page `Camera pictures` shows "No picture" without the light of the strobe, also with a lamp. When the strobe operates, the page can use its light in the two modes: read the text above the button before you push it. For the focus, the app can use the light of the strobe (step 8.2).
 
 **Result:** the top bar shows the controller with its firmware version and the two cameras. The two images are upright. The corners of the images are not darker with the cap. The arm state is "NOT ARMED".\
 **Status:** the owner used the app with the board and the two cameras on 29 December 2026 (issue #546). The check of the filter cap: **not measured**.

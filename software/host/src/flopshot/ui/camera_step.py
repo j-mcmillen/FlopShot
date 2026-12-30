@@ -12,7 +12,10 @@ is not applied stays when the user leaves the page; the mark of the tab Settings
 
 Safety: to show the page sends nothing. The pictures are what the cameras give now
 (``CameraPictures`` only reads). Only the button of the light sends ``SetPreview`` and
-``SetWatchLight``; each way that hides the page gives them back.
+``SetWatchLight``; each way that hides the page, and each window that opens, gives them back.
+
+While the light is on, the pictures are the newest ones, also dark ones: the user sees what the
+exposure does. (On the page Setup, a dark frame is no picture.)
 """
 
 from __future__ import annotations
@@ -20,7 +23,14 @@ from __future__ import annotations
 from typing import Any
 
 from PySide6.QtGui import QHideEvent, QResizeEvent
-from PySide6.QtWidgets import QBoxLayout, QComboBox, QDoubleSpinBox, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QBoxLayout,
+    QComboBox,
+    QDoubleSpinBox,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
 
 from flopshot.cameras.rotation import ROTATIONS
 from flopshot.ui import style
@@ -51,6 +61,8 @@ MINIMUM_TEXT = "The minimum for the flash sequence is not known: the page Settin
 TRIGGER_TEXT = (
     'No picture: in trigger mode, this page gets pictures only with the "Light for the pictures".'
 )
+#: Another page can have changes that are not applied: the mark of the tab Settings counts them.
+NO_CHANGES_TEXT = "No changes on this page."
 DARK_TEXT = 'No light in the picture: the cameras see only a flash. See "Light for the pictures".'
 #: A page that is narrower than this puts its parts one below the other.
 WIDE_PX = 900
@@ -76,6 +88,10 @@ class CameraValues(QWidget):
         self.rotation_row = SettingRow("Rotation", [self.rotation], help_text=ROTATION_HELP)
         self.exposure_row = SettingRow(camera_text(EXPOSURE).title, [self.exposure])
         self.exposure_row.setToolTip(camera_text(EXPOSURE).help)
+        for row in (self.rotation_row, self.exposure_row):
+            # The usual policy of a row (at most its size hint) cuts a wrapped line in a narrow
+            # column: the size hint is for a wide row.
+            row.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
         self.minimum_label = text_label()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -164,7 +180,7 @@ class CameraStepPage(StepPage):
         self.columns.addWidget(self.pictures, PICTURES_PART)
         self.body.addWidget(self.rotation_warning)
         self.body.addLayout(self.columns, 1)
-        self.bar = ChangesBar()
+        self.bar = ChangesBar(NO_CHANGES_TEXT)
         self.bar.apply_button.clicked.connect(self.apply)
         self.bar.discard_button.clicked.connect(settings.discard_step_values)
         self.lines.addWidget(self.bar)

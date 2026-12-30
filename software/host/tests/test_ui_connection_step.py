@@ -118,6 +118,10 @@ def test_a_lost_camera_and_a_camera_without_a_state() -> None:
         running(cameras={"a": lost_camera(), "b": None}, link_status=LINK_LOST, can_be_armed=True)
     )
     assert all(views[t].cause.startswith(KEEP_AWAY_TEXT) for t in ("controller", "a"))
+    # The link operates, thus the user can end the arm: this comes before the USB cable.
+    views = device_views(running(cameras={"a": lost_camera(), "b": None}, can_be_armed=True))
+    first = "Push Stop (Esc) first: the strobe can be armed."
+    assert views["a"].cause.startswith(first) and "USB cable" in views["a"].cause
 
 
 # ---------------------------------------------------------------- the page
