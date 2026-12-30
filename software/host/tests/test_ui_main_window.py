@@ -30,6 +30,7 @@ from flopshot.ui.fit import ElidedLabel
 from flopshot.ui.history import HISTORY_LENGTH
 from flopshot.ui.keys import Action
 from flopshot.ui.main_window import RECORDS_IN_MEMORY, MainWindow
+from flopshot.ui.shot_panel import pixel_font
 
 pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
@@ -969,21 +970,18 @@ def assert_fits_the_screen(window: MainWindow) -> QSize:
         assert stop.isVisible() and window.rect().contains(corner - QPoint(1, 1))
         corner = badge.mapTo(window, QPoint(badge.width(), badge.height()))
         assert window.rect().contains(corner - QPoint(1, 1))
-        # The tee indicator: its state text is complete, in three lines at most.
-        tee = window.top_bar.tee_label
-        assert tee.height() >= tee.minimumSizeHint().height()
-        assert tee.width() >= tee.minimumSizeHint().width()
-        lines = tee.shown_lines()
-        assert len(lines) <= tee.LINES
-        assert " ".join(lines).startswith(tee.state_text)
-        corner = tee.mapTo(window, QPoint(tee.width(), tee.height()))
-        assert tee.isVisible() and window.rect().contains(corner - QPoint(1, 1))
+        # The tee panel: its state text is complete, and it is in the window.
+        tee = window.tee_panel
+        assert " ".join(tee.word_lines) == tee.state_text
+        fm = QFontMetrics(pixel_font(tee, tee.word_px, bold=True))
+        assert all(fm.horizontalAdvance(t) <= tee._text_rect().width() for t in tee.word_lines)
         # The two columns (issue #576): each part is in the window, with its minimum size.
         for part in (
             window.shot_header,
             window.shot_panel,
             window.history,
             window.image_pair,
+            window.tee_panel,
             window.capture_checks,
             window.radar_plot,
         ):

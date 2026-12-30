@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
 
 from flopshot.output.sendstate import RecordSendState
 from flopshot.ui import style
-from flopshot.ui.fit import ELLIPSIS, ElidedLabel, PriorityRow, text_width
+from flopshot.ui.fit import ELLIPSIS, ElidedLabel, PriorityRow, shown_text, text_width
 from flopshot.ui.history import RecordSummary, send_detail, send_text
 from flopshot.ui.last_shot import PREVIOUS_TEXT, TRIGGER_TEXT, ChecksList, dump_progress_text
 from flopshot.ui.shot_entry import ShotDataEntry
@@ -305,6 +305,20 @@ class ShotHeader(QFrame):
         self.dump_bar.setVisible(False)
 
 
+class ShortLabel(ElidedLabel):
+    """A label with a second, short text for a small width: "CHECKS", not "CAPTURE ..."."""
+
+    def __init__(self, text: str, short: str) -> None:
+        self.short = short
+        super().__init__(text)
+
+    def _elide(self) -> None:
+        super()._elide()
+        if self.is_elided():
+            room = self.width() - self._padding()
+            self._qt_set_text(shown_text(self.fontMetrics(), self.short, room))
+
+
 class CaptureChecks(QFrame):
     """The box "CAPTURE CHECKS #0042": the record number and the verdict PASS, FAIL or MISSED in the
     title, then the list. While a newer shot is in work, the verdict has no colour, the list is dim
@@ -319,7 +333,7 @@ class CaptureChecks(QFrame):
         self._summary: RecordSummary | None = None
         self.dimmed = False
         # The number is never cut: in a narrow window the words before it get shorter.
-        self.title_label = ElidedLabel("CAPTURE CHECKS", min_text="CHECKS")
+        self.title_label = ShortLabel("CAPTURE CHECKS", "CHECKS")
         self.number_label = QLabel()
         self.previous_label = ElidedLabel()
         for label in (self.title_label, self.number_label, self.previous_label):
@@ -339,7 +353,7 @@ class CaptureChecks(QFrame):
         self.verdict_label.setMinimumWidth(widest + 2 * BADGE_PADDING_PX)
         title = PriorityRow()
         title.setContentsMargins(6, 0, 0, 0)
-        title.setSpacing(8)
+        title.setSpacing(5)
         title.add(self.title_label, priority=0)
         title.add(self.number_label, priority=0)
         title.add(self.verdict_label, priority=1)
@@ -352,6 +366,8 @@ class CaptureChecks(QFrame):
         checks.setHeaderHidden(True)  # the words need no names of the columns
         # The title and approximately two checks.
         checks.setMinimumHeight(48)
+        # The tee panel is beside the box: the list cuts a long text, and its tooltip has it.
+        checks.setMinimumWidth(120)
         self.show_verdict(None)
 
     @property

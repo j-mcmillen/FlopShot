@@ -659,10 +659,43 @@ def test_a_failed_check_is_visible_in_the_low_box(rig: UiRig) -> None:
     ]
     checks.show_checks({"results": results})
     process_events()
-    shown = checks.visualItemRect(checks.topLevelItem(8))
+    # The failed required check, the other failed check, then the rest in the present order.
+    names = [name for _, name, _ in checks.rows()]
+    assert names == ["check_8", "check_11", *(f"check_{n}" for n in range(12) if n not in (8, 11))]
+    shown = checks.visualItemRect(checks.topLevelItem(0))
     assert checks.viewport().rect().contains(shown.center())
     assert not checks.horizontalScrollBar().isVisible()
-    assert checks.topLevelItem(8).toolTip(2) == "long " * 40
+    assert checks.topLevelItem(0).toolTip(2) == "long " * 40
+
+
+@pytest.mark.parametrize("size", [(1920, 1080), (1366, 768), (1366, 698)])
+def test_a_reason_of_a_check_that_is_too_long_ends_with_an_ellipsis(
+    rig: UiRig, size: tuple[int, int]
+) -> None:
+    """The tree view puts "..." at the end of a cut text only when the column ends in the list."""
+    start_live(rig)
+    checks = rig.window.checks_list
+    names = ["frame_a", "flashes_in_exposure", "camera_trigger_events", "radar_data"]
+    checks.show_checks(
+        {
+            "results": [
+                {"name": n, "pass": n != "radar_data", "required": True, "text": "frame 0: missing"}
+                for n in names
+            ]
+        }
+    )
+    for width, height in (size, (size[0] - 1, size[1])):  # also after a change of the size
+        rig.window.resize(width, height)
+        process_events()
+        widths = [checks.columnWidth(column) for column in range(3)]
+        assert sum(widths) == checks.viewport().width()
+        assert widths[2] >= 0.4 * (sum(widths) - widths[0])
+    assert checks.textElideMode() is Qt.TextElideMode.ElideRight
+    first = checks.topLevelItem(0)
+    assert (first.text(1), first.toolTip(1)) == ("radar_data", "radar_data")
+    assert first.toolTip(2) == "frame 0: missing"
+    # The status is always complete.
+    assert widths[0] >= checks.fontMetrics().horizontalAdvance("FAIL")
 
 
 def test_a_failed_result_and_a_result_that_was_not_written_show_the_reason(rig: UiRig) -> None:

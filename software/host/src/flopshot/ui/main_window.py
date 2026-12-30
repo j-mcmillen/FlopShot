@@ -76,19 +76,22 @@ from flopshot.ui.calibration_warning import CalibrationWarningBar, calibration_w
 from flopshot.ui.fault_window import FaultWindow
 from flopshot.ui.firmware_panel import FirmwareUpdateControl
 from flopshot.ui.fit import ElidedButton
-from flopshot.ui.history import NO_OUTCOME_REASON, RecordSummary
+from flopshot.ui.history import NO_OUTCOME_REASON, PRESS_SLACK_S, BlockedRow, RecordSummary
 from flopshot.ui.hit_state import (
     AFTER_FAULT_TEXT,
     AFTER_POWER_OFF_TEXT,
     RESULT_S,
     S_NS,
     SHOT_WAIT_S,
+    BlockedHit,
     HitInputs,
+    HitKind,
     LastResult,
     ShotInWork,
     first_failed_check,
     follow_tee,
     hit_state,
+    shows_blocked,
 )
 from flopshot.ui.keys import Action, ActionMapper, KeyAction, action_for_key
 from flopshot.ui.labels_bar import LabelsBar
@@ -115,9 +118,17 @@ from flopshot.ui.shot_entry import (
     entry_of_event,
     no_data_entry,
 )
-from flopshot.ui.status import MODE_TEXTS, SessionRow, is_arm_not_sent, is_unconfirmed
+from flopshot.ui.status import (
+    MODE_TEXTS,
+    SessionRow,
+    can_be_armed,
+    is_arm_not_sent,
+    is_unconfirmed,
+)
 from flopshot.ui.stop_path import StopRoute, send_stop, stop_route
+from flopshot.ui.tee_panel import TeePanel
 from flopshot.ui.tee_settings import load_remembered, save_remembered
+from flopshot.ui.tee_status import GATE_OPEN_TEXT, tee_indicator
 from flopshot.ui.top_bar import TopBar
 
 log = logging.getLogger(__name__)
@@ -132,6 +143,8 @@ ROW_SPACING_PX = 3
 #: The width of the left column (shot data and history), in parts of 100, and the space between
 #: the two columns.
 LEFT_PART, COLUMN_SPACING_PX = 58, 8
+#: The width of the tee panel in its row, in parts of 100. The capture checks have the rest.
+TEE_PART = 50
 
 NO_SESSION_TEXT = "No session. Start a session first (menu Session)."
 END_TEXT = "End the session? The app sends stop to the controller."
@@ -234,6 +247,13 @@ class MainWindow(QMainWindow):
         #: can occur during a transfer (docs/controller-link.md, section 7.6).
         self.shots_in_work: dict[int, ShotInWork] = {}
         self.last_result: LastResult | None = None
+        #: The last trigger that the closed ball gate blocked, until something newer, and the time
+        #: of the last key M that went to the core.
+        self.blocked_hit: BlockedHit | None = None
+        self.missed_press_ns: int | None = None
+        self._last_push_ns: int | None = None  # also a push that the core refused
+        #: The text of the problem of the tee watcher until the next arm, or "" (it is no fault).
+        self.tee_problem = ""
         self.close_after_end = False
         self.end_after_start = False
         self.setWindowTitle("FlopShot capture")
@@ -321,17 +341,25 @@ class MainWindow(QMainWindow):
         self.capture_checks = CaptureChecks(self.checks_list)
         self.radar_plot = RadarPlot()
         self.messages = MessagePanel()
-        # The right column: the images, the capture checks and the radar plot. The user can move
-        # the borders between them.
+        # One row: the tee panel at the left, the capture checks at the right.
+        self.tee_panel = TeePanel()
+        self.tee_row = QWidget()
+        tee_row = QHBoxLayout(self.tee_row)
+        tee_row.setContentsMargins(0, 0, 0, 0)
+        tee_row.setSpacing(COLUMN_SPACING_PX)
+        tee_row.addWidget(self.tee_panel, TEE_PART)
+        tee_row.addWidget(self.capture_checks, 100 - TEE_PART)
+        # The right column: the images, this row and the radar plot. The user can move the borders
+        # between them.
         self.right_column = QSplitter(Qt.Orientation.Vertical)
         for widget, stretch in (
-            (self.image_pair, 38),
-            (self.capture_checks, 22),
-            (self.radar_plot, 40),
+            (self.image_pair, 36),
+            (self.tee_row, 28),
+            (self.radar_plot, 36),
         ):
             self.right_column.addWidget(widget)
             self.right_column.setStretchFactor(self.right_column.count() - 1, stretch)
-        self.right_column.setSizes([380, 220, 400])
+        self.right_column.setSizes([360, 280, 360])
         self.right_column.setChildrenCollapsible(False)
         columns = QHBoxLayout()
         columns.setSpacing(COLUMN_SPACING_PX)
@@ -477,6 +505,8 @@ class MainWindow(QMainWindow):
         ev.app_ended.connect(self.on_app_ended)
         ev.tee_event.connect(self.on_tee_event)
         ev.tee_watch_sent.connect(self.on_tee_watch_sent)
+        ev.tee_watch_problem.connect(self.on_tee_watch_problem)
+        ev.trigger_blocked.connect(self.on_trigger_blocked)
         ev.analysis_written.connect(self.on_analysis_written)
         ev.calibration_status.connect(self.on_calibration_status)
         ev.live_calibration_status.connect(self.on_live_calibration_status)
@@ -587,6 +617,11 @@ class MainWindow(QMainWindow):
         sent = [self.proxy.command(c) for c in commands]
         if commands and not all(sent):
             self.messages.add("info", "", self._not_sent_text())
+        if key_action.action is Action.MISSED and commands and all(sent):
+            self._last_push_ns = self.proxy.now_ns()
+            # The core refuses a push while a transfer runs: it is for no hit.
+            if not self._transfer_runs():
+                self.missed_press_ns = self._last_push_ns
         if key_action.action is Action.NOTE:
             # SetNote goes to the last record (core): show the note of that record. A record that
             # is not complete is not in the history: the field starts empty.
@@ -1141,8 +1176,7 @@ class MainWindow(QMainWindow):
         self.clear_calibration_warning()
         self.session_row.clear()
         self.top_bar.clear(self.proxy.maybe_armed_until_s)
-        self.shots_in_work.clear()
-        self.last_result = None
+        self._clear_hit_events()
         self.update_hit_state()
         self.end_after_start = False
         if self.close_after_end:
@@ -1163,8 +1197,7 @@ class MainWindow(QMainWindow):
         self.radar_plot.clear_plot("No record yet")
         self.session_row.set_counts(None)
         self._set_last_number(None)
-        self.shots_in_work.clear()
-        self.last_result = None
+        self._clear_hit_events()
         self.after_fault = ""
         self.references.clear()
         self._undo_requests.clear()
@@ -1172,6 +1205,12 @@ class MainWindow(QMainWindow):
         self._entries.clear()
         self._no_open_until = 0
         self.hide_reference_panel()
+
+    def _clear_hit_events(self) -> None:
+        """The end or the start of a session: the hit state keeps no event of the old one."""
+        self.shots_in_work.clear()
+        self.last_result = self.blocked_hit = self.missed_press_ns = self._last_push_ns = None
+        self.tee_problem = ""
 
     def on_session_continued(self, event: Any) -> None:
         """The last records of the earlier part go into the history (summaries only)."""
@@ -1197,8 +1236,7 @@ class MainWindow(QMainWindow):
         self.clear_calibration_warning()
         self.session_row.clear()
         self.top_bar.clear(self.proxy.maybe_armed_until_s)
-        self.shots_in_work.clear()
-        self.last_result = None
+        self._clear_hit_events()
         # A shot that never got its record: no key changes it any more.
         if self.last_number is not None and self.history.summary(self.last_number) is None:
             newest = self.history.summaries[0].number if self.history.summaries else None
@@ -1351,29 +1389,34 @@ class MainWindow(QMainWindow):
 
     def update_hit_state(self) -> None:
         """Calculate the hit state from the last events (ui/hit_state.py) and show it."""
-        bar = self.top_bar
-        self.last_result = follow_tee(self.last_result, bar.tee_label.state_text)
+        bar, now = self.top_bar, self.proxy.now_ns()
+        self.tee_panel.show_tee(bar.tee, tee_indicator(bar.tee, can_be_armed(bar.arm)), now)
+        self.last_result = follow_tee(self.last_result, self.tee_panel.state_text)
         fault, power_off = self.open_fault or (None, False)
-        bar.banner.show_state(
-            hit_state(
-                HitInputs(
-                    self.proxy.now_ns(),
-                    self.proxy.state,
-                    bar.link_status,
-                    bar.cameras,
-                    bar.arm,
-                    bar.tee,
-                    bar.cal_status,
-                    self.live_calibration,
-                    fault,
-                    power_off,
-                    self.after_fault,
-                    bar.arm_not_sent,
-                    self._shot_for_hit_state(),
-                    self.last_result,
-                )
+        state = hit_state(
+            HitInputs(
+                now,
+                self.proxy.state,
+                bar.link_status,
+                bar.cameras,
+                bar.arm,
+                bar.tee,
+                bar.cal_status,
+                self.live_calibration,
+                fault,
+                power_off,
+                self.after_fault,
+                bar.arm_not_sent,
+                self._shot_for_hit_state(),
+                self.last_result,
+                self.blocked_hit,
+                self.tee_problem,
             )
         )
+        gate_open = self.tee_panel.state_text == GATE_OPEN_TEXT  # also while a result shows
+        if gate_open or state.kind is HitKind.ARMED_NOT_WATCHED:
+            self.blocked_hit = None  # the gate is open: the next hit is recorded
+        bar.banner.show_state(state)
         self.update_reason()
         self._show_shot_in_work()
 
@@ -1385,7 +1428,11 @@ class MainWindow(QMainWindow):
         self.session_row.set_reason_shown(bool(reason) and reason in shown)
 
     def on_banner_action(self, action: str) -> None:
-        """The button of the hit state opens a window. It never arms, stops or triggers."""
+        """The button of the hit state opens a window, or does the function of key M ("missed"). It
+        never arms, stops or triggers."""
+        if action == "missed":
+            self.on_button(Action.MISSED)  # the same path as the button "M  Missed shot"
+            return
         opens = {
             "start_session": self.start_session_dialog,
             "calibration": self.open_calibration,
@@ -1395,14 +1442,61 @@ class MainWindow(QMainWindow):
 
     def on_tee_event(self, event: Any) -> None:
         self.top_bar.set_tee(event)
+        self.history.set_gate(event.gate == "open", self.proxy.utc_s(event.t_ns))
+        if event.flash_ok is not False:  # the next arm of the user ended the problem
+            self.tee_problem = ""
         self.update_hit_state()
 
+    def on_tee_watch_problem(self, event: Any) -> None:
+        """The health check of the tee watcher failed (owner decision D13). It is not a fault: no
+        fault window. The core also sends the text as an error message."""
+        self.tee_problem = event.text
+        self.update_hit_state()
+
+    def on_trigger_blocked(self, event: Any) -> None:
+        """The closed ball gate blocked a trigger (owner decision D12; the rules are in
+        ui/hit_state.py). The event comes up to 1 s after the trigger: the user can be faster with
+        key M, and then the missed-shot record tells the hit."""
+        hit = BlockedHit(event.t_ns, event.reason, event.source, event.text)
+        if not shows_blocked(event):
+            if event.reason == "after_shot" and event.source != "manual":
+                text = f"{hit.heard} directly after a shot, and not recorded: {hit.why}."
+                self.messages.add("info", "tee", text)
+            return
+        row = BlockedRow(
+            self.proxy.utc_s(event.since_ns),
+            self.proxy.utc_s(event.t_ns),
+            hit.why,
+            self.mapper.current.get("club"),
+            f"{hit.heard}, but no shot recorded. {event.text}\nThis is not a record. Push M to "
+            "record a missed shot.",
+            ball=event.reason != "no_ball",
+        )
+        press = self.missed_press_ns
+        slack = round(PRESS_SLACK_S * S_NS)
+        pushed = press is not None and event.since_ns - slack <= press <= event.t_ns
+        if self.history.add_blocked(row) and not pushed:
+            self.blocked_hit = hit
+            self.update_hit_state()
+
+    def _transfer_runs(self) -> bool:
+        """The data of a missed shot come now."""
+        now = self.proxy.now_ns()
+        return any(
+            shot.phase == "missed" and now - shot.t_ns <= SHOT_WAIT_S * S_NS
+            for shot in self.shots_in_work.values()
+        )
+
     def on_dump_progress(self, event: Any) -> None:
+        if event.number not in self.shots_in_work:  # a new transfer: the core accepted the push
+            self.missed_press_ns = self._last_push_ns
         self._shot_comes(event.number, "missed")
 
     def _shot_comes(self, number: int, phase: Literal["receiving", "missed"]) -> None:
         """A record is open and its data come. Its number is the last record from now."""
         self.record_seen(number)
+        if number not in self.shots_in_work:  # not at each progress of a transfer
+            self.blocked_hit = None
         self.shots_in_work[number] = ShotInWork(number, self.proxy.now_ns(), phase)
         if number == self.last_number:  # a transfer does not end the result of a newer shot
             self.last_result = None
@@ -1440,7 +1534,7 @@ class MainWindow(QMainWindow):
             self.proxy.now_ns(),
             None if missed else entry.data,
             first_failed_check(self.checks_of.get(number)) if failed else None,
-            self.top_bar.tee_label.state_text,
+            self.tee_panel.state_text,
         )
         self.update_hit_state()
 

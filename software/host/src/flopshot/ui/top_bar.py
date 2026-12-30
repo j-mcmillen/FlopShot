@@ -3,11 +3,12 @@
 ``TopBar`` has three parts, from left to right:
 
 - ``HitStateBanner``: one large word that tells if a hit is recorded now, and the next action
-  (``ui/hit_state.py`` calculates it). Its button opens a window; it never arms, stops or
-  triggers.
-- ``ConnectionMarks``: the controller, camera A, camera B, the free disk space, the calibration,
-  the link to OpenGolfSim (issue #425) and the tee indicator (``ui/tee_status.py``). A device that
-  is not connected has the button "Connect" (``Reconnect``).
+  (``ui/hit_state.py`` calculates it). Its button opens a window, or does the function of key M
+  after a blocked trigger; it never arms, stops or triggers.
+- ``ConnectionMarks``: the controller, camera A, camera B, the free disk space, the calibration
+  and the link to OpenGolfSim (issue #425). A device that is not connected has the button
+  "Connect" (``Reconnect``). The tee indicator is not here: it is in the tee panel
+  (``ui/tee_panel.py``).
 - ``SafetyBlock``: the arm state with its time (``status.arm_view``: the rules are there), the
   time as a bar, the time that remains for automatic extensions, and the buttons Ready and Stop
   of the main window. When the link is lost while the strobe is, or can be, armed, the block
@@ -54,6 +55,7 @@ from flopshot.ui.fit import (
     ElidedButton,
     ElidedLabel,
     PriorityRow,
+    cut_lines,
     shown_text,
     text_width,
     two_line_width,
@@ -81,7 +83,6 @@ from flopshot.ui.status import (
     set_badge,
 )
 from flopshot.ui.stop_path import NO_SESSION_STOP_TEXT
-from flopshot.ui.tee_status import TeeBadge, tee_indicator
 
 #: The two window widths of the design (px). Between them the sizes change in proportion.
 SMALL_WIDTH, LARGE_WIDTH = 1366, 1920
@@ -125,7 +126,10 @@ ACTION_BUTTONS: dict[str, tuple[str, str]] = {
     "start_session": ("Start a session...", "Open the window for a new session"),
     "calibration": ("Calibration...", "Open the calibration window"),
     "tee_zones": ("Setup preview...", "Open the setup preview: set the tee zones there"),
+    "missed": ("M  Record it as a missed shot", "Record a missed shot now (key M)"),
 }
+#: A second text for a banner that is too narrow for the first one.
+SHORT_BUTTONS = {"missed": "M  Missed shot"}
 #: The widest words of the hit state: the banner has a minimum width for each of them.
 WIDEST_WORDS = ("TEE NOT WATCHED", "NOT CALIBRATED", "NOT CONNECTED", "RESULT #0000")
 
@@ -147,11 +151,11 @@ def _wrap(fm: QFontMetrics, text: str, width: int) -> list[str]:
     """As ``wrap_words``, but the values of a result (with gaps of three spaces between them)
     keep their gaps, and a line does not end in a value: "2.7 deg" without its "R" is wrong."""
     values = text.split(GAP) if text else []
-    if any(fm.horizontalAdvance(value) > width for value in values):
+    if any(text_width(fm, value) > width for value in values):
         return wrap_words(fm, text, width)
     lines: list[str] = []
     for value in values:
-        if lines and fm.horizontalAdvance(f"{lines[-1]}{GAP}{value}") <= width:
+        if lines and text_width(fm, f"{lines[-1]}{GAP}{value}") <= width:
             lines[-1] = f"{lines[-1]}{GAP}{value}"
         else:
             lines.append(value)
@@ -239,8 +243,8 @@ class HitStateBanner(QWidget):
     ellipsis. The tooltip gives all the texts.
 
     The texts have priority over the button: when they do not all fit beside it (also with the
-    smallest letters), the button hides and the texts get its space. The menus have the same
-    functions."""
+    smallest letters), the button first gets its short text (``SHORT_BUTTONS``), then it hides and
+    the texts get its space. The menus and the button bar have the same functions."""
 
     #: The action of the button (``HitState.button``). A click on the banner does nothing.
     action_requested = Signal(str)
@@ -274,9 +278,7 @@ class HitStateBanner(QWidget):
         self.setToolTip(state.text)
         self.setAccessibleName(state.text)
         if state.button is not None:
-            text, tip = ACTION_BUTTONS[state.button]
-            self.button.setText(text)
-            self.button.setToolTip(tip)
+            self.button.setToolTip(ACTION_BUTTONS[state.button][1])
         self._fit()
 
     def set_window_width(self, width: int) -> None:
@@ -319,7 +321,8 @@ class HitStateBanner(QWidget):
         top = self._word_height() + self.PAD // 2
         height = self.height() - top - self.PAD // 2
         beside = False
-        if self.state.button is not None:
+        for text in self._button_texts():
+            self.button.setText(text)
             self.button.setFont(_pixel_font(self, max(13, scaled((14, 18), self.window_width))))
             size = self.button.sizeHint()
             size.setHeight(max(min(size.height(), height), 0))
@@ -330,10 +333,20 @@ class HitStateBanner(QWidget):
                 size.height(),
             )
             beside = self._fit_lines(width - size.width() - self.PAD, height)
+            if beside:
+                break
         self.button.setVisible(beside)
         if not beside:
             self._fit_lines(max(width, 1), height)
         self.update()
+
+    def _button_texts(self) -> list[str]:
+        """The texts of the button, the best one first."""
+        button = self.state.button
+        if button is None:
+            return []
+        short = SHORT_BUTTONS.get(button)
+        return [ACTION_BUTTONS[button][0], *([short] if short else [])]
 
     def _word_height(self) -> int:
         """The height of the line of the word. The words have only capital letters and digits:
@@ -356,17 +369,15 @@ class HitStateBanner(QWidget):
             action = _wrap(large, self.state.action, width)
             detail = _wrap(small, second, width)
             needed = len(action) * large.height() + len(detail) * small.height()
-            if needed <= height and all(large.horizontalAdvance(t) <= width for t in action):
+            if needed <= height and all(text_width(large, t) <= width for t in action):
                 self.action_px, self.action_lines, self.detail_lines = pixels, action, detail
                 self.complete = True
                 return True
         self.action_px, self.complete = ACTION_MIN_PX, False
         large, small = self._line_fonts(ACTION_MIN_PX)
         room = max(height // large.height(), 1)
-        action = _wrap(large, self.state.action, width)
-        if len(action) > room:
-            action = [*action[: room - 1], " ".join(action[room - 1 :])]
-        self.action_lines = [shown_text(large, t, width) for t in action]
+        action = cut_lines(large, _wrap(large, self.state.action, width), room, width)
+        self.action_lines = action
         rest = height - len(action) * large.height()
         self.detail_lines = [shown_text(small, second, width)] if rest >= small.height() else []
         return False
@@ -466,7 +477,6 @@ class ConnectionMarks(QWidget):
         self.cal_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.cal_button.clicked.connect(self.calibration_clicked.emit)
         self.opengolfsim_label = cast(ElidedLabel, badge(MARK_POINTS - 1))
-        self.tee_label = TeeBadge(point_size=MARK_POINTS)
         style.set_font(self.cal_button, MARK_POINTS, bold=True)
         self.reconnect_buttons: dict[str, ElidedButton] = {}
         for line, (target, label) in enumerate(
@@ -490,15 +500,15 @@ class ConnectionMarks(QWidget):
             button.hide()
             self.reconnect_buttons[target] = button
             cell.add(button, priority=0)
-            layout.addLayout(cell, line, 0)
+            # The calibration is beside the controller; the other rows have all the width.
+            layout.addLayout(cell, line, 0, 1, 1 if line == 0 else 2)
         small = PriorityRow()
         small.setContentsMargins(0, 0, 0, 0)
         small.setSpacing(4)
         small.add(self.disk_label, stretch=1)
         small.add(self.opengolfsim_label)
-        layout.addLayout(small, 3, 0)
+        layout.addLayout(small, 3, 0, 1, 2)
         layout.addWidget(self.cal_button, 0, 1)
-        layout.addWidget(self.tee_label, 1, 1, 3, 1)
         layout.setColumnStretch(0, 1)
         policy = self.cal_button.sizePolicy()
         policy.setVerticalPolicy(QSizePolicy.Policy.Preferred)  # as high as the other marks
@@ -795,7 +805,6 @@ class TopBar(QFrame):
         self.disk_label = self.marks.disk_label
         self.cal_button = self.marks.cal_button
         self.opengolfsim_label = self.marks.opengolfsim_label
-        self.tee_label = self.marks.tee_label
         self.arm_label = self.safety.arm_label
         self.auto_label = self.safety.auto_label
         self.refresh()
@@ -837,9 +846,9 @@ class TopBar(QFrame):
         self.marks.show_disk(status)
 
     def set_tee(self, event: Any) -> None:
-        """The last ``TeeEvent`` of the core (tee watcher, issues #53 and #54)."""
+        """The last ``TeeEvent`` of the core, for the hit state and for the tee panel. The bar shows
+        no tee state itself."""
         self.tee = event
-        self._refresh_arm()
 
     def set_calibration(self, event: Any) -> None:
         """Update the calibration and movement indicator."""
@@ -894,5 +903,3 @@ class TopBar(QFrame):
             maybe_armed_until_s=self.maybe_armed_until_s,
             not_sent=self.arm_not_sent,
         )
-        # The tee indicator depends on the arm state too (the watch flashes while armed).
-        self.tee_label.show_indicator(tee_indicator(self.tee, can_be_armed(self.arm)))

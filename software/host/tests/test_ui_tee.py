@@ -1,4 +1,4 @@
-"""Tee watcher in the main window (issues #53 and #54): the tee indicator of the status row,
+"""Tee watcher in the main window (issues #53 and #54): the tee indicator,
 the proxy, the remembered settings and the tee result of a record. Qt runs offscreen."""
 
 from __future__ import annotations
@@ -10,8 +10,8 @@ from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import QSettings
-from PySide6.QtWidgets import QHBoxLayout, QWidget
-from ui_rig import UiRig, process_events, qapp
+from PySide6.QtWidgets import QLabel
+from ui_rig import UiRig, qapp
 
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
@@ -24,6 +24,7 @@ from flopshot.ui.browser_detail import Detail, DetailPanel
 from flopshot.ui.fit import lines_width, wrap_words
 from flopshot.ui.history import RecordSummary
 from flopshot.ui.keys import Action
+from flopshot.ui.tee_panel import TeePanel
 
 pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
@@ -164,11 +165,11 @@ def test_no_state_text_starts_with_the_arm_command_word() -> None:
     assert not [t for t in ts.STATE_TEXTS if is_arm_command(t)]
 
 
-# ---------------------------------------------------------------- the badge
+# ---------------------------------------------------------------- the lines of the words
 
 
 def test_wrap_words_and_lines_width() -> None:
-    label = ts.TeeBadge()
+    label = QLabel()
     fm = label.fontMetrics()
     text = "WATCH FLASH NOT SEEN"
     for lines in (1, 2, 3):
@@ -180,68 +181,21 @@ def test_wrap_words_and_lines_width() -> None:
     label.deleteLater()
 
 
-def badge_in_a_row(width: int) -> tuple[QWidget, ts.TeeBadge]:
-    row = QWidget()
-    layout = QHBoxLayout(row)
-    layout.setContentsMargins(0, 0, 0, 0)
-    badge = ts.TeeBadge()
-    layout.addWidget(badge)
-    badge.show_indicator(ts.tee_indicator(fake.tee_event("outside")))
-    row.show()
-    row.resize(width, 200)
-    process_events()
-    return row, badge
-
-
-def test_the_badge_shows_each_state_in_three_lines_at_its_minimum_width() -> None:
-    qapp()
-    row, badge = badge_in_a_row(10)
-    assert badge.width() == badge.minimumSizeHint().width()
-    for text in ts.STATE_TEXTS:
-        view = ts.TeeIndicator(text, "Move the ball 12 mm left and 3 mm back", style.WARNING, "")
-        badge.show_indicator(view)
-        process_events()
-        lines = badge.shown_lines()
-        assert len(lines) <= ts.TeeBadge.LINES
-        state_lines = wrap_words(badge.fontMetrics(), text, badge.contentsRect().width())
-        assert " ".join(lines[: len(state_lines)]) == text  # never cut
-        assert badge.minimumSizeHint().height() >= ts.TeeBadge.LINES * (
-            badge.fontMetrics().lineSpacing()
-        )
-    row.deleteLater()
-
-
-def test_the_badge_shows_the_hint_in_the_free_lines_and_shortens_it() -> None:
-    qapp()
-    hint = "Move the ball 12 mm left and 3 mm back, then keep it still"
-    row, badge = badge_in_a_row(2000)
-    badge.show_indicator(ts.TeeIndicator(ts.NO_BALL_TEXT, hint, style.WARNING, "detail"))
-    process_events()
-    assert badge.shown_lines()[0] == ts.NO_BALL_TEXT
-    assert badge.shown_hint() == hint
-    assert badge.toolTip().startswith(hint)
-    row.resize(badge.minimumSizeHint().width(), 200)
-    process_events()
-    lines = badge.shown_lines()
-    assert len(lines) == ts.TeeBadge.LINES and lines[-1].endswith("…")
-    assert badge.state_text == ts.NO_BALL_TEXT and badge.hint_text == hint
-    row.deleteLater()
-
-
 # ---------------------------------------------------------------- main window and proxy
 
 
-def tee_label(rig: UiRig) -> ts.TeeBadge:
-    return rig.window.top_bar.tee_label
+def tee_label(rig: UiRig) -> TeePanel:
+    """The tee indicator of the window: the words of the tee panel."""
+    return rig.window.tee_panel
 
 
-def test_the_status_row_shows_the_tee_events(rig: UiRig) -> None:
+def test_the_tee_panel_shows_the_tee_events(rig: UiRig) -> None:
     rig.start()
     assert tee_label(rig).state_text == ts.OFF_TEXT
     rig.emit(fake.tee_event("outside", hint="Move the ball 12 mm left"))
     assert tee_label(rig).state_text == ts.NO_BALL_TEXT
     assert tee_label(rig).hint_text == "Move the ball 12 mm left"
-    assert style.WARNING in tee_label(rig).styleSheet()
+    assert tee_label(rig).indicator.colour == style.WARNING
     rig.emit(fake.tee_event("moving"))
     assert tee_label(rig).state_text == ts.STILL_TEXT
     rig.emit(fake.tee_event("placed", gate="open", watch=False))
@@ -249,14 +203,14 @@ def test_the_status_row_shows_the_tee_events(rig: UiRig) -> None:
     assert tee_label(rig).state_text == ts.PLACED_TEXT
     rig.emit(armed(rig.clock.value))
     assert tee_label(rig).state_text == ts.GATE_OPEN_TEXT
-    assert style.PASS in tee_label(rig).styleSheet()
+    assert tee_label(rig).indicator.colour == style.PASS
     # The arm ends (the arm state idle) with the old "open" gate: not TEE READY.
     rig.emit(out.ArmState(rig.clock.value, False, "idle", "idle", can_arm=True))
     assert tee_label(rig).state_text == ts.PLACED_TEXT
-    assert style.PASS not in tee_label(rig).styleSheet()
+    assert tee_label(rig).indicator.colour != style.PASS
     rig.emit(fake.tee_event("dark", flash_ok=False, reason="Watch flash not seen"))
     assert tee_label(rig).state_text == ts.FLASH_FAULT_TEXT
-    assert style.FAIL in tee_label(rig).styleSheet()
+    assert tee_label(rig).indicator.colour == style.FAIL
     assert rig.proxy.tee_event is not None
 
 

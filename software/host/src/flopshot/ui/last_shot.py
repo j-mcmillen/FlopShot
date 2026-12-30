@@ -7,11 +7,13 @@ from __future__ import annotations
 from typing import Any
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QBrush, QColor, QFont
+from PySide6.QtGui import QBrush, QColor, QFont, QResizeEvent
 from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
+    QHeaderView,
     QPushButton,
+    QStyleOptionViewItem,
     QTreeWidget,
     QTreeWidgetItem,
     QWidget,
@@ -41,10 +43,15 @@ def dump_progress_text(progress: Any) -> tuple[str, int, int]:
 
 
 STATUS_ROLE = Qt.ItemDataRole.UserRole
+#: The part of the width that the name of a check can have when the reason is longer than the rest.
+NAME_PART = 0.45
 
 
 class ChecksList(QTreeWidget):
-    """The checks of the record: ok or FAIL, required checks in bold, the texts."""
+    """The checks of the record: ok or FAIL, required checks in bold, the texts. The required checks
+    that failed are first, then the other checks that failed, then the rest: a low list shows the
+    reason of a FAIL at once. A text that is too long ends with "...", and its tooltip has all of
+    it."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -54,6 +61,11 @@ class ChecksList(QTreeWidget):
         self.setMinimumWidth(320)
         # The box is low: a scroll bar at its bottom hides a check. The tooltip has a long text.
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setTextElideMode(Qt.TextElideMode.ElideRight)
+        header = self.header()
+        header.setStretchLastSection(False)  # it can be wider than the list: no "..." shows
+        header.setMinimumSectionSize(1)
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
         style.set_font(self, 12)
         self.dimmed = False
 
@@ -81,13 +93,13 @@ class ChecksList(QTreeWidget):
             item.setToolTip(1, empty_text)  # a long text (missed-shot status) is cut
             self._colour(item)
             self.addTopLevelItem(item)
-            self.resizeColumnToContents(0)
-            self.resizeColumnToContents(1)
+            self._set_columns()
             return
-        failed: list[tuple[bool, QTreeWidgetItem]] = []
-        for result in results:
-            if not isinstance(result, dict):
-                continue
+
+        def place(result: dict[str, Any]) -> int:
+            return 2 if result.get("pass") is True else 1 - bool(result.get("required"))
+
+        for result in sorted((r for r in results if isinstance(r, dict)), key=place):
             ok = result.get("pass") is True
             required = bool(result.get("required"))
             item = QTreeWidgetItem(
@@ -101,14 +113,33 @@ class ChecksList(QTreeWidget):
                     font = QFont(item.font(column))
                     font.setBold(True)
                     item.setFont(column, font)
+            item.setToolTip(1, str(result.get("name", "")))
             item.setToolTip(2, str(result.get("text") or ""))
             self.addTopLevelItem(item)
-            if not ok:
-                failed.append((required, item))
-        for column in range(2):  # the last column has the remaining width
-            self.resizeColumnToContents(column)
-        if failed:  # a failed required check is visible at once
-            self.scrollToItem(max(failed, key=lambda pair: pair[0])[1])
+        self._set_columns()
+        self.scrollToTop()  # a failed required check is visible at once
+
+    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 (Qt name)
+        super().resizeEvent(event)
+        self._set_columns()
+
+    def _set_columns(self) -> None:
+        """The three columns have the width of the list. The name and the reason get what they need;
+        without the space for the two, the name gets ``NAME_PART`` of it or more."""
+        option = QStyleOptionViewItem()
+        self.initViewItemOption(option)
+        items = [self.topLevelItem(row) for row in range(self.topLevelItemCount())]
+
+        def needs(column: int) -> int:  # ``sizeHintForColumn`` measures only the visible rows
+            indexes = (self.indexFromItem(item, column) for item in items)
+            hints = (self.itemDelegate().sizeHint(option, index).width() for index in indexes)
+            return max(hints, default=1)
+
+        status, name, reason = (needs(column) for column in range(3))
+        room = max(self.viewport().width() - status, 2)
+        name = max(min(name, max(room - reason, round(NAME_PART * room))), 1)
+        for column, width in enumerate((status, name, room - name)):
+            self.setColumnWidth(column, width)
 
     def rows(self) -> list[tuple[str, str, bool]]:
         """For tests: (status, name, bold) of each row."""

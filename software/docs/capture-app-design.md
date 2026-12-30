@@ -411,7 +411,9 @@ The core sends `TeeEvent` to the user interface when a value changes, a maximum 
 
 ### 8.1 Missed shot
 
-The user pushes the missed-shot key when the controller did not see a shot.
+The user pushes the missed-shot key when the controller did not see a shot, or when the closed ball gate blocked the trigger of the hit (section 7.3).
+
+When the closed ball gate blocked a trigger (event `TriggerBlocked`), the hit state tells "Hit heard, but no shot recorded: ..." with the reason, and it has the button "M  Record it as a missed shot" (section 10.1). The button does the same as the key M: it sends the same command and the same user activity. The data of the dump end at the push of the key and have a length of 10 s. Thus the user must push the key less than approximately 9 s after the hit: later, the record does not have the radar data of the hit. The event can be 1 s newer than the hit, thus the button shows for 8 s after the time of the event (`TriggerBlocked.t_ns`). It does not matter when the hit state starts to show the event. After that, the text of the hit state tells that the key M does not get the radar data of this hit any more.
 
 1. The core gives the next record number to the missed shot, records the time and sends `dump 10` (controller link, section 7.6).
 2. The user interface shows "Missed shot: receiving data" and the progress.
@@ -634,14 +636,15 @@ The top bar is the first row of the window (issue #554, `flopshot.ui.top_bar`). 
 | `FAULT` | Red | A fault is open (`FaultRaised`, until the user closes the fault window or the core clears the fault), or the arm state is "fault". | The text of the fault. If the firmware tells the user to disconnect the power supply, this instruction is first. |
 | `NOT CONNECTED` | Grey | No session, a session that starts or ends, a controller link that is not ready, or a camera that is disconnected. | What to examine. Without a session: the button "Start a session...". When the app does not open the link again by itself (for example a refused protocol version), the text of the core and "Push Connect to try again." While the strobe can be armed, the text about the lost link starts with "Keep away from the emitters until the end of the arm time." |
 | `SHOT #0042` | Blue | A shot started, and its record or its analysis is not complete. Also during a missed-shot transfer. | "Receiving the data..." or "Calculating the shot data...". |
-| `RESULT #0042`, `MISSED` | Blue-green with values, red without values, orange for a missed shot | The last shot is complete. This state stays for 8 s, or until a ball comes to the tee. | The ball speed, the VLA and the HLA, or "NO RESULT:" with the reason and what to do. The words "estimated" and "low confidence" show at each value that has these marks, or one time at the start when all the values have the same marks. A measured value has no word. |
+| `RESULT #0042`, `MISSED` | Blue-green with values, red without values, orange for a missed shot | The last shot is complete. This state stays for 8 s, or until a ball comes to the tee. A problem of the tee watcher comes before it. | The ball speed, the VLA and the HLA, or "NO RESULT:" with the reason and what to do. The words "estimated" and "low confidence" show at each value that has these marks, or one time at the start when all the values have the same marks. A measured value has no word. |
+| `NOT READY`, "Hit heard, but no shot recorded: ..." | Orange | The closed ball gate blocked a trigger in the last 15 s (`TriggerBlocked`, owner decision D12). The rules are below. | The reason, for example "there was no ball on the tee", and the next action, for example "Put a ball on the tee and wait for TEE READY." The button "M  Record it as a missed shot", for 8 s after the time of the event. |
 | `NOT CALIBRATED` | Amber | The strobe is not armed (and cannot be), and the camera calibration or the session calibration is missing, failed or cannot be used, or the unit moved. | What is missing. The button "Calibration...". "Push R to hit without it." only when the app can arm. When the app waits for the second camera before it uses the camera calibration, the text tells this and there is no button. |
 | `NOT READY` | Orange | A different condition is missing. | The first missing condition of the list below. |
 | `TEE NOT WATCHED` | Violet | A confirmed normal arm, but the tee watcher is off or has no tee zone. | "A trigger starts a shot. The app does not know if a ball is on the tee." The button "Setup preview...". |
 | `NO TEE IMAGE` | Violet | A confirmed normal arm that has time, and the core knows that the ball gate is open, but the tee status is "stale". A hit is recorded, but the app does not see the tee. The rules of the tee indicator below tell when this can occur. | "The ball gate is open: a trigger starts a shot." |
 | `TEE READY` | Green | A confirmed normal arm that has time, and the tee indicator shows `TEE READY` (the ball gate is open and the tee status is not "stale"). With watch frames, this is the status of the moment when the gate opened: see the rules of the tee indicator below. The core also knows the state of the gate (`TeeEvent.gate_known`). | "Hit the ball." |
 
-The conditions of `NOT READY`, in this sequence. The third and the fourth condition (a closed fault and a start failure) come before `NOT CALIBRATED`, `TEE NOT WATCHED` and `TEE READY`:
+The conditions of `NOT READY`, in this sequence. Three of them come before `NOT CALIBRATED`, `TEE NOT WATCHED` and `TEE READY`: a closed fault, a start failure and a problem of the tee watcher.
 
 | Condition | Next action |
 | --- | --- |
@@ -651,8 +654,9 @@ The conditions of `NOT READY`, in this sequence. The third and the fourth condit
 | A part of the controller did not start (`LinkStatus.failed`, section 12), and without it a hit gives no shot or no good record: `sequencer`, `strobe`, `adc`, `camera` or `radar` | The text of the core about the part, and "Disconnect the controller from its power and connect it again." While the strobe can be armed: "Push Stop (Esc) first." before it. |
 | The session calibration state is active (the ball gate is locked) | The fixture is still on the mat. Remove the fixture. |
 | A bench arm | Push Stop (Esc), then push R. |
+| A problem of the tee watcher (`TeeWatchProblem`, owner decision D13): the watch flash was not seen, or no watch frames came | The text of the core, which ends with "Push R to arm again." It stays until the core tells that the next arm of the user has an effect (`TeeEvent.flash_ok` is not false). It is not a fault: no fault window opens. When the app cannot arm, the second line gives the reason. |
 | The app cannot arm (`ArmState.can_arm` is false) | The reason of the core, and what to do. |
-| The watch flash was not seen, or no watch frames came | The reason of the core. Push R to arm again. |
+| `TeeEvent.flash_ok` is false and the app did not get the event of the problem | The reason of the core. Push R to arm again. |
 | The last arm request did not arm | The message of the core. Push R to try again. |
 | Not armed | Push R to arm the strobe. |
 | The arm time is at its end | Push R. |
@@ -664,14 +668,38 @@ Rules of the hit state (safety):
 - It never tells that the strobe is not armed. Only the arm state in the safety block tells this.
 - When the arm state is in doubt, the hit state is `NOT READY` (or a state above it), never `TEE READY`.
 - `TEE READY` never shows with a ball gate that the core does not know, or with a start failure that stops the shots. This is stricter than the tee indicator, which shows the last gate value. The `radar` alone is such a failure (owner decision of 29 December 2026): the microphone still starts a shot, but each such shot fails the required check `radar_data`. When the `mic` failed too, the text tells the two. The `mic` alone or the `dump` alone does not stop the shots. Then only the mark of the controller is red.
-- A click on the hit state does nothing. Its button only opens a window. It sends no command and no user activity: it never arms, stops or triggers.
+- A click on the hit state does nothing. Its button opens a window and sends nothing, with one exception: "M  Record it as a missed shot" does the same as the key M (the command `MissedShot` and the user activity). No button of the hit state arms, stops or triggers. The buttons do not take the keyboard focus.
 - When the user hits without a calibration, the second line gives a mark, for example "Not calibrated: no horizontal launch angle". When the session calibration was made with another camera calibration, the mark is the text of `LiveCalibrationStatus`, also while the strobe is not armed.
+- The hit state for a problem of the tee watcher does not tell that the strobe is stopped as a fact of now: the text of the core tells what the app did. The safety block tells the arm state.
 - `SHOT` stays for a maximum of 30 s without an event of the shot. A lost analysis thus does not hide the next states.
 - A result does not end at each change of the tee state: after a shot, the tee state goes to "NO TEE IMAGE" and "NO BALL" before the player can read the values.
 - The word is 46 pixels high in a window of 1366 pixels and 64 pixels in a window of 1920 pixels. A text that is too long for its space gets smaller letters, then an ellipsis. The tooltip gives all of the texts.
 - The texts have priority over the button. When all of the texts do not fit beside the button, also with the smallest letters, the button hides and the texts get its space. The menus have the same functions.
 
-**The marks of the connections.** The controller, camera A, camera B, the free disk space, the calibration, the link to OpenGolfSim and the tee indicator. The button "Connect" shows only for a device that is not connected. The menu "Connection" always has the command. While the controller reports a start failure (section 12), its mark is red and shows the names of the parts, for example "Controller START FAILURE: radar", not a green "Controller OK". This stays until the controller starts again without a failure or the link is lost. A narrow window shows the start of the text and "...". The tooltip gives all of the names, what does not operate and what to do. "Controller DISCONNECTED", "Controller NO ANSWER" and "Controller RELEASED (firmware update)" come first: without a link, the health is not known.
+**A hit while the ball gate is closed** (issue #588, owner decision D12). It is not certain that there was a hit: the radar also counts a practice swing or a person who moves. Thus the text is "Hit heard", or "Swing or hit heard" when only the radar can give the trigger (`source` "radar"). The event comes up to approximately 1 s after the trigger.
+
+| `reason` of the event | Text after "no shot recorded:" | Next action |
+| --- | --- | --- |
+| `no_ball` | "there was no ball on the tee" | "Put a ball on the tee and wait for TEE READY." |
+| `outside` | "the ball was not in the tee zone" | "Put the ball into the tee zone and wait for TEE READY." |
+| `several` | "there was more than one ball" | "Leave one ball on the tee and wait for TEE READY." |
+| `moving` | "the ball was not still for long enough" | "Put a ball on the tee and wait for TEE READY." |
+| `just_placed` | "the ball was just placed: the gate was not open yet" | "Put a ball on the tee and wait for TEE READY." |
+| `dark` | "the images of the tee were too dark" | "Examine the light and the tee zone. Wait for TEE READY." |
+| `no_frames` | "the cameras gave no new images" | "Examine the cameras. Wait for TEE READY." |
+| `no_status` | "the tee watcher had no result yet" | "Wait for TEE READY before each hit." |
+| `gate_not_known` | "the app did not know the state of the ball gate" | "Wait for TEE READY before each hit." |
+| `not_watched` | "the tee watcher did not operate" | The next action of the present state |
+| `watch_fault` | "the tee watcher had a problem" | The next action of the present state |
+
+- The state shows for 15 s after the time of the event (`t_ns`). The button shows for the first 8 s of them: the dump of the controller has only the last 10 s before the push (section 8.1). Then the second line starts with "Key M does not get the radar data of this hit any more." The state ends before that at the next `TEE READY`, `NO TEE IMAGE` or `TEE NOT WATCHED` (a hit is recorded now), at the next shot and at the next missed-shot transfer.
+- `FAULT`, `NOT CONNECTED`, `SHOT` and `RESULT` come before it. A result has its 8 s: a player who moves after a good shot must not hide the values. After them, the blocked trigger shows for the time that remains.
+- The steps that come first also stay first: an arm state in doubt, a closed fault, a start failure, the fixture, a bench arm and a problem of the tee watcher.
+- When the strobe is not armed any more, the second line gives the next action of the present state ("Push R to arm the strobe."), not the action of the table.
+- An event with the source "manual" does not show: the user pushed the button. An event with the reason `calibration` does not show. An event with the reason `after_shot` gives only a line in the message list: usually it is the sound or the movement of the shot that was recorded.
+- When the user pushed the key M before the event came, the state does not show: the missed-shot record tells the hit. A push that the core refuses, because the data of a different missed shot come, does not count.
+
+**The marks of the connections.** The controller, camera A, camera B, the free disk space, the calibration and the link to OpenGolfSim. The state of the tee is not a mark: the tee panel shows it. The button "Connect" shows only for a device that is not connected. The menu "Connection" always has the command. While the controller reports a start failure (section 12), its mark is red and shows the names of the parts, for example "Controller START FAILURE: radar", not a green "Controller OK". This stays until the controller starts again without a failure or the link is lost. A narrow window shows the start of the text and "...". The tooltip gives all of the names, what does not operate and what to do. "Controller DISCONNECTED", "Controller NO ANSWER" and "Controller RELEASED (firmware update)" come first: without a link, the health is not known.
 
 **The safety block.** The arm state with its time, a thin bar with the part of the arm time that remains, the time that remains for automatic extensions ("auto 41 min"), and the buttons Ready and Stop. Stop is the easiest control to hit: it is two times as high as Ready. The block shows in each state of the window, and Stop always operates. The arm state indicator never shows "NOT ARMED" when the strobe can be armed:
 
@@ -693,7 +721,26 @@ If the link is lost while the strobe is armed, the text ends with "(link lost)".
 
 The tooltip of the arm state gives the text of the core. When an arm request did not arm (for example the controller refused a tee watcher setting), the tooltip gives the message of the core ("Ready not sent: ...") until the next arm state or the next R.
 
-The marks also have the tee indicator (tee watcher, issues #53 and #54). It is to the left of the safety block. It shows the state text and, below it, the placement help of the tee watcher (for example "Move the ball 12 mm left"). The tooltip gives all of the text and the reason from the core.
+**The tee panel** (issue #588, `flopshot.ui.tee_panel`) shows the state of the tee watcher (issues #53 and #54). It is in the right column, to the left of the box "Capture checks". The top bar does not show this state a second time. At the right, the panel has three texts: the word of the tee indicator on a background with its colour, the placement help (for example "Move the ball 12 mm left"), and a small line with the detail that is important now (for example the reason of the core, or "The watch frames have watch flashes."). The word is 30 pixels high in a window of 1920 x 1080 pixels and 22 pixels in a window of 1366 x 768 pixels. A long word uses more lines, with smaller letters if necessary. The tooltip gives all of the texts.
+
+At the left, the panel has a drawing. It is a schematic from the numbers of the last `TeeEvent`, not a camera picture:
+
+| Part of the drawing | Data | When |
+| --- | --- | --- |
+| A cyan circle: the tee zone. With a ball, also a cross at its centre. | `TeeEvent.config`: the zone of the camera | The status is a present result of the detector. |
+| A circle with a colour and a word: "still" (green), "moves" or "outside" (yellow) | `TeeView.ball` of the camera: `x`, `y`, `r`, to the scale of the zone. A ball that is far outside shows at the border of the drawing. | The camera sees a ball. |
+| A cyan circle and a light grey circle, the two of dashes, with the word "earlier" at the ball | The same, from the status of the moment when the ball gate opened | `TEE READY`, and the view is older than 2 s. The small line starts with "Ball seen when the gate opened." |
+| An arrow from the ball to the centre | The same, with `dx_mm` and `dy_mm` | The user must move the ball: the state is "outside". Then the placement help gives a direction too. The offset is 2 mm or more, as for the placement help. A ball in the zone has no arrow, also not when it moves (`KEEP STILL`). |
+| A circle of grey dashes with a word, for example "not watched", "no zone", "no image" or "no result" | None | The tee watcher is off, there is no zone, there is no present result, or there is a problem of the tee watcher. |
+
+- The drawing shows one camera: the first camera (A before B) that sees a ball. Its name is in the title of the panel. The placement help also gives the directions of the image of camera A, thus the arrow and the words agree. When the state comes from the other camera, the small line tells it. Two drawings would be too small to read in a window of 1366 pixels.
+- The drawing never shows an old position as a present one. A status that is "stale" shows no ball. The core keeps the last status after the end of the watch frames: a view that is older than 2 s also shows no ball, with one exception.
+- The exception is an open ball gate (`TEE READY`). The controller makes no watch frames then, and the core keeps the status of the moment when the gate opened. After 2 s the panel shows the ball of that moment in its own style, which is not the style of a present ball (see the table). This applies only while the indicator shows `TEE READY`, the status is "placed", and the core knows the gate (`TeeEvent.gate_known`). The old ball goes away at once when the gate closes (the end of the hold time, a shot, Stop) and at the end of the session.
+- The small line never has the words "off" and "safe". For the reason "The tee watcher is off." of the core it tells "The app does not watch the tee." A sentence of a different reason with one of these words is only in the tooltip.
+- When the panel has no space for all of the texts, the word gets smaller (to 80 %). Then the end of the small line goes away, then the title. The lines "The app sent stop. Look at the arm state.", "The ball gate is open: a trigger starts a shot.", "The app did not arm." and "Ball seen when the gate opened." are at the start of the small line, and they stay: the word gets smaller, and at last the placement help is cut. This is true also at the minimum size of the window. A text that is cut ends with "...".
+- The panel has no button. It takes no keyboard focus and sends no command.
+
+The word comes from the function `flopshot.ui.tee_status.tee_indicator`:
 
 | Text | Colour | When |
 | --- | --- | --- |
@@ -733,10 +780,10 @@ The session row also gives the reason why the app cannot arm ("Cannot arm: ...")
 After the session name, the session row gives the mode of the session: "Capture" or "OpenGolfSim" (section 10.3). The tooltip gives the full name. In capture mode it also gives the count of the reference data, for example "reference 12 of 41": the records with reference data (values or "no reading") of all the complete records of the session. For a session that the app continues (section 10.2), this count includes the records of its earlier part.
 
     +----------------------------------------------------------------------------+
-    | (v) TEE READY          | Controller OK | Cal ok | ARMED 287 s   [R Ready]  |
-    |     Hit the ball.      | Camera A OK   | TEE    | ========---              |
-    |                        | Camera B OK   | READY  | auto 41 min              |
-    |                        | 80 GB  OGS OK |        |              [Esc Stop]  |
+    | (v) TEE READY               | Controller OK Cal ok | ARMED 287 s [R Ready] |
+    |     Hit the ball.           | Camera A OK          | ========---            |
+    |                             | Camera B OK          | auto 41 min            |
+    |                             | 80 GB         OGS OK |            [Esc Stop]  |
     +----------------------------------------------------------------------------+
     | Session: driver-tests  Capture  reference 12 of 41                         |
     |   ball images in a row 37 / 100   first-trigger complete 38 of 40          |
@@ -747,11 +794,11 @@ After the session name, the session row gives the mode of the session: "Capture"
     | Shot data: ok   OpenGolfSim: sent          | |   image   | |   image     | |
     | +------------+ +------------+ +----------+ | +-----------+ +-------------+ |
     | | BALL SPEED | | LAUNCH     | | DIRECTION| |                  [Fit images] |
-    | | 125.3  mph | | 17.8   deg | | 1.6 L deg| +-------------------------------+
-    | | measured   | | measured   | | estimated| | CAPTURE CHECKS #0042  [PASS]  |
-    | +------------+ +------------+ +----------+ | ok  frame_a                   |
-    | | CLUB SPEED | | SPIN       | | SPIN AXIS| | ok  frame_b                   |
-    | |  85.2  mph | | 7100   rpm | | -     deg| | ok  flash_count               |
+    | | 125.3  mph | | 17.8   deg | | 1.6 L deg| +---------------+---------------+
+    | | measured   | | measured   | | estimated| | TEE camera A  | CHECKS #0042  |
+    | +------------+ +------------+ +----------+ | .---. TEE     | [PASS]        |
+    | | CLUB SPEED | | SPIN       | | SPIN AXIS| |( -o- )READY   | ok  frame_a   |
+    | |  85.2  mph | | 7100   rpm | | -     deg| | '---'         | ok  frame_b   |
     | | measured   | | estimated  | | not avail| +-------------------------------+
     | +------------+ +------------+ +----------+ | Radar: Q and I, detector      |
     | | SMASH FACTOR  1.47   | CARRY  -        | | value, trigger, impact,       |
@@ -771,7 +818,7 @@ After the session name, the session row gives the mode of the session: "Capture"
     | The last message, and the list of the messages                             |
     +----------------------------------------------------------------------------+
 
-**The layout** (issue #576, `flopshot.ui.play_screen`). Below the session row the window has two columns. The left column has 58 % of the width: the header of the record, the shot data panel and the history table. The right column has the images of the cameras, the box "Capture checks" and the radar plot. The rows below the columns use the full width: the warning of the live calibration, the labels, the reference panel, the buttons and the messages. The minimum size of a part does not go with the state of the app or with the texts.
+**The layout** (issue #576, `flopshot.ui.play_screen`). Below the session row the window has two columns. The left column has 58 % of the width: the header of the record, the shot data panel and the history table. The right column has the images of the cameras, a row with the tee panel and the box "Capture checks" (each with half of the width), and the radar plot. The rows below the columns use the full width: the warning of the live calibration, the labels, the reference panel, the buttons and the messages. The minimum size of a part does not go with the state of the app or with the texts.
 
 **The sizes of the letters in the left column** come from the width of the window (from 1366 to 1920 pixels) and from the height of the column. The app takes the largest sizes with which the header, the panel and the history table fit (the table with 3 rows for the smallest sizes to 6 rows for the largest sizes). The sizes are never larger than the width of the window permits. All the texts of the column get smaller together, and a wide and low window does not have smaller numbers than a narrow window with the same height. The height that remains gives more rows. When the smallest sizes do not fit, the numbers get smaller. The table keeps 3 rows while the panel has 90 % of its height or more, then it has 2 rows. The table gives the height of the numbers and the rows of the table, measured with the fonts of a Linux computer. The other fonts of a computer can change these numbers a little.
 
@@ -786,7 +833,7 @@ After the session name, the session row gives the mode of the session: "Capture"
 
 The session row is one line in the window. The mock-up shows it in three lines because of the width of this page. For the same reason some texts of the mock-up are shorter than in the window. When the window is too narrow for all of the session row, the texts become shorter in this order: first the reason why the app cannot arm, then the mode, then the session name, then the counts (also the count of the reference data). A shorter text shows its start and "...". The tooltip gives all of the text. At a width of 1366 pixels, the counts are complete. The targets of the counts are in the tooltips (the row shows "/ 100" for the ball images in a row).
 
-In the top bar, the tee indicator has three lines at most. The arm state has two lines at most and is never cut: a long text gets smaller letters. The hit state and the safety block get their width first, then the marks. The free disk space is a mark. Its colour is green when the space is sufficient, orange when the space is low, and red when the app cannot arm because of the space. Above 999 GB the badge shows TB (1 TB = 1024 GB, as Windows Explorer) with one decimal below 100 TB, for example "11.7 TB free". Thus the number has four characters or fewer. When the window is narrow, the badge shows only the number and "...". The tooltip gives the text of the core. The other marks are the button of the calibration and the badge of the link to OpenGolfSim ("OGS OFF", "OGS ...", "OGS OK" or "OGS ERR"; [OpenGolfSim output](opengolfsim-output.md), section 11). The time for automatic extensions is only in the safety block. The window must also fit the screen when each character is 1 em wide (the test platform of CI on Windows has no fonts).
+In the top bar, the arm state has two lines at most and is never cut: a long text gets smaller letters. The hit state and the safety block get their width first, then the marks. The free disk space is a mark. Its colour is green when the space is sufficient, orange when the space is low, and red when the app cannot arm because of the space. Above 999 GB the badge shows TB (1 TB = 1024 GB, as Windows Explorer) with one decimal below 100 TB, for example "11.7 TB free". Thus the number has four characters or fewer. When the window is narrow, the badge shows only the number and "...". The tooltip gives the text of the core. The other marks are the button of the calibration and the badge of the link to OpenGolfSim ("OGS OFF", "OGS ...", "OGS OK" or "OGS ERR"; [OpenGolfSim output](opengolfsim-output.md), section 11). The time for automatic extensions is only in the safety block. The window must also fit the screen when each character is 1 em wide (the test platform of CI on Windows has no fonts).
 
 **The header of the record.** The first line gives the record number, the reports, the time, the trigger source, the club, the ball type and the player, for example "Shot #0042  14:31:05  radar trigger  Club 7i  Ball normal  Player Jordan". A missed-shot record has the title "Missed shot #0043". The second line gives these texts, when they apply:
 
@@ -828,9 +875,11 @@ When the tee watcher found the ball still on the tee after the shot, the app set
 - After the result come the reports ("FT", "FT auto", "BAD"), the send state ("no OGS" or "sent to OpenGolfSim") and "*" while the record of a label change is not written. The tooltip gives all the texts.
 - An estimated number has the sign "~" before it, and a value with a low confidence has the sign "?" after it, for example "~7100 rpm ?". An estimated number is also orange and italic, as in the panel. The header of the last column explains the signs: "Result (~ estimated, ? low confidence)". A narrow column has a shorter text, or only "Result". The tooltip of the header always explains the signs.
 - In a narrow table the column "Result" stays. The column "Time" goes away first, then the column "Club". Then the units go from the cells into the header ("Ball mph", "Spin rpm"). At the minimum width of the window, the end of a long result can be cut; the tooltip gives all of it.
+- A trigger that the closed ball gate blocked has a row too: "-" in place of the number, the time, the club, and "no record: " with the reason, for example "no record: there was no ball on the tee". It is not a record. A click on it selects nothing, it is not one of the last 10 records, and the keys do not use it. The table keeps the last 3 of these rows. Two events without time between them are one row: the noise of one hit can be in two counts. This row has the newest reason, as the hit state, and it is not longer than 3 s: a person who moves for a longer time gives more rows.
+- One hit has one row. When a missed-shot record comes, it takes the place of the row of its hit. A row can be the row of the hit when the key press is in its time window (from 1 s before the start of the event to 8 s after its end: the time limit of the radar data, section 8.1), and when the ball gate did not open between the event and the key press. After an open gate, the key press is for a different hit. If more than one row agrees, the record replaces the nearest row before the key press whose reason is not "there was no ball on the tee": a hit needs a ball, and the user who walks to the computer after the hit gives such a row. If all the rows have this reason, it is the nearest one before the key press. When the record is in the table before the event comes, the event gives no row.
 - The table does not take the keyboard focus, and it sends no command.
 
-**The box "Capture checks"** has the record number and the verdict in its title, for example "CAPTURE CHECKS #0042 PASS": PASS (green), FAIL (red) or MISSED (orange). The captions of the images and the title of the radar plot start with the record number too. While a newer shot is in work, the verdict is grey and the title has the words "previous shot": the verdict is not the verdict of the new shot. Below it is the list of the checks (section 13). The required checks are in bold. When a check failed, the list moves to the first failed required check. The tooltip gives a long text.
+**The box "Capture checks"** has the record number and the verdict in its title, for example "CAPTURE CHECKS #0042 PASS": PASS (green), FAIL (red) or MISSED (orange). The captions of the images and the title of the radar plot start with the record number too. While a newer shot is in work, the verdict is grey and the title has the words "previous shot": the verdict is not the verdict of the new shot. Below it is the list of the checks (section 13). The required checks are in bold. The required checks that failed are the first rows, then the other checks that failed, then the rest in the sequence of the record. The shot browser has the same list. A text that is too long ends with "...", and its tooltip gives all of it.
 
 **The warning of the live calibration** (issue #411, owner decisions of 24 and 25 December 2026). The live analysis can use a calibration that is not complete. This state does not block the send of the shots to OpenGolfSim (section 16.1). Then the main window shows a warning that stays. It is not only a message. The window gets the state from the event `LiveCalibrationStatus` of the core. The warning shows while the two conditions are true:
 
