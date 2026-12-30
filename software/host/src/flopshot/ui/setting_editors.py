@@ -400,6 +400,12 @@ class SettingRow(QFrame):
         self.set_info(info)
         self._show_border()
 
+    def add_line(self, label: QLabel) -> None:
+        """One more line of the setting, below its text (for example a value that the app has)."""
+        layout = self.layout()
+        assert isinstance(layout, QVBoxLayout)
+        layout.insertWidget(layout.indexOf(self.info_label), label)
+
     def set_info(self, info: str) -> None:
         parts = [part for part in (info, self.code) if part]
         self.info_label.setText(" · ".join(parts))
