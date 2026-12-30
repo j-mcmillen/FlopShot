@@ -19,7 +19,7 @@ from flopshot.teewatch.types import TeeWatchConfig, TeeZone
 @pytest.fixture(autouse=True)
 def same_distances(monkeypatch: pytest.MonkeyPatch) -> None:
     """One result of ``cv2.distanceTransform`` for the same input: OpenCV gives values that differ
-    by up to 1e-6 from run to run (capture-app-design.md, 18.2), which can change the sequence of
+    by up to 1e-6 from run to run (capture-app-design.md, 18.4), which can change the sequence of
     two discs of the same size."""
     real = cv2.distanceTransform
     kept: dict[tuple[object, ...], np.ndarray] = {}
