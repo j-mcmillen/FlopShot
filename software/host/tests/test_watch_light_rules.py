@@ -607,3 +607,31 @@ def test_latest_frame_without_a_new_picture_with_light() -> None:
     )
     assert CaptureApp.latest_frame(app, "a") is lit  # type: ignore[arg-type]
     assert CaptureApp.latest_frame(app, "a") is ring  # type: ignore[arg-type]
+
+
+def test_a_key_extends_the_light_arm_as_each_arm(tmp_path: Path) -> None:
+    """docs/safety.md 2.3, point 1: the usual rules of the arm time."""
+    t = LightRig(tmp_path, proto=9)
+    t.focus()
+    t.do(cmd.UserActivity())
+    assert t.arms() == []  # the request and a key do not arm
+    t.lit()
+    answer = reply("ready", text="User extension: the arm stays for 300 s from now.")
+    t.rig.link.replies["ready extend 300"] = answer
+    n = len(t.sent())
+    t.do(cmd.UserActivity())
+    assert t.since(n) == ["ready extend 300"]
+
+
+def test_the_block_ends_with_the_pictures_of_the_board(tmp_path: Path) -> None:
+    """The pictures of the board ended (the result shows): the user of the light ended, thus the
+    block too (docs/safety.md 2.3, point 4)."""
+    t = LightRig(tmp_path)
+    t.focus()
+    t.lit()
+    _time_limit(t)
+    assert t.reason()
+    t.core.board.focus = False
+    t.core.board.phase = "done"
+    _later(t, 0.1)
+    assert t.reason() == ""

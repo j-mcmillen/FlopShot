@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from integration_rig import session_folder, start_app, usual_switch_interval  # noqa: F401
+from integration_rig import crash, session_folder, start_app, usual_switch_interval  # noqa: F401
 from tee_fake import FakeTeeWatcher
 from test_calibration_calframes_e2e import SHUTTERS
 from test_core_arm_sim import push_ready
@@ -58,7 +58,8 @@ def test_the_preview_with_the_light_and_a_trigger(tmp_path: Path, tee_sim_setup:
         assert sim.watch_on and not sim.gate_open
         for source in ("radar", "mic"):
             assert not sim.inject_shot(source)
-        assert sim.gated_triggers == 2
+        app.command(cmd.ManualTrigger())
+        _wait(lambda: sim.gated_triggers == 3, what="the blocked manual trigger")
         events.wait(out.TriggerBlocked)
         assert not events.of(out.ShotStarted) and not events.of(out.RecordCompleted)
         app.command(cmd.SetPreview(False))
@@ -180,3 +181,23 @@ def test_no_camera_error_after_the_light(tmp_path: Path, tee_sim_setup: SimSetup
     assert not [e.text for e in events.of(out.Message) if "streams in trigger" in e.text]
     last = events.of(out.WatchLightEvent)[-1]
     assert last.state == "off" and not last.possibly_on
+
+
+def test_a_crash_of_the_app_in_a_light_arm(tmp_path: Path, tee_sim_setup: SimSetup) -> None:
+    """docs/safety.md 2.3, point 6: no 'stop'. The watch flashes go on with the closed gate until
+    the controller ends the arm time."""
+    s = tee_sim_setup
+    sim = s.server.controller
+    app, events = start_app(tmp_path, s, tee_factory=FakeTeeWatcher)
+    app.command(cmd.SetArmTime(10))
+    app.command(cmd.SetFocusStep(True))
+    app.command(cmd.SetWatchLight("calibration", True))
+    push_ready(app)
+    events.wait(out.WatchLightEvent, pred=_on)
+    armed = time.monotonic()
+    crash(app)
+    time.sleep(1.0)
+    assert sim.armed and sim.watch_on and not sim.gate_open
+    assert not sim.inject_shot("radar") and sim.gated_triggers == 1
+    _wait(lambda: not sim.armed, timeout=12.0, what="the end of the arm time")
+    assert time.monotonic() - armed > 7.0 and not sim.watch_on
