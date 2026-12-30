@@ -6,6 +6,7 @@ synthetic session through the real path. Offscreen Qt (ui_rig)."""
 from __future__ import annotations
 
 import json
+import re
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -426,8 +427,48 @@ def test_the_smash_factor_needs_two_measured_speeds() -> None:
 
 
 NO_CARRY = ("-", "m", "", "no carry from OpenGolfSim for this shot")
+#: The tile while the switch ``SHOW_OPENGOLFSIM_CARRY`` is off.
+HIDDEN_CARRY = ("-", "", "", "not available: not checked with OpenGolfSim yet")
 
 
+@pytest.fixture
+def carry_switch_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The tile CARRY after the check of one real result line (issue #435)."""
+    monkeypatch.setattr(shot_panel, "SHOW_OPENGOLFSIM_CARRY", True)
+
+
+def assert_no_carry_number(panel: ShotPanel) -> None:
+    tile = panel.small[CARRY]
+    assert panel.texts()[CARRY] == HIDDEN_CARRY
+    assert tile.toolTip().startswith("Carry: not available.") and "issue #435" in (
+        tile.toolTip().lower()
+    )
+    texts = (tile.toolTip(), tile.accessibleName(), tile.shown_mark())
+    assert not re.search(r"\d", "".join(texts).replace("#435", ""))
+
+
+def test_the_switch_of_the_carry_is_off() -> None:
+    """The owner decides it, after the check of one real result line (issue #435)."""
+    assert shot_panel.SHOW_OPENGOLFSIM_CARRY is False
+
+
+@pytest.mark.parametrize("carry", [None, 0.0, 182.88, 1000.0])
+def test_with_the_switch_off_no_carry_gives_a_number(carry: float | None) -> None:
+    panel = shown_panel()
+    wide = panel.small[SMASH].width()
+    assert panel.number is not None
+    panel.set_sends([sent(panel.number, carry)])
+    assert CARRY not in panel.texts()
+    panel.set_carry(True)
+    assert_no_carry_number(panel)
+    assert panel.small[SMASH].width() < wide
+    panel.set_dimmed(True)
+    assert_no_carry_number(panel)
+    panel.set_carry(False)
+    assert CARRY not in panel.texts() and panel.small[SMASH].width() == wide
+
+
+@pytest.mark.usefixtures("carry_switch_on")
 def test_the_carry_shows_no_number_and_only_while_the_output_is_on() -> None:
     """No result names the record of the panel."""
     panel = shown_panel()
@@ -904,6 +945,38 @@ def sent(number: int, carry_m: float | None = None) -> RecordSend:
     return RecordSend(number, RecordSendState.SENT, answer="shot echoed", carry_m=carry_m)
 
 
+def test_with_the_switch_off_the_window_shows_no_carry(rig: UiRig) -> None:
+    """The results name their records, but the play screen shows no number (issue #435)."""
+    start_live(rig)
+    panel = rig.window.shot_panel
+    for number in (1, 2):
+        shot_record(rig, number)
+        rig.emit(written(number))
+    # The newest record has a carry, then a new attempt of it is on its way, then its result comes.
+    pending = RecordSend(2, RecordSendState.PENDING, carry_m=91.44)
+    for newest in (sent(2, 91.44), pending, sent(2, 95.5)):
+        rig.emit(ogs_status(sent(1, 182.88), newest, last_result_record=2))
+        assert panel.number == 2
+        assert_no_carry_number(panel)
+    # An older record of the history has a carry too.
+    rig.window.show_record(1)
+    assert panel.number == 1
+    assert_no_carry_number(panel)
+    # The reason is complete in the tile, also in a small window.
+    for size in ((1366, 698), (1920, 1080)):
+        rig.window.resize(*size)
+        process_events()
+        assert panel.small[CARRY].shown_mark() == HIDDEN_CARRY[3]
+    # A new record that waits for its analysis.
+    shot_record(rig, 3)
+    assert panel.number == 3
+    assert_no_carry_number(panel)
+    # The output is off: no tile.
+    rig.emit(ogs_status(sent(1, 182.88), sent(2, 91.44), enabled=False))
+    assert CARRY not in panel.texts()
+
+
+@pytest.mark.usefixtures("carry_switch_on")
 def test_the_carry_shows_only_for_the_record_of_the_result(rig: UiRig) -> None:
     """Issue #577. The tile shows the number as OpenGolfSim sent it, without a conversion."""
     start_live(rig)
@@ -948,6 +1021,7 @@ def test_the_carry_shows_only_for_the_record_of_the_result(rig: UiRig) -> None:
     assert CARRY not in panel.texts()
 
 
+@pytest.mark.usefixtures("carry_switch_on")
 def test_a_new_session_forgets_the_carry(rig: UiRig) -> None:
     start_live(rig)
     shot_record(rig, 1)
@@ -961,6 +1035,7 @@ def test_a_new_session_forgets_the_carry(rig: UiRig) -> None:
     assert rig.window.shot_panel.carries == {}
 
 
+@pytest.mark.usefixtures("carry_switch_on")
 def test_the_carry_follows_the_output(rig: UiRig) -> None:
     """A result without a proved record never shows as the carry of a record."""
     start_live(rig)

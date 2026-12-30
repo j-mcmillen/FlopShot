@@ -2,7 +2,8 @@
 
 Six large tiles in two rows show the values of the live analysis: BALL SPEED, LAUNCH and DIRECTION,
 then CLUB SPEED, SPIN and SPIN AXIS. A second, lower row shows the SMASH FACTOR, which this module
-calculates, and, while the OpenGolfSim output is on, the CARRY.
+calculates, and, while the OpenGolfSim output is on, the tile CARRY. That tile shows no number until
+the carry is checked with the real program (``SHOW_OPENGOLFSIM_CARRY``).
 
 Each tile has its name and its unit above the number. Below the number it has a mark in words with
 a symbol, and at the right the uncertainty (1 sigma) and, for a speed, the value in m/s. A value
@@ -69,6 +70,17 @@ ANALYSIS_TEXT = "analysis..."
 NOT_AVAILABLE = "not available"
 SMASH_MARK = "calculated: ball speed / club speed"
 SMASH_REASON = "needs two measured speeds"
+#: The switch of the number in the tile CARRY. The owner decides it (30 December 2026: off). Before
+#: it changes to True, one real result line of OpenGolfSim must confirm the form of the result and
+#: the unit of the carry (issue #435; docs/opengolfsim-output.md, section 2.1). The owner then also
+#: decides the unit that the tile shows. While it is False, the tile never shows a number.
+SHOW_OPENGOLFSIM_CARRY = False
+#: Short, because the tile is small. ``CARRY_TIP`` (the tooltip) gives all of it.
+CARRY_REASON = "not checked with OpenGolfSim yet"
+CARRY_TIP = (
+    "The carry that OpenGolfSim sends back is not checked with the real program yet: neither the "
+    "form of the result nor the unit. Thus the app does not show it. Issue #435 has this check."
+)
 #: Neutral: the app does not know which of the reasons of ``NO_CARRY_TIP`` (the tooltip) applies.
 NO_CARRY = "no carry from OpenGolfSim for this shot"
 NO_CARRY_TIP = (
@@ -224,7 +236,11 @@ def smash_content(data: ShotData) -> TileContent:
 
 def carry_content(carry: float | None = None) -> TileContent:
     """The carry that OpenGolfSim calculated for the shown record (``RecordSend.carry_m``), as
-    OpenGolfSim sent it. None: the app has no carry that belongs to this record with certainty."""
+    OpenGolfSim sent it. None: the app has no carry that belongs to this record with certainty.
+    While ``SHOW_OPENGOLFSIM_CARRY`` is False, the content is the same for each carry: no number."""
+    if not SHOW_OPENGOLFSIM_CARRY:
+        mark = not_available(CARRY_REASON)
+        return TileContent("CARRY", mark=mark, tip=f"Carry: {NOT_AVAILABLE}. {CARRY_TIP}")
     if carry is None:
         return TileContent("CARRY", CARRY_UNIT, mark=NO_CARRY, tip=NO_CARRY_TIP)
     tip = (

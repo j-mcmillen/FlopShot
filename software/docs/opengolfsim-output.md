@@ -59,7 +59,7 @@ The [Developer API page](https://help.opengolfsim.com/desktop/apis/) (read again
   "sessionId":22}}
 ```
 
-- **The help pages tell that the unit is the metre.** The page tells: "at the time of writing result data will always be stored/sent in meters". This is a statement of the help pages, not a checked fact. The event itself has no unit. Thus the app shows the number as OpenGolfSim sent it, without a conversion.
+- **The help pages tell that the unit is the metre.** The page tells: "at the time of writing result data will always be stored/sent in meters". This is a statement of the help pages, not a checked fact. The event itself has no unit. Thus the app keeps the number as OpenGolfSim sent it, without a conversion, and the play screen does not show it yet (see the end of this section).
 - **There is no identifier of the shot.** A `shot` message has no field for an identifier, and the page gives no meaning for `sessionId`. The app does not use it.
 - **The sequence proves nothing.** The app waits for the echo of a shot, not for its result. Thus a second shot can go before the first result comes. OpenGolfSim also gives a result for a shot that the app did not send, for example with its mouse control or from another program.
 - **The time proves nothing**, for the same reasons.
@@ -92,8 +92,10 @@ A shot that was made in OpenGolfSim, or a shot of an earlier session, can thus t
 
 **Not examined with the real program** (issue #435):
 
-- If the real event has `data.shot`, and if its values are exactly the sent values. The live test of 9 December 2026 wrote down only the names of the distances, with `apex` where the help page has `height`. Thus the real event can be different from the help page. If the values are not there or are not exact, each result has no record, and the app shows no carry.
+- If the real event has `data.shot`, and if its values are exactly the sent values. The live test of 9 December 2026 wrote down only the names of the distances, with `apex` where the help page has `height`. Thus the real event can be different from the help page. If the values are not there or are not exact, each result has no record, and no record gets a carry.
 - If the distances are really in metres. To check it, compare one `carry` of a result with the screen of the program (the same shot, and the unit that the screen shows).
+
+**The play screen does not show the carry before this check** (owner decision of 30 December 2026). The tile CARRY shows "not available: not checked with OpenGolfSim yet" while the output is on. When one real result line confirms the two points above, the tile can be switched on: set `SHOW_OPENGOLFSIM_CARRY` in `flopshot.ui.shot_panel` to `True` and change its tests. Which unit the tile then shows (metres or yards) is a decision of the owner. With the switch on, the present code shows the number as sent, with the mark "m, from OpenGolfSim".
 
 If `data.shot` is not usable, the app needs one thing from OpenGolfSim: a field of the `shot` message that comes back in its `result`.
 
