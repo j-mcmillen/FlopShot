@@ -63,6 +63,7 @@ from flopshot.cameras.interface import (
     RawFrame,
 )
 from flopshot.cameras.ring import FrameRing, RingLimits
+from flopshot.cameras.rotation import check_rotation
 
 log = logging.getLogger(__name__)
 
@@ -86,7 +87,14 @@ TRIGGER_STREAM_FPS = 5.0
 SINK_LOG_INTERVAL_S = 1.0
 
 EventKind = Literal[
-    "connected", "disconnected", "open_failed", "mode", "controls", "error", "stopped"
+    "connected",
+    "disconnected",
+    "open_failed",
+    "mode",
+    "controls",
+    "rotation",
+    "error",
+    "stopped",
 ]
 
 
@@ -137,6 +145,13 @@ class _SetControls:
 
 
 @dataclass(frozen=True)
+class _SetRotation:
+    rotation: int
+    request: int
+    refusal: Callable[[], str]
+
+
+@dataclass(frozen=True)
 class _Reconnect:
     """Open the camera at the next loop, not after the reconnect time (milestone 4)."""
 
@@ -162,7 +177,9 @@ class CameraService:
         self.ring = FrameRing(self.config.ring)
         self._sink = sink
         self._clock = clock
-        self._commands: queue.Queue[_SetMode | _SetControls | _Reconnect] = queue.Queue()
+        self._commands: queue.Queue[_SetMode | _SetControls | _SetRotation | _Reconnect] = (
+            queue.Queue()
+        )
         self._stop = threading.Event()
         self._thread = threading.Thread(
             target=self._run, name=f"flopshot-camera-{camera}", daemon=True
@@ -217,6 +234,16 @@ class CameraService:
 
     def set_controls(self, controls: Mapping[str, float]) -> None:
         self._commands.put(_SetControls(dict(controls)))
+
+    def set_rotation(
+        self, rotation: int, request: int = 0, refusal: Callable[[], str] = lambda: ""
+    ) -> None:
+        """Turn the frames by ``rotation`` degrees (0 or 180) from the next frame on. The camera
+        does not close. A camera that is not open keeps the value for its next open. Does not
+        wait: one ``rotation`` event follows, with ``rotation``, ``request`` and ``reason``
+        (empty: done). ``refusal``: asked in the camera thread directly before the change; a text
+        is the reason why the rotation must not change."""
+        self._commands.put(_SetRotation(check_rotation(rotation), request, refusal))
 
     def set_trigger_rate(self, hz: float) -> None:
         """The controller triggers the camera up to ``hz`` times each second without a shot
@@ -494,6 +521,8 @@ class CameraService:
                 return
             if isinstance(command, _SetMode):
                 self._change_mode(command.mode)
+            elif isinstance(command, _SetRotation):
+                self._change_rotation(command)
             elif isinstance(command, _Reconnect):
                 self._next_open_ns = 0
                 self._open_failure = None  # report the result of this try again
@@ -507,6 +536,36 @@ class CameraService:
                 # Keep only controls that the layer took (an unknown name must not stop
                 # the next open). A lost camera keeps them: the next open sets them.
                 self._controls.update(command.controls)
+
+    def _change_rotation(self, command: _SetRotation) -> None:
+        """Between two frames: the frames of the old rotation leave the ring, and the settings
+        have the new rotation before the next frame goes out."""
+        name = f"Camera {self.camera.upper()}"
+        try:
+            reason = command.refusal()
+            if not reason:
+                self.layer.set_rotation(command.rotation)
+        except Exception as exc:
+            log.warning("camera %s: rotation not set: %s", self.camera, exc)
+            reason = f"{type(exc).__name__}: {exc}"
+        if not reason:
+            for frame in self.ring.remove_all():
+                self._send(FrameExpired(frame))
+            if self.layer.is_open:
+                self._refresh_settings()
+                self._need_settings = True  # the turn of a JPEG frame changes its encoding
+            with self._lock:
+                if self._settings:  # also a camera that is not open now
+                    self._settings = {**self._settings, "rotation": command.rotation}
+        self._emit(
+            "rotation",
+            f"{name}: rotation {command.rotation} set."
+            if not reason
+            else f"{name}: rotation {command.rotation} not set. {reason}",
+            rotation=command.rotation,
+            request=command.request,
+            reason=reason,
+        )
 
     def _change_mode(self, mode: CameraMode) -> None:
         with self._lock:

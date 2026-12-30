@@ -27,6 +27,7 @@ from live_calibration_rig import (
     Played,
     Shot,
     StoreCamera,
+    Turn,
     camera_result,
     changed_camera_result,
     comparable,
@@ -419,3 +420,31 @@ def test_live_finds_the_movement_at_the_first_shot_after_it(moved: Played, tmp_p
     _assert_equal(moved, replay(moved, tmp_path / "real", "real"), [1, 2])
     assert "unit_moved" not in flags(moved.live[1])
     assert "unit_moved" in flags(moved.live[2])
+
+
+# ---------------------------------------------------------------- the rotation in the session
+
+
+def test_a_rotation_in_the_session_selects_the_calibration_of_each_record(
+    source: Path, make_root: MakeRoot
+) -> None:
+    """Issue #556: a calibration of the other rotation is not used, also not the session
+    calibration of this session. After the turn back it is used again."""
+    data_root = make_root("rotation")
+    make_store(data_root, camera_result(source))
+    steps = [Calibrate(), Shot(), Turn("a", 180), Shot(), Turn("a", 0)]  # the source has 2 shots
+    played = play(source, data_root, steps, calibration=LIVE)
+    session_calibration = played.session_calibrations[0]
+    assert played.live[1]["session_calibration_id"] == session_calibration
+    assert played.live[1]["calibration_id"] is not None
+    turned = played.live[2]
+    assert turned["session_calibration_id"] is None
+    _assert_mode(played, 2, "nominal", "camera_calibration_mismatch")
+    # The user interface knows it before each shot, not only after it.
+    assert played.modes[-3:] == ["full", "nominal", "full"]
+    # No direction from the calibration of the other rotation: OpenGolfSim does not get one.
+    assert turned["shot"]["hla_deg"]["status"] != "measured"
+    states = played.events.of(out.CalibrationStatusEvent)
+    assert any("rotation" in e.camera_problem for e in states) and not states[-1].camera_problem
+    records = [rig.record_rotation(played.folder, n) for n in (1, 2)]
+    assert records == [{"a": 0, "b": 0}, {"a": 180, "b": 0}]

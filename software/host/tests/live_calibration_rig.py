@@ -195,7 +195,15 @@ class StoreCamera:
     solves_again: bool = False
 
 
-Step = Shot | Calibrate | StoreCamera
+@dataclass(frozen=True)
+class Turn:
+    """``SetCameraRotation`` during the session (issue #556), with the strobe not armed."""
+
+    camera: str
+    rotation: int
+
+
+Step = Shot | Calibrate | StoreCamera | Turn
 
 
 @dataclass
@@ -321,6 +329,16 @@ def _do(step: Step, source: Path, app: CaptureApp, sim: Any, played: Played) -> 
         app.command(cmd.ManualTrigger())
         events.wait(out.AnalysisWritten, n, timeout=WAIT_S)
         sim.server.controller.test_ready()
+    elif isinstance(step, Turn):
+        app.command(cmd.StopController())
+        n = len(events.of(out.CameraRotationChanged))
+        deadline = time.monotonic() + WAIT_S
+        while not (answers := events.of(out.CameraRotationChanged)[n:]) or not answers[-1].ok:
+            assert time.monotonic() < deadline, answers
+            app.command(cmd.SetCameraRotation(step.camera, step.rotation))  # type: ignore[arg-type]
+            time.sleep(0.3)
+        assert app.writer is not None and app.writer.wait_idle(WAIT_S)  # session.json
+        sim.server.controller.test_ready()
     elif isinstance(step, StoreCamera):
         save_camera_calibration(step.result, calibration_root_for(app.params.data_root))
         app.command(cmd.ReloadCameraCalibration())
@@ -408,3 +426,10 @@ def comparable(obj: Mapping[str, Any]) -> dict[str, Any]:
 
 def flags(obj: Mapping[str, Any]) -> set[str]:
     return {f["name"] for f in obj["quality"]["flags"]}
+
+
+def record_rotation(folder: Path, number: int) -> dict[str, int]:
+    """The rotation of each camera in the settings of the record."""
+    (path,) = folder.glob(f"records/{number:04d}_*/shot.json")
+    cameras = json.loads(path.read_text(encoding="utf-8"))["settings"]["cameras"]
+    return {c: s["rotation"] for c, s in cameras.items()}

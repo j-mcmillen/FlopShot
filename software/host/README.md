@@ -289,6 +289,8 @@ The tab "Labels" is the labelling view (task V9-T2): mark the ball images and th
 
 If the firmware reports a fault of the strobe, a red window opens over the main window. It shows the text of the firmware. If the text tells you to disconnect the power supply, the window shows this instruction first, and the title says that the emitters can still be on. Do it immediately. The app does not arm the strobe until you close the window. Esc, Space and Enter do not close this window: click its button. Do the steps of the fault text before you arm again. If the text tells you to restart the controller, restart it first.
 
+"Watch flash not seen" and "No watch frames" are not faults of the strobe. The tee watcher does not see the watch flashes, or a camera gives no images. The app stops the strobe and shows an error message, but no window opens. Examine the cameras, the zones and the strobe, then push R to arm again.
+
 ### Continue a session after a crash
 
 If the app stopped before the end of a session, the start-session window shows the session in "Sessions with no end". There is no such offer when the app runs with `--sim` or `--play`.

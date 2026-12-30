@@ -7,6 +7,7 @@ the file ``%APPDATA%\\FlopShot\\capture.ini``).
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -16,11 +17,36 @@ from flopshot.storage.reference import ReferenceSettings
 from flopshot.ui.keys import BALL_TYPES, DEFAULT_CLUBS
 from flopshot.ui.reference_settings import settings_from_text, settings_to_text
 
+log = logging.getLogger(__name__)
+
+#: The key of the arm time (s) that the user set last (issue #555).
+ARM_TIME_KEY = "arm_time_s"
+
 
 def settings_store() -> QSettings:
     """The preference store of the capture app. flopshot-record reads the camera rotation
     from it too (runner/cli.py)."""
     return QSettings(QSettings.Format.IniFormat, QSettings.Scope.UserScope, "FlopShot", "capture")
+
+
+def load_arm_time(store: Any) -> int | None:
+    """The kept arm time (s), or None. The core examines the range (``SessionParams``)."""
+    value = None if store is None else store.value(ARM_TIME_KEY)
+    if value is None or not str(value).strip():
+        return None
+    try:
+        return int(str(value))
+    except ValueError:
+        log.warning("the kept arm time %r is damaged: ignored", value)
+        return None
+
+
+def save_arm_time(store: Any, seconds: int) -> None:
+    """Keep the arm time that the user set for the next sessions."""
+    if store is None:
+        return
+    store.setValue(ARM_TIME_KEY, int(seconds))
+    store.sync()
 
 
 def split_list(text: str) -> list[str]:

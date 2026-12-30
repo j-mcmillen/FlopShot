@@ -16,7 +16,9 @@ is the same as rotate_converted of the frame without rotation. The layer uses ro
 only for a JPEG frame.
 
 The capture app keeps the setting of each camera in its preference store (QSettings, key
-`cameras/<camera>/rotation`). It applies when the cameras open, at the start of a session.
+`cameras/<camera>/rotation`). It applies when the cameras open, at the start of a session. The
+command `SetCameraRotation` of the core changes the rotation during a session
+(core/rotation.py); it does not change the preference store.
 """
 
 from __future__ import annotations

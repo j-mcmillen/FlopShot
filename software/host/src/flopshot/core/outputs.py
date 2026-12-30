@@ -10,6 +10,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from flopshot.cameras.interface import CameraId
 from flopshot.output.integration import OpenGolfSimShotOutcome
 from flopshot.output.sendstate import LinkState, RecordSend
 from flopshot.storage.model import Labels, MissedRecord, ShotRecord
@@ -131,6 +132,31 @@ class FaultCleared:
     t_ns: int
 
 
+#: The cause of a ``TeeWatchProblem``: "flash_not_seen" (no strobe light in the watch frames),
+#: "no_frames" (the controller makes watch frames, but a camera gives none), "too_slow" (the
+#: detector is too slow to look at the watch frames).
+TeeProblemKind = Literal["flash_not_seen", "no_frames", "too_slow"]
+
+
+@dataclass(frozen=True, slots=True)
+class TeeWatchProblem:
+    """The health check of the tee watcher failed, and the app sent ``stop`` (issue #560). Once
+    for each problem of a watch run. It is not a fault of the strobe: no fault window and no
+    ``AcknowledgeFault``. The next ``Ready`` of the user arms again.
+
+    ``ArmState`` tells if the controller confirmed the stop ("stopped", then "idle").
+    ``TeeEvent.flash_ok`` is False and its ``reason`` tells the problem until that ``Ready``
+    has an effect (see ``TeeEvent``). A bench arm also arms, but it does not end them.
+    ``text``: the cause and what to do, for the user (also an error ``Message``).
+    ``camera``: the camera that gives no frames ("no_frames"), else None: no one camera.
+    """
+
+    t_ns: int
+    kind: TeeProblemKind
+    text: str
+    camera: CameraId | None = None
+
+
 @dataclass(frozen=True, slots=True)
 class AppSetting:
     """A controller setting that the app sets for the session: its value, and why."""
@@ -244,6 +270,23 @@ class CameraStatus:
     connected: bool
     mode: str | None
     text: str
+
+
+@dataclass(frozen=True, slots=True)
+class CameraRotationChanged:
+    """The answer to ``SetCameraRotation``, one for each command (issue #556).
+
+    ``ok`` True: the camera turns its frames by ``rotation`` degrees from now on, or from its next
+    connection on. The frames of before are gone. Also when the camera had this rotation before.
+    ``ok`` False: nothing changed, and ``reason`` tells why, in words for the user (empty with
+    ``ok`` True). ``rotation``: the value of the command (-1 for a value that is not a number).
+    """
+
+    t_ns: int
+    camera: str
+    rotation: int
+    ok: bool
+    reason: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -438,8 +481,10 @@ class TeeEvent:
     ``gate``: the ball gate of the controller (None: no gate, for example bench arm, gate off).
     ``watch``: the controller makes watch frames now (trigger mode).
     ``lit``: the watch frames have watch flashes.
-    ``flash_ok``: False when the core saw no strobe light in the lit watch frames (fault), None
-    when not judged.
+    ``flash_ok``: False after a problem of the health check (``TeeWatchProblem``; ``reason``
+    tells it), None when not judged. The False ends when the core has the result of the tee
+    watcher settings of the next ``Ready`` (also when the controller then refuses the arm), or
+    when the controller confirms the extension of that ``Ready``. A bench arm does not end it.
     """
 
     t_ns: int
@@ -459,6 +504,80 @@ class TeeEvent:
     #: answer, or the link was lost in this arm and no new gate value came from the controller.
     #: Only the device status for OpenGolfSim uses it (issue #425).
     gate_known: bool = True
+    #: True when the settings (``config``) are the kept settings of an earlier session, applied
+    #: at the start, and no ``SetTeeWatch`` of this session replaced them (issue #555). Nobody
+    #: examined the zones in this session.
+    kept: bool = False
+    #: The settings as the user saved them, or the kept settings: ``config`` and the zones that
+    #: the core does not use now (issue #555). The camera of a kept zone did not connect in this
+    #: session, or the rotation or the image size does not agree, or the zone waits for the end of
+    #: the arm. An edit starts from these settings, thus it does not lose a zone.
+    saved_config: TeeWatchConfig | None = None
+
+
+#: The source of a trigger (``TriggerBlocked.source``).
+TriggerSource = Literal["radar", "mic", "manual"]
+
+#: Why the ball gate was closed when it blocked a trigger (``TriggerBlocked.reason``):
+#:
+#: - ``calibration``: a session calibration or a camera calibration holds the gate closed. The
+#:   triggers can come from its flashes or from a person at the unit.
+#: - ``after_shot``: the check after the last shot was not complete.
+#: - ``watch_fault``: the health check of the tee watcher failed (``TeeEvent.flash_ok`` False).
+#: - ``gate_not_known``: the app did not know the gate (no answer, or the link was lost).
+#: - ``not_watched``: the tee watcher did not operate for this arm, or its detector was off.
+#: - ``no_status``: the tee watcher had no result of the running watch frames yet (they just
+#:   started, or the result of the arm command is not here yet).
+#: - ``no_frames``: the last result was old (the detector state "stale"): the frames stopped.
+#: - ``dark``, ``no_ball``, ``outside``, ``several``: the states of the detector (``TeeState``).
+#: - ``moving``: the ball moved, or it was not still for ``still_s`` yet.
+#: - ``just_placed``: the ball was in the zone and still, but the gate was not open yet.
+BlockReason = Literal[
+    "calibration",
+    "after_shot",
+    "watch_fault",
+    "gate_not_known",
+    "not_watched",
+    "no_status",
+    "no_frames",
+    "dark",
+    "no_ball",
+    "outside",
+    "several",
+    "moving",
+    "just_placed",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class TriggerBlocked:
+    """The controller blocked one or more triggers because the ball gate was closed (issue
+    #559; ``core/blocked.py`` tells the rules). It is not certain that there was a hit: the
+    radar also counts a practice swing or a person who moves, and the microphone other sounds.
+
+    ``since_ns``, ``t_ns``: the triggers came between these two app times (normally 1 s). The
+    controller does not tell the exact time without a dump. On a slow link (for example during a
+    dump), the triggers can be some seconds before ``since_ns``.
+    ``count``: the number of the triggers. The radar detector counts at most 4 each second.
+    ``source``: "manual": the manual trigger of the app, not a hit. "radar" or "mic": only if the
+    settings of the controller had the other detector off. None: radar or microphone; the
+    controller does not tell it.
+    ``reason``: why the gate was closed in that time. ``text``: the same in words.
+    ``status``: the newest detector status of the state that ``reason`` tells, or None if there
+    was no result yet.
+    ``arm_state``: ``ArmState.state`` of that time (normally "armed").
+    ``reasons``: all the reasons of that time, the oldest first (the state can change).
+    """
+
+    t_ns: int
+    since_ns: int
+    count: int
+    source: TriggerSource | None
+    reason: BlockReason
+    text: str
+    status: TeeStatus | None
+    arm_state: str
+    reasons: tuple[BlockReason, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -662,6 +781,7 @@ CoreEvent = (
     | ControllerReleased
     | ArmState
     | CameraStatus
+    | CameraRotationChanged
     | ShotStarted
     | RecordCompleted
     | RecordWritten
@@ -676,10 +796,12 @@ CoreEvent = (
     | SessionEnded
     | FaultRaised
     | FaultCleared
+    | TeeWatchProblem
     | ControllerSettings
     | SettingsApplied
     | SessionCountsEvent
     | TeeEvent
+    | TriggerBlocked
     | OpenGolfSimStatus
     | CalibrationStatusEvent
     | BoardCaptureEvent

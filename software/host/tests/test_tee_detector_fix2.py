@@ -12,11 +12,10 @@ from pathlib import Path
 import cv2
 import numpy as np
 import pytest
-from core_rig import Rig, S, reply
+from core_rig import Rig, S, reply, tee_problems
 from test_tee_core import DELAY_S, PERIOD_US, TeeRig
 
 from flopshot.core import commands as cmd
-from flopshot.core import outputs as out
 from flopshot.link.protocol import dumps_record
 from flopshot.teewatch import TeeWatchConfig, TeeWatcher, TeeZone
 
@@ -91,7 +90,7 @@ def test_a_working_strobe_on_an_empty_tee_is_not_stopped(
         8.0,
         lambda i, lit, tt: _scene(i, lit, tt, room=room, depth=depth, f=f, ball=False, strobe=True),
     )
-    assert not t.rig.of(out.FaultRaised)
+    assert not tee_problems(t.rig)
     assert "stop" not in t.sent()[3:]
 
 
@@ -105,7 +104,8 @@ def test_a_dead_strobe_is_still_stopped(
         8.0,
         lambda i, lit, tt: _scene(i, lit, tt, room=room, depth=depth, f=f, ball=True, strobe=False),
     )
-    assert t.rig.of(out.FaultRaised) and "ball present" not in t.sent()
+    assert tee_problems(t.rig) and "ball present" not in t.sent()
+    assert t.sent().count("stop") == 2  # the session start, and the problem
 
 
 # ---------------------------------------------------------------- N1: the takeaway, stream
