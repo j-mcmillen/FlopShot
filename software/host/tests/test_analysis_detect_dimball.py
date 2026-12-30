@@ -15,7 +15,7 @@ import cv2
 import numpy as np
 import pytest
 
-from flopshot.analysis.detect import ClassicDetector, DetectContext, classic, dimball
+from flopshot.analysis.detect import ClassicDetector, DetectContext, classic, dimball, dimfit
 from flopshot.analysis.types import ClubObservation, FrameDetections
 
 SHAPE = (800, 1280)
@@ -197,7 +197,7 @@ def test_the_result_is_the_same_each_time() -> None:
 
 
 def test_the_renderer_does_not_use_the_constants_of_the_finder() -> None:
-    assert abs(BLACK - dimball.BLACK_DN) >= 0.5 and abs(POWER - dimball.LIGHT_POWER) >= 0.1
+    assert abs(BLACK - dimfit.BLACK_DN) >= 0.5 and abs(POWER - dimfit.LIGHT_POWER) >= 0.1
 
 
 GOOD = dimball.DimBall(

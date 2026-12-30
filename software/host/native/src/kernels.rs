@@ -16,7 +16,7 @@ const NEWTON_LIMIT: f64 = 1e-15;
 
 /// `numpy.maximum(v, limit)`: a NaN stays a NaN (`f64::max` drops it).
 #[inline(always)]
-fn at_least(v: f64, limit: f64) -> f64 {
+pub fn at_least(v: f64, limit: f64) -> f64 {
     if v < limit {
         limit
     } else {
@@ -26,7 +26,7 @@ fn at_least(v: f64, limit: f64) -> f64 {
 
 /// `numpy.minimum(v, limit)`: a NaN stays a NaN.
 #[inline(always)]
-fn at_most(v: f64, limit: f64) -> f64 {
+pub fn at_most(v: f64, limit: f64) -> f64 {
     if v > limit {
         limit
     } else {

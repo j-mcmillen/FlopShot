@@ -624,6 +624,9 @@ NOT_OF_THE_REFERENCE = {
     "Triple",  # a type
     "CameraModel",
     "_of_kernel",  # only for the library
+    "_by_kernel",
+    "FitPixels",  # the arguments of the fit
+    "SpherePart",  # only a set of arrays
 }
 
 

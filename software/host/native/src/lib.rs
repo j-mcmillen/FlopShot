@@ -11,6 +11,7 @@
 //! **Increase `ABI` with each change of a function, of an argument or of a result.** Python uses
 //! NumPy when the number is not the number that it knows.
 
+mod dimfit;
 mod kernels;
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -18,7 +19,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use kernels::{Rays, Sphere, Work, DERIVATIVES, SPHERE_VALUES, WORK_ARRAYS};
 
 /// The version of this interface: `ABI` of `flopshot/native.py`.
-pub const ABI: u32 = 2;
+pub const ABI: u32 = 3;
 /// The hashes of the sources of this library and of the NumPy code with the same results
 /// (`built_text` of `flopshot/native_sources.py`). `build_library.py` gives them to the compiler.
 /// It is empty after a `cargo build` without that script: Python then does not use the library in
@@ -296,6 +297,79 @@ pub unsafe extern "C" fn flopshot_shade_derivatives(
                 kernels::shade_derivatives(&sphere, rays, weight, owner, &work, lit, cover, out);
             },
         );
+        Some(0)
+    })
+}
+
+/// `dimfit.minimise` for `n` pixels and `balls` ball images. `p`: their parameters at the start,
+/// and then the result. `res` gets the residuals and `matrix` the normal matrix.
+///
+/// # Safety
+/// `settings` has `dimfit::SETTINGS` elements, `table` has `n_table`, the six arrays of the pixels,
+/// `usable` and `res` have `n`, `p` has 6 x `balls`, `matrix` has (6 x `balls`)^2. Each output is
+/// an array of its own.
+#[no_mangle]
+pub unsafe extern "C" fn flopshot_dim_minimise(
+    code: u32,
+    settings: *const f64,
+    table: *const f64,
+    n_table: usize,
+    iterations: u32,
+    trials: u32,
+    moves: u32,
+    n: usize,
+    rays_x: *const f64,
+    rays_y: *const f64,
+    rays_z: *const f64,
+    grey: *const f64,
+    background: *const f64,
+    hidden: *const f64,
+    usable: *const u8,
+    balls: usize,
+    p: *mut f64,
+    res: *mut f64,
+    matrix: *mut f64,
+) -> i64 {
+    guarded(|| {
+        let size = balls.checked_mul(dimfit::PARAMETERS)?;
+        let (settings, table, arrays, usable, p, res, matrix) = unsafe {
+            (
+                view(settings, dimfit::SETTINGS)?,
+                view(table, n_table)?,
+                [
+                    view(rays_x, n)?,
+                    view(rays_y, n)?,
+                    view(rays_z, n)?,
+                    view(grey, n)?,
+                    view(background, n)?,
+                    view(hidden, n)?,
+                ],
+                view(usable, n)?,
+                view_mut(p, size)?,
+                view_mut(res, n)?,
+                view_mut(matrix, size.checked_mul(size)?)?,
+            )
+        };
+        let settings = dimfit::Settings::of(
+            settings.try_into().ok()?,
+            table.try_into().ok()?,
+            iterations,
+            trials,
+            moves != 0,
+        );
+        let pixels = dimfit::Pixels::of(arrays, usable)?;
+        let mut rows: Vec<[f64; dimfit::PARAMETERS]> = p
+            .chunks_exact(dimfit::PARAMETERS)
+            .map(|q| std::array::from_fn(|k| q[k]))
+            .collect();
+        dispatch(
+            code,
+            #[inline(always)]
+            || dimfit::minimise(&settings, &pixels, &mut rows, res, matrix),
+        );
+        for (to, from) in p.chunks_exact_mut(dimfit::PARAMETERS).zip(&rows) {
+            to.copy_from_slice(from);
+        }
         Some(0)
     })
 }

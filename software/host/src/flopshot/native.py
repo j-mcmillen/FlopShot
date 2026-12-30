@@ -51,7 +51,7 @@ log = logging.getLogger(__name__)
 #: ``0``: use NumPy.
 VARIABLE = "FLOPSHOT_NATIVE"
 #: The interface that this module knows: ``ABI`` of ``native/src/lib.rs``.
-ABI = 2
+ABI = 3
 #: The name of the library in the folder of the package. ``hatch_build.py`` and
 #: ``native/build_library.py`` have the same names. Not ``.so`` on Linux: Python looks at a file
 #: with that end in a package as a module that it can import.
@@ -88,6 +88,10 @@ _FUNCTIONS = {
     "flopshot_shade_derivatives": [
         *(_CODE, _PTR, _SIZE, *[_PTR] * 6),
         *(_SIZE, _PTR, _PTR, _SIZE, _PTR),
+    ],
+    "flopshot_dim_minimise": [
+        *(_CODE, _PTR, _PTR, _SIZE, _CODE, _CODE, _CODE),
+        *(_SIZE, *[_PTR] * 7, _SIZE, _PTR, _PTR, _PTR),
     ],
 }
 
@@ -341,3 +345,41 @@ def shade_pixels(
         return out
 
     return pixels, derivatives
+
+
+def dim_minimise(
+    settings: np.ndarray,
+    table: np.ndarray,
+    iterations: int,
+    trials: int,
+    move: bool,
+    pixels: tuple[np.ndarray, ...],
+    use: np.ndarray,
+    p: np.ndarray,
+    code: int = BEST_CODE,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
+    """The result of ``dimfit.minimise``, or None: use NumPy. ``pixels``: the unit rays (3), the
+    grey level, the background and its hidden part."""
+    library = status().library
+    if library is None:
+        return None
+    n = use.size
+    if (
+        len(pixels) != 6
+        or not all(_usable(a, np.float64, n) for a in pixels)
+        or not _usable(use, np.bool_, n)
+        or p.dtype != np.float64
+    ):
+        return None
+    out = np.array(p, dtype=np.float64, order="C")
+    residuals = np.empty(n, dtype=np.float64)
+    matrix = np.empty((out.size, out.size), dtype=np.float64)
+    _examine(
+        library.flopshot_dim_minimise(
+            *(code, settings.ctypes.data, table.ctypes.data, table.size),
+            *(iterations, trials, int(move), n, *(a.ctypes.data for a in pixels)),
+            *(use.ctypes.data, len(out), out.ctypes.data),
+            *(residuals.ctypes.data, matrix.ctypes.data),
+        )
+    )
+    return out, residuals, matrix
