@@ -12,6 +12,9 @@ Which code runs (``status``, and ``flopshot --env`` shows it):
 - NumPy, if the folder of the package has no library (the wheel ``py3-none-any``, or a checkout
   where nobody built it), if it does not load, or if its interface has a different version
   (``ABI``);
+- NumPy, in a checkout, if the library is not from the Rust sources of the checkout
+  (``native_sources``): it can give old results. An installed wheel has no sources and no such
+  check: its build makes the library from the sources of the same package;
 - else the library. It uses AVX2 if the processor has it; the results are the same without it.
 
 The first call loads the library and writes one line in the log. README, section "The compiled
@@ -36,12 +39,14 @@ from pathlib import Path
 
 import numpy as np
 
+from flopshot import native_sources
+
 log = logging.getLogger(__name__)
 
 #: ``0``: use NumPy.
 VARIABLE = "FLOPSHOT_NATIVE"
 #: The interface that this module knows: ``ABI`` of ``native/src/lib.rs``.
-ABI = 1
+ABI = 2
 #: The name of the library in the folder of the package. ``hatch_build.py`` and
 #: ``native/build_library.py`` have the same names. Not ``.so`` on Linux: Python looks at a file
 #: with that end in a package as a module that it can import.
@@ -59,6 +64,9 @@ WORK_ARRAYS = 5
 DERIVATIVES = 6
 #: The indices of the lit samples have 32 bits.
 _SAMPLES_MAX = 2**32 - 1
+
+#: The command that builds the library, for the text of ``status``.
+BUILD_COMMAND = "uv run python native/build_library.py"
 
 _SIZE = ctypes.c_size_t
 _CODE = ctypes.c_uint32
@@ -108,8 +116,19 @@ def _open(path: Path) -> ctypes.CDLL:
     return library
 
 
-def load(path: Path | None = None) -> Status:
-    """Look for the library and load it. Use ``status`` for the state of the process."""
+def _hash_in(library: ctypes.CDLL) -> str:
+    """The hash of the sources from which the library was built. Empty: it does not know it."""
+    function = library.flopshot_native_sources
+    function.argtypes, function.restype = [_PTR, _SIZE], ctypes.c_int64
+    text = ctypes.create_string_buffer(256)
+    length = _examine(function(ctypes.addressof(text), len(text)))
+    return text.raw[:length].decode("ascii", "replace")
+
+
+def load(path: Path | None = None, crate: Path = native_sources.CRATE) -> Status:
+    """Look for the library and load it. Use ``status`` for the state of the process.
+
+    ``crate``: the folder of the Rust sources. If it is there, the library must be from it."""
     if os.environ.get(VARIABLE, "").strip() == "0":
         return Status(None, f"NumPy ({VARIABLE} is 0)")
     path = Path(__file__).with_name(FILE_NAME) if path is None else path
@@ -117,8 +136,18 @@ def load(path: Path | None = None) -> Status:
         return Status(None, "NumPy (this installation has no compiled library)")
     try:
         library = _open(path)
-    except (OSError, AttributeError) as exc:
+        sources, built_from = native_sources.sources_hash(crate), _hash_in(library)
+    except (OSError, AttributeError, NativeError) as exc:
         return Status(None, f"NumPy (the library {path.name} is not usable: {exc})")
+    if sources is not None and built_from != sources:
+        fault = "is not from the Rust sources of this checkout"
+        if not built_from:
+            fault = "does not tell its Rust sources"
+        return Status(
+            None,
+            f"NumPy (the library {path.name} {fault}; to build it again, do this in "
+            f"software/host: {BUILD_COMMAND})",
+        )
     code = "AVX2" if library.flopshot_native_avx2() else "no AVX2"
     return Status(library, f"compiled library {path.name}, interface {ABI}, {code}")
 

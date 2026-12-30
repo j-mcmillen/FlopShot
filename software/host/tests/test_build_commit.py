@@ -18,6 +18,8 @@ from pathlib import Path
 
 import pytest
 
+from flopshot import native, native_sources
+
 HOST = Path(__file__).resolve().parents[1]
 IN_WHEEL = "flopshot/_build_commit.txt"
 LIBRARY = runpy.run_path(str(HOST / "native" / "build_library.py"))["FILE_NAME"]
@@ -140,6 +142,7 @@ def test_the_wheel_of_the_app_has_the_commit(tmp_path: Path) -> None:
 def _add_crate(project: Path) -> None:
     ignore = shutil.ignore_patterns("target", "__pycache__")
     shutil.copytree(HOST / "native", project / "native", ignore=ignore)
+    shutil.copy(HOST / "src" / "flopshot" / "native_sources.py", project / "src" / "flopshot")
     _git(project, "add", ".")
     _git(project, "commit", "-q", "-m", "the crate")
 
@@ -165,7 +168,10 @@ def test_the_wheel_of_one_system_has_the_kernels(project: Path, tmp_path: Path) 
     (wheel,) = (tmp_path / "out").glob("*.whl")
     with zipfile.ZipFile(wheel) as z:
         z.extract(libraries[0], tmp_path)
-    assert ctypes.CDLL(str(tmp_path / libraries[0])).flopshot_native_abi() > 0
+    built = ctypes.CDLL(str(tmp_path / libraries[0]))
+    assert built.flopshot_native_abi() == native.ABI
+    # The wheel comes from the sdist: the library has the same hash as one from the checkout.
+    assert native._hash_in(built) == native_sources.sources_hash()
     # The build writes nothing to the source tree.
     assert old.read_bytes() == b"old"
     assert _git(project, "status", "--porcelain", "src", "native") == (f"?? src/flopshot/{LIBRARY}")

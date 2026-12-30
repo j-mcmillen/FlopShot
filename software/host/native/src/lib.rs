@@ -18,7 +18,14 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use kernels::{Rays, Sphere, Work, DERIVATIVES, SPHERE_VALUES, WORK_ARRAYS};
 
 /// The version of this interface: `ABI` of `flopshot/native.py`.
-pub const ABI: u32 = 1;
+pub const ABI: u32 = 2;
+/// The hash of the sources of this library (`flopshot/native_sources.py`). `build_library.py`
+/// gives it to the compiler. It is empty after a `cargo build` without that script: Python then
+/// does not use the library in a checkout.
+const SOURCES: &str = match option_env!("FLOPSHOT_NATIVE_SOURCES") {
+    Some(hash) => hash,
+    None => "",
+};
 /// A null pointer, a wrong alignment, or lengths that do not agree.
 pub const ERROR_ARGUMENT: i64 = -1;
 /// A panic: for example an index out of its array.
@@ -89,6 +96,21 @@ fn split_work(all: &mut [f64], n: usize) -> Option<Work<'_>> {
 #[no_mangle]
 pub extern "C" fn flopshot_native_abi() -> u32 {
     ABI
+}
+
+/// Writes `SOURCES` (ASCII, no zero at the end) to `out`. Returns its length, or
+/// `ERROR_ARGUMENT` if `size` is less than it.
+///
+/// # Safety
+/// `out` has `size` elements.
+#[no_mangle]
+pub unsafe extern "C" fn flopshot_native_sources(out: *mut u8, size: usize) -> i64 {
+    guarded(|| {
+        let out = unsafe { view_mut(out, size)? };
+        out.get_mut(..SOURCES.len())?
+            .copy_from_slice(SOURCES.as_bytes());
+        Some(SOURCES.len() as i64)
+    })
 }
 
 /// 1: the calls with `code` = 1 use AVX2. 0: they use the code for each processor.
@@ -314,6 +336,20 @@ mod tests {
                 let back = x * radial + 2.0 * p1 * x * y + p2 * (r2 + 2.0 * x * x);
                 assert!((back - xd[i]).abs() < 1e-14);
             }
+        }
+    }
+
+    #[test]
+    fn the_hash_of_the_sources_goes_only_into_a_sufficient_array() {
+        let mut text = [b'?'; 80];
+        let length = unsafe { flopshot_native_sources(text.as_mut_ptr(), text.len()) };
+        assert_eq!(&text[..length as usize], SOURCES.as_bytes());
+        assert!(text[length as usize..].iter().all(|&c| c == b'?'));
+        let null = unsafe { flopshot_native_sources(std::ptr::null_mut(), 80) };
+        assert_eq!(null, ERROR_ARGUMENT);
+        if !SOURCES.is_empty() {
+            let short = unsafe { flopshot_native_sources(text.as_mut_ptr(), SOURCES.len() - 1) };
+            assert_eq!(short, ERROR_ARGUMENT);
         }
     }
 

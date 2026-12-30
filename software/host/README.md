@@ -32,12 +32,13 @@ Two parts of the ball detector use most of the processor time of the analysis: t
 
   The command writes the library to `src/flopshot` and its other files to `native/target`. Git ignores the two. To remove the library, delete `src/flopshot/_flopshot_native.dll` (Linux: `.elf`).
 - **Without the library**, or if its version does not agree with the app, the app uses NumPy.
+- **An old library** in the source code: the library contains a hash of its Rust sources, and the app compares it with the files of the folder `native`. If they are different, the app uses NumPy, and `flopshot --env` and the log file tell the command of the build. An installed wheel has no sources, thus it has no such check.
 
 `flopshot --env` shows which one is active, and each start of the analysis writes it to the log file. The environment variable `FLOPSHOT_NATIVE=0` makes the app use NumPy.
 
 `uv build` builds the library if cargo is there. The wheel is then only for the system of the build (for example `py3-none-win_amd64`). The environment variable `FLOPSHOT_BUILD_NATIVE` changes this: `off` makes the wheel for each system (`py3-none-any`) without the library, and `require` makes a build without the library fail. The default is `auto`.
 
-For a change of the kernels: the NumPy code is the reference. Change the two together. Increase `ABI` in `native/src/lib.rs` and in `src/flopshot/native.py`, and run:
+For a change of the kernels: the NumPy code is the reference. Change the two together. If a function of the library, an argument or a result changes, also increase `ABI` in `native/src/lib.rs` and in `src/flopshot/native.py`. Then run:
 
     uv run python native/build_library.py
     uv run pytest tests/test_native.py
@@ -45,6 +46,8 @@ For a change of the kernels: the NumPy code is the reference. Change the two tog
     cargo test --release
     cargo clippy --all-targets -- -D warnings
     cargo fmt --check
+
+**After a change of only the NumPy code** of these two parts (`undistort` in `src/flopshot/analysis/geometry.py`, and `_shade_pixels` with the functions that it calls in `src/flopshot/analysis/detect/shading.py`), a checkout with the library continues to use the old calculation: the hash is only of the Rust sources. Set `FLOPSHOT_NATIVE=0` to use the new NumPy code. Then run `uv run pytest tests/test_native.py`: it fails while the two are different (it uses the library also with `FLOPSHOT_NATIVE=0`). Make the same change in Rust and build the library again. If you do not know Rust, tell it in the pull request: do not merge the change of only one of the two.
 
 `tests/test_native.py` compares the library with the NumPy code bit for bit. Without the library these tests are skipped; with `FLOPSHOT_TEST_NATIVE=require` they fail. The workflow "Capture app checks" builds the library on Windows and runs them in the job "Compiled kernels". The tests of its other jobs use NumPy.
 

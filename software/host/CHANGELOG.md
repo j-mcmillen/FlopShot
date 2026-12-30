@@ -34,7 +34,7 @@ Rules:
 
 ### Changed
 
-- The analysis of a shot uses less processor time: the wheel for Windows (`py3-none-win_amd64`) contains two parts of the ball detector as compiled code. The results are the same. `flopshot --env` shows if the compiled code is active, and `FLOPSHOT_NATIVE=0` stops it. The wheel `py3-none-any` has no compiled code (#572).
+- The analysis of a shot uses less processor time: the wheel for Windows (`py3-none-win_amd64`) contains two parts of the ball detector as compiled code. The results are the same. `flopshot --env` shows if the compiled code is active, and `FLOPSHOT_NATIVE=0` stops it. The wheel `py3-none-any` has no compiled code. In a checkout, the app uses compiled code only if it is from the Rust sources of that checkout (#572).
 - The main window has a new top bar. One large word tells if a hit is recorded now (for example TEE READY or NOT READY), with the next action. The buttons Ready and Stop, the arm state, a bar of the arm time and the time for automatic extensions are together at the right. If the link is lost while the strobe is armed, a line tells that the app cannot stop the strobe. "Connect" shows only for a device that is not connected (#554).
 - The analysis finds more real balls, mostly a ball at rest with the light of 2 flashes or more. The camera compresses the images, and the analysis then refused each real ball as "not a lit sphere". The uncertainty of such a ball is 2 % of its radius or more (#513).
 - The analysis of a record of the stream mode uses the frames with ball flashes, each with its own flashes (#512).

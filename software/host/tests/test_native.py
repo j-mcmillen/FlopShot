@@ -12,9 +12,11 @@ import logging
 import math
 import os
 import runpy
+import shutil
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import core_set
@@ -22,7 +24,7 @@ import numpy as np
 import pytest
 import test_analysis_detect_synth as synth
 
-from flopshot import native
+from flopshot import native, native_sources
 from flopshot.analysis import geometry
 from flopshot.analysis.calibration import CameraModel
 from flopshot.analysis.detect import classic, shading
@@ -351,6 +353,94 @@ def test_a_library_with_a_different_interface_is_not_used(
     found = native.load()
     assert found.library is None
     assert f"the version {native.ABI - 1}, the app needs {native.ABI}" in found.text
+
+
+@pytest.fixture
+def crate(tmp_path: Path) -> Path:
+    """A copy of the Rust sources."""
+    copy = tmp_path / "native"
+    shutil.copytree(native_sources.CRATE, copy, ignore=shutil.ignore_patterns("target"))
+    return copy
+
+
+def _change(path: Path, old: bytes, new: bytes) -> None:
+    data = path.read_bytes()
+    assert old in data
+    path.write_bytes(data.replace(old, new))
+
+
+def test_the_hash_of_the_sources(crate: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    want = native_sources.sources_hash()
+    assert want is not None and len(want) == 64
+    assert native_sources.sources_hash(crate) == want
+    # The files that decide the results.
+    names = [".cargo/config.toml", "Cargo.toml", "src/kernels.rs", "src/lib.rs"]
+    for name in names:
+        data = (crate / name).read_bytes()
+        lines = data.replace(b"\r\n", b"\n")
+        for same in (lines, lines.replace(b"\n", b"\r\n")):  # the ends of the lines
+            (crate / name).write_bytes(same)
+            assert native_sources.sources_hash(crate) == want
+        (crate / name).write_bytes(data + b"#")
+        assert native_sources.sources_hash(crate) != want
+        (crate / name).write_bytes(data)
+    # The sequence of the files, and files that do not decide the results.
+    glob = Path.glob
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "glob", lambda *a: sorted(glob(*a), reverse=True))
+        assert native_sources.sources_hash(crate) == want
+        patch.setattr(Path, "glob", lambda *a: sorted(glob(*a)))
+        assert native_sources.sources_hash(crate) == want
+    (crate / "target").mkdir()
+    (crate / "target" / "made.rs").write_text("made", encoding="utf-8")
+    assert native_sources.sources_hash(crate) == want
+    # A new file, and text that moves from one file to a different file.
+    (crate / "src" / "more.rs").write_text("", encoding="utf-8")
+    assert native_sources.sources_hash(crate) != want
+    assert native_sources.sources_hash(crate / "src") is None
+
+
+def test_only_a_library_from_the_sources_of_the_checkout_is_used(
+    crate: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The rule, also without a library: a small object is in its place."""
+    monkeypatch.delenv(native.VARIABLE, raising=False)
+    path = tmp_path / native.FILE_NAME
+    path.write_bytes(b"in place of a library")
+    fake = SimpleNamespace(flopshot_native_avx2=lambda: 1)
+    monkeypatch.setattr(native, "_open", lambda path: fake)
+    built_from = [native_sources.sources_hash(crate)]
+    monkeypatch.setattr(native, "_hash_in", lambda library: built_from[0])
+    assert native.load(path, crate).library is fake
+    _change(crate / "src" / "kernels.rs", b"1e-12", b"2e-12")
+    old = native.load(path, crate)
+    assert old.library is None
+    assert "is not from the Rust sources of this checkout" in old.text
+    assert native.BUILD_COMMAND in old.text and "\n" not in old.text
+    # An installed wheel has no sources.
+    assert native.load(path, tmp_path / "no-crate").library is fake
+    built_from[0] = ""
+    unknown = native.load(path, crate)
+    assert unknown.library is None
+    assert "does not tell its Rust sources" in unknown.text
+    assert native.BUILD_COMMAND in unknown.text
+
+
+def test_the_library_tells_the_hash_of_its_sources(library: native.Status, crate: Path) -> None:
+    assert library.library is not None
+    assert native._hash_in(library.library) == native_sources.sources_hash()
+    path = crate / "src" / "lib.rs"
+    data = path.read_bytes().replace(b"\r\n", b"\n")
+    path.write_bytes(data.replace(b"\n", b"\r\n"))  # a checkout on Windows
+    assert native.load(crate=crate).library is not None
+    path.write_bytes(data + b"\n")
+    assert native.load(crate=crate).library is None
+    assert native.load(crate=crate / "no-crate").library is not None
+
+
+def test_the_build_command_in_the_text_is_there() -> None:
+    script = native.BUILD_COMMAND.rsplit(" ", 1)[1]
+    assert (Path(__file__).parents[1] / script).is_file()
 
 
 def test_the_state_is_found_one_time_and_has_one_log_line(

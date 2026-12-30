@@ -8,12 +8,14 @@ and the folder ``native/target``. Stop the app first: Windows does not replace a
 program uses.
 
 The build hook of the wheel (``hatch_build.py``) uses the function ``build`` of this file with a
-temporary folder. Standard library only.
+temporary folder. The library contains the hash of its sources (``flopshot.native_sources``): the
+app does not use a library from other sources. Standard library only.
 """
 
 from __future__ import annotations
 
 import os
+import runpy
 import shutil
 import subprocess
 import sys
@@ -27,6 +29,9 @@ CARGO_NAME, FILE_NAME = {
     "darwin": ("libflopshot_native.dylib", "_flopshot_native.dylib"),
 }.get(sys.platform, ("libflopshot_native.so", "_flopshot_native.elf"))
 BUILD_LIMIT_S = 600
+#: The function of the app: the build and the load use the same one. The build environment of the
+#: wheel cannot import ``flopshot``.
+_SOURCES = runpy.run_path(str(PACKAGE / "native_sources.py"))
 
 
 class BuildError(Exception):
@@ -40,6 +45,8 @@ def build(crate: Path, target: Path) -> Path:
         raise BuildError("the program cargo is not there (Rust is not installed)")
     # A different target system of the user puts the library in a different folder.
     env = {k: v for k, v in os.environ.items() if k.upper() != "CARGO_BUILD_TARGET"}
+    # cargo compiles the crate again if only this value changes.
+    env[_SOURCES["VARIABLE"]] = _SOURCES["sources_hash"](crate) or ""
     command = [cargo, "build", "--release", "--locked", "--offline", "--target-dir", str(target)]
     try:
         done = subprocess.run(
