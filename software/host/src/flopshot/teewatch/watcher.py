@@ -91,6 +91,7 @@ from flopshot.teewatch.finder import (
     TEE_STEM_MAX_LENGTH,
     find_spots,
     median_int,
+    percentile_of_counts,
 )
 from flopshot.teewatch.gone import GONE_MAX_FRAMES, Seen, decide_gone
 from flopshot.teewatch.hints import hint_for
@@ -204,7 +205,10 @@ class _Region:
     x1: int
     y1: int
     zone_mask: np.ndarray  # uint8, 255 inside the zone, region coordinates
-    zone_step: int  # subsample step of the zone for the light level
+    # The samples of the zone for the light level (``_light_counts``): the box around them (with
+    # their step), and their positions in the flat box.
+    light_box: tuple[slice, slice]
+    light_index: np.ndarray
 
 
 @dataclass(slots=True)
@@ -261,22 +265,46 @@ class _Camera:
     size_reason: str = ""  # why ``view`` is dark because of the image size
 
 
+def _light_samples(inside: np.ndarray, step: int) -> tuple[tuple[slice, slice], np.ndarray]:
+    """``light_box`` and ``light_index`` of a region: each ``step``-th pixel of each ``step``-th
+    row that is ``inside`` the zone (possibly none)."""
+    sub = inside[::step, ::step]
+    rows, cols = np.flatnonzero(sub.any(axis=1)), np.flatnonzero(sub.any(axis=0))
+    if rows.size == 0:
+        return (slice(0, 0), slice(0, 0)), np.zeros(0, np.intp)
+    y0, y1, x0, x1 = int(rows[0]), int(rows[-1]) + 1, int(cols[0]), int(cols[-1]) + 1
+    box = (slice(y0 * step, y1 * step, step), slice(x0 * step, x1 * step, step))
+    return box, np.flatnonzero(sub[y0:y1, x0:x1])
+
+
+def _light_counts(a: np.ndarray, b: np.ndarray, region: _Region) -> np.ndarray:
+    """How frequently each value of ``a - b`` occurs in the zone samples: 511 counts, for -255
+    to 255. The same counts in the opposite sequence are those of ``b - a``."""
+    box = region.light_box
+    diff = np.subtract(a[box], b[box], dtype=np.int16)
+    diff += 255  # np.bincount needs values of 0 or more
+    return np.bincount(diff.ravel()[region.light_index], minlength=511)
+
+
 def _light(a: np.ndarray, b: np.ndarray, region: _Region) -> float:
-    """The strobe light level of ``a - b`` in the zone (grey levels).
+    """The strobe light level of ``a - b`` in the zone (``_light_level``)."""
+    return _light_level(_light_counts(a, b, region))
+
+
+def _light_level(counts: np.ndarray) -> float:
+    """The strobe light level (grey levels) of a difference in the zone (``_light_counts``).
 
     A high percentile of the difference, less the noise: the same low percentile when it is
     below 0. Without light the difference is noise around 0 and the result is about 0. With
     light on all of the zone (a dark mat), or on a part of it (a ball), the result is about
     the light of the brightest part. Thus it does not depend on the ball coverage.
     """
-    step = region.zone_step
-    mask = region.zone_mask[::step, ::step] != 0
-    diff = a[::step, ::step].astype(np.int16) - b[::step, ::step].astype(np.int16)
-    values = diff[mask]
-    if values.size == 0:
+    cumulative = np.cumsum(counts)
+    if cumulative[-1] == 0:
         return 0.0
-    high, low = np.percentile(values, (LIGHT_PERCENTILE, 100.0 - LIGHT_PERCENTILE))
-    return float(high) + min(float(low), 0.0)
+    high = percentile_of_counts(cumulative, LIGHT_PERCENTILE, 255)
+    low = percentile_of_counts(cumulative, 100.0 - LIGHT_PERCENTILE, 255)
+    return high + min(low, 0.0)
 
 
 def _zone_mean(image: np.ndarray, region: _Region) -> float:
@@ -552,7 +580,8 @@ class TeeWatcher:
             and cam.ref_shape == region.shape
             and 0.0 < t - cam.ref_t <= AMBIENT_PAIR_MAX_S
         ):
-            change = max(_light(roi, ref, region), _light(ref, roi, region))
+            counts = _light_counts(roi, ref, region)
+            change = max(_light_level(counts), _light_level(counts[::-1]))
             cam.ambient.append((t, max(change, 0.0)))
         last = cam.last_lit
         if last is not None and last.roi.shape == roi.shape and 0.0 < t - last.t <= REF_MAX_AGE_S:
@@ -695,7 +724,7 @@ class TeeWatcher:
             return None
         mask = np.where(inside, np.uint8(255), np.uint8(0)).astype(np.uint8)
         step = max(1, math.ceil(math.sqrt(count / LIGHT_MAX_SAMPLES)))
-        cam.region = _Region((h, w), x0, y0, x1, y1, mask, step)
+        cam.region = _Region((h, w), x0, y0, x1, y1, mask, *_light_samples(inside, step))
         return cam.region
 
     # --- status ----------------------------------------------------------------------------------

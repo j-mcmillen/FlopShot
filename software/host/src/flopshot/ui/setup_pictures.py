@@ -220,7 +220,10 @@ class PictureView(QWidget):
             height, width = image.shape
             target = self._target(width, height)
             painter.fillRect(self.rect(), QColor("#000000"))
-            shown = QImage(image.tobytes(), width, height, width, QImage.Format.Format_Grayscale8)
+            # No copy: ``image`` lives longer than ``shown``, and no thread changes it (``Look``).
+            shown = QImage(
+                image.data, width, height, image.strides[0], QImage.Format.Format_Grayscale8
+            )
             painter.drawImage(target, shown)
             full = self.look.full_width
         else:

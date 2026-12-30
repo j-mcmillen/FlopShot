@@ -35,7 +35,8 @@ uses it (``reload_camera_calibration``).
 
 **The focus step.** ``SetFocusStep``: the light is that of the watch flashes (approximately 10 each
 second), which the tee watch gives in an arm with the closed ball gate, or the setup light
-(``core/watch_light.py``) without a tee zone. The step sends nothing to the controller.
+(``core/watch_light.py``) without a tee zone. The step sends nothing to the controller
+(but see "The arm" below).
 ``TeeManager`` gives the lit stream frames; ``FocusMeter`` measures them.
 
 **The ball gate** (``holds_gate``). It stays closed in the focus step, in the cycle and in a pause.
@@ -43,6 +44,9 @@ The calculation starts by itself, when the user is still at the unit with the bo
 also stays closed in the calculation and after the result, until the user ends the procedure
 (``EndBoardCapture``, also from the window that closes), makes a new arm, or starts a session
 calibration, which holds the gate itself.
+
+**The arm** (issue #605). While ``holds_gate`` is true, the core refuses ``Ready`` for an arm
+without a ball gate, and stops such an arm (``core/watch_light.py``).
 
 **The ball gate.** A person is in front of the unit. The ball gate stays closed during the cycle, a
 pause and the focus step (``holds_gate``), and the images do not go to the presence check of the
@@ -628,6 +632,8 @@ class BoardCaptureManager:
             self._poll_focus(now)
         if self.phase in _AFTER and not self._released:
             arm_no, armed = self._arm_state()
+            # An arm without a gate gets a ``stop`` (issue #605): it does not end the procedure.
+            armed = armed and self.core.tee.arm_has_gate and not self.core.arm.stop_pending
             if armed and (arm_no != self._arm_seen[0] or not self._arm_seen[1]):
                 self._release()  # a new arm of the user
         if self.phase not in _CYCLE or (self.phase == "picture" and not self._next_burst):

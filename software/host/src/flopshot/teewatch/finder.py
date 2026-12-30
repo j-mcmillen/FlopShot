@@ -189,6 +189,11 @@ TEE_DENT_REGION_CALLS = 24
 TEE_PLATEAU_RADIUS = 0.05
 TEE_PLATEAU_DEPTH_PX = 0.5
 
+# The hull test before the dent fill (``_dents_can_give_a_ball``) is not necessary when the
+# largest disc of the region passes it with this margin (px). ``cv2.distanceTransform`` gives
+# values that differ by up to 1e-6 for the same input: the margin is much larger.
+TEE_HULL_SKIP_MARGIN_PX = 0.001
+
 # Half-level radius: the ball level is the median of the pixels within this fraction of the
 # radius; the pixels at the half level are counted within the radius plus this margin (px).
 TEE_CORE_FRACTION = 0.5
@@ -696,12 +701,17 @@ def find_spots(image: np.ndarray, r_min: float, r_max: float) -> FindResult:
     threshold = bright_threshold(background, TEE_ABOVE_BACKGROUND, TEE_MIN_LEVEL)
     if threshold >= 255:
         return FindResult((), background, 255)
+    # A dark image (issue #604): the box filter gives a mean of pixels of the image (also at the
+    # edges, which it mirrors), thus no value above the maximum, and no pixel can be bright.
+    if cv2.minMaxLoc(image)[1] < threshold:
+        return FindResult((), background, threshold)
     smooth = cv2.blur(image, (TEE_BLUR_PX, TEE_BLUR_PX))
     # THRESH_BINARY sets pixels > thresh; use threshold - 1 so that ">= threshold" is bright.
     _, mask = cv2.threshold(smooth, threshold - 1, 1, cv2.THRESH_BINARY)
-    n, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
-    if n <= 1:
+    # No bright pixel (only the noise was above the threshold): the labels need the most time.
+    if cv2.countNonZero(mask) == 0:
         return FindResult((), background, threshold)
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
     area = stats[1:, cv2.CC_STAT_AREA].astype(np.int64)
     bw = stats[1:, cv2.CC_STAT_WIDTH]
     bh = stats[1:, cv2.CC_STAT_HEIGHT]
@@ -761,8 +771,26 @@ def percentile(values: np.ndarray, p: float) -> float:
     hi = min(lo + 1, n - 1)
     part = np.partition(values, [lo, hi]) if hi != lo else np.partition(values, lo)
     a, b = float(part[lo]), float(part[hi])
-    t = float(virtual - lo)
-    # The interpolation of numpy (``_lerp``): from the nearer of the two values.
+    return _interpolate(a, b, float(virtual - lo))
+
+
+def percentile_of_counts(cumulative: np.ndarray, p: float, offset: int = 0) -> float:
+    """The same value as ``np.percentile`` (linear interpolation) for integers that are
+    ``-offset`` or more, from the cumulative count of each value
+    (``np.cumsum(np.bincount(values + offset))``; issue #604).
+
+    Limits of the input (the function does not check them): one value or more was counted, and
+    ``p`` is 0 to 100."""
+    last = int(cumulative[-1]) - 1
+    virtual = np.true_divide(p, 100) * last
+    lo = int(np.floor(virtual))
+    a, b = np.searchsorted(cumulative, (lo, min(lo + 1, last)), side="right").tolist()
+    # The offset goes before the interpolation: after it, the last bits can differ.
+    return _interpolate(float(a - offset), float(b - offset), float(virtual - lo))
+
+
+def _interpolate(a: float, b: float, t: float) -> float:
+    """The interpolation of numpy (``_lerp``): from the nearer of the two values."""
     return b - (b - a) * (1.0 - t) if t >= 0.5 else a + (b - a) * t
 
 
@@ -821,8 +849,13 @@ def _dents_can_give_a_ball(holes: np.ndarray, dist: np.ndarray, r_min: float, r_
     transform) into a ball: its largest disc is already larger than a ball (the fill makes it
     only larger), or the largest disc of its convex hull is too small (the filled dents are
     inside the hull)."""
-    if float(dist.max()) > r_max + 1.0:
+    dmax = float(dist.max())
+    if dmax > r_max + 1.0:
         return False
+    # The hull contains the region, thus its largest disc is not smaller: the answer of the test
+    # below is known (issue #604). This is so for each region with a ball.
+    if dmax + 1.0 >= r_min - 0.5 + TEE_HULL_SKIP_MARGIN_PX:
+        return True
     contours, _ = cv2.findContours(holes, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
     if len(contours) != 1:
         return True  # never for a component (one region, 8-connected)
