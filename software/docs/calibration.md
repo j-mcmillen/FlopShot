@@ -189,7 +189,7 @@ The command checks `capture.json`: the rotation of each camera must be 0 or 180,
 
 This is the procedure for the camera calibration (owner decision, issue #528). It is in the calibration window (Tools, Calibration, tab "Camera calibration", then the tab "Pictures of the board"). The core does the work (`flopshot.core.board_capture`), the window only shows it. No continuous lamp is necessary.
 
-**Conditions.** A session with the two cameras in stream mode, firmware 0.8.0 or later, the tee watch on, and a normal arm that the user made with the Ready key. The cycle never arms and never extends the arm time. The user gives the file of the board: the window does not start without it, because a wrong board gives a wrong scale or no detection.
+**Conditions.** A session with the two cameras in stream mode, firmware 0.8.0 or later, and a normal arm with the ball gate: the user pushes the Ready key with the tee watch on, or the start of the step arms (the command `ArmForCalibration`, issue #614, owner decision of 30 December 2026; the window does not have the button yet). The cycle itself never arms and never extends the arm time. The user gives the file of the board: the window does not start without it, because a wrong board gives a wrong scale or no detection.
 
 **The cycle.** No key is necessary for a pose. The display shows one large word, the time that is left, and the picture that the app kept of each camera.
 
@@ -199,7 +199,7 @@ This is the procedure for the camera calibration (owner decision, issue #528). I
 | HOLD STILL | 1.5 s, then the two bursts (approximately 0.6 s) | Two bursts, approximately 0.3 s apart. Each one is a calibration frame (`calframes 1`) with 4 flashes of 40 us, 450 us apart. |
 | MOVE | The remaining time of the pose, 1.5 s or more | The result of the pose (GOOD or NOT USED, with the reason), the two pictures, the count of the good poses, and what is missing (section 4.3). |
 | WAIT | 4 s | The firmware refused a sequence because of its limit. The cycle continues by itself. |
-| PAUSED | Until the user continues | The strobe is not armed any more (Stop, a fault, the end of the arm time), or 5 poses one after the other gave no burst with the pictures of the two cameras (also when frames of a camera were there), or the settings of the burst are not correct. The app keeps the good pictures. |
+| PAUSED | Until the user continues | The strobe is not armed any more (Stop, a fault, the end of the arm time), or 5 poses one after the other gave no burst with the pictures of the two cameras (also when frames of a camera were there), or the settings of the burst are not correct. The app keeps the good pictures. A pause ends an arm that the start of the step made: "Continue" then arms again. |
 | CALCULATING | Some seconds | The calculation of this document. |
 | DONE, NO RESULT | | The result with its errors, or the reasons of the refusal. The strobe is still armed: push Stop (Esc). |
 
@@ -234,7 +234,7 @@ This is the procedure for the camera calibration (owner decision, issue #528). I
 
 **The focus step (optional).** With the check box "Set the focus of the lenses first", the window first shows for each camera the picture, a large sharpness number, the best value until now with a bar, and BETTER or WORSE. The light is that of the watch flashes (approximately 10 each second); the step starts no flash itself (it only closes an open ball gate). When the board is found, the number is the sharpness of the board of section 5.1, times 1000 (`flopshot.calibration.lens_focus`): the light does not change it. Else it is the focus value of the centre of the picture, which changes with the light. The word BOARD or CENTRE beside the number tells which one it is. The two numbers are not comparable: each one has its own last values, its own best value and its own BETTER or WORSE. In weak light the app finds the board in some pictures only, and the number then changes between the two. There is no time limit, except the arm time. The step ends with "The focus is set: take the pictures". A new focus makes each earlier camera calibration not valid.
 
-**From a script.** Send the commands `StartBoardCapture`, `EndBoardCapture` and `SetFocusStep` (`flopshot.core.commands`) to the app, and read the events `BoardCaptureEvent` and `FocusEvent` (`flopshot.core.outputs`). `tests/test_board_capture_e2e.py` is an example with the simulated controller.
+**From a script.** Send the commands `SetFocusStep`, `ArmForCalibration` (it arms the strobe), `StartBoardCapture` and `EndBoardCapture` (`flopshot.core.commands`) to the app, and read the events `BoardCaptureEvent` and `FocusEvent` (`flopshot.core.outputs`). `tests/test_board_capture_e2e.py` is an example with the simulated controller.
 
 ## 6. Limits and quality numbers
 
@@ -480,7 +480,7 @@ The rotation of each camera (0 or 180) is an input of the window. The values com
 - Hold the board 0.3 m or more from the unit. Keep 100 mm or more between the emitters and the eyes, also when you turn a lens in the focus step.
 - Do not put your head between the board and the unit. Keep children and animals away.
 - The lamp IR ON (D8) blinks at each watch flash and at each flash sequence: this is normal. A continuous light shows a fault: disconnect the USB-C power supply immediately.
-- The app never arms the strobe for these pictures. The firmware enforces its limit of 16 flash sequences in 60 s. The ball gate stays closed until the end of the procedure (section 5.5): a trigger does not start a shot.
+- The app arms the strobe for these pictures only when the user pushes the Ready key, or a button whose text tells that it arms the strobe (issue #614). It never arms by itself. The firmware enforces its limit of 16 flash sequences in 60 s. The ball gate stays closed until the end of the procedure (section 5.5): a trigger does not start a shot.
 - Push Stop (Esc) after the result, before you do other work at the unit.
 - If the app stops by itself, the watch flashes continue until the arm time ends. Step back, and obey section 2.5 of the safety document.
 

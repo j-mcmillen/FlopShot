@@ -15,9 +15,10 @@ the frame of the burst. A pose starts ``POSE_MIN_S`` or more after the one befor
 obeys the limit of the firmware (rule R14: 16 sequences in each 60 s, thus 8 poses). If sequences
 of before used a part of the limit, the firmware refuses, and the cycle waits ("wait").
 
-The cycle never arms and never extends the arm time. When the strobe is not armed any more (Stop,
-a fault, the end of the arm time), it pauses and keeps the pictures; the user arms and continues
-(``StartBoardCapture`` with ``resume``).
+The cycle itself never arms and never extends the arm time. The user arms before it, with ``Ready``
+or with ``ArmForCalibration`` (issue #614). When the strobe is not armed any more (Stop, a fault,
+the end of the arm time), it pauses and keeps the pictures; the user arms and continues
+(``StartBoardCapture`` with ``resume``). A pause ends an arm of ``ArmForCalibration``.
 
 **The settings of the burst** (``BURST``). The app sets them when the cycle starts, and sets the
 values of the session (``Core.session_settings``) again when the cycle does not run any more: a
