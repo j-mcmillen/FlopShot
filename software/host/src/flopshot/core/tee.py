@@ -448,8 +448,9 @@ class TeeManager:
         self.gate: out.TeeGate | None = None  # as shown: "open" also before the ack
         self._gate_ok = False  # the ok ack of ``ball present`` for this opening
         self._gate_unknown = False  # no ack of ``ball present``: not known until a record
-        # The link was lost in this arm and no new gate value came. Only for ``TeeEvent``
-        # (``gate_known``): the work of the tee watcher does not use it.
+        # The link was lost in this arm and no new gate value came. For ``TeeEvent``
+        # (``gate_known``) and ``_watch_proves_closed``: it does not stop the work of the tee
+        # watcher.
         self._gate_old = False
         self.watch = False
         self.runs: deque[WatchRun] = deque(maxlen=KEEP_RUNS)
@@ -1131,10 +1132,16 @@ class TeeManager:
 
     def _watch_proves_closed(self) -> None:
         """Firmware R13: watch frames run only with the gate closed. A ``watch`` start or
-        tick record ends a doubt about the gate (review N8)."""
-        if self._gate_unknown or (self.gate == "open" and not self._gate_ok):
-            self._gate_unknown = self._gate_ok = False
+        tick record ends a doubt about the gate (review N8), also the doubt after a link loss
+        with the ok ack (issue #580: the ``state`` record of the closing was lost). Without a
+        doubt, the ok ack counts: the core can get the last tick of before the opening after
+        the ack (two threads). After a link loss this cannot occur: the link client gives the
+        records of before the loss first."""
+        doubt = self._gate_unknown or self._gate_old
+        if doubt or (self.gate == "open" and not self._gate_ok):
+            self._gate_unknown = self._gate_ok = self._gate_old = False
             self.gate = "closed" if self.gate is not None else None
+            self.watch = True  # as the lost ``state`` record: an old status is "stale"
             self._absent_retry = None
             self._absent_sent = False
             self.publish(force=True)
