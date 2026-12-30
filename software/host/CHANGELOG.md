@@ -14,6 +14,7 @@ Rules:
 ### Added
 
 - The core of the app can use the watch flashes as light for the setup preview and the camera calibration, without a tee zone. You arm with R, and the ball gate stays closed: a trigger starts no shot. The windows do not have a button for it yet (#557).
+- The core of the app gives the shot record of each result that OpenGolfSim sends back, when the values of the shot prove it, and keeps the carry of each record. The play screen does not show the carry yet: the tile CARRY has no number until the result is checked with the real program (#577, #435).
 - Each record and each `session.json` has the git commit of the app in `app.commit`. Before, the value was always `null` (#430).
 - A built package of the app (wheel and sdist) contains the git commit of the build (#430).
 - `flopshot --env` shows the git commit of the app (#430).

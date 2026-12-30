@@ -41,6 +41,7 @@ import json
 import os
 import select
 import socket
+import struct
 import threading
 import time
 from collections import deque
@@ -429,10 +430,24 @@ class SimOpenGolfSim:
     def push_player(self, name: str = "Jordan") -> int:
         return self.push({"type": "player", "name": name})
 
-    def push_result(self, **values: float) -> int:
-        """The ``result`` event of a shot, for example ``push_result(carry=212.2)``."""
+    def push_result(self, shot: Message | dict[str, Any] | None = None, **values: float) -> int:
+        """The ``result`` event of a shot, for example ``push_result(carry=212.2)``.
+
+        ``shot``: a shot line that the server got, or five values. The event then has them in
+        ``data.shot`` as 32-bit floats, with ``club`` and ``sessionId``, as the help pages show
+        it. Without it the event has only ``data.result``: no value tells the shot."""
         result = {"carry": 212.2, "total": 230.6, "roll": 18.4, "apex": 24.2, "lateral": 0.0}
-        return self.push({"type": "result", "data": {"result": {**result, **values}}})
+        data: dict[str, Any] = {"result": {**result, **values}}
+        if isinstance(shot, Message):
+            assert shot.data is not None
+            shot = shot.data["shot"]
+        if shot is not None:
+            data["club"] = {"name": "5W", "id": "5W", "distance": 205}
+            data["shot"] = {
+                key: struct.unpack("<f", struct.pack("<f", value))[0] for key, value in shot.items()
+            }
+            data["sessionId"] = 22
+        return self.push({"type": "result", "data": data})
 
     # ------------------------------------------------------------------ what the server got
 

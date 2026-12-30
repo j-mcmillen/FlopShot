@@ -647,6 +647,10 @@ class OpenGolfSimStatus:
     #: written"), or empty.
     last_record: int | None = None
     last_record_refusal: str = ""
+    #: The record that ``last_result`` belongs to. None: OpenGolfSim did not prove it
+    #: (docs/opengolfsim-output.md, section 2.1). ``RecordSend.carry_m`` in ``sends`` keeps the
+    #: carry of each record.
+    last_result_record: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

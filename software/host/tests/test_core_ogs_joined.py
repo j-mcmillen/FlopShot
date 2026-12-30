@@ -169,6 +169,22 @@ def make(tmp_path: Path) -> Iterator[Make]:
         joined.end()
 
 
+# ---------------------------------------------------------------- the result of a shot
+
+
+def test_the_result_of_a_shot_names_its_record(ogs: SimOpenGolfSim, make: Make) -> None:
+    """Issue #577: the status of the core has the record only when the result proves it."""
+    app = make(config(ogs))
+    app.shot()
+    app.finished()
+    ogs.push_result(carry=100.0)  # no values of a shot
+    app.pump(lambda: app.status.last_result is not None, "result")
+    assert app.status.last_result_record is None and app.status.sends[0].carry_m is None
+    ogs.push_result(ogs.shots[0], carry=196.0)
+    app.pump(lambda: app.status.last_result_record == 1, "result of record 1")
+    assert app.status.sends[0].carry_m == 196.0
+
+
 # ---------------------------------------------------------------- the device status
 
 
