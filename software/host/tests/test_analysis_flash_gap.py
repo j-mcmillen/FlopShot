@@ -18,7 +18,7 @@ from flopshot.analysis import analyse_record, record_input
 from flopshot.analysis import frames as fr
 from flopshot.analysis.associate import _rest_candidates, _same_ball_range, associate
 from flopshot.analysis.detect import ClassicDetector
-from flopshot.analysis.quality import FLAG_NAMES, NOT_EXPOSED_FLAG
+from flopshot.analysis.quality import FLAG_NAMES, NOT_EXPOSED_FLAG, PATH_MISSES_REST
 from flopshot.analysis.result import to_json
 from flopshot.analysis.settings import AnalysisSettings
 from flopshot.analysis.types import ClubObservation
@@ -465,7 +465,10 @@ def test_a_divided_shot_gives_the_values_of_one_frame(shot: Any, name: str) -> N
     lost = {c: set(range(8)) - {n for g in own for n in g} for c, own in (("a", a), ("b", b))}
     assert {c: set(v) for c, v in res.association.not_exposed.items()} == lost
     flag = next((f for f in res.quality.flags if f.name == NOT_EXPOSED_FLAG), None)
-    assert res.quality.examined == (*FLAG_NAMES, NOT_EXPOSED_FLAG)
+    # The ball at rest is on the path (issue #562). A record with one frame does not examine it.
+    assert res.fit.checks.path_misses_rest is False
+    assert shot[3].fit.checks.path_misses_rest is None and shot[3].quality.examined == FLAG_NAMES
+    assert res.quality.examined == (*FLAG_NAMES, PATH_MISSES_REST, NOT_EXPOSED_FLAG)
     if not (lost["a"] or lost["b"]):
         assert flag is None
         return
@@ -592,7 +595,8 @@ def test_a_relation_that_is_not_confirmed_uses_no_lists(shot: Any, source: str) 
         cam.stream.delay_source = source
     assert fr.image_flashes(record, "a") is None
     res = analyse_record(replace(inp, record=record), detector)
-    assert res.association.not_exposed == {} and res.quality.examined == FLAG_NAMES
+    assert res.association.not_exposed == {}
+    assert res.quality.examined == (*FLAG_NAMES, PATH_MISSES_REST)
     # One camera with a confirmed relation: its lists only.
     record.cameras["b"].stream.delay_source = "light"
     mixed = analyse_record(replace(inp, record=record), detector)

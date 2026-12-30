@@ -700,6 +700,7 @@ def fit(
     rest_count_independent: bool = True,
     association: Association | None = None,
     flash_frames: Mapping[Camera, Mapping[int, Collection[int]]] | None = None,
+    stream: bool = False,
 ) -> BallFit:
     """Step 4 (vision-design.md section 8.4): the velocity of the ball and the launch time.
 
@@ -730,6 +731,7 @@ def fit(
     - ``association``, ``flash_frames``: the output of step 2 and its flash lists of a stream
       window (issue #562), for ``FitChecks.spacing_alternatives``: a pair of flashes that does not
       agree with the frames of the images is not possible. Without lists: each pair is possible.
+    - ``stream``: True for a record with a stream window: ``FitChecks.path_misses_rest``.
     """
     settings = settings or AnalysisSettings()
     g = np.zeros(3)
@@ -799,6 +801,11 @@ def fit(
     if launch_us is not None:
         checks["rest_miss_m"] = start.miss_m
         checks["rest_miss_chi2"] = start.miss_chi2
+        if stream and start.miss_m is not None and start.miss_chi2 is not None:
+            checks["path_misses_rest"] = (
+                start.miss_m > settings.rest_miss_max_m
+                and start.miss_chi2 > settings.rest_miss_chi2_max
+            )
 
     scale = _finite(scale_sigma_ratio)
     scale = scale if scale is not None and scale >= 0.0 else None

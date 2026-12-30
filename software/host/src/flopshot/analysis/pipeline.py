@@ -941,6 +941,7 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         rest_count_independent=association.flashes_at_rest_independent,
         association=association,
         flash_frames=flash_frames,
+        stream=record is not None and is_stream(record),
     )
     angles = reference(ball_fit, session_cal, settings, nominal=nominal)
     # Issue #231 (section 8.8): the rival assignments of the flash numbers, fitted as the
@@ -1025,7 +1026,7 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         rival_check=rivals,
         spin=spin,
     )
-    q = with_flags(q, flags, examined_flags(association))
+    q = with_flags(q, flags, examined_flags(association, ball_fit))
     club_result = club_differences(club_result, q, ball_fit, radar)
 
     cameras_used: tuple[Camera, ...] = ()

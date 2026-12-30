@@ -113,6 +113,7 @@ Flag                             Step          Severity
                                                one camera, section 11.4); or a camera shows no
                                                ball (an earlier step has the cause)
 ``fit_rejected``                 fit           fail
+``path_misses_rest``             fit           fail (the path is not the launch: a bounce)
 ``radius_contradiction``         fit           fail
 ``launch_outside_window``        fit           fail
 ``mic_disagrees``                fit           fail
@@ -205,6 +206,7 @@ FLAG_RULES: Mapping[str, tuple[str, frozenset[str]]] = {
     "saturated": (m.EXPOSURE, _NONE),
     "flash_not_exposed": (m.EXPOSURE, _NONE),
     "fit_rejected": (m.FIT, _ALL),
+    "path_misses_rest": (m.FIT, _ALL),
     "no_session_calibration": (m.CALIBRATION, frozenset({_VLA, _HLA})),
     "unit_moved": (m.CALIBRATION, frozenset({_VLA, _HLA})),
     "movement_not_known": (m.CALIBRATION, _NONE),
@@ -221,7 +223,7 @@ FLAG_RULES: Mapping[str, tuple[str, frozenset[str]]] = {
 #: The flags that can be for the ball or only for the club speed: their ``keys`` tell it.
 _FLAGS_BY_KEY = frozenset({"one_camera", "radar_disagrees", "calibration_scale_not_known"})
 #: The flags with the best status "none" for the ball values.
-_FLAGS_NONE = frozenset({"ball_not_found", "fit_rejected"})
+_FLAGS_NONE = frozenset({"ball_not_found", "fit_rejected", "path_misses_rest"})
 
 
 # ---------------------------------------------------------------- helpers

@@ -225,6 +225,12 @@ class AnalysisSettings:
     #: ``FitChecks.launch_outside_window``: the launch time is more than this number of its
     #: standard uncertainties outside the window of the flash timing (review of task V4-T4).
     launch_window_z_max: float = 3.0
+    #: ``FitChecks.path_misses_rest`` (only a stream window, issue #562): the ball at rest is more
+    #: than this distance (m) from the fitted path, and the chi-square of the distance (2 degrees of
+    #: freedom) is above the second value (the probability 0.001). The real shots of 29 December
+    #: 2026: 1.4 mm to 3.5 mm for the good fits, 14 mm to 59 mm for the path after a bounce.
+    rest_miss_max_m: float = 0.008
+    rest_miss_chi2_max: float = 13.82
     #: ``FitChecks.mic_contradiction``: the launch time differs from the launch time of the
     #: microphone by more than this number of the combined standard uncertainties.
     mic_launch_z_max: float = 3.0

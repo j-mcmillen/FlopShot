@@ -583,6 +583,11 @@ class FitChecks:
     #: The same distance normalised with its covariance (the fit and the ball at rest), in the
     #: plane perpendicular to the path: a chi-square with 2 degrees of freedom.
     rest_miss_chi2: float | None = None
+    #: Issue #562, only for a record with a stream window: True if the ball at rest is not on the
+    #: fitted path (``rest_miss_max_m`` and ``rest_miss_chi2_max`` of the settings). The path is
+    #: then not the launch, for example after the ball touched the mat, or the ball at rest is a
+    #: different object. ``None``: not examined (trigger mode, or no launch time).
+    path_misses_rest: bool | None = None
     #: The number of flashes of the frame before ``launch_us``. The associate step gives the
     #: number of flashes at rest from the brightness (``BallAtRest.flashes_at_rest``): they must
     #: agree.
