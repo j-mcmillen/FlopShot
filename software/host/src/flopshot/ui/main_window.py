@@ -1996,6 +1996,7 @@ class MainWindow(QMainWindow):
         self.update_sends(status)
         # The calibration warning of issue #411 shows only while the output is on.
         self.opengolfsim_on = bool(status.enabled)
+        self.shot_panel.set_sends(status.sends)  # the tile CARRY
         self.update_calibration_warning()
 
     def _show_ogs_again(self) -> None:
