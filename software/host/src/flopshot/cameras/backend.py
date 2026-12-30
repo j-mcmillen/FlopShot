@@ -38,9 +38,9 @@ STORE_KEY = "cameras/backend"
 #: The help of ``--camera-backend`` in each program.
 OPTION_HELP = (
     "how the app reads the cameras in stream mode. auto: the Media Foundation reader of the app, "
-    "or DirectShow if its compiled library is not there. mf: only the reader. dshow: only DirectShow. "
-    "The trigger mode always uses DirectShow (default: the value that is stored on this computer, "
-    "else auto)"
+    "or DirectShow if its compiled library is not there. mf: only the reader. dshow: only "
+    "DirectShow. The trigger mode always uses DirectShow (default: the value that is stored on "
+    "this computer, else auto)"
 )
 
 
