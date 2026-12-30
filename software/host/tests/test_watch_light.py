@@ -111,6 +111,53 @@ def test_the_pictures_are_those_with_light(tmp_path: Path) -> None:
     assert float(lit.mean()) > float(dark.mean()) + 1
 
 
+def test_a_request_of_the_preview_while_its_stop_waits(tmp_path: Path) -> None:
+    """The strobe is armed without a ball gate, and the setup preview opens. Its ``stop`` has no
+    answer yet when the window asks for the light and the user pushes R. No arm without a gate: the
+    ``stop`` goes first, then the settings with the gate, then the arm."""
+    t = LightRig(tmp_path)
+    t.arm()
+    n = len(t.sent())
+    t.core.handle(cmd.SetPreview(True))
+    assert t.core.arm.stop_pending and t.core.arm.controller == "armed"
+    t.core.handle(cmd.SetWatchLight("preview", True))
+    assert not t.refused and t.light.state == "waiting"
+    assert t.light.text == watch_light.STOP_WAITS
+    t.core.handle(cmd.Ready())
+    t.core.handle(cmd.Ready())
+    assert t.since(n) == []
+    t.rig.run_jobs()
+    sent = t.since(n)
+    first = sent.index("ready 300")
+    assert sent[0] == "stop" and sent[1:first] == LIGHT_SETS and "ready 300" not in sent[1:first]
+    assert t.core.tee.light_arm and t.rig.link.settings["ball_gate"] == 1
+
+
+@pytest.mark.parametrize("ready", [False, True])
+def test_a_request_of_the_preview_after_a_stop_without_an_answer(
+    tmp_path: Path, ready: bool
+) -> None:
+    """The ``stop`` failed two times: the arm without a gate possibly goes on, and the controller
+    refuses the settings while it is armed. Then no ``ready`` goes."""
+    t = LightRig(tmp_path)
+    t.arm()
+    n = len(t.sent())
+    t.rig.link.replies["stop"] = RequestTimeout("no ack")
+    for name in LIGHT_SETS:
+        t.rig.link.replies[name] = reply("set", ok=False, text="Refused: armed.")
+    t.do(cmd.SetPreview(True), cmd.SetWatchLight("preview", True))
+    assert t.core.arm.stop_pending and t.light.text == watch_light.STOP_WAITS
+    if ready:
+        t.do(cmd.Ready())
+    t.tick(5.0)
+    assert "ready 300" not in t.since(n) and t.since(n).count("stop") >= 2
+    assert t.core.arm.stop_pending and _shown_as_armed(t) and not t.core.tee.light_arm
+
+
+def _shown_as_armed(t: LightRig) -> bool:
+    return t.rig.of(out.ArmState)[-1].armed
+
+
 def test_the_arm_time_does_not_change(tmp_path: Path) -> None:
     """The request, its frames and the time send no extension."""
     t = LightRig(tmp_path)
@@ -183,8 +230,10 @@ def test_no_link_is_refused(tmp_path: Path) -> None:
 
 
 def test_an_arm_without_watch_flashes_is_refused(tmp_path: Path) -> None:
-    """Armed without a tee zone: the settings change only in IDLE. This arm goes on."""
-    t = LightRig(tmp_path)
+    """The tee watcher in stream mode without watch flashes: the settings change only in IDLE. This
+    arm has the ball gate, thus it goes on (issue #605: one without a gate gets a ``stop``)."""
+    t = LightRig(tmp_path, mode="stream")
+    t.enable(lit=False)
     t.arm()
     n = len(t.sent())
     t.focus()
@@ -433,11 +482,11 @@ def test_ready_without_the_settings_does_not_arm(tmp_path: Path) -> None:
 def test_a_change_of_the_request_before_the_arm_command(tmp_path: Path, on: bool) -> None:
     """The settings of the arm job do not agree with the request at its last check."""
     t = LightRig(tmp_path)
-    t.do(cmd.SetFocusStep(True))
     if not on:
-        t.do(cmd.SetWatchLight("calibration", True))
+        t.focus()
     t.core.handle(cmd.Ready())
     if on:
+        t.core.handle(cmd.SetFocusStep(True))  # after Ready: else it is refused (issue #605)
         t.core.handle(cmd.SetWatchLight("calibration", True))
         assert t.refused == [watch_light.ARM_ON_ITS_WAY]
         t.rig.run_jobs()
