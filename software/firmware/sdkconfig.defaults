@@ -18,3 +18,9 @@ CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 
 CONFIG_FREERTOS_HZ=1000
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=6144
+
+# 0.14.0 (issue #546): the radar curve needs more computing speed. The CPU clock is 240 MHz (before: the default of
+# ESP-IDF, 160 MHz) and the compiler optimizes for speed (-O2, before: -Og). The clocks of the peripherals do not
+# change: APB stays 80 MHz. The strobe pulses come from the RMT, not from the CPU clock (controller-link.md section 15).
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
