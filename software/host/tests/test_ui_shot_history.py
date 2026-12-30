@@ -154,7 +154,9 @@ def test_the_result_stays_in_a_narrow_table(
             shot_record(rig, number, verdict="fail")
             rig.emit(written(number))
         w, table = rig.window, rig.window.history
-        w.resize(width or w.minimumSizeHint().width(), 698)
+        # Without fonts each character is 1 em wide: the texts need a wider window for the same.
+        wide = 1267 if font_boxes()[0] else 0
+        w.resize(max(width, wide) if width else w.minimumSizeHint().width(), 698)
         process_events()
         assert font_boxes()[0] or width == 0 or w.width() == width
         widths = [table.columnWidth(c) for c in range(len(COLUMNS))]

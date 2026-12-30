@@ -1,4 +1,4 @@
-"""The tee indicator of the top bar (design 10.1; issues #53 and #54).
+"""The tee indicator (design 10.1; issues #53 and #54). The tee panel shows it (``tee_panel``).
 
 The indicator shows the last ``TeeEvent`` of the core: where the ball is, and when the ball
 gate of the controller is open ("TEE READY": a trigger can start a shot now). Its second line
@@ -23,12 +23,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QResizeEvent
-from PySide6.QtWidgets import QLabel, QWidget
-
 from flopshot.ui import style
-from flopshot.ui.fit import ELIDE_SLACK, lines_width, shown_text, wrap_words
 
 OFF_TEXT = "TEE NOT WATCHED"
 NO_ZONE_TEXT = "NO TEE ZONE"
@@ -42,7 +37,7 @@ DARK_TEXT = "TEE TOO DARK"
 FLASH_FAULT_TEXT = "WATCH FLASH NOT SEEN"
 FRAMES_FAULT_TEXT = "NO WATCH FRAMES"
 
-#: Each state text. The badge is wide enough to show each of them (``TeeBadge.LINES``).
+#: Each state text. The tee panel is wide enough to show each of them.
 STATE_TEXTS: tuple[str, ...] = (
     OFF_TEXT,
     NO_ZONE_TEXT,
@@ -57,7 +52,7 @@ STATE_TEXTS: tuple[str, ...] = (
     FRAMES_FAULT_TEXT,
 )
 
-#: The badge colour of each state text.
+#: The colour of each state text.
 STATE_COLOURS: dict[str, str] = {
     OFF_TEXT: style.NEUTRAL,
     NO_ZONE_TEXT: style.NEUTRAL,
@@ -176,96 +171,3 @@ def tee_indicator(event: Any | None, armed: bool = False) -> TeeIndicator:
             details.append(f"The ball is still for {status.still_for_s:.1f} s.")
     details += _watch_detail(event, armed)
     return TeeIndicator(text, hint, STATE_COLOURS[text], "\n".join(details))
-
-
-class TeeBadge(QLabel):
-    """The tee indicator: the state text, then the hint, in ``LINES`` lines at most.
-
-    The badge puts the lines itself (no word wrap of Qt). It is wide enough to show each state
-    text in ``LINES`` lines; it is as high as ``LINES`` lines. The hint gets the lines that
-    the state text does not use (its last line is shortened with "..." if it is too long; the
-    tooltip gives all of it). The text is never cut.
-    """
-
-    LINES = 3
-    POINT_SIZE = 14
-
-    def __init__(
-        self, parent: QWidget | None = None, *, point_size: int = POINT_SIZE, lines: int = LINES
-    ) -> None:
-        super().__init__(parent)
-        self.POINT_SIZE, self.LINES = point_size, lines
-        style.set_font(self, self.POINT_SIZE, bold=True)
-        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.setTextFormat(Qt.TextFormat.PlainText)
-        self.state_text = ""
-        self.hint_text = ""
-        self.detail = ""
-        self.indicator: TeeIndicator | None = None
-
-    def show_indicator(self, view: TeeIndicator) -> None:
-        if view == self.indicator:
-            return  # the top bar calls this at each tick of the countdown
-        self.indicator = view
-        self.state_text, self.hint_text, self.detail = view.text, view.hint, view.detail
-        self.setStyleSheet(style.badge_css(view.colour))
-        tip = view.detail
-        if view.hint:
-            tip = f"{view.hint}\n{tip}" if tip else view.hint
-        self.setToolTip(tip)
-        self.updateGeometry()
-        self._render()
-
-    def _padding(self) -> tuple[int, int]:
-        """(width, height) of the frame, the style sheet padding and the margins."""
-        contents = self.contentsRect()
-        return (
-            self.width() - contents.width() + 2 * self.margin(),
-            self.height() - contents.height() + 2 * self.margin(),
-        )
-
-    def shown_lines(self) -> list[str]:
-        """The lines on the screen for the width of the badge now."""
-        fm = self.fontMetrics()
-        width = self.contentsRect().width() - 2 * self.margin()
-        lines = wrap_words(fm, self.state_text, width)
-        free = self.LINES - len(lines)
-        if free > 0 and self.hint_text:
-            hint = wrap_words(fm, self.hint_text, width - ELIDE_SLACK)
-            if len(hint) > free:
-                rest = " ".join(hint[free - 1 :])
-                hint = [*hint[: free - 1], shown_text(fm, rest, width - ELIDE_SLACK)]
-            lines += hint
-        return lines
-
-    def shown_hint(self) -> str:
-        """The hint on the screen (its lines in one text), or ``""``."""
-        state_lines = len(wrap_words(self.fontMetrics(), self.state_text, self._text_width()))
-        return " ".join(self.shown_lines()[state_lines:])
-
-    def _text_width(self) -> int:
-        return self.contentsRect().width() - 2 * self.margin()
-
-    def _render(self) -> None:
-        text = "\n".join(self.shown_lines())
-        if text != QLabel.text(self):
-            QLabel.setText(self, text)
-
-    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 (Qt name)
-        super().resizeEvent(event)
-        self._render()
-
-    def minimumSizeHint(self) -> QSize:  # noqa: N802 (Qt name)
-        fm = self.fontMetrics()
-        pad_w, pad_h = self._padding()
-        width = max(lines_width(fm, text, self.LINES) for text in STATE_TEXTS)
-        return QSize(width + pad_w, self.LINES * fm.lineSpacing() + pad_h)
-
-    def sizeHint(self) -> QSize:  # noqa: N802 (Qt name)
-        # Wide enough for the state and the hint in one line each, but not more than two
-        # times the minimum: the connections get the free width first.
-        minimum = self.minimumSizeHint()
-        fm = self.fontMetrics()
-        wanted = max(fm.horizontalAdvance(self.state_text), fm.horizontalAdvance(self.hint_text))
-        wanted += self._padding()[0] + ELIDE_SLACK
-        return QSize(min(max(minimum.width(), wanted), 2 * minimum.width()), minimum.height())

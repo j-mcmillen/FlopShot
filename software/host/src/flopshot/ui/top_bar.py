@@ -5,9 +5,10 @@
 - ``HitStateBanner``: one large word that tells if a hit is recorded now, and the next action
   (``ui/hit_state.py`` calculates it). Its button opens a window; it never arms, stops or
   triggers.
-- ``ConnectionMarks``: the controller, camera A, camera B, the free disk space, the calibration,
-  the link to OpenGolfSim (issue #425) and the tee indicator (``ui/tee_status.py``). A device that
-  is not connected has the button "Connect" (``Reconnect``).
+- ``ConnectionMarks``: the controller, camera A, camera B, the free disk space, the calibration
+  and the link to OpenGolfSim (issue #425). A device that is not connected has the button
+  "Connect" (``Reconnect``). The tee indicator is not here: it is in the tee panel
+  (``ui/tee_panel.py``).
 - ``SafetyBlock``: the arm state with its time (``status.arm_view``: the rules are there), the
   time as a bar, the time that remains for automatic extensions, and the buttons Ready and Stop
   of the main window. When the link is lost while the strobe is, or can be, armed, the block
@@ -81,7 +82,6 @@ from flopshot.ui.status import (
     set_badge,
 )
 from flopshot.ui.stop_path import NO_SESSION_STOP_TEXT
-from flopshot.ui.tee_status import TeeBadge, tee_indicator
 
 #: The two window widths of the design (px). Between them the sizes change in proportion.
 SMALL_WIDTH, LARGE_WIDTH = 1366, 1920
@@ -466,7 +466,6 @@ class ConnectionMarks(QWidget):
         self.cal_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.cal_button.clicked.connect(self.calibration_clicked.emit)
         self.opengolfsim_label = cast(ElidedLabel, badge(MARK_POINTS - 1))
-        self.tee_label = TeeBadge(point_size=MARK_POINTS)
         style.set_font(self.cal_button, MARK_POINTS, bold=True)
         self.reconnect_buttons: dict[str, ElidedButton] = {}
         for line, (target, label) in enumerate(
@@ -490,15 +489,15 @@ class ConnectionMarks(QWidget):
             button.hide()
             self.reconnect_buttons[target] = button
             cell.add(button, priority=0)
-            layout.addLayout(cell, line, 0)
+            # The calibration is beside the controller; the other rows have all the width.
+            layout.addLayout(cell, line, 0, 1, 1 if line == 0 else 2)
         small = PriorityRow()
         small.setContentsMargins(0, 0, 0, 0)
         small.setSpacing(4)
         small.add(self.disk_label, stretch=1)
         small.add(self.opengolfsim_label)
-        layout.addLayout(small, 3, 0)
+        layout.addLayout(small, 3, 0, 1, 2)
         layout.addWidget(self.cal_button, 0, 1)
-        layout.addWidget(self.tee_label, 1, 1, 3, 1)
         layout.setColumnStretch(0, 1)
         policy = self.cal_button.sizePolicy()
         policy.setVerticalPolicy(QSizePolicy.Policy.Preferred)  # as high as the other marks
@@ -795,7 +794,6 @@ class TopBar(QFrame):
         self.disk_label = self.marks.disk_label
         self.cal_button = self.marks.cal_button
         self.opengolfsim_label = self.marks.opengolfsim_label
-        self.tee_label = self.marks.tee_label
         self.arm_label = self.safety.arm_label
         self.auto_label = self.safety.auto_label
         self.refresh()
@@ -837,9 +835,9 @@ class TopBar(QFrame):
         self.marks.show_disk(status)
 
     def set_tee(self, event: Any) -> None:
-        """The last ``TeeEvent`` of the core (tee watcher, issues #53 and #54)."""
+        """The last ``TeeEvent`` of the core, for the hit state and for the tee panel. The bar shows
+        no tee state itself."""
         self.tee = event
-        self._refresh_arm()
 
     def set_calibration(self, event: Any) -> None:
         """Update the calibration and movement indicator."""
@@ -894,5 +892,3 @@ class TopBar(QFrame):
             maybe_armed_until_s=self.maybe_armed_until_s,
             not_sent=self.arm_not_sent,
         )
-        # The tee indicator depends on the arm state too (the watch flashes while armed).
-        self.tee_label.show_indicator(tee_indicator(self.tee, can_be_armed(self.arm)))

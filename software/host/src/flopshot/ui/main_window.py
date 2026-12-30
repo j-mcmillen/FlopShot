@@ -115,9 +115,17 @@ from flopshot.ui.shot_entry import (
     entry_of_event,
     no_data_entry,
 )
-from flopshot.ui.status import MODE_TEXTS, SessionRow, is_arm_not_sent, is_unconfirmed
+from flopshot.ui.status import (
+    MODE_TEXTS,
+    SessionRow,
+    can_be_armed,
+    is_arm_not_sent,
+    is_unconfirmed,
+)
 from flopshot.ui.stop_path import StopRoute, send_stop, stop_route
+from flopshot.ui.tee_panel import TeePanel
 from flopshot.ui.tee_settings import load_remembered, save_remembered
+from flopshot.ui.tee_status import tee_indicator
 from flopshot.ui.top_bar import TopBar
 
 log = logging.getLogger(__name__)
@@ -132,6 +140,8 @@ ROW_SPACING_PX = 3
 #: The width of the left column (shot data and history), in parts of 100, and the space between
 #: the two columns.
 LEFT_PART, COLUMN_SPACING_PX = 58, 8
+#: The width of the tee panel in its row, in parts of 100. The capture checks have the rest.
+TEE_PART = 50
 
 NO_SESSION_TEXT = "No session. Start a session first (menu Session)."
 END_TEXT = "End the session? The app sends stop to the controller."
@@ -321,17 +331,25 @@ class MainWindow(QMainWindow):
         self.capture_checks = CaptureChecks(self.checks_list)
         self.radar_plot = RadarPlot()
         self.messages = MessagePanel()
-        # The right column: the images, the capture checks and the radar plot. The user can move
-        # the borders between them.
+        # One row: the tee panel at the left, the capture checks at the right.
+        self.tee_panel = TeePanel()
+        self.tee_row = QWidget()
+        tee_row = QHBoxLayout(self.tee_row)
+        tee_row.setContentsMargins(0, 0, 0, 0)
+        tee_row.setSpacing(COLUMN_SPACING_PX)
+        tee_row.addWidget(self.tee_panel, TEE_PART)
+        tee_row.addWidget(self.capture_checks, 100 - TEE_PART)
+        # The right column: the images, this row and the radar plot. The user can move the borders
+        # between them.
         self.right_column = QSplitter(Qt.Orientation.Vertical)
         for widget, stretch in (
-            (self.image_pair, 38),
-            (self.capture_checks, 22),
-            (self.radar_plot, 40),
+            (self.image_pair, 36),
+            (self.tee_row, 28),
+            (self.radar_plot, 36),
         ):
             self.right_column.addWidget(widget)
             self.right_column.setStretchFactor(self.right_column.count() - 1, stretch)
-        self.right_column.setSizes([380, 220, 400])
+        self.right_column.setSizes([360, 280, 360])
         self.right_column.setChildrenCollapsible(False)
         columns = QHBoxLayout()
         columns.setSpacing(COLUMN_SPACING_PX)
@@ -1351,13 +1369,14 @@ class MainWindow(QMainWindow):
 
     def update_hit_state(self) -> None:
         """Calculate the hit state from the last events (ui/hit_state.py) and show it."""
-        bar = self.top_bar
-        self.last_result = follow_tee(self.last_result, bar.tee_label.state_text)
+        bar, now = self.top_bar, self.proxy.now_ns()
+        self.tee_panel.show_tee(bar.tee, tee_indicator(bar.tee, can_be_armed(bar.arm)), now)
+        self.last_result = follow_tee(self.last_result, self.tee_panel.state_text)
         fault, power_off = self.open_fault or (None, False)
         bar.banner.show_state(
             hit_state(
                 HitInputs(
-                    self.proxy.now_ns(),
+                    now,
                     self.proxy.state,
                     bar.link_status,
                     bar.cameras,
@@ -1440,7 +1459,7 @@ class MainWindow(QMainWindow):
             self.proxy.now_ns(),
             None if missed else entry.data,
             first_failed_check(self.checks_of.get(number)) if failed else None,
-            self.top_bar.tee_label.state_text,
+            self.tee_panel.state_text,
         )
         self.update_hit_state()
 

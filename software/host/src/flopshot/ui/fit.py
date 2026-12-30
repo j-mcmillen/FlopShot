@@ -12,7 +12,7 @@ the texts of the last priority elide first.
 
 ``two_line_width`` gives the width that a word-wrapped label needs to show a text in no more
 than two lines (the arm badge: it can wrap, but it is never cut). ``wrap_words`` and
-``lines_width`` do the same for a label that puts its lines itself (the tee badge).
+``lines_width`` do the same for a widget that puts its lines itself (the tee panel).
 """
 
 from __future__ import annotations

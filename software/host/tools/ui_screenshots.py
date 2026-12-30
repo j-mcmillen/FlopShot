@@ -362,7 +362,7 @@ class App:
         self.stage.wait(shown, f"record {number}", 60.0)
 
     def tee_text(self) -> str:
-        return self.window.top_bar.tee_label.state_text
+        return self.window.tee_panel.state_text
 
     def watch_the_tee(self, zones: dict[str, Any], *, still_s: float = 1.0) -> None:
         from flopshot.core import commands as cmd
