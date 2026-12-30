@@ -147,6 +147,16 @@ def test_lost_and_damaged_frames_are_counted() -> None:
     assert np.abs(times - true)[130:].max() < 1e6
 
 
+def test_a_loss_during_the_open_is_not_a_loss_of_the_session() -> None:
+    """A camera misses frames directly after its first one (measured with the 0C45:636D)."""
+    layer, camera = make()
+    camera.lose = {1, 2}
+    layer.open()
+    got = frames(layer, 200)
+    assert layer.lost == 0 and all(f.lost_before == 0 for f in got)
+    assert layer.settings()["frames_lost"] == 0
+
+
 def test_a_slow_consumer_loses_frames_without_a_mark_and_the_layer_counts_them() -> None:
     layer, camera = make()
     layer.open()

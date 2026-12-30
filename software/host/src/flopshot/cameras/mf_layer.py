@@ -237,11 +237,13 @@ class MfCameraLayer:
             self._after_the_start(before, meaning)
             self._frames = FrameClock(1e9 / config.fps)
             self._ready.clear()
-            self._dropped = self._carry = self.lost = self.damaged = 0
+            self._carry = self.lost = self.damaged = 0
             self._drop_near = False
             self._source = source
-            self._add(first)
             self._read_values()
+            fresh = self._fresh_sample(source, first, others)
+            self._dropped = source.stats().dropped
+            self._add(fresh)
         except Exception:
             self._source = self._controls = None
             source.close()
@@ -315,6 +317,17 @@ class MfCameraLayer:
                 return sample
         text = f"the camera opened, but it gave no frame in {limit_s:g} s ({self.config.label})"
         raise CameraError(f"{text}. {USB_BANDWIDTH_TEXT}" if others else text)
+
+    def _fresh_sample(self, source: CaptureSource, first: Sample, others: bool) -> Sample:
+        """The sample where the count of the frames starts. The samples that came during the open
+        do not go out: a camera can miss frames directly after its first one (measured with the
+        0C45:636D at 5 of 6 opens), and the queue can be full before the controls are set. Nobody
+        uses the camera at that time, thus this is not a loss."""
+        limit = self._clock()
+        sample = first
+        while sample.arrival_ns <= limit:
+            sample = self._first_sample(source, others)
+        return sample
 
     def _examine_size(self, sample: Sample) -> tuple[int, int]:
         info = jpeg_info(sample.data)
