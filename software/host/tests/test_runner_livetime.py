@@ -8,6 +8,7 @@ part, and that the tool connects only to its own simulated controller.
 
 from __future__ import annotations
 
+import contextlib
 import csv
 import json
 import re
@@ -18,6 +19,7 @@ import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -943,8 +945,6 @@ def test_a_marked_set_has_its_warm_up_and_its_own_group(marked_run: Run) -> None
 def test_the_club_feeder_sets_the_club_of_the_next_record() -> None:
     """``ClubFeeder``: at the start of shot k the club of record k + 1; nothing after the last
     record, for an unknown shot or for a shot without an id."""
-    from types import SimpleNamespace
-
     from flopshot.core import commands as cmd
     from flopshot.core import outputs as out
 
@@ -1744,6 +1744,48 @@ def test_the_timer_gives_the_parts_and_leaves_the_code_as_it_was(marked_run: Run
     assert sorted(p for p in played.rglob("*") if p.is_file()) == files
 
 
+@pytest.mark.parametrize("name", list(lt.VARIANTS))
+def test_each_variant_calculates_with_the_opencv_threads_of_the_app(
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #604: the start of an app gives OpenCV one thread, and the ``offline`` variants start
+    no app. The limit is there before the calculation of each variant."""
+    import cv2
+
+    seen: list[int] = []
+
+    def calculate(*_args: Any, **_kwargs: Any) -> Any:
+        seen.append(cv2.getNumThreads())
+        info = {"stopped": None, "records": 0, "messages": [], "end_errors": []}
+        return (SimpleNamespace(shots={}), info) if lt.VARIANTS[name].kind == "live" else []
+
+    monkeypatch.setattr(lt, "PlaySource", lambda folder: folder)
+    monkeypatch.setattr(lt, "play_session", calculate)
+    monkeypatch.setattr(lt, "_played_folder", lambda root: root)
+    monkeypatch.setattr(lt, "_records_of", lambda folder: [])
+    monkeypatch.setattr(lt, "marked_ball", lambda records: False)
+    monkeypatch.setattr(lt, "_idle_app", lambda root: contextlib.nullcontext())
+    monkeypatch.setattr(lt, "_offline_records", calculate)
+    # This limit stays until the end of the process: not in the process of the tests.
+    monkeypatch.setattr("flopshot.blasthreads.limit_blas_threads", lambda: None)
+    folder = str(tmp_path)
+    job = {"variant": name, "source": folder, "played": folder, "root": folder, "every_s": 1.0}
+    before = cv2.getNumThreads()
+    cv2.setNumThreads(3)
+    try:
+        result = lt.compare_job(job, lambda text: None)
+    finally:
+        cv2.setNumThreads(before)
+    assert seen == [1] and result["threads"]["opencv"] == 1
+
+
+def test_the_report_gives_the_opencv_threads_of_all_the_variants() -> None:
+    jobs = [_job("live", [1, 2]), _job("offline", [1, 2])]
+    assert "all variants: 4." in _compare_text(jobs)
+    jobs[0]["threads"]["opencv"] = 1  # a fault of the tool: the line does not hide it
+    assert "all variants: 1 or 4." in _compare_text(jobs)
+
+
 def test_a_comparison_gives_the_same_results_live_and_offline(
     marked_run: Run, tmp_path: Path
 ) -> None:
@@ -1763,7 +1805,9 @@ def test_a_comparison_gives_the_same_results_live_and_offline(
     assert table["offline-blas1"]["blas_threads"] == ["1"]
     # The live variant calculates in the worker processes: their threads, parts and time.
     live = next(j for j in report["jobs"] if j["variant"] == "live")
-    assert table["live"]["blas_threads"] == ["1"] and live["threads"]["opencv"] == 1
+    assert table["live"]["blas_threads"] == ["1"]
+    assert [j["threads"]["opencv"] for j in report["jobs"]] == [1] * 4
+    assert "all variants: 1." in text
     assert table["live"]["parts_ms"]["detect"] > 0 and table["live"]["cpu_ms"] > 0
     assert all("core-live-analysis" in r["app_cpu_ms"] for r in live["rows"])
     assert all("libraries" not in r for r in live["rows"])
@@ -1772,8 +1816,6 @@ def test_a_comparison_gives_the_same_results_live_and_offline(
 
 
 def test_the_simulated_controller_is_quiet_only_during_a_calculation() -> None:
-    from types import SimpleNamespace
-
     controller = SimpleNamespace(_tick_s=0.002)
     with pytest.raises(ValueError), lt.quiet_sim(controller):
         assert controller._tick_s == lt.QUIET_TICK_S
