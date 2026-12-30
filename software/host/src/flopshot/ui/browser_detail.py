@@ -26,7 +26,7 @@ from flopshot.ui.radar_plot import RadarPlot
 from flopshot.ui.tee_settings import false_trigger_is_auto, tee_detail, tee_of, tee_text
 
 #: The false-trigger report that the tee watcher set (history source "auto"), as in the
-#: verdict bar of the main window.
+#: header of the record in the main window.
 FALSE_TRIGGER_AUTO_TEXT = "FALSE TRIGGER (auto)"
 
 

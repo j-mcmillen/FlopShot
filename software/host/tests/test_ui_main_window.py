@@ -414,9 +414,9 @@ def test_session_end_after_a_confirmed_stop_shows_not_known(rig: UiRig) -> None:
 def test_verdict_colours(rig: UiRig, record: object, text: str, colour: str) -> None:
     rig.start()
     rig.emit(fake.completed(record()))  # type: ignore[operator]
-    bar = rig.window.verdict_bar
-    assert bar.verdict_text == text
-    assert colour in bar.verdict_label.styleSheet()
+    box = rig.window.capture_checks  # the verdict is in the title of the checks (decision D4)
+    assert box.verdict_text == text
+    assert colour in box.verdict_label.styleSheet()
 
 
 def test_record_fills_images_checks_and_radar(rig: UiRig) -> None:
@@ -433,9 +433,9 @@ def test_record_fills_images_checks_and_radar(rig: UiRig) -> None:
     names = {name for name, _ in series.markers}
     assert names == {"trigger", "radar detection", "impact (mic)", "camera trigger", "flash"}
     assert series.det is not None and len(series.det) == 30
-    info = w.verdict_bar.info_label.text()
-    assert "#0042" in info and "radar trigger" in info
-    assert "Club 7i" in w.verdict_bar.labels_label.text()
+    assert w.shot_header.title_label.text() == "Shot #0042"
+    info = w.shot_header.info_label.text()
+    assert "radar trigger" in info and "Club 7i" in info and "Player Jordan" in info
 
 
 def test_failed_shot_without_frame_b(rig: UiRig) -> None:
@@ -446,7 +446,8 @@ def test_failed_shot_without_frame_b(rig: UiRig) -> None:
     assert not w.image_pair.views["b"].has_image
     assert "missing" in w.image_pair.captions["b"].text()
     assert ("FAIL", "frame_b", True) in w.checks_list.rows()
-    assert w.history.button_texts()[0] == "#0041 FAIL no frame B"
+    row = w.history.row_texts()[0]
+    assert row[0] == "#0041" and row[-1].startswith("FAIL: no frame B")
 
 
 def test_the_example_record_of_the_format_document(rig: UiRig) -> None:
@@ -454,7 +455,7 @@ def test_the_example_record_of_the_format_document(rig: UiRig) -> None:
     record = read_record(EXAMPLE_RECORD, load_images=True)
     rig.emit(fake.completed(record))
     w = rig.window
-    assert w.verdict_bar.verdict_text == (record.verdict or "").upper()
+    assert w.capture_checks.verdict_text == (record.verdict or "").upper()
     assert w.image_pair.views["a"].has_image
     series = w.radar_plot.series
     assert series is not None and series.has_radar
@@ -511,7 +512,7 @@ def test_jpeg_payload_is_decoded() -> None:
     assert to_qimage(None) is None
 
 
-# ---------------------------------------------------------------- history strip
+# ---------------------------------------------------------------- history table
 
 
 def test_history_keeps_ten_summaries_and_three_records(rig: UiRig) -> None:
@@ -519,22 +520,23 @@ def test_history_keeps_ten_summaries_and_three_records(rig: UiRig) -> None:
     for n in range(1, 13):
         rig.emit(fake.completed(fake.make_shot_record(n, verdict="fail" if n == 5 else "pass")))
     w = rig.window
-    texts = w.history.button_texts()
-    assert len(texts) == HISTORY_LENGTH
-    assert texts[0] == "#0012 PASS 7i" and texts[-1] == "#0003 PASS 7i"
+    rows = w.history.row_texts()
+    assert len(rows) == HISTORY_LENGTH
+    assert [row[0] for row in rows] == [f"#{n:04d}" for n in range(12, 2, -1)]
+    assert rows[0][2] == "7i" and rows[0][-1].startswith("PASS")
     assert list(w.records) == list(range(13 - RECORDS_IN_MEMORY, 13))
     w.history.click(7)  # record 5: only the summary
     process_events()
     assert w.shown_number == 5
-    assert w.verdict_bar.verdict_text == "FAIL"
-    assert "(summary only)" in w.verdict_bar.info_label.text()
+    assert w.capture_checks.verdict_text == "FAIL"
+    assert "(summary only)" in w.shot_header.older_label.text()
     assert not w.image_pair.views["a"].has_image
     assert w.checks_list.rows()[0][:2] == ("FAIL", "frame_b")
     w.history.click(1)  # record 11: in memory
     process_events()
     assert w.shown_number == 11
     assert w.image_pair.views["a"].has_image
-    assert "(summary only)" not in w.verdict_bar.info_label.text()
+    assert "(summary only)" not in w.shot_header.older_label.text()
     rig.emit(fake.completed(fake.make_shot_record(13)))
     assert w.shown_number == 13  # a new record is shown at once
 
@@ -546,7 +548,7 @@ def test_missed_shot_progress_and_wait_message(rig: UiRig) -> None:
     app = rig.start()
     rig.window.buttons[Action.MISSED].click()
     assert app.command_names() == ["UserActivity", "MissedShot"]
-    bar = rig.window.verdict_bar
+    bar = rig.window.shot_header
     rig.emit(out.DumpProgress(1, 43, 500, 1067, 0, 12, "receiving data"))
     assert bar.dump_label.isVisibleTo(rig.window)
     assert bar.dump_label.text() == "#0043 Missed shot: receiving data"
@@ -558,7 +560,7 @@ def test_missed_shot_progress_and_wait_message(rig: UiRig) -> None:
     assert bar.dump_bar.value() == 1079
     rig.emit(fake.completed(fake.make_missed_record(43)))
     assert not bar.dump_label.isVisibleTo(rig.window)
-    assert bar.verdict_text == "MISSED"
+    assert rig.window.capture_checks.verdict_text == "MISSED"
 
 
 def test_dump_progress_with_unknown_size() -> None:
@@ -578,13 +580,14 @@ def test_labels_changed_shows_pending_until_written(rig: UiRig) -> None:
     labels = Labels(club="PW", ball="radar", player="Pete", false_trigger=True, note="thin")
     rig.emit(out.LabelsChanged(1, 42, labels, True, "false trigger on #0042"))
     w = rig.window
-    text = w.verdict_bar.labels_label.text()
+    text = f"{w.shot_header.info_label.text()} {w.shot_header.reports_label.text()}"
     for part in ("Club PW", "Ball radar", "Pete", "FALSE TRIGGER", "Note: thin", "pending"):
         assert part in text
-    assert w.history.button_texts()[0] == "#0042 PASS PW FT *"
+    assert w.history.row_texts()[0][2] == "PW"
+    assert w.history.results()[0].endswith(", FT, *")
     rig.emit(out.RecordWritten(2, 42, "shot", True, "written"))
-    assert "pending" not in w.verdict_bar.labels_label.text()
-    assert w.history.button_texts()[0] == "#0042 PASS PW FT"
+    assert "pending" not in w.shot_header.reports_label.text()
+    assert w.history.results()[0].endswith(", FT")
 
 
 def test_current_values_update_the_selectors(rig: UiRig) -> None:
@@ -808,13 +811,13 @@ def test_second_session_starts_with_an_empty_window(rig: UiRig) -> None:
     rig.drain()
     rig.start("second")
     w = rig.window
-    assert w.history.button_texts() == [] and w.records == {} and w.shown_number is None
-    assert w.verdict_bar.verdict_text == "-"
+    assert w.history.row_texts() == [] and w.records == {} and w.shown_number is None
+    assert w.capture_checks.verdict_text == "-"
     assert not w.image_pair.views["a"].has_image
     assert w.radar_plot.series is None
     assert w.session_row.row_label.text() == "ball images in a row -"
     rig.emit(fake.completed(fake.make_shot_record(1)))  # the numbers start again at 1
-    assert w.history.button_texts() == ["#0001 PASS 7i"]
+    assert [row[0] for row in w.history.row_texts()] == ["#0001"]
 
 
 def test_note_key_takes_the_note_of_the_last_record(rig: UiRig) -> None:
@@ -829,7 +832,7 @@ def test_note_key_takes_the_note_of_the_last_record(rig: UiRig) -> None:
     rig.emit(out.LabelsChanged(0, 2, Labels(club="7i", ball="normal", note="fat"), False, ""))
     rig.window.history.click(1)  # show record 1
     process_events()
-    assert "#0002" in rig.window.verdict_bar.info_label.text()  # the keys change record 2
+    assert "#0002" in rig.window.shot_header.older_label.text()  # the keys change record 2
     app.commands.clear()
     QTest.keyClick(rig.window.centralWidget(), Qt.Key.Key_N)
     note = rig.window.labels_bar.note_edit
@@ -838,7 +841,7 @@ def test_note_key_takes_the_note_of_the_last_record(rig: UiRig) -> None:
     assert cmd.SetNote("fat") in app.commands and cmd.SetNote("thin") not in app.commands
     rig.window.history.click(0)
     process_events()
-    assert "last record" not in rig.window.verdict_bar.info_label.text()
+    assert rig.window.shot_header.older_label.text() == ""
 
 
 # ---------------------------------------------------------------- window size (design 10.1)
@@ -923,7 +926,7 @@ def fill_with_long_texts(rig: UiRig) -> None:
     )
     rig.window.history.click(3)
     process_events()
-    # The shot data row with its widest texts (issue #91): each value of the shown record has
+    # The shot data panel with its widest texts (issue #91): each value of the shown record has
     # the most characters and the two marks; the result is from one camera.
     wide = {"uncertainty": 0.5, "status": "estimated", "confidence": 0.5, "method": "radius"}
     values = {
@@ -940,11 +943,12 @@ def fill_with_long_texts(rig: UiRig) -> None:
             6, 9, True, "partial", "analysis.json", shot, "synthetic", 1234, text, ("b",)
         )
     )
-    row = rig.window.shot_data_row
-    assert row.number == 9 and row.headline == "Shot data: partial, one camera (b)"
-    assert row.texts()["spin_rate_rpm"] == ("12345", "rpm", "", "estimated, low confidence")
+    panel, header = rig.window.shot_panel, rig.window.shot_header
+    assert panel.number == 9 and header.result_label.text() == "Shot data: partial, one camera (b)"
+    assert panel.texts()["spin_rate_rpm"] == ("12345", "rpm", "± <1", "estimated, low confidence")
     assert "(link lost)" in rig.window.top_bar.arm_label.text()
-    assert "#0012" in rig.window.verdict_bar.info_label.text()  # an older record
+    # An older record. The missed shot 13 is open: the keys change it (core/labelling.py).
+    assert "change #0013" in header.older_label.text()
 
 
 def assert_fits_the_screen(window: MainWindow) -> QSize:
@@ -974,11 +978,21 @@ def assert_fits_the_screen(window: MainWindow) -> QSize:
         assert " ".join(lines).startswith(tee.state_text)
         corner = tee.mapTo(window, QPoint(tee.width(), tee.height()))
         assert tee.isVisible() and window.rect().contains(corner - QPoint(1, 1))
-        # The shot data row (issue #91): all of it is in the window, with its minimum height.
-        row = window.shot_data_row
-        assert row.isVisible() and row.height() >= row.minimumSizeHint().height()
-        corner = row.mapTo(window, QPoint(row.width(), row.height()))
-        assert window.rect().contains(corner - QPoint(1, 1))
+        # The two columns (issue #576): each part is in the window, with its minimum size.
+        for part in (
+            window.shot_header,
+            window.shot_panel,
+            window.history,
+            window.image_pair,
+            window.capture_checks,
+            window.radar_plot,
+        ):
+            least = part.minimumSizeHint()
+            assert part.isVisible() and part.height() >= least.height(), part
+            assert part.width() >= least.width(), part
+            corner = part.mapTo(window, QPoint(part.width(), part.height()))
+            assert window.rect().contains(corner - QPoint(1, 1)), part
+        assert window.radar_plot.height() >= 92
     return hint
 
 
@@ -1003,8 +1017,8 @@ def test_the_window_fits_a_1366_x_768_screen_with_wide_fonts(
         fill_with_long_texts(rig)
         hint = assert_fits_the_screen(rig.window)
         # The texts elide (start and "..."): the full text stays in text() and the tooltip.
-        label = rig.window.verdict_bar.info_label
-        assert label.text().endswith("(F, B, L, N change the last record #0012)")
+        label = rig.window.shot_header.older_label
+        assert "F, B, L and N change #0013" in label.text()
         rig.window.resize(hint.width(), hint.height())
         process_events()
         assert label.is_elided() and label.tooltip_text().startswith(label.text())

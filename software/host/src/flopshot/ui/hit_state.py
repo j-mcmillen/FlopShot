@@ -28,14 +28,18 @@ reads no clock and sends nothing. The first row that is true gives the state:
    "stale"). The core must know the gate (``TeeEvent.gate_known``).
 
 The start failures (``LinkStatus.failed``, core/health.py) that stop the shots
-(``shot_stop_text``). A hit gives no shot when one of these parts did not start:
+(``shot_stop_text``). A hit gives no shot, or no good record, when one of these parts did not
+start:
 
 - "sequencer": the controller makes no shot.
 - "strobe" and "adc": the firmware refuses to arm, thus no trigger starts a shot.
 - "camera": no camera triggers, or no shutter signals. The default ``camera_sync`` gives a flash
   only after the shutter signals: no image shows the ball.
-- "radar" and "mic" together: no sensor starts a shot. One of them alone does not stop the shots:
-  the other sensor starts them (the two are on by default).
+- "radar" (owner decision of 29 December 2026): the microphone still starts a shot, but each such
+  shot fails the required check ``radar_data``. Thus no hit gives a good record.
+
+"mic" alone does not stop the shots: the radar starts them. With "radar" and "mic" together, no
+sensor starts a shot: the text tells the two.
 
 "dump" stops only the data of a missed shot, and "link" cannot come in a record. The mark of the
 controller is red for each failure.
@@ -65,7 +69,7 @@ from flopshot.core.health import FAILED_ACTION, PART_TEXTS
 from flopshot.dataset.shotdata import MEASURED, ShotData, ShotValue
 from flopshot.ui import style
 from flopshot.ui.fault_window import POWER_OFF_TEXT
-from flopshot.ui.shot_data_row import LIVE_OFF_TEXT, MISSED_TEXT
+from flopshot.ui.shot_entry import LIVE_OFF_TEXT, MISSED_TEXT
 from flopshot.ui.status import calibration_text, can_be_armed, is_unconfirmed, seconds_left
 from flopshot.ui.tee_status import (
     DARK_TEXT,
@@ -160,9 +164,10 @@ CANNOT_ARM_ACTIONS: tuple[tuple[str, str], ...] = (
     ("The setup preview is open.", "Close the setup preview."),
     ("The free disk space is less than 2 GB.", "Make free space on the disk."),
 )
-#: The parts of the controller without which a hit gives no shot (the module text tells why), the
-#: most important first. One of them is sufficient; ``TRIGGER_PARTS`` only together.
-SHOT_PARTS = ("sequencer", "strobe", "adc", "camera")
+#: The parts of the controller without which a hit gives no shot or no good record (the module text
+#: tells why), the most important first. One of them is sufficient.
+SHOT_PARTS = ("sequencer", "strobe", "adc", "camera", "radar")
+#: The sensors that start a shot: when the two failed, the text tells the two.
 TRIGGER_PARTS = ("mic", "radar")
 #: What to do after a required check that failed (core/checks.py).
 CHECK_ACTIONS: dict[str, str] = {
@@ -271,9 +276,9 @@ def shot_stop_text(failed: Collection[str]) -> str:
     shots, or "" (the module text gives the list of the parts and the reasons)."""
     for part in SHOT_PARTS:
         if part in failed:
+            if part in TRIGGER_PARTS and all(p in failed for p in TRIGGER_PARTS):
+                return " ".join(PART_TEXTS[p] for p in TRIGGER_PARTS)
             return PART_TEXTS[part]
-    if all(part in failed for part in TRIGGER_PARTS):
-        return " ".join(PART_TEXTS[part] for part in TRIGGER_PARTS)
     return ""
 
 

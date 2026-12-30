@@ -49,16 +49,12 @@ class LabelsBar(QFrame):
             layout.addWidget(label)
             layout.addWidget(combo)
         self.combos["ball"].addItems([NONE_TEXT, *BALL_TYPES])
-        self.apply_button = ElidedButton("L  Apply to the last record", min_text="L")
+        self.apply_button = ElidedButton(min_text="L")
         self.apply_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.apply_button.setToolTip(
-            "Apply the current club, ball type and player to the last record (key L)"
-        )
         self.apply_button.clicked.connect(self.apply_requested.emit)
         layout.addWidget(self.apply_button)
         layout.addSpacing(16)
         self.note_edit = QLineEdit()
-        self.note_edit.setPlaceholderText("N: note for the last record, then Enter")
         self.note_edit.setMinimumWidth(160)
         self.note_edit.returnPressed.connect(self._on_note)
         self.note_button = QPushButton("Save note")
@@ -66,7 +62,19 @@ class LabelsBar(QFrame):
         self.note_button.clicked.connect(self._on_note)
         layout.addWidget(self.note_edit, 1)
         layout.addWidget(self.note_button)
+        self.set_last(None)
         self.set_lists([], [])
+
+    def set_last(self, number: int | None) -> None:
+        """The record that key L and the note change (the last record of the core). The texts give
+        its number: while a shot is in work, the window still shows the record before."""
+        record = "the last record" if number is None else f"#{number:04d}"
+        self.apply_button.setText(f"L  Apply to {record}")
+        self.apply_button.setToolTip(
+            "Apply the current club, ball type and player to the last record (key L)"
+            + ("" if number is None else f": {record}")
+        )
+        self.note_edit.setPlaceholderText(f"N: note for {record}, then Enter")
 
     def set_lists(self, clubs: Sequence[str], players: Sequence[str]) -> None:
         for field, items in (("club", clubs), ("player", players)):

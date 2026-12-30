@@ -251,7 +251,7 @@ def test_real_core_with_the_simulator(sim_setup: Any, tmp_path: Path) -> None:
         sim_setup.server.controller.test_ready()  # simulator only: no arm command
         proxy.command(cmd.ManualTrigger())
         _wait(proxy, lambda: window.shown_number is not None, 15.0)
-        assert window.verdict_bar.verdict_text in ("PASS", "FAIL")
+        assert window.capture_checks.verdict_text in ("PASS", "FAIL")
         assert window.image_pair.views["a"].has_image
         assert window.radar_plot.series is not None and window.radar_plot.series.has_radar
         assert window.top_bar.controller_label.text().startswith("Controller OK")
