@@ -184,7 +184,8 @@ log = logging.getLogger(__name__)
 #: of the club flashes on the ball at rest, a launch shortly before the last frame of the ball at
 #: rest, and the flag ``path_misses_rest``. A record with one frame for each camera trigger gives
 #: the same values.
-ANALYSIS_VERSION = "0.18.0"
+#: 0.18.1: detector 1.13.1, less time in step 14 (issue #587).
+ANALYSIS_VERSION = "0.18.1"
 
 #: The most worker threads for parallel frame detection (issue #253; owner limit <= 4).
 _DETECT_WORKERS_MAX = 4

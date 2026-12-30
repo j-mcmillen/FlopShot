@@ -125,12 +125,12 @@ import numpy as np
 from flopshot import native
 from flopshot.analysis import geometry
 from flopshot.analysis.calibration import CameraModel
-from flopshot.analysis.detect import shading
+from flopshot.analysis.detect import clublight, dimfit, shading
 
 LIBRARY = native.load()
 if LIBRARY.library is None:
     sys.exit(f"the app has no compiled kernels: {LIBRARY.text}")
-calls = {"undistort": [], "shade_pixels": []}
+calls = {"undistort": [], "shade_pixels": [], "dim_minimise": [], "dim_circle": []}
 
 def watched(name):
     kernel = getattr(native, name)
@@ -159,6 +159,22 @@ def results():
         s = shading.make_samples(lens, (px + p[0]).ravel(), (py + p[1]).ravel(), p)
         value, jl, jg = shading._shade_pixels(lens, s, p, light_jac=True, geom_jac=True)
         light += [value, *jl, *jg]
+    # Step 14: a dim ball with a noise that needs no random numbers, and the edge of a circle.
+    y, x = (v.ravel() for v in np.mgrid[352.0:449.0:3, 592.0:689.0:3])
+    noise = 1.5 * np.sin(np.arange(x.size) ** 2 * 0.7)
+    dark = np.full(x.size, 2.0)
+    lens_values = (model.fx_px, model.fy_px, model.cx_px, model.cy_px)
+    pixels = dimfit.FitPixels(*lens.rays(x, y), 0 * x, dark, dark / 3, lens_values)
+    ball = dimfit.sphere_part(pixels, (640.0, 400.0, 44.0, 0.2, -0.1, 30.0)).part
+    grey = np.rint(np.maximum(ball + dark - dimfit.BLACK_DN + noise, 0.0))
+    pixels = dimfit.FitPixels(*lens.rays(x, y), grey, dark, dark / 3, lens_values)
+    start = np.array([[644.0, 397.0, 47.0, 0.0, 0.0, 25.0]])
+    out["dim_minimise"] = list(dimfit.minimise(pixels, start, grey < 60.0))
+    turn = np.linspace(0.0, 5.0, 300)
+    dx, dy = np.cos(turn), np.sin(turn)
+    far = 46.0 + 0.5 * np.sin(np.arange(300.0) ** 2)
+    edges = clublight.EdgePixels(640.0 + far * dx, 400.0 + far * dy, -dx, -dy)
+    out["dim_circle"] = [np.array(dimfit.edge_circle(edges, 641.0, 399.0, 45.0))]
     return out
 
 def with_status(status):

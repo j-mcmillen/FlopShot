@@ -115,7 +115,7 @@ def first_run(make: Make, mode: str = "capture", typed: str = "") -> Path:
     if mode == "capture":
         values = {"ball_speed": ReferenceValue(101.0, "mph", MEASURED)}
         ui.proxy.command(cmd.EnterReference(values, 0, 1))
-        count = ui.window.session_row.reference_label
+        count = ui.window.session_box.reference_label
         ui.wait(lambda: count.text() == "reference 1 of 1", what="the count")
     if typed:
         ui.key(K.Key_D)
@@ -170,14 +170,14 @@ def test_a_capture_session_continues_in_capture_mode(make: Make, ogs: SimOpenGol
     continue_it(ui)
     assert ui.proxy.session.folder == folder
     # The mode of the file, the message with the reason, and no output.
-    assert ui.proxy.mode == "capture" and window.session_row.mode_label.text() == "Capture"
+    assert ui.proxy.mode == "capture" and window.session_box.mode_label.text() == "Capture mode"
     assert window.mode_actions["capture"].isChecked()
     assert any(OUTPUT_OFF_TEXT in text for text in window.messages.entries())
     assert not window.opengolfsim.wanted
     # The settings of the file. The stored settings of the app do not change.
     assert ui.proxy.reference_settings == window.reference_settings == SETTINGS
     assert window.prefs.reference == mine
-    count = window.session_row.reference_label
+    count = window.session_box.reference_label
     ui.wait(lambda: count.text() == "reference 1 of 1", what="the count of the earlier part")
     # The text that was not saved before the crash is lost: the panel starts hidden and empty.
     assert panel.isHidden() and panel.number is None and window.unsaved_reference_text() == ""
@@ -221,7 +221,7 @@ def test_an_opengolfsim_session_continues_in_opengolfsim_mode(
         start_opengolfsim(ui.window, run)
     continue_it(ui)
     assert ui.proxy.mode == "opengolfsim"
-    assert ui.window.session_row.mode_label.text() == "OpenGolfSim"
+    assert ui.window.session_box.mode_label.text() == "OpenGolfSim mode"
     assert not any(OUTPUT_OFF_TEXT in text for text in ui.window.messages.entries())
     if not option:
         ui.settle(0.3)

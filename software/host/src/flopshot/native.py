@@ -1,10 +1,13 @@
 """The compiled kernels of the shot analysis (issue #572): the library of ``software/host/native``.
 
-The library is written in Rust. It calculates two parts of the detector that use most of its
-time: ``geometry.undistort``, and the light of one sphere with its derivatives
-(``shading._shade_pixels``). **Its results have the same bits as the NumPy code.** The NumPy code
-stays: it is the reference, and the app uses it when the library is not there. Thus the library
-changes only the time, and it changes no version of an algorithm.
+The library is written in Rust. It calculates the parts of the detector that use most of its
+time: ``geometry.undistort``, the light of one sphere with its derivatives
+(``shading._shade_pixels``), and for the dim ball images of stream mode the fit and the circle
+through the edge pixels (``dimfit.minimise`` and ``dimfit.edge_circle``, issue #587).
+**Its results have the same bits as the NumPy code** (for finite pixels: ``dimfit.py`` tells the
+limit). The NumPy code stays: it is the reference,
+and the app uses it when the library is not there. Thus the library changes only the time, and it
+changes no version of an algorithm.
 
 Which code runs (``status``, and ``flopshot --env`` shows it):
 
@@ -25,7 +28,7 @@ same without it.
 The first call loads the library and writes one line in the log. README, section "The compiled
 kernels", tells how to build it.
 
-``undistort`` and ``shade_pixels`` examine their arrays before the call. They return None for an
+The functions examine their arrays before the call. They return None for an
 array that the library cannot use (a different type, not contiguous): the caller then uses NumPy.
 More than one thread can use the functions at the same time: the library has no state, and the
 workspace (``ShadeBuffers``) belongs to the caller.
@@ -51,7 +54,7 @@ log = logging.getLogger(__name__)
 #: ``0``: use NumPy.
 VARIABLE = "FLOPSHOT_NATIVE"
 #: The interface that this module knows: ``ABI`` of ``native/src/lib.rs``.
-ABI = 2
+ABI = 4
 #: The name of the library in the folder of the package. ``hatch_build.py`` and
 #: ``native/build_library.py`` have the same names. Not ``.so`` on Linux: Python looks at a file
 #: with that end in a package as a module that it can import.
@@ -67,6 +70,12 @@ BASELINE_CODE = 0
 SPHERE_VALUES = 23
 WORK_ARRAYS = 5
 DERIVATIVES = 6
+#: The parameters of one dim ball image (``dimfit::PARAMETERS``).
+DIM_PARAMETERS = 6
+#: The settings of ``dim_circle`` (``dimcircle::CIRCLE_SETTINGS``), and the two numbers that give
+#: them: the tolerances and the angle bins (``TOLERANCES``, ``ARC_BINS``).
+CIRCLE_SETTINGS = 18
+CIRCLE_SHAPE = (3, 64)
 #: The indices of the lit samples have 32 bits.
 _SAMPLES_MAX = 2**32 - 1
 
@@ -88,6 +97,11 @@ _FUNCTIONS = {
     "flopshot_shade_derivatives": [
         *(_CODE, _PTR, _SIZE, *[_PTR] * 6),
         *(_SIZE, _PTR, _PTR, _SIZE, _PTR),
+    ],
+    "flopshot_dim_circle": [_CODE, _PTR, _SIZE, _SIZE, _SIZE, _CODE, _SIZE, *[_PTR] * 5],
+    "flopshot_dim_minimise": [
+        *(_CODE, _PTR, _PTR, _SIZE, _CODE, _CODE, _CODE),
+        *(_SIZE, *[_PTR] * 7, _SIZE, _PTR, _PTR, _PTR),
     ],
 }
 
@@ -341,3 +355,76 @@ def shade_pixels(
         return out
 
     return pixels, derivatives
+
+
+def dim_minimise(
+    settings: np.ndarray,
+    table: np.ndarray,
+    iterations: int,
+    trials: int,
+    move: bool,
+    pixels: tuple[np.ndarray, ...],
+    use: np.ndarray,
+    p: np.ndarray,
+    code: int = BEST_CODE,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
+    """The result of ``dimfit.minimise``, or None: use NumPy. ``pixels``: the unit rays (3), the
+    grey level, the background and its hidden part. ``ValueError``: ``p`` does not have one row of
+    ``DIM_PARAMETERS`` for each ball image."""
+    library = status().library
+    if library is None:
+        return None
+    n = use.size
+    if (
+        len(pixels) != 6
+        or not all(_usable(a, np.float64, n) for a in pixels)
+        or not _usable(use, np.bool_, n)
+        or p.dtype != np.float64
+    ):
+        return None
+    if p.ndim != 2 or p.shape[1] != DIM_PARAMETERS:
+        raise ValueError(f"{DIM_PARAMETERS} parameters for each ball image, not {p.shape}")
+    out = np.array(p, dtype=np.float64, order="C")
+    residuals = np.empty(n, dtype=np.float64)
+    matrix = np.empty((out.size, out.size), dtype=np.float64)
+    _examine(
+        library.flopshot_dim_minimise(
+            *(code, settings.ctypes.data, table.ctypes.data, table.size),
+            *(iterations, trials, int(move), n, *(a.ctypes.data for a in pixels)),
+            *(use.ctypes.data, len(out), out.ctypes.data),
+            *(residuals.ctypes.data, matrix.ctypes.data),
+        )
+    )
+    return out, residuals, matrix
+
+
+def dim_circle(
+    settings: np.ndarray,
+    shape: tuple[int, int],
+    newton_steps: int,
+    edges: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray],
+    circle: tuple[float, float, float],
+    code: int = BEST_CODE,
+) -> tuple[float, ...] | None:
+    """The result of ``dimfit.edge_circle``: the circle and its arc, or an empty tuple: no circle.
+    None: use NumPy. ``shape``: the number of the tolerances and of the angle bins, which give the
+    number of the ``settings``. ``edges``: the places (2) and the directions (2) of the edge pixels.
+    ``ValueError``: the library has arrays for other settings."""
+    library = status().library
+    n = edges[0].size
+    if library is None or not all(_usable(a, np.float64, n) for a in edges):
+        return None
+    if not _usable(settings, np.float64, CIRCLE_SETTINGS) or tuple(shape) != CIRCLE_SHAPE:
+        raise ValueError(
+            f"the library needs {CIRCLE_SETTINGS} settings with {CIRCLE_SHAPE[0]} tolerances and "
+            f"{CIRCLE_SHAPE[1]} angle bins (native/src/dimcircle.rs), not {settings.size} with "
+            f"{shape[0]} tolerances and {shape[1]} angle bins"
+        )
+    values = np.array([*circle, 0.0], dtype=np.float64)
+    found = _examine(
+        library.flopshot_dim_circle(
+            *(code, settings.ctypes.data, settings.size, *shape, newton_steps, n),
+            *(*(a.ctypes.data for a in edges), values.ctypes.data),
+        )
+    )
+    return tuple(values.tolist()) if found else ()

@@ -112,7 +112,7 @@ BENCH_DEFAULT_S = 30
 # this time (the ack time-out of the core is 0.5 s).
 BENCH_RESEND_BLOCK_MS = 3000
 
-NOT_SENT_TEXT = "No session: not sent."
+NOT_SENT_TEXT = tee.NOT_SENT_TEXT
 
 SAFETY_DOCUMENT = "docs/safety.md"
 WARNING_TEXT = (
@@ -912,13 +912,8 @@ def tee_state_text(event: Any) -> str:
     return "Tee watcher of the session: on."
 
 
-TEE_REMEMBERED_ON_TEXT = (
-    "The tee zones are from an earlier session. Check them in the setup preview and push "
-    "Save tee zones. Then turn the tee watcher on. Nothing is sent."
-)
-TEE_REMEMBERED_KEPT_TEXT = (
-    "Kept for the next Save of the tee zones in the setup preview. The tee watcher stays off."
-)
+TEE_REMEMBERED_ON_TEXT = tee.REMEMBERED_ON_TEXT
+TEE_REMEMBERED_KEPT_TEXT = tee.REMEMBERED_KEPT_TEXT
 
 
 class TeeWatchBox(QGroupBox):
@@ -1008,37 +1003,19 @@ class TeeWatchBox(QGroupBox):
         self.zones.setText(text)
 
     def apply(self) -> None:
-        proxy = self.window_.proxy
-        base, source = tee.base_tee_watch(proxy)
-        enabled = self.enabled.isChecked()
-        if enabled and not base.config.zones:
-            self.status.setText("Set a tee zone in the setup preview first. Nothing is sent.")
-            return
-        if source == "remembered" and base.config.zones:
-            if enabled:
-                self.status.setText(TEE_REMEMBERED_ON_TEXT)
-                return
-            kept = tee.with_options(proxy, False, self.lit.isChecked(), self.still.value())
-            proxy.remembered_tee_watch = kept
-            self.status.setText(TEE_REMEMBERED_KEPT_TEXT)
-            try:
-                tee.save_remembered(self.window_.store, kept)  # the next session starts with it
-            except Exception as exc:
-                log.exception("the tee watcher settings were not stored")
-                self.status.setText(f"{TEE_REMEMBERED_KEPT_TEXT} They were not stored: {exc}")
-            self.load()
-            return
-        command = tee.with_options(
-            self.window_.proxy, enabled, self.lit.isChecked(), self.still.value()
+        """The rules are in ``tee_settings.apply_options``: the page Setup uses them too."""
+        result = tee.apply_options(
+            self.window_.proxy,
+            self.window_.store,
+            self.window_.send,
+            self.enabled.isChecked(),
+            self.lit.isChecked(),
+            self.still.value(),
+            armed=can_be_armed(self.arm_state),
         )
-        if not self.window_.send(command):
-            self.status.setText(NOT_SENT_TEXT)
-            return
-        text = "Sent: tee watcher " + ("on." if command.enabled else "off.")
-        if can_be_armed(self.arm_state):
-            text += f" {tee.NEXT_ARM_TEXT}"
-        self.status.setText(text)
-        self.load()
+        self.status.setText(result.text)
+        if result.done:
+            self.load()
 
     def on_arm_state(self, state: Any) -> None:
         self.arm_state = state

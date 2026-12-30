@@ -562,7 +562,7 @@ def test_the_play_screen_has_two_columns_below_the_top_bar(rig: UiRig) -> None:
 
         left, right = box(w.shot_column), box(w.right_column)
         assert left.right() < right.left() and left.top() == right.top()
-        assert left.top() > box(w.session_row).top() > box(w.top_bar).bottom()
+        assert left.top() > box(w.tab_bar).top() > box(w.top_bar).bottom()
         assert 0.55 <= left.width() / (left.width() + right.width()) <= 0.61
         tops = [box(p).top() for p in (w.shot_header, w.shot_panel, w.history, w.labels_bar)]
         assert tops == sorted(tops) and len(set(tops)) == 4

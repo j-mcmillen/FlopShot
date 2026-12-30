@@ -83,6 +83,9 @@ def test_other_messages_do_not_change_the_arm_badge() -> None:
     assert status.is_arm_not_sent(out.Message(0, "info", "arm", "Bench arm not sent: x"))
     assert not status.is_arm_not_sent(out.Message(0, "info", "tee", "Ready not sent: x"))
     assert not status.is_arm_not_sent(out.Message(0, "info", "arm", "User extension not sent"))
+    # The user activity only extends: it is no request to arm.
+    extension = "Extension by a key not sent: A stop waits for the confirmation of the controller."
+    assert not status.is_arm_not_sent(out.Message(0, "info", "arm", extension))
     # While the strobe can be armed, the text of the arm state stays.
     armed = out.ArmState(0, True, "Armed (normal arm).", "armed", 300 * S, None, True)
     view = status.arm_view(armed, 0, wall_now_s=0.0, not_sent="Ready not sent: x")

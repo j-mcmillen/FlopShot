@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import itertools
 import logging
+import re
 from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -39,16 +40,19 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLineEdit,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPlainTextEdit,
     QSizePolicy,
     QSplitter,
+    QStackedWidget,
     QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 
 from flopshot import problemreport
+from flopshot.cameras.rotation import load_rotations
 from flopshot.core import commands as cmd
 from flopshot.core.referencing import CAPTURE_ONLY_TEXT, NO_RECORD_TEXT
 from flopshot.dataset.reference_entry import range_warning, reading_text
@@ -93,19 +97,30 @@ from flopshot.ui.hit_state import (
     hit_state,
     shows_blocked,
 )
-from flopshot.ui.keys import Action, ActionMapper, KeyAction, action_for_key
+from flopshot.ui.keys import VIEW_ACTIONS, Action, ActionMapper, KeyAction, action_for_key
 from flopshot.ui.labels_bar import LabelsBar
 from flopshot.ui.last_shot import ChecksList, ImagePair
 from flopshot.ui.messages import MessagePanel
 from flopshot.ui.opengolfsim_panel import OpenGolfSimControl
+from flopshot.ui.page_frame import PLAY_ONLY_TEXT, SETUP_ACTIONS, Page, TabBar
 from flopshot.ui.play_screen import CaptureChecks, ShotColumn
-from flopshot.ui.preferences import Preferences
+from flopshot.ui.preferences import Preferences, load_arm_time
 from flopshot.ui.problem_report import CLOSE_TEXT, ReportSources, open_problem_report, saving_report
 from flopshot.ui.profile_window import ProfileControl
 from flopshot.ui.radar_plot import RadarPlot
 from flopshot.ui.reference_panel import NOTHING_TYPED_TEXT, ReferencePanel
 from flopshot.ui.reference_settings import ReferenceSettingsDialog
-from flopshot.ui.session_dialog import SessionDialog
+from flopshot.ui.session_dialog import SessionDialog, params_of
+from flopshot.ui.session_end import SAME_TEXT, SAME_TIP, SessionEndBar, counts_sentence
+from flopshot.ui.setup_page import SetupPage
+from flopshot.ui.setup_steps import (
+    OutputView,
+    SetupInputs,
+    StepKey,
+    StepState,
+    setup_mark,
+    setup_steps,
+)
 from flopshot.ui.shot_entry import (
     EARLIER_TEXT,
     LIVE_OFF_TEXT,
@@ -120,14 +135,19 @@ from flopshot.ui.shot_entry import (
 )
 from flopshot.ui.status import (
     MODE_TEXTS,
-    SessionRow,
     can_be_armed,
     is_arm_not_sent,
     is_unconfirmed,
 )
 from flopshot.ui.stop_path import StopRoute, send_stop, stop_route
 from flopshot.ui.tee_panel import TeePanel
-from flopshot.ui.tee_settings import load_remembered, save_remembered
+from flopshot.ui.tee_settings import (
+    apply_options,
+    arm_uses_tee_watcher,
+    base_tee_watch,
+    load_remembered,
+    save_remembered,
+)
 from flopshot.ui.tee_status import GATE_OPEN_TEXT, tee_indicator
 from flopshot.ui.top_bar import TopBar
 
@@ -145,6 +165,10 @@ ROW_SPACING_PX = 3
 LEFT_PART, COLUMN_SPACING_PX = 58, 8
 #: The width of the tee panel in its row, in parts of 100. The capture checks have the rest.
 TEE_PART = 50
+
+#: A text of the core about the tee zone of one camera (core/tee.py): the page Setup shows it while
+#: the core does not use the zone.
+ZONE_MESSAGE = re.compile(r"tee zone of camera ([AB])\b|^Camera ([AB]) does not tell its rotation")
 
 NO_SESSION_TEXT = "No session. Start a session first (menu Session)."
 END_TEXT = "End the session? The app sends stop to the controller."
@@ -254,12 +278,16 @@ class MainWindow(QMainWindow):
         self._last_push_ns: int | None = None  # also a push that the core refused
         #: The text of the problem of the tee watcher until the next arm, or "" (it is no fault).
         self.tee_problem = ""
+        #: For the page Setup: the last text of the core about the tee zone of each camera, and if
+        #: tee watcher settings wait for the next arm.
+        self.zone_texts: dict[str, str] = {}
+        self.tee_waits_for_arm = False
         self.close_after_end = False
         self.end_after_start = False
         self.setWindowTitle("FlopShot capture")
         if getattr(proxy, "remembered_tee_watch", None) is None:
-            # The tee settings of an earlier session: the windows start an edit from them. The
-            # app does not send them (the tee watcher starts off in each session).
+            # The tee settings of an earlier session: the windows start an edit from them. A
+            # session of the real unit starts with them (``with_kept_settings`` of ui/app.py).
             proxy.remembered_tee_watch = load_remembered(store)
         # The OpenGolfSim output of this run of the app (issue #61): off until the user pushes
         # Connect in the OpenGolfSim tab of the settings window, or the option --opengolfsim.
@@ -272,8 +300,12 @@ class MainWindow(QMainWindow):
         # active profile. It sends nothing without a confirmation, and it never arms.
         self.profiles = ProfileControl(proxy, store, self)
         #: The mode that the start-session window shows first (``--opengolfsim``: OpenGolfSim
-        #: mode; design 10.3).
-        self.new_session_mode = "capture"
+        #: mode; design 10.3). None: the mode of the last session (issue #593).
+        self.new_session_mode: str | None = None
+        #: The name of the session that runs or that ended last.
+        self.session_name = ""
+        #: The page Play showed the end of a session before the start that runs now.
+        self._end_shown = False
         #: The newest record number of the session (a shot that starts counts), as the core has it.
         self.last_number: int | None = None
         #: The reference data of the records that changed in this run (issue #140).
@@ -298,6 +330,7 @@ class MainWindow(QMainWindow):
         app = QApplication.instance()
         if app is not None:
             app.installEventFilter(self)
+        self._clear_session_box()
         self.update_session_state()
         self.fit_to_screen()
 
@@ -316,6 +349,7 @@ class MainWindow(QMainWindow):
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 (Qt name)
         super().resizeEvent(event)
         self.messages.window_height_changed(self.height())
+        self.tab_bar.set_window_size(self.width(), self.height())
 
     def _build(self) -> None:
         central = QWidget()
@@ -325,7 +359,7 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(6, 4, 6, 4)
         layout.setSpacing(ROW_SPACING_PX)
         self.top_bar = TopBar()
-        self.session_row = SessionRow()
+        self.tab_bar = TabBar()
         self.calibration_warning_bar = CalibrationWarningBar()
         #: The left column: the header, the shot data panel and the history table.
         self.shot_column = ShotColumn()
@@ -365,13 +399,31 @@ class MainWindow(QMainWindow):
         columns.setSpacing(COLUMN_SPACING_PX)
         columns.addWidget(self.shot_column, LEFT_PART)
         columns.addWidget(self.right_column, 100 - LEFT_PART)
+        self.play_page = QWidget()
+        play = QVBoxLayout(self.play_page)
+        play.setContentsMargins(0, 0, 0, 0)
+        play.setSpacing(ROW_SPACING_PX)
+        play.addLayout(columns, 1)
+        # After the end of a session, its bar takes the place of the labels bar.
+        self.end_bar = SessionEndBar()
+        self.labels_place = QStackedWidget()
+        self.labels_place.addWidget(self.labels_bar)
+        self.labels_place.addWidget(self.end_bar)
+        self.labels_place.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        play.addWidget(self.labels_place)
+        play.addWidget(self.reference_panel)
+        play.addLayout(self._build_buttons())
+        self.setup_page = SetupPage(self.proxy)
+        self.session_box = self.setup_page.session_box
+        #: The pages (``Page``). The top bar, the calibration warning and the messages are outside:
+        #: they are the same on each page.
+        self.pages = QStackedWidget()
+        self.pages.addWidget(self.play_page)
+        self.pages.addWidget(self.setup_page)
         layout.addWidget(self.top_bar)
-        layout.addWidget(self.session_row)
+        layout.addWidget(self.tab_bar)
         layout.addWidget(self.calibration_warning_bar)
-        layout.addLayout(columns, 1)
-        layout.addWidget(self.labels_bar)
-        layout.addWidget(self.reference_panel)
-        layout.addLayout(self._build_buttons())
+        layout.addWidget(self.pages, 1)
         layout.addWidget(self.messages)
 
     def _build_buttons(self) -> QHBoxLayout:
@@ -409,27 +461,37 @@ class MainWindow(QMainWindow):
         session = bar.addMenu("&Session")
         self.start_action = QAction("Start a session...", self)
         self.start_action.triggered.connect(self.start_session_dialog)
+        self.same_action = QAction(SAME_TEXT, self)
+        self.same_action.setToolTip(SAME_TIP)
+        self.same_action.triggered.connect(self.start_same_session)
         self.end_action = QAction("End the session", self)
         self.end_action.triggered.connect(self.end_session_from_menu)
         self.note_action = QAction("Note for the last record (N)", self)
-        self.note_action.triggered.connect(lambda: self.do_action(KeyAction(Action.NOTE)))
+        self.note_action.triggered.connect(self.open_note)
         quit_action = QAction("Quit", self)
         quit_action.triggered.connect(self.close)
-        for action in (self.start_action, self.end_action, self.note_action):
+        for action in (self.start_action, self.same_action, self.end_action, self.note_action):
             session.addAction(action)
         self._build_reference_menu(session)
         session.addSeparator()
         session.addAction(quit_action)
+        # The same actions in the button "Session" of the tab bar.
+        self.session_menu = QMenu(self)
+        self.session_menu.addAction(self.start_action)
+        self.session_menu.addAction(self.end_action)
+        self.session_menu.addAction(self.same_action)
+        self.session_menu.addMenu(self.mode_menu)
+        self.tab_bar.set_menu(self.session_menu)
         tools = bar.addMenu("&Tools")
         self.settings_action = QAction("Settings...", self)
-        self.settings_action.triggered.connect(self.open_settings)
+        self.settings_action.triggered.connect(lambda: self.open_settings())
         self.preview_action = QAction("Setup preview...", self)
         self.preview_action.triggered.connect(self.open_preview)
         # The shot browser opens also without a session and while a session records.
         self.browser_action = QAction("Shot browser...", self)
         self.browser_action.triggered.connect(self.open_browser)
         self.calibration_action = QAction("Calibration...", self)
-        self.calibration_action.triggered.connect(self.open_calibration)
+        self.calibration_action.triggered.connect(lambda: self.open_calibration())
         tools.addAction(self.settings_action)
         self.profile_action = QAction("Unit profile...", self)
         self.profile_action.triggered.connect(self.profiles.show_window)
@@ -494,7 +556,7 @@ class MainWindow(QMainWindow):
         ev.current_values.connect(self.on_current_values)
         ev.disk_status.connect(self.top_bar.set_disk)
         ev.message.connect(self.on_message)
-        ev.session_counts.connect(self.session_row.set_counts)
+        ev.session_counts.connect(self.session_box.set_counts)
         ev.session_continued.connect(self.on_session_continued)
         ev.fault_raised.connect(self.on_fault_raised)
         ev.fault_cleared.connect(self.on_fault_cleared)
@@ -516,7 +578,7 @@ class MainWindow(QMainWindow):
         ev.reference_settings_changed.connect(self.on_reference_settings)
         ev.reference_changed.connect(self.on_reference_changed)
         ev.reference_loaded.connect(self.on_reference_loaded)
-        ev.reference_count.connect(self.session_row.set_reference_count)
+        ev.reference_count.connect(self.session_box.set_reference_count)
         ev.dump_progress.connect(self.on_dump_progress)
         panel = self.reference_panel
         panel.save_requested.connect(self.save_reference)
@@ -528,9 +590,14 @@ class MainWindow(QMainWindow):
         self.opengolfsim.turned_off.connect(
             lambda text: self.messages.add("warning", "opengolfsim", text)
         )
+        self.tab_bar.page_requested.connect(lambda page: self.show_page(Page(page)))
+        self.setup_page.action_requested.connect(self.on_setup_action)
+        self.opengolfsim.changed.connect(self.update_setup)
         self.top_bar.reconnect.connect(self.reconnect)
-        self.top_bar.calibration_clicked.connect(self.open_calibration)
+        self.top_bar.calibration_clicked.connect(lambda: self.open_calibration())
         self.top_bar.banner.action_requested.connect(self.on_banner_action)
+        self.end_bar.same_requested.connect(self.start_same_session)
+        self.end_bar.start_requested.connect(self.start_session_dialog)
         self.labels_bar.current_changed.connect(self.on_current_selected)
         self.labels_bar.apply_requested.connect(
             lambda: self.on_button(Action.APPLY)  # same as key L
@@ -542,6 +609,118 @@ class MainWindow(QMainWindow):
         self.profiles.report.connect(
             lambda level, text: self.messages.add(level, "unit profile", text)
         )
+
+    # ================================================================== the pages (#593)
+
+    @property
+    def page(self) -> Page:
+        return Page(self.pages.currentIndex())
+
+    def show_page(self, page: Page) -> None:
+        """Show a page. This is only a change of the view: no command goes to the core. The focus
+        goes to the window: the keys operate, and no hidden field takes them."""
+        if page is not self.page:
+            self.pages.setCurrentIndex(int(page))
+            self.tab_bar.show_page(page)
+            self.centralWidget().setFocus()
+            self.update_setup()  # the page shows values that the page Play does not need
+            if page is Page.PLAY:
+                self.setup_page.mark(None)
+                self.open_waiting_record()
+
+    def open_note(self) -> None:
+        """Menu Session: the note field is on the page Play."""
+        self.show_page(Page.PLAY)
+        self.do_action(KeyAction(Action.NOTE))
+
+    # ================================================================== the page Setup (#593)
+
+    def update_setup(self) -> None:
+        """Calculate the steps from the last events (ui/setup_steps.py), and show them and the
+        mark of the tab. This only reads: no command goes to the core."""
+        bar, proxy, output = self.top_bar, self.proxy, self.opengolfsim
+        shows = self.page is Page.SETUP
+        base, source = base_tee_watch(proxy)
+        steps = setup_steps(
+            SetupInputs(
+                proxy.state,
+                bar.link_status,
+                bar.cameras,
+                {c: proxy.camera_settings(c) for c in ("a", "b")} if shows else {},
+                load_rotations(self.store) if shows else {},
+                bar.cal_status,
+                self.live_calibration,
+                bar.tee,
+                source == "remembered" and bool(base.config.zones),
+                self.zone_texts,
+                self.tee_waits_for_arm,
+                OutputView(
+                    output.wanted,
+                    output.connection(),
+                    output.settings.host,
+                    output.settings.port,
+                    output.reason,
+                    output.capture_mode,
+                ),
+                bar.arm,
+            )
+        )
+        self.setup_page.show_steps(steps)
+        self.setup_page.pictures.set_tee(bar.tee, can_be_armed(bar.arm))
+        mark = setup_mark(proxy.state, steps)
+        self.tab_bar.show_mark(mark.text, mark.colour, mark.tooltip)
+
+    def on_setup_action(self, _key: StepKey, action: str) -> None:
+        """The button of a step: the same functions as the menus and the settings window. None of
+        them arms or triggers. "Switch off" of the tee watcher makes the core stop the strobe when
+        the present arm uses it. (The setup preview, which the user opens with its button, stops the
+        strobe while it is open, as from the menu Tools.) A button that sends a command sends the
+        user activity first, as the other buttons of the window (design 9.1)."""
+        if action.startswith("reconnect:"):
+            self.reconnect(action.partition(":")[2])
+            return
+        does: dict[str, Callable[[], Any]] = {
+            "start_session": self.start_session_dialog,
+            "controller": lambda: self.open_settings("Controller"),
+            "cameras": lambda: self.open_settings("Cameras"),
+            "camera_calibration": lambda: self.open_calibration("Camera calibration"),
+            "session_calibration": lambda: self.open_calibration("Session calibration"),
+            "tee_zones": self.open_preview,
+            "tee_on": lambda: self.switch_tee_watcher(True),
+            "tee_off": lambda: self.switch_tee_watcher(False),
+            "output": self.switch_output,
+        }
+        does[action]()
+        self.update_setup()
+
+    def switch_tee_watcher(self, on: bool) -> None:
+        """The switch of the step "Tee watcher": the path of "Tee watcher on" in the settings
+        window (``tee_settings.apply_options``), with the values in use now."""
+        config = base_tee_watch(self.proxy)[0].config
+        result = apply_options(
+            self.proxy,
+            self.store,
+            self._send_after_activity,
+            on,
+            config.lit,
+            config.still_s,
+            armed=can_be_armed(self.top_bar.arm),
+        )
+        self.messages.add("info" if result.done else "warning", "tee watcher", result.text)
+
+    def _send_after_activity(self, command: Any) -> bool:
+        """``UserActivity()``, then the command. False: no session."""
+        return all(self.proxy.command(c) is not False for c in (cmd.UserActivity(), command))
+
+    def switch_output(self) -> None:
+        """The button of the step "OpenGolfSim": the path of the button "Connect" of the settings
+        window, with the stored values."""
+        if self.opengolfsim.wanted:
+            self.opengolfsim.turn_off(activity=True)
+        else:
+            self.opengolfsim.turn_on(self.opengolfsim.settings, activity=True)
+        if self.opengolfsim.notice:
+            self.messages.add("info", "opengolfsim", self.opengolfsim.notice)
 
     # ================================================================== keys and buttons
 
@@ -601,6 +780,12 @@ class MainWindow(QMainWindow):
         if key_action.action is Action.STOP:
             self.send_stop()
             self._no_automatic_open()
+            return
+        if key_action.action in VIEW_ACTIONS:
+            self.show_page(Page.PLAY if key_action.action is Action.PAGE_PLAY else Page.SETUP)
+            return
+        if self.page is Page.SETUP and key_action.action not in SETUP_ACTIONS:
+            self.messages.add("info", "", PLAY_ONLY_TEXT)
             return
         try:
             commands = self.mapper.commands_for(key_action)
@@ -813,8 +998,8 @@ class MainWindow(QMainWindow):
         self.open_waiting_record()
 
     def open_waiting_record(self) -> None:
-        if self.reference_panel.typed:
-            return  # the record waits until the typed text is saved
+        if self.reference_panel.typed or self.page is not Page.PLAY:
+            return  # the record waits until the typed text is saved, or the page Play shows
         number, self._waiting_record = self._waiting_record, None
         if number is not None and self.capture_mode and self.proxy.state == "running":
             self.open_reference_panel()
@@ -854,8 +1039,9 @@ class MainWindow(QMainWindow):
         if self.proxy.state != "running" or number <= self._no_open_until:
             return
         panel, focus = self.reference_panel, self.focusWidget()
-        if panel.typed or (is_text_field(focus) and not panel.active):
-            self._waiting_record = number  # the user types: do not take the focus
+        types = panel.typed or (is_text_field(focus) and not panel.active)
+        if types or self.page is not Page.PLAY:
+            self._waiting_record = number  # do not take the focus of the text or of the page
         elif not panel.active:  # else it is at the last record already
             self.open_reference_panel()
 
@@ -863,14 +1049,19 @@ class MainWindow(QMainWindow):
         self.send_with_activity(lambda: cmd.SetMode(mode))
         self._show_mode()  # the check mark follows the core, not the click
 
-    def on_mode_changed(self, _event: Any) -> None:
+    def on_mode_changed(self, event: Any) -> None:
         self._show_mode()
+        if event.mode in MODES and event.mode != self.prefs.mode:
+            # The next start begins with the mode of the last session (issue #593).
+            self.prefs.mode = event.mode
+            self.prefs.save(self.store)
         if not self.capture_mode:
             self.hide_reference_panel()
 
     def _show_mode(self) -> None:
         mode = self.proxy.mode
-        self.session_row.set_mode(mode)
+        self.session_box.set_mode(mode)
+        self.tab_bar.show_session(self.session_box.name, mode)
         self.top_bar.set_capture_mode(self.capture_mode)
         for name, action in self.mode_actions.items():
             action.setChecked(name == mode)
@@ -1001,6 +1192,8 @@ class MainWindow(QMainWindow):
     def update_session_state(self) -> None:
         state = self.proxy.state
         self.start_action.setEnabled(state == "none")
+        self.same_action.setEnabled(state == "none" and self.prefs.from_start)
+        self.end_bar.same_button.setVisible(self.prefs.from_start)
         self.end_action.setEnabled(state == "running")
         # The setup preview needs a running session: only the core can block the arm.
         self.preview_action.setEnabled(state == "running")
@@ -1030,9 +1223,36 @@ class MainWindow(QMainWindow):
         self.centralWidget().setFocus()
         self.start_with(params, prefs)
 
+    def start_same_session(self) -> None:
+        """ "New session with the same values" (issue #593): the values of the last start and the
+        mode of the last session (the option ``--opengolfsim`` comes first), after one question.
+        The path is that of the window."""
+        if self.proxy.state != "none":
+            self.messages.add("info", "", "A session is open. End it first.")
+            return
+        if not self.prefs.from_start:
+            return  # no new start gave the values: the menu entry and the button do not show it
+        params = params_of(self.prefs, self.data_root)
+        if self.new_session_mode is not None:  # --opengolfsim: as in the start-session window
+            params = replace(params, mode=self.new_session_mode)
+        values = [
+            params.player or "no player",
+            f"club {params.club}" if params.club else "no club",
+            f"ball type {params.ball}",
+            MODE_TEXTS[params.mode or "capture"],
+        ]
+        question = f'Start a new session "{params.name}"?\n\nValues: {", ".join(values)}.'
+        # A second look at the state: something can start a session while the question is open.
+        if self.confirm(question) and self.proxy.state == "none":
+            self.start_with(params, self.prefs)
+
     def start_with(self, params: Any, prefs: Preferences) -> bool:
         """Start a session with these values (the start-session window gives them)."""
         self.prefs = prefs
+        if params.mode in MODES:
+            self.prefs.mode = params.mode
+        if params.continue_folder is None:
+            self.prefs.from_start = True
         self.prefs.save(self.store)
         players = list(params.players)
         if params.player is not None and params.player not in players:
@@ -1045,8 +1265,11 @@ class MainWindow(QMainWindow):
         if not self.proxy.start_session(params):
             self.messages.add("warning", "", "A session is open. End it first.")
             return False
+        self.session_name = params.name
+        self._end_shown = self.labels_place.currentWidget() is self.end_bar
+        self.labels_place.setCurrentWidget(self.labels_bar)
         self.clear_records()  # before the first event of the new session
-        self.session_row.set_name(params.name)
+        self.session_box.set_name(params.name)
         verb = "starts" if params.continue_folder is None else "continues"
         self.messages.add("info", "", f"The session '{params.name}' {verb}. Wait.")
         self.update_session_state()
@@ -1167,20 +1390,30 @@ class MainWindow(QMainWindow):
         self.update_session_state()
         if event.ok:
             folder = f" Folder: {event.folder}." if event.folder else ""
+            self.session_box.set_folder(str(event.folder or ""))
             self.messages.add("info", "", f"{event.text}{folder} Push R to arm the strobe.")
             if self.end_after_start:
                 self.end_after_start = False
                 self.end_session()
             return
         self.messages.add("error", "app", event.text)
+        if self._end_shown:  # the start failed: the buttons for the next session come back
+            self.labels_place.setCurrentWidget(self.end_bar)
         self.clear_calibration_warning()
-        self.session_row.clear()
+        self._clear_session_box()
         self.top_bar.clear(self.proxy.maybe_armed_until_s)
         self._clear_hit_events()
         self.update_hit_state()
         self.end_after_start = False
         if self.close_after_end:
             QTimer.singleShot(0, self.close)
+
+    def _clear_session_box(self) -> None:
+        """No session: the box "Session" and the tab bar tell it. The box also gives the arm time
+        that the next session starts with (owner decision D7)."""
+        self.session_box.clear()
+        self.session_box.set_kept_arm_time(load_arm_time(self.store))
+        self._show_mode()
 
     def clear_records(self) -> None:
         """A new session: nothing of the last session stays in the window."""
@@ -1195,7 +1428,7 @@ class MainWindow(QMainWindow):
         self.image_pair.show_text("no image")
         self.checks_list.show_checks(None, "No record yet")
         self.radar_plot.clear_plot("No record yet")
-        self.session_row.set_counts(None)
+        self.session_box.set_counts(None)
         self._set_last_number(None)
         self._clear_hit_events()
         self.after_fault = ""
@@ -1211,6 +1444,8 @@ class MainWindow(QMainWindow):
         self.shots_in_work.clear()
         self.last_result = self.blocked_hit = self.missed_press_ns = self._last_push_ns = None
         self.tee_problem = ""
+        self.zone_texts.clear()
+        self.tee_waits_for_arm = False
 
     def on_session_continued(self, event: Any) -> None:
         """The last records of the earlier part go into the history (summaries only)."""
@@ -1229,12 +1464,13 @@ class MainWindow(QMainWindow):
     def on_app_ended(self, event: Any) -> None:
         self.update_session_state()
         level = "info" if event.ok else "error"
-        counts = f" Counts: {event.counts}" if event.counts else ""
-        self.messages.add(level, "app", f"{event.text}{counts}")
+        self.messages.add(level, "app", f"{event.text} {counts_sentence(event.counts)}".strip())
+        self.end_bar.show_end(self.session_name, event.ok, event.counts)
+        self.labels_place.setCurrentWidget(self.end_bar)
         for text in event.errors:
             self.messages.add("error", "app", text)
         self.clear_calibration_warning()
-        self.session_row.clear()
+        self._clear_session_box()
         self.top_bar.clear(self.proxy.maybe_armed_until_s)
         self._clear_hit_events()
         # A shot that never got its record: no key changes it any more.
@@ -1259,20 +1495,15 @@ class MainWindow(QMainWindow):
 
     # ================================================================== other windows
 
-    def open_settings(self) -> None:
+    def open_settings(self, tab: str | None = None) -> None:
+        """The settings window, with the tab of this title in front."""
         settings_window.open_settings(
-            self, self.proxy, opengolfsim=self.opengolfsim, firmware=self.firmware
+            self, self.proxy, opengolfsim=self.opengolfsim, firmware=self.firmware, tab=tab
         )
 
     def open_opengolfsim(self) -> None:
         """Menu Connection: the settings window with the OpenGolfSim tab in front."""
-        settings_window.open_settings(
-            self,
-            self.proxy,
-            opengolfsim=self.opengolfsim,
-            firmware=self.firmware,
-            tab="OpenGolfSim",
-        )
+        self.open_settings("OpenGolfSim")
 
     def open_browser(self) -> None:
         root = self.data_root if self.data_root is not None else default_data_root()
@@ -1289,12 +1520,16 @@ class MainWindow(QMainWindow):
         if preview_window.open_preview(self, self.proxy) is None:
             self.messages.add("info", "", "No session: the setup preview did not open.")
 
-    def open_calibration(self) -> None:
+    def open_calibration(self, tab: str | None = None) -> None:
         # The calibration store of the data root of the app (review F9 of #202).
         from flopshot.calibration.store import calibration_root_for
 
         calibration_window.open_calibration(
-            self, self.proxy, self.store, calibration_root=calibration_root_for(self.data_root)
+            self,
+            self.proxy,
+            self.store,
+            calibration_root=calibration_root_for(self.data_root),
+            tab=tab,
         )
 
     # ------------------------------------------------------------------ menu Help (#423)
@@ -1419,26 +1654,42 @@ class MainWindow(QMainWindow):
         bar.banner.show_state(state)
         self.update_reason()
         self._show_shot_in_work()
+        self.update_setup()
 
     def update_reason(self) -> None:
-        """The session row does not repeat "Cannot arm: ..." when the banner shows all of the
-        reason. In each other case (another state, an ellipsis) the row keeps it."""
+        """The box "Session" does not repeat "Cannot arm: ..." when the banner shows all of the
+        reason. In each other case (another state, an ellipsis) the box keeps it."""
         reason = " ".join(getattr(self.top_bar.arm, "reason", "").split()).lower()
         shown = self.top_bar.banner.shown_texts().lower()
-        self.session_row.set_reason_shown(bool(reason) and reason in shown)
+        self.session_box.set_reason_shown(bool(reason) and reason in shown)
 
     def on_banner_action(self, action: str) -> None:
-        """The button of the hit state opens a window, or does the function of key M ("missed"). It
-        never arms, stops or triggers."""
+        """The button of the hit state. "calibration" and "tee_zones" show the page Setup and mark
+        the step: the user pushes the button of the step (issue #593). There the user sees why the
+        step is necessary, and that the setup preview stops the strobe. It never arms, stops or
+        triggers."""
         if action == "missed":
             self.on_button(Action.MISSED)  # the same path as the button "M  Missed shot"
             return
-        opens = {
-            "start_session": self.start_session_dialog,
-            "calibration": self.open_calibration,
-            "tee_zones": self.open_preview,
-        }
-        opens[action]()
+        if action == "start_session":
+            self.start_session_dialog()
+            return
+        self.show_page(Page.SETUP)
+        self.setup_page.mark(self.step_of_action(action))
+
+    def step_of_action(self, action: str) -> StepKey:
+        """The step for the button of the hit state. "calibration": the session calibration, except
+        when the camera calibration, which comes first, is to do or has a problem. While the
+        calibration state is active, the hit state tells "Remove the fixture": the text of the step
+        "Session calibration" has this too."""
+        if action == "tee_zones":
+            return StepKey.TEE_ZONES
+        if getattr(self.top_bar.cal_status, "session_cal_active", False):
+            return StepKey.SESSION_CALIBRATION
+        states = {step.key: step.state for step in self.setup_page.steps}
+        if states.get(StepKey.CAMERA_CALIBRATION) in (StepState.TO_DO, StepState.PROBLEM):
+            return StepKey.CAMERA_CALIBRATION
+        return StepKey.SESSION_CALIBRATION
 
     def on_tee_event(self, event: Any) -> None:
         self.top_bar.set_tee(event)
@@ -1560,13 +1811,19 @@ class MainWindow(QMainWindow):
 
     def on_arm_state(self, arm: Any) -> None:
         self.top_bar.set_arm(arm, self.proxy.maybe_armed_until_s)
-        self.session_row.set_arm(arm)
+        self.session_box.set_arm(arm)
+        if not can_be_armed(arm):
+            self.tee_waits_for_arm = False
         if arm.state == "armed" and arm.armed and not is_unconfirmed(arm):
             self.after_fault = ""  # the user armed again after the fault
         self.tick()
 
     def on_tee_watch_sent(self, command: Any) -> None:
-        """A window sent ``SetTeeWatch``: keep it for the next sessions (not sent by itself)."""
+        """``SetTeeWatch`` went to the core: keep it. The next session starts with it (issue
+        #555)."""
+        arm = self.top_bar.arm
+        stops = not command.enabled and arm_uses_tee_watcher(arm, self.top_bar.tee)
+        self.tee_waits_for_arm = can_be_armed(arm) and not stops  # the core stops the strobe now
         try:
             save_remembered(self.store, command)
         except Exception as exc:  # the capture continues without the remembered settings
@@ -1575,6 +1832,10 @@ class MainWindow(QMainWindow):
 
     def on_message(self, message: Any) -> None:
         self.messages.add(message.level, message.source, message.text)
+        zone = ZONE_MESSAGE.search(message.text) if message.source == "tee" else None
+        if zone is not None:
+            self.zone_texts[(zone[1] or zone[2]).lower()] = message.text
+            self.update_setup()
         if is_arm_not_sent(message):
             self.top_bar.set_arm_not_sent(message.text)
             self.update_hit_state()
