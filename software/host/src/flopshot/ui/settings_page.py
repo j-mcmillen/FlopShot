@@ -438,6 +438,18 @@ class SettingsPage(QWidget):
             else:
                 self.stay()  # nothing is left to ask: the user stays on the page
 
+    # ------------------------------------------------------------------ the keys
+
+    def control_of(self, widget: QWidget | None) -> QWidget | None:
+        """``widget`` if it is a control of the page, else None. Each widget inside the page counts,
+        of any kind: while it has the focus, the main window takes no key other than Esc (design
+        11). An open list is a window of its own: it counts as its choice."""
+        while widget is not None and widget.window().windowType() == Qt.WindowType.Popup:
+            widget = widget.window().parentWidget()
+        if widget is None or widget is self or not self.isAncestorOf(widget):
+            return None
+        return widget
+
     # ------------------------------------------------------------------ the sections
 
     def show_section(self, key: SectionKey) -> None:

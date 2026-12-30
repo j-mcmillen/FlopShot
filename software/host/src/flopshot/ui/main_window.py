@@ -32,6 +32,8 @@ from PySide6.QtGui import (
     QResizeEvent,
 )
 from PySide6.QtWidgets import (
+    QAbstractButton,
+    QAbstractSlider,
     QAbstractSpinBox,
     QApplication,
     QComboBox,
@@ -229,6 +231,15 @@ def is_text_field(widget: QObject | None) -> bool:
     return isinstance(widget, QComboBox) and widget.isEditable()
 
 
+def field_key_text(letter: str) -> str:
+    """The message for key R or M while a control of the page Settings has the focus."""
+    text = (
+        f"Key {letter} did not operate: a field of the page Settings has the focus. Click beside "
+        f"the field, then push {letter} again. (Esc also leaves the field, but it sends Stop.)"
+    )
+    return f"{text} The button Ready always operates." if letter == "R" else text
+
+
 class MainWindow(QMainWindow):
     def __init__(
         self,
@@ -335,6 +346,9 @@ class MainWindow(QMainWindow):
         self.countdown.setInterval(COUNTDOWN_INTERVAL_MS)
         self.countdown.timeout.connect(self.tick)
         self.countdown.start()
+        self._leave_timer = QTimer(self)
+        self._leave_timer.setSingleShot(True)
+        self._leave_timer.timeout.connect(self._leave_control)
         app = QApplication.instance()
         if app is not None:
             app.installEventFilter(self)
@@ -761,7 +775,12 @@ class MainWindow(QMainWindow):
     # ================================================================== keys and buttons
 
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802 (Qt name)
-        if event.type() != QEvent.Type.KeyPress or not isinstance(obj, QWidget):
+        kind = event.type()
+        if kind == QEvent.Type.MouseButtonRelease and isinstance(obj, QWidget):
+            if self.settings_page.control_of(obj) is not None:
+                self._leave_timer.start(0)  # after the control had its click
+            return False
+        if kind != QEvent.Type.KeyPress or not isinstance(obj, QWidget):
             return False
         assert isinstance(event, QKeyEvent)
         route = stop_route(self, obj, event)  # the one Stop path of the windows (stop_path.py)
@@ -770,25 +789,39 @@ class MainWindow(QMainWindow):
             self._no_automatic_open()
             self.settings_page.stay()  # the question of the page: the changes stay
             focus = QApplication.focusWidget()
-            if is_text_field(focus) and focus is not None and focus.window() is self:
+            in_field = is_text_field(focus) or self.settings_page.control_of(focus) is not None
+            if in_field and focus is not None and focus.window() is self:
                 focus.clearFocus()
                 self.centralWidget().setFocus()
             return True
         if route is StopRoute.DIALOG:
             self.send_stop()  # the dialog gets the key too (for example to close)
             self._no_automatic_open()
+            if self.settings_page.control_of(obj) is not None:
+                self._leave_timer.start(0)  # an open list of the page: it closes now
             return False
         if route is StopRoute.OTHER:
             return False
         key_action = action_for_key(event.key(), event.modifiers())
         if key_action is None:
             return False
+        focus = QApplication.focusWidget()
+        page = self.settings_page
+        in_page = page.control_of(obj) is not None
+        if in_page or (obj.window() is self and page.control_of(focus) is not None):
+            # Safety: while a control of the page Settings has the focus, only Esc operates (design
+            # 11). The rule is the place of the control, not its kind: a letter that selects an
+            # entry of a choice must not arm.
+            popup = QApplication.activePopupWidget()
+            first = focus if popup is None else popup.focusWidget() or popup
+            if obj is first and not event.isAutoRepeat():  # not again at each parent
+                self._tell_field_has_the_key(key_action.action)
+            return False
         if obj.window() is not self:
             return False
         # A text field of the main window takes the key. The focus widget of another window
         # (for example the hidden start-session dialog, which the platform can report as
         # active for a short time) does not stop the key of the main window.
-        focus = QApplication.focusWidget()
         if is_text_field(obj) or (
             focus is not None and focus.window() is self and is_text_field(focus)
         ):
@@ -797,6 +830,28 @@ class MainWindow(QMainWindow):
             return True  # a held key sends its command one time
         self.do_action(key_action)
         return True
+
+    def _tell_field_has_the_key(self, action: Action) -> None:
+        """The user possibly wanted to arm or to record a missed shot: tell why it did not occur.
+        The same message does not come again while it is the newest one."""
+        letter = {Action.READY: "R", Action.MISSED: "M"}.get(action)
+        if letter is not None:
+            text = field_key_text(letter)
+            if not self.messages.line.text().endswith(text):
+                self.messages.add("warning", "", text)
+
+    def _leave_control(self) -> None:
+        """After a click on a control of the page Settings: a choice, a check box or a button needs
+        no focus any more, thus the keys (R) operate again. Each other control keeps it."""
+        if QApplication.activePopupWidget() is not None:  # the list of the choice is open
+            self._leave_timer.start(20)
+            return
+        focus = QApplication.focusWidget()
+        control = self.settings_page.control_of(focus)
+        if isinstance(control, QAbstractButton | QAbstractSlider) or (
+            isinstance(control, QComboBox) and not control.isEditable()
+        ):
+            self.centralWidget().setFocus()
 
     def on_button(self, action: Action) -> None:
         self.do_action(KeyAction(action))
