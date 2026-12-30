@@ -153,7 +153,9 @@ def test_only_for_an_active_step(t: StepRig) -> None:
     t.wait(5.0)
     assert t.arms() == []
     t.do(cmd.SetFocusStep(False), CAMERA)  # the other step does not count
-    assert t.arms() == [] and t.reason() == ""
+    assert t.arms() == []
+    t.do(cmd.SetSessionCalibrationState(False))
+    assert t.reason() == ""
 
 
 def test_other_commands_do_not_arm(t: StepRig) -> None:
@@ -260,7 +262,10 @@ def test_cameras_in_different_modes_or_in_trigger_mode(
     assert t.arms() == [] and watch_light.MIXED_MODES in t.refused[-1]
     t = StepRig(tmp_path / "trigger", mode="trigger")
     t.do(start, arm)
-    assert t.arms() == [] and watch_light.STEP_STREAM in t.refused[-1]
+    if arm is CAMERA:
+        assert t.arms() == ["ready 300"]  # the focus step does not need the stream mode
+    else:
+        assert t.arms() == [] and watch_light.STEP_STREAM in t.refused[-1]
 
 
 @pytest.mark.parametrize("proto", [2, 5])
@@ -554,9 +559,9 @@ def test_a_bench_arm_gets_a_stop(t: StepRig, start: Any, arm: Any) -> None:
 
 
 def test_a_ready_on_its_way_without_a_gate(t: StepRig) -> None:
-    t.do(STATE)
     t.core.handle(cmd.Ready())
     results = t.rig.arm_jobs.run()  # on the wire, no answer in the core yet
+    t.core.handle(STATE)
     t.core.handle(SESSION)
     assert "on its way" in t.refused[-1]
     for done in results:

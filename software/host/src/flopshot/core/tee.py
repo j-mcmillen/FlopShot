@@ -1115,8 +1115,8 @@ class TeeManager:
         light = isinstance(prep, TeePrep) and prep.on and prep.want.light
         if light != self.core.light.requested:
             return "The request for the light of the watch flashes changed. Push R again."
-        if self.core.board.holds_gate and not (isinstance(prep, TeePrep) and prep.on):
-            # Issue #605: the controller did not take the settings of the ball gate.
+        if self.core.light.needs_gate and not (isinstance(prep, TeePrep) and prep.on):
+            # Issues #605 and #614: the controller did not take the settings of the ball gate.
             return self.core.light.no_gate_text(getattr(prep, "reason", ""))
         return ""
 

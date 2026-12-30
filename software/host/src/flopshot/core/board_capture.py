@@ -417,13 +417,13 @@ class BoardCaptureManager:
             except (OSError, ValueError) as exc:
                 reason = str(exc)
         if reason:
-            self._refuse(f"Camera calibration not started: {reason}")
+            self._not_started(reason)
             return
         if not command.resume:
             try:
                 self._capture = self._new_capture(command)
             except (OSError, ValueError) as exc:
-                self._refuse(f"Camera calibration not started: {exc}")
+                self._not_started(str(exc))
                 return
             self._cameras = self._camera_state()
             self._poses = 0
@@ -435,6 +435,12 @@ class BoardCaptureManager:
             f"{new_sizes}Take the board and go to the unit. The first flash sequence comes soon.",
             max(0.0, command.start_delay_s),
         )
+
+    def _not_started(self, reason: str) -> None:
+        """A refused start. The arm that ``ArmForCalibration`` started for the pictures ends: no
+        person needs its light now (issue #614)."""
+        self._refuse(f"Camera calibration not started: {reason}")
+        self.core.light.end_step("calibration", "the pictures of the board did not start.")
 
     def _new_capture(self, command: cmd.StartBoardCapture) -> FlashCapture:
         core = self.core
@@ -853,8 +859,8 @@ class BoardCaptureManager:
         modes = self.core.session_camera_modes
         text = NO_WATCH_LIGHT
         if self.core.light.has("calibration"):
-            text = self.core.light.text
-        if any(modes.get(c) != "stream" for c in CAMERA_IDS):
+            text = self.core.light.text  # the light operates in the trigger mode too
+        elif any(modes.get(c) != "stream" for c in CAMERA_IDS):
             text = NEEDS_STREAM
         if text != self._focus_text:
             self._emit_focus({}, text)

@@ -627,7 +627,7 @@ class ArmManager:
             text = "Armed (normal arm)."
             if self.step is not None:
                 text = "Armed by the calibration. The ball gate stays closed: no shot."
-            elif getattr(self._host, "step_arm", False):
+            elif self._step_arm:
                 text = (
                     "Armed by the calibration. The app waits for the ball gate: a trigger can "
                     "still start a shot."
@@ -674,7 +674,8 @@ class ArmManager:
     def user_activity(self) -> None:
         """A key or a button of the main window: the extend-only command (protocol 5). It
         never arms. When the rules do not permit it, nothing goes and nobody is told: the
-        user did not ask for an arm."""
+        user did not ask for an arm. It does not extend an arm that a calibration step started
+        (issue #614): a key on another page is not a sign that a person needs that light."""
         if not self._has_extend_only() or not self._may_extend() or self.stop_after_record:
             return
         if self._user_pending or self._extend_pending:
@@ -1111,10 +1112,15 @@ class ArmManager:
     def _may_extend(self) -> bool:
         if self.controller != "armed" or not self.owned or self.stop_pending:
             return False
-        if self.block_reason():
+        if self._step_arm or self.block_reason():
             return False
         end = self.arm_end_ns
         return end is None or self._host.now_ns() < end
+
+    @property
+    def _step_arm(self) -> bool:
+        """A calibration step started this arm: only R and the button Ready extend it."""
+        return bool(getattr(self._host, "step_arm", False))
 
     def on_tick(self, now_ns: int) -> None:
         if self.stop_after_record and not self._host.record_in_progress():
@@ -1252,6 +1258,8 @@ class ArmManager:
             return reason
         if tag == TAG_EXTEND and not self._has_extend_only():
             return "The firmware does not have the extend-only command."
+        if tag in ONLY_EXTEND_TAGS and self._step_arm:
+            return "A calibration step started this arm: only Ready (R) extends it."
         if tag == TAG_EXTEND and self.stop_after_record:
             return "The app stops the strobe after the current record."
         if tag in ONLY_EXTEND_TAGS and (

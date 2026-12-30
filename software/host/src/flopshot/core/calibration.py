@@ -1102,17 +1102,23 @@ class CalibrationManager:
         if self._session_run is not None:
             self._refuse("Session calibration not started: a session calibration is in progress.")
             return
+        if not self._session_calibration_started(command):
+            # The arm that ``ArmForCalibration`` started for it ends (issue #614).
+            why = "the session calibration did not start."
+            self.core.light.end_step("session_calibration", why)
+
+    def _session_calibration_started(self, command: cmd.RunSessionCalibration) -> bool:
         if self.core.board.in_use:
             self._refuse(
                 "Session calibration not started: the camera calibration takes pictures of the "
                 "board. End it first."
             )
-            return
+            return False
         if command.frames_a is None or command.frames_b is None:
             reason = self.core.board.restore_reason
             if reason:
                 self._refuse(f"Session calibration not started: {_lower(reason)}")
-                return
+                return False
         if command.camera_calibration_id:
             self._reload_camera_calibration(command.camera_calibration_id)
         started = self._run_session_calibration(command)
@@ -1120,6 +1126,7 @@ class CalibrationManager:
             if not started:  # a new camera calibration, but no new session calibration
                 self._follow_camera_calibration()
             self.core.live_calibration_changed()
+        return started
 
     def _run_session_calibration(self, command: cmd.RunSessionCalibration) -> bool:
         """True if the solve job started, or if the calibration frames started (their end

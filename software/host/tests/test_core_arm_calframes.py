@@ -52,7 +52,7 @@ RULES: dict[str, tuple[Callable[[CalRig], None], str]] = {
     "arm time ended": (lambda t: setattr(t.core.arm, "arm_end_ns", 1), "arm time ended"),
     "session end": (_set("ended", True), "session ends"),
     "ball present": (_set("_gate_open_out", 1), "opens the ball gate"),
-    "tee watch": (lambda t: setattr(t.core.tee, "arm_prep", None), "tee watch"),
+    "tee watch": (lambda t: setattr(t.core.tee, "arm_prep", None), "has the ball gate"),
     "gate open": (lambda t: setattr(t.core.tee, "gate", "open"), "not closed"),
     "gate not known": (lambda t: setattr(t.core.tee, "_gate_unknown", True), "not closed"),
     "no gate": (lambda t: setattr(t.core.tee, "gate", None), "not known"),

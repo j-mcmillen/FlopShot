@@ -32,14 +32,14 @@ pictures of the board) need light. Behind the 850 nm filters, only the watch fla
   time gets a ``stop``. The exception is the arm that ran, with the link ready, when the user got
   its refusal or let the light go (``_arm_told``): the app does not extend it and does not open its
   gate.
-- **No arm without a ball gate in the camera calibration** (issue #605, ``_no_gate_reason``). While
-  the focus step or the pictures of the board hold the ball gate
-  (``BoardCaptureManager.holds_gate``: also a pause, the calculation and the result, until the user
-  ends it), a person is possibly at the unit. The rule does not need a request for the light. An arm
-  that would have no gate (no tee zone, the tee watcher off, or the controller did not take its
-  settings) is refused. An arm without a gate that is on gets a ``stop``, also one from before the
-  step. An arm of the tee watcher and an arm for the light have the gate: they operate as before.
-  The rule is not for a bench arm.
+- **No arm without a ball gate in a calibration** (issue #605, ``_no_gate_reason``). While the focus
+  step or the pictures of the board hold the ball gate (``BoardCaptureManager.holds_gate``: also a
+  pause, the calculation and the result, until the user ends it), and while the state "session
+  calibration" is active (issue #614), a person is possibly at the unit. The rule does not need a
+  request for the light. An arm that would have no gate (no tee zone, the tee watcher off, or the
+  controller did not take its settings) is refused. An arm without a gate that is on gets a
+  ``stop``, also one from before the step. An arm of the tee watcher and an arm for the light have
+  the gate: they operate as before. The rule is not for a bench arm.
 - **"On" only with a closed gate:** a request can come while the gate is open or an opening is on
   its way. Until the gate is known to be closed, the state is "waiting".
 - **Nobody sees the light:** no picture with light of any camera for ``DARK_S`` ends the light with
@@ -174,9 +174,16 @@ _CLOSE: dict[out.LightUser, str] = {
 #: ``ArmForCalibration``: the start and the end of the text of each refusal.
 STEP_REFUSED = "The app does not arm the strobe for {name}: {reason} {again}"
 AGAIN = "Then push the button of the calibration step again."
+#: In place of it for a reason that the user cannot change in this session. R then operates as
+#: before the command: nothing waits for this light (``_asked``).
+NO_WAY = "This button cannot operate in this session. To go on without it, {close}."
+OLD_STOP_LOST = (
+    "The controller did not confirm the stop of the arm of before: a trigger can possibly start a "
+    "shot. Push Stop. Wait until the strobe is off."
+)
 STEP_BENCH = "A bench arm has no ball gate. The app stops it. Wait until the strobe is off."
 STEP_STREAM = (
-    "The calibration needs the two cameras in the stream mode. Start the app without "
+    "This step needs the two cameras in the stream mode. Start the app without "
     "'--camera-mode trigger' (the stream mode is the default)."
 )
 #: What to do for each reason that does not tell it itself. The key is the start of the reason.
@@ -215,6 +222,12 @@ NO_GATE_STOP = (
 NO_GATE_STOP_UNKNOWN = (
     "The app stops the strobe: the camera calibration is active, and the app does not know if this "
     "arm has the ball gate."
+)
+#: The words of the texts above for the state "session calibration" (issue #614).
+_SESSION_WORDS = (
+    ("End the camera calibration", "Leave the session calibration state"),
+    ("the camera calibration is active", "the session calibration state is active"),
+    ("in the camera calibration", "in the session calibration state"),
 )
 NOT_KNOWN = (
     "The app cannot examine who uses the light of the watch flashes. End the session and start a "
@@ -335,11 +348,25 @@ class WatchLight:
                     return BLOCKED.format(name=name[0].upper() + name[1:], close=_CLOSE[user])
         return ""
 
+    @property
+    def needs_gate(self) -> bool:
+        """A calibration holds the ball gate: the camera calibration (issue #605), or the state
+        "session calibration" (issue #614, also from before a restart of the app). A person is
+        possibly at the unit."""
+        return self.core.board.holds_gate or self.core.calibration.session_cal_active
+
+    def _of_session(self, text: str) -> str:
+        """The text for the session calibration, if only that one holds the gate."""
+        if self.core.board.holds_gate:
+            return text
+        for camera, session in _SESSION_WORDS:
+            text = text.replace(camera, session)
+        return text
+
     def _no_gate_reason(self) -> str:
-        """The camera calibration holds the ball gate, and the arm of now, or the next one, has no
-        gate (issue #605)."""
+        """A calibration holds the ball gate, and the arm of now, or the next one, has no gate."""
         try:
-            if not self.core.board.holds_gate or self.core.tee.arm_has_gate:
+            if not self.needs_gate or self.core.tee.arm_has_gate:
                 return ""
             why = self.core.tee.session_reason()
             return NO_GATE_UNKNOWN if not why and self._unknown_arm() else self.no_gate_text(why)
@@ -355,7 +382,7 @@ class WatchLight:
         text, why = NO_GATE, why or NO_GATE_SETTINGS
         if self.core.hello is not None and not self.core.tee.proto3:
             text, why = NO_GATE_OLD, NO_GATE_FIRMWARE
-        return text.format(why=why if why.endswith(".") else f"{why}.")
+        return self._of_session(text.format(why=why if why.endswith(".") else f"{why}."))
 
     def _holds(self, user: out.LightUser) -> bool:
         """This user of the light is still there, with a person possibly at the unit."""
@@ -464,36 +491,52 @@ class WatchLight:
             reason = "" if lit else "An arm command is on its way. Wait until the strobe is off."
         if reason:
             return reason
-        if any(core.session_camera_modes.get(c) != "stream" for c in CAMERA_IDS):
+        # The focus step operates in the trigger mode too: it uses the pictures of the watch frames.
+        focus = step == "calibration" and core.board.focus
+        modes = core.session_camera_modes
+        if not focus and any(modes.get(c) != "stream" for c in CAMERA_IDS):
             return STEP_STREAM
         if step == "session_calibration" and not arm.has_calibration_frames:
             return arm.calibration_reason()
         return ""
 
+    def _no_way(self, step: out.LightUser, reason: str) -> bool:
+        """The user cannot change this reason in the session: a new push does not help."""
+        if step == "session_calibration" and not self.core.arm.has_calibration_frames:
+            return reason == self.core.arm.calibration_reason()
+        return reason in (STEP_STREAM, MIXED_MODES, OLD_FIRMWARE)
+
     def _refuse_step(self, step: out.LightUser, reason: str) -> None:
         arm = self.core.arm
-        if self._holds(step) and step not in self._users:
+        no_way = self._no_way(step, reason)
+        if self._holds(step) and step not in self._users and not no_way:
             self._asked |= {step}
             self._tell_arm()
             if not self.core.tee.has_watch_flashes:
                 self._arm_told = None  # possibly without a ball gate: it does not go on
-        text = self._step_text(step, reason)
+        text = self._step_text(step, reason, no_way)
         self.core.warn("light", text)
         self._tell(text, refused=step)
         arm.publish()
 
-    def _step_text(self, step: out.LightUser, reason: str) -> str:
+    def _step_text(self, step: out.LightUser, reason: str, no_way: bool = False) -> str:
         for start, action in STEP_ACTIONS:
             if reason.startswith(start):
                 reason = f"{reason} {action}"
                 break
-        return STEP_REFUSED.format(name=_NAMES[step], reason=reason, again=AGAIN)
+        again = NO_WAY.format(close=_CLOSE[step]) if no_way else AGAIN
+        return STEP_REFUSED.format(name=_NAMES[step], reason=reason, again=again)
 
     def _not_armed(self, step: out.LightUser) -> None:
         """The arm job of the step ended without an arm: the request ends, thus nothing arms for it
         later."""
         reason = self.core.arm.not_armed or "The controller did not arm."
         self.end(reason, self._step_text(step, reason))
+
+    def _old_arm_stays(self, step: out.LightUser) -> None:
+        """The arm job of the step ended without an arm, and the arm of before is still on: the
+        controller did not confirm its ``stop``."""
+        self.end(OLD_STOP_LOST, self._step_text(step, OLD_STOP_LOST))
 
     def end_step(self, step: out.LightUser, why: str) -> None:
         """The step cannot use its light now: the end of the arm that ``ArmForCalibration`` started
@@ -541,6 +584,8 @@ class WatchLight:
         self._users -= {user}
         if self._step == user:
             self._step = next((u for u in STEPS if u in self._users), None)
+            if self._step is None:
+                self._end_step_arm()
         if user == "preview":
             arm = self.core.arm
             if self.core.preview_open and (arm.armed or arm.arm_jobs_out) and not arm.stop_pending:
@@ -549,6 +594,15 @@ class WatchLight:
                 arm.stop("setup preview")
             self.core.preview_modes()
         self._tell(force=True)
+
+    def _end_step_arm(self) -> None:
+        """The step that started this arm ended, and the setup preview has a request. The user did
+        not arm for the preview: ``stop``. The request of the preview waits for its own R."""
+        arm = self.core.arm
+        if (arm.armed or arm.arm_jobs_out) and not arm.stop_pending:
+            arm.stop("the calibration step ended")
+        self._stop_no = arm.stop_no
+        self._on, self._arm_no, self._frames = False, None, {}
 
     def end(self, why: str, text: str = "") -> None:
         """All requests end. ``stop`` if this arm is only for the light, or on its way. The users
@@ -637,7 +691,7 @@ class WatchLight:
     def _stop_unasked(self) -> None:
         """An arm that nobody asked for after the end of the light: with the settings of the light,
         or possibly without a ball gate while a user of the light is active without a request. Also
-        an arm without a ball gate in the camera calibration (issue #605)."""
+        an arm without a ball gate in a calibration (``_no_gate_reason``)."""
         arm = self.core.arm
         if self.core.ending or not arm.armed or arm.arm_jobs_out or arm.stop_pending:
             return
@@ -645,11 +699,12 @@ class WatchLight:
             arm.stop("no request for the light of the watch flashes")
         elif arm.controller != "bench" and (reason := self._no_gate_reason()):
             if reason == NO_GATE_UNKNOWN:
-                self.core.warn("light", f"{NO_GATE_STOP_UNKNOWN} Then push R.")
+                text = f"{NO_GATE_STOP_UNKNOWN} Then push R."
             else:
                 stop = NO_GATE_STOP_UNKNOWN if self._unknown_arm() else NO_GATE_STOP
-                self.core.warn("light", f"{stop} {reason}")
-            arm.stop("no ball gate in the camera calibration")
+                text = f"{stop} {reason}"
+            self.core.warn("light", self._of_session(text))
+            arm.stop(self._of_session("no ball gate in the camera calibration"))
 
     def _poll(self) -> None:
         core, arm, tee = self.core, self.core.arm, self.core.tee
@@ -676,7 +731,10 @@ class WatchLight:
         elif self._arm_no is not None and arm.arm_no != self._arm_no:
             self.end("the arm ended.")
         elif arm.armed and not (arm.arm_jobs_out or arm.stop_pending) and not tee.has_watch_flashes:
-            self.end("another arm is on.")
+            if self._step is not None and self._arm_no is None and arm.arm_no == arm.arm_before:
+                self._old_arm_stays(self._step)
+            else:
+                self.end("another arm is on.")
         elif self._gate_missing():
             self._no_gate_in_arm(NO_GATE_RECORD)
         else:
@@ -703,8 +761,10 @@ class WatchLight:
         step = self._step
         if not arm.armed or arm.arm_jobs_out or arm.stop_pending:
             if step is not None and self._arm_no is None:
-                if arm.armed or arm.arm_jobs_out:
-                    old = arm.armed and arm.arm_no == arm.arm_before
+                old = arm.armed and arm.arm_no == arm.arm_before
+                if old and not arm.arm_jobs_out:
+                    self._old_arm_stays(step)
+                elif arm.armed or arm.arm_jobs_out:
                     self._tell(STEP_OLD_ARM if old else STEP_TEXT)
                 else:
                     self._not_armed(step)
