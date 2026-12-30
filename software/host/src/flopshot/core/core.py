@@ -88,7 +88,7 @@ from flopshot.core.missed import OpenDump
 from flopshot.core.ogs_device import DeviceTracker
 from flopshot.core.referencing import OUTPUT_OFF_TEXT, ReferenceManager
 from flopshot.core.rotation import CameraRotations
-from flopshot.core.safety import Requester, SafeLink
+from flopshot.core.safety import Requester, SafeLink, SettingsLock
 from flopshot.core.settings_rules import next_setting, plan_settings, same_value
 from flopshot.core.shots import CLOSED_SESSION_END, ShotContext
 from flopshot.core.tee import TAG_SETTINGS, TEE_SETTINGS, TEE_TAGS, TeeManager, WatcherFactory
@@ -334,7 +334,9 @@ class Core:
         self.events: queue.Queue[out.CoreEvent] | None = queue.Queue() if keep_events else None
         self.ended = False  # ``put`` reads it in other threads
         self._ending = False
-        self._link = SafeLink(link) if link is not None else None
+        #: Held for each ``set``, and by an arm job from its settings to its arm command.
+        self.settings_lock = SettingsLock()
+        self._link = SafeLink(link, self.settings_lock) if link is not None else None
         # Reconnect (design 12): the LinkClient opens the port at once. Only this method.
         self._reconnect_link: Callable[..., None] | None = getattr(link, "reconnect_now", None)
         # The firmware update (design 10.2, ReleaseController): only these two methods.
@@ -3244,15 +3246,18 @@ def _not_sent(values: dict[str, Any], reason: str) -> tuple[out.SettingOutcome, 
 
 
 def apply_settings(
-    link: SafeLink, wanted: dict[str, Any], cancel: Callable[[], str], lock: threading.Lock
+    link: SafeLink,
+    wanted: dict[str, Any],
+    cancel: Callable[[], str],
+    lock: SettingsLock | threading.Lock,
 ) -> ApplyResult:
     """``get``, the ``set`` commands of the values that differ and are permitted, then ``get``
     (``ApplySettings``, issue #427). Link job thread. Only ``get`` and ``set`` go.
 
     ``cancel`` gives the reason to stop, or an empty text. It is examined before each ``set``,
     with ``lock``. What the lock covers: ``Ready`` from IDLE with protocol 3 or later. That arm
-    job takes the same lock for the tee watcher settings before its arm command, thus no
-    ``set`` of this job goes after that arm command. The lock does not cover a bench arm or an
+    job holds the same lock from its tee watcher settings to its arm command, thus no ``set`` of
+    this job goes between them or after that arm command. The lock does not cover a bench arm or an
     arm with protocol 2: these jobs do not take it. For them there is only the check before
     each ``set``, and at most one ``set`` can go after the arm command.
     """

@@ -117,7 +117,10 @@ The rules (design 9 and 9.1):
   an arm command: a lost ack or a crossing with ``stop`` never shows an arm (the firmware refuses
   it in IDLE), and it is not sent again.
 - Before each arm from IDLE (``Ready``), the job first sends the tee watcher settings of the
-  core (``ArmHost.tee_arm_prep``; ``set`` only, through the SafeLink), then the arm command.
+  core (``ArmHost.tee_arm_prep``; ``set`` only, through the SafeLink), then the arm command. The
+  two are one unit (issue #614): the job holds the ``SettingsLock`` of the core from before the
+  settings until the answer to the arm command, and each ``set`` of the core needs that lock. Else
+  an old job could switch the ball gate off between them. ``stop`` does not need the lock.
 
 The arm state comes from the controller: ``state`` records (with the granted seconds) and the
 acks of the arm commands (controller link 7.4, 7.10). The app clock gives ``arm_end_ns``.
@@ -125,6 +128,7 @@ acks of the arm commands (controller link 7.4, 7.10). The app clock gives ``arm_
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import re
 import threading
@@ -1162,6 +1166,7 @@ class ArmManager:
         prep_fn = self._host.tee_arm_prep() if tag == TAG_ARM else None
         token = _ArmJob(tag)
         refusal = getattr(self._host, "tee_arm_refusal", lambda prep: "")
+        settings_lock = getattr(self._host, "settings_lock", None) or contextlib.nullcontext()
 
         def refuse(reason: str, prep: object = None) -> ArmNotSent:
             if tag == TAG_USER and arm_no != self._arm_no:
@@ -1173,10 +1178,17 @@ class ArmManager:
             reason = self._send_check(tag, arm_no)
             if reason:
                 raise refuse(reason)
-            prep: object = None
-            if prep_fn is not None and stops is not None and not stops.wait_clear(STOP_WAIT_S):
+            if prep_fn is None:
+                return send()
+            if stops is not None and not stops.wait_clear(STOP_WAIT_S):
                 # The settings only in IDLE: after a stop on its way (R after Esc).
                 raise ArmNotSent("A stop is on its way.")
+            # The settings and the arm command are one unit: no other ``set`` goes between them.
+            with settings_lock:
+                return send()
+
+        def send() -> Sent:
+            prep: object = None
             if prep_fn is not None and stop_link is not None:
                 # Only "get" and "set": nothing that arms. They stop at a stop intention.
                 prep = prep_fn(stop_link)

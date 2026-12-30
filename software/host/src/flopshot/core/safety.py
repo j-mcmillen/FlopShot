@@ -4,7 +4,8 @@ Two paths to the controller:
 
 - ``SafeLink`` (the core, the runner): lets through the commands of ``ALLOWED_COMMANDS`` and
   refuses all others. The arm commands are not in the list. ``stop`` is in it (session end,
-  fault, Esc). This list must not get wider.
+  fault, Esc). This list must not get wider. The one of the core takes the ``SettingsLock`` for
+  each ``set`` (issue #614).
 - ``ArmLink`` (milestone 4): the separate path for the arm commands. The arm manager
   (core/arm.py) creates the only one, for its own use. It lets through only ``ready <s>``,
   ``ready extend <s>`` (protocol 5: extends only), ``ready auto <s>`` and ``ready bench <s>``
@@ -109,14 +110,45 @@ class Requester(Protocol):
     def request(self, command: str, timeout: float | None = None) -> Reply: ...
 
 
-class SafeLink:
-    """A ``LinkClient`` (or a test fake) behind the allowed list."""
+class SettingsLock:
+    """The lock of the controller settings, one for a session (issue #614).
 
-    def __init__(self, link: Requester) -> None:
+    SAFETY: the settings of an arm (the ball gate, the watch flashes) and its arm command are one
+    unit. The arm job holds this lock from before its first ``set`` until the answer to its arm
+    command. Each ``set`` of the core needs the lock (``SafeLink``), thus none can go between.
+    ``stop`` never waits for it. The thread that has the lock can take it again."""
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._depth = 0  # only the thread that has the lock changes it
+
+    def __enter__(self) -> SettingsLock:
+        self._lock.acquire()
+        self._depth += 1
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self._depth -= 1
+        self._lock.release()
+
+    def locked(self) -> bool:
+        return self._depth > 0
+
+
+class SafeLink:
+    """A ``LinkClient`` (or a test fake) behind the allowed list. ``lock``: held for each ``set``,
+    until its answer or its time-out. The line goes on the wire in that time, or never."""
+
+    def __init__(self, link: Requester, lock: SettingsLock | None = None) -> None:
         self._link = link
+        self._lock = lock
 
     def request(self, command: str, timeout: float | None = None) -> Reply:
-        return self._link.request(check_command(command), timeout)
+        text = check_command(command)
+        if self._lock is None or text.split()[0].lower() != "set":
+            return self._link.request(text, timeout)
+        with self._lock:
+            return self._link.request(text, timeout)
 
 
 class ArmLink:

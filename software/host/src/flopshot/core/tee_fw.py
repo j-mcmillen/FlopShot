@@ -161,8 +161,9 @@ def _get(link: SafeLink) -> dict[str, Any] | None:
     return dict(reply.ack.settings)
 
 
-#: ``_send_plan``: a stop came, or the session ends (``stop`` is the last command).
-_CANCELLED = "Cancelled: a stop came, or the session ends."
+#: ``_send_plan``: a stop came, the session ends (``stop`` is the last command), or an arm job
+#: sends the settings in place of the job for IDLE.
+_CANCELLED = "Cancelled: a stop or an arm came, or the session ends."
 
 
 def apply_firmware_settings(

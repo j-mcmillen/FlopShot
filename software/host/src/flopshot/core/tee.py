@@ -86,7 +86,6 @@ import dataclasses
 import logging
 import math
 import statistics
-import threading
 from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -101,7 +100,7 @@ from flopshot.core import outputs as out
 from flopshot.core.arm import NOT_SENT_ERRORS, TAG_GATE_CLOSE, TAG_GATE_OPEN, ArmNotSent
 from flopshot.core.blocked import TRIG_GATE_TEXT, BlockedTriggers, Moment
 from flopshot.core.jobs import JobDone, JobRunner, Jobs
-from flopshot.core.safety import SafeLink
+from flopshot.core.safety import SafeLink, SettingsLock
 from flopshot.core.tee_fw import (
     BALL_HOLD_S,
     CAMERA_SYNC,
@@ -474,8 +473,9 @@ class TeeManager:
         self._config_known = False
         self._started_arm_no: int | None = None  # the arm session that the status is of
         # The settings in IDLE (link job thread) and before an arm (arm job thread) never run
-        # at the same time: the order of the contract holds. One lock for the session.
-        self._fw_lock = threading.Lock()
+        # at the same time: the order of the contract holds. One lock for the session. The arm job
+        # holds it until its arm command went (``SettingsLock``, issue #614).
+        self._fw_lock = core.settings_lock
         self._arm_no_seen = core.arm.arm_no
 
         # From the controller (protocol 3 ``state`` and ``watch`` records).
@@ -1063,7 +1063,7 @@ class TeeManager:
     # ------------------------------------------------------------------ firmware settings
 
     @property
-    def firmware_lock(self) -> threading.Lock:
+    def firmware_lock(self) -> SettingsLock:
         """The lock of the firmware settings before an arm: a job that has it can send a
         ``set``, and no arm from IDLE goes at the same time (protocol 3)."""
         return self._fw_lock
@@ -1106,6 +1106,8 @@ class TeeManager:
     def arm_refusal(self, prep: object) -> str:
         """Just before an arm from IDLE (the arm job thread): why it must not go (empty: it can).
         The settings that the job sent must agree with the requests for the setup light."""
+        if isinstance(prep, TeePrep) and prep.want.boot_id != self.core.boot_id:
+            return "The controller restarted. Push R again."  # it has its default settings
         light = isinstance(prep, TeePrep) and prep.on and prep.want.light
         if light != self.core.light.requested:
             return "The request for the light of the watch flashes changed. Push R again."
@@ -1230,9 +1232,13 @@ class TeeManager:
         self._settings_out = True
         lock = self._fw_lock
 
+        def cancel() -> bool:
+            # An arm job sends the settings itself, also one that came after this job.
+            return core.ending or arm.arm_jobs_out
+
         def job(link: SafeLink) -> TeePrep:
             with lock:
-                return apply_firmware_settings(link, want, lambda: core.ending)
+                return apply_firmware_settings(link, want, cancel)
 
         core.submit_link_job(TAG_SETTINGS, job)
 
@@ -1246,7 +1252,8 @@ class TeeManager:
             return
         if prep.unknown or prep.cancelled:
             self._idle_retry_ns = retry  # again later (and the arm job checks again)
-        self.idle_prep = prep
+        if not prep.cancelled:
+            self.idle_prep = prep
         self._keep_light_settings(prep)
         self._report_prep(prep, "the session")
         self.publish(force=True)
