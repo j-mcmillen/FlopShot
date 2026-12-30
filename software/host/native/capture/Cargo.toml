@@ -1,0 +1,40 @@
+[package]
+name = "flopshot-capture"
+version = "1.0.0"
+edition = "2021"
+rust-version = "1.80"
+description = "Media Foundation reader of the FlopShot stream cameras: the JPEG bytes of each frame"
+publish = false
+
+# Not a part of the crate of the kernels (the folder above): that crate has no dependency.
+[workspace]
+
+# Exactly this version: 0.62 does not build with the GNU variant of Rust, which has no dlltool.
+[target.'cfg(windows)'.dependencies]
+windows-core = "=0.58.0"
+
+[target.'cfg(windows)'.dependencies.windows]
+version = "=0.58.0"
+features = [
+    "implement",
+    "Win32_Foundation",
+    "Win32_Media_DirectShow",
+    "Win32_Media_MediaFoundation",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Performance",
+    "Win32_System_Variant",
+    "Win32_UI_Shell_PropertiesSystem",
+]
+
+[lib]
+name = "flopshot_capture"
+crate-type = ["cdylib"]
+
+# A panic must unwind: the edge (src/lib.rs) and the callback (src/reader.rs) catch it.
+[profile.release]
+opt-level = 2
+codegen-units = 1
+lto = true
+panic = "unwind"
+strip = true
