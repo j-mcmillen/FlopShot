@@ -175,6 +175,7 @@ USUAL_LOST_TEXTS = (
 )
 #: The setup light (issue #613): the watch flashes are only for the pictures of the setup.
 LIGHT_ON_TEXT = "The strobe flashes only for the pictures: no shot."
+LIGHT_WAITS_TEXT = "Push R: the strobe then flashes only for the pictures. No shot."
 LIGHT_ON_DETAIL = "Push Stop (Esc) to end it. Then push R to hit."
 PREVIEW_REASON = "The setup preview is open."
 LIGHT_PAGE_TEXT = "The page Camera pictures uses the cameras. Ask for the light there, or leave it."
@@ -574,6 +575,11 @@ def _result(i: HitInputs, after: HitState) -> HitState | None:
     return HitState(HitKind.RESULT, word, f"NO RESULT: {text}.", colour, symbol, what)  # type: ignore[arg-type]
 
 
+def _light_waits(i: HitInputs) -> bool:
+    """The next arm is only light for the setup: R gives no shot."""
+    return getattr(i.light, "state", "") == "waiting"
+
+
 def _reason(i: HitInputs) -> str:
     """``ArmState.reason``. The core names the setup preview: for the step page "Camera pictures",
     which uses the same command, the text names the page."""
@@ -629,6 +635,8 @@ def _not_calibrated(i: HitInputs) -> HitState | None:
         detail = FIXTURE_TEXT
     elif i.not_sent or i.arm is None or not i.arm.can_arm:
         detail = _not_ready(i).action  # R does not arm now, or not before other steps
+    elif _light_waits(i):
+        detail = LIGHT_WAITS_TEXT
     else:
         detail = NO_CALIBRATION_ACTION
     waits = waits_for_camera(i.calibration)
@@ -698,7 +706,7 @@ def _not_ready(i: HitInputs) -> HitState:
             return state(_tee_fault_text(i.tee, tee.hint))
         if i.not_sent:
             return state(sentence(i.not_sent), "Push R to try again.")
-        return state(ARM_TEXT)
+        return state(LIGHT_WAITS_TEXT if _light_waits(i) else ARM_TEXT)
     if seconds_left(arm.arm_end_ns, i.now_ns) == 0:
         return state(TIME_END_TEXT)
     if tee.text in (FLASH_FAULT_TEXT, FRAMES_FAULT_TEXT):

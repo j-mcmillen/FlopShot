@@ -11,6 +11,9 @@ It is only possible while the setup preview is open (``SetPreview``), and that s
   it stops the strobe.
 - The app never arms: the user pushes R. One request is for one arm. After the end of the light, the
   user asks again. The app never asks again by itself.
+- The request goes to the core only when the strobe is not armed. The user activity of the click can
+  extend the arm time, and the core refuses the light while such a command is on its way. Thus after
+  a click in an armed state, the request waits for the confirmed stop.
 - ``release`` gives everything back with one ``SetPreview(False)``: the core then ends the request
   and stops the strobe if it is armed for the light. The page calls it each time it hides.
 - While the setup preview window is open, the button does not operate: the two would share one
@@ -30,6 +33,7 @@ from PySide6.QtCore import QObject, Signal
 
 from flopshot.core import commands as cmd
 from flopshot.ui import style
+from flopshot.ui.status import can_be_armed, is_unconfirmed
 
 log = logging.getLogger(__name__)
 
@@ -53,7 +57,7 @@ WINDOW_TEXT = "The setup preview window is open and uses the cameras. Close it f
 NO_SESSION_TEXT = "Start a session first."
 NO_LINK_TEXT = "The controller is not connected: no light is possible."
 FIRMWARE_TEXT = "A firmware update uses the controller. Wait until it is complete."
-ASKED_TEXT = "The app asks for the light. Wait."
+ASKED_TEXT = "The app stops the strobe and asks for the light. Wait."
 ON_TEXT = "Push Stop (Esc) or leave this page to end it."
 ENDED_TEXT = 'R does not arm now. Push "Ask for the light again", or leave this page.'
 
@@ -103,7 +107,8 @@ def light_view(i: LightInputs) -> LightView:
         return LightView("off", grey, text, ASK_BUTTON, not blocked, problem=possibly)
     event = i.event
     if event is None:
-        return LightView("asked", grey, ASKED_TEXT, end=True)
+        text = ASKED_TEXT if i.connected else NO_LINK_TEXT
+        return LightView("asked", grey, text, end=True, problem=not i.connected)
     if event.refused == USER:
         # The reason of the core, for example "armed without the watch flashes: a trigger starts a
         # shot now".
@@ -138,7 +143,9 @@ class SetupLight(QObject):
         self.window_open = window_open
         self.held = False
         self.event: Any | None = None
+        self._due = False  # the request of the last click waits for the confirmed stop
         proxy.events.watch_light.connect(self._on_event)
+        proxy.events.arm_state.connect(lambda _arm: self._send_request())
 
     def _on_event(self, event: Any) -> None:
         self.event = event
@@ -156,9 +163,15 @@ class SetupLight(QObject):
             if self.proxy.command(command) is False:
                 self.changed.emit()
                 return
-        self.held = True
-        self.proxy.command(cmd.SetWatchLight(USER, True))
+        self.held = self._due = True
+        self._send_request()
         self.changed.emit()
+
+    def _send_request(self) -> None:
+        arm = self.proxy.arm_state
+        if self._due and not (arm is not None and (can_be_armed(arm) or is_unconfirmed(arm))):
+            self._due = False
+            self.proxy.command(cmd.SetWatchLight(USER, True))
 
     def end(self) -> None:
         """The button "End the light"."""
@@ -170,7 +183,7 @@ class SetupLight(QObject):
         """Give the light and the cameras back. Never raises: a page that hides must hide."""
         if not self.held:
             return
-        self.held = False
+        self.held = self._due = False
         try:
             self.proxy.command(cmd.SetPreview(False))
         except Exception:
@@ -179,5 +192,6 @@ class SetupLight(QObject):
 
     def session_gone(self) -> None:
         """The session ended or starts: the core has no request any more."""
-        self.held, self.event = False, None
+        self.held = self._due = False
+        self.event = None
         self.changed.emit()

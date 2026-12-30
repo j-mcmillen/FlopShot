@@ -27,7 +27,12 @@ from flopshot.ui import style
 from flopshot.ui.setting_editors import SettingRow, prepare_editor, set_css, text_label
 from flopshot.ui.settings_catalog import camera_text
 from flopshot.ui.settings_page import ChangesBar, SettingsPage
-from flopshot.ui.settings_sections import EXPOSURE, STEP_VALUES, CameraBox
+from flopshot.ui.settings_sections import (
+    EXPOSURE,
+    MIN_EXPOSURE_UNKNOWN_TEXT,
+    STEP_VALUES,
+    CameraBox,
+)
 from flopshot.ui.setup_light import END_BUTTON, EYES_TEXT, LightView, SetupLight
 from flopshot.ui.setup_pictures import CameraPictures
 from flopshot.ui.setup_steps import StepKey
@@ -40,7 +45,8 @@ INTRO_TEXT = (
 LIGHT_TITLE = "Light for the pictures"
 SETTINGS_TEXT = "More camera settings..."
 ROTATION_HELP = "180 degrees for a camera that is mounted upside down."
-EXPOSURE_HELP = "A power of 2. It must be longer than the flash sequence."
+#: The page sends nothing when it shows, thus also no read of the controller settings.
+MINIMUM_TEXT = "The minimum for the flash sequence is not known: the page Settings reads it."
 #: The reasons why there is no picture, for this page.
 TRIGGER_TEXT = (
     'No picture: in trigger mode, this page gets pictures only with the "Light for the pictures".'
@@ -68,9 +74,8 @@ class CameraValues(QWidget):
         for editor in (self.rotation, self.exposure):
             prepare_editor(editor)
         self.rotation_row = SettingRow("Rotation", [self.rotation], help_text=ROTATION_HELP)
-        self.exposure_row = SettingRow(
-            camera_text(EXPOSURE).title, [self.exposure], help_text=EXPOSURE_HELP
-        )
+        self.exposure_row = SettingRow(camera_text(EXPOSURE).title, [self.exposure])
+        self.exposure_row.setToolTip(camera_text(EXPOSURE).help)
         self.minimum_label = text_label()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -107,12 +112,15 @@ class CameraValues(QWidget):
             (box.rows[EXPOSURE], self.exposure_row),
         ):
             shown.name_label.setText(row.name_label.text())
-            shown.set_info(row.info_label.text())
             shown.set_change(row.changed, row.note_label.text(), blocked=row.blocked)
             shown.set_problem(row.problem_label.text())
+        self.exposure_row.set_info(box.rows[EXPOSURE].info_label.text())
         self.exposure_row.unit_label.setText(box.rows[EXPOSURE].unit_label.text())
         self.exposure_row.unit_label.setVisible(bool(box.rows[EXPOSURE].unit_label.text()))
-        self.minimum_label.setText(box.min_exposure_label.text())
+        minimum = box.min_exposure_label.text()
+        self.minimum_label.setText(
+            MINIMUM_TEXT if minimum == MIN_EXPOSURE_UNKNOWN_TEXT else minimum
+        )
         set_css(self.minimum_label, box.min_exposure_label.styleSheet())
 
 
@@ -135,7 +143,7 @@ class CameraStepPage(StepPage):
         self.settings_button = push_button(
             SETTINGS_TEXT, "Open the page Settings, section Cameras", min_text="More"
         )
-        self.settings_button.clicked.connect(lambda: self.request("cameras"))
+        self.settings_button.clicked.connect(lambda: self.ask_main_window("cameras"))
         for widget in (self.light_label, self.eyes_label, self.ask_button, self.end_button):
             self.light_card.rows.addWidget(widget)
         self.light_card.rows.addStretch(1)
@@ -147,7 +155,9 @@ class CameraStepPage(StepPage):
         )
         for view in self.pictures.views.values():
             view.setMinimumHeight(PICTURE_PX)
+            view.usual_height = PICTURE_PX  # the rest of the height goes to it
         self.rotation_warning = text_label(colour=style.WARNING, name="step_rotation_warning")
+        self._wide = True
         self.columns = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self.columns.setSpacing(8)
         self.columns.addWidget(self.light_card, LIGHT_PART)
@@ -198,4 +208,7 @@ class CameraStepPage(StepPage):
         super().resizeEvent(event)
         direction = QBoxLayout.Direction
         wide = self.width() >= WIDE_PX
-        self.columns.setDirection(direction.LeftToRight if wide else direction.TopToBottom)
+        if wide is not self._wide:
+            self._wide = wide
+            self.columns.setDirection(direction.LeftToRight if wide else direction.TopToBottom)
+            self.pictures.set_side_by_side(wide)

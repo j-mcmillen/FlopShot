@@ -1,0 +1,29 @@
+"""Child process of test_the_pages_fit_with_letters_of_one_em (test_ui_camera_step): the step pages
+with letters of 1 em, as ``fit_without_fonts.py``. Argument: a temporary folder."""
+
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from test_ui_camera_step import assert_the_step_pages_fit  # noqa: E402
+from ui_rig import UiRig, font_boxes  # noqa: E402
+
+
+def main(folder: Path) -> int:
+    boxes, widths, em = font_boxes()
+    if not boxes:
+        print(f"NOT WITHOUT FONTS: widths {widths}, em {em:.1f}")
+        return 2
+    with UiRig(folder) as rig:
+        assert_the_step_pages_fit(rig)
+        rig.window.settings_page.discard()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(Path(sys.argv[1])))

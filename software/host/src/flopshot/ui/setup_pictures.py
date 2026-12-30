@@ -38,7 +38,7 @@ from typing import Any
 import numpy as np
 from PySide6.QtCore import QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QImage, QPainter, QPaintEvent
-from PySide6.QtWidgets import QBoxLayout, QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QGridLayout, QSizePolicy, QVBoxLayout, QWidget
 
 from flopshot.teewatch.types import TeeView, TeeZone
 from flopshot.ui import style
@@ -168,6 +168,8 @@ class PictureView(QWidget):
         self.look = Look()
         self.zone: TeeZone | None = None
         self.in_use = True
+        #: The usual height (px). The step page has a smaller one: its values must show too.
+        self.usual_height = 250
         #: The view of the last tee status with a ball of now, or None.
         self.ball: TeeView | None = None
         self.size_px = DEFAULT_SIZE
@@ -203,7 +205,7 @@ class PictureView(QWidget):
         return QSize(120, 60)
 
     def sizeHint(self) -> QSize:  # noqa: N802 (Qt name)
-        return QSize(400, 250)
+        return QSize(400, self.usual_height)
 
     def _target(self, width: int, height: int) -> QRectF:
         scale = min(self.width() / width, self.height() / height)
@@ -281,23 +283,36 @@ class CameraPictures(QWidget):
         self.title_label = ElidedLabel(TITLE_TEXT)
         style.set_font(self.title_label, 10, bold=True)
         self.title_label.setStyleSheet("color: #a4a9b2;")
-        layout: QBoxLayout = QVBoxLayout(self) if below is None else QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(4 if below is None else 8)
+        self._below = below
         if below is None:
+            layout = QVBoxLayout(self)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.setSpacing(4)
             layout.addWidget(self.title_label)
-        for camera, view in self.views.items():
-            if below is None:
+            for view in self.views.values():
                 layout.addWidget(view, 1)
-                continue
-            column = QVBoxLayout()
-            column.setSpacing(4)
-            column.addWidget(view, 1)
-            column.addWidget(below[camera])
-            layout.addLayout(column, 1)
+        else:
+            self.grid = QGridLayout(self)
+            self.grid.setContentsMargins(0, 0, 0, 0)
+            self.grid.setHorizontalSpacing(8)
+            self.grid.setVerticalSpacing(4)
+            self.set_side_by_side(True)
         self.timer = QTimer(self)
         self.timer.setInterval(INTERVAL_MS)
         self.timer.timeout.connect(self.look)
+
+    def set_side_by_side(self, on: bool) -> None:
+        """Only with ``below``: the cameras side by side (the two pictures have the same height), or
+        one below the other in a narrow page."""
+        assert self._below is not None
+        for number, (camera, view) in enumerate(self.views.items()):
+            row, column = (0, number) if on else (2 * number, 0)
+            self.grid.addWidget(view, row, column)
+            self.grid.addWidget(self._below[camera], row + 1, column)
+        for row in (0, 2):
+            self.grid.setRowStretch(row, 1 if row == 0 or not on else 0)
+        self.grid.setColumnStretch(0, 1)
+        self.grid.setColumnStretch(1, 1 if on else 0)
 
     def showEvent(self, event: Any) -> None:  # noqa: N802 (Qt name)
         super().showEvent(event)

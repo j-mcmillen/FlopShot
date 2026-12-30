@@ -16,11 +16,18 @@ GENERAL_TEXT = (
     "The tee zones and the camera calibration are for one rotation. After a change, set the tee "
     "zones (step 5) and do the camera calibration (step 4) again."
 )
+#: ``when``: "C", or "After Apply, c" for a change that is not applied (``rotations_differ``).
 ROTATIONS_DIFFER_TEXT = (
-    "Camera A turns its frames by {a} degrees and camera B by {b} degrees. Both cameras of the "
-    "enclosure are usually mounted the same way: check the rotation of each camera."
+    "{when}amera A turns its frames by {a} degrees and camera B by {b} degrees. Both cameras of "
+    "the enclosure are usually mounted the same way: check the rotation of each camera."
 )
 EXAMINES_TEXT = "The app then examines the camera calibration again."
+
+
+def rotations_differ(a: int, b: int, pending: bool) -> str:
+    """The warning for two cameras with different selected rotations, or ``""``."""
+    when = "After Apply, c" if pending else "C"
+    return "" if a == b else ROTATIONS_DIFFER_TEXT.format(when=when, a=a, b=b)
 
 
 def rotation_effects(

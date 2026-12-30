@@ -65,7 +65,7 @@ from flopshot.ui import style
 from flopshot.ui import tee_settings as tee
 from flopshot.ui.preferences import load_arm_time, save_arm_time
 from flopshot.ui.reference_settings import ReferenceSettingsForm
-from flopshot.ui.rotation_notes import ROTATIONS_DIFFER_TEXT
+from flopshot.ui.rotation_notes import rotations_differ
 from flopshot.ui.setting_editors import (
     RANGE_NOT_KNOWN,
     MoreBox,
@@ -1016,7 +1016,8 @@ class CamerasBox(QWidget):
 
     def _on_change(self) -> None:
         a, b = (box.selected_rotation() for box in self.boxes.values())
-        self.rotation_warning.setText("" if a == b else ROTATIONS_DIFFER_TEXT.format(a=a, b=b))
+        pending = any(b.selected_rotation() != b.rotation_in_use() for b in self.boxes.values())
+        self.rotation_warning.setText(rotations_differ(a, b, pending))
         self.rotation_warning.setVisible(a != b)
         self.changed.emit()
 

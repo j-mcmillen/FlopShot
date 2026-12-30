@@ -1081,7 +1081,8 @@ def test_the_cameras_tab_warns_when_the_rotations_of_a_and_b_differ(
     combo = page.findChild(QComboBox, "camera_a_rotation")
     assert combo is not None
     combo.setCurrentIndex(1)
-    assert "Camera A turns its frames by 180 degrees and camera B by 0 degrees" in warning.text()
+    text = "After Apply, camera A turns its frames by 180 degrees and camera B by 0 degrees"
+    assert text in warning.text()
     assert not warning.isHidden()
     other = page.findChild(QComboBox, "camera_b_rotation")
     assert other is not None

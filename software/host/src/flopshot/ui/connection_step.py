@@ -36,6 +36,7 @@ from flopshot.ui.setup_steps import (
     StepState,
 )
 from flopshot.ui.step_page import STATE_COLOURS, Card, StepPage, push_button
+from flopshot.ui.top_bar import SMALL_WIDTH
 
 DEVICES = ("controller", "a", "b")
 NAMES = {"controller": "Controller", "a": "Camera A", "b": "Camera B"}
@@ -68,8 +69,8 @@ class ConnectionInputs:
     cameras: Mapping[str, Any | None] = field(default_factory=dict)
     #: ``SessionInfo.cameras``: the device of each camera (name, serial, path).
     devices: Mapping[str, Any | None] = field(default_factory=dict)
-    #: The last text of a lost device of this session, with its time.
-    errors: Mapping[str, str] = field(default_factory=dict)
+    #: The time and the last text of a device that was lost in this session.
+    errors: Mapping[str, tuple[str, str]] = field(default_factory=dict)
     #: The strobe is or can be armed: nobody goes to the unit.
     can_be_armed: bool = False
 
@@ -101,6 +102,15 @@ def _no_session(i: ConnectionInputs) -> DeviceView | None:
     return None if text is None else DeviceView(StepState.NOT_KNOWN, word, cause=text)
 
 
+def _last_error(i: ConnectionInputs, target: str, status: Any | None) -> str:
+    """The time and the text. While the device is lost, the cause below has the text."""
+    if target not in i.errors:
+        return NO_ERROR_TEXT
+    when, text = i.errors[target]
+    lost = status is not None and not status.connected
+    return f"{when}, see below" if lost else f"{when}  {text}"
+
+
 def _controller(i: ConnectionInputs) -> DeviceView:
     if (view := _no_session(i)) is not None:
         return view
@@ -110,7 +120,7 @@ def _controller(i: ConnectionInputs) -> DeviceView:
         ("Port", str(getattr(link, "port", None) or NOT_KNOWN)),
         ("Firmware", str(hello.get("fw") or NOT_KNOWN)),
         ("Protocol version", str(hello.get("proto") or NOT_KNOWN)),
-        ("Last error", i.errors.get("controller") or NO_ERROR_TEXT),
+        ("Last error", _last_error(i, "controller", link)),
     )
     if link is not None and getattr(link, "released", False):
         return DeviceView(StepState.NOT_KNOWN, "released", facts, RELEASED_TEXT)
@@ -125,7 +135,8 @@ def _controller(i: ConnectionInputs) -> DeviceView:
     text = sentence(link.text) or "The controller is disconnected."
     # Without the app's own second try, the text of the core tells the cause.
     usual = getattr(link, "no_answer", False) or text.startswith(USUAL_LOST_TEXTS)
-    then = f"{CONTROLLER_CABLE_TEXT} {TRIES_AGAIN_TEXT}" if usual else CONNECT_TEXT
+    tries = "" if "tries to connect again" in text else f" {TRIES_AGAIN_TEXT}"
+    then = f"{CONTROLLER_CABLE_TEXT}{tries}" if usual else CONNECT_TEXT
     word = "no answer" if getattr(link, "no_answer", False) else "not connected"
     return DeviceView(StepState.PROBLEM, word, facts, f"{away}{text} {then}", connect=True)
 
@@ -140,7 +151,7 @@ def _camera(i: ConnectionInputs, camera: str) -> DeviceView:
         # A camera without a serial number has its USB path (cameras/identity.py).
         ("Serial number", str(getattr(device, "serial", None) or NOT_KNOWN)),
         ("Mode", f"{mode} mode" if mode else NOT_KNOWN),
-        ("Last error", i.errors.get(camera) or NO_ERROR_TEXT),
+        ("Last error", _last_error(i, camera, status)),
     )
     if status is None:
         return DeviceView(StepState.NOT_KNOWN, "wait", facts, NO_STATE_TEXT)
@@ -206,20 +217,21 @@ class ConnectionStepPage(StepPage):
     def __init__(self, proxy: Any, parent: QWidget | None = None) -> None:
         super().__init__(StepKey.CONNECTION, INTRO_TEXT, parent)
         self.proxy = proxy
-        #: The last text of each device that was lost in this session, with the time of day.
-        self.errors: dict[str, str] = {}
+        #: The time of day and the last text of each device that was lost in this session.
+        self.errors: dict[str, tuple[str, str]] = {}
+        self._labels = 0
         self.cards = {target: DeviceCard(target) for target in DEVICES}
         for target, card in self.cards.items():
             card.connect_button.clicked.connect(
-                lambda _=False, t=target: self.request(f"reconnect:{t}")
+                lambda _=False, t=target: self.ask_main_window(f"reconnect:{t}")
             )
         self.settings_button = push_button(
             SETTINGS_TEXT, "Open the page Settings, section Trigger", min_text="Controller"
         )
-        self.settings_button.clicked.connect(lambda: self.request("controller"))
+        self.settings_button.clicked.connect(lambda: self.ask_main_window("controller"))
         self.cards["controller"].buttons.insertWidget(1, self.settings_button)
         self.start_button: ElidedButton = push_button(START, "Open the window for a new session")
-        self.start_button.clicked.connect(lambda: self.request("start_session"))
+        self.start_button.clicked.connect(lambda: self.ask_main_window("start_session"))
         start = QHBoxLayout()
         start.addWidget(self.start_button)
         start.addStretch(1)
@@ -248,7 +260,7 @@ class ConnectionStepPage(StepPage):
 
     def _keep_error(self, target: str, status: Any) -> None:
         when = time.strftime("%H:%M:%S", time.localtime(self.proxy.utc_s(status.t_ns)))
-        self.errors[target] = f"{when}  {sentence(status.text) or 'Disconnected.'}"
+        self.errors[target] = (when, sentence(status.text) or "Disconnected.")
 
     def clear_errors(self) -> None:
         """A new session, or the end of one."""
@@ -258,6 +270,10 @@ class ConnectionStepPage(StepPage):
         for target, view in device_views(inputs).items():
             self.cards[target].show_view(view)
         self.start_button.setVisible(inputs.session == "none")
+        labels = sum(len(card.fact_labels) for card in self.cards.values())
+        if labels != self._labels:  # new labels get the size of the others
+            self._labels = labels
+            self.set_window_width(self._width or SMALL_WIDTH)
 
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 (Qt name)
         super().resizeEvent(event)

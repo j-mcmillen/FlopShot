@@ -757,6 +757,7 @@ class MainWindow(QMainWindow):
                 ),
                 bar.arm,
                 self.camera_page.changes() if shows else 0,
+                getattr(self.setup_light.event, "state", "") == "on",
             )
         )
         self.setup_page.show_steps(steps)

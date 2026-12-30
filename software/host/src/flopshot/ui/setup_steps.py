@@ -121,6 +121,7 @@ EARLIER_ZONES_TEXT = (
 )
 WATCHER_OFF_TEXT = "Off: the app cannot see if a ball is on the tee."
 ZONES_FIRST_TEXT = "Set a tee zone first."
+LIGHT_ON_TEXT = "On. Now the strobe flashes only for the pictures of the setup."
 WATCHER_WAITS_TEXT = "On, but the strobe was armed without it."
 OFF_STOPS_TEXT = f'"Switch off": {STOPS_TEXT}'
 CAPTURE_TEXT = (
@@ -189,6 +190,8 @@ class SetupInputs:
     arm: Any | None = None
     #: The changes of the rotation and the exposure that are not applied.
     camera_changes: int = 0
+    #: This arm is only light for the pictures of the setup (``WatchLightEvent``).
+    light_on: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -452,7 +455,8 @@ def _zone_state(i: SetupInputs) -> tuple[StepState, str, bool]:
     saved = getattr(tee, "saved_config", None) or used
     # A session without tee watcher settings: the core tells no config (``TeeEvent.config`` None),
     # and it uses no zone.
-    if saved is None and not tee.enabled and not tee.config_enabled:
+    # In an arm that is only light for the setup, ``enabled`` is True without a config.
+    if saved is None and (i.light_on or not tee.enabled) and not tee.config_enabled:
         return StepState.TO_DO, EARLIER_ZONES_TEXT if i.earlier_zones else NO_ZONES_TEXT, False
     if not isinstance(saved, TeeWatchConfig) or not isinstance(used, TeeWatchConfig):
         return StepState.NOT_KNOWN, WAIT_TEXT, False
@@ -519,7 +523,7 @@ def _tee_watcher(i: SetupInputs) -> Step:
         text = WATCHER_OFF_TEXT
         if _zone_state(i)[0] is StepState.TO_DO:
             text += f" {ZONES_FIRST_TEXT}"
-        elif reason and "tee watcher is off" not in reason.lower():
+        elif reason and not i.light_on and "tee watcher is off" not in reason.lower():
             text += f" {reason}"
         return step(StepState.TO_DO, text)
     if tee.enabled and tee.flash_ok is False:
@@ -529,6 +533,8 @@ def _tee_watcher(i: SetupInputs) -> Step:
     if not config.zones:
         # No zone is in use. The step before it tells the cause: this one follows it.
         return step(StepState.TO_DO, f"It cannot operate. {reason or ZONES_FIRST_TEXT}")
+    if i.light_on:  # the reason is that of the light, not a problem of the tee watcher
+        return step(StepState.DONE, LIGHT_ON_TEXT)
     if i.waits_for_arm and not tee.enabled and "tee watcher is off" in reason.lower():
         return step(StepState.TO_DO, WATCHER_WAITS_TEXT)  # the reason is that of the present arm
     if reason or not tee.enabled:

@@ -13,13 +13,13 @@ from __future__ import annotations
 
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QResizeEvent
-from PySide6.QtWidgets import QFrame, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QLabel, QScrollArea, QVBoxLayout, QWidget
 
 from flopshot.ui import style
 from flopshot.ui.fit import ElidedButton, ElidedLabel, PriorityRow
 from flopshot.ui.setting_editors import text_label
 from flopshot.ui.setup_steps import TITLES, StepKey, StepState
-from flopshot.ui.top_bar import SMALL_WIDTH, scaled
+from flopshot.ui.top_bar import scaled
 
 #: (small, large): the letters (px).
 TITLE_PX, TEXT_PX, CARD_PX = (17, 21), (13, 16), (15, 19)
@@ -128,7 +128,7 @@ class StepPage(QWidget):
         self.lines.addWidget(self.scroll, 1)
         self._width = 0
 
-    def request(self, action: str) -> None:
+    def ask_main_window(self, action: str) -> None:
         """Give an action to the main window: the path of the buttons of the list."""
         self.action_requested.emit(self.key, action)
 
@@ -154,7 +154,9 @@ class StepPage(QWidget):
 
     def set_window_width(self, width: int) -> None:
         title, text = scaled(TITLE_PX, width), scaled(TEXT_PX, width)
-        set_px(self.content, text, False)
+        # Each label: with the style sheet of the app, a label does not take the font of its parent.
+        for label in self.content.findChildren(QLabel):
+            set_px(label, text, label.font().bold())
         set_px(self.path_label, title, False)
         set_px(self.title_label, title, True)
         set_px(self.number_label, text, False)
@@ -170,5 +172,3 @@ STATE_COLOURS = {
     StepState.PROBLEM: "#ff6a63",
     StepState.NOT_KNOWN: "#a4a9b2",
 }
-
-__all__ = ["BACK_TEXT", "SMALL_WIDTH", "STATE_COLOURS", "Card", "StepPage", "control_in"]
