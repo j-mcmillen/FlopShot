@@ -19,6 +19,10 @@ no files, no clock.
    (``delay_source`` ``"frame_clock"``). If the light agrees with more than one, the pattern of the
    line is the result only if no border is nearer than ``MARGIN_US``, and the record tells that this
    is not certain (``delay_source`` ``"assumed"``). Else there is only a ``reason``.
+4. **The light can fall during a shot** (the ball moves away from the strobe), and the camera does
+   not show the first part of the light of a frame. With few lit frames, a wrong pattern then agrees
+   with the levels too. Thus the pattern of the light is certain only if no other possible pattern
+   explains the levels with a light that changes linearly from flash to flash (``_other_explains``).
 
 A flash on the border of two exposures without a time between them gives light to two frames. If
 the light of the two frames together agrees with the flashes, the flash belongs to the frame with
@@ -37,7 +41,9 @@ from flopshot.analysis.streamflash import (
     BORDER_FLASH,
     COUNT_ERROR_MAX,
     COUNT_ERROR_OTHER,
+    DARK_MIN,
     FRAME_TIMES,
+    LIT_FRAMES_MIN,
     NO_FLASHES,
     NO_PATTERN,
     count_agrees,
@@ -68,6 +74,16 @@ TOLERANCE_MAX = 0.25
 #: the largest error of the bench. There the line alone was correct in 76 of 80 camera records, and
 #: the other 4 had a flash 0.2 ms or less from a border.
 MARGIN_US = 400.0
+#: ``_other_explains``: the light of the last flash divided by that of the first one, and the light
+#: of a frame that the camera does not show (in flashes; at the bench: 0.55).
+TREND_RATIOS = np.linspace(0.4, 1.6, 13)
+START_OFFSETS = (0.0, 0.25, 0.5)
+#: A pattern explains the levels if no frame has a larger error than this (flashes). The second
+#: value: with one flash that gives half of its light to each of two frames. From a simulation with
+#: 8 flashes 1750 us apart whose light falls to 0.5: with these values, the light selected no wrong
+#: pattern (``test_analysis_clockflash.py``).
+TREND_ERROR = 0.25
+TREND_ERROR_DIVIDED = 0.2
 #: The largest distance of a frame from the grid (part of the period).
 GRID_ERROR = 0.15
 
@@ -246,6 +262,67 @@ def _by_light(
     return None, bool(agree or apart)
 
 
+def _inside(pattern: _Pattern, places: Sequence[int | None]) -> np.ndarray:
+    """1.0 for each flash (row) in its frame (column)."""
+    rows = [[k is not None and k == place for place in places] for k in pattern.where]
+    return np.array(rows, dtype=float)
+
+
+def _trend_error(inside: np.ndarray, light: np.ndarray) -> float:
+    """The largest error of a frame (flashes) if the light of the flashes changes linearly from the
+    first flash to the last one. ``inside``: the part of each flash (row) in each frame (column).
+    ``light``: the levels above the dark frames."""
+    steps = np.linspace(0.0, 1.0, len(inside))
+    flash = 1.0 + (TREND_RATIOS[:, None] - 1.0) * steps
+    flash /= flash.mean(axis=1, keepdims=True)
+    total = flash @ inside  # the light of each frame, for each ratio
+    best = math.inf
+    for offset in START_OFFSETS:
+        shown = np.maximum(total - offset, 0.0)
+        square = (shown * shown).sum(axis=1)
+        for frames, size in zip(shown, square.tolist(), strict=True):
+            scale = float(frames @ light) / size if size > 0.0 else 0.0  # the level of one flash
+            if scale > 0.0:
+                best = min(best, float(np.abs(light - scale * frames).max()) / scale)
+    return best
+
+
+def _other_explains(
+    chosen: _Pattern,
+    found: Sequence[_Pattern],
+    places: Sequence[int | None],
+    levels: np.ndarray,
+    bright: np.ndarray,
+) -> bool:
+    """Whether another pattern than ``chosen`` explains the levels with a light that changes during
+    the shot: then the light does not select. With ``LIT_FRAMES_MIN`` lit frames or more, the levels
+    say more: the other pattern counts only if it explains them better than ``chosen``."""
+    if len(found) == 1:
+        return False
+    dark = ~bright
+    if np.count_nonzero(dark) < DARK_MIN:
+        return True
+    # The light of the room can change slowly, as in ``lit_apart``.
+    t = np.linspace(-0.5, 0.5, len(levels))
+    degree = 2 if np.count_nonzero(dark) >= 6 else 0
+    light = levels - np.polyval(np.polyfit(t[dark], levels[dark], degree), t)
+    inside = [None if p is chosen else _inside(p, places) for p in found]
+    others = [m for m in inside if m is not None]
+    if np.count_nonzero(bright) >= LIT_FRAMES_MIN:
+        limit = _trend_error(_inside(chosen, places), light)
+        return any(_trend_error(m, light) <= limit for m in others)
+    if any(_trend_error(m, light) <= TREND_ERROR for m in others):
+        return True
+    # A flash on the border between two patterns (``found`` has the sequence of the shifts).
+    for one, two, a, b in zip(found, found[1:], inside, inside[1:], strict=False):
+        moved = sum(1 for x, y in zip(one.where, two.where, strict=True) if x != y)
+        if a is None or b is None or moved != 1:
+            continue
+        if _trend_error((a + b) / 2, light) <= TREND_ERROR_DIVIDED:
+            return True
+    return False
+
+
 def _divided(
     found: Sequence[_Pattern], places: Sequence[int | None], levels: np.ndarray
 ) -> _Pattern | None:
@@ -332,10 +409,14 @@ def clock_flash_times(
 
     dark = all(v is not True for v in lit)
     explained = True
+    unsure: _Pattern | None = None  # the pattern of the light, but another one is possible
     if not dark and not any(v is None for v in levels):
         # The record has the levels with 2 decimals: the live app must give the same result.
         level = np.array([round(v, 2) for v in levels if v is not None])
-        chosen, explained = _by_light(found, places, level, np.array([v is True for v in lit]))
+        bright = np.array([v is True for v in lit])
+        chosen, explained = _by_light(found, places, level, bright)
+        if chosen is not None and _other_explains(chosen, found, places, level, bright):
+            unsure, chosen = chosen, None
         if chosen is None and not explained:
             chosen = _divided(found, places, level)
         if chosen is not None:
@@ -356,7 +437,8 @@ def clock_flash_times(
     if dark:  # nothing tells if a flash is in a frame
         return ClockTimes(BORDER_FLASH)
     (nominal,) = [p for p in found if p.low <= 0.0 <= p.high][:1]
-    if min(-nominal.low, nominal.high) >= min(MARGIN_US, tolerance_us):
+    agrees = unsure is None or unsure is nominal
+    if agrees and min(-nominal.low, nominal.high) >= min(MARGIN_US, tolerance_us):
         return result(nominal, "assumed")
     return ClockTimes(BORDER_FLASH)
 

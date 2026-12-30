@@ -207,4 +207,40 @@ def test_the_flashes_of_the_ball_at_1750_us() -> None:
         assert not wrong or found.source == "assumed"
         counts["wrong"] += wrong
         counts["lists"] += found.reason is None
-    assert counts["wrong"] <= 2 and counts["lists"] >= 160
+    assert counts["wrong"] <= 2 and counts["lists"] >= 140
+
+
+def certain(shot: ClockShot, found: cf.ClockTimes) -> bool:
+    """The lists count as sure: ``delay_source`` and no frame whose light disagrees."""
+    if found.reason is not None or found.source == "assumed":
+        return False
+    inside, _ = found.flashes(shot.starts, WIDTH)
+    pairs = zip(found.places, shot.lit, strict=True)
+    return all(lit is None or lit == (k in inside) for k, lit in pairs)
+
+
+#: (flashes, time between them, exposure -7, light of the last flash): the smallest number of the
+#: sure lists of 100 shots. Without ``_other_explains``, wrong lists of the same shots counted as
+#: sure (1750 us): 2 with 0.6 and 24 with 0.5 (exposure -6), 14 and 16 (exposure -7).
+FALLS = [
+    *((8, 1750, False, fall, least) for fall, least in ((1.0, 60), (0.8, 75), (0.6, 0), (0.5, 3))),
+    *((8, 1750, True, fall, 0) for fall in (1.0, 0.8, 0.6, 0.5)),
+    *((7, 4400, gap, fall, 90) for gap in (False, True) for fall in (1.0, 0.8)),
+]
+
+
+@pytest.mark.parametrize(("count", "period", "gap", "fall", "least"), FALLS)
+def test_light_that_falls_during_the_shot_gives_no_wrong_sure_list(
+    count: int, period: int, gap: bool, fall: float, least: int
+) -> None:
+    starts = [1000 + period * k for k in range(count)]
+    sure = wrong = 0
+    for seed in range(100):
+        rng = np.random.default_rng(seed)
+        shot = make(rng, starts, gap=gap, spread=0.05, fall=fall, start_offset=1.15)
+        found = shot.solve()
+        if certain(shot, found):
+            sure += 1
+            wrong += shot.faults(found) > 0
+    assert wrong == 0
+    assert sure >= least
