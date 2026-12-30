@@ -458,6 +458,7 @@ class TeeManager:
         # (``gate_known``) and ``_watch_proves_closed``: it does not stop the work of the tee
         # watcher.
         self._gate_old = False
+        self._link_losses = 0  # the link losses seen
         self.watch = False
         #: The controller makes watch frames without a known start record since (``_no_start``).
         self._no_start_ns: int | None = None
@@ -484,6 +485,7 @@ class TeeManager:
         # The gate and the shot.
         self._present_refused_ns: int | None = None
         self._present_shots = 0  # the shots seen when the last 'ball present' was asked
+        self._present_losses = 0  # the link losses seen at that time
         self._shots = 0  # the shot records seen (review X5)
         self._not_placed_since: float | None = None
         self._moving_since: float | None = None
@@ -1528,6 +1530,8 @@ class TeeManager:
         # A lost link does not end the watch runs of an arm: the firmware can continue them
         # (the frames still come). The records of the end (watch stop, state) close them.
         core = self.core
+        if not core.link_ready:
+            self._link_losses += 1
         if not core.link_ready and self.gate is not None:
             self._gate_old = True
         if not core.link_ready and not core.arm.armed:
@@ -2215,6 +2219,7 @@ class TeeManager:
             retry_ok = refused is None or now - refused >= round(PRESENT_RETRY_S * S_NS)
             if retry_ok and arm.ball_present():
                 self._present_shots = self._shots
+                self._present_losses = self._link_losses
         elif self.gate == "open" and self.raw_stream and self.active:
             # Contract section 3, raw stream: 'ball absent' when the ball left the tee for
             # 0.5 s (review N1: not for "moving"; review X3: an old status is "stale").
@@ -2312,6 +2317,7 @@ class TeeManager:
             self.core.warn("controller", f"'ball present' refused: {reply.text}")
         else:
             self._present_refused_ns = None
+            link_lost = self._link_losses != self._present_losses
             same_arm = done.data.get("arm_no") == arm.arm_no
             if self._shots != self._present_shots:
                 # Review X5: a shot started after the request (R12 closed the gate at the
@@ -2327,7 +2333,9 @@ class TeeManager:
             ):
                 self.gate = "open"  # the ack comes after the gate opened
                 self._gate_ok = True
-                self._gate_unknown = self._gate_old = False
+                self._gate_unknown = False
+                # A link loss after the request: the gate possibly closed since this ack.
+                self._gate_old = link_lost
                 self._close_runs(now, hold=True)
                 self.watch = False
                 self._gate_opened()

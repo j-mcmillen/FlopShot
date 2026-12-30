@@ -12,9 +12,10 @@ import time
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 from core_rig import BOOT, S, make_hello
-from test_tee_core import TeeRig, _armed_and_watching
+from test_tee_core import DELAY_S, PERIOD_US, TeeRig, _armed_and_watching
 from test_tee_integration import _gate, _sent, _start, _wait
 from test_tee_review_fixes import _shot_lines
 from test_tee_review_fixes2 import _open_gate, _stream_open, _tick_record
@@ -22,6 +23,7 @@ from test_tee_review_fixes2 import _open_gate, _stream_open, _tick_record
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core import tee as tee_mod
+from flopshot.core.jobs import JobDone
 from flopshot.link.client import ControllerRestart, LinkDisconnected, LinkReady
 from flopshot.link.protocol import dumps_record
 from flopshot.runner.simulate import SimSetup
@@ -335,6 +337,74 @@ def test_the_lost_start_record_changes_no_command(
     monkeypatch.setattr(tee_mod, "START_LOST_S", 1e6)
     assert _commands(tmp_path / "none", lost=True, r_too=True) == text
     assert not [c for c in text[0] if c.startswith("ball")] and text[0][-1] == "stop"
+
+
+# ====================================================================== a late ok ack
+
+
+def _held_ack(tmp_path: Path, earlier_loss: bool = False) -> tuple[TeeRig, JobDone]:
+    """The gate opened, but the core does not have the job result of the ok ack yet."""
+    t = _armed_and_watching(tmp_path)
+    t.watch_frames(0.5)
+    if earlier_loss:
+        _link_blip(t)
+        _ready(t)
+        assert t.core.tee._gate_old
+    k = 0
+    while not t.rig.gate_jobs.queued:
+        i = t.frame_i
+        t.frame_i += 1
+        ts = (t.start_us + i * PERIOD_US) / 1e6 + DELAY_S
+        image, *_ = t.scene.image_for(i, 0, "lit" if i % 2 == 0 else "unlit")
+        t.rig.clock.set_ns(round(ts * S))
+        for camera in ("a", "b"):
+            t.rig.frame(camera, ts, image=np.array(image))  # type: ignore[arg-type]
+        for d in t.rig.tee_jobs.run():
+            t.core.handle(d)
+        k += 1
+        assert k < 50
+    (done,) = t.rig.gate_jobs.run()
+    assert done.error is None
+    return t, done
+
+
+@pytest.mark.parametrize("state_record", [True, False], ids=["state", "no-state"])
+@pytest.mark.parametrize("back", ["after", "before", "proof-before"])
+def test_a_late_ok_ack_does_not_end_the_doubt_of_a_later_link_loss(
+    tmp_path: Path, state_record: bool, back: str
+) -> None:
+    """The gate closes during the loss (its records are lost). ``back``: the result comes to the
+    core before the link is back, after it, or after the first tick record too."""
+    t, done = _held_ack(tmp_path)
+    if state_record:
+        t.watch_stop()
+        t.state(gate="open", watch=False)
+    hello, relation = t.core.hello, t.core.relation(t.core.boot_id)
+    t.core.handle(LinkDisconnected(t.rig.clock.now_ns(), "tcp", "gone"))
+    ready = LinkReady(t.rig.clock.now_ns(), hello, relation)  # type: ignore[arg-type]
+    if back == "after":
+        t.core.handle(done)
+        t.core.handle(ready)
+    else:
+        t.core.handle(ready)
+        if back == "proof-before":
+            _tick_record(t)
+        t.core.handle(done)
+    t.rig.run_jobs()
+    ev = t.tee_events()[-1]
+    assert ev.gate == "open" and not ev.gate_known
+    _ticks(t, 3.0)
+    ev = t.tee_events()[-1]
+    assert ev.gate == "closed" and ev.gate_known and not t.core.tee._gate_ok
+
+
+def test_an_ok_ack_ends_the_doubt_of_an_earlier_link_loss(tmp_path: Path) -> None:
+    t, done = _held_ack(tmp_path, earlier_loss=True)
+    t.core.handle(done)
+    ev = t.tee_events()[-1]
+    assert ev.gate == "open" and ev.gate_known and not t.core.tee._gate_old
+    _tick_record(t)  # the last tick of before the opening
+    assert t.core.tee.gate == "open" and t.core.tee._gate_ok
 
 
 # ====================================================================== the simulated controller
