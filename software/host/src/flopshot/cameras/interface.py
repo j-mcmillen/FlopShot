@@ -146,6 +146,11 @@ class CameraLayer(Protocol):
         """Set manual values of exposure, gain and other controls. Returns what it did."""
         ...
 
+    def set_rotation(self, rotation: int) -> None:
+        """Turn the frames by 0 or 180 degrees from the next `read` on (rotation.py). Also for
+        a camera that is not open: the value stays for the next open."""
+        ...
+
     def read(self, timeout_s: float) -> RawFrame | None: ...
 
     def settings(self) -> dict[str, Any]:

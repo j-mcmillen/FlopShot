@@ -930,6 +930,19 @@ class CalibrationManager:
         if linked or self.camera_problem != before:
             self.core.live_calibration_changed()
 
+    @property
+    def solving(self) -> bool:
+        """A session calibration is calculated now. Any thread."""
+        return bool(self._pending_solves or self._solve_inputs)
+
+    def on_camera_rotation(self) -> None:
+        """The rotation of a camera changed (issue #556), after ``on_camera_settings``: the
+        images of before do not count, and the UI gets the state again. The calibrations of the
+        next record: a calibration of another rotation is not used (``CalibrationResult``)."""
+        self.forget_watch_images()
+        self.publish(self.camera_problem or "")
+        self.core.live_calibration_changed()
+
     def _link_if_checked(self) -> bool:
         """Write the calibration into session.json (``calibration_id``) when at least one
         camera reported its rotation and the calibration applies (review I1 of #201). When the

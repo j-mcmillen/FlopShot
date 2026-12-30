@@ -34,6 +34,7 @@ from flopshot.analysis.types import (
     RadarValues,
 )
 from flopshot.benchmark.interface import cameras_used, resolve_analysis, two_cameras
+from flopshot.benchmark.interface import record_input as benchmark_input
 from flopshot.benchmark.runner import run_benchmark
 from flopshot.storage import names
 from flopshot.storage.lock import LOCK_FILE
@@ -729,6 +730,21 @@ def test_record_input_without_a_provider_and_with_bad_tee_zones(results, made):
     assert plain.tee_zones == {}
     res = analyse_record(plain)
     assert res.calibration_id is None
+
+
+@pytest.mark.parametrize("make", [record_input, benchmark_input])
+def test_record_input_uses_only_a_zone_of_the_rotation_of_the_record(results, made, make):
+    """Issue #556: the rotation of a camera can change in a session."""
+    path, inp, _, _ = results[0]
+    session = read_session(made[0])
+    zone = {"cx": 640.0, "cy": 520.0, "r": 60.0}
+    tee = {"zones": {"a": zone, "b": zone}, "rotations": {"a": 0, "b": 0}}
+    session.info.extra["settings"] = {"tee_watch": tee}
+    turned = {"a": {"rotation": 180}, "b": {"rotation": 0}}
+    record = replace(inp.record, camera_settings=turned)
+    assert set(make(session, path, record).tee_zones) == {"b"}
+    record = replace(inp.record, camera_settings={**turned, "a": {"rotation": 0}})
+    assert set(make(session, path, record).tee_zones) == {"a", "b"}
 
 
 def test_parallel_classic_detection_matches_sequential(results, monkeypatch):
