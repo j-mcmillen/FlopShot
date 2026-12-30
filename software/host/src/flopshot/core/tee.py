@@ -453,6 +453,7 @@ class TeeManager:
         # From the controller (protocol 3 ``state`` and ``watch`` records).
         self.gate: out.TeeGate | None = None  # as shown: "open" also before the ack
         self._gate_ok = False  # the ok ack of ``ball present`` for this opening
+        self._gate_ok_ns = 0  # the time when the link client received that ack
         self._gate_unknown = False  # no ack of ``ball present``: not known until a record
         # The link was lost in this arm and no new gate value came. For ``TeeEvent``
         # (``gate_known``) and ``_watch_proves_closed``: it does not stop the work of the tee
@@ -1160,15 +1161,20 @@ class TeeManager:
         if not raw:
             self._reset_detector()
 
-    def _watch_proves_closed(self) -> None:
+    def _watch_proves_closed(self, t_ns: int) -> None:
         """Firmware R13: watch frames run only with the gate closed. A ``watch`` start or
         tick record ends a doubt about the gate (review N8), also the doubt after a link loss
-        with the ok ack (issue #580: the ``state`` record of the closing was lost). Without a
-        doubt, the ok ack counts: the core can get the last tick of before the opening after
-        the ack (two threads). After a link loss this cannot occur: the link client gives the
-        records of before the loss first."""
+        with the ok ack (issue #580: the ``state`` record of the closing was lost). After a link
+        loss it is not an old record: the link client gives the records of before the loss first.
+
+        Without a doubt, a record that the link client received after the ok ack also shows that
+        the gate closed (issue #586: the records of the closing were lost with the link up): the
+        firmware sends the ack after the last record of the watch frames of before the opening.
+        The core can get such an old record after the ack (two threads, no limit of the time).
+        Thus the receive times count: the one reader thread of the link client sets the two."""
         doubt = self._gate_unknown or self._gate_old
-        if doubt or (self.gate == "open" and not self._gate_ok):
+        after_ack = not self._gate_ok or t_ns > self._gate_ok_ns
+        if doubt or (self.gate == "open" and after_ack):
             self._gate_unknown = self._gate_ok = self._gate_old = False
             self.gate = "closed" if self.gate is not None else None
             self.watch = True  # as the lost ``state`` record: an old status is "stale"
@@ -1281,7 +1287,7 @@ class TeeManager:
             self._sample()
             self._tell_blocked(self._blocked.counted(t_ns, rec.ev, rec.frames, rec.gated, rec.why))
         if rec.ev in ("start", "tick"):
-            self._watch_proves_closed()
+            self._watch_proves_closed(t_ns)
         if rec.ev == "start":
             if rec.start_us is None or not rec.period_us or rec.period_us <= 0:
                 self.core.warn("tee", "a watch start record without start_us or period_us")
@@ -1298,8 +1304,7 @@ class TeeManager:
                 self._run_ids.pop(next(iter(self._run_ids)))
             self.runs.append(run)
             self._block_run = run
-            self.watch = True
-            self._gate_ok = False
+            self.watch = True  # ``_watch_proves_closed`` removed the ok ack, if this is not old
             start = self._run_start(run)
             if start is not None and self._status_since_s is None:
                 self._status_since_s = (start - run.period_ns // 4) / 1e9
@@ -2333,6 +2338,7 @@ class TeeManager:
             ):
                 self.gate = "open"  # the ack comes after the gate opened
                 self._gate_ok = True
+                self._gate_ok_ns = reply.received_ns if isinstance(reply, Reply) else now
                 self._gate_unknown = False
                 # A link loss after the request: the gate possibly closed since this ack.
                 self._gate_old = link_lost

@@ -31,6 +31,7 @@ from flopshot.core.tee import (
     apply_firmware_settings,
     firmware_plan,
 )
+from flopshot.link.client import Reply
 from flopshot.link.protocol import dumps_record
 from flopshot.storage.labels import AUTO
 from flopshot.teewatch.types import GoneResult, TeeWatchConfig, TeeZone
@@ -40,6 +41,7 @@ BALL = (80.0, 50.0)
 ZONES = {"a": TeeZone(80, 50, 20), "b": TeeZone(80, 50, 20)}
 PERIOD_US = 1_000_000 // 19
 DELAY_S = 0.03
+REPLY_NS = 5_000_000  # from the send of a request to its ack
 
 
 def _scene() -> TeeScene:
@@ -51,6 +53,15 @@ class TeeRig:
         self.w = FakeTeeWatcher()
         self.rig = Rig(tmp_path, modes={"a": mode, "b": mode}, tee_factory=lambda: self.w)
         self.core = self.rig.core
+        answer = self.rig.link.request
+
+        def request(command: str, timeout: float | None = None) -> Reply:
+            """A reply has the times of a real request (issue #586): received now, sent before."""
+            now = self.rig.clock.now_ns()
+            times = {"sent_ns": now - REPLY_NS, "received_ns": now}
+            return dataclasses.replace(answer(command, timeout), **times)
+
+        self.rig.link.request = request  # type: ignore[method-assign]
         self.scene = _scene()
         self.rig.link.replies["ball present"] = reply("ball", text="Ball gate open for 120 s.")
         self.rig.link.replies["ball absent"] = reply("ball", text="The ball gate is closed.")

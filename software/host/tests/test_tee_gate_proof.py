@@ -1,9 +1,9 @@
-"""The end of ``ball_hold_s`` during a link loss (issue #580): its records are lost. The next
-``watch`` start or tick record shows that the ball gate is closed (firmware rule R13: watch frames
-run only with the gate closed).
+"""The end of ``ball_hold_s`` when its records are lost, during a link loss (issue #580) or with
+the link up (issue #586). The next ``watch`` start or tick record shows that the ball gate is
+closed (firmware rule R13: watch frames run only with the gate closed).
 
-The rig of tests/test_tee_core.py: a manual clock, a fake link and the fake detector. One test
-uses the real core with its threads and the simulated controller.
+The rig of tests/test_tee_core.py: a manual clock, a fake link and the fake detector. The last
+tests use the real core with its threads and the simulated controller.
 """
 
 from __future__ import annotations
@@ -24,8 +24,14 @@ from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core import tee as tee_mod
 from flopshot.core.jobs import JobDone
-from flopshot.link.client import ControllerRestart, LinkDisconnected, LinkReady
-from flopshot.link.protocol import dumps_record
+from flopshot.link.client import (
+    ControllerRestart,
+    LineReceived,
+    LinkDisconnected,
+    LinkReady,
+    Reply,
+)
+from flopshot.link.protocol import dumps_record, parse_line
 from flopshot.runner.simulate import SimSetup
 from flopshot.ui.hit_state import HitInputs, HitKind, HitState, hit_state
 from flopshot.ui.tee_status import GATE_OPEN_TEXT, TeeIndicator, tee_indicator
@@ -407,6 +413,157 @@ def test_an_ok_ack_ends_the_doubt_of_an_earlier_link_loss(tmp_path: Path) -> Non
     assert t.core.tee.gate == "open" and t.core.tee._gate_ok
 
 
+# ====================================================================== lost with the link up
+
+
+def _late_tick(t: TeeRig, received_ns: int) -> None:
+    """A tick record that the link client received at ``received_ns`` comes to the core now."""
+    rec = {"t": "watch", "ev": "tick", "frames": t.frame_i, "flashes": t.frame_i // 2}
+    line = dumps_record({**rec, "no_shutter": 0, "late": 0, "gated": 0})
+    t.core.handle(LineReceived(received_ns, line, parse_line(line)))
+    t.rig.run_jobs()
+
+
+def _late_start(t: TeeRig, received_ns: int) -> None:
+    """A ``watch`` start record that the link client received at ``received_ns`` comes now."""
+    rec = {"t": "watch", "ev": "start", "start_us": received_ns // 1000 + 5000}
+    line = dumps_record({**rec, "period_us": PERIOD_US, "flash_div": 2, "width_us": 12})
+    t.core.handle(LineReceived(received_ns, line, parse_line(line)))
+    t.rig.run_jobs()
+
+
+def _ack_of(done: JobDone) -> Reply:
+    reply = done.result
+    assert isinstance(reply, Reply) and reply.ok and reply.sent_ns < reply.received_ns
+    return reply
+
+
+def test_a_tick_closes_the_gate_when_the_two_records_are_lost_without_a_link_loss(
+    tmp_path: Path,
+) -> None:
+    """Issue #586: the app showed TEE READY with a closed gate."""
+    t = _opened(tmp_path)
+    _hold_over(t)
+    sent = t.sent()
+    assert t.tee_events()[-1].gate_known
+    _ticks(t, 1.0)
+    ev = t.tee_events()[-1]
+    assert ev.gate == "closed" and ev.gate_known and ev.watch
+    assert not t.core.tee._gate_ok
+    assert ev.status is not None and ev.status.state == "stale" and not ev.lit
+    _ticks(t, 2.0)
+    _assert_text(t)  # the start record is lost too
+    assert t.sent() == sent and not t.rig.of(out.TeeWatchProblem)
+
+
+@pytest.mark.parametrize("lost", ["", "state", "start"])
+def test_one_lost_record_of_the_closing(tmp_path: Path, lost: str) -> None:
+    """With the start record, the status operates again, and the app opens the gate again for the
+    ball that is still. Without it, the user must push Stop, then R."""
+    t = _opened(tmp_path)
+    _hold_over(t)
+    n = len(t.sent())
+    n_events = len(t.tee_events())
+    if lost != "state":
+        t.state(gate="closed", watch=True)
+    if lost != "start":
+        t.watch_start(_now_s(t) + 0.005)
+    ev = t.tee_events()[-1]
+    assert ev.gate == "closed" and ev.gate_known and ev.watch
+    if lost == "start":
+        _ticks(t, 3.0)
+        _assert_text(t)
+        assert t.sent()[n:] == []
+        return
+    t.watch_frames(2.0)
+    assert t.sent()[n:] == ["ball present"]
+    assert t.core.tee.gate == "open" and t.core.tee._gate_ok
+    shown = [(e.gate, e.gate_known) for e in t.tee_events()[n_events:]]
+    assert shown[-1] == ("open", True) and all(known for _, known in shown)
+
+
+@pytest.mark.parametrize("delay_s", [0.0, 1.6, 60.0])
+def test_a_late_tick_of_before_the_ack_does_not_close_the_gate(
+    tmp_path: Path, delay_s: float
+) -> None:
+    """The time in the queues has no limit: the receive time of the record counts, not the time
+    when the core gets it. The link client reads the records and the acks in one thread."""
+    t = _armed_and_watching(tmp_path)
+    _open_gate(t)
+    ack_ns = t.core.tee._gate_ok_ns
+    n = len(t.tee_events())
+    t.tick(_now_s(t) + delay_s)
+    _late_tick(t, ack_ns - 1)
+    _late_tick(t, ack_ns)  # the same time: the sequence is not known, the next tick decides
+    t.watch_stop()
+    t.state(gate="open", watch=False)
+    assert t.core.tee.gate == "open" and t.core.tee._gate_ok
+    assert all(e.gate == "open" and e.gate_known for e in t.tee_events()[n - 1 :])
+    _late_tick(t, ack_ns + 1)  # after the ack: made after the closing
+    assert t.core.tee.gate == "closed"
+
+
+def test_a_tick_of_after_the_ack_that_comes_before_its_result(tmp_path: Path) -> None:
+    """The job result with the ok ack is late: the gate closed again (its records were lost), and
+    the first tick came to the core before the result. The next tick closes the gate, also when
+    the link client received it before the core got the result."""
+    t, done = _held_ack(tmp_path)
+    t.tick(_now_s(t) + 1.0)
+    _tick_record(t)
+    received_ns = t.rig.clock.now_ns()
+    t.tick(_now_s(t) + 1.0)
+    t.core.handle(done)
+    assert t.core.tee.gate == "open" and t.core.tee._gate_ok
+    _late_tick(t, received_ns)
+    ev = t.tee_events()[-1]
+    assert ev.gate == "closed" and ev.gate_known
+
+
+def test_a_tick_between_the_request_and_its_ack_does_not_close_the_gate(tmp_path: Path) -> None:
+    """The watch frames run until the controller does ``ball present``: a tick can come after the
+    send of the request. The receive time of the ack counts, not its send time."""
+    t, done = _held_ack(tmp_path)
+    ack = _ack_of(done)
+    t.core.handle(done)
+    n = len(t.tee_events())
+    for received_ns in (ack.sent_ns + 1, (ack.sent_ns + ack.received_ns) // 2, ack.received_ns - 1):
+        _late_tick(t, received_ns)
+        assert t.core.tee.gate == "open" and t.core.tee._gate_ok
+    assert all(e.gate == "open" and e.gate_known for e in t.tee_events()[n - 1 :])
+    _late_tick(t, ack.received_ns + 1)
+    assert t.core.tee.gate == "closed"
+
+
+@pytest.mark.parametrize("before_ns", [2, 0])
+def test_a_late_start_record_of_before_the_ack_does_not_remove_the_ack(
+    tmp_path: Path, before_ns: int
+) -> None:
+    """The same rule for the start record: with the ack removed, a later old tick closed the
+    open gate."""
+    t, done = _held_ack(tmp_path)
+    ack_ns = _ack_of(done).received_ns
+    t.core.handle(done)
+    n, sent = len(t.tee_events()), t.sent()
+    _late_start(t, ack_ns - before_ns)
+    assert t.core.tee.gate == "open" and t.core.tee._gate_ok
+    _late_tick(t, ack_ns - min(before_ns, 1))
+    assert t.core.tee.gate == "open" and t.core.tee._gate_ok
+    t.watch_stop()
+    t.state(gate="open", watch=False)
+    assert all(e.gate == "open" and e.gate_known for e in t.tee_events()[n - 1 :])
+    assert t.sent() == sent
+
+
+def test_a_start_record_of_after_the_ack_closes_the_gate(tmp_path: Path) -> None:
+    t, done = _held_ack(tmp_path)
+    ack_ns = _ack_of(done).received_ns
+    t.core.handle(done)
+    _late_start(t, ack_ns + 1)
+    ev = t.tee_events()[-1]
+    assert ev.gate == "closed" and ev.gate_known and ev.watch
+    assert not t.core.tee._gate_ok
+
+
 # ====================================================================== the simulated controller
 
 
@@ -432,6 +589,52 @@ def test_a_link_loss_at_the_end_of_the_hold_time_with_the_simulator(
         sent = _sent(app)
         assert sent.count("ball present") == 1 and "ball absent" not in sent
     finally:
+        app.command(cmd.Stop())
+        time.sleep(0.3)
+        app.end()
+
+
+@pytest.mark.parametrize("lost", [("state", "start"), ("state",)], ids=["both", "state"])
+def test_lost_records_with_the_link_up_with_the_simulator(
+    tmp_path: Path, tee_sim_setup: SimSetup, lost: tuple[str, ...]
+) -> None:
+    """Issue #586: the controller drops the records of the closing, and the link stays up."""
+    s = tee_sim_setup
+    sim = s.server.controller
+    app, events, _ = _start(tmp_path, s)
+    try:
+        app.command(cmd.Ready())
+        events.wait(out.TeeEvent, pred=_gate("open"), timeout=15)
+        _wait(lambda: app.core is not None and app.core.tee._gate_ok, what="the ok ack")
+        left = list(lost)
+
+        def drop(kind: str, line: str) -> bool:
+            what = "start" if '"ev":"start"' in line else kind
+            if what not in left:
+                return False
+            left.remove(what)
+            return True
+
+        n_link, n_tee = len(events.of(out.LinkStatus)), len(events.of(out.TeeEvent))
+        assert events.of(out.LinkStatus)[-1].connected
+        s.server.faults.drop_filter = drop
+        sim._close_gate()  # the end of ball_hold_s
+        _wait(lambda: not left, what="the lost records")
+        # Not only the last event: the app can open the gate again at once.
+        _wait(lambda: any(map(_gate("closed"), events.of(out.TeeEvent)[n_tee:])), what="the proof")
+        if "start" in lost:
+            events.wait(out.TeeEvent, pred=lambda e: e.reason == LOST_TEXT)
+            ev = events.of(out.TeeEvent)[-1]
+            assert ev.gate == "closed" and ev.gate_known and not sim.gate_open
+            assert _sent(app).count("ball present") == 1
+        else:  # the ball is still there: the app opens the gate again
+            _wait(lambda: _sent(app).count("ball present") == 2, what="the second opening")
+            _wait(lambda: sim.gate_open, what="the open gate")
+        assert "ball absent" not in _sent(app)
+        assert all(e.connected for e in events.of(out.LinkStatus)[n_link:])
+        assert not events.of(out.TeeWatchProblem)
+    finally:
+        s.server.faults.drop_filter = None
         app.command(cmd.Stop())
         time.sleep(0.3)
         app.end()

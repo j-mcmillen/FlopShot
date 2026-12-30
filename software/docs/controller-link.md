@@ -701,6 +701,7 @@ Order of the records:
 - At `stop`, `disarm`, a fault or the end of the arm time: `watch` `stop`, then `state` `"idle"`.
 - The `state` record of an extension of the arm time (section 7.4) has the pair of that time.
 - The firmware sends the `tick` records from a task of low priority. A `tick` record never comes after the `stop` record of the same watch frames.
+- **The app uses this sequence to decide that the gate is closed (issue #586).** A `watch` `start` or `tick` record that the app receives after the `ack` of `ball present` with `ok` `true` means that watch frames run again, thus the gate closed. A firmware change must keep the sequence: no `tick` record after the `stop` record of an opening, and the `ack` of `ball present` with `ok` `true` only after the gate opened.
 
 Settings:
 
