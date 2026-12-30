@@ -98,8 +98,9 @@ class ArmState:
     the session start until the controller confirms its arm state (the ``stop`` of the session
     start): then ``armed`` can be False (no arm reported) with the state "stopped". The arm
     state is not known: the UI shows "maybe armed".
-    ``step``: ``ArmForCalibration`` started this arm, for this calibration step (issue #614). Its
-    ball gate stays closed: a trigger starts no shot. None: each other arm, and no arm.
+    ``step``: ``ArmForCalibration`` started this arm, for this calibration step (issue #614), and
+    a record of the controller showed the closed ball gate: a trigger starts no shot. None: each
+    other arm, no arm, and before that record.
     """
 
     t_ns: int

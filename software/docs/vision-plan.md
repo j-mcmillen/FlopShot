@@ -105,7 +105,7 @@ The fixture:
 The sequence:
 
 1. The user puts the fixture on the mat and starts the session calibration in the app.
-2. The user arms the strobe (Ready key). Only the user arms the strobe.
+2. The user arms the strobe: with the Ready key, or with a button of the session calibration whose text tells that it arms (issue #614; the windows do not have it yet). The app never arms by itself.
 3. The controller gives calibration frames with calibration flashes. A calibration flash gives more light than a watch flash. The firmware permits a maximum of 40 microseconds for one flash and 16 flashes in one sequence. The task V3-T9 selects the flash pattern and does the exposure calculation of [the safety document](../../docs/safety.md).
 4. The app keeps the calibration frames in a calibration record of the session.
 5. The fixture solver finds the balls and calculates their positions.

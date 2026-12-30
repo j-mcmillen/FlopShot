@@ -3,7 +3,8 @@ in the core queue (``CaptureApp.command``).
 
 Only ``Ready``, ``BenchArm`` and ``ArmForCalibration`` can arm the strobe, and only through the
 arm manager (core/arm.py), which checks the arm rules of design section 9 first.
-``UserActivity`` and a real shot only extend an arm that the app started. The runner
+``UserActivity`` and a real shot only extend an arm that the app started, and not one of
+``ArmForCalibration``. The runner
 (flopshot-record) never sends ``Ready``, ``UserActivity``, ``BenchArm`` or ``ArmForCalibration``.
 """
 
@@ -196,7 +197,8 @@ class ArmForCalibration:
     It asks for the setup light of the step and arms, in one action. The arm always has the ball
     gate, and the gate stays closed: a trigger starts no shot. If the core cannot get such an arm,
     it does not arm. While the light is there or on its way, a second command sends nothing: it
-    does not extend the arm time.
+    does not extend the arm time. Only ``Ready`` extends this arm, ``UserActivity`` does not. The
+    arm ends with the step, and when ``StartBoardCapture`` or ``RunSessionCalibration`` is refused.
 
     ``step``: the step of the button, which must be active in the core. "calibration": the focus
     step or the pictures of the board (also their pause). "session_calibration": the state "session

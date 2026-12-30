@@ -83,14 +83,16 @@ The rules (design 9 and 9.1):
   the setup light (issue #557, ``core/watch_light.py``), ``Ready`` arms with the watch flashes and
   the closed ball gate. The gate does not open in that arm, and a bench arm (it has no gate) is
   refused. The last check before the write compares the settings of the job with the request.
-- Camera calibration (the focus step, the pictures of the board and their result): no arm without a
-  ball gate (issue #605, ``core/watch_light.py``). ``Ready`` is refused, and an arm without a gate
-  that is on gets a ``stop``. The last check before the write examines the settings of the job.
+- Camera calibration (the focus step, the pictures of the board and their result) and the state
+  "session calibration": no arm without a ball gate (issues #605, #614, ``core/watch_light.py``).
+  ``Ready`` is refused, and an arm without a gate that is on gets a ``stop``. The last check before
+  the write examines the settings of the job.
 - A calibration step can start its own arm (issue #614, ``ArmForCalibration``,
   ``WatchLight.arm_for_step``). It calls ``ready`` of this module, thus it has each rule of
   ``Ready``. It is only for an arm for the setup light: the ball gate stays closed. The user's
   ``Stop`` wins also when the two come at the same time: no such arm until the stop is confirmed
-  and ``STEP_AFTER_STOP_S`` passed (``step_reason``).
+  and ``STEP_AFTER_STOP_S`` passed (``step_reason``). Only ``Ready`` extends such an arm: the user
+  activity and the automatic extension do not (``_step_arm``).
 - Less than 2 GB free: ``stop`` after the current shot record if armed with a shot open, else
   ``stop`` at once (also when the app thinks that the strobe is idle).
 - Link lost while armed: the state stays "armed" until ``arm_end_ns`` (the firmware disarms by

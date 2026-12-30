@@ -14,7 +14,7 @@ Rules:
 ### Added
 
 - The core of the app can use the watch flashes as light for the setup preview and the camera calibration, without a tee zone. You arm with R, and the ball gate stays closed: a trigger starts no shot. The windows do not have a button for it yet (#557).
-- The core of the app can arm the strobe at the start of a calibration step (the focus step, the pictures of the board, the session calibration), without R and without a tee zone. The ball gate stays closed: a trigger starts no shot. The windows do not have the buttons for it yet (#614).
+- The core of the app can arm the strobe at the start of a calibration step (the focus step, the pictures of the board, the session calibration), without R and without a tee zone. The ball gate stays closed: a trigger starts no shot. Only R and the Ready button extend such an arm. The windows do not have the buttons for it yet (#614).
 - The core of the app gives the shot record of each result that OpenGolfSim sends back, when the values of the shot prove it, and keeps the carry of each record. The play screen does not show the carry yet: the tile CARRY has no number until the result is checked with the real program (#577, #435).
 - Each record and each `session.json` has the git commit of the app in `app.commit`. Before, the value was always `null` (#430).
 - A built package of the app (wheel and sdist) contains the git commit of the build (#430).
@@ -42,6 +42,7 @@ Rules:
 
 ### Changed
 
+- While the state "session calibration" is active, the strobe does not arm without the ball gate: R is refused with the reason, and such an arm that is on gets a stop. Set a tee zone and switch the tee watcher on, or leave the state (#614).
 - The strobe does not arm without the ball gate during the camera calibration (the focus step, the pictures of the board and their result). Before, R armed without a tee zone, and a trigger could start a shot while you were at the unit. Now the app refuses R and tells the reason, and it stops such an arm when the calibration starts. Set a tee zone and switch the tee watcher on, or end the calibration, then push R (#605).
 - While a control of the page Settings has the focus (also a choice or a check box), only Esc operates: R does not arm (#599).
 - In the confirmation of the bench arm, no key gives "Yes", also not Tab and then Space or Enter: only a click with the mouse arms the strobe (#599).
@@ -80,6 +81,8 @@ Rules:
 
 ### Fixed
 
+- An arm that needs the ball gate always has it. Before, an old settings job of the app could switch the gate off directly before the arm command: with a tee zone or with the light for the setup, a trigger could then start a shot (#614).
+- If the controller tells that an arm for the light of the setup has no closed ball gate, the app stops the strobe at once (#614).
 - The state of the tee watcher does not change to "stale" ("Camera A did not see the last watch flashes") when the last watch frames come after the ball gate opened (#567).
 - The session calibration finds the real balls of the calibration fixture: balls with a drawn line or a logo, and balls with a lit object behind them (#530).
 - The session calibration can end with `ok` or with a warning with the real balls of the fixture, if the pictures are bright. A new fit gives an accurate centre for balls with marks, and for a camera that compresses the bright grey levels. Before, each such calibration ended with `uncertainty_high`. A shadow or a large mark on one ball still ends with a failure: put the fixture where the light reaches each ball. The true error on real balls is not measured until a camera calibration exists (#535).

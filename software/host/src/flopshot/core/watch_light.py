@@ -41,7 +41,9 @@ pictures of the board) need light. Behind the 850 nm filters, only the watch fla
   ``stop``, also one from before the step. An arm of the tee watcher and an arm for the light have
   the gate: they operate as before. The rule is not for a bench arm.
 - **"On" only with a closed gate:** a request can come while the gate is open or an opening is on
-  its way. Until the gate is known to be closed, the state is "waiting".
+  its way. Until the gate is known to be closed, the state is "waiting". If the ``state`` record of
+  an arm for the light shows no closed gate, the controller does not have the settings: ``stop`` at
+  once (``_gate_missing``), and after ``DARK_S`` without a record of the gate.
 - **Nobody sees the light:** no picture with light of any camera for ``DARK_S`` ends the light with
   a ``stop``. This replaces the health check of the tee watcher, which needs a tee zone. One camera
   without light: the text tells it.
@@ -59,10 +61,15 @@ takes the request, then it calls ``ArmManager.ready``. Thus each rule above and 
   the user's Stop (``ArmManager.step_reason``).
 - An arm that is on and has no watch flashes gets a ``stop`` first, also a bench arm. It never goes
   on. An arm that has them only gets the closed gate, and the app sends no arm command.
-- A second command while the light is there or on its way sends nothing: no extension.
+- A second command while the light is there or on its way sends nothing: no extension. Only
+  ``Ready`` extends an arm that a step started (``step_arm``), the user activity does not.
 - If the arm job ends without an arm, the request ends too, with the reason (``_not_armed``).
-- A pause of the pictures and an error of the focus measurement end an arm that a step started
-  (``end_step``). A new light needs a new command.
+- A pause of the pictures, an error of the focus measurement and a refused start of the pictures or
+  of the session calibration end an arm that a step started (``end_step``). A new light needs a new
+  command. The end of the step sends ``stop`` also when the setup preview has a request: that one
+  then waits for its own ``Ready`` (``_end_step_arm``).
+- A refusal for a reason that the user cannot change in the session does not block ``Ready``
+  (``_no_way``): only the rule "no arm without a ball gate" stays.
 
 ``WatchLight`` lives in the core thread. Other threads read ``requested``, ``has``, ``arm_reason``
 and ``latest`` (they only read references).
