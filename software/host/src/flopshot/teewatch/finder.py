@@ -696,12 +696,17 @@ def find_spots(image: np.ndarray, r_min: float, r_max: float) -> FindResult:
     threshold = bright_threshold(background, TEE_ABOVE_BACKGROUND, TEE_MIN_LEVEL)
     if threshold >= 255:
         return FindResult((), background, 255)
+    # A dark image (issue #604): the box filter gives a mean of pixels of the image (also at the
+    # edges, which it mirrors), thus no value above the maximum, and no pixel can be bright.
+    if cv2.minMaxLoc(image)[1] < threshold:
+        return FindResult((), background, threshold)
     smooth = cv2.blur(image, (TEE_BLUR_PX, TEE_BLUR_PX))
     # THRESH_BINARY sets pixels > thresh; use threshold - 1 so that ">= threshold" is bright.
     _, mask = cv2.threshold(smooth, threshold - 1, 1, cv2.THRESH_BINARY)
-    n, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
-    if n <= 1:
+    # No bright pixel (only the noise was above the threshold): the labels need the most time.
+    if cv2.countNonZero(mask) == 0:
         return FindResult((), background, threshold)
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
     area = stats[1:, cv2.CC_STAT_AREA].astype(np.int64)
     bw = stats[1:, cv2.CC_STAT_WIDTH]
     bh = stats[1:, cv2.CC_STAT_HEIGHT]
