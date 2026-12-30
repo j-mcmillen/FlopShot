@@ -33,8 +33,9 @@ from dataclasses import dataclass
 #: the value of the flag ``spin_few_flashes`` (section 10.1, issue #307). 0.10.0:
 #: ``spacing_speed_tolerance``, the value of the examination of the other flash spacings of a
 #: fit of 2 positions (section 8.4, issue #415). 0.11.0: ``mic_hint``, off (section 8.4, issue
-#: #335).
-SETTINGS_VERSION = "0.11.0"
+#: #335). 0.12.0: ``stream_black_dn`` (section 8.2), ``rest_miss_max_m`` and
+#: ``rest_miss_chi2_max`` (section 8.4), only for a stream window (issue #562).
+SETTINGS_VERSION = "0.12.0"
 
 
 @dataclass(frozen=True, slots=True)
