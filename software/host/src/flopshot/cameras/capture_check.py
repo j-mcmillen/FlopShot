@@ -171,7 +171,7 @@ def _list_cameras() -> int:
     from flopshot.cameras.windows import mf
 
     for device in mf.list_devices():
-        print(f"{device.index}: {device.name}\n   {device.link}")
+        print(f"{device.index}: {device.name}\n   {device.symbolic_link}")
     return 0
 
 
