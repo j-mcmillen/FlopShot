@@ -1650,9 +1650,10 @@ class Core:
         """A trigger-mode frame that nobody took: an orphan frame (design 7, format 6.4).
 
         The core takes each frame that it uses from the ring, so such a frame never expires.
-        A watch frame of the tee watcher is never an orphan frame: it is dropped.
+        A watch frame of the tee watcher is never an orphan frame: it is dropped, also when the
+        start record of the watch frames was lost (issue #585).
         """
-        if self.tee.is_watch_frame(frame):
+        if self.tee.drop_frame(frame):
             return
         self._submit_orphan(frame)
 
@@ -2865,7 +2866,7 @@ class Core:
         leftovers = self.frames.stop()
         self._end_drain(_EndStep.CAPTURE)
         for frame in leftovers:  # the frames that the core took are not in the rings
-            if not self.tee.is_watch_frame(frame):
+            if not self.tee.drop_frame(frame):
                 self._submit_orphan(frame)
         self._link_jobs.close(5.0)
         self.arm.close_jobs(5.0)
