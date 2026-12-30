@@ -26,6 +26,7 @@ reads no clock and sends nothing. The first row that is true gives the state:
    tee watcher (``TeeWatchProblem``, owner decision D13): the text of the core, with "Push R to arm
    again.", until the next arm. It is not a fault. It also comes before the result (row 4): the
    text of a failed result would hide it.
+   An arm that a calibration step started (``ArmState.step``, issue #614) is always ``not_ready``.
 8. ``armed_not_watched``: a confirmed normal arm, but the tee watcher is off or has no tee zone,
    or its status is "stale" while the ball gate is open: a trigger starts a shot, but the app
    does not see the tee.
@@ -158,6 +159,9 @@ ARM_TEXT = "Push R to arm the strobe."
 FIXTURE_TEXT = "The fixture is still on the mat. Remove the fixture."
 FIXTURE_DETAIL = "The session calibration state is active: the ball gate is locked."
 NOT_WATCHED_TEXT = "A trigger starts a shot. The app does not know if a ball is on the tee."
+CALIBRATION_ARM_TEXT = (
+    "The strobe is armed by the calibration. The ball gate stays closed: a trigger starts no shot."
+)
 STALE_OPEN_TEXT = "The ball gate is open: a trigger starts a shot."
 GATE_UNKNOWN_TEXT = "The app does not know the state of the ball gate. Wait."
 NO_CALIBRATION_ACTION = "Push R to hit without it."
@@ -735,6 +739,9 @@ def _armed_states(i: HitInputs) -> HitState | None:
     ):
         return None
     _, mark = missing_calibration(i.calibration, i.live_calibration)
+    if getattr(arm, "step", None) is not None:  # issue #614: never "a trigger starts a shot"
+        text = CALIBRATION_ARM_TEXT
+        return HitState(HitKind.NOT_READY, NOT_READY_WORD, text, style.MISSED, "pause", mark=mark)
     tee = tee_indicator(i.tee, True)
     if tee.text in (OFF_TEXT, NO_ZONE_TEXT):
         return HitState(

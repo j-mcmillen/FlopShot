@@ -2478,7 +2478,10 @@ class TeeManager:
         """Why no calibration frames can go now (empty: they can). ``closed``: also the ball
         gate must be closed. Any thread: reads only."""
         if self.light_arm:
-            if not (self.core.light.has("calibration") and self.core.board.in_use):
+            light, board = self.core.light, self.core.board
+            of_board = light.has("calibration") and board.in_use
+            of_session = light.has("session_calibration") and not board.in_use
+            if not (of_board or of_session):
                 return "The strobe is armed only for the setup light. Push Stop, then Ready."
         elif not self.active:
             return "The tee watch does not operate for this arm. Switch it on, then push Ready."

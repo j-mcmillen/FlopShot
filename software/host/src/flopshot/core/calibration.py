@@ -594,6 +594,8 @@ class CalibrationManager:
         #: The start-up of the controller and the number of the last command that a ``cal`` or a
         #: ``calframe`` record told.
         self._last_cal: tuple[int | None, int] = (None, 0)
+        #: This state "session calibration" had no calibration frames yet (``light_step``).
+        self._frames_open = False
         self._text = ""  # the text of the last event
         self._last_presence_ns = -PRESENCE_INTERVAL_NS  # frame time of the last presence check
         self._last_move_check_ns = 0
@@ -769,6 +771,7 @@ class CalibrationManager:
         the state in session.json (F5 b) when it changes."""
         changed = active != self.session_cal_active or self.state_problem is not None
         self.session_cal_active = active
+        self._frames_open = active
         self.state_problem = None
         self._state_epoch += 1
         # Review R1-N1: a new epoch has no result and no solve job of its own yet.
@@ -1205,6 +1208,7 @@ class CalibrationManager:
         self._write_record(
             command, cal_num, created_dt, created_dt, cam_cal, fdef, cam_records, now_ns
         )
+        self._frames_open = False
         self._submit_solve(
             _SolveInput(
                 frames={"a": fa, "b": fb},
@@ -1353,6 +1357,13 @@ class CalibrationManager:
         return self._run if isinstance(self._run, _SessionRun) else None
 
     @property
+    def light_step(self) -> bool:
+        """The step "session calibration" needs light (issue #614): from the command that enters its
+        state until its calibration frames end, with a result or not. Not after a restart of the
+        app: the user did not start a step then. Any thread."""
+        return self.session_cal_active and self._frames_open
+
+    @property
     def frames_wanted(self) -> bool:
         """The command for the calibration frames can go now: a session calibration waits for
         them. The arm manager asks it just before the send (any thread)."""
@@ -1459,6 +1470,7 @@ class CalibrationManager:
             if not isinstance(run, _SessionRun):
                 run.done(BoardFlash({}, {}, f"{type(exc).__name__}: {exc}"))
                 return
+            self._frames_open = False
             self._pending_solves.discard(run.number)
             text = f"Session calibration #{run.number} not done: {type(exc).__name__}: {exc}"
             self.core.error("calibration", text)
@@ -1662,6 +1674,7 @@ class CalibrationManager:
             lit_frames = {} if slot is None else {c: f for c, f in slot.lit.items() if f}
             run.done(BoardFlash(lit_frames, problems_of, reason))
             return
+        self._frames_open = False  # the step needs no more light, with a result or not
         problems = [reason] if reason else []
         good = {c: run.good(c) for c in CAMERA_IDS}
         fewest = min(len(frames) for frames in good.values())

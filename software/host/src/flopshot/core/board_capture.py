@@ -525,6 +525,7 @@ class BoardCaptureManager:
             text += f" The app keeps the {count} good pictures. Continue, or calculate with them."
         self.core.warn("calibration", text)
         self._set("paused", text)
+        self.core.light.end_step("calibration", "the pictures of the board pause.")
 
     # ------------------------------------------------------------------ the settings of the burst
 
@@ -887,6 +888,8 @@ class BoardCaptureManager:
         if done.data.get("number") == self._focus_no:
             if done.error is not None:
                 log.error("calibration: the focus measurement failed: %s", done.error)
+                why = f"the focus measurement stopped ({done.error})."
+                self.core.light.end_step("calibration", why)
             else:
                 self._emit_focus(done.result, "")
         self._measure_focus()

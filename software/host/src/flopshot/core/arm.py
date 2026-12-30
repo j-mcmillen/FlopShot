@@ -86,6 +86,11 @@ The rules (design 9 and 9.1):
 - Camera calibration (the focus step, the pictures of the board and their result): no arm without a
   ball gate (issue #605, ``core/watch_light.py``). ``Ready`` is refused, and an arm without a gate
   that is on gets a ``stop``. The last check before the write examines the settings of the job.
+- A calibration step can start its own arm (issue #614, ``ArmForCalibration``,
+  ``WatchLight.arm_for_step``). It calls ``ready`` of this module, thus it has each rule of
+  ``Ready``. It is only for an arm for the setup light: the ball gate stays closed. The user's
+  ``Stop`` wins also when the two come at the same time: no such arm until the stop is confirmed
+  and ``STEP_AFTER_STOP_S`` passed (``step_reason``).
 - Less than 2 GB free: ``stop`` after the current shot record if armed with a shot open, else
   ``stop`` at once (also when the app thinks that the strobe is idle).
 - Link lost while armed: the state stays "armed" until ``arm_end_ns`` (the firmware disarms by
@@ -166,7 +171,12 @@ ARM_END_GRACE_NS = 2_000_000_000
 #: An arm job waits at most this time for a ``stop`` on its way (its ack time-out is 0.5 s),
 #: so that the ``stop`` is first on the wire. Then the arm command does not go.
 STOP_WAIT_S = 2.0
+#: No arm of a calibration step for this time after the user's Stop: a click that comes together
+#: with Stop loses.
+STEP_AFTER_STOP_S = 1.0
 
+#: ``stop(why)`` of the user's Stop.
+USER_STOP = "user"
 #: The job tags of the arm runner (the core gives their results to ``on_job``).
 TAG_ARM = "arm_ready"
 TAG_USER = "arm_user"
@@ -335,6 +345,11 @@ class ArmHost(Protocol):
 
     def record_in_progress(self) -> bool: ...
 
+    def light_reason_step(self, step: str) -> str:
+        """Why ``ArmForCalibration`` of this step must not arm now, from the requests for the setup
+        light (empty: it can). Any thread: reads only."""
+        ...
+
     def drop_queued_trig(self) -> None:
         """Remove the ``trig`` jobs that wait in the link queue (each ``stop``)."""
         ...
@@ -413,6 +428,9 @@ class ArmManager:
         self._arm_no = 0  # the arm session: one more at each disarm (_set_idle)
         self._stop_no = 0  # one more at each stop(): a stop after an R wins over that R
         self.stop_why = ""  # of the last stop()
+        self._user_stop_ns: int | None = None  # the last Stop of the user, until the next Ready
+        #: Why the last Ready did not arm (its job ended without an arm).
+        self.not_armed = ""
         self._assumed = False  # an arm command without an answer: armed, not confirmed
         self._ready_unanswered = False  # the same for a Ready, and no stop came after it
         self._ready_state_ns: int | None = None  # the last state record with "ready"
@@ -487,10 +505,11 @@ class ArmManager:
             return None
         return self.last_user_ns + self.auto_limit_s() * S_NS
 
-    def block_reason(self, bench: bool = False) -> str:
+    def block_reason(self, bench: bool = False, step: str = "") -> str:
         """Why the Ready key cannot arm (or extend) now, in words. Empty if it can. ``bench``: the
         same for a bench arm, without the rule of issue #605 (no arm without a ball gate in the
-        camera calibration)."""
+        camera calibration). ``step``: the same for ``ArmForCalibration`` of this step, without the
+        block that its request for the setup light ends."""
         host = self._host
         if self.ended or host.ending:
             return "No session: the session ends."
@@ -511,13 +530,31 @@ class ArmManager:
             return "The setup preview is open."
         # A bench arm that is on has its own reason below: Ready does not extend it.
         no_gate_rule = not bench and self.controller != "bench"
-        if reason := getattr(host, "light_reason" if no_gate_rule else "light_reason_bench", ""):
+        if step:
+            reason = host.light_reason_step(step)
+        else:
+            reason = getattr(host, "light_reason" if no_gate_rule else "light_reason_bench", "")
+        if reason:
             return str(reason)
         if host.no_arm:
             return "The free disk space is less than 2 GB."
         if self.controller == "bench":
             return "Bench arm: the firmware does not extend a bench arm."
         return ""
+
+    def step_reason(self) -> str:
+        """Why no calibration step can arm now although ``Ready`` could: the user pushed Stop."""
+        since = self._user_stop_ns
+        if since is None:
+            return ""
+        if self.stop_pending or self._host.now_ns() - since < round(STEP_AFTER_STOP_S * S_NS):
+            return "You pushed Stop. Wait until the strobe is off."
+        return ""
+
+    @property
+    def step(self) -> out.LightUser | None:
+        """The calibration step that started this arm (issue #614), or None."""
+        return getattr(self._host, "arm_step", None) if self.controller == "armed" else None
 
     def _preview_light(self) -> bool:
         """The setup preview asked for the setup light (issue #557): Ready can arm for it. The ball
@@ -546,6 +583,7 @@ class ArmManager:
             reason,
             self.arm_time_s,
             self.unconfirmed,
+            self.step,
         )
         if key == self._published:
             return
@@ -562,6 +600,7 @@ class ArmManager:
                 reason,
                 self.arm_time_s,
                 self.unconfirmed,
+                self.step,
             )
         )
 
@@ -578,6 +617,8 @@ class ArmManager:
             text = "Stop sent. The controller did not confirm it yet."
         elif self.controller == "armed":
             text = "Armed (normal arm)."
+            if self.step is not None:
+                text = "Armed by the calibration. The ball gate stays closed: no shot."
         elif self.controller == "bench":
             text = "Armed (BENCH ARM)."
         else:
@@ -661,6 +702,8 @@ class ArmManager:
         """The user wants to arm: a stop that waits in the queue still goes first. An arm
         command on its way that crossed the stop is what the user wants now."""
         self.tee_stopped = False
+        self._user_stop_ns = None
+        self.not_armed = ""
         self.stop_pending = self._held_by_crossing = False
         self._stop_failures = 0
         for job in self._arm_running:
@@ -677,6 +720,8 @@ class ArmManager:
         self.stop_after_record = False
         self._stop_no += 1
         self.stop_why = why
+        if why == USER_STOP:
+            self._user_stop_ns = self._host.now_ns()
         # A user extension on its way must not absorb the next Ready (R after Esc).
         self._user_pending = self._ready_unanswered = False
         if self.ended or self._stop_link is None:
@@ -1288,6 +1333,8 @@ class ArmManager:
         if isinstance(done.error, NOT_SENT_ERRORS):
             self._host.info("arm", f"{what} not sent: {done.error}")
             self._crossing_ended()
+            if done.tag == TAG_ARM:
+                self.not_armed = str(done.error)
             # The reason shows in the arm state (not "Arm requested.").
             self.publish(f"{what} not sent: {done.error}" if done.tag in READY_TAGS else None)
             return
@@ -1314,6 +1361,7 @@ class ArmManager:
                 self._host.info("arm", f"{what} refused by the controller: {reply.text}")
             else:
                 self._host.warn("arm", f"{what} refused by the controller: {reply.text}")
+                self.not_armed = f"The controller refused it: {reply.text}"
             self.publish()
             return
         if done.tag in ONLY_EXTEND_TAGS and not _EXTENSION.search(reply.text):

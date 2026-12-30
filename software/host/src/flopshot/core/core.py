@@ -60,6 +60,7 @@ from flopshot.core.arm import (
     GATE_OPEN_TIMEOUT_S,
     GATE_TAGS,
     TAG_CAL_FRAMES,
+    USER_STOP,
     ArmManager,
     ArmPrep,
     check_arm_time,
@@ -1119,7 +1120,7 @@ class Core:
 
     @property
     def light_requested(self) -> bool:
-        """For the arm manager (any thread), as the four below: the setup light (issue #557)."""
+        """For the arm manager (any thread), as the six below: the setup light (issue #557)."""
         return self.light.requested
 
     @property
@@ -1129,6 +1130,13 @@ class Core:
     @property
     def light_reason_bench(self) -> str:
         return self.light.arm_reason(bench=True)
+
+    def light_reason_step(self, step: str) -> str:
+        return self.light.arm_reason(step=step)
+
+    @property
+    def arm_step(self) -> out.LightUser | None:
+        return self.light.step
 
     @property
     def light_arm(self) -> bool:
@@ -2261,7 +2269,7 @@ class Core:
             self.tee.on_trig_sent()
             self._link_job("trig", "trig")
         elif isinstance(c, cmd.Stop | cmd.StopController):
-            self.arm.stop("user")
+            self.arm.stop(USER_STOP)
         elif isinstance(c, cmd.Ready):
             self.arm.ready()
         elif isinstance(c, cmd.UserActivity):
@@ -2277,6 +2285,8 @@ class Core:
             self._set_preview(bool(c.open))
         elif isinstance(c, cmd.SetWatchLight):
             self.light.request(c.user, bool(c.on))
+        elif isinstance(c, cmd.ArmForCalibration):
+            self.light.arm_for_step(c.step)
         elif isinstance(c, cmd.ApplySettings):
             self._apply_settings(dict(c.values))
         elif isinstance(c, cmd.ReadSettings | cmd.ChangeSetting) and self.link_released:
