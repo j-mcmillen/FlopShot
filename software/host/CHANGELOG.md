@@ -41,6 +41,7 @@ Rules:
 
 ### Changed
 
+- The strobe does not arm without the ball gate during the camera calibration (the focus step, the pictures of the board and their result). Before, R armed without a tee zone, and a trigger could start a shot while you were at the unit. Now the app refuses R and tells the reason, and it stops such an arm when the calibration starts. Set a tee zone and switch the tee watcher on, or end the calibration, then push R (#605).
 - While a control of the page Settings has the focus (also a choice or a check box), only Esc operates: R does not arm (#599).
 - In the confirmation of the bench arm, no key gives "Yes", also not Tab and then Space or Enter: only a click with the mouse arms the strobe (#599).
 - The rotation of a camera and the switches of the OpenGolfSim output operate after "Apply" on the page Settings, not at once. The buttons of the page start the arm time again, as the other buttons of the main window; those of the settings window did not (#599).

@@ -73,8 +73,8 @@ def _old(t: LightRig) -> None:
 
 
 def _on_its_way(t: LightRig) -> None:
-    t.do(cmd.SetFocusStep(True))
-    t.core.handle(cmd.Ready())
+    t.core.handle(cmd.Ready())  # before the step: else it is refused (issue #605)
+    t.core.handle(cmd.SetFocusStep(True))
     t.core.handle(cmd.SetWatchLight("calibration", True))
     t.rig.run_jobs()
 
@@ -139,21 +139,22 @@ def test_a_user_that_is_not_active_does_not_block(tmp_path: Path) -> None:
     assert len(t.refused) == 2 and t.reason() == ""
 
 
-def test_a_focus_step_that_never_asked_does_not_block(tmp_path: Path) -> None:
-    """docs/safety.md 2.3, point 4: the case that is not blocked, as before the setup light. The
-    same for a new step after the end of the step that asked."""
+def test_a_focus_step_that_never_asked_blocks_too(tmp_path: Path) -> None:
+    """docs/safety.md 2.3, point 4, and issue #605. The same for a new step after the end of the
+    step that asked. The reason is not that of the setup light."""
     t = LightRig(tmp_path)
     t.focus()
     t.do(cmd.SetFocusStep(False), cmd.SetFocusStep(True))
-    assert t.reason() == ""
+    assert "Without the ball gate" in t.reason() and "asked for" not in t.reason()
     t.do(cmd.Ready())
-    assert t.arms() == ["ready 300"] and t.rig.link.settings["ball_gate"] == 0
+    assert t.arms() == []
 
 
 def test_a_refusal_in_an_arm_without_watch_flashes(tmp_path: Path) -> None:
-    """The arm of the user goes on, and the text tells that a trigger can start a shot now. Nothing
-    extends this arm, and no Ready goes after it."""
-    t = LightRig(tmp_path)
+    """The arm of the user has the ball gate (stream mode without watch flashes), thus it goes on.
+    Nothing extends this arm, and no Ready goes after it."""
+    t = LightRig(tmp_path, mode="stream")
+    t.enable(lit=False)
     t.arm()
     n = len(t.sent())
     t.focus()
@@ -168,9 +169,11 @@ def test_a_refusal_in_an_arm_without_watch_flashes(tmp_path: Path) -> None:
 
 
 def test_the_other_refusals_in_an_arm_tell_the_trigger(tmp_path: Path) -> None:
+    """An arm of the tee watcher whose gate is open when the step starts."""
     t = LightRig(tmp_path)
+    t.enable()
     t.arm()
-    t.state(gate="none", watch=False)
+    t.state(gate="open", watch=False)
     t.core.session_camera_modes["b"] = "stream"
     t.focus()
     assert t.refused == [f"{watch_light.MIXED_MODES} {watch_light.TRIGGER_NOW}"]
@@ -179,10 +182,10 @@ def test_the_other_refusals_in_an_arm_tell_the_trigger(tmp_path: Path) -> None:
 def test_an_arm_that_shows_after_a_refusal_gets_a_stop(tmp_path: Path) -> None:
     """The arm command was on the wire already when the request came."""
     t = LightRig(tmp_path)
-    t.do(cmd.SetFocusStep(True))
     t.core.handle(cmd.Ready())
     results = t.rig.arm_jobs.run()
     assert t.arms() == ["ready 300"]
+    t.core.handle(cmd.SetFocusStep(True))
     t.core.handle(cmd.SetWatchLight("calibration", True))
     assert t.refused == [watch_light.ARM_ON_ITS_WAY]
     n = len(t.sent())
@@ -625,7 +628,8 @@ def test_a_key_extends_the_light_arm_as_each_arm(tmp_path: Path) -> None:
 
 def test_the_block_ends_with_the_pictures_of_the_board(tmp_path: Path) -> None:
     """The pictures of the board ended (the result shows): the user of the light ended, thus the
-    block too (docs/safety.md 2.3, point 4)."""
+    block of the light too. An arm without a gate stays refused until the user ends the procedure
+    (issue #605; docs/safety.md 2.3, point 4)."""
     t = LightRig(tmp_path)
     t.focus()
     t.lit()
@@ -634,4 +638,6 @@ def test_the_block_ends_with_the_pictures_of_the_board(tmp_path: Path) -> None:
     t.core.board.focus = False
     t.core.board.phase = "done"
     _later(t, 0.1)
+    assert "asked for the light" not in t.reason() and "Without the ball gate" in t.reason()
+    t.do(cmd.EndBoardCapture(False))
     assert t.reason() == ""

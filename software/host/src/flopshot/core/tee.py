@@ -637,6 +637,18 @@ class TeeManager:
         return prep is not None and prep.on and self.core.arm.controller == "armed"
 
     @property
+    def arm_has_gate(self) -> bool:
+        """The arm of now has the ball gate (its settings were confirmed), or the next ``Ready``
+        gives an arm with it. Any thread, reads only. ``arm_refusal`` examines the settings too."""
+        arm = self.core.arm
+        if arm.armed and not arm.stop_pending:
+            if self._prepared:
+                return True
+            if not arm.arm_jobs_out:
+                return False  # else: the result of the arm job is not here yet
+        return self.core.light.requested or not self.session_reason()
+
+    @property
     def light_arm(self) -> bool:
         """This arm is only for the setup light (issue #557)."""
         prep = self.arm_prep
@@ -1097,6 +1109,9 @@ class TeeManager:
         light = isinstance(prep, TeePrep) and prep.on and prep.want.light
         if light != self.core.light.requested:
             return "The request for the light of the watch flashes changed. Push R again."
+        if self.core.board.holds_gate and not (isinstance(prep, TeePrep) and prep.on):
+            # Issue #605: the controller did not take the settings of the ball gate.
+            return self.core.light.no_gate_text(getattr(prep, "reason", ""))
         return ""
 
     def _arm_started(self) -> None:
