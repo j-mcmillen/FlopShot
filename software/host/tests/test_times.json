@@ -230,7 +230,7 @@
  "test_ui_review_fix3.py": 10.6,
  "test_ui_session_dialog.py": 1.7,
  "test_ui_settings.py": 2.9,
- "test_ui_shot_data_row.py": 11.0,
+ "test_ui_shot_panel.py": 11.0,
  "test_ui_stop_path.py": 1.7,
  "test_ui_tee.py": 3.5,
  "test_ui_tee_review.py": 4.3,
