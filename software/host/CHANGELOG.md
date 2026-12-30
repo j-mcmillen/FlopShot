@@ -30,7 +30,8 @@ Rules:
 - In stream mode, a shot record has all the frames of each camera from 50 ms before the radar detection to 150 ms after it, with the shutter time and the flashes of each frame. Before, it had one frame, which could be dark. Such a `shot.json` has format version 2; an older app cannot read it (#512).
 
 - The calibration window takes the pictures for the camera calibration with the flashes of the strobe, and calculates. A large display tells when to hold the board still and when to move it. A continuous infrared lamp is not necessary. An optional step before it helps to set the focus of the lenses. This needs firmware 0.8.0 and the stream mode (#528).
-- `events.jsonl` has a line `trigger_blocked` when the controller blocked a trigger because the ball gate was closed, with the reason (for example no ball on the tee). The main window does not show it yet (#559).
+- `events.jsonl` has a line `trigger_blocked` when the controller blocked a trigger because the ball gate was closed, with the reason (for example no ball on the tee) (#559).
+- The main window has a tee panel. A drawing shows the tee zone, the ball and the direction to move it, beside the state of the tee watcher in large letters. The state of the tee is no longer in the top bar. When the closed ball gate blocks a trigger, the window tells "Hit heard, but no shot recorded" with the reason, the history has a row for it, and a button records a missed shot (as the key M). A problem of the tee watcher shows as NOT READY until the next arm (#588).
 
 ### Changed
 

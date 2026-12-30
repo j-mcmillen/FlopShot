@@ -571,6 +571,8 @@ One function of the user interface calculates the hit state from the events that
 The review of the build (pull request 563) added these rows and notes:
 
 - Row 7a. An old status never gives READY, but "Wait" is wrong: no watch frames come while the gate is open (issue #567 is the cause in the core).
+- Row 4a, NOT READY with "Hit heard, but no shot recorded: <reason>." and the button "M  Record it as a missed shot" (decision D12, issue #588): the closed ball gate blocked a trigger (`TriggerBlocked`) in the last 15 s. It ends at the next READY, at the next shot, and at the next missed-shot transfer. The states 1 to 4 come before it. The words are "Swing or hit heard" when only the radar can give the trigger.
+- NOT READY for a problem of the tee watcher (`TeeWatchProblem`, decision D13, issue #588): the text of the core and "Push R to arm again.", until the next arm of the user. The states 1 to 3 come before it, and it comes before the states 4 to 8. It is not a FAULT and it opens no fault window.
 - NOT READY when the core does not know the state of the ball gate: "The app does not know the state of the ball gate. Wait."
 - NOT READY when a part of the controller did not start (`LinkStatus.failed`) and a hit gives no shot or no good record without it: `sequencer`, `strobe`, `adc`, `camera` or `radar`. The `radar` alone is an owner decision of 29 December 2026: the microphone still starts a shot, but each such shot fails the required check `radar_data`. The text is the text of the core. This condition comes before the states 5, 7 and 8. It is a point for the owner: the first table had no row for it.
 
