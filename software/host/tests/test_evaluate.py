@@ -104,11 +104,14 @@ def test_a_worker_has_one_thread_and_a_low_priority(records: list[Path]) -> None
         assert r.value["nice"] == os.nice(0)
 
 
-def test_the_sequence_does_not_depend_on_the_workers(records: list[Path]) -> None:
+def test_the_sequence_does_not_depend_on_the_workers(
+    records: list[Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(targets.FOLDER, str(tmp_path))
     ends: list[int] = []
     run = _run(records, targets.record_number, jobs=2, done=lambda k, _r: ends.append(k))
     assert [r.value for r in run.results] == [1, 2, 3]
-    assert sorted(ends) == [0, 1, 2] and ends[-1] != 2  # the first record ended late
+    assert sorted(ends) == [0, 1, 2] and ends.index(0) > ends.index(1)
 
 
 def test_an_error_is_a_result(records: list[Path], tmp_path: Path) -> None:
