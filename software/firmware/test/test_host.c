@@ -18,6 +18,8 @@
 #include "radar_detector.h"
 #include "radar_det_v1.h"
 #include "radar_run.h"
+#define RCT_ATTR
+#include "radar_curve_table.h"
 #include "watch_logic.h"
 #include "blank_logic.h"
 #include "cal_logic.h"
@@ -3403,6 +3405,325 @@ static void test_radar_run(void)
 }
 
 /* ---------------------------------------------------------------------------------------------------------- */
+/* 0.14.0: the curve fit (radar_curve.h) and its hookup (radar_run.h), issue #546                             */
+
+enum { CURVE_BLOCKS = 60, CURVE_DET = 20 };
+static struct {
+    int32_t q[CURVE_BLOCKS * RADAR_BLOCK_FRAMES], i[CURVE_BLOCKS * RADAR_BLOCK_FRAMES];
+    radar_curve_est_t est[CURVE_BLOCKS];     /* of each block after the detection */
+    int n_est;                               /* the valid ones */
+    int last;                                /* the block of the last one */
+} s_sw;
+static radar_curve_t s_curve;
+
+static uint32_t s_curve_rng;
+static float curve_noise(void)               /* -1 to 1 */
+{
+    s_curve_rng = s_curve_rng * 1664525u + 1013904223u;
+    return (float)(s_curve_rng >> 16) / 32768.0f - 1.0f;
+}
+
+/*
+ * A synthetic swing: one tone for each of the 72 bands, with the level that the model (radar_curve_table.h) has at that
+ * time. A row of the model is the spectrum of a window of 10 ms that ends at its time, thus the levels are those of the row 5 ms
+ * later (6 ms: each level is complete at the end of its millisecond). mps: a reference speed of the table (7 to 19); pass_ms: after the detection (the end of block CURVE_DET). sign -1:
+ * approaching is a negative frequency. mps 0: noise only. It is a test of the calculation (time, sides, speed), not of
+ * the model: only recorded swings can test the model (radar_curve_replay.py).
+ */
+static void curve_swing(int mps, float pass_ms, float sign, float noise)
+{
+    enum { N_BAND = RCT_N_POS + RCT_N_NEG, HOP = 48 };
+    static double phase[N_BAND];
+    static float level[N_BAND], to[N_BAND];
+    s_curve_rng = 546;
+    for (int b = 0; b < N_BAND; b++) phase[b] = 3.14 * (double)curve_noise();
+    for (int k = 0; k < CURVE_BLOCKS * RADAR_BLOCK_FRAMES; k++) {
+        if (k % HOP == 0) {                 /* the levels of the next millisecond */
+            const int v = mps > 0 ? mps - 7 : 0;
+            float x = ((pass_ms - ((float)k / 48.0f + 6.0f - (float)(CURVE_DET + 1) * 5.0f)) * rct_scale[v] - RCT_TAU_MIN) / RCT_TAU_STEP;
+            x = x < 0.0f ? 0.0f : x > (float)(RCT_N_TAU - 1) ? (float)(RCT_N_TAU - 1) : x;
+            for (int b = 0; b < N_BAND; b++) {
+                float sum = 0.0f;
+                for (int r = 0; r < RCT_RANK; r++) sum += rct_basis[b][r] * rct_row[v][(int)(x + 0.5f)][r];
+                level[b] = k == 0 ? 0.0f : to[b];
+                to[b] = mps > 0 ? 20000.0f * powf(10.0f, 0.5f * sum) : 0.0f;
+            }
+        }
+        float re = 0.0f, im = 0.0f;
+        const float w = (float)(k % HOP) / (float)HOP;
+        for (int b = 0; b < N_BAND && mps > 0; b++) {
+            const float v = b < RCT_N_POS ? RCT_BAND_MIN + RCT_BAND_STEP * (float)b
+                                          : -RCT_BAND_MIN - RCT_BAND_STEP * (float)(b - RCT_N_POS);
+            phase[b] += 2.0 * 3.14159265358979 * (double)(sign * v * 161.0f / 48000.0f);
+            const float a = level[b] + (to[b] - level[b]) * w;
+            re += a * cosf((float)fmod(phase[b], 6.283185307179586));
+            im += a * sinf((float)fmod(phase[b], 6.283185307179586));
+        }
+        s_sw.q[k] = (int32_t)(re + noise * curve_noise()) + 30000;      /* with an offset */
+        s_sw.i[k] = (int32_t)(im + noise * curve_noise()) - 20000;
+    }
+}
+
+/* flash_us: from sample 0. lost_at: this block and lost - 1 blocks after it do not come. */
+static void curve_run(float direction, const int32_t *flash_us, size_t n_flash, int lost_at, int lost)
+{
+    memset(&s_curve, 0xA5, sizeof(s_curve));
+    radar_curve_init(&s_curve);
+    s_sw.n_est = 0;
+    s_sw.last = -1;
+    for (int b = 0; b < CURVE_BLOCKS; b++) {
+        s_sw.est[b] = (radar_curve_est_t){ 0 };
+        if (lost > 0 && b >= lost_at && b < lost_at + lost) {
+            continue;
+        }
+        if (lost > 0 && b == lost_at + lost) {
+            radar_curve_lost(&s_curve, (uint32_t)lost);
+        }
+        int32_t near[RC_FLASHES_MAX];
+        size_t n = 0;
+        for (size_t k = 0; k < n_flash; k++) {
+            const int32_t t = flash_us[k] - b * 5000;
+            if (t >= -5000 && t < 5000 && n < RC_FLASHES_MAX) near[n++] = t;
+        }
+        const bool on = radar_curve_running(&s_curve);
+        const bool r = radar_curve_block(&s_curve, &s_sw.q[b * RADAR_BLOCK_FRAMES], &s_sw.i[b * RADAR_BLOCK_FRAMES],
+                                         direction, near, n, &s_sw.est[b]);
+        CHECK(r == s_sw.est[b].valid && (on || !r));
+        if (r) {
+            CHECK(isfinite(s_sw.est[b].pass_ms) && isfinite(s_sw.est[b].speed_mps) && isfinite(s_sw.est[b].score));
+            CHECK(s_sw.est[b].steps == 2u * (uint32_t)(b - CURVE_DET));
+            s_sw.n_est++;
+            s_sw.last = b;
+        }
+        if (b == CURVE_DET) radar_curve_start(&s_curve);
+    }
+}
+
+/* The first estimate with the pass 'notice' ms or less after the end of its block; NULL: none. */
+static const radar_curve_est_t *curve_at(float notice)
+{
+    for (int b = CURVE_DET + 1; b < CURVE_BLOCKS; b++) {
+        if (s_sw.est[b].valid && s_sw.est[b].pass_ms - (float)(b - CURVE_DET) * 5.0f <= notice) return &s_sw.est[b];
+    }
+    return NULL;
+}
+
+/* The pass and the speed of the synthetic swing are found at 16 ms and at 8 ms of notice. */
+static bool curve_near(int mps, float pass_ms, float limit_ms, const char *name)
+{
+    const radar_curve_est_t *a = curve_at(16.0f), *b = curve_at(8.0f);
+    const bool ok = a != NULL && b != NULL && fabsf(a->pass_ms - pass_ms) < limit_ms && fabsf(b->pass_ms - pass_ms) < limit_ms &&
+                    fabsf(a->speed_mps - RC_SPEED_RATIO * (float)mps) < 1.2f;
+    printf("curve, %s, %d m/s, pass %.1f ms: at 16 ms %+.1f ms, at 8 ms %+.1f ms, speed %.1f (%.1f), score %.2f\n", name, mps,
+           (double)pass_ms, a ? (double)(a->pass_ms - pass_ms) : NAN, b ? (double)(b->pass_ms - pass_ms) : NAN,
+           a ? (double)a->speed_mps : NAN, (double)(RC_SPEED_RATIO * (float)mps), a ? (double)a->score : NAN);
+    return ok;
+}
+
+static void test_curve_swings(void)
+{
+    static const struct { int mps; float pass_ms; } swing[] = { { 8, 101 }, { 10, 79.7f }, { 12, 65 }, { 14, 53.3f }, { 17, 42 } };
+    for (size_t k = 0; k < sizeof(swing) / sizeof(swing[0]); k++) {
+        curve_swing(swing[k].mps, swing[k].pass_ms, -1.0f, 1000.0f);
+        curve_run(-1.0f, NULL, 0, 0, 0);
+        CHECK(curve_near(swing[k].mps, swing[k].pass_ms, 2.0f, "synthetic"));
+        /* the first estimate 10 ms after the detection, one for each block, and the end 10 ms after the pass */
+        CHECK(!s_sw.est[CURVE_DET + 1].valid && s_sw.est[CURVE_DET + 2].valid && s_sw.n_est == s_sw.last - CURVE_DET - 1);
+        const float end = (float)(s_sw.last - CURVE_DET) * 5.0f - s_sw.est[s_sw.last].pass_ms;
+        CHECK(end >= RC_AFTER_PASS_MS && end < RC_AFTER_PASS_MS + 5.0f && !radar_curve_running(&s_curve));
+        /* the wrong side, the two sides, not a number: no estimate */
+        const radar_curve_est_t before = *curve_at(16.0f);
+        static const float none[] = { 0.0f, 0.4f, NAN };
+        for (size_t d = 0; d < 3; d++) {
+            curve_run(none[d], NULL, 0, 0, 0);
+            CHECK(s_sw.n_est == 0);
+        }
+        curve_run(1.0f, NULL, 0, 0, 0);
+        CHECK(curve_at(16.0f) == NULL || curve_at(16.0f)->score < before.score - 0.1f);
+        /* the other sign of the direction with the mirrored signal: the same result */
+        for (int n = 0; n < CURVE_BLOCKS * RADAR_BLOCK_FRAMES; n++) s_sw.i[n] = -s_sw.i[n];
+        curve_run(1.0f, NULL, 0, 0, 0);
+        CHECK(memcmp(&before, curve_at(16.0f), sizeof(before)) == 0);
+    }
+    /* A weak signal and a large one (near the full scale) give the same pass. */
+    curve_swing(12, 65.0f, -1.0f, 1000.0f);
+    int32_t top = 0;
+    for (int n = 0; n < CURVE_BLOCKS * RADAR_BLOCK_FRAMES; n++) {
+        const int32_t a = abs(s_sw.q[n]);
+        top = a > top ? a : top;
+    }
+    for (int n = 0; n < CURVE_BLOCKS * RADAR_BLOCK_FRAMES; n++) {
+        s_sw.q[n] = (int32_t)((float)s_sw.q[n] * (8000000.0f / (float)top) * 0.7f);
+        s_sw.i[n] = (int32_t)((float)s_sw.i[n] * (8000000.0f / (float)top) * 0.7f);
+    }
+    curve_run(-1.0f, NULL, 0, 0, 0);
+    CHECK(curve_near(12, 65.0f, 4.0f, "full scale"));
+}
+
+/* Flashes: a pulse of 40 us and its tail of 0.1 ms on the two channels, much larger than the signal. */
+static void curve_add_flash(int32_t start_us)
+{
+    const int a = (int)((int64_t)start_us * 48 / 1000);
+    for (int n = a; n < a + 7 && n < CURVE_BLOCKS * RADAR_BLOCK_FRAMES; n++) {
+        s_sw.q[n] += 6000000;
+        s_sw.i[n] -= 5000000;
+    }
+}
+
+static void test_curve_flashes(void)
+{
+    /* club flashes each 3.5 ms, then ball flashes each 1.75 ms, also at the start and at the end of a block; a pair with
+     * 0.44 ms between the starts (one line for the two) */
+    int32_t t[40];
+    size_t n = 0;
+    const int32_t det = (CURVE_DET + 1) * 5000;
+    for (int k = 0; k < 6; k++) t[n++] = det + 20000 + 3500 * k;
+    t[n++] = det + 39960;                   /* 40 us before the end of a block */
+    t[n++] = det + 45000;                   /* at the start of a block */
+    t[n++] = det + 45440;
+    for (int k = 0; k < 8; k++) t[n++] = det + 50000 + 1750 * k;
+    curve_swing(12, 65.0f, -1.0f, 1000.0f);
+    curve_run(-1.0f, NULL, 0, 0, 0);
+    const radar_curve_est_t clean = *curve_at(16.0f);
+    for (size_t k = 0; k < n; k++) curve_add_flash(t[k]);
+    curve_run(-1.0f, t, n, 0, 0);
+    CHECK(curve_near(12, 65.0f, 4.0f, "flashes, repaired"));
+    CHECK(fabsf(curve_at(16.0f)->pass_ms - clean.pass_ms) < 2.0f);
+    curve_run(-1.0f, NULL, 0, 0, 0);
+    printf("curve, the same flashes with no repair: score %.2f, repaired %.2f\n",
+           curve_at(16.0f) ? (double)curve_at(16.0f)->score : 0.0, (double)clean.score);
+    /* Flash times out of the range, or too many of them: no write out of the buffer. */
+    static const int32_t odd[] = { INT32_MIN, -5000, -1, 0, 4999, 5000, INT32_MAX };
+    int32_t many[RC_FLASHES_MAX + 40];
+    for (size_t k = 0; k < RC_FLASHES_MAX + 40; k++) many[k] = -5000 + (int32_t)k * 100;
+    radar_curve_est_t e;
+    radar_curve_start(&s_curve);
+    for (int k = 0; k < 30; k++) {
+        radar_curve_block(&s_curve, s_sw.q, s_sw.i, -1.0f, k % 2 ? odd : many, k % 2 ? 7 : RC_FLASHES_MAX + 40, &e);
+        CHECK(isfinite(e.pass_ms) && isfinite(e.speed_mps) && isfinite(e.score));
+    }
+    CHECK(!radar_curve_running(&s_curve));  /* the end at RC_END_MS */
+}
+
+static void test_curve_lost(void)
+{
+    curve_swing(12, 65.0f, -1.0f, 1000.0f);
+    curve_run(-1.0f, NULL, 0, 0, 0);
+    /* One or two lost blocks: before the detection, and after it. The time continues (curve_run() checks the steps). */
+    static const int at[] = { CURVE_DET - 6, CURVE_DET + 1, CURVE_DET + 3, CURVE_DET + 6 };
+    for (size_t k = 0; k < sizeof(at) / sizeof(at[0]); k++) {
+        for (int n = 1; n <= 2; n++) {
+            char name[40];
+            snprintf(name, sizeof(name), "%d lost at %+d", n, at[k] - CURVE_DET);
+            curve_run(-1.0f, NULL, 0, at[k], n);
+            CHECK(curve_near(12, 65.0f, 6.0f, name));
+        }
+    }
+    /* No slices at the detection: the comparison starts with no history and gives no estimate from old data. */
+    curve_run(-1.0f, NULL, 0, CURVE_DET - 1, 1);
+    CHECK(curve_at(8.0f) != NULL);
+    /* Many lost blocks end the comparison. */
+    curve_run(-1.0f, NULL, 0, CURVE_DET + 5, 1);
+    radar_curve_start(&s_curve);
+    radar_curve_lost(&s_curve, 29);
+    CHECK(radar_curve_running(&s_curve));
+    radar_curve_lost(&s_curve, UINT32_MAX);
+    CHECK(!radar_curve_running(&s_curve));
+    radar_curve_start(&s_curve);
+    radar_curve_stop(&s_curve);
+    CHECK(!radar_curve_running(&s_curve));
+}
+
+static void test_curve_no_signal(void)
+{
+    int valid = 0;
+    float top = -1.0f;
+    /* no signal at all, a constant, full scale of one sign */
+    static const int32_t level[] = { 0, 12345, 8388607, -8388608 };
+    for (size_t k = 0; k < 4; k++) {
+        for (int n = 0; n < CURVE_BLOCKS * RADAR_BLOCK_FRAMES; n++) s_sw.q[n] = s_sw.i[n] = level[k];
+        curve_run(-1.0f, NULL, 0, 0, 0);
+        CHECK(s_sw.n_est == 0);
+    }
+    for (int k = 0; k < 40; k++) {
+        curve_swing(0, 60.0f, -1.0f, 2000.0f);
+        for (int n = 0; n < k * 7; n++) (void)curve_noise();
+        for (int n = 0; n < CURVE_BLOCKS * RADAR_BLOCK_FRAMES; n++) {
+            s_sw.q[n] = (int32_t)(2000.0f * curve_noise());
+            s_sw.i[n] = (int32_t)(2000.0f * curve_noise());
+        }
+        curve_run(-1.0f, NULL, 0, 0, 0);
+        valid += s_sw.n_est;
+        for (int b = 0; b < CURVE_BLOCKS; b++) top = s_sw.est[b].score > top ? s_sw.est[b].score : top;
+    }
+    printf("curve, noise only, 40 runs: %d estimates, largest score %.2f\n", valid, (double)top);
+    CHECK(valid == 0);
+}
+
+static void test_curve_hookup(void)
+{
+    static radar_predict_t p;
+    settings_t s;
+    radar_run_cfg_t c;
+    radar_curve_est_t e;
+    memset(&p, 0xA5, sizeof(p));
+    radar_predict_init(&p);
+    settings_defaults(&s);
+    for (uint32_t a = 0; a <= 2; a++) {
+        s.club_auto = a;
+        s.radar_detector = 1;
+        radar_run_config(&s, &c);
+        CHECK(c.speed == (a == 1) && c.curve == (a == 2));
+        s.radar_detector = 0;
+        radar_run_config(&s, &c);
+        CHECK(!c.speed && !c.curve);
+    }
+    s.radar_detector = 1;
+    curve_swing(12, 65.0f, -1.0f, 1000.0f);
+    curve_run(-1.0f, NULL, 0, 0, 0);
+    const radar_curve_est_t want = *curve_at(16.0f);
+    /* mode 0: as curve_run(). 1: club_auto 1, no work. 2: a start of the detector in the comparison ends it. 3: club_auto
+     * changes to 2 only after the detection: no comparison. */
+    for (int mode = 0; mode < 4; mode++) {
+        int n = 0;
+        bool same = false;
+        p.fed = false;
+        for (int b = 0; b < CURVE_BLOCKS; b++) {
+            s.club_auto = mode == 1 || (mode == 3 && b <= CURVE_DET) ? 1 : 2;
+            radar_run_config(&s, &c);
+            const bool r = radar_predict_block(&p, &c, mode == 2 && b == CURVE_DET + 5, 0, &s_sw.q[b * RADAR_BLOCK_FRAMES],
+                                               &s_sw.i[b * RADAR_BLOCK_FRAMES], NULL, 0, &e);
+            CHECK(r == e.valid);
+            n += r;
+            same = same || (r && memcmp(&e, &want, sizeof(e)) == 0);
+            if (b == CURVE_DET) radar_predict_start(&p, &c);
+        }
+        CHECK(mode == 0 ? n == s_sw.n_est && same : mode == 2 ? n == 3 : n == 0);
+    }
+}
+
+static void test_blank_log(void)
+{
+    static blank_log_t l;
+    int32_t out[40];
+    CHECK(blank_log_find(&l, INT64_MIN, INT64_MAX, 0, out, 40) == 0);
+    const int64_t t0 = 5000000000LL;
+    blank_log_add(&l, t0 + 7000, 3, 1750);          /* 7000, 8750, 10500 */
+    blank_log_add(&l, t0 + 1000, 1, 0);             /* an older flash that came later into the log */
+    blank_log_add(&l, t0 + 9000, 2, 500);           /* 9000, 9500 */
+    CHECK(blank_log_find(&l, t0, t0 + 10500, t0 + 5000, out, 40) == 5);
+    CHECK(out[0] == -4000 && out[1] == 2000 && out[2] == 3750 && out[3] == 4000 && out[4] == 4500);
+    CHECK(blank_log_find(&l, t0 + 1001, t0 + 10501, t0, out, 40) == 5 && out[4] == 10500);
+    CHECK(blank_log_find(&l, t0, t0 + 10500, t0, out, 2) == 2 && out[0] == 1000 && out[1] == 7000);   /* the first ones */
+    CHECK(blank_log_find(&l, t0, t0 + 10500, t0, out, 0) == 0);
+    CHECK(blank_log_find(&l, t0 - 100, t0, t0, out, 40) == 0);
+    for (int k = 0; k < 3 * BLANK_LOG_N; k++) blank_log_add(&l, t0 + 100000 + k * 100, 1, 0);
+    CHECK(blank_log_find(&l, t0, t0 + 900000, t0, out, 40) == BLANK_LOG_N && out[0] == 100000 + 2 * BLANK_LOG_N * 100);
+    blank_log_add(&l, t0 + 900000, 1000, 1);        /* the count has a limit */
+    CHECK(blank_log_find(&l, t0 + 900000, t0 + 901000, t0, out, 40) == STROBE_COUNT_MAX);
+}
+
+/* ---------------------------------------------------------------------------------------------------------- */
 /* Issue #429: lines with usual values for the contract test of the app                                        */
 /* (software/host/tests/test_firmware_contract.py). That test has the expected values: change the two together. */
 
@@ -4796,6 +5117,12 @@ int main(int argc, char **argv)
     test_shot_budget_model();
     test_radar_run();
     test_radar_run_direct();
+    test_curve_swings();
+    test_curve_flashes();
+    test_curve_lost();
+    test_curve_no_signal();
+    test_curve_hookup();
+    test_blank_log();
     test_club_settings();
     test_club_plan();
     test_club_predict();
