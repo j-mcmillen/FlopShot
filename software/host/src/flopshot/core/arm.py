@@ -448,6 +448,11 @@ class ArmManager:
         return self._arm_jobs_out > 0
 
     @property
+    def ready_or_stop_out(self) -> bool:
+        """A Ready (an arm or a user extension) or a ``stop`` is in the queue or on its way."""
+        return self._ready_jobs_out > 0 or self._stops_out > 0
+
+    @property
     def start_unknown(self) -> bool:
         """The controller did not confirm its arm state since the session start."""
         return self._start_unknown
