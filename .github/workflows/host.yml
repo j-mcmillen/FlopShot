@@ -6,7 +6,8 @@ name: Capture app checks
 # - "changed": all tests of the test files that can see a changed file, in up to 4 groups that run
 #   at the same time. tests/tiers.py selects the files from the imports.
 # - "render-cache": joins the new rendered frames of the groups in one cache for the next runs.
-# - "kernels": builds the compiled kernels and compares their results with NumPy. Always.
+# - "kernels": builds the compiled kernels and compares their results with NumPy. It also builds
+#   the compiled reader of the stream cameras and runs its tests, which need no camera. Always.
 # - "checks": the result of "light", "changed" and "kernels". Use this one as the required check
 #   of a branch rule.
 # All tests run each day on main: workflow "Capture app full tests" (host-full.yml).
@@ -256,10 +257,12 @@ jobs:
   # The compiled kernels (software/host/native, issue #572) give the bits of the NumPy code. The
   # tests of the other jobs run without the library. The runner has Rust. These tests render no
   # frames (they use the core set of tests/data), thus the job does not use the render cache.
+  # The same command builds the reader of the stream cameras (software/host/native/capture, issue
+  # #603): cargo downloads its dependencies with the hashes of its Cargo.lock.
   kernels:
     name: Compiled kernels (the same bits as NumPy)
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: software/host
@@ -268,12 +271,18 @@ jobs:
       - uses: astral-sh/setup-uv@v7
       - name: Install
         run: uv sync --locked
-      - name: Build the library
+      - name: Build the libraries
         run: uv run python native/build_library.py
       - name: Compare with NumPy
         env:
           FLOPSHOT_TEST_NATIVE: require
         run: uv run pytest -n 4 tests/test_native.py
+      - name: Tests of the reader of the stream cameras (no camera)
+        # Also when the kernels have a fault.
+        if: ${{ !cancelled() }}
+        env:
+          FLOPSHOT_TEST_NATIVE: require
+        run: uv run pytest tests/test_capture_lib.py
       - name: Environment
         run: uv run flopshot --env
 

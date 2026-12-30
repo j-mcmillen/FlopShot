@@ -47,6 +47,7 @@ from pathlib import Path
 from typing import Any
 
 from flopshot import __version__
+from flopshot.cameras.jpeg import JpegImage
 from flopshot.dataset.analysis_index import NO_ANALYSIS, manifest_analysis, read_record_analysis
 from flopshot.dataset.annotation_index import LabelFile, read_label_file
 from flopshot.dataset.csv_text import csv_text
@@ -82,10 +83,14 @@ from flopshot.storage.fileio import (
     write_text_durable,
 )
 from flopshot.storage.model import FORMAT_LABELS, FORMAT_RECORD, newest_version
+from flopshot.storage.payload import upright_file
 from flopshot.storage.reference import NO_READING, REFERENCE_FILE, VALUES
 
 EXPORT_FORMAT = "flopshot-export"
-EXPORT_FORMAT_VERSION = 1
+#: The newest version. ``export.json`` has it only if an image of the manifest has a
+#: ``file_rotation``: a reader of version 1 would show that picture upside down. Else version 1.
+EXPORT_FORMAT_VERSION = 2
+COCO_IMAGES = "image_labels_coco"  # the turned image files of the COCO file
 MANIFEST = "manifest.jsonl"
 EXPORT_JSON = "export.json"
 REFERENCE_CSV = "reference.csv"
@@ -409,16 +414,17 @@ def _images(
         name = f.get("file")
         if not isinstance(name, str) or not (folder / name).is_file():
             continue
-        images.append(
-            {
-                "camera": camera,
-                "frame": f.get("frame"),
-                "path": path_of(folder / name),
-                "encoding": f.get("encoding"),
-                "width": f.get("width"),
-                "height": f.get("height"),
-            }
-        )
+        image = {
+            "camera": camera,
+            "frame": f.get("frame"),
+            "path": path_of(folder / name),
+            "encoding": f.get("encoding"),
+            "width": f.get("width"),
+            "height": f.get("height"),
+        }
+        if f.get("file_rotation"):  # shot record format, section 5.4
+            image["file_rotation"] = f["file_rotation"]
+        images.append(image)
     return images
 
 
@@ -497,8 +503,15 @@ def export_manifest(
     export_tmp = dest / f"{EXPORT_JSON}.{tag}.tmp"
     coco_tmp = dest / f"{COCO_FILE}.{tag}.tmp"
     csv_tmp = dest / f"{REFERENCE_CSV}.{tag}.tmp"
-    coco = CocoBuilder(options) if options is not None else None
     written: list[Path] = []
+
+    def upright(entry: Mapping[str, Any], image: Mapping[str, Any]) -> str:
+        path = _write_upright(dest, entry, image)
+        written.append(path)
+        return path_text(path)
+
+    path_text = _path_text(dest, copy_files)
+    coco = CocoBuilder(options, upright) if options is not None else None
     try:
         if progress is not None:
             progress(0, total)
@@ -506,8 +519,8 @@ def export_manifest(
         reference_rows: list[list[Any]] = []
         skipped: list[SkippedRecord] = []
         n_files = n_bytes = synthetic = with_analysis = with_reference = 0
+        turned = False
         copied_sessions: set[str] = set()
-        path_text = _path_text(dest, copy_files)
         for k, record in enumerate(records):
             try:
                 # First from the original files: a record that cannot be read is skipped
@@ -550,6 +563,7 @@ def export_manifest(
                     coco.add_record(entry, labels, problems)
             if entry is not None:
                 lines.append(json_line(entry) + "\n")
+                turned |= any("file_rotation" in image for image in entry["files"]["images"])
                 synthetic += 1 if entry["session"]["synthetic"] else 0
                 with_analysis += 1 if entry["analysis"] is not None else 0
                 reference_rows.append(csv_values(entry))
@@ -558,7 +572,7 @@ def export_manifest(
                 progress(k + 1, total)
         info = {
             "format": EXPORT_FORMAT,
-            "format_version": EXPORT_FORMAT_VERSION,
+            "format_version": EXPORT_FORMAT_VERSION if turned else 1,
             "created_utc": utc_now(),
             "app": {"version": __version__},
             "filter": description or "",
@@ -626,6 +640,18 @@ def export_manifest(
         len(coco.annotations) if coco is not None else 0,
         with_reference,
     )
+
+
+def _write_upright(dest: Path, entry: Mapping[str, Any], image: Mapping[str, Any]) -> Path:
+    """The turned copy of an image file with a ``file_rotation``, for the COCO file: a training
+    program does not know the field, thus the labels would be on a picture that is upside down."""
+    source = dest / str(image["path"])  # a full path stays as it is
+    data = upright_file(JpegImage(source.read_bytes(), int(image["file_rotation"])))
+    folder = dest / COCO_IMAGES / str(entry["session"]["folder"]) / source.parent.name
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{source.stem}.png"
+    path.write_bytes(data)
+    return path
 
 
 def _has_reference(entry: Mapping[str, Any]) -> bool:

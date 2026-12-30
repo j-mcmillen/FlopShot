@@ -628,7 +628,9 @@ def cmd_solve(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
 
 def real_layers(args: argparse.Namespace, rotations: Mapping[str, int]) -> dict[str, Any]:
     """The OpenCV camera layers of the two cameras: stream mode, YUY2, 1280 x 800, 10 frames
-    each second (``flopshot.calibration.capture`` module text). Never used by the tests."""
+    each second (``flopshot.calibration.capture`` module text). Not the camera backend of the
+    app (cameras/backend.py): its reader gives JPEG frames, and this command needs frames without
+    the losses of JPEG. Never used by the tests."""
     from flopshot.cameras.assignment import CameraSelection, make_locators
     from flopshot.cameras.opencv_layer import OpenCvCameraLayer, OpenCvConfig
 

@@ -39,7 +39,6 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal
 
-import cv2
 import numpy as np
 
 from flopshot.analysis.streamflash import REASON_TEXTS
@@ -50,6 +49,7 @@ from flopshot.analysis.types import (
     ClubObservation,
     FrameDetections,
 )
+from flopshot.cameras.jpeg import decode_grey
 from flopshot.storage.model import (
     CameraRecord,
     FrameFlash,
@@ -70,6 +70,8 @@ IMAGE_MIN_PX = 16
 #: one object that does not move. Between two flashes, a ball at 10 m/s moves 0.8 radius.
 SAME_PLACE_RADII = 0.25
 
+#: The ``delay_source`` values that are no guess.
+_RELATIONS = ("light", "session", "frame_clock")
 NO_BALL_FLASH = "No saved frame of this camera has a ball flash."
 AGAINST_LIGHT = (
     "The light does not agree with the flash times of the frames of this camera: "
@@ -132,7 +134,7 @@ def lit_frames(record: ShotRecord, camera: Camera) -> list[FrameRecord]:
     of a frame disagrees with its flashes, or the light was not compared with them (null). A dark
     frame is left out."""
     cam = _camera(record, camera)
-    if cam is None or cam.stream is None or cam.stream.delay_source not in ("light", "session"):
+    if cam is None or cam.stream is None or cam.stream.delay_source not in _RELATIONS:
         return []
     if cam.stream.light_disagrees != 0:
         return []
@@ -193,11 +195,16 @@ def image_flashes(record: ShotRecord, camera: Camera) -> dict[int, tuple[int, ..
 
     ``None``: the lists are not known, or they are a guess. This is a camera without a stream
     window or without shutter times, and a window in which the light did not confirm the
-    relation of the frames and the flashes (``StreamInfo.delay_source`` is not ``"light"``)."""
+    relation of the frames and the flashes (``StreamInfo.delay_source`` is not ``"light"``). The
+    relation of the frame clock (``"frame_clock"``) is sufficient if no light disagrees with it."""
     cam = _camera(record, camera)
     if cam is None or cam.stream is None:
         return None
-    if cam.stream.shutter_source == "none" or cam.stream.delay_source != "light":
+    info = cam.stream
+    sure = info.delay_source == "light" or (
+        info.delay_source == "frame_clock" and info.light_disagrees == 0
+    )
+    if info.shutter_source == "none" or not sure:
         return None
     return {f.frame: tuple(b.flash for b in f.ball_flashes) for f in ball_frames(record, camera)}
 
@@ -236,13 +243,9 @@ def frame_flash_counts(record: ShotRecord) -> dict[tuple[Camera, int], int]:
 
 def grey(payload: Any) -> np.ndarray | None:
     """A frame as a 2-D ``uint8`` array, or ``None`` if it is not a usable image. A JPEG frame
-    is decoded (section 7.1)."""
+    is decoded and turned (section 7.1)."""
     if isinstance(payload, bytes | bytearray | memoryview):
-        try:
-            data = np.frombuffer(bytes(payload), dtype=np.uint8)
-            image = cv2.imdecode(data, cv2.IMREAD_GRAYSCALE) if data.size else None
-        except cv2.error:
-            return None
+        image = decode_grey(payload)  # not from plain bytes: they have no turn
     elif isinstance(payload, np.ndarray):
         image = payload
     else:

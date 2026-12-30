@@ -29,6 +29,10 @@ compiled kernels, or that it uses NumPy (the wheel ``py3-none-any``). With ``com
 calculation with each kernel (``undistort``, and the light of a sphere with its derivatives) must
 also give the bits of the NumPy code of the installed app.
 
+``--reader compiled`` or ``--reader none``: ``flopshot --env`` must tell that the app has the
+compiled reader of the stream cameras, or that it has not. With ``compiled``, the open of a camera
+that cannot exist must also give the error of Windows.
+
 THE SCRIPT USES ONLY THE SIMULATED CONTROLLER: no serial port, no camera, no OpenGolfSim. The
 commands get a home folder in the work folder. None of them reads the settings of the app
 (``flopshot-record`` reads the store only for real cameras). Standard library only.
@@ -60,11 +64,18 @@ SHOT_EVERY_S = 3.0
 SESSION_EXTRA_S = 2.0
 #: The file that the build hook puts in the wheel (flopshot.buildinfo reads it).
 COMMIT_FILE = "_build_commit.txt"
-#: The compiled kernels that the build hook puts in the wheel of one system (flopshot.native).
-LIBRARY_FILES = ("_flopshot_native.dll", "_flopshot_native.elf", "_flopshot_native.dylib")
+#: The compiled libraries that the build hook puts in the wheel of one system (flopshot.native and
+#: flopshot.cameras.capture_lib).
+LIBRARY_FILES = (
+    *("_flopshot_native.dll", "_flopshot_native.elf", "_flopshot_native.dylib"),
+    "_flopshot_capture.dll",
+)
 #: ``--kernels``: the start of the text in the line of ``flopshot --env``.
 KERNELS_LINE = "Kernels of the analysis: "
 KERNELS = {"compiled": "compiled library", "numpy": "NumPy"}
+#: ``--reader``: as ``--kernels``. Without the library, the text is the reason.
+READER_LINE = "Reader of the stream cameras: "
+READER_COMPILED = "compiled library"
 
 #: Runs in the new environment: the data of the installed distribution, as JSON.
 INSPECT = """
@@ -198,6 +209,25 @@ print(f"kernels {values} values of {LIBRARY.text}: the bits of NumPy")
 """
 
 
+#: Runs in the new environment (``--reader compiled``): no camera can have this link.
+OPEN_NO_CAMERA = r"""
+import sys
+from flopshot.cameras import capture_lib
+from flopshot.cameras.capture_source import CaptureSourceError
+
+category = "{e5323777-f976-4f5b-9b55-b94699c46e44}"
+link = r"\\?\usb#vid_0000&pid_0000&mi_00#flopshot-test-no-camera#" + category + r"\global"
+try:
+    capture_lib.open_source(link, 1280, 800, 120.0)
+except CaptureSourceError as exc:
+    if exc.code is None:
+        sys.exit(f"the reader does not reach Windows: {exc}")
+    print(f"reader  {capture_lib.library_state().text}: {exc}")
+else:
+    sys.exit("the reader opened a camera that does not exist")
+"""
+
+
 class SmokeError(Exception):
     """A check that failed."""
 
@@ -301,7 +331,7 @@ def tracked_files(source: Path) -> set[str]:
 
 def check_files(wheel: Path, source: Path) -> int:
     """The files of the package in the wheel must be the files that git tracks in ``source``. The
-    file of the commit and the compiled kernels are the permitted extra files. Returns the number
+    file of the commit and the compiled libraries are the permitted extra files. Returns the number
     of the files."""
     source = source.resolve()
     tracked = tracked_files(source)
@@ -387,6 +417,14 @@ def check_kernels(env_text: str, expected: str) -> None:
         raise SmokeError(f"flopshot --env does not tell {KERNELS[expected]!r}: {lines}")
 
 
+def check_reader(env_text: str, expected: str) -> None:
+    """The line of ``flopshot --env`` with the reader of the stream cameras."""
+    lines = [x for x in env_text.splitlines() if x.startswith(READER_LINE)]
+    compiled = [x.startswith(READER_LINE + READER_COMPILED) for x in lines]
+    if compiled != [expected == "compiled"]:
+        raise SmokeError(f"flopshot --env: the reader must be {expected!r}: {lines}")
+
+
 def check_commit(package: Path, commits: list[object], expected: str, required: bool) -> None:
     """The commit in the wheel and in the records must be the commit of the build. A commit that
     is not there is an error only with ``--require-commit``."""
@@ -455,6 +493,10 @@ def smoke(args: argparse.Namespace) -> None:
         check_kernels(env_text, args.kernels)
     if args.kernels == "compiled":
         app(python, "-c", COMPARE_KERNELS, show=True)
+    if args.reader is not None:
+        check_reader(env_text, args.reader)
+    if args.reader == "compiled":
+        app(python, "-c", OPEN_NO_CAMERA, show=True)
     app(python, "-c", IMPORT_ALL, show=True)
     app(python, "-c", LOAD_WINDOW, show=True)
 
@@ -507,6 +549,11 @@ def main(argv: list[str] | None = None) -> int:
         "--kernels",
         choices=sorted(KERNELS),
         help="the kernels of the analysis that the installed app must use",
+    )
+    p.add_argument(
+        "--reader",
+        choices=("compiled", "none"),
+        help="the installed app must have the compiled reader of the stream cameras, or not",
     )
     args = p.parse_args(argv)
     if args.shots < 1:

@@ -61,7 +61,7 @@ Manifest only:
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `format` | text | `"flopshot-export"` |
-| `format_version` | number | `1` |
+| `format_version` | number | `2` if an image of the manifest has a `file_rotation` (section 6.2), else `1` |
 | `created_utc` | time | When the app made the export (UTC, as in the shot record format, section 4.2) |
 | `app` | object | `version`: the version of the app |
 | `filter` | text | The filter of the shot browser in words, for example `verdict pass; club 7i`. `all records` if there is no filter. |
@@ -112,7 +112,7 @@ The session folder name, the record number and the kind together identify a reco
 | `analysis_json` | path | The file of the best analysis result of the record ([shot record format](shot-record-format.md), section 12.2): `analysis.json` or `analysis_<n>.json`. `null` if `analysis` is `null` (section 6.6): the record has no analysis result that the app can read, or it is a missed-shot record. Thus the field has a path only if the line has the shot data of that file. |
 | `analysis_files` | list | The paths of all analysis result files of the record folder, in the sequence of `run`. The list includes a file that the app cannot read. Empty if the record has no analysis result file, and for a missed-shot record. |
 | `annotations_json` | path | `annotations.json` of a shot record ([shot record format](shot-record-format.md), section 5.9), or `null` |
-| `images` | list | One object for each image file: `camera` (`"a"` or `"b"`), `frame`, `path`, `encoding`, `width`, `height`. Empty for a missed-shot record. A frame without a file is not in the list. |
+| `images` | list | One object for each image file: `camera` (`"a"` or `"b"`), `frame`, `path`, `encoding`, `width`, `height`, and `file_rotation` if a reader must turn the picture after the decode ([shot record format](shot-record-format.md), section 5.4). The export does not change the file. Empty for a missed-shot record. A frame without a file is not in the list. |
 
 ### 6.3 labels
 
@@ -282,7 +282,7 @@ Coordinates. COCO puts the origin at the top-left corner of the top-left pixel. 
 | `info` | `description`, `version`, `date_created` (UTC), and `flopshot`: `format` (`"flopshot-coco"`), `format_version` (`1`), `filter` (the filter of the browser), `options` (section 7.2), `coordinates` (a text), `left_out` (the number of frames that the selection left out: `tag`, `not_examined`, `no_file`), `problems` (the records with an `annotations.json` that the app could not use, and the problems of the reader) |
 | `licenses` | Empty |
 | `categories` | `1` `"ball"`; `2` `"club_head"` with the key point `"club_point"` |
-| `images` | One object for each frame of the selection: `id` (from 1), `file_name` (the path of the image, as in the manifest: relative to the export folder for a copy, else absolute), `width`, `height` (from `shot.json`), and `flopshot` (below) |
+| `images` | One object for each frame of the selection: `id` (from 1), `file_name` (the path of the image, as in the manifest: relative to the export folder for a copy, else absolute; for a frame with a `file_rotation`, a turned grey PNG copy in the folder `image_labels_coco`, because a training program does not know the field), `width`, `height` (from `shot.json`), and `flopshot` (below) |
 | `annotations` | One object for each ball circle or club box of the selection: `id` (from 1), `image_id`, `category_id`, `bbox` (`[x, y, width, height]`), `area`, `iscrowd` (`0`), for a club also `keypoints` (`[x, y, 2]`) and `num_keypoints` (`1`), and `flopshot` (below) |
 
 `bbox` of a ball circle: the square around the circle, `[x - r + 0.5, y - r + 0.5, 2r, 2r]`. If the ball is `partial`, the square can go out of the frame: a training script can cut it at the frame edges. `area` of a ball: the area of the circle (π r²). `bbox` of a club: `[box_x_min + 0.5, box_y_min + 0.5, box_x_max - box_x_min, box_y_max - box_y_min]`, `area` = width × height.
@@ -310,7 +310,7 @@ A frame is in the file one time, also if two sources examined it. The examinatio
 ## 8. Changes to the format
 
 - A new field does not change `format_version`. A reader ignores the fields that it does not know.
-- A change that an old reader cannot read correctly increases `format_version`.
+- A change that an old reader cannot read correctly increases `format_version`. An export without such data keeps the older version, thus an old reader can continue to read it (as version 3 of the [shot record format](shot-record-format.md)).
 
 ## 9. Versions
 
@@ -322,6 +322,7 @@ A frame is in the file one time, also if two sources examined it. The examinatio
 | 1 | 2026-12 | Image labels (issue #110, task V9-T5). New fields: `image_labels` in `export.json` (section 5), `files.annotations_json` and the object `image_labels` in the manifest (sections 6.2 and 6.7). New file `image_labels_coco.json` (section 7). No change of `format_version` (section 8). |
 | 1 | 2026-12 | Reference data (issue #144). New fields: `with_reference` and `reference_csv` in `export.json` (section 5), `files.reference_json` and the object `reference` in the manifest (sections 6.2 and 6.8). New file `reference.csv` (section 6.9). No change of `format_version` (section 8). |
 | 1 | 2026-12 | Stream window (issue #512). New optional fields of `frames` in the manifest: `open_us`, `close_us`, `ball_flashes`, `club_flashes`, `level`, `light`, and the new object `stream` of `capture` (section 6.4). `trigger_us` and `frame_delay_ms` of these frames are `null`. |
+| 2 | 2026-12 | Image files that a reader must turn (issue #603). New field `file_rotation` of `files.images` (section 6.2): a reader that does not know it shows the picture upside down. `format_version` is 2 only if an image has this field. The COCO file (section 7) names the turned copies of these images in the new folder `image_labels_coco`; it needs no change of its reader. |
 
 ## 10. Comparison report of the reference data
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -14,6 +15,7 @@ from flopshot.core import app as app_mod
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core.app import CaptureApp, SessionParams
+from flopshot.core.frames import ServiceFrames
 from flopshot.link.client import LinkClient
 from flopshot.link.transport import TcpTransport
 from flopshot.storage.lock import SessionLock
@@ -98,6 +100,34 @@ def test_end_error_still_stops_the_link_and_releases_the_session(
     assert any("session end was not written" in e for e in app.end_errors)
     assert_released(session_folder(tmp_path))
     assert set(app_threads()) <= before
+
+
+def test_the_session_end_tells_a_camera_that_did_not_stop(
+    tmp_path: Path, sim_setup: SimSetup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, _events = start_app(tmp_path, sim_setup)
+    service = app.services["b"]
+    stop = service.stop
+    monkeypatch.setattr(service, "stop", lambda *a: stop(*a) and False)
+    assert app.end() is not None
+    assert [e for e in app.end_errors if "did not stop" in e and "camera B" in e]
+    assert not any("camera A" in e for e in app.end_errors)
+    assert_released(session_folder(tmp_path))
+
+
+def test_the_cameras_stop_at_the_same_time() -> None:
+    """The release of a camera without frames needs up to 5 s."""
+    calls: list[str] = []
+
+    def service(name: str) -> Any:
+        return SimpleNamespace(
+            request_stop=lambda: calls.append(f"request {name}"),
+            stop=lambda: calls.append(f"wait {name}"),
+            remove_all=lambda: [],
+        )
+
+    ServiceFrames({"a": service("a"), "b": service("b")}).stop()
+    assert calls == ["request a", "request b", "wait a", "wait b"]
 
 
 def test_core_keeps_no_events_by_default(tmp_path: Path, sim_setup: SimSetup) -> None:

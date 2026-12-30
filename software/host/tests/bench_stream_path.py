@@ -25,7 +25,7 @@ from flopshot.calibration.presence import fixture_presence
 from flopshot.cameras.interface import Frame, RawFrame
 from flopshot.cameras.payload import from_opencv
 from flopshot.cameras.ring import FrameRing
-from flopshot.core.stream import mean_level
+from flopshot.core.frame_pictures import mean_level
 from flopshot.teewatch import TeeWatcher
 
 FRAMES_HZ = 250.0  # two cameras, a frame each 8 ms

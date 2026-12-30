@@ -67,7 +67,7 @@ build-backend = "hatchling.build"
 path = "src/flopshot/__init__.py"
 
 # hatch_build.py writes the git commit of the build into the wheel and the sdist, and puts the
-# compiled kernels into the wheel.
+# compiled libraries into the wheel.
 [tool.hatch.build.hooks.custom]
 
 [tool.hatch.build]
@@ -75,7 +75,9 @@ path = "src/flopshot/__init__.py"
 exclude = [
     "src/flopshot/_build_commit.txt",
     "src/flopshot/_flopshot_native.*",
+    "src/flopshot/_flopshot_capture.*",
     "native/target",
+    "native/capture/target",
 ]
 
 [tool.hatch.build.targets.wheel]

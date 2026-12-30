@@ -7,13 +7,15 @@ import time
 from collections.abc import Iterator
 from pathlib import Path
 
-import numpy as np
 import pytest
 from integration_rig import SimSetup, session_folder, start_app
+from test_calibration_calframes_e2e import turn_cameras
 
 from flopshot.analysis import frames as fr
+from flopshot.cameras.test_layer import ReaderFrames
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
+from flopshot.core.frame_pictures import grey_picture
 from flopshot.runner.simulate import make_sim_setup
 from flopshot.sim.stream import StreamShutters
 from flopshot.storage.reader import read_session, read_shot
@@ -25,8 +27,13 @@ SHUTTERS = StreamShutters(
 
 
 @pytest.fixture
-def stream_setup() -> Iterator[SimSetup]:
-    s = make_sim_setup(seed=11, stream=SHUTTERS)
+def stream_setup(request: pytest.FixtureRequest) -> Iterator[SimSetup]:
+    """The usual frames, or those of the camera reader turned by ``param`` degrees."""
+    rotation = getattr(request, "param", None)
+    reader = None if rotation is None else ReaderFrames()
+    s = make_sim_setup(seed=11, stream=SHUTTERS, reader=reader)
+    if rotation:
+        turn_cameras(s)
     settings = s.server.controller.settings
     settings.update(flash_count=8, flash_period_us=8500)
     assert settings["camera_sync"] == "strobe"  # the app sets ``delay`` for the session
@@ -34,6 +41,7 @@ def stream_setup() -> Iterator[SimSetup]:
     s.close()
 
 
+@pytest.mark.parametrize("stream_setup", [None, 180], indirect=True)
 def test_stream_mode_records_with_the_camera_services(
     tmp_path: Path, stream_setup: SimSetup
 ) -> None:
@@ -71,12 +79,15 @@ def test_stream_mode_records_with_the_camera_services(
             assert cam.stream.reference == "trigger_us"  # a manual trigger
             assert cam.stream.delay_source == "light"
             # Each flash is in the frame that shows it, and in no other frame.
-            scene = stream_setup.layers[c].source
+            scenes = stream_setup.stream_scenes
+            assert scenes is not None
+            scene = scenes[c]
             seen = {f.flash for f in cam.stream.ball_outside}
             assert len(cam.stream.ball_outside) == len(seen)
             for f in cam.frames:
-                assert isinstance(f.image, np.ndarray)
-                shown = [i for i in range(8) if f.image[scene.ball_xy(i)[::-1]] > 200]
+                image = grey_picture(f.image)
+                assert image is not None
+                shown = [i for i in range(8) if image[scene.ball_xy(i)[::-1]] > 200]
                 assert shown == [b.flash for b in f.ball_flashes]
                 assert f.flash_us == [head["flash_us"][i] for i in shown]
                 seen |= set(shown)
@@ -84,4 +95,4 @@ def test_stream_mode_records_with_the_camera_services(
             assert len(fr.ball_frames(r, c)) >= 2
             background = fr.background_frame(r, c)
             assert background is not None and background.close_us <= head["flash_us"][0]
-            assert background.level == pytest.approx(scene.DARK)
+            assert background.level == pytest.approx(scene.DARK, abs=0.05)

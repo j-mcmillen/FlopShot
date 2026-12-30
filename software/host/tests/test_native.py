@@ -1215,7 +1215,9 @@ def builder(crate: Path) -> dict[str, Any]:
     package = crate.parent / "src" / "flopshot"
     for module in (native_sources, native_store):
         shutil.copy(str(module.__file__), package)
-    return runpy.run_path(str(crate / "build_library.py"))["main"].__globals__
+    tools = runpy.run_path(str(crate / "build_library.py"))["main"].__globals__
+    tools["LIBRARIES"] = (tools["KERNELS"],)  # test_capture_lib.py has the other one
+    return tools
 
 
 def test_the_build_puts_the_library_into_the_package_and_into_the_store(
@@ -1226,7 +1228,7 @@ def test_the_build_puts_the_library_into_the_package_and_into_the_store(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     file = _file_of(current_library)
-    builder["build"] = lambda crate, target: file  # without cargo
+    builder["build"] = lambda crate, target, what: file  # without cargo
     own = builder["PACKAGE"] / native.FILE_NAME
     assert own.parent == crate.parent / "src" / "flopshot"
     assert builder["main"](["--share"]) == 1  # nothing to share
@@ -1274,7 +1276,7 @@ def test_the_build_is_good_without_a_store(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     file = _file_of(current_library)
-    builder["build"] = lambda crate, target: file
+    builder["build"] = lambda crate, target, what: file
     not_a_folder = tmp_path / "file"
     not_a_folder.write_bytes(b"")
     for value, text in (("off", "is off"), (str(not_a_folder / "store"), "WARNING")):

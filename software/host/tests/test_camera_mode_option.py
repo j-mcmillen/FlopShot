@@ -22,7 +22,11 @@ class _Layer:
 
 @pytest.fixture
 def fake_layer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The DirectShow layer, without the compiled reader of this computer (issue #603)."""
     import flopshot.cameras.opencv_layer as opencv_layer
+    from flopshot.cameras import backend
+
+    monkeypatch.setattr(backend, "reader_library", lambda: (None, "a test"))
 
     monkeypatch.setattr(opencv_layer, "OpenCvCameraLayer", _Layer)
 

@@ -239,6 +239,7 @@ class FrameTask:
     #: Not empty: the frame file name of shot.json is refused (not a plain file name in the
     #: record folder). The frame is counted as failed with this reason.
     problem: str = ""
+    rotation: int = 0  # the turn that the file needs (``file_rotation``)
 
     @property
     def key(self) -> FrameKey:
@@ -266,7 +267,7 @@ def record_frames(
             if path is not None and not path.is_file():
                 path = None
             size = (int(f.width or 0), int(f.height or 0))
-            out.append(FrameTask(camera, int(f.frame), path, *size, problem=problem))
+            out.append(FrameTask(camera, int(f.frame), path, *size, problem, f.file_rotation))
     return out
 
 
@@ -433,6 +434,7 @@ class _Run:
             width=task.width,
             height=task.height,
             kinds=self.kinds,
+            rotation=task.rotation,
         )
         try:
             result = self.labeller.label(request)  # long; no lock is held

@@ -84,6 +84,8 @@ class AppOptions:
     camera_mode: str = "stream"
     #: ``--camera-mode`` is on the command line: it has priority over the stored connection.
     camera_mode_given: bool = False
+    #: ``--camera-backend``: "auto", "mf" or "dshow". None: the stored value (cameras/backend.py).
+    camera_backend: str | None = None
     #: ``--camera-stream-focus``: "auto" or "manual" for a camera of an unknown model only (the
     #: flag of the UVC control Focus that gives the stream mode), else None. A camera of a known
     #: model uses the table; another value is refused (cameras/models.py).
@@ -115,7 +117,7 @@ class AppOptions:
 
 
 def real_cameras(options: AppOptions, rotations: dict[str, int] | None = None) -> dict[str, Any]:
-    """The OpenCV cameras in the mode of ``camera_mode`` (default stream, as
+    """The cameras (cameras/backend.py) in the mode of ``camera_mode`` (default stream, as
     ``flopshot-record``), or none. ``rotations``: the rotation of each camera (0 or 180,
     the page Settings; default 0)."""
     if options.no_cameras:
@@ -123,24 +125,33 @@ def real_cameras(options: AppOptions, rotations: dict[str, int] | None = None) -
     if options.camera_mode not in CAMERA_MODES:
         raise ValueError(f"camera mode must be stream or trigger, not {options.camera_mode!r}")
     from flopshot.cameras.assignment import CameraSelection, make_locators
-    from flopshot.cameras.opencv_layer import OpenCvCameraLayer, OpenCvConfig
+    from flopshot.cameras.backend import DEFAULT_BACKEND, make_layers
     from flopshot.core.app import CameraSetup
 
     locators = make_locators(CameraSelection(options.camera_a, options.camera_b))
     mode = options.camera_mode
-    rotations = rotations or {}
-    return {
-        c: CameraSetup(
-            OpenCvCameraLayer(
-                locators[c],
-                OpenCvConfig.for_mode(
-                    mode, stream_focus=options.camera_stream_focus, rotation=rotations.get(c, 0)
-                ),
-            ),
-            mode,
-        )
-        for c in ("a", "b")
-    }
+    notes: list[str] = []
+    layers = make_layers(
+        locators,
+        mode,
+        backend=options.camera_backend or DEFAULT_BACKEND,
+        stream_focus=options.camera_stream_focus,
+        rotations=rotations,
+        tell=notes.append,
+    )
+    return {c: CameraSetup(layers[c], mode, note="".join(notes)) for c in ("a", "b")}
+
+
+def with_stored_backend(options: AppOptions, store: Any) -> AppOptions:
+    """``options`` with the stored camera backend, if the command line does not give one."""
+    from flopshot.cameras.backend import DEFAULT_BACKEND, load_backend
+
+    if options.camera_backend is not None:
+        return options
+    stored = load_backend(store)
+    if stored == DEFAULT_BACKEND:  # None has the same effect
+        return options
+    return dataclasses.replace(options, camera_backend=stored)
 
 
 def make_factory(options: AppOptions, store: Any = None) -> tuple[AppFactory, Callable[[], None]]:
@@ -207,7 +218,7 @@ def make_factory(options: AppOptions, store: Any = None) -> tuple[AppFactory, Ca
             transport = SerialTransport(options.port)
         from flopshot.cameras.rotation import load_rotations
 
-        cameras = real_cameras(options, load_rotations(store))
+        cameras = real_cameras(with_stored_backend(options, store), load_rotations(store))
         return CaptureApp(
             with_kept_settings(params, store),
             transport,
@@ -379,7 +390,7 @@ def _run_window(options: AppOptions, qt_args: Sequence[str] | None, ask: AskConn
     apply_dark_style(app)
     store = settings_store()
     if not options.sim and options.port is None and options.tcp is None:
-        connection = ask(stored_connection(store), options)
+        connection = ask(stored_connection(store), with_stored_backend(options, store))
         if connection is None:
             return 0
         options = apply_connection(options, connection)

@@ -11,7 +11,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-import cv2
 import numpy as np
 
 from flopshot.analysis.calibration import (
@@ -54,6 +53,7 @@ from flopshot.calibration.store import (
     update_session_calibration_info,
     update_session_calibration_state,
 )
+from flopshot.cameras.frame_times import CLOCK_EARLY_NS, arrival_ns, clocked, light_from
 from flopshot.cameras.identity import CameraIdentity
 from flopshot.cameras.interface import CAMERA_IDS, CameraId, Frame
 from flopshot.core import commands as cmd
@@ -65,9 +65,10 @@ from flopshot.core.analysis import (
 )
 from flopshot.core.arm import NOT_SENT_ERRORS
 from flopshot.core.clock import delay_ms
+from flopshot.core.frame_pictures import grey_picture, mean_level
 from flopshot.core.jobs import JobDone
 from flopshot.core.shots import link_lines
-from flopshot.core.stream import brightness, mean_level
+from flopshot.core.stream import brightness
 from flopshot.link.client import Reply
 from flopshot.link.clock import ClockRelation
 from flopshot.link.protocol import Cal, CalFrame, Watch
@@ -187,11 +188,7 @@ def _decode_payload_u8(payload: Any) -> np.ndarray | None:
         arr = payload[:, :, 0] if payload.ndim == 3 else payload
         return arr.astype(np.uint8, copy=False) if arr.ndim == 2 else None
     if isinstance(payload, (bytes, bytearray, memoryview)):
-        raw = np.frombuffer(bytes(payload), dtype=np.uint8)
-        if raw.size == 0:
-            return None
-        img = cv2.imdecode(raw, cv2.IMREAD_GRAYSCALE)
-        return img if isinstance(img, np.ndarray) and img.ndim == 2 else None
+        return grey_picture(payload)
     return None
 
 
@@ -1645,8 +1642,8 @@ class CalibrationManager:
                 # The ring drops its oldest frames first: keep them from the first call on. The
                 # level of a JPEG frame takes approximately 2 ms: each tick does only new frames.
                 kept = slot.stream.setdefault(camera, {})
-                for frame in self.core.frames.between(camera, start, end):
-                    if frame.sequence not in kept:
+                for frame in self.core.frames.between(camera, start - CLOCK_EARLY_NS, end):
+                    if frame.sequence not in kept and light_from(frame, start):
                         kept[frame.sequence] = frame, mean_level(frame.payload)
                 if now >= end + margin:
                     self._pick(slot, camera)
@@ -1781,10 +1778,13 @@ class CalibrationManager:
             if frame is not None:
                 record.encoding, record.image = frame.encoding, frame.payload
                 record.width, record.height = frame.width, frame.height
-                record.frame_utc = self.core.utc_text(frame.t_ns)
+                record.frame_utc = self.core.utc_text(arrival_ns(frame))
+                if clocked(frame):
+                    record.frame_time_utc = self.core.utc_text(frame.t_ns)
+                    record.frame_time_source = frame.time_source
                 if trigger_ns is not None:
                     record.frame_delay_ms = delay_ms(
-                        clock.utc_us(frame.t_ns), clock.utc_us(trigger_ns)
+                        clock.utc_us(arrival_ns(frame)), clock.utc_us(trigger_ns)
                     )
                 record.level = round(slot.levels[camera], 2)
             records.append(record)

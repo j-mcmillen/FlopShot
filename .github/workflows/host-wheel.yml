@@ -40,11 +40,12 @@ jobs:
       matrix:
         # Windows is the system of the capture computer. Linux costs little and finds a fault that
         # depends on the system.
-        # The wheel for Windows has the compiled kernels (software/host/native). The wheel of the
-        # job on Linux is the wheel for each system, without them: the app then uses NumPy.
+        # The wheel for Windows has the compiled kernels (software/host/native) and the reader of
+        # the stream cameras (native/capture). The wheel of the job on Linux is the wheel for each
+        # system, without them: the app then uses NumPy and DirectShow.
         include:
-          - { os: windows-latest, native: require, kernels: compiled }
-          - { os: ubuntu-latest, native: "off", kernels: numpy }
+          - { os: windows-latest, native: require, kernels: compiled, reader: compiled }
+          - { os: ubuntu-latest, native: "off", kernels: numpy, reader: none }
     defaults:
       run:
         # Also on Windows (Git Bash): the same commands for the two systems.
@@ -72,6 +73,23 @@ jobs:
           # No "-D warnings": the Rust of the runner is not fixed, and a new version has new warnings.
           cargo clippy --all-targets --locked
           cargo test --release --locked
+      - name: Checks of the crate of the reader of the stream cameras
+        if: runner.os == 'Windows'
+        working-directory: software/host/native/capture
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/capture
+        # cargo downloads the dependencies of Cargo.lock. The tests open no camera.
+        run: |
+          cargo --version
+          cargo fetch --locked
+          cargo clippy --all-targets --locked
+          cargo test --release --locked
+      - name: Format of the crate of the reader
+        if: runner.os == 'Windows'
+        # The computer of the first build had no rustfmt: a difference is shown and is no failure.
+        continue-on-error: true
+        working-directory: software/host/native/capture
+        run: cargo fmt --check
       - name: Build the wheel
         id: build
         # uv makes the wheel from the source distribution, not from the checkout. There is no git
@@ -98,3 +116,4 @@ jobs:
           --expect-commit "$COMMIT"
           --require-commit
           --kernels ${{ matrix.kernels }}
+          --reader ${{ matrix.reader }}
