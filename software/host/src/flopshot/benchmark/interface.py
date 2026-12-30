@@ -47,6 +47,7 @@ from flopshot.benchmark.targets import CENTRE_SIGMA_FLOOR_PX, SHOT_KEYS
 from flopshot.storage.fields import FLASH_KEY
 from flopshot.storage.model import Labels, ShotRecord
 from flopshot.storage.reader import SessionData
+from flopshot.storage.tee_zones import zones_for_record
 
 CAMERAS = ("a", "b")
 STATUSES = ("measured", "estimated", "none")
@@ -203,8 +204,8 @@ def record_input(session: SessionData, record_dir: Path, record: ShotRecord) -> 
     """The input of one record, without the types of Vision 4."""
     zones: dict[str, Any] = {}
     tee = (session.info.extra.get("settings") or {}).get("tee_watch")
-    if isinstance(tee, Mapping) and isinstance(tee.get("zones"), Mapping):
-        zones = {c: z for c, z in tee["zones"].items() if c in CAMERAS}
+    if isinstance(tee, Mapping):
+        zones = zones_for_record(tee, record.camera_settings)
     return RecordInput(
         record=record,
         record_dir=Path(record_dir),

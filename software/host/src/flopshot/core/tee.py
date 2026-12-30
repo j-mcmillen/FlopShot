@@ -675,7 +675,7 @@ class TeeManager:
             return
         was_active = self.active
         self.kept = False
-        config = self._still_kept(config, zones_examined)
+        config = self._with_known_rotations(self._still_kept(config, zones_examined))
         self._set(bool(enabled), config)
         self._config_known = True
         self._write_settings()
@@ -742,6 +742,21 @@ class TeeManager:
             session.update(extra=with_tee_settings(session.info.extra, enabled, config))
 
         self.core.write_task("session.json tee watcher", write)
+
+    def _with_known_rotations(self, config: TeeWatchConfig) -> TeeWatchConfig:
+        """The same zone again, now without a rotation (the settings of an older file): it keeps
+        the rotation that the core knows (``on_camera_rotation``)."""
+        saved = self.saved_config
+        known = {
+            c: r
+            for c, r in saved.rotations.items()
+            if c in config.zones
+            and c not in config.rotations
+            and config.zones[c] == saved.zones.get(c)
+        }
+        if not known:
+            return config
+        return dataclasses.replace(config, rotations={**config.rotations, **known})
 
     def _camera_settings(self, camera: CameraId) -> Mapping[str, Any]:
         """The settings of an open camera, or an empty mapping."""
@@ -1506,9 +1521,37 @@ class TeeManager:
             self._saved.pop(camera, None)  # review N7: a reconnect forgets the saved delay
         self._connected_once.add(camera)
         self._match_saved(camera)
-        # The rotation and the image size of the camera are known now: examine the zones again.
+        self._examine_zones(camera)
+
+    def _examine_zones(self, camera: CameraId) -> None:
+        """The rotation of ``camera`` is known now, or it changed: which zones the core uses. The
+        only place for this check, for a connect and for a change of the rotation."""
         self._check_kept(camera)
         self._use_zones()
+
+    def on_camera_rotation(self, camera: CameraId, old: int | None) -> None:
+        """The camera turns its frames by another angle from now on (issue #556). Nothing from the
+        frames of before counts, and the zones are examined again. ``old``: the rotation from
+        before, or None. The camera delay stays: it is the same camera.
+
+        No arm is possible at the change itself, but the core can handle a ``Ready`` between the
+        change and this event. Then this event comes in that arm, which was prepared with the zones
+        of the old rotation. If no zone stays, the tee watcher reports no ball and the app does not
+        open the ball gate. A warning tells the user to push Stop and R (``core/rotation.py``)."""
+        self._close_runs(self.core.now_ns())
+        self._ended_open_gate = None
+        self._stream_fed.pop(camera, None)
+        saved = self.saved_config
+        if camera in self.config.zones and camera not in saved.rotations and old is not None:
+            # A zone without a saved rotation (an older file) was correct until now: it is a
+            # zone of the old rotation.
+            self.saved_config = dataclasses.replace(
+                saved, rotations={**saved.rotations, camera: old}
+            )
+            self._write_settings()  # the analysis and a continued session need it too
+        self._clear_status()
+        self._examine_zones(camera)
+        self.publish(force=True)
 
     # ================================================================== watch runs
 
