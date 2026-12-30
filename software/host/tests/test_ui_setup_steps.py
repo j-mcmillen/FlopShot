@@ -129,13 +129,13 @@ def lost(camera: str) -> dict[str, Any]:
 @pytest.mark.parametrize(
     ("changes", "state", "text", "action"),
     [
-        ({}, DONE, "Controller COM5, firmware 0.7.0. Camera A trigger mode.", "controller"),
-        ({"link_status": None}, NOT_KNOWN, "connects to the controller", "controller"),
+        ({}, DONE, "Controller COM5, firmware 0.7.0. Camera A trigger mode.", "connection"),
+        ({"link_status": None}, NOT_KNOWN, "connects to the controller", "connection"),
         (
             {"link_status": out.LinkStatus(1, True, False, "opening")},
             NOT_KNOWN,
             "connects to the controller",
-            "controller",
+            "connection",
         ),
         (
             {"link_status": out.LinkStatus(1, False, False, "port lost")},
@@ -147,12 +147,12 @@ def lost(camera: str) -> dict[str, Any]:
             {"link_status": out.LinkStatus(1, False, False, "x", released=True)},
             NOT_KNOWN,
             "firmware update",
-            "controller",
+            "connection",
         ),
-        ({"link_status": replace(LINK, failed=("radar",))}, PROBLEM, "radar", "controller"),
+        ({"link_status": replace(LINK, failed=("radar",))}, PROBLEM, "radar", "connection"),
         ({"cameras": lost("a")}, PROBLEM, "Camera A: The camera is lost.", "reconnect:a"),
         ({"cameras": lost("b")}, PROBLEM, "Camera B: The camera is lost.", "reconnect:b"),
-        ({"cameras": {"a": CAMERAS["a"]}}, NOT_KNOWN, "No state of camera B", "controller"),
+        ({"cameras": {"a": CAMERAS["a"]}}, NOT_KNOWN, "No state of camera B", "connection"),
     ],
 )
 def test_connection(changes: dict[str, Any], state: StepState, text: str, action: str) -> None:
@@ -173,7 +173,7 @@ def test_camera_pictures_gives_the_values_and_never_counts() -> None:
         rotations={"a": 180, "b": 90},
     )
     got = step(StepKey.PICTURES, inputs)
-    assert got.state is OPTIONAL and got.action == "cameras"
+    assert got.state is OPTIONAL and got.action == "pictures"
     assert got.text == (
         "Camera A: rotation 180 degrees, exposure -6. "
         "Camera B: rotation 0 degrees (90 from the next session)."
@@ -448,8 +448,8 @@ def test_no_action_arms_stops_or_triggers() -> None:
     """Each action that a step can have (the main window has a function for each of them)."""
     actions = {
         "start_session",
-        "controller",
-        "cameras",
+        "connection",
+        "pictures",
         "camera_calibration",
         "session_calibration",
         "tee_zones",

@@ -179,13 +179,20 @@ def test_the_focus_step_is_in_the_tab_that_the_row_opens(rig: UiRig) -> None:
     ("key", "section"),
     [(StepKey.CONNECTION, SectionKey.TRIGGER), (StepKey.PICTURES, SectionKey.CAMERAS)],
 )
-def test_a_settings_button_shows_its_section(rig: UiRig, key: StepKey, section: SectionKey) -> None:
+def test_the_first_two_rows_open_their_page_and_it_leads_to_the_settings(
+    rig: UiRig, key: StepKey, section: SectionKey
+) -> None:
     rig.start()
     all_done(rig)
     rig.clear_sent()
     push(rig, key)
-    page = rig.window.settings_page
-    assert rig.window.page is Page.SETTINGS and page.isVisible()
+    window = rig.window
+    assert window.page is Page.SETUP and window.step_page is key
+    assert window.step_pages[key].isVisible() and not window.setup_page.isVisible()
+    assert rig.sent() == []
+    window.step_pages[key].settings_button.click()
+    page = window.settings_page
+    assert window.page is Page.SETTINGS and page.isVisible()
     assert page.section is section and page.stack.currentWidget() is page.views[section]
     assert rig.sent() == ["ReadSettings"]  # only the read of the page, no user activity
     no_forbidden_command(rig)
@@ -257,9 +264,8 @@ def test_each_button_sends_what_its_kind_sends(rig: UiRig, monkeypatch: pytest.M
     # The page Settings reads the settings of the controller when it shows for the first time.
     first = [type(c).__name__ for c in commands_of(rig, window.open_settings)]
     assert first == ["ReadSettings"]
+    assert of_row(StepKey.CONNECTION) == of_row(StepKey.PICTURES) == []  # only another view
     menus = {
-        StepKey.CONNECTION: window.settings_action,
-        StepKey.PICTURES: window.settings_action,
         StepKey.FOCUS: window.calibration_action,
         StepKey.CAMERA_CALIBRATION: window.calibration_action,
         StepKey.SESSION_CALIBRATION: window.calibration_action,
@@ -292,8 +298,8 @@ def test_each_button_sends_what_its_kind_sends(rig: UiRig, monkeypatch: pytest.M
     assert of_row(StepKey.OPENGOLFSIM) == []
     assert seen | {"start_session"} == {
         "start_session",
-        "controller",
-        "cameras",
+        "connection",
+        "pictures",
         "camera_calibration",
         "session_calibration",
         "tee_zones",

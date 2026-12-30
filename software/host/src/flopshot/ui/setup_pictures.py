@@ -31,13 +31,14 @@ picture. It never shows an old picture as a present one.
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
 from PySide6.QtCore import QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QImage, QPainter, QPaintEvent
-from PySide6.QtWidgets import QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QBoxLayout, QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
 
 from flopshot.teewatch.types import TeeView, TeeZone
 from flopshot.ui import style
@@ -125,6 +126,8 @@ class Look:
         trigger: bool = False,
         gate_open: bool = False,
         zone: TeeZone | None = None,
+        trigger_text: str = TRIGGER_TEXT,
+        dark_text: str = NO_LIGHT_TEXT,
     ) -> bool:
         """Take the newest frame. ``trigger``: the camera is in trigger mode. ``gate_open``: the
         open ball gate is the cause of a dark frame. ``zone``: the tee zone in use. True: the view
@@ -132,7 +135,7 @@ class Look:
         before = (self.t_ns if self.image is not None else None, self.text)
         old = HOLD_S * S_NS
         if frame is None or now_ns - frame.t_ns > old:
-            self.text = TRIGGER_TEXT if trigger else NO_FRAME_TEXT
+            self.text = trigger_text if trigger else NO_FRAME_TEXT
         elif frame.sequence != self.sequence:
             self.sequence = frame.sequence
             image = decode_payload(frame.payload, frame.encoding, (frame.width, frame.height))
@@ -144,8 +147,8 @@ class Look:
                 self.image = np.ascontiguousarray(image[::step, ::step]).copy()
                 self.t_ns, self.full_width = frame.t_ns, image.shape[1]
             else:
-                dark = GATE_OPEN_TEXT if gate_open else NO_LIGHT_TEXT
-                self.text = TRIGGER_TEXT if trigger else dark
+                dark = GATE_OPEN_TEXT if gate_open else dark_text
+                self.text = trigger_text if trigger else dark
         if self.image is not None and now_ns - self.t_ns > old:
             self.image = None
         return before != (self.t_ns if self.image is not None else None, self.text)
@@ -255,23 +258,43 @@ class PictureView(QWidget):
 
 class CameraPictures(QWidget):
     """The pictures of the two cameras, one above the other. The timer runs only while the part
-    shows: it takes no time from the page Play."""
+    shows: it takes no time from the page Play.
 
-    def __init__(self, proxy: Any, parent: QWidget | None = None) -> None:
+    ``below``: a widget for each camera, for the step page "Camera pictures". Then the cameras are
+    side by side, each with its widget below its picture, and there is no title."""
+
+    def __init__(
+        self,
+        proxy: Any,
+        parent: QWidget | None = None,
+        *,
+        below: Mapping[str, QWidget] | None = None,
+        trigger_text: str = TRIGGER_TEXT,
+        dark_text: str = NO_LIGHT_TEXT,
+    ) -> None:
         super().__init__(parent)
         self.proxy = proxy
+        self._texts = {"trigger_text": trigger_text, "dark_text": dark_text}
         self._tee: Any | None = None
         self._armed = False
         self.views = {camera: PictureView(camera) for camera in ("a", "b")}
         self.title_label = ElidedLabel(TITLE_TEXT)
         style.set_font(self.title_label, 10, bold=True)
         self.title_label.setStyleSheet("color: #a4a9b2;")
-        layout = QVBoxLayout(self)
+        layout: QBoxLayout = QVBoxLayout(self) if below is None else QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(4)
-        layout.addWidget(self.title_label)
-        for view in self.views.values():
-            layout.addWidget(view, 1)
+        layout.setSpacing(4 if below is None else 8)
+        if below is None:
+            layout.addWidget(self.title_label)
+        for camera, view in self.views.items():
+            if below is None:
+                layout.addWidget(view, 1)
+                continue
+            column = QVBoxLayout()
+            column.setSpacing(4)
+            column.addWidget(view, 1)
+            column.addWidget(below[camera])
+            layout.addLayout(column, 1)
         self.timer = QTimer(self)
         self.timer.setInterval(INTERVAL_MS)
         self.timer.timeout.connect(self.look)
@@ -345,4 +368,5 @@ class CameraPictures(QWidget):
             trigger=trigger,
             gate_open=self._gate_open(),
             zone=view.zone if view.in_use else None,
+            **self._texts,
         )

@@ -102,6 +102,7 @@ ENDING_TEXT = "The session ends. Wait."
 WAIT_TEXT = "Wait: the app has no state yet."
 NO_LINK_TEXT = "The controller is not connected: the app does not know the state."
 OTHER_DEVICE_TEXT = "To change the port or the cameras, start the app again."
+DETAILS_TIP = "Show the controller and the two cameras, with their last errors"
 FOCUS_TEXT = "Do this after a change of a lens."
 NO_CAMERA_CALIBRATION_TEXT = "No camera calibration: the app can only estimate the shot data."
 SYNTHETIC_TEXT = "The pictures are simulated: no calibration is necessary."
@@ -186,6 +187,8 @@ class SetupInputs:
     waits_for_arm: bool = False
     output: OutputView = field(default_factory=OutputView)
     arm: Any | None = None
+    #: The changes of the rotation and the exposure that are not applied.
+    camera_changes: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,6 +200,8 @@ class Step:
     action: str = ""
     tip: str = ""  # the tooltip of the button
     word: str = ""  # the word of the state, if it is not the usual one
+    #: The action of the small second button "Details...", or "": no second button.
+    details: str = ""
 
     @property
     def title(self) -> str:
@@ -299,13 +304,13 @@ def _reconnect(target: str, text: str) -> Step:
         CONNECT_AGAIN,  # the text and the tooltip name the device
         f"reconnect:{target}",
         f"Connect {what} again now",
+        details="connection",
     )
 
 
 def _connection(i: SetupInputs) -> Step:
     def step(state: StepState, text: str) -> Step:
-        tip = f"Open the page Settings: the controller settings. {OTHER_DEVICE_TEXT}"
-        return Step(StepKey.CONNECTION, state, text, DETAILS, "controller", tip)
+        return Step(StepKey.CONNECTION, state, text, DETAILS, "connection", DETAILS_TIP)
 
     if i.session == "none":
         return Step(
@@ -370,13 +375,17 @@ def _pictures(i: SetupInputs) -> Step:
             parts.append(f"Camera {camera.upper()}: {', '.join(words)}.")
     if not any("exposure" in part for part in parts):
         parts.append("The exposure is not known.")
+    if i.camera_changes:
+        count = i.camera_changes
+        changes = "1 change is" if count == 1 else f"{count} changes are"
+        parts.insert(0, f"{changes} not applied.")
     return Step(
         StepKey.PICTURES,
         StepState.OPTIONAL,
         " ".join(parts),
         ADJUST,
-        "cameras",
-        "Open the page Settings, section Cameras",
+        "pictures",
+        "Show the picture of each camera, with its rotation and its exposure",
     )
 
 

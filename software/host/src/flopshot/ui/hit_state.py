@@ -173,6 +173,11 @@ USUAL_LOST_TEXTS = (
     "The app closes the controller port and opens it again now.",
     "The app connects to the controller again.",
 )
+#: The setup light (issue #613): the watch flashes are only for the pictures of the setup.
+LIGHT_ON_TEXT = "The strobe flashes only for the pictures: no shot."
+LIGHT_ON_DETAIL = "Push Stop (Esc) to end it. Then push R to hit."
+PREVIEW_REASON = "The setup preview is open."
+LIGHT_PAGE_TEXT = "The page Camera pictures uses the cameras. Ask for the light there, or leave it."
 DOUBT_TEXT = "The controller did not confirm the arm state. Keep away from the emitters."
 DOUBT_DETAIL = "Push Stop (Esc) to send stop again."
 STOP_SENT_TEXT = "The app sent stop. Wait until the controller confirms it."
@@ -345,6 +350,10 @@ class HitInputs:
     blocked: BlockedHit | None = None
     #: The text of ``TeeWatchProblem`` until the next arm, or "".
     tee_problem: str = ""
+    #: The last ``WatchLightEvent``: with the state "on", this arm is only light for the setup.
+    light: Any | None = None
+    #: The step page "Camera pictures" has the setup preview of the core open (issue #613).
+    light_page: bool = False
 
 
 def shows_blocked(event: Any) -> bool:
@@ -565,6 +574,13 @@ def _result(i: HitInputs, after: HitState) -> HitState | None:
     return HitState(HitKind.RESULT, word, f"NO RESULT: {text}.", colour, symbol, what)  # type: ignore[arg-type]
 
 
+def _reason(i: HitInputs) -> str:
+    """``ArmState.reason``. The core names the setup preview: for the step page "Camera pictures",
+    which uses the same command, the text names the page."""
+    reason = getattr(i.arm, "reason", "")
+    return LIGHT_PAGE_TEXT if i.light_page and reason == PREVIEW_REASON else reason
+
+
 def _before_blocked(i: HitInputs) -> bool:
     """``_not_ready`` has a step that is more important than a blocked trigger."""
     arm = i.arm
@@ -653,7 +669,7 @@ def _not_ready(i: HitInputs) -> HitState:
     if i.after_fault and not can_be_armed(arm):
         blocked = arm is not None and not arm.can_arm
         return state(
-            i.after_fault, cannot_arm_action(arm.reason) if blocked else sentence(i.not_sent)
+            i.after_fault, cannot_arm_action(_reason(i)) if blocked else sentence(i.not_sent)
         )
     stops = shot_stop_text(getattr(i.link_status, "failed", ()))
     if stops:
@@ -672,12 +688,12 @@ def _not_ready(i: HitInputs) -> HitState:
         blocked = not can_be_armed(arm) and not arm.can_arm
         return state(
             f"{sentence(i.tee_problem)}{again}",
-            cannot_arm_action(arm.reason) if blocked else sentence(i.not_sent),
+            cannot_arm_action(_reason(i)) if blocked else sentence(i.not_sent),
         )
     tee = tee_indicator(i.tee, can_be_armed(arm))
     if not can_be_armed(arm):
         if not arm.can_arm:
-            return state(cannot_arm_action(arm.reason))
+            return state(cannot_arm_action(_reason(i)))
         if tee.text in (FLASH_FAULT_TEXT, FRAMES_FAULT_TEXT):
             return state(_tee_fault_text(i.tee, tee.hint))
         if i.not_sent:
@@ -687,6 +703,8 @@ def _not_ready(i: HitInputs) -> HitState:
         return state(TIME_END_TEXT)
     if tee.text in (FLASH_FAULT_TEXT, FRAMES_FAULT_TEXT):
         return state(_tee_fault_text(i.tee, tee.hint))
+    if getattr(i.light, "state", "") == "on":
+        return state(LIGHT_ON_TEXT, LIGHT_ON_DETAIL)
     if _gate_unknown(i.tee):
         return state(GATE_UNKNOWN_TEXT)
     if tee.text == SEVERAL_TEXT:

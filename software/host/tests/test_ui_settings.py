@@ -1061,7 +1061,7 @@ def test_apply_stores_the_rotation(parent: QWidget, proxy: FakeProxy, tmp_path: 
     combo.setCurrentIndex(1)
     assert load_rotations(store_at(tmp_path)) == {"a": 0, "b": 0}
     note = page.cameras.boxes["a"].rotation_row.note_label.text()
-    assert "next session" in note and cat.ROTATION_TEXT in note
+    assert "next session" in note and cat.ROTATION_NEXT_TEXT in note
     page.bar.apply_button.click()
     assert load_rotations(store_at(tmp_path)) == {"a": 180, "b": 0}
     assert page.changes() == [] and proxy.commands == []
