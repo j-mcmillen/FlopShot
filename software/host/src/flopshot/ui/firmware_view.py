@@ -1,8 +1,8 @@
-"""The texts and the rules of the Firmware tab of the settings window (capture app design
+"""The texts and the rules of the section "Firmware" of the page "Settings" (capture app design
 10.2, issue #195). No Qt: ui/firmware_panel.py shows them, and the tests read them.
 
 - ``controller_now``: what the app knows of the controller, from the last ``LinkStatus`` of
-  the session (the ``hello`` record and the port). The tab never opens the port for it.
+  the session (the ``hello`` record and the port). The section never opens the port for it.
 - ``block_reasons``: each reason that the Update button does not operate now. The control
   checks them again when the update starts (not only the button state).
 - ``version_change`` and ``confirm_text``: the text of the confirmation window.
@@ -26,13 +26,13 @@ from flopshot.firmware.update import (
     PortIdentity,
 )
 
-#: The largest file that the tab reads: the flash of the controller module (16 MB). The merged
+#: The largest file that the section reads: the flash of the controller module (16 MB). The merged
 #: file of the firmware is less than 1 MB. A larger file is refused before it is read.
 MAX_FILE_BYTES = 16 * 1024 * 1024
-#: The time that the tab waits for the core to release the port.
+#: The time that the section waits for the core to release the port.
 RELEASE_TIMEOUT_S = 5.0
 
-#: Owner decision 2 of 11 December 2026: shown in the tab as plain text (no confirmation). The
+#: Owner decision 2 of 11 December 2026: shown in the section as plain text (no confirmation). The
 #: hold of FLASH_CMD and ARM by the pull-down resistors during the reset is not measured on
 #: the board: the text tells the user to fit the SAFE shunt (module ``SAFE_SHUNT_TEXT``).
 NOTICE_TEXT = (
@@ -54,7 +54,7 @@ BUSY_TEXT = (
     "The firmware update runs. The app does not arm, and the app and this window do not close "
     "until the update ends."
 )
-BUSY_CLOSE_TEXT = "The firmware update runs. Wait for its end, then close the window."
+BUSY_CLOSE_TEXT = "The firmware update runs. Wait for its end."
 BUSY_ARM_TEXT = "Not sent: the firmware update runs. The app does not arm until it ends."
 BUSY_END_TEXT = "The firmware update runs. The session ends after the update."
 NOT_SENT_TEXT = "No session: not sent."
@@ -63,7 +63,7 @@ RESTART_TEXT = (
     "The controller restarts during the update. The app disconnects from the controller during "
     "the update and connects again after it."
 )
-#: The BOOT and RESET steps without "Then try again." (the tab says what to do then).
+#: The BOOT and RESET steps without "Then try again." (the section says what to do then).
 BOOT_STEPS = BOOT_BUTTON_STEPS.removesuffix(" Then try again.")
 #: The same steps inside a sentence: "hold the BOOT button, ... the BOOT button".
 _BOOT_STEPS_IN_TEXT = BOOT_STEPS[:1].lower() + BOOT_STEPS[1:].removesuffix(".")
@@ -130,7 +130,7 @@ WRITE_STAGES = frozenset({Stage.WRITE, Stage.RECONNECT, Stage.CONFIRM})
 
 @dataclass(frozen=True, slots=True)
 class ControllerNow:
-    """What the tab shows in "Controller now".
+    """What the section shows in "Controller now".
 
     ``state``: NO SESSION, NOT CONNECTED, PORT OPEN (no ``hello`` yet), NO ANSWER
     (the port opens, but the controller is silent), CONNECTED, RELEASED.
@@ -409,9 +409,9 @@ def needs_recovery_text(result: UpdateResult) -> bool:
 
 
 def app_text(result: UpdateResult) -> str:
-    """The lines that the tab adds after a result: what the result means in the app. The
+    """The lines that the section adds after a result: what the result means in the app. The
     texts of the module are also for the command (they say, for example, "Close the FlopShot
-    app"). The tab finds these cases from the values of the result and from the texts of the
+    app"). The section finds these cases from the values of the result and from the texts of the
     module (the constants), not from other words."""
     lines: list[str] = []
     before = result.before

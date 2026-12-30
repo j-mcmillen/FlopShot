@@ -1,13 +1,13 @@
 """OpenGolfSim output settings on the UI side (issue #61). No Qt widgets.
 
-The OpenGolfSim tab of the settings window (``ui/opengolfsim_panel.py``) sends the output
+The section "OpenGolfSim" of the page Settings (``ui/opengolfsim_panel.py``) sends the output
 configuration with ``SetOpenGolfSim(OpenGolfSimConfig)`` and the test shot with
 ``TestOpenGolfSim(TEST_SHOT)``. The rule of the values and the transport are in
 ``flopshot.output`` (docs/opengolfsim-output.md, sections 4 and 5).
 
 This module has:
 
-- ``OgsSettings``: the values of the tab (host, port, the switches). The preference store
+- ``OgsSettings``: the values of the section (host, port, the switches). The preference store
   (QSettings) keeps them for the next start of the app (``load_settings``, ``save_settings``).
   The store never keeps "on": the output starts off at each start of the app, except with the
   option ``--opengolfsim`` of ``flopshot``. It also never keeps the permission to send the
@@ -126,7 +126,7 @@ class Store(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class OgsSettings:
-    """The values of the OpenGolfSim tab. ``port`` is a number; the tab checks the text."""
+    """The values of the OpenGolfSim section. ``port`` is a number; the section checks the text."""
 
     host: str = DEFAULT_HOST
     port: int = DEFAULT_PORT

@@ -450,7 +450,7 @@ def camera_differences(
 
 
 #: The camera controls that the app can set although the camera does not give their value (the
-#: settings window shows these two always).
+#: page Settings shows these two always).
 FIRST_CONTROLS = ("exposure", "gain")
 
 

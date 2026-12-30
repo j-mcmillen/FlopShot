@@ -1,8 +1,9 @@
 """The page frame of the main window (design 10.1, issue #593): the tab bar and the pages.
 
-The window has two pages: ``Play`` (the shots) and ``Setup`` (the list of the steps and the counts
-of the session). The top bar with the hit state, the arm state, Ready and Stop is above the tab
-bar. It is one widget outside the pages: it is the same on each page.
+The window has three pages: ``Play`` (the shots), ``Setup`` (the list of the steps and the counts
+of the session) and ``Settings`` (issue #599). The top bar with the hit
+state, the arm state, Ready and Stop is above the tab bar. It is one widget outside the pages: it is
+the same on each page.
 
 Safety: a change of the page is only a change of the view. It sends no command: no arm, no stop,
 no trigger, no user activity. The parts of the tab bar take no keyboard focus: Space and Enter
@@ -43,17 +44,22 @@ class Page(IntEnum):
 
     PLAY = 0
     SETUP = 1
+    SETTINGS = 2
 
 
-PAGE_TITLES = {Page.PLAY: "Play", Page.SETUP: "Setup"}
-PAGE_KEYS = {Page.PLAY: "Ctrl+1", Page.SETUP: "Ctrl+2"}
-#: The keys that operate on the page Setup. R and Esc operate on each page. M operates too: it
-#: makes a new record and changes none, and the controller keeps the radar data of a hit only for
-#: some seconds. The other keys change the labels or the reference data of a record, or the club,
-#: the ball and the player of the next shots: the user must see the page Play for that.
-SETUP_ACTIONS = frozenset(
-    {Action.READY, Action.STOP, Action.MISSED, Action.PAGE_PLAY, Action.PAGE_SETUP}
-)
+PAGE_TITLES = {Page.PLAY: "Play", Page.SETUP: "Setup", Page.SETTINGS: "Settings"}
+PAGE_KEYS = {Page.PLAY: "Ctrl+1", Page.SETUP: "Ctrl+2", Page.SETTINGS: "Ctrl+3"}
+PAGE_OF_ACTION = {
+    Action.PAGE_PLAY: Page.PLAY,
+    Action.PAGE_SETUP: Page.SETUP,
+    Action.PAGE_SETTINGS: Page.SETTINGS,
+}
+#: The keys that operate on the pages Setup and Settings. R and Esc operate on each page. M
+#: operates too: it makes a new record and changes none, and the controller keeps the radar data
+#: of a hit only for some seconds. The other keys change the labels or the reference data of a
+#: record, or the club, the ball and the player of the next shots: the user must see the page Play
+#: for that. While a field has the focus, only Esc operates (the main window).
+SETUP_ACTIONS = frozenset({Action.READY, Action.STOP, Action.MISSED, *PAGE_OF_ACTION})
 PLAY_ONLY_TEXT = "This key operates only on the page Play. Push Ctrl+1 to go to it."
 
 
@@ -99,7 +105,8 @@ class TabButton(ElidedButton):
 
 
 class TabBar(QFrame):
-    """``Play`` | ``Setup`` with its mark; at the right the session, its mode and a menu."""
+    """``Play`` | ``Setup`` with its mark | ``Settings``; at the right the session, its mode and a
+    menu."""
 
     page_requested = Signal(int)  # a ``Page``
 
@@ -130,6 +137,7 @@ class TabBar(QFrame):
         row.add(self.tabs[Page.PLAY])
         row.add(self.tabs[Page.SETUP])
         row.add(self.mark_button)
+        row.add(self.tabs[Page.SETTINGS])
         row.add(QWidget(), priority=9, stretch=1)
         row.add(self.name_label, priority=1)
         row.add(self.mode_label, priority=2)
