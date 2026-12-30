@@ -16,7 +16,15 @@ from core_rig import S, tee_problems
 from test_tee_core import DELAY_S, PERIOD_US, TeeRig, _armed_and_watching
 from test_tee_gate_proof import _held_ack, _hold_over, _now_s, _opened, _ready
 from test_tee_integration import _gate, _sent_without_clock, _start, _wait
-from test_tee_lost_start import _expire, _frame_pair, _lost_messages, _same, _watch_utc
+from test_tee_lost_start import (
+    _dropped_events,
+    _event,
+    _expire,
+    _frame_pair,
+    _lost_messages,
+    _same,
+    _watch_utc,
+)
 from test_tee_review_fixes import _shot_lines
 from test_tee_review_fixes2 import _tick_record
 from test_watch_light import LightRig
@@ -24,6 +32,7 @@ from test_watch_light import LightRig
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core.tee import START_LOST_NO_TICK_S, START_LOST_STOP_S, TeeManager
+from flopshot.core.tee_lost import LOST_TEXT
 from flopshot.link.client import LineReceived, LinkDisconnected, LinkReady, RequestTimeout
 from flopshot.link.protocol import dumps_record, parse_line
 from flopshot.runner.simulate import SimSetup
@@ -445,8 +454,10 @@ def test_the_frames_of_the_state(tmp_path: Path) -> None:
             _tick_record(t)
     t.tick(_now_s(t) + 0.5)
     later = _frame_pair(t)
+    last = t.frame_i - 1
     assert _same(_expire(t), _watch_utc(t, 0, 1), later)
-    assert len(_lost_messages(t)) == 1
+    assert _lost_messages(t) == [LOST_TEXT.format(n=2 * (last - 1))] and last > 50
+    assert _dropped_events(t) == [_event(t, t.start_us, 2, last)]
 
 
 def test_the_record_of_the_shot_before_is_complete(tmp_path: Path) -> None:

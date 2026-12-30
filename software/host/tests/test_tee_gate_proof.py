@@ -249,15 +249,20 @@ def _assert_text(t: TeeRig) -> None:
     assert state.action == LOST_TEXT
 
 
-def test_a_lost_start_record_tells_the_user_what_to_do(tmp_path: Path) -> None:
+def test_a_lost_start_record_tells_the_user_what_to_do(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """For a long time, thus without the ``stop`` of the app (issue #594)."""
+    monkeypatch.setattr(tee_mod, "START_LOST_STOP_S", 1e6)
     t = _proof_without_start(tmp_path)
     n = len(t.tee_events())
     _ticks(t, 1.0)
     assert t.tee_events()[-1].reason == ""  # not longer than a late start record
     _ticks(t, 1.0)
     _assert_text(t)
+    _ticks(t, 10.0)
     _ready(t)  # R alone does not help
-    _ticks(t, 0.5)
+    _ticks(t, 2.0)
     _assert_text(t)
     assert all(e.gate == "closed" for e in t.tee_events()[n:])
     # A start record: the text goes away, and the status operates again.
