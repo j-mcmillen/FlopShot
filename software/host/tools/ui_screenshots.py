@@ -1317,6 +1317,85 @@ def new_play_screen_scene(stage: Stage) -> None:
         app.grab("10-reference-panel-1366x768", "Capture mode, reference panel, small screen")
 
 
+@scene("new-tee-panel", BUILD_OUTPUT / "part-3")
+def new_tee_panel_scene(stage: Stage) -> None:
+    """The tee panel, a trigger that the closed gate blocks, and a problem of the tee watcher
+    (issue #588)."""
+    from PySide6.QtCore import Qt
+
+    from flopshot.runner.simulate import TEE_BALL, make_sim_setup
+    from flopshot.teewatch.types import TeeZone
+
+    setup = make_sim_setup(seed=11, tee_scene=True)
+    with App(stage, "tee-panel", setup=setup, live=True) as app:
+        window, scenes = app.window, setup.scenes
+
+        def shown(text: str) -> None:
+            stage.wait(lambda: app.tee_text() == text, f"the tee state {text}", 30.0)
+
+        def both(name: str, text: str) -> None:
+            """The large screen, then the small one."""
+            app.grab(name, text)
+            window.resize(*SMALL_SCREEN)
+            stage.pump(0.3)
+            app.grab(f"{name}-1366x768", f"{text}, small screen")
+            window.resize(*SCREEN)
+            stage.pump(0.3)
+
+        def place(dx: float = 0.0, dy: float = 0.0) -> None:
+            for c, tee in scenes.items():
+                x, y = TEE_BALL[c]
+                tee.place(x + dx, y + dy)
+
+        app.start()
+        app.arm()
+        app.grab("04-tee-not-watched", "Armed, the tee watcher is off")
+        app.stop()
+        zones = {c: TeeZone(*TEE_BALL[c], 45.0) for c in ("a", "b")}
+        app.watch_the_tee({})
+        app.arm()
+        stage.wait(lambda: "zone" in app.proxy.tee_event.reason, "the missing tee zone")
+        app.grab("05-no-tee-zone", "Armed, no camera has a tee zone")
+        app.stop()
+        for tee in scenes.values():
+            tee.remove()
+        app.watch_the_tee(zones, still_s=2.5)
+        app.arm()
+        shown("NO BALL")
+        stage.pump(0.4)
+        app.grab("02-no-ball", "Armed, no ball on the tee")
+        place(27.0, -16.0)
+        shown("KEEP STILL")
+        stage.pump(0.3)
+        app.grab("03-keep-still", "The ball is in the zone and not still: the arrow to the centre")
+        place(3.0, -2.0)
+        shown("TEE READY")
+        stage.pump(0.3)
+        both("01-tee-ready", "The ball is still and the ball gate is open")
+        app.ctl.inject_shot("radar")
+        for tee in scenes.values():
+            tee.remove()
+        app.shot_shown(1)
+        # The result of the shot before keeps its time.
+        stage.wait(lambda: window.top_bar.banner.state.word == "NOT READY", "the end of a result")
+        shown("NO BALL")
+        app.ctl.inject_shot("radar")  # the gate is closed: the controller blocks it
+        stage.wait(lambda: window.blocked_hit is not None, "the blocked trigger")
+        both("06-hit-heard-no-record", "A hit while the ball gate is closed")
+        app.key(Qt.Key.Key_M)
+        app.shot_shown(2)
+        app.grab("07-missed-record", "Key M after it: the record takes the place of the row")
+        app.stop()
+        for tee in scenes.values():
+            tee.flash_lights = False
+        app.key(Qt.Key.Key_R)
+        stage.wait(lambda: bool(window.tee_problem), "the problem of the tee watcher")
+        app.wait_can_arm()
+        stage.wait(lambda: window.top_bar.banner.state.word == "NOT READY", "the hit state")
+        stage.pump(0.3)
+        app.grab("08-tee-watcher-problem", "The strobe did not light the watch frames: no fault")
+
+
 # ------------------------------------------------------------------------ the program
 
 
