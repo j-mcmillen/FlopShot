@@ -223,12 +223,21 @@ def _counts(pattern: _Pattern, places: Sequence[int | None]) -> np.ndarray:
 
 
 def _by_light(
-    found: Sequence[_Pattern], places: Sequence[int | None], levels: np.ndarray
+    found: Sequence[_Pattern],
+    places: Sequence[int | None],
+    levels: np.ndarray,
+    bright: np.ndarray,
 ) -> tuple[_Pattern | None, bool]:
-    """The one pattern that the light confirms, and whether the light agrees with one or more."""
+    """The one pattern that the light confirms, and whether the light agrees with one or more.
+
+    ``bright``: the lit frames. One flash gives much less light than four: for a pattern without
+    that flash, the frame can look like a dark frame that is not steady. Thus a pattern that gives
+    no flash to a lit frame does not count, if there is a pattern with a flash in each lit frame."""
     counts = [_counts(p, places) for p in found]
     errors = [count_agrees(c, levels) if c.any() else None for c in counts]
     agree = [i for i, e in enumerate(errors) if e is not None and e <= COUNT_ERROR_OTHER]
+    complete = [i for i in agree if (counts[i][bright] > 0).all()]
+    agree = complete or agree
     if len(agree) == 1 and (errors[agree[0]] or 0.0) <= COUNT_ERROR_MAX:
         return found[agree[0]], True
     apart = [i for i, c in enumerate(counts) if c.any() and lit_apart(c, levels) is not None]
@@ -326,7 +335,7 @@ def clock_flash_times(
     if not dark and not any(v is None for v in levels):
         # The record has the levels with 2 decimals: the live app must give the same result.
         level = np.array([round(v, 2) for v in levels if v is not None])
-        chosen, explained = _by_light(found, places, level)
+        chosen, explained = _by_light(found, places, level, np.array([v is True for v in lit]))
         if chosen is None and not explained:
             chosen = _divided(found, places, level)
         if chosen is not None:

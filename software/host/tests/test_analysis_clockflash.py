@@ -170,3 +170,41 @@ def test_the_shots_of_the_simulation_have_divided_flashes() -> None:
     assert divided
     good = [s for s in divided if s.solve().reason is None]
     assert len(good) >= 0.6 * len(divided) and all(s.faults(s.solve()) == 0 for s in good)
+
+
+#: The levels of three frames of the bench (30 December 2026, 8 flashes, 1750 us apart). The
+#: exposures and the flashes are relative to the start of frame 6.
+@pytest.mark.parametrize(
+    ("light", "want"),
+    [((10.16, 14.25, 1.74), [3, 4, 1]), ((1.86, 13.71, 8.97), [1, 4, 3])],
+)
+def test_a_lit_frame_with_one_flash_is_not_a_dark_frame(
+    light: tuple[float, ...], want: list[int]
+) -> None:
+    """Without the one flash, the pattern 3 + 5 (5 + 3) also agrees with the light."""
+    times = grid()
+    opens = 8000 - PERIOD + 6 * PERIOD
+    starts = [round(opens + PERIOD - 300 - 1750 * (want[0] - 1 - n)) for n in range(8)]
+    levels = [0.02 * (k % 2) for k in range(20)]
+    levels[6:9] = light
+    lit: list[bool | None] = [k in (6, 7, 8) for k in range(20)]
+    found = cf.clock_flash_times(times, levels, lit, starts, WIDTH, 15_625.0, 700.0, PERIOD)
+    assert {k: len(v) for k, v in lists(found, starts).items()} == dict(
+        zip((6, 7, 8), want, strict=True)
+    )
+    assert found is not None and found.source == "light"
+
+
+def test_the_flashes_of_the_ball_at_1750_us() -> None:
+    """The spacing of the bench. The exposure setting -6: no time between two exposures."""
+    rng = np.random.default_rng(11)
+    ball = [40_000 + 1750 * k for k in range(8)]
+    counts: collections.Counter[str] = collections.Counter()
+    for _ in range(200):
+        shot = make(rng, ball, gap=False, clock_us=600.0)
+        found = shot.solve()
+        wrong = found.reason is None and shot.faults(found) > 0
+        assert not wrong or found.source == "assumed"
+        counts["wrong"] += wrong
+        counts["lists"] += found.reason is None
+    assert counts["wrong"] <= 2 and counts["lists"] >= 160
