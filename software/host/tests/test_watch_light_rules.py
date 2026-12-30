@@ -145,7 +145,7 @@ def test_a_focus_step_that_never_asked_blocks_too(tmp_path: Path) -> None:
     t = LightRig(tmp_path)
     t.focus()
     t.do(cmd.SetFocusStep(False), cmd.SetFocusStep(True))
-    assert "this arm would have no ball gate" in t.reason() and "asked for" not in t.reason()
+    assert "Without the ball gate" in t.reason() and "asked for" not in t.reason()
     t.do(cmd.Ready())
     assert t.arms() == []
 
@@ -638,6 +638,6 @@ def test_the_block_ends_with_the_pictures_of_the_board(tmp_path: Path) -> None:
     t.core.board.focus = False
     t.core.board.phase = "done"
     _later(t, 0.1)
-    assert "asked for the light" not in t.reason() and "no ball gate" in t.reason()
+    assert "asked for the light" not in t.reason() and "Without the ball gate" in t.reason()
     t.do(cmd.EndBoardCapture(False))
     assert t.reason() == ""

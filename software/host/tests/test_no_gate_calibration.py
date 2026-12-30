@@ -27,6 +27,7 @@ from test_watch_light import LightRig
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core.board_capture import BoardCaptureManager
+from flopshot.core.tee_fw import OLD_FIRMWARE
 from flopshot.core.watch_light import NO_GATE, NO_GATE_STOP, NOT_KNOWN, WatchLight
 from flopshot.link.client import LinkDisconnected, RequestTimeout
 from flopshot.runner.simulate import SimSetup
@@ -118,7 +119,9 @@ def test_a_detector_that_is_not_there(tmp_path: Path) -> None:
     t.enable()
     t.core.tee.unavailable = "Tee watcher not available"
     t.do(cmd.SetFocusStep(True), cmd.Ready())
-    assert t.arms() == [] and "Tee watcher not available. Set a tee zone" in _state(t).reason
+    assert (
+        t.arms() == [] and "(Tee watcher not available. Without the ball gate" in _state(t).reason
+    )
 
 
 def test_the_controller_refuses_the_gate(tmp_path: Path) -> None:
@@ -133,7 +136,7 @@ def test_the_controller_refuses_the_gate(tmp_path: Path) -> None:
         t.do(cmd.Ready())
         assert t.arms() == ([] if step else ["ready 300"])
         if step:
-            assert "no ball gate" in _state(t).text and "Refused: no." in _state(t).text
+            assert "Without the ball gate" in _state(t).text and "Refused: no." in _state(t).text
 
 
 def test_a_step_that_starts_during_the_arm_job(tmp_path: Path) -> None:
@@ -144,7 +147,7 @@ def test_a_step_that_starts_during_the_arm_job(tmp_path: Path) -> None:
     t.rig.run_jobs()
     assert t.arms() == [] and not t.core.arm.armed
     # Between the settings and the last check: the check of the settings finds it.
-    assert t.core.tee.arm_refusal(None).startswith("The camera calibration is active")
+    assert t.core.tee.arm_refusal(None).startswith("End the camera calibration or set a tee zone.")
 
 
 def test_a_doubt_gives_no_arm(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -156,6 +159,54 @@ def test_a_doubt_gives_no_arm(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     t.do(cmd.SetFocusStep(True))
     monkeypatch.setattr(type(t.core.tee), "session_reason", fails)
     assert t.reason() == NOT_KNOWN
+
+
+@pytest.mark.parametrize("tee_on", [False, True])
+def test_firmware_without_a_ball_gate(tmp_path: Path, tee_on: bool) -> None:
+    """A tee zone does not help: the only action is to end the camera calibration."""
+    t = TeeRig(tmp_path, proto=2)
+    if tee_on:
+        t.enable()
+    t.core.handle(cmd.SetFocusStep(True))
+    t.core.handle(cmd.Ready())
+    t.rig.run_jobs()
+    reason = _state(t).reason
+    assert (
+        reason.startswith("End the camera calibration. Then push R. (") and OLD_FIRMWARE in reason
+    )
+    assert "tee zone" not in reason and "tee watcher must" not in reason
+    assert not [c for c in t.sent() if c.startswith("ready")]
+
+
+def test_ready_in_a_bench_arm_tells_its_own_reason(tmp_path: Path) -> None:
+    t = LightRig(tmp_path)
+    t.do(cmd.SetFocusStep(True), cmd.BenchArm(60, confirmed=True))
+    assert _state(t).state == "bench"
+    n = len(t.sent())
+    t.do(cmd.Ready())
+    assert _state(t).reason == "Bench arm: the firmware does not extend a bench arm."
+    assert t.since(n) == [] and not [m for m in t.rig.of(out.Message) if OFF in m.text]
+    t.do(cmd.Stop())
+    assert not _state(t).armed and _state(t).reason == OFF
+
+
+@pytest.mark.parametrize("tee_on", [False, True])
+def test_an_arm_that_the_app_did_not_start(tmp_path: Path, tee_on: bool) -> None:
+    """It possibly has the ball gate. The app does not know it, and it stops the arm."""
+    t = LightRig(tmp_path)
+    if tee_on:
+        t.enable()
+        t.tick(1.1)
+    t.do(cmd.SetFocusStep(True))
+    n = len(t.sent())
+    t.state(gate="closed", watch=True)
+    assert t.since(n)[:1] == ["stop"]
+    texts = [m.text for m in t.rig.of(out.Message) if m.text.startswith("The app stops the strobe")]
+    [text] = texts
+    assert "the app does not know if this arm has the ball gate" in text
+    assert "this arm has no ball gate" not in text and "does not have the settings" not in text
+    assert ("Then push R." in text) and (OFF in text) is not tee_on
+    assert not any("does not have the settings" in e.reason for e in t.rig.of(out.ArmState))
 
 
 # ====================================================================== an arm that is on
@@ -331,6 +382,61 @@ def test_the_tee_watcher_goes_off_in_the_step(tmp_path: Path) -> None:
     t.core.handle(cmd.Ready())
     t.rig.run_jobs()
     assert not [c for c in t.sent()[n:] if c.startswith("ready")] and _state(t).reason == OFF
+
+
+def test_the_rule_ends_with_an_arm_with_the_gate(tmp_path: Path) -> None:
+    """The present design (docs/safety.md, 2.3, point 8): in the result phase, an arm with the ball
+    gate ends the procedure, also while its window is still open. After it, the rule does not
+    apply any more. Before it, R without a gate is refused."""
+    t = LightRig(tmp_path)
+    _enter(t, "done")
+    t.do(cmd.Ready())
+    assert t.arms() == [] and _state(t).reason == OFF and t.core.board.holds_gate
+    t.enable()
+    t.tick(1.1)
+    t.do(cmd.Ready())
+    t.tick(1.3)
+    assert t.arms() == ["ready 300"] and not t.core.board.holds_gate
+    t.do(cmd.SetTeeWatch(False, t.core.tee.config))
+    t.tick(1.5)
+    assert not t.core.arm.armed and t.core.board.phase == "done"
+    t.do(cmd.Ready())
+    assert t.arms() == ["ready 300"] * 2 and t.rig.link.settings["ball_gate"] == 0
+    t.tick(3.0)
+    assert t.core.arm.armed and not _stop_messages(t)
+
+
+def test_a_stop_that_waits_does_not_end_the_procedure(tmp_path: Path) -> None:
+    """The arm with the gate shows after Stop, before the controller confirmed the ``stop``: it is
+    not a new arm of the user. The rule goes on."""
+    t = LightRig(tmp_path)
+    t.enable()
+    t.tick(1.1)
+    _enter(t, "done")
+    t.core.handle(cmd.Ready())
+    results = t.rig.arm_jobs.run()
+    t.rig.link.replies["stop"] = reply("stop", ok=False, text="busy")
+    t.core.handle(cmd.Stop())
+    for done in results:
+        t.core.handle(done)
+    t.rig.run_jobs()
+    for _ in range(5):
+        t.tick(_now_s(t) + 0.1)
+    arm = t.core.arm
+    assert arm.controller == "armed" and arm.stop_pending and t.core.tee.arm_has_gate
+    assert t.core.board.holds_gate
+
+
+def test_a_gateless_arm_does_not_wait_for_a_job(tmp_path: Path) -> None:
+    """``arm_has_gate``: only a job on its way can bring a gate. Without a job, an arm that has no
+    gate has none, also when the next Ready would give one."""
+    t = LightRig(tmp_path)
+    t.arm()
+    t.enable()  # the settings of the next arm: with the gate
+    assert not t.core.arm.arm_jobs_out and not t.core.tee.arm_has_gate
+    n = len(t.sent())
+    t.do(cmd.SetFocusStep(True))
+    assert "stop" in t.since(n)
 
 
 def test_a_new_arm_with_the_gate_ends_the_procedure(tmp_path: Path) -> None:

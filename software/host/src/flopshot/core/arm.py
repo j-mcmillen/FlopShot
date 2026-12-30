@@ -509,7 +509,9 @@ class ArmManager:
             return problem
         if self.preview_open and not self._preview_light():
             return "The setup preview is open."
-        if reason := getattr(host, "light_reason_bench" if bench else "light_reason", ""):
+        # A bench arm that is on has its own reason below: Ready does not extend it.
+        no_gate_rule = not bench and self.controller != "bench"
+        if reason := getattr(host, "light_reason" if no_gate_rule else "light_reason_bench", ""):
             return str(reason)
         if host.no_arm:
             return "The free disk space is less than 2 GB."

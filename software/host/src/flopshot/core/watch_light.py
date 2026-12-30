@@ -61,6 +61,7 @@ import numpy as np
 from flopshot.cameras.interface import CAMERA_IDS, CameraId, Frame
 from flopshot.core import outputs as out
 from flopshot.core.stream import mean_level
+from flopshot.core.tee_fw import OLD_FIRMWARE as NO_GATE_FIRMWARE
 from flopshot.core.tee_light import WATCH_LIGHT_MIN
 
 if TYPE_CHECKING:
@@ -131,15 +132,28 @@ _CLOSE: dict[out.LightUser, str] = {
     "preview": "close the setup preview",
     "calibration": "end the focus step and the pictures of the board",
 }
-#: Issue #605. ``why``: why the arm has no ball gate.
+#: Issue #605. ``why``: why the arm has no ball gate. The action comes first and is short: the
+#: banner of a small window shows only the start of the text.
 NO_GATE = (
-    "The camera calibration is active, and this arm would have no ball gate: a trigger could start "
-    "a shot while a person is at the unit. {why} Set a tee zone and switch the tee watcher on, or "
-    "end the camera calibration (close its window). Then push Ready (R)."
+    "End the camera calibration or set a tee zone. Then push R. The tee watcher must be on. ({why} "
+    "Without the ball gate, a trigger could start a shot while a person is at the unit)."
+)
+#: The same for firmware that has no ball gate: a tee zone does not help.
+NO_GATE_OLD = (
+    "End the camera calibration. Then push R. ({why} Without the ball gate, a trigger could start "
+    "a shot while a person is at the unit)."
+)
+#: The arm of now, which the app did not start: it possibly has the gate.
+NO_GATE_UNKNOWN = (
+    "The app does not know if this arm has the ball gate. The app stops it. Then push R."
 )
 NO_GATE_SETTINGS = "The controller does not have the settings of the ball gate."
 NO_GATE_STOP = (
     "The app stops the strobe: the camera calibration is active, and this arm has no ball gate."
+)
+NO_GATE_STOP_UNKNOWN = (
+    "The app stops the strobe: the camera calibration is active, and the app does not know if this "
+    "arm has the ball gate."
 )
 NOT_KNOWN = (
     "The app cannot examine who uses the light of the watch flashes. End the session and start a "
@@ -244,14 +258,21 @@ class WatchLight:
         try:
             if not self.core.board.holds_gate or self.core.tee.arm_has_gate:
                 return ""
-            return self.no_gate_text(self.core.tee.session_reason())
+            why = self.core.tee.session_reason()
+            return NO_GATE_UNKNOWN if not why and self._unknown_arm() else self.no_gate_text(why)
         except Exception:
             return NOT_KNOWN  # a doubt: no arm
 
-    @staticmethod
-    def no_gate_text(why: str) -> str:
-        why = why or NO_GATE_SETTINGS
-        return NO_GATE.format(why=why if why.endswith(".") else f"{why}.")
+    def _unknown_arm(self) -> bool:
+        """The arm of now is not from an arm job of the app: its settings are not known."""
+        arm = self.core.arm
+        return arm.armed and not arm.stop_pending and self.core.tee.arm_prep is None
+
+    def no_gate_text(self, why: str) -> str:
+        text, why = NO_GATE, why or NO_GATE_SETTINGS
+        if self.core.hello is not None and not self.core.tee.proto3:
+            text, why = NO_GATE_OLD, NO_GATE_FIRMWARE
+        return text.format(why=why if why.endswith(".") else f"{why}.")
 
     def _holds(self, user: out.LightUser) -> bool:
         """This user of the light is still there, with a person possibly at the unit."""
@@ -439,7 +460,11 @@ class WatchLight:
         if self.core.tee.light_left or (arm.arm_no != self._arm_told and self._asked_reason()):
             arm.stop("no request for the light of the watch flashes")
         elif arm.controller != "bench" and (reason := self._no_gate_reason()):
-            self.core.warn("light", f"{NO_GATE_STOP} {reason}")
+            if reason == NO_GATE_UNKNOWN:
+                self.core.warn("light", f"{NO_GATE_STOP_UNKNOWN} Then push R.")
+            else:
+                stop = NO_GATE_STOP_UNKNOWN if self._unknown_arm() else NO_GATE_STOP
+                self.core.warn("light", f"{stop} {reason}")
             arm.stop("no ball gate in the camera calibration")
 
     def _poll(self) -> None:
