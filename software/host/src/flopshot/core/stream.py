@@ -50,6 +50,7 @@ from flopshot.analysis.clockflash import (
 )
 from flopshot.analysis.clockflash import SOURCE as FRAME_CLOCK
 from flopshot.analysis.streamflash import flash_times
+from flopshot.cameras.frame_times import clocked as is_clocked
 from flopshot.cameras.interface import Frame
 from flopshot.core.frame_pictures import mean_level
 from flopshot.storage.fields import FLASH_KEY
@@ -591,10 +592,6 @@ def _flashes_without_edges(
             item.ball, item.club = ball.get(k, []), club.get(k, [])
 
 
-def _is_clocked(frame: Frame) -> bool:
-    return frame.time_source == FRAME_CLOCK
-
-
 def _clock_flashes(
     items: Sequence[StreamFrame],
     times_us: Sequence[float],
@@ -608,7 +605,7 @@ def _clock_flashes(
     times, or they are not sufficient."""
     assert info.from_us is not None and info.to_us is not None
     start, end = info.from_us, info.to_us
-    line = [FrameTime(t, _is_clocked(i.frame)) for i, t in zip(items, times_us, strict=True)]
+    line = [FrameTime(t, is_clocked(i.frame)) for i, t in zip(items, times_us, strict=True)]
     if not any(t.clocked for t in line):
         return None
     grid = grid_of(line, known_period_us)
@@ -711,7 +708,7 @@ def stream_frames(
     """
     assert info.from_us is not None and info.to_us is not None
     start, end = info.from_us, info.to_us
-    clocked = bool(frames) and all(_is_clocked(f) for f in frames)
+    clocked = bool(frames) and all(is_clocked(f) for f in frames)
     if shutter is None and frames:
         by_clock = _clock_flashes(
             [StreamFrame(f) for f in frames],

@@ -80,6 +80,7 @@ from flopshot.calibration.guidance import (
 )
 from flopshot.calibration.result import CAMERAS
 from flopshot.calibration.solve import DEFAULT_SETTINGS, CalibrationSettings, Picture
+from flopshot.cameras.frame_times import light_from
 
 #: The texts of a rejected detection for a person that holds the board in the flashes.
 FLASH_REASONS = {
@@ -193,7 +194,7 @@ class Burst:
 
 @dataclass(slots=True)
 class BurstPicture:
-    """The picture of one burst in one camera. ``t_ns``: the arrival of its brightest frame."""
+    """The picture of one burst in one camera. ``t_ns``: the time of its brightest frame."""
 
     image: np.ndarray
     t_ns: int
@@ -217,12 +218,18 @@ def watch_flashes(image: np.ndarray, watch: np.ndarray) -> float:
     return float(light[open_].mean() / max(unit[open_].mean(), 0.01))
 
 
+def _neighbours(a: Any, b: Any) -> bool:
+    """True if no exposure is between the two frames: the numbers do not show a lost frame."""
+    first, second = sorted((a, b), key=lambda f: f.sequence)
+    return second.sequence - first.sequence == 1 and not second.lost_before
+
+
 def _examine(burst: Burst, camera: str) -> tuple[BurstPicture | None, str]:
     """The picture of ``burst_picture``, or why there is none."""
     if burst.flash_ns is None:
         return None, burst.problems.get(camera) or NO_LIGHT
-    # A frame cannot arrive before its light.
-    frames = [f for f in burst.frames.get(camera, ()) if f.t_ns >= burst.flash_ns[0]]
+    start = burst.flash_ns[0]
+    frames = [f for f in burst.frames.get(camera, ()) if light_from(f, start)]
     if not frames:
         early = bool(burst.frames.get(camera))
         return None, burst.problems.get(camera) or (NO_BURST if early else NO_LIGHT)
@@ -234,7 +241,7 @@ def _examine(burst: Burst, camera: str) -> tuple[BurstPicture | None, str]:
         other = None
         if watch_flashes(image, watch) < BURST_FULL:
             # The burst is shorter than an exposure: at most one more frame has its light.
-            other = next((f for f in frames[1:] if abs(f.sequence - main.sequence) == 1), None)
+            other = next((f for f in frames[1:] if _neighbours(f, main)), None)
         if other is not None:
             image = cv2.add(image, frame_image(other))
         if watch_flashes(image, watch) < BURST_MIN:

@@ -12,12 +12,13 @@ import numpy as np
 import pytest
 from core_rig import tee_problems
 from integration_rig import start_app, usual_switch_interval  # noqa: F401
-from test_calibration_calframes_e2e import SHUTTERS
+from test_calibration_calframes_e2e import SHUTTERS, turn_cameras
 from test_core_arm_sim import push_ready
 from test_core_safety import is_arm_command
 from test_tee_integration import _sent, _wait
 
 from flopshot.calibration.store import get_active_calibration_result
+from flopshot.cameras.test_layer import ReaderFrames
 from flopshot.core import board_capture
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
@@ -40,10 +41,18 @@ def pictures() -> list[Images]:
     return [images for _, images in FastBoardRenderer(calibration_rig()).pictures(poses, seed=1)]
 
 
-@pytest.fixture
-def setup(pictures: list[Images], monkeypatch: pytest.MonkeyPatch) -> Iterator[SimSetup]:
+@pytest.fixture(params=[None, 180])
+def setup(
+    request: pytest.FixtureRequest, pictures: list[Images], monkeypatch: pytest.MonkeyPatch
+) -> Iterator[SimSetup]:
+    """The usual frames, and those of the camera reader with a turn (issue #603)."""
     monkeypatch.setattr(calframes, "CAL_WINDOW_MAX", 2 * TRIES * POSES)
-    s = make_sim_setup(seed=13, stream=SHUTTERS, calibration_images=pictures[0], proto=9)
+    reader = None if request.param is None else ReaderFrames()
+    s = make_sim_setup(
+        seed=13, stream=SHUTTERS, calibration_images=pictures[0], proto=9, reader=reader
+    )
+    if request.param:
+        turn_cameras(s)
     yield s
     s.close()
 

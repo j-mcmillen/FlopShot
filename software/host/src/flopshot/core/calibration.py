@@ -53,6 +53,7 @@ from flopshot.calibration.store import (
     update_session_calibration_info,
     update_session_calibration_state,
 )
+from flopshot.cameras.frame_times import CLOCK_EARLY_NS, arrival_ns, clocked, light_from
 from flopshot.cameras.identity import CameraIdentity
 from flopshot.cameras.interface import CAMERA_IDS, CameraId, Frame
 from flopshot.core import commands as cmd
@@ -1622,8 +1623,8 @@ class CalibrationManager:
                 # The ring drops its oldest frames first: keep them from the first call on. The
                 # level of a JPEG frame takes approximately 2 ms: each tick does only new frames.
                 kept = slot.stream.setdefault(camera, {})
-                for frame in self.core.frames.between(camera, start, end):
-                    if frame.sequence not in kept:
+                for frame in self.core.frames.between(camera, start - CLOCK_EARLY_NS, end):
+                    if frame.sequence not in kept and light_from(frame, start):
                         kept[frame.sequence] = frame, mean_level(frame.payload)
                 if now >= end + margin:
                     self._pick(slot, camera)
@@ -1757,10 +1758,13 @@ class CalibrationManager:
             if frame is not None:
                 record.encoding, record.image = frame.encoding, frame.payload
                 record.width, record.height = frame.width, frame.height
-                record.frame_utc = self.core.utc_text(frame.t_ns)
+                record.frame_utc = self.core.utc_text(arrival_ns(frame))
+                if clocked(frame):
+                    record.frame_time_utc = self.core.utc_text(frame.t_ns)
+                    record.frame_time_source = frame.time_source
                 if trigger_ns is not None:
                     record.frame_delay_ms = delay_ms(
-                        clock.utc_us(frame.t_ns), clock.utc_us(trigger_ns)
+                        clock.utc_us(arrival_ns(frame)), clock.utc_us(trigger_ns)
                     )
                 record.level = round(slot.levels[camera], 2)
             records.append(record)

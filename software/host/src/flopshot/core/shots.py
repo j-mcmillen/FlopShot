@@ -17,6 +17,8 @@ from typing import Any
 from flopshot.analysis.clockflash import SOURCE as FRAME_CLOCK
 from flopshot.analysis.clockflash import clock_tolerance_us
 from flopshot.analysis.streamflash import exposure_setting_us
+from flopshot.cameras.frame_times import arrival_ns
+from flopshot.cameras.frame_times import clocked as is_clocked
 from flopshot.cameras.interface import CAMERA_IDS, CameraId, CameraMode, DeviceIdentity, Frame
 from flopshot.core.checks import ChecksInput, FrameInput, run_checks
 from flopshot.core.clock import AppClock, delay_ms, format_utc_us
@@ -133,11 +135,6 @@ class OpenShot:
     def first_trigger_us(self) -> int | None:
         times = [s.window_us for s in self.slots if s.window_us is not None]
         return min(times) if times else None
-
-
-def arrival_ns(frame: Frame) -> int:
-    """When the app received the frame. ``Frame.t_ns`` can be the time of the frame clock."""
-    return frame.t_ns if frame.arrival_ns is None else frame.arrival_ns
 
 
 def link_lines(lines: list[str]) -> list[str]:
@@ -356,7 +353,7 @@ def observe_period(
     memory.use_settings(frames.settings(camera), now_ns)
     recent = frames.between(camera, max(memory.since_ns, now_ns - PERIOD_SEARCH_NS), now_ns)
     if recent:
-        memory.use_source(recent[-1].time_source == FRAME_CLOCK)
+        memory.use_source(is_clocked(recent[-1]))
         # Frames with only the time of arrival come in groups: their times are no period.
         recent = [f for f in recent if f.time_source == recent[-1].time_source]
     memory.observe([f.t_ns / 1000 for f in recent])
@@ -443,7 +440,7 @@ def _stream_camera(
     records = []
     for k, item in enumerate(result.frames):
         f = item.frame
-        clocked = f.time_source == FRAME_CLOCK
+        clocked = is_clocked(f)
         records.append(
             FrameRecord(
                 frame=k,

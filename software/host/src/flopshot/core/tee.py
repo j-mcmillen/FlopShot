@@ -91,6 +91,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from flopshot.cameras.frame_times import CLOCK_PLACE_NS, clocked, light_from
 from flopshot.cameras.interface import CAMERA_IDS, CameraId, CameraMode, Frame
 from flopshot.cameras.rotation import zone_rotation_text
 from flopshot.core import commands as cmd
@@ -488,7 +489,8 @@ class TeeManager:
         self._feeds_out = 0
         self._dropped = 0
         self._stream_fed: dict[CameraId, int] = {}
-        #: The time from the start of the window to the lit frame (only the detector thread).
+        #: The time from the start of the window to the lit frame (only the detector thread), for
+        #: frames with only the time of arrival.
         self._places: dict[CameraId, deque[int]] = {
             "a": deque(maxlen=WINDOW_PLACES),
             "b": deque(maxlen=WINDOW_PLACES),
@@ -1922,7 +1924,9 @@ class TeeManager:
                 continue
             for camera in CAMERA_IDS:
                 frames = self.core.frames.between(camera, lo - WINDOW_BEFORE_NS, hi - 1)
-                if frames and frames[-1].t_ns >= lo:
+                # The light of the next watch flash is not in this window.
+                frames = [f for f in frames if not light_from(f, hi)]
+                if frames and light_from(frames[-1], lo):
                     run.last_ns[camera] = frames[-1].t_ns
                     items.append(_Item(camera, frames[-1], None, tuple(frames), lo))
         if items:
@@ -2119,10 +2123,14 @@ class TeeManager:
     def _lit_index(self, it: _Item) -> int | None:
         """The frame of the window with the light (the detector thread), or None."""
         places = self._places[it.camera]
+        first = next(k for k, f in enumerate(it.window) if light_from(f, it.start_ns))
+        if clocked(it.window[-1]):
+            # The frame clock tells the place. A place from times of arrival is not correct here.
+            places.clear()
+            return lit_frame(it.window, first, it.start_ns + CLOCK_PLACE_NS)
         expected = it.start_ns + round(statistics.median(places)) if places else None
-        first = next(k for k, f in enumerate(it.window) if f.t_ns >= it.start_ns)
         k = lit_frame(it.window, first, expected)
-        if k is not None:
+        if k is not None and not clocked(it.window[k]):
             places.append(it.window[k].t_ns - it.start_ns)
         return k
 
