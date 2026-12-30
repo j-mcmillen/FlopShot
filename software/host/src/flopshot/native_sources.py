@@ -54,21 +54,60 @@ def sources_hash(crate: Path = CRATE) -> str | None:
     return digest.hexdigest()
 
 
+#: The start of a statement of the top level. (Texts and not ``re.compile``: the key of the stored
+#: detections has the constants of this module, and it does not know a compiled pattern.)
+_START = r"(?m)^(?=[^\s#)\]}])(?!(?:else|elif|except|finally)\b)"
+_DEFINITION = r"(?:async def|def|class) +(\w+)"
+
+
+def _statements(text: str) -> list[tuple[str, str]]:
+    """The statements of the top level: the text with the decorators, and the text without them. A
+    statement goes to the next line that starts one; ``ast`` needs much more time at each start of
+    the app."""
+    out: list[tuple[str, str]] = []
+    decorators = ""
+    for part in re.split(_START, text)[1:]:
+        if part.startswith("@"):
+            decorators += part
+            continue
+        part = part.rstrip()
+        while part.startswith("#", end := part.rfind("\n") + 1):  # a comment of the next statement
+            part = part[:end].rstrip()
+        out.append((decorators + part, part))
+        decorators = ""
+    return out
+
+
 def statement(text: str, name: str) -> str:
-    """The source text of the function or of the constant ``name`` of the top level. Empty: it is
-    not there. The text goes to the next line that starts a statement; ``ast`` needs much more time
-    at each start of the app."""
-    lines = text.split("\n")
-    start = re.compile(rf"def {name}\(|{name}\s*[:=]")
-    first = next((k for k, line in enumerate(lines) if start.match(line)), None)
-    if first is None:
-        return ""
-    end = first + 1
-    while end < len(lines) and (not lines[end] or lines[end][0] in " \t#)]}"):
-        end += 1
-    while not lines[end - 1].strip() or lines[end - 1].startswith("#"):  # of the next statement
-        end -= 1
-    return "\n".join(lines[first:end])
+    """The source text of ``name`` of the top level: a function with its decorators, or a constant.
+    Empty: it is not there.
+
+    Python uses the last definition of a name, and a definition can use the one before it. Thus
+    the text has each statement of the top level that defines ``name`` or gives it a value, also
+    in a block (``if``, ``try``) and by an import."""
+    return _definitions(_statements(text), name)
+
+
+def _definitions(statements: list[tuple[str, str]], name: str) -> str:
+    elsewhere = re.compile(
+        rf"^(?:.*[:;])?[ \t]*(?:(?:async def|def|class) +{name}\b"
+        rf"|(?:from .*)?import\b(?: *\([^)]*|.*)\b{name}\b"
+        rf"|{name} *:"
+        rf"|[\w ,*()\[\]=]*\b{name}\b[\w ,*()\[\]]*(?:[-+*/%@&|^]|//|\*\*|<<|>>)?=(?!=))",
+        re.MULTILINE,
+    )
+    found = []
+    for complete, part in statements:
+        if name not in part:
+            continue
+        definition = re.match(_DEFINITION, part)
+        if definition is not None:
+            defines = definition[1] == name
+        else:
+            defines = elsewhere.search(part) is not None
+        if defines:
+            found.append(complete)
+    return "\n".join(found)
 
 
 def reference_hash(package: Path) -> str | None:
@@ -79,8 +118,9 @@ def reference_hash(package: Path) -> str | None:
             text = (package / file).read_bytes().replace(b"\r\n", b"\n").decode("utf-8", "replace")
         except OSError:
             return None
+        statements = _statements(text)
         for name in names:
-            code = statement(text, name).encode()
+            code = _definitions(statements, name).encode()
             digest.update(f"{name}\0{len(code)}\0".encode())
             digest.update(code)
     return digest.hexdigest()

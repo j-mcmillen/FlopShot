@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ast
 import concurrent.futures
+import ctypes
 import dataclasses
 import functools
 import logging
@@ -31,7 +32,7 @@ import pytest
 from threadpoolctl import threadpool_limits
 
 import flopshot
-from flopshot import native
+from flopshot import native, native_sources
 from flopshot.analysis import analyse_record, detectstore, geometry
 from flopshot.analysis.calibration import CameraModel
 from flopshot.analysis.detect import ClassicDetector, DetectContext, Detector, classic, shading
@@ -88,6 +89,13 @@ def _is_calculated(detector: StoredDetector, image: Any = IMAGE, context: Any = 
     detector.detect(image, context)
     assert detector.hits + detector.misses == hits + misses + 1
     return detector.misses == misses + 1
+
+
+def _key(detector: StoredDetector) -> str:
+    """The key of ``IMAGE`` and ``CONTEXT`` now, without a calculation."""
+    place = detector._place(IMAGE, CONTEXT)
+    assert place is not None
+    return place[1]
 
 
 # --------------------------------------------------------------------------- the same bits
@@ -254,14 +262,51 @@ def test_the_threads_of_blas_and_the_kernels_are_in_the_key(
     assert not _is_calculated(filled)
 
     class Library:
+        _name = __file__  # in place of the file of a library
+
         def flopshot_native_avx2(self) -> int:
             return 7
 
     now = detectstore._kernels()
+    monkeypatch.setattr(native_sources, "text_in", lambda library: "")
     monkeypatch.setattr(native._STATE, "status", native.Status(None, "a test"))
     assert detectstore._kernels() == "NumPy"
     monkeypatch.setattr(native._STATE, "status", native.Status(Library(), "a test"))  # type: ignore[arg-type]
     assert detectstore._kernels() not in ("NumPy", now)
+
+
+def test_the_key_has_the_hashes_that_are_in_the_library(
+    filled: StoredDetector, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Not those of the files on the disk: a different build can change them after the load."""
+
+    class Library:
+        def __init__(self, text: str, file: Path) -> None:
+            def sources(address: int, size: int) -> int:
+                ctypes.memmove(address, text.encode(), len(text))
+                return len(text)
+
+            self.flopshot_native_sources = sources
+            self._name = str(file)
+
+        def flopshot_native_avx2(self) -> int:
+            return 1
+
+    def use(library: Library) -> None:
+        monkeypatch.setattr(native._STATE, "status", native.Status(library, "a test"))  # type: ignore[arg-type]
+
+    file = tmp_path / "library"
+    file.write_bytes(b"1")
+    keys = []
+    for text in ("old-numpy", "new-numpy", "old-other", ""):  # empty: the hash of the file
+        use(Library(text, file))
+        keys.append(_key(filled))
+    file.write_bytes(b"2")
+    use(Library("", file))
+    keys.append(_key(filled))
+    assert len(set(keys)) == 5
+    use(Library("old-numpy", file))
+    assert _key(filled) == keys[0]
 
 
 # --------------------------------------------------------------------------- the code
@@ -349,12 +394,19 @@ def test_the_search_for_the_imports() -> None:
     assert found("from flopshot.analysis import analyse_record") == {"flopshot.analysis"}
     hidden = "if TYPE_CHECKING:\n    from flopshot.analysis import fit\nelse:\n    "
     assert found(hidden + "from flopshot.analysis import spin") == {"flopshot.analysis.spin"}
+    known = "import cv2, numpy.linalg as l, os.path\nfrom concurrent import futures\nimport numpy"
+    assert found(known) == set()
     for text in (
         "import flopshot.analysis.fit",
         "import importlib",
         "from importlib import resources",
         "__import__('flopshot.analysis.fit')",
         "def f():\n    exec('x')",
+        "import scipy",
+        "def f():\n    import scipy.linalg",
+        "def f():\n    import numpy, scipy.linalg as linalg",
+        "def f():\n    from scipy import linalg",
+        "class C:\n    def f(self):\n        from torch.nn import Module",
     ):
         with pytest.raises(detectstore.NoKey):
             found(text)
@@ -442,14 +494,47 @@ def test_an_array_that_is_changed_in_its_place_is_in_the_key(filled: StoredDetec
     assert not _is_calculated(filled)
 
 
-def test_a_change_during_the_calculation_is_not_stored(tmp_path: Path) -> None:
+def test_a_function_that_is_changed_in_its_place_is_in_the_key(filled: StoredDetector) -> None:
+    """The same function object with other instructions or other default values."""
+    first = _key(filled)
+    for function in (
+        classic.fit_circle,
+        geometry.undistort,
+        ClassicDetector._result,
+        Circle.__init__,  # made by ``dataclass``
+        CameraModel.__init__,
+    ):
+        code = function.__code__
+        for name, value in (
+            ("__code__", code.replace(co_consts=(*code.co_consts, -0.5))),
+            ("__defaults__", (-0.5,)),
+            ("__kwdefaults__", {"more": -0.5}),
+        ):
+            old = getattr(function, name)
+            setattr(function, name, value)
+            try:
+                keys = {first, _key(filled)}
+                if type(value) is dict:
+                    value["more"] = 0.5
+                    keys.add(_key(filled))
+            finally:
+                setattr(function, name, old)
+            assert len(keys) == (3 if type(value) is dict else 2), (function, name)
+            assert _key(filled) == first
+
+
+@pytest.mark.parametrize("what", ["a constant", "a default value"])
+def test_a_change_during_the_calculation_is_not_stored(tmp_path: Path, what: str) -> None:
     detector = StoredDetector(tmp_path)
     with pytest.MonkeyPatch.context() as patch:
         real = StoredDetector._place
 
         def place(self: StoredDetector, *args: Any) -> Any:
             found = real(self, *args)
-            patch.setattr(classic, "SATURATED_CORE_LEVEL", 1)
+            if what == "a constant":
+                patch.setattr(classic, "SATURATED_CORE_LEVEL", 1)
+            else:
+                patch.setattr(classic.circle_only, "__kwdefaults__", {"other": 1})
             return found
 
         patch.setattr(StoredDetector, "_place", place)

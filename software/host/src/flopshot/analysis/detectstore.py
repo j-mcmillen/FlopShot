@@ -18,13 +18,14 @@ change the result, and a value that this module does not know gives a calculatio
   modules of the app that it imports, found in their source text, and the data files in the folder
   of the detector. An edit that is not committed also changes the key;
 - the code as it is in this process (``_LoadedCode``): the values of the module constants and the
-  instructions of the functions and of the methods of these modules. Thus a constant or a function
-  that a script or a test changes at run time gives a different key, and so does a file that was
-  changed after the import;
+  instructions and the default values of the functions and of the methods of these modules. Thus a
+  constant or a function that a script or a test changes at run time gives a different key, and so
+  does a file that was changed after the import;
 - the environment: Python, NumPy, OpenCV, the system, the processor (its features, and the code that
   OpenBLAS selects for it), the number of the threads of BLAS and of OpenCV, and the compiled
-  kernels (``flopshot.native``) or NumPy. The kernels give the same bits as NumPy, but the store
-  must not hide a fault of them: a run with them does not use the results of a run without them.
+  kernels (``flopshot.native``: the hashes of the sources that are in the loaded library) or NumPy.
+  The kernels give the same bits as NumPy, but the store must not hide a fault of them: a run with
+  them does not use the results of a run without them.
 
 A change of ``associate.py``, ``fit.py``, ``settings.py`` and of the other later steps does not
 change the key: the detector does not import them (``NOT_RUN`` has the one exception, with its
@@ -33,7 +34,9 @@ reason). ``analysis/types.py`` and ``analysis/calibration.py`` are in the key as
 **What the key does not see:** a function of NumPy, OpenCV or the Python library that a script
 replaces (``cv2.GaussianBlur = ...``), code of the app that runs only during the import of the
 packages above the detector (``flopshot/__init__.py``, ``flopshot/analysis/__init__.py``) and that
-changes such a function, and a setting of NumPy or OpenCV that is not in the list above.
+changes such a function, and a setting of NumPy or OpenCV that is not in the list above. After the
+first use of the store, an object of ``StoredDetector`` also does not see a new value inside an
+object of the modules that stays: ``_LoadedCode`` tells which.
 
 **A hit gives the same bits** as the calculation, also the sign of a zero and the bits of a NaN,
 and new objects for each call. ``FrameDetections`` has no time field. But the times of an analysis
@@ -72,6 +75,7 @@ import hashlib
 import importlib
 import json
 import logging
+import operator
 import os
 import platform
 import re
@@ -200,7 +204,8 @@ def _statements(node: ast.AST, module: str) -> Iterator[ast.AST]:
 
 def _imports(source: str, name: str, is_package: bool) -> set[str]:
     """The modules of the app that the source imports, also inside a function. ``NoKey``: the source
-    can load a module that this search does not see."""
+    imports a package whose version is not in the key, or it can load a module that this search does
+    not see."""
     found: set[str] = set()
     for node in _statements(ast.parse(source), name):
         if isinstance(node, ast.Import):
@@ -210,6 +215,8 @@ def _imports(source: str, name: str, is_package: bool) -> set[str]:
                     raise NoKey(f"{name}, line {node.lineno}: import {alias.name}")
                 if top == "flopshot":
                     found.add(alias.name)
+                elif not _is_library(top):
+                    raise NoKey(f"{name}, line {node.lineno}: the package {top}")
         elif isinstance(node, ast.ImportFrom):
             base = node.module or ""
             if node.level:
@@ -219,6 +226,8 @@ def _imports(source: str, name: str, is_package: bool) -> set[str]:
             if base.partition(".")[0] == "importlib":
                 raise NoKey(f"{name}, line {node.lineno}: import from {base}")
             if base.partition(".")[0] != "flopshot":
+                if not _is_library(base):
+                    raise NoKey(f"{name}, line {node.lineno}: the package {base}")
                 continue
             for alias in node.names:
                 full = f"{base}.{alias.name}"
@@ -299,6 +308,8 @@ class _Feed:
     def __init__(self, modules: frozenset[str]) -> None:
         self.modules = modules
         self.h = hashlib.sha256()
+        #: The functions whose contents are in the hash (``_LoadedCode.is_current``).
+        self.functions: list[types.FunctionType] = []
 
     def text(self, kind: str, text: str) -> None:
         data = text.encode("utf-8", "surrogatepass")
@@ -389,6 +400,7 @@ class _Feed:
                 self.value(const)
 
     def function(self, f: types.FunctionType) -> None:
+        self.functions.append(f)
         self.text("function", _name_of(f))
         self.code(f.__code__)
         self.value(f.__defaults__)
@@ -454,6 +466,15 @@ class _Feed:
         else:
             self.value(v)
 
+    def made_by_dataclass(self, f: types.FunctionType) -> None:
+        self.functions.append(f)
+        self.code(f.__code__)
+        for v in (*(f.__defaults__ or ()), *(f.__kwdefaults__ or {}).values()):
+            if v is getattr(dataclasses, "_HAS_DEFAULT_FACTORY", self):
+                self.text("field", "a factory")  # ``type`` adds it
+            else:
+                self.member(v, "")
+
     def type(self, t: type) -> None:
         self.text("class", _name_of(t))
         for base in t.__mro__[1:]:
@@ -480,7 +501,7 @@ class _Feed:
                 and isinstance(v, types.FunctionType)
                 and v.__code__.co_filename == "<string>"
             ):
-                self.code(v.__code__)  # made by ``dataclass``: its cells are the defaults
+                self.made_by_dataclass(v)
             else:
                 self.member(v, t.__module__)
 
@@ -507,8 +528,12 @@ def _globals_are_of(f: types.FunctionType, module: str) -> bool:
 
 class _LoadedCode:
     """The state of the code of the detector in this process: ``digest``. ``is_current`` tells if a
-    module value, a class member or an array of the modules changed after that. It is fast, and it
-    runs before each use of the store."""
+    module value, a class member, an array of the modules, or the instructions or the default values
+    of a function changed after that. It is fast, and it runs before each use of the store.
+
+    It does not see a new value inside an object that stays, for example a field of a constant
+    dataclass (``object.__setattr__``) or an element of a list in a tuple: a new object of
+    ``StoredDetector`` sees it."""
 
     def __init__(self) -> None:
         sources = _read_sources()
@@ -547,10 +572,23 @@ class _LoadedCode:
         self._ids = [self._read(place) for place in self._places]
         # The objects stay alive: a new object cannot get the identity of an old one.
         self._objects = [list(place.values()) for place in self._places]
+        self._functions = feed.functions
+        self._parts = self._read_functions()
 
     @staticmethod
     def _read(place: Any) -> list[int]:
         return list(map(id, place.values()))
+
+    def _read_functions(self) -> list[Any]:
+        """The parts of the functions that a program can replace. A dictionary of default values
+        can also change in its place."""
+        parts: list[Any] = []
+        for f in self._functions:
+            named = f.__kwdefaults__
+            parts += (f.__code__, f.__defaults__, named)
+            if named:
+                parts += named.values()
+        return parts
 
     def _digest(self, value: Any) -> bytes:
         feed = _Feed(self.modules)
@@ -559,9 +597,16 @@ class _LoadedCode:
 
     def is_current(self) -> bool:
         try:
-            return all(
-                self._read(place) == ids for place, ids in zip(self._places, self._ids, strict=True)
-            ) and all(self._digest(value) == old for value, old in self._changeable)
+            parts = self._read_functions()
+            return (
+                all(
+                    self._read(place) == ids
+                    for place, ids in zip(self._places, self._ids, strict=True)
+                )
+                and len(parts) == len(self._parts)
+                and all(map(operator.is_, parts, self._parts))
+                and all(self._digest(value) == old for value, old in self._changeable)
+            )
         except (NoKey, RuntimeError):  # RuntimeError: a different thread adds a name now
             return False
 
@@ -609,13 +654,13 @@ def _threads() -> str:
 
 @functools.lru_cache(maxsize=4)
 def _library(library: Any) -> str:
-    """The compiled kernels: the hash of their sources (``native.load`` compares it with the
-    library), else the hash of the library file (an installed wheel), and the code for the
-    processor."""
-    sources = native_sources.sources_hash()
-    if sources is None:
-        sources = hashlib.sha256(Path(library._name).read_bytes()).hexdigest()
-    return f"compiled {sources} AVX2 {library.flopshot_native_avx2()}"
+    """The compiled kernels: the hashes of the sources that are in the library, and the code for the
+    processor. Not the files of the checkout: they can change after the load of the library. A
+    library without the hashes: the hash of its file."""
+    built_from = native_sources.text_in(library)
+    if not built_from:
+        built_from = hashlib.sha256(Path(library._name).read_bytes()).hexdigest()
+    return f"compiled {built_from} AVX2 {library.flopshot_native_avx2()}"
 
 
 def _kernels() -> str:

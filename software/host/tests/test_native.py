@@ -595,6 +595,10 @@ def test_the_library_does_not_hide_a_change_of_the_numpy_code(
         (shading_py, b"\n_LIMB_SQ_MIN = 1e-12", b"\n_LIMB_SQ_MIN = 2e-12"),
         (shading_py, b"\ndef shade_samples(", b"\ndef shade_samples_of("),
         (geometry_py, b"g = 2.0 * k1", b"g = 3.0 * k1"),
+        # A decorator, and a second definition: the text of the first one does not change.
+        (shading_py, b"\ndef shade_samples(", b"\n@decorated\ndef shade_samples("),
+        (shading_py, original, original + b"\n\n_LIMB_SQ_MIN = 2e-12\n"),
+        (shading_py, original, original + b"\n\nif FAST:\n    from fast import _shade_pixels\n"),
     ):
         data = file.read_bytes()
         _change(file, old, new)
@@ -640,8 +644,7 @@ def test_the_hash_has_all_the_numpy_code_of_the_kernels() -> None:
         for name in names:
             node = top[name]
             want = "\n".join(lines[node.lineno - 1 : node.end_lineno])
-            assert native_sources.statement(text, name) == want
-            assert not getattr(node, "decorator_list", [])
+            assert native_sources.statement(text, name) == want  # one definition, no decorator
             used = {n.id for n in ast.walk(node) if isinstance(n, ast.Name)} - set(dir(builtins))
             assert used & set(top) <= {*names, *NOT_OF_THE_REFERENCE}
 
@@ -654,6 +657,37 @@ def test_the_text_of_a_statement() -> None:
     assert native_sources.statement(text, "f").endswith("# in f\n    return b")
     assert native_sources.statement(text, "f2") == "def f2(): ..."
     assert native_sources.statement(text, "g") == ""
+
+
+def test_the_text_has_the_decorators_and_each_definition() -> None:
+    """Without them the library hides a change of the NumPy code."""
+    decorated = "@cache\n@other(\n    1,\n)\ndef f(a):\n    N = g = 1\n    return a"
+    text = f"N = 1\n\n\n{decorated}\n\n\nother_N = f(2)\nM = N == 1\nf.M = 1\n"
+    assert native_sources.statement(text, "f") == decorated
+    assert native_sources.statement(text, "N") == "N = 1"
+    for more in (
+        "N = 2",
+        "N: int = 2",
+        "N += 1",
+        "N //= 2",
+        "M, N = 1, 2",
+        "(N, M) = 1, 2",
+        "M = N = 2",
+        "M = 1; N = 2",
+        "if M:\n    N = 2",
+        "if M: N = 2",
+        "try:\n    from a import N\nexcept ImportError:\n    pass",
+        "from a import (\n    N,\n)",
+        "def N():\n    return 2",
+        "class N:\n    pass",
+        "async def N(): ...",
+        "if M:\n\n    @cache\n    def N():\n        return 2",
+    ):
+        for whole, want in (
+            (f"{text}\n\n# more\n{more}\n", f"N = 1\n{more}"),
+            (f"{more}\n\n{text}", f"{more}\nN = 1"),
+        ):
+            assert native_sources.statement(whole, "N") == want
 
 
 # ------------------------------------------------------------------------------ the store
