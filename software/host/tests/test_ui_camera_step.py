@@ -1094,7 +1094,9 @@ def test_the_real_light_shows_a_dark_picture(tmp_path: Path, zone: bool) -> None
                 image_sizes=dict.fromkeys("ab", (1280, 800)),
             )
             rig.proxy.command(cmd.SetTeeWatch(True, config))
-            rig.wait(lambda: rig.proxy.tee_event.config.zones, what="the zones")
+            rig.wait(  # the config is None until the core reports it
+                lambda: bool(getattr(rig.proxy.tee_event.config, "zones", None)), what="the zones"
+            )
         assert sim.stream_scenes is not None
         for item in sim.stream_scenes.values():
             item.watch = np.full((800, 1280), 8, np.uint8)
