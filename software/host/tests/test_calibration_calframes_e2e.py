@@ -351,7 +351,8 @@ def test_calibration_tee_watcher_and_shot_in_one_stream_session(
     for cam in done.record.cameras.values():
         clock = {None: {None}, 0: {"frame_clock"}, 180: {"frame_clock"}}[rotation]
         assert {f.frame_time_source for f in cam.frames} == clock
-        assert cam.stream.light_disagrees in (0, None)
+        # The last watch flash before the shot can be in the window: light without a flash.
+        assert cam.stream.delay_source == "light" and cam.stream.flash_without_light == 0
     rig.end()
     # One arm of the user for all of it (after the shot comes the usual new arm time).
     lines = [c for c in rig.arm_lines() if c != "ball present"]

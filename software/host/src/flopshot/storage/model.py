@@ -65,7 +65,7 @@ def _file_rotation(d: Mapping[str, Any]) -> int:
 
 def _turned(cameras: Mapping[str, CameraRecord | None]) -> bool:
     """True if a frame file needs a turn after the decode."""
-    return any(f.file_rotation for c in cameras.values() if c is not None for f in c.frames)
+    return any(f.turn for c in cameras.values() if c is not None for f in c.frames)
 
 
 SYNTHETIC_FIELD = "synthetic"
@@ -461,6 +461,11 @@ class FrameRecord:
             self.file_rotation = rotation_of(self.image)
 
     @property
+    def turn(self) -> int:
+        """The ``file_rotation`` for the file, also if ``image`` was set after the start."""
+        return rotation_of(self.image) or self.file_rotation
+
+    @property
     def lit(self) -> bool:
         """True if a flash of the shot is in the exposure of this frame."""
         return bool(self.ball_flashes or self.club_flashes or self.flash_us)
@@ -487,8 +492,8 @@ class FrameRecord:
             "frame_delay_ms": self.frame_delay_ms,
             "error": self.error,
         }
-        if self.file_rotation:
-            out["file_rotation"] = self.file_rotation
+        if self.turn:
+            out["file_rotation"] = self.turn
         if self.frame_time_utc is not None:
             out["frame_time_utc"] = self.frame_time_utc
             out["frame_time_source"] = self.frame_time_source
