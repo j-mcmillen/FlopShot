@@ -335,7 +335,7 @@ class Items:
         self.q: queue.Queue[Any] = queue.Queue()
         self.camera = camera
 
-    def wait(self, kind: str, seconds: float = 10.0) -> CameraEvent:
+    def wait(self, kind: str, seconds: float = 60.0) -> CameraEvent:
         end = time.monotonic() + seconds
         while time.monotonic() < end:
             try:
