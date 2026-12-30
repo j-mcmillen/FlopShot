@@ -363,9 +363,11 @@ def _closed(line: socket.socket) -> bool:
         return True
 
 
-def _command(session: Path, *args: str, **options: Any) -> subprocess.Popen[str]:
+def _command(
+    session: Path, *args: str, start: tuple[str, str] = ("-m", "flopshot.evaluate"), **options: Any
+) -> subprocess.Popen[str]:
     function = f"{targets.__file__}:number_then_wait"
-    command = [sys.executable, "-m", "flopshot.evaluate", str(session), "--function", function]
+    command = [sys.executable, *start, str(session), "--function", function]
     return subprocess.Popen(
         [*command, "--jobs", "2", "--no-stored-detections", *args],
         stdout=subprocess.PIPE,
@@ -397,25 +399,87 @@ def test_an_error_of_the_caller_stops_the_workers(
     assert _no_worker_left()
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="sends SIGINT to a process group")
+#: Windows: the command in a console of its own, where Ctrl+C is not switched off (a process gets
+#: that setting from its parent), and the program that presses Ctrl+C in the console of a process.
+_WITH_CTRL_C = (
+    "import ctypes, sys; ctypes.windll.kernel32.SetConsoleCtrlHandler(None, False); "
+    "from flopshot.evaluate import main; raise SystemExit(main(sys.argv[1:]))"
+)
+_PRESS_CTRL_C = (
+    "import ctypes, sys; k = ctypes.windll.kernel32; k.FreeConsole(); "
+    "good = k.AttachConsole(int(sys.argv[1])) and k.SetConsoleCtrlHandler(None, True) "
+    "and k.GenerateConsoleCtrlEvent(0, 0); raise SystemExit(0 if good else 1)"
+)
+
+
+def _command_with_ctrl_c(session: Path, *args: str) -> subprocess.Popen[str]:
+    if sys.platform != "win32":
+        return _command(session, *args, start_new_session=True)
+    window = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=0)
+    return _command(
+        session,
+        *args,
+        start=("-c", _WITH_CTRL_C),
+        creationflags=subprocess.CREATE_NEW_CONSOLE,
+        startupinfo=window,
+    )
+
+
+def _press_ctrl_c(command: subprocess.Popen[str]) -> None:
+    if sys.platform != "win32":
+        os.killpg(command.pid, signal.SIGINT)
+        return
+    press = [sys.executable, "-c", _PRESS_CTRL_C, str(command.pid)]
+    subprocess.run(press, check=True, timeout=LIMIT_S)
+
+
 def test_ctrl_c_of_the_command_keeps_the_finished_records(
     session: Path, tmp_path: Path, lines: socket.socket
 ) -> None:
     out = tmp_path / "out.jsonl"
     out.write_text("old\n", encoding="utf-8")
-    command = _command(session, "--out", str(out), start_new_session=True)
+    command = _command_with_ctrl_c(session, "--out", str(out))
     try:
         workers = [lines.accept()[0] for _ in range(2)]  # the first record is complete
-        os.killpg(command.pid, signal.SIGINT)
+        _press_ctrl_c(command)
         stdout, stderr = command.communicate(timeout=LIMIT_S)
     finally:
         command.kill()
-    assert (command.returncode, stdout) == (130, "")
     part = tmp_path / "out.jsonl.partial"
     assert stderr == f"flopshot-evaluate: stopped by Ctrl+C. 1 records are complete: {part}\n"
+    assert (command.returncode, stdout) == (130, "")
     assert all(_closed(line) for line in workers)
     assert out.read_text(encoding="utf-8") == "old\n"
     assert [json.loads(line)["value"] for line in part.read_text("utf-8").splitlines()] == [1]
+
+
+@pytest.mark.parametrize("place", ["wait", "recv"])
+def test_a_wait_that_ctrl_c_interrupts_is_not_a_fault(
+    records: list[Path], monkeypatch: pytest.MonkeyPatch, place: str
+) -> None:
+    """On Windows, Ctrl+C ends a wait of the main thread with an ``InterruptedError``. Without
+    Ctrl+C the evaluation continues."""
+    wait, messages = module.wait, 0
+
+    def interrupted(*args: Any, **kwargs: Any) -> Any:
+        nonlocal messages
+        ready = wait(*args, **kwargs)
+        messages += bool(ready)
+        if ready and messages == 2 and place == "wait":  # 1: the start of the worker
+            raise InterruptedError(4, "Interrupted function call")
+        if ready and messages == 3 - (place == "recv"):
+            signal.raise_signal(signal.SIGINT)
+            if place == "wait":
+                raise InterruptedError(4, "Interrupted function call")
+            ready[0].recv()  # the result of the first record is lost, as in such a ``recv``
+            ready[0].close()
+        return ready
+
+    monkeypatch.setattr(module, "wait", interrupted)
+    finished: list[int] = []
+    with pytest.raises(KeyboardInterrupt):
+        _run(records, targets.second_fails, jobs=1, done=lambda i, _r: finished.append(i))
+    assert finished == [] and _no_worker_left()
 
 
 def test_no_worker_stays_when_the_main_process_is_killed(
