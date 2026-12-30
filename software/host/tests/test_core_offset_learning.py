@@ -13,7 +13,7 @@ from test_core_controls import jsonl
 
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
-from flopshot.core.analysis import summary_of
+from flopshot.core.analysis import LiveSummary, LiveWrite, summary_of, task_name
 from flopshot.core.offset_learning import (
     NOT_CURVE_TEXT,
     OFF_TEXT,
@@ -22,6 +22,7 @@ from flopshot.core.offset_learning import (
 )
 from flopshot.link.client import LinkError
 from flopshot.sim import settings as cfg
+from flopshot.storage.writer import WriteResult
 
 
 def make_rig(tmp_path: Path, *, proto: int = 10, **settings: Any) -> Rig:
@@ -212,6 +213,33 @@ def test_with_the_analysis_a_shot_waits_for_its_launch_time_and_counts_once(tmp_
     offset.on_analysis(3, 3_012_000.0)
     offset.on_analysis(99, 1.0)  # a record that the learning does not know
     assert offset.learning.shots == 3 and offset.learning.median_mm == 120
+    rig.core.analysis = None
+
+
+@pytest.mark.parametrize(("launch_us", "ok", "median"), [(1_012_000.0, True, 120), (None, True, 90),
+                                                      (1_012_000.0, False, 90)])  # fmt: skip
+def test_the_result_of_the_writer_gives_the_launch_time(
+    tmp_path: Path, launch_us: float | None, ok: bool, median: int
+) -> None:
+    rig = make_rig(tmp_path)
+    rig.core.analysis = object()  # type: ignore[assignment]
+    shot(rig, 1)
+    summary = LiveSummary("ok", {}, None, 1, None, launch_us=launch_us)
+    value = LiveWrite(1, tmp_path, 1, tmp_path / "analysis.json", summary)
+    error = None if ok else "the disk is full"
+    rig.core._on_analysis_written(
+        WriteResult("task", None, ok, None, error, 0.0, name=task_name(1), value=value)
+    )
+    assert rig.core.offset.learning.median_mm == median
+    rig.core.analysis = None
+
+
+def test_a_record_that_was_not_written_uses_the_microphone(tmp_path: Path) -> None:
+    rig = make_rig(tmp_path)
+    rig.core.analysis = object()  # type: ignore[assignment]
+    shot(rig, 1)
+    rig.core._on_written(WriteResult("shot", 1, False, None, "the disk is full", 0.0))
+    assert rig.core.offset.learning.median_mm == 90
     rig.core.analysis = None
 
 
