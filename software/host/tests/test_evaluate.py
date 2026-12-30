@@ -6,6 +6,8 @@ detections of the user: they give ``stored_detections=False`` or a store of thei
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import multiprocessing
 import os
@@ -15,9 +17,10 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 import types
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -191,6 +194,113 @@ def test_find_records(session: Path, tmp_path: Path) -> None:
     assert find_records([tmp_path], {2}) == [deep / "0002_shot"]
 
 
+# ---------------------------------------------------------------- the start of the workers
+
+
+@pytest.fixture
+def bad_starts(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[[str], None]:
+    """The workers with these numbers end at their start."""
+
+    def use(numbers: str) -> None:
+        folder = tmp_path / "starts"
+        folder.mkdir()
+        monkeypatch.setenv(targets.FOLDER, str(folder))
+        monkeypatch.setenv(targets.BAD_STARTS, numbers)
+        monkeypatch.setattr(module, "_worker", targets.ends_at_its_start)
+
+    return use
+
+
+def test_a_worker_that_ends_at_its_start_is_replaced(
+    records: list[Path], bad_starts: Callable[[str], None]
+) -> None:
+    # 1 and 2 are lost, 3 ends in the second record, 4 and 5 are lost: never 3 one after the other.
+    bad_starts("1,2,4,5")
+    run = _run(records, targets.second_ends_the_process, jobs=1)
+    assert [r.value for r in run.results] == [1, None, 3] and len(run.errors) == 1
+    assert _no_worker_left()
+
+
+def test_too_many_workers_that_end_at_their_start_keep_the_results(
+    session: Path,
+    records: list[Path],
+    tmp_path: Path,
+    bad_starts: Callable[[str], None],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    bad_starts("2,3,4")
+    out = tmp_path / "out.jsonl"
+    out.write_text("old\n", encoding="utf-8")
+    args = [str(session), "--jobs", "1", "--no-stored-detections", "--out", str(out)]
+    args += ["--function", f"{targets.__file__}:second_ends_the_process"]
+    assert main(args) == 3
+    text = capsys.readouterr()
+    part = tmp_path / "out.jsonl.partial"
+    assert text.out == "" and f"2 records are complete: {part}" in text.err
+    assert "3 worker processes one after the other ended at their start (exit code 9)" in text.err
+    assert "__main__" not in text.err  # a worker started: this is not the reason
+    lines = [json.loads(line) for line in part.read_text("utf-8").splitlines()]
+    assert [line["value"] for line in lines] == [1, None]
+    assert out.read_text("utf-8") == "old\n"
+    # The function of Python.
+    shutil.rmtree(tmp_path / "starts")
+    bad_starts("2,3,4")
+    with pytest.raises(EvaluationError, match="ended at their start") as error:
+        _run(records, targets.second_ends_the_process, jobs=1)
+    assert [r.value for r in error.value.finished] == [1, None] and _no_worker_left()
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_ctrl_c_while_a_worker_starts_is_not_an_error_of_the_start(
+    records: list[Path],
+    bad_starts: Callable[[str], None],
+    monkeypatch: pytest.MonkeyPatch,
+    late: bool,
+) -> None:
+    """As on Windows: Ctrl+C ends the workers that start. ``late``: before the main process gets
+    it."""
+    bad_starts("1,2,3")
+    start, count = module._start_worker, 0
+
+    def pressed(options: Any) -> Any:
+        nonlocal count
+        count += 1
+        worker = start(options)
+        if count == module.STARTS_MAX:
+            worker.process.join(LIMIT_S)
+            if late:
+                threading.Timer(0.1, signal.raise_signal, [signal.SIGINT]).start()
+            else:
+                signal.raise_signal(signal.SIGINT)
+        return worker
+
+    monkeypatch.setattr(module, "_start_worker", pressed)
+    monkeypatch.setattr(module, "_LATE_CTRL_C_S", 5.0)
+    with pytest.raises(KeyboardInterrupt):
+        _run(records, targets.second_fails, jobs=1)
+    assert count == module.STARTS_MAX and _no_worker_left()
+
+
+def test_a_start_that_the_system_refuses_is_tried_again(
+    records: list[Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    start, count = module._start_worker, 0
+
+    def refused(options: Any) -> Any:
+        nonlocal count
+        count += 1
+        if count < module.STARTS_MAX:
+            raise BrokenPipeError("the new process ended")
+        return start(options)
+
+    monkeypatch.setattr(module, "_start_worker", refused)
+    assert [r.value for r in _run(records, targets.second_fails, jobs=1).results] == [1, None, 3]
+    count = -100
+    with pytest.raises(EvaluationError, match="BrokenPipeError: the new process ended"):
+        _run(records, targets.second_fails, jobs=1)
+    assert count == -100 + module.STARTS_MAX
+
+
 # ---------------------------------------------------------------- the stored detections
 
 
@@ -352,6 +462,129 @@ def test_the_command_writes_one_line_for_each_record(
     assert main([*args, "--records", "1"]) == 0
     text = capsys.readouterr()
     assert json.loads(text.out)["value"]["n"] == 10 and "1 shots in" in text.err
+
+
+def _args(session: Path, function: str, *more: str) -> list[str]:
+    name = f"{targets.__file__}:{function}"
+    return [str(session), "--no-stored-detections", "--jobs", "2", "--function", name, *more]
+
+
+def test_a_value_that_json_cannot_show_loses_only_its_record(session: Path, tmp_path: Path) -> None:
+    out = tmp_path / "out.jsonl"
+    assert main(_args(session, "odd_values", "--out", str(out))) == 1
+    first, second, third = (json.loads(line) for line in out.read_bytes().splitlines())
+    assert first["value"] is None and "not plain data" in first["error"]
+    assert (second["value"], third["value"]) == ("\udc80", [3])
+
+
+def test_the_standard_output_has_only_the_results_in_utf_8(session: Path) -> None:
+    done = subprocess.run(
+        [sys.executable, "-m", "flopshot.evaluate", *_args(session, "writes_to_the_output")],
+        capture_output=True,
+        env={**os.environ, "PYTHONIOENCODING": "cp1252"},  # as a file or a pipe on Windows
+        timeout=LIMIT_S,
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.count(b"\n") == SHOTS and b"\r" not in done.stdout
+    lines = [json.loads(line) for line in done.stdout.decode("utf-8").splitlines()]
+    assert [(line["record"], line["value"]) for line in lines] == [
+        (n + 1, "\u00e9 \u6f22 \udc80") for n in range(SHOTS)
+    ]
+    for text in (b"from print ", b"from the descriptor", b"from a program"):
+        assert done.stderr.count(text) == SHOTS
+
+
+def test_the_output_of_an_object_without_bytes() -> None:
+    with contextlib.redirect_stdout(io.StringIO()) as text:
+        module._write_to_standard_output("\u6f22\n")
+    assert text.getvalue() == "\u6f22\n"
+
+
+def test_the_place_of_the_results_is_examined_first(
+    session: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def never(*_args: Any, **_options: Any) -> Any:
+        raise AssertionError("the evaluation starts")
+
+    monkeypatch.setattr(module, "evaluate", never)
+    file = tmp_path / "file"
+    file.write_text("old\n", encoding="utf-8")
+    before = _files(tmp_path)
+    outs = [tmp_path, file / "out.jsonl", file / "new" / "out.jsonl", tmp_path / ("x" * 300)]
+    for out in outs:
+        assert main([str(session), "--out", str(out)]) == 3
+        assert "--out cannot be written: " in capsys.readouterr().err
+
+    def refused(*_args: Any, **_options: Any) -> None:
+        raise PermissionError(13, "a different program uses the file")
+
+    monkeypatch.setattr(module, "rename_with_retry", refused)  # as on Windows
+    assert main([str(session), "--out", str(file)]) == 3
+    monkeypatch.undo()
+    assert _files(tmp_path) == before and file.read_text("utf-8") == "old\n"
+    for out in (file, tmp_path / "a" / "b" / "out.jsonl"):  # these are good, and nothing stays
+        module._examine_out(out)
+    assert _files(tmp_path) == before
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows does not replace such a file")
+def test_a_file_that_a_program_uses_is_refused_on_windows(tmp_path: Path) -> None:
+    file = tmp_path / "out.jsonl"
+    file.write_text("old\n", encoding="utf-8")
+    module._examine_out(file)
+    with file.open("rb"), pytest.raises(PermissionError):
+        module._examine_out(file)
+    file.chmod(0o444)
+    with pytest.raises(PermissionError):
+        module._examine_out(file)
+    file.chmod(0o666)
+    assert file.read_text("utf-8") == "old\n" and list(tmp_path.iterdir()) == [file]
+
+
+def test_the_results_are_not_lost_when_the_file_cannot_be_written_at_the_end(
+    session: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv(targets.FOLDER, str(tmp_path))
+    out, near = tmp_path / "out.jsonl", tmp_path / "out.jsonl.1"
+    near.write_text("of a person\n", encoding="utf-8")
+    assert main(_args(session, "out_is_a_folder", "--out", str(out))) == 3
+    text = capsys.readouterr()
+    near = tmp_path / "out.jsonl.2"
+    assert text.out == "" and "3 shots in" in text.err
+    assert "--out cannot be written" in text.err and f"in this place: {near}" in text.err
+    assert [json.loads(x)["value"] for x in near.read_text("utf-8").splitlines()] == [1, 2, 3]
+    # The folder is not there any more: the standard output.
+    out = tmp_path / "new" / "out.jsonl"
+    assert main(_args(session, "out_has_no_folder", "--out", str(out))) == 3
+    text = capsys.readouterr()
+    assert [json.loads(line)["value"] for line in text.out.splitlines()] == [1, 2, 3]
+    assert "in this place: the standard output" in text.err
+
+
+def test_an_error_that_nobody_expects_keeps_the_finished_records(
+    session: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    take, count = module._take, 0
+
+    def fails(*args: Any) -> None:
+        nonlocal count
+        count += 1
+        if count == 3:
+            raise MemoryError
+        take(*args)
+
+    monkeypatch.setattr(module, "_take", fails)
+    out = tmp_path / "out.jsonl"
+    with pytest.raises(MemoryError):
+        main(_args(session, "second_fails", "--out", str(out)))
+    assert len((tmp_path / "out.jsonl.partial").read_text("utf-8").splitlines()) == 2
+    assert not out.exists() and _no_worker_left()
 
 
 def test_the_command_refuses(

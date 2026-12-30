@@ -17,6 +17,7 @@ Rules for the worker processes (as ``flopshot.synth.parallel``):
 - A worker ignores Ctrl+C: the main process gets it and stops the workers. The main process
   reads it only between two steps of the loop (``HoldCtrlC``): a ``KeyboardInterrupt`` in the code
   of ``concurrent.futures`` can leave a lock closed, and the process then never ends.
+- A worker ends when the main process ends, also when that was killed (``end_with_parent``).
 - A worker has one thread for BLAS, one for OpenCV and one for the detector, and a low priority
   (``flopshot.workerprocess``, issue #582): the workers are the threads. The session function
   gives ``worker_detector()`` to the analysis.
@@ -28,7 +29,8 @@ the usual priority and the usual threads of OpenCV and of the detector:
   analysis: a matrix product of more than one thread can have other last bits, and a few results
   then have other last digits. The threads of OpenCV and of the detector change no result.
 - The time of an analysis stays the time of one analysis with the full computer. The time of an
-  analysis in a worker is a time under load.
+  analysis in a worker is a time under load: other programs can make it several times longer,
+  because a worker has a low priority. Compare such times only if the computer did no other work.
 
 Ctrl+C stops the session function in the main process at once. Only the record of a finished
 session (the index, then the tables) holds Ctrl+C back until its end. Thus a session that is in
@@ -58,7 +60,12 @@ from typing import Any
 from flopshot.benchmark.runner import BenchmarkError
 from flopshot.blasthreads import one_blas_thread
 from flopshot.storage.fileio import rename_with_retry, write_text_durable
-from flopshot.workerprocess import HoldCtrlC, SequentialDetector, prepare_worker
+from flopshot.workerprocess import (
+    HoldCtrlC,
+    SequentialDetector,
+    end_with_parent,
+    prepare_worker,
+)
 
 #: The exit status after Ctrl+C (as ``flopshot-analyse``).
 EXIT_INTERRUPTED = 130
@@ -91,6 +98,7 @@ _DETECTOR: SequentialDetector | None = None
 
 def _init_worker() -> None:
     global _DETECTOR
+    end_with_parent()
     prepare_worker()
     _DETECTOR = SequentialDetector()
 

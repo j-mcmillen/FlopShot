@@ -34,10 +34,17 @@ Rules:
 - An error in one record is a result with the text of the error (``RecordResult.error``). This is
   also true for a worker that ends in a record (for example a fault of a compiled library): a new
   worker does the next records.
-- A worker that ends before its first record, or a function that cannot be loaded, stops the
-  evaluation with ``EvaluationError``: each new worker would do the same.
+- A worker that ends at its start is replaced. ``STARTS_MAX`` such ends one after the other, or a
+  function that cannot be loaded, stop the evaluation with ``EvaluationError``: each new worker
+  would do the same. ``EvaluationError.finished`` has the results of the complete records.
 - Ctrl+C, and each error of the caller, stops the workers at once. When the main process is
   killed, its workers end.
+- In a worker, the standard output of the function goes to the standard error output: ``print``,
+  and also compiled code and programs that the function starts. The standard output of the command
+  has only the results, in UTF-8.
+- The command does not lose results: it examines ``--out`` before the first record, and after an
+  error it writes the complete records to ``<out>.partial``. If a file cannot be written at the
+  end, the results go to another name near it, else to the standard output.
 - It writes nothing into the sessions and takes no session lock. It does not read the shot data of
   ``truth.json``: only the synthetic calibration reads the rig and the geometry from it, as for
   ``flopshot-analyse``.
@@ -56,6 +63,7 @@ import pickle
 import sys
 import time
 import traceback
+import uuid
 from collections import deque
 from collections.abc import Callable, Container, Iterable, Sequence
 from contextlib import suppress
@@ -66,7 +74,7 @@ from pathlib import Path
 from typing import Any
 
 from flopshot.storage import names
-from flopshot.storage.fileio import json_line
+from flopshot.storage.fileio import json_line, rename_with_retry
 from flopshot.storage.reader import list_records
 from flopshot.workerprocess import (
     HoldCtrlC,
@@ -85,6 +93,13 @@ WINDOWS_JOBS_MAX = 61
 _WAIT_S = 0.5
 #: The time for the end of a worker without work, then it is killed (seconds).
 _STOP_S = 5.0
+#: The evaluation stops when this number of workers end at their start one after the other.
+STARTS_MAX = 3
+#: On Windows, Ctrl+C can end a worker that starts before the main process gets it: the main process
+#: waits this time for it before it tells that the workers do not start (seconds).
+_LATE_CTRL_C_S = 0.5
+#: The largest time to try the rename of a file again (Windows: another program reads it).
+_RENAME_S = 2.0
 #: The command writes a line about the progress after this time (seconds).
 _PROGRESS_S = 15.0
 
@@ -99,7 +114,10 @@ Function = Callable[[Any, Any], Any]
 
 
 class EvaluationError(RuntimeError):
-    """The evaluation is not possible. The text tells why."""
+    """The evaluation is not possible. The text tells why. ``finished``: the results of the records
+    that were complete before the error, in the sequence of the records."""
+
+    finished: Sequence[RecordResult] = ()
 
 
 @dataclass(slots=True)
@@ -338,10 +356,26 @@ class _Work:
         return getattr(self._detector, "hits", 0), getattr(self._detector, "misses", 0)
 
 
+def _output_to_standard_error() -> None:
+    """The standard output of this process goes to the standard error output: the standard output of
+    the command has only the results. The file descriptor 1 is for compiled code and for the
+    programs that the function starts."""
+    with suppress(OSError, ValueError, AttributeError):
+        sys.stdout.flush()
+    try:
+        os.dup2(2, 1)
+    except OSError:  # there is no standard error output
+        with suppress(OSError):
+            nowhere = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(nowhere, 1)
+    sys.stdout = sys.stderr
+
+
 def _worker(pipe: Connection, options: _Options) -> None:
     """A worker process: one answer for each record folder, until the main process closes the
     pipe."""
     end_with_parent()
+    _output_to_standard_error()
     try:
         prepare_worker(low_priority=options.low_priority)
         work = _Work(options)
@@ -421,7 +455,8 @@ def evaluate(
     module, a name for ``load_function``, or None (``usual_values``). ``jobs``: the number of
     workers (None: ``default_jobs()``), at most the number of records. ``calibration``: as the
     option of ``flopshot-analyse``. ``done``: gets the index and the result of each record when it
-    is complete, in the main process, in the sequence of the ends.
+    is complete, in the main process, in the sequence of the ends: after Ctrl+C or another error,
+    the caller has the results that ``done`` got.
 
     ``ValueError`` for a bad argument, ``EvaluationError`` when the workers cannot work."""
     from flopshot.analysis.cli import CALIBRATIONS
@@ -452,9 +487,50 @@ def evaluate(
         results.append(RecordResult(folder.parent.parent.name, parsed.number, folder))
     jobs = min(_limited(jobs) if jobs else default_jobs(), len(results))
     out = Evaluation(results, jobs)
-    with HoldCtrlC() as ctrl_c:
-        _run(out, options, done or (lambda _index, _result: None), ctrl_c)
+    finished: set[int] = set()
+
+    def complete(index: int, result: RecordResult) -> None:
+        finished.add(index)
+        if done is not None:
+            done(index, result)
+
+    try:
+        with HoldCtrlC() as ctrl_c:
+            _run(out, options, complete, ctrl_c)
+    except EvaluationError as exc:
+        exc.finished = [results[index] for index in sorted(finished)]
+        raise
     return out
+
+
+class _Starts:
+    """Counts the workers that end at their start one after the other."""
+
+    def __init__(self, ctrl_c: HoldCtrlC) -> None:
+        self._ctrl_c = ctrl_c
+        self._lost = 0
+        self._one_was_good = False
+
+    def good(self) -> None:
+        self._lost = 0
+        self._one_was_good = True
+
+    def lost(self, reason: str) -> None:
+        """``EvaluationError`` after ``STARTS_MAX`` calls, else the caller starts a new worker."""
+        self._lost += 1
+        if self._lost < STARTS_MAX:
+            return
+        self.look_for_ctrl_c()
+        text = f"{self._lost} worker processes one after the other ended at their start ({reason})"
+        if not self._one_was_good:
+            text += '. A script that calls evaluate() needs the block if __name__ == "__main__":'
+        raise EvaluationError(text)
+
+    def look_for_ctrl_c(self) -> None:
+        """Before an error of a start: the reason is possibly Ctrl+C."""
+        self._ctrl_c.check()
+        time.sleep(_LATE_CTRL_C_S)
+        self._ctrl_c.check()
 
 
 def _run(
@@ -468,12 +544,17 @@ def _run(
     todo = deque(range(len(results)))
     left = len(results)
     workers: list[_Worker] = []
+    starts = _Starts(ctrl_c)
     kill = True
     try:
         while left:
             ctrl_c.check()
             while len(workers) < min(out.jobs, left):
-                workers.append(_start_worker(options))
+                try:
+                    workers.append(_start_worker(options))
+                except OSError as exc:  # Windows: also when the new process ended already
+                    starts.lost(f"{type(exc).__name__}: {exc}")
+                    ctrl_c.check()
             ready = wait([w.pipe for w in workers], timeout=_WAIT_S)
             for w in list(workers):
                 message = None
@@ -489,10 +570,7 @@ def _run(
                     w.end(kill=False)
                     code = w.process.exitcode
                     if not w.started:
-                        raise EvaluationError(
-                            f"a worker process ended at its start (exit code {code}). A script "
-                            'that calls evaluate() needs the block if __name__ == "__main__":'
-                        )
+                        starts.lost(f"exit code {code}")
                     if task is None:
                         continue
                     message = _Answer(
@@ -500,8 +578,10 @@ def _run(
                     )
                 if isinstance(message, _Started):
                     if message.error is not None:
+                        starts.look_for_ctrl_c()
                         raise EvaluationError(f"a worker cannot start:\n{message.error.rstrip()}")
                     w.started = True
+                    starts.good()
                 else:
                     assert task is not None
                     _take(out, results[task], message)
@@ -538,14 +618,21 @@ def _take(out: Evaluation, result: RecordResult, answer: _Answer) -> None:
 
 
 def result_line(r: RecordResult) -> str:
-    """The JSON line of a result. A value that JSON cannot show is an error of the record."""
+    """The JSON line of a result. A value that JSON cannot show is an error of the record. UTF-8
+    can show each character of the line."""
     head = {"session": r.session, "record": r.record, "folder": str(r.folder)}
     if r.error is None:
         try:
-            return json_line({**head, "error": None, "value": r.value})
-        except (TypeError, ValueError) as exc:
+            return _of_utf8(json_line({**head, "error": None, "value": r.value}))
+        except Exception as exc:  # also RecursionError: a value that contains itself
             r.value, r.error = None, f"the value is not plain data: {exc}"
-    return json_line({**head, "error": r.error, "value": None})
+    return _of_utf8(json_line({**head, "error": r.error, "value": None}))
+
+
+def _of_utf8(line: str) -> str:
+    """Python texts can have half of a pair of UTF-16, for example in the name of a file. The form
+    ``\\udc80`` is also JSON."""
+    return line.encode("utf-8", "backslashreplace").decode("utf-8")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -605,16 +692,90 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
-def _write(out: Path | None, results: Iterable[RecordResult]) -> None:
-    text = "".join(result_line(r) + "\n" for r in results)
-    if out is None:
-        sys.stdout.write(text)
-        sys.stdout.flush()
-        return
+def _examine_out(out: Path) -> None:
+    """``OSError`` if the file of the results cannot be written: before the first record, not after
+    a long evaluation. An existing file does not change, and no new file or folder stays."""
+    if out.exists() and not out.is_file():
+        raise OSError(f"{out} is not a file")
+    folder, missing = out.parent, []
+    while not folder.exists() and folder != folder.parent:
+        missing.append(folder)
+        folder = folder.parent
+    made: list[Path] = []
+    try:
+        for folder in reversed(missing):
+            folder.mkdir()
+            made.append(folder)
+        probe = out.with_name(f"{out.name}.{uuid.uuid4().hex[:7]}")  # as long as ``.partial``
+        try:
+            with probe.open("xb") as file:
+                file.write(b"\n")
+        finally:
+            probe.unlink(missing_ok=True)
+        if out.exists():
+            # Windows refuses this while another program uses the file.
+            rename_with_retry(out, out, budget_s=_RENAME_S)
+            if sys.platform == "win32":  # and it does not replace a file that is read-only
+                out.open("r+b").close()
+    finally:
+        for folder in reversed(made):
+            with suppress(OSError):
+                folder.rmdir()
+
+
+def _write(out: Path, text: str) -> None:
     from flopshot.benchmark.sessionrun import write_text_atomic
 
     out.parent.mkdir(parents=True, exist_ok=True)
     write_text_atomic(out, text)
+
+
+def _write_to_standard_output(text: str) -> None:
+    """UTF-8 and one character for the end of a line, on each system: a Windows program writes other
+    characters into a file or a pipe."""
+    stream = sys.stdout
+    if stream is None:
+        raise OSError("there is no standard output")
+    stream.flush()
+    buffer = getattr(stream, "buffer", None)
+    if buffer is None:  # an object of the caller that takes only texts
+        stream.write(text)
+    else:
+        rest = memoryview(text.encode("utf-8"))
+        while rest:
+            rest = rest[buffer.write(rest) :]  # with ``python -u`` possibly not all in one call
+    stream.flush()
+
+
+def _keep(first: Path, out: Path, text: str) -> tuple[str, OSError | None]:
+    """Write ``text`` to ``first``, else to a new name near ``out``, else to the standard output.
+    Gives the place, and why it is not ``first``."""
+    near = (out.with_name(f"{out.name}.{number}") for number in range(1, 1000))
+    fault: OSError | None = None
+    for place in (first, next((name for name in near if not name.exists()), first)):
+        try:
+            _write(place, text)
+            return str(place), fault
+        except OSError as exc:
+            fault = fault or exc
+    _write_to_standard_output(text)
+    return "the standard output", fault
+
+
+def _lines(results: Iterable[RecordResult]) -> str:
+    return "".join(result_line(r) + "\n" for r in results)
+
+
+def _reason_and_status(exc: BaseException) -> tuple[str, int]:
+    if isinstance(exc, KeyboardInterrupt):
+        return "stopped by Ctrl+C", EXIT_INTERRUPTED
+    if isinstance(exc, EvaluationError):
+        return str(exc), EXIT_NOT_POSSIBLE
+    if isinstance(exc, OSError):
+        return f"a file cannot be read or written: {exc}", EXIT_NOT_POSSIBLE
+    if isinstance(exc, ValueError):
+        return str(exc), EXIT_BAD_ARGUMENT
+    return f"{type(exc).__name__}: {exc}", EXIT_NOT_POSSIBLE
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -624,15 +785,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"{PROG}: {text}", file=sys.stderr)
         return status
 
+    out: Path | None = args.out
     finished: dict[int, RecordResult] = {}
     try:
         records = find_records(args.folders, args.records)
         if not records:
             return fault("no shot record is selected", EXIT_NOT_POSSIBLE)
-        if args.out is not None:
-            place = args.out.resolve()
+        if out is not None:
+            out = Path(os.path.abspath(out))
+            place = out.resolve()
             if any(r.parent.parent.resolve() in place.parents for r in records):
                 return fault("--out is in a session: give another folder", EXIT_BAD_ARGUMENT)
+            try:
+                _examine_out(out)
+            except (OSError, ValueError) as exc:  # ValueError: a name that is not possible
+                return fault(f"--out cannot be written: {exc}", EXIT_NOT_POSSIBLE)
         next_line = time.monotonic() + _PROGRESS_S
 
         def done(index: int, result: RecordResult) -> None:
@@ -651,22 +818,31 @@ def main(argv: Sequence[str] | None = None) -> int:
             low_priority=not args.normal_priority,
             done=done,
         )
-        _write(args.out, run.results)
-    except KeyboardInterrupt:
-        # A file of a complete evaluation does not change.
-        part = None if args.out is None else args.out.with_name(args.out.name + ".partial")
-        if finished:
-            _write(part, [finished[i] for i in sorted(finished)])
-        where = f": {part}" if part is not None and finished else ""
-        return fault(
-            f"stopped by Ctrl+C. {len(finished)} records are complete{where}", EXIT_INTERRUPTED
-        )
-    except EvaluationError as exc:
-        return fault(exc, EXIT_NOT_POSSIBLE)
-    except ValueError as exc:
-        return fault(exc, EXIT_BAD_ARGUMENT)
-    except OSError as exc:
-        return fault(f"a file cannot be read or written: {exc}", EXIT_NOT_POSSIBLE)
+        text = _lines(run.results)
+        written, refused = ("", None) if out is None else _keep(out, out, text)
+    except BaseException as exc:
+        # A second Ctrl+C does not stop the write.
+        with HoldCtrlC():
+            reason, status = _reason_and_status(exc)
+            if finished or status == EXIT_INTERRUPTED:
+                reason += f". {len(finished)} records are complete"
+            if finished:
+                try:
+                    reason += _keep_finished(out, [finished[i] for i in sorted(finished)])
+                except OSError as lost:
+                    reason += f", but they cannot be written: {lost}"
+            fault(reason, status)
+        if isinstance(exc, KeyboardInterrupt | EvaluationError | OSError | ValueError):
+            return status
+        raise
+    if out is None:
+        # Not in the block above: after a part of the lines, it does not write them again.
+        try:
+            _write_to_standard_output(text)
+        except KeyboardInterrupt:
+            return fault("stopped by Ctrl+C in the output of the results", EXIT_INTERRUPTED)
+        except OSError as exc:
+            return fault(f"the standard output cannot be written: {exc}", EXIT_NOT_POSSIBLE)
     first = next(iter(run.errors), None)
     if first is not None:
         print(
@@ -674,8 +850,24 @@ def main(argv: Sequence[str] | None = None) -> int:
             f"{first.trace.rstrip() or first.error}",
             file=sys.stderr,
         )
-    print(run.text(), file=sys.stderr if args.out is None else sys.stdout)
+    in_file = out is not None and refused is None
+    print(run.text(), file=sys.stdout if in_file else sys.stderr)
+    if refused is not None:
+        return fault(
+            f"--out cannot be written: {refused}. All the results are in this place: {written}",
+            EXIT_NOT_POSSIBLE,
+        )
     return EXIT_RECORD_ERROR if run.errors else EXIT_OK
+
+
+def _keep_finished(out: Path | None, results: Sequence[RecordResult]) -> str:
+    """Write the complete records after a stop. A file of a complete evaluation does not change.
+    Gives the end of the message."""
+    text = _lines(results)
+    if out is None:
+        _write_to_standard_output(text)
+        return ""
+    return f": {_keep(out.with_name(out.name + names.PARTIAL_SUFFIX), out, text)[0]}"
 
 
 __all__ = [

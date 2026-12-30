@@ -3,11 +3,13 @@ benchmarks."""
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import logging
 import multiprocessing
 import os
 import signal
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -36,6 +38,36 @@ def test_the_workers_of_the_benchmarks_have_one_thread_and_a_low_priority(tmp_pa
         assert r["detector"] == "SequentialDetector" and not r["qt"]
         if sys.platform != "win32":
             assert r["nice"] == min(19, os.nice(0) + workerprocess.NICE)
+
+
+def test_no_worker_of_a_benchmark_stays_when_the_main_process_is_killed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = tmp_path / "script.py"
+    script.write_text(
+        "import sys\nfrom pathlib import Path\n"
+        f"sys.path.append({str(Path(worker_targets.__file__).parent)!r})\n"
+        "import worker_targets\nfrom flopshot.benchmark.sessionrun import run_sessions\n"
+        "if __name__ == '__main__':\n"
+        "    calls = [(sys.argv[1], name) for name in 'abc']\n"
+        "    run_sessions('prog', worker_targets.session_that_waits, calls,\n"
+        "                 work=Path(sys.argv[1]), jobs=2, done=print)\n",
+        encoding="utf-8",
+    )
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        server.settimeout(60.0)
+        monkeypatch.setenv(worker_targets.PORT, str(server.getsockname()[1]))
+        main = subprocess.Popen([sys.executable, str(script), str(tmp_path)])
+        try:
+            lines = [server.accept()[0] for _ in range(2)]
+            main.kill()  # no code of the main process runs any more
+            for line in lines:
+                line.settimeout(20.0)
+                with contextlib.suppress(ConnectionError):
+                    assert line.recv(1) == b""  # the process of the other side is at its end
+        finally:
+            main.kill()
+            main.wait(60.0)
 
 
 def test_one_process_has_one_blas_thread_and_no_other_limit(tmp_path: Path) -> None:

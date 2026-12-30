@@ -975,10 +975,11 @@ Exit status: 0; 1 when a session or the check fails or a file cannot be written 
 
 **The processes of a benchmark** (issue #582). This is also true for `flopshot-benchmark-v8`:
 
-- With `--jobs 2` or more, each process has one thread for BLAS, one for OpenCV and one for the detector, and a priority below the normal one: the run uses all the processors that it gets, and the other programs of the computer come first. Before issue #582 each process started its own threads for all the processor cores.
-- With `--jobs 1`, the analysis runs in the process of the command, with one BLAS thread, the usual threads of OpenCV and of the detector, and the usual priority. Use it to measure the time of one analysis.
+- With `--jobs 2` or more, each process has one thread for BLAS, one for OpenCV and one for the detector, and a priority below the normal one: the run uses all the processors that are free, and the other programs of the computer come first. Before issue #582 each process started its own threads for all the processor cores. If you stop the main process, also by force, its processes end.
+- With `--jobs 1`, the analysis runs in the process of the command, with one BLAS thread, the usual threads of OpenCV and of the detector, and the usual priority. Use it to measure the time of one analysis, without other work on the computer.
+- **The times with `--jobs 2` or more depend strongly on the other work of the computer**, more than before issue #582, because the processes have a low priority. Example (8 shots, 4 other busy processes on 4 cores): `analysis_ms` was 481 to 1238 ms before, and 4354 to 10801 ms with the low priority. This is not a slower analysis. For times that count, use `--jobs 1`, or a computer that does nothing else during the run, and write the load into the report.
 - The number of processes does not change the results. The number of BLAS threads does: 2 of 40 shots got other last digits with more than one BLAS thread (the largest change: 0.0004 degrees of the HLA). The live analysis also uses one BLAS thread. A report of before issue #582 used more, thus a comparison with it can show such a difference.
-- **The times.** The committed reports are of before issue #582. A time of a shot with `--jobs 4` is now shorter with the same analysis, because the processes do not compete (measured with 4 processes on 4 cores: approximately a third less processor time for a shot). Thus `compare` with such a baseline can miss an analysis that became slower: the absolute rule for the time finds only a time that is above the limit after this gain. The relative times (a set against the sets of full swings of the same report) keep their meaning. A new full report as the baseline removes this limit. A time with `--jobs 1` is approximately the same or a little shorter.
+- **The times.** The committed reports are of before issue #582. On a computer without other work, a time of a shot with `--jobs 4` is now shorter with the same analysis, because the processes do not compete (measured with 4 processes on 4 cores: approximately a third less processor time for a shot). Thus `compare` with such a baseline can miss an analysis that became slower: the absolute rule for the time finds only a time that is above the limit after this gain. With other work on the computer the opposite is possible: `compare` can report an analysis that did not become slower. The relative times (a set against the sets of full swings of the same report) keep their meaning. A new full report as the baseline removes this limit. A time with `--jobs 1` is approximately the same or a little shorter.
 
 To make the committed report again (on the development PC with other work at the same time: the sets approximately 1 hour 50 minutes on 4 processes, the analysis 58 minutes on 4 processes; the sessions need approximately 2 GB):
 
@@ -1019,7 +1020,7 @@ The benchmark of the measured spin of a marked ball (task V8-T4, issue #105). Th
 | `--part` | `ci` (the default): the first 6 shots of `spin-placed` at each distance (12 shots). The CI job "Light" runs it for each pull request. Each record is now analysed as a marked ball and as a plain ball (issue #306): the time of the part `ci` on GitHub is measured after this change (the job "Light" of the pull request); the earlier value (61 s on 2 processes on the development PC, the render included) was before this change. `full`: the 52 shots of each spin set at each distance (208 shots; the render approximately 13 minutes on 4 processes, the analysis approximately 10 minutes on 1 process: each record is analysed as a marked ball and as a plain ball). `profiles`: the shots of `full` with each profile of `ALL_PROFILES` (`measured`, `measured-7`, `study`, `study-7`, `default`; 1040 shots; issue #310). The rules 1 to 4 apply to the profile `measured` only; section 8 of the report gives the result of each other profile (reported, not a rule). |
 | `--profile`, `--distance` | Default: the profiles of the part (`measured` for `ci` and `full`) and `0.5,0.7`. |
 | `--set`, `--count` | Other spin sets and another number of shots (for a partial run by hand). |
-| `--jobs` | The number of processes (1). A time of a shot with more than one process is longer than on a computer that does only this analysis. With more than one, each process has one thread and a low priority, see "The processes of a benchmark" in the section of `flopshot-benchmark-v4`. |
+| `--jobs` | The number of processes (1). A time of a shot with more than one process is longer than on a computer that does only this analysis, and much longer if other programs calculate at the same time. With more than one, each process has one thread and a low priority, see "The processes of a benchmark" in the section of `flopshot-benchmark-v4`. |
 | `--load` | A text for the row "Load" of the report: the other work of the computer during the run. |
 | `--note` | A text for the row "Note" of the report. |
 
@@ -1073,19 +1074,19 @@ Exit status: 0 when each selected shot record has a result (new or already there
                              [--jobs N] [--calibration auto|real|synthetic|none]
                              [--no-stored-detections] [--normal-priority]
 
-The command does the analysis on many shot records in more than one process (issue #582). It is for a comparison of two versions of the analysis, or of a variant that you try. It uses the computer better than a script of your own: each process has one thread, the priority is low (all the processors, but other programs come first), and the detections of an earlier evaluation are used again. A folder is a session or a folder with sessions at any depth. Missed shots and `.partial` folders are not used.
+The command does the analysis on many shot records in more than one process (issue #582). It is for a comparison of two versions of the analysis, or of a variant that you try. It uses the computer better than a script of your own: each process has one thread, the priority is low (all the free processors, but other programs come first: the evaluation is slow while they calculate), and the detections of an earlier evaluation are used again. A folder is a session or a folder with sessions at any depth. Missed shots and `.partial` folders are not used.
 
 | Option | Meaning |
 | --- | --- |
 | `--records` | Only these record numbers of each session, for example `3-10` or `1,4,7-9` (all). |
 | `--function` | A function of your own in place of the usual analysis: `<file.py>:<name>` or `<module>:<name>`. |
-| `--out` | The file for the results. Without it, the results go to the standard output and the summary to the standard error output. The file cannot be in one of the sessions. |
+| `--out` | The file for the results. Without it, the results go to the standard output and the summary to the standard error output. The file cannot be in one of the sessions. The command examines it before the first record: a file that cannot be written stops it at once. |
 | `--jobs` | The number of worker processes (all the processors that the command can use, 61 at most on Windows; not more than the number of records). |
 | `--calibration` | As for `flopshot-analyse` (`auto`). |
 | `--no-stored-detections` | Detect the balls and the club in each frame again, and store nothing. |
 | `--normal-priority` | The workers get the usual priority. |
 
-The result is one line of JSON for each record: `session`, `record`, `folder`, `error` (`null`, or the text of the error) and `value`. The usual value has the fields of `analysis.json` that come from the analysis (shot record format, section 12.3). The lines have the sequence of the folders, the sessions and the record numbers, for each number of workers, and they contain no time: two files of the same code are equal. The summary gives the shots for each second and the processor time for a shot.
+The result is one line of JSON for each record: `session`, `record`, `folder`, `error` (`null`, or the text of the error) and `value`. The usual value has the fields of `analysis.json` that come from the analysis (shot record format, section 12.3). The lines have the sequence of the folders, the sessions and the record numbers, for each number of workers, and they contain no time: two files of the same code are equal. The lines are UTF-8 on each system, in the file and on the standard output. The summary gives the shots for each second and the processor time for a shot.
 
 A function gets the input of the record and the detector, and gives plain data (numbers, texts, lists, dictionaries):
 
@@ -1099,8 +1100,11 @@ A function gets the input of the record and the detector, and gives plain data (
 
 In a Python script, use `evaluate(find_records([folder]), speed)` of `flopshot.evaluate`. The script needs the block `if __name__ == "__main__":`, because a worker process imports it again.
 
-- An error in one record is a result with the text of the error, also when the worker process ends (for example a fault in compiled code). The other records continue. The command prints the traceback of the first error.
-- Ctrl+C stops the workers at once. The results of the complete records go to `<out>.partial`; `<out>` does not change.
+- The standard output of your function (`print`, compiled code, a program that it starts) goes to the standard error output: only the results are on the standard output. In a script with `evaluate`, this is not so for the code of the script outside the `__main__` block, which each worker process also runs.
+- An error in one record is a result with the text of the error, also when the worker process ends (for example a fault in compiled code) or when JSON cannot show the value. The other records continue. The command prints the traceback of the first error.
+- Ctrl+C stops the workers at once. After Ctrl+C, and after an error that stops the evaluation, the results of the complete records go to `<out>.partial` (without `--out`: to the standard output); `<out>` does not change.
+- A worker process that ends at its start is started again. After 3 such ends one after the other the evaluation stops. In Python, `EvaluationError.finished` then has the results of the complete records.
+- If a file cannot be written at the end, the results go to a new name near it (`<out>.1`, `<out>.2` ...), and if this is not possible, to the standard output. The command tells the place, and the exit status is 3.
 - The command writes nothing into the sessions, takes no session lock and sends nothing. It reads `truth.json` only for the synthetic calibration (the rig and the geometry), as `flopshot-analyse`.
 - The results are those of the live analysis (one BLAS thread). `flopshot-analyse` and `flopshot-benchmark` use more BLAS threads: a few results have other last digits there.
 - For the check of the targets use the benchmarks, not this command: it does not compare with the truth. Two evaluations at the same time divide the computer.

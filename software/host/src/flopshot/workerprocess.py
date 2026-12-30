@@ -7,7 +7,9 @@ of workers, the processes are the threads.
 
 - ``prepare_worker()``: called one time at the start of a worker process. One BLAS thread, one
   OpenCV thread, Ctrl+C ignored (the main process gets it and stops the workers) and a low
-  priority: the workers use all the processors, but the other programs of the computer come first.
+  priority: the workers mostly use the processor time that the other programs do not need. The
+  system gives a worker much less time while other programs calculate on all the processors: a time
+  that is measured in a worker is then several times longer.
 - ``SequentialDetector``: ``ClassicDetector`` for a worker. The analysis examines the frames of a
   shot one after the other. The results are the same.
 - ``end_with_parent()``: the worker ends when its main process ends, also when that was killed.
@@ -37,16 +39,20 @@ from typing import Any
 
 log = logging.getLogger(__name__)
 
-#: ``BELOW_NORMAL_PRIORITY_CLASS`` of the Windows API. Not ``IDLE_PRIORITY_CLASS``: such a process
-#: gets nearly no processor time while another program calculates.
+#: ``BELOW_NORMAL_PRIORITY_CLASS`` of the Windows API: one class below the usual one. Windows gives
+#: a processor to the thread with the highest priority. Thus, when programs with the usual priority
+#: calculate on all the processors, also this class gets only little time. ``IDLE_PRIORITY_CLASS``
+#: also comes after each other program with a low priority.
 BELOW_NORMAL_PRIORITY_CLASS = 0x4000
-#: The value that ``os.nice`` adds on Linux and macOS.
+#: The value that ``os.nice`` adds on Linux and macOS: a smaller part of a processor that other
+#: programs use too, and all of a free processor.
 NICE = 10
 
 
 def prepare_worker(*, low_priority: bool = True) -> None:
-    """Make this process a worker: call it one time, at its start. ``low_priority``: other
-    programs get the processor first. A priority that cannot be set is only a log line."""
+    """Make this process a worker: call it one time, at its start. ``low_priority``: below that of
+    the other programs (see the constants above). A priority that cannot be set is only a log
+    line."""
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     if low_priority:
         try:
