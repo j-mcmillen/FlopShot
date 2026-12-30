@@ -1059,7 +1059,7 @@ The detect step (the balls and the club in each frame) uses the largest part of 
       uv run python -m flopshot.analysis.detectstore info       the folder, the number of files, the size
       uv run python -m flopshot.analysis.detectstore clear      removes the stored detections
 
-- **The effect** (December 2026, Linux, 4 processor cores with other work on them, 40 synthetic records with 80 frames, one process, one BLAS thread): processor time 28.6 s without the store (frames one after the other), 30.3 s in the first run, 7.2 s in the second run.
+- **The effect** (December 2026, Linux, 4 processor cores with other work on them, 40 synthetic records with 80 frames, one process, one BLAS thread): processor time 29 s to 32 s without the store (frames one after the other), 28 s to 30 s in the first run, 7 s to 11 s in the second run (two measurements).
 
 ### Comparison report (flopshot-compare)
 
