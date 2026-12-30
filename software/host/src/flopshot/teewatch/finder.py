@@ -189,6 +189,11 @@ TEE_DENT_REGION_CALLS = 24
 TEE_PLATEAU_RADIUS = 0.05
 TEE_PLATEAU_DEPTH_PX = 0.5
 
+# The hull test before the dent fill (``_dents_can_give_a_ball``) is not necessary when the
+# largest disc of the region passes it with this margin (px). ``cv2.distanceTransform`` gives
+# values that differ by up to 1e-6 for the same input: the margin is much larger.
+TEE_HULL_SKIP_MARGIN_PX = 0.001
+
 # Half-level radius: the ball level is the median of the pixels within this fraction of the
 # radius; the pixels at the half level are counted within the radius plus this margin (px).
 TEE_CORE_FRACTION = 0.5
@@ -844,8 +849,13 @@ def _dents_can_give_a_ball(holes: np.ndarray, dist: np.ndarray, r_min: float, r_
     transform) into a ball: its largest disc is already larger than a ball (the fill makes it
     only larger), or the largest disc of its convex hull is too small (the filled dents are
     inside the hull)."""
-    if float(dist.max()) > r_max + 1.0:
+    dmax = float(dist.max())
+    if dmax > r_max + 1.0:
         return False
+    # The hull contains the region, thus its largest disc is not smaller: the answer of the test
+    # below is known (issue #604). This is so for each region with a ball.
+    if dmax + 1.0 >= r_min - 0.5 + TEE_HULL_SKIP_MARGIN_PX:
+        return True
     contours, _ = cv2.findContours(holes, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
     if len(contours) != 1:
         return True  # never for a component (one region, 8-connected)

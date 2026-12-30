@@ -37,7 +37,7 @@ def same_distances(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _slow_find_spots(image: np.ndarray, r_min: float, r_max: float) -> finder.FindResult:
-    """``find_spots`` with a bright pixel in each image that the fast steps ask about."""
+    """``find_spots`` before issue #604: all its steps, also for a dark image."""
 
     def bright_somewhere(*_: object) -> tuple[float, float, tuple[int, int], tuple[int, int]]:
         return 0.0, 256.0, (0, 0), (0, 0)
@@ -46,6 +46,7 @@ def _slow_find_spots(image: np.ndarray, r_min: float, r_max: float) -> finder.Fi
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(cv2, "minMaxLoc", lambda a: bright_somewhere() if a is image else real(a))
         patch.setattr(cv2, "countNonZero", lambda _: 1)
+        patch.setattr(finder, "_dents_can_give_a_ball", _slow_dents_can_give_a_ball)
         return finder.find_spots(image, r_min, r_max)
 
 
@@ -124,6 +125,51 @@ def test_random_scenes_give_the_same_spots() -> None:
         dark += int(image.max() < fast.threshold)
         balls += bool(fast.spots)
     assert dark > 30 and balls > 30  # the scenes have the two cases
+
+
+# --- the hull test before the dent fill ------------------------------------------------------
+
+
+def _slow_dents_can_give_a_ball(
+    holes: np.ndarray, dist: np.ndarray, r_min: float, r_max: float
+) -> bool:
+    """``_dents_can_give_a_ball`` before issue #604."""
+    if float(dist.max()) > r_max + 1.0:
+        return False
+    contours, _ = cv2.findContours(holes, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    if len(contours) != 1:
+        return True
+    hull = np.zeros_like(holes)
+    cv2.fillConvexPoly(hull, cv2.convexHull(contours[0]), 1)
+    hull_max = float(cv2.distanceTransform(hull, cv2.DIST_L2, cv2.DIST_MASK_PRECISE).max())
+    return hull_max + 1.0 >= r_min - 0.5
+
+
+def test_the_hull_test_is_skipped_only_when_its_answer_is_known() -> None:
+    """Each region of random scenes, with radius limits at, just below and just above the limit of
+    the skip. The filled hull contains each pixel of the region."""
+    rng = np.random.default_rng(604)
+    answers = {True: 0, False: 0}
+    for i in range(150):
+        if i % 3:
+            mask = (_drawn(rng) >= 100).astype(np.uint8)
+        else:  # clumps of a few pixels
+            mask = (rng.random((12, 14)) < rng.choice([0.1, 0.3, 0.6])).astype(np.uint8)
+        n, labels = cv2.connectedComponents(mask, connectivity=8)
+        for label in range(1, min(n, 8)):
+            region = np.pad((labels == label).astype(np.uint8), 1)
+            dist = cv2.distanceTransform(region, cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
+            contours, _ = cv2.findContours(region, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+            hull = np.zeros_like(region)
+            cv2.fillConvexPoly(hull, cv2.convexHull(contours[0]), 1)
+            assert (hull >= region).all()
+            limit = float(dist.max()) + 1.5  # the test passes at r_min <= limit
+            for r_min in (limit - 1.0, limit - 0.001, limit, limit + 1e-6, limit + 1.0, limit + 5):
+                for r_max in (float(dist.max()) - 1.5, r_min + 50.0):
+                    fast = finder._dents_can_give_a_ball(region, dist, r_min, r_max)
+                    assert fast == _slow_dents_can_give_a_ball(region, dist, r_min, r_max)
+                    answers[fast] += 1
+    assert min(answers.values()) > 100
 
 
 # --- the strobe light level --------------------------------------------------------------------
@@ -206,3 +252,59 @@ def test_the_percentile_of_the_counts_is_that_of_numpy() -> None:
             for p in (0.0, 5.0, 37.5, 50.0, 95.0, 100.0):
                 got = finder.percentile_of_counts(cumulative, p, 255)
                 assert got == float(np.percentile(values.astype(np.int16), p)), (n, p)
+
+
+# --- the states ------------------------------------------------------------------------------
+
+
+class _SlowCounts:
+    """In place of the counts of ``_light_counts``: the two images, and in the opposite direction
+    for ``[::-1]``."""
+
+    def __init__(self, a: np.ndarray, b: np.ndarray, region: watcher._Region) -> None:
+        self.a, self.b, self.region = a, b, region
+
+    def __getitem__(self, _: slice) -> _SlowCounts:
+        return _SlowCounts(self.b, self.a, self.region)
+
+
+def _views(cases: list[tuple[float, np.ndarray, bool | None]]) -> list[tuple[object, ...]]:
+    """The view, the status and the room light changes after each frame."""
+    tee = TeeWatcher(
+        TeeWatchConfig(zones={"a": TeeZone(70.0, 60.0, 22.0)}, ball_r_max_px=20.0, still_s=0.5)
+    )
+    return [
+        (tee.feed("a", t, image, lit), tee.status(t), tuple(tee._cams["a"].ambient))
+        for t, image, lit in cases
+    ]
+
+
+def test_a_sequence_of_frames_gives_the_same_states(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Watch frames and stream frames with a ball that comes, moves, stays and goes, a flash that
+    fails and room light that flickers: the same views and the same status after each frame."""
+    rng = np.random.default_rng(604)
+    cases: list[tuple[float, np.ndarray, bool | None]] = []
+    for i in range(400):
+        part = i // 40  # each part of the sequence: 40 frames
+        lit = None if part % 5 == 4 else bool(i % 2)
+        image = np.full((130, 140), 6.0 + (12.0 * rng.random() if part in (3, 6) else 0.0))
+        flash = lit is not False and part != 5
+        if part not in (0, 7):
+            x = 70 + (int(rng.integers(-9, 10)) if part in (2, 8) else 3)
+            cv2.circle(image, (x, 62), 11, 120.0 if flash else 9.0, thickness=-1)
+        if part == 8:
+            cv2.circle(image, (52, 75), 11, 110.0 if flash else 9.0, thickness=-1)
+        image += (5.0 if flash else 0.0) + rng.normal(0.0, 1.5, image.shape)
+        frame = np.clip(np.rint(image), 0, 255).astype(np.uint8)
+        cases.append((1.0 + 0.026 * i, frame, lit))
+    fast = _views(cases)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(watcher, "_light_counts", _SlowCounts)
+        patch.setattr(watcher, "_light_level", lambda c: _slow_light(c.a, c.b, c.region.zone_mask))
+        patch.setattr(watcher, "find_spots", _slow_find_spots)
+        slow = _views(cases)
+    assert fast == slow
+    assert {view.state for view, _, _ in fast} == {"dark", "no_ball", "several", "moving", "still"}
+    assert {status.state for _, status, _ in fast} >= {"dark", "no_ball", "moving", "placed"}
+    assert {view.flash_seen for view, _, _ in fast} == {True, False, None}
