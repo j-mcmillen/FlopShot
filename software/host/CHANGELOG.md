@@ -5,10 +5,7 @@ This file gives the changes of the capture app that a user can see. The form is 
 Rules:
 
 - Each pull request that changes the behaviour for a user adds a line to the part "Unreleased". A change of only the tests, the code structure or the documents needs no line.
-- A line tells what changed for the user and gives the number of the issue or of the pull request. Use the parts `### Added`, `### Changed`, `
-- The tee watcher uses less processor time, mostly when no ball is on the tee and when the zone is dark. The results do not change (#604).
-
-### Fixed` and `### Removed`.
+- A line tells what changed for the user and gives the number of the issue or of the pull request. Use the parts `### Added`, `### Changed`, `### Fixed` and `### Removed`.
 - The heading of a version has a fixed form, because a program reads it: `## [X.Y.Z] - YYYY-MM-DD`. The newest version is the first one. A version that is not released has the text `not released yet` in place of the date.
 - [The README](README.md), section "How to make a release", tells what to do with this file at a release.
 
@@ -16,7 +13,6 @@ Rules:
 
 ### Added
 
-- The core of the app can use the watch flashes as light for the setup preview and the camera calibration, without a tee zone. You arm with R, and the ball gate stays closed: a trigger starts no shot. The windows do not have a button for it yet (#557).
 - Each record and each `session.json` has the git commit of the app in `app.commit`. Before, the value was always `null` (#430).
 - A built package of the app (wheel and sdist) contains the git commit of the build (#430).
 - `flopshot --env` shows the git commit of the app (#430).
@@ -36,7 +32,6 @@ Rules:
 - The calibration window takes the pictures for the camera calibration with the flashes of the strobe, and calculates. A large display tells when to hold the board still and when to move it. A continuous infrared lamp is not necessary. An optional step before it helps to set the focus of the lenses. This needs firmware 0.8.0 and the stream mode (#528).
 - `events.jsonl` has a line `trigger_blocked` when the controller blocked a trigger because the ball gate was closed, with the reason (for example no ball on the tee) (#559).
 - The main window has a tee panel. A drawing shows the tee zone, the ball and the direction to move it, beside the state of the tee watcher in large letters. The state of the tee is no longer in the top bar. When the closed ball gate blocks a trigger, the window tells "Hit heard, but no shot recorded" with the reason, the history has a row for it, and a button records a missed shot (as the key M). A problem of the tee watcher shows as NOT READY until the next arm (#588).
-- The main window has the pages Play and Setup (Ctrl+1 and Ctrl+2). The page Setup shows each step before the first hit, its state and a button for it, and the session counts. The window "Start a session" is short, with the other values below "More...", and it keeps the mode. After the end of a session, "New session with the same values" starts the next one. "Switch off" of the tee watcher tells before the click when it stops the strobe (#593).
 - New command `flopshot-evaluate`: the analysis, or a function of your own, on many recorded shots in more than one process, with a low priority. It writes one JSON line for each shot and nothing into the sessions. It keeps the detections of the frames on the disk: a second evaluation with the same detector code does not calculate them again (`FLOPSHOT_DETECTIONS`) (#582).
 - A checkout without its own compiled kernels (for example a git worktree) uses the library that this user built from the same sources: `native/build_library.py` also puts a copy into a store in the cache folder of the user (`FLOPSHOT_NATIVE_STORE`, `--share`). The library also contains a hash of the NumPy code that it replaces, thus it does not hide a change of that code. In a checkout, build the library again one time after this change (#582).
 
@@ -69,7 +64,7 @@ Rules:
 - The live analysis calculates the shots in two worker processes, not in the process of the app: the shot data comes earlier, uses less processor time, and the camera threads wait less for the calculation. The results do not change (on some computers, the last digits of a value in `analysis.json` can be different). The app uses approximately 0.2 GB more memory during a session (#571).
 - "Watch flash not seen" and "No watch frames" of the tee watcher are not a strobe fault. The app stops the strobe as before and shows an error message, but no fault window opens. Push R to arm again (#560).
 - `flopshot-benchmark-v4` and `flopshot-benchmark-v8` with more than one process use one thread for each process and a low priority: they need less processor time, and other programs come first. The results do not depend on `--jobs`; in a few shots the last digits are different from an earlier report (#582).
-- In stream mode, the search for dim ball images needs approximately one fifth of the processor time with the compiled kernels (synthetic frames), and a little less than before without them. The balls are the same: a centre changes by less than 0.001 px, with rare exceptions for a ball that is mostly hidden. In a checkout, build the library again one time after this change (#587).
+- The tee watcher uses less processor time, mostly when no ball is on the tee and when the zone is dark. The results do not change (#604).
 
 ### Fixed
 
@@ -77,8 +72,6 @@ Rules:
 - The session calibration finds the real balls of the calibration fixture: balls with a drawn line or a logo, and balls with a lit object behind them (#530).
 - The session calibration can end with `ok` or with a warning with the real balls of the fixture, if the pictures are bright. A new fit gives an accurate centre for balls with marks, and for a camera that compresses the bright grey levels. Before, each such calibration ended with `uncertainty_high`. A shadow or a large mark on one ball still ends with a failure: put the fixture where the light reaches each ball. The true error on real balls is not measured until a camera calibration exists (#535).
 - After a short link loss at the end of the hold time of the ball gate, the app shows that the gate is closed at the next record of the watch frames (1 s or less after the link is back). Before, the tee indicator could show an open gate until the end of the arm time, and a hit was not recorded. The app then tells you to push Stop, then R, to hit again (#580).
-- The app shows that the ball gate is closed also when the controller could not send the two records of the closing (`state` and `watch` start) and the link stayed up. The next record of the watch frames shows it, 1 s or less later on a free link. Before, the app continued to show TEE READY, and a hit was not recorded (#586).
-- In trigger mode, the app does not fill the folder `orphans` of the session with watch frames (approximately 38 files each second) when the start record of the watch frames was lost. It keeps the first frames of each camera (2, or 20 after a longer link loss), because one of them can be the frame of a shot whose records were lost. One message tells how many frames it did not write, and `events.jsonl` has a line `watch_frames_dropped` (#585).
 
 ### Removed
 
