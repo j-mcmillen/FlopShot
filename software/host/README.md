@@ -23,7 +23,7 @@ The program on the capture computer. It records the shots of FlopShot and shows 
 
 ### The compiled kernels
 
-Two parts of the ball detector use most of the processor time of the analysis: the removal of the lens distortion, and the light on a sphere. The folder `native` has these two parts in Rust. The results have the same bits as the results of the NumPy code of the app, thus the library changes only the time ([vision design](../docs/vision-design.md), section 7.3, "The compiled kernels").
+A few parts of the ball detector use most of the processor time of the analysis: the removal of the lens distortion, the light on a sphere, and in stream mode the fit of the dim ball images and the circles through their edge pixels. The folder `native` has these parts in Rust. The results have the same bits as the results of the NumPy code of the app, thus the library changes only the time ([vision design](../docs/vision-design.md), section 7.3, "The compiled kernels").
 
 - **A release for Windows** (`...-win_amd64.whl`) contains the library. There is nothing to do.
 - **The source code** (`uv sync`) has no library. To build it, install [Rust](https://rustup.rs) (on Windows also the C++ build tools that its installer asks for), stop the app, and do this command in this folder. Do it again after each change of the folder `native`:
@@ -59,7 +59,7 @@ For a change of the kernels: the NumPy code is the reference. Change the two tog
     cargo clippy --all-targets
     cargo fmt --check
 
-**After a change of only the NumPy code** of these two parts (`undistort` in `src/flopshot/analysis/geometry.py`, and `_shade_pixels` with the functions and the constants that only it uses in `src/flopshot/analysis/detect/shading.py`), the app does not use the library: the library also contains a hash of this NumPy code (the list is `REFERENCE` in `src/flopshot/native_sources.py`). This is the same for the library in the package folder and for the one in the store. The app then uses the new NumPy code, `flopshot --env` tells the reason, and other checkouts continue to use their library. Each change of the text counts, also of a comment in these functions, of a decorator, and a second definition of the same name in the file.
+**After a change of only the NumPy code** of these parts (`undistort` in `src/flopshot/analysis/geometry.py`, `_shade_pixels` with the functions and the constants that only it uses in `src/flopshot/analysis/detect/shading.py`, and `minimise` and `edge_circle` with their functions and constants in `src/flopshot/analysis/detect/dimfit.py`, and `ARC_BINS` and `FIT_TOLERANCES_PX` in `clublight.py`), the app does not use the library: the library also contains a hash of this NumPy code (the list is `REFERENCE` in `src/flopshot/native_sources.py`). This is the same for the library in the package folder and for the one in the store. The app then uses the new NumPy code, `flopshot --env` tells the reason, and other checkouts continue to use their library. Each change of the text counts, also of a comment in these functions, of a decorator, and a second definition of the same name in the file.
 
 - If the results do not change, build the library again.
 - If the results change, run `uv run pytest tests/test_native.py`: it uses the library of the old NumPy code, and it fails while the two are different (it skips the tests of the loading until the next build). Make the same change in Rust and build the library again. **A build after a change of only the NumPy code removes the protection for this checkout:** the new library has the new hash and the old calculation. The build command shows a note if it finds this. Until the Rust code is correct, set `FLOPSHOT_NATIVE=0` to use the NumPy code.
@@ -1111,6 +1111,20 @@ In a Python script, use `evaluate(find_records([folder]), speed)` of `flopshot.e
 - For the check of the targets use the benchmarks, not this command: it does not compare with the truth. Two evaluations at the same time divide the computer.
 
 Exit status: 0; 1 when a record had an error; 2 for a bad argument; 3 when the evaluation is not possible (no session, no record, a function that cannot be loaded, or a file that cannot be written); 130 after Ctrl+C.
+
+### Compare the balls of two versions of the detector
+
+    uv run python tools/compare_detector.py <folder>... [--old <revision>] [--calibration auto|real|synthetic|none]
+
+The script answers one question: does a changed detector, for example a faster one, still find the same balls in your recorded shots (issue #587)? It takes the code of the old revision from git into a temporary folder (without `--old`: the commit of `main` that the branch comes from), analyses each shot with the old and with the new code, and prints one line for each shot: the ball images, the lost and the new ones, the largest change of a centre and of a radius, the ball speed, HLA and VLA, and the time of the detect step. The last line is one of these:
+
+- `SAME BALLS` (exit status 0).
+- `DIFFERENT`, with the list of the differences before it (exit status 1).
+- `NO RESULT`, with the reason (exit status 2): a frame cannot be read (the list is before it), or no frame of a stream window was compared, or the two versions found no ball image in these frames. Only shots from stream mode use the finder for dim ball images. Other shots in the same folder are permitted.
+
+An error also has the exit status 2. If the old code is the same as the code in the folder, the script stops: on `main` after a merge, give the revision before the change with `--old` (for example `--old HEAD~1`). A revision from before the compiled kernels (issue #572) is not possible. The text at the start of the script gives the limits. A ball image that is mostly hidden can move by some pixels because of a change in the last digit of a number; the line of the difference then shows a large uncertainty.
+
+It writes nothing into the sessions. It compares the times only if the two versions used their compiled kernels. For the old code, build them one time in a second checkout of the old revision: the output gives the commands. Real shots are the important ones: the synthetic frames of the tests do not have the light and the compression of a real camera.
 
 ### Stored detections
 

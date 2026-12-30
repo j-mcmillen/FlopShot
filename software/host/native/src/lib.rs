@@ -1,4 +1,5 @@
-//! The edge between Python (`flopshot/native.py`, ctypes) and the kernels (`kernels.rs`).
+//! The edge between Python (`flopshot/native.py`, ctypes) and the kernels (`kernels.rs`,
+//! `dimfit.rs`, `dimcircle.rs`).
 //!
 //! All the `unsafe` code of the library is here: the change of a pointer and a length to a slice,
 //! and the call of the code for AVX2. The caller promises that each pointer has the given number
@@ -11,6 +12,8 @@
 //! **Increase `ABI` with each change of a function, of an argument or of a result.** Python uses
 //! NumPy when the number is not the number that it knows.
 
+mod dimcircle;
+mod dimfit;
 mod kernels;
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -18,7 +21,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use kernels::{Rays, Sphere, Work, DERIVATIVES, SPHERE_VALUES, WORK_ARRAYS};
 
 /// The version of this interface: `ABI` of `flopshot/native.py`.
-pub const ABI: u32 = 2;
+pub const ABI: u32 = 4;
 /// The hashes of the sources of this library and of the NumPy code with the same results
 /// (`built_text` of `flopshot/native_sources.py`). `build_library.py` gives them to the compiler.
 /// It is empty after a `cargo build` without that script: Python then does not use the library in
@@ -300,6 +303,138 @@ pub unsafe extern "C" fn flopshot_shade_derivatives(
     })
 }
 
+/// `dimfit.minimise` for `n` pixels and `balls` ball images. `p`: their parameters at the start,
+/// and then the result. `res` gets the residuals and `matrix` the normal matrix.
+///
+/// # Safety
+/// `settings` has `dimfit::SETTINGS` elements, `table` has `n_table`, the six arrays of the pixels,
+/// `usable` and `res` have `n`, `p` has 6 x `balls`, `matrix` has (6 x `balls`)^2. Each output is
+/// an array of its own.
+#[no_mangle]
+pub unsafe extern "C" fn flopshot_dim_minimise(
+    code: u32,
+    settings: *const f64,
+    table: *const f64,
+    n_table: usize,
+    iterations: u32,
+    trials: u32,
+    moves: u32,
+    n: usize,
+    rays_x: *const f64,
+    rays_y: *const f64,
+    rays_z: *const f64,
+    grey: *const f64,
+    background: *const f64,
+    hidden: *const f64,
+    usable: *const u8,
+    balls: usize,
+    p: *mut f64,
+    res: *mut f64,
+    matrix: *mut f64,
+) -> i64 {
+    guarded(|| {
+        let size = balls.checked_mul(dimfit::PARAMETERS)?;
+        let (settings, table, arrays, usable, p, res, matrix) = unsafe {
+            (
+                view(settings, dimfit::SETTINGS)?,
+                view(table, n_table)?,
+                [
+                    view(rays_x, n)?,
+                    view(rays_y, n)?,
+                    view(rays_z, n)?,
+                    view(grey, n)?,
+                    view(background, n)?,
+                    view(hidden, n)?,
+                ],
+                view(usable, n)?,
+                view_mut(p, size)?,
+                view_mut(res, n)?,
+                view_mut(matrix, size.checked_mul(size)?)?,
+            )
+        };
+        let settings = dimfit::Settings::of(
+            settings.try_into().ok()?,
+            table.try_into().ok()?,
+            iterations,
+            trials,
+            moves != 0,
+        )?;
+        let pixels = dimfit::Pixels::of(arrays, usable)?;
+        let mut rows: Vec<[f64; dimfit::PARAMETERS]> = p
+            .chunks_exact(dimfit::PARAMETERS)
+            .map(|q| std::array::from_fn(|k| q[k]))
+            .collect();
+        dispatch(
+            code,
+            #[inline(always)]
+            || dimfit::minimise(&settings, &pixels, &mut rows, res, matrix),
+        );
+        for (to, from) in p.chunks_exact_mut(dimfit::PARAMETERS).zip(&rows) {
+            to.copy_from_slice(from);
+        }
+        Some(0)
+    })
+}
+
+/// `dimfit.edge_circle` for `n` edge pixels. `circle`: the circle at the start, and then the result
+/// and the part of its outline. Returns 1, or 0: no circle. `n_settings`, `tolerances` and
+/// `arc_bins`: the numbers of the NumPy code. If the arrays of this library have different sizes, the
+/// result is `ERROR_ARGUMENT`, and nothing reads `settings`.
+///
+/// # Safety
+/// `settings` has `n_settings` elements, the four arrays of the edge pixels have `n` and `circle` has
+/// 4. `circle` is an array of its own.
+#[no_mangle]
+pub unsafe extern "C" fn flopshot_dim_circle(
+    code: u32,
+    settings: *const f64,
+    n_settings: usize,
+    tolerances: usize,
+    arc_bins: usize,
+    newton_steps: u32,
+    n: usize,
+    x: *const f64,
+    y: *const f64,
+    dx: *const f64,
+    dy: *const f64,
+    circle: *mut f64,
+) -> i64 {
+    guarded(|| {
+        if (n_settings, tolerances, arc_bins)
+            != (
+                dimcircle::CIRCLE_SETTINGS,
+                dimcircle::TOLERANCES,
+                dimcircle::ARC_BINS,
+            )
+        {
+            return None;
+        }
+        let (settings, edges, circle) = unsafe {
+            (
+                view(settings, n_settings)?,
+                dimcircle::Edges {
+                    x: view(x, n)?,
+                    y: view(y, n)?,
+                    dx: view(dx, n)?,
+                    dy: view(dy, n)?,
+                },
+                view_mut(circle, 4)?,
+            )
+        };
+        let settings = dimcircle::CircleSettings::of(settings.try_into().ok()?, newton_steps);
+        let start = [circle[0], circle[1], circle[2]];
+        let found = dispatch(
+            code,
+            #[inline(always)]
+            || dimcircle::edge_circle(&settings, &edges, start),
+        );
+        if let Some(found) = found {
+            circle.copy_from_slice(&found);
+        }
+        Some(i64::from(found.is_some()))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -462,6 +597,121 @@ mod tests {
             let mut owner: Vec<i64> = (0..3000).map(|i| i / 4).collect();
             owner[5] = bad;
             assert_eq!(shade(&owner, 750, 1).0, ERROR_PANIC);
+        }
+    }
+
+    /// A fit of two spheres with constants near those of `dimfit.py`.
+    fn dim_fit(code: u32, n: usize, n_table: usize) -> (i64, Vec<u64>) {
+        let mut settings = [0.0; dimfit::SETTINGS];
+        settings[..13].copy_from_slice(&[
+            800.0, 800.0, 640.0, 400.0, 7.0, 1.4, 0.5, 2.0, 1e-3, 0.3, 5.0, 1e9, 1e-6,
+        ]);
+        settings[13..].copy_from_slice(&[0.0224, -0.056, 0.28, 1.4, 1.0]);
+        let parts = dimfit::POWER_TABLE / 2;
+        let centre =
+            |k: usize| 2f64.powi((k / 32) as i32 - 20) * (1.0 + ((k % 32) as f64 + 0.5) / 32.0);
+        let mut table: Vec<f64> = (0..parts).map(|k| centre(k).powf(1.4)).collect();
+        table.extend((0..parts).map(|k| 1.0 / centre(k)));
+        table.truncate(n_table);
+        let x: Vec<f64> = (0..n).map(|i| ((i % 90) as f64 - 45.0) / 800.0).collect();
+        let y: Vec<f64> = (0..n).map(|i| ((i / 90) as f64 - 20.0) / 800.0).collect();
+        let z: Vec<f64> = (0..n)
+            .map(|i| 1.0 / (1.0 + x[i] * x[i] + y[i] * y[i]).sqrt())
+            .collect();
+        let right: Vec<f64> = (0..n).map(|i| x[i] * z[i]).collect();
+        let down: Vec<f64> = (0..n).map(|i| y[i] * z[i]).collect();
+        let grey: Vec<f64> = (0..n)
+            .map(|i| if x[i].hypot(y[i]) < 0.05 { 20.0 } else { 0.0 })
+            .collect();
+        let (zero, usable) = (vec![0.0; n], vec![1u8; n]);
+        let mut p = [
+            641.0, 399.0, 38.0, 0.0, 0.0, 30.0, 670.0, 400.0, 40.0, 0.1, 0.0, 9.0,
+        ];
+        let (mut res, mut matrix) = (vec![0.0; n], vec![0.0; 144]);
+        let status = unsafe {
+            flopshot_dim_minimise(
+                code,
+                settings.as_ptr(),
+                table.as_ptr(),
+                n_table,
+                4,
+                4,
+                1,
+                n,
+                right.as_ptr(),
+                down.as_ptr(),
+                z.as_ptr(),
+                grey.as_ptr(),
+                zero.as_ptr(),
+                zero.as_ptr(),
+                usable.as_ptr(),
+                2,
+                p.as_mut_ptr(),
+                res.as_mut_ptr(),
+                matrix.as_mut_ptr(),
+            )
+        };
+        let all = p.iter().chain(&res).chain(&matrix);
+        (status, all.map(|v| v.to_bits()).collect())
+    }
+
+    #[test]
+    fn the_dim_fit_has_the_same_bits_with_avx2() {
+        for n in [0, 1, 63, 64, 65, 3600] {
+            let (status, base) = dim_fit(CODE_BASELINE, n, dimfit::POWER_TABLE);
+            assert_eq!(status, 0);
+            assert!(n < 3600 || f64::from_bits(base[0]) != 641.0, "no trial");
+            assert_eq!((status, base), dim_fit(1, n, dimfit::POWER_TABLE));
+        }
+        assert_eq!(dim_fit(1, 10, dimfit::POWER_TABLE - 1).0, ERROR_ARGUMENT);
+    }
+
+    #[test]
+    fn the_dim_circle_has_the_same_bits_with_avx2_and_examines_its_arguments() {
+        let angle = |i: usize| i as f64 * 0.05;
+        let far = |i: usize| 25.0 + 0.2 * (i as f64 * 1.7).sin();
+        let dx: Vec<f64> = (0..200).map(|i| -angle(i).cos()).collect();
+        let dy: Vec<f64> = (0..200).map(|i| -angle(i).sin()).collect();
+        let x: Vec<f64> = (0..200).map(|i| 200.0 - far(i) * dx[i]).collect();
+        let y: Vec<f64> = (0..200).map(|i| 150.0 - far(i) * dy[i]).collect();
+        // The constants of `circlefit.py`, `clublight.py` and `dimfit.py`.
+        let mut settings = vec![1.0, 2.0, 4.0, 0.94, 1e-7, 16.0, 3.0, 10.0, 5.0, 3.0, 2.0];
+        settings.extend((1..8).map(|k| (f64::from(k) * std::f64::consts::PI / 32.0).tan()));
+        let shape = (settings.len(), 3, 64);
+        let run = |code: u32, n: usize, settings: *const f64, shape: (usize, usize, usize)| {
+            let mut circle = [200.5, 149.5, 24.5, 0.0];
+            let status = unsafe {
+                flopshot_dim_circle(
+                    code,
+                    settings,
+                    shape.0,
+                    shape.1,
+                    shape.2,
+                    20,
+                    n,
+                    x.as_ptr(),
+                    y.as_ptr(),
+                    dx.as_ptr(),
+                    dy.as_ptr(),
+                    circle.as_mut_ptr(),
+                )
+            };
+            (status, circle.map(f64::to_bits))
+        };
+        for n in [0, 10, 64, 65, 127, 200] {
+            let base = run(CODE_BASELINE, n, settings.as_ptr(), shape);
+            assert_eq!(base.0, i64::from(n >= 16));
+            assert_eq!(base, run(1, n, settings.as_ptr(), shape));
+            if n >= 127 {
+                // More than one full turn: the circle moved from its start to the points.
+                let [x, y, r, arc] = base.1.map(f64::from_bits);
+                assert!((x - 200.0).abs() < 0.05 && (y - 150.0).abs() < 0.05);
+                assert!((r - 25.0).abs() < 0.05 && arc == 1.0);
+            }
+        }
+        assert_eq!(run(1, 200, std::ptr::null(), shape).0, ERROR_ARGUMENT);
+        for bad in [(17, 3, 64), (19, 3, 64), (18, 5, 48), (18, 2, 64)] {
+            assert_eq!(run(1, 200, settings.as_ptr(), bad).0, ERROR_ARGUMENT);
         }
     }
 }

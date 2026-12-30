@@ -15,7 +15,15 @@ import cv2
 import numpy as np
 import pytest
 
-from flopshot.analysis.detect import ClassicDetector, DetectContext, classic, dimball
+from flopshot.analysis.calibration import CameraModel
+from flopshot.analysis.detect import (
+    ClassicDetector,
+    DetectContext,
+    classic,
+    clublight,
+    dimball,
+    dimfit,
+)
 from flopshot.analysis.types import ClubObservation, FrameDetections
 
 SHAPE = (800, 1280)
@@ -197,7 +205,7 @@ def test_the_result_is_the_same_each_time() -> None:
 
 
 def test_the_renderer_does_not_use_the_constants_of_the_finder() -> None:
-    assert abs(BLACK - dimball.BLACK_DN) >= 0.5 and abs(POWER - dimball.LIGHT_POWER) >= 0.1
+    assert abs(BLACK - dimfit.BLACK_DN) >= 0.5 and abs(POWER - dimfit.LIGHT_POWER) >= 0.1
 
 
 GOOD = dimball.DimBall(
@@ -362,3 +370,332 @@ def test_the_box_of_the_ball_itself_is_not_an_occluder() -> None:
 def test_the_context_refuses_a_negative_number() -> None:
     with pytest.raises(ValueError, match="stream_flashes"):
         context(-1)
+
+
+LENS = CameraModel(
+    fx_px=1010.0,
+    fy_px=1008.0,
+    cx_px=652.0,
+    cy_px=391.0,
+    width_px=SHAPE[1],
+    height_px=SHAPE[0],
+    dist=(-0.09, 0.07, 0.0008, -0.0006, 0.01),
+)
+
+
+def fixed_pictures() -> dict[str, tuple[np.ndarray, CameraModel | None, list[Any]]]:
+    """Different pictures with their lens and the circles that the other steps know. Also
+    ``test_native.py`` uses them."""
+    ball = (640.0, 400.0, 46.0, 24.0)
+    rng = np.random.default_rng(5)
+    mat = picture(ball).astype(float)
+    mat[430:] += np.maximum(8.0 + 60.0 * cv2.GaussianBlur(rng.normal(size=SHAPE), (0, 0), 3.0), 0)[
+        430:
+    ]
+    beside = picture(ball)
+    cv2.circle(beside, (760, 420), 50, 28, -1)
+    good, blocks = cv2.imencode(".jpg", picture(ball, (735.0, 390.0, 46.0, 14.0)), [1, 85])
+    assert good
+    three = [(500.0 + 70.0 * k, 420.0 - 18.0 * k, 46.0, 26.0 - 4.0 * k) for k in range(3)]
+    club = ((600, 330, 622, 800), 150.0)
+    rest = (600.0, 500.0, 46.0, 120.0)
+    return {
+        "one": (picture(ball), None, []),
+        "one, a lens with distortion": (picture((1000.0, 250.0, 55.0, 30.0)), LENS, []),
+        "light from the side": (picture((400.0, 300.0, 60.0, 17.0), light=(-0.4, 0.2)), LENS, []),
+        "three that touch": (picture(*three), None, []),
+        "two that overlap": (picture(ball, (675.0, 405.0, 46.0, 20.0)), LENS, []),
+        "a club in front": (picture(ball, cover=club), None, []),
+        "the edge of the frame": (picture((1262.0, 400.0, 46.0, 30.0)), None, []),
+        "a bright ball at rest": (picture(rest, (684.0, 470.0, 46.0, 22.0)), LENS, [rest[:3]]),
+        "a mat": (np.clip(mat, 0, 255).astype(np.uint8), None, []),
+        "a flat disc beside it": (beside, None, []),
+        "compressed": (cv2.imdecode(blocks, cv2.IMREAD_GRAYSCALE), None, []),
+        "a shoe": (smooth_object("shoe", 0.4, 44.0, 20.0), None, []),
+        "nothing": (picture(), None, []),
+    }
+
+
+#: The results of version 1.13.0 of the detector for ``fixed_pictures`` (before issue #587): x, y,
+#: r,
+#: the uncertainty of the centre and of the radius, the brightness, the level, the share, the
+#: sectors, the noise and the part of the outline that does not agree.
+FIXED: dict[str, list[tuple[float, ...]]] = {
+    "one": [
+        (
+            640.2791,
+            399.9154,
+            45.3978,
+            0.9644,
+            1.5983,
+            12.3580,
+            24.5666,
+            0.9932,
+            0.7083,
+            0.6807,
+            0.0000,
+        ),
+    ],
+    "one, a lens with distortion": [
+        (
+            999.0624,
+            249.6130,
+            53.9365,
+            1.1186,
+            1.8939,
+            15.7362,
+            30.3810,
+            0.9980,
+            0.8125,
+            0.8628,
+            0.0000,
+        ),
+    ],
+    "light from the side": [
+        (
+            399.9983,
+            301.3929,
+            58.8754,
+            1.1951,
+            2.0671,
+            7.8493,
+            17.6526,
+            0.9983,
+            1.0000,
+            0.4975,
+            0.0000,
+        ),
+    ],
+    "three that touch": [
+        (
+            500.3301,
+            419.6922,
+            45.4050,
+            0.9379,
+            1.5988,
+            13.5325,
+            26.5555,
+            0.9982,
+            1.0000,
+            0.8121,
+            0.0000,
+        ),
+        (
+            571.8121,
+            401.5081,
+            43.8618,
+            2.0960,
+            2.0819,
+            10.3646,
+            21.7025,
+            0.9848,
+            0.7917,
+            1.2175,
+            0.2083,
+        ),
+        (
+            640.9742,
+            383.4228,
+            44.8989,
+            1.0402,
+            1.5883,
+            9.0164,
+            18.8672,
+            0.9953,
+            1.0000,
+            0.8202,
+            0.0000,
+        ),
+    ],
+    "two that overlap": [
+        (
+            641.0131,
+            399.8582,
+            45.1221,
+            1.6278,
+            1.9532,
+            12.0864,
+            23.1623,
+            0.9725,
+            0.6250,
+            0.8248,
+            0.0000,
+        ),
+        (
+            674.7489,
+            404.5275,
+            45.2031,
+            1.5094,
+            1.9455,
+            9.9568,
+            20.4732,
+            0.9976,
+            1.0000,
+            0.9174,
+            0.0000,
+        ),
+    ],
+    "a club in front": [
+        (
+            640.6842,
+            399.7315,
+            45.0216,
+            4.3452,
+            3.1164,
+            11.9631,
+            23.9801,
+            0.9065,
+            0.6250,
+            1.1211,
+            0.3750,
+        ),
+    ],
+    "the edge of the frame": [
+        (
+            1263.1669,
+            399.1700,
+            46.9815,
+            8.0229,
+            3.1185,
+            14.2331,
+            31.2163,
+            0.7189,
+            0.3333,
+            0.7435,
+            0.0000,
+        ),
+    ],
+    "a bright ball at rest": [
+        (
+            684.8283,
+            469.8076,
+            44.8611,
+            0.9623,
+            1.5803,
+            11.1365,
+            22.4162,
+            0.9996,
+            0.8333,
+            0.7287,
+            0.0000,
+        ),
+    ],
+    "a mat": [
+        (
+            641.7132,
+            398.7603,
+            43.5802,
+            2.3762,
+            2.2462,
+            10.8476,
+            22.1375,
+            0.9930,
+            0.7500,
+            0.9173,
+            0.2500,
+        ),
+    ],
+    "a flat disc beside it": [
+        (
+            640.2791,
+            399.9154,
+            45.3978,
+            0.9644,
+            1.5983,
+            12.3580,
+            24.5666,
+            0.9932,
+            0.7083,
+            0.6807,
+            0.0000,
+        ),
+    ],
+    "compressed": [
+        (
+            640.0965,
+            399.9600,
+            45.3608,
+            0.9388,
+            1.5916,
+            12.2368,
+            24.4415,
+            1.0000,
+            0.8125,
+            0.4654,
+            0.0000,
+        ),
+        (
+            734.8855,
+            389.5705,
+            45.6657,
+            1.6743,
+            1.6707,
+            6.9918,
+            14.7908,
+            0.9517,
+            0.5000,
+            0.4596,
+            0.0000,
+        ),
+    ],
+    "a shoe": [],
+    "nothing": [],
+}
+
+
+@pytest.mark.parametrize("name", FIXED)
+def test_the_results_are_those_of_the_version_before(name: str) -> None:
+    """Issue #587: a smaller time, and the same balls. The owner permits a change of 0.05 px."""
+    image, lens, known = fixed_pictures()[name]
+    found = dimball.find_dim_balls(image, R_MIN, R_MAX, 4, lens, known)
+    assert len(found) == len(FIXED[name])
+    for ball, want in zip(found, FIXED[name], strict=True):
+        got = (ball.x, ball.y, ball.r, ball.centre_sigma_px, ball.r_sigma_px, ball.brightness)
+        got += (ball.level, ball.share, ball.sectors, ball.noise_dn, ball.against)
+        assert got == pytest.approx(want, abs=0.01)
+
+
+def test_the_power_of_the_cosine() -> None:
+    x = np.concatenate([np.geomspace(dimfit.COSINE_MIN, 1.0, 20001), 2.0 ** -np.arange(20.0)])
+    got = dimfit.power_of(x)
+    assert np.max(np.abs(got / x**dimfit.LIGHT_POWER - 1.0)) < 2e-11
+    assert dimfit.power_of(np.array([1.0]))[0] == pytest.approx(1.0, abs=2e-11)
+    # Outside the range: the value of the nearest end.
+    ends = dimfit.power_of(np.array([dimfit.COSINE_MIN, 1.0]))
+    assert np.array_equal(dimfit.power_of(np.array([-3.0, 2.0])), ends)
+    # The steps between the parts of the table are not visible.
+    edges = np.arange(1.0, 32.0) / 64.0 + 0.5
+    steps = dimfit.power_of(np.nextafter(edges, 1.0)) - dimfit.power_of(np.nextafter(edges, 0.0))
+    assert np.max(np.abs(steps)) < 1e-11
+
+
+def test_the_sum_in_lanes() -> None:
+    rng = np.random.default_rng(4)
+    for n in (0, 1, 63, 64, 65, 200):
+        values = rng.normal(size=(3, n))
+        want = [math.fsum(row) for row in values]
+        assert dimfit._lane_sum(values) == pytest.approx(want, abs=1e-12)
+        # The fixed sequence, one value after the other.
+        lanes = [0.0] * dimfit.LANES
+        for k, v in enumerate(values[0].tolist()):
+            lanes[k % dimfit.LANES] += v
+        while len(lanes) > 1:
+            half = len(lanes) // 2
+            lanes = [a + b for a, b in zip(lanes[:half], lanes[half:], strict=True)]
+        assert float(dimfit._lane_sum(values[0])) == lanes[0]
+
+
+def test_the_circle_agrees_with_the_circle_of_step_13() -> None:
+    """``edge_circle`` has the method of ``clublight._fit_near``: only the last digits differ."""
+    count = 0
+    for image, _, _ in fixed_pictures().values():
+        area = np.ones(image.shape, dtype=bool)
+        edges = clublight.edge_pixels(image, area, min_gradient=1.0, smooth_px=1.5)
+        for x, y, r in ((640.0, 400.0, 42.0), (500.0, 418.0, 38.0), (1000.0, 250.0, 47.0)):
+            want = clublight._fit_near(edges, x, y, r)
+            got = dimfit.edge_circle(edges, x, y, r)
+            assert (got is None) == (want is None)
+            if got is not None and want is not None:
+                count += 1
+                assert got == pytest.approx((want.x, want.y, want.r, want.arc), abs=1e-6)
+    assert count >= 8
