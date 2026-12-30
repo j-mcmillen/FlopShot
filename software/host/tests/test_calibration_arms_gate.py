@@ -124,6 +124,23 @@ def test_a_record_of_the_arm_before_does_not_end_the_step(t: StepRig) -> None:  
     assert t.since(n) == ["stop", *SETS, "ready 300"] and t.light.state == "on"
 
 
+def test_the_answer_to_the_stop_of_the_arm_before_was_lost(t: StepRig) -> None:  # noqa: F811
+    """The controller did the ``stop`` of the arm of before, but its answer and its record were
+    lost: the core has no new arm session. The rules for the arm of the step apply all the same."""
+    t.arm()  # the rig: its record tells a closed gate
+    t.wait(1.0)
+    t.rig.link.replies["stop"] = RequestTimeout("no ack")
+    t.do(FOCUS, CAMERA)
+    del t.rig.link.replies["stop"]
+    assert t.arms() == ["ready 300"] * 2 and t.armed.armed and t.core.light.step_arm
+    assert not _no_shot(t) and t.light.state == "waiting"
+    n = len(t.sent())
+    t.do(cmd.UserActivity())
+    assert t.since(n) == []
+    t.state(gate=None, watch=False)
+    assert t.since(n) == ["stop"] and watch_light.NO_GATE_RECORD in t.light.text
+
+
 def test_ready_with_a_tee_zone_in_a_calibration_step(t: StepRig) -> None:  # noqa: F811
     """The rule of issue #605 reads the record too, not only the settings of the arm job."""
     t.enable()

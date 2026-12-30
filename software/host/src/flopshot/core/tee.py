@@ -1152,6 +1152,10 @@ class TeeManager:
         self._configure()
         self.publish(force=True)
 
+    def forget_gate(self) -> None:
+        """No record of the arm of now told the ball gate (``ArmManager._new_arm_sent``)."""
+        self.gate, self.gate_missing = None, False
+
     def _keep_light_settings(self, prep: TeePrep) -> None:
         if prep.want.light:
             self._light_settings = True

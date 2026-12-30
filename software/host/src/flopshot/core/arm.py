@@ -1343,6 +1343,8 @@ class ArmManager:
                 prep = getattr(done.error, "prep", None)
             if prep is not None:
                 self._host.tee_arm_prepared(prep)
+            if not isinstance(done.error, NOT_SENT_ERRORS):
+                self._new_arm_sent(int(done.data.get("t_ns", 0)))
         if self.ended:
             if done.tag == TAG_STOP and self._stops is not None:
                 self._stops.done()
@@ -1426,6 +1428,14 @@ class ArmManager:
             self._host.tee_user_arm()
         self.publish("")
         self._enforce()
+
+    def _new_arm_sent(self, submitted_ns: int) -> None:
+        """The arm command of ``Ready`` from IDLE went. If the arm of before still seemed to be on,
+        the answer to its ``stop`` was lost: the controller took the settings of the job, thus it
+        was in IDLE. A record of the ball gate from that arm tells nothing about this one."""
+        if self._arm_no == self.arm_before and (self._ready_state_ns or 0) < submitted_ns:
+            getattr(self._host, "tee_forget_gate", lambda: None)()
+        self.arm_before = None
 
     def _stop_unexpected_arm(self, what: str) -> None:
         """The controller armed for a command that only extends: only ``Ready`` arms."""

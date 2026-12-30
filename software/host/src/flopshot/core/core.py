@@ -1169,6 +1169,9 @@ class Core:
     def tee_arm_prepared(self, prep: object) -> None:
         self.tee.on_arm_prep(prep)
 
+    def tee_forget_gate(self) -> None:
+        self.tee.forget_gate()
+
     def tee_user_arm(self) -> None:
         self.tee.on_user_arm()
 
