@@ -663,8 +663,8 @@ Each part has its own issue and its own pull request. The app can be used after 
 | --- | --- | --- | --- |
 | 1 | The hit state (a pure function with tests) and the top bar: the hit state, the connection marks and the safety block. | The status row and the "Cannot arm" text | - |
 | 2 | The shot data panel with large tiles, the marks, the uncertainty and the spin axis. The history as a table with the reasons. | The verdict bar, the shot data row and the history strip | Part 1 |
-| 3 | The play page: the layout with the pictures, the tee panel with its drawing, the capture checks and the radar. The page frame with the tabs Play, Setup, Shots and Settings. | The layout of the main window | Part 2 |
-| 4 | The page "Setup": the list of the steps with their state. Each button opens the present window of its step. The short start of a session, and "New session with the same values". | The menus as the only way to the setup | Part 3 |
+| 3 | The play page: the layout with the pictures, the tee panel with its drawing, the capture checks and the radar. (The page frame is in part 4.) | The layout of the main window | Part 2 |
+| 4 | The page frame with the tabs Play and Setup. The tabs Shots and Settings come with their pages: until then, the menu "Tools" opens these windows. The page "Setup": the list of the steps with their state. Each button opens the present window of its step. The short start of a session, and "New session with the same values". | The menus as the only way to the setup | Part 3 |
 | 5 | The page "Settings": the sections, the names with units and help, one rule for "Apply", the question at a change that is not applied. | The settings window | Part 3 |
 | 6 | The steps "Connection" and "Camera pictures" as pages: the live picture with the rotation and the exposure. | The connection page (after the first start), the tab "Cameras" | Part 4. C2 for the rotation during a session. |
 | 7 | The step "Tee zones" as a page, with the question at a close with zones that are not saved, and the kept zones. | The setup preview | Part 4. C1. C3 for the light. |

@@ -764,8 +764,8 @@ def test_the_record_that_waited_at_the_stop_does_not_open_later(auto: UiRig) -> 
 def test_opengolfsim_mode_has_no_panel(tmp_path: Path) -> None:
     with UiRig(tmp_path) as rig:
         rig.start(mode="opengolfsim", reference=ReferenceSettings(auto_open=True))
-        assert rig.window.session_row.mode_label.text() == "OpenGolfSim"
-        assert rig.window.session_row.reference_label.isHidden()
+        assert rig.window.session_box.mode_label.text() == "OpenGolfSim mode"
+        assert rig.window.session_box.reference_label.isHidden()
         rig.clear_sent()
         shot(rig, 1)
         for modifiers in (NO_MODIFIER, CTRL):
@@ -776,8 +776,8 @@ def test_opengolfsim_mode_has_no_panel(tmp_path: Path) -> None:
 
 
 def test_the_session_row_and_the_menu_show_the_mode(rig: UiRig) -> None:
-    row = rig.window.session_row
-    assert row.mode_label.text() == "Capture"
+    row = rig.window.session_box
+    assert row.mode_label.text() == "Capture mode"
     rig.emit(out.ReferenceCount(1, 12, 41))
     assert row.reference_label.text() == "reference 12 of 41"
     actions = rig.window.mode_actions
@@ -787,7 +787,7 @@ def test_the_session_row_and_the_menu_show_the_mode(rig: UiRig) -> None:
     assert rig.fake_app.commands == [cmd.UserActivity(), cmd.SetMode("opengolfsim")]
     assert actions["capture"].isChecked()  # until the core answers
     rig.emit(out.ModeChanged(1, "opengolfsim"))
-    assert actions["opengolfsim"].isChecked() and row.mode_label.text() == "OpenGolfSim"
+    assert actions["opengolfsim"].isChecked() and row.mode_label.text() == "OpenGolfSim mode"
     assert not panel.isVisible() and row.reference_label.isHidden()
     assert rig.window.focusWidget() is rig.window.centralWidget()
     end(rig)
@@ -987,15 +987,15 @@ def test_the_start_session_window_has_the_mode_and_the_reference_device(tmp_path
     ):
         edit.setText(text)
         dialog._on_ok()
-        assert part in dialog.error_label.text()
+        assert part in dialog.error_text()
         edit.setText("")
     assert dialog.validate() is None
-    # The device and the units stay for the next start. The mode does not.
+    # The device, the units and the mode stay for the next start (issue #593).
     store = QSettings(str(tmp_path / "p.ini"), QSettings.Format.IniFormat)
     dialog.preferences().save(store)
     again = SessionDialog(Preferences.load(store), tmp_path)
     assert again.session_params().reference == params.reference
-    assert again.session_params().mode == "capture"
+    assert again.session_params().mode == "opengolfsim"
     assert dialog.sizeHint().height() <= 698 and dialog.sizeHint().width() <= 1366
 
 
@@ -1063,7 +1063,7 @@ def ogs_sent(rig: UiRig) -> list[bool]:
 
 def test_the_option_opengolfsim_and_the_modes_of_the_sessions(tmp_path: Path) -> None:
     with UiRig(tmp_path) as rig:
-        assert rig.window.new_session_mode == "capture"
+        assert rig.window.new_session_mode is None
         start_opengolfsim(rig.window, AppOptions(sim=True, opengolfsim=True))
         dialog = SessionDialog(Preferences(), None, mode=rig.window.new_session_mode)
         assert dialog.session_params().mode == "opengolfsim"

@@ -33,6 +33,8 @@ from flopshot.ui import fake, style
 from flopshot.ui.hit_state import HitKind, HitState, LastResult, ShotInWork, values_text
 from flopshot.ui.keys import Action
 from flopshot.ui.main_window import MainWindow
+from flopshot.ui.page_frame import Page
+from flopshot.ui.setup_steps import StepKey
 from flopshot.ui.status import LINK_LOST_DETAIL, arm_text_samples, set_badge
 from flopshot.ui.top_bar import (
     ACTION_BUTTONS,
@@ -521,7 +523,7 @@ def test_the_safety_block_in_each_state(rig: UiRig) -> None:
 def test_the_reason_why_it_cannot_arm_shows_one_time(rig: UiRig) -> None:
     rig.start()
     now = rig.clock.value
-    row = rig.window.session_row
+    row = rig.window.session_box
     reason = "The free disk space is less than 2 GB."
     rig.window.resize(1366, 698)
     rig.emit(CAL, idle(now, reason))
@@ -538,15 +540,16 @@ def test_the_reason_why_it_cannot_arm_shows_one_time(rig: UiRig) -> None:
     assert row.reason_label.text().startswith("Cannot arm: a very long")
 
 
-def test_the_buttons_of_the_banner_open_the_windows_and_send_nothing_dangerous(
+def test_the_buttons_of_the_banner_show_the_step_and_send_nothing_dangerous(
     rig: UiRig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """No Ready, Stop, BenchArm or ManualTrigger from the banner, in each state."""
+    """No Ready, Stop, BenchArm or ManualTrigger from the banner, in each state. The buttons for
+    the calibration and the tee zones mark the step on the page Setup (issue #593)."""
     opened: list[str] = []
     window = rig.window
     resize_to(window, (1920, 1040))  # the buttons hide in a narrow window
     monkeypatch.setattr(window, "start_session_dialog", lambda: opened.append("session"))
-    monkeypatch.setattr(window, "open_calibration", lambda: opened.append("calibration"))
+    monkeypatch.setattr(window, "open_calibration", lambda tab: opened.append(tab))
     monkeypatch.setattr(window, "open_preview", lambda: opened.append("preview"))
     banner = window.top_bar.banner
 
@@ -563,16 +566,32 @@ def test_the_buttons_of_the_banner_open_the_windows_and_send_nothing_dangerous(
     now = rig.clock.value
     rig.emit(LINK, out.CalibrationStatusEvent(1, None, False, None, None), idle(now))
     rig.clear_sent()
-    click()
-    assert opened == ["session", "calibration"]
+
+    def marked_step(key: StepKey) -> None:
+        """The button shows the page and marks the step. The button of the step opens the window."""
+        window.show_page(Page.PLAY)
+        assert window.setup_page.marked is None
+        count = len(opened)
+        click()
+        assert len(opened) == count and window.page is Page.SETUP
+        assert window.setup_page.marked is key and window.setup_page.rows[key].isVisible()
+        window.setup_page.rows[key].button.click()
+
+    marked_step(StepKey.CAMERA_CALIBRATION)
+    rig.emit(replace(CAL, movement="moved"))
+    marked_step(StepKey.SESSION_CALIBRATION)
+    assert opened == ["session", "Camera calibration", "Session calibration"]
     rig.emit(CAL)
+    window.show_page(Page.PLAY)
     click()
+    assert window.page is Page.PLAY  # no button in this state
     rig.emit(armed(now))
-    click()
-    assert opened == ["session", "calibration", "preview"]
+    marked_step(StepKey.TEE_ZONES)
+    assert opened[3:] == ["preview"]
+    window.show_page(Page.PLAY)
     rig.emit(fake.tee_event("placed", gate="open"))
     click()
-    assert len(opened) == 3
+    assert len(opened) == 4 and window.page is Page.PLAY
     assert rig.sent() == []
 
 

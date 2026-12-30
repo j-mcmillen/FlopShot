@@ -181,8 +181,10 @@ def paint_zone(
     zone: TeeZone | None,
     saved: bool,
     view: TeeView | None,
+    words: bool = True,
 ) -> None:
-    """The zone (solid when saved, dashed when not), the found ball and the camera state."""
+    """The zone (solid when saved, dashed when not), the found ball and the camera state.
+    ``words`` False: without the text of the state (the caller shows it)."""
     if target.isEmpty() or width <= 0:
         return
     scale = target.width() / width
@@ -209,6 +211,7 @@ def paint_zone(
                 radius = max(ball.r * scale, 3.0)
                 painter.setPen(QPen(colour, 2.0))
                 painter.drawEllipse(centre, radius, radius)
+        if view is not None and words:
             text = view_text(view)
             anchor = target.topLeft() + QPointF(8, 40)
             if zone is not None:

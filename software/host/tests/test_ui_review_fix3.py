@@ -16,6 +16,7 @@ from flopshot.core import outputs as out
 from flopshot.ui import fake, status, style
 from flopshot.ui.fit import ELLIPSIS, ElidedLabel, PriorityRow
 from flopshot.ui.main_window import MainWindow
+from flopshot.ui.page_frame import Page
 
 pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
@@ -47,7 +48,7 @@ def _inside(window: MainWindow, widget: QWidget) -> bool:
 
 
 def _counts_labels(window: MainWindow) -> list[ElidedLabel]:
-    row = window.session_row
+    row = window.session_box
     return [
         row.row_label,
         row.first_trigger_label,
@@ -85,10 +86,12 @@ def test_the_counts_are_complete_at_1366_px(rig: UiRig, name: str, armed: bool) 
         pytest.skip(NO_FONTS)
     _reviewer_scene(rig, name, armed)
     window = rig.window
+    window.show_page(Page.SETUP)  # the counts are in the box "Session" (owner decision D4)
+    process_events()
     for label in _counts_labels(window):
         assert not label.is_elided(), label.text()
         assert _inside(window, label), label.text()
-    row = window.session_row
+    row = window.session_box
     if armed and name == SHORT_NAME:
         assert row.name_label.shown_text() == f"Session: {SHORT_NAME}"
     else:
@@ -99,6 +102,23 @@ def test_the_counts_are_complete_at_1366_px(rig: UiRig, name: str, armed: bool) 
     disk = window.top_bar.disk_label
     assert disk.shown_text() == "1 GB free" and _inside(window, disk)
     assert style.FAIL in disk.styleSheet()
+
+
+@pytest.mark.parametrize("name", [SHORT_NAME, LONG_NAME])
+@pytest.mark.parametrize("size", [(1366, 768), (1366, 698)])
+@pytest.mark.parametrize("armed", [True, False])
+def test_the_count_of_the_reference_data_is_complete_at_1366_px(
+    rig: UiRig, name: str, size: tuple[int, int], armed: bool
+) -> None:
+    """Also with fonts that are 1 em wide."""
+    _reviewer_scene(rig, name, armed)
+    window = rig.window
+    window.show_page(Page.SETUP)
+    window.resize(*size)
+    rig.emit(out.ModeChanged(1, "capture"), out.ReferenceCount(1, 112, 141))
+    process_events()
+    label = window.session_box.reference_label
+    assert label.shown_text() == "reference 112 of 141" and _inside(window, label)
 
 
 DISK_CASES = [

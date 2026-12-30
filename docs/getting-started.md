@@ -269,7 +269,7 @@ Get a copy of this repository on the computer. The repository gives no procedure
 
 ### 7.2 Operate the app with the simulated controller
 
-Do the command `uv run flopshot --sim` and start a session ([run the app](../software/host/README.md#run-the-app)). Push R to arm the simulated controller. Push Esc to stop it. This step uses no hardware.
+Do the command `uv run flopshot --sim` and start a session: type a name and push Enter ([run the app](../software/host/README.md#run-the-app)). Push R to arm the simulated controller. Push Esc to stop it. This step uses no hardware.
 
 **Result:** a shot shows each 15 s with a verdict (in the box "Capture checks") and the images. The main window shows "Shot data: failed" with the reason. This is correct here: the images of the test cameras do not show a ball that the analysis can find.\
 **Status:** the tests of the app use the simulated controller and the test cameras ([capture app design, section 2](../software/docs/capture-app-design.md#2-status)). This is not a test of the hardware. The failed shot data was seen with `flopshot-record --sim`, not in the window of the app.
@@ -434,7 +434,7 @@ The firmware gives the flashes of a shot only when the signals of the two camera
 
 ### 10.5 Set the tee zones
 
-A new session starts with the tee zones of the last session if the rotation and the image size of the cameras are the same. Thus do this step in the first session. In each later session, check the circle in the pictures, because the unit or the tee can be at another place. Put a ball on the tee and open the setup preview. Set a tee zone on the image of each camera and push "Save tee zones" ([capture app design, section 10.2](../software/docs/capture-app-design.md#102-other-windows)). The strobe is not armed in the preview, thus use a continuous 850 nm lamp to see the ball through the filters. The repository gives no procedure for the light in this step. Close the preview.
+A new session starts with the tee zones of the last session if the rotation and the image size of the cameras are the same. Thus do this step in the first session. In each later session, the page `Setup` shows "done, check it" for the step "Tee zones": check the circle in the pictures, because the unit or the tee can be at another place. Put a ball on the tee. Open the setup preview: push "Set the zones..." on the page `Setup` (key Ctrl+2). Set a tee zone on the image of each camera and push "Save tee zones" ([capture app design, section 10.2](../software/docs/capture-app-design.md#102-other-windows)). The strobe is not armed in the preview, thus use a continuous 850 nm lamp to see the ball through the filters. The repository gives no procedure for the light in this step. Close the preview.
 
 **Result:** each image shows a solid circle and the ball that the detector found. The tee watcher is on.\
 **Status:** **not measured**.

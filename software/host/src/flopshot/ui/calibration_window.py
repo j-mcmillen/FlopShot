@@ -1193,10 +1193,12 @@ def open_calibration(
     store: Any = None,
     *,
     calibration_root: Path | None = None,
+    tab: str | None = None,
 ) -> CalibrationWindow:
     """Show the calibration window. The open window, or a closed window whose camera
     calculation still runs, is shown again: never a second calculation (review I6 of #201).
-    ``calibration_root``: the calibration store of the data root of the app."""
+    ``calibration_root``: the calibration store of the data root of the app. ``tab``: the title
+    of the tab to show. A window whose pictures of the board run keeps its tab."""
     global _DIALOG
     if _DIALOG is not None and not shiboken6.isValid(_DIALOG):
         _DIALOG = None  # deleted by Qt (for example with its parent)
@@ -1206,6 +1208,10 @@ def open_calibration(
             proxy, calibration_root=calibration_root, store=store, parent=parent
         )
     assert _DIALOG is not None
+    if tab is not None and not _DIALOG.board_view.in_work:
+        for index in range(_DIALOG.tabs.count()):
+            if _DIALOG.tabs.tabText(index) == tab:
+                _DIALOG.tabs.setCurrentIndex(index)
     _DIALOG.show()
     _DIALOG.raise_()
     _DIALOG.activateWindow()

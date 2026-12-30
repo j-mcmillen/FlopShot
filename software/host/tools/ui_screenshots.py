@@ -1398,6 +1398,143 @@ def new_tee_panel_scene(stage: Stage) -> None:
         app.grab("08-tee-watcher-problem", "The strobe did not light the watch frames: no fault")
 
 
+@scene("new-setup-page", BUILD_OUTPUT / "part-4")
+def new_setup_page_scene(stage: Stage) -> None:
+    """The page Setup, the short start of a session, and the state after the end of a session (issue
+    #593)."""
+    import numpy as np
+    from test_calibration_calframes_e2e import SHUTTERS
+    from test_calibration_integration import _write_test_fixture
+    from test_ui_continue import crashed
+
+    from flopshot.calibration.store import save_camera_calibration
+    from flopshot.core import commands as cmd
+    from flopshot.runner.simulate import TEE_BALL, make_sim_setup
+    from flopshot.synth.calibration import synthetic_camera_calibration
+    from flopshot.synth.camcal import exact_result
+    from flopshot.teewatch.types import TeeWatchConfig, TeeZone
+    from flopshot.ui.page_frame import Page
+    from flopshot.ui.setup_steps import StepKey, StepState
+
+    def both(app: App, name: str, text: str) -> None:
+        """The large screen, then the small one."""
+        app.grab(name, text)
+        app.window.resize(*SMALL_SCREEN)
+        stage.pump(0.4)
+        app.grab(f"{name}-1366x768", f"{text}, small screen")
+        app.window.resize(*SCREEN)
+        stage.pump(0.4)
+
+    def state(app: App, key: StepKey) -> StepState:
+        return app.window.setup_page.steps[list(StepKey).index(key)].state
+
+    def wait_for(app: App, key: StepKey, wanted: StepState) -> None:
+        stage.wait(lambda: state(app, key) is wanted, f"the step {key.value} is {wanted.value}")
+        stage.pump(0.3)
+
+    # The first start: no zone, no calibration. Then a camera that is not connected.
+    with App(stage, "setup-first", setup=make_sim_setup(seed=11, tee_scene=True)) as app:
+        app.window.show_page(Page.SETUP)
+        app.grab("01-no-session", "The page Setup, no session")
+        app.start()
+        wait_for(app, StepKey.TEE_ZONES, StepState.TO_DO)
+        both(app, "02-steps-to-do", "The first session: four necessary steps to do")
+        app.window.on_banner_action("tee_zones")
+        stage.pump(0.3)
+        app.grab("03-step-marked", "After the button of the hit state: the step is marked")
+        app.window.show_page(Page.PLAY)
+        app.window.show_page(Page.SETUP)
+        layer = app.sim.layers["b"]
+        layer.unplug()
+        wait_for(app, StepKey.CONNECTION, StepState.PROBLEM)
+        app.grab("04-problem", "Camera B is not connected")
+        layer.plug()
+
+    # The next session: the core gets the kept values (issue #555).
+    zones = {c: TeeZone(*TEE_BALL[c], 120.0) for c in ("a", "b")}
+    sizes = {c: (1280, 800) for c in ("a", "b")}
+    kept = cmd.SetTeeWatch(
+        True, TeeWatchConfig(zones=zones, rotations={"a": 0, "b": 0}, image_sizes=sizes)
+    )
+    with App(stage, "setup-kept", setup=make_sim_setup(seed=11, tee_scene=True)) as app:
+        make = app.proxy._factory
+        app.proxy._factory = lambda params, listeners: make(  # type: ignore[method-assign]
+            replace(params, tee_watch=kept, arm_time_s=90), listeners
+        )
+        app.window.show_page(Page.SETUP)
+        app.start()
+        wait_for(app, StepKey.TEE_WATCHER, StepState.DONE)
+        app.grab("05-kept-zones", "The tee zones of the last session: the user must check them")
+
+    # All the necessary steps are done. Stream mode: the page shows the frames with a flash.
+    scene_, ball_zones, images = fixture_source(stage)
+    setup = make_sim_setup(seed=13, stream=SHUTTERS, calibration_images=images, proto=9)
+    root = stage.folder("setup-data")
+    store = root / "calibrations"
+    camera = synthetic_camera_calibration(scene_.rig, calibration_id="cam-demo")
+    save_camera_calibration(exact_result(camera), store, active=True)
+    _write_test_fixture(store)
+    with App(stage, "setup-done", setup=setup, data_root=root) as app:
+        window = app.window
+        window.show_page(Page.SETUP)
+        app.start()
+        app.watch_the_tee(ball_zones)
+        for c, item in setup.stream_scenes.items():
+            item.watch = (images[c] * 0.7).astype(np.uint8)
+        app.proxy.command(
+            cmd.RunSessionCalibration(frames_a=(images["a"],), frames_b=(images["b"],))
+        )
+        stage.wait(
+            lambda: window.top_bar.cal_status.session_calibration_id is not None, "the result"
+        )
+        app.proxy.command(cmd.SetSessionCalibrationState(False))
+        wait_for(app, StepKey.SESSION_CALIBRATION, StepState.DONE)
+        app.grab("06-steps-done", "All the necessary steps are done, the strobe is not armed")
+        app.arm()
+        pictures = window.setup_page.pictures.views.values()
+        stage.wait(lambda: all(v.shows_picture for v in pictures), "the pictures of the cameras")
+        both(app, "07-armed", "The strobe is armed: the pictures of the watch flashes")
+        app.stop()
+
+    source = synthetic_session(stage, "full-driver", 3)
+    with App(stage, "setup-play", play=source, play_every=3.0) as app:
+        app.start(club="DR")
+        app.arm()
+        app.shot_shown(3)
+        app.stop()
+        both(app, "08-page-play", "The page Play with the tab bar")
+        app.window.end_session()
+        stage.wait(lambda: app.proxy.state == "none", "the end of the session")
+        stage.pump(0.3)
+        both(app, "09-session-ended", "The page Play after the end of the session")
+        app.window.show_page(Page.PLAY)
+
+        def show(dialog: Any) -> None:
+            stage.pump(0.3)
+            stage.grab("10-start-dialog", dialog, "The short start of a session")
+            dialog.name_edit.setText("")
+            dialog._on_ok()
+            stage.pump(0.3)
+            stage.grab("11-start-dialog-error", dialog, "The problem shows at its field")
+            dialog.name_edit.setText("session-demo")
+            dialog.more_button.click()
+            stage.pump(0.3)
+            stage.grab("12-start-dialog-more", dialog, "The same window with More open")
+
+        stage.modal(app.window.start_action.trigger, show)
+
+    old = stage.folder("setup-open-sessions")
+    crashed(old, "driver-tests", 20, records=2, players=["Player 1"])
+    with App(stage, "setup-continue", offer=True, data_root=old) as app:
+
+        def show_offer(dialog: Any) -> None:
+            stage.wait(lambda: not dialog.offer.isHidden(), "the offer to continue")
+            stage.pump(0.3)
+            stage.grab("13-start-dialog-continue", dialog, "A session with no end: the offer")
+
+        stage.modal(app.window.start_action.trigger, show_offer)
+
+
 # ------------------------------------------------------------------------ the program
 
 

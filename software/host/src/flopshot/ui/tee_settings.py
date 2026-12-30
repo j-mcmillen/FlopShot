@@ -20,9 +20,9 @@ the factory of ui/app.py gives them to the core in ``SessionParams.tee_watch``. 
 zone only after its camera connected with the same rotation and image size, and it reports the
 settings with ``TeeEvent.kept``: nobody examined the zones in this session (``KeptTeeWatch``).
 This does not arm. A simulated session does not get them, and it keeps its own settings
-(``SimStore`` of ui/app.py). The settings window does not turn the tee watcher on with zones that
-the core does not have (review finding m3): the user must check them in the setup preview and
-push Save tee zones.
+(``SimStore`` of ui/app.py). The settings window and the page Setup do not turn the tee watcher on
+with zones that the core does not have (review finding m3): the user must check them in the setup
+preview and push Save tee zones. The two use ``apply_options``.
 
 The record texts: the ``tee`` object of a record (shot-record-format.md, new optional object)
 and the automatic false-trigger report (history source "auto").
@@ -33,8 +33,8 @@ from __future__ import annotations
 import json
 import logging
 import math
-from collections.abc import Mapping
-from dataclasses import fields, replace
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, fields, replace
 from typing import Any, Protocol
 
 from flopshot.core.commands import SetTeeWatch
@@ -54,6 +54,20 @@ STILL_DEFAULT_S = 1.0
 AUTO_SOURCE = "auto"
 
 NEXT_ARM_TEXT = "The tee watcher settings apply at the next arm."
+#: The core stops the strobe when the tee watcher goes off while the present arm uses it
+#: (``arm_uses_tee_watcher``): the page Setup before the click, and each window after it.
+STOPS_TEXT = "This stops the strobe. Push R to arm again."
+CANNOT_STOP_TEXT = "The controller is not connected: the app cannot stop the strobe now."
+#: The answers of ``apply_options`` that send nothing.
+NO_ZONE_TEXT = "Set a tee zone in the setup preview first. Nothing is sent."
+REMEMBERED_ON_TEXT = (
+    "The tee zones are from an earlier session. Check them in the setup preview and push "
+    "Save tee zones. Then turn the tee watcher on. Nothing is sent."
+)
+REMEMBERED_KEPT_TEXT = (
+    "Kept for the next Save of the tee zones in the setup preview. The tee watcher stays off."
+)
+NOT_SENT_TEXT = "No session: not sent."
 
 
 class Store(Protocol):
@@ -286,6 +300,75 @@ def with_options(proxy: object, enabled: bool, lit: bool, still_s: float) -> Set
     still = min(max(float(still_s), STILL_MIN_S), STILL_MAX_S)
     on = bool(enabled) and zones_checked(proxy) and bool(base.config.zones)
     return SetTeeWatch(on, replace(base.config, lit=bool(lit), still_s=still), False)
+
+
+def arm_uses_tee_watcher(arm: Any | None, event: Any | None) -> bool:
+    """The strobe is armed (a normal arm), and this arm uses the tee watcher: then "off" stops the
+    strobe (``TeeManager.set_tee_watch`` of the core, design 7.3). While the strobe is armed,
+    ``TeeEvent.enabled`` tells what the firmware does for this arm, not what the switch tells."""
+    return bool(
+        arm is not None
+        and arm.armed
+        and arm.state == "armed"
+        and event is not None
+        and event.enabled
+        and event.config_enabled
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class OptionsResult:
+    """What ``apply_options`` did. ``done``: the command went to the core, or the values were
+    kept. False: nothing changed, and ``text`` tells why."""
+
+    done: bool
+    text: str
+
+
+def apply_options(
+    proxy: Any,
+    store: Store | None,
+    send: Callable[[SetTeeWatch], bool],
+    enabled: bool,
+    lit: bool,
+    still_s: float,
+    *,
+    armed: bool,
+) -> OptionsResult:
+    """The one path of the switch "Tee watcher on" (the settings window and the page Setup). It
+    gives ``SetTeeWatch`` of ``with_options`` to ``send``.
+
+    It refuses "on" without a zone, and "on" with the zones of an earlier session that the core
+    does not have (review finding m3): the user must check them in the setup preview. With such
+    zones, "off" sends nothing: the values are kept for the next Save of the zones and for the
+    next session. ``armed``: the strobe is or can be armed, thus the settings wait. "Off" while
+    the present arm uses the tee watcher does not wait: the core stops the strobe."""
+    base, source = base_tee_watch(proxy)
+    if enabled and not base.config.zones:
+        return OptionsResult(False, NO_ZONE_TEXT)
+    if source == "remembered" and base.config.zones:
+        if enabled:
+            return OptionsResult(False, REMEMBERED_ON_TEXT)
+        kept = with_options(proxy, False, lit, still_s)
+        proxy.remembered_tee_watch = kept
+        try:
+            save_remembered(store, kept)  # the next session starts with it
+        except Exception as exc:
+            log.exception("the tee watcher settings were not stored")
+            return OptionsResult(True, f"{REMEMBERED_KEPT_TEXT} They were not stored: {exc}")
+        return OptionsResult(True, REMEMBERED_KEPT_TEXT)
+    command = with_options(proxy, enabled, lit, still_s)
+    in_use = arm_uses_tee_watcher(
+        getattr(proxy, "arm_state", None), getattr(proxy, "tee_event", None)
+    )
+    if not send(command):
+        return OptionsResult(False, NOT_SENT_TEXT)
+    text = "Sent: tee watcher " + ("on." if command.enabled else "off.")
+    if in_use and not command.enabled:
+        link = getattr(proxy, "link_status", None)
+        connected = link is None or (link.connected and link.ready)
+        return OptionsResult(True, f"{text} {STOPS_TEXT if connected else CANNOT_STOP_TEXT}")
+    return OptionsResult(True, f"{text} {NEXT_ARM_TEXT}" if armed else text)
 
 
 def event_tee_watch(event: Any) -> SetTeeWatch | None:
