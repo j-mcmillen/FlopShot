@@ -21,6 +21,9 @@ clock of the simulator). That clock must advance: the frames are due by that clo
 also ends after its time limit in real time, so a clock that does not advance makes no
 frames but never blocks the camera service.
 
+`reader` (`ReaderFrames`) gives the stream frames as the camera reader of the app gives them (issue
+#603): JPEG bytes with a turn that is not done yet, and the time of the frame clock.
+
 `unplug()`, `plug()` and `fail_opens` simulate a camera that disconnects and comes back.
 """
 
@@ -31,6 +34,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -46,6 +50,7 @@ from flopshot.cameras.interface import (
     Payload,
     RawFrame,
 )
+from flopshot.cameras.jpeg import JpegImage, decode_grey, rotation_of
 from flopshot.cameras.payload import PIXELS_UNCHANGED, Converted, jpeg_info
 from flopshot.cameras.rotation import check_rotation, rotate_converted
 
@@ -57,6 +62,38 @@ COARSE_WAIT_S = 0.02
 STREAM_KEPT_FRAMES = 8
 Clock = Callable[[], int]
 EXPOSURE_UNIT = "log2 s: the value v is 2^v s (DirectShow, Media Foundation)"
+
+
+@dataclass(frozen=True)
+class ReaderFrames:
+    """Stream frames as the camera reader of the app gives them (issue #603): `JpegImage` data with
+    the rotation of the layer, and the time of the frame clock."""
+
+    #: The time from the end of the frame on the line (`t_ns`) to its arrival, which is the time
+    #: when the frame is due.
+    lead_ns: int = 6_000_000
+    quality: int = 95
+    #: The same frames, but decoded and turned: the twin for a comparison.
+    decoded: bool = False
+    #: The frames that the camera loses (by the number of the due time): the next frame tells it.
+    lose: Callable[[int], bool] | None = None
+    #: The frames with only the time of arrival (`time_source` "arrival").
+    no_clock: Callable[[int], bool] | None = None
+
+    def payload(self, image: Payload, rotation: int) -> Payload:
+        """The payload of a picture of the sensor (before the turn)."""
+        if isinstance(image, np.ndarray):
+            ok, data = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, self.quality])
+            if not ok:
+                raise CameraError("JPEG encoding of the test image failed")
+            image = data.tobytes()
+        made = JpegImage(image, rotation)
+        if not self.decoded:
+            return made
+        grey = decode_grey(made)
+        if grey is None:
+            raise CameraError("the JPEG test image cannot be decoded")
+        return grey
 
 
 class ImageSource(Protocol):
@@ -292,6 +329,7 @@ class TestCameraLayer:
         exposure_unit: str | None = EXPOSURE_UNIT,
         stream_due: Callable[[int], int] | None = None,
         rotation: int = 0,
+        reader: ReaderFrames | None = None,
     ) -> None:
         """trigger_drop: the probability that a trigger gives no frame (0 to 1).
         trigger_jitter_s: each trigger delay is trigger_delay_s plus a random time from 0 to
@@ -299,7 +337,8 @@ class TestCameraLayer:
         stream_due: stream mode with frames at fixed times (``flopshot.sim.stream``): a function
         that gives the time of the first frame after a time (ns, the clock of the layer).
         ``fps`` is then only the value of the settings.
-        rotation: the frames are turned by this angle (0 or 180), as in the OpenCV layer."""
+        rotation: the frames are turned by this angle (0 or 180), as in the OpenCV layer.
+        reader: the stream frames are those of the camera reader (`ReaderFrames`)."""
         if fps <= 0 or trigger_delay_s < 0:
             raise ValueError("fps must be more than 0 and the trigger delay 0 or more")
         if not 0.0 <= trigger_drop <= 1.0 or trigger_jitter_s < 0:
@@ -326,6 +365,9 @@ class TestCameraLayer:
         self._next_ns = 0  # stream mode: time of the next frame
         self._stream_due = stream_due
         self._rotation = check_rotation(rotation)
+        self._reader = reader
+        self._due_count = 0  # stream mode: the number of the due time, also of a lost frame
+        self._lost = 0  # frames lost before the next one
         self._index = 0
         self._unplugged = False
         # Simulation and inspection (tests):
@@ -438,6 +480,15 @@ class TestCameraLayer:
                 due = self._next_due(now)
                 if due is not None and due <= now:
                     tag = self._consume(now)
+                    number, reader = self._due_count, self._reader
+                    if self._mode != "stream":
+                        reader = None
+                    elif reader is not None:
+                        self._due_count += 1
+                        if reader.lose is not None and reader.lose(number):
+                            self._lost += 1
+                            continue
+                    lost, self._lost = self._lost, 0
                     t_ns = due  # the frame time: when the frame is due
                     break
                 real_left = real_deadline - time.monotonic()
@@ -458,14 +509,43 @@ class TestCameraLayer:
         else:
             payload, encoding, width, height = self.source.image(self._index, t_ns)
         self._index += 1
+        if reader is not None:
+            return self._reader_frame(reader, number, lost, t_ns, payload, (width, height))
+        if self._rotation and rotation_of(payload):  # a played picture with a turn to do
+            assert isinstance(payload, bytes)
+            turn = (rotation_of(payload) + self._rotation) % 360
+            return RawFrame(t_ns, JpegImage(payload, turn), encoding, width, height)
         if self._rotation:
             made = Converted(payload, encoding, width, height, "test", PIXELS_UNCHANGED)
             turned = rotate_converted(made, self._rotation)
             payload, encoding = turned.payload, turned.encoding
         return RawFrame(t_ns, payload, encoding, width, height)
 
+    def _reader_frame(
+        self,
+        reader: ReaderFrames,
+        number: int,
+        lost: int,
+        due_ns: int,
+        image: Payload,
+        size: tuple[int, int],
+    ) -> RawFrame:
+        payload = reader.payload(image, self._rotation)
+        clocked = reader.no_clock is None or not reader.no_clock(number)
+        return RawFrame(
+            due_ns - reader.lead_ns if clocked else due_ns,
+            payload,
+            "png-gray8" if reader.decoded else "jpeg",
+            *size,
+            arrival_ns=due_ns,
+            time_source="frame_clock" if clocked else "arrival",
+            lost_before=lost,
+        )
+
     def settings(self) -> dict[str, Any]:
         payload, encoding, width, height = self.source.image(0)
+        if self._reader is not None:
+            encoding = "png-gray8" if self._reader.decoded else "jpeg"
         settings: dict[str, Any] = {
             "mode": self._mode,
             "width": width,
@@ -525,7 +605,10 @@ class TestCameraLayer:
         if self._stream_due is not None:
             # The reader was late: frames are lost.
             late = self._next_ns < now - STREAM_KEPT_FRAMES * period
+            before = self._next_ns
             self._next_ns = self._stream_due(now if late else self._next_ns)
+            if late:  # the next frame tells the loss
+                self._lost += max(round((self._next_ns - before) / period) - 1, 0)
             return None
         self._next_ns += period
         if self._next_ns < now - period:  # the reader was late: the camera dropped frames

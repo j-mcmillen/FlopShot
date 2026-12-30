@@ -52,7 +52,7 @@ import numpy as np
 
 from flopshot.cameras.interface import CAMERA_IDS, CameraId, Frame
 from flopshot.core import outputs as out
-from flopshot.core.stream import mean_level
+from flopshot.core.frame_pictures import mean_level
 from flopshot.core.tee_light import WATCH_LIGHT_MIN
 
 if TYPE_CHECKING:

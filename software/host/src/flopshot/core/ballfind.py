@@ -45,6 +45,7 @@ from flopshot.analysis.detect.regions import (
     bright_threshold,
     moment_ratio,
 )
+from flopshot.core.frame_pictures import grey_picture
 
 # --- Tuning constants (FIRST VALUES: milestone 5 tunes them with real shot images) -------------
 
@@ -103,17 +104,12 @@ class BallFindResult:
 
 def decode_image(data: np.ndarray | bytes | bytearray | memoryview) -> np.ndarray | None:
     """A 2-D uint8 image from an array or from JPEG (or PNG) bytes. ``None`` if not possible.
+    A ``JpegImage`` comes back turned (``frame_pictures.grey_picture``).
 
     A 3-channel array (BGR) is changed to grey. Other dtypes or shapes give ``None``.
     """
     if isinstance(data, (bytes, bytearray, memoryview)):
-        buf = np.frombuffer(data, dtype=np.uint8)
-        if buf.size == 0:
-            return None
-        img = cv2.imdecode(buf, cv2.IMREAD_GRAYSCALE)
-        if img is None:
-            return None
-        return img
+        return grey_picture(data)
     if not isinstance(data, np.ndarray) or data.dtype != np.uint8 or data.size == 0:
         return None
     if data.ndim == 2:

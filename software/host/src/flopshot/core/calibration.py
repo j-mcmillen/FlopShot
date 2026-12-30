@@ -11,7 +11,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-import cv2
 import numpy as np
 
 from flopshot.analysis.calibration import (
@@ -65,9 +64,10 @@ from flopshot.core.analysis import (
 )
 from flopshot.core.arm import NOT_SENT_ERRORS
 from flopshot.core.clock import delay_ms
+from flopshot.core.frame_pictures import grey_picture, mean_level
 from flopshot.core.jobs import JobDone
 from flopshot.core.shots import link_lines
-from flopshot.core.stream import brightness, mean_level
+from flopshot.core.stream import brightness
 from flopshot.link.client import Reply
 from flopshot.link.clock import ClockRelation
 from flopshot.link.protocol import Cal, CalFrame, Watch
@@ -187,11 +187,7 @@ def _decode_payload_u8(payload: Any) -> np.ndarray | None:
         arr = payload[:, :, 0] if payload.ndim == 3 else payload
         return arr.astype(np.uint8, copy=False) if arr.ndim == 2 else None
     if isinstance(payload, (bytes, bytearray, memoryview)):
-        raw = np.frombuffer(bytes(payload), dtype=np.uint8)
-        if raw.size == 0:
-            return None
-        img = cv2.imdecode(raw, cv2.IMREAD_GRAYSCALE)
-        return img if isinstance(img, np.ndarray) and img.ndim == 2 else None
+        return grey_picture(payload)
     return None
 
 

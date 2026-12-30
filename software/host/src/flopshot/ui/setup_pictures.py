@@ -39,6 +39,7 @@ from PySide6.QtCore import QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QImage, QPainter, QPaintEvent
 from PySide6.QtWidgets import QSizePolicy, QVBoxLayout, QWidget
 
+from flopshot.cameras.jpeg import Reduce
 from flopshot.teewatch.types import TeeView, TeeZone
 from flopshot.ui import style
 from flopshot.ui.fit import ElidedLabel, wrap_words
@@ -63,6 +64,8 @@ LIGHT_LEVEL = 24
 LIGHT_PERCENTILE = 99.5
 #: The largest side of the picture that the part keeps (px).
 KEEP_PX = 960
+#: The step of the pixels that the part keeps -> the size of a JPEG decode (issue #603).
+JPEG_STEPS: dict[int, Reduce] = {2: 2, 3: 2, 4: 4}
 DEFAULT_SIZE = (1280, 800)
 
 TITLE_TEXT = "WHAT THE CAMERAS SEE NOW"
@@ -107,6 +110,13 @@ def has_light(image: np.ndarray, zone: TeeZone | None = None) -> bool:
     return bool(np.percentile(look, LIGHT_PERCENTILE) >= LIGHT_LEVEL)
 
 
+def _smaller(zone: TeeZone | None, factor: float) -> TeeZone | None:
+    """The zone in the pixels of an image that is ``factor`` times smaller than the frame."""
+    if zone is None or factor == 1:
+        return zone
+    return TeeZone(zone.cx / factor, zone.cy / factor, zone.r / factor)
+
+
 @dataclass(slots=True)
 class Look:
     """The last picture with light of one camera, and why there is none now."""
@@ -135,14 +145,17 @@ class Look:
             self.text = TRIGGER_TEXT if trigger else NO_FRAME_TEXT
         elif frame.sequence != self.sequence:
             self.sequence = frame.sequence
-            image = decode_payload(frame.payload, frame.encoding, (frame.width, frame.height))
+            step = max(1, -(-max(frame.width, frame.height) // KEEP_PX))
+            image = decode_payload(
+                frame.payload, frame.encoding, (frame.width, frame.height), JPEG_STEPS.get(step, 1)
+            )
             if image is None:
                 self.text = "The picture of the camera cannot be read."
-            elif has_light(image, zone):
+            elif has_light(image, _smaller(zone, frame.width / image.shape[1])):
                 step = max(1, -(-max(image.shape) // KEEP_PX))
                 # A copy: the ring of the camera can use the memory again.
                 self.image = np.ascontiguousarray(image[::step, ::step]).copy()
-                self.t_ns, self.full_width = frame.t_ns, image.shape[1]
+                self.t_ns, self.full_width = frame.t_ns, frame.width
             else:
                 dark = GATE_OPEN_TEXT if gate_open else NO_LIGHT_TEXT
                 self.text = TRIGGER_TEXT if trigger else dark

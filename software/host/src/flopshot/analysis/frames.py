@@ -39,7 +39,6 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal
 
-import cv2
 import numpy as np
 
 from flopshot.analysis.streamflash import REASON_TEXTS
@@ -50,6 +49,7 @@ from flopshot.analysis.types import (
     ClubObservation,
     FrameDetections,
 )
+from flopshot.cameras.jpeg import decode_grey
 from flopshot.storage.model import (
     CameraRecord,
     FrameFlash,
@@ -236,13 +236,9 @@ def frame_flash_counts(record: ShotRecord) -> dict[tuple[Camera, int], int]:
 
 def grey(payload: Any) -> np.ndarray | None:
     """A frame as a 2-D ``uint8`` array, or ``None`` if it is not a usable image. A JPEG frame
-    is decoded (section 7.1)."""
+    is decoded and turned (section 7.1)."""
     if isinstance(payload, bytes | bytearray | memoryview):
-        try:
-            data = np.frombuffer(bytes(payload), dtype=np.uint8)
-            image = cv2.imdecode(data, cv2.IMREAD_GRAYSCALE) if data.size else None
-        except cv2.error:
-            return None
+        image = decode_grey(payload)  # not from plain bytes: they have no turn
     elif isinstance(payload, np.ndarray):
         image = payload
     else:

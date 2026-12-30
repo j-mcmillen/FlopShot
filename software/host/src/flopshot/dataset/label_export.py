@@ -14,7 +14,7 @@ The selection (shot record format, section 5.9.10) is in ``ImageLabelOptions``.
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any, Literal
@@ -109,11 +109,17 @@ class ImageLabelOptions:
         return self.selects_source(item) and (self.states == "all" or item.state == "active")
 
 
+Upright = Callable[[Mapping[str, Any], Mapping[str, Any]], str]
+
+
 class CocoBuilder:
     """Collects the images and the annotations of the records of one export."""
 
-    def __init__(self, options: ImageLabelOptions) -> None:
+    def __init__(self, options: ImageLabelOptions, upright: Upright | None = None) -> None:
+        """``upright(entry, image)`` writes a turned copy of an image file with a
+        ``file_rotation`` and gives its path text. Without it, such an image is left out."""
         self.options = options
+        self._upright = upright
         self.images: list[dict[str, Any]] = []
         self.annotations: list[dict[str, Any]] = []
         self.left_out: dict[str, int] = {"tag": 0, "not_examined": 0, "no_file": 0}
@@ -160,6 +166,17 @@ class CocoBuilder:
         if not isinstance(width, int) or not isinstance(height, int):
             self.left_out["no_file"] += 1
             return
+        file_name = image.get("path")
+        if image.get("file_rotation"):
+            try:
+                if self._upright is None:
+                    raise ValueError("the image file needs a turn")
+                file_name = self._upright(entry, image)
+            except (OSError, ValueError) as exc:
+                self.left_out["no_file"] += 1
+                where = f"{entry['session']['folder']} record {entry['record']}"
+                self.problems.append(f"{where}: camera {camera} frame {frame}: {exc}")
+                return
         image_id = len(self.images) + 1
         examined = {
             kind: sorted({_source_name(e) for e in examinations if e.kind == kind})
@@ -169,7 +186,7 @@ class CocoBuilder:
         self.images.append(
             {
                 "id": image_id,
-                "file_name": image.get("path"),
+                "file_name": file_name,
                 "width": width,
                 "height": height,
                 "flopshot": {

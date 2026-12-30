@@ -40,7 +40,8 @@ from typing import Any
 import numpy as np
 
 from flopshot.analysis.streamflash import flash_times
-from flopshot.cameras.interface import Frame, Payload
+from flopshot.cameras.interface import Frame
+from flopshot.core.frame_pictures import mean_level
 from flopshot.storage.fields import FLASH_KEY
 from flopshot.storage.model import (
     BETWEEN_EXPOSURES,
@@ -84,7 +85,6 @@ PERIOD_SPAN = 48
 #: The groups start at each 8th frame.
 PERIOD_STEP = 8
 #: The mean level uses each 8th pixel of each 8th row.
-LEVEL_STEP = 8
 
 NO_FRAMES = "no frame of the stream window is in the camera ring"
 NO_REFERENCE = "the time of the shot is not known (the shot record is lost)"
@@ -281,19 +281,6 @@ def _by_level(
 
 
 # --------------------------------------------------------------------------- the frames
-
-
-def mean_level(payload: Payload) -> float | None:
-    """The mean grey level of a frame (each 8th pixel), or None if it cannot be decoded."""
-    if isinstance(payload, np.ndarray):
-        return float(payload[::LEVEL_STEP, ::LEVEL_STEP].mean()) if payload.size else None
-    import cv2  # not at the top: the runner sets the environment of OpenCV first
-
-    try:  # the reduced decode is much faster than the full one
-        small = cv2.imdecode(np.frombuffer(payload, dtype=np.uint8), cv2.IMREAD_REDUCED_GRAYSCALE_8)
-    except cv2.error:
-        return None
-    return None if small is None else float(small.mean())
 
 
 def _places(times_us: Sequence[float], p: float) -> tuple[float, list[int]]:

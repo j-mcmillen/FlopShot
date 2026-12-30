@@ -10,7 +10,7 @@ The newest app version is the first row. A row gives the values of the repositor
 
 | App | Firmware | Protocol | Protocols that the app accepts | Shot record format | Analysis result format | Image label format | Data set export format |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 0.1.0 (not released yet) | 0.13.0 | 9 | 2 to 9 | 2 | 1 | 1 | 1 |
+| 0.1.0 (not released yet) | 0.13.0 | 9 | 2 to 9 | 3 | 1 | 1 | 1 |
 
 | Column | Source in the code |
 | --- | --- |
@@ -18,7 +18,7 @@ The newest app version is the first row. A row gives the values of the repositor
 | Firmware | `FW_VERSION` in `software/firmware/main/main.c` |
 | Protocol | `LINK_PROTO` in `software/firmware/main/link_fmt.h`. The simulated controller has the same version (`PROTO` in `flopshot/sim/controller.py`). |
 | Protocols that the app accepts | `SUPPORTED_PROTOCOLS` in `flopshot/firmware/update.py`: the lowest protocol of the link client, to the highest protocol that the app knows |
-| Shot record format | `RECORD_FORMAT_VERSION` in `flopshot/storage/model.py`: the newest version of `shot.json` that the app writes and reads. A `shot.json` without a stream window, `session.json`, `missed.json` and `labels.json` have version 1 (`FORMAT_VERSION`) ([the shot record format](shot-record-format.md), section 5.7) |
+| Shot record format | `RECORD_FORMAT_VERSION` in `flopshot/storage/model.py`: the newest version of `shot.json` that the app writes and reads. `shot.json` has version 3 only if an image file needs a turn (`file_rotation`), version 2 with a stream window, else version 1. `calibration.json` has version 2 with such an image file (`CALIBRATION_FORMAT_VERSION`), else 1. `session.json`, `missed.json` and `labels.json` have version 1 (`FORMAT_VERSION`) ([the shot record format](shot-record-format.md), sections 5.1, 5.4 and 5.7) |
 | Analysis result format | `ANALYSIS_FORMAT_VERSION` in `flopshot/storage/results.py`: `analysis.json` |
 | Image label format | `FORMAT_VERSION` in `flopshot/storage/annotations.py`: `annotations.json` |
 | Data set export format | `EXPORT_FORMAT_VERSION` in `flopshot/dataset/export.py` ([the data set export](dataset-export.md)) |

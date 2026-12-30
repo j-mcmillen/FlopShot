@@ -97,6 +97,7 @@ from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core.arm import NOT_SENT_ERRORS, TAG_GATE_CLOSE, TAG_GATE_OPEN, ArmNotSent
 from flopshot.core.blocked import TRIG_GATE_TEXT, BlockedTriggers, Moment
+from flopshot.core.frame_pictures import grey_picture
 from flopshot.core.jobs import JobDone, JobRunner, Jobs
 from flopshot.core.safety import SafeLink
 from flopshot.core.tee_fw import (
@@ -262,13 +263,7 @@ MIXED_MODES = (
 
 def frame_image(frame: Frame) -> np.ndarray | None:
     """The frame as an 8-bit grey array (a JPEG frame is decoded). None if it cannot be."""
-    payload = frame.payload
-    if isinstance(payload, np.ndarray):
-        return payload
-    import cv2
-
-    image = cv2.imdecode(np.frombuffer(payload, dtype=np.uint8), cv2.IMREAD_GRAYSCALE)
-    return image if isinstance(image, np.ndarray) else None
+    return grey_picture(frame.payload)
 
 
 def make_tee_watcher() -> TeeWatcherLike:

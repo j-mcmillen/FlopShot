@@ -24,6 +24,7 @@ from typing import Any, ClassVar
 import numpy as np
 
 from flopshot.buildinfo import git_commit
+from flopshot.cameras.jpeg import rotation_of
 from flopshot.link.clock import AppClock, ClockRelation, parse_utc
 from flopshot.storage import names
 from flopshot.storage.fields import FLASH_KEY
@@ -35,22 +36,44 @@ FORMAT_SESSION = "flopshot-session"
 FORMAT_VERSION = 1
 """``format_version`` of session.json, labels.json, missed.json, the calibration records and of
 a shot.json with one frame for each camera trigger."""
-RECORD_FORMAT_VERSION = 2
-"""The newest ``format_version`` of shot.json: a record with the frames of a stream window
-(format section 5.7). A reader reads version 1 and version 2."""
+STREAM_FORMAT_VERSION = 2
+"""``format_version`` of a shot.json with the frames of a stream window (format section 5.7)."""
+RECORD_FORMAT_VERSION = 3
+"""The newest ``format_version`` of shot.json: a record with a ``file_rotation`` that is not 0
+(format section 5.4). A program that does not know the field must not read it: it would show the
+picture upside down. A reader reads versions 1 to 3."""
+CALIBRATION_FORMAT_VERSION = 2
+"""The newest ``format_version`` of calibration.json: the same for a calibration record."""
 
 
 def newest_version(expected: str) -> int:
     """The newest ``format_version`` that this app reads of a file of the format ``expected``
-    (``FORMAT_RECORD``, ``FORMAT_LABELS``, ``FORMAT_SESSION``)."""
-    return RECORD_FORMAT_VERSION if expected == FORMAT_RECORD else FORMAT_VERSION
+    (``FORMAT_RECORD``, ``FORMAT_LABELS``, ``FORMAT_SESSION``, ``FORMAT_CALIBRATION``)."""
+    newest = {
+        FORMAT_RECORD: RECORD_FORMAT_VERSION,
+        FORMAT_CALIBRATION: CALIBRATION_FORMAT_VERSION,
+    }
+    return newest.get(expected, FORMAT_VERSION)
+
+
+def _file_rotation(d: Mapping[str, Any]) -> int:
+    value = d.get("file_rotation", 0)
+    if isinstance(value, bool) or value not in (0, 180):
+        raise ValueError(f"file_rotation must be 0 or 180, not {value!r}")
+    return int(value)
+
+
+def _turned(cameras: Mapping[str, CameraRecord | None]) -> bool:
+    """True if a frame file needs a turn after the decode."""
+    return any(f.file_rotation for c in cameras.values() if c is not None for f in c.frames)
 
 
 SYNTHETIC_FIELD = "synthetic"
 """The optional object of session.json that marks a synthetic session (format section 6.1)."""
 
 ImagePayload = np.ndarray | bytes
-"""A uint8 2-D array for "png-gray8", or the JPEG bytes as the camera sent them for "jpeg"."""
+"""A uint8 2-D array for "png-gray8", or the JPEG bytes as the camera sent them for "jpeg"
+(a ``JpegImage`` if a turn of the picture is not done yet)."""
 
 Json = dict[str, Any]
 
@@ -424,6 +447,15 @@ class FrameRecord:
     #: The image is brighter than the slow baseline of the window. None: not known, or no frame
     #: of the window is brighter.
     light: bool | None = None
+    #: The turn (0 or 180 degrees) that a reader does after the decode of the file. With an
+    #: ``image``: always the turn of that image.
+    file_rotation: int = 0
+    frame_time_utc: str | None = None  # the time that the camera clock gives the frame
+    frame_time_source: str | None = None  # "frame_clock"; None: no such time
+
+    def __post_init__(self) -> None:
+        if self.image is not None:
+            self.file_rotation = rotation_of(self.image)
 
     @property
     def lit(self) -> bool:
@@ -452,6 +484,11 @@ class FrameRecord:
             "frame_delay_ms": self.frame_delay_ms,
             "error": self.error,
         }
+        if self.file_rotation:
+            out["file_rotation"] = self.file_rotation
+        if self.frame_time_utc is not None:
+            out["frame_time_utc"] = self.frame_time_utc
+            out["frame_time_source"] = self.frame_time_source
         if stream:
             out["open_us"] = self.open_us
             out["close_us"] = self.close_us
@@ -484,6 +521,9 @@ class FrameRecord:
             club_flashes=[FrameFlash.from_json(f) for f in d.get("club_flashes") or []],
             level=d.get("level"),
             light=d.get("light"),
+            file_rotation=_file_rotation(d),
+            frame_time_utc=d.get("frame_time_utc"),
+            frame_time_source=d.get("frame_time_source"),
         )
 
 
@@ -887,9 +927,12 @@ class ShotRecord:
 
     @property
     def format_version(self) -> int:
-        """2 if a camera has the frames of a stream window (section 5.7), else 1."""
+        """3 if a frame has a ``file_rotation`` that is not 0 (section 5.4), else 2 if a camera
+        has the frames of a stream window (section 5.7), else 1."""
+        if _turned(self.cameras):
+            return RECORD_FORMAT_VERSION
         stream = any(c is not None and c.stream is not None for c in self.cameras.values())
-        return RECORD_FORMAT_VERSION if stream else FORMAT_VERSION
+        return STREAM_FORMAT_VERSION if stream else FORMAT_VERSION
 
     def to_json(self) -> Json:
         """The shot.json object."""
@@ -1078,11 +1121,16 @@ class CalibrationRecord:
     def verdict(self) -> str | None:
         return None
 
+    @property
+    def format_version(self) -> int:
+        """2 if a frame has a ``file_rotation`` that is not 0, else 1."""
+        return CALIBRATION_FORMAT_VERSION if _turned(self.cameras) else FORMAT_VERSION
+
     def to_json(self) -> Json:
         return _with_extra(
             {
                 "format": FORMAT_CALIBRATION,
-                "format_version": FORMAT_VERSION,
+                "format_version": self.format_version,
                 "calibration_number": self.number,
                 "session_calibration_id": self.session_calibration_id,
                 "session_id": self.session_id,

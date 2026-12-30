@@ -14,7 +14,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from flopshot.cameras.interface import Frame
-from flopshot.core.stream import mean_level
+from flopshot.core.frame_pictures import mean_level
 
 #: A frame is lit if its mean level is this much (grey levels) above the frame before it and the
 #: frame after it. In the trial with the real cameras, a watch flash of 40 us gave 6 levels above

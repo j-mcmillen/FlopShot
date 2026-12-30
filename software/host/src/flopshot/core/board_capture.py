@@ -81,8 +81,9 @@ from flopshot.cameras.interface import CAMERA_IDS, CameraId, Frame
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core.calibration import BoardFlash
+from flopshot.core.frame_pictures import mean_level
 from flopshot.core.jobs import JobDone
-from flopshot.core.stream import brightness, mean_level
+from flopshot.core.stream import brightness
 from flopshot.link.client import LinkError
 from flopshot.link.protocol import Cal, CalFrame
 
