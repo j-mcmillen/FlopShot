@@ -480,6 +480,9 @@ class TeeManager:
 
         # From the controller (protocol 3 ``state`` and ``watch`` records).
         self.gate: out.TeeGate | None = None  # as shown: "open" also before the ack
+        #: The last armed ``state`` record of this arm shows no ball gate (a normal arm): the
+        #: controller does not have ``ball_gate`` 1, also if the arm job set it (a restart).
+        self.gate_missing = False
         self._gate_ok = False  # the ok ack of ``ball present`` for this opening
         self._gate_ok_ns = 0  # the time when the link client received that ack
         #: The end of the last arm, or the result of the settings of this arm: a tick record of
@@ -639,11 +642,12 @@ class TeeManager:
     @property
     def arm_has_gate(self) -> bool:
         """The arm of now has the ball gate (its settings were confirmed), or the next ``Ready``
-        gives an arm with it. Any thread, reads only. ``arm_refusal`` examines the settings too."""
+        gives an arm with it. A ``state`` record without the gate counts more than the settings.
+        Any thread, reads only. ``arm_refusal`` examines the settings too."""
         arm = self.core.arm
         if arm.armed and not arm.stop_pending:
             if self._prepared:
-                return True
+                return not self.gate_missing
             if not arm.arm_jobs_out:
                 return False  # else: the result of the arm job is not here yet
         return self.core.light.requested or not self.session_reason()
@@ -1279,6 +1283,9 @@ class TeeManager:
             return
         self._arm_started()
         self._gate_unknown = self._gate_old = False  # the record tells the gate
+        self.gate_missing = (
+            self.proto3 and rec.mode != "bench" and rec.gate not in ("closed", "open")
+        )
         if not rec.has_gate:
             self.gate, self.watch, self._gate_ok = None, False, False
             self.publish()
@@ -1358,7 +1365,9 @@ class TeeManager:
         arm after it. Thus only a tick record that the link client received after them counts."""
         if self.gate == "closed" and self.watch:
             return
-        if self.core.arm.controller != "armed" or not self._lost_start():
+        # In an arm for the light, only the ``state`` record can be lost: the gate never opens.
+        no_state = self.light_arm and self.gate is None and not self.gate_missing
+        if self.core.arm.controller != "armed" or not (self._lost_start() or no_state):
             return
         if t_ns <= max(self._gate_ok_ns, self._arm_from_ns):
             return
@@ -1687,7 +1696,7 @@ class TeeManager:
             self._ended_open_gate = None
         self._blocked.arm_ended()
         self._close_runs(t_ns)
-        self.gate, self.watch = None, False
+        self.gate, self.watch, self.gate_missing = None, False, False
         self._arm_from_ns = self.core.now_ns()
         self._gate_ok = self._gate_unknown = self._gate_old = False
         self._gate_before = self._gate_lit = None

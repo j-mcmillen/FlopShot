@@ -1122,7 +1122,7 @@ class Core:
 
     @property
     def light_requested(self) -> bool:
-        """For the arm manager (any thread), as the six below: the setup light (issue #557)."""
+        """For the arm manager (any thread), as the seven below: the setup light (issue #557)."""
         return self.light.requested
 
     @property
@@ -1139,6 +1139,10 @@ class Core:
     @property
     def arm_step(self) -> out.LightUser | None:
         return self.light.step
+
+    @property
+    def step_arm(self) -> bool:
+        return self.light.step_arm
 
     @property
     def light_arm(self) -> bool:

@@ -80,9 +80,11 @@ def test_the_command_arms_with_the_closed_gate(t: StepRig, start: Any, arm: Any)
     assert t.new() == [] and not t.armed.armed  # the start of the step does not arm
     t.do(arm)
     assert t.new() == [*SETS, "ready 300"]
-    assert t.armed.step == arm.step and "Armed by the calibration" in t.armed.text
-    assert t.light.state == "waiting"  # not "on" before the controller tells the closed gate
+    # Not "on" and no "no shot" before the controller tells the closed gate.
+    assert t.light.state == "waiting" and t.light.text == watch_light.GATE_WAIT
+    assert t.armed.step is None and "can still start a shot" in t.armed.text
     t.on()
+    assert t.armed.step == arm.step and "no shot" in t.armed.text
     assert t.light.state == "on" and t.light.users == (arm.step,)
     assert t.core.tee_may_open() != ""
     t.core.arm.ball_present()  # its last check refuses it
@@ -128,7 +130,8 @@ def test_a_second_command_after_the_state_record_and_before_the_ack(t: StepRig) 
     t.core.handle(FOCUS)
     t.core.handle(CAMERA)
     results = t.rig.arm_jobs.run()
-    t.rig.feed([dumps_record({"t": "state", "state": "ready", "mode": "normal", "seconds": 300})])
+    rec = {"t": "state", "state": "ready", "mode": "normal", "seconds": 300}
+    t.rig.feed([dumps_record({**rec, "gate": "closed", "watch": True})])
     t.core.handle(CAMERA)
     for done in results:
         t.core.handle(done)
@@ -304,7 +307,7 @@ def test_no_answer_to_the_arm_command(t: StepRig) -> None:
     """Possibly armed: the state tells it, and without light the app stops it after 4 s."""
     t.rig.link.replies["ready 300"] = RequestTimeout("no ack")
     t.do(FOCUS, CAMERA)
-    assert t.armed.armed and t.armed.unconfirmed and t.armed.step == "calibration"
+    assert t.armed.armed and t.armed.unconfirmed and t.armed.step is None
     for _ in range(50):
         t.wait(0.1)
     assert t.new().count("stop") == 1 and t.light.state == "off" and len(t.arms()) == 1
@@ -523,6 +526,7 @@ def test_an_arm_without_a_gate_never_goes_on(t: StepRig, start: Any, arm: Any) -
     assert t.light.text == watch_light.STEP_OLD_ARM and t.light.state == "waiting"
     assert t.armed.step is None and "calibration" not in t.armed.text
     t.rig.run_jobs()
+    t.on()
     assert t.since(n) == ["stop", *SETS, "ready 300"] and t.armed.step == arm.step
 
 
@@ -545,6 +549,7 @@ def test_a_bench_arm_gets_a_stop(t: StepRig, start: Any, arm: Any) -> None:
     assert t.new() == ["ready bench 60", "stop"] and watch_light.STEP_BENCH in t.refused[-1]
     t.idle()
     t.do(arm)
+    t.on()
     assert t.new()[-1] == "ready 300" and t.armed.step == arm.step
 
 
@@ -566,6 +571,7 @@ def test_an_arm_with_a_gate_and_no_flashes(t: StepRig) -> None:
     t.arm()
     n = len(t.sent())
     t.do(FOCUS, CAMERA)
+    t.on()
     sent = t.since(n)
     assert sent[0] == "stop" and sent[-1] == "ready 300" and t.armed.step == "calibration"
 

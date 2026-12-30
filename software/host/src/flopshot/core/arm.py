@@ -435,6 +435,9 @@ class ArmManager:
         self._user_stop_ns: int | None = None  # the last Stop of the user, until the next Ready
         #: Why the last Ready did not arm (its job ended without an arm).
         self.not_armed = ""
+        #: The arm session that was on at the last Ready from IDLE (its ``stop`` waited), or None.
+        #: Its records can still come before the new arm.
+        self.arm_before: int | None = None
         self._assumed = False  # an arm command without an answer: armed, not confirmed
         self._ready_unanswered = False  # the same for a Ready, and no stop came after it
         self._ready_state_ns: int | None = None  # the last state record with "ready"
@@ -557,7 +560,8 @@ class ArmManager:
 
     @property
     def step(self) -> out.LightUser | None:
-        """The calibration step that started this arm (issue #614), or None."""
+        """The calibration step that started this arm (issue #614), or None. Not before a record of
+        the controller showed the closed ball gate."""
         return getattr(self._host, "arm_step", None) if self.controller == "armed" else None
 
     def _preview_light(self) -> bool:
@@ -623,6 +627,11 @@ class ArmManager:
             text = "Armed (normal arm)."
             if self.step is not None:
                 text = "Armed by the calibration. The ball gate stays closed: no shot."
+            elif getattr(self._host, "step_arm", False):
+                text = (
+                    "Armed by the calibration. The app waits for the ball gate: a trigger can "
+                    "still start a shot."
+                )
         elif self.controller == "bench":
             text = "Armed (BENCH ARM)."
         else:
@@ -658,6 +667,7 @@ class ArmManager:
                 self._submit(TAG_USER, self.arm_time_s, f"ready {self.arm_time_s}")
             self.publish("")
             return
+        self.arm_before = self._arm_no if self.armed else None
         self._submit(TAG_ARM, self.arm_time_s, f"ready {self.arm_time_s}")
         self.publish("Arm requested.")
 

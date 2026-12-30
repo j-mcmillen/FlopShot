@@ -125,6 +125,16 @@ ON_TEXT = "The watch flashes give light for the setup. The ball gate stays close
 GATE_TEXT = (
     "The ball gate is possibly open: a trigger can still start a shot. The app closes the gate."
 )
+GATE_WAIT = (
+    "The strobe is armed. The app waits until the controller tells that the ball gate is closed. "
+    "Until then, a trigger can still start a shot."
+)
+#: The controller armed without the closed ball gate, although the arm job set it.
+NO_GATE_RECORD = "The controller armed the strobe without the closed ball gate."
+NO_GATE_WORD = "The controller did not tell that the ball gate is closed."
+TRIGGER_UNTIL_STOP = "A trigger can start a shot until the controller confirms the stop."
+GATE_WAIT_OFF = "Wait until the strobe is off."
+GATE_ACTION = "Then ask for the light again."
 STOP_WAITS = (
     "The controller did not confirm the last stop: the strobe possibly still flashes. Wait for it, "
     "then push Ready (R) for the light of the watch flashes."
@@ -268,8 +278,8 @@ class WatchLight:
         self._error_told = False
         #: The step whose ``ArmForCalibration`` started this arm (or its arm job).
         self._step: out.LightUser | None = None
-        #: The arm session from before that command: its ``stop`` is not confirmed yet.
-        self._old_arm: int | None = None
+        self._shown_step: out.LightUser | None = None  # ``step`` in the last ``ArmState``
+        self._armed_ns = 0  # the arm with the light began, for the core
         self._no_gate = ""  # the last result of ``_no_gate_reason``
 
     # ------------------------------------------------------------------ state (any thread)
@@ -283,9 +293,18 @@ class WatchLight:
 
     @property
     def step(self) -> out.LightUser | None:
-        """The calibration step that started the arm of now (issue #614). None before the core
-        knows that this arm has the settings of the light."""
-        return None if self._arm_no is None else self._step
+        """The calibration step that started the arm of now (issue #614), for ``ArmState``: the
+        texts for it tell that a trigger starts no shot. Thus None before the core knows that this
+        arm has the settings of the light, and before a record of the controller showed the closed
+        ball gate."""
+        known = self._arm_no is not None and self.core.tee.gate_known_closed
+        return self._step if known else None
+
+    @property
+    def step_arm(self) -> bool:
+        """A calibration step started the arm of now. Not while the arm of before is still on."""
+        arm = self.core.arm
+        return self._step is not None and (not arm.armed or arm.arm_no != arm.arm_before)
 
     def latest(self, camera: CameraId) -> Frame | None:
         """The newest picture with light while the light is on, or None: also if it is older than
@@ -428,7 +447,6 @@ class WatchLight:
         else:
             core.info("light", f"The user starts {_NAMES[step]}: the app arms the strobe for it.")
             self._step = step
-            self._old_arm = arm.arm_no if arm.armed else None
             arm.ready()
         arm.publish()
         self.poll()
@@ -591,6 +609,9 @@ class WatchLight:
         had = bool(self._users)
         try:
             self._poll()
+            if self.step != self._shown_step:
+                self._shown_step = self.step
+                self.core.arm.publish()  # ``ArmState.step``
         except Exception as exc:
             self._failed(exc, had)
 
@@ -656,8 +677,25 @@ class WatchLight:
             self.end("the arm ended.")
         elif arm.armed and not (arm.arm_jobs_out or arm.stop_pending) and not tee.has_watch_flashes:
             self.end("another arm is on.")
+        elif self._gate_missing():
+            self._no_gate_in_arm(NO_GATE_RECORD)
         else:
             self._watch()
+
+    def _gate_missing(self) -> bool:
+        """The controller armed, and its ``state`` record shows no closed ball gate, although this
+        arm must have it. Also before the answer to the arm command. Not for a record of the arm of
+        before, whose ``stop`` waits."""
+        arm, tee = self.core.arm, self.core.tee
+        if arm.controller != "armed" or arm.stop_pending or arm.arm_no == arm.arm_before:
+            return False
+        return tee.gate_missing or (tee.light_arm_or_job and tee.gate == "open")
+
+    def _no_gate_in_arm(self, why: str) -> None:
+        """SAFETY: one ``stop`` at once. A trigger can start a shot in this arm."""
+        self.core.error("light", f"{why} The app stops the strobe. {TRIGGER_UNTIL_STOP}")
+        self.core.arm.stop("no closed ball gate in the arm for the light")
+        self.end(why, f"{why} {GATE_WAIT_OFF} {GATE_ACTION if self._step is None else AGAIN}")
 
     def _watch(self) -> None:
         core, arm = self.core, self.core.arm
@@ -666,7 +704,7 @@ class WatchLight:
         if not arm.armed or arm.arm_jobs_out or arm.stop_pending:
             if step is not None and self._arm_no is None:
                 if arm.armed or arm.arm_jobs_out:
-                    old = arm.armed and arm.arm_no == self._old_arm
+                    old = arm.armed and arm.arm_no == arm.arm_before
                     self._tell(STEP_OLD_ARM if old else STEP_TEXT)
                 else:
                     self._not_armed(step)
@@ -675,16 +713,20 @@ class WatchLight:
             return
         if self._arm_no is None:
             self._arm_no, self._seen_ns = arm.arm_no, dict.fromkeys(CAMERA_IDS, now)
-            if step is not None:
-                arm.publish()  # ``ArmState.step``
+            self._armed_ns = now
         dark = [c for c in CAMERA_IDS if now - self._seen_ns[c] > round(CAMERA_DARK_S * S_NS)]
         if core.tee.light_arm and now - max(self._seen_ns.values()) > round(DARK_S * S_NS):
             core.error("light", f"{NO_LIGHT}. The app stops the strobe.")
             self.end(f"{NO_LIGHT}.")
             return
-        if not self._gate_closed() and not (core.tee.light_arm and core.tee.gate is None):
+        if not self._gate_closed():
             self._on = False
-            self._tell(GATE_TEXT)
+            if not core.tee.light_arm:
+                self._tell(GATE_TEXT)
+            elif now - self._armed_ns > round(DARK_S * S_NS):
+                self._no_gate_in_arm(NO_GATE_WORD)
+            else:
+                self._tell(GATE_WAIT)
             return
         if core.tee.flashes_run:
             self._on = True
