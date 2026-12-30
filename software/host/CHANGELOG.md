@@ -89,7 +89,7 @@ Rules:
 
 ### Fixed
 
-- An arm that needs the ball gate always has it. Before, an old settings job of the app could switch the gate off directly before the arm command: with a tee zone or with the light for the setup, a trigger could then start a shot (#614).
+- An old settings job of the app can no longer switch the ball gate off directly before the arm command. Before, with a tee zone or with the light for the setup, a trigger could then start a shot in such an arm (#614).
 - If the controller tells that an arm for the light of the setup has no closed ball gate, the app stops the strobe at once (#614).
 - The state of the tee watcher does not change to "stale" ("Camera A did not see the last watch flashes") when the last watch frames come after the ball gate opened (#567).
 - The session calibration finds the real balls of the calibration fixture: balls with a drawn line or a logo, and balls with a lit object behind them (#530).
