@@ -530,8 +530,12 @@ class _FlashLists:
     #: For each camera with lists: for each moving image, in their sequence, the flash numbers of
     #: its frame, and the position (0 or 1) that uses it, or ``None``.
     images: tuple[tuple[tuple[tuple[int, ...], int | None], ...], ...]
-    #: The first flash of the last frame that shows the ball at rest in the light of a ball flash:
-    #: this flash is at rest. ``None``: no such frame.
+    #: The first flash of the last frame that shows the ball at rest, in the two cameras. The first
+    #: lit frame of a camera does not count: possibly only the club flashes lit the ball there. In
+    #: the counted frame the light of the first flash is not measured: that this flash is at rest is
+    #: a conclusion from the sequence of the frames, not a fact. The ball can also have moved less
+    #: than ``SAME_PLACE_RADII`` before this flash (``rest_moved_m`` of ``_examine_spacings``).
+    #: ``None``: no such frame.
     rest_flash: int | None
 
     def permit(self, first: int, second: int) -> bool:

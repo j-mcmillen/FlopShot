@@ -179,7 +179,11 @@ log = logging.getLogger(__name__)
 #: other records give the results of 0.15.0.
 #: 0.17.0: detector 1.12.0, the dim ball images of a stream window (issue #562). A record with one
 #: frame for each camera trigger gives the results of 0.16.0.
-ANALYSIS_VERSION = "0.17.0"
+#: 0.18.0 (issue #562, review of pull request #570): detector 1.13.0; for a stream window, the light
+#: of the club flashes on the ball at rest, a launch shortly before the last frame of the ball at
+#: rest, and the flag ``path_misses_rest``. A record with one frame for each camera trigger gives
+#: the same values.
+ANALYSIS_VERSION = "0.18.0"
 
 #: The most worker threads for parallel frame detection (issue #253; owner limit <= 4).
 _DETECT_WORKERS_MAX = 4

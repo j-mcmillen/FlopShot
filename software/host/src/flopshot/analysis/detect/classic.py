@@ -258,7 +258,10 @@ DETECTOR_NAME = "classic"
 #: used (``REFINED_SIGMA_MAX_FRACTION``). 1.12.0 (issue #562): step 14, the dim ball images of a
 #: frame of a stream window (``dimball.py``, only with ``DetectContext.stream_flashes``). Without
 #: it the results are those of 1.11.1.
-DETECTOR_VERSION = "1.12.0"
+#: 1.13.0 (issue #562, review of pull request #570): step 14 has a smaller limit of the noise at the
+#: end (``dimball.like_a_ball``) and a larger uncertainty for a ball that is partly hidden and for
+#: an outline that does not agree. Without a stream window nothing changes.
+DETECTOR_VERSION = "1.13.0"
 
 # --- First values (vision-design.md section 7.3) ------------------------------------------------
 

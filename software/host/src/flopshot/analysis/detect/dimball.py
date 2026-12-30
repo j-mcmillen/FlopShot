@@ -1,7 +1,7 @@
 """Dim images of a moving ball in stream mode (vision-design.md section 7.3, step 14; issue #562).
 
 Why: in stream mode one 12 us flash gives one image of a moving ball. On the real cameras its grey
-level is 13 to 40, on a background of 0 to 10. The region stage (background + 40) does not see it,
+level is 13 to 40, on a background of 0 to 2. The region stage (background + 40) does not see it,
 and its outline has a gradient of 1 to 3 grey levels for each pixel. Lower limits in steps 2 to 6
 find half of the images, and their circles are up to 25 % too small (see fact 2).
 
@@ -25,12 +25,14 @@ Method:
 2. For each circle, the most votes first: a least-squares fit of the model (a lit sphere through
    the lens of the camera, facts 1 to 3) to the grey levels, together with the ball images that
    touch it (``fit_balls``). The last runs use only the pixels that agree with the model: a club
-   head in front of the ball or beside it does not move the circle.
+   head beside the ball does not move the circle, and one in front of the ball moves it less.
 3. The gates (``passes``): the radius, the level, the noise, the part of the light of the disc and
-   the part of the outline that agree.
+   the part of the outline that agree. When all the images of the frame are known, a smaller limit
+   of the noise (``like_a_ball``) removes objects that are round but not a sphere.
 
 The uncertainty is the sum of the fit, of the model (``MODEL_*_FRACTION``; the largest part for a
-full image), of the hidden part of the disc and of a large overlap with a different image.
+full image), of the hidden part of the disc, of the part of the outline that does not agree and of
+a large overlap with a different image.
 
 The detector (classic.py, step 14) uses this step only for the frames of a stream window.
 
@@ -113,6 +115,15 @@ LEVEL_MIN_DN = 10.0
 NOISE_LEVEL_MAX = 0.115
 NOISE_LEVEL_MAX_BRIGHT = 0.17
 BRIGHT_LEVEL_DN = 20.0
+#: The gate at the end (``like_a_ball``) for the same noise: the first value for a full disc, and
+#: the second value x the hidden part of the disc more. A ball that nothing hides agrees with the
+#: model of a sphere: 0.02 to 0.06. Beside a club head the noise is larger, 0.06 to 0.10, but then
+#: a part of the disc does not agree. A shoe, a leg or a club head has 0.08 to 0.14 with a full
+#: disc (review of pull request #570: without this gate 231 of 480 such synthetic objects gave a
+#: ball image). Not in ``passes``: of two images that overlap, the fit of the first one alone does
+#: not agree well, and the fit of the two does.
+FINAL_NOISE_LEVEL_MAX = 0.06
+FINAL_NOISE_LEVEL_HIDDEN = 0.12
 #: The noise of the disc is this percentile of the absolute residuals divided by its value for a
 #: normal distribution: a club head that hides a third of the ball does not change it much.
 NOISE_PERCENTILE = 35.0
@@ -126,10 +137,16 @@ SECTOR_RING_PX = 10.0
 MODEL_CENTRE_FRACTION = 0.02
 MODEL_RADIUS_FRACTION = 0.035
 FIT_SIGMA_FACTOR = 4.0
-#: The part of the uncertainty for a hidden part of the disc (relative to the radius): the
-#: rays of the two cameras to the images with a share of 0.70 to 0.86 pass at up to 5 mm, which is
-#: 8 px in each image.
-HIDDEN_FRACTION = 0.2
+#: The parts of the uncertainty (relative to the radius) for the hidden part of the disc
+#: (1 - ``DimBall.share``) and for the part of the outline that does not agree
+#: (``DimBall.against``: an object in front of the ball, or two images that the fit took as one).
+#: From synthetic images with a known centre: with a hidden width of 0.30 of the diameter the
+#: centre is wrong by 7 px, with 0.45 by 18 px, and between two images at a distance of 0.3 radii
+#: by 6 px (review of pull request #570: the uncertainty was up to 5 times too small).
+HIDDEN_CENTRE_FRACTION = 0.6
+HIDDEN_RADIUS_FRACTION = 0.2
+AGAINST_CENTRE_FRACTION = 0.2
+AGAINST_RADIUS_FRACTION = 0.15
 #: Two images of one frame that overlap much (``_overlap``), relative to the radius.
 SAME_FRACTION = 0.6
 OVERLAP_FRACTION = 0.1
@@ -157,6 +174,9 @@ class DimBall:
     sectors: float
     #: The robust standard deviation of the residuals of the disc (grey levels).
     noise_dn: float
+    #: The part of the outline where the pixels do not agree with the model (0 to 1). A sector
+    #: without a pixel of the fit is not in ``sectors`` and not in this part.
+    against: float = 0.0
 
 
 def light_of(pixels: np.ndarray) -> np.ndarray:
@@ -451,29 +471,41 @@ def _describe(
     bins = np.floor((np.arctan2(dy, dx) / (2.0 * math.pi) + 0.5) * SECTOR_BINS).astype(np.intp)
     bins %= SECTOR_BINS
 
-    def part(ring: np.ndarray) -> np.ndarray:
+    def part(ring: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         n = np.bincount(bins[ring], minlength=SECTOR_BINS)
         k = np.bincount(bins[ring & agree], minlength=SECTOR_BINS)
-        return (k >= 0.7 * n) & (n > 0)
+        return (k >= 0.7 * n) & (n > 0), k < 0.7 * n
 
-    good = part((d < r) & (d > r - SECTOR_RING_PX)) & part((d >= r) & (d < r + 4.0))
+    good_in, bad_in = part((d < r) & (d > r - SECTOR_RING_PX))
+    good_out, bad_out = part((d >= r) & (d < r + 4.0))
+    good, bad = good_in & good_out, bad_in | bad_out
     noise = _noise(res[disc])
     var = FIT_SIGMA_FACTOR**2 * max(noise, 0.3) ** 2 * inverse
-    hidden = HIDDEN_FRACTION * max(0.0, 1.0 - share) * r
+    against = float(np.count_nonzero(bad)) / SECTOR_BINS
+    hidden = max(0.0, 1.0 - share) * r
     centre = math.sqrt(max(float(np.linalg.eigvalsh(var[:2, :2])[-1]), 0.0))
     return DimBall(
         x=x,
         y=y,
         r=r,
-        centre_sigma_px=math.hypot(centre, MODEL_CENTRE_FRACTION * r, hidden),
+        centre_sigma_px=math.hypot(
+            centre,
+            MODEL_CENTRE_FRACTION * r,
+            HIDDEN_CENTRE_FRACTION * hidden,
+            AGAINST_CENTRE_FRACTION * against * r,
+        ),
         r_sigma_px=math.hypot(
-            math.sqrt(max(float(var[2, 2]), 0.0)), MODEL_RADIUS_FRACTION * r, hidden
+            math.sqrt(max(float(var[2, 2]), 0.0)),
+            MODEL_RADIUS_FRACTION * r,
+            HIDDEN_RADIUS_FRACTION * hidden,
+            AGAINST_RADIUS_FRACTION * against * r,
         ),
         brightness=float(own[disc].mean()),
         level=float(q[5]) - BLACK_DN,
         share=min(1.0, share),
         sectors=float(np.count_nonzero(good)) / SECTOR_BINS,
         noise_dn=noise,
+        against=against,
     )
 
 
@@ -488,6 +520,13 @@ def passes(ball: DimBall, r_min: float, r_max: float) -> bool:
         and ball.sectors >= SECTORS_MIN
         and ball.centre_sigma_px < KNOWN_FRACTION * ball.r
     )
+
+
+def like_a_ball(ball: DimBall) -> bool:
+    """Part 3, the gate at the end: the disc has the light of a sphere. A smooth object with a round
+    side (a shoe, a leg, a club head) passes ``passes``, but its light does not agree well."""
+    noise = FINAL_NOISE_LEVEL_MAX + FINAL_NOISE_LEVEL_HIDDEN * (1.0 - ball.share)
+    return ball.noise_dn <= noise * ball.level
 
 
 def _overlap(balls: list[DimBall]) -> list[DimBall]:
@@ -602,4 +641,4 @@ def find_dim_balls(
     for start, before in failed:
         if room() and any(_near(start, (b.x, b.y), start[2] + b.r) for b in balls[before:]):
             add(start)
-    return _overlap(balls)
+    return _overlap([b for b in balls if like_a_ball(b)])

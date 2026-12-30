@@ -229,6 +229,22 @@ def test_only_a_stream_window_has_the_step_for_dim_images(shot: Any) -> None:
     assert {n for (cam, _), n in spy.flashes.items() if cam == "b"} == {0}
 
 
+def test_the_club_flashes_count_as_flashes_of_the_frame(shot: Any) -> None:
+    """The finder stops at one ball image for each flash: a club flash lights the ball too."""
+    from types import SimpleNamespace as Frame
+
+    from flopshot.analysis.pipeline import _stream_flashes
+
+    for ball, club, count in (
+        ((1, 2), (1, 2, 3), 5),
+        ((1,), None, 1),
+        (None, (1, 2), 2),
+        ((), (), 1),
+    ):
+        frame: Any = Frame(ball_flashes=ball, club_flashes=club)
+        assert _stream_flashes(frame) == count
+
+
 def test_a_shot_with_dim_images_gives_the_ball_values(
     shot: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:

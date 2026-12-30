@@ -3,7 +3,7 @@
 shots: a ball level of 13 to 37 grey levels on a background of 0 to 2, an outline with a gradient
 of 1.8 to 3.1 grey levels for each pixel, 2 or 3 images in a frame, images that touch, a bright ball
 at rest and a club. The renderer is not the model of the finder: it has a simple sphere without a
-lens."""
+lens, and its black level and its power of the light are not those of the finder."""
 
 from __future__ import annotations
 
@@ -15,12 +15,16 @@ import cv2
 import numpy as np
 import pytest
 
-from flopshot.analysis.detect import ClassicDetector, DetectContext, dimball
+from flopshot.analysis.detect import ClassicDetector, DetectContext, classic, dimball
+from flopshot.analysis.types import ClubObservation, FrameDetections
 
 SHAPE = (800, 1280)
 R_MIN, R_MAX = 38.6, 66.9
-#: The light that the black level of the camera hides (grey levels).
-BLACK = 7.0
+#: The light that the black level of the camera hides (grey levels), and the power of the cosine of
+#: the light. Not the values of the finder (``BLACK_DN`` 7.0, ``LIGHT_POWER`` 1.4): with the same
+#: values the tests would confirm the model of the finder with itself.
+BLACK = 6.0
+POWER = 1.55
 
 
 def picture(
@@ -40,7 +44,7 @@ def picture(
         u, v = (xx - x) / r, (yy - y) / r
         w = np.sqrt(np.maximum(1.0 - u * u - v * v, 0.0))
         total += level_light(level) * np.where(
-            u * u + v * v < 1.0, np.maximum(lx * u + ly * v + lz * w, 0.0) ** 1.4, 0.0
+            u * u + v * v < 1.0, np.maximum(lx * u + ly * v + lz * w, 0.0) ** POWER, 0.0
         )
     if cover is not None:
         (x0, y0, x1, y1), grey = cover
@@ -190,6 +194,160 @@ def test_the_result_is_the_same_each_time() -> None:
     before = image.copy()
     assert detect(image) == detect(image)
     assert np.array_equal(image, before)
+
+
+def test_the_renderer_does_not_use_the_constants_of_the_finder() -> None:
+    assert abs(BLACK - dimball.BLACK_DN) >= 0.5 and abs(POWER - dimball.LIGHT_POWER) >= 0.1
+
+
+GOOD = dimball.DimBall(
+    x=640.0,
+    y=400.0,
+    r=46.0,
+    centre_sigma_px=1.0,
+    r_sigma_px=1.6,
+    brightness=12.0,
+    level=25.0,
+    share=1.0,
+    sectors=1.0,
+    noise_dn=0.5,
+)
+
+
+@pytest.mark.parametrize(
+    ("limit", "good", "bad"),
+    [
+        ("level", {"level": 10.1}, {"level": 9.9}),
+        ("noise", {"level": 19.0, "noise_dn": 2.1}, {"level": 19.0, "noise_dn": 2.3}),
+        ("noise, bright", {"level": 21.0, "noise_dn": 3.5}, {"level": 21.0, "noise_dn": 3.7}),
+        ("share", {"share": 0.41}, {"share": 0.39}),
+        ("sectors", {"sectors": 0.26}, {"sectors": 0.24}),
+        ("sigma", {"centre_sigma_px": 16.0}, {"centre_sigma_px": 16.2}),
+        ("small", {"r": R_MIN + 0.1}, {"r": R_MIN - 0.1}),
+        ("large", {"r": R_MAX - 0.1}, {"r": R_MAX + 0.1}),
+    ],
+)
+def test_each_gate(limit: str, good: dict[str, float], bad: dict[str, float]) -> None:
+    assert dimball.passes(GOOD, R_MIN, R_MAX)
+    assert dimball.passes(dataclasses.replace(GOOD, **good), R_MIN, R_MAX), limit
+    assert not dimball.passes(dataclasses.replace(GOOD, **bad), R_MIN, R_MAX), limit
+
+
+def test_the_gate_at_the_end_permits_more_noise_for_a_hidden_ball() -> None:
+    """Finding 4 of the review of pull request #570."""
+    for share, limit in ((1.0, 0.06), (0.75, 0.09), (0.5, 0.12)):
+        for noise, result in ((limit - 0.002, True), (limit + 0.002, False)):
+            ball = dataclasses.replace(GOOD, share=share, noise_dn=noise * GOOD.level)
+            assert dimball.like_a_ball(ball) is result, (share, noise)
+
+
+def smooth_object(kind: str, turn: float, half_width: float, level: float) -> np.ndarray:
+    """A lit object that is round but not a sphere: a shoe (an ellipsoid) or a leg (a cylinder with
+    a round end)."""
+    yy, xx = np.mgrid[: SHAPE[0], : SHAPE[1]].astype(float)
+    a = (xx - 640.0) * math.cos(turn) + (yy - 400.0) * math.sin(turn)
+    b = (yy - 400.0) * math.cos(turn) - (xx - 640.0) * math.sin(turn)
+    if kind == "shoe":
+        q = (a / (1.35 * half_width)) ** 2 + (b / half_width) ** 2
+    else:
+        q = (np.minimum(a, 0.0) / half_width) ** 2 + (b / half_width) ** 2
+        q[a > 260.0] = 2.0
+    light = 1.0 + level_light(level) * np.where(q < 1.0, np.maximum(1.0 - q, 0.0), 0.0) ** 0.75
+    light = cv2.GaussianBlur(light, (0, 0), 0.8)
+    light += np.random.default_rng(2).normal(0.0, 0.8, SHAPE)
+    return np.clip(np.rint(light - BLACK), 0, 255).astype(np.uint8)
+
+
+def test_a_smooth_object_is_not_a_ball(monkeypatch: pytest.MonkeyPatch) -> None:
+    images = [
+        smooth_object(kind, turn, half_width, level)
+        for kind in ("shoe", "leg")
+        for turn, half_width, level in ((0.4, 44.0, 20.0), (1.9, 50.0, 30.0), (2.7, 56.0, 38.0))
+    ]
+    assert [len(detect(image).balls) for image in images] == [0] * 6
+    # Without the gate at the end, some of them are ball images.
+    monkeypatch.setattr(dimball, "like_a_ball", lambda ball: True)
+    assert sum(len(detect(image).balls) for image in images) >= 3
+
+
+@pytest.mark.parametrize("share", [0.15, 0.22, 0.30, 0.45])
+@pytest.mark.parametrize("grey", [-BLACK, 60.0])
+def test_the_uncertainty_covers_the_error_of_a_ball_that_is_partly_hidden(
+    share: float, grey: float
+) -> None:
+    """Finding 5 of the review of pull request #570. The image is found with an uncertainty that
+    covers its error, or it is not found."""
+    ball = (640.0, 400.0, 46.0, 20.0)
+    edge = round(640.0 - 46.0 + 92.0 * share)
+    image = picture(ball, light=(0.1, -0.05), cover=((560, 330, edge, 470), grey))
+    for b in detect(image).balls:
+        error = math.hypot(b.x - ball[0], b.y - ball[1])
+        if error < 23.0:  # not an image of the cover
+            assert error / math.sqrt(2.0) < 2.0 * b.centre_sigma_px
+            assert abs(b.r - ball[2]) < 2.5 * b.r_sigma_px
+
+
+@pytest.mark.parametrize("apart", [0.3, 0.4, 0.5])
+@pytest.mark.parametrize("level", [20.0, 34.0])
+def test_one_circle_for_two_images_is_not_a_certain_image(apart: float, level: float) -> None:
+    """The circle is between the two images: its uncertainty covers the error, or there is none."""
+    balls = [(500.0, 400.0, 46.0, level), (500.0 + 46.0 * apart, 396.0, 46.0, 0.9 * level)]
+    for b in detect(picture(*balls)).balls:
+        near = min(math.hypot(b.x - x, b.y - y) for x, y, *_ in balls)
+        assert near / math.sqrt(2.0) < 2.0 * b.centre_sigma_px
+
+
+def test_an_outline_that_does_not_agree_makes_the_uncertainty_larger() -> None:
+    """A bright club hides a small part: almost all the disc agrees with a circle that is too small,
+    but the outline does not."""
+    ball = (640.0, 400.0, 46.0, 30.0)
+    (full,) = detect(picture(ball)).balls
+    image = picture(ball, cover=((560, 330, 600, 470), 60.0))
+    (b,) = dimball.find_dim_balls(image, R_MIN, R_MAX, 1, None)
+    assert b.share > 0.9 and b.against > 0.2
+    assert b.centre_sigma_px > 2.0 * full.centre_sigma_px
+    assert b.r_sigma_px > 1.3 * full.r_sigma_px
+
+
+def test_a_large_overlap_makes_the_uncertainty_larger() -> None:
+    first = (500.0, 400.0, 46.0, 24.0)
+    (alone,) = detect(picture(first)).balls
+    for apart, more in ((0.75, 1.3), (1.2, 0.0)):
+        second = (500.0 + 46.0 * apart, 396.0, 46.0, 22.0)
+        found = match(detect(picture(first, second)).balls, [first, second])
+        assert found[0].centre_sigma_px > more * alone.centre_sigma_px
+    # Of two images at almost the same place only the brighter one stays.
+    near = dataclasses.replace(GOOD, x=GOOD.x + 20.0, level=20.0)
+    assert [b.x for b in dimball._overlap([near, GOOD])] == [GOOD.x]
+
+
+def test_a_circle_that_fails_alone_is_tried_again_with_its_neighbour() -> None:
+    balls = [(500.0, 400.0, 46.0, 47.4), (527.7, 408.8, 46.0, 35.3)]
+    match(detect(picture(*balls)).balls, balls, 3.0)
+
+
+def test_the_box_of_the_ball_itself_is_not_an_occluder() -> None:
+    def box(x: int, y: int, half: int) -> ClubObservation:
+        return ClubObservation(
+            camera="a",
+            frame=0,
+            x=float(x),
+            y=float(y),
+            box_x_min=x - half,
+            box_y_min=y - half,
+            box_x_max=x + half,
+            box_y_max=y + half,
+            confidence=0.5,
+        )
+
+    ball, other = box(640, 400, 40), box(300, 300, 60)
+    found = FrameDetections("a", 0, "dark", (), (), 0.0, "classic", "test", (ball, other))
+    image = picture((640.0, 400.0, 46.0, 25.0))
+    out = classic.with_dim_balls(image, context(2), found)
+    assert len(out.balls) == 1 and out.status == "ok"
+    assert out.occluders == (other,)
+    nothing = classic.with_dim_balls(picture(), context(2), found)
+    assert nothing.occluders == (ball, other)
 
 
 def test_the_context_refuses_a_negative_number() -> None:
