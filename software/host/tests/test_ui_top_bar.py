@@ -521,7 +521,7 @@ def test_the_safety_block_in_each_state(rig: UiRig) -> None:
 def test_the_reason_why_it_cannot_arm_shows_one_time(rig: UiRig) -> None:
     rig.start()
     now = rig.clock.value
-    row = rig.window.session_row
+    row = rig.window.session_box
     reason = "The free disk space is less than 2 GB."
     rig.window.resize(1366, 698)
     rig.emit(CAL, idle(now, reason))

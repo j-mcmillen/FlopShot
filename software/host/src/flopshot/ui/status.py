@@ -1,4 +1,4 @@
-"""The texts of the arm state and of the connections, and the session row of the main window
+"""The texts of the arm state and of the connections of the main window
 (design 10.1, issue #32). The top bar (ui/top_bar.py) shows the texts.
 
 The arm indicator never says "NOT ARMED" when the strobe can be armed (design 10.1):
@@ -17,10 +17,10 @@ The arm indicator never says "NOT ARMED" when the strobe can be armed (design 10
 The controller indicator is red with the names of the parts while the controller reports a
 start failure (``LinkStatus.failed``, issue #429).
 
-The session row: the session name and the counts of critical path stage 3
-(``SessionCountsEvent``): the ball images in a row (target 100), the first-trigger complete
-sets in the last 100 attempts (target 95 of 100), the false triggers, the attempts and the
-missed shots. It also gives the reason why the app cannot arm.
+``counts_texts`` gives the counts of critical path stage 3 (``SessionCountsEvent``): the ball
+images in a row (target 100), the first-trigger complete sets in the last 100 attempts (target 95
+of 100), the false triggers, the attempts and the missed shots. The box "Session" of the page Setup
+(ui/session_box.py) shows them.
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ from typing import Any, get_args
 
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QFont, QFontMetrics, QResizeEvent
-from PySide6.QtWidgets import QFrame, QLabel, QWidget
+from PySide6.QtWidgets import QLabel, QWidget
 
 from flopshot.core.health import failed_text
 from flopshot.core.outputs import ArmState, ArmStateName
@@ -41,7 +41,7 @@ from flopshot.core.referencing import OUTPUT_OFF_TEXT
 from flopshot.output.sendstate import LinkState
 from flopshot.ui import style
 from flopshot.ui.bridge import ARM_END_GRACE_S
-from flopshot.ui.fit import ElidedLabel, PriorityRow, two_line_width
+from flopshot.ui.fit import ElidedLabel, two_line_width
 
 #: Critical path stage 3 (docs/critical-path.md): 100 ball images in a row, and 95 of 100
 #: attempts with a complete set from the first trigger.
@@ -50,10 +50,6 @@ FIRST_TRIGGER_TARGET = 95
 ATTEMPTS_WINDOW = 100
 
 NO_SESSION_TEXT = "Arm state not known (no session)"
-#: The space between two texts of the session row (pixels).
-SESSION_ROW_GAP_PX = 12
-#: The characters of "Session: <name>" that the session row shows at its minimum width.
-SESSION_NAME_MIN_CHARS = 16
 
 # ---------------------------------------------------------------- text (no Qt)
 
@@ -252,7 +248,7 @@ def auto_text(arm: Any | None, now_ns: int) -> str:
 
 
 def counts_texts(counts: Any | None) -> tuple[str, str, str, str]:
-    """The four count texts of the session row for a ``SessionCountsEvent`` (or None)."""
+    """The four count texts of the box "Session" for a ``SessionCountsEvent`` (or None)."""
     if counts is None:
         return (
             "ball images in a row -",
@@ -262,7 +258,7 @@ def counts_texts(counts: Any | None) -> tuple[str, str, str, str]:
         )
     return (
         f"ball images in a row {counts.ball_images_in_a_row} / {ROW_TARGET}",
-        # The tooltip gives the target (the row also has the reference data, issue #140).
+        # The tooltip gives the target (the line also has the reference data, issue #140).
         f"first-trigger complete {counts.first_trigger_complete} of {counts.attempts_in_window}",
         f"false triggers {counts.false_trigger_count}",
         f"attempts {counts.attempts}  missed {counts.missed}",
@@ -558,113 +554,3 @@ def reference_count_text(mode: str | None, count: Any | None) -> str:
         return ""
     with_data, records = (0, 0) if count is None else (count.with_data, count.records)
     return f"reference {with_data} of {records}"
-
-
-class SessionRow(QFrame):
-    """Session name, the counts of critical path stage 3 (``SessionCountsEvent``) and the reason
-    why the app cannot arm, when the hit state does not show it."""
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.name = ""
-        self.counts: Any | None = None
-        self.arm: Any | None = None
-        #: The hit state shows the reason why the app cannot arm: the row does not repeat it.
-        self.reason_shown = False
-        # One line (design 10.1). A narrow window shows the start of each text; the tooltip
-        # gives all of it. The width goes first to the counts, then to the session name, the
-        # mode and the reason why the app cannot arm (which also has the free width). Thus at
-        # 1366 px the counts are complete (review F3).
-        layout = PriorityRow(self)
-        layout.setContentsMargins(6, 2, 6, 2)
-        layout.setSpacing(SESSION_ROW_GAP_PX)
-        self.name_label = ElidedLabel()
-        self.row_label = ElidedLabel()
-        self.first_trigger_label = ElidedLabel()
-        self.false_label = ElidedLabel()
-        self.attempts_label = ElidedLabel()
-        #: The mode of the session, and in capture mode the records with reference data (design
-        #: 10.3, issue #140).
-        self.mode: str | None = None
-        self.reference_count: Any | None = None
-        self.mode_label = ElidedLabel(min_text="")
-        self.reference_label = ElidedLabel()
-        self.reference_label.setToolTip(
-            "Records of the session with reference data (values or 'no reading')"
-        )
-        self.reason_label = ElidedLabel(min_text="Cannot arm")
-        self.reason_label.setStyleSheet(f"color: {style.WARNING};")
-        style.set_font(self.reason_label, 13, bold=True)
-        self.name_label.setMaximumWidth(320)  # a long session name does not widen the window
-        self.row_label.setToolTip(
-            f"Attempts in a row with a ball in the images of both cameras (target {ROW_TARGET})"
-        )
-        self.first_trigger_label.setToolTip(
-            f"Attempts with the radar trigger and a pass, in the last {ATTEMPTS_WINDOW} "
-            f"attempts (target {FIRST_TRIGGER_TARGET} of {ATTEMPTS_WINDOW})"
-        )
-        for label in (
-            self.name_label,
-            self.mode_label,
-            self.reference_label,
-            self.row_label,
-            self.first_trigger_label,
-            self.false_label,
-            self.attempts_label,
-        ):
-            style.set_font(label, 12, bold=label is self.name_label)
-            priority = {self.name_label: 1, self.mode_label: 2}.get(label, 0)
-            layout.add(label, priority=priority)
-        layout.add(self.reason_label, priority=3, stretch=1)
-        self.refresh()
-
-    def set_name(self, name: str) -> None:
-        self.name = name
-        self.refresh()
-
-    def set_counts(self, counts: Any) -> None:
-        self.counts = counts
-        self.refresh()
-
-    def set_arm(self, arm: Any) -> None:
-        self.arm = arm
-        self.refresh()
-
-    def set_reason_shown(self, shown: bool) -> None:
-        """``shown``: the hit state shows all of the reason why the app cannot arm."""
-        if shown != self.reason_shown:
-            self.reason_shown = shown
-            self.refresh()
-
-    def set_mode(self, mode: str | None) -> None:
-        self.mode = mode
-        self.refresh()
-
-    def set_reference_count(self, count: Any | None) -> None:
-        self.reference_count = count
-        self.refresh()
-
-    def clear(self) -> None:
-        """No session: no name, no counts, no arm."""
-        self.name, self.counts, self.arm = "", None, None
-        self.mode, self.reference_count = None, None
-        self.refresh()
-
-    def refresh(self) -> None:
-        name = f"Session: {self.name}" if self.name else "No session"
-        # At its minimum width the name shows its start (the other texts show less).
-        self.name_label.min_text = name[:SESSION_NAME_MIN_CHARS]
-        self.name_label.setText(name)
-        text = mode_text(self.mode)
-        self.mode_label.setText(text.removesuffix(" mode"))  # short: the row is full at 1366 px
-        self.mode_label.setToolTip(f"{text} (menu Session, Mode)" if text else "")
-        self.mode_label.setVisible(bool(text))
-        text = reference_count_text(self.mode, self.reference_count)
-        self.reference_label.setText(text)
-        self.reference_label.setVisible(bool(text))
-        row, first, false, attempts = counts_texts(self.counts)
-        self.row_label.setText(row)
-        self.first_trigger_label.setText(first)
-        self.false_label.setText(false)
-        self.attempts_label.setText(attempts)
-        self.reason_label.setText("" if self.reason_shown else cannot_arm_text(self.arm))

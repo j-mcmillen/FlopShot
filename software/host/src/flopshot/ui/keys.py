@@ -2,8 +2,9 @@
 
 ``action_for_key`` turns a key into an action. ``ActionMapper`` turns an action into the
 commands for the core. Each action of a key or a button sends ``UserActivity()`` first
-(contract section 2), with one exception: Stop sends only ``Stop()``. A user extension
-before ``stop`` would delay the stop, and after ``stop`` it could arm again.
+(contract section 2), with two exceptions. Stop sends only ``Stop()``: a user extension before
+``stop`` would delay the stop, and after ``stop`` it could arm again. The keys that change the page
+send nothing.
 
 With firmware 0.7.0 or later (protocol 5, issue #50), the core extends the arm time for
 ``UserActivity()`` while the app's normal arm runs. With older firmware, the core ignores it for
@@ -60,6 +61,12 @@ class Action(Enum):
     CLUB_SLOT = auto()  # with a slot number 0 to 9
     REFERENCE = auto()  # key D: open the reference panel (capture mode, issue #140)
     NO_READING = auto()  # Ctrl+D: the reference device did not read the last shot
+    PAGE_PLAY = auto()  # Ctrl+1: show the page Play (no command)
+    PAGE_SETUP = auto()  # Ctrl+2: show the page Setup (no command)
+
+
+#: The actions that change only the view: they send no command, also no user activity.
+VIEW_ACTIONS = frozenset({Action.PAGE_PLAY, Action.PAGE_SETUP})
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,6 +113,10 @@ def action_for_key(key: int, modifiers: Any = Qt.KeyboardModifier.NoModifier) ->
             return KeyAction(Action.MANUAL_TRIGGER)
         if key == Qt.Key.Key_D.value:
             return KeyAction(Action.NO_READING)
+        if key == Qt.Key.Key_1.value:
+            return KeyAction(Action.PAGE_PLAY)
+        if key == Qt.Key.Key_2.value:
+            return KeyAction(Action.PAGE_SETUP)
         return None
     if key == Qt.Key.Key_C.value:
         return KeyAction(Action.CLUB_PREVIOUS if shift else Action.CLUB_NEXT)
@@ -149,6 +160,8 @@ class ActionMapper:
         action = key_action.action
         if action is Action.STOP:
             return [cmd.Stop()]
+        if action in VIEW_ACTIONS:
+            return []
         out: list[Any] = [cmd.UserActivity()]
         if action is Action.READY:
             out.append(cmd.Ready())

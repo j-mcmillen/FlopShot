@@ -437,7 +437,7 @@ def test_the_reference_data_goes_from_the_keys_to_the_record(e2e: EndToEnd) -> N
     """Issue #140 with the real core and the real storage writer: key D, the values, Enter, and
     Esc in a field stops an armed strobe. The values are made for the test."""
     e2e.start_from_the_dialog()
-    assert e2e.window.session_row.mode_label.text() == "Capture"
+    assert e2e.window.session_box.mode_label.text() == "Capture mode"
     e2e.arm_with_r()
     e2e.shot(1)
     e2e.wait(lambda: e2e.arm_lines()[-1] == "ready auto 300", what="ready auto")
@@ -447,7 +447,7 @@ def test_the_reference_data_goes_from_the_keys_to_the_record(e2e: EndToEnd) -> N
     assert panel.active and panel.number == 1
     QTest.keyClicks(panel.fields.edits["ball_speed"], "125.3")
     QTest.keyClick(panel.fields.edits["ball_speed"], K.Key_Return)
-    count = e2e.window.session_row.reference_label
+    count = e2e.window.session_box.reference_label
     e2e.wait(lambda: count.text() == "reference 1 of 1", what="the count of the reference data")
     assert e2e.folder is not None
     path = e2e.folder / "records" / "0001_shot" / "reference.json"

@@ -78,8 +78,8 @@ def test_status_row_shows_connections_and_disk(rig: UiRig) -> None:
     disk = row.disk_label
     assert disk.text() == "8 GB free" and disk.toolTip() == "8 GB free: low"
     assert style.WARNING in disk.styleSheet()
-    assert not hasattr(rig.window.session_row, "disk_label") and not hasattr(
-        rig.window.session_row, "auto_label"
+    assert not hasattr(rig.window.session_box, "disk_label") and not hasattr(
+        rig.window.session_box, "auto_label"
     )
     rig.emit(out.LinkStatus(2, False, False, "port lost"))
     assert row.controller_label.text() == "Controller DISCONNECTED"
@@ -254,10 +254,10 @@ def test_arm_states_and_the_reason_why_it_cannot_arm(rig: UiRig) -> None:
     rig.emit(arm(now, "idle", can_arm=False, reason="the setup preview is open"))
     assert row.arm_label.text() == "NOT ARMED"
     assert "Cannot arm: the setup preview is open" in row.arm_label.toolTip()
-    assert rig.window.session_row.reason_label.text() == "Cannot arm: the setup preview is open"
+    assert rig.window.session_box.reason_label.text() == "Cannot arm: the setup preview is open"
     rig.emit(arm(now, "bench", arm_end_ns=now + 60 * S))
     assert row.arm_label.text() == "ARMED (bench test) 60 s"
-    assert rig.window.session_row.reason_label.text() == ""
+    assert rig.window.session_box.reason_label.text() == ""
     rig.emit(arm(now, "stopped"))
     assert row.arm_label.text() == "NOT ARMED (stopped)"
     rig.emit(arm(now, "fault", reason="fault not acknowledged"))
@@ -278,7 +278,7 @@ def test_session_row_counts(rig: UiRig) -> None:
     """Owner decision 2: the counts of critical path stage 3 (SessionCountsEvent of
     m4-fix-common.md; fake.SessionCountsEvent until the merge of the core branch)."""
     rig.start("driver-tests")
-    row = rig.window.session_row
+    row = rig.window.session_box
     assert row.row_label.text() == "ball images in a row -"
     assert row.attempts_label.text() == "attempts -"
     rig.emit(fake.SessionCountsEvent(1, 37, 38, 40, 2, 41, 1))
@@ -816,7 +816,7 @@ def test_second_session_starts_with_an_empty_window(rig: UiRig) -> None:
     assert w.capture_checks.verdict_text == "-"
     assert not w.image_pair.views["a"].has_image
     assert w.radar_plot.series is None
-    assert w.session_row.row_label.text() == "ball images in a row -"
+    assert w.session_box.row_label.text() == "ball images in a row -"
     rig.emit(fake.completed(fake.make_shot_record(1)))  # the numbers start again at 1
     assert [row[0] for row in w.history.row_texts()] == ["#0001"]
 

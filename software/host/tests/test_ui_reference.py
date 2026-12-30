@@ -764,8 +764,8 @@ def test_the_record_that_waited_at_the_stop_does_not_open_later(auto: UiRig) -> 
 def test_opengolfsim_mode_has_no_panel(tmp_path: Path) -> None:
     with UiRig(tmp_path) as rig:
         rig.start(mode="opengolfsim", reference=ReferenceSettings(auto_open=True))
-        assert rig.window.session_row.mode_label.text() == "OpenGolfSim"
-        assert rig.window.session_row.reference_label.isHidden()
+        assert rig.window.session_box.mode_label.text() == "OpenGolfSim mode"
+        assert rig.window.session_box.reference_label.isHidden()
         rig.clear_sent()
         shot(rig, 1)
         for modifiers in (NO_MODIFIER, CTRL):
@@ -776,8 +776,8 @@ def test_opengolfsim_mode_has_no_panel(tmp_path: Path) -> None:
 
 
 def test_the_session_row_and_the_menu_show_the_mode(rig: UiRig) -> None:
-    row = rig.window.session_row
-    assert row.mode_label.text() == "Capture"
+    row = rig.window.session_box
+    assert row.mode_label.text() == "Capture mode"
     rig.emit(out.ReferenceCount(1, 12, 41))
     assert row.reference_label.text() == "reference 12 of 41"
     actions = rig.window.mode_actions
@@ -787,7 +787,7 @@ def test_the_session_row_and_the_menu_show_the_mode(rig: UiRig) -> None:
     assert rig.fake_app.commands == [cmd.UserActivity(), cmd.SetMode("opengolfsim")]
     assert actions["capture"].isChecked()  # until the core answers
     rig.emit(out.ModeChanged(1, "opengolfsim"))
-    assert actions["opengolfsim"].isChecked() and row.mode_label.text() == "OpenGolfSim"
+    assert actions["opengolfsim"].isChecked() and row.mode_label.text() == "OpenGolfSim mode"
     assert not panel.isVisible() and row.reference_label.isHidden()
     assert rig.window.focusWidget() is rig.window.centralWidget()
     end(rig)

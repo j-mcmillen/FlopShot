@@ -16,6 +16,7 @@ from flopshot.core import outputs as out
 from flopshot.ui import fake, status, style
 from flopshot.ui.fit import ELLIPSIS, ElidedLabel, PriorityRow
 from flopshot.ui.main_window import MainWindow
+from flopshot.ui.page_frame import Page
 
 pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
@@ -47,7 +48,7 @@ def _inside(window: MainWindow, widget: QWidget) -> bool:
 
 
 def _counts_labels(window: MainWindow) -> list[ElidedLabel]:
-    row = window.session_row
+    row = window.session_box
     return [
         row.row_label,
         row.first_trigger_label,
@@ -85,10 +86,12 @@ def test_the_counts_are_complete_at_1366_px(rig: UiRig, name: str, armed: bool) 
         pytest.skip(NO_FONTS)
     _reviewer_scene(rig, name, armed)
     window = rig.window
+    window.show_page(Page.SETUP)  # the counts are in the box "Session" (owner decision D4)
+    process_events()
     for label in _counts_labels(window):
         assert not label.is_elided(), label.text()
         assert _inside(window, label), label.text()
-    row = window.session_row
+    row = window.session_box
     if armed and name == SHORT_NAME:
         assert row.name_label.shown_text() == f"Session: {SHORT_NAME}"
     else:
