@@ -340,6 +340,10 @@ def test_an_error_in_the_app_during_the_warm_up_does_not_change_the_shots(
             workers.warm_up()
         assert rig.shot(2)["result"] == "ok"
         assert rig.analysis.workers_lost == 0 and len(rig.answers) == 2
+        # An error with a shot ends the pair at once.
+        with pytest.raises(WorkerLost, match="MemoryError"):
+            workers.analyse(None, targets.CannotBeSent())
+        assert _ended(workers._processes)
 
 
 def test_the_workers_that_replace_lost_ones_make_the_warm_up_again(
@@ -450,9 +454,10 @@ def test_no_worker_stays_after_a_session_end_with_an_error(
     with pytest.raises(ValueError, match="a step failed"):
         core.end_session()
     assert core.ended
-    assert _ended(workers._processes)
+    # The thread first: it waits for the processes, and only one thread can do that at a time.
     rig.analysis._thread.join(LIMIT_S)
     assert not rig.analysis._thread.is_alive()
+    assert _ended(workers._processes)
     assert rig.analysis.close(0.0) == 0  # one more close does no harm
 
 
