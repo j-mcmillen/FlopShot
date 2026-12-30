@@ -9,6 +9,8 @@ from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QImage, QPixmap, QWheelEvent
 from PySide6.QtWidgets import QGraphicsPixmapItem, QGraphicsScene, QGraphicsView, QWidget
 
+from flopshot.cameras.jpeg import rotation_of
+from flopshot.core.frame_pictures import grey_picture
 from flopshot.ui import style
 
 ZOOM_STEP = 1.25
@@ -23,7 +25,7 @@ def to_qimage(payload: Any) -> QImage | None:
     if payload is None:
         return None
     if isinstance(payload, bytes | bytearray | memoryview):
-        return _decode_jpeg(bytes(payload))
+        return _decode_jpeg(payload)
     if not isinstance(payload, np.ndarray) or payload.dtype != np.uint8:
         return None
     array = payload
@@ -40,16 +42,16 @@ def to_qimage(payload: Any) -> QImage | None:
     return image.copy()
 
 
-def _decode_jpeg(data: bytes) -> QImage | None:
+def _decode_jpeg(data: bytes | bytearray | memoryview) -> QImage | None:
     try:
-        import cv2  # the entry point has set the OpenCV environment before
-
-        decoded = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_GRAYSCALE)
+        decoded = grey_picture(data)
     except Exception:
         decoded = None
     if decoded is not None:
         return to_qimage(decoded)
-    image = QImage.fromData(data)
+    if rotation_of(data):
+        return None  # Qt would show it upside down
+    image = QImage.fromData(bytes(data))
     return None if image.isNull() else image.convertToFormat(QImage.Format.Format_Grayscale8)
 
 

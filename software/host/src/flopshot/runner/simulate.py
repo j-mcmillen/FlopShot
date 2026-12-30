@@ -25,14 +25,16 @@ frame for it: the session calibration of the app is for the stream mode only.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import numpy as np
 
 from flopshot.cameras.interface import CameraMode
 from flopshot.cameras.test_layer import (
+    ReaderFrames,
     SyntheticImages,
     TeeScene,
     TestCameraLayer,
@@ -67,6 +69,10 @@ class SimSetup:
         self.server.close()
 
 
+#: From the end of the exposure to the end of the frame on the line (measured: issue #603).
+EXPOSURE_TO_LINE_US = 200
+
+
 def ball_images(y: int) -> SyntheticImages:
     return SyntheticImages(blobs=[(420, y), (560, y), (700, y)], radius=14)
 
@@ -83,6 +89,7 @@ def make_sim_setup(
     player: Any = None,
     stream: StreamShutters | None = None,
     calibration_images: Mapping[str, np.ndarray] | None = None,
+    reader: ReaderFrames | None = None,
     **sim_args: Any,
 ) -> SimSetup:
     """A started simulated controller on a free TCP port and two test cameras.
@@ -90,11 +97,12 @@ def make_sim_setup(
     ``player``: a ``SessionPlayer``: the controller plays its session (not with
     ``tee_scene``). ``stream``: the cameras are in stream mode (not with the two others).
     ``calibration_images``: with ``stream``, the picture of each camera that the calibration
-    flashes light (``StreamScene``)."""
+    flashes light (``StreamScene``). ``reader``: with ``stream``, the frames are those of the
+    camera reader (``ReaderFrames``; this function sets its ``lead_ns``)."""
     if stream is not None:
         if player is not None or tee_scene:
             raise ValueError("give stream, a player or a tee scene, not two of them")
-        return _stream_setup(stream, seed, port, calibration_images or {}, sim_args)
+        return _stream_setup(stream, seed, port, calibration_images or {}, reader, sim_args)
     scenes: dict[str, TeeScene] | None = None
     if player is not None:
         if tee_scene:
@@ -128,6 +136,7 @@ def _stream_setup(
     seed: int | None,
     port: int,
     calibration_images: Mapping[str, np.ndarray],
+    reader: ReaderFrames | None,
     sim_args: dict[str, Any],
 ) -> SimSetup:
     """The set-up with two cameras in stream mode."""
@@ -164,8 +173,20 @@ def _stream_setup(
             scene.add_watch(clock.to_perf_ns(start_us + flash_width_us // 2))
 
     # The exposure of the settings: 2^-7 s is 7.81 ms, as the real cameras at 120 fps.
+    exposure = -7.0
+    if reader is not None:
+        # The frame ends on the line soon after the end of the exposure.
+        lead_us = stream.delay_us - stream.exposure_us - EXPOSURE_TO_LINE_US
+        reader = replace(reader, lead_ns=lead_us * 1000)
+        exposure = float(round(math.log2(stream.exposure_us * 1e-6)))
     layers = {
-        c: TestCameraLayer(scenes[c], fps=1e6 / stream.period_us, exposure=-7.0, stream_due=due(c))
+        c: TestCameraLayer(
+            scenes[c],
+            fps=1e6 / stream.period_us,
+            exposure=exposure,
+            stream_due=due(c),
+            reader=reader,
+        )
         for c in ("a", "b")
     }
     server.controller.on_shot_flashes = flashes

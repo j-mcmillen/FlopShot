@@ -22,7 +22,6 @@ from typing import Any
 import numpy as np
 import pytest
 from core_rig import tee_problems
-from core_set import read_png
 from integration_rig import Events, start_app, usual_switch_interval  # noqa: F401
 from test_calibration_calframes import SYNC, SYNC_BACK
 from test_calibration_integration import _write_test_fixture
@@ -31,12 +30,16 @@ from test_core_safety import is_arm_command
 from test_tee_integration import _sent, _wait
 
 from flopshot.calibration.store import save_camera_calibration
+from flopshot.cameras.test_layer import ReaderFrames
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core.app import CaptureApp
+from flopshot.core.frame_pictures import grey_picture
 from flopshot.runner.simulate import SimSetup, make_sim_setup
 from flopshot.sim.play import load_source
 from flopshot.sim.stream import StreamShutters
+from flopshot.storage.model import FrameRecord
+from flopshot.storage.reader import load_frame_image
 from flopshot.synth.calibration import synthetic_camera_calibration
 from flopshot.synth.camcal import exact_result
 from flopshot.synth.cli import main as synth_main
@@ -151,18 +154,44 @@ class Rig:
 Start = Callable[..., Rig]
 
 
-def _store(root: Path, source: Source) -> Path:
+def _store(root: Path, source: Source, rotation: int = 0) -> Path:
     """The calibration store of a data root: the exact cameras of the scene, the fixture."""
     store = root / "calibrations"
     cam = synthetic_camera_calibration(source.scene.rig, calibration_id="cam-exact")
-    save_camera_calibration(exact_result(cam), store, active=True)
+    turns = {"a": rotation, "b": rotation}
+    save_camera_calibration(exact_result(cam, rotation=turns), store, active=True)
     _write_test_fixture(store)
     return store
 
 
-def _setup(source: Source, proto: int, dark: str = "") -> SimSetup:
+class TurnedCamera:
+    """The scene for a camera that is mounted upside down."""
+
+    def __init__(self, scene: Any) -> None:
+        self.scene = scene
+        self.description = scene.description
+
+    def image(self, index: int, t_ns: int = 0) -> tuple[Any, Any, int, int]:
+        image, *rest = self.scene.image(index, t_ns)
+        return np.rot90(image, 2).copy(), *rest
+
+
+def turn_cameras(s: SimSetup) -> None:
+    """The cameras are upside down, and their layers turn the frames."""
+    for layer in s.layers.values():
+        layer.source = TurnedCamera(layer.source)
+        layer.set_rotation(180)
+
+
+def _setup(source: Source, proto: int, dark: str = "", rotation: int | None = None) -> SimSetup:
+    """``rotation``: with the frames of the camera reader (issue #603), turned by this angle."""
     images = {c: im for c, im in source.fixture.items() if c not in dark}
-    s = make_sim_setup(seed=13, stream=SHUTTERS, calibration_images=images, proto=proto)
+    reader = None if rotation is None else ReaderFrames()
+    s = make_sim_setup(
+        seed=13, stream=SHUTTERS, calibration_images=images, proto=proto, reader=reader
+    )
+    if rotation:
+        turn_cameras(s)
     for camera in dark:
         s.layers[camera].source.LIGHT = 0  # type: ignore[attr-defined]
     return s
@@ -172,10 +201,12 @@ def _setup(source: Source, proto: int, dark: str = "") -> SimSetup:
 def start(tmp_path: Path, source: Source) -> Iterator[Start]:
     made: list[Rig] = []
 
-    def make(proto: int = 9, *, tee_watch: bool = True, dark: str = "") -> Rig:
-        s = _setup(source, proto, dark)
+    def make(
+        proto: int = 9, *, tee_watch: bool = True, dark: str = "", rotation: int | None = None
+    ) -> Rig:
+        s = _setup(source, proto, dark, rotation)
         try:
-            _store(tmp_path, source)
+            _store(tmp_path, source, rotation or 0)
             app, events = start_app(tmp_path, s)
         except BaseException:
             s.close()
@@ -212,9 +243,12 @@ def _result_file(rig: Rig, record: dict[str, Any]) -> Path:
     return rig.folder() / "calibrations" / f"{record['session_calibration_id']}.json"
 
 
-def test_the_session_records_its_aim_its_level_and_its_distance(start: Start) -> None:
+@pytest.mark.parametrize("rotation", [None, 180])
+def test_the_session_records_its_aim_its_level_and_its_distance(
+    start: Start, rotation: int | None
+) -> None:
     """The complete flow, from the Ready key to the result."""
-    rig = start()
+    rig = start(rotation=rotation)
     ctl, cal, events = rig.ctl, rig.cal, rig.events
     rig.arm()
     end_us = ctl._arm_end_us
@@ -248,8 +282,10 @@ def test_the_session_records_its_aim_its_level_and_its_distance(start: Start) ->
     assert (end["frames"], end["flashes"], end["complete"]) == (8, 64, True)
     calframes = [r for r in lines if r["t"] == "calframe"]
     assert [r["frame"] for r in calframes] == list(range(8))
+    assert record["format_version"] == (1 if rotation is None else 2)
     for camera in ("a", "b"):
         frames = record["cameras"][camera]["frames"]
+        assert all(f.get("file_rotation", 0) == (rotation or 0) for f in frames)
         assert [f["status"] for f in frames] == ["ok"] * 8
         assert [f["trigger_us"] for f in frames] == [r["camera_us"] for r in calframes]
         assert [f["flash_us"] for f in frames] == [r["flash_us"] for r in calframes]
@@ -257,7 +293,8 @@ def test_the_session_records_its_aim_its_level_and_its_distance(start: Start) ->
         # The brightest stream frame of the sequence: half of the 8 flashes or more.
         full = rig.source.fixture[camera]
         for k in range(8):
-            assert read_png(folder / f"cam_{camera}_{k}.png").mean() > 0.7 * full.mean()
+            image = grey_picture(load_frame_image(folder, FrameRecord.from_json(frames[k])))
+            assert image is not None and image.mean() > 0.7 * full.mean()
     assert record["settings"]["controller"]["camera_sync"] == "delay"
 
     _check_result(rig, json.loads(_result_file(rig, record).read_text("utf-8")))
@@ -268,10 +305,13 @@ def test_the_session_records_its_aim_its_level_and_its_distance(start: Start) ->
     _check_result(rig, entry)
 
 
-def test_calibration_tee_watcher_and_shot_in_one_stream_session(start: Start) -> None:
+@pytest.mark.parametrize("rotation", [None, 0, 180])
+def test_calibration_tee_watcher_and_shot_in_one_stream_session(
+    start: Start, rotation: int | None
+) -> None:
     """Issue #527: no change of the camera mode and no "Leave calibration state". The watch flashes
     show the app that the fixture is gone, then a ball on the tee opens the gate."""
-    rig = start()
+    rig = start(rotation=rotation)
     ctl, cal, events = rig.ctl, rig.cal, rig.events
     scenes = rig.s.stream_scenes
     assert scenes is not None
@@ -308,6 +348,11 @@ def test_calibration_tee_watcher_and_shot_in_one_stream_session(start: Start) ->
     assert results["flashes_in_exposure"]["pass"]
     assert done.record.controller_record["flash_us"] != []
     assert done.record.tee.gate == "open" and done.record.tee.lit is True
+    for cam in done.record.cameras.values():
+        clock = {None: {None}, 0: {"frame_clock"}, 180: {"frame_clock"}}[rotation]
+        assert {f.frame_time_source for f in cam.frames} == clock
+        # The last watch flash before the shot can be in the window: light without a flash.
+        assert cam.stream.delay_source == "light" and cam.stream.flash_without_light == 0
     rig.end()
     # One arm of the user for all of it (after the shot comes the usual new arm time).
     lines = [c for c in rig.arm_lines() if c != "ball present"]

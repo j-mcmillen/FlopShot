@@ -7,6 +7,7 @@ from __future__ import annotations
 import dataclasses
 import json
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -794,6 +795,10 @@ def test_the_neighbours_of_a_frame(pictures: list[Images]) -> None:
     assert picture(frame_of(weak, 2, 7), frame_of(weak, 95, 8)) is None
     assert picture(frame_of(dim(full, 0.5), 40, 7), frame_of(weak, 95, 12)) is None
     assert picture(frame_of(full, 5, 3), frame_of(full, 60, 9)) is None  # which burst?
+    # The reader tells a loss with ``lost_before``: the sequence has no gap.
+    half, rest = frame_of(dim(full, 0.5), 40, 7), frame_of(dim(full, 0.5), 48, 8)
+    assert picture(half, rest) is not None
+    assert picture(half, replace(rest, lost_before=4)) is None
 
 
 def test_the_light_of_the_room_gives_no_watch_flash(pictures: list[Images]) -> None:

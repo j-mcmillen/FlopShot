@@ -70,6 +70,8 @@ IN_USE_TEXT = (
 
 
 def build_parser() -> argparse.ArgumentParser:
+    from flopshot.cameras.backend import BACKENDS, OPTION_HELP
+
     p = argparse.ArgumentParser(
         prog="flopshot-record",
         description="Record a FlopShot session without windows. It never arms the strobe.",
@@ -122,6 +124,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="real mode: the mode of the cameras (default stream; trigger needs the hardware "
         "trigger of the controller)",
     )
+    p.add_argument("--camera-backend", choices=BACKENDS, help=f"real mode: {OPTION_HELP}")
     p.add_argument(
         "--camera-stream-focus",
         choices=("auto", "manual"),
@@ -305,11 +308,25 @@ def rotations_of(args: argparse.Namespace) -> dict[str, int]:
     return out
 
 
+def backend_of(args: argparse.Namespace) -> str:
+    """The camera backend: the option, else the stored value of the capture app, else auto."""
+    from flopshot.cameras.backend import DEFAULT_BACKEND, load_backend
+
+    given = getattr(args, "camera_backend", None)
+    if given is not None:
+        return str(given)
+    try:
+        return load_backend(rotation_store())
+    except Exception as exc:
+        print(f"WARNING the stored camera backend cannot be read: {exc}", flush=True)
+        return DEFAULT_BACKEND
+
+
 def _cameras_real(args: argparse.Namespace) -> dict[str, Any]:
     if args.no_cameras:
         return {}
     from flopshot.cameras.assignment import CameraSelection, make_locators
-    from flopshot.cameras.opencv_layer import OpenCvCameraLayer, OpenCvConfig
+    from flopshot.cameras.backend import make_layers
     from flopshot.core.app import CameraSetup
 
     locators = make_locators(CameraSelection(args.camera_a, args.camera_b))
@@ -318,16 +335,16 @@ def _cameras_real(args: argparse.Namespace) -> dict[str, Any]:
     rotations = rotations_of(args)
     for c in ("a", "b"):
         print(f"camera {c.upper()}: rotation {rotations[c]} degrees", flush=True)
-    return {
-        c: CameraSetup(
-            OpenCvCameraLayer(
-                locators[c],
-                OpenCvConfig.for_mode(mode, stream_focus=focus, rotation=rotations[c]),
-            ),
-            mode,
-        )
-        for c in ("a", "b")
-    }
+    notes: list[str] = []
+    layers = make_layers(
+        locators,
+        mode,
+        backend=backend_of(args),
+        stream_focus=focus,
+        rotations=rotations,
+        tell=notes.append,
+    )
+    return {c: CameraSetup(layers[c], mode, note="".join(notes)) for c in ("a", "b")}
 
 
 def main(argv: list[str] | None = None, keys: Any = None) -> int:
@@ -401,13 +418,17 @@ def main(argv: list[str] | None = None, keys: Any = None) -> int:
 
         sim = make_sim_setup(seed=args.seed, player=player)
         transport: Any = TcpTransport("127.0.0.1", sim.server.port)
-        cameras: dict[str, Any] = sim.cameras
     elif args.tcp is not None:
         transport = TcpTransport(*parse_host_port(args.tcp))
-        cameras = _cameras_real(args)
     else:
         transport = SerialTransport(args.port)
-        cameras = _cameras_real(args)
+    from flopshot.cameras.backend import CameraBackendError
+
+    try:
+        cameras: dict[str, Any] = _cameras_real(args) if sim is None else sim.cameras
+    except CameraBackendError as exc:
+        print(f"ERROR   {exc}", flush=True)
+        return 1
 
     params = SessionParams(
         args.name,

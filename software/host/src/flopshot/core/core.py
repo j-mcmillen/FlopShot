@@ -41,6 +41,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from flopshot.calibration.store import calibration_root_for
+from flopshot.cameras.frame_times import arrival_ns
 from flopshot.cameras.interface import CameraId, CameraMode, Frame
 from flopshot.cameras.rotation import rotations_differ_text
 from flopshot.cameras.service import CameraEvent, FrameExpired
@@ -1709,7 +1710,10 @@ class Core:
         try:
             self._writer.submit(
                 OrphanFrame(
-                    frame.camera, self.clock.utc_text(frame.t_ns), frame.encoding, frame.payload
+                    frame.camera,
+                    self.clock.utc_text(arrival_ns(frame)),
+                    frame.encoding,
+                    frame.payload,
                 )
             )
         except Exception as exc:

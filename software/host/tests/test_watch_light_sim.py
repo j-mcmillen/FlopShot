@@ -18,7 +18,7 @@ from test_tee_integration import TEE_ON_SETS, _sent, _sent_without_clock, _wait
 from flopshot.core import board_capture, watch_light
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
-from flopshot.core.stream import mean_level
+from flopshot.core.frame_pictures import mean_level
 from flopshot.runner.simulate import SimSetup, make_sim_setup
 from flopshot.storage.reader import read_session
 from flopshot.synth.camcal import FastBoardRenderer, board_poses, calibration_rig

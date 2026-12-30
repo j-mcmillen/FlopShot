@@ -274,7 +274,7 @@ def test_the_other_reasons() -> None:
     assert reason(a=[i * 20_000 for i in range(len(levels))]) == sf.MANY_GAPS
     assert set(sf.REASON_TEXTS) == {
         sf.NO_FLASHES, sf.NO_PERIOD, sf.NO_LIGHT, sf.NO_PATTERN, sf.MORE_PATTERNS, sf.FRAME_LOST,
-        sf.MANY_GAPS, sf.FEW_FRAMES, sf.EXPOSURE_SHORT,
+        sf.MANY_GAPS, sf.FEW_FRAMES, sf.EXPOSURE_SHORT, sf.BORDER_FLASH, sf.FRAME_TIMES,
     }  # fmt: skip
 
 
@@ -402,6 +402,17 @@ def test_a_stored_record_gets_its_flash_times() -> None:
     assert balls == {15: [0], 16: [1], 17: [2, 3], 18: [4, 5], 19: [6]}
     assert clubs == {14: [0, 1], 15: [2, 3]}
     assert image_flashes(new, "a") == {k: tuple(v) for k, v in balls.items()}
+    # The relation of the frame clock is sufficient only if no light disagrees with it.
+    assert info.lit_without_flash == info.flash_without_light == 0
+    known = image_flashes(new, "a")
+    for source, dark, want in (
+        ("frame_clock", 0, known),
+        ("frame_clock", 1, None),
+        ("assumed", 0, None),
+    ):
+        changed = replace(info, delay_source=source, flash_without_light=dark)
+        cameras = {"a": replace(cam, stream=changed)}
+        assert image_flashes(replace(new, cameras=cameras), "a") == want
     # Frame 19 with one flash was too dark for ``light`` of the older app.
     assert [f.frame for f in lit_frames(new, "a")] == [14, 15, 16, 17, 18, 19]
     assert flashes_without_frame(new, "a", "ball") == []

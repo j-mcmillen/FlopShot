@@ -19,7 +19,7 @@ The program on the capture computer. It records the shots of FlopShot and shows 
 3. Do the command `uv sync`. uv installs Python 3.13 and the packages of `uv.lock` in the folder `.venv`.
 4. Optional: the VLM labeller (vision plan, Vision 10) with the Claude API or the Gemini API needs the SDKs. Do the command `uv sync --extra vlm`. The command line backends (Claude Code, Gemini CLI) need no package, but the tool must be installed and logged in. Put an API key only in an environment variable (`ANTHROPIC_API_KEY`, `GEMINI_API_KEY` or `GOOGLE_API_KEY`), never in a file of the app.
 
-5. Optional: build the compiled kernels, see the next section. Without them the app does the same with more processor time.
+5. Optional: build the compiled kernels and the compiled reader of the stream cameras, see the next two sections (one command). Without them the app uses more processor time.
 
 ### The compiled kernels
 
@@ -67,6 +67,34 @@ For a change of the kernels: the NumPy code is the reference. Change the two tog
 
 `tests/test_native.py` compares the library with the NumPy code bit for bit. They use the library of the package folder or of the store; without a library they are skipped, and with `FLOPSHOT_TEST_NATIVE=require` they fail. All the other tests use the code that the app would use, thus also the library of the store. The tests of the loading and of the store do not read or write the store of the user. The workflow "Capture app checks" builds the library on Windows and runs them in the job "Compiled kernels". The tests of its other jobs use NumPy: nobody builds a library there, and the store is empty.
 
+### The compiled reader of the stream cameras
+
+In stream mode the app can read the cameras with its own reader (issue #603): the folder `native/capture` has it in Rust. It uses Media Foundation of Windows, gives the JPEG bytes that the camera sent, and decodes nothing. A callback of Windows puts each frame in a queue of the library, thus a pause of Python loses no frame until the queue is full (64 frames). It is only for Windows, and it is optional: without it the app uses DirectShow. The Python side is `src/flopshot/cameras/capture_lib.py`.
+
+- **A release for Windows** (`...-win_amd64.whl`) contains it.
+- **The source code**: the command of the section before builds it together with the kernels, with the same Rust (also the GNU variant). A fault of one of the two builds does not stop the other; the command names it and has the exit code 1. To build only one: `--only capture` or `--only kernels`. Do the command again after each change of `native/capture`.
+
+      uv run python native/build_library.py --only capture
+
+  This crate has dependencies (the package `windows` of Microsoft for Rust): the first build needs the network. `native/capture/Cargo.lock` has their versions and hashes. The version of `windows` is fixed at 0.58: 0.62 does not build with the GNU variant.
+- **An old library, a second checkout and the store of the user** are as for the kernels: the library has the hash of its sources (with `Cargo.lock`), the app does not use one from other sources, and the store holds a copy for the other checkouts.
+- `flopshot --env` tells if the library is there, and if not, the reason. The environment variable `FLOPSHOT_CAPTURE_LIBRARY=0` switches it off. `FLOPSHOT_BUILD_NATIVE` of `uv build` applies to the two libraries.
+- **A check with real cameras** (close the app first). The first command shows the links of the cameras and opens none of them. The second one reads the cameras and shows the frames, the lost frames, the processor time of the process and the time of the stop. It changes no camera setting.
+
+      uv run python -m flopshot.cameras.capture_check --list
+      uv run python -m flopshot.cameras.capture_check --link "<link>" --link "<link>" --seconds 20
+
+For a change of the reader: if a function of the library, an argument or a result changes, also increase `ABI` in `native/capture/src/lib.rs` and in `src/flopshot/cameras/capture_lib.py`. Then run:
+
+    uv run python native/build_library.py --only capture
+    uv run pytest tests/test_capture_lib.py
+    cd native/capture
+    cargo test --release
+    cargo clippy --all-targets
+    cargo fmt
+
+The tests open no camera: a video file is in the place of the camera. The tests that need the library are skipped without it, and with `FLOPSHOT_TEST_NATIVE=require` they fail. The job "Compiled kernels" of the workflow "Capture app checks" builds the library and runs them. They do not find a fault in the three steps of the stop that only a camera needs (the start of `native/capture/src/reader.rs` names them): after a change of the stop, do the check with real cameras.
+
 ### Install from a release
 
 A release has the built app for a computer without the source code. The steps above are for the work on the code. **No release exists yet.**
@@ -75,8 +103,8 @@ A release on [the page "Releases"](https://github.com/j-mcmillen/flopshot/releas
 
 | File | Contents |
 | --- | --- |
-| `flopshot-<version>-py3-none-win_amd64.whl` | The app (the wheel) for Windows on an x64 processor, with the compiled kernels |
-| `flopshot-<version>-py3-none-any.whl` | The app for each other system, without the compiled kernels. The results are the same. |
+| `flopshot-<version>-py3-none-win_amd64.whl` | The app (the wheel) for Windows on an x64 processor, with the compiled kernels and the compiled reader of the stream cameras |
+| `flopshot-<version>-py3-none-any.whl` | The app for each other system, without the compiled libraries. The results are the same. |
 | `flopshot-<version>-requirements.txt` | The exact versions and the hashes of the packages that the app needs, from `uv.lock` |
 | `flopshot-<version>-SHA256SUMS.txt` | The SHA-256 checksums of the other files |
 | `flopshot-<version>.tar.gz` | The source distribution. It is not necessary for the installation. |
@@ -406,6 +434,7 @@ With `--sim`, `--port` or `--tcp`, the app does not show the connection page and
 | `--camera-a TEXT`, `--camera-b TEXT` | The USB serial number or a device path of each camera |
 | `--no-cameras` | Do not open the cameras |
 | `--camera-mode stream` or `trigger` | The mode of the real cameras. Default: `stream`. `trigger`: the controller triggers the cameras (they need the hardware trigger). The tee watcher with its watch flashes operates in the two modes. The session calibration operates only in `stream`. In `stream`, the app sets `camera_sync` to `delay` for the session and sets the earlier value again at the end. This needs firmware 0.5.0 or later: with older firmware the app does not arm the strobe. In stream mode, a shot record has all the frames from 50 ms before the radar detection to 150 ms after it: approximately 25 frames for each camera, 3 MB to 16 MB for each shot ([shot record format](../docs/shot-record-format.md), section 5.7). |
+| `--camera-backend auto`, `mf` or `dshow` | How the app reads the cameras in stream mode. `auto`: the Media Foundation reader of the app, or DirectShow if its compiled library is not there (a message tells it). `mf`: only the reader; without the library the session does not start. `dshow`: only DirectShow. The trigger mode always uses DirectShow. Default: the value `cameras/backend` that is stored on this computer, else `auto`. There is no field for it in the settings window. |
 | `--camera-stream-focus auto` or `manual` | The flag of "Focus" that gives the stream mode, only for a camera of a model that the app does not know (section "Camera models"). For a camera of a known model (32E4:9281, 0C45:636D) the table applies: the same value is accepted, another value is refused and the camera does not open. |
 | `--opengolfsim` | Each new session starts in OpenGolfSim mode (you can change it in the start-session window), and the OpenGolfSim output is on from the start: it connects when the session starts (section "OpenGolfSim in the app"). Without this option the output is off until you push Connect. |
 | `--opengolfsim-host HOST`, `--opengolfsim-port PORT` | With `--opengolfsim`: the OpenGolfSim host and TCP port for this run (the app does not store them). Default: the values of the OpenGolfSim tab (first `127.0.0.1` and `3111`). A bad value gives an argument error. A host that is not this computer gives a warning in the main window. |
@@ -415,7 +444,7 @@ With `--sim`, `--port` or `--tcp`, the app does not show the connection page and
 | `--env` | Show the versions and the clock resolution, then stop |
 | `--version` | Show the version of the app, then stop |
 
-The app shows a warning for an option that it does not use: `--no-cameras`, `--camera-a`, `--camera-b`, `--camera-mode trigger` and `--camera-stream-focus` with `--sim` (the test cameras), `--every` and `--seed` without `--sim`, `--speed` without `--play`, and `--opengolfsim-host` and `--opengolfsim-port` without `--opengolfsim`. Without a controller option, the warning tells which options the app uses only with the simulated controller, or only without it. The app refuses `--play` without `--sim`.
+The app shows a warning for an option that it does not use: `--no-cameras`, `--camera-a`, `--camera-b`, `--camera-mode trigger`, `--camera-backend` and `--camera-stream-focus` with `--sim` (the test cameras), `--every` and `--seed` without `--sim`, `--speed` without `--play`, and `--opengolfsim-host` and `--opengolfsim-port` without `--opengolfsim`. Without a controller option, the warning tells which options the app uses only with the simulated controller, or only without it. The app refuses `--play` without `--sim`.
 
 The app keeps the connection (the controller, the cameras and the camera mode of the connection page), the club list, the players, the unit profiles, the last values of the start-session window (also the settings of the reference data and the mode, but not the text of the notes) and the OpenGolfSim settings (host, port and the switches that you set in the tab; never "on", for safety: the app connects only after Connect or `--opengolfsim`) for the next start (on Windows, in the file `%APPDATA%\FlopShot\capture.ini`).
 
@@ -699,7 +728,7 @@ Measured on 11 December 2026 with the two 0C45:636D cameras, OpenCV CAP_DSHOW, 1
 - Focus Manual: a live picture, approximately 31 frames each second.
 - Focus Auto: no frames. Each read waits 1 s (the read time limit of DirectShow) and then gives an empty frame: all pixels 0. The software does not count an empty frame as a frame.
 - "Focus Auto is the trigger mode" is a conclusion from "no frames". A test with a trigger signal must prove it.
-- CAP_MSMF (Media Foundation) gave no frames from these cameras (error -1072873821). Thus the probe and the capture app use DirectShow by default on Windows. MSMF stays available with `--backend MSMF`.
+- CAP_MSMF (Media Foundation) gave no frames from these cameras (error -1072873821, that is 0xC00D3EA3). On 30 December 2026 we found the cause: another program had the camera. It is not a limit of Media Foundation. The probe uses DirectShow by default on Windows; MSMF stays available with `--backend MSMF`. The capture app uses its own Media Foundation reader in stream mode, and DirectShow in trigger mode (`--camera-backend`).
 
 A camera of an unknown model: the software does not guess.
 
@@ -1323,13 +1352,14 @@ The option `--sim` starts the simulated controller and two test cameras in the s
 
         uv run flopshot-record --port COM5 --club 7i --ball normal --player Jordan
 
-The tool uses the cameras in stream mode with the DirectShow backend (DSHOW), 1280 x 800 pixels. In stream mode it asks for MJPG with 60 fps, and the 0C45:636D cameras then give a frame each 8 ms. With `--camera-mode trigger` it asks for YUY2 with 10 fps (issue #532). DirectShow converts each frame to BGR; the camera layer makes 8-bit grey from it and records this in `pixels` of the camera settings. (Before 11 December 2026 the default was the Media Foundation backend, MSMF. It gave no frames from the 0C45:636D cameras; see "Camera models".)
+The tool uses the cameras with 1280 x 800 pixels. In stream mode it uses the Media Foundation reader: MJPG with 120 frames each second (the 0C45:636D cameras give a frame each 8.29 ms), and a record keeps the JPEG data of the camera without change. If the compiled reader is not there, or with `--camera-backend dshow`, it uses DirectShow: it asks for MJPG with 60 fps, DirectShow converts each frame to BGR, and the camera layer makes 8-bit grey from it and records this in `pixels` of the camera settings. With `--camera-mode trigger` it always uses DirectShow and asks for YUY2 with 10 fps (issue #532).
 
 Camera options of `flopshot-record`:
 
 | Option | Function |
 | --- | --- |
 | `--rotation-a 180`, `--rotation-b 180` | Turn the frames of camera A or B by 180 degrees (for a camera that is mounted upside down). Default: the rotation that the capture app stored on this computer (page `Settings`, section "Cameras"), else 0. The tool prints the rotation of each camera at the start. The records keep the turned frames and the value `rotation`. |
+| `--camera-backend auto`, `mf` or `dshow` | How the app reads the cameras in stream mode. `auto`: the Media Foundation reader of the app, or DirectShow if its compiled library is not there (a message tells it). `mf`: only the reader; without the library the session does not start. `dshow`: only DirectShow. The trigger mode always uses DirectShow. Default: the value `cameras/backend` that is stored on this computer, else `auto`. There is no field for it on the page `Settings`. |
 | `--camera-stream-focus auto` or `manual` | The flag of "Focus" that gives the stream mode, only for a camera of a model that the app does not know (see "Camera models"). For a camera of a known model the table applies: another value is refused and the camera does not open. |
 
 Without `--camera-a` and `--camera-b`, camera A is the first FlopShot camera (a camera of the table of the camera models, by its USB VID:PID, or with the USB name U20CAM-9281M) and camera B is the second. If the tool finds no FlopShot camera, it uses the first and the second USB camera. The tool tells you when it selected a camera by the order. To select a camera, give its USB serial number or a device path from `uv run flopshot-camera-probe --list`.
@@ -1659,13 +1689,13 @@ With small images (`--scale 0.25`) the analysis gives most values with the statu
 
 ## The check of the wheel in CI
 
-The other checks run the app from the checkout. The workflow "Capture app wheel" (`.github/workflows/host-wheel.yml`) tests the built package. It fails when a file of `src/flopshot` that git tracks is not in the wheel (a module or a data file), when the wheel has a file that git does not track, when a module cannot be imported (for example because its package is not in the dependencies), and when a step below fails. It does not find a fault that shows only in a function that no step calls, for example an import in that function of a package that is not in the dependencies. It runs on Windows and on Linux for each pull request and each push to `main` that changes `software/host` or the workflow, and by hand. The release workflow does the same check with the files of the release. The job on Windows tests the wheel with the compiled kernels, and the job on Linux tests the wheel for each system. The job on Linux also runs the tests of the crate `native`.
+The other checks run the app from the checkout. The workflow "Capture app wheel" (`.github/workflows/host-wheel.yml`) tests the built package. It fails when a file of `src/flopshot` that git tracks is not in the wheel (a module or a data file), when the wheel has a file that git does not track, when a module cannot be imported (for example because its package is not in the dependencies), and when a step below fails. It does not find a fault that shows only in a function that no step calls, for example an import in that function of a package that is not in the dependencies. It runs on Windows and on Linux for each pull request and each push to `main` that changes `software/host` or the workflow, and by hand. The release workflow does the same check with the files of the release. The job on Windows tests the wheel with the compiled kernels, and the job on Linux tests the wheel for each system. The job on Linux also runs the tests of the crate `native`, and the job on Windows those of the crate `native/capture`.
 
 The script `tools/wheel_smoke.py` does the check:
 
-1. It compares the files of the package in the wheel with the files that git tracks in `src/flopshot` (`--source`). A missing file and an extra file are errors, and the message names the files. The file of the commit (`_build_commit.txt`) and the library of the compiled kernels are the permitted extra files. Without `--source` (no checkout), the script tells that it skipped this step.
+1. It compares the files of the package in the wheel with the files that git tracks in `src/flopshot` (`--source`). A missing file and an extra file are errors, and the message names the files. The file of the commit (`_build_commit.txt`) and the compiled libraries are the permitted extra files. Without `--source` (no checkout), the script tells that it skipped this step.
 2. It makes a new environment out of the checkout and installs the locked dependencies with their hashes, then the wheel. These are the steps of a user (section "Install from a release"). `pip check` tells if the wheel needs a package or a version that is not in the lock.
-3. It runs each command of the installed package with `--help`, then `flopshot --version` and `flopshot --env`. The list of the commands comes from the package: a new command is tested with no change of the script. With `--kernels compiled` or `--kernels numpy`, `flopshot --env` must tell that the installed app uses this code. With `compiled`, a short calculation with each compiled kernel must also give the bits of the NumPy code of the installed app.
+3. It runs each command of the installed package with `--help`, then `flopshot --version` and `flopshot --env`. The list of the commands comes from the package: a new command is tested with no change of the script. With `--kernels compiled` or `--kernels numpy`, `flopshot --env` must tell that the installed app uses this code. With `compiled`, a short calculation with each compiled kernel must also give the bits of the NumPy code of the installed app. With `--reader compiled` or `--reader none`, `flopshot --env` must tell that the installed app has the compiled reader of the stream cameras, or that it has not; with `compiled`, the open of a camera that cannot exist must give an error of Windows.
 4. It imports each module of the installed package, in one process with no screen. The packages of the extra `vlm` are not installed: the app runs without them, thus a module that needs one of them for its import is an error (the modules of `flopshot.vlm` import them in functions).
 5. It loads the code of the main window with no screen (`QT_QPA_PLATFORM=offscreen`). It does not open the window: the window reads the settings of the user, and it has no option to end by itself.
 6. It records a session of 11 s with `flopshot-record --sim`. The session must have `session.json` and at least one record with `shot.json`.
@@ -1736,7 +1766,7 @@ Step 3 is necessary because of a limit of the rule. A test that uses a result th
 
 A new test is not a light test until the list is made again. It runs in the tier "Changed" of its pull request, because its test file is a changed file. The report of the full run of each day lists the light tests that became slow in the full run and the test files without a light test.
 
-GitHub Actions runs lint, format, the tier "Light" and the tier "Changed" on Windows for each pull request that changes this folder (also the example records, the workflow `host-full.yml`, the actions of `.github/actions`, and the files out of this folder that tests read), and for each push to `main` that changes one of them. The job "Light" also runs the small parts of the benchmarks of Vision 4 and Vision 8 with the check of the targets (`--part ci --check`). The job "Compiled kernels" compares the compiled kernels with the NumPy code. The job `checks` is the result of all of them.
+GitHub Actions runs lint, format, the tier "Light" and the tier "Changed" on Windows for each pull request that changes this folder (also the example records, the workflow `host-full.yml`, the actions of `.github/actions`, and the files out of this folder that tests read), and for each push to `main` that changes one of them. The job "Light" also runs the small parts of the benchmarks of Vision 4 and Vision 8 with the check of the targets (`--part ci --check`). The job "Compiled kernels" compares the compiled kernels with the NumPy code and tests the compiled reader of the stream cameras. The job `checks` is the result of all of them.
 
 A later push to the same pull request cancels the run of the earlier push (workflow `host.yml`, `concurrency`). A run of a push to `main` is never cancelled, and it does not cancel another run. In a cancelled run the job `checks` fails: a cancelled run never gives a passed `checks`. The check of the newest push is the one that counts. All runs of a pull request share the group: a re-run of an older run cancels the run of the newest push, thus re-run only the newest run. The full run of each day (`host-full.yml`) is not cancelled.
 
@@ -1807,7 +1837,7 @@ The owner makes a release. The example is version 0.1.0.
        git tag app-v0.1.0 <tested commit>
        git push origin app-v0.1.0
 
-7. The release workflow "Capture app release" starts with the tag. It refuses a tag that differs from `__version__`, a development version, a version whose heading in `CHANGELOG.md` has no date, and a commit that is not on `main`. It builds the wheel for each system, the wheel for Windows with the compiled kernels and the source package, writes the file of the locked dependencies and the SHA-256 sums, and installs and tests the wheels on Windows and the wheel for each system also on Linux. Then it makes the GitHub release with these 5 files and with the part of the version in `CHANGELOG.md` as the text. The release is public at once: it is not a draft. The workflow does not run the test suite. Examine the release on GitHub.
+7. The release workflow "Capture app release" starts with the tag. It refuses a tag that differs from `__version__`, a development version, a version whose heading in `CHANGELOG.md` has no date, and a commit that is not on `main`. It builds the wheel for each system, the wheel for Windows with the compiled libraries and the source package, writes the file of the locked dependencies and the SHA-256 sums, and installs and tests the wheels on Windows and the wheel for each system also on Linux. Then it makes the GitHub release with these 5 files and with the part of the version in `CHANGELOG.md` as the text. The release is public at once: it is not a draft. The workflow does not run the test suite. Examine the release on GitHub.
 
     If the workflow fails, look if the page "Releases" shows a release for the tag:
 

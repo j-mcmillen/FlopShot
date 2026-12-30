@@ -10,6 +10,17 @@ items to the core through `sink` (for example `core_queue.put`):
   core did not take. The core gives it to the storage writer as an orphan frame.
 - `CameraEvent`: connected, disconnected, open_failed, mode, controls, error, stopped.
 
+The time of a frame (`t_ns`) is not the time when it came: the frame clock of the stream mode
+gives the end of the exposure, 0 to 25 ms before the arrival, and up to 100 ms more after a loss
+(frameclock.py). Thus the checks of this module that ask "do frames come?" use the arrival.
+
+Lost frames: the layer tells the lost frames before each frame (`lost_before`). The service counts
+them (`frames_lost` in the settings) and sends one error event, `LOSS_COLLECT_S` after the first
+loss, thus one event has all of a burst. The next one comes `LOSS_REPORT_S` later at the earliest.
+
+Wrong sample times: the layer tells it with the state "arrival" of `frame_clock` in its
+`frame_state`. The service sends one error event for each open.
+
 The sink contract:
 - The camera thread calls the sink. The sink must not block and must not raise. A sink that
   blocks stops the camera thread: then stop() cannot close the camera, and the camera can
@@ -69,6 +80,9 @@ log = logging.getLogger(__name__)
 
 # Time between two attempts to open the camera (design section 12).
 RECONNECT_S = 2.0
+# The time for a stop. The open of a camera without frames needs 1.5 s for its first frame, and its
+# release then 4.3 s, 5 s at most (capture_lib.CLOSE_LIMIT_S).
+STOP_LIMIT_S = 8.0
 # Time limit of one read. Short, so that commands and stop() act quickly. The frame time
 # does not depend on it: the layer takes the time when the frame arrives.
 READ_TIMEOUT_S = 0.1
@@ -85,6 +99,12 @@ STREAM_SILENCE_S = 5.0
 TRIGGER_STREAM_FPS = 5.0
 # At most one log line about a failing sink in this time.
 SINK_LOG_INTERVAL_S = 1.0
+
+# Lost frames: the event waits for the rest of the burst, and there is at most one in this time.
+LOSS_COLLECT_S = 1.0
+LOSS_REPORT_S = 60.0
+# The layer gives its state that changes with the frames (`frame_state`) this often.
+FRAME_STATE_S = 1.0
 
 EventKind = Literal[
     "connected",
@@ -202,6 +222,13 @@ class CameraService:
         self._need_settings = False
         self._alive_failures = 0
         self._output_reported: str | None = None
+        # Lost frames (stream mode): all, those that no event told, and the times of the events.
+        self._frames_lost = 0
+        self._loss_new = 0
+        self._loss_since_ns = 0
+        self._loss_reported_ns: int | None = None
+        self._clock_reported = False  # wrong sample times, since the last open
+        self._state_ns = 0  # the last time of `_refresh_frame_state`
         # Trigger-mode guard: the times of the recent trigger-mode frames.
         self._trigger_times: deque[int] = deque()
         self._watch_fps = 0.0  # the watch frames of the controller (set_trigger_rate)
@@ -216,12 +243,20 @@ class CameraService:
     def start(self) -> None:
         self._thread.start()
 
-    def stop(self, timeout_s: float = 5.0) -> bool:
-        """Stop the thread and close the camera. False if the thread did not stop in time."""
+    def request_stop(self) -> None:
+        """Ask for the stop and do not wait: the cameras can then stop at the same time."""
+        self._stop.set()
+
+    def stop(self, timeout_s: float = STOP_LIMIT_S) -> bool:
+        """Stop the thread and close the camera. False if the thread did not stop in time: the
+        camera is then possibly not released, and the log has an error."""
         self._stop.set()
         if self._thread.is_alive():
             self._thread.join(timeout_s)
-        return not self._thread.is_alive()
+        if self._thread.is_alive():
+            log.error("camera %s: the service did not stop in %.1f s", self.camera, timeout_s)
+            return False
+        return True
 
     @property
     def running(self) -> bool:
@@ -360,6 +395,7 @@ class CameraService:
             return
         self._open_failure = None
         self._read_error = None
+        self._clock_reported = False
         self._alive_failures = 0
         self._since_ns = self._last_check_ns = self._clock()
         self._need_settings = True
@@ -370,7 +406,7 @@ class CameraService:
             mode = _reported_mode(settings) or other
         with self._lock:
             self._mode = mode
-            self._settings = settings
+            self._settings = self._with_loss(settings)
             self._identity = identity
             self._connected = True
         text = f"Camera {self.camera.upper()} is connected ({mode} mode)."
@@ -409,12 +445,67 @@ class CameraService:
             return
         if raw is not None:
             self._deliver(raw)
+        self._report_loss()
+        self._refresh_frame_state()
         self._check_alive()
+
+    def _report_loss(self) -> None:
+        """One error event for the frames that were lost since the last one (module text)."""
+        if not self._loss_new:
+            return
+        now = self._clock()
+        last = self._loss_reported_ns
+        if now - self._loss_since_ns < LOSS_COLLECT_S * 1e9 or (
+            last is not None and now - last < LOSS_REPORT_S * 1e9
+        ):
+            return
+        new, self._loss_new, self._loss_reported_ns = self._loss_new, 0, now
+        frames = "1 frame was" if new == 1 else f"{new} frames were"
+        self._emit(
+            "error",
+            f"Camera {self.camera.upper()}: {frames} lost ({self._frames_lost} in this session). "
+            "A shot in this time can have a gap. Usual cause: other programs use the processor.",
+            what="frames",
+            frames_lost=new,
+            frames_lost_total=self._frames_lost,
+        )
+
+    def _refresh_frame_state(self) -> None:
+        """The settings of a record have the measured frame rate and the lost frames of now, not
+        of the open."""
+        frame_state = getattr(self.layer, "frame_state", None)
+        now = self._clock()
+        if frame_state is None or now - self._state_ns < FRAME_STATE_S * 1e9:
+            return
+        self._state_ns = now
+        state = frame_state()
+        with self._lock:
+            self._settings = self._with_loss({**self._settings, **state})
+        if state.get("frame_clock") == "arrival" and not self._clock_reported:
+            self._clock_reported = True
+            self._emit(
+                "error",
+                f"Camera {self.camera.upper()}: Windows gives wrong times for its frames. The app "
+                "uses the time of arrival. A shot possibly has no flash times. If this stays, "
+                "use the option --camera-backend dshow.",
+                what="frame_clock",
+            )
+
+    def _with_loss(self, settings: dict[str, Any]) -> dict[str, Any]:
+        """The layer counts from its open, the service from the start of the session."""
+        if "frames_lost" in settings:
+            settings["frames_lost"] = self._frames_lost
+        return settings
 
     def _deliver(self, raw: RawFrame) -> None:
         frame = Frame.from_raw(self.camera, self._sequence, raw)
         self._sequence += 1
-        self._last_frame_ns = frame.t_ns
+        self._last_frame_ns = frame.t_ns if frame.arrival_ns is None else frame.arrival_ns
+        if frame.lost_before:
+            if not self._loss_new:
+                self._loss_since_ns = self._last_frame_ns
+            self._loss_new += frame.lost_before
+            self._frames_lost += frame.lost_before
         self._read_error = None
         trigger = self._mode == "trigger" and not self._streams(frame.t_ns)
         pushed_out = self.ring.push(frame, trigger_mode=trigger)
@@ -568,6 +659,17 @@ class CameraService:
         )
 
     def _change_mode(self, mode: CameraMode) -> None:
+        if mode not in getattr(self.layer, "supported_modes", (mode,)):
+            # Do not keep this request: the next open would fail.
+            text = f"this camera layer has no {mode} mode"
+            self._emit(
+                "error",
+                f"Camera {self.camera.upper()}: mode {mode} not set: {text}. The service "
+                f"stays in {self.mode} mode.",
+                error=text,
+                mode=mode,
+            )
+            return
         with self._lock:
             self._wanted = mode
             if not self.layer.is_open:
@@ -674,7 +776,7 @@ class CameraService:
             log.warning("camera %s: settings not read: %s", self.camera, exc)
             return
         with self._lock:
-            self._settings = settings
+            self._settings = self._with_loss(settings)
 
     def _expire(self) -> None:
         for frame in self.ring.expire(self._clock()):
