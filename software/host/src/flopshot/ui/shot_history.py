@@ -5,6 +5,12 @@ A click on a row asks the main window to show that record. The main window keeps
 records in memory (with images and radar data); for an older record it shows the summary and the
 shot data.
 
+A trigger that the closed ball gate blocked also gets a row (issue #588), with its time and "no
+record: <reason>". It is not a record: it has no number, and a click on it selects nothing. When the
+user pushes M for it, the missed-shot record replaces the row: one hit has one row. ``row_of_press``
+has the rule for which row, and ``BlockedRow.joined`` the rule for two events of one hit. The window
+tells each open ball gate (``set_gate``): a push after it is for a different hit.
+
 The table never takes the focus of the keyboard: the letter keys and Esc stay with the main window.
 """
 
@@ -30,8 +36,11 @@ from flopshot.ui import style
 from flopshot.ui.history import (
     HISTORY_LENGTH,
     NOT_SENT_MARK,
+    PRESS_SLACK_S,
+    BlockedRow,
     RecordSummary,
     failed_check_text,
+    row_of_press,
     send_detail,
 )
 from flopshot.ui.shot_entry import EARLIER_TEXT, LIVE_OFF_TEXT, ShotDataEntry
@@ -74,6 +83,11 @@ MIN_ROWS = 2
 SHOWN_ROW, FAIL_ROW, MISSED_ROW = "#243a63", "#4a2529", "#473424"
 FAIL_TEXT, MISSED_TEXT_COLOUR = "#ff9d97", "#ffb066"
 PENDING_TEXT = "analysis..."
+#: The number of a row that is not a record, and the start of its result.
+NO_NUMBER, NO_RECORD_TEXT = "-", "no record"
+#: The newest blocked triggers that show. A person who moves near the radar can give many, and they
+#: must not hide the records.
+BLOCKED_ROWS = 3
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,6 +172,10 @@ class HistoryTable(QTableWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(0, len(COLUMNS), parent)
         self.summaries: list[RecordSummary] = []  # newest first
+        self.blocked: list[BlockedRow] = []  # newest first
+        self._gate_open_s: float | None = None  # since when the ball gate is open, or None
+        #: What each row of the table shows.
+        self.lines: list[RecordSummary | BlockedRow] = []
         self.entries: dict[int, ShotDataEntry] = {}
         self.shown_number: int | None = None
         self.setHorizontalHeaderLabels(COLUMNS)
@@ -185,7 +203,45 @@ class HistoryTable(QTableWidget):
 
     # ---- the records (the main window calls these)
 
+    def set_gate(self, is_open: bool, at_s: float) -> None:
+        """The ball gate at this UTC time (s)."""
+        if is_open and self._gate_open_s is None:
+            self._gate_open_s = at_s
+            self.blocked = [
+                replace(row, opened_s=at_s) if row.opened_s is None else row for row in self.blocked
+            ]
+        elif not is_open:
+            self._gate_open_s = None
+
+    def add_blocked(self, row: BlockedRow) -> bool:
+        """A blocked trigger. False: the missed-shot record of this hit is here already (the event
+        came after the press of key M), thus there is no row."""
+        presses = (s.utc_s for s in self.summaries if s.kind == "missed" and s.utc_s is not None)
+        if any(row.since_s - PRESS_SLACK_S <= press <= row.end_s for press in presses):
+            return False
+        joined = self.blocked[0].joined(row) if self.blocked else None
+        if joined is not None:
+            row = joined
+            del self.blocked[0]
+        # The last count before the gate opened can come after the event of the open gate.
+        self.blocked.insert(0, replace(row, opened_s=self._gate_open_s))
+        del self.blocked[BLOCKED_ROWS:]
+        self._rebuild()
+        self.scrollToTop()
+        return True
+
+    def _replace_blocked(self, summary: RecordSummary) -> None:
+        """The missed-shot record of a blocked trigger takes the place of its row."""
+        press = summary.utc_s
+        if summary.kind != "missed" or press is None:
+            return
+        row = row_of_press(self.blocked, press)
+        if row is not None:
+            self.blocked.remove(row)
+
     def add(self, summary: RecordSummary, entry: ShotDataEntry | None = None) -> None:
+        if self.summary(summary.number) is None:
+            self._replace_blocked(summary)
         self.summaries = [s for s in self.summaries if s.number != summary.number]
         self.summaries.append(summary)
         # The order of the numbers: an older missed-shot transfer can end after a newer shot.
@@ -237,6 +293,8 @@ class HistoryTable(QTableWidget):
 
     def clear_records(self) -> None:
         self.summaries = []
+        self.blocked = []
+        self._gate_open_s = None
         self.entries = {}
         self.shown_number = None
         self._rebuild()
@@ -247,7 +305,7 @@ class HistoryTable(QTableWidget):
         """The texts of each row. A text across the columns of the values is the last one."""
         return [
             tuple(item.text() for c in range(len(COLUMNS)) if (item := self.item(r, c)) is not None)
-            for r in range(len(self.summaries))
+            for r in range(len(self.lines))
         ]
 
     def results(self) -> list[str]:
@@ -264,22 +322,52 @@ class HistoryTable(QTableWidget):
     # ---- the rows
 
     def _on_click(self, row: int, _column: int) -> None:
-        if 0 <= row < len(self.summaries):
-            self.selected.emit(self.summaries[row].number)
+        line = self.lines[row] if 0 <= row < len(self.lines) else None
+        if isinstance(line, RecordSummary):
+            self.selected.emit(line.number)
+
+    def _in_sequence(self) -> list[RecordSummary | BlockedRow]:
+        """The records in the sequence of their numbers, and each blocked trigger above the records
+        that are older."""
+        lines: list[RecordSummary | BlockedRow] = list(self.summaries)
+        for row in reversed(self.blocked):  # the oldest first: a newer one goes above it
+            place = next(
+                (
+                    n
+                    for n, line in enumerate(lines)
+                    if isinstance(line, BlockedRow)
+                    or (line.utc_s is not None and line.utc_s <= row.end_s)
+                ),
+                len(lines),
+            )
+            lines.insert(place, row)
+        return lines
 
     def _rebuild(self) -> None:
         self.clearSpans()
         self.clearContents()
-        if not self.summaries:
+        self.lines = self._in_sequence()
+        if not self.lines:
             self.setRowCount(1)
             self._put(0, 0, "No records yet", colour="#a4a9b2")
             self.setSpan(0, 0, 1, len(COLUMNS))
             self.setRowHeight(0, self._row_height())
             return
-        self.setRowCount(len(self.summaries))
-        for row, summary in enumerate(self.summaries):
-            self._fill(row, summary, self.entries.get(summary.number))
+        self.setRowCount(len(self.lines))
+        for row, line in enumerate(self.lines):
+            if isinstance(line, BlockedRow):
+                self._fill_blocked(row, line)
+            else:
+                self._fill(row, line, self.entries.get(line.number))
             self.setRowHeight(row, self._row_height())
+
+    def _fill_blocked(self, row: int, line: BlockedRow) -> None:
+        for column, text in enumerate((NO_NUMBER, line.time_text, line.club or "-")):
+            self._put(row, column, text, tip=line.tip, background=MISSED_ROW)
+        text = f"{NO_RECORD_TEXT}: {line.why}"
+        tip, colour = line.tip, MISSED_TEXT_COLOUR
+        self._put(row, FIRST_VALUE, text, tip=tip, background=MISSED_ROW, colour=colour)
+        self.setSpan(row, FIRST_VALUE, 1, len(COLUMNS) - FIRST_VALUE)
 
     def _fill(self, row: int, summary: RecordSummary, entry: ShotDataEntry | None) -> None:
         result = row_result(summary, entry)

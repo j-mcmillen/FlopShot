@@ -94,7 +94,7 @@ def test_tee_ready_only_while_the_strobe_can_be_armed(rig: UiRig) -> None:
     the arm (link lost); the indicator showed "TEE READY" with the arm state idle."""
     rig.start()
     now = rig.clock.value
-    label = rig.window.top_bar.tee_label
+    label = rig.window.tee_panel
     rig.emit(out.ArmState(now, True, "Armed (normal arm).", "armed", now + 300 * S, None, True))
     rig.emit(fake.tee_event("placed", gate="open", watch=True, lit=True))
     assert label.state_text == ts.GATE_OPEN_TEXT

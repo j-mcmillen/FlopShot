@@ -345,6 +345,14 @@ class AppProxy(QObject):
             return int(clock.now_ns())
         return time.perf_counter_ns()
 
+    def utc_s(self, t_ns: int) -> float:
+        """A time of the app clock as UTC seconds since 1970 (as the times of the records)."""
+        clock = getattr(self._app, "clock", None)
+        utc_us = getattr(clock, "utc_us", None)
+        if utc_us is not None:
+            return float(utc_us(t_ns)) / 1e6
+        return self._wall_clock() - (self.now_ns() - t_ns) / 1e9
+
     # ------------------------------------------------------------------ start and end
 
     def start_session(self, params: Any) -> bool:

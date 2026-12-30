@@ -38,6 +38,7 @@ from flopshot.ui.top_bar import (
     ACTION_BUTTONS,
     LOST_TEXTS,
     NO_SESSION_LOST_TEXT,
+    SHORT_BUTTONS,
     ConnectionMarks,
     HitStateBanner,
     SafetyBlock,
@@ -205,14 +206,15 @@ def test_the_button_gives_the_action_and_takes_no_focus() -> None:
     for action, (text, _) in ACTION_BUTTONS.items():
         state = replace(banner.state, button=action)  # type: ignore[arg-type]
         banner.show_state(state)
-        assert banner.button.isVisible() and banner.button.text() == text
+        assert banner.button.isVisible()
+        assert banner.button.text() in (text, SHORT_BUTTONS.get(action))
         QTest.mouseClick(banner.button, Qt.MouseButton.LeftButton)
-    assert asked == ["start_session", "calibration", "tee_zones"]
+    assert asked == ["start_session", "calibration", "tee_zones", "missed"]
     assert banner.button.focusPolicy() is Qt.FocusPolicy.NoFocus
     banner.show_state(replace(banner.state, button=None))
     assert not banner.button.isVisible()
     QTest.mouseClick(banner, Qt.MouseButton.LeftButton)
-    assert len(asked) == 3
+    assert len(asked) == 4
     banner.deleteLater()
 
 
@@ -269,6 +271,8 @@ def check_each_button_state(rig: UiRig) -> None:
     look("tee not watched, with a mark")
     rig.emit(CAL, fake.tee_event("dark"))
     look("too dark")
+    rig.emit(out.TriggerBlocked(now, now - S, 1, "radar", "dark", "", None, "armed", ("dark",)))
+    look("a blocked trigger")
     assert seen == set(ACTION_BUTTONS)
 
 
