@@ -104,8 +104,8 @@ MarkSymbol = Literal["", "check", "about"]
 
 @dataclass(frozen=True, slots=True)
 class TileContent:
-    """All the texts of a tile. ``side``: the letter after the number. ``detail``: the uncertainty
-    and the value in m/s, at the right below the number."""
+    """All the texts of a tile. ``side``: the letter after the number. ``detail``: the uncertainty,
+    at the right below the number. ``second``: the value in m/s, beside the unit."""
 
     name: str
     unit: str = ""
@@ -117,6 +117,11 @@ class TileContent:
     low_confidence: bool = False
     symbol: MarkSymbol = ""
     tip: str = ""
+    second: str = ""
+
+    @property
+    def details(self) -> str:
+        return DETAIL_GAP.join(t for t in (self.detail, self.second) if t)
 
 
 def not_available(reason: str) -> str:
@@ -162,11 +167,12 @@ def value_content(name: str, value: ShotValue, reason: str = "") -> TileContent:
         number,
         side,
         ", ".join(value.marks),
-        DETAIL_GAP.join(t for t in (sigma, value.second_text) if t),
+        sigma,
         value.status,
         value.low_confidence,
         _symbol(value.status),
         tip,
+        value.second_text,
     )
 
 
@@ -300,6 +306,24 @@ class ShotTile(_Painted):
     def _name_height(self) -> int:
         return QFontMetrics(pixel_font(self, self._scaled(NAME_PX), bold=True)).height()
 
+    def unit_text(self) -> str:
+        """The unit, with the value in m/s when the line of the name has the space for it. If not,
+        that value is below the number."""
+        content = self.content
+        if content.second:
+            text = f"{content.unit} ({content.second})"
+            name = QFontMetrics(pixel_font(self, self._scaled(NAME_PX), bold=True))
+            unit = QFontMetrics(pixel_font(self, self._scaled(NAME_PX)))
+            used = text_width(name, content.name) + 8 + text_width(unit, text)
+            if used <= self._inner().width():
+                return text
+        return content.unit
+
+    def _detail(self) -> str:
+        """The text at the right below the number."""
+        content = self.content
+        return content.details if self.unit_text() == content.unit else content.detail
+
     def _symbol_width(self, px: int) -> int:
         return round(px * 1.3) if self.content.symbol else 0
 
@@ -310,11 +334,12 @@ class ShotTile(_Painted):
         small = QFontMetrics(pixel_font(self, px))
         first = self._symbol_width(px)
         lines = wrap_words(fm, content.mark, width - first)
-        if not content.detail:
+        detail = self._detail()
+        if not detail:
             return FootLayout(px, tuple(lines), "", False)
         used = first + fm.horizontalAdvance(lines[-1]) if lines else 0
-        fits = used + px + small.horizontalAdvance(content.detail) <= width
-        return FootLayout(px, tuple(lines), content.detail, bool(lines) and not fits)
+        fits = used + px + small.horizontalAdvance(detail) <= width
+        return FootLayout(px, tuple(lines), detail, bool(lines) and not fits)
 
     def _foot_fits(self, foot: FootLayout) -> bool:
         """No word and no detail is wider than the tile."""
@@ -400,10 +425,11 @@ class ShotTile(_Painted):
         painter.drawText(line, left | middle, name)
         used = text_width(QFontMetrics(font), name)
         font = pixel_font(self, self._scaled(NAME_PX))
-        if used + 8 + text_width(QFontMetrics(font), content.unit) <= inner.width():
+        unit = self.unit_text()
+        if used + 8 + text_width(QFontMetrics(font), unit) <= inner.width():
             painter.setFont(font)
             painter.setPen(QColor(DETAIL_COLOUR))
-            painter.drawText(line, right | middle, content.unit)
+            painter.drawText(line, right | middle, unit)
         # The number.
         painter.setOpacity(DIM_NUMBER if self.dimmed else 1.0)
         box = QRect(inner.x(), inner.y() + name_height, inner.width(), self.box_height)
@@ -751,7 +777,7 @@ class ShotPanel(QWidget):
             t.key: (
                 f"{t.content.number} {t.content.side}".strip(),
                 t.content.unit,
-                t.content.detail,
+                t.content.details,
                 t.content.mark,
             )
             for t in tiles

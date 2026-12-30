@@ -878,7 +878,10 @@ def assert_the_texts_are_complete(window: MainWindow, name: str) -> None:
         if content.number != "-":
             assert tile.number_width(tile.number_px) <= inner.width(), (name, key)
         assert " ".join(foot.mark) == content.mark, (name, key, foot)
-        assert foot.detail == content.detail, (name, key, foot)
+        # The value in m/s is beside the unit, or below the number.
+        beside = tile.unit_text() != content.unit
+        assert foot.detail == (content.detail if beside else content.details), (name, key, foot)
+        assert not beside or content.second in tile.unit_text(), (name, key)
         assert tile._name_height() + tile.box_height + tile._foot_height(foot) <= inner.height()
         assert tile.box_height >= 0.7 * tile.number_px, (name, key)
     for key, small in panel.small.items():
@@ -900,7 +903,12 @@ def test_the_numbers_are_large_and_complete(app_style: None, tmp_path: Path, wid
             shot_record(rig, 1)
             rig.emit(written(1))
         w = rig.window
-        for size, pixels in (((1920, 1080), 100), ((1366, 768), 64), ((1366, 698), 64)):
+        for size, pixels in (
+            ((1920, 1080), 100),
+            ((1366, 768), 64),
+            ((1366, 698), 64),
+            ((1100, 698), 40),
+        ):
             for reference in (False, True):
                 if reference:
                     w.open_reference_panel()
@@ -909,16 +917,15 @@ def test_the_numbers_are_large_and_complete(app_style: None, tmp_path: Path, wid
                 w.resize(*size)
                 process_events()
                 name = f"{size} reference={reference}"
-                assert (w.width(), w.height()) == size
+                if size[0] >= 1366 or not font_boxes()[0]:
+                    assert (w.width(), w.height()) == size
                 assert_the_texts_are_complete(w, name)
                 sizes = {t.number_px for t in w.shot_panel.tiles.values()}
                 assert len(sizes) == 1  # one size for all
                 if font_boxes()[0]:
                     assert sizes.pop() >= 34, name
-                elif not wide:
+                else:
                     assert sizes.pop() >= pixels, name
-                else:  # two lines below the number can need a part of the height
-                    assert sizes.pop() >= 0.7 * pixels, name
 
 
 def test_the_window_with_the_shot_data_fits_a_1366_x_768_screen(rig: UiRig) -> None:
