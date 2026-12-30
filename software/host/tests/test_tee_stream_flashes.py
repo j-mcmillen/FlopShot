@@ -39,12 +39,14 @@ class StreamRig(TeeRig):
         self.flashes: list[int] = []
         self.windows = {"a": [0, 0], "b": [0, 0]}  # flashes in a frame, flashes in none
         self.ticks = 0
+        self.presents = 0  # the 'ball present' commands before the watch frames of now
         self.enable()
         self.tick(1.1)
         self.arm()
 
     def watch_on(self) -> None:
         """The controller starts the watch frames 5 ms from now."""
+        self.presents = self.sent().count("ball present")
         self.state(gate="closed", watch=True)
         self.start_us = self.now_us + 5000
         rec = {"t": "watch", "ev": "start", "start_us": self.start_us, "period_us": PERIOD_US}
@@ -81,7 +83,10 @@ class StreamRig(TeeRig):
                 next_tick = t + 50_000
                 self.tick(t / 1e6)
                 step += 1
-                if step % 20 == 0 and self.flashes and self.flashes[-1] > t:
+                # Firmware R13: 'ball present' ends the watch frames before its ack, thus no tick
+                # record comes after it (issue #586).
+                opened = self.sent().count("ball present") > self.presents
+                if step % 20 == 0 and self.flashes and self.flashes[-1] > t and not opened:
                     self.ticks += 19
                     rec = {"t": "watch", "ev": "tick", "frames": self.ticks, "flashes": 9}
                     self.rig.feed([dumps_record({**rec, "no_shutter": 0, "late": 0, "gated": 0})])
