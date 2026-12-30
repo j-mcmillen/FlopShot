@@ -19,9 +19,10 @@ use kernels::{Rays, Sphere, Work, DERIVATIVES, SPHERE_VALUES, WORK_ARRAYS};
 
 /// The version of this interface: `ABI` of `flopshot/native.py`.
 pub const ABI: u32 = 2;
-/// The hash of the sources of this library (`flopshot/native_sources.py`). `build_library.py`
-/// gives it to the compiler. It is empty after a `cargo build` without that script: Python then
-/// does not use the library in a checkout.
+/// The hashes of the sources of this library and of the NumPy code with the same results
+/// (`built_text` of `flopshot/native_sources.py`). `build_library.py` gives them to the compiler.
+/// It is empty after a `cargo build` without that script: Python then does not use the library in
+/// a checkout.
 const SOURCES: &str = match option_env!("FLOPSHOT_NATIVE_SOURCES") {
     Some(hash) => hash,
     None => "",
@@ -341,11 +342,11 @@ mod tests {
 
     #[test]
     fn the_hash_of_the_sources_goes_only_into_a_sufficient_array() {
-        let mut text = [b'?'; 80];
+        let mut text = [b'?'; 200];
         let length = unsafe { flopshot_native_sources(text.as_mut_ptr(), text.len()) };
         assert_eq!(&text[..length as usize], SOURCES.as_bytes());
         assert!(text[length as usize..].iter().all(|&c| c == b'?'));
-        let null = unsafe { flopshot_native_sources(std::ptr::null_mut(), 80) };
+        let null = unsafe { flopshot_native_sources(std::ptr::null_mut(), 200) };
         assert_eq!(null, ERROR_ARGUMENT);
         if !SOURCES.is_empty() {
             let short = unsafe { flopshot_native_sources(text.as_mut_ptr(), SOURCES.len() - 1) };

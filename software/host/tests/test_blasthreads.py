@@ -2,30 +2,36 @@
 
 from __future__ import annotations
 
+import os
 import queue
 import subprocess
 import sys
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 
 import pytest
-from threadpoolctl import threadpool_info
+from blas_rig import VARIABLE, more_blas_threads
+from blas_rig import blas_threads as _blas_threads
 
 from flopshot.blasthreads import one_blas_thread
 
 
-def _blas_threads() -> list[int]:
-    return [p["num_threads"] for p in threadpool_info() if p["user_api"] == "blas"]
-
-
 @pytest.fixture
-def before() -> list[int]:
-    import numpy  # noqa: F401  (loads the BLAS library)
+def before() -> Iterator[list[int]]:
+    """The process of the tests has one BLAS thread: these tests need more."""
+    with more_blas_threads() as threads:
+        if not threads or max(threads) < 2:
+            pytest.skip("no BLAS library with more than one thread")
+        yield threads
 
-    threads = _blas_threads()
-    if not threads or max(threads) < 2:
-        pytest.skip("no BLAS library with more than one thread")
-    return threads
+
+def test_a_process_of_the_test_run_has_one_thread() -> None:
+    """``blas_rig.py``, also in a worker of pytest-xdist. A child process has no limit from it."""
+    import cv2
+
+    if VARIABLE not in os.environ:
+        assert set(_blas_threads()) <= {1}
+    assert cv2.getNumThreads() == 1
 
 
 def test_the_limit_is_one_in_the_block_and_goes_back(before: list[int]) -> None:

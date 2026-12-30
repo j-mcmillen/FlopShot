@@ -43,6 +43,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -50,7 +51,7 @@ from typing import Any
 from flopshot.benchmark import vision4, vision4_compare
 from flopshot.benchmark.interface import resolve_analysis
 from flopshot.benchmark.runner import run_benchmark
-from flopshot.benchmark.sessionrun import run_sessions, write_text_atomic
+from flopshot.benchmark.sessionrun import run_sessions, worker_detector, write_text_atomic
 
 RUN_JSON = "run.json"
 SHOTS_CSV = "shots.csv"
@@ -200,7 +201,12 @@ def one_session(
         folder = session.folder
         entry = index_entry(job, out, folder, render_s)
     t0 = time.perf_counter()
-    run = run_benchmark([folder], resolve_analysis("auto"), write_results=False)
+    analysis = resolve_analysis("auto")
+    detector = worker_detector()
+    if detector is not None:
+        analyse = analysis.analyse
+        analysis = replace(analysis, analyse=lambda inp, _detector=None: analyse(inp, detector))
+    run = run_benchmark([folder], analysis, write_results=False)
     analysis_s = time.perf_counter() - t0
     shots = [
         vision4.shot_of(
