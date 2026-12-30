@@ -4,7 +4,6 @@ request) and manual job runners."""
 
 from __future__ import annotations
 
-import dataclasses
 import json
 from collections.abc import Callable, Container, Iterable
 from dataclasses import dataclass, field
@@ -78,22 +77,12 @@ def ball_image(width: int = 240, height: int = 120) -> np.ndarray:
 class FakeLink:
     """Records each command. ``replies``: command (first word) -> Reply or exception."""
 
-    clock: ManualClock | None = None  # of the rig
-
     def __init__(self) -> None:
         self.commands: list[str] = []
         self.replies: dict[str, Any] = {}
         self.settings: dict[str, Any] = sim_settings.default_settings()
 
     def request(self, command: str, timeout: float | None = None) -> Reply:
-        """The reply has the time of now, as that of the link client."""
-        answer = self._answer(command)
-        if self.clock is None:
-            return answer
-        now = self.clock.now_ns()
-        return dataclasses.replace(answer, sent_ns=now, received_ns=now)
-
-    def _answer(self, command: str) -> Reply:
         self.commands.append(command)
         word = command.split()[0]
         answer = self.replies.get(command, self.replies.get(word))
@@ -316,7 +305,6 @@ class Rig:
             self.tmp_path, "test", now=lambda: self.clock.utc_text(self.clock.now_ns())
         )
         self.link = FakeLink()
-        self.link.clock = self.clock
         self.frames = FakeFrames(dict(self.modes), self.ring)  # type: ignore[arg-type]
         self.writer = FakeWriter(self.session)
         self.link_jobs = ManualJobs()
