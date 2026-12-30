@@ -16,10 +16,16 @@ from stream_split import FlashPictures, split_record
 
 from flopshot.analysis import analyse_record, record_input
 from flopshot.analysis import frames as fr
-from flopshot.analysis.associate import _same_ball_range, associate
+from flopshot.analysis.associate import (
+    _rest_candidates,
+    _rest_count_range,
+    _same_ball_range,
+    associate,
+)
 from flopshot.analysis.detect import ClassicDetector
-from flopshot.analysis.quality import FLAG_NAMES, NOT_EXPOSED_FLAG
+from flopshot.analysis.quality import FLAG_NAMES, NOT_EXPOSED_FLAG, PATH_MISSES_REST
 from flopshot.analysis.result import to_json
+from flopshot.analysis.settings import AnalysisSettings
 from flopshot.analysis.types import ClubObservation
 from flopshot.storage.model import AppInfo
 from flopshot.storage.reader import read_session, read_shot
@@ -160,6 +166,128 @@ def test_a_lost_flash_in_the_frame_of_the_ball_at_rest() -> None:
     assert (kind, wrong) == ("correct", []) and result.flashes_at_rest_range == (2, 2)
     _, _, both, _ = run(shot, a, a)  # the list of the flashes then does not have flash 1
     assert both.flashes_at_rest == 1
+
+
+@pytest.mark.parametrize("name", ["4+4", "3+4+1", "different", "missing-b"])
+def test_the_light_that_falls_along_the_path(name: str) -> None:
+    """Issue #562: the light of the last image is one fifth of the light of the first one. The
+    first moving image has more than 1.5 times the median, but it is not the ball at rest."""
+    shot = replace(SHOT, first_after_us=1500.0)  # no image overlaps the ball at rest
+    kind, wrong, result, lists = run(shot, *CASES[name], decline=0.115)
+    assert (kind, wrong) == ("correct", [])
+    for cam, own in lists.items():
+        exposed = {n for group in own.values() for n in group if n >= 2}
+        labels = {im.flash for im in result.moving[cam]}
+        assert exposed - {7} <= labels <= exposed  # camera B does not see the image of flash 7
+        assert result.at_rest[cam] is not None
+
+
+def _bright(levels: list[float], lists: bool, *, merged: int | None = None) -> list[bool]:
+    """``bright`` of each image: ``levels`` is their light, from the left to the right."""
+    balls = [
+        rig.observation("a", 200.0 + 150.0 * k, 400.0, 45.0, level, merged=k == merged)
+        for k, level in enumerate(levels)
+    ]
+    found = _rest_candidates(balls, None, AnalysisSettings(), lists)
+    # The candidates for the ball at rest are the same in the two modes.
+    assert [c for c, _ in found] == [
+        c for c, _ in _rest_candidates(balls, None, AnalysisSettings(), not lists)
+    ]
+    return [b for _, b in found]
+
+
+def test_the_first_moving_image_is_not_too_bright_in_stream_mode() -> None:
+    # The ball at rest with the light of 2 flashes, then 4 images with less and less light.
+    levels = [48.0, 24.0, 18.0, 12.0, 5.0]
+    assert _bright(levels, True) == [True, False, False, False, False]
+    assert _bright([48.0, 32.0, 17.0, 10.0], True) == [True, False, False, False]
+    # Without the ball at rest, the first moving image is the brightest one.
+    assert _bright([22.0, 20.0, 6.0], True) == [False, False, False]
+    # Trigger mode (and a camera without flash lists): the median, as before.
+    assert _bright([48.0, 32.0, 17.0, 10.0], False) == [True, True, False, False]
+    assert _bright([22.0, 20.0, 6.0], False) == [True, False, False]
+
+
+#: The brightness of an image in the light of ``n`` flashes in stream mode: the light minus the
+#: black level that the camera subtracts (vision-design.md section 8.2 step 5).
+def _pixels(brightness: float, light: float = 25.0, black: float = 7.0) -> float:
+    return light * brightness / rig.BRIGHTNESS - black
+
+
+def _with_club_flashes(shot: rig.Shot, club: tuple[int, ...], tell: bool = True) -> tuple[Any, ...]:
+    """The associate step on ``shot`` (flashes 0 and 1 at rest) if the flashes ``club`` are club
+    flashes: they light the ball at rest, but they are in no list of the ball flashes."""
+    t, flashes, cal, _ = rig.truth(shot)
+    dets, want, own = rig.split_perfect(t, cal, {"a": cut(3, 3, 2), "b": cut(3, 3, 2)})
+    label = {(d.camera, b.x, b.y): want[id(b)] for d in dets for b in d.balls}
+    dets = [
+        replace(d, balls=tuple(replace(b, brightness=_pixels(b.brightness)) for b in d.balls))
+        for d in dets
+    ]
+    want = {id(b): label[d.camera, b.x, b.y] for d in dets for b in d.balls}
+    times = {c: {3: tuple(flashes[k].t_us for k in club)} for c in ("a", "b")}
+    result = associate(
+        dets,
+        [f for f in flashes if f.flash not in club],
+        cal,
+        flash_frames={
+            c: {n: tuple(k for k in g if k not in club) for n, g in v.items()}
+            for c, v in own.items()
+        },
+        club_flash_us=times if tell else None,
+    )
+    return (*rig.classify(result, dets, want), result)
+
+
+@pytest.mark.parametrize("club", [(), (0,), (0, 1)])
+@pytest.mark.parametrize("first_after_us", [300.0, 900.0, 1500.0])
+def test_the_club_flashes_light_the_ball_at_rest_too(
+    club: tuple[int, ...], first_after_us: float
+) -> None:
+    """Issue #562, finding 3 of the review of pull request #570. With the club flashes 0 and 1, no
+    ball flash lit the ball at rest (shot 11): the launch is before the first ball flash."""
+    shot = replace(SHOT, first_after_us=first_after_us)
+    kind, wrong, result = _with_club_flashes(shot, club)
+    assert (kind, wrong) == ("correct", [])
+    assert all(result.at_rest[c] is not None for c in ("a", "b"))
+    lo, hi = result.flashes_at_rest_range
+    assert result.flashes_at_rest == 2 - len(club) and lo <= 2 - len(club) <= hi
+
+
+def test_without_the_club_flashes_the_light_of_the_ball_at_rest_is_too_large() -> None:
+    kind, wrong, _ = _with_club_flashes(replace(SHOT, first_after_us=1500.0), (0, 1), tell=False)
+    assert kind != "correct" or wrong
+
+
+def test_the_light_ratio_includes_the_black_level_of_the_camera() -> None:
+    """A real shot: the ball at rest in 2 flashes has 47.6 grey levels, the moving image 18.5."""
+    settings = AnalysisSettings()
+    rest = rig.observation("a", 720.0, 530.0, 47.0, 47.6)
+    first = rig.observation("a", 935.0, 480.0, 46.0, 18.5)
+    lo, hi = _rest_count_range(rest, first, settings, 0.0, settings.stream_black_dn)
+    assert lo <= 2.0 <= hi < 3.0
+    # The ratio of the grey levels gives 3 flashes.
+    lo, hi = _rest_count_range(rest, first, settings, 0.0, 0.0)
+    assert lo > 2.0 and hi > 3.0
+
+
+def test_the_first_moving_image_is_not_the_ball_at_rest_before_a_bounce() -> None:
+    """Shot 14 of issue #562: the ball touches the mat after flash 2. The line of the later images
+    passes the image of flash 2 and not the ball at rest: that one is still the ball at rest."""
+    t, flashes, cal, _ = rig.truth(SHOT)
+    dets, want, own = rig.split_perfect(t, cal, {"a": cut(3, 3, 2), "b": cut(3, 3, 2)})
+    moved = []
+    for d in dets:
+        rest = next(b for b in d.balls if want[id(b)] == "rest")
+        balls = [
+            replace(b, x=rest.x + 0.9 * rest.r, y=rest.y + 0.2 * rest.r) if want[id(b)] == 2 else b
+            for b in d.balls
+        ]
+        moved.append(replace(d, balls=tuple(replace(b, merged=b.image_frame == 3) for b in balls)))
+    result = associate(moved, flashes, cal, flash_frames=own)
+    for d in moved:
+        assert result.at_rest[d.camera].obs.x == min(b.x for b in d.balls)
+        assert len(result.moving[d.camera]) >= 4
 
 
 def still(shot: rig.Shot, radii: float, light: float = 0.8) -> dict[str, list[Any]]:
@@ -354,7 +482,10 @@ def test_a_divided_shot_gives_the_values_of_one_frame(shot: Any, name: str) -> N
     lost = {c: set(range(8)) - {n for g in own for n in g} for c, own in (("a", a), ("b", b))}
     assert {c: set(v) for c, v in res.association.not_exposed.items()} == lost
     flag = next((f for f in res.quality.flags if f.name == NOT_EXPOSED_FLAG), None)
-    assert res.quality.examined == (*FLAG_NAMES, NOT_EXPOSED_FLAG)
+    # The ball at rest is on the path (issue #562). A record with one frame does not examine it.
+    assert res.fit.checks.path_misses_rest is False
+    assert shot[3].fit.checks.path_misses_rest is None and shot[3].quality.examined == FLAG_NAMES
+    assert res.quality.examined == (*FLAG_NAMES, PATH_MISSES_REST, NOT_EXPOSED_FLAG)
     if not (lost["a"] or lost["b"]):
         assert flag is None
         return
@@ -382,6 +513,18 @@ def test_a_ball_at_rest_alone_in_a_frame(driver: Any) -> None:
     (other,) = rest.other_frames
     assert other.brightness == pytest.approx(rest.brightness, rel=0.1)
     assert res.association.flashes_at_rest_range == (2, 2) and not res.association.ambiguous
+
+
+def test_two_positions_with_the_flash_lists_give_a_ball_speed(driver: Any) -> None:
+    """Issue #562: the cameras exposed only the flashes 0 to 3, and the ball moves at 2 and 3. The
+    2 images are in one frame of 2 flashes, thus the time between them is certain."""
+    inp, truth, detector, _, pictures = driver
+    groups = [(0, 1), (2, 3)]
+    record = split_record(inp.record, truth, {"a": groups, "b": groups}, pictures=pictures)
+    res = analyse_record(replace(inp, record=record), detector)
+    checks = res.fit.checks
+    assert res.fit.n_positions == 2 and "flash_lists" in checks.spacing_evidence
+    assert checks.spacing_ambiguous is False and "spacing" not in res.ambiguous_reasons
 
 
 @pytest.mark.parametrize("radii", [-2.0, 0.0])
@@ -469,7 +612,8 @@ def test_a_relation_that_is_not_confirmed_uses_no_lists(shot: Any, source: str) 
         cam.stream.delay_source = source
     assert fr.image_flashes(record, "a") is None
     res = analyse_record(replace(inp, record=record), detector)
-    assert res.association.not_exposed == {} and res.quality.examined == FLAG_NAMES
+    assert res.association.not_exposed == {}
+    assert res.quality.examined == (*FLAG_NAMES, PATH_MISSES_REST)
     # One camera with a confirmed relation: its lists only.
     record.cameras["b"].stream.delay_source = "light"
     mixed = analyse_record(replace(inp, record=record), detector)

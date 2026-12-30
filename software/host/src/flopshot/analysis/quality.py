@@ -44,6 +44,13 @@ One rule gives the status ``none``, with the flag ``few_ball_images`` (issue #41
   only selects them. VLA and HLA come from the places of the positions: no limit.
   ``ambiguity_reasons`` gives the ambiguity reason of the result.
 
+A second rule gives the status ``none``, with the flag of the same name (issue #562, only a record
+with a stream window):
+
+- ``path_misses_rest``: the ball at rest is not on the path of the fit
+  (``FitChecks.path_misses_rest``, section 8.4), for example after a bounce on the mat: BS, VLA,
+  HLA, the launch time, the spin rate and the spin axis. The club speed is ``estimated`` at best.
+
 ``quality`` gives the club speed, the spin rate and the spin axis the status ``none``.
 ``with_spin`` then adds the spin of step 7: the spin model (task V4-T8, best status
 ``estimated`` for the spin rate, no spin axis), because the spin model needs the status of the
@@ -96,6 +103,14 @@ _TIME = ("ball_speed_mps", LAUNCH_KEY)
 SPACING_CAUSE = "spacing_ambiguous"
 _SPACING_KEYS = (*_TIME, "spin_rate_rpm", "spin_axis_deg")
 _SPACING_ESTIMATED_KEYS = ("club_speed_mps",)
+#: The name of the cause and of the flag of a path that does not pass the ball at rest (stream mode,
+#: issue #562), and the values that get no value.
+PATH_MISSES_REST = "path_misses_rest"
+_PATH_KEYS = (*_BALL, LAUNCH_KEY, "spin_rate_rpm", "spin_axis_deg")
+_PATH_TEXT = (
+    "The path of the ball images does not pass the place of the ball at rest: it is not the launch "
+    "(for example, the ball touched the mat first)."
+)
 
 
 def _spacing_ambiguous(fit: BallFit | None) -> bool:
@@ -181,6 +196,11 @@ def causes_of(
         else:
             add("few_ball_images", (*_BALL, LAUNCH_KEY), "The flash numbers are not certain.")
     c = fit.checks
+    if c.path_misses_rest:
+        # The fit is the movement after a bounce, or the ball at rest is a different object: no
+        # value tells the launch.
+        out.append(StatusCause(PATH_MISSES_REST, _PATH_KEYS, "none", _PATH_TEXT))
+        add(PATH_MISSES_REST, _SPACING_ESTIMATED_KEYS, _PATH_TEXT)
     if c.launch_outside_window:
         add(
             "launch_outside_window",
@@ -432,8 +452,9 @@ def quality(
 
 
 def _has_spacing_cause(q: Quality) -> bool:
-    """True if ``quality`` gave the cause ``spacing_ambiguous`` (issue #415)."""
-    return any(c.name == SPACING_CAUSE for c in q.causes)
+    """True if ``quality`` gave the cause ``spacing_ambiguous`` (issue #415) or
+    ``path_misses_rest`` (issue #562): the two limit the spin and the club speed equally."""
+    return any(c.name in (SPACING_CAUSE, PATH_MISSES_REST) for c in q.causes)
 
 
 def is_top_spin(spin_axis_deg: float | None) -> bool:
@@ -1068,19 +1089,39 @@ def flags_of(
             )
 
     order = {n: i for i, n in enumerate(FLAG_NAMES)}
-    lost = _not_exposed_flag(association)
-    return (*sorted(out, key=lambda f: order[f.name]), *(() if lost is None else (lost,)))
+    stream = (_path_flag(fit, club_method != "none"), _not_exposed_flag(association))
+    return (*sorted(out, key=lambda f: order[f.name]), *(f for f in stream if f is not None))
 
 
 _RANK: Mapping[str, int] = {"none": 0, "estimated": 1, "measured": 2}
 
 
-def examined_flags(association: Association | None) -> tuple[str, ...]:
-    """The names of the flags that ``flags_of`` examined: ``FLAG_NAMES``, and
-    ``NOT_EXPOSED_FLAG`` if the flash lists of a camera are known (``not_exposed``)."""
-    if association is None or not association.not_exposed:
-        return FLAG_NAMES
-    return (*FLAG_NAMES, NOT_EXPOSED_FLAG)
+def examined_flags(association: Association | None, fit: BallFit | None = None) -> tuple[str, ...]:
+    """The flags that ``flags_of`` examined: ``FLAG_NAMES``, ``PATH_MISSES_REST`` if the
+    fit examined it (a stream window and a launch time), and ``NOT_EXPOSED_FLAG`` if the flash
+    lists of a camera are known (``not_exposed``)."""
+    names = FLAG_NAMES
+    if fit is not None and fit.ok and fit.checks.path_misses_rest is not None:
+        names = (*names, PATH_MISSES_REST)
+    if association is not None and association.not_exposed:
+        names = (*names, NOT_EXPOSED_FLAG)
+    return names
+
+
+def _path_flag(fit: BallFit | None, club: bool) -> FlagResult | None:
+    """The flag of a path that does not pass the ball at rest (issue #562). ``club``: the club step
+    gave a club speed. Its value is the distance in mm."""
+    if fit is None or not fit.ok or not fit.checks.path_misses_rest:
+        return None
+    limits = _limits((BS, VLA, HLA, SR, SA), "none")
+    if club:
+        limits[CS] = "estimated"
+    return FlagResult(
+        PATH_MISSES_REST,
+        round(1e3 * (_finite(fit.checks.rest_miss_m) or 0.0), 1),
+        _PATH_TEXT,
+        limits,
+    )
 
 
 def _not_exposed_flag(association: Association | None) -> FlagResult | None:
@@ -1155,6 +1196,7 @@ def with_flags(
 
 __all__ = [
     "FLAG_NAMES",
+    "PATH_MISSES_REST",
     "SPACING_CAUSE",
     "GOOD_CONFIDENCE",
     "FlagResult",

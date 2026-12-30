@@ -358,13 +358,23 @@ def _rest_candidates(
     step 10) is a candidate: the ball at rest and the first image after the impact can be one
     region. Its brightness is the mean of its circle, and an other image that overlaps it adds
     light to it: then its brightness does not exclude it from the lines (it can be a moving
-    image beside the ball at rest)."""
+    image beside the ball at rest).
+
+    In stream mode (``lists``: the camera has flash lists) the median is not the light of one
+    flash (issue #562): the pattern is long, the light of the strobe falls along the path (a grey
+    level of 24 near the tee and 5 at the edge of the view), and the first moving image can have
+    2 times the median. Thus there an image is ``bright`` only if it has the ratio to each other
+    image, also to the one with the most light. The first moving image is the nearest to the ball
+    at rest: if one of the two has the light of more flashes, it is the ball at rest."""
     out = []
     for k, b in enumerate(balls):
         others = [o.brightness for j, o in enumerate(balls) if j != k]
         bright = bool(others) and b.brightness >= settings.rest_brightness_ratio * float(
             np.median(others)
         )
+        candidate = bright
+        if bright and lists:
+            bright = b.brightness >= settings.rest_brightness_ratio * max(others)
         if bright and b.merged:
             bright = not any(
                 j != k and f == g and _touches(u, v)
@@ -374,7 +384,7 @@ def _rest_candidates(
             )
         saturated = b.saturated_fraction > settings.rest_saturated_fraction
         in_zone = zone is not None and math.hypot(b.x - zone.x, b.y - zone.y) <= zone.r
-        out.append((bright or saturated or in_zone or b.merged, bright))
+        out.append((candidate or saturated or in_zone or b.merged, bright))
     return out
 
 
@@ -691,7 +701,10 @@ class _CameraHypothesis:
 
 
 def _flashes_at_rest(
-    rest: BallObservation, moving: Sequence[BallObservation], settings: AnalysisSettings
+    rest: BallObservation,
+    moving: Sequence[BallObservation],
+    settings: AnalysisSettings,
+    black: float = 0.0,
 ) -> tuple[int, int, int]:
     """Step 6: round(brightness of the ball at rest / brightness of the first moving image),
     and the range ``(lo, hi)`` of the count that the brightness permits. ``moving`` is in the
@@ -701,9 +714,9 @@ def _flashes_at_rest(
     range is one value only if the ratio is near an integer (``rest_count_tolerance``) and the
     ball at rest is not saturated. A saturated ball at rest gives a lower limit only (``hi`` =
     -1): the count is then the ratio rounded up (less the tolerance), 2 or more if the first
-    moving image is not saturated."""
+    moving image is not saturated. ``black``: ``_Frame.black_dn``."""
     first = _reference(moving) if moving else None
-    ratio = rest.brightness / first.brightness if first and first.brightness > 0.0 else math.nan
+    ratio = _light_ratio(rest, first, black) if first else math.nan
     if not math.isfinite(ratio):
         return 0, 0, -1
     k = round(ratio)
@@ -717,6 +730,11 @@ def _flashes_at_rest(
     if abs(ratio - k) <= settings.rest_count_tolerance:
         return k, k, k
     return k, math.floor(ratio), math.ceil(ratio)
+
+
+def _light_ratio(a: BallObservation, b: BallObservation, black: float) -> float:
+    """The light of ``a`` divided by the light of ``b`` (nan: ``b`` has no brightness)."""
+    return (a.brightness + black) / (b.brightness + black) if b.brightness > 0.0 else math.nan
 
 
 def _overlap_part(a: BallObservation, b: BallObservation) -> float:
@@ -741,6 +759,7 @@ def _rest_count_range(
     first: BallObservation,
     settings: AnalysisSettings,
     overlap: float = 0.0,
+    black: float = 0.0,
 ) -> tuple[float, float]:
     """The range of the number of flashes at rest that the brightness permits (steps 5 and
     6): the brightness of the ball at rest / the brightness of the first moving image (the
@@ -748,12 +767,13 @@ def _rest_count_range(
     rest gives a lower limit only. For a merged region the number includes the moving images in
     the region (step 5 adds them to the number of flashes before the launch). ``overlap``: the
     number of flashes of light that moving images found in the circle of the ball at rest add
-    (the sum of their parts of its area); it is subtracted."""
-    ratio = rest.brightness / first.brightness if first.brightness > 0.0 else math.nan
+    (the sum of their parts of its area); it is subtracted. In stream mode (``black``:
+    ``_Frame.black_dn``, more than 0) only the lower limit gets it: the brightness of a dim ball
+    image (section 7.3 step 14) does not contain the light of the other images."""
+    ratio = _light_ratio(rest, first, black)
     if not math.isfinite(ratio):
         return 0.0, math.inf  # no brightness: no limit
-    ratio -= overlap
-    lo, hi = ratio - 0.5, ratio + 0.5
+    lo, hi = ratio - overlap - 0.5, ratio - (0.0 if black > 0.0 else overlap) + 0.5
     if rest.saturated_fraction > settings.rest_saturated_limit:
         hi = math.inf
         if (
@@ -767,7 +787,7 @@ def _rest_count_range(
 
 
 def _same_ball_range(
-    now: BallObservation, before: BallObservation, count: int
+    now: BallObservation, before: BallObservation, count: int, black: float = 0.0
 ) -> tuple[float, float]:
     """The range of the number of flashes at rest in a frame, from the light of the same ball at
     rest in an earlier frame (issue #515). The ball was at rest for all the ``count`` flashes of
@@ -779,7 +799,7 @@ def _same_ball_range(
     not saturated, and the limits are at half that change."""
     if before.brightness <= 0.0 or now.brightness <= 0.0:
         return 0.0, math.inf
-    ratio = now.brightness / before.brightness
+    ratio = _light_ratio(now, before, black)
     part = before.saturated_fraction
     if part <= 0.0 and now.saturated_fraction <= 0.0:
         return count * ratio - 0.5, count * ratio + 0.5
@@ -914,6 +934,12 @@ class _Frame:
     #: Issue #515: the saved frame of each flash (``_NOT_EXPOSED``: the flash is in no frame of
     #: this camera). ``None``: no flash lists, all the flashes are in ``_ONE_FRAME``.
     flash_frame: np.ndarray | None = None
+    #: Issue #562, only with flash lists: the times (s) of the club flashes of each saved frame.
+    #: They light the ball at rest as the ball flashes do, but they have no flash number here.
+    club_times_s: Mapping[int, np.ndarray] = field(default_factory=dict)
+    #: The black level (grey levels) that the camera subtracts, to compare the light of two
+    #: images (``AnalysisSettings.stream_black_dn``); 0 without flash lists.
+    black_dn: float = 0.0
     #: The cached coordinates/covariances of ``imgs``: ``(n, 3)``, ``(n, 3)``, ``(n, 3, 3)``, bool.
     p_all: np.ndarray = field(init=False, repr=False)
     d_all: np.ndarray = field(init=False, repr=False)
@@ -929,12 +955,18 @@ class _Frame:
     frame_of: np.ndarray = field(init=False, repr=False)
 
     def frame_times(self, frame: int) -> np.ndarray:
-        """The times (s) of the flashes of one saved frame."""
-        return self.times_s[self.frame_of == frame]
+        """The times (s) of all the flashes that light one saved frame, also the club flashes."""
+        times = self.times_s[self.frame_of == frame]
+        club = self.club_times_s.get(frame)
+        return times if club is None else np.sort(np.concatenate([times, club]))
+
+    def club_count(self, frame: int) -> int:
+        """The number of the club flashes of one saved frame."""
+        return len(self.club_times_s.get(frame, ()))
 
     def times_of(self, views: Sequence[tuple[int, BallObservation]]) -> np.ndarray:
-        """The times (s) of the flashes of the frames of ``views``."""
-        return self.times_s[np.isin(self.frame_of, [f for f, _ in views])]
+        """The times (s) of all the flashes that light the frames of ``views``."""
+        return np.sort(np.concatenate([self.frame_times(f) for f in {f for f, _ in views}]))
 
     def views_before(self, im: _Image, end_s: float) -> tuple[tuple[int, BallObservation], ...]:
         """The views of ``im`` up to the launch: the frames whose first flash is at ``end_s`` or
@@ -999,7 +1031,13 @@ def _choose_rest(frame: _Frame, line: _Line, settings: AnalysisSettings) -> list
     that a frame after the launch shows too is not the ball: it comes after the others. It is not
     left out: a round thing at the place of the ball (a tee) is one object with the ball. If one
     of the observations is in more than one frame, the result has all of them, the best one
-    first: this sequence is not sure then, and ``_evaluate`` takes the one with the best score."""
+    first: this sequence is not sure then, and ``_evaluate`` takes the one with the best score.
+
+    With flash lists, an observation that has another one of the result behind it, in its first
+    frame or in an earlier one, is not the ball at rest: the ball moves only forward, thus it is a
+    moving image (issue #562: the first moving image of a ball that touches the mat after the
+    launch is on the line of the later images, and the ball at rest is only near that line). An
+    object that stays after the launch does not remove others."""
     times = frame.times_s
     first_tau = float(times[line.flashes[0]])
     gap = frame.min_interval_s
@@ -1053,10 +1091,18 @@ def _choose_rest(frame: _Frame, line: _Line, settings: AnalysisSettings) -> list
         found.append((gone, still, im.rest_candidate, not at_flash, tau, im))
     if not found:
         return [(None, None, False)]
+    if frame.flash_frame is not None:
+        found = [f for f in found if not any(g[0] and _behind(g[5], f[5]) for g in found)]
     found.sort(key=lambda f: f[:5], reverse=True)  # the first one of equal ones stays first
     if not any(len(f[5].views) > 1 for f in found):
         del found[1:]
     return [(f[5], f[4], not f[3]) for f in found]
+
+
+def _behind(a: _Image, b: _Image) -> bool:
+    """True if the image ``a`` is a quarter radius or more to the left of ``b`` (the ball moves to
+    the right), and no later than ``b`` (the first frames that show them)."""
+    return a.views[0][0] <= b.views[0][0] and a.obs.x < b.obs.x - 0.25 * b.obs.r
 
 
 def _overlaps(x: float, y: float, r: float, o: BallObservation) -> bool:
@@ -1230,13 +1276,13 @@ def _rest_light(
     penalty = _STAYS_PART * settings.image_weight if count_open else 0.0
     known: tuple[BallObservation, int] | None = None
     for i, (saved, obs) in enumerate(views):
-        index = np.flatnonzero(frame.frame_of == saved)
-        times = frame.times_s[index]
+        # All the flashes that light the frame, also the club flashes (issue #562).
+        times = frame.frame_times(saved)
         if i + 1 < len(views):
             # A later frame before the launch shows the ball at the same place: all these flashes
             # are at rest, and the light has no question.
             if not obs.merged:
-                known = obs, len(index)
+                known = obs, len(times)
             continue
         # The moving images of the line that overlap the ball at rest: the detector found them
         # as separate circles (section 7.3 step 10). Their light in the circle of the ball at
@@ -1252,14 +1298,15 @@ def _rest_light(
             # Separate circles: the light of the images found is the overlap above. A flash
             # near the launch, or in the region without a circle of the line, can count.
             k_lo = int(np.sum(times < launch - tol))
-            maybe = (times >= launch - tol) & (times < end + tol)
-            k_hi = k_lo + sum(1 for j in index[maybe] if int(j) not in line.flashes)
+            maybe = int(np.sum((times >= launch - tol) & (times < end + tol)))
+            in_line = frame.times_s[[j for j in line.flashes if frame.frame_of[j] == saved]]
+            k_hi = k_lo + maybe - int(np.sum((in_line >= launch - tol) & (in_line < end + tol)))
         else:
             k_lo = int(np.sum(times < launch - tol))
             k_hi = int(np.sum(times < launch + BALL_RADIUS_M / speed))
-        lo, hi = _rest_count_range(obs, first_obs, settings, overlap)
+        lo, hi = _rest_count_range(obs, first_obs, settings, overlap, frame.black_dn)
         if known is not None and not obs.merged and not inside:
-            lo, hi = _same_ball_range(obs, *known)
+            lo, hi = _same_ball_range(obs, *known, frame.black_dn)
         diff = max(lo - k_hi, k_lo - hi, 0.0)
         penalty += settings.rest_count_penalty * math.ceil(diff - 1e-9)
         # A flash at the limit (the launch, or the edge of the region of the ball at rest): the
@@ -1514,23 +1561,24 @@ def _single_hypotheses(frame: _Frame, settings: AnalysisSettings) -> list[_Camer
                 views = frame.views_before(rest, float(frame.times_s[j - 1]))
                 seen = [f for f, _ in views]
                 # The flashes before this image in the first frame of the ball at rest.
-                if int(np.sum(before == seen[0])) < min(
-                    lit_min, int(np.sum(frame.frame_of == seen[0]))
+                n_club = frame.club_count(seen[0])
+                if int(np.sum(before == seen[0])) + n_club < min(
+                    lit_min, int(np.sum(frame.frame_of == seen[0])) + n_club
                 ):
                     continue
                 score = base
                 if len(views) < len(rest.views):  # as in ``_rest_light``
                     score += _STAYS_PART * settings.image_weight
                 for i, (saved, obs) in enumerate(views if clean else ()):
-                    count = obs.brightness / im.obs.brightness
-                    n_lit = int(np.sum(before == saved))
+                    count = _light_ratio(obs, im.obs, frame.black_dn)
+                    n_lit = int(np.sum(before == saved)) + frame.club_count(saved)
                     if count <= 0.0 or obs.merged:
                         continue
                     if i + 1 < len(views):  # all its flashes are at rest
-                        diff = float(np.sum(frame.frame_of == saved)) - n_lit
+                        diff = float(len(frame.frame_times(saved))) - n_lit
                     elif i and not views[i - 1][1].merged:
-                        n_known = int(np.sum(frame.frame_of == views[i - 1][0]))
-                        lo, hi = _same_ball_range(obs, views[i - 1][1], n_known)
+                        n_known = len(frame.frame_times(views[i - 1][0]))
+                        lo, hi = _same_ball_range(obs, views[i - 1][1], n_known, frame.black_dn)
                         diff = max(lo - n_lit, n_lit - hi, 0.0)
                     elif obs.saturated_fraction > settings.rest_saturated_limit:
                         diff = max(count - 0.5 - n_lit, 0.0)
@@ -2044,12 +2092,19 @@ def _rest_count(
     index = np.flatnonzero(frame.frame_of == saved)
     in_frame = [k for k, j in h.assignment.items() if frame.frame_of[j] == saved]
 
+    n_club = frame.club_count(saved)
+
     def shot_count(k: int) -> int:
-        """The flashes of the shot up to the flash ``k`` (from 1) of this frame."""
-        return int(index[min(max(k, 1), len(index)) - 1]) + 1 if lists else k
+        """The ball flashes of the shot up to the flash ``k`` (from 1) of this frame. The club
+        flashes of the frame come first; if only they lit the ball at rest: the ball flashes
+        before this frame (issue #562)."""
+        if not lists:
+            return k
+        k = max(k, 1) - n_club
+        return int(index[0]) if k < 1 else int(index[min(k, len(index)) - 1]) + 1
 
     floor = shot_count(1) if lists else 0
-    k_max = max(shot_count(len(index) - len(in_frame)), floor)
+    k_max = max(shot_count(n_club + len(index) - len(in_frame)), floor)
     k_lo = k_hi = None
     independent = False
     if obs.merged and h.launch_s is not None:
@@ -2064,12 +2119,14 @@ def _rest_count(
             k_rest += 1
     else:
         seq = sorted(h.assignment, key=lambda k: h.assignment[k])
-        k_rest, k_lo, k_hi = _flashes_at_rest(obs, [frame.imgs[k].obs for k in seq], settings)
+        k_rest, k_lo, k_hi = _flashes_at_rest(
+            obs, [frame.imgs[k].obs for k in seq], settings, frame.black_dn
+        )
         # The brightness does not use the flash numbers (only the sequence of the images).
         # ``(0, -1)``: no usable brightness ratio, thus no evidence.
         independent = (k_lo, k_hi) != (0, -1)
         if known is not None and not any(_touches(obs, frame.imgs[k].obs) for k in in_frame):
-            r_lo, r_hi = _same_ball_range(obs, *known)
+            r_lo, r_hi = _same_ball_range(obs, *known, frame.black_dn)
             if (r_lo, r_hi) != (0.0, math.inf):
                 independent = True
                 k_lo = max(math.ceil(r_lo), 1)
@@ -2195,6 +2252,7 @@ def associate(
     radar_ball_speed_sigma_mps: float | None = None,
     session_calibration: SessionCalibration | None = None,
     flash_frames: Mapping[Camera, Mapping[int, Collection[int]]] | None = None,
+    club_flash_us: Mapping[Camera, Mapping[int, Sequence[float]]] | None = None,
 ) -> Association:
     """Step 2 of the analysis (vision-design.md section 8.2).
 
@@ -2222,6 +2280,8 @@ def associate(
       each saved frame (``BallObservation.real_frame``). An image gets only a flash number of
       its frame, and a flash in no frame has no image in that camera. A camera that is not in
       it: no lists, each image can have each flash.
+    - ``club_flash_us``: for the cameras of ``flash_frames``, the times (controller us) of the club
+      flashes in the exposure of each saved frame (issue #562). They light the ball at rest too.
 
     Each frame (camera trigger) is associated alone with its own flashes. A stream window is
     one frame here (``frames.join_ball_frames``).
@@ -2277,6 +2337,7 @@ def associate(
             usable.sort(key=lambda b: (b.x, b.y))
             own = lists.get(cam)
             flash_frame = None if own is None else _flash_frame(frame_flashes, own)
+            club_us = {} if own is None else (club_flash_us or {}).get(cam) or {}
             rest = _rest_candidates(usable, zones.get(cam), settings, own is not None)
             imgs = _images(usable, models[cam], rest, settings, own is not None)
             others = tuple(b for b in balls if all(b is not u for u in usable))
@@ -2300,6 +2361,8 @@ def associate(
                 lines,
                 complete,
                 flash_frame,
+                {n: (np.array(sorted(t)) - t0) * 1e-6 for n, t in club_us.items() if len(t)},
+                0.0 if own is None else settings.stream_black_dn,
             )
             frames[cam] = fr
             club[cam].extend(club_images(clubs, frame_flashes, own))
