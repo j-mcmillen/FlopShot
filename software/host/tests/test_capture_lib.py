@@ -2,9 +2,10 @@
 
 **No test opens a camera**: the links here cannot exist. A video file is in the place of a camera
 for the complete path from Windows to Python. The tests that need the library are skipped if nobody
-built it (README, section "The compiled reader of the stream cameras"). With ``FLOPSHOT_TEST_NATIVE=require`` (the job
-``kernels`` of the workflow ``host.yml``), a library that is not there is a failure. The other
-tests use a fake library. The tests of the loading do not read or write the store of the user.
+built it (README, section "The compiled reader of the stream cameras"). With
+``FLOPSHOT_TEST_NATIVE=require`` (the job ``kernels`` of the workflow ``host.yml``), a library that
+is not there is a failure. The other tests use a fake library. The tests of the loading do not read
+or write the store of the user.
 """
 
 from __future__ import annotations
@@ -210,6 +211,18 @@ def test_a_camera_that_does_not_exist_is_a_clean_error(library: ctypes.CDLL) -> 
         fail(NO_CAMERA)
     more_memory, more_handles = _process_state()
     assert more_handles - handles < 12 and more_memory - memory < 4 << 20
+
+
+def test_the_check_of_the_wheel_opens_no_camera(library: ctypes.CDLL, tmp_path: Path) -> None:
+    """``tools/wheel_smoke.py --reader compiled``."""
+    smoke = runpy.run_path(str(HOST / "tools" / "wheel_smoke.py"))
+    command = [sys.executable, "-c", smoke["OPEN_NO_CAMERA"]]
+    env = dict(os.environ)
+    text = smoke["run"](command, cwd=tmp_path, env=env, limit_s=60)
+    assert text.startswith("reader  compiled library") and "Windows cannot open the camera" in text
+    with pytest.raises(smoke["SmokeError"], match="does not reach Windows"):
+        env[capture_lib.VARIABLE] = "0"
+        smoke["run"](command, cwd=tmp_path, env=env, limit_s=60)
 
 
 def test_many_open_and_close_cycles_leak_nothing(library: ctypes.CDLL, film: Path) -> None:

@@ -12,12 +12,13 @@
 //!
 //! The objects of Media Foundation are free-threaded: `Free` tells it to the compiler.
 
+use std::ffi::c_void;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use windows::core::{implement, w, Interface, Result, GUID, HRESULT, HSTRING};
+use windows::core::{implement, w, IUnknown, Interface, Result, HRESULT, HSTRING, PCWSTR};
 use windows::Win32::Foundation::E_FAIL;
 use windows::Win32::Media::DirectShow::{IAMCameraControl, IAMVideoProcAmp};
 use windows::Win32::Media::MediaFoundation::*;
@@ -328,34 +329,42 @@ pub enum Input<'a> {
     File(&'a HSTRING),
 }
 
-/// The reader and its media source, not started.
-fn open_input(input: Input, options: &IMFAttributes) -> Opened<(IMFSourceReader, Source)> {
+fn make_source(input: Input) -> Result<IMFMediaSource> {
     match input {
-        Input::Camera(link) => {
-            let source = Source(source_of_camera(link).at(Stage::Source)?);
-            let reader = unsafe { MFCreateSourceReaderFromMediaSource(&source.0, options) };
-            Ok((reader.at(Stage::Reader)?, source))
-        }
-        Input::File(path) => {
-            let reader =
-                unsafe { MFCreateSourceReaderFromURL(path, options) }.at(Stage::Source)?;
-            let source = source_of_reader(&reader).at(Stage::Reader)?;
-            Ok((reader, Source(source)))
-        }
+        Input::Camera(link) => source_of_camera(link),
+        Input::File(path) => source_of_file(path),
     }
 }
 
-fn source_of_reader(reader: &IMFSourceReader) -> Result<IMFMediaSource> {
-    const MEDIA_SOURCE: u32 = MF_SOURCE_READER_MEDIASOURCE.0 as u32;
-    let mut found = std::ptr::null_mut();
+/// `IMFSourceResolver::CreateObjectFromURL`. The crate `windows` has this method only with the
+/// feature of the Windows shell, which makes the build much longer. This reads the function from the
+/// table of the object. (`MFCreateSourceReaderFromURL` is not an alternative: it leaks handles, measured.)
+fn source_of_file(path: &HSTRING) -> Result<IMFMediaSource> {
+    type Create = unsafe extern "system" fn(
+        *mut c_void,
+        PCWSTR,
+        u32,
+        *mut c_void,
+        *mut MF_OBJECT_TYPE,
+        *mut *mut c_void,
+    ) -> HRESULT;
+    let mut kind = MF_OBJECT_TYPE::default();
+    let mut made = std::ptr::null_mut();
+    let flags = MF_RESOLUTION_MEDIASOURCE.0 as u32;
     unsafe {
-        reader.GetServiceForStream(
-            MEDIA_SOURCE,
-            &GUID::zeroed(),
-            &IMFMediaSource::IID,
-            &mut found,
-        )?;
-        Ok(IMFMediaSource::from_raw(found))
+        let resolver = MFCreateSourceResolver()?;
+        let table = *(resolver.as_raw() as *const *const Create);
+        let create = *table.add(3); // after the three functions of IUnknown
+        create(
+            resolver.as_raw(),
+            PCWSTR(path.as_ptr()),
+            flags,
+            std::ptr::null_mut(),
+            &mut kind,
+            &mut made,
+        )
+        .ok()?;
+        IUnknown::from_raw(made).cast()
     }
 }
 
@@ -440,9 +449,8 @@ impl Camera {
             reader: Mutex::new(None),
             flushed: Signal::default(),
         });
-        let options = reader_options(&shared, mmcss).at(Stage::Reader)?;
-        let (reader, source) = open_input(input, &options)?;
-        only_video(&reader).at(Stage::Reader)?;
+        let source = Source(make_source(input).at(Stage::Source)?);
+        let reader = make_reader(&source.0, &shared, mmcss).at(Stage::Reader)?;
         let kind = native_type(&reader, format)?;
         unsafe { reader.SetCurrentMediaType(STREAM, None, &kind) }.at(Stage::Format)?;
         shared.set_reader(Some(reader.clone()));
@@ -534,7 +542,11 @@ impl Drop for Camera {
     }
 }
 
-fn reader_options(shared: &Arc<Shared>, mmcss: bool) -> Result<IMFAttributes> {
+fn make_reader(
+    source: &IMFMediaSource,
+    shared: &Arc<Shared>,
+    mmcss: bool,
+) -> Result<IMFSourceReader> {
     let callback: IMFSourceReaderCallback = Callback(Arc::clone(shared)).into();
     let options = attributes(4)?;
     unsafe {
@@ -544,15 +556,11 @@ fn reader_options(shared: &Arc<Shared>, mmcss: bool) -> Result<IMFAttributes> {
             options.SetString(&MF_READWRITE_MMCSS_CLASS, w!("Capture"))?;
             options.SetUINT32(&MF_READWRITE_MMCSS_PRIORITY, 1)?;
         }
-    }
-    Ok(options)
-}
-
-/// A different stream of the camera must not start.
-fn only_video(reader: &IMFSourceReader) -> Result<()> {
-    unsafe {
+        let reader = MFCreateSourceReaderFromMediaSource(source, &options)?;
+        // Only the video: a different stream of the camera must not start.
         reader.SetStreamSelection(ALL_STREAMS, false)?;
-        reader.SetStreamSelection(STREAM, true)
+        reader.SetStreamSelection(STREAM, true)?;
+        Ok(reader)
     }
 }
 
