@@ -112,7 +112,14 @@ from flopshot.ui.reference_panel import NOTHING_TYPED_TEXT, ReferencePanel
 from flopshot.ui.reference_settings import ReferenceSettingsDialog
 from flopshot.ui.session_dialog import SessionDialog
 from flopshot.ui.setup_page import SetupPage
-from flopshot.ui.setup_steps import OutputView, SetupInputs, StepKey, setup_mark, setup_steps
+from flopshot.ui.setup_steps import (
+    OutputView,
+    SetupInputs,
+    StepKey,
+    StepState,
+    setup_mark,
+    setup_steps,
+)
 from flopshot.ui.shot_entry import (
     EARLIER_TEXT,
     LIVE_OFF_TEXT,
@@ -600,6 +607,7 @@ class MainWindow(QMainWindow):
             self.centralWidget().setFocus()
             self.update_setup()  # the page shows values that the page Play does not need
             if page is Page.PLAY:
+                self.setup_page.mark(None)
                 self.open_waiting_record()
 
     def open_note(self) -> None:
@@ -1592,17 +1600,28 @@ class MainWindow(QMainWindow):
         self.session_box.set_reason_shown(bool(reason) and reason in shown)
 
     def on_banner_action(self, action: str) -> None:
-        """The button of the hit state opens a window, or does the function of key M ("missed"). It
-        never arms, stops or triggers."""
+        """The button of the hit state. "calibration" and "tee_zones" show the page Setup and mark
+        the step: the user pushes the button of the step (issue #593). There the user sees why the
+        step is necessary, and that the setup preview stops the strobe. It never arms, stops or
+        triggers."""
         if action == "missed":
             self.on_button(Action.MISSED)  # the same path as the button "M  Missed shot"
             return
-        opens = {
-            "start_session": self.start_session_dialog,
-            "calibration": self.open_calibration,
-            "tee_zones": self.open_preview,
-        }
-        opens[action]()
+        if action == "start_session":
+            self.start_session_dialog()
+            return
+        self.show_page(Page.SETUP)
+        self.setup_page.mark(self.step_of_action(action))
+
+    def step_of_action(self, action: str) -> StepKey:
+        """The step for the button of the hit state. "calibration": the session calibration, except
+        when the camera calibration, which comes first, is to do or has a problem."""
+        if action == "tee_zones":
+            return StepKey.TEE_ZONES
+        states = {step.key: step.state for step in self.setup_page.steps}
+        if states.get(StepKey.CAMERA_CALIBRATION) in (StepState.TO_DO, StepState.PROBLEM):
+            return StepKey.CAMERA_CALIBRATION
+        return StepKey.SESSION_CALIBRATION
 
     def on_tee_event(self, event: Any) -> None:
         self.top_bar.set_tee(event)
