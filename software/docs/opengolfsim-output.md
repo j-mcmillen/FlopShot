@@ -88,7 +88,7 @@ The [Developer API page](https://help.opengolfsim.com/desktop/apis/) (read again
 
 A shot that was made in OpenGolfSim, or a shot of an earlier session, can thus take the place of a sent shot with equal values. This is acceptable: the carry then comes from the same five values.
 
-**What the core gives.** `OpenGolfSimStatus.last_result` is the last result, as before. `last_result_record` is its record, or null. `RecordSend.carry_m` (in `sends`, section 9) keeps the carry of each record as OpenGolfSim sent it (metres, as the help pages tell), thus a result of the next record does not remove it. After "send again" it is the carry of the newest attempt that has a result. A carry that is not a number, or that is negative, is not used.
+**What the core gives.** `OpenGolfSimStatus.last_result` is the last result, as before. `last_result_record` is its record, or null. `RecordSend.carry_m` (in `sends`, section 9) keeps the carry of each record as OpenGolfSim sent it (metres, as the help pages tell), thus a result of the next record does not remove it. After "send again" it is the carry of the newest attempt that has a result. If more than one attempt of the record has the same values, a result with these values counts for the newest of them: the result does not tell the attempt, and the values are the same. A carry that is not a finite number, that is negative or that is more than 1000 is not used, and the record keeps the carry that it had. Its result still names the record (`last_result_record`), because the five values prove the link, not the carry. A carry of -0.0 is 0.
 
 **Not examined with the real program** (issue #435):
 

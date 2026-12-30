@@ -549,6 +549,10 @@ _SHOT_KEYS = (
 _NEVER_PLAYED = frozenset({SendKind.NOT_SENT, SendKind.CLOSED, SendKind.DROPPED, SendKind.REFUSED})
 
 
+#: A larger carry is not plausible, in metres and in yards: the app does not use it.
+MAX_CARRY = 1000.0
+
+
 def _shot_key(values: object) -> tuple[float, ...] | None:
     """The five values of a shot as 32-bit floats, to compare a ``result`` with a sent shot.
     OpenGolfSim keeps them in that precision (11.1 comes back as 11.100000381469727). None: a
@@ -571,7 +575,8 @@ def _shot_key(values: object) -> tuple[float, ...] | None:
 
 
 def _carry_m(result: Mapping[str, Any]) -> float | None:
-    """The carry of a ``result`` in metres, or None if it is not a distance."""
+    """The carry of a ``result`` as OpenGolfSim sent it, or None if it is not a number from 0 to
+    ``MAX_CARRY``."""
     value = result.get("carry")
     if isinstance(value, bool) or not isinstance(value, int | float):
         return None
@@ -579,17 +584,21 @@ def _carry_m(result: Mapping[str, Any]) -> float | None:
         carry = float(value)
     except OverflowError:
         return None
-    return carry if math.isfinite(carry) and carry >= 0 else None
+    if not 0 <= carry <= MAX_CARRY:  # also NaN
+        return None
+    return carry + 0.0  # -0.0 is 0.0
 
 
 @dataclass(slots=True)
 class _Played:
     """A shot that OpenGolfSim has or possibly has. ``record`` None: a test shot.
-    ``answered``: its ``result`` came."""
+    ``answered``: its ``result`` came. ``carry``: the carry of the last ``result`` with these
+    values, None before it."""
 
     key: tuple[float, ...] | None
     record: int | None
     answered: bool = False
+    carry: float | None = None
 
 
 def _record_name(number: int, attempt: int) -> str:
@@ -682,8 +691,6 @@ class OpenGolfSimBridge:
         #: The shots of the session that OpenGolfSim has or possibly has, by their token, also
         #: after a change of the output: the ``result`` can come over the next connection.
         self._played_shots: dict[int, _Played] = {}
-        #: The carry of each record, with the token of the shot that it belongs to.
-        self._carries: dict[int, tuple[int, float]] = {}
         #: Each submitted shot that has no outcome yet, by the token of the shot
         #: (``OpenGolfSimOutput.submit``): its payload, its record (None: a test shot), its
         #: attempt, its notes and its test number. The token is unique across outputs: a late
@@ -1099,10 +1106,10 @@ class OpenGolfSimBridge:
             elif gone:
                 again = SendAgain.CONFIRM
         earlier = EARLIER_SENT if EARLIER_SENT in before else (before[0] if before else "")
-        carry = self._carries.get(send.record)
-        self._sends[send.record] = replace(
-            send, again=again, earlier=earlier, carry_m=None if carry is None else carry[1]
-        )
+        # The carry of the newest attempt that has one.
+        carries = [s.carry for s in self._played_shots.values() if s.record == send.record]
+        carry = next((c for c in reversed(carries) if c is not None), None)
+        self._sends[send.record] = replace(send, again=again, earlier=earlier, carry_m=carry)
 
     def _keep_gone_locked(
         self, record: int, attempt: int, sent: bool, kind: SendKind | None
@@ -1598,22 +1605,23 @@ class OpenGolfSimBridge:
             if self._closed or (generation is not None and generation != self._generation):
                 return
             self._last_result = dict(result)
-            token = self._shot_of_result_locked(data)
-            record = None if token is None else self._played_shots[token].record
+            shots = self._shots_of_result_locked(data)
+            record = shots[0].record if shots else None
             self._last_result_record = record
             carry = _carry_m(result)
-            if token is not None and record is not None and carry is not None:
-                # A late result of an earlier attempt does not replace the one of a later attempt.
-                if token >= self._carries.get(record, (0, 0.0))[0]:
-                    self._carries[record] = (token, carry)
+            if record is not None and carry is not None:
+                # The attempts with these values are equal: the newest one has the carry too.
+                for shot in shots:
+                    shot.carry = carry
                 if record in self._sends:
                     self._set_send_locked(self._sends[record])
             snap = self._snapshot_locked()
         self._emit_status(snap)
 
-    def _shot_of_result_locked(self, data: Mapping[str, Any]) -> int | None:
-        """The token of the shot that a ``result`` belongs to (the caller holds the lock), or
-        None when that is not proved (docs/opengolfsim-output.md, section 2.1).
+    def _shots_of_result_locked(self, data: Mapping[str, Any]) -> list[_Played]:
+        """The shots (the attempts of one record) that a ``result`` can belong to, the oldest
+        first (the caller holds the lock). Empty when the record is not proved
+        (docs/opengolfsim-output.md, section 2.1).
 
         The message has no identifier. The proof is ``data["shot"]``: the values with which
         OpenGolfSim calculated the result. They must be the values of a shot of this session, of
@@ -1621,12 +1629,10 @@ class OpenGolfSimBridge:
         is not of a shot that the app sent. The sequence and the time prove nothing."""
         key = _shot_key(data.get("shot"))
         if key is None:
-            return None
-        same = {token: shot for token, shot in self._played_shots.items() if shot.key == key}
-        if len({shot.record for shot in same.values()}) != 1:
-            return None
-        for token, shot in same.items():  # the oldest first
-            if not shot.answered:
-                shot.answered = True
-                return token
-        return None
+            return []
+        same = [shot for shot in self._played_shots.values() if shot.key == key]
+        waiting = [shot for shot in same if not shot.answered]
+        if not waiting or len({shot.record for shot in same}) != 1:
+            return []
+        waiting[0].answered = True
+        return same

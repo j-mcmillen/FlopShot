@@ -11,6 +11,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 from ogs_server import SILENT, Message, SimOpenGolfSim, refusal
 from test_opengolfsim_integration import _analysis, _shot_record, _wait
@@ -19,10 +20,11 @@ from flopshot.output.integration import (
     OpenGolfSimBridge,
     OpenGolfSimConfig,
     OpenGolfSimSnapshot,
+    _Attempt,
     _carry_m,
     _shot_key,
 )
-from flopshot.output.opengolfsim import OpenGolfSimShot
+from flopshot.output.opengolfsim import OpenGolfSimShot, SendKind, SendResult
 from flopshot.output.sendstate import RecordSendState
 
 TEST_SHOT = OpenGolfSimShot(150.0, 12.5, 0.0, 2500.0, 0.0)
@@ -194,6 +196,47 @@ def test_the_late_result_of_the_first_attempt_does_not_replace_the_second(rig: R
     assert rig.carries() == {1: 151.0}
 
 
+def spin_of(rig: ResultRig, rpm: float) -> None:
+    """The next shots without a spin go with ``rpm``."""
+    rig.bridge.configure(rig.config(spin_if_none="default", spin_default_rpm=rpm))
+
+
+def test_the_carry_belongs_to_the_newest_attempt_with_the_same_values(rig: ResultRig) -> None:
+    """Attempts 1 and 3 have the values A, attempt 2 has the values B. The result of attempt 1
+    was lost."""
+    spin_of(rig, 3000.0)
+    rig.shot(1, spin_rate_rpm=(None, "none"))
+    spin_of(rig, 2000.0)
+    two = rig.again(1)
+    assert rig.result(two, carry=151.0) == 1
+    spin_of(rig, 3000.0)
+    three = rig.again(1)
+    assert rig.carries() == {1: 151.0}
+    assert rig.result(three, carry=170.0) == 1
+    assert rig.carries() == {1: 170.0}
+
+
+def test_an_attempt_that_opengolfsim_refused_does_not_keep_a_carry(rig: ResultRig) -> None:
+    """The late result of attempt 1 comes while attempt 3 (the same values) has no answer. Then
+    OpenGolfSim refuses attempt 3: attempt 2 is the newest attempt that it has."""
+    spin_of(rig, 3000.0)
+    one = rig.shot(1, spin_rate_rpm=(None, "none"))
+    spin_of(rig, 2000.0)
+    assert rig.result(rig.again(1), carry=151.0) == 1
+    spin_of(rig, 3000.0)
+    key = _shot_key(one.data["shot"] if one.data else None)
+    with rig.bridge._lock:
+        token = rig.bridge._add_pending_locked(
+            rig.bridge._pending_locked(rig.bridge._sends[1].shot, 1, (), _Attempt(3))
+        )
+        rig.bridge._played_shots[token].key = key
+    assert rig.result(one, carry=150.0) == 1
+    rig.bridge._handle_shot_status(
+        token, SendResult(SendKind.REFUSED, "refused"), rig.bridge._generation
+    )
+    assert rig.carries() == {1: 151.0}
+
+
 # ------------------------------------------------------------------ no proof: no record
 
 
@@ -215,6 +258,32 @@ def test_a_result_of_a_shot_that_the_app_did_not_send(rig: ResultRig) -> None:
     assert rig.result(line, carry=150.0) == 1
     assert rig.result(line, carry=99.0) is None
     assert rig.carries() == {1: 150.0}
+
+
+def test_the_next_32_bit_float_of_a_value_is_not_the_value(rig: ResultRig) -> None:
+    """There is no tolerance, not even the smallest one."""
+    line = rig.shot(1, spin_axis_deg=(1.3, "measured"))
+    assert line.data is not None
+    shot = line.data["shot"]
+    assert len(shot) == 5 and all(shot.values())
+    for name, value in shot.items():
+        for end in (-np.inf, np.inf):
+            near = float(np.nextafter(np.float32(value), np.float32(end)))
+            assert near != float(np.float32(value))
+            assert rig.result({**shot, name: near}) is None, (name, near)
+    assert rig.carries() == {1: None}
+    assert rig.result(line, carry=150.0) == 1  # the shot still waits for its result
+
+
+def test_two_records_that_are_equal_only_as_32_bit_floats_give_no_record(rig: ResultRig) -> None:
+    """The result has 32-bit floats: it cannot tell which of the two records it belongs to, also
+    when it has exactly the value of record 1."""
+    one = rig.shot(1, vla_deg=(14.0, "measured"))
+    two = rig.shot(2, vla_deg=(14.0 + 1e-8, "measured"))
+    assert one.data is not None and two.data is not None
+    assert one.data["shot"] != two.data["shot"]
+    assert rig.result(one) is None and rig.result(two) is None
+    assert rig.carries() == {1: None, 2: None}
 
 
 def test_the_record_goes_with_its_result(rig: ResultRig) -> None:
@@ -308,8 +377,15 @@ def test_no_values_and_no_carry() -> None:
     assert _shot_key(None) is None and _shot_key([135.0]) is None and _shot_key({}) is None
     assert _carry_m({}) is None and _carry_m({"carry": -1.0}) is None
     assert _carry_m({"carry": 0}) == 0.0
+    assert _carry_m({"carry": 1000}) == 1000.0 and _carry_m({"carry": 1000.1}) is None
+    assert _carry_m({"carry": 1e300}) is None and _carry_m({"carry": -0.1}) is None
+    assert str(_carry_m({"carry": -0.0})) == "0.0"  # not "-0.0"
 
 
-def test_a_proved_result_without_a_carry_keeps_the_record(rig: ResultRig) -> None:
-    assert rig.result(rig.shot(1), carry=None) == 1  # type: ignore[arg-type]
+@pytest.mark.parametrize("carry", [None, -1.0, 1000.1, 1e300, float("nan"), float("inf")])
+def test_a_proved_result_without_a_usable_carry_keeps_the_record(
+    rig: ResultRig, carry: Any
+) -> None:
+    """The five values prove the record; the carry does not change the proof."""
+    assert rig.result(rig.shot(1), carry=carry) == 1
     assert rig.carries() == {1: None}
