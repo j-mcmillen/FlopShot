@@ -309,13 +309,22 @@ def test_an_outline_that_does_not_agree_makes_the_uncertainty_larger() -> None:
     assert b.r_sigma_px > 1.3 * full.r_sigma_px
 
 
-def test_a_large_overlap_makes_the_uncertainty_larger() -> None:
+def test_a_large_overlap_makes_the_uncertainty_larger(monkeypatch: pytest.MonkeyPatch) -> None:
     first = (500.0, 400.0, 46.0, 24.0)
     (alone,) = detect(picture(first)).balls
     for apart, more in ((0.75, 1.3), (1.2, 0.0)):
         second = (500.0 + 46.0 * apart, 396.0, 46.0, 22.0)
         found = match(detect(picture(first, second)).balls, [first, second])
         assert found[0].centre_sigma_px > more * alone.centre_sigma_px
+    # The finder uses this part: it is not only the uncertainty of the fit.
+    image = picture(first, (500.0 + 46.0 * 0.75, 396.0, 46.0, 22.0))
+    found = dimball.find_dim_balls(image, R_MIN, R_MAX, 3, None)
+    with monkeypatch.context() as m:
+        m.setattr(dimball, "_overlap", lambda balls: balls)
+        fits = dimball.find_dim_balls(image, R_MIN, R_MAX, 3, None)
+    part = 0.1 * 46.0 * 0.25
+    for b, one in zip(found, fits, strict=True):
+        assert b.centre_sigma_px == pytest.approx(math.hypot(one.centre_sigma_px, part), rel=0.02)
     # Of two images at almost the same place only the brighter one stays.
     near = dataclasses.replace(GOOD, x=GOOD.x + 20.0, level=20.0)
     assert [b.x for b in dimball._overlap([near, GOOD])] == [GOOD.x]
