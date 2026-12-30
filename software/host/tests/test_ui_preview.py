@@ -299,7 +299,7 @@ def test_a_corrupt_jpeg_header_is_not_decoded(
     the UI thread at each tick, and its exception stopped camera B too."""
     decodes: list[int] = []
     real = cv2.imdecode
-    monkeypatch.setattr(pw.cv2, "imdecode", lambda d, f: decodes.append(1) or real(d, f))
+    monkeypatch.setattr(cv2, "imdecode", lambda d, f: decodes.append(1) or real(d, f))
     image = scene(320, 200)
     huge = jpeg_with_size(image, 30000, 30000)
     assert pw.decode_payload(huge, "jpeg") is None  # more than MAX_PIXELS
