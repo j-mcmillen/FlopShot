@@ -24,7 +24,13 @@ from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core import tee as tee_mod
 from flopshot.core.jobs import JobDone
-from flopshot.link.client import ControllerRestart, LineReceived, LinkDisconnected, LinkReady
+from flopshot.link.client import (
+    ControllerRestart,
+    LineReceived,
+    LinkDisconnected,
+    LinkReady,
+    Reply,
+)
 from flopshot.link.protocol import dumps_record, parse_line
 from flopshot.runner.simulate import SimSetup
 from flopshot.ui.hit_state import HitInputs, HitKind, HitState, hit_state
@@ -418,6 +424,20 @@ def _late_tick(t: TeeRig, received_ns: int) -> None:
     t.rig.run_jobs()
 
 
+def _late_start(t: TeeRig, received_ns: int) -> None:
+    """A ``watch`` start record that the link client received at ``received_ns`` comes now."""
+    rec = {"t": "watch", "ev": "start", "start_us": received_ns // 1000 + 5000}
+    line = dumps_record({**rec, "period_us": PERIOD_US, "flash_div": 2, "width_us": 12})
+    t.core.handle(LineReceived(received_ns, line, parse_line(line)))
+    t.rig.run_jobs()
+
+
+def _ack_of(done: JobDone) -> Reply:
+    reply = done.result
+    assert isinstance(reply, Reply) and reply.ok and reply.sent_ns < reply.received_ns
+    return reply
+
+
 def test_a_tick_closes_the_gate_when_the_two_records_are_lost_without_a_link_loss(
     tmp_path: Path,
 ) -> None:
@@ -497,6 +517,51 @@ def test_a_tick_of_after_the_ack_that_comes_before_its_result(tmp_path: Path) ->
     _late_tick(t, received_ns)
     ev = t.tee_events()[-1]
     assert ev.gate == "closed" and ev.gate_known
+
+
+def test_a_tick_between_the_request_and_its_ack_does_not_close_the_gate(tmp_path: Path) -> None:
+    """The watch frames run until the controller does ``ball present``: a tick can come after the
+    send of the request. The receive time of the ack counts, not its send time."""
+    t, done = _held_ack(tmp_path)
+    ack = _ack_of(done)
+    t.core.handle(done)
+    n = len(t.tee_events())
+    for received_ns in (ack.sent_ns + 1, (ack.sent_ns + ack.received_ns) // 2, ack.received_ns - 1):
+        _late_tick(t, received_ns)
+        assert t.core.tee.gate == "open" and t.core.tee._gate_ok
+    assert all(e.gate == "open" and e.gate_known for e in t.tee_events()[n - 1 :])
+    _late_tick(t, ack.received_ns + 1)
+    assert t.core.tee.gate == "closed"
+
+
+@pytest.mark.parametrize("before_ns", [2, 0])
+def test_a_late_start_record_of_before_the_ack_does_not_remove_the_ack(
+    tmp_path: Path, before_ns: int
+) -> None:
+    """The same rule for the start record: with the ack removed, a later old tick closed the
+    open gate."""
+    t, done = _held_ack(tmp_path)
+    ack_ns = _ack_of(done).received_ns
+    t.core.handle(done)
+    n, sent = len(t.tee_events()), t.sent()
+    _late_start(t, ack_ns - before_ns)
+    assert t.core.tee.gate == "open" and t.core.tee._gate_ok
+    _late_tick(t, ack_ns - min(before_ns, 1))
+    assert t.core.tee.gate == "open" and t.core.tee._gate_ok
+    t.watch_stop()
+    t.state(gate="open", watch=False)
+    assert all(e.gate == "open" and e.gate_known for e in t.tee_events()[n - 1 :])
+    assert t.sent() == sent
+
+
+def test_a_start_record_of_after_the_ack_closes_the_gate(tmp_path: Path) -> None:
+    t, done = _held_ack(tmp_path)
+    ack_ns = _ack_of(done).received_ns
+    t.core.handle(done)
+    _late_start(t, ack_ns + 1)
+    ev = t.tee_events()[-1]
+    assert ev.gate == "closed" and ev.gate_known and ev.watch
+    assert not t.core.tee._gate_ok
 
 
 # ====================================================================== the simulated controller

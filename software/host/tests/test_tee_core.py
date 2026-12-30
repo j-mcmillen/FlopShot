@@ -41,6 +41,7 @@ BALL = (80.0, 50.0)
 ZONES = {"a": TeeZone(80, 50, 20), "b": TeeZone(80, 50, 20)}
 PERIOD_US = 1_000_000 // 19
 DELAY_S = 0.03
+REPLY_NS = 5_000_000  # from the send of a request to its ack
 
 
 def _scene() -> TeeScene:
@@ -55,9 +56,10 @@ class TeeRig:
         answer = self.rig.link.request
 
         def request(command: str, timeout: float | None = None) -> Reply:
-            """A reply has the time of now, as that of the link client (issue #586)."""
+            """A reply has the times of a real request (issue #586): received now, sent before."""
             now = self.rig.clock.now_ns()
-            return dataclasses.replace(answer(command, timeout), sent_ns=now, received_ns=now)
+            times = {"sent_ns": now - REPLY_NS, "received_ns": now}
+            return dataclasses.replace(answer(command, timeout), **times)
 
         self.rig.link.request = request  # type: ignore[method-assign]
         self.scene = _scene()

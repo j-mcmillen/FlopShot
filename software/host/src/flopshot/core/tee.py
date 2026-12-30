@@ -1304,8 +1304,7 @@ class TeeManager:
                 self._run_ids.pop(next(iter(self._run_ids)))
             self.runs.append(run)
             self._block_run = run
-            self.watch = True
-            self._gate_ok = False
+            self.watch = True  # ``_watch_proves_closed`` removed the ok ack, if this is not old
             start = self._run_start(run)
             if start is not None and self._status_since_s is None:
                 self._status_since_s = (start - run.period_ns // 4) / 1e9
