@@ -298,7 +298,7 @@ A camera without a serial number has the identity of its USB port. Do not move i
 ### 7.5 Operate the app with the unit
 
 1. Do the command `uv run flopshot --port COM5 --camera-a <text> --camera-b <text>` with your port and the identifications of step 7.4 ([options](../software/host/README.md#options)). Start a session.
-2. Open the setup preview in the menu "Tools". The images must be upright. If they are not, set "Rotation" to 180 degrees in the tab "Cameras" of the settings window. The value applies from the next session ([settings and setup preview](../software/host/README.md#settings-and-setup-preview)).
+2. Open the setup preview in the menu "Tools". The images must be upright. If they are not, set "Rotation" to 180 degrees on the page `Settings` (Ctrl+3), section "Cameras", then push "Apply". The value applies from the next session ([settings and setup preview](../software/host/README.md#settings-and-setup-preview)).
 3. Do the check "Shade from the cap" for each filter cap ([filter cap, checks](../hardware/filter-cap/README.md#checks)). Remove the filter disc and the ring for this check. Install them again after it.
 4. End the session. Set the rotation before you calibrate: a calibration is valid only for the rotation of its pictures.
 
@@ -425,8 +425,8 @@ The firmware gives the flashes of a shot only when the signals of the two camera
 
 1. Push Esc and disconnect the USB-C power supply. Wait 30 seconds and measure TP1 ([safety, section 3](safety.md#3-electrical-energy)). Put the cover on the emitters.
 2. Connect the logic analyser to the trigger (TP12) and the strobe signal (TP13) of camera A. For camera B, use TP22 and TP14. Read the CAUTION of [instruments](../hardware/docs/hardware-design.md#61-instruments) first.
-3. Connect the USB-C power supply, start the app with the option `--camera-mode trigger` and start a session. If the app has tee zones of an earlier session, switch the tee watcher off in the settings window (tab "Session"). If it is on, the ball gate is closed without a ball, and the controller refuses the manual trigger. Go away from the unit. Push R, then push Ctrl+T (manual trigger, [keys](../software/host/README.md#keys)). No ball is necessary.
-4. Find the level of the strobe signal while the shutter is open. The default of `shutter_open_level` is 0 (low). If the level is high, set it to 1 in the tab "Controller" of the settings window ([settings](../software/firmware/README.md#settings)). Then do item 3 again.
+3. Connect the USB-C power supply, start the app with the option `--camera-mode trigger` and start a session. If the app has tee zones of an earlier session, switch the tee watcher off on the page `Settings` (section "Tee watcher"), then push "Apply". If it is on, the ball gate is closed without a ball, and the controller refuses the manual trigger. Go away from the unit. Push R, then push Ctrl+T (manual trigger, [keys](../software/host/README.md#keys)). No ball is necessary.
+4. Find the level of the strobe signal while the shutter is open. The default of `shutter_open_level` is 0 (low). If the level is high, set it to 1 on the page `Settings`, section "Flashes", below "More settings" ("Level of the shutter signal"), then push "Apply" ([settings](../software/firmware/README.md#settings)). Then do item 3 again.
 5. Push Esc. If you switched the tee watcher off in item 3, switch it on again. Disconnect the USB-C power supply. Wait 30 seconds and measure TP1. Remove the logic analyser and the cover. Connect the USB-C power supply again. Start the app without the option.
 
 **Result:** the strobe signal changes after the trigger. The check `flashes_in_exposure` of the record is satisfactory ([checks](../software/docs/capture-app-design.md#13-checks-first-set)).\
@@ -456,7 +456,7 @@ Push Esc. Remove the fixture and put the tee back. The ball gate stays closed. W
 
 The radar of firmware 0.11.0 and later finds the club. But with the default settings, the flashes of a shot that the radar starts come before the impact (issue #546). Thus the microphone must start the first shots, and the images show the ball only.
 
-1. Set `radar_enable` to 0 in the tab "Controller" of the settings window. With the default value 1, a radar signal can also start a shot. The firmware does not keep its settings after a restart ([settings](../software/firmware/README.md#settings)). Examine the value again after each restart of the controller.
+1. Set `radar_enable` to 0 on the page `Settings`, section "Trigger" ("Start a shot with the radar"), then push "Apply". With the default value 1, a radar signal can also start a shot. The firmware does not keep its settings after a restart ([settings](../software/firmware/README.md#settings)). Examine the value again after each restart of the controller.
 2. For the first shot, put the ball on the tee before you arm. Then your hands and your head are not near the emitters during the watch flashes ([safety, section 2.3](safety.md#23-watch-flashes)).
 3. Go away from the unit and push R. The lamp IR ON blinks: this is normal. A continuous light is a fault.
 4. Wait until the app shows "TEE READY" ([capture app design, section 18.2](../software/docs/capture-app-design.md#182-all-cameras-together)). Before this, the firmware ignores the impact.

@@ -21,7 +21,7 @@ from flopshot.dataset.index import DataIndex
 from flopshot.storage import labels as lab
 from flopshot.storage.model import Labels
 from flopshot.teewatch import TeeWatchConfig, TeeWatcher, TeeZone
-from flopshot.ui import fake, preview_window, settings_window
+from flopshot.ui import fake, preview_window
 from flopshot.ui import tee_settings as tee
 from flopshot.ui import tee_status as ts
 from flopshot.ui.browser_detail import FALSE_TRIGGER_AUTO_TEXT, Detail, DetailPanel
@@ -137,25 +137,24 @@ def test_the_settings_options_do_not_turn_on_remembered_zones() -> None:
     assert tee.with_options(proxy, True, True, 1.0).enabled
 
 
-def test_the_settings_window_refuses_on_with_remembered_zones(rig: UiRig) -> None:
+def test_the_page_settings_refuses_on_with_remembered_zones(rig: UiRig) -> None:
     zones = {"a": ZONE}
     rig.proxy.remembered_tee_watch = cmd.SetTeeWatch(True, TeeWatchConfig(zones=zones))
     app = rig.start()
-    window = open_settings(rig)
-    box = tee_box(window)
+    page = open_settings(rig)
+    box = tee_box(page)
     box.enabled.setChecked(True)
-    box.apply_button.click()
+    page.apply()
     assert tee_commands(app) == []
-    assert box.status.text() == settings_window.TEE_REMEMBERED_ON_TEXT
+    assert tee.REMEMBERED_ON_TEXT in box.enabled_row.note_label.text()
     # Off: nothing is sent; the values wait for the next Save of the zones.
     box.enabled.setChecked(False)
     box.still.setValue(2.0)
-    box.apply_button.click()
+    page.apply()
     assert tee_commands(app) == []
-    assert box.status.text() == settings_window.TEE_REMEMBERED_KEPT_TEXT
+    assert box.status.text() == tee.REMEMBERED_KEPT_TEXT
     assert rig.proxy.remembered_tee_watch.config.still_s == 2.0
     assert rig.proxy.remembered_tee_watch.config.zones == zones
-    window.close()
 
 
 # ---------------------------------------------------------------- M2/m3: the setup preview
@@ -290,15 +289,14 @@ def test_the_proxy_takes_the_settings_that_the_core_reports(rig: UiRig) -> None:
     config = TeeWatchConfig(zones={"a": ZONE}, still_s=1.5, ball_r_ref_px={"a": 18.0})
     rig.emit(fake.tee_event("no_ball", config=config, config_enabled=True))
     assert rig.proxy.tee_watch == cmd.SetTeeWatch(True, config)
-    window = open_settings(rig)
-    box = tee_box(window)
+    page = open_settings(rig)
+    box = tee_box(page)
     assert box.enabled.isChecked() and box.still.value() == 1.5
     box.still.setValue(2.0)
-    box.apply_button.click()
+    page.apply()
     sent = tee_commands(app)[-1]
     assert sent.enabled  # the Apply of the still time does not turn the tee watcher off
     assert sent.config == dataclasses.replace(config, still_s=2.0)
-    window.close()
 
 
 def test_an_older_tee_event_does_not_undo_a_new_setting(rig: UiRig) -> None:
@@ -315,17 +313,16 @@ def test_an_older_tee_event_does_not_undo_a_new_setting(rig: UiRig) -> None:
     assert rig.proxy.tee_watch == cmd.SetTeeWatch(False, old)
 
 
-def test_the_settings_window_follows_the_settings_of_the_core(rig: UiRig) -> None:
+def test_the_page_settings_follows_the_settings_of_the_core(rig: UiRig) -> None:
     rig.start()
-    window = open_settings(rig)
-    box = tee_box(window)
+    page = open_settings(rig)
+    box = tee_box(page)
     assert not box.enabled.isChecked()
     rig.emit(
         fake.tee_event("no_ball", config=TeeWatchConfig(zones={"a": ZONE}), config_enabled=True)
     )
     assert box.enabled.isChecked()
     assert "Camera A: centre 640, 420 px" in box.zones.text()
-    window.close()
 
 
 # ---------------------------------------------------------------- A2, A3, A7: the indicator

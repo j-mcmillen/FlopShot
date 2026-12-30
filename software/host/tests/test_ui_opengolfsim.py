@@ -1,4 +1,4 @@
-"""The OpenGolfSim tab of the settings window (ui/opengolfsim_panel.py, issue #61).
+"""The section OpenGolfSim of the page Settings (ui/opengolfsim_panel.py, issue #61).
 
 Qt runs offscreen. Most tests use the main window over the fake app (``ui_rig.UiRig``): the
 test emits ``OpenGolfSimStatus`` as the core does. The last test uses the real ``CaptureApp``
@@ -34,12 +34,14 @@ from flopshot.output.opengolfsim import OpenGolfSimShot, SendKind, SendResult
 from flopshot.output.shotvalues import NOTE_HLA_ZERO, NOTE_SPIN_MODEL
 from flopshot.runner.simulate import SimSetup
 from flopshot.ui import opengolfsim_settings as ogs
-from flopshot.ui import settings_window
 from flopshot.ui.app import AppOptions, start_opengolfsim
 from flopshot.ui.bridge import AppProxy
 from flopshot.ui.main_window import MainWindow
-from flopshot.ui.opengolfsim_panel import OpenGolfSimTab
+from flopshot.ui.opengolfsim_panel import OpenGolfSimBox
+from flopshot.ui.page_frame import Page
 from flopshot.ui.preferences import Preferences
+from flopshot.ui.settings_catalog import SectionKey
+from flopshot.ui.settings_page import SettingsPage
 
 pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
@@ -75,25 +77,30 @@ def ogs_commands(rig: UiRig) -> list[Any]:
     ]
 
 
-def open_tab(window: MainWindow) -> OpenGolfSimTab:
+def open_tab(window: MainWindow) -> OpenGolfSimBox:
     window.open_opengolfsim()
     process_events()
-    found = settings_window.find_settings(window)
-    assert found is not None and found.opengolfsim_tab is not None
-    assert found.tabs.currentWidget() is found.opengolfsim_tab
-    return found.opengolfsim_tab
+    page = window.settings_page
+    assert window.page is Page.SETTINGS and page.section is SectionKey.OPENGOLFSIM
+    assert page.opengolfsim is not None
+    return page.opengolfsim
+
+
+def apply(tab: OpenGolfSimBox) -> None:
+    """The switches are settings: they wait for Apply of the page."""
+    page = tab.page
+    assert isinstance(page, SettingsPage) and page.bar.apply_button.isEnabled()
+    page.bar.apply_button.click()
+    process_events()
 
 
 @pytest.fixture
 def rig(tmp_path: Path) -> Iterator[UiRig]:
     with UiRig(tmp_path) as r:
         yield r
-        found = settings_window.find_settings(r.window)
-        if found is not None:
-            found.close()
 
 
-def connect(tab: OpenGolfSimTab, host: str = "127.0.0.1", port: str = "3111") -> None:
+def connect(tab: OpenGolfSimBox, host: str = "127.0.0.1", port: str = "3111") -> None:
     tab.host.setText(host)
     tab.port.setText(port)
     tab.connect_button.click()
@@ -115,13 +122,13 @@ def test_the_tab_starts_off_with_the_defaults_and_the_app_connects_by_itself_nev
     assert not tab.connect_button.isChecked()
     assert tab.badge.text() == "OFF"
     assert tab.estimated.isChecked()  # most shots are estimated today
-    assert "estimated" in tab.estimated.toolTip()
+    assert "estimated" in tab.rows["allow_estimated"].help_label.text()
     assert tab.spin.currentText() == "Do not send"
     assert not tab.spin_rpm.isEnabled()
     assert not tab.test_button.isEnabled()
     # The app analyses each shot (issue #90): the note "live shots are not sent yet" is gone.
     assert tab.findChild(type(tab.badge), "ogs_live_note") is None
-    assert "Select a club" in tab.findChild(type(tab.badge), "ogs_spin_hint").text()
+    assert "Select a club" in tab.rows["spin_if_none"].help_label.text()
 
 
 def test_connect_sends_the_config_of_the_fields_and_disconnect_turns_it_off(
@@ -133,6 +140,7 @@ def test_connect_sends_the_config_of_the_fields_and_disconnect_turns_it_off(
     tab.spin.setCurrentIndex(tab.spin.findData("default"))
     assert tab.spin_rpm.isEnabled()
     tab.spin_rpm.setValue(2800)
+    apply(tab)
     connect(tab, " localhost ", "4000")
     (sent,) = [c for c in ogs_commands(rig) if c.config.enabled]
     config = sent.config
@@ -201,6 +209,7 @@ def test_typing_in_the_rpm_field_sends_one_command_with_the_whole_number(rig: Ui
     rig.start(mode="opengolfsim")
     tab = open_tab(rig.window)
     tab.spin.setCurrentIndex(tab.spin.findData("default"))
+    apply(tab)
     connect(tab)
     rig.clear_sent()
     tab.spin_rpm.setFocus()
@@ -210,24 +219,28 @@ def test_typing_in_the_rpm_field_sends_one_command_with_the_whole_number(rig: Ui
     assert ogs_commands(rig) == []  # no part of the number (4, 42, 420) goes
     QTest.keyClick(tab.spin_rpm, Qt.Key.Key_Return)
     process_events()
+    assert ogs_commands(rig) == []  # Enter commits the number, Apply sends it
+    apply(tab)
     (sent,) = ogs_commands(rig)
     assert sent.config.spin_default_rpm == 4200.0
-    # The arrows apply at once.
     rig.clear_sent()
     QTest.keyClick(tab.spin_rpm, Qt.Key.Key_Up)
-    process_events()
+    apply(tab)
     (up,) = ogs_commands(rig)
     assert up.config.spin_default_rpm == 4300.0
 
 
-def test_a_switch_while_connected_sends_the_new_rule_at_once(rig: UiRig) -> None:
+def test_a_switch_while_connected_sends_the_new_rule_at_apply(rig: UiRig) -> None:
     rig.start(mode="opengolfsim")
     tab = open_tab(rig.window)
     connect(tab, "127.0.0.1", "3999")
     rig.clear_sent()
     tab.estimated.setChecked(False)
-    tab.spin.setCurrentIndex(tab.spin.findData("zero"))
     process_events()
+    assert ogs_commands(rig) == []
+    apply(tab)
+    tab.spin.setCurrentIndex(tab.spin.findData("zero"))
+    apply(tab)
     first, second = ogs_commands(rig)
     assert first.config.enabled and first.config.allow_estimated is False
     assert second.config.spin_if_none == "zero"
@@ -241,8 +254,9 @@ def test_a_switch_while_off_sends_nothing(rig: UiRig) -> None:
     tab = open_tab(rig.window)
     tab.estimated.setChecked(False)
     tab.spin.setCurrentIndex(tab.spin.findData("default"))
-    process_events()
+    apply(tab)
     assert ogs_commands(rig) == []
+    assert rig.window.opengolfsim.settings.spin_if_none == "default"  # for Connect
 
 
 # ---------------------------------------------------------------- the status area
@@ -430,6 +444,7 @@ def test_last_shot_sent_shows_what_went_after_a_change_of_the_settings_or_the_fi
     tab = open_tab(rig.window)
     tab.spin.setCurrentIndex(tab.spin.findData("default"))
     tab.spin_rpm.setValue(3000)
+    apply(tab)
     connect(tab)
     bridge, outputs = bridge_for_tab(rig)
     try:
@@ -448,8 +463,10 @@ def test_last_shot_sent_shows_what_went_after_a_change_of_the_settings_or_the_fi
         # The change comes between the send and its outcome (the answer of OpenGolfSim).
         if change == "default spin":
             tab.spin_rpm.setValue(5000)
+            apply(tab)
         elif change == "switch off":
             tab.estimated.setChecked(False)
+            apply(tab)
         else:
             data["shot"]["ball_speed_mps"]["value"] = 70.0
             write_analysis(folder, data)
@@ -630,10 +647,10 @@ def test_the_option_values_are_used_but_never_stored(tmp_path: Path) -> None:
     with UiRig(tmp_path) as rig:
         tab = open_tab(rig.window)
         tab.spin.setCurrentIndex(tab.spin.findData("zero"))
+        apply(tab)
         connect(tab, "localhost", "4100")  # the user stores localhost:4100
         tab.connect_button.click()  # Disconnect
         process_events()
-        settings_window.find_settings(rig.window).close()
     with UiRig(tmp_path) as rig:
         options = AppOptions(
             sim=True, opengolfsim=True, opengolfsim_host="10.9.9.9", opengolfsim_port=4002
@@ -642,12 +659,11 @@ def test_the_option_values_are_used_but_never_stored(tmp_path: Path) -> None:
         tab = open_tab(rig.window)
         assert (tab.host.text(), tab.port.text()) == ("10.9.9.9", "4002")  # in use
         tab.estimated.setChecked(False)  # a switch is stored, with the stored host and port
-        process_events()
+        apply(tab)
         rig.start(mode="opengolfsim")
         sent = [c for c in ogs_commands(rig) if c.config.enabled][-1]
         assert (sent.config.host, sent.config.port) == ("10.9.9.9", 4002)
         assert sent.config.allow_estimated is False
-        settings_window.find_settings(rig.window).close()
     stored = ogs.settings_from_text(
         QSettings(str(tmp_path / "ui.ini"), QSettings.Format.IniFormat).value(ogs.STORE_KEY)
     )
@@ -658,7 +674,6 @@ def test_the_option_values_are_used_but_never_stored(tmp_path: Path) -> None:
         tab = open_tab(rig.window)
         assert (tab.host.text(), tab.port.text()) == ("localhost", "4100")
         assert not rig.window.opengolfsim.wanted
-        settings_window.find_settings(rig.window).close()
 
 
 @pytest.mark.parametrize("source", ["option", "store"])
@@ -694,9 +709,9 @@ def test_the_settings_are_stored_but_never_the_on_state(tmp_path: Path) -> None:
         tab.estimated.setChecked(False)
         tab.spin.setCurrentIndex(tab.spin.findData("default"))
         tab.spin_rpm.setValue(3500)
+        apply(tab)
         connect(tab, "192.168.1.20", "4100")
         assert first.window.opengolfsim.wanted
-        settings_window.find_settings(first.window).close()
     stored = json.loads(
         str(QSettings(str(tmp_path / "ui.ini"), QSettings.Format.IniFormat).value(ogs.STORE_KEY))
     )
@@ -711,7 +726,6 @@ def test_the_settings_are_stored_but_never_the_on_state(tmp_path: Path) -> None:
         assert tab.spin_rpm.value() == 3500
         assert tab.connect_button.text() == "Connect"
         assert tab.badge.text() == "OFF"
-        settings_window.find_settings(second.window).close()
 
 
 def test_damaged_stored_settings_give_the_defaults() -> None:
@@ -868,9 +882,6 @@ def real_window(tmp_path: Path, sim_setup: SimSetup) -> Iterator[tuple[MainWindo
         wait_for(proxy, lambda: proxy.running, "session running", 60.0)
         yield window, proxy
     finally:
-        found = settings_window.find_settings(window)
-        if found is not None:
-            found.close()
         if proxy.state == "running":
             window.send_stop()
             proxy.end_session()
@@ -965,9 +976,6 @@ def test_connect_test_shot_and_disconnect_with_the_real_core_and_a_fake_server(
         assert not tab.test_button.isEnabled()
         assert server.opened == 1
     finally:
-        found = settings_window.find_settings(window)
-        if found is not None:
-            found.close()
         if proxy.state == "running":
             window.send_stop()
             proxy.end_session()

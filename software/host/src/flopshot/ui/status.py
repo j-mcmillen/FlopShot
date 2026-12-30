@@ -436,7 +436,7 @@ def opengolfsim_text(
     """``(text, colour, tooltip)`` of the OpenGolfSim badge for an ``OpenGolfSimStatus`` and
     its ``link``. ``status`` None (no session, or no status yet): ``link`` is OFF.
 
-    ``last_error``: the error that the OpenGolfSim tab shows (``OpenGolfSimControl.last_error``):
+    ``last_error``: the error that the page Settings shows (``OpenGolfSimControl.last_error``):
     it goes when the connection is back, but ``status.last_error`` stays."""
     text, colour = OPENGOLFSIM_BADGES[link]
     if status is None or link is LinkState.OFF:

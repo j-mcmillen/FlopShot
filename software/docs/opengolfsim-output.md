@@ -269,7 +269,7 @@ From a synthetic session to OpenGolfSim in three commands (the host README gives
 
 ## 9. The control in the capture app (issue #61)
 
-The capture app (`flopshot`) has the tab "OpenGolfSim" in its settings window. The menu "Connection", "OpenGolfSim..." opens it. The code is `flopshot.ui.opengolfsim_panel` and `flopshot.ui.opengolfsim_settings`; [the capture app design](capture-app-design.md), section 10.2, gives the details.
+The capture app (`flopshot`) has the section "OpenGolfSim" on its page `Settings`. The menu "Connection", "OpenGolfSim..." opens it. The code is `flopshot.ui.opengolfsim_panel` and `flopshot.ui.opengolfsim_settings`; [the capture app design](capture-app-design.md), section 10.2, gives the details.
 
 - **Connect and Disconnect** send `SetOpenGolfSim` with `OpenGolfSimConfig(enabled=True)` or `enabled=False`, through the app proxy. The UI thread never opens a socket, never waits on the network and never reads a record file: the rules of section 5 apply. Its only file work for the tab is the write of the small preference store (on Connect and on a change of a switch).
 - **Host and port**: default `127.0.0.1` and `3111`, checked with `validate_endpoint`. A bad value sends nothing. Locked while the output is on. A host that is not this computer gives a warning, not a refusal.

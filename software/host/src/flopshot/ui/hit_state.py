@@ -195,7 +195,7 @@ CANNOT_ARM_ACTIONS: tuple[tuple[str, str], ...] = (
     ("No controller link in this session.", "End the session. Start it with a controller."),
     ("The controller port is released", "Wait until the firmware update is complete."),
     ("The controller is not connected.", "Examine the USB cable and the power supply."),
-    ("The controller has protocol version 1.", "Use the tab Firmware of the settings window."),
+    ("The controller has protocol version 1.", "Use the page Settings, section Firmware."),
     ("The setup preview is open.", "Close the setup preview."),
     ("The free disk space is less than 2 GB.", "Make free space on the disk."),
 )

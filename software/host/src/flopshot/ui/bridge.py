@@ -276,13 +276,13 @@ class AppProxy(QObject):
     @property
     def arm_state(self) -> Any:
         """The last ``ArmState`` of the session, or None. A window that opens later (the
-        settings window) starts from it: the core sends an ``ArmState`` only on a change."""
+        page Settings) starts from it: the core sends an ``ArmState`` only on a change."""
         return self._arm_state
 
     @property
     def link_status(self) -> Any:
-        """The last ``LinkStatus`` of the session, or None. The firmware tab of the settings
-        window starts from it (the hello record and the port)."""
+        """The last ``LinkStatus`` of the session, or None. The firmware section of the page
+        Settings starts from it (the hello record and the port)."""
         return self._link_status
 
     @property

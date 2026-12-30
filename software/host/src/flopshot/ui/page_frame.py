@@ -1,8 +1,9 @@
 """The page frame of the main window (design 10.1, issue #593): the tab bar and the pages.
 
-The window has two pages: ``Play`` (the shots) and ``Setup`` (the list of the steps and the counts
-of the session). The top bar with the hit state, the arm state, Ready and Stop is above the tab
-bar. It is one widget outside the pages: it is the same on each page.
+The window has three pages: ``Play`` (the shots), ``Setup`` (the list of the steps and the counts
+of the session) and ``Settings`` (issue #599). The top bar with the hit
+state, the arm state, Ready and Stop is above the tab bar. It is one widget outside the pages: it is
+the same on each page.
 
 Safety: a change of the page is only a change of the view. It sends no command: no arm, no stop,
 no trigger, no user activity. The parts of the tab bar take no keyboard focus: Space and Enter
@@ -33,6 +34,7 @@ INFO_TEXT_PX = (13, 16)
 #: The line below the tab of the page on show.
 LINE_PX = 4
 ACTIVE_LINE = "#4f8cf0"
+CHANGES_COLOUR = "#2f62b8"
 NO_SESSION_NAME = "No session"
 #: The start of the session name that also shows at the minimum width.
 NAME_MIN_CHARS = 8
@@ -43,17 +45,22 @@ class Page(IntEnum):
 
     PLAY = 0
     SETUP = 1
+    SETTINGS = 2
 
 
-PAGE_TITLES = {Page.PLAY: "Play", Page.SETUP: "Setup"}
-PAGE_KEYS = {Page.PLAY: "Ctrl+1", Page.SETUP: "Ctrl+2"}
-#: The keys that operate on the page Setup. R and Esc operate on each page. M operates too: it
-#: makes a new record and changes none, and the controller keeps the radar data of a hit only for
-#: some seconds. The other keys change the labels or the reference data of a record, or the club,
-#: the ball and the player of the next shots: the user must see the page Play for that.
-SETUP_ACTIONS = frozenset(
-    {Action.READY, Action.STOP, Action.MISSED, Action.PAGE_PLAY, Action.PAGE_SETUP}
-)
+PAGE_TITLES = {Page.PLAY: "Play", Page.SETUP: "Setup", Page.SETTINGS: "Settings"}
+PAGE_KEYS = {Page.PLAY: "Ctrl+1", Page.SETUP: "Ctrl+2", Page.SETTINGS: "Ctrl+3"}
+PAGE_OF_ACTION = {
+    Action.PAGE_PLAY: Page.PLAY,
+    Action.PAGE_SETUP: Page.SETUP,
+    Action.PAGE_SETTINGS: Page.SETTINGS,
+}
+#: The keys that operate on the pages Setup and Settings. R and Esc operate on each page. M
+#: operates too: it makes a new record and changes none, and the controller keeps the radar data
+#: of a hit only for some seconds. The other keys change the labels or the reference data of a
+#: record, or the club, the ball and the player of the next shots: the user must see the page Play
+#: for that. While a field has the focus, only Esc operates (the main window).
+SETUP_ACTIONS = frozenset({Action.READY, Action.STOP, Action.MISSED, *PAGE_OF_ACTION})
 PLAY_ONLY_TEXT = "This key operates only on the page Play. Push Ctrl+1 to go to it."
 
 
@@ -62,6 +69,13 @@ def _set_px(widget: QWidget, pixels: int, bold: bool) -> None:
     font.setPixelSize(pixels)
     font.setBold(bold)
     widget.setFont(font)
+
+
+def _mark_css(colour: str, ink: str) -> str:
+    return (
+        f"QPushButton {{ background-color: {colour}; color: {ink}; border: none; "
+        "border-radius: 8px; padding: 1px 9px; }"
+    )
 
 
 class TabButton(ElidedButton):
@@ -99,7 +113,8 @@ class TabButton(ElidedButton):
 
 
 class TabBar(QFrame):
-    """``Play`` | ``Setup`` with its mark; at the right the session, its mode and a menu."""
+    """``Play`` | ``Setup`` with its mark | ``Settings`` with its mark; at the right the session,
+    its mode and a menu."""
 
     page_requested = Signal(int)  # a ``Page``
 
@@ -117,6 +132,12 @@ class TabBar(QFrame):
         self.mark_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.mark_button.clicked.connect(lambda: self.page_requested.emit(int(Page.SETUP)))
         self.mark_button.hide()
+        #: The mark of the page Settings: the number of the changes that are not applied.
+        self.changes_button = ElidedButton("", min_text="")
+        self.changes_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.changes_button.clicked.connect(lambda: self.page_requested.emit(int(Page.SETTINGS)))
+        self.changes_button.setStyleSheet(_mark_css(CHANGES_COLOUR, "#ffffff"))
+        self.changes_button.hide()
         self.name_label = ElidedLabel()
         self.name_label.setMaximumWidth(420)
         self.mode_label = ElidedLabel(min_text="")
@@ -130,6 +151,8 @@ class TabBar(QFrame):
         row.add(self.tabs[Page.PLAY])
         row.add(self.tabs[Page.SETUP])
         row.add(self.mark_button)
+        row.add(self.tabs[Page.SETTINGS])
+        row.add(self.changes_button)
         row.add(QWidget(), priority=9, stretch=1)
         row.add(self.name_label, priority=1)
         row.add(self.mode_label, priority=2)
@@ -157,11 +180,20 @@ class TabBar(QFrame):
         self.mark_button.setToolTip(tooltip)
         self.mark_button.setAccessibleName(f"Setup: {text}")
         ink = style.BACKGROUND if colour in (style.WARNING, style.MISSED) else "#ffffff"
-        self.mark_button.setStyleSheet(
-            f"QPushButton {{ background-color: {colour}; color: {ink}; border: none; "
-            "border-radius: 8px; padding: 1px 9px; }"
-        )
+        self.mark_button.setStyleSheet(_mark_css(colour, ink))
         self.mark_button.setVisible(bool(text))
+
+    def show_changes(self, count: int) -> None:
+        """The mark of the page Settings. The number is the text: the colour does not tell it
+        alone."""
+        text = f"{count} to apply" if count else ""
+        self.changes_button.min_text = text
+        self.changes_button.setText(text)
+        words = "1 change is" if count == 1 else f"{count} changes are"
+        tip = f"{words} not applied on the page Settings. Click to show the page." if count else ""
+        self.changes_button.setToolTip(tip)
+        self.changes_button.setAccessibleName(f"Settings: {text}" if count else "")
+        self.changes_button.setVisible(bool(count))
 
     def show_session(self, name: str, mode: str | None) -> None:
         text = name or NO_SESSION_NAME
@@ -182,12 +214,13 @@ class TabBar(QFrame):
         for tab in self.tabs.values():
             _set_px(tab, min(scaled(TAB_TEXT_PX, width), round(bar * 0.58)), True)
         info = min(scaled(INFO_TEXT_PX, width), round(bar * 0.5))
-        _set_px(self.mark_button, info, True)
+        for mark in (self.mark_button, self.changes_button):
+            _set_px(mark, info, True)
+            mark.setMaximumHeight(round(bar * 0.72))
         _set_px(self.name_label, info, True)
         _set_px(self.mode_label, info, False)
         _set_px(self.session_button, info, True)
         # The size hint of the style is too small for the text and the arrow of the menu.
         self.session_button.setMinimumWidth(self.session_button.sizeHint().width() + info + 4)
         self.setFixedHeight(bar)
-        self.mark_button.setMaximumHeight(round(bar * 0.72))
         self.session_button.setMaximumHeight(bar - 4)

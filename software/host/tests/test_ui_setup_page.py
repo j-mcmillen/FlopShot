@@ -44,17 +44,19 @@ from flopshot.runner.play import played_params
 from flopshot.runner.simulate import TEE_BALL, SimSetup, make_sim_setup
 from flopshot.sim.play import SessionPlayer, load_source
 from flopshot.teewatch.types import BallSpot, TeeStatus, TeeView, TeeWatchConfig, TeeZone
-from flopshot.ui import calibration_window, preview_window, settings_window, setup_page
+from flopshot.ui import calibration_window, preview_window, setup_page
 from flopshot.ui import setup_pictures as sp
 from flopshot.ui import setup_steps as ss
 from flopshot.ui.page_frame import Page
 from flopshot.ui.preferences import Preferences
+from flopshot.ui.settings_catalog import SectionKey
 from flopshot.ui.setup_page import SetupPage
 from flopshot.ui.setup_steps import StepKey, StepState
 from flopshot.ui.tee_settings import (
     NEXT_ARM_TEXT,
     NO_ZONE_TEXT,
     REMEMBERED_ON_TEXT,
+    STILL_NOW_TEXT,
     load_remembered,
 )
 
@@ -70,9 +72,6 @@ def rig(tmp_path: Path) -> Iterator[UiRig]:
     with UiRig(tmp_path) as r:
         r.window.show_page(Page.SETUP)
         yield r
-        settings = settings_window.find_settings(r.window)
-        if settings is not None:
-            settings.close()
         for kind in (preview_window.PreviewWindow, calibration_window.CalibrationWindow):
             for window in r.window.findChildren(kind):
                 window.close()
@@ -177,15 +176,18 @@ def test_the_focus_step_is_in_the_tab_that_the_row_opens(rig: UiRig) -> None:
 
 
 @pytest.mark.parametrize(
-    ("key", "tab"), [(StepKey.CONNECTION, "Controller"), (StepKey.PICTURES, "Cameras")]
+    ("key", "section"),
+    [(StepKey.CONNECTION, SectionKey.TRIGGER), (StepKey.PICTURES, SectionKey.CAMERAS)],
 )
-def test_a_settings_button_opens_its_tab(rig: UiRig, key: StepKey, tab: str) -> None:
+def test_a_settings_button_shows_its_section(rig: UiRig, key: StepKey, section: SectionKey) -> None:
     rig.start()
     all_done(rig)
+    rig.clear_sent()
     push(rig, key)
-    window = settings_window.find_settings(rig.window)
-    assert window is not None and window.isVisible()
-    assert window.tabs.tabText(window.tabs.currentIndex()) == tab
+    page = rig.window.settings_page
+    assert rig.window.page is Page.SETTINGS and page.isVisible()
+    assert page.section is section and page.stack.currentWidget() is page.views[section]
+    assert rig.sent() == ["ReadSettings"]  # only the read of the page, no user activity
     no_forbidden_command(rig)
 
 
@@ -231,9 +233,7 @@ def commands_of(rig: UiRig, act: Any) -> list[Any]:
     act()
     process_events()
     sent = list(rig.fake_app.commands)
-    settings = settings_window.find_settings(rig.window)
-    if settings is not None:
-        settings.close()
+    rig.window.show_page(Page.SETUP)
     for kind in (preview_window.PreviewWindow, calibration_window.CalibrationWindow):
         for window in rig.window.findChildren(kind):
             window.close()
@@ -254,6 +254,9 @@ def test_each_button_sends_what_its_kind_sends(rig: UiRig, monkeypatch: pytest.M
         return commands_of(rig, lambda: push(rig, key))
 
     all_done(rig)
+    # The page Settings reads the settings of the controller when it shows for the first time.
+    first = [type(c).__name__ for c in commands_of(rig, window.open_settings)]
+    assert first == ["ReadSettings"]
     menus = {
         StepKey.CONNECTION: window.settings_action,
         StepKey.PICTURES: window.settings_action,
@@ -324,19 +327,19 @@ def test_the_button_of_the_hit_state_marks_the_step_of_its_text(rig: UiRig) -> N
 # ---------------------------------------------------------------- the tee watcher
 
 
-def from_the_settings_window(rig: UiRig, on: bool) -> list[cmd.SetTeeWatch]:
+def from_the_page_settings(rig: UiRig, on: bool) -> list[cmd.SetTeeWatch]:
     rig.clear_sent()
-    window = open_settings(rig)
-    box = tee_box(window)
+    page = open_settings(rig)
+    box = tee_box(page)
     box.enabled.setChecked(on)
-    box.apply_button.click()
-    window.close()
+    page.apply()
+    page.discard()
     return tee_commands(rig.fake_app)
 
 
 @pytest.mark.parametrize("on", [True, False])
 @pytest.mark.parametrize("zones", [True, False])
-def test_the_switch_sends_what_the_settings_window_sends(rig: UiRig, on: bool, zones: bool) -> None:
+def test_the_switch_sends_what_the_page_settings_sends(rig: UiRig, on: bool, zones: bool) -> None:
     rig.start()
     all_done(rig)
     config = replace(tee().config, still_s=2.5, lit=False)
@@ -347,15 +350,15 @@ def test_the_switch_sends_what_the_settings_window_sends(rig: UiRig, on: bool, z
     assert row(rig, StepKey.TEE_WATCHER).button.text() == ("Switch on" if on else "Switch off")
     push(rig, StepKey.TEE_WATCHER)
     sent = tee_commands(rig.fake_app)
-    if on and not zones:  # the settings window refuses it too
-        assert sent == [] == from_the_settings_window(rig, on)
+    if on and not zones:  # the page Settings refuses it too
+        assert sent == [] == from_the_page_settings(rig, on)
         assert rig.window.messages.entries()[0].endswith(NO_ZONE_TEXT)
         return
     assert rig.sent() == ["UserActivity", "SetTeeWatch"] and sent[0].enabled is on
     assert (sent[0].config.still_s, sent[0].config.lit) == (2.5, False)
     remembered = load_remembered(rig.store)
-    rig.emit(event)
-    assert from_the_settings_window(rig, on) == sent
+    rig.emit(tee(config, enabled=on, on=on), event)  # the core took it, then the old state again
+    assert from_the_page_settings(rig, on) == sent
     assert load_remembered(rig.store) == remembered == sent[0]
 
 
@@ -383,24 +386,31 @@ def test_switch_off_tells_before_the_click_that_it_stops_the_strobe(
     no_forbidden_command(rig)
 
 
-def test_the_settings_window_tells_too_that_off_stops_the_strobe(rig: UiRig) -> None:
+def test_the_page_settings_tells_too_that_off_stops_the_strobe(rig: UiRig) -> None:
     rig.start()
     all_done(rig)
     rig.emit(armed(rig.proxy.now_ns()))
-    window = open_settings(rig)
-    box = tee_box(window)
+    page = open_settings(rig)
+    box = tee_box(page)
     box.still.setValue(2.0)
-    box.apply_button.click()  # another value: the arm continues
+    assert STILL_NOW_TEXT in box.still_row.note_label.text()
+    page.apply()  # another value: the arm continues
+    assert box.status.text().endswith(STILL_NOW_TEXT)
+    box.lit.setChecked(not box.lit.isChecked())
+    page.apply()
     assert box.status.text().endswith(NEXT_ARM_TEXT)
     box.enabled.setChecked(False)
-    box.apply_button.click()
+    assert STOPS in box.enabled_row.note_label.text()  # before the click
+    assert "Apply stops the strobe" in page.bar.detail.text()
+    page.apply()
     assert box.status.text().endswith(STOPS) and NEXT_ARM_TEXT not in box.status.text()
     rig.emit(out.LinkStatus(2, False, False, "port lost"))
+    rig.emit(tee(rig.proxy.tee_watch.config, enabled=False, on=False))
     rig.emit(tee(reason="The controller is not connected."))
     box.enabled.setChecked(False)
-    box.apply_button.click()  # the app cannot stop the strobe now
+    assert "cannot stop" in box.enabled_row.note_label.text()
+    page.apply()  # the app cannot stop the strobe now
     assert STOPS not in box.status.text() and "cannot stop" in box.status.text()
-    window.close()
 
 
 def test_an_arm_without_the_tee_watcher_tells_the_next_arm(rig: UiRig) -> None:
@@ -422,7 +432,7 @@ def test_an_arm_without_the_tee_watcher_tells_the_next_arm(rig: UiRig) -> None:
 
 
 def test_the_zones_of_an_earlier_session_are_not_switched_on_without_a_save(rig: UiRig) -> None:
-    """The rule of the settings window: the cameras can be at another place."""
+    """The rule of the page Settings: the cameras can be at another place."""
     rig.start()
     rig.emit(LINK, *CAMERAS.values(), CAL, tee(None, enabled=False, on=False))
     rig.proxy.remembered_tee_watch = cmd.SetTeeWatch(True, tee().config)
@@ -437,15 +447,14 @@ def test_the_zones_of_an_earlier_session_are_not_switched_on_without_a_save(rig:
 # ---------------------------------------------------------------- OpenGolfSim
 
 
-def test_the_opengolfsim_button_sends_what_the_settings_window_sends(rig: UiRig) -> None:
+def test_the_opengolfsim_button_sends_what_the_page_settings_sends(rig: UiRig) -> None:
     """The simulated server on a free port: never the port of the real program."""
     with SimOpenGolfSim() as server:
         rig.start(mode="opengolfsim")
         all_done(rig)
         rig.window.open_opengolfsim()
-        settings = settings_window.find_settings(rig.window)
-        assert settings is not None and settings.opengolfsim_tab is not None
-        tab = settings.opengolfsim_tab
+        tab = rig.window.settings_page.opengolfsim
+        assert tab is not None
         tab.host.setText(server.host)
         tab.port.setText(str(server.port))
         rig.clear_sent()
@@ -454,6 +463,7 @@ def test_the_opengolfsim_button_sends_what_the_settings_window_sends(rig: UiRig)
         tab.connect_button.click()
         off_from_window = ogs_commands(rig)[len(from_window) :]
         rig.clear_sent()
+        rig.window.show_page(Page.SETUP)
         push(rig, StepKey.OPENGOLFSIM)
         assert ogs_commands(rig) == from_window and from_window[0].config.port == server.port
         rig.emit(

@@ -27,8 +27,7 @@ from flopshot.output.sendstate import (
     send_again_rule,
 )
 from flopshot.ui import opengolfsim_again as again
-from flopshot.ui import settings_window
-from flopshot.ui.opengolfsim_panel import OpenGolfSimTab
+from flopshot.ui.opengolfsim_panel import OpenGolfSimBox
 
 pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
@@ -179,19 +178,15 @@ class Asked:
 def rig(tmp_path: Path) -> Iterator[UiRig]:
     with UiRig(tmp_path) as r:
         yield r
-        found = settings_window.find_settings(r.window)
-        if found is not None:
-            found.close()
 
 
-def open_tab(rig: UiRig, *, answer: bool = False) -> tuple[OpenGolfSimTab, Asked]:
+def open_tab(rig: UiRig, *, answer: bool = False) -> tuple[OpenGolfSimBox, Asked]:
     """The tab in a session with the output on. The port is not 3111, and nothing connects."""
     rig.start(mode="opengolfsim")
     rig.window.open_opengolfsim()
     process_events()
-    found = settings_window.find_settings(rig.window)
-    assert found is not None and found.opengolfsim_tab is not None
-    tab = found.opengolfsim_tab
+    tab = rig.window.settings_page.opengolfsim
+    assert tab is not None
     tab.port.setText("3999")
     tab.connect_button.click()
     asked = Asked(answer)

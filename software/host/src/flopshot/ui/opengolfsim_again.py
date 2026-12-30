@@ -6,7 +6,7 @@ section 12.2).
   widget. The record of the action is the last shot record of the session, also when it
   has no send state (the output was off at the shot).
 - ``SendAgainAction``: the action itself, one object for the run of the app
-  (``OpenGolfSimControl.again``). The button of the OpenGolfSim tab and an action of the main
+  (``OpenGolfSimControl.again``). The button of the section "OpenGolfSim" and an action of the main
   window use the same object: ``state()`` for the display, ``trigger(parent)`` for the click.
 
 Only ``trigger`` sends ``SendOpenGolfSimAgain``, and only a click of the user calls it: no
@@ -38,11 +38,11 @@ NO_ATTEMPT_TEXT = "no attempt to send yet"
 SETTINGS_TEXT = "The rule of the values applies with the settings of now."
 CLUB_TEXT = (
     "A club that you select after the shot does not change this shot. To send it, change "
-    "'When a shot has no spin' in the OpenGolfSim tab first."
+    "'When a shot has no spin' in the page Settings first."
 )
 HELD_TEXT = (
     "The output holds the shots of this played session back. To send them, push Disconnect, then "
-    "Connect in the OpenGolfSim tab, and answer the question with Yes."
+    "Connect in the page Settings (OpenGolfSim), and answer the question with Yes."
 )
 ASK_TEXT = "A question comes before the send."
 RECENT_SHOTS_TEXT = "Look at RECENT SHOTS in OpenGolfSim first."
@@ -167,7 +167,7 @@ class Control(Protocol):
     @property
     def output_on(self) -> bool: ...
 
-    def send_command(self, command: Any) -> bool: ...
+    def send_command(self, command: Any, *, activity: bool = False) -> bool: ...
 
 
 class SendAgainAction(QObject):
@@ -203,9 +203,10 @@ class SendAgainAction(QObject):
             return replace(state, tooltip=f"{state.tooltip} {ASK_TEXT}")
         return state
 
-    def trigger(self, parent: QWidget | None = None) -> bool:
+    def trigger(self, parent: QWidget | None = None, *, activity: bool = False) -> bool:
         """The click of the user: ask if necessary, then send one command. Returns True if the
-        command went to the core."""
+        command went to the core. ``activity``: a button of the main window, which sends the user
+        activity before its command (design 9.1)."""
         state = self.state()
         number, send = state.record, state.send
         if self._asking or not state.enabled or number is None:
@@ -227,9 +228,8 @@ class SendAgainAction(QObject):
                 newer = "" if now is None or now[0] == number else f" (the last shot is {now[0]})"
                 self._notice(f"Record {number} not sent again: its state changed{newer}.")
                 return False
-        if not self.control.send_command(
-            cmd.SendOpenGolfSimAgain(record=number, confirmed=confirmed)
-        ):
+        command = cmd.SendOpenGolfSimAgain(record=number, confirmed=confirmed)
+        if not self.control.send_command(command, activity=activity):
             self.control.changed.emit()  # the control has the notice
             return False
         self._waiting_for = shot
