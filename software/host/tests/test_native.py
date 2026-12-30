@@ -66,6 +66,18 @@ def library(monkeypatch: pytest.MonkeyPatch) -> native.Status:
 
 
 @pytest.fixture
+def current_library(library: native.Status) -> native.Status:
+    """The library, if it is from the Rust sources and from the NumPy code of this checkout. After a
+    change of only the NumPy code, the comparisons run and these tests wait for the next build."""
+    if native_sources.text_in(library.library) != native_sources.built_text():
+        text = f"the library is from different NumPy code: {native.BUILD_COMMAND}"
+        if os.environ.get("FLOPSHOT_TEST_NATIVE", "").strip() == "require":
+            pytest.fail(text)
+        pytest.skip(text)
+    return library
+
+
+@pytest.fixture
 def no_store(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(native_store.VARIABLE, "off")
 
@@ -387,7 +399,7 @@ def test_the_detector_has_the_same_result(library: native.Status, name: str) -> 
     ],
 )
 def test_the_check_of_the_wheel_compares_the_kernels(
-    library: native.Status, tmp_path: Path, fault: str | None, error: str | None
+    current_library: native.Status, tmp_path: Path, fault: str | None, error: str | None
 ) -> None:
     """``tools/wheel_smoke.py --kernels compiled``. A fault: one value has a different last bit."""
     smoke = runpy.run_path(str(Path(__file__).parents[1] / "tools" / "wheel_smoke.py"))
@@ -544,10 +556,10 @@ def test_only_a_library_from_the_sources_of_the_checkout_is_used(
 
 
 def test_the_library_tells_the_hash_of_its_sources(
-    library: native.Status, crate: Path, no_store: None
+    current_library: native.Status, crate: Path, no_store: None
 ) -> None:
-    file = _file_of(library)
-    assert native_sources.text_in(library.library) == native_sources.built_text()
+    file = _file_of(current_library)
+    assert native_sources.text_in(current_library.library) == native_sources.built_text()
     path = crate / "src" / "lib.rs"
     data = path.read_bytes().replace(b"\r\n", b"\n")
     path.write_bytes(data.replace(b"\n", b"\r\n"))  # a checkout on Windows
@@ -757,10 +769,10 @@ def test_a_store_that_others_can_write_is_not_used(store: Path, tmp_path: Path, 
 
 
 def test_a_checkout_uses_the_library_of_the_store(
-    library: native.Status, store: Path, crate: Path, tmp_path: Path
+    current_library: native.Status, store: Path, crate: Path, tmp_path: Path
 ) -> None:
-    text = native_sources.text_in(library.library)
-    shared = native_store.share(_file_of(library), native.FILE_NAME, text, native.ABI)
+    text = native_sources.text_in(current_library.library)
+    shared = native_store.share(_file_of(current_library), native.FILE_NAME, text, native.ABI)
     assert shared is not None
     none = tmp_path / native.FILE_NAME
     found = native.load(none, crate)
@@ -774,7 +786,7 @@ def test_a_checkout_uses_the_library_of_the_store(
     # First the library of the package.
     own = tmp_path / "own" / native.FILE_NAME
     own.parent.mkdir()
-    shutil.copyfile(_file_of(library), own)
+    shutil.copyfile(_file_of(current_library), own)
     assert _file_of(native.load(own, crate)) == own
     # An installed wheel has no crate: it does not look in the store.
     wheel = native.load(none, tmp_path / "no-crate")
@@ -825,20 +837,20 @@ def builder(crate: Path) -> dict[str, Any]:
 
 
 def test_the_build_puts_the_library_into_the_package_and_into_the_store(
-    library: native.Status,
+    current_library: native.Status,
     builder: dict[str, Any],
     store: Path,
     crate: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    file = _file_of(library)
+    file = _file_of(current_library)
     builder["build"] = lambda crate, target: file  # without cargo
     own = builder["PACKAGE"] / native.FILE_NAME
     assert own.parent == crate.parent / "src" / "flopshot"
     assert builder["main"](["--share"]) == 1  # nothing to share
     assert "without --share" in capsys.readouterr().err and not store.exists()
     assert builder["main"]([]) == 0
-    text = native_sources.text_in(library.library)
+    text = native_sources.text_in(current_library.library)
     (shared,) = native_store.find(native.FILE_NAME, text, native.ABI)
     assert own.read_bytes() == shared.read_bytes() == file.read_bytes()
     out = capsys.readouterr().out
@@ -873,13 +885,13 @@ def test_the_build_tells_that_only_the_numpy_code_changed(
 
 
 def test_the_build_is_good_without_a_store(
-    library: native.Status,
+    current_library: native.Status,
     builder: dict[str, Any],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    file = _file_of(library)
+    file = _file_of(current_library)
     builder["build"] = lambda crate, target: file
     not_a_folder = tmp_path / "file"
     not_a_folder.write_bytes(b"")

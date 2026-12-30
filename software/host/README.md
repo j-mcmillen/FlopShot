@@ -33,6 +33,11 @@ Two parts of the ball detector use most of the processor time of the analysis: t
   The command writes the library to `src/flopshot` and its other files to `native/target`. Git ignores the two. To remove the library, delete `src/flopshot/_flopshot_native.dll` (Linux: `.elf`).
 - **Without the library**, or if its version does not agree with the app, the app uses NumPy.
 - **An old library** in the source code: the library contains a hash of its Rust sources, and the app compares it with the files of the folder `native`. If they are different, the app uses NumPy, and `flopshot --env` and the log file tell the command of the build. An installed wheel has no sources, thus it has no such check.
+- **A second checkout** (for example a git worktree) has no library in its folder. The build command also puts a copy into a store of the user: `%LOCALAPPDATA%\FlopShot\native` (Linux: `~/.cache/flopshot/native`, or the folder `flopshot/native` in `XDG_CACHE_HOME`). A checkout without its own library, or with an old one, uses the library of the store that was built from the same Rust sources and the same NumPy code. If the store has none, the checkout uses NumPy: the app and the tests never start a build. An installed wheel does not use the store.
+  - `uv run python native/build_library.py --share` puts the library of this checkout into the store without a build. It refuses a library from other sources, also one that was built before the store existed: do the full command one time.
+  - The environment variable `FLOPSHOT_NATIVE_STORE` gives a different folder, or `off`: no store.
+  - The build removes old versions: the 8 versions that were used last stay, and each version that was used in the last day. You can delete the folder when no program uses a library in it.
+  - On Linux and macOS, the app does not use the store if a different user owns it or can write to it.
 
 `flopshot --env` shows which one is active, and each start of the analysis writes it to the log file. The environment variable `FLOPSHOT_NATIVE=0` makes the app use NumPy.
 
@@ -47,9 +52,13 @@ For a change of the kernels: the NumPy code is the reference. Change the two tog
     cargo clippy --all-targets
     cargo fmt --check
 
-**After a change of only the NumPy code** of these two parts (`undistort` in `src/flopshot/analysis/geometry.py`, and `_shade_pixels` with the functions that it calls in `src/flopshot/analysis/detect/shading.py`), a checkout with the library continues to use the old calculation: the hash is only of the Rust sources. Set `FLOPSHOT_NATIVE=0` to use the new NumPy code. Then run `uv run pytest tests/test_native.py`: it fails while the two are different (it uses the library also with `FLOPSHOT_NATIVE=0`). Make the same change in Rust and build the library again. If you do not know Rust, tell it in the pull request: do not merge the change of only one of the two.
+**After a change of only the NumPy code** of these two parts (`undistort` in `src/flopshot/analysis/geometry.py`, and `_shade_pixels` with the functions and the constants that only it uses in `src/flopshot/analysis/detect/shading.py`), the app does not use the library: the library also contains a hash of this NumPy code (the list is `REFERENCE` in `src/flopshot/native_sources.py`). This is the same for the library in the package folder and for the one in the store. The app then uses the new NumPy code, `flopshot --env` tells the reason, and other checkouts continue to use their library. Each change of the text counts, also of a comment in these functions.
 
-`tests/test_native.py` compares the library with the NumPy code bit for bit. Without the library these tests are skipped; with `FLOPSHOT_TEST_NATIVE=require` they fail. The workflow "Capture app checks" builds the library on Windows and runs them in the job "Compiled kernels". The tests of its other jobs use NumPy.
+- If the results do not change, build the library again.
+- If the results change, run `uv run pytest tests/test_native.py`: it uses the library of the old NumPy code, and it fails while the two are different. Make the same change in Rust and build the library again. **A build after a change of only the NumPy code removes the protection for this checkout:** the new library has the new hash and the old calculation. The build command shows a note if it finds this. Until the Rust code is correct, set `FLOPSHOT_NATIVE=0` to use the NumPy code.
+- If you do not know Rust, tell it in the pull request: do not merge the change of only one of the two.
+
+`tests/test_native.py` compares the library with the NumPy code bit for bit. They use the library of the package folder or of the store; without a library they are skipped, and with `FLOPSHOT_TEST_NATIVE=require` they fail. All the other tests use the code that the app would use, thus also the library of the store. The tests of the loading and of the store do not read or write the store of the user. The workflow "Capture app checks" builds the library on Windows and runs them in the job "Compiled kernels". The tests of its other jobs use NumPy: nobody builds a library there, and the store is empty.
 
 ### Install from a release
 
