@@ -217,6 +217,11 @@ DELAY_SAMPLES = 10
 DELAY_WRITE_MS = 0.5
 #: The phase of a run: the frame times of the last frames of each camera.
 PHASE_FRAMES = 64
+#: Watch frames without their ``watch`` start record for this time: the record was lost. The
+#: firmware sends the start record directly after the ``state`` record, and a tick record each
+#: second after it (controller-link.md, 8.5 and 8.6). Thus after 1.5 tick periods the first tick
+#: record was due too: a start record that is only late does not give the text.
+START_LOST_S = 1.5
 #: Keep the recent runs (the frames that leave the rings late are still found).
 KEEP_RUNS = 16
 
@@ -235,6 +240,7 @@ _STATE_REASONS: dict[TeeState, out.BlockReason] = {
 NOT_AVAILABLE = "Tee watcher not available"
 FLASH_NOT_SEEN = "Watch flash not seen"
 NO_WATCH_FRAMES = "No watch frames"
+START_LOST = "The start of the watch frames was lost. Push Stop, then R."
 SWITCHED_OFF = "The tee watcher was switched off. Push R to arm again."
 MIXED_MODES = (
     "The tee watcher needs the cameras with a zone in one mode (all trigger or all stream)."
@@ -448,10 +454,14 @@ class TeeManager:
         self.gate: out.TeeGate | None = None  # as shown: "open" also before the ack
         self._gate_ok = False  # the ok ack of ``ball present`` for this opening
         self._gate_unknown = False  # no ack of ``ball present``: not known until a record
-        # The link was lost in this arm and no new gate value came. Only for ``TeeEvent``
-        # (``gate_known``): the work of the tee watcher does not use it.
+        # The link was lost in this arm and no new gate value came. For ``TeeEvent``
+        # (``gate_known``) and ``_watch_proves_closed``: it does not stop the work of the tee
+        # watcher.
         self._gate_old = False
+        self._link_losses = 0  # the link losses seen
         self.watch = False
+        #: The controller makes watch frames without a known start record since (``_no_start``).
+        self._no_start_ns: int | None = None
         self.runs: deque[WatchRun] = deque(maxlen=KEEP_RUNS)
         self._run_ids: dict[int, WatchRun] = {}
         self._next_run_id = 0
@@ -475,6 +485,7 @@ class TeeManager:
         # The gate and the shot.
         self._present_refused_ns: int | None = None
         self._present_shots = 0  # the shots seen when the last 'ball present' was asked
+        self._present_losses = 0  # the link losses seen at that time
         self._shots = 0  # the shot records seen (review X5)
         self._not_placed_since: float | None = None
         self._moving_since: float | None = None
@@ -597,7 +608,27 @@ class TeeManager:
             return prep.reason
         if self.core.arm.controller == "bench":
             return "No ball gate in a bench arm."
+        if self._start_lost():
+            return START_LOST
         return ""
+
+    def _no_start(self) -> bool:
+        """The gate is closed and the controller makes watch frames, but the core has no open
+        run: it does not know the times of the frames, thus it cannot use them."""
+        return (
+            self.core.link_ready
+            and self.gate == "closed"
+            and self.watch
+            and not (self._gate_unknown or self._gate_old)
+            and self._open_run() is None
+        )
+
+    def _start_lost(self) -> bool:
+        """The ``watch`` start record was lost, it is not only late. Only for ``TeeEvent``."""
+        since = self._no_start_ns
+        if since is None or not self._no_start():
+            return False
+        return self.core.now_ns() - since >= round(START_LOST_S * S_NS)
 
     # ================================================================== settings
 
@@ -1131,10 +1162,16 @@ class TeeManager:
 
     def _watch_proves_closed(self) -> None:
         """Firmware R13: watch frames run only with the gate closed. A ``watch`` start or
-        tick record ends a doubt about the gate (review N8)."""
-        if self._gate_unknown or (self.gate == "open" and not self._gate_ok):
-            self._gate_unknown = self._gate_ok = False
+        tick record ends a doubt about the gate (review N8), also the doubt after a link loss
+        with the ok ack (issue #580: the ``state`` record of the closing was lost). Without a
+        doubt, the ok ack counts: the core can get the last tick of before the opening after
+        the ack (two threads). After a link loss this cannot occur: the link client gives the
+        records of before the loss first."""
+        doubt = self._gate_unknown or self._gate_old
+        if doubt or (self.gate == "open" and not self._gate_ok):
+            self._gate_unknown = self._gate_ok = self._gate_old = False
             self.gate = "closed" if self.gate is not None else None
+            self.watch = True  # as the lost ``state`` record: an old status is "stale"
             self._absent_retry = None
             self._absent_sent = False
             self.publish(force=True)
@@ -1493,6 +1530,8 @@ class TeeManager:
         # A lost link does not end the watch runs of an arm: the firmware can continue them
         # (the frames still come). The records of the end (watch stop, state) close them.
         core = self.core
+        if not core.link_ready:
+            self._link_losses += 1
         if not core.link_ready and self.gate is not None:
             self._gate_old = True
         if not core.link_ready and not core.arm.armed:
@@ -2180,6 +2219,7 @@ class TeeManager:
             retry_ok = refused is None or now - refused >= round(PRESENT_RETRY_S * S_NS)
             if retry_ok and arm.ball_present():
                 self._present_shots = self._shots
+                self._present_losses = self._link_losses
         elif self.gate == "open" and self.raw_stream and self.active:
             # Contract section 3, raw stream: 'ball absent' when the ball left the tee for
             # 0.5 s (review N1: not for "moving"; review X3: an old status is "stale").
@@ -2277,6 +2317,7 @@ class TeeManager:
             self.core.warn("controller", f"'ball present' refused: {reply.text}")
         else:
             self._present_refused_ns = None
+            link_lost = self._link_losses != self._present_losses
             same_arm = done.data.get("arm_no") == arm.arm_no
             if self._shots != self._present_shots:
                 # Review X5: a shot started after the request (R12 closed the gate at the
@@ -2292,7 +2333,9 @@ class TeeManager:
             ):
                 self.gate = "open"  # the ack comes after the gate opened
                 self._gate_ok = True
-                self._gate_unknown = self._gate_old = False
+                self._gate_unknown = False
+                # A link loss after the request: the gate possibly closed since this ack.
+                self._gate_old = link_lost
                 self._close_runs(now, hold=True)
                 self.watch = False
                 self._gate_opened()
@@ -2386,6 +2429,17 @@ class TeeManager:
         state = self._fresh_state(status, self.core.now_ns() / 1e9)
         return status if state == status.state else dataclasses.replace(status, state="stale")
 
+    def _event_status(self) -> TeeStatus | None:
+        """The status for ``TeeEvent``. After a lost start record, its hint is the reason: the tee
+        indicator and the hit state show the hint, and the reason only in the tooltip."""
+        status = self._shown_status()
+        if self.reason() != START_LOST:
+            return status
+        if status is None:  # no result in this arm yet
+            t = (self._no_start_ns or 0) / 1e9
+            return TeeStatus(t, "stale", {}, None, None, 0.0, START_LOST)
+        return dataclasses.replace(status, state="stale", hint=START_LOST)
+
     def _shown_lit(self) -> bool:
         """The open run has watch flashes (firmware truth)."""
         run = self._open_run()
@@ -2403,10 +2457,14 @@ class TeeManager:
         """A ``TeeEvent`` when a value changed, at most 10 each second."""
         self._sample()
         core = self.core
+        if not self._no_start():
+            self._no_start_ns = None
+        elif self._no_start_ns is None:
+            self._no_start_ns = core.now_ns()
         key = (
             self._shown_enabled(),
             self.reason(),
-            self._shown_status(),
+            self._event_status(),
             self.gate,
             self.watch,
             self._shown_lit(),
