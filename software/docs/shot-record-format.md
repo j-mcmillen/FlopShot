@@ -208,7 +208,7 @@ Optional fields of the camera settings of the OpenCV camera layer (also in `came
 | `focus_flag` | text | `"Auto"` or `"Manual"`: the flag of the UVC control Focus that the layer read back (`null`) |
 | `focus_stream` | true or false | `true`: `focus_flag` is the stream flag of the camera model (stream mode); `false`: the trigger flag (`null`) |
 
-The ranges of the controls (`ranges`, which the settings window shows) are not stored.
+The ranges of the controls (`ranges`, which the page `Settings` shows) are not stored.
 
 ### 5.5 Radar data
 
@@ -890,7 +890,7 @@ The app can open a session again, for example after a restart of the app. It the
 | `computer` | text | The computer name |
 | `app` | object | `version`, `commit`, as in `shot.json` (section 5.1) |
 | `controller` | object | The first `hello` record of the session, without change. The `controller` events give the `hello` records after a restart. |
-| `cameras` | object | `a` and `b`: the identification (`name`, `path`, `serial`). Optional: `settings`, the camera settings (as `settings.cameras` in `shot.json`). The app writes them at the first connection of the camera, and again after the first frame. When the user changes a camera control in the settings window (or the core adjusts a short or automatic camera exposure for the flash sequence), the app writes them again with the new values (each change is also a `settings` event). For a camera that is not connected, the app writes the requested values, and the settings of the camera after its next connection. After a change of the rotation during the session (section 6.2), the app writes them again: they are the values of now, not the values of all the records. The settings of each shot are in `shot.json`. |
+| `cameras` | object | `a` and `b`: the identification (`name`, `path`, `serial`). Optional: `settings`, the camera settings (as `settings.cameras` in `shot.json`). The app writes them at the first connection of the camera, and again after the first frame. When the user changes a camera control on the page `Settings` (or the core adjusts a short or automatic camera exposure for the flash sequence), the app writes them again with the new values (each change is also a `settings` event). For a camera that is not connected, the app writes the requested values, and the settings of the camera after its next connection. After a change of the rotation during the session (section 6.2), the app writes them again: they are the values of now, not the values of all the records. The settings of each shot are in `shot.json`. |
 | `players` | list | The player names of the session |
 | `notes` | object | `location`, `light`, `setup`, `text`: text from the user. Optional: `ball`, the ball type at the start of the session (a value of `ball` of `labels.json`, section 5.2). |
 | `counts` | object | `shots`, `missed`, `pass`, `fail`, `false_trigger`, `bad_capture`, `restarts`. The app updates them at the end of the session. They are a copy for a quick view. The records are the correct data: a label change after the session does not change the counts. |

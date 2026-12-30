@@ -247,7 +247,7 @@ def test_the_reasons_of_not_ready(changes: dict, action: str) -> None:
         ("The controller is not connected.", "Examine the USB cable"),
         (
             "The controller has protocol version 1. Load firmware 0.4.0 or later.",
-            "Use the tab Firmware",
+            "Use the page Settings",
         ),
         ("The setup preview is open.", "Close the setup preview."),
         ("The free disk space is less than 2 GB.", "Make free space on the disk."),

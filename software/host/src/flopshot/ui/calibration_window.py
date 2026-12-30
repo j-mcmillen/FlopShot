@@ -10,7 +10,7 @@ calibration store as the active camera calibration.
 
 The rotation of each camera (0 or 180) is an input of the tab (review I6 of pull request #201).
 It starts from ``capture.json`` of the folder, else from the rotation that the app stored for
-the cameras (settings window, key ``cameras/<camera>/rotation`` of the preference store of the
+the cameras (page Settings, key ``cameras/<camera>/rotation`` of the preference store of the
 main window). The user must confirm values
 that do not come from ``capture.json``. Only one camera calculation runs at a time in the app:
 a window that is closed during a calculation is shown again by ``open_calibration``, and a
