@@ -47,13 +47,18 @@ class DetectContext:
     #: ``None`` (a caller that is not the pipeline): the nominal lens. An addition of task
     #: V4-T1 to the table of section 7.1.
     camera_model: CameraModel | None = None
+    #: Only for a frame of a stream window (free-running cameras, one short flash for each image of
+    #: a moving ball): the number of all its flashes (ball flashes and club flashes), 1 or more. The
+    #: first detector then also looks for dim ball images (section 7.3 step 14, issue #562). 0: a
+    #: different frame, without this step.
+    stream_flashes: int = 0
 
     def __post_init__(self) -> None:
         lo, hi = self.ball_r_min_px, self.ball_r_max_px
         if not (math.isfinite(lo) and math.isfinite(hi) and 0.0 < lo <= hi):
             raise ValueError("the ball radius range must be 0 < ball_r_min_px <= ball_r_max_px")
-        if self.flash_count < 0:
-            raise ValueError("flash_count must be 0 or more")
+        if self.flash_count < 0 or self.stream_flashes < 0:
+            raise ValueError("flash_count and stream_flashes must be 0 or more")
 
 
 @runtime_checkable

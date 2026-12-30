@@ -134,7 +134,7 @@ from flopshot.analysis.types import (
     RadarValues,
     SpinResult,
 )
-from flopshot.storage.model import Labels, ShotRecord
+from flopshot.storage.model import FrameRecord, Labels, ShotRecord
 from flopshot.storage.reader import SessionData
 from flopshot.storage.tee_zones import zones_for_record
 
@@ -178,7 +178,13 @@ log = logging.getLogger(__name__)
 #: 0.16.0: the flash times of a stream window without shutter edges, from the flash times of the
 #: controller and the levels of the frames (issue #533, ``flopshot.analysis.streamflash``). The
 #: other records give the results of 0.15.0.
-ANALYSIS_VERSION = "0.16.0"
+#: 0.17.0: detector 1.12.0, the dim ball images of a stream window (issue #562). A record with one
+#: frame for each camera trigger gives the results of 0.16.0.
+#: 0.18.0 (issue #562, review of pull request #570): detector 1.13.0; for a stream window, the light
+#: of the club flashes on the ball at rest, a launch shortly before the last frame of the ball at
+#: rest, and the flag ``path_misses_rest``. A record with one frame for each camera trigger gives
+#: the same values.
+ANALYSIS_VERSION = "0.18.0"
 
 #: The most worker threads for parallel frame detection (issue #253; owner limit <= 4).
 _DETECT_WORKERS_MAX = 4
@@ -331,6 +337,11 @@ def _frames(record: ShotRecord) -> list[tuple[Camera, Any]]:
     return out
 
 
+def _stream_flashes(frame: FrameRecord) -> int:
+    """The number of all the flashes of a frame of a stream window; 1 if they are not known."""
+    return max(1, len(frame.ball_flashes or ()) + len(frame.club_flashes or ()))
+
+
 def detect_frames(
     inp: AnalysisInput,
     detector: Detector,
@@ -350,6 +361,8 @@ def detect_frames(
     sizes: dict[Camera, tuple[int, int]] = {}
     notes: dict[Camera, str] = {}
     zones = _zones(inp)
+    # Only the frames of a stream window get the search for dim ball images (issue #562).
+    stream = {cam: is_stream(inp.record, cam) for cam in CAMERAS}
     work: list[tuple[int, np.ndarray, DetectContext]] = []
     for idx, (cam, fr) in enumerate(raw_frames):
         image = None if getattr(fr, "status", None) != "ok" else frame_image(fr, inp.record_dir)
@@ -373,6 +386,7 @@ def detect_frames(
             ball_r_max_px=hi,
             tee_zone=zones.get(cam),
             camera_model=model,
+            stream_flashes=_stream_flashes(fr) if stream[cam] else 0,
         )
         work.append((idx, image, ctx))
         if images is not None:
@@ -465,6 +479,21 @@ def _flash_frames(
         if lists is not None:
             out[cam] = {n: flashes for n, flashes in lists.items() if (cam, n) in usable}
     return out
+
+
+def _club_flash_us(record: ShotRecord) -> dict[Camera, dict[int, tuple[float, ...]]]:
+    """The times (the middle, controller us, as ``Flash.t_us``) of the club flashes of each frame of
+    a stream window: they light the ball at rest too (issue #562)."""
+    half = flash_width_us(record) / 2.0
+    return {
+        cam: {
+            f.frame: tuple(c.start_us + half for c in f.club_flashes)
+            for f in record.cameras[cam].frames
+            if f.club_flashes
+        }
+        for cam in CAMERAS
+        if is_stream(record, cam)
+    }
 
 
 def _not_exposed(
@@ -889,6 +918,7 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         radar_ball_speed_sigma_mps=radar_sigma,
         session_calibration=session_cal,
         flash_frames=flash_frames,
+        club_flash_us=None if record is None else _club_flash_us(record),
     )
     association = _with_club_images(association, joined, flashes, settings, flash_frames)
     association = replace(
@@ -919,6 +949,9 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         rest_count_is_lower_limit=_rest_count_is_lower_limit(association, settings),
         rest_count_range=association.flashes_at_rest_range,
         rest_count_independent=association.flashes_at_rest_independent,
+        association=association,
+        flash_frames=flash_frames,
+        stream=record is not None and is_stream(record),
     )
     angles = reference(ball_fit, session_cal, settings, nominal=nominal)
     # Issue #231 (section 8.8): the rival assignments of the flash numbers, fitted as the
@@ -1003,7 +1036,7 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         rival_check=rivals,
         spin=spin,
     )
-    q = with_flags(q, flags, examined_flags(association))
+    q = with_flags(q, flags, examined_flags(association, ball_fit))
     club_result = club_differences(club_result, q, ball_fit, radar)
 
     cameras_used: tuple[Camera, ...] = ()
