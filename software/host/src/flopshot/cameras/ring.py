@@ -20,6 +20,7 @@ from __future__ import annotations
 import threading
 from collections import deque
 from dataclasses import dataclass
+from itertools import pairwise
 
 from flopshot.cameras.interface import Frame
 
@@ -61,6 +62,9 @@ class FrameRing:
         self.limits = limits or RingLimits()
         self._entries: deque[_Entry] = deque()
         self._bytes = 0
+        # The end times are in sequence (a removed entry does not change that). Not so for a short
+        # time after a change from the trigger mode (5 s) to the stream mode (4 s).
+        self._in_sequence = True
         self._lock = threading.Lock()
         self.dropped = 0  # stream-mode frames that left the ring
         self.expired = 0  # trigger-mode frames that left the ring without a take
@@ -73,6 +77,8 @@ class FrameRing:
         entry = _Entry(frame, frame.t_ns + round(keep_s * 1e9), trigger_mode)
         out: list[Frame] = []
         with self._lock:
+            if self._entries and entry.until_ns < self._entries[-1].until_ns:
+                self._in_sequence = False
             self._entries.append(entry)
             self._bytes += frame.nbytes
             # Keep the newest frame also if it alone is larger than the limit.
@@ -84,7 +90,9 @@ class FrameRing:
         """Remove the frames whose time is over. Returns the trigger-mode frames among them."""
         out: list[Frame] = []
         with self._lock:
-            if not any(e.until_ns < now_ns for e in self._entries):
+            if self._in_sequence:  # only the oldest entries can be over (issue #604)
+                while self._entries and self._entries[0].until_ns < now_ns:
+                    self._leave(self._entries.popleft(), out)
                 return out
             keep: deque[_Entry] = deque()
             for entry in self._entries:
@@ -93,6 +101,7 @@ class FrameRing:
                 else:
                     keep.append(entry)
             self._entries = keep
+            self._in_sequence = all(a.until_ns <= b.until_ns for a, b in pairwise(keep))
         return out
 
     def stop_reports(self, since_ns: int) -> int:

@@ -308,3 +308,12 @@ def test_a_sequence_of_frames_gives_the_same_states(monkeypatch: pytest.MonkeyPa
     assert {view.state for view, _, _ in fast} == {"dark", "no_ball", "several", "moving", "still"}
     assert {status.state for _, status, _ in fast} >= {"dark", "no_ball", "moving", "placed"}
     assert {view.flash_seen for view, _, _ in fast} == {True, False, None}
+
+
+@pytest.mark.parametrize("levels", [(10, 60), (60, 10)])
+def test_the_room_light_change_uses_the_two_directions(levels: tuple[int, int]) -> None:
+    """Room light that goes on or off between two unlit frames: the change is the same."""
+    tee = TeeWatcher(TeeWatchConfig(zones={"a": TeeZone(70.0, 60.0, 22.0)}, ball_r_max_px=20.0))
+    for i, level in enumerate(levels):
+        tee.feed("a", 1.0 + 0.05 * i, np.full((130, 140), level, np.uint8), False)
+    assert [change for _, change in tee._cams["a"].ambient] == [50.0]
