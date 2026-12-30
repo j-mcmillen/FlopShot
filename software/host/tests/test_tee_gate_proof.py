@@ -485,14 +485,16 @@ def test_a_late_tick_of_before_the_ack_does_not_close_the_gate(
 
 def test_a_tick_of_after_the_ack_that_comes_before_its_result(tmp_path: Path) -> None:
     """The job result with the ok ack is late: the gate closed again (its records were lost), and
-    the first tick came to the core before the result. The next tick closes the gate."""
+    the first tick came to the core before the result. The next tick closes the gate, also when
+    the link client received it before the core got the result."""
     t, done = _held_ack(tmp_path)
     t.tick(_now_s(t) + 1.0)
     _tick_record(t)
+    received_ns = t.rig.clock.now_ns()
+    t.tick(_now_s(t) + 1.0)
     t.core.handle(done)
     assert t.core.tee.gate == "open" and t.core.tee._gate_ok
-    t.tick(_now_s(t) + 1.0)
-    _tick_record(t)
+    _late_tick(t, received_ns)
     ev = t.tee_events()[-1]
     assert ev.gate == "closed" and ev.gate_known
 
