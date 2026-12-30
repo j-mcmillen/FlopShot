@@ -134,8 +134,9 @@ class FaultCleared:
 
 #: The cause of a ``TeeWatchProblem``: "flash_not_seen" (no strobe light in the watch frames),
 #: "no_frames" (the controller makes watch frames, but a camera gives none), "too_slow" (the
-#: detector is too slow to look at the watch frames).
-TeeProblemKind = Literal["flash_not_seen", "no_frames", "too_slow"]
+#: detector is too slow to look at the watch frames), "start_lost" (the controller makes watch
+#: frames, but the app did not get their start record: it cannot use them, issue #594).
+TeeProblemKind = Literal["flash_not_seen", "no_frames", "too_slow", "start_lost"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,6 +150,7 @@ class TeeWatchProblem:
     has an effect (see ``TeeEvent``). A bench arm also arms, but it does not end them.
     ``text``: the cause and what to do, for the user (also an error ``Message``).
     ``camera``: the camera that gives no frames ("no_frames"), else None: no one camera.
+    "start_lost" comes once for each time that the state goes on after a ``Ready``.
     """
 
     t_ns: int

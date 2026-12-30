@@ -256,9 +256,8 @@ def test_a_lost_start_record_tells_the_user_what_to_do(tmp_path: Path) -> None:
     assert t.tee_events()[-1].reason == ""  # not longer than a late start record
     _ticks(t, 1.0)
     _assert_text(t)
-    _ticks(t, 10.0)
     _ready(t)  # R alone does not help
-    _ticks(t, 2.0)
+    _ticks(t, 0.5)
     _assert_text(t)
     assert all(e.gate == "closed" for e in t.tee_events()[n:])
     # A start record: the text goes away, and the status operates again.
@@ -333,9 +332,11 @@ def _commands(tmp_path: Path, lost: bool, r_too: bool) -> tuple[list[str], list[
     return t.sent()[n:], t.rig.of(out.TeeWatchProblem)
 
 
-def test_the_lost_start_record_changes_no_command(
+def test_the_text_of_a_lost_start_record_changes_no_command(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Without the ``stop`` of the app after more time (tests/test_tee_start_lost_stop.py)."""
+    monkeypatch.setattr(tee_mod, "START_LOST_STOP_S", 1e6)
     normal = _commands(tmp_path / "start", lost=False, r_too=False)
     assert _commands(tmp_path / "lost", lost=True, r_too=False) == normal == (["stop"], [])
     # With R in this state: the same commands as without the text.
@@ -459,7 +460,7 @@ def test_a_tick_closes_the_gate_when_the_two_records_are_lost_without_a_link_los
 @pytest.mark.parametrize("lost", ["", "state", "start"])
 def test_one_lost_record_of_the_closing(tmp_path: Path, lost: str) -> None:
     """With the start record, the status operates again, and the app opens the gate again for the
-    ball that is still. Without it, the user must push Stop, then R."""
+    ball that is still. Without it, the app sends ``stop`` after 3 s (issue #594)."""
     t = _opened(tmp_path)
     _hold_over(t)
     n = len(t.sent())
@@ -471,9 +472,11 @@ def test_one_lost_record_of_the_closing(tmp_path: Path, lost: str) -> None:
     ev = t.tee_events()[-1]
     assert ev.gate == "closed" and ev.gate_known and ev.watch
     if lost == "start":
-        _ticks(t, 3.0)
+        _ticks(t, 2.5)
         _assert_text(t)
         assert t.sent()[n:] == []
+        _ticks(t, 0.6)
+        assert t.sent()[n:] == ["stop"]
         return
     t.watch_frames(2.0)
     assert t.sent()[n:] == ["ball present"]

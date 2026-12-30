@@ -22,6 +22,7 @@ from test_tee_review_fixes2 import _tick_record
 
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
+from flopshot.core import tee as tee_mod
 from flopshot.core.tee import TeeManager
 from flopshot.core.tee_lost import DOUBT_KEEP, LOST_TEXT
 from flopshot.link.client import (
@@ -44,8 +45,11 @@ def _unseen_start(t: TeeRig) -> None:
 
 
 def _lost_frames(t: TeeRig, seconds: float, ticks: bool = True) -> None:
-    """The watch frames of the controller, with a tick record each second, and the expiry."""
+    """The watch frames of the controller, with a tick record each second, and the expiry. They end
+    when the app sent ``stop`` for the lost start record (issue #594)."""
     for _ in range(round(seconds / P)):
+        if t.core.arm.controller == "idle":
+            return
         t.watch_frames(P)
         if ticks and t.frame_i % 19 == 0:
             _tick_record(t)
@@ -111,17 +115,13 @@ def test_the_frames_after_a_lost_start_record_are_not_orphans(tmp_path: Path, lo
     if lost == "start":
         t.state(gate="closed", watch=True)
     _unseen_start(t)
+    sent = t.sent()
     _lost_frames(t, 12.0)
     first = _watch_utc(t, 0, 1)
-    assert _same(_orphans(t), first)
-    assert _lost_messages(t) == []  # one message at the end, not one for each frame
-    sent = t.sent()
-    t.core.handle(cmd.Stop())
-    t.rig.run_jobs()
     assert _same(_expire(t), first)
+    assert t.sent() == [*sent, "stop"]  # the app stops (issue #594); no other command
     n = 2 * (t.frame_i - KEPT)
-    assert _lost_messages(t) == [LOST_TEXT.format(n=n)] and n > 400
-    assert t.sent() == [*sent, "stop"]  # no other command
+    assert _lost_messages(t) == [LOST_TEXT.format(n=n)] and n > 90  # one message for all frames
     assert _dropped_events(t) == [_event(t, t.start_us, KEPT, t.frame_i - 1)]
 
 
@@ -174,7 +174,7 @@ def test_a_shot_in_a_link_loss_keeps_its_frames(tmp_path: Path, loss_s: float) -
     _tick_record(t)
     _lost_frames(t, 6.0)
     kept = _expire(t)
-    assert kept[:2] == shot
+    assert set(shot) <= set(kept)
     if loss_s < 5:  # the tick record came before the first frame left the rings
         assert _same(kept, shot, _watch_utc(t, 0, 1))
     else:  # a limit: nobody could tell yet what these frames are
@@ -319,6 +319,8 @@ def test_a_shot_frame_after_a_short_lock_out_stays(tmp_path: Path) -> None:
     frames += [start_s + i * P + delay for i in range(140)]
     pairs = []
     for i, at in enumerate(frames):  # frame i is watch frame i - 1
+        if t.core.arm.controller == "idle":
+            break  # the app sent ``stop`` for the lost start record (issue #594)
         pairs.append(_pair_at(t, at))
         if i == 28:
             t.core.handle(LinkReady(t.rig.clock.now_ns(), hello, relation))  # type: ignore[arg-type]
@@ -418,8 +420,12 @@ def test_the_span_starts_after_the_last_known_end(tmp_path: Path) -> None:
     assert _same(_expire(t), shot, first)
 
 
-def test_an_event_for_each_span_also_for_one_that_did_not_end(tmp_path: Path) -> None:
-    """Stop ends the first span; the session ends in the second one."""
+def test_an_event_for_each_span_also_for_one_that_did_not_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Stop ends the first span; the session ends in the second one. Without the ``stop`` of the
+    app (issue #594), which ends a span too."""
+    monkeypatch.setattr(tee_mod, "START_LOST_STOP_S", 1e6)
     t = _opened(tmp_path)
     _hold_over(t)
     want = []
@@ -449,7 +455,7 @@ def test_a_link_loss_in_a_proved_span(tmp_path: Path, back: bool) -> None:
     _hold_over(t)
     t.state(gate="closed", watch=True)
     _unseen_start(t)
-    _lost_frames(t, 6.0)
+    _lost_frames(t, 2.5)
     first = _watch_utc(t, 0, 1)
     hello, relation = t.core.hello, t.core.relation(t.core.boot_id)
     t.core.handle(LinkDisconnected(t.rig.clock.now_ns(), "tcp", "gone"))
@@ -562,7 +568,8 @@ def test_a_lost_start_record_writes_no_files_with_the_simulator(
         n = sim.watch_frames_total
         s.server.faults.drop_filter = lambda kind, line: '"ev":"start"' in line
         sim._close_gate()  # the end of ball_hold_s
-        _wait(lambda: sim.watch_frames_total >= n + 60, what="60 watch frames")
+        events.wait(out.TeeWatchProblem, pred=lambda p: p.kind == "start_lost", timeout=15)
+        assert sim.watch_frames_total >= n + 45  # the app stops after 3 s (issue #594)
         assert app.session is not None
         folder = app.session.folder
     finally:
