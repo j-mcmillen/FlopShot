@@ -36,7 +36,8 @@ def frame(i: int, albedo: float | None) -> np.ndarray:
 
 
 def preview_views(albedo: float | None) -> list:
-    pd = tee_zone.PreviewDetector(TeeWatcher())
+    # A fixed clock: on a slow computer the preview feeds less often, and a view is then None.
+    pd = tee_zone.PreviewDetector(TeeWatcher(), timer=lambda: 0.0)
     base = config()
     pd.configure(base, base.zones)
     views = []

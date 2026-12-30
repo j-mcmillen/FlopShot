@@ -132,6 +132,7 @@ class TabBar(QFrame):
         self.mark_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.mark_button.clicked.connect(lambda: self.page_requested.emit(int(Page.SETUP)))
         self.mark_button.hide()
+        self._mark: tuple[str, str, str] | None = None  # what the mark shows
         #: The mark of the page Settings: the number of the changes that are not applied.
         self.changes_button = ElidedButton("", min_text="")
         self.changes_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -175,6 +176,9 @@ class TabBar(QFrame):
     def show_mark(self, text: str, colour: str, tooltip: str) -> None:
         """The mark of the page Setup. Its text tells the state: the colour does not do it
         alone."""
+        if (text, colour, tooltip) == self._mark:
+            return  # each event of the core comes here: no new layout with no change
+        self._mark = (text, colour, tooltip)
         self.mark_button.min_text = text
         self.mark_button.setText(text)
         self.mark_button.setToolTip(tooltip)

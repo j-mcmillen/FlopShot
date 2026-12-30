@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QPoint, QSize, Qt
 from PySide6.QtGui import QFont, QFontMetrics, QKeyEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QPushButton, QWidget
@@ -35,7 +35,7 @@ from flopshot.ui.keys import Action
 from flopshot.ui.main_window import MainWindow
 from flopshot.ui.page_frame import Page
 from flopshot.ui.setup_steps import StepKey
-from flopshot.ui.status import LINK_LOST_DETAIL, arm_text_samples, set_badge
+from flopshot.ui.status import LINK_LOST_DETAIL, ArmBadge, arm_text_samples, arm_view, set_badge
 from flopshot.ui.top_bar import (
     ACTION_BUTTONS,
     LOST_TEXTS,
@@ -820,3 +820,86 @@ if __name__ == "__main__":  # the child process of run_without_fonts
     checks = {"buttons": check_each_button_state, "line": check_the_line_at_the_minimum_size}
     with UiRig(Path(sys.argv[1])) as child_rig:
         checks[sys.argv[2]](child_rig)
+
+
+# ---------------------------------------------------------------- no work with no change (#604)
+
+
+def test_a_tick_with_no_change_makes_no_layout(rig: UiRig, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+    real = ArmBadge.minimumSizeHint
+
+    def counting(self: ArmBadge) -> QSize:
+        calls.append(self.text())
+        return real(self)
+
+    monkeypatch.setattr(ArmBadge, "minimumSizeHint", counting)
+    rig.window.countdown.stop()  # the test makes the ticks
+    rig.start()
+    for state in (idle(rig.clock.value), armed(rig.clock.value)):
+        rig.emit(LINK, CAL, state)
+        rig.window.tick()
+        process_events()
+        calls.clear()
+        for _ in range(8):
+            rig.window.tick()
+            rig.emit(fake.tee_event())  # the mark of the page Setup is calculated again
+        assert calls == []
+    # A second later the text is different: the badge shows it at once, and the layout is new.
+    label = rig.window.top_bar.arm_label
+    assert label.text() == "ARMED 100 s"
+    rig.clock.value += S
+    rig.window.tick()
+    assert label.text() == "ARMED 99 s"
+    process_events()
+    assert calls
+
+
+def test_the_arm_badge_follows_each_change_at_once(rig: UiRig) -> None:
+    rig.window.countdown.stop()
+    rig.start()
+    label = rig.window.top_bar.arm_label
+    now = rig.clock.value
+    unconfirmed = armed(now, unconfirmed=True, armed=False)
+    fault = armed(now, state="fault", text="stop failed")
+    shown = []
+    for link, arm in (
+        (LINK, idle(now)),
+        (LINK, armed(now)),
+        (LOST, armed(now)),
+        (LINK, armed(now)),
+        (LINK, armed(now, text="another text")),
+        (LINK, unconfirmed),
+        (LINK, fault),
+        (LINK, idle(now)),
+    ):
+        rig.emit(link, arm)
+        view = arm_view(arm, now, link.connected, wall_now_s=rig.window.top_bar.wall_clock())
+        if arm is not unconfirmed:  # its text has the time of day
+            assert label.text() == view.text
+        assert label.styleSheet() == style.badge_css(view.colour)
+        assert label.toolTip() == view.detail
+        shown.append((label.text(), label.styleSheet(), label.toolTip()))
+        pixel = label.grab().toImage().pixelColor(label.width() // 2, 1)
+        assert pixel.name() == view.colour
+    assert shown[0] == shown[-1] and shown[1] == shown[3] and len(set(shown)) == 6
+
+
+def test_the_mark_of_the_setup_tab_follows_each_part_of_a_change(rig: UiRig) -> None:
+    bar = rig.window.tab_bar
+    button = bar.mark_button
+    bar.show_mark("2 to do", style.WARNING, "one")
+    first = button.styleSheet()
+    assert button.text() == "2 to do" and button.toolTip() == "one"
+    bar.show_mark("2 to do", style.WARNING, "two")
+    assert button.toolTip() == "two" and button.styleSheet() == first
+    bar.show_mark("2 to do", style.FAIL, "two")
+    assert style.FAIL in button.styleSheet()
+    bar.show_mark("1 problem", style.FAIL, "two")
+    assert button.text() == "1 problem" and button.accessibleName() == "Setup: 1 problem"
+    process_events()
+    assert button.isVisible()
+    bar.show_mark("", style.FAIL, "")
+    assert button.isHidden()
+    bar.show_mark("1 problem", style.FAIL, "two")
+    assert not button.isHidden()

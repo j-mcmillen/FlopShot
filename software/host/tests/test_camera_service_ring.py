@@ -110,6 +110,29 @@ def test_mixed_modes_keep_their_own_time() -> None:
     assert [f.sequence for f in ring.expire(5001 * MS)] == [0]
 
 
+def test_frames_expire_at_their_own_time_after_changes_of_the_mode() -> None:
+    """The end times are not in sequence after a change to the stream mode (issue #604)."""
+    limits = RingLimits(trigger_keep_s=5.0, stream_keep_s=4.0)
+    ring = FrameRing(limits)
+    waiting: dict[int, tuple[int, bool]] = {}  # sequence number: end time, trigger mode
+    dropped = 0
+    for i in range(400):
+        t = i * 50 * MS
+        trigger = i // 70 % 2 == 0  # a change of the mode each 3.5 s
+        ring.push(frame(i, t), trigger_mode=trigger)
+        waiting[i] = (t + (5000 if trigger else 4000) * MS, trigger)
+        if i % 9 == 5 and ring.take(i - 20) is not None:
+            del waiting[i - 20]
+        over = [n for n, (until, _) in waiting.items() if until < t]
+        reported = [n for n in over if waiting[n][1]]
+        assert [f.sequence for f in ring.expire(t)] == reported
+        dropped += len(over) - len(reported)
+        for n in over:
+            del waiting[n]
+        assert [f.sequence for f in ring.between(0, 2**62)] == list(waiting)
+        assert ring.nbytes == len(waiting) * W * H and ring.dropped == dropped
+
+
 def test_memory_limit_pushes_out_the_oldest_frames() -> None:
     ring = FrameRing(RingLimits(max_bytes=3 * W * H))
     out = []

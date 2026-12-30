@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
+import cv2
+from integration_rig import SimSetup, start_app
+
 from flopshot.core import startup
 
 
@@ -35,3 +40,19 @@ def test_runner_sets_the_opencv_environment_before_cv2_loads() -> None:
     )
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_each_session_start_gives_opencv_one_thread(tmp_path: Path, sim_setup: SimSetup) -> None:
+    """Issue #604: its threads used processor time beside the tee watcher. Also after the warm-up of
+    an earlier session."""
+    startup.warm_up_opencv()
+    before = cv2.getNumThreads()
+    cv2.setNumThreads(3)
+    try:
+        app, _events = start_app(tmp_path, sim_setup)
+        try:
+            assert cv2.getNumThreads() == 1
+        finally:
+            app.end()
+    finally:
+        cv2.setNumThreads(before)
