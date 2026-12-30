@@ -112,7 +112,9 @@ processes, a pause between two shots, the threads of the app, one BLAS thread, o
 pool of the spin step). Each variant of each round is a new Python
 process, thus no variant gets the caches or the threads of another one. The offline variants
 use the records that the first live run of the session wrote, and the same functions of
-``LiveAnalysis``; they write no file into the session. The report (``live-compare.md`` and
+``LiveAnalysis``; they write no file into the session. Each of these processes, also one without an
+app, first does the start step of the app that gives OpenCV one thread
+(``flopshot.core.startup.warm_up_opencv``, issue #604). The report (``live-compare.md`` and
 ``live-compare.json``) has the time of the calculation, the times of its parts
 (``CalcTimer``), the processor time of the threads of the app and the number of BLAS threads. In
 a variant with the worker processes, ``CalcTimer`` runs in the main worker (``WorkerTimer``), and
@@ -2155,8 +2157,11 @@ def compare_job(job: Mapping[str, Any], say: Say) -> dict[str, Any]:
     ``every_s``."""
     variant = VARIANTS[job["variant"]]
     app: dict[str, Any] = {}
-    import numpy  # noqa: F401  (the BLAS library must be loaded before its limit)
+    from flopshot.core.startup import warm_up_opencv
 
+    # The start of an app does this. Here for all the variants, also those without an app: one
+    # OpenCV thread (issue #604). It also loads NumPy: BLAS must be loaded before its limit.
+    warm_up_opencv()
     from flopshot.analysis.spin import warm_up
     from flopshot.blasthreads import limit_blas_threads
     from flopshot.storage.names import SHOT, record_path
@@ -2437,14 +2442,15 @@ def compare_markdown(report: Mapping[str, Any]) -> str:
         f"{b['internal_api']} {b['version']} ({b['threading_layer']})"
         for b in report["libraries"].get("blas", [])
     )
+    opencv = sorted({j["threads"]["opencv"] for j in report["jobs"]})
     out = [
         "# Live against offline: the calculation of a shot (issue #325)",
         "",
         f"- Result: {compare_result(report)}.",
         f"- Computer: {comp['processor']}, {comp['cores']} cores, {comp['system']}, "
         f"Python {comp['python']}.",
-        f"- BLAS library: {blas or 'not known'}. OpenCV threads: "
-        f"{report['libraries'].get('opencv', '-')}.",
+        f"- BLAS library: {blas or 'not known'}. OpenCV threads in the processes of the "
+        f"calculation, all variants: {' or '.join(map(str, opencv)) or '-'}.",
         f"- Commit: {report['commit'] or 'not known'}. App {report['app_version']}.",
         f"- {report['rounds']} rounds; live a shot each {report['every_s']:g} s. Nothing was "
         "sent to OpenGolfSim.",
@@ -2532,8 +2538,11 @@ READING = (
     "the work of the shot itself (the frames, the write and the read of the record) directly "
     "before the calculation.",
     "`live-app-process` minus `live` is the gain of the worker processes (issue #571). `offline` "
-    "calculates in one process with threads, as `live-app-process`: `live` can be faster than "
-    "`offline`.",
+    "calculates in one process with the threads of BLAS, of the detector and of the spin step, as "
+    "`live-app-process`: `live` can be faster than `offline`.",
+    "OpenCV has one thread in each variant, as in the app (issue #604): it is not a cause of a "
+    "difference. In a report from before that change it had more threads in the variants that "
+    "calculate outside the worker processes: do not compare their times with this report.",
     "`app-threads` minus `offline` is the effect of the threads of the app.",
     "`live-sim-loop` minus `live` is the effect of the fast loop of the simulated controller "
     "(only in this tool).",

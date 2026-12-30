@@ -74,6 +74,8 @@ Rules:
 - "Watch flash not seen" and "No watch frames" of the tee watcher are not a strobe fault. The app stops the strobe as before and shows an error message, but no fault window opens. Push R to arm again (#560).
 - `flopshot-benchmark-v4` and `flopshot-benchmark-v8` with more than one process use one thread for each process and a low priority: they need less processor time, and other programs come first. The results do not depend on `--jobs`; in a few shots the last digits are different from an earlier report (#582).
 - In stream mode, the search for dim ball images needs approximately one fifth of the processor time with the compiled kernels (synthetic frames), and a little less than before without them. The balls are the same: a centre changes by less than 0.001 px, with rare exceptions for a ball that is mostly hidden. In a checkout, build the library again one time after this change (#587).
+- The app uses less processor time during a session. The image library OpenCV uses one thread in the process of the app, and the window does not calculate its layout again when no text or colour changed. The calculation of the camera calibration takes a little longer: 3.4 s in place of 2.8 s for 20 poses in a test (#604).
+- The tee watcher uses less processor time, mostly when no ball is on the tee and when the zone is dark. The results do not change (#604).
 
 ### Fixed
 
