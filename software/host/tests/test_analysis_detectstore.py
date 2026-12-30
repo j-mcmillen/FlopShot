@@ -38,6 +38,7 @@ from flopshot.analysis.detect import ClassicDetector, DetectContext, Detector, c
 from flopshot.analysis.detectstore import StoredDetector
 from flopshot.analysis.types import BallObservation, Circle, ClubObservation, FrameDetections
 from flopshot.storage.reader import read_session, read_shot
+from flopshot.workerprocess import prepare_worker
 
 CONTEXT = DetectContext("a", 0, 3, 12.0, 24.0, Circle(80.0, 60.0, 30.0), CameraModel())
 
@@ -581,7 +582,11 @@ def _work(folder: str) -> tuple[int, int, str]:
 
 def test_more_than_one_process_and_thread_use_one_folder(tmp_path: Path) -> None:
     context = multiprocessing.get_context("spawn")  # as on Windows
-    with concurrent.futures.ProcessPoolExecutor(2, mp_context=context) as pool:
+    # The workers have the threads of a worker of ``flopshot-evaluate``, as this process
+    # (``blas_rig``): the number of threads is in the key.
+    with concurrent.futures.ProcessPoolExecutor(
+        2, mp_context=context, initializer=prepare_worker
+    ) as pool:
         answers = list(pool.map(_work, [str(tmp_path)] * 4))
     assert len({text for _, _, text in answers}) == 1
     assert sum(hits for hits, _, _ in answers) >= 6
