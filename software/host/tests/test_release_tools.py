@@ -11,11 +11,12 @@ import sys
 import time
 import zipfile
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
 from flopshot import __version__, native
+from flopshot.cameras import capture_lib
 
 TOOLS = Path(__file__).resolve().parents[1] / "tools"
 CHANGELOG = """# Changelog
@@ -181,6 +182,25 @@ def test_the_kernels_that_the_installed_app_uses() -> None:
     for text, expected in ((compiled, "numpy"), (numpy, "compiled"), ("Python", "numpy")):
         with pytest.raises(smoke.SmokeError):
             smoke.check_kernels(text, expected)
+
+
+def test_the_reader_that_the_installed_app_has() -> None:
+    assert capture_lib.FILE_NAME in smoke.LIBRARY_FILES
+    library = SimpleNamespace(flopshot_capture_sources=lambda *_: 0)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(capture_lib.sys, "platform", "win32")
+        patch.delenv(capture_lib.VARIABLE, raising=False)
+        # An installed app has no crate.
+        none = capture_lib.load(Path("no-library"), Path("no-crate")).text
+        patch.setattr(capture_lib, "_load_library", lambda path: library)
+        compiled = capture_lib.load(Path(__file__), Path("no-crate")).text
+    smoke.check_reader(f"Python\n{smoke.READER_LINE}{compiled}\n", "compiled")
+    smoke.check_reader(f"{smoke.READER_LINE}{none}", "none")
+    for text, expected in ((compiled, "none"), (none, "compiled")):
+        with pytest.raises(smoke.SmokeError):
+            smoke.check_reader(smoke.READER_LINE + text, expected)
+    with pytest.raises(smoke.SmokeError):
+        smoke.check_reader("Python", "none")
 
 
 #: Runs before the comparison of the kernels: an object in the place of the library. The kernel of

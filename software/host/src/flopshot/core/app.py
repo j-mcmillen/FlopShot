@@ -30,6 +30,7 @@ import sys
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -73,6 +74,8 @@ log = logging.getLogger(__name__)
 #: in full milliseconds, thus a value below 1 ms is a wait of 0. A thread that waits for the
 #: interpreter then does not sleep: it asks again and again, and gets the interpreter almost
 #: immediately. The cost is approximately one processor thread more while a thread computes.
+#: The Media Foundation reader (issue #603) has a queue of 0.5 s: it does not need this value. The
+#: value stays for both backends until a measurement with the real cameras shows that it is safe.
 STREAM_SWITCH_S = 0.0005
 
 
@@ -122,6 +125,9 @@ class CameraSetup:
     layer: CameraLayer
     mode: CameraMode = "trigger"
     controls: Mapping[str, float] = field(default_factory=dict)
+    #: A message for the user about the selection of the layer (cameras/backend.py). The same
+    #: text of two cameras is shown one time.
+    note: str = ""
 
 
 class CaptureApp:
@@ -264,6 +270,8 @@ class CaptureApp:
         core_box.append(core)
         for warning in session.warnings:  # for example a data root path that is too long
             core.warn("storage", warning)
+        for note in dict.fromkeys(s.note for s in self.camera_setups.values() if s.note):
+            core.warn("camera", note)
         self.writer.start()
         core.start()
         if any(s.mode == "stream" for s in self.camera_setups.values()):
@@ -391,6 +399,8 @@ class CaptureApp:
                 log.exception("start failed: %s also failed", what)
 
         try:
+            for service in self.services.values():
+                service.request_stop()
             self.wake_watch.stop()
             if self.link is not None:
                 attempt("the link stop", self.link.stop)
@@ -402,7 +412,7 @@ class CaptureApp:
             if core is not None:
                 if core.running:
                     core.put(cmd.EndSession())
-                    attempt("the core end", lambda: core.join(10.0))
+                    attempt("the core end", lambda: core.join(15.0))  # cameras: 8 s
                 else:  # the core thread never ran: end its job threads here
                     attempt("the core end", core.end_session)
             for service in self.services.values():
@@ -498,6 +508,13 @@ class CaptureApp:
         if self.core is not None:
             self.core.message("error", "app", text)
 
+    def _stop_camera(self, service: CameraService) -> None:
+        if not service.stop():
+            self._end_error(
+                f"camera {service.camera.upper()} did not stop in time: it is possibly not "
+                "released. If the next session cannot open it, start the app again."
+            )
+
     def _stop_rest(self) -> None:
         """The link, link.log and the camera services: stop each one, also after an error.
         Then release the request against the sleep of the computer: it is held during the last
@@ -514,7 +531,7 @@ class CaptureApp:
             if self.link_log is not None:
                 steps.append(("link.log", self.link_log.close))
             for service in self.services.values():
-                steps.append((f"camera {service.camera}", service.stop))
+                steps.append((f"camera {service.camera}", partial(self._stop_camera, service)))
             for what, fn in steps:
                 try:
                     fn()

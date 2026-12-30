@@ -26,6 +26,7 @@ from typing import Any
 import cv2
 import numpy as np
 
+from flopshot.cameras.jpeg import JpegImage
 from flopshot.storage import names
 from flopshot.storage.fileio import check_format, read_format_json
 from flopshot.storage.model import (
@@ -332,7 +333,8 @@ def read_record(record_dir: Path, load_images: bool = False) -> Record:
 
 
 def load_frame_image(record_dir: Path, frame: FrameRecord) -> ImagePayload | None:
-    """The image of one frame: a uint8 2-D array (PNG) or the JPEG bytes. None if no file."""
+    """The image of one frame: a uint8 2-D array (PNG) or the JPEG bytes with
+    the turn that ``cameras.jpeg.decode_grey`` does (``file_rotation``). None if no file."""
     if frame.file is None:
         return None
     problem = frame_file_problem(Path(record_dir), frame.file)
@@ -342,7 +344,7 @@ def load_frame_image(record_dir: Path, frame: FrameRecord) -> ImagePayload | Non
     path = Path(record_dir) / frame.file
     data = path.read_bytes()  # bytes + imdecode: cv2.imread fails on non-ASCII Windows paths
     if frame.encoding == names.JPEG or path.suffix.lower() == ".jpg":
-        return data
+        return JpegImage(data, frame.file_rotation)
     try:
         image = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_UNCHANGED)
     except cv2.error as exc:  # an empty file: OpenCV refuses the empty buffer
@@ -351,7 +353,7 @@ def load_frame_image(record_dir: Path, frame: FrameRecord) -> ImagePayload | Non
         raise FormatError(f"{path}: cannot decode the PNG image")
     if image.ndim != 2 or image.dtype != np.uint8:
         raise FormatError(f"{path}: not an 8-bit grey image ({image.dtype}, {image.shape})")
-    return image
+    return cv2.flip(image, -1) if frame.file_rotation == 180 else image
 
 
 def load_images_of(record: ShotRecord, record_dir: Path) -> None:

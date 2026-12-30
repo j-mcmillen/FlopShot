@@ -60,6 +60,7 @@ from flopshot.calibration.guidance import (
 from flopshot.calibration.result import CAMERAS, Optics, rotation_from_json
 from flopshot.calibration.solve import DEFAULT_SETTINGS, CalibrationSettings, Picture
 from flopshot.cameras.identity import CameraIdentity
+from flopshot.cameras.jpeg import decode_grey
 
 CAPTURE_FILE = "capture.json"
 CAPTURE_FORMAT = "flopshot-calibration-pictures"
@@ -89,8 +90,7 @@ def frame_image(frame: Any) -> np.ndarray:
     """The 8-bit grey image of a camera frame (``Frame`` or ``RawFrame``)."""
     if frame.encoding == "png-gray8":
         return np.asarray(frame.payload)
-    data = np.frombuffer(frame.payload, dtype=np.uint8)
-    grey = cv2.imdecode(data, cv2.IMREAD_GRAYSCALE)
+    grey = decode_grey(frame.payload)
     if grey is None:
         raise ValueError("the JPEG frame cannot be decoded")
     return grey

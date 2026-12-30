@@ -13,6 +13,7 @@ import re
 import cv2
 import numpy as np
 
+from flopshot.cameras.jpeg import decode_grey, rotation_of
 from flopshot.storage import names
 
 PNG_COMPRESSION = 1
@@ -39,6 +40,20 @@ def encode_png_gray8(image: np.ndarray, compression: int = PNG_COMPRESSION) -> b
     return data.tobytes()
 
 
+def upright_file(image: object, compression: int = PNG_COMPRESSION) -> bytes:
+    """The data of an image file that is right without a JSON file next to it: JPEG or PNG bytes
+    without change, or a grey PNG if the picture must be turned first.
+
+    ``ValueError`` if such a picture cannot be decoded.
+    """
+    if rotation_of(image) == 0:
+        return bytes(image)  # type: ignore[call-overload]
+    grey = decode_grey(image)  # type: ignore[arg-type]
+    if grey is None:
+        raise ValueError("the JPEG data cannot be decoded, thus the picture cannot be turned")
+    return encode_png_gray8(grey, compression)
+
+
 def encode_image(
     image: object,
     encoding: str | None,
@@ -62,7 +77,7 @@ def encode_image(
                 f"written as it is, the record says {w}x{h}"
             )
         return encode_png_gray8(image, compression), size, soft
-    if encoding == names.JPEG:
+    if encoding == names.JPEG:  # the turn of a ``JpegImage`` is ``file_rotation`` of the record
         if not isinstance(image, bytes | bytearray | memoryview):
             raise ValueError("jpeg needs the JPEG bytes")
         data = bytes(image)

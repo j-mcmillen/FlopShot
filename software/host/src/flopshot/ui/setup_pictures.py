@@ -44,6 +44,7 @@ from PySide6.QtCore import QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QImage, QPainter, QPaintEvent
 from PySide6.QtWidgets import QGridLayout, QSizePolicy, QVBoxLayout, QWidget
 
+from flopshot.cameras.jpeg import Reduce
 from flopshot.teewatch.types import TeeView, TeeZone
 from flopshot.ui import style
 from flopshot.ui.fit import ElidedLabel, wrap_words
@@ -70,6 +71,8 @@ LIGHT_LEVEL = 24
 LIGHT_PERCENTILE = 99.5
 #: The largest side of the picture that the part keeps (px).
 KEEP_PX = 960
+#: The step of the pixels that the part keeps -> the size of a JPEG decode (issue #603).
+JPEG_STEPS: dict[int, Reduce] = {2: 2, 3: 2, 4: 4}
 DEFAULT_SIZE = (1280, 800)
 
 TITLE_TEXT = "WHAT THE CAMERAS SEE NOW"
@@ -117,6 +120,13 @@ def has_light(image: np.ndarray, zone: TeeZone | None = None) -> bool:
     return bool(np.percentile(look, LIGHT_PERCENTILE) >= LIGHT_LEVEL)
 
 
+def _smaller(zone: TeeZone | None, factor: float) -> TeeZone | None:
+    """The zone in the pixels of an image that is ``factor`` times smaller than the frame."""
+    if zone is None or factor == 1:
+        return zone
+    return TeeZone(zone.cx / factor, zone.cy / factor, zone.r / factor)
+
+
 @dataclass(slots=True)
 class Look:
     """The last picture with light of one camera, and why there is none now. ``live``: the newest
@@ -150,11 +160,14 @@ class Look:
             self.text = trigger_text if trigger else NO_FRAME_TEXT
         elif frame.sequence != self.sequence:
             self.sequence = frame.sequence
-            image = decode_payload(frame.payload, frame.encoding, (frame.width, frame.height))
+            step = max(1, -(-max(frame.width, frame.height) // KEEP_PX))
+            image = decode_payload(
+                frame.payload, frame.encoding, (frame.width, frame.height), JPEG_STEPS.get(step, 1)
+            )
             if image is None:
                 self.text = UNREADABLE_TEXT
-            elif has_light(image, zone):
-                self._keep(image, frame.t_ns)
+            elif has_light(image, _smaller(zone, frame.width / image.shape[1])):
+                self._keep(image, frame.t_ns, frame.width)
             else:
                 dark = GATE_OPEN_TEXT if gate_open else dark_text
                 self.text = trigger_text if trigger else dark
@@ -172,12 +185,16 @@ class Look:
         elif (frame.sequence, frame.t_ns) != (self.sequence, self.t_ns):
             # The frames with light have a sequence of their own: the time is a part of the key.
             self.sequence, self.t_ns = frame.sequence, frame.t_ns
-            image = decode_payload(frame.payload, frame.encoding, (frame.width, frame.height))
+            step = max(1, -(-max(frame.width, frame.height) // KEEP_PX))
+            image = decode_payload(
+                frame.payload, frame.encoding, (frame.width, frame.height), JPEG_STEPS.get(step, 1)
+            )
             if image is None:
                 self.image, self.text, self.note = None, UNREADABLE_TEXT, ""
             else:
-                self._keep(image, frame.t_ns)
-                light = has_light(image) or (zone is not None and has_light(image, zone))
+                self._keep(image, frame.t_ns, frame.width)
+                small = _smaller(zone, frame.width / image.shape[1])
+                light = has_light(image) or (small is not None and has_light(image, small))
                 self.note = "" if light else DARK_NOW_TEXT
         return before != (self.t_ns if self.image is not None else None, self.text, self.note)
 
@@ -185,11 +202,13 @@ class Look:
         """The rule changes: no picture of the other rule stays."""
         return live is not self.live and self.clear(self.text, live=live)
 
-    def _keep(self, image: np.ndarray, t_ns: int) -> None:
+    def _keep(self, image: np.ndarray, t_ns: int, full_width: int) -> None:
+        """``full_width``: the width of the frame. The decoder can give a smaller image, and the
+        zone is in the pixels of the frame."""
         step = max(1, -(-max(image.shape) // KEEP_PX))
         # A copy: the ring of the camera can use the memory again.
         self.image = np.ascontiguousarray(image[::step, ::step]).copy()
-        self.t_ns, self.full_width = t_ns, image.shape[1]
+        self.t_ns, self.full_width = t_ns, full_width
 
     def clear(self, text: str, *, live: bool | None = None) -> bool:
         changed = self.image is not None or self.text != text

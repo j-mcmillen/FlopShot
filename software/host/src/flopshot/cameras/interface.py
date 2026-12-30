@@ -19,6 +19,7 @@ import numpy as np
 CameraId = Literal["a", "b"]
 CameraMode = Literal["stream", "trigger"]
 Encoding = Literal["png-gray8", "jpeg"]
+TimeSource = Literal["arrival", "frame_clock"]
 
 CAMERA_IDS: tuple[CameraId, ...] = ("a", "b")
 MODES: tuple[CameraMode, ...] = ("stream", "trigger")
@@ -63,9 +64,14 @@ def payload_bytes(payload: Payload) -> int:
 class RawFrame:
     """A frame as a camera layer gives it, before the service numbers it.
 
-    `t_ns` is time.perf_counter_ns() taken as soon as the frame was read from the camera.
+    `t_ns` is the time of the frame (time.perf_counter_ns()): when the frame was read from the
+    camera, or the time of the frame clock (`time_source` "frame_clock", frameclock.py): the
+    exposure ended approximately 0.2 ms before it, and the frame arrived later.
     `payload` is the image as the camera sent it: a 2-D uint8 array for "png-gray8" or the
-    JPEG bytes without change for "jpeg" (shot-record-format.md section 5.4).
+    JPEG bytes without change for "jpeg" (shot-record-format.md section 5.4). JPEG bytes that
+    must be turned are a `JpegImage`: decode them only with `jpeg.decode_grey`.
+    `arrival_ns` is when the app received the frame (None: the same as `t_ns`).
+    `lost_before` is the number of frames that were lost directly before this one.
     """
 
     t_ns: int
@@ -73,6 +79,9 @@ class RawFrame:
     encoding: Encoding
     width: int
     height: int
+    arrival_ns: int | None = None
+    time_source: TimeSource = "arrival"
+    lost_before: int = 0
 
     def __post_init__(self) -> None:
         check_payload(self.payload, self.encoding, self.width, self.height)
@@ -94,6 +103,9 @@ class Frame:
     encoding: Encoding
     width: int
     height: int
+    arrival_ns: int | None = None
+    time_source: TimeSource = "arrival"
+    lost_before: int = 0
 
     def __post_init__(self) -> None:
         if self.camera not in CAMERA_IDS:
@@ -109,7 +121,18 @@ class Frame:
 
     @classmethod
     def from_raw(cls, camera: CameraId, sequence: int, raw: RawFrame) -> Frame:
-        return cls(camera, sequence, raw.t_ns, raw.payload, raw.encoding, raw.width, raw.height)
+        return cls(
+            camera,
+            sequence,
+            raw.t_ns,
+            raw.payload,
+            raw.encoding,
+            raw.width,
+            raw.height,
+            raw.arrival_ns,
+            raw.time_source,
+            raw.lost_before,
+        )
 
 
 @dataclass(frozen=True, slots=True)

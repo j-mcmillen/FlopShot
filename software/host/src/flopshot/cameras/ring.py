@@ -6,9 +6,9 @@ trigger mode that leaves the ring without a `take` is "expired": the ring gives 
 the caller, and the service tells the core. A frame of the stream mode that leaves the ring
 is dropped without a report.
 
-In stream mode, 120 fps at about 1 MB for each frame would need more than 1 GB for two
-cameras and 5 s. Thus the stream mode keeps a shorter time, and a memory limit applies to
-the two modes. The memory limit can make the time shorter than the keep time: see
+The stream mode keeps a shorter time, and a memory limit applies to the two modes. With the
+JPEG frames of the Media Foundation layer (issue #603, 20 to 50 KB each) only the time counts.
+With decoded frames (DirectShow, 1 MB each) the memory limit makes the time shorter: see
 RING_MAX_BYTES. In stream mode the core must take its frames when the shot record arrives
 (it has camera_trigger_us), not at the end of the shot.
 
@@ -30,8 +30,9 @@ TRIGGER_KEEP_S = 5.0
 STREAM_KEEP_S = 4.0
 # Memory limit of the ring of ONE camera (the payloads only). It bounds the memory also
 # when the keep time would need more. Effective keep time of the stream mode:
-# - 1280x800 MJPG at 120 fps (about 0.1 to 0.3 MB each): the full 4 s (at most 144 MB);
-# - 1280x800 8-bit grey (1,024,000 bytes each), a frame each 8 ms (a session in stream mode,
+# - 1280x800 JPEG frames, one each 8.3 ms (a session in stream mode): the full 4 s, 480 frames
+#   = 10 to 24 MB (20 KB for a dark frame, 50 KB for a light one);
+# - 1280x800 8-bit grey (1,024,000 bytes each), one each 8 ms (stream mode with DirectShow,
 #   issue #532): 262 frames = 2.1 s only;
 # - 1280x800 8-bit grey at 10 fps (the camera calibration): the full 4 s (41 MB).
 RING_MAX_BYTES = 256 * 1024 * 1024
@@ -72,7 +73,10 @@ class FrameRing:
     # ----- camera thread --------------------------------------------------------------------
 
     def push(self, frame: Frame, trigger_mode: bool) -> list[Frame]:
-        """Add a frame. Returns the trigger-mode frames that the memory limit pushed out."""
+        """Add a frame. Returns the trigger-mode frames that the memory limit pushed out.
+
+        The keep time starts at ``t_ns``: it can be 0.1 s before the frame comes (frameclock.py),
+        which does not matter for a time of 4 s."""
         keep_s = self.limits.trigger_keep_s if trigger_mode else self.limits.stream_keep_s
         entry = _Entry(frame, frame.t_ns + round(keep_s * 1e9), trigger_mode)
         out: list[Frame] = []

@@ -71,7 +71,7 @@ All the coordinate frames are right-handed: the X axis multiplied (cross product
 - The point (0, 0) is the centre of the top-left pixel. Thus the centre of the pixel in column `i` and row `j` is (`i`, `j`).
 - The top-left corner of the image is (−0.5, −0.5). The bottom-right corner is (1279.5, 799.5) for an image of 1280 by 800 pixels.
 - The centre of the image is (639.5, 399.5).
-- Row 0 is the first row of the image file (the top row of a PNG file).
+- Row 0 is the first row of the image file (the top row of a PNG file). Exception: a frame with a `file_rotation` ([shot record format](shot-record-format.md), section 5.4). Its positions are on the picture after the turn. Thus row 0 is the last row of the file, and column 0 is the last column.
 
 This convention is the convention of OpenCV. Thus lens data from OpenCV applies without a change.
 

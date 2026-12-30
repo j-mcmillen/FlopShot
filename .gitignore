@@ -27,3 +27,6 @@ _build_commit.txt
 # The compiled kernels of the analysis (software/host/native/build_library.py)
 software/host/native/target/
 software/host/src/flopshot/_flopshot_native.*
+# The reader of the stream cameras (software/host/native/capture): the same command builds it
+software/host/native/capture/target/
+software/host/src/flopshot/_flopshot_capture.*
