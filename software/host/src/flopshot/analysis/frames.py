@@ -70,6 +70,8 @@ IMAGE_MIN_PX = 16
 #: one object that does not move. Between two flashes, a ball at 10 m/s moves 0.8 radius.
 SAME_PLACE_RADII = 0.25
 
+#: The ``delay_source`` values that are no guess.
+_RELATIONS = ("light", "session", "frame_clock")
 NO_BALL_FLASH = "No saved frame of this camera has a ball flash."
 AGAINST_LIGHT = (
     "The light does not agree with the flash times of the frames of this camera: "
@@ -132,7 +134,7 @@ def lit_frames(record: ShotRecord, camera: Camera) -> list[FrameRecord]:
     of a frame disagrees with its flashes, or the light was not compared with them (null). A dark
     frame is left out."""
     cam = _camera(record, camera)
-    if cam is None or cam.stream is None or cam.stream.delay_source not in ("light", "session"):
+    if cam is None or cam.stream is None or cam.stream.delay_source not in _RELATIONS:
         return []
     if cam.stream.light_disagrees != 0:
         return []
@@ -193,11 +195,16 @@ def image_flashes(record: ShotRecord, camera: Camera) -> dict[int, tuple[int, ..
 
     ``None``: the lists are not known, or they are a guess. This is a camera without a stream
     window or without shutter times, and a window in which the light did not confirm the
-    relation of the frames and the flashes (``StreamInfo.delay_source`` is not ``"light"``)."""
+    relation of the frames and the flashes (``StreamInfo.delay_source`` is not ``"light"``). The
+    relation of the frame clock (``"frame_clock"``) is sufficient if no light disagrees with it."""
     cam = _camera(record, camera)
     if cam is None or cam.stream is None:
         return None
-    if cam.stream.shutter_source == "none" or cam.stream.delay_source != "light":
+    info = cam.stream
+    sure = info.delay_source == "light" or (
+        info.delay_source == "frame_clock" and info.light_disagrees == 0
+    )
+    if info.shutter_source == "none" or not sure:
         return None
     return {f.frame: tuple(b.flash for b in f.ball_flashes) for f in ball_frames(record, camera)}
 

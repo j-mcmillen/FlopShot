@@ -313,24 +313,27 @@ class StreamInfo:
     reference_us: int | None = None
     #: ``"edges"``: the shutter times come from the edges of the controller record.
     #: ``"flashes"``: from the flash times and the levels of the frames
-    #: (``flopshot.analysis.streamflash``, issue #533). ``"none"``: they are not known; no frame
-    #: has a flash list then.
+    #: (``flopshot.analysis.streamflash``, issue #533). ``"frame_clock"``: from the frame times of
+    #: the camera reader (``flopshot.analysis.clockflash``, issue #603). ``"none"``: they are not
+    #: known; no frame has a flash list then.
     shutter_source: str = "none"
     first_open_us: int | None = None  # one opening of the shutter
     period_us: float | None = None
     exposure_us: float | None = None
     open_rule: str | None = None  # "exposure_setting", "levels" or "longer_interval"
-    #: With ``"flashes"``: the width of the range in which each opening can be.
+    #: With ``"flashes"`` and ``"frame_clock"``: the width of the range in which each opening
+    #: can be.
     phase_window_us: int | None = None
     #: With ``"none"``: why the flash times do not give the exposures.
     shutter_reason: str | None = None
     frame_delay_us: int | None = None  # opening of the shutter to the frame on the computer
-    delay_source: str | None = None  # "light", "session" or "assumed"
+    delay_source: str | None = None  # "light", "frame_clock", "session" or "assumed"
     #: The exposures of the window without a saved frame. An estimate if ``shutter_source`` is
     #: ``"none"``. None: not known.
     frames_missing: int | None = None
     #: The period of the camera for ``frames_missing``, and its source: ``"edges"`` (this shot),
-    #: ``"earlier_edges"`` (an earlier shot) or ``"session"`` (the arrival times).
+    #: ``"earlier_edges"`` (an earlier shot), ``"session"`` (the arrival times) or
+    #: ``"frame_clock"``.
     missing_period_us: float | None = None
     missing_period_source: str | None = None
     ball_outside: list[OutsideFlash] = field(default_factory=list)

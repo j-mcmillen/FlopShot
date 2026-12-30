@@ -34,11 +34,21 @@ from __future__ import annotations
 import math
 import statistics
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
 
+from flopshot.analysis.clockflash import (
+    EXPOSURE_TO_LINE_US,
+    TIMES_ERROR_US,
+    ClockTimes,
+    FrameTime,
+    clock_flash_times,
+    compare_light,
+    grid_of,
+)
+from flopshot.analysis.clockflash import SOURCE as FRAME_CLOCK
 from flopshot.analysis.streamflash import flash_times
 from flopshot.cameras.interface import Frame
 from flopshot.core.frame_pictures import mean_level
@@ -325,6 +335,8 @@ class CameraMemory:
     edges_us: float | None = None
     #: The shortest stable period of the arrival times (``shortest_period_us``).
     shortest_us: float | None = None
+    #: The frames had the time of the frame clock. Another source gives other times and delays.
+    clocked: bool | None = None
     #: The camera settings of the periods. Other settings can change the period of the camera.
     settings: Mapping[str, Any] | None = None
     #: The periods use only the frames after this time (app clock).
@@ -338,6 +350,13 @@ class CameraMemory:
             self.edges_us = self.shortest_us = None
             self.since_ns = now_ns
         self.settings = settings
+
+    def use_source(self, clocked: bool) -> None:
+        """Forget the delay and the period of the arrivals if the source of the times changed."""
+        if clocked != self.clocked:
+            if self.clocked is not None:
+                self.delay_us = self.shortest_us = None
+            self.clocked = clocked
 
     def observe(self, arrivals_us: Sequence[float]) -> None:
         period = shortest_period_us(arrivals_us)
@@ -572,6 +591,98 @@ def _flashes_without_edges(
             item.ball, item.club = ball.get(k, []), club.get(k, [])
 
 
+def _is_clocked(frame: Frame) -> bool:
+    return frame.time_source == FRAME_CLOCK
+
+
+def _clock_flashes(
+    items: Sequence[StreamFrame],
+    times_us: Sequence[float],
+    info: StreamInfo,
+    times: ShotTimes,
+    exposure_us: float | None,
+    tolerance_us: float,
+    known_period_us: float | None,
+) -> StreamResult | None:
+    """The window from the times of the frame clock (issue #603). None: the frames have no such
+    times, or they are not sufficient."""
+    assert info.from_us is not None and info.to_us is not None
+    start, end = info.from_us, info.to_us
+    line = [FrameTime(t, _is_clocked(i.frame)) for i, t in zip(items, times_us, strict=True)]
+    if not any(t.clocked for t in line):
+        return None
+    grid = grid_of(line, known_period_us)
+    if grid is None:
+        return None
+    # The frames whose exposure is in the window, also in a part.
+    first_us, period, places = grid
+    exposure = period if exposure_us is None else min(exposure_us, period)
+    closes = [
+        t if k is None else first_us + k * period - EXPOSURE_TO_LINE_US
+        for t, k in zip(times_us, places, strict=True)
+    ]
+    chosen = [n for n, c in enumerate(closes) if c > start and c - exposure < end]
+    kept = [items[n] for n in chosen]
+    for item in kept:
+        if item.level is None:
+            item.level = mean_level(item.frame.payload)
+    _set_light(kept, _order(places, chosen), LIT_RUN)
+    lit = [i.light for i in kept]
+    found = clock_flash_times(
+        [line[n] for n in chosen],
+        [i.level for i in kept],
+        lit,
+        [*times.club_us, *times.ball_us],
+        times.width_us,
+        exposure_us,
+        tolerance_us,
+        period,
+    )
+    if found is None:
+        return None
+    found.fill(info)
+    info.frames_lit = _frames_lit(kept)
+    if found.reason is not None:
+        # The exposures of the frames are known, thus also the frames that are missing.
+        only = ClockTimes(None, _moved(places, chosen), first_us - EXPOSURE_TO_LINE_US - exposure)
+        only = replace(only, period_us=period, exposure_us=exposure)
+        info.missing_period_us, info.missing_period_source = round(period, 2), FRAME_CLOCK
+        info.frames_missing = only.missing(start, end)
+    else:
+        ball, info.ball_outside = found.flashes(times.ball_us, times.width_us)
+        club, info.club_outside = found.flashes(times.club_us, times.width_us)
+        for item, k in zip(kept, found.places, strict=True):
+            if k is not None:
+                item.exposure = k
+                item.open_us, item.close_us = found.window(k)
+                item.ball, item.club = ball.get(k, []), club.get(k, [])
+        compare_light(info, [bool(i.ball or i.club) for i in kept], lit)
+    problem = None
+    if not kept:
+        problem = NO_FRAMES
+    elif info.frames_missing:
+        total = len(kept) + info.frames_missing
+        problem = f"{info.frames_missing} of {total} frames of the window are missing"
+    return StreamResult(info, kept, problem)
+
+
+def _moved(places: Sequence[int | None], chosen: Sequence[int]) -> tuple[int | None, ...]:
+    return tuple(places[n] for n in chosen)
+
+
+def _order(places: Sequence[int | None], chosen: Sequence[int]) -> list[int]:
+    """The places of the frames, increasing also for a frame without a place."""
+    out: list[int] = []
+    for n in chosen:
+        place = places[n]
+        least = out[-1] + 1 if out else None
+        if place is None:
+            out.append(0 if least is None else least)
+        else:
+            out.append(place if least is None else max(place, least))
+    return out
+
+
 def stream_frames(
     frames: Sequence[Frame],
     arrivals_us: Sequence[float],
@@ -584,6 +695,7 @@ def stream_frames(
     exposure_us: float | None = None,
     first_delay_us: float,
     delay_max_us: float,
+    tolerance_us: float = TIMES_ERROR_US,
 ) -> StreamResult:
     """The frames of the window of ``info`` (``from_us`` to ``to_us``) with their flashes.
 
@@ -592,9 +704,35 @@ def stream_frames(
     ``known_period``: the period of the camera and its source (``CameraMemory.period``), for a shot
     without shutter times. ``exposure_us``: the exposure setting of the camera, or None (not known).
     ``info`` gets the shutter times, the delay and the flashes that are in no frame.
+
+    Frames with the time of the frame clock (``Frame.time_source``): ``arrivals_us`` has these
+    times, and without shutter times they give the exposures (``_clock_flashes``).
+    ``tolerance_us``: the error of these times (``clockflash.clock_tolerance_us``).
     """
     assert info.from_us is not None and info.to_us is not None
     start, end = info.from_us, info.to_us
+    clocked = bool(frames) and all(_is_clocked(f) for f in frames)
+    if shutter is None and frames:
+        by_clock = _clock_flashes(
+            [StreamFrame(f) for f in frames],
+            arrivals_us,
+            info,
+            times,
+            exposure_us,
+            tolerance_us,
+            None if known_period is None else known_period[0],
+        )
+        if by_clock is not None:
+            return by_clock
+    if clocked and shutter is not None:
+        # The delay to the frame clock is known, thus only one relation is possible.
+        first_delay_us, known_delay_us = shutter.exposure_us + EXPOSURE_TO_LINE_US, None
+        delay_max_us = first_delay_us + shutter.period_us / 2
+    if not clocked:  # also for a mix: all the times are then times of arrival
+        arrivals_us = [
+            t if f.arrival_ns is None else t + (f.arrival_ns - f.t_ns) / 1000
+            for t, f in zip(arrivals_us, frames, strict=True)
+        ]
     items = [StreamFrame(f, mean_level(f.payload)) for f in frames]
     half = times.width_us / 2
     match = None
@@ -642,7 +780,7 @@ def stream_frames(
     info.exposure_us = round(shutter.exposure_us, 2)
     info.open_rule = shutter.rule
     info.frame_delay_us = round(match.delay_us)
-    info.delay_source = match.source
+    info.delay_source = FRAME_CLOCK if clocked and match.source != "light" else match.source
     _set_light(items, match.exposures, _run(count))
     kept = []
     for item, k in zip(items, match.exposures, strict=True):

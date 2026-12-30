@@ -14,11 +14,14 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from flopshot.analysis.clockflash import SOURCE as FRAME_CLOCK
+from flopshot.analysis.clockflash import clock_tolerance_us
 from flopshot.analysis.streamflash import exposure_setting_us
 from flopshot.cameras.interface import CAMERA_IDS, CameraId, CameraMode, DeviceIdentity, Frame
 from flopshot.core.checks import ChecksInput, FrameInput, run_checks
 from flopshot.core.clock import AppClock, delay_ms, format_utc_us
 from flopshot.core.config import CoreConfig
+from flopshot.core.frame_pictures import mean_level
 from flopshot.core.frames import FrameSource
 from flopshot.core.radar import DetChunk, join_radar, shot_det_values
 from flopshot.core.stream import (
@@ -58,6 +61,8 @@ CLOSED_SESSION_END = "session_end"
 #: frames of approximately 2.1 s if they are 1 MB each.
 PERIOD_SEARCH_NS = 2_000_000_000
 
+#: The number of frames of each camera that one call of ``fill_stream`` decodes for their level.
+LEVELS_EACH_CALL = 8
 NO_RELATION = "no clock relation for this controller start-up"
 
 
@@ -92,6 +97,7 @@ class StreamTake:
     """The stream window of one camera: the frames so far, and the result when it is complete."""
 
     frames: dict[int, Frame] = field(default_factory=dict)  # by sequence number
+    measured: set[int] = field(default_factory=set)  # the frames with a level (``mean_level``)
     result: StreamResult | None = None
 
 
@@ -127,6 +133,11 @@ class OpenShot:
     def first_trigger_us(self) -> int | None:
         times = [s.window_us for s in self.slots if s.window_us is not None]
         return min(times) if times else None
+
+
+def arrival_ns(frame: Frame) -> int:
+    """When the app received the frame. ``Frame.t_ns`` can be the time of the frame clock."""
+    return frame.t_ns if frame.arrival_ns is None else frame.arrival_ns
 
 
 def link_lines(lines: list[str]) -> list[str]:
@@ -344,6 +355,10 @@ def observe_period(
     """Measure the period of a camera in stream mode from the frames that are in its ring."""
     memory.use_settings(frames.settings(camera), now_ns)
     recent = frames.between(camera, max(memory.since_ns, now_ns - PERIOD_SEARCH_NS), now_ns)
+    if recent:
+        memory.use_source(recent[-1].time_source == FRAME_CLOCK)
+        # Frames with only the time of arrival come in groups: their times are no period.
+        recent = [f for f in recent if f.time_source == recent[-1].time_source]
     memory.observe([f.t_ns / 1000 for f in recent])
 
 
@@ -375,9 +390,16 @@ def fill_stream(
     end_ns = relation.to_app_ns(info.to_us + round(delay_max_us))
     for frame in frames.between(camera, relation.to_app_ns(info.from_us), end_ns):
         take.frames[frame.sequence] = frame
+    # The result needs the level of each frame. A JPEG frame needs a decode (about 1 ms): some at
+    # each call, so that the core thread does not do all of them at the end of the window.
+    waiting = [f for f in take.frames.values() if isinstance(f.payload, bytes)]
+    for frame in [f for f in waiting if f.sequence not in take.measured][:LEVELS_EACH_CALL]:
+        mean_level(frame.payload)
+        take.measured.add(frame.sequence)
     if now_ns < end_ns + margin_ns and not at_deadline:
         return
-    kept = sorted(take.frames.values(), key=lambda f: f.t_ns)
+    # By number: a frame with only its time of arrival has a time after that of the next frames.
+    kept = sorted(take.frames.values(), key=lambda f: f.sequence)
     record = None if open_shot.shot is None else open_shot.shot.raw
     shutter = None
     exposure_us = exposure_setting_us(frames.settings(camera))
@@ -400,6 +422,7 @@ def fill_stream(
         exposure_us=exposure_us,
         first_delay_us=config.stream_delay_first_ms * 1000,
         delay_max_us=delay_max_us,
+        tolerance_us=clock_tolerance_us(relation.rtt_ns / 1000, relation.age_s(now_ns)),
     )
     if result.info.delay_source == "light" and result.info.frame_delay_us is not None:
         learned.delay_us = float(result.info.frame_delay_us)
@@ -420,6 +443,7 @@ def _stream_camera(
     records = []
     for k, item in enumerate(result.frames):
         f = item.frame
+        clocked = f.time_source == FRAME_CLOCK
         records.append(
             FrameRecord(
                 frame=k,
@@ -428,7 +452,9 @@ def _stream_camera(
                 width=f.width,
                 height=f.height,
                 flash_us=[b.start_us for b in item.ball],
-                frame_utc=format_utc_us(clock.utc_us(f.t_ns)),
+                frame_utc=format_utc_us(clock.utc_us(arrival_ns(f))),
+                frame_time_utc=format_utc_us(clock.utc_us(f.t_ns)) if clocked else None,
+                frame_time_source=FRAME_CLOCK if clocked else None,
                 image=f.payload,
                 open_us=item.open_us,
                 close_us=item.close_us,
@@ -574,7 +600,7 @@ def build_shot_record(
             trig_utc = None if trig_utc_us is None else format_utc_us(trig_utc_us)
             f = slot.frame
             if f is not None:
-                frame_utc_us = clock.utc_us(f.t_ns)
+                frame_utc_us = clock.utc_us(arrival_ns(f))
                 frames.append(
                     FrameRecord(
                         frame=slot.index,

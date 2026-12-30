@@ -15,7 +15,7 @@ import numpy as np
 from flopshot.cameras.interface import CameraId, CameraMode, DeviceIdentity, Frame
 from flopshot.cameras.ring import FrameRing, RingLimits
 from flopshot.cameras.service import FrameExpired
-from flopshot.cameras.test_layer import EXPOSURE_UNIT
+from flopshot.cameras.test_layer import EXPOSURE_UNIT, ReaderFrames
 from flopshot.core import outputs as out
 from flopshot.core.arm import StopsOut
 from flopshot.core.clock import ManualClock
@@ -426,12 +426,18 @@ class Rig:
         light: bool = True,
         lost: Container[tuple[str, int]] = (),
         late_us: Callable[[str, int], int] = lambda _c, _k: 0,
+        reader: str | None = None,
+        rotation: int = 0,
+        no_clock: Container[tuple[str, int]] = (),
     ) -> dict[str, dict[int, Frame]]:
         """The stream frames of the time ``start_s`` to ``stop_s`` into the rings: each camera
         has the exposures of ``shutters`` and the light of the flashes of the ``shot`` record in
         ``lines[0]``. ``light`` False: no light. ``lost``: (camera, exposure) without a frame.
-        ``late_us``: how much later than its delay a frame arrives. Returns the frames by camera
-        and number of the exposure."""
+        ``late_us``: how much later than its delay a frame arrives. ``reader``: the frames of the
+        camera reader (issue #603): the time of the frame clock, and the payload ``"jpeg"`` (a
+        ``JpegImage`` with ``rotation``) or ``"grey"`` (the same picture, decoded and turned).
+        ``no_clock``: (camera, exposure) of a frame with only the time of arrival.
+        Returns the frames by camera and number of the exposure."""
         head = shot_head(lines)
         flashes = [t + 6 for t in (*head["flash_us"], *head.get("club_flash_us", []))]
         out: dict[str, dict[int, Frame]] = {c: {} for c in cameras}
@@ -444,9 +450,33 @@ class Rig:
                 if (c, k) not in lost:
                     todo.append((t + late_us(c, k), c, k))
                 t += shutters.period_us
+        lost_before = dict.fromkeys(cameras, 0)
+        last: dict[str, int] = {}
         for t, c, k in sorted(todo):
             n = sum(shutters.exposure_at(c, x) == k for x in flashes) if light else 0
             image = np.full((16, 32), 2 + 6 * n, dtype=np.uint8)
+            if reader is not None:
+                image[:, :4] = 0  # not symmetric
+                line = shutters.open_us(c, k) + shutters.exposure_us + 200
+                lost_before[c] = k - last.get(c, k - 1) - 1
+                last[c] = k
+                payload = ReaderFrames(decoded=reader == "grey").payload(image, rotation)
+                clocked = (c, k) not in no_clock
+                out[c][k] = self.push_frame(
+                    Frame(
+                        c,  # type: ignore[arg-type]
+                        self._seq[c],  # type: ignore[index]
+                        (line if clocked else t) * 1000,
+                        payload,
+                        "png-gray8" if reader == "grey" else "jpeg",
+                        32,
+                        16,
+                        arrival_ns=t * 1000,
+                        time_source="frame_clock" if clocked else "arrival",
+                        lost_before=lost_before[c],
+                    )
+                )
+                continue
             out[c][k] = self.frame(c, t / 1e6, image=image)  # type: ignore[arg-type]
         return out
 
@@ -465,7 +495,12 @@ class Rig:
         if image is None:
             image = np.full((8, 16), 10 + mark, dtype=np.uint8)
         h, w = image.shape
-        f = Frame(camera, self._seq[camera], round(t_s * S), image, "png-gray8", w, h)
+        return self.push_frame(
+            Frame(camera, self._seq[camera], round(t_s * S), image, "png-gray8", w, h)
+        )
+
+    def push_frame(self, f: Frame) -> Frame:
+        camera = f.camera
         self._seq[camera] += 1
         pushed_out = self.frames.push(f)
         if self.frames.modes[camera] == "trigger":
