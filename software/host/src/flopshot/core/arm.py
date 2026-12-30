@@ -83,6 +83,9 @@ The rules (design 9 and 9.1):
   the setup light (issue #557, ``core/watch_light.py``), ``Ready`` arms with the watch flashes and
   the closed ball gate. The gate does not open in that arm, and a bench arm (it has no gate) is
   refused. The last check before the write compares the settings of the job with the request.
+- Camera calibration (the focus step, the pictures of the board and their result): no arm without a
+  ball gate (issue #605, ``core/watch_light.py``). ``Ready`` is refused, and an arm without a gate
+  that is on gets a ``stop``. The last check before the write examines the settings of the job.
 - Less than 2 GB free: ``stop`` after the current shot record if armed with a shot open, else
   ``stop`` at once (also when the app thinks that the strobe is idle).
 - Link lost while armed: the state stays "armed" until ``arm_end_ns`` (the firmware disarms by
@@ -479,8 +482,10 @@ class ArmManager:
             return None
         return self.last_user_ns + self.auto_limit_s() * S_NS
 
-    def block_reason(self) -> str:
-        """Why the Ready key cannot arm (or extend) now, in words. Empty if it can."""
+    def block_reason(self, bench: bool = False) -> str:
+        """Why the Ready key cannot arm (or extend) now, in words. Empty if it can. ``bench``: the
+        same for a bench arm, without the rule of issue #605 (no arm without a ball gate in the
+        camera calibration)."""
         host = self._host
         if self.ended or host.ending:
             return "No session: the session ends."
@@ -499,7 +504,7 @@ class ArmManager:
             return problem
         if self.preview_open and not self._preview_light():
             return "The setup preview is open."
-        if reason := getattr(host, "light_reason", ""):
+        if reason := getattr(host, "light_reason_bench" if bench else "light_reason", ""):
             return str(reason)
         if host.no_arm:
             return "The free disk space is less than 2 GB."
@@ -634,7 +639,7 @@ class ArmManager:
                 f"The bench arm time must be {FIRMWARE_ARM_MIN_S} s to {FIRMWARE_ARM_MAX_S} s."
             )
             return
-        reason = self.block_reason()
+        reason = self.block_reason(bench=True)
         if not reason and self.armed:
             reason = "The strobe is armed. Push Stop first."
         reason = reason or self._bench_reason()
@@ -1164,7 +1169,7 @@ class ArmManager:
 
     def _send_check(self, tag: str, arm_no: int) -> str:
         """Why the arm job must not send now (empty: it can). Reads the state only."""
-        reason = self.block_reason()
+        reason = self.block_reason(bench=tag == TAG_BENCH)
         if reason:
             return reason
         if self.stop_pending:

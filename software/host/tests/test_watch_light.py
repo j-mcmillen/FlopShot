@@ -183,8 +183,10 @@ def test_no_link_is_refused(tmp_path: Path) -> None:
 
 
 def test_an_arm_without_watch_flashes_is_refused(tmp_path: Path) -> None:
-    """Armed without a tee zone: the settings change only in IDLE. This arm goes on."""
-    t = LightRig(tmp_path)
+    """The tee watcher in stream mode without watch flashes: the settings change only in IDLE. This
+    arm has the ball gate, thus it goes on (issue #605: one without a gate gets a ``stop``)."""
+    t = LightRig(tmp_path, mode="stream")
+    t.enable(lit=False)
     t.arm()
     n = len(t.sent())
     t.focus()
@@ -433,11 +435,11 @@ def test_ready_without_the_settings_does_not_arm(tmp_path: Path) -> None:
 def test_a_change_of_the_request_before_the_arm_command(tmp_path: Path, on: bool) -> None:
     """The settings of the arm job do not agree with the request at its last check."""
     t = LightRig(tmp_path)
-    t.do(cmd.SetFocusStep(True))
     if not on:
-        t.do(cmd.SetWatchLight("calibration", True))
+        t.focus()
     t.core.handle(cmd.Ready())
     if on:
+        t.core.handle(cmd.SetFocusStep(True))  # after Ready: else it is refused (issue #605)
         t.core.handle(cmd.SetWatchLight("calibration", True))
         assert t.refused == [watch_light.ARM_ON_ITS_WAY]
         t.rig.run_jobs()

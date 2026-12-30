@@ -30,6 +30,14 @@ pictures of the board) need light. Behind the 850 nm filters, only the watch fla
   time gets a ``stop``. The exception is the arm that ran, with the link ready, when the user got
   its refusal or let the light go (``_arm_told``): the app does not extend it and does not open its
   gate.
+- **No arm without a ball gate in the camera calibration** (issue #605, ``_no_gate_reason``). While
+  the focus step or the pictures of the board hold the ball gate
+  (``BoardCaptureManager.holds_gate``: also a pause, the calculation and the result, until the user
+  ends it), a person is possibly at the unit. The rule does not need a request for the light. An arm
+  that would have no gate (no tee zone, the tee watcher off, or the controller did not take its
+  settings) is refused. An arm without a gate that is on gets a ``stop``, also one from before the
+  step. An arm of the tee watcher and an arm for the light have the gate: they operate as before.
+  The rule is not for a bench arm.
 - **"On" only with a closed gate:** a request can come while the gate is open or an opening is on
   its way. Until the gate is known to be closed, the state is "waiting".
 - **Nobody sees the light:** no picture with light of any camera for ``DARK_S`` ends the light with
@@ -123,6 +131,16 @@ _CLOSE: dict[out.LightUser, str] = {
     "preview": "close the setup preview",
     "calibration": "end the focus step and the pictures of the board",
 }
+#: Issue #605. ``why``: why the arm has no ball gate.
+NO_GATE = (
+    "The camera calibration is active, and this arm would have no ball gate: a trigger could start "
+    "a shot while a person is at the unit. {why} Set a tee zone and switch the tee watcher on, or "
+    "end the camera calibration (close its window). Then push Ready (R)."
+)
+NO_GATE_SETTINGS = "The controller does not have the settings of the ball gate."
+NO_GATE_STOP = (
+    "The app stops the strobe: the camera calibration is active, and this arm has no ball gate."
+)
 NOT_KNOWN = (
     "The app cannot examine who uses the light of the watch flashes. End the session and start a "
     "new one."
@@ -183,6 +201,7 @@ class WatchLight:
         self._left: int | None = None
         self._end_text = ""
         self._error_told = False
+        self._no_gate = ""  # the last result of ``_no_gate_reason``
 
     # ------------------------------------------------------------------ state (any thread)
 
@@ -201,10 +220,13 @@ class WatchLight:
             return None
         return frame
 
-    def arm_reason(self) -> str:
+    def arm_reason(self, bench: bool = False) -> str:
         """Why nothing must arm or extend now (empty: no reason from here): a user of the light
-        asked for it, is still there and has no request. An arm without the light can have no ball
-        gate."""
+        asked for it, is still there and has no request (an arm without the light can have no ball
+        gate), or ``_no_gate_reason``. ``bench``: for a bench arm, without the second one."""
+        return self._asked_reason() or ("" if bench else self._no_gate_reason())
+
+    def _asked_reason(self) -> str:
         for user in USERS:
             if user in self._asked and user not in self._users:
                 try:
@@ -215,6 +237,21 @@ class WatchLight:
                     name = _NAMES[user]
                     return BLOCKED.format(name=name[0].upper() + name[1:], close=_CLOSE[user])
         return ""
+
+    def _no_gate_reason(self) -> str:
+        """The camera calibration holds the ball gate, and the arm of now, or the next one, has no
+        gate (issue #605)."""
+        try:
+            if not self.core.board.holds_gate or self.core.tee.arm_has_gate:
+                return ""
+            return self.no_gate_text(self.core.tee.session_reason())
+        except Exception:
+            return NOT_KNOWN  # a doubt: no arm
+
+    @staticmethod
+    def no_gate_text(why: str) -> str:
+        why = why or NO_GATE_SETTINGS
+        return NO_GATE.format(why=why if why.endswith(".") else f"{why}.")
 
     def _holds(self, user: out.LightUser) -> bool:
         """This user of the light is still there, with a person possibly at the unit."""
@@ -379,7 +416,8 @@ class WatchLight:
         self._forget()
         arm = self.core.arm
         try:
-            if not arm.stop_pending and (had or (self._asked and arm.armed)):
+            asked = self._asked or self.arm_reason(arm.controller == "bench")
+            if not arm.stop_pending and (had or (asked and arm.armed)):
                 arm.stop("an error in the setup light")
             if not self._error_told:
                 self._error_told = True
@@ -393,12 +431,16 @@ class WatchLight:
 
     def _stop_unasked(self) -> None:
         """An arm that nobody asked for after the end of the light: with the settings of the light,
-        or possibly without a ball gate while a user of the light is active without a request."""
+        or possibly without a ball gate while a user of the light is active without a request. Also
+        an arm without a ball gate in the camera calibration (issue #605)."""
         arm = self.core.arm
         if self.core.ending or not arm.armed or arm.arm_jobs_out or arm.stop_pending:
             return
-        if self.core.tee.light_left or (arm.arm_no != self._arm_told and self.arm_reason()):
+        if self.core.tee.light_left or (arm.arm_no != self._arm_told and self._asked_reason()):
             arm.stop("no request for the light of the watch flashes")
+        elif arm.controller != "bench" and (reason := self._no_gate_reason()):
+            self.core.warn("arm", f"{NO_GATE_STOP} {reason}")
+            arm.stop("no ball gate in the camera calibration")
 
     def _poll(self) -> None:
         core, arm, tee = self.core, self.core.arm, self.core.tee
@@ -407,6 +449,10 @@ class WatchLight:
                 self._let_go(user, f"{_NAMES[user]} ended.")
         self._asked = frozenset(u for u in self._asked if self._holds(u))
         self._check_left()
+        reason = self._no_gate_reason()
+        if reason != self._no_gate:
+            self._no_gate = reason
+            arm.publish()  # Ready is possible now, or not any more
         if not self._users:
             self._stop_unasked()
             return

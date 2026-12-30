@@ -377,8 +377,9 @@ class EndBoardCapture:
 @dataclass(frozen=True, slots=True)
 class SetFocusStep:
     """Start or end the focus step (issue #528): the sharpness of the two cameras in the light of
-    the watch flashes (of the tee watcher, or of ``SetWatchLight``). It sends nothing to the
-    controller. The core answers with ``FocusEvent``."""
+    the watch flashes (of the tee watcher, or of ``SetWatchLight``). The step sends
+    nothing to the controller, but an arm without a ball gate gets a ``stop`` (issue #605). The core
+    answers with ``FocusEvent``."""
 
     active: bool
     board: BoardSpec | None = None
