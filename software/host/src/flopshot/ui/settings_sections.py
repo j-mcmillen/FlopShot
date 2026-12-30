@@ -1211,6 +1211,7 @@ class ReferenceValues(QWidget):
         self.page, self._read, self._keep = page, read, keep
         self.form = ReferenceSettingsForm(read(), self)
         self.form.hide()  # its fields are in the rows
+        self.form.auto_open_box.setText("")  # the row has the same words as its title
         self.problem_label = text_label(
             colour=style.LEVEL_COLOURS["error"], name="reference_problem"
         )

@@ -544,6 +544,10 @@ class SettingsPage(QWidget):
         # With a change that is not possible now, Apply cannot end the question.
         self.question.apply_button.setEnabled(blocked < len(changes))
         self.question.show()
+        # One place to answer: the question. The bar still names the changes.
+        self.bar.apply_button.setEnabled(False)
+        self.bar.apply_button.setStyleSheet("")
+        self.bar.discard_button.setEnabled(False)
 
     @property
     def asking(self) -> bool:
@@ -553,6 +557,7 @@ class SettingsPage(QWidget):
         """Stay on the page. The changes stay. Esc does this too, after Stop."""
         self._after = None
         self.question.hide()
+        self.bar.show_changes(self.changes())
 
     def _answer_apply(self) -> None:
         then, what = self._after, self._what
@@ -645,6 +650,11 @@ class SettingsPage(QWidget):
     def minimumSizeHint(self) -> QSize:  # noqa: N802 (Qt name)
         """Small: the page Play sets the minimum size of the window."""
         return QSize(500, 150)
+
+    def hasHeightForWidth(self) -> bool:  # noqa: N802 (Qt name)
+        """No: the wrapped text of the question would make the top bar with Stop lower. The
+        section scrolls, thus it gives the space."""
+        return False
 
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 (Qt name)
         super().resizeEvent(event)

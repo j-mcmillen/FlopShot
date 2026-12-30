@@ -92,7 +92,7 @@ def by_user(e2e: EndToEnd, page: SettingsPage) -> list[str]:
 ANSWERS = {
     Applies.DETECTOR: "applies now",
     Applies.NEXT_SHOT: "from the next shot",
-    Applies.NEXT_EXTENSION: "from the next",
+    Applies.AUTO_LIMIT: "from the next",
     Applies.NEXT_ARM: "from the next arm",
     Applies.CALIBRATION: "from the next command 'calframes'",
 }
@@ -313,3 +313,22 @@ def test_r_and_esc_with_the_question_and_the_real_core(e2e: EndToEnd) -> None:
     e2e.key(K.Key_Escape)
     e2e.wait(lambda: not e2e.ctl.armed, what="stop")
     assert not page.asking and len(page.changes()) == 1 and e2e.ctl.settings["flash_count"] == 8
+
+
+def test_the_limit_of_the_automatic_extension_while_armed(e2e: EndToEnd) -> None:
+    page = opened(e2e, SectionKey.SESSION)
+    e2e.arm_with_r()
+    e2e.wait(lambda: e2e.proxy.arm_state.auto_end_ns is not None, what="the limit")
+    before = e2e.proxy.arm_state.auto_end_ns
+    edit(page, "auto_limit_s", 1800)
+    note = page.controller.rows["auto_limit_s"].note_label.text()
+    assert cat.APPLIES_TEXTS[Applies.AUTO_LIMIT] in note
+    lines = list(e2e.arm_lines())
+    apply(page)
+    # The limit that the top bar shows changes at once, by the difference of the two limits. Apply
+    # itself is a user activity, thus the time of the last user extension can be later.
+    e2e.wait(lambda: e2e.proxy.arm_state.auto_end_ns < before - 1700 * 10**9, what="the new limit")
+    e2e.wait(lambda: "auto_limit_s" not in page.controller.sent, what="the answer")
+    assert e2e.ctl.armed and set(e2e.arm_lines()) - set(lines) <= {"ready extend 300"}
+    # The present arm keeps its time: only an automatic extension uses the limit.
+    assert e2e.proxy.arm_state.arm_end_ns - e2e.proxy.now_ns() > 250 * 10**9

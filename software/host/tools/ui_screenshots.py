@@ -664,8 +664,6 @@ def reference_scene(stage: Stage) -> None:
     """The capture mode: the panel of the reference values (key D) and its settings."""
     from PySide6.QtCore import Qt
 
-    from flopshot.ui.reference_settings import ReferenceSettingsDialog
-
     with App(stage, "reference") as app:
         app.start(mode="capture")
         app.arm()
@@ -676,56 +674,53 @@ def reference_scene(stage: Stage) -> None:
         app.key(Qt.Key.Key_D)
         app.grab("36-main-reference-panel", "Main window, capture mode, reference panel (key D)")
         app.window.reference_settings_action.trigger()
-        dialog = app.window.findChild(ReferenceSettingsDialog)
-        stage.grab("37-reference-settings", dialog, "Settings of the reference device")
+        app.grab("37-reference-settings", "Page Settings, section Reference device")
 
 
 @scene("settings")
 def settings_scene(stage: Stage) -> None:
-    """Each tab of the settings window, a changed value, a refused value, the bench arm."""
-    from flopshot.core import commands as cmd
-    from flopshot.ui.settings_window import find_settings
+    """The page Settings: a changed value, a refused value, the bench arm."""
+    from flopshot.ui.settings_catalog import SectionKey
 
     with App(stage, "settings") as app:
+        page = app.window.settings_page
         app.window.settings_action.trigger()
-        window = find_settings(app.window)
-        stage.pump(0.2)
-        stage.grab("50-settings-no-session", window, "Settings, no session")
-        window.close()
+        app.grab("50-settings-no-session", "Page Settings, no session")
         app.start()
-        app.window.settings_action.trigger()
-        window = find_settings(app.window)
-        editors = window.controller_tab.editors
+        editors = page.controller.editors
         stage.wait(lambda: editors, "the settings of the controller")
+        app.window.open_settings(SectionKey.FLASHES)
         stage.pump(0.3)
-        stage.grab("51-settings-controller", window, "Settings, tab Controller")
+        app.grab("51-settings-controller", "Page Settings, the flashes")
         editors["flash_count"].widget.setValue(6)
-        stage.grab("52-settings-controller-changed", window, "Settings, value changed, not applied")
-        editors["flash_count"].widget.setValue(8)
+        app.grab("52-settings-controller-changed", "Page Settings, value changed, not applied")
+        page.discard()
+        # A rule between two settings: the controller refuses the value.
+        editors["flash_period_us"].widget.setValue(401)
+        page.apply()
+        problem = page.controller.rows["flash_period_us"].problem_label
+        stage.wait(lambda: "Refused" in problem.text(), "the refusal")
+        app.grab("53-settings-controller-refused", "Page Settings, value refused")
+        page.discard()
 
-        cameras = window.cameras_tab
-        window.tabs.setCurrentWidget(cameras)
-        stage.grab("54-settings-cameras", window, "Settings, tab Cameras")
-        rotation = cameras.boxes["b"].rotation
+        app.window.open_settings(SectionKey.CAMERAS)
+        app.grab("54-settings-cameras", "Page Settings, the cameras")
+        rotation = page.cameras.boxes["b"].rotation
         rotation.setCurrentIndex((rotation.currentIndex() + 1) % rotation.count())
         stage.pump(0.3)
-        stage.grab("55-settings-camera-rotation", window, "Settings, rotation of camera B changed")
-        window.tabs.setCurrentWidget(window.session_tab)
-        stage.grab("56-settings-session", window, "Settings, tab Session")
-        window.session_tab.tee_box.enabled.setChecked(True)
-        window.session_tab.tee_box.apply()
+        app.grab("55-settings-camera-rotation", "Page Settings, rotation of camera B changed")
+        page.discard()
+        app.window.open_settings(SectionKey.SESSION)
+        app.grab("56-settings-session", "Page Settings, the session")
+        app.window.open_settings(SectionKey.TEE)
+        page.tee_box.enabled.setChecked(True)
+        page.apply()
         stage.pump(0.4)
-        stage.grab("57-settings-tee-no-zones", window, "Settings, tee watcher on without zones")
-        window.tabs.setCurrentWidget(window.strobe_tab)
-        stage.grab("58-settings-strobe", window, "Settings, tab Strobe")
-        stage.modal_grab(
-            "59-bench-arm-question", window.strobe_tab.bench_button.click, "Bench arm question"
-        )
-        # The input field does not permit a value out of the range: the command goes directly.
-        window.tabs.setCurrentWidget(window.controller_tab)
-        window.send(cmd.ChangeSetting("flash_count", 99))
-        stage.wait(lambda: "Refused" in window.controller_tab.status.text(), "the refusal")
-        stage.grab("53-settings-controller-refused", window, "Settings, value refused by the core")
+        app.grab("57-settings-tee-no-zones", "Page Settings, tee watcher on without zones")
+        page.discard()
+        app.window.open_settings(SectionKey.BENCH)
+        app.grab("58-settings-strobe", "Page Settings, the first power of the strobe")
+        stage.modal_grab("59-bench-arm-question", page.bench.bench_button.click, "Bench question")
 
 
 @scene("preview")
@@ -780,12 +775,10 @@ def profiles_scene(stage: Stage) -> None:
 
 @scene("firmware")
 def firmware_scene(stage: Stage) -> None:
-    """The Firmware tab. The controller is a fake (no port is opened, no update starts)."""
+    """The section Firmware. The controller is a fake (no port is opened, no update starts)."""
     import test_ui_firmware as fw
     from firmware_images import ImageSpec
     from ui_rig import UiRig
-
-    from flopshot.ui.settings_window import find_settings
 
     folder = stage.folder("firmware")
     rig = UiRig(folder)
@@ -793,9 +786,8 @@ def firmware_scene(stage: Stage) -> None:
         rig.window.firmware.port_lookup = lambda _port: None
         fw.connect(rig)
         tab = fw.open_tab(rig)
-        window = find_settings(rig.window)
-        window.tabs.setCurrentWidget(tab)
-        stage.grab("66-settings-firmware", window, "Settings, tab Firmware, no file")
+        window = rig.window
+        stage.grab("66-settings-firmware", window, "Page Settings, Firmware, no file")
         other = folder / "other.bin"
         other.write_bytes(fw.merged_image(ImageSpec(project="other")))
         fw.select(rig, other)
@@ -804,7 +796,6 @@ def firmware_scene(stage: Stage) -> None:
         stage.grab("68-settings-firmware-file", window, "Settings, Firmware, good file")
         if tab.update_button.isEnabled():
             stage.modal_grab("69-firmware-question", tab.ask_update, "Firmware update question")
-        window.close()
     finally:
         rig.close()
 
@@ -817,7 +808,6 @@ def opengolfsim_scene(stage: Stage) -> None:
 
     from flopshot.core import commands as cmd
     from flopshot.ui import app as ui_app
-    from flopshot.ui.settings_window import find_settings
 
     source = synthetic_session(stage, "full-scene", 3)
     with (
@@ -826,8 +816,7 @@ def opengolfsim_scene(stage: Stage) -> None:
     ):
         app.start(club="DR", mode="opengolfsim")
         app.window.opengolfsim_action.trigger()
-        window = find_settings(app.window)
-        tab = window.opengolfsim_tab
+        window = app.window
         stage.pump(0.3)
         stage.grab("70-settings-opengolfsim-off", window, "Settings, OpenGolfSim, not connected")
         control = app.window.opengolfsim
@@ -850,9 +839,7 @@ def opengolfsim_scene(stage: Stage) -> None:
         control.turn_on(settings)
         stage.wait(lambda: control.connected and texts, "the connection and the question")
         stage.pump(0.5)
-        window.tabs.setCurrentWidget(tab)
         stage.grab("72-settings-opengolfsim-connected", window, "Settings, OpenGolfSim connected")
-        window.close()
         app.arm()
         app.shot_shown(1)
         stage.wait(lambda: server.shots, "the shot in the simulated OpenGolfSim")
@@ -1533,6 +1520,74 @@ def new_setup_page_scene(stage: Stage) -> None:
             stage.grab("13-start-dialog-continue", dialog, "A session with no end: the offer")
 
         stage.modal(app.window.start_action.trigger, show_offer)
+
+
+@scene("new-settings-page", BUILD_OUTPUT / "part-5")
+def new_settings_page_scene(stage: Stage) -> None:
+    """The page Settings (issue #599): each section, the pending changes, the question at the way
+    out of the page, a refusal, and the page while the strobe is armed."""
+    from flopshot.ui.page_frame import Page
+    from flopshot.ui.settings_catalog import SectionKey
+
+    with App(stage, "settings-page") as app:
+        window = app.window
+        page = window.settings_page
+
+        def small(name: str, text: str) -> None:
+            window.resize(*SMALL_SCREEN)
+            stage.pump(0.4)
+            app.grab(f"{name}-1366x768", f"{text}, small screen")
+            window.resize(*SCREEN)
+            stage.pump(0.4)
+
+        def show(section: SectionKey) -> None:
+            window.open_settings(section)
+            stage.pump(0.3)
+
+        show(SectionKey.TRIGGER)
+        app.grab("01-no-session", "No session: what the user can change and what not")
+        app.start(club="DR")
+        editors = page.controller.editors
+        stage.wait(lambda: editors, "the settings of the controller")
+        for number, section in enumerate(SectionKey, start=2):
+            show(section)
+            app.grab(f"{number:02d}-{section.name.lower()}", f"Section {section.value}")
+        for section in (SectionKey.TRIGGER, SectionKey.CAMERAS):
+            show(section)
+            small(f"12-{section.name.lower()}", f"Section {section.value}")
+        show(SectionKey.FLASHES)
+        page.views[SectionKey.FLASHES].more.set_open(True)
+        stage.pump(0.2)
+        app.grab("13-more-open", "The section of the flashes with More open")
+        page.views[SectionKey.FLASHES].more.set_open(False)
+
+        editors["flash_count"].widget.setValue(5)
+        editors["flash_period_us"].widget.setValue(401)
+        page.arm_time.arm_time.setValue(200)
+        app.grab("14-pending", "Three changes that wait for Apply")
+        small("14-pending", "Three changes that wait for Apply")
+        window.show_page(Page.PLAY)
+        stage.pump(0.3)
+        app.grab("15-question", "The question when the user leaves the page")
+        small("15-question", "The question when the user leaves the page")
+        page.stay()
+        page.apply()
+        problem = page.controller.rows["flash_period_us"].problem_label
+        stage.wait(lambda: "Refused" in problem.text(), "the refusal")
+        stage.pump(0.3)
+        app.grab("16-refused", "The controller refused one of the changes")
+        page.discard()
+
+        app.arm()
+        show(SectionKey.TRIGGER)
+        page.views[SectionKey.TRIGGER].more.set_open(True)
+        editors["radar_threshold"].widget.setValue(7.5)
+        editors["radar_max_hz"].widget.setValue(editors["radar_max_hz"].value() - 100)
+        stage.pump(0.3)
+        app.grab("17-armed", "The strobe is armed: one change is possible, one is not")
+        small("17-armed", "The strobe is armed: one change is possible, one is not")
+        page.discard()
+        app.stop()
 
 
 # ------------------------------------------------------------------------ the program

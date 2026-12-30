@@ -62,7 +62,7 @@ class Applies(Enum):
     """When the controller uses a changed setting (firmware README, "Settings")."""
 
     NEXT_SHOT = auto()
-    NEXT_EXTENSION = auto()
+    AUTO_LIMIT = auto()
     CALIBRATION = auto()  # the next calibration frames
     DETECTOR = auto()  # at once, but the controller refuses it while the strobe is armed
     NEXT_ARM = auto()  # the controller refuses it while the strobe is armed
@@ -290,7 +290,7 @@ CONTROLLER_TEXTS: dict[str, SettingText] = {
         "After each shot, the app starts the arm time again. It does this only for this time after "
         "your last key or button. 0: no automatic extension.",
         SectionKey.SESSION,
-        Applies.NEXT_EXTENSION,
+        Applies.AUTO_LIMIT,
     ),
     # ---- the tee watcher: the app sets these values before each arm
     "watch_hz": SettingText("Watch frames", "0: no watch frames.", _W, Applies.BY_APP),
@@ -406,7 +406,9 @@ UNCONFIRMED_TEXT = "Not possible now: the app does not know if the strobe is arm
 
 APPLIES_TEXTS: dict[Applies, str] = {
     Applies.NEXT_SHOT: "It operates from the next shot, also while the strobe is armed.",
-    Applies.NEXT_EXTENSION: "It operates from the next automatic extension (after a shot).",
+    Applies.AUTO_LIMIT: (
+        "It operates at once for the automatic extensions. The arm time does not change."
+    ),
     Applies.CALIBRATION: "It operates from the next calibration frames.",
     Applies.DETECTOR: "It operates at once.",
     Applies.NEXT_ARM: "It operates from the next arm (key R).",

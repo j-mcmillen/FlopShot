@@ -47,7 +47,7 @@ SHUNT_CONFIRM_TEXT = (
 )
 SOURCE_TEXT = (
     "Select the merged firmware file of 'idf.py merge-bin' (the file of the CI build). The "
-    "tab refuses all other files. Nothing comes from the network."
+    "app refuses all other files. Nothing comes from the network."
 )
 SIM_TEXT = "The simulated controller has no firmware to load."
 BUSY_TEXT = (
