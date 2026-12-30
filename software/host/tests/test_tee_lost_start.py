@@ -258,6 +258,7 @@ def _normal(tmp_path: Path) -> tuple[Any, ...]:
     t.rig.run_jobs()
     t.tick(_now_s(t) + 1.0)
     lone = _frame_pair(t)  # no records at all: an orphan frame
+    t.tick(_now_s(t) + 0.5)
     t.arm()
     t.watch_start(_now_s(t) + 0.005)
     t.state(gate="closed", watch=True)
