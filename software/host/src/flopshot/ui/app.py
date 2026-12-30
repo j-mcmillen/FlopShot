@@ -144,11 +144,14 @@ def real_cameras(options: AppOptions, rotations: dict[str, int] | None = None) -
 
 def with_stored_backend(options: AppOptions, store: Any) -> AppOptions:
     """``options`` with the stored camera backend, if the command line does not give one."""
-    from flopshot.cameras.backend import load_backend
+    from flopshot.cameras.backend import DEFAULT_BACKEND, load_backend
 
     if options.camera_backend is not None:
         return options
-    return dataclasses.replace(options, camera_backend=load_backend(store))
+    stored = load_backend(store)
+    if stored == DEFAULT_BACKEND:  # None has the same effect
+        return options
+    return dataclasses.replace(options, camera_backend=stored)
 
 
 def make_factory(options: AppOptions, store: Any = None) -> tuple[AppFactory, Callable[[], None]]:
