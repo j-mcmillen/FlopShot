@@ -150,3 +150,21 @@ def test_a_refusal_does_not_keep_an_arm_without_flashes(t: StepRig) -> None:  # 
 def test_the_command_of_the_session_step(t: StepRig) -> None:  # noqa: F811
     t.do(STATE, SESSION)
     assert t.new() == [*SETS, "ready 300"]
+
+
+def test_the_settings_job_for_idle_does_not_run_beside_an_arm_job(t: StepRig) -> None:  # noqa: F811
+    """The job waits in its queue when the arm job comes: it sends nothing. The settings come after
+    the arm; no reason "Cancelled" stays."""
+    t.enable()
+    t.tick(3.0)
+    t.core.handle(cmd.SetTeeWatch(False, t.core.tee.config))
+    t.core.tee._idle_retry_ns = None
+    t.rig.at(5.0)
+    assert [tag for tag, *_ in t.rig.link_jobs.queued if tag == "tee_settings"]
+    n = len(t.sent())
+    t.core.handle(cmd.Ready())
+    assert t.core.arm.arm_jobs_out
+    for done in t.rig.link_jobs.run():
+        t.core.handle(done)
+    assert not [c for c in t.sent()[n:] if c.startswith("set ")]
+    assert "ancelled" not in getattr(t.core.tee.idle_prep, "reason", "")
