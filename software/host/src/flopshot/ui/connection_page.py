@@ -122,11 +122,12 @@ MakeLayers = Callable[[CameraSelection], Mapping[str, CameraLayer]]
 
 class RealCameras:
     """The real sources of the page: the list of the cameras, and their layers.
-    ``stream_focus``: ``--camera-stream-focus``, for the layers as in the session
-    (``real_cameras`` of ui/app.py)."""
+    ``stream_focus``, ``backend``: ``--camera-stream-focus`` and the camera backend, for the
+    layers as in the session (``real_cameras`` of ui/app.py)."""
 
-    def __init__(self, stream_focus: str | None = None) -> None:
+    def __init__(self, stream_focus: str | None = None, backend: str | None = None) -> None:
         self._stream_focus = stream_focus
+        self._backend = backend
         self._finder: DeviceFinder | None = None
 
     def devices(self) -> CameraList:
@@ -137,13 +138,17 @@ class RealCameras:
         return found
 
     def layers(self, selection: CameraSelection) -> dict[str, CameraLayer]:
-        from flopshot.cameras.opencv_layer import OpenCvCameraLayer, OpenCvConfig
+        from flopshot.cameras.backend import DEFAULT_BACKEND, make_layers
 
         locators = make_locators(selection, self._finder)
         # The live image is always in stream mode, with the format of a session in stream mode:
         # two cameras that the USB controller cannot serve together show it here already.
-        config = OpenCvConfig.for_mode("stream", stream_focus=self._stream_focus)
-        return {c: OpenCvCameraLayer(locators[c], config) for c in CAMERAS}
+        return make_layers(
+            {c: locators[c] for c in CAMERAS},
+            "stream",
+            backend=self._backend or DEFAULT_BACKEND,
+            stream_focus=self._stream_focus,
+        )
 
 
 # ----- The live images (no Qt) ------------------------------------------------------------------
@@ -333,7 +338,7 @@ class ConnectionPage(QDialog):
             from flopshot.ui.app import AppOptions  # ui/app.py loads this module
 
             options = AppOptions()
-        real = RealCameras(options.camera_stream_focus)
+        real = RealCameras(options.camera_stream_focus, options.camera_backend)
         self._no_cameras = options.no_cameras
         #: The cameras that a command option fixes: the text of the option ("": automatic).
         self._fixed = {

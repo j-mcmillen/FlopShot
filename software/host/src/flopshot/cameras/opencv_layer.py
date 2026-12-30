@@ -1,5 +1,8 @@
 """The OpenCV camera layer: a real UVC camera through cv2.VideoCapture (design section 14).
 
+The app uses it for the trigger mode. In stream mode the Media Foundation reader is the default
+(mf_layer.py, issue #603), and this layer is the fallback and a selection of the user (backend.py).
+
 It uses the helpers of the camera probe (issue #26):
 - devices.py and assignment.py find the device and its OpenCV index;
 - models.py gives the meaning of the Focus flag for the camera model (USB VID:PID): which
@@ -12,17 +15,20 @@ It uses the helpers of the camera probe (issue #26):
 - windows/dshow.py `DirectShowControls` reads and sets the controls on the device itself.
   CAP_MSMF get() of a control gives its default, not its value (probe/controls.py).
 
-The backend is CAP_DSHOW on Windows (owner decision, 11 December 2026): CAP_MSMF gave no
-frames from the cameras of the owner (0C45:636D). CAP_MSMF stays available with an explicit
-config (backend "MSMF").
+The OpenCV backend is CAP_DSHOW on Windows. On 11 December 2026 CAP_MSMF gave no frames from the
+cameras of the owner (0C45:636D): its error 0xC00D3EA3 means that another program had the camera.
+It is not a fault of Media Foundation (30 December 2026). CAP_MSMF stays available with an
+explicit config (backend "MSMF").
 
 What each backend gives (OpenCV 5.1.0, also 4.x):
 - CAP_DSHOW does not give the data as the camera sends it. Its sample grabber asks
   DirectShow for RGB24 for each format except Y800, Y8, GREY, Y16 and NV12 (cap_dshow.cpp);
   NV12 OpenCV converts itself. Thus an MJPG frame is decoded and a YUY2 frame is converted
   to BGR before the layer gets it. CAP_PROP_CONVERT_RGB 0 acts on Y16 only, but set()
-  returns True. The YUV to RGB conversion changes the pixels (BT.601: Y 0 to 16 gives 0,
-  235 to 255 gives 255), and an MJPG frame has the losses of its JPEG compression. The
+  returns True. The conversion of a YUY2 frame changes the pixels (BT.601: Y 0 to 16 gives 0,
+  235 to 255 gives 255). An MJPG frame has the losses of its JPEG compression, but DirectShow
+  does not expand 16..235 for it: its levels are those of cv2.imdecode minus about 1
+  (30 December 2026). The
   layer makes 8-bit grey from the BGR image (the green channel if the three channels are
   equal, else BGR to grey) and records the change in the settings ("pixels"). Use CAP_DSHOW
   with output "default".
@@ -213,8 +219,7 @@ class OpenCvConfig:
 
     backend: default "DSHOW" on Windows ("ANY" on other systems). "DSHOW" converts YUY2 and
     MJPG frames to BGR (see the module text): use it with output "default". "MSMF" gives
-    the data as the camera sends it, with output "raw"; give it only explicitly (it gave no
-    frames from the 0C45:636D cameras).
+    the data as the camera sends it, with output "raw"; give it only explicitly.
 
     fourcc: the native format to request. CAP_DSHOW selects it. CAP_MSMF cannot: it takes
     the native media type nearest in size, then in frame rate (on a tie the first type of

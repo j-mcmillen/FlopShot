@@ -22,8 +22,9 @@ the owner takes the value of the exposure only at the second set after Auto. Thu
 back and repeated.
 
 **Only stream mode.** The trigger mode stays on DirectShow (opencv_layer.py), and
-``set_mode("trigger")`` is refused. The frames of a camera without the stream flag of Focus stop, and its release then needs
-4.3 s. Thus the layer sets the flag before the start and before the release.
+``set_mode("trigger")`` is refused. The frames of a camera without the stream flag of Focus stop,
+and its release then needs 4.3 s. Thus the layer sets the flag before the start and before the
+release.
 
 **Silence.** The source reports no error when a camera stops: ``read`` gives None, and the camera
 service opens the camera again after ``stream_silence_s``.

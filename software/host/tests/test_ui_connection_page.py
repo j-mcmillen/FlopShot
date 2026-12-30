@@ -18,6 +18,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog
 from ui_rig import font_boxes, process_events, qapp
 
+from flopshot.cameras import backend
 from flopshot.cameras.assignment import CameraSelection
 from flopshot.cameras.devices import CameraDevice
 from flopshot.cameras.identity import CameraIdentity
@@ -424,6 +425,7 @@ def test_the_exchange_changes_a_and_b(rig: Rig) -> None:
 
 def test_the_real_layers_find_the_selected_devices(monkeypatch: pytest.MonkeyPatch) -> None:
     """The default sources with a fake list of the system. No layer is opened."""
+    monkeypatch.setattr(backend, "reader_library", lambda: (None, "a test"))
     finders: list[Any] = []
 
     def make_finder() -> Any:
@@ -448,6 +450,7 @@ def test_the_real_layers_find_the_selected_devices(monkeypatch: pytest.MonkeyPat
 
 @pytest.mark.parametrize("focus", [None, "auto", "manual"])
 def test_the_live_images_use_the_stream_focus_of_the_session(focus: str | None) -> None:
+    """With the reader of this computer, or with DirectShow: the same as the session."""
     options = AppOptions(port="COM5", camera_stream_focus=focus)
     session = ui_app.real_cameras(options)
     page: dict[str, Any] = cp.RealCameras(focus).layers(CameraSelection())
@@ -459,12 +462,16 @@ def test_the_live_images_use_the_stream_focus_of_the_session(focus: str | None) 
 def test_the_page_gives_the_stream_focus_to_the_real_layers(
     rig: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    given: list[str | None] = []
+    given: list[tuple[str | None, str | None]] = []
     real = SimpleNamespace(devices=rig.list_cameras, layers=rig.make_layers)
-    monkeypatch.setattr(cp, "RealCameras", lambda focus: given.append(focus) or real)
-    page = PAGE(STORED, AppOptions(camera_stream_focus="manual"), ports=lambda: [])
+    monkeypatch.setattr(
+        cp, "RealCameras", lambda focus, backend: given.append((focus, backend)) or real
+    )
+    page = PAGE(
+        STORED, AppOptions(camera_stream_focus="manual", camera_backend="dshow"), ports=lambda: []
+    )
     rig.pages.append(page)
-    assert given == ["manual"]
+    assert given == [("manual", "dshow")]
 
 
 def test_a_camera_option_fixes_its_field_and_the_store_keeps_the_selection(rig: Rig) -> None:

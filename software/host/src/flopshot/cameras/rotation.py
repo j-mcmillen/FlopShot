@@ -3,12 +3,13 @@
 The cameras of the owner are mounted upside down in the enclosure (the position of the
 trigger connectors makes it necessary). The setting `rotation` of each camera is 0 or 180
 degrees (default 0). The OpenCV camera layer turns each frame directly after it made the
-frame (opencv_layer.py). Thus all parts of the app get the same frame: the preview, the
-shot records, the tee watcher, the calibration and the analysis.
+frame (opencv_layer.py). The Media Foundation layer (mf_layer.py) does not decode: its
+`JpegImage` carries the turn, and `jpeg.decode_grey` does it. Thus all parts of the app get
+the same picture: the preview, the shot records, the tee watcher, the calibration and the analysis.
 
 A turn by 180 degrees is the same as a flip of both axes. For a grey frame it is lossless:
-each pixel keeps its value. A JPEG frame (CAP_MSMF raw MJPG only) cannot be turned without
-a decode: the layer then decodes it to 8-bit grey and records that in "pixels".
+each pixel keeps its value. A JPEG frame of the OpenCV layer (CAP_MSMF raw MJPG only) cannot be
+turned without a decode: that layer then decodes it to 8-bit grey and records that in "pixels".
 
 For a grey frame the layer gives the rotation to from_opencv (payload.py): the turn and the
 copy that makes the frame are one operation (one copy for each frame, issue #368). The result
