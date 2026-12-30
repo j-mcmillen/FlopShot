@@ -113,7 +113,7 @@ def test_a_frame_waits_100_ms_at_most_and_then_it_is_not_sure() -> None:
         test = FrameClock(NOMINAL)
         feed(test, s)
         assert test.add(stamp, stamp + 500_000, True, "x") == []
-        assert test.holding
+        assert test.hold_until_ns == stamp + 500_000 + HOLD_NS
         assert test.expire(stamp + 500_000 + HOLD_NS - 1) == []
         (frame,) = test.expire(stamp + 500_000 + HOLD_NS)
         assert not frame.sure

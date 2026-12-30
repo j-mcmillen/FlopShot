@@ -86,7 +86,7 @@ from collections import deque
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 
 from flopshot.cameras import HW_TRANSFORMS_VARIABLE
 from flopshot.cameras.assignment import identity_of
@@ -304,8 +304,24 @@ def default_controls_for(device: CameraDevice) -> DeviceControls | None:
     return dshow.DirectShowControls(device.dshow_path)
 
 
-# The layers that are open now, for the atexit hook.
-_open_layers: weakref.WeakSet[OpenCvCameraLayer] = weakref.WeakSet()
+class _OpenLayer(Protocol):
+    def restore_stream_flag(self) -> bool: ...
+
+
+# The layers that are open now, for the atexit hook: also those of mf_layer.py.
+_open_layers: weakref.WeakSet[_OpenLayer] = weakref.WeakSet()
+
+
+def layer_opened(layer: _OpenLayer) -> None:
+    _open_layers.add(layer)
+
+
+def layer_closed(layer: _OpenLayer) -> None:
+    _open_layers.discard(layer)
+
+
+def other_layers_open(layer: _OpenLayer) -> bool:
+    return any(other is not layer for other in _open_layers)
 
 
 def restore_open_layers() -> int:
@@ -324,7 +340,7 @@ def restore_open_layers() -> int:
 atexit.register(restore_open_layers)
 
 
-def _usable_range(state: ControlState) -> tuple[int, int] | None:
+def usable_range(state: ControlState) -> tuple[int, int] | None:
     """The range of a device control for the settings window, or None.
 
     A range that does not contain the value of the control is not used: the window would show
@@ -424,7 +440,7 @@ class OpenCvCameraLayer:
                     "open can take seconds (call flopshot.cameras.prepare_environment())"
                 )
             os.environ.setdefault(HW_TRANSFORMS_VARIABLE, "0")
-        others = [layer for layer in _open_layers if layer is not self]
+        others = other_layers_open(self)
         cap = self._opener(index, BACKENDS[backend])
         try:
             if not cap.isOpened():
@@ -461,7 +477,7 @@ class OpenCvCameraLayer:
         self._mode = "trigger" if self._focus_in_trigger() else "stream"
         self._read_values()
         self._set_read_ahead()
-        _open_layers.add(self)
+        layer_opened(self)
         note = f"; {meaning.note}" if meaning.note else ""
         self._note(f"camera model {self._usb_id}: {meaning.text()}{note}")
 
@@ -479,7 +495,7 @@ class OpenCvCameraLayer:
         cap = self._cap
         if cap is None:
             return
-        _open_layers.discard(self)
+        layer_closed(self)
         try:
             if self.config.restore_stream_on_close and (
                 self._mode == "trigger" or self._focus_in_trigger() is not False
@@ -938,7 +954,7 @@ class OpenCvCameraLayer:
                 source = "device"
                 for name, state in states.items():
                     values[name] = state.value
-                    limits = _usable_range(state)
+                    limits = usable_range(state)
                     if limits is not None:
                         ranges[CONTROL_OF_DEVICE.get(name, name)] = limits
                     if name == "exposure":

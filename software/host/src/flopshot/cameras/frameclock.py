@@ -138,8 +138,9 @@ class FrameClock:
         return self._error
 
     @property
-    def holding(self) -> bool:
-        return bool(self._runs)
+    def hold_until_ns(self) -> int | None:
+        """Frames wait: call ``expire`` at this time. None: no frame waits."""
+        return None if self._held_since is None else self._held_since + HOLD_NS
 
     def restart(self) -> None:
         """The period can be another one from now on (a new exposure setting). The numbers go on.
@@ -195,7 +196,7 @@ class FrameClock:
             return out
         least = 1 if discontinuity else 0
         if not self._locked:
-            if least or gap_possible or pause > 2 * BLOCK_NS + self._guess():
+            if least or gap_possible or pause > HOLD_NS:
                 lost = self._lost_by_time(pause, least)
                 if lost:
                     self._forget(True)
