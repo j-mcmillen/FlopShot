@@ -746,7 +746,7 @@ After the session name, the session row gives the mode of the session: "Capture"
     | +------------+ +------------+ +----------+ | +-----------+ +-------------+ |
     | | BALL SPEED | | LAUNCH     | | DIRECTION| |                  [Fit images] |
     | | 125.3  mph | | 17.8   deg | | 1.6 L deg| +-------------------------------+
-    | | measured   | | measured   | | estimated| | CAPTURE CHECKS  [PASS]        |
+    | | measured   | | measured   | | estimated| | CAPTURE CHECKS #0042  [PASS]  |
     | +------------+ +------------+ +----------+ | ok  frame_a                   |
     | | CLUB SPEED | | SPIN       | | SPIN AXIS| | ok  frame_b                   |
     | |  85.2  mph | | 7100   rpm | | -     deg| | ok  flash_count               |
@@ -759,7 +759,7 @@ After the session name, the session row gives the mode of the session: "Capture"
     | #0041 14:30  7i   FAIL: no frame B         |                               |
     | #0040 14:29  7i   MISSED                   |                               |
     +--------------------------------------------+-------------------------------+
-    | Club [7i]  Ball [normal]  Player [Jordan]  [L Apply]  [note field]         |
+    | Club [7i]  Ball [normal]  Player [Jordan] [L Apply to #0042]  [note field] |
     +----------------------------------------------------------------------------+
     | Reference entry for   | Ball mph | Club mph | Launch ° | ... | [No reading]|
     | #0042: Enter saves    | [125.3 ] | [      ] | [      ] |     | [Undo ref.] |
@@ -769,7 +769,18 @@ After the session name, the session row gives the mode of the session: "Capture"
     | The last message, and the list of the messages                             |
     +----------------------------------------------------------------------------+
 
-**The layout** (issue #576, `flopshot.ui.play_screen`). Below the session row the window has two columns. The left column has 58 % of the width: the header of the record, the shot data panel and the history table. The right column has the images of the cameras, the box "Capture checks" and the radar plot. The rows below the columns use the full width: the warning of the live calibration, the labels, the reference panel, the buttons and the messages. The sizes of the letters go with the width of the window, from 1366 to 1920 pixels. The minimum size of a part does not go with the state of the app or with the texts.
+**The layout** (issue #576, `flopshot.ui.play_screen`). Below the session row the window has two columns. The left column has 58 % of the width: the header of the record, the shot data panel and the history table. The right column has the images of the cameras, the box "Capture checks" and the radar plot. The rows below the columns use the full width: the warning of the live calibration, the labels, the reference panel, the buttons and the messages. The minimum size of a part does not go with the state of the app or with the texts.
+
+**The sizes of the letters in the left column** come from the width of the window (from 1366 to 1920 pixels) and from the height of the column. The app takes the largest sizes with which the header, the panel and the history table fit (the table with 3 rows for the smallest sizes to 6 rows for the largest sizes). The sizes are never larger than the width of the window permits. All the texts of the column get smaller together, and a wide and low window does not have smaller numbers than a narrow window with the same height. The height that remains gives more rows. When the smallest sizes do not fit, the numbers get smaller. The table keeps 3 rows while the panel has 90 % of its height or more, then it has 2 rows. The table gives the height of the numbers and the rows of the table, measured with the fonts of a Linux computer. The other fonts of a computer can change these numbers a little.
+
+| Window | No other row | With the warning of the live calibration | With the reference panel |
+| --- | --- | --- | --- |
+| 1920 x 1080 | 108 px, 8 rows | 108 px, 6 rows | 108 px, 7 rows |
+| 1920 x 900 | 90 px, 5 rows | 85 px, 4 rows | 90 px, 4 rows |
+| 1920 x 850 | 85 px, 4 rows | 78 px, 3 rows | 85 px, 4 rows |
+| 1920 x 800 | 78 px, 3 rows | 63 px, 3 rows | 78 px, 3 rows |
+| 1366 x 768 | 72 px, 5 rows | 71 px, 3 rows | 72 px, 5 rows |
+| 1366 x 698 | 72 px, 3 rows | 57 px, 2 rows | 67 px, 3 rows |
 
 The session row is one line in the window. The mock-up shows it in three lines because of the width of this page. For the same reason some texts of the mock-up are shorter than in the window. When the window is too narrow for all of the session row, the texts become shorter in this order: first the reason why the app cannot arm, then the mode, then the session name, then the counts (also the count of the reference data). A shorter text shows its start and "...". The tooltip gives all of the text. At a width of 1366 pixels, the counts are complete. The targets of the counts are in the tooltips (the row shows "/ 100" for the ball images in a row).
 
@@ -778,10 +789,16 @@ In the top bar, the tee indicator has three lines at most. The arm state has two
 **The header of the record.** The first line gives the record number, the reports, the time, the trigger source, the club, the ball type and the player, for example "Shot #0042  14:31:05  radar trigger  Club 7i  Ball normal  Player Jordan". A missed-shot record has the title "Missed shot #0043". The second line gives these texts, when they apply:
 
 - The result of the analysis: "Shot data: ok", "Shot data: partial", "Shot data: failed", "No shot data" or "Shot data: analysis...". A result from one camera adds the camera, for example "Shot data: partial, one camera (b)". The statuses are those of the analysis: with one camera, the ball speed, the VLA and the HLA are "estimated" at the best ([shot record format](shot-record-format.md), section 12.8).
-- "Not the last record. F, B, L, N change the last record #0042", when the window shows an older record. "(summary only)" tells that the images left the memory.
+- The record that the keys change, when the window does not show this record: "Shot #0043 comes: F, B, L and N change #0043." while the data of the last record come, or "Not the last record. F, B, L, N change the last record #0042" when the window shows an older record. This text has the first priority in the line. "(summary only)" tells that the images left the memory.
 - The send state of OpenGolfSim ([OpenGolfSim output](opengolfsim-output.md), section 11). A record keeps this state when the output goes off. A shot that was made while the output was off shows nothing.
 - The calibration of the result ("nominal calibration" or the calibration identifier) and the time of the calculation.
-- The activity, at the right: "Shot #0043: receiving the data", or the progress of a missed-shot transfer.
+- The activity, at the right: "Shot #0043: receiving the data", and the progress of a missed-shot transfer. The two can show at the same time.
+
+**The last record and the shots in work.** The last record is the record with the highest number, from the moment when the core opens it (`ShotStarted`, or the first `DumpProgress` of a missed-shot transfer). This is the rule of the core (`flopshot.core.labelling`). The keys F, B, L and N change this record. The header, the button "L  Apply to #0043" and the note field give its number. A shot can occur during a missed-shot transfer, and the two can complete in any order ([controller link](controller-link.md), section 7.6). Thus the window keeps all the shots in work, and a record that completes ends only its own work:
+
+- A record that completes shows in the window, but not when a newer record is complete already. Then it only goes into the history table, at the place of its number, and the newer record stays.
+- When a newer shot is still in work, the record that completed shows as the previous one: "Previous shot #0042" (or "Previous missed shot #0042"), with all its parts dim. The activity text of the newer shot stays.
+- The hit state gets one shot: the newest one in work that had an event in the last 30 s. It gets the result of the last record only. While the result of a newer shot shows (8 s, or until a ball comes to the tee), a missed-shot transfer that still runs does not hide it. After that, the hit state shows the transfer again.
 
 When the tee watcher found the ball still on the tee after the shot, the app sets the false-trigger report itself (history source "auto"). The header then shows "FALSE TRIGGER (auto)", and the history shows "FT auto". Push F to remove the report, as for a report of the user. The header also shows the result of the ball-gone check (the `tee` object of the record, also when it comes later with the labels): "Tee: ball gone", "Tee: BALL STILL THERE", "Tee: not known" or "Tee: not checked". The tooltip gives the reason and the position of the ball when the gate opened. The record tab of the shot browser shows the same result and "FALSE TRIGGER (auto)". When the window is too narrow, the title and the reports have priority on the first line, and the other texts are cut first. The tooltip of each text gives all of it.
 
@@ -793,23 +810,25 @@ When the tee watcher found the ball still on the tee after the shot, the app set
 - "± 0.4" is the uncertainty of the value (1 sigma), in the unit of the number. An uncertainty that rounds to zero shows as "± <0.1". A value without an uncertainty shows none.
 - A value with the status "none" shows a dash and "not available". The reason comes after it only when the data of the window proves it: "ball has no marks" (spin axis: the spin rate comes from the model, and the ball type of the record is a type without marks) and "no session calibration" (direction: the state `LiveCalibrationStatus` of this result). The event does not give the reason of a missing value; for all other cases the text is "not available" alone. A number that rounds to zero shows without a sign ("0.0", not "-0.0").
 - SMASH FACTOR is the ball speed divided by the club speed (owner decision D5). The app calculates it for the screen; no file has it. It shows a number only when the two speeds are measured: "calculated: ball speed / club speed". If not: "not available: needs two measured speeds". If a speed has a low confidence, the smash factor has this mark too.
-- CARRY shows only while the OpenGolfSim output is on. OpenGolfSim calculates the carry, but its `result` message does not tell the shot, and the event of the core gives no record number for it. The app must not show the carry of another shot. Thus the tile shows "not available" until the core gives the record of a result.
+- The unit of a tile is always complete. In a narrow tile the value in m/s goes below the number first, then the letters of the name and of the unit get smaller, and at last the name ends with "...".
+- CARRY shows only while the OpenGolfSim output is on. OpenGolfSim calculates the carry, but its `result` message does not tell the shot, and the event of the core gives no record number for it. The app must not show the carry of another shot. Thus the tile shows "not available: OpenGolfSim does not name the shot" until the core gives the record of a result (issue #577). The tooltip gives the complete reason.
 - The panel has no tile for the club path and for the face angle: the app does not have these values (owner decision D5).
 - A record without values (no result, or a failed result without a value) shows no tiles. The reason uses the area of the tiles, in large letters, below "Shot data: failed" (red) or "No shot data". A reason that is too long for the area ends with "..."; the tooltip gives all of it. No other row moves. A result that has one value or more, and each result "ok" or "partial", keeps its tiles. The reasons: the reason of a failed result, the text of the core when no result was written, "a missed-shot record has no analysis", "the live analysis is off" (option `--no-live-analysis`; the window reads `CaptureApp.live_analysis`), "the record was not written", and "the session ended before the analysis was done".
-- When a new shot starts, the values of the last shot become dim, and the title is "Last shot #0041". Thus nobody reads them as the values of the new shot. They stay dim until the core gives the record of the new shot, or until the session ends.
+- When a new shot starts, the values of the shot before become dim, and the title is "Previous shot #0041". Thus nobody reads them as the values of the new shot. The images, the capture checks and the radar plot become dim too, and they tell "previous shot". They stay dim until the core gives the record of the new shot, or until the session ends.
 - When a shot record is complete, each tile shows a dash and "analysis..." for that record. It does not show the values of the record before. The values come with the event `AnalysisWritten` of that record.
 - The window keeps the shot data of the 10 records of the history, also for the records whose images left the memory. A click on a record of the history shows its shot data. The event of a record that the window does not show is kept and does not change the panel. An event that comes during the end of the session is shown too. A record that still waits for its analysis when the app of the session ended gets "No shot data".
 - A new session starts with an empty panel ("No record yet", and "no shot yet" in each tile).
 
-**The history table** (`flopshot.ui.shot_history`) has the last 10 records, the newest one first. The columns are: Shot, Time, Club, Ball speed, Launch, Direct., Spin and Result. A window of 1920 x 1080 pixels shows 8 rows, a window of 1366 x 768 pixels shows 4 rows or more. The other rows come with the scroll bar.
+**The history table** (`flopshot.ui.shot_history`) has the last 10 records, the highest number first. The columns are: Shot, Time, Club, Ball speed, Launch, Direct., Spin and Result. A window of 1920 x 1080 pixels shows 8 rows, a window of 1366 x 768 pixels shows 4 rows or more, and 3 rows with the warning of the live calibration (refer to "The sizes of the letters in the left column"). The other rows come with the scroll bar.
 
 - The result is "ok" or "partial" for a record with values, and "analysis..." while the analysis runs. A record with a failed required check has "FAIL:" and the first failed check. A record without values has "NO RESULT:" and the reason. A missed-shot record has "MISSED". A record of the earlier part of a continued session has its verdict, because the app does not read its values.
 - Without values, the result uses the columns of the values.
 - After the result come the reports ("FT", "FT auto", "BAD"), the send state ("no OGS" or "sent to OpenGolfSim") and "*" while the record of a label change is not written. The tooltip gives all the texts.
-- An estimated number is orange and italic, as in the panel.
+- An estimated number has the sign "~" before it, and a value with a low confidence has the sign "?" after it, for example "~7100 rpm ?". An estimated number is also orange and italic, as in the panel. The header of the last column explains the signs: "Result (~ estimated, ? low confidence)". A narrow column has a shorter text, or only "Result". The tooltip of the header always explains the signs.
+- In a narrow table the column "Result" stays. The column "Time" goes away first, then the column "Club". Then the units go from the cells into the header ("Ball mph", "Spin rpm"). At the minimum width of the window, the end of a long result can be cut; the tooltip gives all of it.
 - The table does not take the keyboard focus, and it sends no command.
 
-**The box "Capture checks"** has the verdict in its title: PASS (green), FAIL (red) or MISSED (orange). Below it is the list of the checks (section 13). The required checks are in bold. When a check failed, the list moves to the first failed required check. The tooltip gives a long text.
+**The box "Capture checks"** has the record number and the verdict in its title, for example "CAPTURE CHECKS #0042 PASS": PASS (green), FAIL (red) or MISSED (orange). The captions of the images and the title of the radar plot start with the record number too. While a newer shot is in work, the verdict is grey and the title has the words "previous shot": the verdict is not the verdict of the new shot. Below it is the list of the checks (section 13). The required checks are in bold. When a check failed, the list moves to the first failed required check. The tooltip gives a long text.
 
 **The warning of the live calibration** (issue #411, owner decisions of 24 and 25 December 2026). The live analysis can use a calibration that is not complete. This state does not block the send of the shots to OpenGolfSim (section 16.1). Then the main window shows a warning that stays. It is not only a message. The window gets the state from the event `LiveCalibrationStatus` of the core. The warning shows while the two conditions are true:
 
@@ -835,7 +854,7 @@ The window fits 1366 x 768 pixels, also without the height of a task bar (698 pi
 
 The label of each button shows the key first, then the function. Example: "R  Ready". A click on a button has the same function as its key (section 11). The buttons do not take the keyboard focus. Thus the space bar does not push a button.
 
-A click on a record of the history shows that record. The keys F, B, L and N always change the last record. When the window shows an older record, the header of the record tells this and gives the number of the last record. The note field (key N) starts with the note of the last record.
+A click on a record of the history shows that record. The keys F, B, L and N always change the last record. When the window shows an older record, the header of the record tells this and gives the number of the last record. The note field (key N) starts with the note of the last record. It starts empty while the data of the last record come.
 
 ### 10.2 Other windows
 
