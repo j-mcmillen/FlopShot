@@ -344,7 +344,7 @@ def test_the_command_writes_one_line_for_each_record(
     assert text.out.startswith("2 shots in ") and "1 with an error" in text.out
     assert "record 0003" in text.err and "ValueError: three" in text.err
     second, third = (json.loads(line) for line in out.read_text("utf-8").splitlines())
-    folder = session.resolve() / "records"
+    folder = session / "records"
     head = {"session": session.name, "record": 2, "folder": str(folder / "0002_shot")}
     assert second == {**head, "error": None, "value": {"n": 20, "nan": None}}
     assert (third["record"], third["error"], third["value"]) == (3, "ValueError: three", None)
