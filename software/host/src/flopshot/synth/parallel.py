@@ -54,6 +54,7 @@ import time
 from collections import deque
 from collections.abc import Iterable, Iterator
 from concurrent.futures import Future, ProcessPoolExecutor, wait
+from contextlib import suppress
 from dataclasses import dataclass
 from multiprocessing.connection import wait as wait_for_end
 from multiprocessing.process import BaseProcess
@@ -238,7 +239,8 @@ def _wait_for_end(processes: list[BaseProcess]) -> bool:
     end = time.monotonic() + _STOP_S
     running = {p.sentinel for p in processes}
     while running and (left := end - time.monotonic()) > 0:
-        running.difference_update(wait_for_end(list(running), timeout=left))
+        with suppress(InterruptedError):  # Windows: Ctrl+C ends the wait of the main thread
+            running.difference_update(wait_for_end(list(running), timeout=left))
     return not running
 
 

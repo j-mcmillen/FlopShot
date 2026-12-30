@@ -195,9 +195,15 @@ def _bilinear(image: np.ndarray, x: np.ndarray, y: np.ndarray) -> np.ndarray:
 
 
 def circle_candidates(
-    edges: EdgePixels, shape: tuple[int, ...], r_min: float, r_max: float
+    edges: EdgePixels,
+    shape: tuple[int, ...],
+    r_min: float,
+    r_max: float,
+    fit: Callable[[EdgePixels, float, float, float], Candidate | None] | None = None,
 ) -> list[Candidate]:
-    """Part 2: the circles, the one with the most votes for its circumference first."""
+    """Part 2: the circles, the one with the most votes for its circumference first. ``fit``: a
+    different circle fit in place of ``_fit_near`` (the dim ball images, ``dimball``)."""
+    fit = _fit_near if fit is None else fit
     if edges.x.size < POINTS_MIN:
         return []
     h, w = shape[0], shape[1]
@@ -230,7 +236,7 @@ def circle_candidates(
         for m in np.flatnonzero((np.abs(bj - j) <= reach) & (np.abs(bi - i) <= reach)):
             best[m] = flat[m].argmax()
             top[m] = flat[m, best[m]]
-        got = _fit_near(edges, x, y, r)
+        got = fit(edges, x, y, r)
         if got is not None and r_min <= got.r <= r_max:
             out.append(got)
     return out

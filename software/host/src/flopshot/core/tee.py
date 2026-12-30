@@ -20,7 +20,7 @@ The parts:
   periods. Before the health check gives "Watch flash not seen", it tests the other indices:
   if the frames that the core called unlit are the bright ones, it corrects the index. The
   core takes the frames from the rings: a watch frame never goes into a shot record and never
-  becomes an orphan frame.
+  becomes an orphan frame. This also applies when the start record was lost (``tee_lost``).
 - **Watch flashes in stream mode** (issue #527). The cameras ignore the trigger of the watch
   frames, but the watch flashes light the stream frames. The core gives the detector job all the
   frames of one watch flash (a window from the flash to the next one); the job finds the lit
@@ -109,6 +109,7 @@ from flopshot.core.tee_fw import (
     firmware_plan,
 )
 from flopshot.core.tee_light import lit_frame
+from flopshot.core.tee_lost import LOST_TEXT, LostStarts
 from flopshot.core.tee_phase import (
     best_shift,
     camera_delay,
@@ -465,6 +466,8 @@ class TeeManager:
         self._no_start_ns: int | None = None
         self.runs: deque[WatchRun] = deque(maxlen=KEEP_RUNS)
         self._run_ids: dict[int, WatchRun] = {}
+        #: The watch frames without a run (the start record was lost, issue #585).
+        self._lost = LostStarts(self._lost_delay_ns)
         self._next_run_id = 0
         self._last_shot: Shot | None = None
 
@@ -1133,6 +1136,8 @@ class TeeManager:
         self.watch = bool(rec.watch)
         if not self.watch:
             self._close_runs(t_ns, hold=rec.gate == "open")
+        elif self._lost_start():
+            self._lost.watch_runs(t_ns)
         if self.gate != "open":
             self._absent_sent = False
         if self.raw_stream and self._status_since_s is None:
@@ -1294,6 +1299,7 @@ class TeeManager:
                 return
             self._arm_started()
             self._blocked.started(t_ns, rec.start_us)
+            self._lost.started()
             self._close_runs(t_ns)
             run = WatchRun(
                 self.core.boot_id, rec.start_us, rec.period_us, max(0, rec.flash_div or 0), t_ns
@@ -1320,6 +1326,9 @@ class TeeManager:
                 if rec.frames > run.fw_frames:
                     self._check_no_frames(run, t_ns)
                 run.fw_frames = rec.frames
+            elif self._lost_start():
+                hz = self._setting_ms(None, "watch_hz", WATCH_HZ) or WATCH_HZ
+                self._lost.watch_runs(t_ns, rec.frames or 0, S_NS // hz)
         elif rec.ev == "stop":
             self._close_runs(t_ns, hold=rec.why == "ball present")
             self.watch = False
@@ -1539,6 +1548,12 @@ class TeeManager:
             self._link_losses += 1
         if not core.link_ready and self.gate is not None:
             self._gate_old = True
+        if (
+            not core.link_ready
+            and self._open_run() is None
+            and (self.active or self.gate is not None)
+        ):
+            self._lost.link_lost(core.now_ns())
         if not core.link_ready and not core.arm.armed:
             # Review X7: no arm (the firmware cannot have a gate open): no gate, no run.
             self._close_runs(core.now_ns())
@@ -1614,6 +1629,7 @@ class TeeManager:
         post = self._setting_ms(None, "radar_post_ms", DEFAULT_RADAR_POST_MS)
         post += self._setting_ms(None, "lockout_ms", DEFAULT_LOCKOUT_MS)
         wait = post * MS_NS + round(HOLD_AFTER_POST_S * S_NS)
+        self._lost.ended(t_ns, 0 if hold else self._lost_tail_ns())
         for run in self.runs:
             if run.stop_ns is None:
                 run.stop_ns = t_ns
@@ -1719,6 +1735,41 @@ class TeeManager:
             if bounds is not None and bounds[0] <= frame.t_ns <= bounds[1]:
                 return True
         return False
+
+    def _lost_start(self) -> bool:
+        """A record tells that watch frames run: True if their start record is lost or late. Not
+        while the gate is open or an opening is on its way: the record is of before it."""
+        opening = self.gate == "open" or self.core.arm.gate_open_out
+        return not opening and self._open_run() is None
+
+    def _lost_delay_ns(self, camera: CameraId) -> int:
+        """The first watch frame of a run without a start record comes this much, or more, after
+        its camera trigger: the known camera delay minus a quarter period (0: not known)."""
+        d = self._known_delay(camera)
+        return 0 if d is None else max(0, round(d) - S_NS // WATCH_HZ // 4)
+
+    def _lost_tail_ns(self) -> int:
+        """The last watch frames of a run without a start record come this much after its end: the
+        camera delay (the largest one, if it is not known) and a quarter period."""
+        p = S_NS // WATCH_HZ
+        known = [self._known_delay(c) for c in CAMERA_IDS]
+        delays = [UNKNOWN_DELAY_MAX_PERIODS * p if d is None else round(d) for d in known]
+        return max(delays) + p // 4
+
+    def drop_frame(self, frame: Frame) -> bool:
+        """A trigger-mode frame that nobody took: True if it is a watch frame, also one of a run
+        whose start record was lost (``tee_lost``). Call it once for each frame."""
+        return self.is_watch_frame(frame) or self._lost.drop(frame)
+
+    def _tell_lost(self, now_ns: int | None) -> None:
+        """One message for the times with a lost start record, when their last frames are gone, and
+        one line of events.jsonl for each of them."""
+        spans = self._lost.report(now_ns)
+        for span in spans:
+            count = {str(c): span.dropped.get(c, 0) for c in CAMERA_IDS}
+            self.core.jsonl_watch_frames_dropped(count, span.dropped_ns)
+        if spans:
+            self.core.warn("tee", LOST_TEXT.format(n=sum(s.count for s in spans)))
 
     def collect(self) -> None:
         """Trigger mode: take the watch frames from the camera rings and feed them (one feed
@@ -2225,6 +2276,7 @@ class TeeManager:
             if retry_ok and arm.ball_present():
                 self._present_shots = self._shots
                 self._present_losses = self._link_losses
+                self._lost.ended(now, 0)  # from now on, a shot is possible (issue #585)
         elif self.gate == "open" and self.raw_stream and self.active:
             # Contract section 3, raw stream: 'ball absent' when the ball left the tee for
             # 0.5 s (review N1: not for "moving"; review X3: an old status is "stale").
@@ -2418,6 +2470,7 @@ class TeeManager:
             self._gate_decision()
         self._retry_absent(now_ns)
         self._trigger_rate()
+        self._tell_lost(now_ns)
         self.publish()  # also a status that became old (review X3)
 
     def _fresh_state(self, status: TeeStatus, now_s: float) -> str:
@@ -2493,6 +2546,7 @@ class TeeManager:
         core.emit(out.TeeEvent(now, *key))
 
     def close(self, timeout: float) -> None:
+        self._tell_lost(None)
         jobs = self._jobs
         if jobs is not None:
             jobs.drop_queued(None)

@@ -202,6 +202,7 @@ def undistort(dist, xd, yd, iterations):
     return x, y
 native.undistort = undistort
 native.shade_pixels = lambda *args: None
+native.dim_minimise = native.dim_circle = lambda *args: None
 """
 
 

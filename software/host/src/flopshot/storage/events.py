@@ -36,6 +36,7 @@ ERROR = "error"
 #: compares the two).
 OPENGOLFSIM_SEND = "opengolfsim_send"
 TRIGGER_BLOCKED = "trigger_blocked"
+WATCH_FRAMES_DROPPED = "watch_frames_dropped"
 EVENT_TYPES = (
     SESSION_START,
     SESSION_END,
@@ -50,6 +51,7 @@ EVENT_TYPES = (
     ERROR,
     OPENGOLFSIM_SEND,
     TRIGGER_BLOCKED,
+    WATCH_FRAMES_DROPPED,
 )
 
 
@@ -192,6 +194,13 @@ class EventLog:
     def trigger_blocked(self, fields: Mapping[str, Any], utc: str | None = None) -> dict[str, Any]:
         """The closed ball gate blocked triggers (issue #559)."""
         return self.append(TRIGGER_BLOCKED, utc, **fields)
+
+    def watch_frames_dropped(
+        self, count: Mapping[str, int], first_utc: str, last_utc: str, utc: str | None = None
+    ) -> dict[str, Any]:
+        """The app did not write these watch frames: their start record was lost (issue #585)."""
+        fields = {"count": dict(count), "first_utc": first_utc, "last_utc": last_utc}
+        return self.append(WATCH_FRAMES_DROPPED, utc, **fields)
 
     def close(self) -> None:
         with self._lock:

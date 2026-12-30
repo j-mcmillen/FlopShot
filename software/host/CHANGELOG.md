@@ -65,6 +65,7 @@ Rules:
 - The live analysis calculates the shots in two worker processes, not in the process of the app: the shot data comes earlier, uses less processor time, and the camera threads wait less for the calculation. The results do not change (on some computers, the last digits of a value in `analysis.json` can be different). The app uses approximately 0.2 GB more memory during a session (#571).
 - "Watch flash not seen" and "No watch frames" of the tee watcher are not a strobe fault. The app stops the strobe as before and shows an error message, but no fault window opens. Push R to arm again (#560).
 - `flopshot-benchmark-v4` and `flopshot-benchmark-v8` with more than one process use one thread for each process and a low priority: they need less processor time, and other programs come first. The results do not depend on `--jobs`; in a few shots the last digits are different from an earlier report (#582).
+- In stream mode, the search for dim ball images needs approximately one fifth of the processor time with the compiled kernels (synthetic frames), and a little less than before without them. The balls are the same: a centre changes by less than 0.001 px, with rare exceptions for a ball that is mostly hidden. In a checkout, build the library again one time after this change (#587).
 
 ### Fixed
 
@@ -73,6 +74,7 @@ Rules:
 - The session calibration can end with `ok` or with a warning with the real balls of the fixture, if the pictures are bright. A new fit gives an accurate centre for balls with marks, and for a camera that compresses the bright grey levels. Before, each such calibration ended with `uncertainty_high`. A shadow or a large mark on one ball still ends with a failure: put the fixture where the light reaches each ball. The true error on real balls is not measured until a camera calibration exists (#535).
 - After a short link loss at the end of the hold time of the ball gate, the app shows that the gate is closed at the next record of the watch frames (1 s or less after the link is back). Before, the tee indicator could show an open gate until the end of the arm time, and a hit was not recorded. The app then tells you to push Stop, then R, to hit again (#580).
 - The app shows that the ball gate is closed also when the controller could not send the two records of the closing (`state` and `watch` start) and the link stayed up. The next record of the watch frames shows it, 1 s or less later on a free link. Before, the app continued to show TEE READY, and a hit was not recorded (#586).
+- In trigger mode, the app does not fill the folder `orphans` of the session with watch frames (approximately 38 files each second) when the start record of the watch frames was lost. It keeps the first frames of each camera (2, or 20 after a longer link loss), because one of them can be the frame of a shot whose records were lost. One message tells how many frames it did not write, and `events.jsonl` has a line `watch_frames_dropped` (#585).
 
 ### Removed
 

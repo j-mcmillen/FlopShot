@@ -437,6 +437,28 @@ def test_the_result_of_a_task_that_the_stop_cancelled_does_not_wait(
     _ResultInThread(last).check_cancelled()  # type: ignore[arg-type]
 
 
+def test_an_interrupted_wait_for_the_end_does_not_stop_the_close(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """On Windows, one more Ctrl+C during the stop ends the wait with an ``InterruptedError``."""
+    pool = RenderPool(1)
+    pool.submit(_a_task())
+    manager = pool._executor._executor_manager_thread  # type: ignore[union-attr]
+    real, calls = parallel.wait_for_end, 0
+
+    def interrupted(*args: object, **kw: object) -> object:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise InterruptedError(4, "Interrupted function call")
+        return real(*args, **kw)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(parallel, "wait_for_end", interrupted)
+    pool.close(abort=True)
+    assert calls > 1
+    assert not manager.is_alive() and not multiprocessing.active_children()
+
+
 def test_a_cancel_from_another_thread_ends_the_wait_for_the_result(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
