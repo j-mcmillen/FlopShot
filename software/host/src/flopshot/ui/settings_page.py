@@ -47,7 +47,7 @@ from flopshot.ui.firmware_panel import FirmwareBox, FirmwareUpdateControl
 from flopshot.ui.fit import ElidedButton, ElidedLabel, text_width
 from flopshot.ui.opengolfsim_panel import OpenGolfSimBox, OpenGolfSimControl
 from flopshot.ui.profiles import active_name
-from flopshot.ui.setting_editors import MoreBox, set_bold, text_label
+from flopshot.ui.setting_editors import MoreBox, set_bold, set_css, text_label
 from flopshot.ui.settings_catalog import (
     SECTION_INTROS,
     Change,
@@ -175,11 +175,12 @@ class ChangesBar(QFrame):
             if possible or not count
             else "No change is possible now: the rows tell why."
         )
-        self.apply_button.setStyleSheet(style.button_css(style.SHOT, padding=4) if possible else "")
+        set_css(self.apply_button, style.button_css(style.SHOT, padding=4) if possible else "")
         colour = style.SHOT if count else "#343842"
-        self.setStyleSheet(
+        set_css(
+            self,
             f"#changesBar {{ background-color: {style.PANEL}; border: 1px solid {colour}; "
-            "border-radius: 4px; }"
+            "border-radius: 4px; }",
         )
 
 
@@ -453,10 +454,11 @@ class SettingsPage(QWidget):
         background = "#2a3346" if shown else "transparent"
         colour = "#9dc0ff" if changed else "#ffffff" if shown else "#c3c7ce"
         line = "#4f8cf0" if shown else "transparent"
-        self.list_buttons[key].setStyleSheet(
+        set_css(
+            self.list_buttons[key],
             f"QPushButton {{ background-color: {background}; color: {colour}; border: none; "
             f"border-left: 4px solid {line}; padding: 5px 8px; text-align: left; }}"
-            "QPushButton:hover { color: #ffffff; }"
+            "QPushButton:hover { color: #ffffff; }",
         )
 
     # ------------------------------------------------------------------ commands
@@ -546,7 +548,7 @@ class SettingsPage(QWidget):
         self.question.show()
         # One place to answer: the question. The bar still names the changes.
         self.bar.apply_button.setEnabled(False)
-        self.bar.apply_button.setStyleSheet("")
+        set_css(self.bar.apply_button, "")
         self.bar.discard_button.setEnabled(False)
 
     @property

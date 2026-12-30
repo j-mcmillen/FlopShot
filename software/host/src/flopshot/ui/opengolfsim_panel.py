@@ -57,6 +57,7 @@ from flopshot.ui.setting_editors import (
     SettingRow,
     prepare_editor,
     range_text,
+    set_css,
     text_label,
 )
 from flopshot.ui.settings_catalog import Change, SectionKey, output_when
@@ -632,7 +633,7 @@ class OpenGolfSimBox(QWidget):
             state, control.settings.host, control.settings.port, control.reason
         )
         self.badge.setText(text)
-        self.badge.setStyleSheet(style.badge_css(BADGE_COLOURS[colour]))
+        set_css(self.badge, style.badge_css(BADGE_COLOURS[colour]))
         self.detail.setText(detail)
         self.last_shot.setText(ogs.shot_text(control.last_shot))
         self.result.setText(control.last_result or "none yet")

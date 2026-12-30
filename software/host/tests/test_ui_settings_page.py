@@ -720,3 +720,18 @@ def _child(folder: Path) -> int:
 
 if __name__ == "__main__":
     sys.exit(_child(Path(sys.argv[1])))
+
+
+def test_an_event_of_the_core_does_not_hold_the_window(
+    rig: UiRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Esc comes in the same thread. A new style for each row took 200 ms for one link event. The
+    test counts the styles, not the time, because the time depends on the load."""
+    page = opened(rig)
+    rig.window.show_page(Page.PLAY)
+    styles: list[object] = []
+    old = QWidget.setStyleSheet
+    monkeypatch.setattr(QWidget, "setStyleSheet", lambda w, css: (styles.append(w), old(w, css)))
+    page.show_state()
+    page.on_controller_settings(controller())
+    assert styles == []

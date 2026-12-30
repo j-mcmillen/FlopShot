@@ -75,6 +75,7 @@ from flopshot.ui.setting_editors import (
     prepare_editor,
     range_text,
     set_bold,
+    set_css,
     text_label,
     value_text,
 )
@@ -574,7 +575,7 @@ class CameraBox(QGroupBox):
 
     def _apply_exposure_limit(self) -> None:
         text, colour, minimum = self._exposure_limit()
-        self.min_exposure_label.setStyleSheet(f"color: {colour};" if colour else "")
+        set_css(self.min_exposure_label, f"color: {colour};" if colour else "")
         self.min_exposure_label.setText(text)
         spin = self.editors.get("exposure")
         if spin is None:

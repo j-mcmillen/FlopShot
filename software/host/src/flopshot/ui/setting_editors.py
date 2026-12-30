@@ -319,6 +319,13 @@ def set_bold(widget: QWidget, bold: bool) -> None:
     widget.setFont(font)
 
 
+def set_css(widget: QWidget, css: str) -> None:
+    """Set a style only when it changes: Qt calculates it again each time, and the page has many
+    rows. An event of the core must not hold the UI thread, because Esc comes there too."""
+    if widget.styleSheet() != css:
+        widget.setStyleSheet(css)
+
+
 def text_label(text: str = "", colour: str = "", *, name: str = "") -> QLabel:
     """A label that wraps its words and takes no HTML."""
     label = QLabel(text)
@@ -403,7 +410,7 @@ class SettingRow(QFrame):
         self.changed = changed
         self.note_label.setText(note)
         self.note_label.setVisible(bool(note))
-        self.note_label.setStyleSheet(f"color: {style.WARNING if blocked else '#9dc0ff'};")
+        set_css(self.note_label, f"color: {style.WARNING if blocked else '#9dc0ff'};")
         self._show_border()
 
     def set_problem(self, text: str) -> None:
@@ -415,9 +422,10 @@ class SettingRow(QFrame):
     def _show_border(self) -> None:
         colour = CHANGED if self.changed else "transparent"
         background = "#2a3346" if self.changed else style.PANEL
-        self.setStyleSheet(
+        set_css(
+            self,
             f"#settingRow {{ background-color: {background}; border: none; "
-            f"border-left: 4px solid {colour}; border-radius: 4px; }}"
+            f"border-left: 4px solid {colour}; border-radius: 4px; }}",
         )
 
 

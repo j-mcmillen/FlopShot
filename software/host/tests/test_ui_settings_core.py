@@ -332,3 +332,37 @@ def test_the_limit_of_the_automatic_extension_while_armed(e2e: EndToEnd) -> None
     assert e2e.ctl.armed and set(e2e.arm_lines()) - set(lines) <= {"ready extend 300"}
     # The present arm keeps its time: only an automatic extension uses the limit.
     assert e2e.proxy.arm_state.arm_end_ns - e2e.proxy.now_ns() > 250 * 10**9
+
+
+def test_a_lost_controller_blocks_the_change_and_the_core_would_not_set_it(
+    e2e: EndToEnd, arm_sim_setup: SimSetup
+) -> None:
+    page = opened(e2e)
+    edit(page, "radar_threshold", 7.5)
+    arm_sim_setup.server.close()
+    e2e.wait(lambda: not page.state.connected, what="the lost link")
+    assert cat.NO_LINK_TEXT in page.controller.rows["radar_threshold"].note_label.text()
+    assert not page.bar.apply_button.isEnabled() and len(page.changes()) == 1
+    e2e.proxy.command(cmd.ChangeSetting("radar_threshold", 7.5))
+    e2e.settle(0.5)
+    assert e2e.ctl.settings["radar_threshold"] != 7.5
+
+
+def test_a_camera_that_is_not_connected_gets_its_control_when_it_connects(
+    e2e: EndToEnd, arm_sim_setup: SimSetup
+) -> None:
+    page = opened(e2e, SectionKey.CAMERAS)
+    box = page.cameras.boxes["b"]
+    e2e.wait(lambda: box.connected, what="camera B")
+    layer = arm_sim_setup.layers["b"]
+    layer.unplug()
+    e2e.wait(lambda: not box.connected, what="the lost camera")
+    gain = box.editors["gain"].value() + 3
+    box.editors["gain"].setValue(gain)
+    assert cat.CAMERA_LATER_TEXT in box.rows["gain"].note_label.text()
+    apply(page)
+    e2e.settle(0.3)
+    layer.plug()
+    e2e.wait(lambda: box.connected, what="camera B again")
+    e2e.wait(lambda: e2e.proxy.camera_settings("b").get("gain") == gain, what="the gain")
+    assert layer.settings()["gain"] == gain
