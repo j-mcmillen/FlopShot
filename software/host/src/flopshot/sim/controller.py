@@ -1,4 +1,5 @@
-"""The simulated controller: a model of firmware 0.13.0 (protocol version 9), of firmware 0.12.0
+"""The simulated controller: a model of firmware 0.14.0 (protocol version 10), of firmware 0.13.0
+(protocol version 9) with ``proto=9``, of firmware 0.12.0
 (protocol version 8) with ``proto=8``, of firmware 0.11.0 (protocol version 7) with ``proto=7``,
 of firmware 0.8.0 (protocol version 6) with
 ``proto=6``, of firmware 0.7.0 (protocol version 5) with
@@ -68,6 +69,12 @@ Protocol 9 (firmware 0.13.0, issue #286, controller link section 14) adds ``club
 ``impact_margin_us`` (default 0) and the fields ``club_speed_mps`` and ``impact_pred_us`` of the
 ``shot`` record. The simulator does not measure a speed: the attribute ``club_speed_mps`` gives it
 (None: no value), and it is known ``records.SPEED_KNOWN_US`` after the detection.
+
+Protocol 10 (firmware 0.14.0, issue #546, radar-impact-prediction.md) adds the value 2 of
+``club_auto``, the settings ``impact_offset_mm`` and ``mic_early_us``, and the optional fields
+``club_pass_us`` and ``mic_early_ignored`` of the ``shot`` record. The simulator does not fit a
+curve: the attribute ``club_pass_after_us`` gives the pass time (None: no estimate), and
+``club_early_edges_us`` gives more microphone edges before the impact sound.
 
 The test methods (``inject_shot``, ``inject_swing``, ``inject_fault``, ``restart``,
 ``test_ready``), the hooks ``on_camera_trigger``, ``on_watch_frame``, ``on_cal_frame``,
@@ -147,8 +154,10 @@ from flopshot.sim.stream import StreamShutters
 if TYPE_CHECKING:
     from flopshot.sim.play import SessionPlayer
 
-FW_VERSION = "0.13.0-sim"
-PROTO = 9
+FW_VERSION = "0.14.0-sim"
+PROTO = 10
+#: The firmware version of the protocol 9 simulator (``proto=9``: firmware 0.13.0).
+FW_VERSION_9 = "0.13.0-sim"
 #: The firmware version of the protocol 8 simulator (``proto=8``: firmware 0.12.0).
 FW_VERSION_8 = "0.12.0-sim"
 #: The firmware version of the protocol 7 simulator (``proto=7``: firmware 0.11.0).
@@ -164,7 +173,7 @@ FW_VERSION_3 = "0.5.0-sim"
 #: The firmware version of the protocol 2 simulator (``proto=2``: old firmware).
 FW_VERSION_2 = "0.4.0-sim"
 #: The protocol versions that the simulator has.
-PROTOS = (2, 3, 4, 5, 6, 7, 8, 9)
+PROTOS = (2, 3, 4, 5, 6, 7, 8, 9, 10)
 
 
 def fw_version(proto: int) -> str:
@@ -177,6 +186,7 @@ def fw_version(proto: int) -> str:
         6: FW_VERSION_6,
         7: FW_VERSION_7,
         8: FW_VERSION_8,
+        9: FW_VERSION_9,
     }
     return old.get(proto, FW_VERSION)
 
@@ -242,6 +252,9 @@ CLUB_MIC_DELAY_US = 60_000
 #: Protocol 9: the club speed of the radar with ``club_auto`` 1 (typical on that bench). The
 #: predicted time of the impact is then 60.2 ms after the detection.
 CLUB_SPEED_MPS = 12.7
+#: Protocol 10: the pass time after the radar detection with ``club_auto`` 2. The impact sound comes
+#: 4 ms later: 51 mm at ``CLUB_SPEED_MPS``, the normal case (radar-impact-prediction.md 1.1).
+CLUB_PASS_AFTER_US = CLUB_MIC_DELAY_US - 4000
 NORMAL_BANK_MV = (13_000, 15_800)
 
 #: The answers and the refusals of ``ready``, ``stop``, ``disarm`` and ``trig`` (shot.c, main.c,
@@ -395,7 +408,8 @@ class SimController:
         ``cameras`` only): the controller time of its camera trigger, its index from 0 and
         the number of the command (the fields ``frame`` and ``cal`` of the record).
 
-        ``proto``: 9 (firmware 0.13.0, the default), 8 (firmware 0.12.0: no ``club_auto``), 7
+        ``proto``: 10 (firmware 0.14.0, the default), 9 (firmware 0.13.0: no ``club_auto`` 2), 8
+        (firmware 0.12.0: also no ``club_auto``), 7
         (firmware 0.11.0: also no club flashes), 6
         (firmware 0.8.0: also no ``reset`` and no
         ``failed`` in ``hello``, no settings of the radar detector), 5
@@ -446,7 +460,7 @@ class SimController:
         ``reset_reason``, ``health_failed``: the fields ``reset`` and ``failed`` of ``hello``
         (protocol 7 and later). They stay after a ``restart``; a test can change the attributes."""
         if proto not in PROTOS:
-            raise ValueError("proto must be 2, 3, 4, 5, 6, 7, 8 or 9")
+            raise ValueError("proto must be 2, 3, 4, 5, 6, 7, 8, 9 or 10")
         self.proto = proto
         self.fw = fw_version(proto)
         self.reset_reason = reset_reason
@@ -454,8 +468,13 @@ class SimController:
         #: With club flashes: the time from the radar detection to the microphone edge. None: no
         #: edge comes (no sound), so the shot has the predicted ball flashes or no ball flash.
         self.club_mic_delay_us: int | None = CLUB_MIC_DELAY_US
-        #: With ``club_auto`` 1: the club speed that the radar measures. None: no value.
+        #: With ``club_auto`` 1 or 2: the club speed that the radar measures. None: no value.
         self.club_speed_mps: float | None = CLUB_SPEED_MPS
+        #: With ``club_auto`` 2: the pass time after the radar detection. None: no estimate.
+        self.club_pass_after_us: int | None = CLUB_PASS_AFTER_US
+        #: With ``club_auto`` 2: more microphone edges (after the radar detection, us), before the
+        #: impact sound, for example a sound of the room.
+        self.club_early_edges_us: tuple[int, ...] = ()
         self.on_watch_frame = on_watch_frame
         self.on_cal_frame = on_cal_frame
         self.stream = stream
@@ -1643,6 +1662,8 @@ class SimController:
             delay = self.club_mic_delay_us
             mic_us = None if delay is None else now + delay
         if mic_us is not None:
+            if cfg.club_curve_applies(self.settings):
+                self._mic_events.extend(now + t for t in self.club_early_edges_us)
             self._mic_events.append(mic_us)
             if club and mic_us > now + int(self.settings["mic_wait_ms"]) * 1000:
                 mic_us = None  # after the wait: the shot does not have it
@@ -1661,6 +1682,8 @@ class SimController:
             gate=gate,
             proto=self.proto,
             club_speed_mps=self.club_speed_mps,
+            club_pass_after_us=self.club_pass_after_us,
+            early_edges_us=tuple(now + t for t in self.club_early_edges_us),
             stream=self.stream,
         )
         camera_us = now + CAMERA_DELAY_US  # the camera_us of the shot record

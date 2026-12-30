@@ -496,7 +496,8 @@ def test_the_warning_of_club_auto() -> None:
     assert "Warning" not in rig.ask("set radar_detector 0")["text"]
     assert "Warning" not in rig.ask("set mic_wait_ms 50")["text"]
     assert rig.ask("set radar_detector 1")["text"].endswith(cfg.CLUB_AUTO_WAIT)
-    assert not rig.ask("set club_auto 2")["ok"]
+    assert not rig.ask("set club_auto 3")["ok"]
+    assert not Rig(gate=False, arm=None, proto=9).ask("set club_auto 2")["ok"]
     assert not rig.ask("set impact_margin_us 50001")["ok"]
     assert not Rig(gate=False, arm=None, proto=8).ask("set club_auto 1")["ok"]
     # Firmware 0.12.0 has no warning after 'set radar_detector'.
@@ -508,4 +509,101 @@ def test_protocol_8_has_no_club_auto() -> None:
     new, old = shot(Rig(*CLUB, gate=False)), shot(Rig(*CLUB, gate=False, proto=8))
     assert new.pop("club_speed_mps") is None and new.pop("impact_pred_us") is None
     assert new["settings"].pop("club_auto") == new["settings"].pop("impact_margin_us") == 0
+    assert (new["settings"].pop("impact_offset_mm"), new["settings"].pop("mic_early_us")) == (
+        50,
+        7000,
+    )
     assert new == old
+
+
+# ----- club_auto 2, the radar curve (protocol 10, radar-impact-prediction.md) -----------------
+
+PASS = 56_000  # after the radar detection
+CURVE_IMPACT = PASS + 3937  # 50 mm at 12.7 m/s
+
+
+def curve_shot(
+    *settings: str,
+    mps: float | None = 12.7,
+    passed: int | None = PASS,
+    edge_us: int | None = None,
+    early: tuple[int, ...] = (),
+    halt: tuple[int, str] | None = None,
+) -> dict[str, Any]:
+    rig = Rig(*AUTO, "club_auto 2", *settings, gate=False)
+    rig.ctl.club_speed_mps, rig.ctl.club_pass_after_us = mps, passed
+    rig.ctl.club_early_edges_us = early
+    return shot(rig, halt=halt, edge_us=edge_us)
+
+
+def test_the_curve_gives_the_times() -> None:
+    r = curve_shot()
+    at = r["radar_us"]
+    assert (r["club_speed_mps"], r["club_pass_us"] - at) == (12.7, PASS)
+    assert r["impact_pred_us"] - at == CURVE_IMPACT and r["mic_early_ignored"] == 0
+    assert after_radar(r, "club_flash_us") == [CURVE_IMPACT - 3500 * k for k in (4, 3, 2, 1)]
+    assert after_radar(r, "flash_us")[0] == CURVE_IMPACT and flash(r) == (7, 4400)
+    parsed = parse_line(dumps_record(r))
+    assert isinstance(parsed, Shot)
+    assert (parsed.club_pass_us, parsed.mic_early_ignored) == (r["club_pass_us"], 0)
+    moved = shift_shot_record(copy.deepcopy(r), 5000)
+    assert moved["club_pass_us"] == r["club_pass_us"] + 5000
+    assert any(line.startswith("Club pass at radar") for line in console.shot_lines("READY", 0, r))
+
+
+def test_the_offset_distance_moves_the_prediction() -> None:
+    r = curve_shot("impact_offset_mm 120")
+    assert r["impact_pred_us"] - r["club_pass_us"] == 9449  # 120 mm at 12.7 m/s
+    assert curve_shot("impact_offset_mm 0")["impact_pred_us"] - r["radar_us"] == PASS
+
+
+def test_with_too_little_time_fewer_club_flashes_come() -> None:
+    r = curve_shot("club_flash_count 16")
+    times = after_radar(r, "club_flash_us")
+    assert times[-1] == CURVE_IMPACT - 3500 and times[0] >= KNOWN and len(times) == 8
+    late = curve_shot(passed=KNOWN - 3000)  # the impact is 937 us after the estimate
+    assert late["club_flash_us"] == [] and after_radar(late, "flash_us")[0] == KNOWN + 937
+
+
+def test_an_early_edge_starts_nothing_and_the_next_one_can() -> None:
+    early = CURVE_IMPACT - 10_000
+    r = curve_shot(early=(early,), edge_us=CURVE_IMPACT - 1000)
+    assert (r["ball_start"], r["mic_early_ignored"]) == ("mic", 1)
+    assert after_radar(r, "flash_us")[0] == r["mic_us"] - r["radar_us"] == CURVE_IMPACT - 1000
+    r = curve_shot(edge_us=early)  # no other edge: the predicted start, and the edge stays
+    assert (r["ball_start"], r["mic_early_ignored"]) == ("predicted", 1)
+    assert r["mic_us"] - r["radar_us"] == early
+    assert after_radar(r, "flash_us")[0] == CURVE_IMPACT and len(r["club_flash_us"]) == 4
+    r = curve_shot("mic_early_us 10000", edge_us=early)
+    assert (r["ball_start"], r["mic_early_ignored"]) == ("mic", 0)
+    r = curve_shot(edge_us=KNOWN - 1000)  # no prediction yet: the edge starts
+    assert r["ball_start"] == "mic" and "mic_early_ignored" not in r
+
+
+@pytest.mark.parametrize("kw", [{"passed": None}, {"mps": None}])
+def test_with_no_curve_the_settings_give_the_times(kw: dict[str, Any]) -> None:
+    r = curve_shot(**kw)
+    assert "club_pass_us" not in r and "mic_early_ignored" not in r
+    assert r["club_speed_mps"] is None and r["impact_pred_us"] is None
+    assert after_radar(r, "flash_us") == [62_000 + 1750 * k for k in range(8)]
+
+
+@pytest.mark.parametrize(("at_ms", "known"), [(20, False), (50, True)])
+def test_a_stop_with_the_curve(at_ms: int, known: bool) -> None:
+    r = curve_shot(halt=(at_ms * 1000, "stop"))
+    assert ("club_pass_us" in r) is known and r["flash_us"] == []
+
+
+@pytest.mark.parametrize("value", ["club_auto 0", "club_auto 1"])
+def test_the_other_choices_do_not_change(value: str) -> None:
+    """The same shot as firmware 0.13.0, also with an early edge and other new settings."""
+
+    def one(proto: int) -> dict[str, Any]:
+        rig = Rig(*AUTO, value, gate=False, proto=proto)
+        rig.ctl.club_early_edges_us = (40_000,)
+        r = shot(rig)
+        for name in ("impact_offset_mm", "mic_early_us"):
+            r["settings"].pop(name, None)
+        return r
+
+    assert one(10) == one(9)

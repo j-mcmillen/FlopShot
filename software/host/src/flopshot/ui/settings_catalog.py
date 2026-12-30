@@ -271,17 +271,33 @@ CONTROLLER_TEXTS: dict[str, SettingText] = {
         Applies.NEXT_ARM,
     ),
     "club_auto": SettingText(
-        "Club: times from the club speed",
-        "On: after a radar start with detector v1, the club speed gives the times of the flashes. "
-        "Off: the settings give them.",
+        "Club: how the flashes find the impact",
+        "Only for a shot that the radar started, with detector v1. Fixed times: the settings give "
+        "the times of the flashes. Club speed: the speed of the club gives them. Radar curve: the "
+        "controller follows the club on the radar and predicts the impact (firmware 0.14.0).",
         _F,
         Applies.NEXT_ARM,
-        labels=ON_OFF,
+        labels={0: "Fixed times (0)", 1: "Club speed (1)", 2: "Radar curve (2)"},
     ),
     "impact_margin_us": SettingText(
         "Club: margin after the impact",
-        'Only while "Club: times from the club speed" is on: from the predicted impact to the ball '
+        "Only with the club speed or the radar curve: from the predicted impact to the ball "
         "flashes, if the microphone gave no signal.",
+        _F,
+        Applies.NEXT_ARM,
+    ),
+    "impact_offset_mm": SettingText(
+        "Club: distance from the radar to the impact",
+        "Only with the radar curve. The way of the club from the place where it passes the radar "
+        "to the ball, in the scale of the radar speed. It is approximately 50 mm at the normal place "
+        "of the unit. The app can learn it. Your value starts the learning again.",
+        _F,
+        Applies.NEXT_ARM,
+    ),
+    "mic_early_us": SettingText(
+        "Club: ignore a sound before the impact",
+        "Only with the radar curve. A sound that comes earlier than this time before the predicted "
+        "impact does not start the ball flashes.",
         _F,
         Applies.NEXT_ARM,
     ),

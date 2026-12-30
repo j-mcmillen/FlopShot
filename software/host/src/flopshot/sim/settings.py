@@ -15,7 +15,9 @@ settings of the calibration flashes (``CAL_SPECS``). Firmware 0.11.0 (protocol 7
 section 12.4) adds the six settings of the radar club detector (``RADAR_SPECS``). Protocol 8
 (firmware 0.12.0, issue #504, section 13.1) adds the four club flash settings (``CLUB_SPECS``).
 Protocol 9 (firmware 0.13.0, issue #286, section 14.1) adds ``club_auto`` and
-``impact_margin_us`` (``AUTO_SPECS``).
+``impact_margin_us`` (``AUTO_SPECS``). Protocol 10 (firmware 0.14.0, issue #546,
+radar-impact-prediction.md) adds the value 2 of ``club_auto``, and ``impact_offset_mm`` and
+``mic_early_us`` (``CURVE_SPECS``).
 """
 
 from __future__ import annotations
@@ -411,7 +413,35 @@ AUTO_SPECS: tuple[SettingSpec, ...] = (
         help="with club_auto 1: predicted impact to the ball flashes if no microphone edge came",
     ),
 )
-CLUB_NAMES = frozenset(s.name for s in CLUB_SPECS + AUTO_SPECS)
+#: Protocol 10 (issue #546): the prediction of the impact from the radar curve (``club_auto`` 2).
+CURVE_SPECS: tuple[SettingSpec, ...] = (
+    SettingSpec(
+        "club_auto",
+        0,
+        int,
+        (0, 2),
+        help="1: the club speed gives the times of the flashes, 2: the radar curve (detector v1)",
+    ),
+    AUTO_SPECS[1],
+    SettingSpec(
+        "impact_offset_mm",
+        50,
+        int,
+        (0, 400),
+        unit="mm",
+        help="with club_auto 2: from the pass at the radar to the impact, in the radar speed scale",
+    ),
+    SettingSpec(
+        "mic_early_us",
+        7000,
+        int,
+        (0, 50_000),
+        unit="us",
+        help="with club_auto 2: a microphone edge earlier than this before the predicted impact "
+        "starts nothing",
+    ),
+)
+CLUB_NAMES = frozenset(s.name for s in CLUB_SPECS + CURVE_SPECS)
 #: The settings with the warning of ``club_wait_warning`` (settings.c ``cmd_set``). Before
 #: protocol 9 only the first two.
 CLUB_WARN_NAMES = (
@@ -424,7 +454,7 @@ CLUB_WARN_NAMES = (
 #: The smallest speed band (settings.h ``RADAR_BAND_MIN_HZ``).
 MIN_BAND_HZ = 200
 #: The latest protocol version (``controller.PROTO``).
-LATEST = 9
+LATEST = 10
 #: Rule R11 with slack (contract section 7): watch_flash_div x period_us must be 101000 us or
 #: more (period_us = 1000000 / watch_hz, an integer). Exactly 10 flashes each second is refused.
 MIN_FLASH_SPACING_US = 101_000
@@ -434,6 +464,8 @@ CLUB_IDLE_ONLY = "Refused: change the club flash settings while the strobe is di
 
 
 def specs(proto: int = LATEST) -> tuple[SettingSpec, ...]:
+    if proto >= 10:
+        return specs(8) + CURVE_SPECS
     if proto >= 9:
         return specs(8) + AUTO_SPECS
     if proto >= 8:
@@ -448,6 +480,7 @@ def specs(proto: int = LATEST) -> tuple[SettingSpec, ...]:
 
 
 SPEC_BY_NAME = {s.name: s for s in specs()}
+_SPEC_BY_NAME_9 = {s.name: s for s in specs(9)}
 
 
 #: The default flash pattern of firmware 0.5.0 and 0.4.0 (and 0.6.0): the simulators of
@@ -495,6 +528,11 @@ def club_auto_applies(settings: Mapping[str, Any]) -> bool:
     return bool(settings.get("club_auto", 0)) and settings.get("radar_detector") == 1
 
 
+def club_curve_applies(settings: Mapping[str, Any]) -> bool:
+    """Protocol 10: the radar curve gives the times (``club_auto`` 2)."""
+    return club_auto_applies(settings) and settings["club_auto"] == 2
+
+
 def club_applies(settings: Mapping[str, Any]) -> bool:
     """A shot that the radar started waits for the microphone edge before its ball flashes
     (``club_applies`` in club_logic.c)."""
@@ -539,7 +577,8 @@ def apply_setting(settings: dict[str, Any], name: str, text: str) -> int | float
 
     Only the names that ``settings`` has are known (protocol 2 has no watch settings,
     protocol 3 has no ``mic_blank_after_us``)."""
-    spec = SPEC_BY_NAME.get(name)
+    known = SPEC_BY_NAME if "impact_offset_mm" in settings else _SPEC_BY_NAME_9
+    spec = known.get(name)
     if spec is None or name not in settings:
         raise ValueError(NOT_KNOWN)
     value = spec.parse(text)
