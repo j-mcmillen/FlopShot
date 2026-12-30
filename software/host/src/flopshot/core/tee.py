@@ -217,6 +217,11 @@ DELAY_SAMPLES = 10
 DELAY_WRITE_MS = 0.5
 #: The phase of a run: the frame times of the last frames of each camera.
 PHASE_FRAMES = 64
+#: Watch frames without their ``watch`` start record for this time: the record was lost. The
+#: firmware sends the start record directly after the ``state`` record, and a tick record each
+#: second after it (controller-link.md, 8.5 and 8.6). Thus after 1.5 tick periods the first tick
+#: record was due too: a start record that is only late does not give the text.
+START_LOST_S = 1.5
 #: Keep the recent runs (the frames that leave the rings late are still found).
 KEEP_RUNS = 16
 
@@ -235,6 +240,7 @@ _STATE_REASONS: dict[TeeState, out.BlockReason] = {
 NOT_AVAILABLE = "Tee watcher not available"
 FLASH_NOT_SEEN = "Watch flash not seen"
 NO_WATCH_FRAMES = "No watch frames"
+START_LOST = "The start of the watch frames was lost. Push Stop, then R."
 SWITCHED_OFF = "The tee watcher was switched off. Push R to arm again."
 MIXED_MODES = (
     "The tee watcher needs the cameras with a zone in one mode (all trigger or all stream)."
@@ -453,6 +459,8 @@ class TeeManager:
         # watcher.
         self._gate_old = False
         self.watch = False
+        #: The controller makes watch frames without a known start record since (``_no_start``).
+        self._no_start_ns: int | None = None
         self.runs: deque[WatchRun] = deque(maxlen=KEEP_RUNS)
         self._run_ids: dict[int, WatchRun] = {}
         self._next_run_id = 0
@@ -598,7 +606,27 @@ class TeeManager:
             return prep.reason
         if self.core.arm.controller == "bench":
             return "No ball gate in a bench arm."
+        if self._start_lost():
+            return START_LOST
         return ""
+
+    def _no_start(self) -> bool:
+        """The gate is closed and the controller makes watch frames, but the core has no open
+        run: it does not know the times of the frames, thus it cannot use them."""
+        return (
+            self.core.link_ready
+            and self.gate == "closed"
+            and self.watch
+            and not (self._gate_unknown or self._gate_old)
+            and self._open_run() is None
+        )
+
+    def _start_lost(self) -> bool:
+        """The ``watch`` start record was lost, it is not only late. Only for ``TeeEvent``."""
+        since = self._no_start_ns
+        if since is None or not self._no_start():
+            return False
+        return self.core.now_ns() - since >= round(START_LOST_S * S_NS)
 
     # ================================================================== settings
 
@@ -2393,6 +2421,17 @@ class TeeManager:
         state = self._fresh_state(status, self.core.now_ns() / 1e9)
         return status if state == status.state else dataclasses.replace(status, state="stale")
 
+    def _event_status(self) -> TeeStatus | None:
+        """The status for ``TeeEvent``. After a lost start record, its hint is the reason: the tee
+        indicator and the hit state show the hint, and the reason only in the tooltip."""
+        status = self._shown_status()
+        if self.reason() != START_LOST:
+            return status
+        if status is None:  # no result in this arm yet
+            t = (self._no_start_ns or 0) / 1e9
+            return TeeStatus(t, "stale", {}, None, None, 0.0, START_LOST)
+        return dataclasses.replace(status, state="stale", hint=START_LOST)
+
     def _shown_lit(self) -> bool:
         """The open run has watch flashes (firmware truth)."""
         run = self._open_run()
@@ -2410,10 +2449,14 @@ class TeeManager:
         """A ``TeeEvent`` when a value changed, at most 10 each second."""
         self._sample()
         core = self.core
+        if not self._no_start():
+            self._no_start_ns = None
+        elif self._no_start_ns is None:
+            self._no_start_ns = core.now_ns()
         key = (
             self._shown_enabled(),
             self.reason(),
-            self._shown_status(),
+            self._event_status(),
             self.gate,
             self.watch,
             self._shown_lit(),

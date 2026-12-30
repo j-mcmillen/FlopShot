@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import time
 from pathlib import Path
+from typing import Any
 
+import pytest
 from core_rig import BOOT, S, make_hello
 from test_tee_core import TeeRig, _armed_and_watching
 from test_tee_integration import _gate, _sent, _start, _wait
@@ -19,11 +21,15 @@ from test_tee_review_fixes2 import _open_gate, _stream_open, _tick_record
 
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
+from flopshot.core import tee as tee_mod
 from flopshot.link.client import ControllerRestart, LinkDisconnected, LinkReady
 from flopshot.link.protocol import dumps_record
 from flopshot.runner.simulate import SimSetup
+from flopshot.ui.hit_state import HitInputs, HitKind, HitState, hit_state
+from flopshot.ui.tee_status import GATE_OPEN_TEXT, TeeIndicator, tee_indicator
 
 HOLD_S = 120.0
+LOST_TEXT = "The start of the watch frames was lost. Push Stop, then R."
 
 
 def _opened(tmp_path: Path) -> TeeRig:
@@ -188,6 +194,147 @@ def test_a_raw_stream_has_no_watch_record_as_proof(tmp_path: Path) -> None:
     _link_blip(t)
     ev = t.tee_events()[-1]
     assert ev.gate == "open" and not ev.gate_known
+
+
+# ====================================================================== the lost start record
+
+
+def _shown(t: TeeRig) -> tuple[TeeIndicator, HitState]:
+    """What the user sees for the last events of the core."""
+    now = t.rig.clock.now_ns()
+    arm = out.ArmState(now, True, "armed", "armed", arm_end_ns=now + 100 * S, can_arm=True)
+    link = out.LinkStatus(now, True, True, "connected")
+    cameras = {c: out.CameraStatus(now, c, True, "trigger", "ok") for c in ("a", "b")}
+    calibration = out.CalibrationStatusEvent(now, "cam-1", False, "cal-1", "ok")
+    live = out.LiveCalibrationStatus(now, "full")
+    event = t.tee_events()[-1]
+    state = hit_state(HitInputs(now, "running", link, cameras, arm, event, calibration, live))
+    return tee_indicator(event, True), state
+
+
+def _ticks(t: TeeRig, seconds: float) -> None:
+    """Time without watch frames for the core, with a tick record each second."""
+    for k in range(1, round(seconds * 10) + 1):
+        t.tick(_now_s(t) + 0.1)
+        if k % 10 == 0:
+            _tick_record(t)
+
+
+def _proof_without_start(tmp_path: Path) -> TeeRig:
+    """The ``state`` and the ``watch`` start record of the closing were lost; the first tick."""
+    t = _opened(tmp_path)
+    _hold_over(t)
+    _link_blip(t)
+    t.tick(_now_s(t) + 1.0)
+    _tick_record(t)
+    assert t.core.tee.gate == "closed" and t.tee_events()[-1].gate_known
+    return t
+
+
+def _assert_text(t: TeeRig) -> None:
+    ev = t.tee_events()[-1]
+    assert ev.reason == LOST_TEXT and ev.status is not None and ev.status.state == "stale"
+    badge, state = _shown(t)
+    assert badge.text != GATE_OPEN_TEXT
+    assert badge.hint == LOST_TEXT and LOST_TEXT in badge.detail
+    assert state.kind is HitKind.NOT_READY and state.word == "NOT READY"
+    assert state.action == LOST_TEXT
+
+
+def test_a_lost_start_record_tells_the_user_what_to_do(tmp_path: Path) -> None:
+    t = _proof_without_start(tmp_path)
+    n = len(t.tee_events())
+    _ticks(t, 1.0)
+    assert t.tee_events()[-1].reason == ""  # not longer than a late start record
+    _ticks(t, 1.0)
+    _assert_text(t)
+    _ticks(t, 10.0)
+    _ready(t)  # R alone does not help
+    _ticks(t, 2.0)
+    _assert_text(t)
+    assert all(e.gate == "closed" for e in t.tee_events()[n:])
+    # A start record: the text goes away, and the status operates again.
+    t.watch_start(_now_s(t) + 0.005)
+    t.watch_frames(0.5)
+    ev = t.tee_events()[-1]
+    assert ev.reason == "" and ev.status is not None and LOST_TEXT not in ev.status.hint
+
+
+def test_the_text_of_a_lost_start_record_ends_with_a_new_arm(tmp_path: Path) -> None:
+    t = _proof_without_start(tmp_path)
+    _ticks(t, 2.0)
+    _assert_text(t)
+    t.core.handle(cmd.Stop())
+    t.rig.run_jobs()
+    assert t.tee_events()[-1].reason == ""
+    n = len(t.tee_events())
+    t.arm()
+    t.state(gate="closed", watch=True)
+    t.tick(_now_s(t) + 1.0)  # the start record is late
+    t.watch_start(_now_s(t) + 0.005)
+    t.watch_frames(2.0)
+    assert t.core.tee.gate == "open"  # the ball on the tee opens the gate again
+    assert not [e for e in t.tee_events()[n:] if e.reason]
+
+
+def test_a_lost_first_start_record_of_an_arm_tells_it_too(tmp_path: Path) -> None:
+    """No detector result in this arm yet, and no link loss."""
+    t = TeeRig(tmp_path)
+    t.enable()
+    t.tick(1.1)
+    t.arm()
+    t.state(gate="closed", watch=True)
+    assert t.core.tee.status is None
+    _ticks(t, 1.0)
+    assert t.tee_events()[-1].reason == ""
+    _ticks(t, 1.0)
+    _assert_text(t)
+    assert t.core.tee.status is None  # only the event has the text
+
+
+def test_no_text_with_an_open_gate_or_a_gate_in_doubt(tmp_path: Path) -> None:
+    t = _opened(tmp_path)
+    n = len(t.tee_events())
+    for _ in range(30):
+        t.tick(_now_s(t) + 0.1)
+    _link_blip(t)
+    for _ in range(30):
+        t.tick(_now_s(t) + 0.1)
+    assert not [e for e in t.tee_events()[n:] if e.reason == LOST_TEXT]
+
+
+def _commands(tmp_path: Path, lost: bool, r_too: bool) -> tuple[list[str], list[Any]]:
+    """The commands after the link loss, up to the Stop, and the problems of the health check."""
+    t = _opened(tmp_path)
+    _hold_over(t)
+    _link_blip(t)
+    n = len(t.sent())
+    if lost:
+        t.tick(_now_s(t) + 1.0)
+        _tick_record(t)
+        _ticks(t, 4.0)
+    else:
+        t.watch_start(_now_s(t) + 0.005)
+        t.watch_frames(5.0)
+    if r_too:
+        _ready(t)
+        _ticks(t, 5.0)
+    assert t.core.tee.gate == "closed"
+    t.core.handle(cmd.Stop())
+    t.rig.run_jobs()
+    return t.sent()[n:], t.rig.of(out.TeeWatchProblem)
+
+
+def test_the_lost_start_record_changes_no_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    normal = _commands(tmp_path / "start", lost=False, r_too=False)
+    assert _commands(tmp_path / "lost", lost=True, r_too=False) == normal == (["stop"], [])
+    # With R in this state: the same commands as without the text.
+    text = _commands(tmp_path / "text", lost=True, r_too=True)
+    monkeypatch.setattr(tee_mod, "START_LOST_S", 1e6)
+    assert _commands(tmp_path / "none", lost=True, r_too=True) == text
+    assert not [c for c in text[0] if c.startswith("ball")] and text[0][-1] == "stop"
 
 
 # ====================================================================== the simulated controller
