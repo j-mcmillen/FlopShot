@@ -11,9 +11,16 @@ from typing import Any
 
 from flopshot.output.sendstate import RecordSend, RecordSendState
 from flopshot.ui import style
+from flopshot.ui.hit_state import BLOCKED_S
 from flopshot.ui.tee_settings import false_trigger_is_auto, tee_detail, tee_of, tee_text
 
 HISTORY_LENGTH = 10
+
+#: A press of key M can come a little before the time of a blocked trigger: on a slow link the
+#: trigger is older than the event tells.
+PRESS_SLACK_S = 1.0
+#: Two events with less time between them are for one hit.
+JOIN_S = 0.25
 
 #: The mark of a record that did not go to OpenGolfSim, in the history table (issue #425).
 NOT_SENT_MARK = "no OGS"
@@ -30,6 +37,38 @@ def local_time_text(utc_text: str | None) -> str:
     except ValueError:
         return ""
     return moment.astimezone().strftime("%H:%M:%S")
+
+
+def utc_seconds(utc_text: str | None) -> float | None:
+    """The seconds since 1970 of an ISO 8601 UTC time, or None."""
+    try:
+        return datetime.fromisoformat(utc_text).timestamp() if utc_text else None
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+@dataclass(frozen=True, slots=True)
+class BlockedRow:
+    """A trigger that the closed ball gate blocked (``TriggerBlocked``): a row of the history that
+    is not a record. The trigger came between the two UTC times (s)."""
+
+    since_s: float
+    end_s: float
+    why: str  # the reason in plain words
+    club: str | None = None
+    tip: str = ""
+
+    @property
+    def time_text(self) -> str:
+        return datetime.fromtimestamp(self.end_s).astimezone().strftime("%H:%M:%S")
+
+    def holds(self, press_s: float) -> bool:
+        """A press of key M at this time is for the hit of this row."""
+        return self.since_s - PRESS_SLACK_S <= press_s <= self.end_s + BLOCKED_S
+
+    def joins(self, other: BlockedRow) -> bool:
+        """``other`` came directly after this row: the noise of one hit can be in two counts."""
+        return other.since_s - self.end_s <= JOIN_S
 
 
 def send_text(send: RecordSend | None) -> str:
@@ -77,6 +116,9 @@ class RecordSummary:
     tee_detail: str = ""
     #: The send state of the record in the OpenGolfSim output (issue #425), or None.
     send: RecordSend | None = None
+    #: The time of ``time_text`` as UTC seconds since 1970, or None. For a missed shot: the press of
+    #: key M.
+    utc_s: float | None = None
 
     @classmethod
     def from_completed(cls, event: Any) -> RecordSummary:
@@ -106,6 +148,7 @@ class RecordSummary:
             false_trigger_auto=false_trigger_is_auto(labels),
             tee_text=tee_text(tee),
             tee_detail=tee_detail(tee),
+            utc_s=utc_seconds(when),
         )
 
     @classmethod

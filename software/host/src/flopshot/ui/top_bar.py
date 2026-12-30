@@ -3,8 +3,8 @@
 ``TopBar`` has three parts, from left to right:
 
 - ``HitStateBanner``: one large word that tells if a hit is recorded now, and the next action
-  (``ui/hit_state.py`` calculates it). Its button opens a window; it never arms, stops or
-  triggers.
+  (``ui/hit_state.py`` calculates it). Its button opens a window, or does the function of key M
+  after a blocked trigger; it never arms, stops or triggers.
 - ``ConnectionMarks``: the controller, camera A, camera B, the free disk space, the calibration
   and the link to OpenGolfSim (issue #425). A device that is not connected has the button
   "Connect" (``Reconnect``). The tee indicator is not here: it is in the tee panel
@@ -125,7 +125,10 @@ ACTION_BUTTONS: dict[str, tuple[str, str]] = {
     "start_session": ("Start a session...", "Open the window for a new session"),
     "calibration": ("Calibration...", "Open the calibration window"),
     "tee_zones": ("Setup preview...", "Open the setup preview: set the tee zones there"),
+    "missed": ("M  Record it as a missed shot", "Record a missed shot now (key M)"),
 }
+#: A second text for a banner that is too narrow for the first one.
+SHORT_BUTTONS = {"missed": "M  Missed shot"}
 #: The widest words of the hit state: the banner has a minimum width for each of them.
 WIDEST_WORDS = ("TEE NOT WATCHED", "NOT CALIBRATED", "NOT CONNECTED", "RESULT #0000")
 
@@ -239,8 +242,8 @@ class HitStateBanner(QWidget):
     ellipsis. The tooltip gives all the texts.
 
     The texts have priority over the button: when they do not all fit beside it (also with the
-    smallest letters), the button hides and the texts get its space. The menus have the same
-    functions."""
+    smallest letters), the button first gets its short text (``SHORT_BUTTONS``), then it hides and
+    the texts get its space. The menus and the button bar have the same functions."""
 
     #: The action of the button (``HitState.button``). A click on the banner does nothing.
     action_requested = Signal(str)
@@ -274,9 +277,7 @@ class HitStateBanner(QWidget):
         self.setToolTip(state.text)
         self.setAccessibleName(state.text)
         if state.button is not None:
-            text, tip = ACTION_BUTTONS[state.button]
-            self.button.setText(text)
-            self.button.setToolTip(tip)
+            self.button.setToolTip(ACTION_BUTTONS[state.button][1])
         self._fit()
 
     def set_window_width(self, width: int) -> None:
@@ -319,7 +320,8 @@ class HitStateBanner(QWidget):
         top = self._word_height() + self.PAD // 2
         height = self.height() - top - self.PAD // 2
         beside = False
-        if self.state.button is not None:
+        for text in self._button_texts():
+            self.button.setText(text)
             self.button.setFont(_pixel_font(self, max(13, scaled((14, 18), self.window_width))))
             size = self.button.sizeHint()
             size.setHeight(max(min(size.height(), height), 0))
@@ -330,10 +332,20 @@ class HitStateBanner(QWidget):
                 size.height(),
             )
             beside = self._fit_lines(width - size.width() - self.PAD, height)
+            if beside:
+                break
         self.button.setVisible(beside)
         if not beside:
             self._fit_lines(max(width, 1), height)
         self.update()
+
+    def _button_texts(self) -> list[str]:
+        """The texts of the button, the best one first."""
+        button = self.state.button
+        if button is None:
+            return []
+        short = SHORT_BUTTONS.get(button)
+        return [ACTION_BUTTONS[button][0], *([short] if short else [])]
 
     def _word_height(self) -> int:
         """The height of the line of the word. The words have only capital letters and digits:

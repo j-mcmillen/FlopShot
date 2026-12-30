@@ -180,6 +180,8 @@ def sketch(event: Any | None, view: TeeIndicator, now_ns: int) -> Sketch:
     config = getattr(event, "config", None)
     zones = {c: z for c, z in (getattr(config, "zones", None) or {}).items() if z.r > 0}
     first = min(zones, default="")
+    if config is not None and not zones and view.text not in (FLASH_FAULT_TEXT, FRAMES_FAULT_TEXT):
+        return Sketch(words="no zone")  # also while the core tells "off" or no image
     if event is None or view.text in NO_RESULT:
         return Sketch("" if view.text in (OFF_TEXT, NO_ZONE_TEXT) else first, words=words)
     status = event.status
@@ -220,6 +222,8 @@ def detail_text(view: TeeIndicator, other: str = "") -> str:
     last = [text for detail, text in known if detail not in FIRST_DETAILS]
     # Between them: the reason of the core, and the time that the ball is still.
     rest = [sentence(line) for line in lines if line not in SMALL_DETAILS]
+    if any("setup preview" in line for line in rest):
+        last = []  # the reason of the core tells the same
     return " ".join(t for t in (other, *first, *rest, *last) if t)
 
 

@@ -14,18 +14,41 @@ reads no clock and sends nothing. The first row that is true gives the state:
    a missed shot come (``DumpProgress``). After ``SHOT_WAIT_S`` without an event, the state goes:
    a lost analysis must not hide the next states.
 4. ``result``: the last shot has its shot data, or it gets none. For ``RESULT_S``, or until a
-   ball comes to the tee (``follow_tee``).
-5. ``not_calibrated``: the strobe cannot be armed now (``status.can_be_armed`` is False) and a
-   calibration is missing (``missing_calibration``). Two conditions of ``not_ready`` come before
-   it (``_steps_first``): the instruction of a closed fault, and a start failure that stops the
-   shots.
-6. ``not_ready``: the first missing condition (``_not_ready``).
-7. ``armed_not_watched``: a confirmed normal arm, but the tee watcher is off or has no tee zone,
+   ball comes to the tee (``follow_tee``). A problem of the tee watcher comes before it.
+5. ``not_ready`` with "Hit heard, but no shot recorded: ...": the closed ball gate blocked a trigger
+   (``TriggerBlocked``, owner decision D12) in the last ``BLOCKED_S`` (``_blocked``). The section
+   below has its rules.
+6. ``not_calibrated``: the strobe cannot be armed now (``status.can_be_armed`` is False) and a
+   calibration is missing (``missing_calibration``). Three conditions of ``not_ready`` come before
+   it (``_steps_first``): the instruction of a closed fault, a start failure that stops the
+   shots, and a problem of the tee watcher.
+7. ``not_ready``: the first missing condition (``_not_ready``). One of them is the problem of the
+   tee watcher (``TeeWatchProblem``, owner decision D13): the text of the core, with "Push R to arm
+   again.", until the next arm. It is not a fault. It also comes before the result (row 4): the
+   text of a failed result would hide it.
+8. ``armed_not_watched``: a confirmed normal arm, but the tee watcher is off or has no tee zone,
    or its status is "stale" while the ball gate is open: a trigger starts a shot, but the app
    does not see the tee.
-8. ``ready``: a confirmed normal arm, its time is not at its end, and the tee indicator shows the
+9. ``ready``: a confirmed normal arm, its time is not at its end, and the tee indicator shows the
    open ball gate (``tee_status.tee_indicator``: the gate is "open" and the status is not
    "stale"). The core must know the gate (``TeeEvent.gate_known``).
+
+The blocked trigger (row 5). It is not certain that there was a hit: the radar also counts a
+practice swing or a person who moves. Thus no text tells "shot" as a fact. The words are "Hit
+heard" (owner), and "Swing or hit heard" when only the radar can give the trigger. The event comes
+up to 1 s after the trigger, or later on a slow link.
+
+- It ends after ``BLOCKED_S``, at the next state 8 or 9 (the gate is open: a hit is recorded now)
+  and at the next shot or missed-shot transfer (``MainWindow`` removes it then).
+- The result of the last shot (row 4) keeps its ``RESULT_S``: a player who moves after a good shot
+  must not make its result go away. ``BLOCKED_S`` is longer, thus the blocked trigger shows after
+  it.
+- The steps that come first stay first (``_before_blocked``): a doubt about the arm state, a closed
+  fault, a start failure, the fixture, a bench arm and a problem of the tee watcher.
+- ``BLOCK_REASONS`` has the words and the next action for each reason. ``shows_blocked`` tells which
+  events show: not "manual" (the user pushed the button of the manual trigger), not "calibration"
+  (the flashes of the calibration, or a person at the unit) and not "after_shot" (normally a sound
+  or a movement of the shot that was recorded: a line in the message list tells it).
 
 The start failures (``LinkStatus.failed``, core/health.py) that stop the shots
 (``shot_stop_text``). A hit gives no shot, or no good record, when one of these parts did not
@@ -46,7 +69,7 @@ controller is red for each failure.
 
 Safety: no text tells that the strobe is not armed. Only the safety block tells the arm state
 (``status.arm_view``). In a state of doubt (``ArmState.unconfirmed``, or a stop that is not
-confirmed) the state is ``not_ready``. The words of the states 7 and 8 are the texts of the tee
+confirmed) the state is ``not_ready``. The words of the states 8 and 9 are the texts of the tee
 indicator: a text of the app never starts with the word of the arm command (the source scan of
 tests/test_core_safety.py).
 """
@@ -73,6 +96,7 @@ from flopshot.ui.shot_entry import LIVE_OFF_TEXT, MISSED_TEXT
 from flopshot.ui.status import calibration_text, can_be_armed, is_unconfirmed, seconds_left
 from flopshot.ui.tee_status import (
     DARK_TEXT,
+    FAULT_HINT,
     FLASH_FAULT_TEXT,
     FRAMES_FAULT_TEXT,
     GATE_OPEN_TEXT,
@@ -100,8 +124,9 @@ class HitKind(Enum):
     READY = auto()
 
 
-#: The functions of the button of the banner. None of them arms, stops or triggers.
-HitAction = Literal["start_session", "calibration", "tee_zones"]
+#: The functions of the button of the banner. None of them arms, stops or triggers. "missed" is the
+#: function of key M.
+HitAction = Literal["start_session", "calibration", "tee_zones", "missed"]
 Symbol = Literal[
     "alert", "plug", "dots", "flag", "cross", "question", "target", "pause", "eye_off", "check"
 ]
@@ -110,6 +135,9 @@ Symbol = Literal[
 RESULT_S = 8.0
 #: The longest time of ``shot`` without an event of the shot.
 SHOT_WAIT_S = 30.0
+#: A blocked trigger shows for this time: long enough to read it from the mat and to go to the
+#: computer.
+BLOCKED_S = 15.0
 S_NS = 1_000_000_000
 
 FAULT_WORD = "FAULT"
@@ -180,6 +208,45 @@ CHECK_ACTIONS: dict[str, str] = {
 NO_RESULT_ACTION = "Look at the images and the checks. Hit again."
 LIVE_OFF_ACTION = "This session only records the shots."
 
+HEARD_TEXT = "Hit heard"
+RADAR_HEARD_TEXT = "Swing or hit heard"
+PUT_BALL_ACTION = "Put a ball on the tee and wait for TEE READY."
+WAIT_ACTION = "Wait for TEE READY before each hit."
+#: ``TriggerBlocked.reason``: (the reason in plain words, the next action). An action "": the next
+#: action of the state of now (``_not_ready``) tells more. The ball is usually not on the tee after
+#: a hit, thus the reasons of a ball that was there also tell to put a ball there.
+BLOCK_REASONS: dict[str, tuple[str, str]] = {
+    "no_ball": ("there was no ball on the tee", PUT_BALL_ACTION),
+    "outside": (
+        "the ball was not in the tee zone",
+        "Put the ball into the tee zone and wait for TEE READY.",
+    ),
+    "several": (
+        "there was more than one ball",
+        "Leave one ball on the tee and wait for TEE READY.",
+    ),
+    "moving": ("the ball was not still for long enough", PUT_BALL_ACTION),
+    "just_placed": (
+        "the ball was just placed: the gate was not open yet",
+        PUT_BALL_ACTION,
+    ),
+    "dark": (
+        "the images of the tee were too dark",
+        "Examine the light and the tee zone. Wait for TEE READY.",
+    ),
+    "no_frames": (
+        "the cameras gave no new images",
+        "Examine the cameras. Wait for TEE READY.",
+    ),
+    "no_status": ("the tee watcher had no result yet", WAIT_ACTION),
+    "gate_not_known": ("the app did not know the state of the ball gate", WAIT_ACTION),
+    "not_watched": ("the tee watcher did not operate", ""),
+    "watch_fault": ("the tee watcher had a problem", ""),
+    # These two do not show in the banner (``shows_blocked``).
+    "after_shot": ("the app still did the check after the last shot", WAIT_ACTION),
+    "calibration": ("a calibration is active", ""),
+}
+
 #: The tee states that show a ball: a new ball on the tee ends a result.
 BALL_TEXTS = frozenset({SEVERAL_TEXT, STILL_TEXT, PLACED_TEXT, GATE_OPEN_TEXT})
 
@@ -223,6 +290,30 @@ class LastResult:
 
 
 @dataclass(frozen=True, slots=True)
+class BlockedHit:
+    """The last trigger that the closed ball gate blocked (``TriggerBlocked``). ``t_ns``: when the
+    event came. ``text``: the reason in the words of the core."""
+
+    t_ns: int
+    reason: str
+    source: str | None = None
+    text: str = ""
+
+    @property
+    def why(self) -> str:
+        """The reason in plain words, for the middle of a sentence."""
+        known = BLOCK_REASONS.get(self.reason)
+        if known is not None:
+            return known[0]
+        text = " ".join(self.text.split()).rstrip(".") or "the ball gate was closed"
+        return text[0].lower() + text[1:]
+
+    @property
+    def heard(self) -> str:
+        return RADAR_HEARD_TEXT if self.source == "radar" else HEARD_TEXT
+
+
+@dataclass(frozen=True, slots=True)
 class HitInputs:
     """The last events and states that the main window has. None: no such event yet."""
 
@@ -243,6 +334,14 @@ class HitInputs:
     not_sent: str = ""
     shot: ShotInWork | None = None
     result: LastResult | None = None
+    blocked: BlockedHit | None = None
+    #: The text of ``TeeWatchProblem`` until the next arm, or "".
+    tee_problem: str = ""
+
+
+def shows_blocked(event: Any) -> bool:
+    """The banner and the history show this ``TriggerBlocked`` (the module text has the reasons)."""
+    return event.source != "manual" and event.reason not in ("calibration", "after_shot")
 
 
 def sentence(text: str) -> str:
@@ -458,6 +557,41 @@ def _result(i: HitInputs, after: HitState) -> HitState | None:
     return HitState(HitKind.RESULT, word, f"NO RESULT: {text}.", colour, symbol, what)  # type: ignore[arg-type]
 
 
+def _before_blocked(i: HitInputs) -> bool:
+    """``_not_ready`` has a step that is more important than a blocked trigger."""
+    arm = i.arm
+    return (
+        arm is None
+        or is_unconfirmed(arm)
+        or (arm.state == "stopped" and arm.armed)
+        or arm.state == "bench"
+        or getattr(i.calibration, "session_cal_active", False)
+        or _steps_first(i)
+    )
+
+
+def _blocked(i: HitInputs, after: HitState) -> HitState | None:
+    """``after``: the state without the blocked trigger."""
+    blocked = i.blocked
+    if blocked is None or i.now_ns - blocked.t_ns >= BLOCKED_S * S_NS:
+        return None
+    if after.kind in (HitKind.READY, HitKind.ARMED_NOT_WATCHED) or _before_blocked(i):
+        return None
+    action = BLOCK_REASONS.get(blocked.reason, ("", ""))[1]
+    if not action or not can_be_armed(i.arm):
+        action = after.action  # without the arm, no ball opens the gate
+    return HitState(
+        HitKind.NOT_READY,
+        NOT_READY_WORD,
+        f"{blocked.heard}, but no shot recorded: {blocked.why}.",
+        style.MISSED,
+        "pause",
+        action,
+        "missed",
+        after.mark,
+    )
+
+
 def _not_calibrated(i: HitInputs) -> HitState | None:
     if can_be_armed(i.arm):
         return None
@@ -522,6 +656,13 @@ def _not_ready(i: HitInputs) -> HitState:
         return state(FIXTURE_TEXT, FIXTURE_DETAIL, "calibration")
     if arm.state == "bench":
         return state(BENCH_TEXT)
+    if i.tee_problem:
+        again = "" if f"{FAULT_HINT}." in i.tee_problem else f" {FAULT_HINT}."
+        blocked = not can_be_armed(arm) and not arm.can_arm
+        return state(
+            f"{sentence(i.tee_problem)}{again}",
+            cannot_arm_action(arm.reason) if blocked else sentence(i.not_sent),
+        )
     tee = tee_indicator(i.tee, can_be_armed(arm))
     if not can_be_armed(arm):
         if not arm.can_arm:
@@ -561,14 +702,15 @@ def _gate_unknown(tee: Any | None) -> bool:
 
 def _steps_first(i: HitInputs) -> bool:
     """``_not_ready`` has steps that come before the calibration, the arm and the tee: the
-    instruction of a closed fault, or a start failure that stops the shots."""
-    if i.after_fault and not can_be_armed(i.arm):
+    instruction of a closed fault, a start failure that stops the shots, or a problem of the tee
+    watcher."""
+    if i.tee_problem or (i.after_fault and not can_be_armed(i.arm)):
         return True
     return bool(shot_stop_text(getattr(i.link_status, "failed", ())))
 
 
 def _armed_states(i: HitInputs) -> HitState | None:
-    """The states 7 and 8: only with a confirmed normal arm that has time, and with a ball gate
+    """The states 8 and 9: only with a confirmed normal arm that has time, and with a ball gate
     that the core knows."""
     arm = i.arm
     if (
@@ -622,4 +764,6 @@ def hit_state(i: HitInputs) -> HitState:
         return state
     after = None if _steps_first(i) else _armed_states(i) or _not_calibrated(i)
     after = after or _not_ready(i)
-    return _result(i, after) or after
+    if i.tee_problem:  # not hidden by the result of the shot before: the strobe is stopped
+        return after
+    return _result(i, after) or _blocked(i, after) or after

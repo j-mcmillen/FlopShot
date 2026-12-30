@@ -202,6 +202,9 @@ OLD = NOW - round((VIEW_MAX_AGE_S + 0.1) * S)
         (None, ts.OFF_TEXT, "dashes", "not watched"),
         (tee("placed", view("a", "still"), enabled=False), ts.OFF_TEXT, "dashes", "not watched"),
         (tee("off", zones={}), ts.NO_ZONE_TEXT, "dashes", "no zone"),
+        # The core without a zone: no status, and "not watched" while armed.
+        (tee("stale", zones={}, enabled=False), ts.OFF_TEXT, "dashes", "no zone"),
+        (tee("stale", zones={}), ts.NO_IMAGE_TEXT, "dashes", "no zone"),
         (fake.tee_event(None, watch=False), ts.NO_IMAGE_TEXT, "dashes", "no image"),
         # "stale": the core keeps the last views. They are not in the drawing.
         (tee("stale", view("a", "still")), ts.NO_IMAGE_TEXT, "dashes", "no image"),
@@ -327,6 +330,8 @@ def test_the_small_line_tells_the_important_details_first() -> None:
     assert stale == f"The ball gate is open: a trigger starts a shot. {flashes}"
     off = small(fake.tee_event(enabled=False, reason="A set was refused", watch=False))
     assert off == "A set was refused. Set the tee zones in the setup preview."
+    zone = "No tee zone: set a zone in the setup preview."
+    assert small(fake.tee_event(enabled=False, reason=zone, watch=False)) == zone
     fault = small(fake.tee_event("dark", flash_ok=False, reason="Watch flash not seen"))
     assert fault.startswith("The app sent stop. Look at the arm state.")
 
