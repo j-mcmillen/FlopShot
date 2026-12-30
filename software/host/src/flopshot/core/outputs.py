@@ -515,6 +515,28 @@ class TeeEvent:
     saved_config: TeeWatchConfig | None = None
 
 
+#: Who can ask for the setup light, and its state (``WatchLightEvent``).
+LightUser = Literal["preview", "calibration"]
+LightState = Literal["off", "waiting", "on"]
+
+
+@dataclass(frozen=True, slots=True)
+class WatchLightEvent:
+    """The watch flashes as light for the setup (issue #557): the answer to each
+    ``SetWatchLight``, and each change.
+
+    ``state``: "off" (no request), "waiting" (a request, but no light yet: ``text`` tells what is
+    missing) or "on". ``users``: who asks for the light. ``text``: the state or the reason of the
+    end, for the user. ``refused``: the core refused the request of this user, ``text`` is the
+    reason, and the state did not change."""
+
+    t_ns: int
+    state: LightState
+    users: tuple[LightUser, ...]
+    text: str
+    refused: LightUser | None = None
+
+
 #: The source of a trigger (``TriggerBlocked.source``).
 TriggerSource = Literal["radar", "mic", "manual"]
 
@@ -802,6 +824,7 @@ CoreEvent = (
     | SessionCountsEvent
     | TeeEvent
     | TriggerBlocked
+    | WatchLightEvent
     | OpenGolfSimStatus
     | CalibrationStatusEvent
     | BoardCaptureEvent

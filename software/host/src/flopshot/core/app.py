@@ -441,7 +441,12 @@ class CaptureApp:
 
     def latest_frame(self, camera: CameraId) -> Frame | None:
         """The newest frame in the ring of the camera (the setup preview), or None. The frame
-        stays in the ring. Thread-safe."""
+        stays in the ring. While the setup light is on (issue #557): the newest frame with the
+        light of a watch flash. Thread-safe."""
+        core = self.core
+        lit = None if core is None else core.light.latest(camera)
+        if lit is not None:
+            return lit
         service = self.services.get(camera)
         return None if service is None else service.latest()
 

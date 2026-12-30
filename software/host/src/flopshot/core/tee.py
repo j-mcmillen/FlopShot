@@ -64,6 +64,10 @@ The parts:
 - **Blocked triggers** (issue #559): the ``watch`` records count the triggers that the closed
   gate blocked. The core gives a ``TriggerBlocked`` for the new ones (``core/blocked.py``). This
   changes nothing in the gate, the arm or the tee watcher.
+- **The setup light** (issue #557, ``core/watch_light.py``): an arm with the same firmware settings,
+  only as light for the setup. It needs no tee zone. The tee watcher does not operate in it
+  (``active`` False): the detector gets no frames, the gate stays closed. The frames with the light
+  of a watch flash go to ``Core.on_lit_watch_images``.
 - **Each arm** starts with a cleared status and a reset detector (the still time too).
 
 The detector runs in its own job thread (``tee_jobs``): the core thread does no image work.
@@ -117,6 +121,7 @@ from flopshot.core.tee_phase import (
     watch_phase,
     zone_mean,
 )
+from flopshot.core.watch_light import LightFinder
 from flopshot.link.client import Reply
 from flopshot.link.protocol import Shot, State, Watch
 from flopshot.storage import labels as lab
@@ -243,6 +248,7 @@ FLASH_NOT_SEEN = "Watch flash not seen"
 NO_WATCH_FRAMES = "No watch frames"
 START_LOST = "The start of the watch frames was lost. Push Stop, then R."
 SWITCHED_OFF = "The tee watcher was switched off. Push R to arm again."
+LIGHT_ONLY = "The watch flashes are only light for the setup. The ball gate stays closed."
 MIXED_MODES = (
     "The tee watcher needs the cameras with a zone in one mode (all trigger or all stream)."
 )
@@ -371,7 +377,8 @@ TAG_RESET = "tee_reset"
 TAG_GONE = "tee_gone"
 TAG_CONFIG = "tee_config"
 TAG_SETTINGS = "tee_settings"
-TEE_TAGS = frozenset({TAG_FEED, TAG_RESET, TAG_GONE, TAG_CONFIG})
+TAG_LIGHT = "tee_light"
+TEE_TAGS = frozenset({TAG_FEED, TAG_RESET, TAG_GONE, TAG_CONFIG, TAG_LIGHT})
 
 WatcherFactory = Callable[[], TeeWatcherLike]
 
@@ -437,6 +444,9 @@ class TeeManager:
         # The arm: the result of the firmware settings of the arm (None: not prepared).
         self.arm_prep: TeePrep | None = None
         self.idle_prep: TeePrep | None = None
+        self._light_job = False  # the last arm job from IDLE was for the setup light
+        self._light_settings = False  # the controller possibly has the settings of that job
+        self._light_finder = LightFinder()  # only the detector thread
         #: The app sent ``camera_sync`` in this session (the controller possibly has it).
         self.sync_sent = False
         self._idle_key: tuple[Any, ...] | None = None
@@ -596,11 +606,51 @@ class TeeManager:
     def active(self) -> bool:
         """The tee watcher operates for the arm now (its firmware settings were done)."""
         prep = self.arm_prep
+        return self._prepared and prep is not None and not prep.want.light
+
+    @property
+    def _prepared(self) -> bool:
+        prep = self.arm_prep
         return prep is not None and prep.on and self.core.arm.controller == "armed"
+
+    @property
+    def light_arm(self) -> bool:
+        """This arm is only for the setup light (issue #557)."""
+        prep = self.arm_prep
+        return self._prepared and prep is not None and prep.want.light
+
+    @property
+    def light_arm_or_job(self) -> bool:
+        """The same, also while the arm job for it is in the queue or on its way."""
+        return self.light_arm or (self._light_job and self.core.arm.arm_jobs_out)
+
+    @property
+    def light_left(self) -> bool:
+        """The controller is armed with the settings of the setup light (``WatchLight.poll``)."""
+        arm = self.core.arm
+        return self._light_settings and arm.armed and not arm.arm_jobs_out and not arm.stop_pending
+
+    @property
+    def has_watch_flashes(self) -> bool:
+        """The settings of this arm give watch flashes."""
+        prep = self.arm_prep
+        return self._prepared and prep is not None and prep.want.lit
+
+    @property
+    def flashes_run(self) -> bool:
+        """The controller makes watch flashes now, thus the gate is closed (R13)."""
+        return self.gate == "closed" and self._shown_lit()
+
+    def close_gate(self, why: str) -> None:
+        """``ball absent``, also while an opening is on its way (the queue of the gate commands
+        keeps the sequence)."""
+        self._absent_sent = self._send_absent(why)
 
     def reason(self) -> str:
         reason = self.session_reason()
         armed = self.core.arm.armed
+        if self.light_arm:
+            return LIGHT_ONLY
         if reason and not (armed and self.active):
             return reason
         if not self.core.link_ready:
@@ -911,7 +961,7 @@ class TeeManager:
         if not callable(set_rate):
             return
         on = self.session_mode() == "trigger" and (
-            self.watch or (self.proto3 and not self.session_reason())
+            self.watch or (self.proto3 and (not self.session_reason() or self.core.light.requested))
         )
         hz = float(WATCH_HZ) if on else 0.0
         if hz == self._trigger_hz:
@@ -925,7 +975,8 @@ class TeeManager:
 
     def _effective_config(self) -> TeeWatchConfig:
         prep = self.arm_prep if self.core.arm.armed else None
-        lit = prep.want.lit if prep is not None and prep.on else self.config.lit
+        use = prep is not None and prep.on and not prep.want.light
+        lit = prep.want.lit if use and prep is not None else self.config.lit
         return dataclasses.replace(self.config, lit=lit)
 
     def _configure(self) -> None:
@@ -952,11 +1003,14 @@ class TeeManager:
         if self.core.hello is None or not self.proto3:
             return None
         self._take_late_zones()
-        if self.enabled:
+        light = self._light_job = self.core.light.requested
+        if self.enabled and not light:
             for camera, result in self._kept_zones.items():
                 if result is None:
                     self._warn_zone(KEPT_ZONE_WAITS_TEXT.format(camera=camera.upper()))
         want = self.want()
+        if light:
+            want = dataclasses.replace(want, on=True, lit=True, reason="", light=True)
         self._configure()
         core, lock, arm = self.core, self._fw_lock, self.core.arm
 
@@ -971,9 +1025,20 @@ class TeeManager:
                 result = apply_firmware_settings(link, want, cancel)
             if result.unknown or result.cancelled:
                 raise ArmNotSent(result.reason, result)
+            if light and not result.on:
+                # The settings for "off" have no ball gate: never an arm with them.
+                raise ArmNotSent(result.reason, dataclasses.replace(result, unknown=True))
             return result
 
         return prep
+
+    def arm_refusal(self, prep: object) -> str:
+        """Just before an arm from IDLE (the arm job thread): why it must not go (empty: it can).
+        The settings that the job sent must agree with the requests for the setup light."""
+        light = isinstance(prep, TeePrep) and prep.on and prep.want.light
+        if light != self.core.light.requested:
+            return "The request for the light of the watch flashes changed. Push R again."
+        return ""
 
     def _arm_started(self) -> None:
         """The first sign of an arm session (review X1): a status of an earlier arm does not
@@ -994,6 +1059,7 @@ class TeeManager:
             return
         self.sync_arm()
         self._ended_open_gate = None
+        self._keep_light_settings(prep)
         self.arm_prep = prep
         if prep.unknown:
             self.idle_prep = prep  # the reason shows in IDLE too (the arm did not go)
@@ -1007,6 +1073,12 @@ class TeeManager:
             self._judge_again()
         self._configure()
         self.publish(force=True)
+
+    def _keep_light_settings(self, prep: TeePrep) -> None:
+        if prep.want.light:
+            self._light_settings = True
+        elif not (prep.unknown or prep.cancelled):
+            self._light_settings = False
 
     def on_user_arm(self) -> None:
         """The controller confirmed an arm or an extension of the Ready key. An extension has no
@@ -1097,6 +1169,7 @@ class TeeManager:
         if prep.unknown or prep.cancelled:
             self._idle_retry_ns = retry  # again later (and the arm job checks again)
         self.idle_prep = prep
+        self._keep_light_settings(prep)
         self._report_prep(prep, "the session")
         self.publish(force=True)
 
@@ -1539,6 +1612,7 @@ class TeeManager:
         self.gone = None
         self._idle_key = None
         self.idle_prep = None
+        self._light_settings = False
 
     def on_link(self) -> None:
         # A lost link does not end the watch runs of an arm: the firmware can continue them
@@ -1856,6 +1930,8 @@ class TeeManager:
     def feed_stream(self) -> None:
         """The newest stream frame of each camera with a zone, at most 20 each second. Not in an arm
         with watch flashes: there the detector gets the frames of the watch flashes."""
+        if self.light_arm_or_job:
+            return
         if self.watcher is None or not self.enabled or (self.active and not self.raw_stream):
             return
         items: list[_Item] = []
@@ -1888,6 +1964,9 @@ class TeeManager:
             log.info("tee job %s not run: %s", tag, exc)
 
     def _feed(self, items: list[_Item], run_id: int | None) -> None:
+        if self.light_arm_or_job:
+            self._feed_light(items)
+            return
         g = self.gone
         watcher = self.watcher
         if watcher is None or not self.enabled:
@@ -1919,6 +1998,29 @@ class TeeManager:
                 self._submit_feed(watcher, rest, run_id)
             return
         self._submit_feed(watcher, items, run_id)
+
+    def _feed_light(self, items: list[_Item]) -> None:
+        """The setup light: only find the frames with the light of a watch flash. No detector, thus
+        no status of the tee."""
+        if self._feeds_out >= MAX_FEEDS_OUT:
+            return
+        self._feeds_out += 1
+        finder = self._light_finder
+
+        def job() -> tuple[tuple[CameraId, int, Any], ...]:
+            images: list[tuple[CameraId, int, Any]] = []
+            for it in items:
+                if it.window:
+                    k = self._lit_index(it)
+                    frame = None if k is None else it.window[k]
+                else:
+                    frame = finder.add(it.frame)
+                image = None if frame is None else frame_image(frame)
+                if frame is not None and image is not None:
+                    images.append((it.camera, frame.t_ns, image))
+            return tuple(images)
+
+        self._submit(TAG_LIGHT, job)
 
     def _check_dropped(self, run_id: int | None) -> None:
         """Feeds dropped for ``DROPPED_FAULT_S`` while the health check is due: the health
@@ -1985,15 +2087,11 @@ class TeeManager:
     ) -> list[TeeView]:
         """The frames of one watch flash in stream mode (the detector thread): the dark frame before
         the lit frame, then the lit frame. Without a lit frame: the last dark frame."""
-        places = self._places[it.camera]
-        expected = it.start_ns + round(statistics.median(places)) if places else None
-        first = next(k for k, f in enumerate(it.window) if f.t_ns >= it.start_ns)
-        k = lit_frame(it.window, first, expected)
+        k = self._lit_index(it)
         windows.append((it.camera, it.start_ns, k is not None))
         if k is None:
             feeds = [(it.frame, False)]
         else:
-            places.append(it.window[k].t_ns - it.start_ns)
             feeds = [(f, False) for f in it.window[max(0, k - 1) : k]] + [(it.window[k], True)]
         views: list[TeeView] = []
         for frame, lit in feeds:
@@ -2004,6 +2102,16 @@ class TeeManager:
             if lit:
                 lit_images.append((it.camera, frame.t_ns, image))
         return views
+
+    def _lit_index(self, it: _Item) -> int | None:
+        """The frame of the window with the light (the detector thread), or None."""
+        places = self._places[it.camera]
+        expected = it.start_ns + round(statistics.median(places)) if places else None
+        first = next(k for k, f in enumerate(it.window) if f.t_ns >= it.start_ns)
+        k = lit_frame(it.window, first, expected)
+        if k is not None:
+            places.append(it.window[k].t_ns - it.start_ns)
+        return k
 
     def _reset_detector(self) -> None:
         watcher = self.watcher
@@ -2037,6 +2145,12 @@ class TeeManager:
                 return
             if isinstance(done.result, FeedResult):
                 self._on_feed(done.result)
+        elif done.tag == TAG_LIGHT:
+            self._feeds_out = max(0, self._feeds_out - 1)
+            if done.error is not None:
+                self.core.warn("light", f"the pictures were not examined: {done.error}")
+            elif self.light_arm:
+                self.core.on_lit_watch_images(done.result)
         elif done.tag == TAG_GONE:
             self._on_gone(done)
         elif done.error is not None:
@@ -2256,7 +2370,10 @@ class TeeManager:
     def calibration_frames_reason(self, closed: bool) -> str:
         """Why no calibration frames can go now (empty: they can). ``closed``: also the ball
         gate must be closed. Any thread: reads only."""
-        if not self.active:
+        if self.light_arm:
+            if not (self.core.light.has("calibration") and self.core.board.in_use):
+                return "The strobe is armed only for the setup light. Push Stop, then Ready."
+        elif not self.active:
             return "The tee watch does not operate for this arm. Switch it on, then push Ready."
         if self.gate is None:
             return "The ball gate is not known."

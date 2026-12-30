@@ -34,8 +34,9 @@ calculation (``FlashCapture.solve``): the result goes into the calibration store
 uses it (``reload_camera_calibration``).
 
 **The focus step.** ``SetFocusStep``: the light is that of the watch flashes (approximately 10 each
-second), which the tee watch gives in an arm with the closed ball gate. The step sends nothing to
-the controller. The tee watcher gives the lit stream frames; ``FocusMeter`` measures them.
+second), which the tee watch gives in an arm with the closed ball gate, or the setup light
+(``core/watch_light.py``) without a tee zone. The step sends nothing to the controller.
+``TeeManager`` gives the lit stream frames; ``FocusMeter`` measures them.
 
 **The ball gate** (``holds_gate``). It stays closed in the focus step, in the cycle and in a pause.
 The calculation starts by itself, when the user is still at the unit with the board. Thus the gate
@@ -843,6 +844,8 @@ class BoardCaptureManager:
             return
         modes = self.core.session_camera_modes
         text = NO_WATCH_LIGHT
+        if self.core.light.has("calibration"):
+            text = self.core.light.text
         if any(modes.get(c) != "stream" for c in CAMERA_IDS):
             text = NEEDS_STREAM
         if text != self._focus_text:

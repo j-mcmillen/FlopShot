@@ -101,6 +101,7 @@ from flopshot.core.tee_fw import (
     TEE_ACK_S,
     TRIGGER_CAMERA_SYNC,
 )
+from flopshot.core.watch_light import GATE_HELD, WatchLight
 from flopshot.link.client import (
     ClockMeasured,
     ControllerRestart,
@@ -427,6 +428,9 @@ class Core:
             # Owner rule: stop always goes at once (its own runner, review N10 and N11).
             stop_jobs=stop_jobs or JobRunner(self.put, "core-stop-jobs"),
         )
+        #: The watch flashes as light for the setup (issue #557). Before the tee watcher, which
+        #: asks it for ``requested``.
+        self.light = WatchLight(self)
         # The tee watcher (issues #53 and #54): its detector runs in its own job thread.
         self.tee = TeeManager(self, factory=tee_factory, jobs=tee_jobs)
         self.tee.load()  # a session that the app opens again keeps its settings
@@ -629,6 +633,13 @@ class Core:
             elif isinstance(item, cmd.SetCameraRotation):
                 self.rotation.refuse_after_end(item)
             return
+        try:
+            self._input(item)
+        finally:
+            if not self.ended:
+                self.light.poll()
+
+    def _input(self, item: object) -> None:
         if isinstance(item, LineReceived):
             self._on_line(item)
         elif isinstance(item, Frame):
@@ -716,6 +727,7 @@ class Core:
             self.tee.on_tick(now)
             self.calibration.poll()
             self.board.poll()
+            self.light.poll()
             self._preview_mode_after_record()
             self.controls.on_tick()
             self._check_stale(now)
@@ -1092,6 +1104,8 @@ class Core:
             return "Session calibration is active: remove the fixture."
         if self.board.holds_gate:
             return "The camera calibration is active: a person is in front of the unit."
+        if self.light.requested:
+            return GATE_HELD
         return self.tee.may_open()
 
     def calibration_frames_reason(self, at_send: bool) -> str:
@@ -1102,8 +1116,31 @@ class Core:
             return "No session calibration waits for calibration frames."
         return self.tee.calibration_frames_reason(at_send)
 
+    @property
+    def light_requested(self) -> bool:
+        """For the arm manager (any thread), as the three below: the setup light (issue #557)."""
+        return self.light.requested
+
+    @property
+    def light_reason(self) -> str:
+        return self.light.arm_reason()
+
+    @property
+    def light_arm(self) -> bool:
+        return self.tee.light_arm
+
+    @property
+    def preview_light(self) -> bool:
+        return self.light.has("preview")
+
+    def tee_arm_refusal(self, prep: object) -> str:
+        """For the arm manager (the arm job thread): why an arm from IDLE must not go."""
+        return self.tee.arm_refusal(prep)
+
     def on_lit_watch_images(self, lit_images: tuple[tuple[CameraId, int, Any], ...]) -> None:
-        self.calibration.on_lit_watch_images(lit_images)
+        self.light.on_images(lit_images)
+        if not self.tee.light_arm:  # no movement check while a person works at the unit
+            self.calibration.on_lit_watch_images(lit_images)
         self.board.on_lit_watch_images(lit_images)
 
     def tee_arm_prep(self) -> ArmPrep | None:
@@ -1410,6 +1447,7 @@ class Core:
         # 1. Not armed: the controller is disarmed after a restart.
         self.arm.on_restart()
         self.tee.on_restart()
+        self.light.end("the controller restarted.")
         self._restore_retry = False
         # 2. Complete the open shots and the dump as incomplete (with the old start-up).
         self.assembly.close_all("restart")
@@ -2232,6 +2270,8 @@ class Core:
                 self._write_arm_time()
         elif isinstance(c, cmd.SetPreview):
             self._set_preview(bool(c.open))
+        elif isinstance(c, cmd.SetWatchLight):
+            self.light.request(c.user, bool(c.on))
         elif isinstance(c, cmd.ApplySettings):
             self._apply_settings(dict(c.values))
         elif isinstance(c, cmd.ReadSettings | cmd.ChangeSetting) and self.link_released:
@@ -2487,6 +2527,20 @@ class Core:
         if open_ or not was_pending:
             self._set_camera_modes("stream" if open_ else None)
         self.info("preview", "The setup preview is open." if open_ else "The preview closed.")
+
+    def preview_modes(self) -> None:
+        """The setup preview asked for the setup light, or its light ended (issue #557). With the
+        light, the cameras have the mode of the session, as in each other arm: the settings of
+        the watch flashes and the matching of the frames are for that mode."""
+        if not self.preview_open:
+            return
+        if self.light.has("preview"):
+            self._preview_mode_pending = False
+            self._set_camera_modes(None)
+        elif self._shot_needs_its_mode():
+            self._preview_mode_pending = True
+        else:
+            self._set_camera_modes("stream")
 
     def _shot_needs_its_mode(self) -> bool:
         """A shot record is open, or a trigger-mode frame arrived a short time ago (its
@@ -2842,6 +2896,7 @@ class Core:
         # grace time).
         # The ArmLink does not wait for a 'ball present' on its way (its ack can take seconds):
         # then 'stop' goes at once, and again after it.
+        self.light.end("the session ends.", block=False)
         gate_busy = self.arm.shutdown()
         self.calibration.poll()  # calibration frames that run: their session calibration ends
         self.board.poll()

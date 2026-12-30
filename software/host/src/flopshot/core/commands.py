@@ -27,6 +27,7 @@ if TYPE_CHECKING:
 Report = Literal["false_trigger", "bad_capture"]
 CurrentField = Literal["club", "ball", "player"]
 CameraName = Literal["a", "b"]
+LightUser = Literal["preview", "calibration"]
 ReconnectTarget = Literal["controller", "a", "b"]
 
 
@@ -163,9 +164,25 @@ class AcknowledgeFault:
 @dataclass(frozen=True, slots=True)
 class SetPreview:
     """The setup preview window opened (True) or closed (False). While it is open the cameras
-    stream, the strobe is not armed (``stop`` if it was) and the arm manager refuses to arm."""
+    stream, the strobe is not armed (``stop`` if it was) and the arm manager refuses to arm. The
+    exception: after ``SetWatchLight("preview", True)`` the user can arm for the light."""
 
     open: bool
+
+
+@dataclass(frozen=True, slots=True)
+class SetWatchLight:
+    """Ask for the watch flashes as light for the setup, without a tee zone (issue #557,
+    core/watch_light.py), or let them go. It never arms: the user pushes Ready after it, and the
+    ball gate stays closed in that arm. One request is for one arm.
+
+    ``user``: "preview" (the setup preview, which must be open) or "calibration" (the focus step
+    or the pictures of the board, which must be active). The core answers with
+    ``WatchLightEvent``, also when it refuses. The end of the last request sends ``stop`` if the arm
+    was for the light."""
+
+    user: LightUser
+    on: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -360,7 +377,8 @@ class EndBoardCapture:
 @dataclass(frozen=True, slots=True)
 class SetFocusStep:
     """Start or end the focus step (issue #528): the sharpness of the two cameras in the light of
-    the watch flashes. It sends nothing to the controller. The core answers with ``FocusEvent``."""
+    the watch flashes (of the tee watcher, or of ``SetWatchLight``). It sends nothing to the
+    controller. The core answers with ``FocusEvent``."""
 
     active: bool
     board: BoardSpec | None = None
@@ -447,6 +465,7 @@ Command = (
     | BenchArm
     | AcknowledgeFault
     | SetPreview
+    | SetWatchLight
     | ReadSettings
     | ChangeSetting
     | ApplySettings
