@@ -43,6 +43,8 @@ static int64_t s_off_us = INT64_MAX;
 static uint32_t s_ovf_seen;
 static radar_run_t s_run;                       /* 0.11.0: the detector and its state */
 static radar_measure_t s_meas;                  /* 0.13.0: the club speed after a detection */
+static radar_predict_t s_predict;               /* 0.14.0: the curve fit, club_auto 2 */
+static int64_t s_predict_det_us = INT64_MIN;    /* the detection of its comparison */
 static StaticTask_t s_reader_tcb;
 static StackType_t s_reader_stack[READER_STACK];
 static TaskHandle_t s_reader;                    /* written one time, by radar_init() */
@@ -67,6 +69,10 @@ static uint32_t s_notify_bit;
 static uint32_t s_speed_bit;
 static bool s_speed_known = true;                /* 0.13.0: false while a measurement of the club speed runs */
 static float s_speed_mps;                        /* 0: no value */
+static bool s_curve_known;                       /* 0.14.0: the last estimate of the curve fit since the detection */
+static int64_t s_curve_pass_us;
+static float s_curve_mps;
+static uint32_t s_curve_seq;                     /* never starts again */
 
 static bool IRAM_ATTR ovf_cb(i2s_chan_handle_t h, i2s_event_data_t *e, void *ctx)
 {
@@ -118,7 +124,14 @@ static void process_block(int64_t t_read)
     radar_run_step(&s_run, b->q, b->i, RADAR_BLOCK_FRAMES, blanked, &res);
     float mps;
     bool speed_end = radar_measure_block(&s_meas, &s_run, started, lost, blanked, &mps);   /* 0.13.0 */
-    int64_t step_us = esp_timer_get_time() - t_step;   /* 0.13.0: with the measurement of the club speed */
+    /* 0.14.0: the curve fit gets each block, also a blanked one: it repairs the samples near a flash. The flashes of the
+     * block before come again: they are then complete (blank.h, blank_flash_starts()). */
+    radar_curve_est_t est;
+    int32_t flash_us[RC_FLASHES_MAX];
+    size_t n_flash = cfg.curve ? blank_flash_starts(t0 - RADAR_BLOCK_US, t1, t0, flash_us, RC_FLASHES_MAX) : 0;
+    bool curve_new = radar_predict_block(&s_predict, &cfg, started, lost, b->q, b->i, flash_us, n_flash, &est);
+    bool curve_start = false;
+    int64_t step_us = esp_timer_get_time() - t_step;   /* 0.13.0: with the club speed; 0.14.0: with the curve fit */
     bool det = res.detected;
 
     /* The block goes to the readers of the ring with its detector value, thus after the step. */
@@ -137,7 +150,7 @@ static void process_block(int64_t t_read)
     if (started) {
         s_st.step = (radar_step_time_t){ 0 };
     }
-    if (!blanked) {
+    if (!blanked || cfg.curve) {
         radar_step_time_add(&s_st.step, step_us);
     }
     s_st.blocks++;
@@ -148,6 +161,15 @@ static void process_block(int64_t t_read)
         notify = s_notify_task;
         bit = s_speed_bit;
     }
+    /* Not after the next arm: it removed the detection of this comparison. */
+    if (curve_new && s_det_us != INT64_MIN && s_det_us == s_predict_det_us) {
+        s_curve_known = true;
+        s_curve_pass_us = s_det_us + (int64_t)(est.pass_ms * 1000.0f);
+        s_curve_mps = est.speed_mps;
+        s_curve_seq++;
+        notify = s_notify_task;
+        bit |= s_speed_bit;
+    }
     if (det) {
         s_st.detections++;
         if (s_armed) {
@@ -156,11 +178,17 @@ static void process_block(int64_t t_read)
             /* 0.13.0: only this detection starts a measurement: the next arm comes after the shot. */
             s_speed_known = !radar_measure_start(&s_meas, &cfg);
             s_speed_mps = 0.0f;
+            s_curve_known = false;
+            curve_start = true;
             notify = s_notify_task;
             bit |= s_notify_bit;
         }
     }
     portEXIT_CRITICAL(&s_mux);
+    if (curve_start) {           /* only the detection that starts a shot, as the club speed */
+        s_predict_det_us = t1;
+        radar_predict_start(&s_predict, &cfg);
+    }
     if (notify != NULL) {
         xTaskNotify(notify, bit, eSetBits);
     }
@@ -220,6 +248,7 @@ esp_err_t radar_init(void)
     settings_get(&set);
     radar_detect_config(&set);   /* the reader task does not run yet */
     radar_run_reset(&s_run);
+    radar_predict_init(&s_predict);
     s_restart_done = xSemaphoreCreateBinaryStatic(&s_restart_done_buf);
     /* The only allocations of the radar: one time, in PSRAM. */
     s_ring = heap_caps_calloc(RADAR_RING_BLOCKS, sizeof(radar_block_t), MALLOC_CAP_SPIRAM);
@@ -294,6 +323,7 @@ void radar_detect_arm(float threshold, uint32_t blocks)
     s_cfg.p.threshold = threshold;
     s_cfg.p.blocks = blocks;
     s_det_us = INT64_MIN;
+    s_curve_known = false;
     s_armed = true;
     portEXIT_CRITICAL(&s_mux);
 }
@@ -335,6 +365,17 @@ bool radar_club_speed(float *mps)
     portENTER_CRITICAL(&s_mux);
     bool known = s_speed_known;
     *mps = s_speed_mps;
+    portEXIT_CRITICAL(&s_mux);
+    return known;
+}
+
+bool radar_club_curve(int64_t *pass_us, float *speed_mps, uint32_t *seq)
+{
+    portENTER_CRITICAL(&s_mux);
+    bool known = s_curve_known;
+    *pass_us = known ? s_curve_pass_us : 0;
+    *speed_mps = known ? s_curve_mps : 0.0f;
+    *seq = s_curve_seq;
     portEXIT_CRITICAL(&s_mux);
     return known;
 }

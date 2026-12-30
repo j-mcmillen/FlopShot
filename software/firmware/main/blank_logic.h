@@ -44,6 +44,7 @@
  */
 #pragma once
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include "strobe_logic.h"
 
@@ -119,6 +120,24 @@ static inline __attribute__((always_inline)) uint32_t blank_mic_check(const blan
     }
     return key;
 }
+
+/*
+ * 0.14.0 (issue #546): the starts of the last flashes, for the curve fit of the radar (radar_curve.h), which repairs the
+ * samples near each flash and does not drop the block. blank.c holds one blank_log_t under its spinlock.
+ */
+#define BLANK_LOG_N   16
+
+typedef struct {
+    int64_t start_us[BLANK_LOG_N];      /* the first flash of a sequence */
+    uint32_t period_us[BLANK_LOG_N];
+    uint32_t count[BLANK_LOG_N];        /* 0: no entry */
+    uint32_t n;                         /* the index of the next entry */
+} blank_log_t;
+
+void blank_log_add(blank_log_t *l, int64_t start_us, uint32_t count, uint32_t period_us);
+/* The starts of all flashes in [from_us, to_us), relative to base_us, in increasing sequence, at most max. Return: the
+ * number of them. The span must be 1 s or less. */
+size_t blank_log_find(const blank_log_t *l, int64_t from_us, int64_t to_us, int64_t base_us, int32_t *out, size_t max);
 
 /* No window. */
 void blank_mic_init(blank_mic_t *b);

@@ -97,3 +97,35 @@ bool blank_mic_end_call(blank_mic_t *b, bool any, int64_t start_us, int64_t end_
     }
     return blank_mic_finish(b, any, start_us, end_us, now_us);
 }
+
+void blank_log_add(blank_log_t *l, int64_t start_us, uint32_t count, uint32_t period_us)
+{
+    const uint32_t k = l->n;
+    l->start_us[k] = start_us;
+    l->period_us[k] = period_us;
+    l->count[k] = count <= STROBE_COUNT_MAX ? count : STROBE_COUNT_MAX;
+    l->n = (k + 1u) % BLANK_LOG_N;
+}
+
+size_t blank_log_find(const blank_log_t *l, int64_t from_us, int64_t to_us, int64_t base_us, int32_t *out, size_t max)
+{
+    size_t n = 0;
+    for (size_t e = 0; e < BLANK_LOG_N; e++) {
+        for (uint32_t k = 0; k < l->count[e]; k++) {
+            const int64_t t = l->start_us[e] + (int64_t)k * l->period_us[e];
+            if (t < from_us || t >= to_us) {
+                continue;
+            }
+            const int32_t v = (int32_t)(t - base_us);
+            if (n == max && (max == 0 || v >= out[n - 1])) {
+                continue;                          /* full: the first ones stay */
+            }
+            size_t at = n < max ? n++ : n - 1;
+            for (; at > 0 && out[at - 1] > v; at--) {
+                out[at] = out[at - 1];
+            }
+            out[at] = v;
+        }
+    }
+    return n;
+}

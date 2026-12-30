@@ -847,6 +847,7 @@ The settings are not kept after a restart (section "Settings"): an update loses 
 | `main/radar_ring.h`, `main/radar_ring.c` | Readers of the ring buffer for a shot and for a dump, with the overwrite check. These functions do not use the hardware. |
 | `main/radar_dsp.h`, `main/radar_dsp.c` | Radar block calculations (detection version 0) and the detector value. These functions do not use the hardware. |
 | `main/radar_speed.h`, `main/radar_speed.c` | The club speed from the radar, the time to the impact and the flash periods (#286). 0.13.0: the firmware uses them with `club_auto` 1. They do not use the hardware. |
+| `main/radar_curve.h`, `main/radar_curve.c`, `main/radar_curve_table.h` | 0.14.0. The time of the pass from the radar curve (#546), with `club_auto` 2. The table is made by `test/radar_curve_table.py`. They do not use the hardware. |
 | `main/mic.h`, `main/mic.c` | Microphone trigger (GPIO18), microphone events and the hold-off. 0.14.0: `mic_listen_again()` after an early edge |
 | `main/evring.h`, `main/evring.c` | Ring of time-stamped events (microphone events, ignored triggers, shot starts). These functions do not use the hardware. |
 | `main/camera.h`, `main/camera.c` | Camera triggers (GPIO17, GPIO11) and shutter signals (GPIO15, GPIO16) |
@@ -864,6 +865,8 @@ The settings are not kept after a restart (section "Settings"): an update loses 
 | `test/run_host_tests.sh`, `test/test_host.c` | Unit tests of the functions that do not use the hardware (gcc on a computer) |
 | `test/radar_replay.c` | The C part of the replay tool of [the radar test bench](../docs/radar-detector-bench.md): it runs the club detectors on recorded data. It is not a part of the firmware. |
 | `test/radar_speed_replay.py` | A copy of `main/radar_speed.c` and of detector v1 in Python, for the dumps of the board ([test bench](../docs/radar-detector-bench.md), section 10) |
+| `test/radar_curve_table.py` | Makes `main/radar_curve_table.h` from session records ([test bench](../docs/radar-detector-bench.md), section 11) |
+| `test/radar_curve_replay.py`, `test/radar_curve_replay.c` | Runs `main/radar_curve.c` on session records (section 11 of the same document) |
 | `test/stubs/hal/rmt_types.h` | Replacement of the ESP-IDF header `hal/rmt_types.h` for the unit tests on a computer |
 | `CMakeLists.txt`, `main/CMakeLists.txt` | Build files of the ESP-IDF project. `CMakeLists.txt` takes the version from `FW_VERSION` (section "Build"). |
 | `sdkconfig.defaults` | Settings of the project |

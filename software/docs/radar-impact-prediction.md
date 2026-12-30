@@ -25,13 +25,15 @@ Not in this work: a different position of the radar, the cameras or the illumina
 
 ## 2. The curve fit (`radar_curve.h`, `radar_curve.c`, pure code)
 
-- Input: I and Q at 48 kHz, in blocks of 240 frames. A step each 120 samples (2.5 ms). Window: 480 samples, Hann, mean removed, causal (the time of a step is the END of its window).
-- Bands: radar speed -26 to +30 m/s in steps of 1.5 m/s, without the bands below 1.5 m/s (36 bands). 161 Hz is 1 m/s. Positive is approaching (`radar_direction` gives the sign).
+- Input: I and Q at 48 kHz, in blocks of 240 frames. A low-pass filter and one of 4 samples: 12 kHz. A step each 2.5 ms, two in each block. Window: 120 samples of 12 kHz (10 ms), Hann, mean removed, causal. The window ends 0.375 ms before the end of its step (the delay of the filter); the calculation of the time includes this.
+- Bands: +/-(1.75 + k x 0.75) m/s, from -25.75 to +30.25 m/s (72 bands). The two sides have the same speeds and share their products. 161 Hz is 1 m/s. Positive is approaching (`radar_direction` gives the sign).
 - One slice: log10(power / largest power of the slice), limited to -2.5 to 0, mean removed.
-- Model: a table of the mean slice against (time before the pass, speed / reference speed). The time scale is proportional to 1 / speed (reference 12 m/s). A script makes the table from records.
-- Hypotheses: pass time (1 ms steps, 25 to 140 ms after the detection) x reference speed (8 to 18 m/s, 2 m/s steps). Each step multiplies the score of each hypothesis by 0.9 and subtracts the squared difference between the slice and the model. The best score gives the estimate.
-- The steps start 30 ms before the detection: the code keeps the last slices all the time.
-- A flash of the strobe disturbs approximately 0.15 ms. Samples from the start of a flash to 0.35 ms after it are replaced by a straight line. The detector keeps its own blanking.
+- Model: a table of the mean slice against (time before the pass, speed / reference speed). The time scale is (12 / speed)^1.25 with the speed in m/s: with 1 / speed, the estimates were too early for slow swings. Each row of the table is 10 numbers (the main directions of all rows). A script makes the table from records.
+- Hypotheses: pass time (25 to 139 ms after the detection, 2 ms steps, with a parabola between them) x reference speed (7 to 19 m/s, 1 m/s steps). Each step multiplies the cost of each hypothesis by 0.9 and adds the squared difference between the slice and the model. The smallest cost gives the estimate.
+- The comparison starts with slices of the last 30 ms: the code keeps them all the time. It uses each second one with the weight 2, in the two blocks after the detection, to share the work.
+- The first estimate comes 10 ms after the detection, then one at the end of each block. There is no estimate if the score is less than 0.45 or if the best pass time is the first or the last one.
+- A flash of the strobe disturbs approximately 0.15 ms. Samples from 0.05 ms before the start of a flash to 0.35 ms after it are replaced by a straight line. The detector keeps its own blanking. The start of a flash goes into a log before the transmission starts (`blank_flash_starts()`), so the reader task knows each flash of a block when it calculates the block.
+- The details, the results and the time on the controller: [the test bench](radar-detector-bench.md), section 11.
 
 Interface (the build can add functions, but it keeps these):
 
@@ -44,8 +46,8 @@ typedef struct {
     uint32_t steps;     /* steps since the detection */
 } radar_curve_est_t;
 
-/* radar.h, callable from the shot task. The last estimate since the detection that started the shot. Times are esp_timer
- * microseconds. Return: false if there is no estimate. *seq increases with each new estimate. The radar task notifies the
+/* radar.h, callable from the shot task. The last estimate since the detection that started the shot; radar_detect_arm()
+ * removes it. Times are esp_timer microseconds. Return: false if there is no estimate. *seq increases with each new estimate. The radar task notifies the
  * shot task with BIT_SPEED after each new estimate. */
 bool radar_club_curve(int64_t *pass_us, float *speed_mps, uint32_t *seq);
 ```

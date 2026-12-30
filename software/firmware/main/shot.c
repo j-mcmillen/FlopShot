@@ -93,16 +93,6 @@
 #define BALL_LAST_WAIT_MS   50          /* recheck R4: after a failed cancel, the answer of the task comes soon */
 #define BALL_STOP_TEXT      "The command 'stop' or 'disarm' came first. The ball gate stays closed."
 
-/* TEMPORARY (issue #546): the real function is in radar.c, from the part of the radar curve. Remove it at the join. */
-bool radar_club_curve(int64_t *pass_us, float *speed_mps, uint32_t *seq);
-__attribute__((weak)) bool radar_club_curve(int64_t *pass_us, float *speed_mps, uint32_t *seq)
-{
-    (void)pass_us;
-    (void)speed_mps;
-    (void)seq;
-    return false;
-}
-
 typedef enum { SQ_IDLE, SQ_READY, SQ_TRIGGERED, SQ_WAIT_SHUTTER, SQ_FLASH, SQ_COLLECT, SQ_SEND, SQ_LOCKOUT } sq_t;
 
 static const char *const STATE_NAME[] = {

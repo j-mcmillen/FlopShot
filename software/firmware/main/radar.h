@@ -69,7 +69,7 @@ typedef struct {
 esp_err_t radar_init(void);
 
 /* The task to notify with 'bit' (eSetBits) at a detection while armed. 0.13.0: with 'speed_bit' at the end of a
- * measurement of the club speed (radar_club_speed()). */
+ * measurement of the club speed (radar_club_speed()). 0.14.0: also after each estimate of radar_club_curve(). */
 void radar_set_notify(TaskHandle_t task, uint32_t bit, uint32_t speed_bit);
 
 /* Arms the detector for one detection; then it disarms itself. */
@@ -90,6 +90,16 @@ int64_t radar_detection_us(void);
  * while the measurement runs, then true. *mps: the speed, or 0: no value (also with no measurement).
  */
 bool radar_club_speed(float *mps);
+
+/*
+ * 0.14.0 (issue #546): with club_auto 2 and detector v1, the last estimate of the pass time of the club since the detection
+ * that started the shot (radar_curve.h). pass_us: esp_timer time. speed_mps: the scale of radar_club_speed(). *seq
+ * increases by 1 with each new estimate and never starts again. The first estimate comes 10 ms after the detection, then
+ * one comes for each block of 5 ms until 10 ms after the pass. The reader task notifies 'speed_bit' of
+ * radar_set_notify() after each of them. Return: false if there is no estimate; then the three values are 0 (*seq keeps
+ * its value). radar_detect_arm() removes the estimate: read it before the next arm.
+ */
+bool radar_club_curve(int64_t *pass_us, float *speed_mps, uint32_t *seq);
 
 /* Stops and starts the clocks again (MCLK, then BCLK and WS). Use it after the radar supply changes. */
 const char *radar_restart(void);
