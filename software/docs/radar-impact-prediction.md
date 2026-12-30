@@ -69,7 +69,8 @@ Firmware 0.14.0, protocol 10. New optional fields of a shot (absent if there is 
 ## 5. The app learns the offset distance
 
 - For each good shot with `club_pass_us` and `club_speed_mps`: distance = (reference time - pass time) x speed. Reference: the launch time of the image analysis; without it, the microphone edge if it is not more than 7 ms from the prediction.
-- Value: the median of the last 15 distances of the setup, from 3 shots or more. The app sends it with `set impact_offset_mm` between two shots, never while a shot runs, only if it changes by 5 mm or more, and only with `club_auto` 2.
+- Value: from 3 shots or more, it goes step by step from the start value to the median of the last 15 distances of the setup. The start value counts as 5 shots: (5 x start value + shots x median) / (5 + shots). Reason: in one session of 8 shots, the median of a few shots was less accurate than the default of 50 mm.
+- The app sends the value with `set impact_offset_mm` only if it changes by 5 mm or more, and only with `club_auto` 2. The controller takes it only in IDLE with the strobe not armed, as the other settings of the club flashes. The app never sends `stop` or `disarm` for it: the value waits, and goes at the next time that the controller is in IDLE, and before the next arm. The user interface shows that a value waits ("used from the next arm").
 - The learned value belongs to the setup: the unit profile keeps it as a start value. A new session calibration starts the learning again from this start value.
 - The user can switch the learning off, and sees the value and the number of shots.
 

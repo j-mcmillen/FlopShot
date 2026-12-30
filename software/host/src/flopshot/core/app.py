@@ -109,6 +109,8 @@ class SessionParams:
     #: session has the values of its session.json, not these.
     tee_watch: cmd.SetTeeWatch | None = None
     arm_time_s: int | None = None
+    #: Learn the distance from the radar to the impact (issue #546), the switch of the user.
+    learn_offset: bool = True
 
     def session_extra(self) -> dict[str, Any]:
         """``extra`` with ``settings.mode`` and ``settings.reference`` (format section 6.1)."""
@@ -266,6 +268,7 @@ class CaptureApp:
             earlier=earlier,
             tee_watch=p.tee_watch,
             arm_time_s=p.arm_time_s,
+            learn_offset=p.learn_offset,
         )
         core_box.append(core)
         for warning in session.warnings:  # for example a data root path that is too long
