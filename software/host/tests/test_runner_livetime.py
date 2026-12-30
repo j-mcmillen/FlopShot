@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 import shutil
 import socket
 import threading
@@ -304,6 +305,36 @@ def test_the_module_has_the_port_of_opengolfsim_only_as_the_refused_port() -> No
 
 def _report(shots: list[lt.ShotTimes], **kwargs: Any) -> dict[str, Any]:
     return lt.build_report(shots, [SESSION], note="OpenGolfSim runs", load_s=0.3, **kwargs)
+
+
+def _tables(text: str) -> list[list[int]]:
+    """The number of cells of each line of each table in a Markdown text."""
+    tables: list[list[int]] = []
+    before = ""
+    for line in text.splitlines():
+        if line.startswith("|"):
+            if not before.startswith("|"):
+                tables.append([])
+            tables[-1].append(len(re.split(r"(?<!\\)\|", line)) - 2)
+        before = line
+    return tables
+
+
+def test_each_line_of_a_table_has_the_cells_of_its_header() -> None:
+    """Else the table is not shown as a table."""
+    shots = [
+        _shot(1, set_name="full-driver", club="DR", speed=60.0, total_ms=1500),
+        _shot(2, set_name="full-driver", club="DR", speed=70.0, total_ms=2900),
+        _failed(3, set_name="full-driver", club="DR", speed=None),
+        _failed(2, club="LW", speed=19.0),
+    ]
+    text = lt.markdown(_report(shots))
+    assert "| Analysis workers (cores) |" in text
+    jobs = [_job("live", [900, 200, 210]), _job("offline", [800, 100, 110])]
+    for tables in (_tables(text), _tables(_compare_text(jobs))):
+        assert len(tables) >= 2
+        for cells in tables:
+            assert len(cells) >= 3 and len(set(cells)) == 1, cells
 
 
 def test_the_slow_wedge_shots_are_a_group_that_does_not_count_for_the_target() -> None:

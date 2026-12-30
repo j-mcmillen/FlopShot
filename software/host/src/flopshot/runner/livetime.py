@@ -1597,7 +1597,7 @@ def markdown(report: Mapping[str, Any]) -> str:
         "",
         "| Session | Ball | Shots | Image | Time (s) | Load of the computer (%) "
         "| This process (cores) | Analysis workers (cores) | Spin warm-up (s) |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for s in report["sessions"]:
         out.append(
