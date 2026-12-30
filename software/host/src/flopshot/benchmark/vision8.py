@@ -125,6 +125,7 @@ import time
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, fields, replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -480,19 +481,27 @@ def _error_deg(r: np.ndarray | None, truth: Mapping[int, np.ndarray], flash: int
 
 
 def analyse_session(
-    folder: Path, *, set_name: str, profile: str, distance_m: float, session_seed: int
+    folder: Path,
+    *,
+    set_name: str,
+    profile: str,
+    distance_m: float,
+    session_seed: int,
+    detector: Any = None,
 ) -> tuple[list[Shot], list[Image]]:
     """Analyse each record of one session (``flopshot.analysis.analyse_record``, the time of
     each call) and compare the spin and the orientation of each image with ``truth.json``. The
     time of each record also with the ball label ``normal`` (``Shot.plain_time_s``; the order
     changes for each record in turn) and, for the first shot of the process, ``first_shot``
     (see the module text). The orientation of each image is compared with the truth of the flash
-    given and with the truth of the flash that the image really shows (``true_flash``)."""
+    given and with the truth of the flash that the image really shows (``true_flash``).
+    ``detector``: for ``analyse_record`` (None: the usual detector)."""
     global first_shot, _shots_in_process
     from flopshot.analysis import analyse_record, record_input
     from flopshot.storage.reader import read_session, read_shot
     from flopshot.synth.calibration import SyntheticCalibrationProvider
 
+    analyse = analyse_record if detector is None else partial(analyse_record, detector=detector)
     warm_up()
     data = read_session(Path(folder))
     provider = SyntheticCalibrationProvider()
@@ -502,7 +511,7 @@ def analyse_session(
 
     def timed(one: Any) -> tuple[Any, float]:
         t0 = time.perf_counter()
-        out = analyse_record(one)
+        out = analyse(one)
         return out, time.perf_counter() - t0
 
     for index, ref in enumerate(data.records):
@@ -511,7 +520,7 @@ def analyse_session(
         plain = replace(inp, labels=replace(inp.labels, ball="normal"))
         if _shots_in_process == 0:
             # Not timed: the first-call costs of the steps of a plain ball (module text).
-            analyse_record(plain)
+            analyse(plain)
         if index % 2 == 0:  # the marked shot first
             res, dt = timed(inp)
             _plain_res, plain_dt = timed(plain)
@@ -619,7 +628,7 @@ def analyse_session(
         )
     if again is not None and first_shot is not None:
         t0 = time.perf_counter()
-        analyse_record(again)
+        analyse(again)
         first_shot["again_s"] = round(time.perf_counter() - t0, 3)
     return shots, images
 

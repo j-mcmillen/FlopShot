@@ -34,7 +34,6 @@ from flopshot.ui.calibration_warning import (
     OLD_CAMERA_HEADLINE,
     calibration_warning,
 )
-from flopshot.ui.main_window import RADAR_LOWEST
 
 pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
@@ -244,15 +243,14 @@ def test_a_failed_start_removes_the_warning(rig: UiRig) -> None:
 def assert_the_window_fits_with_the_warning(rig: UiRig) -> None:
     window = rig.window
     fill_with_long_texts(rig)
-    without = window.minimumSizeHint()
     long_reason = f"{NOMINAL_TEXT} {MISMATCH}"
     rig.emit(ogs(True), live(MODE_NOMINAL, long_reason))
     process_events()
     bar = window.calibration_warning_bar
     hint = assert_fits_the_screen(window)
-    # The radar plot gives the height of the bar: the minimum of the window stays.
-    assert hint == without
-    assert window.radar_plot.isVisible() and window.radar_plot.height() >= RADAR_LOWEST
+    # The columns of the play screen give the height of the bar. The radar plot keeps its minimum
+    # height (before issue #576 it became lower, down to 30 px).
+    assert window.radar_plot.isVisible() and window.radar_plot.height() >= 92
     assert bar.isVisible() and bar.height() >= bar.minimumSizeHint().height()
     corner = bar.mapTo(window, QPoint(bar.width(), bar.height()))
     assert window.rect().contains(corner - QPoint(1, 1))
@@ -261,8 +259,8 @@ def assert_the_window_fits_with_the_warning(rig: UiRig) -> None:
     assert bar.reason_label.is_elided() and bar.reason_label.text() == long_reason
     assert long_reason in bar.reason_label.tooltip_text()
     rig.emit(live(MODE_FULL))  # hidden: the bar takes no space
-    assert not bar.isVisible() and window.minimumSizeHint() == without
-    assert window.radar_plot.minimumHeight() == window.radar_min_height
+    assert not bar.isVisible() and window.minimumSizeHint().height() < hint.height()
+    assert window.minimumSizeHint().width() == hint.width()
 
 
 def test_the_window_fits_the_screen_with_the_warning(rig: UiRig) -> None:

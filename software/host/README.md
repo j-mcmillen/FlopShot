@@ -30,7 +30,7 @@ Two parts of the ball detector use most of the processor time of the analysis: t
 
       uv run python native/build_library.py
 
-  The command writes the library to `src/flopshot` and its other files to `native/target`. Git ignores the two. To remove the library, delete `src/flopshot/_flopshot_native.dll` (Linux: `.elf`).
+  The command writes the library to `src/flopshot` and its other files to `native/target`. Git ignores the two. To use NumPy again, set the environment variable `FLOPSHOT_NATIVE=0`. If you only delete `src/flopshot/_flopshot_native.dll` (Linux: `.elf`), a source checkout uses the copy in the store of the user (see "A second checkout" below): to remove the library, delete also the folder of the store.
 
   **Windows without the C++ build tools.** The usual Rust for Windows (`stable-x86_64-pc-windows-msvc`) needs the linker of the C++ build tools of Microsoft. Without them the command stops with ``linking with `link.exe` failed``. The installation of these tools is large and can need the rights of an administrator. The GNU variant of Rust has its own linker and needs no other program and no such rights:
 
@@ -40,6 +40,11 @@ Two parts of the ball detector use most of the processor time of the analysis: t
   Then do the build command again. To use the GNU variant for one command only, set the environment variable `RUSTUP_TOOLCHAIN` to `stable-x86_64-pc-windows-gnu`. The tests of `tests/test_native.py` must pass with the library (with `FLOPSHOT_TEST_NATIVE=require`, see below): the results are then the same bits. A library from the GNU variant uses the C runtime of Windows and is for this computer; a release is built with the usual variant. The profile `minimal` has no documents of Rust: the installation of these documents (many small files) can take a very long time on Windows.
 - **Without the library**, or if its version does not agree with the app, the app uses NumPy.
 - **An old library** in the source code: the library contains a hash of its Rust sources, and the app compares it with the files of the folder `native`. If they are different, the app uses NumPy, and `flopshot --env` and the log file tell the command of the build. An installed wheel has no sources, thus it has no such check.
+- **A second checkout** (for example a git worktree) has no library in its folder. The build command also puts a copy into a store of the user: `%LOCALAPPDATA%\FlopShot\native` (Linux: `~/.cache/flopshot/native`, or the folder `flopshot/native` in `XDG_CACHE_HOME`). A checkout without its own library, or with an old one, uses the library of the store that was built from the same Rust sources and the same NumPy code. If the store has none, the checkout uses NumPy: the app and the tests never start a build. An installed wheel does not use the store.
+  - `uv run python native/build_library.py --share` puts the library of this checkout into the store without a build. It refuses a library from other sources, also one that was built before the store existed: do the full command one time.
+  - The environment variable `FLOPSHOT_NATIVE_STORE` gives a different folder, or `off`: no store.
+  - The build removes old versions: the 8 versions that were used last stay, and each version that was used in the last day. You can delete the folder when no program uses a library in it.
+  - On Linux and macOS, the app does not use the store if a different user owns it or can write to it.
 
 `flopshot --env` shows which one is active, and each start of the analysis writes it to the log file. The environment variable `FLOPSHOT_NATIVE=0` makes the app use NumPy.
 
@@ -54,9 +59,13 @@ For a change of the kernels: the NumPy code is the reference. Change the two tog
     cargo clippy --all-targets
     cargo fmt --check
 
-**After a change of only the NumPy code** of these two parts (`undistort` in `src/flopshot/analysis/geometry.py`, and `_shade_pixels` with the functions that it calls in `src/flopshot/analysis/detect/shading.py`), a checkout with the library continues to use the old calculation: the hash is only of the Rust sources. Set `FLOPSHOT_NATIVE=0` to use the new NumPy code. Then run `uv run pytest tests/test_native.py`: it fails while the two are different (it uses the library also with `FLOPSHOT_NATIVE=0`). Make the same change in Rust and build the library again. If you do not know Rust, tell it in the pull request: do not merge the change of only one of the two.
+**After a change of only the NumPy code** of these two parts (`undistort` in `src/flopshot/analysis/geometry.py`, and `_shade_pixels` with the functions and the constants that only it uses in `src/flopshot/analysis/detect/shading.py`), the app does not use the library: the library also contains a hash of this NumPy code (the list is `REFERENCE` in `src/flopshot/native_sources.py`). This is the same for the library in the package folder and for the one in the store. The app then uses the new NumPy code, `flopshot --env` tells the reason, and other checkouts continue to use their library. Each change of the text counts, also of a comment in these functions, of a decorator, and a second definition of the same name in the file.
 
-`tests/test_native.py` compares the library with the NumPy code bit for bit. Without the library these tests are skipped; with `FLOPSHOT_TEST_NATIVE=require` they fail. The workflow "Capture app checks" builds the library on Windows and runs them in the job "Compiled kernels". The tests of its other jobs use NumPy.
+- If the results do not change, build the library again.
+- If the results change, run `uv run pytest tests/test_native.py`: it uses the library of the old NumPy code, and it fails while the two are different (it skips the tests of the loading until the next build). Make the same change in Rust and build the library again. **A build after a change of only the NumPy code removes the protection for this checkout:** the new library has the new hash and the old calculation. The build command shows a note if it finds this. Until the Rust code is correct, set `FLOPSHOT_NATIVE=0` to use the NumPy code.
+- If you do not know Rust, tell it in the pull request: do not merge the change of only one of the two.
+
+`tests/test_native.py` compares the library with the NumPy code bit for bit. They use the library of the package folder or of the store; without a library they are skipped, and with `FLOPSHOT_TEST_NATIVE=require` they fail. All the other tests use the code that the app would use, thus also the library of the store. The tests of the loading and of the store do not read or write the store of the user. The workflow "Capture app checks" builds the library on Windows and runs them in the job "Compiled kernels". The tests of its other jobs use NumPy: nobody builds a library there, and the store is empty.
 
 ### Install from a release
 
@@ -168,14 +177,14 @@ If you move the folder of the repository, do `uv sync` and make the shortcut aga
 | Safety block | At the right of the top bar: the arm state with the time that remains (also as a bar), the time that remains for automatic extensions ("auto 41 min"), and the buttons Ready and Stop. If the link is lost while the strobe is armed or possibly armed, a line tells that the app cannot stop the strobe. |
 | Session row | The session name, the mode ("Capture" or "OpenGolfSim"), in capture mode the records with reference data ("reference 12 of 41"), and the counts of critical path stage 3: the ball images in a row (target 100), the first-trigger complete sets of the last 100 attempts (target 95 of 100), the false triggers, the attempts and the missed shots. If the app cannot arm and the hit state does not show all of the reason, the reason. A new session starts with zero counts and an empty window. A continued session starts with its earlier counts and its last 10 records. |
 | Calibration warning | Only when the calibration is not complete and the OpenGolfSim output is on: the state and the reason (section "Live analysis"). |
-| Verdict bar | PASS (green), FAIL (red) or MISSED (orange), the record number, the trigger source, the time, the club, the ball type, the player and the reports, and if the shot went to OpenGolfSim. During a missed-shot transfer: "Missed shot: receiving data" and the progress. |
-| Shot data | The shot data of the record that the window shows, from the live analysis: the ball speed (BALL), the vertical launch angle (VLA), the horizontal launch angle (HLA), the club speed (CLUB) and the spin rate (SPIN). Each number is large. A speed shows in mph, with the value in m/s next to it (the files keep m/s). `R` or `L` after the HLA is the side of the target line. Below each number: "measured" or "estimated", and "low confidence" when the confidence is below 0.8. An estimated number is orange and italic. A value with a low confidence has a broken orange border. A value that the analysis did not give shows "-". A record without any value shows no tiles: the reason uses the width of the row. At the left: "Shot data: ok", "Shot data: partial" (with "one camera (a)" for a result from one camera), "Shot data: failed" or "No shot data", and below it the record number with the calibration and the time of the calculation, or with the reason. "Shot data: analysis..." shows while the analysis of the record runs. A missed-shot record has no shot data. With `--no-live-analysis` the row shows "No shot data". In a narrow window the unit, the m/s text and the marks become shorter first ("..."). The tooltip of a value gives its full text and its method. |
-| Labels | The current club, ball type and player. A change applies to the next shot. The button "L" applies the current values to the last record. The note field: type a note for the last record, then push Enter. |
+| Header of the record | At the left, below the session row: the record number, the reports, the time, the trigger source, the club, the ball type and the player. Below it: the result of the analysis ("Shot data: ok", "partial" with "one camera (a)" for a result from one camera, "failed" or "No shot data"), if the shot went to OpenGolfSim, the calibration and the time of the calculation. The header tells when the window shows an older record. While the data of a new shot come, it tells which record the keys change ("Shot #0043 comes: F, B, L and N change #0043."). During a missed-shot transfer: "Missed shot: receiving data" and the progress. |
+| Shot data | Large tiles with the shot data of the record, from the live analysis: ball speed, launch (the vertical launch angle), direction (the horizontal launch angle), club speed, spin (rpm) and spin axis. A speed shows in mph, with the value in m/s in small letters (the files keep m/s). `R` or `L` is the side. Below each number: "measured" or "estimated", and "low confidence" when the confidence is below 0.8. "± 0.4" is the uncertainty (1 sigma). An estimated number is orange and italic. A value with a low confidence has a broken orange border. A value that the analysis did not give shows a dash and "not available", with the reason when the app knows it. The smash factor shows only when the two speeds are measured. The tile "Carry" shows only while the OpenGolfSim output is on; it shows "not available: OpenGolfSim does not name the shot". A record without any value shows the reason in place of the tiles. While a new shot comes, the values, the images, the capture checks and the radar plot of the shot before are dim, and the title is "Previous shot". "analysis..." shows while the analysis of the record runs. The tooltip of a value gives its full text and its method. |
+| History | A table with the last 10 records, the newest one first: the values and the result, or the reason why there are no values ("FAIL: no frame B", "NO RESULT: ...", "MISSED"). "~" before a value: it is estimated. "?" after a value: it has a low confidence. A narrow window hides the time, then the club. Click a record to see it again. The app keeps the images and the radar data of the last 3 records only. For an older record, it shows the summary and the shot data. |
+| Labels | The current club, ball type and player. A change applies to the next shot. The button "L" applies the current values to the last record; the button and the note field show the number of this record. The note field: type a note for the last record, then push Enter. |
 | Reference panel | Only in capture mode, after key D: the values of the second launch monitor for the last record. |
 | Images | The image of camera A and camera B. Turn the mouse wheel to zoom. Drag to move the image. Push "Fit images" to see all of each image. |
-| Checks | The result of each check. The checks that the verdict needs are in bold. |
+| Capture checks | The record number, PASS (green), FAIL (red) or MISSED (orange), and the result of each check. The checks that the verdict needs are in bold. |
 | Radar | Channel Q and channel I, and the detector value. The lines show the trigger, the radar detection, the impact (microphone), the camera trigger and the flashes. |
-| History | The last 10 records. Click a record to see it again. The app keeps the images and the radar data of the last 3 records only. For an older record, it shows the summary and the shot data. |
 | Buttons | Ready, Stop, Missed shot, False trigger, Bad capture and Undo. Each label shows its key (section "Keys"). |
 | Messages | The warnings and the errors of the app. Errors are red. The large line shows the newest message in one line; a long message ends with "..." (the tooltip and the list give all of it). |
 
@@ -194,7 +203,7 @@ The arm state shows "ARMED" only when the controller reported the arm. It never 
 | NOT ARMED, NOT ARMED (stopped) | The strobe is not armed. "(stopped)": the controller confirmed a stop. |
 | Arm state not known (no session) | No session is open. |
 
-The window fits a screen of 1366 x 768 pixels. The app opens it maximised. If you show an older record of the history, the keys F, B, L and N still change the last record. The verdict bar tells you this.
+The window fits a screen of 1366 x 768 pixels. The app opens it maximised. If you show an older record of the history, the keys F, B, L and N still change the last record. The header of the record tells you this.
 
 ### Keys
 
@@ -392,14 +401,14 @@ Menu "Connection", "OpenGolfSim..." (or the tab "OpenGolfSim" of the settings wi
 - "Send estimated values" (on by default: most shots are estimated today) and "When a shot has no spin" ("Do not send", "Send a default spin" with its rpm, "Send 0 rpm") apply at once, also while connected. Select a club in the main window: the club gives the spin of a shot. A shot without a measured direction goes with HLA 0 and the note "direction not measured: sent as 0".
 - The status area shows the connection (OFF, CONNECTING, CONNECTED, DISCONNECTED with the reason; the app tries again), the last sent shot with the values and notes that went (`last_sent_shot` of the status; a later change of a switch does not change them), the result of OpenGolfSim, the last shot that was not sent with its reason, and the last error (it goes when the connection is back). A new session clears it. The window opens no socket and reads no record file.
 - **The badge** in the top bar shows the link: `OGS OFF` (grey: the output is off), `OGS ...` (grey: it connects), `OGS OK` (green: connected), `OGS ERR` (orange: no connection; the app tries again). The tooltip gives the address, the status that OpenGolfSim shows ("ready" or "busy", with the reason) and the last error.
-- **The result of each shot** is in the verdict bar: "OpenGolfSim: sent", "sent (no acknowledgement)", or "not sent" with the reason. The tooltip gives all of the text. In the history, "no OGS" and orange letters mark a shot that did not go. A shot that was made while the output was off shows nothing.
+- **The result of each shot** is in the header of the record: "OpenGolfSim: sent", "sent (no acknowledgement)", or "not sent" with the reason. The tooltip gives all of the text. In the history, "no OGS" and orange letters mark a shot that did not go, and "sent to OpenGolfSim" marks a shot that went. A shot that was made while the output was off shows nothing.
 - **"Send the last shot again"** (the button in the tab, and the menu "Connection") sends the last shot record of the session, also a shot that was made while the output was off. The app asks first when OpenGolfSim has the shot or possibly has it: a second send gives the shot two times. The tooltip tells why the action is not possible, for example for a false trigger. The app never sends a shot again by itself.
 - "Send test shot" first says "Test shot queued", then "Test shot sent" with the answer of OpenGolfSim, or "Test shot not sent" with the reason.
 - **Live shots**: the output sends the result of the live analysis of each shot, when its `analysis.json` is on the disk (section "Live analysis"). "Send test shot" sends 150 mph, VLA 12.5 degrees, HLA 0, 2500 rpm, spin axis 0 (only while connected); `flopshot-opengolfsim-send` sends a recorded session. **The test shot is a real shot for OpenGolfSim**: it goes into the OpenGolfSim session. Use the practice range.
 
 ## Live analysis (issue #90)
 
-`flopshot` and `flopshot-record` analyse each shot record after it is written, in two worker processes of their own: the capture does not wait. The result is the file `analysis.json` of the record, with `origin` `"live"` (shot record format, section 12). One line in the log gives the result, for example `record 3 analysis (analysis.json): partial: ball 56.0 m/s (estimated), VLA 11.8 deg (estimated), HLA 2.1 deg (estimated)`. The OpenGolfSim output sends a shot only after its file is on the disk. The main window of `flopshot` shows the result in its shot data row (section "Main window").
+`flopshot` and `flopshot-record` analyse each shot record after it is written, in two worker processes of their own: the capture does not wait. The result is the file `analysis.json` of the record, with `origin` `"live"` (shot record format, section 12). One line in the log gives the result, for example `record 3 analysis (analysis.json): partial: ball 56.0 m/s (estimated), VLA 11.8 deg (estimated), HLA 2.1 deg (estimated)`. The OpenGolfSim output sends a shot only after its file is on the disk. The main window of `flopshot` shows the result in its shot data panel (section "Main window").
 
 - Calibration: a real session uses the stored camera calibration and the newest session calibration made before the shot, as `flopshot-analyse --calibration real`. A session calibration that you make during the session is used from the next shot. When you select a new camera calibration after a session calibration, the app solves the session calibration again with it, from the fixture frames in memory, and the next shots use the result. If the app cannot do this (for example after a restart of the app, or when the unit moved), the main window shows a warning: do the session calibration again. Without a session calibration, a new camera calibration is used from the next shot. A played synthetic session uses the synthetic calibration.
 - Without a camera calibration that can be used (none, another rotation or image size, a file that is missing or damaged), the live analysis uses the nominal calibration for that shot: the default lens and one camera, and the values are estimated. With a camera calibration but no session calibration that applies (none made yet, or the newest one failed), the result has no horizontal launch angle, and OpenGolfSim gets 0. These two cases do not block the send to OpenGolfSim, but the rules of the output apply: with the switch "Send estimated values" off, a shot with an estimated ball speed or launch angle is not sent. The main window shows a warning that stays while the OpenGolfSim output is on. The warning gives the reason, and its tooltip gives the rules of the output. Do the calibration in the calibration window (menu "Tools").
@@ -408,7 +417,7 @@ Menu "Connection", "OpenGolfSim..." (or the tab "OpenGolfSim" of the settings wi
 - Each shot gets its analysis, in sequence. When 5 shots wait, the log gives a warning. When 50 shots wait, the next shot gets no live result (the warning names it): use `flopshot-analyse` on the session later.
 - At the session end the app waits at most 10 s for the shots that wait; the last shots also go to OpenGolfSim. A warning names the shots that the wait did not cover.
 - The two worker processes (two more Python processes in the task manager) start with the session and end with it. If they do not start or stop, the app calculates the shot itself, and one message tells it: no result is lost. To keep the calculation in the process of the app for the search of a fault, set the environment variable `FLOPSHOT_LIVE_WORKERS` to `0` before the start.
-- `--no-live-analysis` switches it off. The shot data row of the main window then shows "No shot data".
+- `--no-live-analysis` switches it off. The main window then shows "No shot data".
 
 ## Time test of the live analysis (issue #93)
 
@@ -955,7 +964,7 @@ The benchmark of the ball speed and the two launch angles of task V4-T7 (issue #
 | `--any-profile` | With `--profile`: each set of the run uses the profiles of `--profile`, also a profile that is not a profile of the set. For example `--profile measured,measured-7 --any-profile --set full-irons` (the sets of full swings with the measured unit of the owner). The check of the targets (`--check` and the command `check`) is only for the profiles of the plan: with other profiles its rule 0 fails, because it counts the shots of each set at its profiles. The committed report is the run of the default profiles. |
 | `--set`, `--count` | Other sets and another number of shots of each set (for a partial run by hand). |
 | `--size` | `full` (the default). `ci` (320 x 200 pixels) is only for the tests of the command: the targets are for the full size. |
-| `--jobs` | The number of processes (1). |
+| `--jobs` | The number of processes (1). With more than one, each process has one thread and a low priority, see "The processes of a benchmark" below. |
 | `--doc` | Also write the Markdown report. |
 | `--check` | Do the check of the targets after the run. |
 | `--note <text>` | A text for the row "Note" of the report, kept in `run.json` (for example the computer that rendered the sessions). |
@@ -963,6 +972,14 @@ The benchmark of the ball speed and the two launch angles of task V4-T7 (issue #
 An error or Ctrl+C stops `run` at once: no other session starts, and the sessions that run at that time are stopped and lost. The sessions that finished are in the index and in the data tables. The same command continues the run.
 
 Exit status: 0; 1 when a session or the check fails or a file cannot be written or read; 2 for a bad argument; 130 after Ctrl+C.
+
+**The processes of a benchmark** (issue #582). This is also true for `flopshot-benchmark-v8`:
+
+- With `--jobs 2` or more, each process has one thread for BLAS, one for OpenCV and one for the detector, and a priority below the normal one: the run uses all the processors that are free, and the other programs of the computer come first. Before issue #582 each process started its own threads for all the processor cores. If you stop the main process, also by force, its processes end.
+- With `--jobs 1`, the analysis runs in the process of the command, with one BLAS thread, the usual threads of OpenCV and of the detector, and the usual priority. Use it to measure the time of one analysis, without other work on the computer.
+- **The times with `--jobs 2` or more depend strongly on the other work of the computer**, more than before issue #582, because the processes have a low priority. Example (8 shots, 4 other busy processes on 4 cores): `analysis_ms` was 481 to 1238 ms before, and 4354 to 10801 ms with the low priority. This is not a slower analysis. For times that count, use `--jobs 1`, or a computer that does nothing else during the run, and write the load into the report.
+- The number of processes does not change the results. The number of BLAS threads does: 2 of 40 shots got other last digits with more than one BLAS thread (the largest change: 0.0004 degrees of the HLA). The live analysis also uses one BLAS thread. A report of before issue #582 used more, thus a comparison with it can show such a difference.
+- **The times.** The committed reports are of before issue #582. On a computer without other work, a time of a shot with `--jobs 4` is now shorter with the same analysis, because the processes do not compete (measured with 4 processes on 4 cores: approximately a third less processor time for a shot). Thus `compare` with such a baseline can miss an analysis that became slower: the absolute rule for the time finds only a time that is above the limit after this gain. With other work on the computer the opposite is possible: `compare` can report an analysis that did not become slower. The relative times (a set against the sets of full swings of the same report) keep their meaning. A new full report as the baseline removes this limit. A time with `--jobs 1` is approximately the same or a little shorter.
 
 To make the committed report again (on the development PC with other work at the same time: the sets approximately 1 hour 50 minutes on 4 processes, the analysis 58 minutes on 4 processes; the sessions need approximately 2 GB):
 
@@ -1003,7 +1020,7 @@ The benchmark of the measured spin of a marked ball (task V8-T4, issue #105). Th
 | `--part` | `ci` (the default): the first 6 shots of `spin-placed` at each distance (12 shots). The CI job "Light" runs it for each pull request. Each record is now analysed as a marked ball and as a plain ball (issue #306): the time of the part `ci` on GitHub is measured after this change (the job "Light" of the pull request); the earlier value (61 s on 2 processes on the development PC, the render included) was before this change. `full`: the 52 shots of each spin set at each distance (208 shots; the render approximately 13 minutes on 4 processes, the analysis approximately 10 minutes on 1 process: each record is analysed as a marked ball and as a plain ball). `profiles`: the shots of `full` with each profile of `ALL_PROFILES` (`measured`, `measured-7`, `study`, `study-7`, `default`; 1040 shots; issue #310). The rules 1 to 4 apply to the profile `measured` only; section 8 of the report gives the result of each other profile (reported, not a rule). |
 | `--profile`, `--distance` | Default: the profiles of the part (`measured` for `ci` and `full`) and `0.5,0.7`. |
 | `--set`, `--count` | Other spin sets and another number of shots (for a partial run by hand). |
-| `--jobs` | The number of processes (1). A time of a shot with more than one process is longer than on a computer that does only this analysis. |
+| `--jobs` | The number of processes (1). A time of a shot with more than one process is longer than on a computer that does only this analysis, and much longer if other programs calculate at the same time. With more than one, each process has one thread and a low priority, see "The processes of a benchmark" in the section of `flopshot-benchmark-v4`. |
 | `--load` | A text for the row "Load" of the report: the other work of the computer during the run. |
 | `--note` | A text for the row "Note" of the report. |
 
@@ -1050,6 +1067,67 @@ Rules:
 - The command writes a line for each record (the file, `result`, the status of each value and the quality flags) and a summary with the time. The records are analysed one after the other, in one thread. A full-size record takes 0.5 s to 1.9 s on the development PC: 0.55 s to 1.47 s with the default rig, 1.2 s to 1.9 s with 7 flashes. The arrangement with 7 flashes is the slower one. A record of a session with `--scale 0.25` takes approximately 0.2 s.
 
 Exit status: 0 when each selected shot record has a result (new or already there), 1 when a record had an error (an exception, a record that cannot be read, a write that failed), 2 for a bad argument, 3 when the session cannot be used (not a session folder, in use by an app, cannot be read), 130 after Ctrl-C.
+
+### Evaluate many shots (flopshot-evaluate)
+
+    uv run flopshot-evaluate <folder>... [--records 3-10] [--function <file.py>:<name>] [--out <file>]
+                             [--jobs N] [--calibration auto|real|synthetic|none]
+                             [--no-stored-detections] [--normal-priority]
+
+The command does the analysis on many shot records in more than one process (issue #582). It is for a comparison of two versions of the analysis, or of a variant that you try. It uses the computer better than a script of your own: each process has one thread, the priority is low (all the free processors, but other programs come first: the evaluation is slow while they calculate), and the detections of an earlier evaluation are used again. A folder is a session or a folder with sessions at any depth. Missed shots and `.partial` folders are not used.
+
+| Option | Meaning |
+| --- | --- |
+| `--records` | Only these record numbers of each session, for example `3-10` or `1,4,7-9` (all). |
+| `--function` | A function of your own in place of the usual analysis: `<file.py>:<name>` or `<module>:<name>`. |
+| `--out` | The file for the results. Without it, the results go to the standard output and the summary to the standard error output. The file cannot be in one of the sessions. The command examines it before the first record: a file that cannot be written stops it at once. |
+| `--jobs` | The number of worker processes (all the processors that the command can use, 61 at most on Windows; not more than the number of records). |
+| `--calibration` | As for `flopshot-analyse` (`auto`). |
+| `--no-stored-detections` | Detect the balls and the club in each frame again, and store nothing. |
+| `--normal-priority` | The workers get the usual priority. |
+
+The result is one line of JSON for each record: `session`, `record`, `folder`, `error` (`null`, or the text of the error) and `value`. The usual value has the fields of `analysis.json` that come from the analysis (shot record format, section 12.3). The lines have the sequence of the folders, the sessions and the record numbers, for each number of workers, and they contain no time: two files of the same code are equal. The lines are UTF-8 on each system, in the file and on the standard output. The summary gives the shots for each second and the processor time for a shot.
+
+A function gets the input of the record and the detector, and gives plain data (numbers, texts, lists, dictionaries):
+
+    # variant.py
+    from flopshot.analysis import analyse_record
+
+    def speed(inp, detector):
+        return analyse_record(inp, detector).quality.values["ball_speed_mps"].value
+
+    uv run flopshot-evaluate <folder> --function variant.py:speed --out speed.jsonl
+
+In a Python script, use `evaluate(find_records([folder]), speed)` of `flopshot.evaluate`. The script needs the block `if __name__ == "__main__":`, because a worker process imports it again.
+
+- The standard output of your function (`print`, compiled code, a program that it starts) goes to the standard error output: only the results are on the standard output. In a script with `evaluate`, this is not so for the code of the script outside the `__main__` block, which each worker process also runs.
+- An error in one record is a result with the text of the error, also when the worker process ends (for example a fault in compiled code) or when JSON cannot show the value. The other records continue. The command prints the traceback of the first error.
+- Ctrl+C stops the workers at once. After Ctrl+C, and after an error that stops the evaluation, the results of the complete records go to `<out>.partial` (without `--out`: to the standard output); `<out>` does not change.
+- A worker process that ends at its start is started again. After 3 such ends one after the other the evaluation stops. In Python, `EvaluationError.finished` then has the results of the complete records.
+- If a file cannot be written at the end, the results go to a new name near it (`<out>.1`, `<out>.2` ...), and if this is not possible, to the standard output. The command tells the place, and the exit status is 3.
+- The command writes nothing into the sessions, takes no session lock and sends nothing. It reads `truth.json` only for the synthetic calibration (the rig and the geometry), as `flopshot-analyse`.
+- The results are those of the live analysis (one BLAS thread). `flopshot-analyse` and `flopshot-benchmark` use more BLAS threads: a few results have other last digits there.
+- For the check of the targets use the benchmarks, not this command: it does not compare with the truth. Two evaluations at the same time divide the computer.
+
+Exit status: 0; 1 when a record had an error; 2 for a bad argument; 3 when the evaluation is not possible (no session, no record, a function that cannot be loaded, or a file that cannot be written); 130 after Ctrl+C.
+
+### Stored detections
+
+The detect step (the balls and the club in each frame) uses the largest part of the processor time of an analysis. An evaluation of a later step (associate, fit, spin) needs the same detections again each time. `StoredDetector` (`flopshot.analysis.detectstore`, issue #582) keeps them on the disk. Only the evaluation tool uses it. The live analysis, `flopshot-analyse` and the official benchmarks always calculate.
+
+- **When a stored detection is used.** Only if all of these are the same: the image, all the values that the detector gets with it, the source files of the detector (`analysis/detect` and each module of the app that it imports, also edits that are not committed), the constants and the functions in the memory of the process (their instructions and their default values), the versions of Python, NumPy and OpenCV, the system and the processor, the number of threads of BLAS and of OpenCV, and the compiled kernels (the hashes in the loaded library). Else the detector calculates. A change of `associate.py`, `fit.py`, `settings.py` or another later step keeps the stored detections.
+- **Files that make all the detections again.** Each change of the text of a file in `analysis/detect`, and also of `analysis/types.py`, `analysis/calibration.py`, `analysis/geometry.py`, `analysis/levenberg.py`, `native.py`, `native_sources.py` or `native_store.py`: the detector imports them. A comment counts too. `detector_modules()` gives the list.
+- **What it does not see.** A script that replaces a function of NumPy or OpenCV itself (`cv2.GaussianBlur = ...`). After the first detection of a process, it also does not see a script that changes a value inside an object that stays: a field of a constant dataclass of the detector (`object.__setattr__(...)`), or a list in a tuple. It sees a new object in the place of the constant. Stop the store for such a run (`--no-stored-detections`).
+- **The results** have the same bits as without the store. The times of an analysis are shorter: do not use the store to measure times.
+- **Where it is.** `%LOCALAPPDATA%\FlopShot\detections` (Linux: `~/.cache/flopshot/detections`). It is not in the data folder of the shots. The environment variable `FLOPSHOT_DETECTIONS` gives a different folder, or stops the store with the value `off`. A program that gives a folder to `StoredDetector` uses that folder also with `off`.
+- **The size.** One frame uses approximately 1 kB (one block of the disk, 4 kB). Above 200 MB the detections of old states of the code are removed first, then the oldest files. You can remove the folder at any time.
+- **Faults.** A damaged file is calculated and written again. If the folder cannot be written, the evaluation continues without the store, and the log has one line. If the store does not know a value in the code of the detector, or if this code imports a package other than the Python library, NumPy and OpenCV (also in a function), it also stops with one line in the log (`no stored detections: ...`).
+- **Commands** (in `software/host`):
+
+      uv run python -m flopshot.analysis.detectstore info       the folder, the number of files, the size
+      uv run python -m flopshot.analysis.detectstore clear      removes the stored detections
+
+- **The effect** (December 2026, Linux, 4 processor cores with other work on them, 40 synthetic records with 80 frames, one process, one BLAS thread): processor time 29 s to 32 s without the store (frames one after the other), 28 s to 30 s in the first run, 7 s to 11 s in the second run (two measurements).
 
 ### Comparison report (flopshot-compare)
 
@@ -1591,6 +1669,8 @@ A test file is "serial" if it can load `PySide6`, directly or through the module
     uv run pytest -n 4 --dist loadfile <parallel files>
 
 The groups on GitHub are balanced with the times of the test files. In a group, the time of the parallel files counts divided by 4, but not less than the longest parallel file.
+
+Each process of a test run (also each process of `pytest -n`) has one BLAS thread and one OpenCV thread (`tests/blas_rig.py`, issue #582): the processes are the threads. A value of `OPENBLAS_NUM_THREADS` that you set stays. A process that a test starts has the usual threads.
 
 The lists of the tiers are `tests/light_tests.txt` (the light tests) and `tests/test_times.json` (the time of each test file, for the groups). Do not change them by hand. Make them again after a change that adds or removes many tests, or that changes the time of tests. The two lists come from different runs: the light list from a full run without the cache of the rendered frames (a test is a light test only if it is fast when no frame is in the cache), the times from a full run with the cache (as the normal runs).
 

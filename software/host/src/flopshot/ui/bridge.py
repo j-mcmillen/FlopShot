@@ -141,7 +141,7 @@ class UiEvents(QObject):
     # The firmware update (issue #195): the answer of the core to ReleaseController.
     controller_released = Signal(object)
     # The live analysis (issue #90): the result of a shot record, or the reason why it has none
-    # (issue #91: the shot data row of the main window; issue #92: the shot browser).
+    # (issue #91: the shot data panel of the main window; issue #92: the shot browser).
     analysis_written = Signal(object)
     calibration_status = Signal(object)
     # The camera calibration with the strobe and its focus step (issue #528).

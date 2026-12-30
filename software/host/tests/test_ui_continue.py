@@ -27,10 +27,10 @@ from flopshot.storage.writer import StorageWriter
 from flopshot.ui import app as ui_app
 from flopshot.ui import continue_offer
 from flopshot.ui.continue_offer import NAME_CHARS, SYNTHETIC_TEXT, ContinueOffer
-from flopshot.ui.main_window import EARLIER_TEXT, MainWindow
+from flopshot.ui.main_window import MainWindow
 from flopshot.ui.preferences import Preferences
 from flopshot.ui.session_dialog import SessionDialog
-from flopshot.ui.shot_data_row import no_data_entry
+from flopshot.ui.shot_entry import EARLIER_TEXT, no_data_entry
 from flopshot.ui.style import apply_dark_style
 
 pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
@@ -355,8 +355,10 @@ def test_main_window_shows_the_earlier_records(tmp_path: Path) -> None:
             out.SessionCountsEvent(0, 1, 1, 2, 0, 12, 1),
         )
         window: MainWindow = rig.window
-        assert window.history.button_texts()[0].startswith("#0002 MISSED")
-        assert window.history.button_texts()[1].startswith("#0001 PASS")
+        assert window.history.row_texts()[0][0] == "#0002"
+        assert window.history.results()[0].startswith("MISSED")
+        assert window.history.row_texts()[1][0] == "#0001"
+        assert window.history.results()[1] == f"PASS, {EARLIER_TEXT}"
         assert window.shot_data[1] == no_data_entry(EARLIER_TEXT)
         assert window.mapper.current == {"club": "PW", "ball": "radar", "player": "Pete"}
         window.history.click(1)
@@ -391,7 +393,7 @@ def test_continue_from_the_start_window_to_the_record(tmp_path: Path, sim_setup:
     window.start_session_dialog()
     ui.wait(lambda: ui.proxy.running, what="the session runs")
     assert ui.proxy.session.folder == folder
-    assert window.history.button_texts()[0].startswith("#0001")
+    assert window.history.row_texts()[0][0] == "#0001"
     assert window.labels_bar.current("club") == shot_record(1).labels.club
     ui.wait(
         lambda: window.top_bar.link_status is not None and window.top_bar.link_status.ready,

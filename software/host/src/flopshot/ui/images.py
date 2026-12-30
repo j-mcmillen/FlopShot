@@ -71,7 +71,7 @@ class ImageView(QGraphicsView):
         self.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
         self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        # The main window fits a 1366 x 768 screen, with the shot data row (issue #91).
+        # The main window fits a 1366 x 768 screen, with the shot data panel (issue #576).
         self.setMinimumSize(200, 84)
         self.fit_mode = True
         self.zoom = 1.0
@@ -102,6 +102,11 @@ class ImageView(QGraphicsView):
         self.has_image = False
         self.setToolTip("")
         self.fit()
+
+    def set_opacity(self, opacity: float) -> None:
+        """Below 1: the image and the text are dim (the main window: an older shot)."""
+        self._pixmap.setOpacity(opacity)
+        self._text.setOpacity(opacity)
 
     def fit(self) -> None:
         """Show the whole image (the fit button and each new image)."""
