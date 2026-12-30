@@ -1,5 +1,5 @@
 """The build hook ``hatch_build.py`` writes the git commit into the built package (#430), and puts
-the compiled kernels into the wheel (#572).
+the compiled libraries into the wheel (#572, #603).
 
 The tests build a very small project with the real ``pyproject.toml`` and the real hook, in a git
 repository of their own. One test builds the wheel of the app itself."""
@@ -20,7 +20,7 @@ import pytest
 
 HOST = Path(__file__).resolve().parents[1]
 IN_WHEEL = "flopshot/_build_commit.txt"
-LIBRARY = runpy.run_path(str(HOST / "native" / "build_library.py"))["FILE_NAME"]
+LIBRARIES = runpy.run_path(str(HOST / "native" / "build_library.py"))["LIBRARIES"]
 SOURCES = runpy.run_path(str(HOST / "src" / "flopshot" / "native_sources.py"))
 UV = os.environ.get("UV") or shutil.which("uv")
 
@@ -129,13 +129,14 @@ def test_the_wheel_of_the_app_has_the_commit(tmp_path: Path) -> None:
     head = _run(HOST, "git", "rev-parse", "HEAD")
     if head.returncode != 0:
         pytest.skip("the app is not in a git work tree")
-    text = _build(HOST, tmp_path / "out", "--wheel")
+    # Without the compiled libraries: the tests below build them.
+    text = _build(HOST, tmp_path / "out", "--wheel", FLOPSHOT_BUILD_NATIVE="off")
     assert (
         text is not None and text.removesuffix("\n").removesuffix("-dirty") == head.stdout.strip()
     )
 
 
-# ------------------------------------------------------------------------- the compiled kernels
+# ----------------------------------------------------------------------- the compiled libraries
 
 
 def _add_crate(project: Path) -> None:
@@ -151,47 +152,53 @@ def _wheel(project: Path, out: Path, mode: str) -> tuple[str, list[str]]:
     _build(project, out, FLOPSHOT_BUILD_NATIVE=mode)  # the wheel comes from the sdist
     (wheel,) = out.glob("*.whl")
     with zipfile.ZipFile(wheel) as z:
-        libraries = [n for n in z.namelist() if "_flopshot_native" in n]
+        libraries = [n for n in z.namelist() if n.startswith("flopshot/_flopshot_")]
     return wheel.stem.split("-", 2)[2], libraries
 
 
-@pytest.mark.skipif(shutil.which("cargo") is None, reason="the build of the kernels needs cargo")
-def test_the_wheel_of_one_system_has_the_kernels(
+@pytest.mark.skipif(shutil.which("cargo") is None, reason="the build of the libraries needs cargo")
+def test_the_wheel_of_one_system_has_the_libraries(
     project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     store = tmp_path / "store"
     monkeypatch.setenv("FLOPSHOT_NATIVE_STORE", str(store))
     _add_crate(project)
-    old = project / "src" / "flopshot" / LIBRARY
-    old.write_bytes(b"old")
+    old = [project / "src" / "flopshot" / each.file_name for each in LIBRARIES]
+    for path in old:
+        path.write_bytes(b"old")
     tag, libraries = _wheel(project, tmp_path / "out", "require")
     system = sysconfig.get_platform().replace("-", "_").replace(".", "_")
     assert tag == f"py3-none-{system}"
-    assert libraries == [f"flopshot/{LIBRARY}"]
+    assert sorted(libraries) == sorted(f"flopshot/{each.file_name}" for each in LIBRARIES)
     (wheel,) = (tmp_path / "out").glob("*.whl")
     with zipfile.ZipFile(wheel) as z:
-        z.extract(libraries[0], tmp_path)
-    built = ctypes.CDLL(str(tmp_path / libraries[0]))
-    assert built.flopshot_native_abi() > 0
-    # The wheel comes from the sdist: the library has the same hash as one from the checkout.
-    text = ctypes.create_string_buffer(65)
-    assert built.flopshot_native_sources(text, ctypes.c_size_t(64)) == 64
-    assert text.value.decode() == SOURCES["sources_hash"](HOST / "native")
+        z.extractall(tmp_path, libraries)
+    for each in LIBRARIES:
+        built = ctypes.CDLL(str(tmp_path / "flopshot" / each.file_name))
+        assert getattr(built, f"{each.prefix}_abi")() > 0
+        # The wheel comes from the sdist: the library has the same hash as one from the checkout.
+        text = ctypes.create_string_buffer(65)
+        assert getattr(built, f"{each.prefix}_sources")(text, ctypes.c_size_t(64)) == 64
+        assert text.value.decode() == SOURCES["sources_hash"](each.crate)
     # The build writes nothing to the store of the user and nothing to the source tree.
     assert not store.exists()
-    assert old.read_bytes() == b"old"
-    assert _git(project, "status", "--porcelain", "src", "native") == (f"?? src/flopshot/{LIBRARY}")
+    assert all(path.read_bytes() == b"old" for path in old)
+    status = _git(project, "status", "--porcelain", "src", "native").splitlines()
+    assert sorted(status) == sorted(f"?? src/flopshot/{each.file_name}" for each in LIBRARIES)
     # No library, and not the old one.
     assert _wheel(project, tmp_path / "off", "off") == ("py3-none-any", [])
 
 
-def test_a_wheel_without_the_kernels_is_for_each_system(project: Path, tmp_path: Path) -> None:
-    """The build of the crate fails here, also without cargo."""
+def test_a_wheel_without_the_libraries_is_for_each_system(project: Path, tmp_path: Path) -> None:
+    """The build of each crate fails here, also without cargo. A fault does not hide the other."""
     _add_crate(project)
-    (project / "native" / "src" / "lib.rs").write_text("this is not Rust\n", encoding="utf-8")
+    for crate in (project / "native", project / "native" / "capture"):
+        # Not ``lib.rs``: cargo would first compile the dependencies.
+        (crate / "Cargo.toml").write_text("this is not TOML\n", encoding="utf-8")
     assert _wheel(project, tmp_path / "auto", "auto") == ("py3-none-any", [])
     assert UV is not None
-    for mode, text in (("require", "BuildError"), ("yes", "FLOPSHOT_BUILD_NATIVE is 'yes'")):
-        done = _run(project, UV, "build", "--wheel", FLOPSHOT_BUILD_NATIVE=mode)
-        assert done.returncode != 0
-        assert text in done.stderr
+    done = _run(project, UV, "build", "--wheel", FLOPSHOT_BUILD_NATIVE="require")
+    assert done.returncode != 0 and "BuildError" in done.stderr
+    assert all(f"does not have {each.title}" in done.stderr for each in LIBRARIES)
+    done = _run(project, UV, "build", "--wheel", FLOPSHOT_BUILD_NATIVE="yes")
+    assert done.returncode != 0 and "FLOPSHOT_BUILD_NATIVE is 'yes'" in done.stderr

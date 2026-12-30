@@ -1,0 +1,4 @@
+# As native/.cargo/config.toml: the library contains the C runtime. The hash of the sources
+# (flopshot/native_sources.py) has only the files of this folder, thus this one is here again.
+[target.'cfg(target_env = "msvc")']
+rustflags = ["-C", "target-feature=+crt-static"]
