@@ -8,10 +8,10 @@ tells which frames without a shot are frames of such a run, from two facts:
 
 - **A record tells it** (a ``watch`` tick record, or a ``state`` record with ``watch`` true) while
   no run is open. The gate is closed while watch frames run (firmware rules R12 and R13), thus no
-  shot can start. A tick record gives the number of frames since the start: the start was not
-  earlier than that number of periods before it. Each frame from that time on is a watch frame.
-  Each error of this time (a late record, frames that the firmware skipped) makes it later: then
-  a watch frame stays as an orphan frame, but no frame of a shot is dropped.
+  shot can start. A tick record gives the number of frames since the start, thus the time of the
+  start (at most one period too early; a frame of a shot is one lock-out or more before it). Each
+  frame from that time on is a watch frame. A late record or frames that the firmware skipped
+  make this time later: then a watch frame stays as an orphan frame.
 - **The link is lost while the gate can be open.** No record comes. At most one shot is possible: it
   closes the gate, and only the app opens the gate. The frames of that shot come before the watch
   frames that follow it. Thus the first ``DOUBT_KEEP`` frames of each camera stay orphan frames, and
