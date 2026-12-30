@@ -83,8 +83,10 @@ REFERENCE = {
 
 def sources_hash(crate: Path = CRATE) -> str | None:
     """The hash (64 hexadecimal characters) of the files that decide the results of the library:
-    ``Cargo.toml``, ``.cargo/config.toml`` and the ``.rs`` files of ``src``. None: the folder is not
-    the crate.
+    ``Cargo.toml``, ``.cargo/config.toml`` and the ``.rs`` files of ``src``. For a crate with a
+    dependency also ``Cargo.lock``, which has the versions of the dependencies (each one has a line
+    ``source``): this is the reader of the cameras (``native/capture``), not the kernels. None: the
+    folder is not the crate.
 
     The hash does not depend on the ends of the lines (git on Windows can write CRLF) or on the
     sequence in which the system gives the files."""
@@ -96,6 +98,11 @@ def sources_hash(crate: Path = CRATE) -> str | None:
         for path in files
         if path.is_file()
     }
+    lock = crate / "Cargo.lock"
+    if lock.is_file():
+        text = lock.read_bytes().replace(b"\r\n", b"\n")
+        if b"\nsource = " in text:
+            texts[lock.name] = text
     digest = hashlib.sha256()
     for name in sorted(texts):
         digest.update(f"{name}\0{len(texts[name])}\0".encode())

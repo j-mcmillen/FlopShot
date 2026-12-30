@@ -175,7 +175,7 @@ def test_a_source_without_a_close_stops(library: ctypes.CDLL, film: Path) -> Non
 def test_only_the_exact_format_is_good(library: ctypes.CDLL, film: Path) -> None:
     with pytest.raises(CaptureSourceError, match=r"MJPG 1280x800 .*only with 120\.000 frames/s"):
         capture_lib._open_file(film, *SIZE, 119.88, 4)
-    with pytest.raises(CaptureSourceError, match="MJPG 640x480") as error:
+    with pytest.raises(CaptureSourceError, match="MJPG 640x480.*--camera-backend dshow") as error:
         capture_lib._open_file(film, 640, 480, RATE, 4)
     assert "only with" not in str(error.value) and error.value.code == 0xC00D36B4
 
@@ -554,6 +554,22 @@ def builder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[st
     tools["LIBRARIES"] = (tools["KERNELS"], tools["CAPTURE"])
     tools["_examine"] = lambda library, what: 1
     yield tools
+
+
+def test_the_hash_has_the_versions_of_the_dependencies(builder: dict[str, Any]) -> None:
+    """Without it, the app uses an old library after a security update of a dependency."""
+    capture, kernels = builder["CAPTURE"].crate, builder["KERNELS"].crate
+    before = native_sources.sources_hash(capture), native_sources.sources_hash(kernels)
+    assert before[0] == native_sources.sources_hash(capture_lib.CRATE)
+    for crate in (capture, kernels):
+        lock = crate / "Cargo.lock"
+        data = lock.read_bytes().replace(b"\r\n", b"\n")
+        lock.write_bytes(data.replace(b"\n", b"\r\n"))
+        assert native_sources.sources_hash(crate) in before
+        lock.write_bytes(data + b"# a new version\n")
+    # The kernels have no dependency: their stored libraries stay valid.
+    assert native_sources.sources_hash(kernels) == before[1]
+    assert native_sources.sources_hash(capture) != before[0]
 
 
 def test_the_names_of_the_build_are_those_of_the_app(builder: dict[str, Any]) -> None:

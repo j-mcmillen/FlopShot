@@ -7,9 +7,16 @@ the turn that ``jpeg.decode_grey`` does.
 
 **Time.** ``FrameClock`` (frameclock.py) gives the time of each frame. ``time_source`` is
 "frame_clock" when the clock is sure. Else it is "arrival": then ``t_ns`` is the best estimate
-(after the start up to 16 ms late; after a loss perhaps one frame period wrong), never later than
-the arrival. After a loss, the frames come up to 100 ms later, until the clock knows how many are
-lost.
+(after the start up to 16 ms late; after a loss perhaps one frame period wrong). It is never later
+than the arrival: the layer makes sure of this. After a loss, the frames come up to 100 ms later,
+until the clock knows how many are lost.
+
+**A sample time that is wrong.** Another camera or driver can give sample times on another clock.
+``StampCheck`` compares them with the arrivals. While they are not good, no time is sure. If they
+stay wrong (2 s), the layer uses the arrival until the next open: the frames are then as those of
+DirectShow (``arrival_ns`` None), ``frame_clock`` of the settings is "arrival", and the camera
+service sends one error event. A loss that Windows marks then counts as one frame, because nothing
+tells how many frames are gone.
 
 **Open.** The open succeeds also when another program has the camera. Thus the camera is open only
 after its first frame. Then the layer examines Focus and the exposure: a start of the stream can
@@ -49,7 +56,7 @@ from flopshot.cameras.capture_source import (
     SourceFactory,
 )
 from flopshot.cameras.devices import CameraDevice
-from flopshot.cameras.frameclock import FrameClock, TimedFrame
+from flopshot.cameras.frameclock import CHECK_EARLY_NS, FrameClock, StampCheck, TimedFrame
 from flopshot.cameras.interface import (
     CameraDisconnected,
     CameraError,
@@ -97,11 +104,20 @@ TRIGGER_TEXT = (
     "the Media Foundation reader has no trigger mode: the camera stays in stream mode. For the "
     "trigger mode, start a session with the camera mode trigger (DirectShow)"
 )
+#: A frame goes out with a time that is at most this much before its arrival. A frame that is older
+#: has a wrong sample time.
+OLDEST_NS = 500_000_000
+#: An arrival can be late by this much. The time between two arrivals plus this limits the number of
+#: the lost frames between them: a jump of the sample time is no loss.
+ARRIVAL_LATE_NS = 150_000_000
 #: A control is set again until it has the value.
 SET_TRIES = 3
 BOTH_FLAGS = FLAG_AUTO | FLAG_MANUAL
 #: An exposure longer than this part of the frame period can change the period.
 LONG_EXPOSURE = 0.8
+
+#: ``TimedFrame.number`` of a frame that did not go through the frame clock.
+BY_ARRIVAL = -1
 
 _SOI, _EOI = b"\xff\xd8", b"\xff\xd9"
 
@@ -182,6 +198,9 @@ class MfCameraLayer:
         self._controls: DeviceControls | None = None
         self._controls_source: str | None = None
         self._frames = FrameClock(1e9 / self.config.fps)
+        self._stamps = StampCheck()
+        self._by_arrival = False  # the sample times are wrong: the arrival is the time
+        self._last_arrival_ns: int | None = None  # of the last frame that went out
         self._ready: deque[TimedFrame] = deque()
         self._identity: DeviceIdentity | None = None
         self._device_source: str | None = None
@@ -236,6 +255,8 @@ class MfCameraLayer:
             self._controls_source = "device" if controls is not None else "source"
             self._after_the_start(before, meaning)
             self._frames = FrameClock(1e9 / config.fps)
+            self._stamps, self._by_arrival = StampCheck(), False
+            self._last_arrival_ns = None
             self._ready.clear()
             self._carry = self.lost = self.damaged = 0
             self._drop_near = False
@@ -472,54 +493,80 @@ class MfCameraLayer:
         """Give the sample to the frame clock. A damaged frame has a time, but it does not go
         out: it counts as lost."""
         source = self._require_open()
-        # The queue of the source drops without a mark, before or after this sample.
+        # The queue of the source marks the first sample after a drop. The number of the dropped
+        # samples can increase before or after the read of that sample.
         dropped = source.stats().dropped
-        near = dropped != self._dropped
-        self._dropped = dropped
-        possible, self._drop_near = near or self._drop_near, near
-        complete = _is_complete(sample.data)
-        if not complete:
+        new_drops, self._dropped = dropped - self._dropped, dropped
+        drop_before, self._drop_near = self._drop_near, new_drops != 0
+        if not _is_complete(sample.data):
             self.damaged += 1
+        self._stamps.add(sample.stamp_ns, sample.arrival_ns)
+        if not self._by_arrival and self._stamps.wrong:
+            self._by_arrival = True
+            self._ready.extend(self._frames.flush())
+            self._note("the sample times are not on the clock of the arrivals: the arrival counts")
+        if self._by_arrival:
+            lost = new_drops or int(sample.discontinuity and not drop_before)
+            self._ready.append(TimedFrame(sample, BY_ARRIVAL, sample.arrival_ns, lost, False))
+            return
         self._ready.extend(
             self._frames.add(
                 sample.stamp_ns,
                 sample.arrival_ns,
                 sample.discontinuity,
-                sample if complete else None,
-                gap_possible=possible,
+                sample,
+                gap_possible=new_drops != 0 or drop_before,
             )
         )
 
     def _next_ready(self) -> RawFrame | None:
         while self._ready:
             timed = self._ready.popleft()
-            sample: Sample | None = timed.item
-            missing = timed.lost_before + (sample is None)
+            sample: Sample = timed.item
+            complete = _is_complete(sample.data)
+            missing = self._possible_loss(timed.lost_before, sample) + (not complete)
             self.lost += missing
             self._carry += missing
-            if sample is None:
+            if not complete:
                 continue
             lost, self._carry = self._carry, 0
+            arrival_ns, line_ns = sample.arrival_ns, timed.line_ns
+            sure = (
+                timed.sure
+                and self._stamps.good
+                and arrival_ns - OLDEST_NS <= line_ns <= arrival_ns + CHECK_EARLY_NS
+            )
             return RawFrame(
-                timed.line_ns,
+                min(max(line_ns, arrival_ns - OLDEST_NS), arrival_ns),
                 JpegImage(sample.data, self.config.rotation),
                 "jpeg",
                 *self._size,
-                arrival_ns=sample.arrival_ns,
-                time_source="frame_clock" if timed.sure else "arrival",
+                arrival_ns=None if timed.number == BY_ARRIVAL else arrival_ns,
+                time_source="frame_clock" if sure else "arrival",
                 lost_before=lost,
             )
         return None
+
+    def _possible_loss(self, lost: int, sample: Sample) -> int:
+        """``lost`` of the frame clock, if the time between the arrivals permits it."""
+        before, self._last_arrival_ns = self._last_arrival_ns, sample.arrival_ns
+        if before is None or not lost:
+            return lost
+        longest_ns = sample.arrival_ns - before + ARRIVAL_LATE_NS
+        if lost * 1e9 / self.config.fps <= longest_ns:
+            return lost
+        return int(sample.discontinuity)
 
     # ----- settings and identity ------------------------------------------------------------
 
     def frame_state(self) -> dict[str, Any]:
         """The part of ``settings`` that changes while the camera streams. Reads no control."""
         period = self._frames.period_ns
+        known = self._frames.locks > 0 and not self._by_arrival
         return {
-            # Measured. None in the first second.
-            "fps": None if period is None or not self._frames.locks else round(1e9 / period, 3),
-            "frame_clock": self._frames.state,
+            # Measured. None in the first second, and with wrong sample times.
+            "fps": round(1e9 / period, 3) if known and period is not None else None,
+            "frame_clock": "arrival" if self._by_arrival else self._frames.state,
             "frames_lost": self.lost,
             "frames_damaged": self.damaged,
         }

@@ -148,6 +148,8 @@ class ServiceFrames:
     def stop(self) -> list[Frame]:
         out: list[Frame] = []
         for service in self._services.values():
+            service.request_stop()  # all at the same time: a release can need 5 s
+        for service in self._services.values():
             service.stop()
         for service in self._services.values():
             out.extend(service.remove_all())

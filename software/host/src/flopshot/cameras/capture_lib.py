@@ -365,8 +365,9 @@ def _opened(library: ctypes.CDLL, handle: int, report: _OpenReport, wanted: str)
         raise CaptureSourceError(f"the reader refuses the values of the camera ({wanted})")
     if handle != _ERROR_WINDOWS:
         raise CaptureSourceError(f"the reader reports the error {handle}")
-    text = _STAGES.get(report.stage, "the camera does not open")
+    text, way_out = _STAGES.get(report.stage, "the camera does not open"), ""
     if report.stage == 4:
         rates = report.detail.decode("utf-8", "replace")
         text += f" {wanted}" + (f" (only with {rates} frames/s)" if rates else "")
-    raise CaptureSourceError(f"{text}: {_reason(report.hr)}", report.hr & 0xFFFFFFFF)
+        way_out = ". Or use the option --camera-backend dshow"
+    raise CaptureSourceError(f"{text}: {_reason(report.hr)}{way_out}", report.hr & 0xFFFFFFFF)

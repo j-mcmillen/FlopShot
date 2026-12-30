@@ -6,7 +6,13 @@ import numpy as np
 import pytest
 from stamp_sim import Stream, bursts, lines, stream
 
-from flopshot.cameras.frameclock import HOLD_NS, FrameClock, TimedFrame
+from flopshot.cameras.frameclock import (
+    CHECK_FRAMES,
+    HOLD_NS,
+    FrameClock,
+    StampCheck,
+    TimedFrame,
+)
 
 NOMINAL = 1e9 / 120
 PERIOD = 8.29e6
@@ -85,7 +91,7 @@ def test_the_number_of_the_lost_frames_over_many_losses() -> None:
 
 
 def test_a_loss_without_a_mark_is_found_and_the_hint_gives_its_place() -> None:
-    """The queue of the library drops frames without a mark."""
+    """Windows did not mark the loss. A hint of the caller gives its place."""
     s = simulated(7, seconds=8, every=1e9)
     kept = np.ones(len(s.stamp), bool)
     kept[500:503] = False
@@ -170,3 +176,69 @@ def test_stamps_that_do_not_increase_do_not_stop_the_clock() -> None:
 def test_the_nominal_period_must_be_positive() -> None:
     with pytest.raises(ValueError, match="bad period"):
         FrameClock(0)
+
+
+@pytest.mark.parametrize("every", [400, 60])
+def test_a_sure_time_after_many_losses_is_never_one_period_wrong(every: int) -> None:
+    """After a number that was not sure, the next frames were sure too early (review of #612)."""
+    frames = sure_frames = 0
+    for seed in range(10):
+        s = simulated(seed, seconds=30, every=every)
+        clock = FrameClock(NOMINAL)
+        out = feed(clock, s) + clock.flush()
+        sure = np.array([f.sure for f in out])
+        assert np.abs(errors_ms(out, s.line)[sure]).max() < 2.0
+        start = int(np.argmax(sure))
+        frames, sure_frames = frames + len(out) - start, sure_frames + int(sure.sum())
+    assert sure_frames > 0.97 * frames
+
+
+def test_the_line_follows_a_stamp_below_it() -> None:
+    """A stamp is never early. Thus a stamp below the line moves the line immediately."""
+    line = 1e12 + np.arange(400) * PERIOD
+    clock = FrameClock(NOMINAL)
+    rng = np.random.default_rng(1)
+    feed(clock, stream(line, np.zeros(400, bool), rng, late=0))
+    out = clock.add(round(line[-1] + PERIOD), round(line[-1] + PERIOD) + 500_000, False)
+    before = out[0].line_ns
+    clock._phase += 300_000  # the line is 0.3 ms too late
+    stamp = round(before + PERIOD)
+    (frame,) = clock.add(stamp, stamp + 500_000, False)
+    assert frame.sure and frame.line_ns <= stamp
+
+
+def test_after_a_number_that_is_not_sure_the_next_one_can_be_nearer_than_the_mark_tells() -> None:
+    """The first of two lost groups got one frame too many. The mark of the second one tells one
+    lost frame or more, but the stamps permit only the number without one."""
+    line = 1e12 + np.arange(600) * PERIOD
+    clock = FrameClock(NOMINAL)
+    feed(clock, stream(line, np.zeros(600, bool), np.random.default_rng(3), late=0))
+    clock._number += 1
+    clock._last_sure = False
+    out: list[TimedFrame] = []
+    # Number 600 is lost, but the clock gave it to frame 599.
+    ends = line[-1] + PERIOD * np.arange(2, 12)
+    block = line[0] + np.ceil((ends - line[0]) / 16e6) * 16e6
+    for i, stamp in enumerate(block):
+        out += clock.add(round(stamp), round(stamp) + 500_000, i == 0, i)
+    out += clock.flush()
+    assert out[0].lost_before == 0
+
+
+def test_the_check_of_the_stamps() -> None:
+    def check(delays_ms: list[float]) -> tuple[bool, bool]:
+        c = StampCheck()
+        for d in delays_ms:
+            c.add(10**12, 10**12 + round(d * 1e6))
+        return c.good, c.wrong
+
+    n = CHECK_FRAMES
+    assert check([]) == (False, False)
+    assert check([1.0] * n) == (True, False)
+    assert check([70.0] * (n - 1) + [2.0]) == (True, False)  # a loaded computer
+    assert check([70.0] * n) == (False, True)
+    assert check([70.0] * (n - 1)) == (False, False)  # wait
+    assert check([-30.0] * 5 + [1.0] * n) == (True, False)
+    assert check([1.0] * (n - 5) + [-30.0] * 5) == (True, False)
+    assert check([-4.0, 4.0] * n) == (False, True)
+    assert check([-(10.0**9)] * n) == (False, True)

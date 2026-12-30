@@ -77,7 +77,7 @@ In stream mode the app can read the cameras with its own reader (issue #603): th
       uv run python native/build_library.py --only capture
 
   This crate has dependencies (the package `windows` of Microsoft for Rust): the first build needs the network. `native/capture/Cargo.lock` has their versions and hashes. The version of `windows` is fixed at 0.58: 0.62 does not build with the GNU variant.
-- **An old library, a second checkout and the store of the user** are as for the kernels: the library has the hash of its sources, the app does not use one from other sources, and the store holds a copy for the other checkouts.
+- **An old library, a second checkout and the store of the user** are as for the kernels: the library has the hash of its sources (with `Cargo.lock`), the app does not use one from other sources, and the store holds a copy for the other checkouts.
 - `flopshot --env` tells if the library is there, and if not, the reason. The environment variable `FLOPSHOT_CAPTURE_LIBRARY=0` switches it off. `FLOPSHOT_BUILD_NATIVE` of `uv build` applies to the two libraries.
 - **A check with real cameras** (close the app first). The first command shows the links of the cameras and opens none of them. The second one reads the cameras and shows the frames, the lost frames, the processor time of the process and the time of the stop. It changes no camera setting.
 
@@ -93,7 +93,7 @@ For a change of the reader: if a function of the library, an argument or a resul
     cargo clippy --all-targets
     cargo fmt
 
-The tests open no camera: a video file is in the place of the camera. The tests that need the library are skipped without it, and with `FLOPSHOT_TEST_NATIVE=require` they fail. The job "Compiled kernels" of the workflow "Capture app checks" builds the library and runs them.
+The tests open no camera: a video file is in the place of the camera. The tests that need the library are skipped without it, and with `FLOPSHOT_TEST_NATIVE=require` they fail. The job "Compiled kernels" of the workflow "Capture app checks" builds the library and runs them. They do not find a fault in the three steps of the stop that only a camera needs (the start of `native/capture/src/reader.rs` names them): after a change of the stop, do the check with real cameras.
 
 ### Install from a release
 

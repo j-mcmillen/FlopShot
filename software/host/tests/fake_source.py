@@ -12,6 +12,8 @@ import math
 import threading
 import time
 from collections import deque
+from collections.abc import Callable
+from dataclasses import replace
 
 import cv2
 import numpy as np
@@ -71,6 +73,8 @@ class SimCamera:
         self.first_set_only_flag = False  # the camera that needs two sets after Auto
         self.lose: set[int] = set()  # the numbers of the frames that Windows loses
         self.damage: set[int] = set()
+        #: The sample time that Windows gives, from the correct one.
+        self.stamp_of: Callable[[int], int] = lambda stamp: stamp
         self.pause_s = 0.0  # a real pause of each read (for a service in its thread)
         self.opened: list[tuple[str, int, int, float]] = []
         self.flag_at_release: list[int] = []
@@ -127,7 +131,8 @@ class SimSource:
     def _next(self) -> tuple[int, int]:
         """(stamp, arrival) of the next frame."""
         blocks = math.ceil((self._line - self._start) / BLOCK_NS)
-        stamp = self._start + blocks * BLOCK_NS + (self.number % 2) * 40_000
+        second = math.ceil((self._line - self.camera.period - self._start) / BLOCK_NS) == blocks
+        stamp = self._start + blocks * BLOCK_NS + second * 40_000  # the second frame of a block
         return stamp, stamp + 500_000
 
     def _streams(self) -> bool:
@@ -142,13 +147,14 @@ class SimSource:
                 self._mark = True
             else:
                 data = camera.data[:-2] if self.number in camera.damage else camera.data
-                self._queue.append(Sample(data, arrival, stamp, self._mark))
+                self._queue.append(Sample(data, arrival, camera.stamp_of(stamp), self._mark))
                 self.lines[arrival] = self._line
                 self._mark = False
                 self._received += 1
                 if len(self._queue) > camera.queue:
                     self._queue.popleft()
                     self._dropped += 1
+                    self._queue[0] = replace(self._queue[0], discontinuity=True)  # as queue.rs
             self.number += 1
             self._line += camera.period
 

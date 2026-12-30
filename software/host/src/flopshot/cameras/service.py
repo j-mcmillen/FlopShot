@@ -18,6 +18,9 @@ Lost frames: the layer tells the lost frames before each frame (`lost_before`). 
 them (`frames_lost` in the settings) and sends one error event, `LOSS_COLLECT_S` after the first
 loss, thus one event has all of a burst. The next one comes `LOSS_REPORT_S` later at the earliest.
 
+Wrong sample times: the layer tells it with the state "arrival" of `frame_clock` in its
+`frame_state`. The service sends one error event for each open.
+
 The sink contract:
 - The camera thread calls the sink. The sink must not block and must not raise. A sink that
   blocks stops the camera thread: then stop() cannot close the camera, and the camera can
@@ -77,6 +80,9 @@ log = logging.getLogger(__name__)
 
 # Time between two attempts to open the camera (design section 12).
 RECONNECT_S = 2.0
+# The time for a stop. The open of a camera without frames needs 1.5 s for its first frame, and its
+# release then 4.3 s, 5 s at most (capture_lib.CLOSE_LIMIT_S).
+STOP_LIMIT_S = 8.0
 # Time limit of one read. Short, so that commands and stop() act quickly. The frame time
 # does not depend on it: the layer takes the time when the frame arrives.
 READ_TIMEOUT_S = 0.1
@@ -221,6 +227,7 @@ class CameraService:
         self._loss_new = 0
         self._loss_since_ns = 0
         self._loss_reported_ns: int | None = None
+        self._clock_reported = False  # wrong sample times, since the last open
         self._state_ns = 0  # the last time of `_refresh_frame_state`
         # Trigger-mode guard: the times of the recent trigger-mode frames.
         self._trigger_times: deque[int] = deque()
@@ -236,12 +243,20 @@ class CameraService:
     def start(self) -> None:
         self._thread.start()
 
-    def stop(self, timeout_s: float = 5.0) -> bool:
-        """Stop the thread and close the camera. False if the thread did not stop in time."""
+    def request_stop(self) -> None:
+        """Ask for the stop and do not wait: the cameras can then stop at the same time."""
+        self._stop.set()
+
+    def stop(self, timeout_s: float = STOP_LIMIT_S) -> bool:
+        """Stop the thread and close the camera. False if the thread did not stop in time: the
+        camera is then possibly not released, and the log has an error."""
         self._stop.set()
         if self._thread.is_alive():
             self._thread.join(timeout_s)
-        return not self._thread.is_alive()
+        if self._thread.is_alive():
+            log.error("camera %s: the service did not stop in %.1f s", self.camera, timeout_s)
+            return False
+        return True
 
     @property
     def running(self) -> bool:
@@ -380,6 +395,7 @@ class CameraService:
             return
         self._open_failure = None
         self._read_error = None
+        self._clock_reported = False
         self._alive_failures = 0
         self._since_ns = self._last_check_ns = self._clock()
         self._need_settings = True
@@ -465,6 +481,15 @@ class CameraService:
         state = frame_state()
         with self._lock:
             self._settings = self._with_loss({**self._settings, **state})
+        if state.get("frame_clock") == "arrival" and not self._clock_reported:
+            self._clock_reported = True
+            self._emit(
+                "error",
+                f"Camera {self.camera.upper()}: Windows gives wrong times for its frames. The app "
+                "uses the time of arrival. A shot possibly has no flash times. If this stays, "
+                "use the option --camera-backend dshow.",
+                what="frame_clock",
+            )
 
     def _with_loss(self, settings: dict[str, Any]) -> dict[str, Any]:
         """The layer counts from its open, the service from the start of the session."""

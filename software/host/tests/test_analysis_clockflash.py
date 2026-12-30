@@ -112,6 +112,15 @@ def test_the_line_alone_is_sufficient_far_from_a_border() -> None:
     assert found is not None and found.source == "frame_clock"
 
 
+def test_one_pattern_with_the_light_in_other_frames_gives_nothing() -> None:
+    """No other pattern is possible, but the light tells that the frame times are wrong."""
+    starts = [8000 + 5 * 8290 - 4000]
+    count = [0.0] * 20
+    count[12] = 1.0
+    found = solve(grid(), count, starts)
+    assert found is not None and found.reason == sf.NO_PATTERN
+
+
 def test_a_flash_between_two_exposures_and_a_lost_frame() -> None:
     times = grid()
     # The setting -7: the shutter is open from 188 us to 8000 us of each period.

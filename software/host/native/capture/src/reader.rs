@@ -6,6 +6,10 @@
 //!   `OnFlush`, release the reader, `Shutdown` of the source. A read without a callback can wait
 //!   forever at the stop (measured, issue #603). If the camera sends no frames, the release needs
 //!   4.3 s. The steps run in a thread of their own: the caller waits only for a limited time.
+//! - **Check the stop with a camera after each change of `stop` or `Source`.** The tests use a video
+//!   file, and they stay green without three of its steps: the wait for the callbacks (`wait_idle`),
+//!   `Flush` with the wait for `OnFlush`, and the `Shutdown` of the source. The check: `python -m
+//!   flopshot.cameras.capture_check` (README of the app), and an unplugged camera.
 //! - **No lock is held during a call to Media Foundation**, because it can call the callback.
 //! - A callback that comes late finds a closed queue and no reader. The reference counts of COM and
 //!   `Arc` keep its data.

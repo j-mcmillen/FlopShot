@@ -40,7 +40,7 @@ Rules:
 - A checkout without its own compiled kernels (for example a git worktree) uses the library that this user built from the same sources: `native/build_library.py` also puts a copy into a store in the cache folder of the user (`FLOPSHOT_NATIVE_STORE`, `--share`). The library also contains a hash of the NumPy code that it replaces, thus it does not hide a change of that code. In a checkout, build the library again one time after this change (#582).
 - A compiled reader for the cameras in stream mode on Windows (Media Foundation). It gives the JPEG data of the camera without a decode. It is optional: without it, the app uses DirectShow and tells it. `FLOPSHOT_CAPTURE_LIBRARY=0` switches it off, and `flopshot --env` shows it (#603).
 - New option `--camera-backend auto`, `mf` or `dshow` for `flopshot` and `flopshot-record`: the reader of the cameras in stream mode (#603).
-- The app counts the camera frames that are lost and tells them (#603).
+- The app counts the camera frames that are lost and tells them. If Windows gives wrong times for the frames of a camera, the app uses the times of arrival and tells it (#603).
 
 ### Changed
 
@@ -81,6 +81,7 @@ Rules:
 - The tee watcher uses less processor time, mostly when no ball is on the tee and when the zone is dark. The results do not change (#604).
 - The stream mode reads the cameras with the compiled reader. The trigger mode uses DirectShow as before (#603).
 - The shot records of the stream mode keep the JPEG data of the camera. A camera that is mounted upside down gives shot record format 3: the record tells the turn, and an older version of the app cannot read it (#603).
+- A data set export with images that a reader must turn has format version 2 (#603).
 - The flash lists of a shot come from the times of the frames and from the light, also for a shot with only a few lit frames (#603).
 - `native/build_library.py` builds two libraries (`--only` selects one), and the wheel for Windows contains the two (#603).
 

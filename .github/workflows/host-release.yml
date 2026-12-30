@@ -1,8 +1,9 @@
 name: Capture app release
 
 # A tag app-v<version> on a commit of main makes a GitHub release of the capture app: the wheel for
-# each system, the wheel for Windows with the compiled kernels (issue #572) and the
-# compiled reader of the stream cameras (issue #603), the source distribution, the locked dependencies with their hashes, and the SHA-256 sums (issue #430).
+# each system, the wheel for Windows with the compiled kernels (issue #572) and the compiled reader of
+# the stream cameras (issue #603), the source distribution, the locked dependencies with their hashes,
+# and the SHA-256 sums (issue #430).
 # The version in the tag must be __version__ in software/host/src/flopshot/__init__.py. A release
 # version is X.Y.Z: a development version makes no release. There is no publication to PyPI.
 #

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import queue
+import threading
 import time
 from collections.abc import Callable, Iterator
 from typing import Any
@@ -14,6 +15,7 @@ from fake_camera import FakeDevice
 from fake_source import PERIOD_NS, SimCamera, SimClock, picture
 
 from flopshot.cameras import opencv_layer
+from flopshot.cameras.capture_lib import CLOSE_LIMIT_S
 from flopshot.cameras.devices import CameraDevice
 from flopshot.cameras.interface import (
     CameraDisconnected,
@@ -22,9 +24,14 @@ from flopshot.cameras.interface import (
     RawFrame,
 )
 from flopshot.cameras.jpeg import JpegImage, decode_grey
-from flopshot.cameras.mf_layer import MfCameraLayer, MfConfig
+from flopshot.cameras.mf_layer import FIRST_FRAME_S, MfCameraLayer, MfConfig
 from flopshot.cameras.opencv_layer import OpenCvCameraLayer, OpenCvConfig
-from flopshot.cameras.service import CameraEvent, CameraService, ServiceConfig
+from flopshot.cameras.service import (
+    STOP_LIMIT_S,
+    CameraEvent,
+    CameraService,
+    ServiceConfig,
+)
 from flopshot.cameras.windows.dshow import FLAG_AUTO, FLAG_MANUAL
 
 LINK = r"\\?\usb#vid_0c45&pid_636d#link"
@@ -56,7 +63,7 @@ def make(
     layer = MfCameraLayer(
         lambda: found,
         MfConfig(**config),
-        source_factory=camera.factory,
+        source_factory=lambda *args: camera.factory(*args),
         controls_for=lambda _d: camera.controls() if access else None,
         clock=camera.clock,
     )
@@ -157,7 +164,7 @@ def test_a_loss_during_the_open_is_not_a_loss_of_the_session() -> None:
     assert layer.settings()["frames_lost"] == 0
 
 
-def test_a_slow_consumer_loses_frames_without_a_mark_and_the_layer_counts_them() -> None:
+def test_a_slow_consumer_loses_frames_and_the_layer_counts_them() -> None:
     layer, camera = make()
     layer.open()
     frames(layer, 200)
@@ -170,6 +177,86 @@ def test_a_slow_consumer_loses_frames_without_a_mark_and_the_layer_counts_them()
     assert dropped > 40
     assert sum(f.lost_before for f in got) == layer.lost == dropped
     assert all(f.time_source == "frame_clock" for f in got[70:])
+
+
+def constant(_stamp: int) -> int:
+    return 0
+
+
+@pytest.mark.parametrize(
+    "stamp_of",
+    [
+        lambda s: s - 999 * 10**9,
+        lambda s: s - 200_000_000,
+        lambda s: s - 40_000_000,
+        lambda s: s + 50_000_000,
+        lambda s: s + 5_000_000,
+        constant,
+    ],
+    ids=["-999 s", "-200 ms", "-40 ms", "+50 ms", "+5 ms", "0"],
+)
+def test_sample_times_on_a_different_clock_are_not_used(stamp_of: Callable[[int], int]) -> None:
+    layer, camera = make()
+    camera.stamp_of = stamp_of
+    camera.lose = {300, 301}
+    layer.open()
+    got = frames(layer, 500)
+    assert all(f.time_source == "arrival" for f in got)
+    # Each time can be used: not after the arrival, not much older, and it increases.
+    arrivals = list(camera.sources[0].lines)[-len(got) :]
+    late = np.array(arrivals) - np.array([f.t_ns for f in got])
+    assert late.min() >= 0 and late.max() <= 500e6
+    assert (np.diff([f.t_ns for f in got]) > 0).all()
+    # Then as the frames of DirectShow.
+    assert all(f.arrival_ns is None for f in got[260:]) and (late[260:] == 0).all()
+    state = layer.frame_state()
+    assert state["frame_clock"] == "arrival" and state["fps"] is None
+    # Two frames are lost: the mark tells one or more. No loss is invented.
+    assert layer.lost == sum(f.lost_before for f in got) == 1
+    assert any("arrival counts" in note for note in layer.notes)
+    # The next open examines the camera again.
+    layer.close()
+    camera.stamp_of = lambda s: s
+    layer.open()
+    assert frames(layer, 200)[-1].time_source == "frame_clock"
+
+
+def test_the_frames_that_a_slow_consumer_loses_count_also_with_wrong_sample_times() -> None:
+    layer, camera = make()
+    camera.stamp_of = constant
+    layer.open()
+    frames(layer, 260)
+    before = layer.lost
+    camera.clock.advance(1e9)
+    frames(layer, 100)
+    assert layer.lost - before == camera.sources[0].stats().dropped > 40
+
+
+def test_one_late_block_or_one_wrong_sample_time_is_no_wrong_clock() -> None:
+    layer, camera = make()
+    layer.open()
+    frames(layer, 200)
+    base = camera.clock.now
+    # 0.3 s of old times, and one time after its arrival.
+    camera.stamp_of = lambda s: s - 60_000_000 if 0 < s - base < 300_000_000 else s
+    frames(layer, 60)
+    base_2 = camera.clock.now
+    camera.stamp_of = lambda s: s + 30_000_000 if 0 < s - base_2 < 16_000_000 else s
+    got = frames(layer, 300)
+    assert layer.frame_state()["frame_clock"] != "arrival"
+    assert got[-1].time_source == "frame_clock"
+
+
+def test_a_jump_of_the_sample_time_is_no_loss() -> None:
+    layer, camera = make()
+    layer.open()
+    frames(layer, 200)
+    base = camera.clock.now
+    camera.stamp_of = lambda s: s + 10**10 if s > base else s
+    got = frames(layer, 400)
+    assert layer.lost <= 1
+    assert all(f.t_ns <= (f.arrival_ns or f.t_ns) for f in got)
+    assert layer.frame_state()["frame_clock"] == "arrival"
 
 
 def test_a_frame_after_a_loss_does_not_wait_longer_than_100_ms() -> None:
@@ -442,6 +529,78 @@ def test_the_service_tells_a_loss_one_time_and_counts_all(run: Any) -> None:
     while not items.q.empty():
         more.append(items.q.get())
     assert not [i for i in more if isinstance(i, CameraEvent) and i.kind == "error"]
+
+
+def test_the_service_counts_the_losses_of_the_session_over_a_new_connection(run: Any) -> None:
+    def lose(camera: SimCamera) -> None:
+        camera.lose = {200, 201, 202}
+
+    service, camera, items = run(lose)
+    until(lambda: camera.sources[0].number > 400)
+    camera.gone = True
+    items.wait("disconnected")
+    camera.lose, camera.gone = set(), False
+    settings = items.wait("connected").detail["settings"]
+    assert settings["frames_lost"] == service.settings()["frames_lost"] == 3
+
+
+def test_the_service_tells_wrong_sample_times_one_time_for_each_open(run: Any) -> None:
+    def wrong(camera: SimCamera) -> None:
+        camera.stamp_of = lambda stamp: stamp - 200_000_000
+
+    service, camera, items = run(wrong)
+    event = items.wait("error")
+    assert event.detail["what"] == "frame_clock" and "--camera-backend dshow" in event.text
+    assert service.settings()["frame_clock"] == "arrival"
+    until(lambda: camera.sources[0].number > 1000)
+    camera.gone = True
+    items.wait("disconnected")  # no second event: the queue has only the events after the first one
+    camera.gone = False
+    items.wait("connected")
+    assert items.wait("error").detail["what"] == "frame_clock"
+
+
+def test_the_silence_is_measured_with_the_arrival() -> None:
+    """``t_ns`` can be before the arrival. Only the arrival tells that the camera sends."""
+    layer, camera = make()
+    events: list[Any] = []
+    service = CameraService(
+        "a", layer, events.append, ServiceConfig(mode="stream"), clock=camera.clock
+    )
+    layer.open()
+    now = camera.clock.now
+    old = now - 6 * 10**9
+    service._deliver(RawFrame(old, JpegImage(picture()), "jpeg", 1280, 800, arrival_ns=now))
+    service._check_alive()
+    assert layer.is_open and not events
+
+
+def test_the_stop_waits_for_the_release_of_a_silent_camera(
+    run: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The first frame: 1.5 s at most. The release of a camera without frames: 4.3 s."""
+    assert STOP_LIMIT_S >= FIRST_FRAME_S + CLOSE_LIMIT_S + 1.0
+    released = threading.Event()
+
+    def slow(camera: SimCamera) -> None:
+        original = camera.factory
+
+        def factory(*args: Any) -> Any:
+            source = original(*args)
+            close = source.close
+            source.close = lambda: (released.wait(20), close())  # type: ignore[method-assign]
+            return source
+
+        camera.factory = factory  # type: ignore[method-assign]
+
+    service, _camera, items = run(slow)
+    items.wait("connected")
+    service.request_stop()  # does not wait
+    with caplog.at_level(logging.ERROR, logger="flopshot"):
+        assert service.stop(0.1) is False
+    assert "did not stop in 0.1 s" in caplog.text
+    released.set()
+    assert service.stop() is True
 
 
 def test_the_rotation_changes_from_the_next_frame_on(run: Any) -> None:

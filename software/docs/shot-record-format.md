@@ -212,10 +212,10 @@ Optional fields of the camera settings of the camera layers (also in `cameras.<x
 | `focus_meaning_source` | text | Where `stream_focus` comes from: `"model"` (the table of the camera models), `"setting"` (the option `--camera-stream-focus`, only for a camera of a model that the app does not know) (`null`) |
 | `focus_flag` | text | `"Auto"` or `"Manual"`: the flag of the UVC control Focus that the layer read back (`null`) |
 | `focus_stream` | true or false | `true`: `focus_flag` is the stream flag of the camera model (stream mode); `false`: the trigger flag (`null`) |
-| `frame_clock` | text | Only the camera reader: the state of its frame clock at that time: `"locked"` (sure) or `"search"` (no field) |
+| `frame_clock` | text | Only the camera reader: the state of its frame clock at that time: `"locked"` (sure), `"search"`, or `"arrival"` (the sample times of Windows were wrong, and the frame times are the times of arrival) (no field) |
 | `frames_lost`, `frames_damaged` | number | Only the camera reader: the frames that were lost in the session up to that time, and the frames whose JPEG data were damaged (no field) |
 
-With the camera reader, `fps` is the measured frame rate. `null`: not measured at that time.
+With the camera reader, `fps` is the measured frame rate. `null`: not measured at that time, or `frame_clock` is `"arrival"`.
 
 The ranges of the controls (`ranges`, which the page `Settings` shows) are not stored.
 

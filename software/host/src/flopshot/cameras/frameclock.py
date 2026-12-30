@@ -14,13 +14,19 @@ touches the stamps from below (a mean line is 8 ms later). Measured on the camer
 - **Loss**: Windows marks the first frame after a loss, but does not tell how many frames are gone.
   The line tells it, but one stamp can agree with two numbers. The next frames decide: each wrong
   number puts one of them out of its block. Until then the clock holds the frames, ``HOLD_NS`` at
-  most. Then it gives them with the most probable number and ``sure`` False.
+  most. Then it gives them with the most probable number and ``sure`` False. ``sure`` stays False
+  until the stamps of the next frames permit no other number.
+- **The limits of ``sure``** (simulation, 30 x 30 s): with groups of losses each 3 s or each 0.5 s,
+  no sure frame was more than 2 ms wrong. If 5 % of the blocks are late, 0.2 % were wrong by one
+  period, for 1.4 s at most. If Windows does not mark a loss, up to 12 frames after it were wrong.
 - **A long pause**: the position of the line is not used again, only the period. A new period (a new
   exposure setting) or a new stream needs ``restart``. If the caller does not tell it, the stamps do
   not agree with the line any more, and the clock starts again by itself.
 
 A stamp can be late (the computer had other work), but never early. Thus a stamp below the line is
 strong evidence, a stamp above the block is weak evidence.
+
+``StampCheck`` tells if the stamps are on the clock of the arrivals: the frame clock cannot find it.
 
 Pure code: no thread and no clock of its own. The caller gives each time.
 """
@@ -70,6 +76,8 @@ SEARCH_NS = 1_000_000_000
 SEARCH_LEAST = 30  # with a period of 8.29 ms, one of them is less than 0.6 ms above the line
 #: This number of late or early groups: the line is wrong, search again.
 BAD_HOLDS = 4
+#: After a number that was not sure: this many blocks must be too late for the number before it.
+DOUBT_BLOCKS = 2
 #: This number of losses in ``PERIOD_NS`` that Windows did not mark: the period is wrong. A wrong
 #: period looks like a loss at regular times.
 NO_MARK_LOSSES = 3
@@ -77,6 +85,16 @@ NO_MARK_LOSSES = 3
 NORMAL_FRAMES = 20
 #: A search that found no line after this number of frames forgets the older half of them.
 SEARCH_FRAMES = 240
+
+#: ``StampCheck``: the last frames that count (2 s), the largest time from the arrival to a stamp
+#: after it, and the largest time from the stamp to the arrival. In 463 143 frames of the bench,
+#: the arrival was 0.28 ms to 110 ms after the stamp, and in each group of 240 frames the shortest
+#: time was 0.7 ms or less.
+CHECK_FRAMES = 240
+CHECK_EARLY_NS = 1_000_000
+CHECK_LATE_NS = 25_000_000
+#: This part of the frames with a stamp after the arrival: the stamps are wrong.
+CHECK_EARLY_PART = 0.25
 
 State = Literal["search", "locked"]
 
@@ -98,6 +116,41 @@ class _Waiting:
     stamp: float
 
 
+@dataclass(slots=True)
+class _Doubt:
+    """After a number that was not sure: what the stamps say about the two numbers near it."""
+
+    not_higher: bool = False  # a stamp is before the line of the next number
+    late_blocks: int = 0  # they are after the block of the number before (one can be only late)
+    last_late: float = -np.inf
+
+
+class StampCheck:
+    """Whether the stamps are on the clock of the arrivals. One late frame does not count: the
+    stamps are wrong only if many stamps are after their arrival, or if all of them are old."""
+
+    def __init__(self) -> None:
+        self._delays: deque[int] = deque(maxlen=CHECK_FRAMES)
+
+    def add(self, stamp_ns: int, arrival_ns: int) -> None:
+        self._delays.append(arrival_ns - stamp_ns)
+
+    @property
+    def good(self) -> bool:
+        """The frames up to now show that the stamps are correct."""
+        early = sum(1 for d in self._delays if d < -CHECK_EARLY_NS)
+        return (
+            bool(self._delays)
+            and early < CHECK_EARLY_PART * len(self._delays)
+            and min(self._delays) <= CHECK_LATE_NS
+        )
+
+    @property
+    def wrong(self) -> bool:
+        """The stamps were not good for ``CHECK_FRAMES`` frames."""
+        return len(self._delays) == CHECK_FRAMES and not self.good
+
+
 class FrameClock:
     """``add`` each frame in its sequence; it gives the frames that are complete."""
 
@@ -110,6 +163,7 @@ class FrameClock:
         self._number = -1  # of the last frame that went out
         self._last_stamp = 0.0
         self._last_sure = True
+        self._doubt: _Doubt | None = None
         self.lost = 0  # all the lost frames since the start
         self.not_sure = 0  # frames that went out with ``sure`` False while the clock was locked
         self.locks = 0
@@ -159,6 +213,7 @@ class FrameClock:
         elif self._period_error is None:
             self._period = None  # only the first guess of a search
         self._locked = False
+        self._doubt = None
         self._phase = 0.0  # the line of frame 0
         self._error: float | None = None
         self._recent: deque[tuple[int, float]] = deque()
@@ -180,7 +235,7 @@ class FrameClock:
         gap_possible: bool = False,
     ) -> list[TimedFrame]:
         """``discontinuity``: one frame or more is lost directly before this one.
-        ``gap_possible``: perhaps (the queue of the library dropped frames near this one)."""
+        ``gap_possible``: perhaps (the caller knows of a loss near this frame)."""
         first = self._origin is None
         if self._origin is None:
             self._origin = stamp_ns
@@ -259,6 +314,22 @@ class FrameClock:
         self._held_since = None
         return out
 
+    def _in_doubt(self, stamp: float, above: float) -> bool:
+        """Whether the stamps after a number that was not sure still permit another number."""
+        doubt = self._doubt
+        if doubt is None:
+            return False
+        assert self._period is not None
+        if above - self._period < -EARLY_NS:
+            doubt.not_higher = True
+        late = above + self._period > BLOCK_NS + LATE_NS
+        if late and stamp - doubt.last_late > SAME_BLOCK_NS:
+            doubt.late_blocks += 1
+            doubt.last_late = stamp
+        if doubt.not_higher and doubt.late_blocks >= DOUBT_BLOCKS:
+            self._doubt = None
+        return self._doubt is not None
+
     def _number_of(self, run: Sequence[_Waiting], least: int) -> tuple[int, bool, float]:
         """The number of the first frame of ``run``, whether it is sure, and its cost (ns)."""
         assert self._period is not None
@@ -306,6 +377,10 @@ class FrameClock:
         """Locked: the frame gets its number, and the line gets the stamp."""
         assert self._period is not None
         above = waiting.stamp - self._line(number)
+        if not sure:
+            self._doubt = _Doubt()
+        if self._in_doubt(waiting.stamp, above):
+            sure = False
         if above < 0 and sure:
             self._phase += above  # a stamp is never early
         frame = self._give(waiting, number, self._line(number), sure)
