@@ -1143,6 +1143,9 @@ class Core:
         }
         self._jsonl("trigger_blocked", fields)
 
+    def jsonl_watch_frames_dropped(self, count: dict[str, int], times_ns: tuple[int, int]) -> None:
+        self._jsonl("watch_frames_dropped", count, *map(self.utc_text, times_ns))
+
     def tee_label_change(
         self,
         number: int,

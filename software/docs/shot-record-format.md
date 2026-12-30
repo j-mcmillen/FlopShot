@@ -1008,6 +1008,7 @@ Each object has `utc` (time) and `type` (text). The other fields depend on the t
 | `calibration` | The app completed a calibration record (section 6.5). Fields: `calibration_number`, `status`. The field `recovered` (`true`) as for `record`. |
 | `opengolfsim_send` | One attempt to send a shot to OpenGolfSim ended (issue #425). Fields: the table below. |
 | `trigger_blocked` | The controller blocked triggers because the ball gate was closed (issue #559). It is not certain that there was a hit. Fields: `since_utc`, `until_utc` (the triggers came between these times), `count`, `source` (`"manual"`, `"radar"`, `"mic"`, or `null`: radar or microphone, not known), `reason`, `reasons` (list of texts), `arm_state`. [Capture app design](capture-app-design.md), section 7.3, gives the meaning and the values. |
+| `watch_frames_dropped` | The app did not write watch frames of the tee watcher, because their `watch` start record was lost (issue #585). One event for each time span without a start record in which the app dropped frames; it comes some seconds after the end of the span, or at the end of the session. If the app stops by a crash, the event of the last span is not there. Fields: `count` (object: the number of dropped frames of camera `a` and of camera `b`), `first_utc` and `last_utc` (the times of the first and of the last dropped frame). The first frames of the span are in `orphans` (section 6.4). |
 
 The fields of `opengolfsim_send`. The app writes one event for each attempt, also for an attempt that sent nothing. [OpenGolfSim shot output](opengolfsim-output.md), section 12.1, tells when. The code that reads these events is `flopshot.output.sendlog`.
 
@@ -1046,7 +1047,7 @@ The simulated controller (issue #25) can send a `link.log` file again. Thus a se
 
 ### 6.4 orphans
 
-Camera frames that the app could not match to a shot, for example the frames of a shot whose records were lost. The watch frames of the tee watcher are usually not here. Exception: when their `watch` start record was lost, some of them are here, because the app cannot tell the first ones from the frame of a shot. These are the first 2 frames of each camera (more if a record came late or if the firmware skipped frames), or the first 20 of each camera for each link loss if no record came in the 5 s after them. The app drops the later watch frames ([capture app design](capture-app-design.md), section 7.3, item 8). The name is `<utc>_<camera>.png` (or `.jpg`), with the characters `:` and `.` of the time changed to `-`. The capital letters `T` and `Z` of the time stay. Example: `2026-12-20T19-30-05-123456Z_a.png`.
+Camera frames that the app could not match to a shot, for example the frames of a shot whose records were lost. The watch frames of the tee watcher are usually not here. Exception: when their `watch` start record was lost, some of them are here, because the app cannot tell the first ones from the frame of a shot. These are the first 2 frames of each camera (more if a record came late or if the firmware skipped frames), or the first 20 of each camera for each link loss if no record came in the 5 s after them. The app drops the later watch frames, and the event `watch_frames_dropped` (section 6.2) tells their number and their times ([capture app design](capture-app-design.md), section 7.3, item 8). The name is `<utc>_<camera>.png` (or `.jpg`), with the characters `:` and `.` of the time changed to `-`. The capital letters `T` and `Z` of the time stay. Example: `2026-12-20T19-30-05-123456Z_a.png`.
 
 If a file with that name exists (two frames of one camera with the same time), the app adds `_2`, `_3` and so on: `2026-12-20T19-30-05-123456Z_a_2.png`. It does not overwrite a file.
 
@@ -1303,6 +1304,7 @@ These limits use the unit that Windows Explorer shows as GB: 1 GB = 1024 x 1024 
 | 1 | 2026-12 | The cause of a lost controller link (issue #545). New optional fields of the `controller` event `"disconnect"`: `reason`, `false_reads_in_sequence` and `false_reads_total` (section 6.2). No change of `format_version` (section 10). |
 | 2 | 2026-12 | Flash times without shutter edges (issue #533). New value `"flashes"` of `shutter.source` and new optional fields `shutter.phase_window_us` and `shutter.reason` of a stream window (section 5.7). No change of `format_version` (section 10): an old reader uses the flash lists of the frames as before. |
 | 1 | 2026-12 | Blocked triggers (issue #559). New event type `trigger_blocked` (section 6.2). A reader that does not know the type ignores the event. No change of `format_version` (section 10). |
+| 1 | 2026-12 | Dropped watch frames (issue #585). New event type `watch_frames_dropped` (section 6.2). Clarification: some watch frames can be in `orphans` (section 6.4). A reader that does not know the type ignores the event. No change of `format_version` (section 10). |
 
 ## 12. Analysis result (`analysis.json`)
 

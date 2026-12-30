@@ -1762,8 +1762,12 @@ class TeeManager:
         return self.is_watch_frame(frame) or self._lost.drop(frame)
 
     def _tell_lost(self, now_ns: int | None) -> None:
-        """One message for the times with a lost start record, when their last frames are gone."""
+        """One message for the times with a lost start record, when their last frames are gone, and
+        one line of events.jsonl for each of them."""
         spans = self._lost.report(now_ns)
+        for span in spans:
+            count = {str(c): span.dropped.get(c, 0) for c in CAMERA_IDS}
+            self.core.jsonl_watch_frames_dropped(count, span.dropped_ns)
         if spans:
             self.core.warn("tee", LOST_TEXT.format(n=sum(s.count for s in spans)))
 

@@ -32,6 +32,7 @@ from flopshot.link.client import (
 )
 from flopshot.link.protocol import dumps_record
 from flopshot.runner.simulate import SimSetup
+from flopshot.storage.reader import read_events, read_session
 
 P = PERIOD_US / 1e6
 KEPT = 2  # the frames of each camera that always stay (not the constant: a change must fail)
@@ -77,6 +78,22 @@ def _lost_messages(t: TeeRig) -> list[str]:
     return [m.text for m in t.rig.of(out.Message) if "folder 'orphans'" in m.text]
 
 
+def _dropped_events(t: TeeRig) -> list[dict[str, Any]]:
+    """The events of the dropped frames, without their time."""
+    t.rig.written()
+    events, bad = read_events(t.rig.session.folder / "events.jsonl")
+    assert bad == 0
+    found = [e for e in events if e["type"] == "watch_frames_dropped"]
+    return [{k: v for k, v in e.items() if k not in ("utc", "type")} for e in found]
+
+
+def _event(t: TeeRig, start_us: int, first: int, last: int) -> dict[str, Any]:
+    """The event of the watch frames from number ``first`` to ``last``."""
+    t0, t1 = (round(((start_us + i * PERIOD_US) / 1e6 + DELAY_S) * S) for i in (first, last))
+    n, utc = last - first + 1, t.rig.clock.utc_text
+    return {"count": {"a": n, "b": n}, "first_utc": utc(t0), "last_utc": utc(t1)}
+
+
 def _frame_pair(t: TeeRig) -> list[tuple[str, int]]:
     """A frame of each camera, now."""
     frames = [t.rig.frame(c, _now_s(t)) for c in ("a", "b")]  # type: ignore[arg-type]
@@ -105,6 +122,7 @@ def test_the_frames_after_a_lost_start_record_are_not_orphans(tmp_path: Path, lo
     n = 2 * (t.frame_i - KEPT)
     assert _lost_messages(t) == [LOST_TEXT.format(n=n)] and n > 400
     assert t.sent() == [*sent, "stop"]  # no other command
+    assert _dropped_events(t) == [_event(t, t.start_us, KEPT, t.frame_i - 1)]
 
 
 def test_the_first_records_of_an_arm_are_lost(tmp_path: Path) -> None:
@@ -400,6 +418,29 @@ def test_the_span_starts_after_the_last_known_end(tmp_path: Path) -> None:
     assert _same(_expire(t), shot, first)
 
 
+def test_an_event_for_each_span_also_for_one_that_did_not_end(tmp_path: Path) -> None:
+    """Stop ends the first span; the session ends in the second one."""
+    t = _opened(tmp_path)
+    _hold_over(t)
+    want = []
+    for _ in range(2):
+        t.state(gate="closed", watch=True)
+        _unseen_start(t)
+        _lost_frames(t, 6.0)
+        want.append(_event(t, t.start_us, KEPT, t.frame_i - 1))
+        assert _dropped_events(t) == want[:-1]
+        if len(want) == 1:
+            t.core.handle(cmd.Stop())
+            t.rig.run_jobs()
+            _expire(t)
+            assert _dropped_events(t) == want
+            t.arm()
+    t.tick(_now_s(t) + 5.5)  # all the frames left the rings, the span is open
+    assert _dropped_events(t) == want[:1]
+    t.core.tee.close(1.0)  # the session end
+    assert _dropped_events(t) == want
+
+
 @pytest.mark.parametrize("back", [False, True])
 def test_a_link_loss_in_a_proved_span(tmp_path: Path, back: bool) -> None:
     """Finding 5: the records proved the span only up to the link loss. A frame 3 s after it stays,
@@ -479,7 +520,7 @@ def _normal(tmp_path: Path) -> tuple[Any, ...]:
     hello = make_hello(BOOT + 1, "0.5.0", 3)
     t.core.handle(ControllerRestart(t.rig.clock.now_ns(), BOOT, BOOT + 1, hello, 1))
     orphans = _expire(t)
-    assert orphans == lone and _lost_messages(t) == []
+    assert orphans == lone and _lost_messages(t) == [] and _dropped_events(t) == []
     return orphans, t.sent(), len(t.rig.writer.records), t.w.calls
 
 
@@ -532,3 +573,6 @@ def test_a_lost_start_record_writes_no_files_with_the_simulator(
     names = sorted(p.stem[-1] for p in (folder / "orphans").iterdir() if p.suffix == ".png")
     assert names == ["a"] * KEPT + ["b"] * KEPT
     assert [m for m in events.of(out.Message) if "folder 'orphans'" in m.text]
+    data = read_session(folder)  # a reader of the session accepts the new event
+    [event] = [e for e in data.events if e["type"] == "watch_frames_dropped"]
+    assert event["count"]["a"] >= 25 and event["count"]["b"] >= 25 and data.bad_event_lines == 0
