@@ -12,6 +12,17 @@ The offset distance is a property of the setup (the position and the angle of th
 
 Bench result (calculation on records, not a run on the controller): 9 shots that had no part in the selection of the values, reference microphone: RMS 2.8 ms with 16 ms of notice and 2.7 ms with 8 ms. Firmware 0.13.0 on the same shots: 9.2 ms. One more shot had a microphone edge approximately 10 ms before the prediction; it is not in these numbers.
 
+## 1.1 Scope: the hardware as it is now
+
+Decision of the owner, 30 December 2026. This work is for the present unit and changes only software:
+
+- The board of revision N on its present mount, upside down, with the radar, the emitters and the two cameras at their present positions. No new board, no wires, no printed parts.
+- The unit is at its normal position, where the ball flight is in the images. The offset distance is then approximately 50 mm: approximately 4 ms at a radar speed of 12 m/s. Thus the prediction must come BEFORE the club passes the radar. A method that waits for the pass is not sufficient.
+- The bench check before the merge is at this position. The session with the moved unit (120 mm) is only a test of the curve fit with swings that it did not see, not a target.
+- The software does not contain the position of the radar as a fixed value. The offset distance is a setting, and the app learns it.
+
+Not in this work: a different position of the radar, the cameras or the illuminator (issue #621), revision O, and very slow chips (a later step).
+
 ## 2. The curve fit (`radar_curve.h`, `radar_curve.c`, pure code)
 
 - Input: I and Q at 48 kHz, in blocks of 240 frames. A step each 120 samples (2.5 ms). Window: 480 samples, Hann, mean removed, causal (the time of a step is the END of its window).
