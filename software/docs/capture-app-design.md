@@ -638,8 +638,8 @@ The top bar is the first row of the window (issue #554, `flopshot.ui.top_bar`). 
 | `NOT CALIBRATED` | Amber | The strobe is not armed (and cannot be), and the camera calibration or the session calibration is missing, failed or cannot be used, or the unit moved. | What is missing. The button "Calibration...". "Push R to hit without it." only when the app can arm. When the app waits for the second camera before it uses the camera calibration, the text tells this and there is no button. |
 | `NOT READY` | Orange | A different condition is missing. | The first missing condition of the list below. |
 | `TEE NOT WATCHED` | Violet | A confirmed normal arm, but the tee watcher is off or has no tee zone. | "A trigger starts a shot. The app does not know if a ball is on the tee." The button "Setup preview...". |
-| `NO TEE IMAGE` | Violet | A confirmed normal arm that has time, and the core knows that the ball gate is open, but the tee status is "stale" (issue #567). A hit is recorded, but the app does not see the tee. | "The ball gate is open: a trigger starts a shot." |
-| `TEE READY` | Green | A confirmed normal arm that has time, and the tee indicator shows `TEE READY` (the ball gate is open and the tee image is not old). The core also knows the state of the gate (`TeeEvent.gate_known`). | "Hit the ball." |
+| `NO TEE IMAGE` | Violet | A confirmed normal arm that has time, and the core knows that the ball gate is open, but the tee status is "stale". A hit is recorded, but the app does not see the tee. The rules of the tee indicator below tell when this can occur. | "The ball gate is open: a trigger starts a shot." |
+| `TEE READY` | Green | A confirmed normal arm that has time, and the tee indicator shows `TEE READY` (the ball gate is open and the tee status is not "stale"). With watch frames, this is the status of the moment when the gate opened: see the rules of the tee indicator below. The core also knows the state of the gate (`TeeEvent.gate_known`). | "Hit the ball." |
 
 The conditions of `NOT READY`, in this sequence. The third and the fourth condition (a closed fault and a start failure) come before `NOT CALIBRATED`, `TEE NOT WATCHED` and `TEE READY`:
 
@@ -699,7 +699,7 @@ The marks also have the tee indicator (tee watcher, issues #53 and #54). It is t
 | --- | --- | --- |
 | `TEE NOT WATCHED` | Grey | The tee watcher is off, or it cannot operate (for example firmware older than 0.5.0). The tooltip gives the reason. |
 | `NO TEE ZONE` | Grey | No camera has a tee zone. Set the zones in the setup preview. |
-| `NO TEE IMAGE` | Grey | No frame yet, or no frame for a short time (the status of the core is "stale"). In trigger mode, the watch frames start only when the strobe is armed. If the ball gate is open, the tooltip says this: a trigger starts a shot. |
+| `NO TEE IMAGE` | Grey | No frame yet, or no frame for a short time (the status of the core is "stale"). In trigger mode, the watch frames start only when the strobe is armed. If the ball gate is open, the tooltip says this: a trigger starts a shot. The rules below tell when this can occur. |
 | `NO BALL` | Orange | No ball in the tee zone, or the ball is outside the zone. The second line tells where to move the ball, or "Put a ball on the tee". |
 | `ONE BALL ONLY` | Orange | More than one ball near the tee zone. |
 | `KEEP STILL` | Orange | The ball is in the zone, but it moved in the still time. The second line is "Take your hand away from the ball" when a hand (or a different object that moves) is at the ball. |
@@ -715,6 +715,8 @@ Rules of the tee indicator (safety):
 - The tee indicator never shows "safe" or "off". The off state is "TEE NOT WATCHED". A dark tee zone is "TEE TOO DARK", not "no light".
 - While the strobe can be armed and the controller makes watch frames, the tooltip tells if the watch frames have watch flashes. It uses `TeeEvent.lit` (the value of the firmware, from the core). It also does this when the tee watcher of the app is off (`TEE NOT WATCHED`).
 - Only an open ball gate gives "TEE READY". The text is not "READY" alone: the source scan of the app refuses a text that starts with the word of the arm command.
+- With watch frames (trigger mode, or stream mode with watch flashes), `TEE READY` shows the status of the moment when the gate opened (section 7.3, issue #567). The controller makes no watch frames while the gate is open. Thus the app does not see the tee for up to `ball_hold_s` (120 s by default). If the ball leaves the tee without a hit, or if the cameras go dark, the indicator continues to show `TEE READY`. The app sees this only when the gate closes and the watch frames start again.
+- `NO TEE IMAGE` with an open gate can occur in a raw stream (stream mode without watch flashes), because its frames continue while the gate is open. With watch frames, it can occur only if the ok acknowledgement of `ball present` did not come, or if the status was already "stale" when the acknowledgement came.
 - The indicator does not arm and does not stop the strobe. It only shows the state.
 
 The session row gives the counts for critical path stage 3. An attempt is a shot record with the trigger "radar" or "mic" and no false-trigger report, or a missed-shot record. Manual-trigger records and records with a false-trigger report are not attempts.

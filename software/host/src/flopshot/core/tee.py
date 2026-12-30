@@ -1965,11 +1965,13 @@ class TeeManager:
         self.publish()
 
     def _status_kept(self) -> bool:
-        """The gate is open after ``ball present`` ended the watch frames: the status of the
-        opening stays (issue #567). The last watch frames can come to the detector later, after
-        its reset (``_bounds``: they wait for a ``shot`` record). The detector then knows only
-        these frames: its status ("stale", "moving") tells nothing about the tee, and no frame
-        comes to replace it. Not in a raw stream: its frames go on and can close the gate."""
+        """While the gate is open with the ok ack of ``ball present``, no detector result replaces
+        the status of the opening (issue #567). ``ball present`` ended the watch frames, but the
+        last ones can come to the detector after its reset (``_bounds``: they wait for a ``shot``
+        record). The rule also drops the results of frames from before the reset that were still
+        in the detector thread, for example of a ball that left during the wait for the ack. The
+        status operates again when the gate closes. Not in a raw stream: its frames go on and
+        can close the gate."""
         return self._gate_ok and not self.raw_stream
 
     # ================================================================== health check
