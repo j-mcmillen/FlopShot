@@ -17,6 +17,8 @@ from flopshot.core.tee import MIXED_MODES
 from flopshot.core.tee_fw import OLD_FIRMWARE
 from flopshot.core.watch_light import NO_GATE, NO_GATE_OLD, NO_GATE_SETTINGS
 
+pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
+
 ACTION = "End the camera calibration or set a tee zone."
 OLD_ACTION = "End the camera calibration."  # this firmware has no ball gate
 REASONS = [
