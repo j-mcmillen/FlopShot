@@ -11,7 +11,8 @@ the radar speed: it is not a true length. Each good shot gives one distance:
 
 The reference is the launch time of the image analysis. Without it, it is the microphone edge, but
 only if the edge is not more than ``MIC_LIMIT_US`` from the prediction: an edge far from it is
-probably a different sound.
+probably a different sound. The prediction here is the pass time plus the distance that the shot
+used / speed, all from the last estimate of the controller, as the distance itself.
 
 **The value.** A few shots are less accurate than a good start value. Thus the start value counts as
 ``START_WEIGHT_SHOTS`` shots, and the value goes step by step to the median of the last
@@ -98,12 +99,12 @@ def shot_times(record: Mapping[str, Any] | None) -> ShotTimes | Rejected:
         return Rejected("the controller gave no pass time or no club speed")
     if not MIN_MPS <= speed <= MAX_MPS:
         return Rejected(f"the club speed {speed:.1f} m/s is not plausible")
-    mic, predicted = _number(record.get("mic_us")), _number(record.get("impact_pred_us"))
+    mic = _number(record.get("mic_us"))
+    # ``club_pass_us`` and ``club_speed_mps`` are of the last estimate. ``impact_pred_us`` can be of
+    # an earlier one (controller link, section 15.3): the prediction here is the same calculation
+    # as in the controller, with the last estimate and the distance that this shot used.
     used = _number((record.get("settings") or {}).get("impact_offset_mm"))
-    if predicted is None and used is not None:
-        # The first estimate came after the start of the ball flashes: the same calculation as in
-        # the controller, with the distance of this shot.
-        predicted = passed + used * 1000 / speed
+    predicted = None if used is None else passed + used * 1000 / speed
     return ShotTimes(
         int(passed),
         float(speed),

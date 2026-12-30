@@ -43,7 +43,7 @@ def shot(rig: Rig, number: int, mm: float = 90.0, **fields: Any) -> None:
         "flags": {"aborted": False},
         "club_speed_mps": 10.0,
         "club_pass_us": at,
-        "impact_pred_us": at + 5000,
+        "settings": {SETTING: 50},
         "mic_us": at + round(mm * 100),
         **fields,
     }

@@ -26,7 +26,8 @@ def record(**fields: Any) -> dict[str, Any]:
         "flags": {"aborted": False},
         "club_speed_mps": 12.5,
         "club_pass_us": 1_000_000,
-        "impact_pred_us": 1_004_000,
+        "impact_pred_us": 1_009_000,  # of an earlier estimate: not used
+        "settings": {"impact_offset_mm": 50},
         "mic_us": 1_004_800,
         **fields,
     }
@@ -64,8 +65,8 @@ def test_a_record_that_is_not_usable_has_a_reason(fields: dict[str, Any], reason
     assert isinstance(shot_times(None), Rejected)
 
 
-def test_an_estimate_after_the_ball_flashes_gives_the_prediction() -> None:
-    """The controller then has no ``impact_pred_us`` (controller link, section 15.3)."""
+def test_the_prediction_is_of_the_last_estimate() -> None:
+    """``impact_pred_us`` can be of an earlier one, or None (controller link, section 15.3)."""
     late = record(impact_pred_us=None, settings={"impact_offset_mm": 100})
     times = shot_times(late)
     assert isinstance(times, ShotTimes) and times.predicted_us == 1_008_000
