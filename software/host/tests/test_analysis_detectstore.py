@@ -262,7 +262,7 @@ def test_the_threads_of_blas_and_the_kernels_are_in_the_key(
     assert not _is_calculated(filled)
 
     class Library:
-        _name = __file__  # in place of the file of a library
+        _name = detectstore.__file__  # in place of the file of a library
 
         def flopshot_native_avx2(self) -> int:
             return 7
