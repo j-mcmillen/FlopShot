@@ -31,6 +31,7 @@ from test_watch_light import LightRig
 
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
+from flopshot.core.app import CaptureApp
 from flopshot.core.tee import START_LOST_NO_TICK_S, START_LOST_STOP_S, TeeManager
 from flopshot.core.tee_lost import LOST_TEXT
 from flopshot.link.client import LineReceived, LinkDisconnected, LinkReady, RequestTimeout
@@ -538,7 +539,7 @@ def test_the_simulated_controller_stops(tmp_path: Path, tee_sim_setup: SimSetup)
         events.wait(out.TeeEvent, pred=_gate("open"), timeout=15)
         _wait(lambda: app.core is not None and app.core.tee._gate_ok, what="the ok ack")
         time.sleep(0.6)
-        n = len(_sent_without_clock(app))
+        n = len(_sent_now(app))
         s.server.faults.drop_filter = lambda kind, line: '"ev":"start"' in line
         t0 = time.monotonic()
         sim._close_gate()  # the end of ball_hold_s
@@ -561,6 +562,21 @@ def test_the_simulated_controller_stops(tmp_path: Path, tee_sim_setup: SimSetup)
         app.command(cmd.Stop())
         time.sleep(0.5)
         app.end()
+
+
+def _sent_now(app: CaptureApp) -> list[str]:
+    """The sent lines, after the writer of ``link.log`` wrote all the lines that were sent: two
+    reads 0.3 s apart are the same. On a slow computer the file is late, and a count that is
+    taken too early gives the earlier lines to the part that the test examines."""
+    deadline = time.monotonic() + 10.0
+    lines = _sent_without_clock(app)
+    while True:
+        time.sleep(0.3)
+        again = _sent_without_clock(app)
+        if again == lines:
+            return lines
+        assert time.monotonic() < deadline, "link.log does not stop to change"
+        lines = again
 
 
 @pytest.mark.parametrize("case", BOTH_LOST)
@@ -598,7 +614,7 @@ def test_the_simulated_controller_stops_without_the_two_records(
             lose()
             with sim._lock:
                 assert sim._cmd_calframes(["1"]).ok
-        n = len(_sent_without_clock(app))
+        n = len(_sent_now(app))
         [problem] = events.wait(out.TeeWatchProblem, timeout=20)
         assert problem.kind == "start_lost"
         _wait(lambda: not sim.armed, what="the disarm")
