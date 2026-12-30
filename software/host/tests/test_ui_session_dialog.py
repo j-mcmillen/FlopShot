@@ -84,7 +84,7 @@ def test_dialog_refuses_an_empty_name_or_club_list() -> None:
     dialog.name_edit.setText(" ")
     dialog._on_ok()
     assert dialog.result() != QDialog.DialogCode.Accepted
-    assert dialog.error_label.text() == "Type a session name."
+    assert dialog.error_text() == "Type a session name."
     dialog.name_edit.setText("x")
     dialog.clubs_edit.setText(" , ")
     assert dialog.validate() == "Type at least one club in the club list."

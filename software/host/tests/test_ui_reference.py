@@ -987,15 +987,15 @@ def test_the_start_session_window_has_the_mode_and_the_reference_device(tmp_path
     ):
         edit.setText(text)
         dialog._on_ok()
-        assert part in dialog.error_label.text()
+        assert part in dialog.error_text()
         edit.setText("")
     assert dialog.validate() is None
-    # The device and the units stay for the next start. The mode does not.
+    # The device, the units and the mode stay for the next start (issue #593).
     store = QSettings(str(tmp_path / "p.ini"), QSettings.Format.IniFormat)
     dialog.preferences().save(store)
     again = SessionDialog(Preferences.load(store), tmp_path)
     assert again.session_params().reference == params.reference
-    assert again.session_params().mode == "capture"
+    assert again.session_params().mode == "opengolfsim"
     assert dialog.sizeHint().height() <= 698 and dialog.sizeHint().width() <= 1366
 
 
@@ -1063,7 +1063,7 @@ def ogs_sent(rig: UiRig) -> list[bool]:
 
 def test_the_option_opengolfsim_and_the_modes_of_the_sessions(tmp_path: Path) -> None:
     with UiRig(tmp_path) as rig:
-        assert rig.window.new_session_mode == "capture"
+        assert rig.window.new_session_mode is None
         start_opengolfsim(rig.window, AppOptions(sim=True, opengolfsim=True))
         dialog = SessionDialog(Preferences(), None, mode=rig.window.new_session_mode)
         assert dialog.session_params().mode == "opengolfsim"

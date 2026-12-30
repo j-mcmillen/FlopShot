@@ -110,7 +110,8 @@ from flopshot.ui.profile_window import ProfileControl
 from flopshot.ui.radar_plot import RadarPlot
 from flopshot.ui.reference_panel import NOTHING_TYPED_TEXT, ReferencePanel
 from flopshot.ui.reference_settings import ReferenceSettingsDialog
-from flopshot.ui.session_dialog import SessionDialog
+from flopshot.ui.session_dialog import SessionDialog, params_of
+from flopshot.ui.session_end import SAME_TEXT, SAME_TIP, SessionEndBar, counts_sentence
 from flopshot.ui.setup_page import SetupPage
 from flopshot.ui.setup_steps import (
     OutputView,
@@ -298,8 +299,12 @@ class MainWindow(QMainWindow):
         # active profile. It sends nothing without a confirmation, and it never arms.
         self.profiles = ProfileControl(proxy, store, self)
         #: The mode that the start-session window shows first (``--opengolfsim``: OpenGolfSim
-        #: mode; design 10.3).
-        self.new_session_mode = "capture"
+        #: mode; design 10.3). None: the mode of the last session (issue #593).
+        self.new_session_mode: str | None = None
+        #: The name of the session that runs or that ended last.
+        self.session_name = ""
+        #: The app has the values of an earlier start: "New session with the same values".
+        self.has_last_values = store is not None and store.contains("name")
         #: The newest record number of the session (a shot that starts counts), as the core has it.
         self.last_number: int | None = None
         #: The reference data of the records that changed in this run (issue #140).
@@ -398,7 +403,13 @@ class MainWindow(QMainWindow):
         play.setContentsMargins(0, 0, 0, 0)
         play.setSpacing(ROW_SPACING_PX)
         play.addLayout(columns, 1)
-        play.addWidget(self.labels_bar)
+        # After the end of a session, its bar takes the place of the labels bar.
+        self.end_bar = SessionEndBar()
+        self.labels_place = QStackedWidget()
+        self.labels_place.addWidget(self.labels_bar)
+        self.labels_place.addWidget(self.end_bar)
+        self.labels_place.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        play.addWidget(self.labels_place)
         play.addWidget(self.reference_panel)
         play.addLayout(self._build_buttons())
         self.setup_page = SetupPage(self.proxy)
@@ -449,13 +460,16 @@ class MainWindow(QMainWindow):
         session = bar.addMenu("&Session")
         self.start_action = QAction("Start a session...", self)
         self.start_action.triggered.connect(self.start_session_dialog)
+        self.same_action = QAction(SAME_TEXT, self)
+        self.same_action.setToolTip(SAME_TIP)
+        self.same_action.triggered.connect(self.start_same_session)
         self.end_action = QAction("End the session", self)
         self.end_action.triggered.connect(self.end_session_from_menu)
         self.note_action = QAction("Note for the last record (N)", self)
         self.note_action.triggered.connect(self.open_note)
         quit_action = QAction("Quit", self)
         quit_action.triggered.connect(self.close)
-        for action in (self.start_action, self.end_action, self.note_action):
+        for action in (self.start_action, self.same_action, self.end_action, self.note_action):
             session.addAction(action)
         self._build_reference_menu(session)
         session.addSeparator()
@@ -464,6 +478,7 @@ class MainWindow(QMainWindow):
         self.session_menu = QMenu(self)
         self.session_menu.addAction(self.start_action)
         self.session_menu.addAction(self.end_action)
+        self.session_menu.addAction(self.same_action)
         self.session_menu.addMenu(self.mode_menu)
         self.tab_bar.set_menu(self.session_menu)
         tools = bar.addMenu("&Tools")
@@ -580,6 +595,8 @@ class MainWindow(QMainWindow):
         self.top_bar.reconnect.connect(self.reconnect)
         self.top_bar.calibration_clicked.connect(lambda: self.open_calibration())
         self.top_bar.banner.action_requested.connect(self.on_banner_action)
+        self.end_bar.same_requested.connect(self.start_same_session)
+        self.end_bar.start_requested.connect(self.start_session_dialog)
         self.labels_bar.current_changed.connect(self.on_current_selected)
         self.labels_bar.apply_requested.connect(
             lambda: self.on_button(Action.APPLY)  # same as key L
@@ -1024,8 +1041,12 @@ class MainWindow(QMainWindow):
         self.send_with_activity(lambda: cmd.SetMode(mode))
         self._show_mode()  # the check mark follows the core, not the click
 
-    def on_mode_changed(self, _event: Any) -> None:
+    def on_mode_changed(self, event: Any) -> None:
         self._show_mode()
+        if event.mode in MODES and event.mode != self.prefs.mode:
+            # The next start begins with the mode of the last session (issue #593).
+            self.prefs.mode = event.mode
+            self.prefs.save(self.store)
         if not self.capture_mode:
             self.hide_reference_panel()
 
@@ -1163,6 +1184,7 @@ class MainWindow(QMainWindow):
     def update_session_state(self) -> None:
         state = self.proxy.state
         self.start_action.setEnabled(state == "none")
+        self.same_action.setEnabled(state == "none" and self.has_last_values)
         self.end_action.setEnabled(state == "running")
         # The setup preview needs a running session: only the core can block the arm.
         self.preview_action.setEnabled(state == "running")
@@ -1192,9 +1214,29 @@ class MainWindow(QMainWindow):
         self.centralWidget().setFocus()
         self.start_with(params, prefs)
 
+    def start_same_session(self) -> None:
+        """ "New session with the same values" (issue #593): the values of the last start and the
+        mode of the last session, after one question. The path is that of the window."""
+        if self.proxy.state != "none":
+            self.messages.add("info", "", "A session is open. End it first.")
+            return
+        params = params_of(self.prefs, self.data_root)
+        values = [
+            params.player or "no player",
+            f"club {params.club}" if params.club else "no club",
+            f"ball type {params.ball}",
+            MODE_TEXTS[params.mode or "capture"],
+        ]
+        question = f'Start a new session "{params.name}"?\n\nValues: {", ".join(values)}.'
+        # A second look at the state: something can start a session while the question is open.
+        if self.confirm(question) and self.proxy.state == "none":
+            self.start_with(params, self.prefs)
+
     def start_with(self, params: Any, prefs: Preferences) -> bool:
         """Start a session with these values (the start-session window gives them)."""
         self.prefs = prefs
+        if params.mode in MODES:
+            self.prefs.mode = params.mode
         self.prefs.save(self.store)
         players = list(params.players)
         if params.player is not None and params.player not in players:
@@ -1207,6 +1249,9 @@ class MainWindow(QMainWindow):
         if not self.proxy.start_session(params):
             self.messages.add("warning", "", "A session is open. End it first.")
             return False
+        self.has_last_values = True
+        self.session_name = params.name
+        self.labels_place.setCurrentWidget(self.labels_bar)
         self.clear_records()  # before the first event of the new session
         self.session_box.set_name(params.name)
         verb = "starts" if params.continue_folder is None else "continues"
@@ -1401,8 +1446,9 @@ class MainWindow(QMainWindow):
     def on_app_ended(self, event: Any) -> None:
         self.update_session_state()
         level = "info" if event.ok else "error"
-        counts = f" Counts: {event.counts}" if event.counts else ""
-        self.messages.add(level, "app", f"{event.text}{counts}")
+        self.messages.add(level, "app", f"{event.text} {counts_sentence(event.counts)}".strip())
+        self.end_bar.show_end(self.session_name, event.ok, event.counts)
+        self.labels_place.setCurrentWidget(self.end_bar)
         for text in event.errors:
             self.messages.add("error", "app", text)
         self.clear_calibration_warning()
