@@ -4,6 +4,17 @@ This file gives the versions of the controller firmware (`FW_VERSION` in `main/m
 
 Each pull request that changes the behaviour of the firmware adds a line here. A change of `FW_VERSION` or of the protocol version also changes [the compatibility table](../docs/compatibility.md).
 
+## [0.14.0] - not in `main` yet
+
+- Protocol version 10.
+- `club_auto` has a new value 2: the curve of the radar data gives the time of the pass of the club at the radar, and the speed. The firmware calculates the predicted time of the impact from them, again with each new estimate. The club flashes that remain move with it. With 0 and 1 a shot is the same as with 0.13.0 (#546).
+- New setting `impact_offset_mm` (0 to 400, default 50): with `club_auto` 2, the distance from the pass to the impact, in the speed scale of the radar. It changes only while the strobe is disarmed (#546).
+- New setting `mic_early_us` (0 to 50000, default 7000): with `club_auto` 2, a microphone edge that comes more than this time before the predicted impact does not start the ball flashes. The next edge can. It changes only while the strobe is disarmed (#546).
+- The `shot` record has the new optional fields `club_pass_us` and `mic_early_ignored`. With only early edges, `mic_us` is the first of them (#546).
+- With `club_auto` 2, the warning for a short `mic_wait_ms` has a different limit and text: 140 ms plus `impact_offset_mm` / 8 plus `impact_margin_us` (#546).
+- The command `shot` shows the time of the pass and the number of early microphone edges (#546).
+- The CPU clock is 240 MHz (before: 160 MHz), and the compiler optimizes for speed (`-O2`, before: `-Og`) (#546).
+
 ## [0.13.0] - 2026-12-27
 
 - Protocol version 9.
