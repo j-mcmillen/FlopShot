@@ -2798,9 +2798,22 @@ class Core:
         try:
             self._end_capture()
         finally:
+            self._close_live_analysis()
             self.ended = True
             self.rotation.end()
             self._refuse_late_annotations()
+
+    def _close_live_analysis(self) -> None:
+        """The end of the live analysis also after a step that failed: without it, its worker
+        processes run until the app closes (issue #571). ``_finish_live_analysis`` usually
+        closed it before: a second close changes nothing. It does not wait, and it never raises:
+        the error of the step that failed goes on."""
+        if self.analysis is None:
+            return
+        try:
+            self.analysis.close(0.0)
+        except Exception:
+            log.exception("core: the live analysis did not close")
 
     def _refuse_late_annotations(self) -> None:
         """After the end (any thread): the changes of the image labels in the inbox fail at once

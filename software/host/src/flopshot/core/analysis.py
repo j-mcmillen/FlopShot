@@ -65,13 +65,16 @@ the camera threads for the lock of the interpreter. The analysis thread starts t
 their answer, and ends them at the session end.
 
 - When the workers do not start, stop or give no answer in the time limit, the analysis thread
-  does the calculation of that shot itself, in the process of the app: no result is lost, and the
-  result is the same. A log line tells each such case, one message in a session tells the user.
+  does the calculation of that shot itself, in the process of the app: no result is lost. The
+  result is the same, but its last bits can be different on some computers: a worker has one BLAS
+  thread, the process of the app has more (``flopshot.blasthreads``). It does the same after an
+  error of the app in the exchange with the workers. A log line tells each such case, one message
+  in a session tells the user.
   Then new workers start for the next shot, at most ``WORKER_RESTARTS`` times in a session.
 - An error in the analysis itself gives the ``"failed"`` result, with the same text on the two
   paths. It is not a lost worker.
 - The session end does not wait for a job that is above the time limit: ``close`` stops the
-  workers, and that record gets no file.
+  workers, and that record gets no file (``LiveFailed``, and one information line in the log).
 - The calculation stays in the process of the app with ``worker_processes=False``, with the
   environment variable ``FLOPSHOT_LIVE_WORKERS=0`` (for a search of a fault, and for the tests),
   and when a test gives its own detector, analysis or warm-up.
@@ -761,10 +764,13 @@ class LiveAnalysis:
         if not self._renew or self._closed:
             return
         self._renew = False
-        self._workers = self._make_workers()
-        self._start_workers()
-        if self._workers is not None and self.warm_up_thread is not None:
-            threading.Thread(target=self._warm, name="core-spin-warm-up", daemon=True).start()
+        try:
+            self._workers = self._make_workers()
+            self._start_workers()
+            if self._workers is not None and self.warm_up_thread is not None:
+                threading.Thread(target=self._warm, name="core-spin-warm-up", daemon=True).start()
+        except Exception:  # never stop the thread: without a pair, the app calculates
+            log.exception("live analysis: the start of new worker processes failed")
 
     def _calculate(self, inp: Any) -> Any:
         """``analyse_record`` in the workers, or in this process (module text)."""
@@ -774,7 +780,9 @@ class LiveAnalysis:
                 answer = workers.analyse(inp, self.worker_run)
             except WorkerLost as exc:
                 if self._abandoned:
-                    raise _SessionEnded("the session ended before the calculation") from exc
+                    raise _SessionEnded(
+                        "the session ended before the end of the calculation"
+                    ) from exc
                 self._lost_workers(str(exc))
             else:
                 self.workers_cpu_s += answer.cpu_s
@@ -807,6 +815,9 @@ class LiveAnalysis:
             assert isinstance(item, _Job)
             try:
                 self._one(item)
+            except _SessionEnded as exc:  # a usual session end at its time limit: no fault
+                log.info("live analysis: record %s: %s", item.number, exc)
+                self._put(LiveFailed(item.number, str(exc)))
             except Exception as exc:  # never stop the thread
                 log.exception("live analysis: record %s", item.number)
                 self._put(LiveFailed(item.number, f"{type(exc).__name__}: {exc}"))

@@ -23,11 +23,16 @@ Rules:
   This module imports only the standard library: a new process ignores Ctrl+C before it loads
   numpy and OpenCV. It never imports Qt.
 - Each process uses one thread for BLAS and one for OpenCV: the two processes are the threads.
+  The process of the app has more BLAS threads, thus the last bits of a result can be different
+  there on some computers (``flopshot.blasthreads``).
 - A worker ignores Ctrl+C (the console gives it to each process of the console). The app gets
   it and ends the session.
 - **No worker stays alone.** The pair ends when the app closes its pipe (``stop``) and when the
   app calls ``kill``. A thread in each worker waits for the end of the app process: when the app
   stops suddenly, the worker ends at once, also in a calculation.
+- **An answer belongs to its request.** Each request has a number, and its answer has the same
+  number. After each error on the side of the app (also between the send and the receive, for
+  example no memory) the pair is at its end: thus no answer stays in the pipe for the next shot.
 - An error in the analysis is not a lost worker: ``analyse`` raises ``AnalysisFailed`` with the
   name and the text of the error. The worker continues.
 - The log lines of the workers come with the answer, and the app gives them to its own log.
@@ -85,11 +90,16 @@ class AnalysisFailed(Exception):
         self.trace = trace
 
 
+class _WarmUpFailed(RuntimeError):
+    """The warm-up of the spin step stopped with an error in the main worker."""
+
+
 @dataclass(slots=True)
 class Answer:
     """The answer of the main worker for one shot. ``cpu_s``: the processor time of the two
-    workers. ``extra``: the second value of ``Run``."""
+    workers. ``extra``: the second value of ``Run``. ``number``: the number of the request."""
 
+    number: int = 0
     result: Any = None
     error: tuple[str, str, str] | None = None
     cpu_s: float = 0.0
@@ -296,10 +306,10 @@ def main_process(app: Connection, warm: Connection, helper: Connection, level: i
         app.send(_READY)
         while True:
             try:
-                inp, run = app.recv()
+                number, inp, run = app.recv()
             except (EOFError, OSError):
                 os._exit(0)
-            answer = Answer()
+            answer = Answer(number)
 
             def calculate(inp: Any = inp) -> Any:
                 return pipeline.analyse_record(inp, detector)
@@ -388,6 +398,8 @@ class AnalysisWorkers:
         self._start_time = 0.0
         self._ready = False
         self._killed = False
+        self._number = 0  # of the last request
+        self._warm_lock = threading.Lock()  # one user of the pipe ``_warm`` at a time
 
     @property
     def pids(self) -> list[int]:
@@ -438,24 +450,45 @@ class AnalysisWorkers:
     def analyse(self, inp: Any, run: Run | None = None) -> Answer:
         """The analysis of one shot (``flopshot.analysis.types.AnalysisInput``) in the workers.
         Raises ``AnalysisFailed`` for an error of the analysis. Raises ``WorkerLost`` when the
-        pair gives no answer: it is then at its end."""
-        if not self._ready:
-            left = self._start_time + self.start_limit_s - time.monotonic()
-            self._exchange(None, max(0.1, left), "did not start")
-            self._ready = True
-        answer = self._exchange((inp, run), self.work_limit_s, "gave no answer")
-        assert isinstance(answer, Answer)
-        for record in answer.logs:
-            logger = logging.getLogger(record.name)
-            if logger.isEnabledFor(record.levelno):
-                logger.handle(record)
+        pair gives no answer, and for each error on this side (for example an input that cannot
+        be pickled, or no memory): the pair is then at its end."""
+        try:
+            answer = self._answer(inp, run)
+        except WorkerLost:
+            raise
+        except Exception as exc:
+            # An answer can be on its way: this pair must not get one more request.
+            self.kill()
+            log.warning("live analysis: an error in the app with a worker process", exc_info=True)
+            raise WorkerLost(f"an error in the app: {type(exc).__name__}: {exc}") from exc
         if answer.error is not None:
             raise AnalysisFailed(*answer.error)
         return answer
 
+    def _answer(self, inp: Any, run: Run | None) -> Answer:
+        if not self._ready:
+            left = self._start_time + self.start_limit_s - time.monotonic()
+            message = self._exchange(None, max(0.1, left), "did not start")
+            if message != _READY:
+                self.kill()
+                raise WorkerLost("its first message is not correct")
+            self._ready = True
+        self._number += 1
+        request = (self._number, inp, run)
+        answer = self._exchange(request, self.work_limit_s, "gave no answer")
+        if not isinstance(answer, Answer) or answer.number != self._number:
+            self.kill()
+            raise WorkerLost("its answer does not belong to the request")
+        for record in answer.logs:
+            logger = logging.getLogger(record.name)
+            if logger.isEnabledFor(record.levelno):
+                logger.handle(record)
+        return answer
+
     def _exchange(self, request: object, limit_s: float, what: str) -> object:
         """Send ``request`` (None: nothing) and wait for one message. The timer kills the
-        workers at the limit: that also ends a ``send`` or a ``recv`` that waits."""
+        workers at the limit: that also ends a ``send`` or a ``recv`` that waits. An error that
+        is not ``WorkerLost``: ``analyse`` stops the pair."""
         app = self._app
         if self._killed or app is None:
             raise WorkerLost("it was stopped")
@@ -467,10 +500,10 @@ class AnalysisWorkers:
 
         timer = threading.Timer(limit_s, too_late)
         timer.daemon = True
-        timer.start()
         message: object = None
         reason = "it stopped"
         try:
+            timer.start()
             if request is not None:
                 app.send(request)
             # The end of a process is also examined: on Windows a pipe can stay open after it.
@@ -482,9 +515,10 @@ class AnalysisWorkers:
                     if not isinstance(message, _Stopped):  # the pair is not complete
                         message = None
         except (EOFError, OSError) as exc:
-            log.info(
-                "a worker process of the live analysis closed its pipe: %s", type(exc).__name__
-            )
+            if not self._killed:  # else the app stopped it: no news
+                log.info(
+                    "a worker process of the live analysis closed its pipe: %s", type(exc).__name__
+                )
         finally:
             timer.cancel()
         if message is not None and not isinstance(message, _Stopped):
@@ -500,19 +534,35 @@ class AnalysisWorkers:
 
     def warm_up(self) -> float:
         """Make the data of the spin step in the main worker (``spin.warm_up``), and wait for
-        it. Returns its seconds there. Raises ``WorkerLost`` if the pair ends before."""
+        it. Returns its seconds there. Raises ``WorkerLost`` if the pair ends before.
+
+        Another error (for example no memory) closes the pipe of the warm-up: an answer that
+        was not read must not be the answer of a later call. The pair continues with the shots:
+        they have a pipe of their own."""
         self._started.wait()
+        with self._warm_lock:
+            try:
+                return self._warm_answer()
+            except (WorkerLost, _WarmUpFailed):
+                raise
+            except Exception:
+                pipe, self._warm = self._warm, None
+                if pipe is not None:
+                    pipe.close()
+                raise
+
+    def _warm_answer(self) -> float:
         pipe = self._warm
         with self._lock:
             waits = [p.sentinel for p in self._processes]
         if pipe is None or not waits:
-            raise WorkerLost("it did not start")
+            raise WorkerLost("it did not start, or its warm-up failed before")
         try:
             pipe.send(_WARM_UP)
             if pipe in wait([pipe, *waits]):
                 answer = pipe.recv()
                 if isinstance(answer, _Stopped):
-                    raise RuntimeError(f"the warm-up stopped with an error:\n{answer.text}")
+                    raise _WarmUpFailed(f"the warm-up stopped with an error:\n{answer.text}")
                 return float(answer)
         except (EOFError, OSError):
             pass

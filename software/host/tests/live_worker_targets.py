@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import logging
 import os
+import signal
 import socket
 import sys
 import threading
@@ -27,6 +28,7 @@ def tell_the_process(calculate: Calculate) -> tuple[Any, dict[str, Any]]:
 
     from flopshot.analysis import orientation, pattern
 
+    fields, grid = pattern.mark_field.cache_info(), orientation.so3_grid.cache_info()
     result = calculate()
     logging.getLogger("flopshot.analysis.of_the_test").warning("a line of the worker")
     qt = [m for m in sys.modules if m.split(".")[0] in ("PySide6", "shiboken6", "pyqtgraph")]
@@ -35,6 +37,9 @@ def tell_the_process(calculate: Calculate) -> tuple[Any, dict[str, Any]]:
         "qt": qt,
         "blas": [p["num_threads"] for p in threadpool_info() if p["user_api"] == "blas"],
         "opencv": cv2.getNumThreads(),
+        "ignores_ctrl_c": signal.getsignal(signal.SIGINT) == signal.SIG_IGN,
+        "fields_before": fields.currsize,
+        "grid_before": grid.currsize,
         "fields": pattern.mark_field.cache_info().currsize,
         "grid": orientation.so3_grid.cache_info().currsize,
         "warm_threads": sum(t.name == "spin-warm-up" for t in threading.enumerate()),
@@ -64,7 +69,70 @@ def fail_in_a_frame(calculate: Calculate) -> tuple[Any, Any]:
     return calculate(), None
 
 
+def _no_memory() -> None:
+    raise MemoryError("no memory in the test")
+
+
+class CannotBeRead:
+    """Its pickle is good, but the process that reads it gets a ``MemoryError``."""
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        return _no_memory, ()
+
+
+class CannotBeSent:
+    """As ``Run``, but the process that sends it gets a ``MemoryError``."""
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        raise MemoryError("no memory in the test")
+
+    def __call__(self, calculate: Calculate) -> tuple[Any, Any]:
+        return calculate(), None
+
+
+def answer_cannot_be_read(calculate: Calculate) -> tuple[Any, Any]:
+    return calculate(), CannotBeRead()
+
+
 # ---------------------------------------------------------------- the functions of a process
+
+
+class _WrongNumber:
+    """The pipe of the main worker: each request gets the number of the request before it."""
+
+    def __init__(self, pipe: Any) -> None:
+        self._pipe = pipe
+        self.send = pipe.send
+
+    def recv(self) -> tuple[Any, ...]:
+        number, *rest = self._pipe.recv()
+        return number - 1, *rest
+
+
+def main_with_a_wrong_number(app: Any, *args: Any) -> None:
+    liveworker.main_process(_WrongNumber(app), *args)  # type: ignore[arg-type]
+
+
+def helper_that_tells(main: Any, level: int) -> None:
+    """``helper_process`` whose detector gives what the process is, and writes a log line."""
+    import cv2
+
+    from flopshot.analysis.detect import ClassicDetector
+
+    cv2.setNumThreads(3)  # so that the limit is seen also on a computer with one core
+
+    def detect(self: Any, image: Any, context: Any) -> dict[str, Any]:
+        from threadpoolctl import threadpool_info
+
+        logging.getLogger("flopshot.analysis.of_the_test").warning("a line of the helper")
+        return {
+            "blas": [p["num_threads"] for p in threadpool_info() if p["user_api"] == "blas"],
+            "opencv": cv2.getNumThreads(),
+            "ignores_ctrl_c": signal.getsignal(signal.SIGINT) == signal.SIG_IGN,
+        }
+
+    ClassicDetector.detect = detect  # type: ignore[method-assign, assignment]
+    liveworker.helper_process(main, level)
 
 
 def ends_at_once(*_args: object) -> None:

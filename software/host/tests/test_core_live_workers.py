@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import multiprocessing
 import os
 import shutil
 import signal
@@ -26,6 +27,7 @@ from typing import Any
 import live_worker_targets as targets
 import numpy as np
 import pytest
+from core_rig import Rig
 
 from flopshot.core import analysis as live
 from flopshot.core import liveworker
@@ -167,10 +169,14 @@ def test_the_workers_give_the_file_of_the_app_process(
         assert answer.extra["pid"] == pids[0] != os.getpid()
         assert answer.extra["qt"] == []
         assert set(answer.extra["blas"]) <= {1} and answer.extra["opencv"] == 1
+        assert answer.extra["ignores_ctrl_c"]
         assert answer.cpu_s > 0
     # The data of the spin step is only in the worker, and only for a marked ball.
     assert (rig.answers[0].extra["grid"] == 1) == marked
     assert (rig.answers[0].extra["fields"] > 0) == marked
+    # The warm-up made it, not the first shot.
+    assert (rig.answers[0].extra["grid_before"] == 1) == marked
+    assert (rig.answers[0].extra["fields_before"] > 0) == marked
     # The log lines of the worker are in the log of the app.
     assert caplog.text.count("a line of the worker") == count
     # The session end ended the two processes.
@@ -240,6 +246,7 @@ def test_a_lost_worker_loses_no_result(session: Path, caplog: pytest.LogCaptureF
         ((targets.stops_with_an_error, helper_process), "ImportError: no such module"),
         ((targets.never_ready, helper_process), "it did not start in 1 s"),
         ((main_process, targets.helper_ends_at_the_first_frame), "it stopped"),
+        ((targets.main_with_a_wrong_number, helper_process), "does not belong to the request"),
     ],
 )
 def test_a_worker_that_does_not_start_loses_no_result(
@@ -260,6 +267,109 @@ def test_a_worker_that_does_not_start_loses_no_result(
     (message,) = rig.messages()
     assert reason in message.text
     assert _ended(made[0]._processes)
+
+
+def test_an_error_in_the_app_gives_no_shot_the_result_of_another(
+    session: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An error on the side of the app, before, during and after the send of a shot: that shot
+    and the next one have their own results."""
+    monkeypatch.setattr(live, "WORKER_RESTARTS", 100)
+    with _live(session, workers=False) as rig:
+        here = [rig.shot(1), rig.shot(2)]
+        rig.clear()
+    assert here[0]["shot"] != here[1]["shot"]
+    real_wait = liveworker.wait
+    faults: list[str] = []
+
+    def no_memory(*args: Any, **kwargs: Any) -> Any:
+        if threading.current_thread().name == "core-live-analysis" and not faults:
+            faults.append("wait")
+            raise MemoryError("no memory in the test")
+        return real_wait(*args, **kwargs)
+
+    class NoThread(threading.Timer):
+        def start(self) -> None:
+            faults.append("timer")
+            raise RuntimeError("can't start new thread")
+
+    with _live(session) as rig:
+        assert _same(rig.shot(2), here[1])  # the workers are ready
+        cases: list[tuple[str, Any]] = [
+            ("timer", None),
+            ("send", targets.CannotBeSent()),
+            ("send", lambda calculate: (calculate(), None)),  # cannot be pickled
+            ("wait", None),
+            ("receive", targets.answer_cannot_be_read),
+        ]
+        for lost, (step, run) in enumerate(cases, 1):
+            pair = rig.analysis._workers
+            assert pair is not None
+            faults.clear()
+            with monkeypatch.context() as patch:
+                if step == "timer":
+                    patch.setattr(threading, "Timer", NoThread)
+                elif step == "wait":
+                    patch.setattr(liveworker, "wait", no_memory)
+                assert _same(rig.shot(1, run), here[0]), step
+            assert faults == ([step] if step in ("timer", "wait") else [])
+            assert rig.analysis.workers_lost == lost and _ended(pair._processes), step
+            answers = len(rig.answers)
+            assert _same(rig.shot(2), here[1]), step
+            assert len(rig.answers) == answers + 1  # from the new pair
+            rig.clear()
+        assert len(rig.messages()) == 1
+
+
+def test_an_error_in_the_app_during_the_warm_up_does_not_change_the_shots(
+    session: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_memory(*_args: object) -> None:
+        raise MemoryError("no memory in the test")
+
+    with _live(session) as rig:
+        assert rig.shot(1)["result"] == "ok"
+        workers = rig.analysis._workers
+        assert workers is not None
+        with monkeypatch.context() as patch:
+            patch.setattr(liveworker, "wait", no_memory)
+            with pytest.raises(MemoryError):
+                workers.warm_up()
+        # The answer that nobody read is not the answer of a second call.
+        with pytest.raises(WorkerLost):
+            workers.warm_up()
+        assert rig.shot(2)["result"] == "ok"
+        assert rig.analysis.workers_lost == 0 and len(rig.answers) == 2
+
+
+def test_the_workers_that_replace_lost_ones_make_the_warm_up_again(
+    sources: dict[str, Path], tmp_path: Path
+) -> None:
+    folder = tmp_path / "session"
+    shutil.copytree(sources["spin-placed"], folder)
+
+    class Told(AnalysisWorkers):
+        def __init__(self) -> None:
+            super().__init__()
+            self.warm = threading.Event()
+            made.append(self)
+
+        def warm_up(self) -> float:
+            seconds = super().warm_up()
+            self.warm.set()
+            return seconds
+
+    made: list[Told] = []
+    with _live(folder, make_workers=Told) as rig:
+        rig.analysis.start()
+        assert rig.analysis.ball_type("marked")
+        assert made[0].warm.wait(LIMIT_S)
+        rig.shot(1, targets.crash)
+        assert rig.analysis.workers_lost == 1 and len(made) == 2
+        assert made[1].warm.wait(LIMIT_S)
+        rig.shot(2, targets.tell_the_process)
+    (answer,) = rig.answers
+    assert answer.extra["grid_before"] == 1 and answer.extra["fields_before"] > 0
 
 
 class _NoStart:
@@ -287,7 +397,10 @@ def test_the_number_of_new_workers_has_a_limit(session: Path) -> None:
     assert len(rig.messages()) == 1
 
 
-def test_the_end_of_the_session_stops_a_worker_that_does_not_go_on(session: Path) -> None:
+def test_the_end_of_the_session_stops_a_worker_that_does_not_go_on(
+    session: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, "flopshot.core")
     rig = Live(session)
     rig.analysis.worker_run = targets.hang
     record = _records(session)[0]
@@ -305,8 +418,60 @@ def test_the_end_of_the_session_stops_a_worker_that_does_not_go_on(session: Path
     assert _ended(workers._processes)
     # No file, no calculation in the app, no message of lost workers: the session is at its end.
     assert list(session.rglob("analysis*.json")) == []
-    assert [i.number for i in rig.items if isinstance(i, LiveFailed)] == [1]
+    text = "the session ended before the end of the calculation"
+    assert [i for i in rig.items if isinstance(i, LiveFailed)] == [LiveFailed(1, text)]
     assert rig.messages() == [] and rig.analysis.workers_lost == 0
+    # A usual session end: one information line, no error and no traceback.
+    (line,) = [r for r in caplog.records if r.name.startswith("flopshot.core")]
+    assert line.levelno == logging.INFO and line.exc_info is None
+    assert line.getMessage() == f"live analysis: record 1: {text}"
+
+
+@pytest.mark.parametrize("in_work", [False, True])
+@pytest.mark.parametrize("step", ["_end_camera_sync", "_finish_live_analysis"])
+def test_no_worker_stays_after_a_session_end_with_an_error(
+    session: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str, in_work: bool
+) -> None:
+    """A step of the session end fails, with and without a calculation that does not end."""
+
+    def bad(*_args: object) -> None:
+        raise ValueError("a step failed (test)")
+
+    core = Rig(tmp_path / "core").core
+    rig = Live(session)
+    core.analysis = rig.analysis
+    rig.shot(1)  # the workers run
+    workers = rig.analysis._workers
+    assert workers is not None
+    if in_work:
+        rig.analysis.worker_run = targets.hang
+        assert rig.analysis.submit(2, _records(session)[1])[0]
+    monkeypatch.setattr(core, step, bad)
+    with pytest.raises(ValueError, match="a step failed"):
+        core.end_session()
+    assert core.ended
+    assert _ended(workers._processes)
+    rig.analysis._thread.join(LIMIT_S)
+    assert not rig.analysis._thread.is_alive()
+    assert rig.analysis.close(0.0) == 0  # one more close does no harm
+
+
+def test_an_error_of_the_close_does_not_hide_the_error_of_the_session_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    class Bad:
+        def close(self, timeout: float) -> int:
+            raise RuntimeError("no close (test)")
+
+    def bad() -> None:
+        raise ValueError("a step failed (test)")
+
+    core = Rig(tmp_path).core
+    core.analysis = Bad()  # type: ignore[assignment]
+    monkeypatch.setattr(core, "_end_camera_sync", bad)
+    with pytest.raises(ValueError, match="a step failed"):
+        core.end_session()
+    assert core.ended and "no close (test)" in caplog.text
 
 
 # ---------------------------------------------------------------- the switch
@@ -387,6 +552,50 @@ def test_the_error_of_the_first_frame_is_raised_also_from_the_helper() -> None:
     )
     with pytest.raises((ValueError, AnalysisFailed), match="^frame 3$"):
         shared.detect_all(_work(6))
+
+
+def test_the_helper_has_one_thread_and_gives_its_log_lines() -> None:
+    """The process of the helper alone: one frame, one answer."""
+    context = multiprocessing.get_context("spawn")
+    pipe, main = context.Pipe()
+    helper = context.Process(
+        target=targets.helper_that_tells, args=(main, logging.WARNING), daemon=True
+    )
+    helper.start()
+    main.close()
+    try:
+        pipe.send(_work(1)[0])
+        assert pipe.poll(LIMIT_S)
+        answer = pipe.recv()
+        assert isinstance(answer, liveworker._Detected) and answer.error is None
+        assert answer.result["opencv"] == 1 and set(answer.result["blas"]) <= {1}
+        assert answer.result["ignores_ctrl_c"]
+        assert [r.getMessage() for r in answer.logs] == ["a line of the helper"]
+        pipe.close()
+        helper.join(LIMIT_S)
+        assert helper.exitcode == 0  # the closed pipe ends it
+    finally:
+        helper.kill()
+        helper.join(LIMIT_S)
+
+
+def test_the_main_worker_keeps_the_log_lines_of_the_helper() -> None:
+    record = logging.makeLogRecord({"msg": "a line of the helper"})
+
+    def answer(pipe: Any) -> None:
+        with contextlib.suppress(EOFError, OSError):
+            while True:
+                pipe.recv()
+                pipe.send(liveworker._Detected(logs=[record]))
+
+    main, helper = Pipe()
+    threading.Thread(target=answer, args=(helper,), daemon=True).start()
+    logs = liveworker._LogList()
+    detector = targets.SimpleDetector(0.05)
+    SharedDetector(detector, main, logs).detect_all(_work(4))
+    count = 4 - len(detector.seen)
+    assert count > 0
+    assert [r.getMessage() for r in logs.take()] == ["a line of the helper"] * count
 
 
 def test_a_helper_that_ends_is_no_error_of_the_analysis() -> None:
