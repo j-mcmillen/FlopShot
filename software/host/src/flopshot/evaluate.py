@@ -555,7 +555,10 @@ def _run(
                 except OSError as exc:  # Windows: also when the new process ended already
                     starts.lost(f"{type(exc).__name__}: {exc}")
                     ctrl_c.check()
-            ready = wait([w.pipe for w in workers], timeout=_WAIT_S)
+            try:
+                ready = wait([w.pipe for w in workers], timeout=_WAIT_S)
+            except InterruptedError:  # Windows: Ctrl+C ends the wait of the main thread
+                continue
             for w in list(workers):
                 message = None
                 if w.pipe in ready:
@@ -566,6 +569,7 @@ def _run(
                     continue
                 task, w.task = w.task, None
                 if message is None:  # the worker ended
+                    ctrl_c.check()  # Windows: or Ctrl+C ended the ``recv``
                     workers.remove(w)
                     w.end(kill=False)
                     code = w.process.exitcode
