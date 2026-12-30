@@ -28,6 +28,8 @@ os.environ["FLOPSHOT_SYNTH_WORKERS"] = "1"
 # The live analysis calculates in the process of the test: a pair of worker processes needs
 # approximately 1 s to start. ``test_core_live_workers.py`` switches them on for its tests.
 os.environ["FLOPSHOT_LIVE_WORKERS"] = "0"
+# No test reads or writes the stored detections of the user (``flopshot.analysis.detectstore``).
+os.environ["FLOPSHOT_DETECTIONS"] = "off"
 
 
 def _simulate_sleep(patch: pytest.MonkeyPatch, systems: list[SimulatedSleepSystem]) -> None:

@@ -2646,6 +2646,7 @@ The analysis uses the default lens of each camera, and the radius method of one 
         pipeline.py        the sequence of the steps: analyse_record, record_input
         result.py          AnalysisResult to the JSON object of analysis.json (section 8.9)
         cli.py             the command flopshot-analyse (section 12.4)
+        detectstore.py     StoredDetector: a detector that keeps the detections on the disk, only for evaluations (issue #582)
 
 The live analysis of the app (section 12.3) is not in this package: it is `flopshot.core.analysis` (`LiveAnalysis`).
 

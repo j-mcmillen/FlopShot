@@ -43,8 +43,8 @@ store to measure times. A warning of NumPy during the calculation does not come 
 ``analysis/pipeline.py`` runs the frames in threads only for the type ``ClassicDetector``. With a
 ``StoredDetector`` they run one after the other: an evaluation has more than one process.
 
-**The files.** ``<folder>/<state of the code>/<2 characters>/<key>.bin``: a line with the format, the
-key and a checksum, then compressed JSON. The reader makes only the plain data types of the
+**The files.** ``<folder>/<state of the code>/<2 characters>/<key>.bin``: a line with the format,
+the key and a checksum, then compressed JSON. The reader makes only the plain data types of the
 detector: a file cannot run code (no pickle). A file that is damaged is a miss and is written again.
 A write is a temporary file and then a rename, thus more than one process can use the folder. If the
 folder cannot be written, the detector calculates without the store and writes one line to the log.
@@ -122,8 +122,8 @@ START = "flopshot.analysis.detect"
 #: Functions of the modules of the detector that the detector does not run: the search does not
 #: follow the imports inside them. ``_first_settings`` makes the default of
 #: ``AnalysisInput.settings``. A detector gets no ``AnalysisInput``, and with this import each
-#: change of a threshold of the later steps would make the store empty. ``test_analysis_detectstore``
-#: makes sure that the detector does not run it.
+#: change of a threshold of the later steps would make the store empty. A test makes sure that the
+#: detector does not run it.
 NOT_RUN = frozenset({("flopshot.analysis.types", "_first_settings")})
 #: Module values that are not a part of the calculation, or that ``_kernels`` puts in the key.
 NOT_IN_KEY = frozenset(
@@ -399,8 +399,8 @@ class _Feed:
             self.member(cell.cell_contents, "")
 
     def member(self, v: Any, owner: str) -> None:
-        """A value of a module or of a class. ``owner``: the name of the module that defines it. The
-        contents of a class or a function are in the key one time, at the place of its definition."""
+        """A value of a module or of a class. ``owner``: the name of the module that defines it.
+        The contents of a class or a function are in the key one time: at its definition."""
         t = type(v)
         module = getattr(v, "__module__", None)
         if t is types.FunctionType:
@@ -492,6 +492,7 @@ _CLASS_NAMES = frozenset(
         *("__annotations_cache__", "__static_attributes__", "__firstlineno__", "_abc_impl"),
         *("__abstractmethods__", "__parameters__", "__protocol_attrs__", "__dict__"),
         *("__non_callable_proto_members__", "__weakref__", "__repr__"),
+        "__slotnames__",  # ``pickle`` adds it
     }
 )
 
@@ -1039,9 +1040,7 @@ def clear(folder: Path) -> Usage:
     with contextlib.suppress(OSError):
         folder.rmdir()  # only if it is empty
     after = usage(folder)
-    return Usage(
-        before.states - after.states, before.files - after.files, before.size - after.size
-    )
+    return Usage(before.states - after.states, before.files - after.files, before.size - after.size)
 
 
 def main(argv: list[str] | None = None) -> int:
