@@ -7,7 +7,9 @@ shot data.
 
 A trigger that the closed ball gate blocked also gets a row (issue #588), with its time and "no
 record: <reason>". It is not a record: it has no number, and a click on it selects nothing. When the
-user pushes M for it, the missed-shot record replaces the row: one hit has one row.
+user pushes M for it, the missed-shot record replaces the row: one hit has one row. ``row_of_press``
+has the rule for which row, and ``BlockedRow.joined`` the rule for two events of one hit. The window
+tells each open ball gate (``set_gate``): a push after it is for a different hit.
 
 The table never takes the focus of the keyboard: the letter keys and Esc stay with the main window.
 """
@@ -38,6 +40,7 @@ from flopshot.ui.history import (
     BlockedRow,
     RecordSummary,
     failed_check_text,
+    row_of_press,
     send_detail,
 )
 from flopshot.ui.shot_entry import EARLIER_TEXT, LIVE_OFF_TEXT, ShotDataEntry
@@ -170,6 +173,7 @@ class HistoryTable(QTableWidget):
         super().__init__(0, len(COLUMNS), parent)
         self.summaries: list[RecordSummary] = []  # newest first
         self.blocked: list[BlockedRow] = []  # newest first
+        self._gate_open_s: float | None = None  # since when the ball gate is open, or None
         #: What each row of the table shows.
         self.lines: list[RecordSummary | BlockedRow] = []
         self.entries: dict[int, ShotDataEntry] = {}
@@ -199,27 +203,39 @@ class HistoryTable(QTableWidget):
 
     # ---- the records (the main window calls these)
 
+    def set_gate(self, is_open: bool, at_s: float) -> None:
+        """The ball gate at this UTC time (s)."""
+        if is_open and self._gate_open_s is None:
+            self._gate_open_s = at_s
+            self.blocked = [
+                replace(row, opened_s=at_s) if row.opened_s is None else row for row in self.blocked
+            ]
+        elif not is_open:
+            self._gate_open_s = None
+
     def add_blocked(self, row: BlockedRow) -> bool:
         """A blocked trigger. False: the missed-shot record of this hit is here already (the event
         came after the press of key M), thus there is no row."""
         presses = (s.utc_s for s in self.summaries if s.kind == "missed" and s.utc_s is not None)
         if any(row.since_s - PRESS_SLACK_S <= press <= row.end_s for press in presses):
             return False
-        if self.blocked and self.blocked[0].joins(row):
-            row = replace(self.blocked.pop(0), end_s=row.end_s)  # its first reason stays
-        self.blocked.insert(0, row)
+        joined = self.blocked[0].joined(row) if self.blocked else None
+        if joined is not None:
+            row = joined
+            del self.blocked[0]
+        # The last count before the gate opened can come after the event of the open gate.
+        self.blocked.insert(0, replace(row, opened_s=self._gate_open_s))
         del self.blocked[BLOCKED_ROWS:]
         self._rebuild()
         self.scrollToTop()
         return True
 
     def _replace_blocked(self, summary: RecordSummary) -> None:
-        """The missed-shot record of a blocked trigger takes the place of its row: of the newest one
-        that the press is for."""
+        """The missed-shot record of a blocked trigger takes the place of its row."""
         press = summary.utc_s
         if summary.kind != "missed" or press is None:
             return
-        row = next((r for r in self.blocked if r.holds(press)), None)
+        row = row_of_press(self.blocked, press)
         if row is not None:
             self.blocked.remove(row)
 
@@ -278,6 +294,7 @@ class HistoryTable(QTableWidget):
     def clear_records(self) -> None:
         self.summaries = []
         self.blocked = []
+        self._gate_open_s = None
         self.entries = {}
         self.shown_number = None
         self._rebuild()

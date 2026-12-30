@@ -43,6 +43,9 @@ up to 1 s after the trigger, or later on a slow link.
 - The result of the last shot (row 4) keeps its ``RESULT_S``: a player who moves after a good shot
   must not make its result go away. ``BLOCKED_S`` is longer, thus the blocked trigger shows after
   it.
+- The button "M  Record it as a missed shot" shows for ``RADAR_DATA_S`` after the time of the event.
+  Then the second line tells that key M does not get the radar data of this hit any more. The time
+  counts from the event, also when the result of the shot before showed first.
 - The steps that come first stay first (``_before_blocked``): a doubt about the arm state, a closed
   fault, a start failure, the fixture, a bench arm and a problem of the tee watcher.
 - ``BLOCK_REASONS`` has the words and the next action for each reason. ``shows_blocked`` tells which
@@ -138,6 +141,10 @@ SHOT_WAIT_S = 30.0
 #: A blocked trigger shows for this time: long enough to read it from the mat and to go to the
 #: computer.
 BLOCKED_S = 15.0
+#: Key M gets the radar data of a blocked trigger only for this time after ``TriggerBlocked.t_ns``.
+#: The dump of the controller has the last 10 s before the push. The trigger can be 1 s older than
+#: the event, and 1 s is for the way of the command.
+RADAR_DATA_S = 8.0
 S_NS = 1_000_000_000
 
 FAULT_WORD = "FAULT"
@@ -206,6 +213,7 @@ CHECK_ACTIONS: dict[str, str] = {
     "radar_data": "Examine the USB cable of the controller. Hit again.",
 }
 NO_RESULT_ACTION = "Look at the images and the checks. Hit again."
+NO_RADAR_DATA_TEXT = "Key M does not get the radar data of this hit any more."
 LIVE_OFF_ACTION = "This session only records the shots."
 
 HEARD_TEXT = "Hit heard"
@@ -291,8 +299,8 @@ class LastResult:
 
 @dataclass(frozen=True, slots=True)
 class BlockedHit:
-    """The last trigger that the closed ball gate blocked (``TriggerBlocked``). ``t_ns``: when the
-    event came. ``text``: the reason in the words of the core."""
+    """The last trigger that the closed ball gate blocked (``TriggerBlocked``). ``t_ns``: the time
+    of the event (``TriggerBlocked.t_ns``). ``text``: the reason in the words of the core."""
 
     t_ns: int
     reason: str
@@ -580,6 +588,9 @@ def _blocked(i: HitInputs, after: HitState) -> HitState | None:
     action = BLOCK_REASONS.get(blocked.reason, ("", ""))[1]
     if not action or not can_be_armed(i.arm):
         action = after.action  # without the arm, no ball opens the gate
+    has_data = i.now_ns - blocked.t_ns < RADAR_DATA_S * S_NS
+    if not has_data:
+        action = f"{NO_RADAR_DATA_TEXT} {action}".rstrip()
     return HitState(
         HitKind.NOT_READY,
         NOT_READY_WORD,
@@ -587,7 +598,7 @@ def _blocked(i: HitInputs, after: HitState) -> HitState | None:
         style.MISSED,
         "pause",
         action,
-        "missed",
+        "missed" if has_data else None,
         after.mark,
     )
 

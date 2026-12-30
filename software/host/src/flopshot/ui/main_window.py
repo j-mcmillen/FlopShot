@@ -251,6 +251,7 @@ class MainWindow(QMainWindow):
         #: of the last key M that went to the core.
         self.blocked_hit: BlockedHit | None = None
         self.missed_press_ns: int | None = None
+        self._last_push_ns: int | None = None  # also a push that the core refused
         #: The text of the problem of the tee watcher until the next arm, or "" (it is no fault).
         self.tee_problem = ""
         self.close_after_end = False
@@ -617,7 +618,10 @@ class MainWindow(QMainWindow):
         if commands and not all(sent):
             self.messages.add("info", "", self._not_sent_text())
         if key_action.action is Action.MISSED and commands and all(sent):
-            self.missed_press_ns = self.proxy.now_ns()
+            self._last_push_ns = self.proxy.now_ns()
+            # The core refuses a push while a transfer runs: it is for no hit.
+            if not self._transfer_runs():
+                self.missed_press_ns = self._last_push_ns
         if key_action.action is Action.NOTE:
             # SetNote goes to the last record (core): show the note of that record. A record that
             # is not complete is not in the history: the field starts empty.
@@ -1205,7 +1209,7 @@ class MainWindow(QMainWindow):
     def _clear_hit_events(self) -> None:
         """The end or the start of a session: the hit state keeps no event of the old one."""
         self.shots_in_work.clear()
-        self.last_result = self.blocked_hit = self.missed_press_ns = None
+        self.last_result = self.blocked_hit = self.missed_press_ns = self._last_push_ns = None
         self.tee_problem = ""
 
     def on_session_continued(self, event: Any) -> None:
@@ -1438,6 +1442,7 @@ class MainWindow(QMainWindow):
 
     def on_tee_event(self, event: Any) -> None:
         self.top_bar.set_tee(event)
+        self.history.set_gate(event.gate == "open", self.proxy.utc_s(event.t_ns))
         if event.flash_ok is not False:  # the next arm of the user ended the problem
             self.tee_problem = ""
         self.update_hit_state()
@@ -1452,8 +1457,7 @@ class MainWindow(QMainWindow):
         """The closed ball gate blocked a trigger (owner decision D12; the rules are in
         ui/hit_state.py). The event comes up to 1 s after the trigger: the user can be faster with
         key M, and then the missed-shot record tells the hit."""
-        now = self.proxy.now_ns()
-        hit = BlockedHit(now, event.reason, event.source, event.text)
+        hit = BlockedHit(event.t_ns, event.reason, event.source, event.text)
         if not shows_blocked(event):
             if event.reason == "after_shot" and event.source != "manual":
                 text = f"{hit.heard} directly after a shot, and not recorded: {hit.why}."
@@ -1466,6 +1470,7 @@ class MainWindow(QMainWindow):
             self.mapper.current.get("club"),
             f"{hit.heard}, but no shot recorded. {event.text}\nThis is not a record. Push M to "
             "record a missed shot.",
+            ball=event.reason != "no_ball",
         )
         press = self.missed_press_ns
         slack = round(PRESS_SLACK_S * S_NS)
@@ -1474,7 +1479,17 @@ class MainWindow(QMainWindow):
             self.blocked_hit = hit
             self.update_hit_state()
 
+    def _transfer_runs(self) -> bool:
+        """The data of a missed shot come now."""
+        now = self.proxy.now_ns()
+        return any(
+            shot.phase == "missed" and now - shot.t_ns <= SHOT_WAIT_S * S_NS
+            for shot in self.shots_in_work.values()
+        )
+
     def on_dump_progress(self, event: Any) -> None:
+        if event.number not in self.shots_in_work:  # a new transfer: the core accepted the push
+            self.missed_press_ns = self._last_push_ns
         self._shot_comes(event.number, "missed")
 
     def _shot_comes(self, number: int, phase: Literal["receiving", "missed"]) -> None:

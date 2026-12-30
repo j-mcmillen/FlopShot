@@ -4,6 +4,7 @@ of their send state. The history table (``ui/shot_history.py``) shows them.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import datetime
 from types import SimpleNamespace
@@ -11,7 +12,7 @@ from typing import Any
 
 from flopshot.output.sendstate import RecordSend, RecordSendState
 from flopshot.ui import style
-from flopshot.ui.hit_state import BLOCKED_S
+from flopshot.ui.hit_state import RADAR_DATA_S
 from flopshot.ui.tee_settings import false_trigger_is_auto, tee_detail, tee_of, tee_text
 
 HISTORY_LENGTH = 10
@@ -19,8 +20,9 @@ HISTORY_LENGTH = 10
 #: A press of key M can come a little before the time of a blocked trigger: on a slow link the
 #: trigger is older than the event tells.
 PRESS_SLACK_S = 1.0
-#: Two events with less time between them are for one hit.
-JOIN_S = 0.25
+#: Two events with less time between them are for one hit, if the row of the two is not longer than
+#: ``JOINED_MAX_S``: a person who moves gives events without a gap for all of the time.
+JOIN_S, JOINED_MAX_S = 0.25, 3.0
 
 #: The mark of a record that did not go to OpenGolfSim, in the history table (issue #425).
 NOT_SENT_MARK = "no OGS"
@@ -50,25 +52,48 @@ def utc_seconds(utc_text: str | None) -> float | None:
 @dataclass(frozen=True, slots=True)
 class BlockedRow:
     """A trigger that the closed ball gate blocked (``TriggerBlocked``): a row of the history that
-    is not a record. The trigger came between the two UTC times (s)."""
+    is not a record. The trigger came between the two UTC times (s).
+
+    ``ball``: the tee watcher did not tell "no ball on the tee". ``opened_s``: when the ball gate
+    opened after the trigger (UTC, s), or None."""
 
     since_s: float
     end_s: float
     why: str  # the reason in plain words
     club: str | None = None
     tip: str = ""
+    ball: bool = True
+    opened_s: float | None = None
 
     @property
     def time_text(self) -> str:
         return datetime.fromtimestamp(self.end_s).astimezone().strftime("%H:%M:%S")
 
     def holds(self, press_s: float) -> bool:
-        """A press of key M at this time is for the hit of this row."""
-        return self.since_s - PRESS_SLACK_S <= press_s <= self.end_s + BLOCKED_S
+        """A press of key M at this time can be for the hit of this row: the dump has the radar data
+        of the hit, and the ball gate did not open between the two. After an open gate, the press
+        is for a different hit."""
+        if self.opened_s is not None and self.opened_s < press_s:
+            return False
+        return self.since_s - PRESS_SLACK_S <= press_s <= self.end_s + RADAR_DATA_S
 
-    def joins(self, other: BlockedRow) -> bool:
-        """``other`` came directly after this row: the noise of one hit can be in two counts."""
-        return other.since_s - self.end_s <= JOIN_S
+    def joined(self, other: BlockedRow) -> BlockedRow | None:
+        """The row of the two when ``other`` came directly after this row: the noise of one hit can
+        be in two counts. It has the reason of ``other``, as the hit state. None: two rows."""
+        if self.opened_s is not None or other.since_s - self.end_s > JOIN_S:
+            return None
+        if other.end_s - self.since_s > JOINED_MAX_S:
+            return None
+        return replace(other, since_s=self.since_s, ball=self.ball or other.ball)
+
+
+def row_of_press(rows: Iterable[BlockedRow], press_s: float) -> BlockedRow | None:
+    """The row that the missed-shot record of a press of key M replaces, or None. Of the rows that
+    ``holds`` permits: the nearest one before the press for which the tee watcher did not tell "no
+    ball on the tee", because a hit needs a ball: the user who walks to the computer after the hit
+    gives such an event too. If all of them tell "no ball", the nearest one before the press."""
+    held = [row for row in rows if row.holds(press_s)]
+    return max(held, key=lambda r: (r.ball, r.since_s <= press_s, r.end_s), default=None)
 
 
 def send_text(send: RecordSend | None) -> str:
