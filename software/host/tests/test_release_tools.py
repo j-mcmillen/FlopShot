@@ -173,7 +173,9 @@ def test_the_commit_of_the_wheel_and_of_the_records(tmp_path: Path) -> None:
 def test_the_kernels_that_the_installed_app_uses() -> None:
     assert native.FILE_NAME in smoke.LIBRARY_FILES
     compiled = f"Python\n{smoke.KERNELS_LINE}compiled library {native.FILE_NAME}, AVX2\n"
-    numpy = f"{smoke.KERNELS_LINE}{native.load(Path('no-library')).text}"
+    # An installed app has no crate, thus it does not look in the store of the user.
+    installed = native.load(Path("no-library"), Path("no-crate"))
+    numpy = f"{smoke.KERNELS_LINE}{installed.text}"
     smoke.check_kernels(compiled, "compiled")
     smoke.check_kernels(numpy, "numpy")
     for text, expected in ((compiled, "numpy"), (numpy, "compiled"), ("Python", "numpy")):

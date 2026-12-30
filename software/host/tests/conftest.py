@@ -1,7 +1,13 @@
-"""Shared fixtures: the simulated controller on a free TCP port, and link clients for it."""
+"""Shared fixtures: the simulated controller on a free TCP port, and link clients for it.
+
+This file also limits the threads of each process of the test run (``blas_rig.py``)."""
 
 from __future__ import annotations
 
+# isort: split
+import blas_rig  # noqa: F401  (first: the limit of the BLAS threads, before NumPy loads)
+
+# isort: split
 import gc
 import os
 from collections.abc import Callable, Iterator
@@ -28,6 +34,8 @@ os.environ["FLOPSHOT_SYNTH_WORKERS"] = "1"
 # The live analysis calculates in the process of the test: a pair of worker processes needs
 # approximately 1 s to start. ``test_core_live_workers.py`` switches them on for its tests.
 os.environ["FLOPSHOT_LIVE_WORKERS"] = "0"
+# No test reads or writes the stored detections of the user (``flopshot.analysis.detectstore``).
+os.environ["FLOPSHOT_DETECTIONS"] = "off"
 
 
 def _simulate_sleep(patch: pytest.MonkeyPatch, systems: list[SimulatedSleepSystem]) -> None:

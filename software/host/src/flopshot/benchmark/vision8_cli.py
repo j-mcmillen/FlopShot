@@ -45,7 +45,7 @@ from pathlib import Path
 from typing import Any
 
 from flopshot.benchmark import vision8
-from flopshot.benchmark.sessionrun import run_sessions
+from flopshot.benchmark.sessionrun import run_sessions, worker_detector
 from flopshot.benchmark.vision4_cli import _floats, _names, commit_text, session_base, usable_entry
 
 
@@ -134,6 +134,7 @@ def one_session(
         profile=profile,
         distance_m=distance,
         session_seed=job.seed,
+        detector=worker_detector(),
     )
     analysis_s = time.perf_counter() - t0
     from flopshot.analysis.pipeline import ANALYSIS_VERSION
