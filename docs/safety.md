@@ -110,7 +110,7 @@ Firmware 0.5.0 and later can give watch flashes while it waits for a ball. A wat
 
 **CAUTION: DURING THE SETUP LIGHT A PERSON IS AT THE UNIT WHILE THE STROBE IS ARMED. KEEP 100 MM OR MORE BETWEEN THE EMITTERS AND THE EYES, ALSO WHEN YOU TURN A LENS. KEEP CHILDREN AND ANIMALS AWAY.**
 
-In this list, "the window" is the setup preview or the camera calibration. The camera calibration is active during the focus step, during the pictures of the board and during their pause.
+In this list, "the window" is the setup preview, the page "Camera pictures" of the app, or the camera calibration. The page "Camera pictures" makes the request of the setup preview (issue #613). The camera calibration is active during the focus step, during the pictures of the board and during their pause.
 
 1. **What gives light.** Only an arm that you start with the Ready key (R). The window only asks for the light. This request does not arm the strobe and does not make the arm time longer. The usual rules for the arm time apply: another push of R, or a key or a button of the main window, extends your arm.
 2. **What prevents a shot.**

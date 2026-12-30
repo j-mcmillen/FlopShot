@@ -22,12 +22,16 @@ from test_ui_setup_steps import CAL, CAMERAS, LINK, NO_CAL, NO_ZONES, tee
 from test_ui_top_bar import armed, idle
 from ui_rig import UiRig, process_events
 
+from flopshot.calibration.store import save_camera_calibration
 from flopshot.cameras.rotation import load_rotations, save_rotation
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core import watch_light
 from flopshot.core.rotation import AFTER_ARM_NS
 from flopshot.runner.simulate import SimSetup, make_sim_setup
+from flopshot.synth.calibration import synthetic_camera_calibration
+from flopshot.synth.camcal import exact_result
+from flopshot.synth.sets import profiles
 from flopshot.teewatch.types import TeeWatchConfig, TeeZone
 from flopshot.ui import hit_state as hs
 from flopshot.ui import preview_window
@@ -617,6 +621,32 @@ def test_the_real_rotation_and_its_zone(tee_e2e: EndToEnd) -> None:
     page.bar.apply_button.click()
     rig.wait(lambda: box.waiting() == 0, what="the second answer")
     assert here.rotation_row.problem_label.text().startswith("Not changed. ")
+
+
+def test_the_real_rotation_and_the_camera_calibration(tee_e2e: EndToEnd) -> None:
+    rig = tee_e2e
+    unit, _ = profiles.unit(profiles.PROFILES["default"], 0.55)
+    camera = synthetic_camera_calibration(unit, calibration_id="cam-test")
+    save_camera_calibration(exact_result(camera), rig.tmp_path / "calibrations", active=True)
+    rig.start_from_the_dialog()
+    after_the_first_stop(rig)
+
+    def status() -> Any:
+        return rig.window.top_bar.cal_status
+
+    rig.wait(lambda: status().camera_calibration_id is not None, what="the calibration")
+    assert status().camera_problem == ""
+    rig.window.show_step(StepKey.PICTURES)
+    page = rig.window.camera_page
+    here = page.values["a"]
+    here.rotation.setCurrentIndex(1)
+    note = here.rotation_row.note_label.text()
+    assert "the app then does not use it. Do step 4 again." in note and "tee zone" not in note
+    page.bar.apply_button.click()
+    rig.wait(lambda: "rotation" in status().camera_problem, what="the calibration is not used")
+    here.rotation.setCurrentIndex(0)
+    page.bar.apply_button.click()
+    rig.wait(lambda: status().camera_problem == "", what="the calibration is used again")
 
 
 def test_the_two_places_agree_with_the_real_core(tee_e2e: EndToEnd) -> None:
