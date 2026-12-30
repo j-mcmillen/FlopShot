@@ -156,7 +156,11 @@ def _wheel(project: Path, out: Path, mode: str) -> tuple[str, list[str]]:
 
 
 @pytest.mark.skipif(shutil.which("cargo") is None, reason="the build of the kernels needs cargo")
-def test_the_wheel_of_one_system_has_the_kernels(project: Path, tmp_path: Path) -> None:
+def test_the_wheel_of_one_system_has_the_kernels(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = tmp_path / "store"
+    monkeypatch.setenv("FLOPSHOT_NATIVE_STORE", str(store))
     _add_crate(project)
     old = project / "src" / "flopshot" / LIBRARY
     old.write_bytes(b"old")
@@ -173,7 +177,8 @@ def test_the_wheel_of_one_system_has_the_kernels(project: Path, tmp_path: Path) 
     text = ctypes.create_string_buffer(65)
     assert built.flopshot_native_sources(text, ctypes.c_size_t(64)) == 64
     assert text.value.decode() == SOURCES["sources_hash"](HOST / "native")
-    # The build writes nothing to the source tree.
+    # The build writes nothing to the store of the user and nothing to the source tree.
+    assert not store.exists()
     assert old.read_bytes() == b"old"
     assert _git(project, "status", "--porcelain", "src", "native") == (f"?? src/flopshot/{LIBRARY}")
     # No library, and not the old one.

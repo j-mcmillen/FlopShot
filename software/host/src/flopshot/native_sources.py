@@ -1,19 +1,35 @@
-"""The hash of the Rust sources of the compiled kernels (issue #572).
+"""The hashes of the sources of the compiled kernels (issues #572 and #582).
 
-``native/build_library.py`` puts the hash into the library, and ``flopshot.native`` compares it
-with the files of the checkout: a library from other sources gives old results. The two use this
-one function. Standard library only: the build has no other package.
+``native/build_library.py`` puts two hashes into the library (``built_text``), and
+``flopshot.native`` compares them with the files of the checkout: the hash of the Rust sources, and
+the hash of the NumPy code that has the same results (the reference). A library from other Rust
+sources gives old results, and a library hides a change of only the NumPy code. The build and the
+load use the functions of this file. Standard library only: the build has no other package.
 """
 
 from __future__ import annotations
 
+import ctypes
 import hashlib
+import re
 from pathlib import Path
 
 #: The folder of the crate in a checkout. An installed wheel does not have it.
 CRATE = Path(__file__).resolve().parents[2] / "native"
 #: The environment variable that gives the hash to the compiler (``option_env!`` in ``lib.rs``).
 VARIABLE = "FLOPSHOT_NATIVE_SOURCES"
+#: The NumPy code that the library replaces: the statements of the top level of each file (from the
+#: folder of the package). ``test_native.py`` finds a function or a constant that is missing here.
+REFERENCE = {
+    "analysis/geometry.py": ("undistort",),
+    "analysis/detect/shading.py": (
+        "_shade_pixels",
+        "shade_samples",
+        "shade_samples_chunk",
+        "SHADE_CHUNK",
+        "_LIMB_SQ_MIN",
+    ),
+}
 
 
 def sources_hash(crate: Path = CRATE) -> str | None:
@@ -36,3 +52,53 @@ def sources_hash(crate: Path = CRATE) -> str | None:
         digest.update(f"{name}\0{len(texts[name])}\0".encode())
         digest.update(texts[name])
     return digest.hexdigest()
+
+
+def statement(text: str, name: str) -> str:
+    """The source text of the function or of the constant ``name`` of the top level. Empty: it is
+    not there. The text goes to the next line that starts a statement; ``ast`` needs much more time
+    at each start of the app."""
+    lines = text.split("\n")
+    start = re.compile(rf"def {name}\(|{name}\s*[:=]")
+    first = next((k for k, line in enumerate(lines) if start.match(line)), None)
+    if first is None:
+        return ""
+    end = first + 1
+    while end < len(lines) and (not lines[end] or lines[end][0] in " \t#)]}"):
+        end += 1
+    while not lines[end - 1].strip() or lines[end - 1].startswith("#"):  # of the next statement
+        end -= 1
+    return "\n".join(lines[first:end])
+
+
+def reference_hash(package: Path) -> str | None:
+    """The hash of the NumPy code of ``REFERENCE``. None: the package does not have the files."""
+    digest = hashlib.sha256()
+    for file, names in REFERENCE.items():
+        try:
+            text = (package / file).read_bytes().replace(b"\r\n", b"\n").decode("utf-8", "replace")
+        except OSError:
+            return None
+        for name in names:
+            code = statement(text, name).encode()
+            digest.update(f"{name}\0{len(code)}\0".encode())
+            digest.update(code)
+    return digest.hexdigest()
+
+
+def built_text(crate: Path = CRATE) -> str | None:
+    """The text that the build puts into the library: ``<sources_hash>-<reference_hash>``. The NumPy
+    code is in the same project as the crate; without it the text has only the first hash. None:
+    the folder is not the crate."""
+    sources = sources_hash(crate)
+    reference = reference_hash(crate.parent / "src" / "flopshot")
+    return sources if sources is None or reference is None else f"{sources}-{reference}"
+
+
+def text_in(library: ctypes.CDLL) -> str:
+    """The text that the build put into a library. Empty: the library does not know it."""
+    function = library.flopshot_native_sources
+    function.argtypes, function.restype = [ctypes.c_void_p, ctypes.c_size_t], ctypes.c_int64
+    text = ctypes.create_string_buffer(256)
+    length = function(ctypes.addressof(text), len(text))
+    return text.raw[: max(0, length)].decode("ascii", "replace")

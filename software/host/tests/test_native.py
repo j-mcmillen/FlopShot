@@ -3,10 +3,18 @@
 The tests that need the library are skipped if nobody built it (README, section "The compiled
 kernels"). With ``FLOPSHOT_TEST_NATIVE=require`` (the job ``kernels`` of the workflow
 ``host.yml``), a library that is not there is a failure.
+
+The tests that compare the bits use the library that the app would use: also the one in the store
+of the user (``native_store``), as each other test of the suite in a worktree. They also use a
+library that was built with other NumPy code, which the app does not use: the comparison must find
+the difference. The tests of the loading and of the store have their own store (``store``) or
+none (``no_store``): they do not read or write the store of the user.
 """
 
 from __future__ import annotations
 
+import ast
+import builtins
 import dataclasses
 import logging
 import math
@@ -14,6 +22,7 @@ import os
 import runpy
 import shutil
 import sys
+import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -25,7 +34,7 @@ import numpy as np
 import pytest
 import test_analysis_detect_synth as synth
 
-from flopshot import native, native_sources
+from flopshot import native, native_sources, native_store
 from flopshot.analysis import geometry
 from flopshot.analysis.calibration import CameraModel
 from flopshot.analysis.detect import classic, shading
@@ -48,12 +57,25 @@ LENSES = pytest.mark.parametrize("model", [NO_DISTORTION, LENS], ids=["pinhole",
 def library(monkeypatch: pytest.MonkeyPatch) -> native.Status:
     """The library, also if ``FLOPSHOT_NATIVE`` is 0 for this run of the tests."""
     monkeypatch.delenv(native.VARIABLE, raising=False)
-    found = native.load()
+    found = native.load(any_reference=True)
     if found.library is None:
         if os.environ.get("FLOPSHOT_TEST_NATIVE", "").strip() == "require":
             pytest.fail(f"FLOPSHOT_TEST_NATIVE is require, but: {found.text}")
         pytest.skip(f"no compiled kernels: {found.text}")
     return found
+
+
+@pytest.fixture
+def no_store(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(native_store.VARIABLE, "off")
+
+
+@pytest.fixture
+def store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """The folder of an empty store for one test. It does not exist yet."""
+    folder = tmp_path / "cache" / "store"
+    monkeypatch.setenv(native_store.VARIABLE, str(folder))
+    return folder
 
 
 def _with(status: native.Status, calculate: Callable[[], Any]) -> Any:
@@ -189,7 +211,7 @@ def _baseline(lens: shading.Lens, s: shading.Samples, p: np.ndarray) -> list[np.
     shade = native.shade_pixels
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(native, "shade_pixels", lambda *a: shade(*a, code=native.BASELINE_CODE))
-        return _shades(native.load(), lens, s, p)
+        return _shades(native.load(any_reference=True), lens, s, p)
 
 
 def _samples(lens: shading.Lens, p: np.ndarray, half: int) -> shading.Samples:
@@ -402,7 +424,7 @@ native.{fault} = {fault}
 
 
 def test_the_app_uses_numpy_without_a_library(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_store: None
 ) -> None:
     monkeypatch.delenv(native.VARIABLE, raising=False)
     found = native.load(tmp_path / native.FILE_NAME)
@@ -410,6 +432,7 @@ def test_the_app_uses_numpy_without_a_library(
     (tmp_path / native.FILE_NAME).write_bytes(b"not a library")
     found = native.load(tmp_path / native.FILE_NAME)
     assert found.library is None and "not usable" in found.text
+    assert str(tmp_path) not in found.text and tmp_path.name not in found.text
     monkeypatch.setenv(native.VARIABLE, "0")
     assert native.load().library is None
     x, y = _points((8,))
@@ -424,11 +447,17 @@ def test_the_build_gives_the_name_that_the_app_looks_for() -> None:
     assert builder["PACKAGE"] == Path(native.__file__).resolve().parent
 
 
+def _file_of(library: native.Status) -> Path:
+    assert library.library is not None
+    return Path(library.library._name)
+
+
 def test_a_library_with_a_different_interface_is_not_used(
-    library: native.Status, monkeypatch: pytest.MonkeyPatch
+    library: native.Status, monkeypatch: pytest.MonkeyPatch, no_store: None
 ) -> None:
+    path = _file_of(library)
     monkeypatch.setattr(native, "ABI", native.ABI + 1)
-    found = native.load()
+    found = native.load(path)
     assert found.library is None
     assert f"the version {native.ABI - 1}, the app needs {native.ABI}" in found.text
 
@@ -438,7 +467,17 @@ def crate(tmp_path: Path) -> Path:
     """A copy of the Rust sources."""
     copy = tmp_path / "native"
     shutil.copytree(native_sources.CRATE, copy, ignore=shutil.ignore_patterns("target"))
+    _copy_reference(tmp_path)
     return copy
+
+
+def _copy_reference(project: Path) -> Path:
+    """A copy of the files with the NumPy code. Returns the folder of the package."""
+    package = project / "src" / "flopshot"
+    for file in native_sources.REFERENCE:
+        (package / file).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(Path(native.__file__).parent / file, package / file)
+    return package
 
 
 def _change(path: Path, old: bytes, new: bytes) -> None:
@@ -479,7 +518,7 @@ def test_the_hash_of_the_sources(crate: Path, monkeypatch: pytest.MonkeyPatch) -
 
 
 def test_only_a_library_from_the_sources_of_the_checkout_is_used(
-    crate: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    crate: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_store: None
 ) -> None:
     """The rule, also without a library: a small object is in its place."""
     monkeypatch.delenv(native.VARIABLE, raising=False)
@@ -487,8 +526,8 @@ def test_only_a_library_from_the_sources_of_the_checkout_is_used(
     path.write_bytes(b"in place of a library")
     fake = SimpleNamespace(flopshot_native_avx2=lambda: 1)
     monkeypatch.setattr(native, "_open", lambda path: fake)
-    built_from = [native_sources.sources_hash(crate)]
-    monkeypatch.setattr(native, "_hash_in", lambda library: built_from[0])
+    built_from = [native_sources.built_text(crate)]
+    monkeypatch.setattr(native_sources, "text_in", lambda library: built_from[0])
     assert native.load(path, crate).library is fake
     _change(crate / "src" / "kernels.rs", b"1e-12", b"2e-12")
     old = native.load(path, crate)
@@ -504,16 +543,351 @@ def test_only_a_library_from_the_sources_of_the_checkout_is_used(
     assert native.BUILD_COMMAND in unknown.text
 
 
-def test_the_library_tells_the_hash_of_its_sources(library: native.Status, crate: Path) -> None:
-    assert library.library is not None
-    assert native._hash_in(library.library) == native_sources.sources_hash()
+def test_the_library_tells_the_hash_of_its_sources(
+    library: native.Status, crate: Path, no_store: None
+) -> None:
+    file = _file_of(library)
+    assert native_sources.text_in(library.library) == native_sources.built_text()
     path = crate / "src" / "lib.rs"
     data = path.read_bytes().replace(b"\r\n", b"\n")
     path.write_bytes(data.replace(b"\n", b"\r\n"))  # a checkout on Windows
-    assert native.load(crate=crate).library is not None
+    assert native.load(file, crate).library is not None
     path.write_bytes(data + b"\n")
-    assert native.load(crate=crate).library is None
-    assert native.load(crate=crate / "no-crate").library is not None
+    assert native.load(file, crate).library is None
+    assert native.load(file, crate / "no-crate").library is not None
+
+
+SHADING = "analysis/detect/shading.py"
+
+
+def test_the_library_does_not_hide_a_change_of_the_numpy_code(
+    crate: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_store: None
+) -> None:
+    """The rule, with a small object in place of the library."""
+    monkeypatch.delenv(native.VARIABLE, raising=False)
+    path = tmp_path / native.FILE_NAME
+    path.write_bytes(b"in place of a library")
+    fake = SimpleNamespace(flopshot_native_avx2=lambda: 1)
+    monkeypatch.setattr(native, "_open", lambda path: fake)
+    built_from = native_sources.built_text()
+    monkeypatch.setattr(native_sources, "text_in", lambda library: built_from)
+    package = crate.parent / "src" / "flopshot"
+    assert native.load(path, crate).library is fake
+    shading_py, geometry_py = package / SHADING, package / "analysis" / "geometry.py"
+    original = shading_py.read_bytes().replace(b"\r\n", b"\n")
+    shading_py.write_bytes(original.replace(b"\n", b"\r\n"))  # a checkout on Windows
+    assert native.load(path, crate).library is fake
+    shading_py.write_bytes(original + b"\nMORE = 1\n")  # code that the library does not replace
+    assert native.load(path, crate).library is fake
+    for file, old, new in (
+        (shading_py, b"\n_LIMB_SQ_MIN = 1e-12", b"\n_LIMB_SQ_MIN = 2e-12"),
+        (shading_py, b"\ndef shade_samples(", b"\ndef shade_samples_of("),
+        (geometry_py, b"g = 2.0 * k1", b"g = 3.0 * k1"),
+    ):
+        data = file.read_bytes()
+        _change(file, old, new)
+        found = native.load(path, crate)
+        assert found.library is None
+        assert "different version of the NumPy code" in found.text and "\n" not in found.text
+        assert native.BUILD_COMMAND in found.text
+        assert native.load(path, crate, any_reference=True).library is fake
+        file.write_bytes(data)
+    geometry_py.unlink()  # a file that is not there is not the same code
+    assert native.load(path, crate).library is None
+
+
+#: Names of the top level that the NumPy code uses and that are not in ``REFERENCE``, because a
+#: change of them does not make the library wrong.
+NOT_OF_THE_REFERENCE = {
+    "has_distortion",  # before the call of the library, thus for the two
+    "_NEWTON_ITERATIONS",  # an argument of the library
+    "_sphere_state",  # before the call of the library
+    "Lens",
+    "Samples",
+    "ShadeWork",  # the workspace
+    "Triple",  # a type
+    "CameraModel",
+    "_of_kernel",  # only for the library
+}
+
+
+def test_the_hash_has_all_the_numpy_code_of_the_kernels() -> None:
+    package = Path(native.__file__).parent
+    for file, names in native_sources.REFERENCE.items():
+        text = (package / file).read_text(encoding="utf-8")
+        lines = text.split("\n")
+        top: dict[str, ast.stmt] = {}
+        for node in ast.parse(text).body:
+            if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+                top[node.name] = node
+            elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                top |= {t.id: node for t in targets if isinstance(t, ast.Name)}
+            elif isinstance(node, ast.ImportFrom) and (node.module or "").startswith("flopshot."):
+                top |= {alias.asname or alias.name: node for alias in node.names}
+        for name in names:
+            node = top[name]
+            want = "\n".join(lines[node.lineno - 1 : node.end_lineno])
+            assert native_sources.statement(text, name) == want
+            assert not getattr(node, "decorator_list", [])
+            used = {n.id for n in ast.walk(node) if isinstance(n, ast.Name)} - set(dir(builtins))
+            assert used & set(top) <= {*names, *NOT_OF_THE_REFERENCE}
+
+
+def test_the_text_of_a_statement() -> None:
+    text = "A = (\n    1,\n)\n\n\n#: B\nB: int = 2\n\ndef f(\n    a,\n) -> int:\n    b = a\n"
+    text += "\n# in f\n    return b\n\n# of g\n\ndef f2(): ...\n"
+    assert native_sources.statement(text, "A") == "A = (\n    1,\n)"
+    assert native_sources.statement(text, "B") == "B: int = 2"
+    assert native_sources.statement(text, "f").endswith("# in f\n    return b")
+    assert native_sources.statement(text, "f2") == "def f2(): ..."
+    assert native_sources.statement(text, "g") == ""
+
+
+# ------------------------------------------------------------------------------ the store
+
+
+def test_the_folder_of_the_store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv(native_store.VARIABLE, " Off ")
+    assert native_store.folder() is None
+    assert native_store.find(native.FILE_NAME, "a-b", 2) == []
+    assert native_store.share(tmp_path / "none", native.FILE_NAME, "a-b", 2) is None
+    monkeypatch.setenv(native_store.VARIABLE, str(tmp_path))
+    assert native_store.folder() == tmp_path
+    monkeypatch.delenv(native_store.VARIABLE)
+    name = "LOCALAPPDATA" if sys.platform == "win32" else "XDG_CACHE_HOME"
+    monkeypatch.setenv(name, str(tmp_path / "of-the-user"))
+    default = native_store.folder()
+    assert default is not None and default.is_relative_to(tmp_path / "of-the-user")
+    assert not default.exists()
+
+
+def _share(tmp_path: Path, data: bytes, text: str, abi: int = 2) -> Path:
+    made = tmp_path / "made"
+    made.write_bytes(data)
+    target = native_store.share(made, native.FILE_NAME, text, abi)
+    assert target is not None
+    return target
+
+
+def test_the_store_has_a_version_for_each_source(store: Path, tmp_path: Path) -> None:
+    rust, other, numpy_1, numpy_2 = "a" * 64, "b" * 64, "1" * 64, "2" * 64
+
+    def find(text: str, abi: int = 2) -> list[Path]:
+        return native_store.find(native.FILE_NAME, text, abi)
+
+    assert find(f"{rust}-{numpy_1}") == [] and not store.exists()
+    first = _share(tmp_path, b"1", f"{rust}-{numpy_1}")
+    second = _share(tmp_path, b"2", f"{rust}-{numpy_2}")
+    third = _share(tmp_path, b"3", f"{other}-{numpy_1}")
+    assert [p.read_bytes() for p in (first, second, third)] == [b"1", b"2", b"3"]
+    # First the same NumPy code, then the other: ``native.load`` tells the difference.
+    assert find(f"{rust}-{numpy_1}") == [first, second]
+    assert find(f"{rust}-{numpy_2}") == [second, first]
+    assert find(f"{other}-{numpy_1}") == [third]
+    assert find(f"{rust}-{numpy_1}", 3) == []
+    # The same again, and a repair of a damaged file.
+    assert _share(tmp_path, b"1", f"{rust}-{numpy_1}") == first
+    first.write_bytes(b"")
+    assert _share(tmp_path, b"1", f"{rust}-{numpy_1}").read_bytes() == b"1"
+    assert len(list(store.iterdir())) == 3  # no file that is not complete
+
+
+def test_the_store_removes_only_old_versions(store: Path, tmp_path: Path) -> None:
+    now = time.time()
+    count = native_store.KEEP + 3
+    made = [_share(tmp_path, b"x", f"{k:064d}"[::-1] + "-n") for k in range(count)]
+    assert all(p.is_file() for p in made)  # used in the last day
+    for k, path in enumerate(made):
+        os.utime(path, (now, now - 5 * 24 * 3600 - k))
+    of_the_user = store / "notes"
+    of_the_user.mkdir()
+    rest, new_rest = store / ".new-old", store / ".new-now"
+    rest.write_bytes(b"")
+    new_rest.write_bytes(b"")
+    os.utime(rest, (now, now - 5 * 24 * 3600))
+    native_store.note_use(made[-1])  # the oldest is used again
+    assert abs(made[-1].stat().st_mtime - now) < 60
+    newest = _share(tmp_path, b"x", "new-n")
+    stay = {newest, made[-1], *made[: native_store.KEEP - 2]}
+    assert {p for p in (*made, newest) if p.is_file()} == stay
+    assert {p.name for p in store.iterdir()} == {
+        *(p.parent.name for p in stay),
+        "notes",
+        ".new-now",
+    }
+
+
+def test_more_than_one_build_shares_at_the_same_time(store: Path, tmp_path: Path) -> None:
+    data = os.urandom(300_000)
+    files = []
+    for k in range(8):
+        files.append(tmp_path / f"made-{k}")
+        files[-1].write_bytes(data + bytes([k % 2]))
+
+    def share(file: Path) -> Path | None:
+        found = None
+        for _ in range(10):
+            found = native_store.share(file, native.FILE_NAME, "a-b", 2)
+            assert found is not None and found.stat().st_size == len(data) + 1
+        return found
+
+    with ThreadPoolExecutor(8) as pool:
+        (target,) = set(pool.map(share, files))
+    assert target is not None and target.read_bytes()[:-1] == data
+    assert [p.name for p in store.iterdir()] == [target.parent.name]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Windows protects the cache folder of the user")
+@pytest.mark.parametrize("which", ["store", "version", "file"])
+def test_a_store_that_others_can_write_is_not_used(store: Path, tmp_path: Path, which: str) -> None:
+    target = _share(tmp_path, b"1", "a-b")
+    for path in (target, target.parent, store):
+        assert not path.stat().st_mode & 0o077
+    open_path = {"store": store, "version": target.parent, "file": target}[which]
+    for mode in (0o020, 0o002):
+        open_path.chmod(open_path.stat().st_mode & ~0o022 | mode)
+        assert native_store.find(native.FILE_NAME, "a-b", 2) == []
+    if which == "file":  # the next build replaces it
+        _share(tmp_path, b"1", "a-b")
+        assert native_store.find(native.FILE_NAME, "a-b", 2) == [target]
+    else:
+        with pytest.raises(PermissionError, match="different user"):
+            _share(tmp_path, b"1", "a-b")
+
+
+def test_a_checkout_uses_the_library_of_the_store(
+    library: native.Status, store: Path, crate: Path, tmp_path: Path
+) -> None:
+    text = native_sources.text_in(library.library)
+    shared = native_store.share(_file_of(library), native.FILE_NAME, text, native.ABI)
+    assert shared is not None
+    none = tmp_path / native.FILE_NAME
+    found = native.load(none, crate)
+    assert found.library is not None and _file_of(found) == shared
+    assert found.text.startswith("compiled library")
+    assert "of the store of this user" in found.text and str(store) not in found.text
+    # A library in the package that is not usable does not stop the store.
+    none.write_bytes(b"not a library")
+    assert _file_of(native.load(none, crate)) == shared
+    none.unlink()
+    # First the library of the package.
+    own = tmp_path / "own" / native.FILE_NAME
+    own.parent.mkdir()
+    shutil.copyfile(_file_of(library), own)
+    assert _file_of(native.load(own, crate)) == own
+    # An installed wheel has no crate: it does not look in the store.
+    wheel = native.load(none, tmp_path / "no-crate")
+    assert wheel.library is None and "no compiled library" in wheel.text
+    # A second build. Windows does not replace the file that this process uses.
+    again = tmp_path / "again"
+    again.write_bytes(shared.read_bytes() + b"more")
+    size = shared.stat().st_size
+    assert native_store.share(again, native.FILE_NAME, text, native.ABI) == shared
+    assert shared.stat().st_size == size + (0 if sys.platform == "win32" else 4)
+    # Other NumPy code, then other Rust sources.
+    _change(crate.parent / "src" / "flopshot" / SHADING, b"_LIMB_SQ_MIN = 1", b"_LIMB_SQ_MIN = 2")
+    changed = native.load(none, crate)
+    assert changed.library is None and "NumPy code of the kernels" in changed.text
+    assert native.load(none, crate, any_reference=True).library is not None
+    _change(crate / "src" / "kernels.rs", b"1e-12", b"2e-12")
+    changed = native.load(none, crate)
+    assert changed.library is None and "no compiled library" in changed.text
+
+
+def test_the_variable_for_numpy_is_stronger_than_the_store(
+    store: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(native.VARIABLE, "0")
+    monkeypatch.setattr(native_store, "find", lambda *a: pytest.fail("it looks in the store"))
+    assert native.load().text == "NumPy (FLOPSHOT_NATIVE is 0)"
+
+
+def test_a_damaged_library_of_the_store_is_not_used(
+    store: Path, crate: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv(native.VARIABLE, raising=False)
+    text = native_sources.built_text(crate)
+    assert text is not None
+    _share(tmp_path, b"not a library", text, native.ABI)
+    found = native.load(tmp_path / native.FILE_NAME, crate)
+    assert found.library is None and "of the store of this user is not usable" in found.text
+    assert str(store) not in found.text and store.name + os.sep not in found.text
+
+
+@pytest.fixture
+def builder(crate: Path) -> dict[str, Any]:
+    """``build_library.py`` of a copy of the project. ``build`` is not changed."""
+    package = crate.parent / "src" / "flopshot"
+    for module in (native_sources, native_store):
+        shutil.copy(str(module.__file__), package)
+    return runpy.run_path(str(crate / "build_library.py"))["main"].__globals__
+
+
+def test_the_build_puts_the_library_into_the_package_and_into_the_store(
+    library: native.Status,
+    builder: dict[str, Any],
+    store: Path,
+    crate: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    file = _file_of(library)
+    builder["build"] = lambda crate, target: file  # without cargo
+    own = builder["PACKAGE"] / native.FILE_NAME
+    assert own.parent == crate.parent / "src" / "flopshot"
+    assert builder["main"](["--share"]) == 1  # nothing to share
+    assert "without --share" in capsys.readouterr().err and not store.exists()
+    assert builder["main"]([]) == 0
+    text = native_sources.text_in(library.library)
+    (shared,) = native_store.find(native.FILE_NAME, text, native.ABI)
+    assert own.read_bytes() == shared.read_bytes() == file.read_bytes()
+    out = capsys.readouterr().out
+    assert "the store of the user has a copy" in out and "NOTE" not in out
+    shutil.rmtree(shared.parent)
+    assert builder["main"](["--share"]) == 0
+    assert shared.is_file()
+    # A library from other sources does not go into the store.
+    shutil.rmtree(shared.parent)
+    _change(crate / "src" / "kernels.rs", b"1e-12", b"2e-12")
+    for args in (["--share"], []):
+        assert builder["main"](args) == 1
+        assert "not from the sources of this checkout" in capsys.readouterr().err
+    assert not shared.exists()
+
+
+def test_the_build_tells_that_only_the_numpy_code_changed(
+    builder: dict[str, Any],
+    store: Path,
+    crate: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    made = tmp_path / "made"
+    made.write_bytes(b"in place of a library")
+    assert builder["share"](made, 2) and builder["share"](made, 2)
+    assert "NOTE" not in capsys.readouterr().out
+    _change(crate.parent / "src" / "flopshot" / SHADING, b"_LIMB_SQ_MIN = 1", b"_LIMB_SQ_MIN = 2")
+    assert builder["share"](made, 2)
+    assert "the Rust sources did not" in capsys.readouterr().out
+    assert len(list(store.iterdir())) == 2
+
+
+def test_the_build_is_good_without_a_store(
+    library: native.Status,
+    builder: dict[str, Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    file = _file_of(library)
+    builder["build"] = lambda crate, target: file
+    not_a_folder = tmp_path / "file"
+    not_a_folder.write_bytes(b"")
+    for value, text in (("off", "is off"), (str(not_a_folder / "store"), "WARNING")):
+        monkeypatch.setenv(native_store.VARIABLE, value)
+        assert builder["main"]([]) == 0
+        done = capsys.readouterr()
+        assert text in done.out + done.err
 
 
 def test_the_build_command_in_the_text_is_there() -> None:
