@@ -1,0 +1,65 @@
+# FlopShot prediction of the impact from the radar curve
+
+Issue #546. This document is the design and the interface between the parts. Status: draft, 30 December 2026. ALL VALUES ARE FIRST VALUES from one person, one club (6-iron) and one room.
+
+## 1. Principle
+
+The radar looks at the ball from the side. The radar speed of the club increases, decreases to zero when the club passes the radar, and changes its sign. The time of the zero is the **pass time**. The impact comes later:
+
+`impact time = pass time + offset distance / radar speed of the club`
+
+The offset distance is a property of the setup (the position and the angle of the unit relative to the ball). It was approximately 50 mm on 30 December and 120 mm after the unit moved approximately 100 mm away from the target (radar speed scale, not a true length). The software learns it. The controller predicts the pass time before it occurs: it compares the radar signal with a mean curve.
+
+Bench result (calculation on records, not a run on the controller): 9 shots that had no part in the selection of the values, reference microphone: RMS 2.8 ms with 16 ms of notice and 2.7 ms with 8 ms. Firmware 0.13.0 on the same shots: 9.2 ms. One more shot had a microphone edge approximately 10 ms before the prediction; it is not in these numbers.
+
+## 2. The curve fit (`radar_curve.h`, `radar_curve.c`, pure code)
+
+- Input: I and Q at 48 kHz, in blocks of 240 frames. A step each 120 samples (2.5 ms). Window: 480 samples, Hann, mean removed, causal (the time of a step is the END of its window).
+- Bands: radar speed -26 to +30 m/s in steps of 1.5 m/s, without the bands below 1.5 m/s (36 bands). 161 Hz is 1 m/s. Positive is approaching (`radar_direction` gives the sign).
+- One slice: log10(power / largest power of the slice), limited to -2.5 to 0, mean removed.
+- Model: a table of the mean slice against (time before the pass, speed / reference speed). The time scale is proportional to 1 / speed (reference 12 m/s). A script makes the table from records.
+- Hypotheses: pass time (1 ms steps, 25 to 140 ms after the detection) x reference speed (8 to 18 m/s, 2 m/s steps). Each step multiplies the score of each hypothesis by 0.9 and subtracts the squared difference between the slice and the model. The best score gives the estimate.
+- The steps start 30 ms before the detection: the code keeps the last slices all the time.
+- A flash of the strobe disturbs approximately 0.15 ms. Samples from the start of a flash to 0.35 ms after it are replaced by a straight line. The detector keeps its own blanking.
+
+Interface (the build can add functions, but it keeps these):
+
+```c
+typedef struct {
+    bool valid;
+    float pass_ms;      /* pass time after the END of the block that completes the detection */
+    float speed_mps;    /* radar speed of the club, in the scale of radar_speed_get() */
+    float score;        /* quality, larger is better; the meaning is in radar_curve.h */
+    uint32_t steps;     /* steps since the detection */
+} radar_curve_est_t;
+
+/* radar.h, callable from the shot task. The last estimate since the detection that started the shot. Times are esp_timer
+ * microseconds. Return: false if there is no estimate. *seq increases with each new estimate. The radar task notifies the
+ * shot task with BIT_SPEED after each new estimate. */
+bool radar_club_curve(int64_t *pass_us, float *speed_mps, uint32_t *seq);
+```
+
+## 3. The shot sequence (`club_logic.c`, `shot.c`)
+
+- `club_auto` 0: the settings. 1: the method of 0.13.0, no change. **2: the curve.** The default stays 0. `club_auto` 2 needs detector v1, as 1.
+- New setting `impact_offset_mm`: unsigned, 0 to 400, default 50. Predicted impact = pass time + `impact_offset_mm` / speed.
+- Interface: `void club_curve(club_plan_t *p, const settings_t *s, int64_t pass_us, float mps, int64_t now_us);` It can be called for each new estimate, until the ball flashes start. Each call moves the predicted impact and the plan of the club flashes that are not given. Periods come from `radar_flash_select()`, as now.
+- Club flashes: the last one is one period before the predicted impact. With too little time, FEWER club flashes come, as many as fit; the ball flashes always have priority.
+- With no estimate until the end of the wait, the settings of 0.12.0 apply.
+- New setting `mic_early_us`: 0 to 50000, default 7000. With `club_auto` 2 and a prediction, a microphone edge earlier than predicted impact - `mic_early_us` does not start the ball flashes. It is ignored for the start, kept in the record, and THE NEXT edge can still start them. `impact_margin_us` keeps its meaning: the latest start if no accepted edge came.
+- No change of the rules R1 to R15 of the strobe module, of the arm logic, or of the SAFE logic.
+
+## 4. Records and link
+
+Firmware 0.14.0, protocol 10. New optional fields of a shot (absent if there is no value): `club_pass_us` (last estimate of the pass time, the same time base as `impact_pred_us`), `mic_early_ignored` (number of edges that the window refused). `club_speed_mps` and `impact_pred_us` keep their meaning, with `club_auto` 2 from the curve: `impact_pred_us` is the prediction in use when the ball flashes started. `club_pass_us` can be better: the fit continues after the pass, until 10 ms after it.
+
+## 5. The app learns the offset distance
+
+- For each good shot with `club_pass_us` and `club_speed_mps`: distance = (reference time - pass time) x speed. Reference: the launch time of the image analysis; without it, the microphone edge if it is not more than 7 ms from the prediction.
+- Value: the median of the last 15 distances of the setup, from 3 shots or more. The app sends it with `set impact_offset_mm` between two shots, never while a shot runs, only if it changes by 5 mm or more, and only with `club_auto` 2.
+- The learned value belongs to the setup: the unit profile keeps it as a start value. A new session calibration starts the learning again from this start value.
+- The user can switch the learning off, and sees the value and the number of shots.
+
+## 6. Clock
+
+`CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y` and `CONFIG_COMPILER_OPTIMIZATION_PERF=y`. Measured on the controller, detector only: 0.62 ms for each 5 ms block before, 0.30 ms after. Target: detector and curve together below 2.5 ms for each block. A bench check with the strobe and the cameras is necessary before the merge.
