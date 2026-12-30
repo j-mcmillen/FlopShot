@@ -227,7 +227,7 @@ def test_the_setup_light_keeps_its_own_check(tmp_path: Path) -> None:
     assert t.sent()[n:].count("stop") == 1 and not tee_problems(t.rig)
 
 
-# ====================================================================== also the ``state`` record lost
+# ====================================================================== the two records lost
 
 
 def _both_lost(tmp_path: Path, case: str) -> TeeRig:
