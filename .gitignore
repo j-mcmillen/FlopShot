@@ -24,3 +24,6 @@ Thumbs.db
 camera-probe_*/
 # The commit that the build of the wheel writes into the package (flopshot/buildinfo.py)
 _build_commit.txt
+# The compiled kernels of the analysis (software/host/native/build_library.py)
+software/host/native/target/
+software/host/src/flopshot/_flopshot_native.*

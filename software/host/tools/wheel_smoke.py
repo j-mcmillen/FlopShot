@@ -24,6 +24,11 @@ commands run in the work folder, thus a file that is only in the checkout cannot
    record with ``shot.json``;
 7. the commit of the build, if ``--expect-commit`` is given.
 
+``--kernels compiled`` or ``--kernels numpy``: ``flopshot --env`` must tell that the app uses the
+compiled kernels, or that it uses NumPy (the wheel ``py3-none-any``). With ``compiled``, a short
+calculation with each kernel (``undistort``, and the light of a sphere with its derivatives) must
+also give the bits of the NumPy code of the installed app.
+
 THE SCRIPT USES ONLY THE SIMULATED CONTROLLER: no serial port, no camera, no OpenGolfSim. The
 commands get a home folder in the work folder. None of them reads the settings of the app
 (``flopshot-record`` reads the store only for real cameras). Standard library only.
@@ -55,6 +60,11 @@ SHOT_EVERY_S = 3.0
 SESSION_EXTRA_S = 2.0
 #: The file that the build hook puts in the wheel (flopshot.buildinfo reads it).
 COMMIT_FILE = "_build_commit.txt"
+#: The compiled kernels that the build hook puts in the wheel of one system (flopshot.native).
+LIBRARY_FILES = ("_flopshot_native.dll", "_flopshot_native.elf", "_flopshot_native.dylib")
+#: ``--kernels``: the start of the text in the line of ``flopshot --env``.
+KERNELS_LINE = "Kernels of the analysis: "
+KERNELS = {"compiled": "compiled library", "numpy": "NumPy"}
 
 #: Runs in the new environment: the data of the installed distribution, as JSON.
 INSPECT = """
@@ -103,6 +113,72 @@ import flopshot.ui.app
 from PySide6.QtWidgets import QApplication
 app = QApplication(["wheel-smoke"])
 print("Qt platform:", app.platformName())
+"""
+
+
+#: Runs in the new environment (``--kernels compiled``): calculates the lens distortion and the
+#: light of some spheres with the library and with NumPy. It fails if a bit is different, or if the
+#: app uses NumPy for one of the calls.
+COMPARE_KERNELS = """
+import sys
+import numpy as np
+from flopshot import native
+from flopshot.analysis import geometry
+from flopshot.analysis.calibration import CameraModel
+from flopshot.analysis.detect import shading
+
+LIBRARY = native.load()
+if LIBRARY.library is None:
+    sys.exit(f"the app has no compiled kernels: {LIBRARY.text}")
+calls = {"undistort": [], "shade_pixels": []}
+
+def watched(name):
+    kernel = getattr(native, name)
+    def call(*args, **options):
+        done = kernel(*args, **options)
+        calls[name].append(done is not None)
+        return done
+    return call
+
+for name in calls:
+    setattr(native, name, watched(name))
+
+def results():
+    model = CameraModel(
+        fx_px=1400.0, fy_px=1405.0, cx_px=635.0, cy_px=405.0, width_px=1280, height_px=800,
+        dist=(-0.31, 0.12, 0.0008, -0.0011, -0.02),
+    )
+    y, x = np.mgrid[-0.28:0.28:60j, -0.45:0.45:90j]
+    out = {"undistort": list(geometry.undistort(model, x.ravel(), y.ravel()))}
+    lens = shading.Lens.of(model, (800, 1280))
+    light = out["shade_pixels"] = []
+    for k, r in enumerate((6.0, 21.0, 57.0)):
+        p = np.array([300.0 + 250 * k, 250.0 + 120 * k, r, -0.2, 0.1 * k, -0.1, 180.0, 12.0, 0, 0])
+        half = int(r) + 5
+        py, px = np.mgrid[-half : half + 1, -half : half + 1].astype(np.float64)
+        s = shading.make_samples(lens, (px + p[0]).ravel(), (py + p[1]).ravel(), p)
+        value, jl, jg = shading._shade_pixels(lens, s, p, light_jac=True, geom_jac=True)
+        light += [value, *jl, *jg]
+    return out
+
+def with_status(status):
+    native._STATE.status = status
+    for used in calls.values():
+        used.clear()
+    return results()
+
+want = with_status(native.Status(None, "NumPy"))
+got = with_status(LIBRARY)
+for name, used in calls.items():
+    if not used or not all(used):
+        sys.exit(f"the app uses NumPy and not the compiled kernel {name}")
+    for i, (a, b) in enumerate(zip(want[name], got[name], strict=True)):
+        if not np.isfinite(a).all() or not a.any():
+            sys.exit(f"the reference of {name}, array {i}, is not a good test")
+        if a.shape != b.shape or a.dtype != b.dtype or a.tobytes() != b.tobytes():
+            sys.exit(f"the compiled kernel {name} does not give the bits of NumPy (array {i})")
+values = sum(a.size for arrays in want.values() for a in arrays)
+print(f"kernels {values} values of {LIBRARY.text}: the bits of NumPy")
 """
 
 
@@ -209,14 +285,16 @@ def tracked_files(source: Path) -> set[str]:
 
 def check_files(wheel: Path, source: Path) -> int:
     """The files of the package in the wheel must be the files that git tracks in ``source``. The
-    file of the commit is the one permitted extra file. Returns the number of the files."""
+    file of the commit and the compiled kernels are the permitted extra files. Returns the number
+    of the files."""
     source = source.resolve()
     tracked = tracked_files(source)
     with zipfile.ZipFile(wheel) as archive:
         names = {n for n in archive.namelist() if not n.endswith("/")}
     packed = {n for n in names if n.startswith(f"{source.name}/")}
     missing = sorted(tracked - packed)
-    extra = sorted(packed - tracked - {f"{source.name}/{COMMIT_FILE}"})
+    permitted = {f"{source.name}/{name}" for name in (COMMIT_FILE, *LIBRARY_FILES)}
+    extra = sorted(packed - tracked - permitted)
     parts = []
     if missing:
         parts.append("files of git that are not in the wheel: " + ", ".join(missing))
@@ -286,6 +364,13 @@ def check_session(root: Path) -> tuple[int, list[object]]:
     return len(shots), commits
 
 
+def check_kernels(env_text: str, expected: str) -> None:
+    """The line of ``flopshot --env`` with the kernels must tell the expected code."""
+    lines = [x for x in env_text.splitlines() if x.startswith(KERNELS_LINE)]
+    if len(lines) != 1 or not lines[0].startswith(KERNELS_LINE + KERNELS[expected]):
+        raise SmokeError(f"flopshot --env does not tell {KERNELS[expected]!r}: {lines}")
+
+
 def check_commit(package: Path, commits: list[object], expected: str, required: bool) -> None:
     """The commit in the wheel and in the records must be the commit of the build. A commit that
     is not there is an error only with ``--require-commit``."""
@@ -349,7 +434,11 @@ def smoke(args: argparse.Namespace) -> None:
     if version != f"flopshot {info['version']}":
         raise SmokeError(f"flopshot --version gives {version!r}, the wheel has {info['version']}")
     say(f"version {version}")
-    app(flopshot, "--env", show=True)
+    env_text = app(flopshot, "--env", show=True)
+    if args.kernels is not None:
+        check_kernels(env_text, args.kernels)
+    if args.kernels == "compiled":
+        app(python, "-c", COMPARE_KERNELS, show=True)
     app(python, "-c", IMPORT_ALL, show=True)
     app(python, "-c", LOAD_WINDOW, show=True)
 
@@ -397,6 +486,11 @@ def main(argv: list[str] | None = None) -> int:
         "--require-commit",
         action="store_true",
         help="--expect-commit: a wheel or a record without a commit is an error, not a notice",
+    )
+    p.add_argument(
+        "--kernels",
+        choices=sorted(KERNELS),
+        help="the kernels of the analysis that the installed app must use",
     )
     args = p.parse_args(argv)
     if args.shots < 1:

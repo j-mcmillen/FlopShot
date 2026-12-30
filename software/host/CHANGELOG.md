@@ -34,6 +34,7 @@ Rules:
 
 ### Changed
 
+- The analysis of a shot uses less processor time: the wheel for Windows (`py3-none-win_amd64`) contains two parts of the ball detector as compiled code. The results are the same. `flopshot --env` shows if the compiled code is active, and `FLOPSHOT_NATIVE=0` stops it. The wheel `py3-none-any` has no compiled code. In a checkout, the app uses compiled code only if it is from the Rust sources of that checkout (#572).
 - The main window has a new top bar. One large word tells if a hit is recorded now (for example TEE READY or NOT READY), with the next action. The buttons Ready and Stop, the arm state, a bar of the arm time and the time for automatic extensions are together at the right. If the link is lost while the strobe is armed, a line tells that the app cannot stop the strobe. "Connect" shows only for a device that is not connected (#554).
 - The analysis finds more real balls, mostly a ball at rest with the light of 2 flashes or more. The camera compresses the images, and the analysis then refused each real ball as "not a lit sphere". The uncertainty of such a ball is 2 % of its radius or more (#513).
 - The analysis of a record of the stream mode uses the frames with ball flashes, each with its own flashes (#512).
@@ -50,6 +51,7 @@ Rules:
 - The tee watcher operates with watch flashes in stream mode too. A watch flash is then 40 µs long. Thus one session in stream mode is sufficient for the tee watcher, the session calibration and the shots (#527).
 - The camera calibration finds a picture of a board that did not move also when one camera found fewer corners of the board, or did not find it. It does not use such a picture. Thus an old folder of pictures can give a result with fewer pictures (#528).
 - In stream mode, the app asks the cameras for MJPG with 60 frames each second. The cameras then give a frame each 8 ms. Before, they gave 10 frames each second: a shot had 2 frames for each camera, and the app stopped the strobe with "Watch flash not seen" (#532).
+- The live analysis calculates the shots in two worker processes, not in the process of the app: the shot data comes earlier, uses less processor time, and the camera threads wait less for the calculation. The results do not change (on some computers, the last digits of a value in `analysis.json` can be different). The app uses approximately 0.2 GB more memory during a session (#571).
 - "Watch flash not seen" and "No watch frames" of the tee watcher are not a strobe fault. The app stops the strobe as before and shows an error message, but no fault window opens. Push R to arm again (#560).
 
 ### Fixed

@@ -17,6 +17,8 @@ DEFAULT_EVERY_S = 15.0
 
 def environment_report() -> str:
     """Text with the versions and the clock resolution. Use it in bug reports."""
+    from flopshot import native
+
     clock = time.get_clock_info("time")
     return "\n".join(
         [
@@ -24,6 +26,7 @@ def environment_report() -> str:
             f"Commit {git_commit() or 'not known'}",
             f"Python {platform.python_version()} on {platform.platform()}",
             f"time.time(): {clock.implementation}, resolution {clock.resolution:.9f} s",
+            f"Kernels of the analysis: {native.status().text}",
         ]
     )
 

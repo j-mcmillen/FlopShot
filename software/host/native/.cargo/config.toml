@@ -1,0 +1,3 @@
+# The Windows library contains the C runtime: it needs no other file on the computer of the user.
+[target.'cfg(target_env = "msvc")']
+rustflags = ["-C", "target-feature=+crt-static"]

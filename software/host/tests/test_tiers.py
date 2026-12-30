@@ -310,7 +310,7 @@ def test_a_later_push_to_a_pull_request_cancels_only_the_runs_of_that_pull_reque
     assert cancel == "${{ github.event_name == 'pull_request' }}"
     checks = workflow["jobs"]["checks"]
     assert checks["if"] == "always()"
-    assert set(checks["needs"]) == {"plan", "light", "changed"}
+    assert set(checks["needs"]) == {"plan", "light", "changed", "kernels"}
 
 
 def test_each_change_of_the_app_selects_the_scans_of_the_sources() -> None:
