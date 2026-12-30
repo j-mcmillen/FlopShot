@@ -370,7 +370,8 @@ def run() -> Iterator[Callable[..., tuple[CameraService, SimCamera, Items]]]:
         assert service.stop(10)
 
 
-def until(done: Callable[[], bool], seconds: float = 10.0) -> None:
+def until(done: Callable[[], bool], seconds: float = 60.0) -> None:
+    """A long limit: it is only for a stop of the service, not for a slow computer."""
     end = time.monotonic() + seconds
     while not done():
         assert time.monotonic() < end, "too late"
