@@ -85,7 +85,7 @@ import weakref
 from collections import deque
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 from flopshot.cameras import HW_TRANSFORMS_VARIABLE
@@ -662,6 +662,11 @@ class OpenCvCameraLayer:
                 "cameras: in MJPG 1280x800 at 60 and 120 fps the frames often go on."
             )
         return out
+
+    def set_rotation(self, rotation: int) -> None:
+        """From the next ``read`` on (module text, "Rotation"). The frames that the reader has in
+        its queue are not turned yet: they also get the new rotation."""
+        self.config = replace(self.config, rotation=rotation)
 
     def set_controls(self, controls: Mapping[str, float]) -> dict[str, Any]:
         unknown = sorted(set(controls) - set(SETTABLE_CONTROLS))

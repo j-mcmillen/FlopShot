@@ -106,11 +106,21 @@ class EventLog:
         return self.append(SESSION_END, utc, **extra)
 
     def settings(
-        self, target: str, name: str, old: Any, new: Any, utc: str | None = None
+        self,
+        target: str,
+        name: str,
+        old: Any,
+        new: Any,
+        utc: str | None = None,
+        *,
+        from_record: int | None = None,
     ) -> dict[str, Any]:
+        """``from_record``: the first record number that can have the new value (the rotation of a
+        camera only)."""
         if target not in ("controller", "camera_a", "camera_b", "app"):
             raise ValueError(f"bad settings target {target!r}")
-        return self.append(SETTINGS, utc, target=target, name=name, old=old, new=new)
+        more = {} if from_record is None else {"from_record": from_record}
+        return self.append(SETTINGS, utc, target=target, name=name, old=old, new=new, **more)
 
     def state(self, record: dict[str, Any], utc: str | None = None) -> dict[str, Any]:
         return self.append(STATE, utc, record=record)
