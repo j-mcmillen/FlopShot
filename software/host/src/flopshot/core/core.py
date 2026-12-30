@@ -2896,7 +2896,7 @@ class Core:
         # grace time).
         # The ArmLink does not wait for a 'ball present' on its way (its ack can take seconds):
         # then 'stop' goes at once, and again after it.
-        self.light.end("the session ends.", block=False)
+        self.light.end("the session ends.")
         gate_busy = self.arm.shutdown()
         self.calibration.poll()  # calibration frames that run: their session calibration ends
         self.board.poll()
@@ -2916,6 +2916,7 @@ class Core:
         self._end_camera_sync()
         self._drop_link_jobs()
         self.tee.on_session_end()
+        self.light.poll()  # its last event: the strobe is off, if the controller confirmed it
         # The open shots and the dump: complete them now with the data that arrived.
         self.assembly.close_all(CLOSED_SESSION_END, force=True)
         if self.dumps.active:

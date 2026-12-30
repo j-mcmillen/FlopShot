@@ -135,3 +135,48 @@ def test_the_focus_step_and_the_pictures_of_the_board_without_a_zone(
     arms = [c for c in _sent(app) if is_arm_command(c)]
     assert arms[0] == "ready 300" and set(arms[1:]) == {"calframes 1"}
     assert read_session(folder).orphans == []
+
+
+def test_a_refused_request_gives_no_arm(tmp_path: Path, tee_sim_setup: SimSetup) -> None:
+    """The request comes while the controller is not connected. After the link is back, Ready does
+    not arm until the focus step asks again; then the arm has a closed gate."""
+    s = tee_sim_setup
+    sim = s.server.controller
+    app, events = start_app(tmp_path, s, tee_factory=FakeTeeWatcher)
+    try:
+        app.command(cmd.SetFocusStep(True))
+        app.core.link_ready = False  # type: ignore[union-attr]
+        app.command(cmd.SetWatchLight("calibration", True))
+        (event,) = events.wait(out.WatchLightEvent)
+        assert event.refused == "calibration"
+        app.core.link_ready = True  # type: ignore[union-attr]
+        push_ready(app)
+        time.sleep(0.5)
+        assert not sim.armed and not [c for c in _sent(app) if is_arm_command(c)]
+        app.command(cmd.SetWatchLight("calibration", True))
+        push_ready(app)
+        events.wait(out.WatchLightEvent, pred=_on)
+        assert sim.armed and not sim.gate_open and not sim.inject_shot("radar")
+    finally:
+        app.end()
+
+
+def test_no_camera_error_after_the_light(tmp_path: Path, tee_sim_setup: SimSetup) -> None:
+    """Short arms for the light: no error "streams in trigger mode" of the camera services."""
+    s = tee_sim_setup
+    app, events = start_app(tmp_path, s, tee_factory=FakeTeeWatcher)
+    try:
+        for k in range(3):
+            app.command(cmd.SetFocusStep(True))
+            app.command(cmd.SetWatchLight("calibration", True))
+            push_ready(app)
+            _wait(lambda: s.server.controller.watch_on, what="watch frames")
+            time.sleep(1.6)
+            app.command(cmd.SetFocusStep(False))
+            _wait(lambda: not s.server.controller.armed, what=f"the end of arm {k}")
+            time.sleep(1.2)
+    finally:
+        app.end()
+    assert not [e.text for e in events.of(out.Message) if "streams in trigger" in e.text]
+    last = events.of(out.WatchLightEvent)[-1]
+    assert last.state == "off" and not last.possibly_on

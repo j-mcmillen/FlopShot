@@ -324,17 +324,16 @@ def test_an_arm_with_the_settings_of_the_light_gets_a_stop(tmp_path: Path) -> No
     assert t.since(n)[:1] == ["stop"]
 
 
-@pytest.mark.parametrize("how", ["release", "end"])
-def test_the_block_ends_with_the_user_of_the_light(tmp_path: Path, how: str) -> None:
+def test_the_block_ends_with_the_user_of_the_light(tmp_path: Path) -> None:
+    """To let the light go does not end the block: the focus step is still active."""
     t = LightRig(tmp_path)
     t.focus()
     t.lit()
     _time_limit(t)
     assert t.reason()
-    if how == "end":
-        t.do(cmd.SetFocusStep(False))
-    else:
-        t.do(cmd.SetWatchLight("calibration", False))
+    t.do(cmd.SetWatchLight("calibration", False), cmd.Ready())
+    assert "camera calibration" in t.reason() and t.arms() == ["ready 300"]
+    t.do(cmd.SetFocusStep(False))
     assert t.reason() == ""
 
 
@@ -440,9 +439,9 @@ def test_a_change_of_the_request_before_the_arm_command(tmp_path: Path, on: bool
     t.core.handle(cmd.Ready())
     if on:
         t.core.handle(cmd.SetWatchLight("calibration", True))
-        assert t.refused == ["An arm command is on its way. Ask again."]
+        assert t.refused == [watch_light.ARM_ON_ITS_WAY]
         t.rig.run_jobs()
-        assert t.arms() == ["ready 300"] and not t.core.light.requested
+        assert t.arms() == [] and not t.core.light.requested
         return
     t.core.handle(cmd.SetWatchLight("calibration", False))
     t.rig.run_jobs()

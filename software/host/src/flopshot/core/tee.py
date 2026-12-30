@@ -208,6 +208,9 @@ EVENT_MIN_S = 0.1
 STATUS_FRESH_S = 0.5
 #: After a refused ``ball present``: wait this time before the next one.
 PRESENT_RETRY_S = 1.0
+#: The camera services permit the rate of the watch frames this long after the last one: they
+#: count the frames of one second.
+RATE_STAYS_S = 2.0
 #: The detector thread can fall behind: at most this many feed jobs wait; more frames are
 #: dropped (taken from the ring, not fed).
 MAX_FEEDS_OUT = 8
@@ -641,6 +644,11 @@ class TeeManager:
         """The controller makes watch flashes now, thus the gate is closed (R13)."""
         return self.gate == "closed" and self._shown_lit()
 
+    @property
+    def gate_known_closed(self) -> bool:
+        """The records of the controller tell that the gate is closed, with no doubt."""
+        return self.gate == "closed" and not (self._gate_unknown or self._gate_old)
+
     def close_gate(self, why: str) -> None:
         """``ball absent``, also while an opening is on its way (the queue of the gate commands
         keeps the sequence)."""
@@ -956,13 +964,16 @@ class TeeManager:
 
     def _trigger_rate(self) -> None:
         """The camera services permit the watch frames (19 each second) in trigger mode, only
-        while the tee watcher can operate on protocol 3 (or the controller makes them)."""
+        while the tee watcher can operate on protocol 3 (or the controller makes them), and
+        ``RATE_STAYS_S`` after the last watch frame: the services count the frames of the last
+        second. ``on_tick`` ends it."""
         set_rate = getattr(self.core.frames, "set_trigger_rate", None)
         if not callable(set_rate):
             return
         on = self.session_mode() == "trigger" and (
             self.watch or (self.proto3 and (not self.session_reason() or self.core.light.requested))
         )
+        on = on or self._rate_stays()
         hz = float(WATCH_HZ) if on else 0.0
         if hz == self._trigger_hz:
             return
@@ -972,6 +983,13 @@ class TeeManager:
                 set_rate(camera, hz)
             except Exception as exc:
                 self.core.warn(f"camera_{camera}", f"trigger rate not set: {exc}")
+
+    def _rate_stays(self) -> bool:
+        """The last frame of a watch run came a short time ago (trigger mode)."""
+        if self.session_mode() != "trigger":
+            return False
+        last = max((t for run in self.runs for t in run.last_ns.values()), default=None)
+        return last is not None and self.core.now_ns() - last < round(RATE_STAYS_S * S_NS)
 
     def _effective_config(self) -> TeeWatchConfig:
         prep = self.arm_prep if self.core.arm.armed else None

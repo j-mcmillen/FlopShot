@@ -9,7 +9,8 @@ pictures of the board) need light. Behind the 850 nm filters, only the watch fla
   the present watch settings with the ball gate on (``TeeManager.arm_prep_fn``). If the controller
   does not have all of them, the arm command does not go. A request in an arm that has watch flashes
   already (the tee watcher operates) only holds the ball gate closed. In each other arm the request
-  is refused: the controller changes the watch settings only in IDLE.
+  is refused: the controller changes the watch settings only in IDLE. The text of the refusal tells
+  that a trigger can start a shot now.
 - **No shot.** While a request exists, the app sends no request to open the ball gate
   (``Core.tee_may_open``) and permits no bench arm (a bench arm has no gate).
 - **A request is for one arm.** Each ``stop`` of the app, the end of the arm, a lost link, a restart
@@ -19,11 +20,22 @@ pictures of the board) need light. Behind the 850 nm filters, only the watch fla
   calibration (its focus step, its pictures or their pause). When that one ends, its request ends
   (``_holds``).
 - **The light ends with the last request:** the firmware cannot stop the watch flashes in an arm,
-  thus the app sends ``stop``. Not in an arm of the tee watcher: that one goes on as before.
-- **An arm without a gate does not follow by accident.** After the end of the light, a user of the
-  light that is still there blocks the arm until it asks again or ends (``arm_reason``).
-- **Nobody sees the light:** no picture with light for ``DARK_S`` ends the light with a ``stop``.
-  This replaces the health check of the tee watcher, which needs a tee zone.
+  thus the app sends ``stop``. Not in an arm of the tee watcher: that one goes on as before. When
+  the setup preview lets the light go and stays open, the app always sends ``stop`` (no arm while
+  the preview is open, except the arm for its own light), also if the calibration has a request.
+- **Who asked one time, blocks the arm** (``arm_reason``). The person at the unit believes that a
+  trigger starts no shot. Thus a user that asked, with success or with a refusal, blocks each arm
+  and each extension while it is active and has no request. The block ends when that user asks
+  again with success, or when it ends; not when it lets the light go. An arm that shows in this
+  time gets a ``stop``. The exception is the arm that ran, with the link ready, when the user got
+  its refusal or let the light go (``_arm_told``): the app does not extend it and does not open its
+  gate.
+- **"On" only with a closed gate:** a request can come while the gate is open or an opening is on
+  its way. Until the gate is known to be closed, the state is "waiting".
+- **Nobody sees the light:** no picture with light of any camera for ``DARK_S`` ends the light with
+  a ``stop``. This replaces the health check of the tee watcher, which needs a tee zone. One camera
+  without light: the text tells it.
+- **An error in ``poll``** ends the requests with one ``stop`` and one message.
 
 ``WatchLight`` lives in the core thread. Other threads read ``requested``, ``has``, ``arm_reason``
 and ``latest`` (they only read references).
@@ -31,6 +43,8 @@ and ``latest`` (they only read references).
 
 from __future__ import annotations
 
+import logging
+from collections import deque
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
@@ -44,10 +58,16 @@ from flopshot.core.tee_light import WATCH_LIGHT_MIN
 if TYPE_CHECKING:
     from flopshot.core.core import Core
 
+log = logging.getLogger(__name__)
+
 S_NS = 1_000_000_000
 #: No picture of a camera with light for this time ends the light: the 2 s after the start and the
 #: 2 s of the health check of the tee watcher (``HEALTH_GRACE_S``, ``HEALTH_DARK_S``).
 DARK_S = 4.0
+#: No picture with light of one camera for this time: the text of the event names the camera.
+CAMERA_DARK_S = 2.0
+#: ``latest`` gives no picture that is older than this.
+PICTURE_MAX_AGE_S = 1.0
 #: Trigger mode: two frames of a camera are neighbours if they are at most this far apart.
 NEIGHBOUR_NS = 80_000_000
 
@@ -65,39 +85,79 @@ _NOT_THERE: dict[out.LightUser, str] = {
 WAIT_TEXT = "The strobe is not armed. Push Ready (R) for the light of the watch flashes."
 ARMED_TEXT = "The strobe is armed. The app waits for the watch flashes."
 ON_TEXT = "The watch flashes give light for the setup. The ball gate stays closed: no shot."
-OTHER_ARM = "This arm has no watch flashes. Push Stop, ask for the light again, then push Ready."
+GATE_TEXT = (
+    "The ball gate is possibly open: a trigger can still start a shot. The app closes the gate."
+)
+STOP_WAITS = (
+    "The controller did not confirm the last stop: the strobe possibly still flashes. Wait for it, "
+    "then push Ready (R) for the light of the watch flashes."
+)
+OTHER_ARM = (
+    "This arm has no watch flashes, and a trigger can start a shot now. Push Stop, ask for the "
+    "light again, then push Ready (R)."
+)
+ARM_ON_ITS_WAY = "An arm command is on its way. Ask again."
+#: After the reason of each other refusal while the strobe is armed.
+TRIGGER_NOW = "The strobe is possibly armed, and a trigger can start a shot now. Push Stop."
+CAMERA_DARK = "No light in the pictures of camera {cameras}: examine the exposure and the lens."
+#: After the reason of the end, while the strobe is possibly armed.
+POSSIBLY_ON = (
+    "The strobe possibly still flashes until the controller confirms the stop or the arm time ends."
+)
+ARM_GOES_ON = (
+    "The arm of the tee watcher goes on: the watch flashes continue, and after the setup the ball "
+    "gate can open again for a ball on the tee."
+)
 OLD_FIRMWARE = "The watch flashes need the controller firmware 0.5.0 or later."
 MIXED_MODES = "The watch flashes need the two cameras in one mode (all trigger or all stream)."
 NO_LIGHT = (
     "The pictures show no light from the watch flashes. Check the cameras, their exposure and the "
     "strobe"
 )
-BLOCKED = "The light of {name} ended. Ask for the light there again, or close it, then push Ready."
+BLOCKED = (
+    "{name} asked for the light of the watch flashes and does not have it now. Without it, a "
+    "trigger can start a shot while a person is at the unit. Ask for the light there again, or "
+    "{close}. Then push Ready (R)."
+)
+_CLOSE: dict[out.LightUser, str] = {
+    "preview": "close the setup preview",
+    "calibration": "end the focus step and the pictures of the board",
+}
+NOT_KNOWN = (
+    "The app cannot examine who uses the light of the watch flashes. End the session and start a "
+    "new one."
+)
 GATE_HELD = "The setup uses the light of the watch flashes: a person is possibly at the unit."
 
 
 class LightFinder:
-    """Trigger mode: which frames have the light of a watch flash. The brighter one of two frames
-    that follow each other (every second watch frame has a flash). Thus the camera delay, which
-    the core does not know before the first shot, is not necessary. Only the detector thread."""
+    """Trigger mode: which frames have the light of a watch flash. Only the detector thread.
+
+    Every second watch frame has a flash. Thus the light is only a frame in the pattern dark,
+    light, dark, light, dark of five frames that follow each other, with ``WATCH_LIGHT_MIN`` or more
+    at each step. One change of the brightness, or one bright frame, is not light. The ripple of a
+    lamp at 100 Hz or 120 Hz gives its maximum each 3 or 4 frames at 19 frames each second, not each
+    2. The index of the frame in the watch run is not used: without a shot record the core does not
+    know the camera delay in whole periods, thus it does not know which index has the flash."""
 
     def __init__(self) -> None:
-        self._last: dict[CameraId, tuple[Frame, float, bool]] = {}
+        self._last: dict[CameraId, deque[tuple[Frame, float]]] = {}
 
     def add(self, frame: Frame) -> Frame | None:
-        """The next frame of a camera. The frame with light that it shows, or None."""
+        """The next frame of a camera. The frame with light that it shows (the one before it), or
+        None."""
         level = mean_level(frame.payload)
         if level is None:
             return None
-        before = self._last.get(frame.camera)
-        found: Frame | None = None
-        if before is not None and frame.t_ns - before[0].t_ns <= NEIGHBOUR_NS:
-            if level - before[1] >= WATCH_LIGHT_MIN:
-                found = frame
-            elif before[1] - level >= WATCH_LIGHT_MIN and not before[2]:
-                found = before[0]
-        self._last[frame.camera] = (frame, level, found is frame)
-        return found
+        last = self._last.setdefault(frame.camera, deque(maxlen=5))
+        if last and frame.t_ns - last[-1][0].t_ns > NEIGHBOUR_NS:
+            last.clear()
+        last.append((frame, level))
+        if len(last) < 5:
+            return None
+        levels = [v for _, v in last]
+        steps = levels[1] - max(levels[0], levels[2]), levels[3] - max(levels[2], levels[4])
+        return last[3][0] if min(steps) >= WATCH_LIGHT_MIN else None
 
 
 class WatchLight:
@@ -106,15 +166,23 @@ class WatchLight:
     def __init__(self, core: Core) -> None:
         self.core = core
         self._users: frozenset[out.LightUser] = frozenset()
-        #: The light of these ended with an arm, and they did not ask again (``arm_reason``).
-        self._ended: frozenset[out.LightUser] = frozenset()
+        #: These asked for the light, with success or not, and did not end since (``arm_reason``).
+        self._asked: frozenset[out.LightUser] = frozenset()
+        #: The arm session that goes on although a user of ``_asked`` has no request.
+        self._arm_told: int | None = None
         self._stop_no = 0  # ``ArmManager.stop_no`` at the request
         self._arm_no: int | None = None  # the arm session that has the light
         self._on = False
-        self._seen_ns = 0  # the last picture with light, or the start of the light
+        #: For each camera: the last picture with light, or the start of the light.
+        self._seen_ns: dict[CameraId, int] = {}
         self._frames: dict[CameraId, Frame] = {}
         self._sequence = 0
-        self._event: tuple[Any, ...] = ("off", (), "")
+        self._event: tuple[Any, ...] = ("off", (), "", False)
+        #: The arm session at the end of the light, while the strobe is possibly still armed, and
+        #: the text of the event for after it.
+        self._left: int | None = None
+        self._end_text = ""
+        self._error_told = False
 
     # ------------------------------------------------------------------ state (any thread)
 
@@ -126,15 +194,26 @@ class WatchLight:
         return user in self._users
 
     def latest(self, camera: CameraId) -> Frame | None:
-        """The newest picture with light while the light is on, or None."""
-        return self._frames.get(camera)
+        """The newest picture with light while the light is on, or None: also if it is older than
+        ``PICTURE_MAX_AGE_S``."""
+        frame = self._frames.get(camera)
+        if frame is None or self.core.now_ns() - frame.t_ns > round(PICTURE_MAX_AGE_S * S_NS):
+            return None
+        return frame
 
     def arm_reason(self) -> str:
-        """Why the Ready key must not arm now (empty: no reason from here). A person is possibly at
-        the unit, and an arm without the light can have no ball gate."""
+        """Why nothing must arm or extend now (empty: no reason from here): a user of the light
+        asked for it, is still there and has no request. An arm without the light can have no ball
+        gate."""
         for user in USERS:
-            if user in self._ended and self._holds(user):
-                return BLOCKED.format(name=_NAMES[user])
+            if user in self._asked and user not in self._users:
+                try:
+                    held = self._holds(user)
+                except Exception:
+                    return NOT_KNOWN  # a doubt: no arm
+                if held:
+                    name = _NAMES[user]
+                    return BLOCKED.format(name=name[0].upper() + name[1:], close=_CLOSE[user])
         return ""
 
     def _holds(self, user: out.LightUser) -> bool:
@@ -148,29 +227,36 @@ class WatchLight:
         if user not in USERS:
             self.core.warn("light", f"SetWatchLight: {user!r} is not known")
             return
+        arm = self.core.arm
         if not on:
-            self._ended -= {user}
             if user in self._users:
+                self._tell_arm()
                 self._let_go(user, f"{_NAMES[user]} does not need it.")
             else:
                 self._tell(force=True)
-            self.core.arm.publish()
+            arm.publish()
             return
         if user in self._users:
             self._tell(force=True)
             return
         reason = self._refusal(user)
         if reason:
+            if self._holds(user):
+                self._asked |= {user}
+                self._tell_arm()
+            if reason != OTHER_ARM and arm.armed and not self._gate_closed():
+                reason = f"{reason} {TRIGGER_NOW}"
             self.core.warn("light", f"No light for {_NAMES[user]}: {reason}")
             self._tell(reason, refused=user)
+            arm.publish()
             return
-        arm = self.core.arm
         if not self._users:
             self._stop_no = arm.stop_no
             self._arm_no = arm.arm_no if arm.armed and not arm.stop_pending else None
-            self._seen_ns = self.core.now_ns()
+            self._seen_ns = dict.fromkeys(CAMERA_IDS, self.core.now_ns())
+            self._error_told = False
         self._users |= {user}
-        self._ended -= {user}
+        self._asked |= {user}
         tee = self.core.tee
         if tee.gate == "open" or arm.gate_open_out:
             tee.close_gate("light for the setup")
@@ -179,6 +265,18 @@ class WatchLight:
         arm.publish()
         self.poll()
         self._tell(force=True)
+
+    def _tell_arm(self) -> None:
+        """The arm that runs now goes on without a request, and the user knows it. With a lost link
+        the arm of now is not known: it gets a ``stop``."""
+        arm = self.core.arm
+        known = self.core.link_ready and arm.armed and not arm.stop_pending
+        self._arm_told = arm.arm_no if known else None
+
+    def _gate_closed(self) -> bool:
+        """The ball gate is known to be closed, and no opening is on its way."""
+        arm, tee = self.core.arm, self.core.tee
+        return tee.gate_known_closed and not (arm.gate_open_out or arm.gate_close_out)
 
     def _refusal(self, user: out.LightUser) -> str:
         core, arm, tee = self.core, self.core.arm, self.core.tee
@@ -195,65 +293,125 @@ class WatchLight:
         if self._users:
             return ""  # the same light
         if arm.arm_jobs_out:
-            return "An arm command is on its way. Ask again."
+            return ARM_ON_ITS_WAY
         if arm.armed and not arm.stop_pending and not tee.has_watch_flashes:
             return OTHER_ARM
         return ""
 
     def _let_go(self, user: out.LightUser, why: str) -> None:
         if self._users == {user}:
-            self.end(why, block=False)
+            self.end(why)
             return
         self._users -= {user}
         if user == "preview":
+            arm = self.core.arm
+            if self.core.preview_open and (arm.armed or arm.arm_jobs_out) and not arm.stop_pending:
+                # No arm while the preview is open, except the arm for its own light. The other
+                # request ends with this stop (``poll``).
+                arm.stop("setup preview")
             self.core.preview_modes()
         self._tell(force=True)
 
-    def end(self, why: str, block: bool = True) -> None:
-        """All requests end. ``stop`` if this arm is only for the light, or on its way."""
+    def end(self, why: str) -> None:
+        """All requests end. ``stop`` if this arm is only for the light, or on its way. The users
+        that are still active block the arm from now on (``arm_reason``)."""
         if not self._users:
             return
-        users, self._users = self._users, frozenset()
-        if block:
-            self._ended |= users
-        self._on, self._arm_no, self._frames = False, None, {}
-        core = self.core
+        users = self._forget()
+        core, arm = self.core, self.core.arm
         if not core.ending:
             # ``light_left``: the tee watcher forgets the arm when the link is lost.
             only_light = (
                 core.tee.light_arm_or_job
                 or core.tee.light_left
-                or (core.preview_open and core.arm.armed)
+                or (core.preview_open and arm.armed)
             )
-            if only_light and not core.arm.stop_pending:
-                core.arm.stop("the light for the setup ended")
+            if only_light and not arm.stop_pending:
+                arm.stop("the light for the setup ended")
+            self._stop_unasked()
             if "preview" in users:
                 core.preview_modes()
-            core.arm.publish()
+            arm.publish()
         text = f"The light of the watch flashes ended: {why}"
         core.info("light", text)
+        self._tell_end(text)
+
+    def _forget(self) -> frozenset[out.LightUser]:
+        users, self._users = self._users, frozenset()
+        self._on, self._arm_no, self._frames = False, None, {}
+        return users
+
+    def _tell_end(self, text: str) -> None:
+        """The event of the end. While the strobe is possibly armed, the text and ``possibly_on``
+        tell it; ``_check_left`` gives the event after that."""
+        arm = self.core.arm
+        self._end_text = text
+        self._left = None
+        if arm.armed or arm.arm_jobs_out or arm.stop_pending:
+            self._left = arm.arm_no
+            goes_on = arm.armed and not arm.stop_pending and self.core.link_ready
+            text = f"{text} {ARM_GOES_ON if goes_on and self.core.tee.active else POSSIBLY_ON}"
         self._tell(text)
+
+    def _check_left(self) -> None:
+        """After the end of the light: its arm ended."""
+        arm = self.core.arm
+        if self._left is None or arm.stop_pending:
+            return
+        if arm.arm_no != self._left or not (arm.armed or arm.arm_jobs_out):
+            self._left = None
+            if not self._users:
+                self._tell(self._end_text)
 
     # ------------------------------------------------------------------ the core thread
 
     def poll(self) -> None:
-        """After each input of the core and at each tick."""
-        core, arm, tee = self.core, self.core.arm, self.core.tee
-        if not self._users:
-            self._ended = frozenset(u for u in self._ended if self._holds(u))
-            quiet = arm.armed and not arm.arm_jobs_out and not arm.stop_pending
-            if tee.light_left or (quiet and self.arm_reason()):
-                # An arm that nobody asked for after the end of the light: with the settings of the
-                # light, or possibly without a ball gate while a person is at the unit.
-                arm.stop("no request for the light of the watch flashes")
+        """After each input of the core and at each tick. Never raises."""
+        had = bool(self._users)
+        try:
+            self._poll()
+        except Exception as exc:
+            self._failed(exc, had)
+
+    def _failed(self, exc: Exception, had: bool) -> None:
+        """An error in ``_poll``: the rules of this module do not operate, thus no light and no arm
+        without a gate. One ``stop`` and one message, not one for each input."""
+        self._forget()
+        arm = self.core.arm
+        try:
+            if not arm.stop_pending and (had or (self._asked and arm.armed)):
+                arm.stop("an error in the setup light")
+            if not self._error_told:
+                self._error_told = True
+                log.error("the setup light", exc_info=exc)
+                text = f"an error in the app ({type(exc).__name__}: {exc})."
+                self.core.error("light", f"The light of the watch flashes ended: {text}")
+                self._tell_end(f"The light of the watch flashes ended: {text}")
+                self.core.preview_modes()
+        except Exception:
+            log.exception("the end of the setup light after an error")
+
+    def _stop_unasked(self) -> None:
+        """An arm that nobody asked for after the end of the light: with the settings of the light,
+        or possibly without a ball gate while a user of the light is active without a request."""
+        arm = self.core.arm
+        if self.core.ending or not arm.armed or arm.arm_jobs_out or arm.stop_pending:
             return
+        if self.core.tee.light_left or (arm.arm_no != self._arm_told and self.arm_reason()):
+            arm.stop("no request for the light of the watch flashes")
+
+    def _poll(self) -> None:
+        core, arm, tee = self.core, self.core.arm, self.core.tee
         for user in USERS:
             if user in self._users and not self._holds(user):
                 self._let_go(user, f"{_NAMES[user]} ended.")
+        self._asked = frozenset(u for u in self._asked if self._holds(u))
+        self._check_left()
         if not self._users:
+            self._stop_unasked()
             return
         if core.ending:
-            self.end("the session ends.", block=False)
+            self.end("the session ends.")
         elif not core.link_ready:
             # The ``stop`` goes when the link is ready again: until then, or until the end of the
             # arm time, the watch flashes go on.
@@ -272,17 +430,26 @@ class WatchLight:
         now = core.now_ns()
         if not arm.armed or arm.arm_jobs_out or arm.stop_pending:
             if self._arm_no is None:
-                self._tell(WAIT_TEXT)
+                self._tell(STOP_WAITS if arm.armed and arm.stop_pending else WAIT_TEXT)
             return
         if self._arm_no is None:
-            self._arm_no, self._seen_ns = arm.arm_no, now
-        if core.tee.flashes_run:
-            self._on = True
-        if core.tee.light_arm and now - self._seen_ns > round(DARK_S * S_NS):
+            self._arm_no, self._seen_ns = arm.arm_no, dict.fromkeys(CAMERA_IDS, now)
+        dark = [c for c in CAMERA_IDS if now - self._seen_ns[c] > round(CAMERA_DARK_S * S_NS)]
+        if core.tee.light_arm and now - max(self._seen_ns.values()) > round(DARK_S * S_NS):
             core.error("light", f"{NO_LIGHT}. The app stops the strobe.")
             self.end(f"{NO_LIGHT}.")
             return
-        self._tell(ON_TEXT if self._on else ARMED_TEXT)
+        if not self._gate_closed() and not (core.tee.light_arm and core.tee.gate is None):
+            self._on = False
+            self._tell(GATE_TEXT)
+            return
+        if core.tee.flashes_run:
+            self._on = True
+        text = ON_TEXT if self._on else ARMED_TEXT
+        if self._on and dark:
+            names = " and ".join(c.upper() for c in dark)
+            text = f"{text} {CAMERA_DARK.format(cameras=names)}"
+        self._tell(text)
 
     def on_images(self, images: Sequence[tuple[CameraId, int, Any]]) -> None:
         """The pictures with the light of a watch flash (``Core.on_lit_watch_images``)."""
@@ -298,7 +465,7 @@ class WatchLight:
             self._sequence += 1
             height, width = image.shape
             frames[camera] = Frame(camera, self._sequence, t_ns, image, "png-gray8", width, height)
-            self._seen_ns = max(self._seen_ns, t_ns)
+            self._seen_ns[camera] = max(self._seen_ns.get(camera, 0), t_ns)
         self._frames = frames
 
     # ------------------------------------------------------------------ the event
@@ -312,12 +479,13 @@ class WatchLight:
         users = tuple(u for u in USERS if u in self._users)
         if text is None:
             text = self._event[2]
-        key = (state, users, text)
+        left = self._left is not None
+        key = (state, users, text, left)
         if key == self._event and not force and refused is None:
             return
         if refused is None:
             self._event = key
-        self.core.emit(out.WatchLightEvent(self.core.now_ns(), state, users, text, refused))
+        self.core.emit(out.WatchLightEvent(self.core.now_ns(), state, users, text, refused, left))
 
     @property
     def text(self) -> str:
