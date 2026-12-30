@@ -126,11 +126,14 @@ class TeeWant:
     boot_id: int | None
     #: ``camera_sync`` for cameras in stream mode; None: the app does not change it.
     sync: str | None = None
+    #: The arm is only for the setup light (issue #557, ``core/watch_light.py``): the same settings
+    #: as with the tee watcher on, but the gate never opens.
+    light: bool = False
 
     @property
     def key(self) -> tuple[Any, ...]:
         """The parts that the firmware settings depend on."""
-        return self.boot_id, self.on, self.lit, self.mode, self.sync
+        return self.boot_id, self.on, self.lit, self.mode, self.sync, self.light
 
 
 @dataclass(frozen=True, slots=True)
