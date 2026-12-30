@@ -569,7 +569,7 @@ def _run(
                     continue
                 task, w.task = w.task, None
                 if message is None:  # the worker ended
-                    ctrl_c.check()  # Windows: or Ctrl+C ended the ``recv``
+                    ctrl_c.check()  # Windows: or Ctrl+C ended the read of the pipe
                     workers.remove(w)
                     w.end(kill=False)
                     code = w.process.exitcode

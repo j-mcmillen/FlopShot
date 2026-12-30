@@ -457,8 +457,7 @@ def test_ctrl_c_of_the_command_keeps_the_finished_records(
 def test_a_wait_that_ctrl_c_interrupts_is_not_a_fault(
     records: list[Path], monkeypatch: pytest.MonkeyPatch, place: str
 ) -> None:
-    """On Windows, Ctrl+C ends a wait of the main thread with an ``InterruptedError``. Without
-    Ctrl+C the evaluation continues."""
+    """On Windows, Ctrl+C ends a wait of the main thread with an ``InterruptedError``."""
     wait, messages = module.wait, 0
 
     def interrupted(*args: Any, **kwargs: Any) -> Any:
@@ -480,6 +479,23 @@ def test_a_wait_that_ctrl_c_interrupts_is_not_a_fault(
     with pytest.raises(KeyboardInterrupt):
         _run(records, targets.second_fails, jobs=1, done=lambda i, _r: finished.append(i))
     assert finished == [] and _no_worker_left()
+
+
+def test_an_interrupted_wait_without_ctrl_c_loses_no_record(
+    records: list[Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    wait, calls = module.wait, 0
+
+    def interrupted(*args: Any, **kwargs: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        if calls % 2:
+            raise InterruptedError(4, "Interrupted function call")
+        return wait(*args, **kwargs)
+
+    monkeypatch.setattr(module, "wait", interrupted)
+    assert [r.value for r in _run(records, targets.second_fails, jobs=2).results] == [1, None, 3]
+    assert calls > 2 and _no_worker_left()
 
 
 def test_no_worker_stays_when_the_main_process_is_killed(
