@@ -1053,6 +1053,23 @@ Rules:
 
 Exit status: 0 when each selected shot record has a result (new or already there), 1 when a record had an error (an exception, a record that cannot be read, a write that failed), 2 for a bad argument, 3 when the session cannot be used (not a session folder, in use by an app, cannot be read), 130 after Ctrl-C.
 
+### Stored detections
+
+The detect step (the balls and the club in each frame) uses the largest part of the processor time of an analysis. An evaluation of a later step (associate, fit, spin) needs the same detections again each time. `StoredDetector` (`flopshot.analysis.detectstore`, issue #582) keeps them on the disk. Only the evaluation tool uses it. The live analysis, `flopshot-analyse` and the official benchmarks always calculate.
+
+- **When a stored detection is used.** Only if all of these are the same: the image, all the values that the detector gets with it, the source files of the detector (`analysis/detect` and each module of the app that it imports, also edits that are not committed), the constants and the functions in the memory of the process, the versions of Python, NumPy and OpenCV, the system and the processor, the number of threads of BLAS and of OpenCV, and the compiled kernels. Else the detector calculates. A change of `associate.py`, `fit.py`, `settings.py` or another later step keeps the stored detections.
+- **What it does not see.** A script that replaces a function of NumPy or OpenCV itself (`cv2.GaussianBlur = ...`). Stop the store for such a run.
+- **The results** have the same bits as without the store. The times of an analysis are shorter: do not use the store to measure times.
+- **Where it is.** `%LOCALAPPDATA%\FlopShot\detections` (Linux: `~/.cache/flopshot/detections`). It is not in the data folder of the shots. The environment variable `FLOPSHOT_DETECTIONS` gives a different folder, or stops the store with the value `off`. A program that gives a folder to `StoredDetector` uses that folder also with `off`.
+- **The size.** One frame uses approximately 1 kB (one block of the disk, 4 kB). Above 200 MB the detections of old states of the code are removed first, then the oldest files. You can remove the folder at any time.
+- **Faults.** A damaged file is calculated and written again. If the folder cannot be written, the evaluation continues without the store, and the log has one line. If the store does not know a value in the code of the detector, it also stops with one line in the log (`no stored detections: ...`).
+- **Commands** (in `software/host`):
+
+      uv run python -m flopshot.analysis.detectstore info       the folder, the number of files, the size
+      uv run python -m flopshot.analysis.detectstore clear      removes the stored detections
+
+- **The effect** (December 2026, Linux, 4 processor cores with other work on them, 40 synthetic records with 80 frames, one process, one BLAS thread): processor time 29 s to 32 s without the store (frames one after the other), 28 s to 30 s in the first run, 7 s to 11 s in the second run (two measurements).
+
 ### Comparison report (flopshot-compare)
 
     uv run flopshot-compare <session folder>... [--out <report folder>] [--mic-distance-m M] [--utc <time>]
