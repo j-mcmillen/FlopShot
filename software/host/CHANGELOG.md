@@ -44,6 +44,7 @@ Rules:
 
 ### Changed
 
+- The strobe does not arm without the ball gate during the camera calibration (the focus step, the pictures of the board and their result). Before, R armed without a tee zone, and a trigger could start a shot while you were at the unit. Now the app refuses R and tells the reason, and it stops such an arm when the calibration starts. Set a tee zone and switch the tee watcher on, or end the calibration, then push R (#605).
 - While a control of the page Settings has the focus (also a choice or a check box), only Esc operates: R does not arm (#599).
 - In the confirmation of the bench arm, no key gives "Yes", also not Tab and then Space or Enter: only a click with the mouse arms the strobe (#599).
 - The rotation of a camera and the switches of the OpenGolfSim output operate after "Apply" on the page Settings, not at once. The buttons of the page start the arm time again, as the other buttons of the main window; those of the settings window did not (#599).
@@ -72,6 +73,7 @@ Rules:
 - The camera calibration finds a picture of a board that did not move also when one camera found fewer corners of the board, or did not find it. It does not use such a picture. Thus an old folder of pictures can give a result with fewer pictures (#528).
 - In stream mode, the app asks the cameras for MJPG with 60 frames each second. The cameras then give a frame each 8 ms. Before, they gave 10 frames each second: a shot had 2 frames for each camera, and the app stopped the strobe with "Watch flash not seen" (#532).
 - The live analysis calculates the shots in two worker processes, not in the process of the app: the shot data comes earlier, uses less processor time, and the camera threads wait less for the calculation. The results do not change (on some computers, the last digits of a value in `analysis.json` can be different). The app uses approximately 0.2 GB more memory during a session (#571).
+- When the app did not get the start record of the watch frames from the controller, the app stops the strobe itself after 3 s, and the user pushes R to arm again. Before, the watch flashes went on until the user pushed Stop or the arm time ended, and the ball gate could not open (#594).
 - "Watch flash not seen" and "No watch frames" of the tee watcher are not a strobe fault. The app stops the strobe as before and shows an error message, but no fault window opens. Push R to arm again (#560).
 - `flopshot-benchmark-v4` and `flopshot-benchmark-v8` with more than one process use one thread for each process and a low priority: they need less processor time, and other programs come first. The results do not depend on `--jobs`; in a few shots the last digits are different from an earlier report (#582).
 - In stream mode, the search for dim ball images needs approximately one fifth of the processor time with the compiled kernels (synthetic frames), and a little less than before without them. The balls are the same: a centre changes by less than 0.001 px, with rare exceptions for a ball that is mostly hidden. In a checkout, build the library again one time after this change (#587).

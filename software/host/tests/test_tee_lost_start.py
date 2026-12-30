@@ -22,6 +22,7 @@ from test_tee_review_fixes2 import _tick_record
 
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
+from flopshot.core import tee as tee_mod
 from flopshot.core.tee import TeeManager
 from flopshot.core.tee_lost import DOUBT_KEEP, LOST_TEXT
 from flopshot.link.client import (
@@ -36,6 +37,14 @@ from flopshot.storage.reader import read_events, read_session
 
 P = PERIOD_US / 1e6
 KEPT = 2  # the frames of each camera that always stay (not the constant: a change must fail)
+
+
+@pytest.fixture(autouse=True)
+def _no_stop_of_the_app(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests examine the frames of a long time. Without this, the app sends ``stop`` after
+    3 s (issue #594; tests/test_tee_start_lost_stop.py examines that ``stop``)."""
+    monkeypatch.setattr(tee_mod, "START_LOST_STOP_S", 1e6)
+    monkeypatch.setattr(tee_mod, "START_LOST_NO_TICK_S", 1e6)
 
 
 def _unseen_start(t: TeeRig) -> None:
@@ -126,15 +135,18 @@ def test_the_frames_after_a_lost_start_record_are_not_orphans(tmp_path: Path, lo
 
 
 def test_the_first_records_of_an_arm_are_lost(tmp_path: Path) -> None:
-    """The ``state`` and the start record: the core does not know the gate."""
+    """The ``state`` and the start record: the core does not know the gate before the first tick
+    record (issue #594)."""
     t = TeeRig(tmp_path)
     t.enable()
     t.tick(1.1)
     t.core.handle(cmd.Ready())
     t.rig.run_jobs()
     _unseen_start(t)
-    _lost_frames(t, 8.0)
+    _lost_frames(t, 0.9)
     assert t.core.tee.gate is None
+    _lost_frames(t, 7.1)
+    assert t.core.tee.gate == "closed"
     assert _same(_expire(t), _watch_utc(t, 0, 1))
 
 

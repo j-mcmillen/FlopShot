@@ -1120,12 +1120,16 @@ class Core:
 
     @property
     def light_requested(self) -> bool:
-        """For the arm manager (any thread), as the three below: the setup light (issue #557)."""
+        """For the arm manager (any thread), as the four below: the setup light (issue #557)."""
         return self.light.requested
 
     @property
     def light_reason(self) -> str:
         return self.light.arm_reason()
+
+    @property
+    def light_reason_bench(self) -> str:
+        return self.light.arm_reason(bench=True)
 
     @property
     def light_arm(self) -> bool:
