@@ -8,11 +8,11 @@ The flow of one shot record:
 
 1. The core gets the ``WriteResult`` ``WRITTEN`` of a shot record (core thread) and calls
    ``LiveAnalysis.submit``. ``submit`` only puts the job in the queue. It never waits.
-2. The analysis thread reads the record from the disk (``flopshot.storage.reader``), does the
-   analysis (``flopshot.analysis.pipeline``) and makes the JSON object of the result
-   (``flopshot.analysis.result``). An analysis that stops with an exception, or a record that
-   cannot be read, gives a ``"failed"`` result with the reason (section 12.1), as the replay
-   tool ``flopshot-analyse`` does.
+2. The analysis thread reads the record from the disk (``flopshot.storage.reader``), gives the
+   calculation (``flopshot.analysis.pipeline``) to the worker processes and makes the JSON
+   object of the result (``flopshot.analysis.result``). An analysis that stops with an
+   exception, or a record that cannot be read, gives a ``"failed"`` result with the reason
+   (section 12.1), as the replay tool ``flopshot-analyse`` does.
 3. The analysis thread gives the write to the storage writer (``submit_task``). The writer
    writes the file (``flopshot.storage.results.write_analysis_file``: temporary file, then a
    name operation that does not replace a file). Thus the storage writer of the app, which has
@@ -58,6 +58,27 @@ Rules (owner decisions of 11 December 2026):
 - **An error outside the analysis** (the detector cannot be made, the writer refuses the task)
   gives ``LiveFailed`` to the core: the core tells it and gives the record to the outputs.
 
+The worker processes (issue #571, ``flopshot.core.liveworker``). The calculation of a shot runs in
+two processes that stay for the session, not in the process of the app: it does not compete with
+the camera threads for the lock of the interpreter. The analysis thread starts them when it starts
+(the start of the session: the first shot does not wait for the load of the code), waits for
+their answer, and ends them at the session end.
+
+- When the workers do not start, stop or give no answer in the time limit, the analysis thread
+  does the calculation of that shot itself, in the process of the app: no result is lost. The
+  result is the same, but its last bits can be different on some computers: a worker has one BLAS
+  thread, the process of the app has more (``flopshot.blasthreads``). It does the same after an
+  error of the app in the exchange with the workers. A log line tells each such case, one message
+  in a session tells the user.
+  Then new workers start for the next shot, at most ``WORKER_RESTARTS`` times in a session.
+- An error in the analysis itself gives the ``"failed"`` result, with the same text on the two
+  paths. It is not a lost worker.
+- The session end does not wait for a job that is above the time limit: ``close`` stops the
+  workers, and that record gets no file (``LiveFailed``, and one information line in the log).
+- The calculation stays in the process of the app with ``worker_processes=False``, with the
+  environment variable ``FLOPSHOT_LIVE_WORKERS=0`` (for a search of a fault, and for the tests),
+  and when a test gives its own detector, analysis or warm-up.
+
 The warm-up of the spin step (issue #306). The spin step of a marked ball needs data that is
 the same for each shot (the mark fields of the pattern and the grid of the search, approximately
 0.7 s on the development PC; ``flopshot.analysis.spin.warm_up``). The core gives the ball type
@@ -68,12 +89,16 @@ starts the warm-up in its own thread (``core-spin-warm-up``), and returns at onc
 - a session with a plain ball does not make the data of the spin step and does not run the
   warm-up (the module of the spin step is loaded with the pipeline, but that costs no data);
 - the warm-up does not wait in the queue of the analysis thread: a shot in the queue does not
-  wait for it;
+  wait for it. With the worker processes it runs in a thread of the main worker, which does the
+  spin step; the thread of the app only waits for its end. Workers that replace lost ones make
+  the warm-up again;
 - a marked shot that comes during the warm-up waits for the end of the warm-up in the spin step
   (the lock of ``spin.warm_up``) and does not make the same data a second time. Its time is then
   at most the time without the warm-up.
 
-The data stays in the process: a later session of the same process does not make it again.
+The data stays in the process that made it: without the worker processes, a later session of the
+same process does not make it again. The workers of the next session are new processes: they make
+it again.
 
 This module does not import Qt.
 """
@@ -90,6 +115,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from flopshot.core.liveworker import AnalysisFailed, AnalysisWorkers, Answer, Run, WorkerLost
 from flopshot.storage.events import utc_now
 from flopshot.storage.model import MARKED_BALL_TYPES, AppInfo
 from flopshot.storage.reader import SessionData, list_records, read_session_info, read_shot
@@ -115,6 +141,13 @@ LIVE_QUEUE_LIMIT = 50
 
 #: The longest wait of ``close`` at the session end (seconds).
 LIVE_CLOSE_WAIT_S = 10.0
+
+#: The environment variable that switches the worker processes off with the value ``0``.
+WORKERS_VARIABLE = "FLOPSHOT_LIVE_WORKERS"
+
+#: The largest number of times that new worker processes replace lost ones in a session. After
+#: that the calculation stays in the process of the app.
+WORKER_RESTARTS = 3
 
 #: The start of the name of the writer task (the core finds its results by the name).
 TASK_PREFIX = "analysis.json of record "
@@ -161,6 +194,12 @@ _MESSAGE_START = "Live analysis: "
 
 #: The text of the message for a shot of a session without a camera calibration.
 NOMINAL_TEXT = f"{_MESSAGE_START}No camera calibration. {_NOMINAL_EFFECT}, and {_NO_HLA}."
+
+#: The message for the user when the worker processes are lost for the first time.
+WORKERS_LOST_TEXT = (
+    f"{_MESSAGE_START}The analysis process had a problem ({{reason}}). The app calculates the shot "
+    "itself: the shot data is the same, but it can come later."
+)
 
 Put = Callable[[object], None]
 SubmitWrite = Callable[..., None]
@@ -428,6 +467,10 @@ class _Job:
     record_dir: Path
 
 
+class _SessionEnded(Exception):
+    """``close`` stopped the workers during the calculation: the record gets no result."""
+
+
 _STOP = object()
 #: The queue item of ``check_calibration``. It is not a job: it does not count as waiting.
 _CHECK = object()
@@ -466,7 +509,9 @@ class LiveAnalysis:
     session. ``analyse``: replaces the analysis of one record (the tests); it gets ``(session,
     record_dir, record)`` and gives the JSON object builder ``build(run) -> dict`` (such a
     record has no ``LiveWrite.calibration``). ``warm_up``: replaces the warm-up of the spin step
-    (the tests); default ``flopshot.analysis.spin.warm_up``.
+    (the tests); default ``flopshot.analysis.spin.warm_up``. ``worker_processes``: False: the
+    calculation stays in the process of the app; None: the workers, if ``FLOPSHOT_LIVE_WORKERS``
+    is not ``0`` (module text). ``make_workers``: makes a pair of workers (the tests).
     """
 
     def __init__(
@@ -484,6 +529,8 @@ class LiveAnalysis:
         warn_at: int = LIVE_QUEUE_WARN,
         analyse: Callable[[SessionData, Path, Any], Callable[[int], dict[str, Any]]] | None = None,
         warm_up: Callable[[], object] | None = None,
+        worker_processes: bool | None = None,
+        make_workers: Callable[[], AnalysisWorkers] = AnalysisWorkers,
     ) -> None:
         if calibration not in (CALIBRATION_AUTO, CALIBRATION_REAL, CALIBRATION_NONE):
             raise ValueError(f"unknown calibration {calibration!r}: give auto, real or none")
@@ -523,6 +570,26 @@ class LiveAnalysis:
         #: The seconds of the warm-up thread (the load of the spin step and its data; less
         #: when the process had them), else None.
         self.warm_up_s: float | None = None
+        if worker_processes is None:
+            worker_processes = os.environ.get(WORKERS_VARIABLE) != "0"
+        if detector_factory is not None or analyse is not None or warm_up is not None:
+            worker_processes = False  # an object of a test stays in this process
+        self._make_workers = make_workers
+        #: The worker processes (module text), None: the calculation is in this process. Only
+        #: the analysis thread changes it after the start.
+        self._workers: AnalysisWorkers | None = make_workers() if worker_processes else None
+        #: The number of pairs of workers that were lost in this session.
+        self.workers_lost = 0
+        #: ``close`` stopped the workers: no calculation starts in this process.
+        self._abandoned = False
+        #: New workers must start after this job.
+        self._renew = False
+        #: The processor time of the workers for all the calculations until now (seconds).
+        self.workers_cpu_s = 0.0
+        #: For the time test and the tests (``flopshot.core.liveworker.Run``): it runs in the
+        #: main worker around each calculation. ``worker_answer`` gets each answer.
+        self.worker_run: Run | None = None
+        self.worker_answer: Callable[[Answer], None] | None = None
 
     # ------------------------------------------------------------------ core thread
 
@@ -544,7 +611,14 @@ class LiveAnalysis:
 
     def _warm(self) -> None:
         t0 = time.perf_counter()
+        workers = self._workers
         try:
+            if workers is not None:
+                try:
+                    self.warm_up_s = workers.warm_up()
+                except WorkerLost as exc:  # the next workers make it at their start
+                    log.info("live analysis: no warm-up of the spin step: %s", exc)
+                return
             if self._warm_up is not None:
                 self._warm_up()
             else:
@@ -634,12 +708,92 @@ class LiveAnalysis:
             self._queue.put(_STOP)
             with self._lock:
                 self._waiting -= dropped
-                return dropped + self._waiting
+                left = self._waiting
+            workers = self._workers
+            if left and workers is not None:
+                # The job in work: its result has no writer. Do not wait for the workers.
+                self._abandoned = True
+                workers.kill()
+            return dropped + left
         return 0
 
     # ------------------------------------------------------------------ analysis thread
 
     def _run(self) -> None:
+        self._start_workers()
+        try:
+            self._jobs()
+        finally:
+            workers, self._workers = self._workers, None
+            if workers is not None:
+                workers.stop()
+
+    def _start_workers(self) -> None:
+        """Start the pair ``_workers``, which is new. If that is not possible: the calculation
+        stays in this process."""
+        workers = self._workers
+        if workers is None:
+            return
+        try:
+            workers.start()
+        except Exception as exc:
+            log.warning("live analysis: the worker processes do not start", exc_info=True)
+            self._lost_workers(f"it does not start: {type(exc).__name__}")
+
+    def _lost_workers(self, reason: str) -> None:
+        """The pair ``_workers`` is at its end: a log line, one message in a session."""
+        workers, self._workers = self._workers, None
+        self.workers_lost += 1
+        more = self.workers_lost <= WORKER_RESTARTS
+        log.warning(
+            "live analysis: the worker processes are lost (%s), number %s: %s",
+            reason,
+            self.workers_lost,
+            "new workers start for the next shot"
+            if more
+            else "the calculation stays in the process of the app until the session end",
+        )
+        if self.workers_lost == 1:
+            self._put(LiveMessage("warning", WORKERS_LOST_TEXT.format(reason=reason)))
+        self._renew = more
+        if workers is not None:
+            workers.stop()
+
+    def _new_workers(self) -> None:
+        """After a job: start the pair that replaces a lost one."""
+        if not self._renew or self._closed:
+            return
+        self._renew = False
+        try:
+            self._workers = self._make_workers()
+            self._start_workers()
+            if self._workers is not None and self.warm_up_thread is not None:
+                threading.Thread(target=self._warm, name="core-spin-warm-up", daemon=True).start()
+        except Exception:  # never stop the thread: without a pair, the app calculates
+            log.exception("live analysis: the start of new worker processes failed")
+
+    def _calculate(self, inp: Any) -> Any:
+        """``analyse_record`` in the workers, or in this process (module text)."""
+        workers = self._workers
+        if workers is not None:
+            try:
+                answer = workers.analyse(inp, self.worker_run)
+            except WorkerLost as exc:
+                if self._abandoned:
+                    raise _SessionEnded(
+                        "the session ended before the end of the calculation"
+                    ) from exc
+                self._lost_workers(str(exc))
+            else:
+                self.workers_cpu_s += answer.cpu_s
+                if self.worker_answer is not None:
+                    self.worker_answer(answer)
+                return answer.result
+        from flopshot.analysis.pipeline import analyse_record
+
+        return analyse_record(inp, self._detector)
+
+    def _jobs(self) -> None:
         while True:
             item = self._queue.get()
             if item is _STOP:
@@ -661,6 +815,9 @@ class LiveAnalysis:
             assert isinstance(item, _Job)
             try:
                 self._one(item)
+            except _SessionEnded as exc:  # a usual session end at its time limit: no fault
+                log.info("live analysis: record %s: %s", item.number, exc)
+                self._put(LiveFailed(item.number, str(exc)))
             except Exception as exc:  # never stop the thread
                 log.exception("live analysis: record %s", item.number)
                 self._put(LiveFailed(item.number, f"{type(exc).__name__}: {exc}"))
@@ -669,6 +826,7 @@ class LiveAnalysis:
                     self._waiting -= 1
                     if self._waiting < self.warn_at:
                         self._warned = False
+                self._new_workers()
 
     def _prepare(self) -> None:
         if self._versions is not None:
@@ -865,7 +1023,7 @@ class LiveAnalysis:
     ) -> tuple[Callable[[int], dict[str, Any]], LiveCalibration | None]:
         """The builder of the result, and the calibration that the analysis used (None: an
         error before it was known)."""
-        from flopshot.analysis.pipeline import analyse_record, record_input
+        from flopshot.analysis.pipeline import record_input
         from flopshot.analysis.result import to_json
 
         start = time.perf_counter()
@@ -873,14 +1031,20 @@ class LiveAnalysis:
         try:
             values, calibration = self._record_calibration(session, record_dir, record)
             inp = record_input(session, record_dir, record, _GivenCalibration(values))
-            result = analyse_record(inp, self._detector)
+            result = self._calculate(inp)
             calibration = _as_used(calibration, result)
+        except _SessionEnded:
+            raise
         except Exception as exc:  # section 12.1: a failed result with the reason
             log.warning("live analysis of record %s stopped", record.number, exc_info=True)
+            name = type(exc).__name__
+            if isinstance(exc, AnalysisFailed):  # the error of a worker process
+                name = exc.name
+                log.warning("the error in the worker process:\n%s", exc.trace)
             duration_ms = round((time.perf_counter() - start) * 1000)
             failed = self._failed(
                 record.number,
-                f"The analysis stopped with an error: {type(exc).__name__}: {exc}",
+                f"The analysis stopped with an error: {name}: {exc}",
                 versions,
                 record.session_id,
                 duration_ms,
