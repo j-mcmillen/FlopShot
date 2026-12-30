@@ -29,6 +29,7 @@ from flopshot.dataset.shotdata import (
     shot_data_from_result,
     shot_data_from_shot,
 )
+from flopshot.output.sendstate import RecordSend, RecordSendState
 from flopshot.storage.model import Labels
 from flopshot.storage.reader import read_session
 from flopshot.synth.cli import main as synth_main
@@ -425,7 +426,7 @@ def test_the_smash_factor_needs_two_measured_speeds() -> None:
 
 
 def test_the_carry_shows_no_number_and_only_while_the_output_is_on() -> None:
-    """No present event tells the shot record of a result of OpenGolfSim."""
+    """No result names the record of the panel."""
     panel = shown_panel()
     assert CARRY not in panel.texts()
     wide = panel.small[SMASH].width()
@@ -889,8 +890,67 @@ def test_the_ball_type_of_a_record_can_change(rig: UiRig) -> None:
     assert marks(rig.window.shot_panel)["spin_axis_deg"] == "not available"
 
 
+def ogs_status(*sends: RecordSend, enabled: bool = True, **values: Any) -> out.OpenGolfSimStatus:
+    return out.OpenGolfSimStatus(
+        1, enabled, enabled, "127.0.0.1", 1, "connected", "", sends=sends, **values
+    )
+
+
+def sent(number: int, carry_m: float | None = None) -> RecordSend:
+    return RecordSend(number, RecordSendState.SENT, answer="shot echoed", carry_m=carry_m)
+
+
+def test_the_carry_shows_only_for_the_record_of_the_result(rig: UiRig) -> None:
+    """Issue #577. OpenGolfSim sends metres; the tile shows yards."""
+    start_live(rig)
+    panel = rig.window.shot_panel
+    none = ("-", "yd", "", "not available: OpenGolfSim does not name the shot")
+    for number in (1, 2):
+        shot_record(rig, number)
+        rig.emit(written(number))
+    rig.emit(ogs_status(sent(1), sent(2)))
+    assert panel.number == 2 and panel.texts()[CARRY] == none
+    # The late result of record 1 does not show on record 2.
+    rig.emit(ogs_status(sent(1, 182.88), sent(2), last_result_record=1))
+    assert panel.texts()[CARRY] == none
+    rig.window.show_record(1)
+    assert panel.texts()[CARRY] == ("200", "yd", "", "yd, from OpenGolfSim")
+    tip = panel.small[CARRY].toolTip()
+    assert tip.startswith("Carry: 200 yd (182.9 m), from OpenGolfSim.") and "not measure" in tip
+    # The mark and the number are complete, also in a small window.
+    for size in ((1366, 698), (1920, 1080)):
+        rig.window.resize(*size)
+        process_events()
+        assert panel.small[CARRY].shown_mark() == "yd, from OpenGolfSim"
+        assert panel.small[CARRY].number_fits()
+    # The result of record 2 comes; record 1 keeps its own.
+    rig.emit(ogs_status(sent(1, 182.88), sent(2, 91.44), last_result_record=2))
+    assert panel.texts()[CARRY][0] == "200"
+    rig.window.show_record(2)
+    assert panel.texts()[CARRY][0] == "100"
+    # A new record waits for its analysis: no carry of another record.
+    shot_record(rig, 3)
+    assert panel.number == 3 and panel.texts()[CARRY] == none
+    # The output is off: no tile.
+    rig.emit(ogs_status(sent(1, 182.88), sent(2, 91.44), enabled=False))
+    assert CARRY not in panel.texts()
+
+
+def test_a_new_session_forgets_the_carry(rig: UiRig) -> None:
+    start_live(rig)
+    shot_record(rig, 1)
+    rig.emit(written(1))
+    rig.emit(ogs_status(sent(1, 182.88), last_result_record=1))
+    assert rig.window.shot_panel.texts()[CARRY][0] == "200"
+    rig.proxy.end_session()
+    rig.proxy.wait_worker(5)
+    rig.drain()
+    start_live(rig)
+    assert rig.window.shot_panel.carries == {}
+
+
 def test_the_carry_follows_the_output(rig: UiRig) -> None:
-    """A result of OpenGolfSim has no record number: it never shows as the carry of a record."""
+    """A result without a proved record never shows as the carry of a record."""
     start_live(rig)
     shot_record(rig, 1)
     rig.emit(written(1))

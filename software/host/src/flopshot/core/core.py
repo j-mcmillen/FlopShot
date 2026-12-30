@@ -860,6 +860,7 @@ class Core:
                 snap.device_reason,
                 snap.played_held,
                 *self._ogs_last_told,
+                last_result_record=snap.last_result_record,
             )
         )
 

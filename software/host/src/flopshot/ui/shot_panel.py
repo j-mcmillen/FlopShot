@@ -21,6 +21,7 @@ the tooltip of the tile always gives all of it.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Literal
 
@@ -48,6 +49,7 @@ from flopshot.dataset.shotdata import (
     ShotValue,
     no_shot_data,
 )
+from flopshot.output.sendstate import RecordSend
 from flopshot.ui import style
 from flopshot.ui.fit import shown_text, text_width, wrap_words
 from flopshot.ui.shot_entry import ShotDataEntry, missing_reason
@@ -73,6 +75,8 @@ CARRY_TIP = (
     "OpenGolfSim sends the carry back without the number of the shot record. Thus the app cannot "
     "tell which shot the carry belongs to, and does not show it."
 )
+CARRY_MARK = "yd, from OpenGolfSim"
+M_PER_YD = 0.9144
 
 #: The colour of an estimated number and of its mark: orange, with a good contrast on the panel.
 ESTIMATED_COLOUR = "#ff9a3d"
@@ -214,9 +218,16 @@ def smash_content(data: ShotData) -> TileContent:
     )
 
 
-def carry_content() -> TileContent:
-    """The carry of OpenGolfSim. The present events do not tell the record of a result, thus the
-    app shows no number (``CARRY_TIP``)."""
+def carry_content(carry_m: float | None = None) -> TileContent:
+    """The carry that OpenGolfSim calculated for the shown record (``RecordSend.carry_m``). None:
+    no result names this record, thus the app shows no number (``CARRY_TIP``)."""
+    if carry_m is not None:
+        number = f"{carry_m / M_PER_YD:.0f}"
+        tip = (
+            f"Carry: {number} yd ({carry_m:.1f} m), from OpenGolfSim. OpenGolfSim calculated it "
+            "with the values that the app sent for this shot. The app did not measure it."
+        )
+        return TileContent("CARRY", "yd", number, mark=CARRY_MARK, status=MEASURED, tip=tip)
     mark = not_available(CARRY_REASON)
     return TileContent("CARRY", "yd", mark=mark, tip=f"Carry: {NOT_AVAILABLE}. {CARRY_TIP}")
 
@@ -662,6 +673,8 @@ class ShotPanel(QWidget):
         self.ball: str | None = None
         self.dimmed = False
         self.carry_on = False
+        #: The carry (m) of each record that OpenGolfSim gave a proved result for.
+        self.carries: dict[int, float] = {}
         self.reason_box = ReasonBox(self)
         self.tiles: dict[str, ShotTile] = {
             key: ShotTile(key, TileContent(name), self) for row in MAIN_TILES for key, name in row
@@ -685,6 +698,7 @@ class ShotPanel(QWidget):
     def clear(self) -> None:
         """No record yet."""
         self.number = self.entry = self.ball = None
+        self.carries = {}
         self.dimmed = False
         self._show()
 
@@ -705,6 +719,13 @@ class ShotPanel(QWidget):
             self.carry_on = on
             self._show()
 
+    def set_sends(self, sends: Iterable[RecordSend]) -> None:
+        """The send states of the records: each has the carry of its own record."""
+        carries = {s.record: s.carry_m for s in sends if s.carry_m is not None}
+        if carries != self.carries:
+            self.carries = carries
+            self._show()
+
     def _show(self) -> None:
         entry = self.entry
         data = no_shot_data() if entry is None or entry.data is None else entry.data
@@ -723,7 +744,8 @@ class ShotPanel(QWidget):
         if waiting:
             smash = TileContent(smash.name, mark=waiting, tip=f"Smash factor: {waiting}")
         self.small[SMASH].show_content(smash, self.dimmed)
-        self.small[CARRY].show_content(carry_content(), self.dimmed)
+        carry = None if waiting or self.number is None else self.carries.get(self.number)
+        self.small[CARRY].show_content(carry_content(carry), self.dimmed)
         # A result "ok" or "partial" keeps its tiles: each of them tells "not available".
         no_value = data.result in (None, "failed") and not any(v.has_value for v in data.values)
         no_value = no_value and not waiting
