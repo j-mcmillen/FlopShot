@@ -38,6 +38,9 @@ Rules:
 - The page Settings (Ctrl+3) replaces the settings window. Each setting has a name in words, its unit, its range, its default and a help text. A change operates only after "Apply", and the page tells before the click when it takes effect, if it stops the strobe, or why it is not possible now. If you leave the page with changes that are not applied, it asks "Apply", "Discard" or "Stay". After "Apply" it waits for the answers, and the app does not go on if a change is refused. A mark beside the tab shows the number of the changes that are not applied (#599).
 - New command `flopshot-evaluate`: the analysis, or a function of your own, on many recorded shots in more than one process, with a low priority. It writes one JSON line for each shot and nothing into the sessions. It keeps the detections of the frames on the disk: a second evaluation with the same detector code does not calculate them again (`FLOPSHOT_DETECTIONS`) (#582).
 - A checkout without its own compiled kernels (for example a git worktree) uses the library that this user built from the same sources: `native/build_library.py` also puts a copy into a store in the cache folder of the user (`FLOPSHOT_NATIVE_STORE`, `--share`). The library also contains a hash of the NumPy code that it replaces, thus it does not hide a change of that code. In a checkout, build the library again one time after this change (#582).
+- A compiled reader for the cameras in stream mode on Windows (Media Foundation). It gives the JPEG data of the camera without a decode. It is optional: without it, the app uses DirectShow and tells it. `FLOPSHOT_CAPTURE_LIBRARY=0` switches it off, and `flopshot --env` shows it (#603).
+- New option `--camera-backend auto`, `mf` or `dshow` for `flopshot` and `flopshot-record`: the reader of the cameras in stream mode (#603).
+- The app counts the camera frames that are lost and tells them (#603).
 
 ### Changed
 
@@ -74,6 +77,10 @@ Rules:
 - In stream mode, the search for dim ball images needs approximately one fifth of the processor time with the compiled kernels (synthetic frames), and a little less than before without them. The balls are the same: a centre changes by less than 0.001 px, with rare exceptions for a ball that is mostly hidden. In a checkout, build the library again one time after this change (#587).
 - The app uses less processor time during a session. The image library OpenCV uses one thread in the process of the app, and the window does not calculate its layout again when no text or colour changed. The calculation of the camera calibration takes a little longer: 3.4 s in place of 2.8 s for 20 poses in a test (#604).
 - The tee watcher uses less processor time, mostly when no ball is on the tee and when the zone is dark. The results do not change (#604).
+- The stream mode reads the cameras with the compiled reader. The trigger mode uses DirectShow as before (#603).
+- The shot records of the stream mode keep the JPEG data of the camera. A camera that is mounted upside down gives shot record format 3: the record tells the turn, and an older version of the app cannot read it (#603).
+- The flash lists of a shot come from the times of the frames and from the light, also for a shot with only a few lit frames (#603).
+- `native/build_library.py` builds two libraries (`--only` selects one), and the wheel for Windows contains the two (#603).
 
 ### Fixed
 
