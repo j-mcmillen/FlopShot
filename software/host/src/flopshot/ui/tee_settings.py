@@ -1,7 +1,7 @@
 """Tee watcher settings on the UI side (issues #53 and #54). No Qt widgets.
 
 The UI sends the tee watcher settings with ``SetTeeWatch(enabled, config)``: the setup preview
-(the tee zones) and the settings window (on/off, watch flashes, still time). Each window starts
+(the tee zones) and the page Settings (on/off, watch flashes, still time). Each window starts
 from the same base (``base_tee_watch``):
 
 1. the ``SetTeeWatch`` that the app sent in this session, or the kept settings that the core
@@ -20,7 +20,7 @@ the factory of ui/app.py gives them to the core in ``SessionParams.tee_watch``. 
 zone only after its camera connected with the same rotation and image size, and it reports the
 settings with ``TeeEvent.kept``: nobody examined the zones in this session (``KeptTeeWatch``).
 This does not arm. A simulated session does not get them, and it keeps its own settings
-(``SimStore`` of ui/app.py). The settings window and the page Setup do not turn the tee watcher on
+(``SimStore`` of ui/app.py). The pages Settings and Setup do not turn the tee watcher on
 with zones that the core does not have (review finding m3): the user must check them in the setup
 preview and push Save tee zones. The two use ``apply_options``.
 
@@ -46,7 +46,7 @@ log = logging.getLogger(__name__)
 CAMERA_IDS: tuple[CameraId, ...] = ("a", "b")
 #: The key of the remembered settings in the preference store (QSettings).
 STORE_KEY = "tee_watch"
-#: Still time of the settings window (owner: 1 s). The detector uses the same range.
+#: Still time of the page Settings (owner: 1 s). The detector uses the same range.
 STILL_MIN_S = 0.5
 STILL_MAX_S = 3.0
 STILL_DEFAULT_S = 1.0
@@ -54,6 +54,9 @@ STILL_DEFAULT_S = 1.0
 AUTO_SOURCE = "auto"
 
 NEXT_ARM_TEXT = "The tee watcher settings apply at the next arm."
+#: The still time is a value of the detector in the app, not of the firmware.
+STILL_NOW_TEXT = "The still time operates at once, also while the strobe is armed."
+STILL_LATER_TEXT = "The still time operates when the tee watcher is on."
 #: The core stops the strobe when the tee watcher goes off while the present arm uses it
 #: (``arm_uses_tee_watcher``): the page Setup before the click, and each window after it.
 STOPS_TEXT = "This stops the strobe. Push R to arm again."
@@ -293,7 +296,7 @@ def zones_checked(proxy: object) -> bool:
 
 
 def with_options(proxy: object, enabled: bool, lit: bool, still_s: float) -> SetTeeWatch:
-    """The ``SetTeeWatch`` that the settings window sends: the base zones with these values.
+    """The ``SetTeeWatch`` that the page Settings sends: the base zones with these values.
     The tee watcher goes on only with zones of this session (``zones_checked``). Nobody examined
     the zones for this command, thus the core keeps its check of the kept zones."""
     base, _source = base_tee_watch(proxy)
@@ -335,7 +338,7 @@ def apply_options(
     *,
     armed: bool,
 ) -> OptionsResult:
-    """The one path of the switch "Tee watcher on" (the settings window and the page Setup). It
+    """The one path of the switch "Tee watcher on" (the pages Settings and Setup). It
     gives ``SetTeeWatch`` of ``with_options`` to ``send``.
 
     It refuses "on" without a zone, and "on" with the zones of an earlier session that the core
@@ -368,7 +371,21 @@ def apply_options(
         link = getattr(proxy, "link_status", None)
         connected = link is None or (link.connected and link.ready)
         return OptionsResult(True, f"{text} {STOPS_TEXT if connected else CANNOT_STOP_TEXT}")
-    return OptionsResult(True, f"{text} {NEXT_ARM_TEXT}" if armed else text)
+    if not armed:
+        return OptionsResult(True, text)
+    if only_still_time(base, command):
+        return OptionsResult(
+            True, f"{text} {STILL_NOW_TEXT if command.enabled else STILL_LATER_TEXT}"
+        )
+    return OptionsResult(True, f"{text} {NEXT_ARM_TEXT}")
+
+
+def only_still_time(before: SetTeeWatch | None, after: SetTeeWatch) -> bool:
+    """The command changes the still time and nothing that waits for the next arm."""
+    if before is None or before.enabled != after.enabled:
+        return False
+    old, new = before.config, after.config
+    return old.still_s != new.still_s and replace(old, still_s=new.still_s) == new
 
 
 def event_tee_watch(event: Any) -> SetTeeWatch | None:

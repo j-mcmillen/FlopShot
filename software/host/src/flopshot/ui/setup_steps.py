@@ -16,7 +16,7 @@ window has. The rules:
   the strobe is not armed, ``TeeEvent.enabled`` alone does not tell that it can operate.
 
 The button of a step has an ``action``. The main window gives it to the function that the menus
-and the settings window use. No action arms or triggers. One action stops the strobe: "tee_off"
+and the page Settings use. No action arms or triggers. One action stops the strobe: "tee_off"
 while the present arm uses the tee watcher. The step tells it before the click.
 """
 
@@ -304,7 +304,7 @@ def _reconnect(target: str, text: str) -> Step:
 
 def _connection(i: SetupInputs) -> Step:
     def step(state: StepState, text: str) -> Step:
-        tip = f"Open the settings window: the controller and the cameras. {OTHER_DEVICE_TEXT}"
+        tip = f"Open the page Settings: the controller settings. {OTHER_DEVICE_TEXT}"
         return Step(StepKey.CONNECTION, state, text, DETAILS, "controller", tip)
 
     if i.session == "none":
@@ -376,7 +376,7 @@ def _pictures(i: SetupInputs) -> Step:
         " ".join(parts),
         ADJUST,
         "cameras",
-        "Open the settings window at the tab Cameras",
+        "Open the page Settings, section Cameras",
     )
 
 
@@ -492,7 +492,7 @@ def _tee_watcher(i: SetupInputs) -> Step:
     stops = arm_uses_tee_watcher(i.arm, tee)
 
     def step(state: StepState, text: str) -> Step:
-        tip = 'The same switch as "Tee watcher on" in the settings window, tab Session'
+        tip = 'The same switch as "Tee watcher on" in the page Settings'
         if i.waits_for_arm:
             text = f"{text} {NEXT_ARM_TEXT}"
         if stops:  # first: a cut text shows it too

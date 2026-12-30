@@ -294,7 +294,7 @@ The milestone "OpenGolfSim plugin: shot output" on GitHub contains the work of t
 A different contributor does this work. Pull request #62 added the protocol document and the first output. It is on the main branch (9 December 2026).
 The output sends the shot data of the analysis result.
 The output sends the spin of the analysis result: the estimated spin of the spin model (task V4-T8, issue #150) or the measured spin of a marked ball (issue #308). The rule of the values is in [the OpenGolfSim output document](../software/docs/opengolfsim-output.md), section 4.1.
-The capture app sends the result of the live analysis of each shot (pull request #171, issue #90). The user connects the output in the tab "OpenGolfSim" of the settings window (the output document, section 9).
+The capture app sends the result of the live analysis of each shot (pull request #171, issue #90). The user connects the output in the section "OpenGolfSim" of the page `Settings` (the output document, section 9).
 [The OpenGolfSim output document](../software/docs/opengolfsim-output.md) gives what the tests with OpenGolfSim Desktop confirmed (section 2: the frame of a message, the echo of a valid shot, the reply to a malformed message, the connection and the `player` and `result` events) and what is not confirmed (section 3: the sign of the spin axis, and a second shot for the sign of the horizontal launch angle).
 
 ### Work

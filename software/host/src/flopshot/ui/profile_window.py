@@ -8,7 +8,7 @@ differences...", with the answer "Yes" of the confirmation, sends values.
 - The controller values go with ONE command to the core, ``ApplySettings``. The core refuses it
   while the strobe is armed or the arm state is not confirmed. The control examines this too,
   before the question and after it.
-- The camera controls go after that, with ``SetCameraControls``, as in the settings window:
+- The camera controls go after that, with ``SetCameraControls``, as in the page Settings:
   thus the core examines the exposure with the new flash sequence. A profile is not given to
   the cameras when they open (``CameraSetup.controls``): that is before the confirmation.
 - This module sends nothing that arms. A profile has only names of settings (ui/profiles.py).
@@ -45,7 +45,7 @@ from flopshot.core import commands as cmd
 from flopshot.core.outputs import AppSetting
 from flopshot.core.settings_rules import SettingValue, as_setting, same_value
 from flopshot.ui import profiles as pr
-from flopshot.ui.settings_window import run_confirm_box
+from flopshot.ui.bench_arm import run_confirm_box
 from flopshot.ui.style import LEVEL_COLOURS
 
 #: The time for the answer of 'get' before a save, and for the cameras to take their controls.
@@ -336,7 +336,7 @@ class ProfileControl(QObject):
 
     def _compare_at_start(self) -> None:
         """Compare each part one time for each session start: a change that the user makes later
-        in the settings window does not open this window."""
+        in the page Settings does not open this window."""
         profile = self.active  # also while the window shows the defaults
         if not self._to_compare or profile is None or self.values is None or self.values_lost:
             return  # the cameras wait for the controller: their exposure needs its values

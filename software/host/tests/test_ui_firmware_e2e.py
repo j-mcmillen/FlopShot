@@ -28,12 +28,13 @@ from flopshot.core.app import CaptureApp, SessionParams
 from flopshot.firmware import Outcome, UpdateTiming
 from flopshot.link.transport import TcpTransport
 from flopshot.sim import SimServer, controller
-from flopshot.ui import firmware_panel, settings_window
+from flopshot.ui import firmware_panel
 from flopshot.ui import firmware_view as fv
 from flopshot.ui.bridge import AppProxy
 from flopshot.ui.keys import Action, KeyAction
 from flopshot.ui.main_window import MainWindow
 from flopshot.ui.preferences import Preferences
+from flopshot.ui.settings_catalog import SectionKey
 
 pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
@@ -118,9 +119,6 @@ class Bench:
             self.control.cancel()
             self.control.wait_worker(15.0)
             self.pump(lambda: not self.control.busy)
-        window = settings_window.find_settings(self.window)
-        if window is not None:
-            window.close()
         if self.proxy.state == "running":
             self.proxy.end_session()
             self.pump(lambda: self.proxy.state == "none", seconds=30.0)
@@ -157,11 +155,10 @@ def test_an_update_from_the_tab_over_the_real_core(bench: Bench) -> None:
             return super().write(port, path, progress)
 
     control.flasher = Held(bench.server)
-    window.open_settings()
+    window.open_settings(SectionKey.FIRMWARE)
     process_events()
-    settings = settings_window.find_settings(window)
-    assert settings is not None and settings.firmware_tab is not None
-    tab = settings.firmware_tab
+    tab = window.settings_page.firmware_box
+    assert tab is not None
     assert tab.state.text() == "CONNECTED" and tab.update_button.isEnabled(), tab.reasons.text()
     try:
         assert tab.ask_update() is True
@@ -171,18 +168,15 @@ def test_an_update_from_the_tab_over_the_real_core(bench: Bench) -> None:
         lines_before = len(bench.server.controller.lines_received)
         window.do_action(KeyAction(Action.READY))
         window.on_button(Action.READY)
-        settings.strobe_tab.bench_button.setEnabled(True)
-        settings.strobe_tab.ask_bench_arm()
+        window.settings_page.bench.bench_button.setEnabled(True)
+        window.settings_page.bench.ask_bench_arm()
         window.reconnect("controller")
         window.send_stop()
         window.end_session_from_menu()
         window.end_session()
         window.close()
-        settings.close()
-        settings.reject()
         bench.pump(seconds=0.5)
         assert bench.proxy.state == "running" and window.isVisible()
-        assert settings.isVisible() and not settings.closed
         assert control.busy and bench.guard.violations == []
         assert len(bench.server.controller.lines_received) == lines_before
         arm = bench.proxy.arm_state
@@ -214,11 +208,10 @@ def test_a_controller_that_does_not_come_back_does_not_stay_released(bench: Benc
         reconnect_s=0.5,
         reopen_s=0.1,
     )
-    bench.window.open_settings()
+    bench.window.open_settings(SectionKey.FIRMWARE)
     process_events()
-    settings = settings_window.find_settings(bench.window)
-    assert settings is not None and settings.firmware_tab is not None
-    tab = settings.firmware_tab
+    tab = bench.window.settings_page.firmware_box
+    assert tab is not None
     assert tab.ask_update() is True
     assert bench.pump(lambda: not control.busy, seconds=30.0)
     assert control.result is not None and control.result.outcome is Outcome.NOT_CONFIRMED

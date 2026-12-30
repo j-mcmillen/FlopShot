@@ -1,16 +1,16 @@
-"""The firmware update in the UI (issue #195): the control and the Firmware tab.
+"""The firmware update in the UI (issue #195): the control and the section "Firmware".
 
 - ``FirmwareUpdateControl`` lives for the run of the app (the main window makes it, as the
   OpenGolfSim control). It keeps the selected file, the state of the update and its result.
   The main window asks it before it arms, ends the session or closes (``busy``).
-- ``FirmwareTab`` is the tab "Firmware" of the settings window (design 10.2).
+- ``FirmwareBox`` is the section "Firmware" of the page "Settings" (design 10.2).
 
 The sequence of an update (design 10.2):
 
 1. The user selects a file. A worker thread reads and checks it (``inspect_image``): the
    merged file is less than 1 MB, but a file on a slow drive must not stop the window. A file
    of more than 16 MB is refused before it is read.
-2. Update: the control checks the rules again (``firmware_view.block_reasons``), the tab asks
+2. Update: the control checks the rules again (``firmware_view.block_reasons``), the section asks
    for a confirmation, then the control sends ``ReleaseController(True)``. The core closes the
    port and answers with ``ControllerReleased``. The control waits for this answer (5 s at
    most) before it starts the update: the core's link client does not open the port and
@@ -21,14 +21,13 @@ The sequence of an update (design 10.2):
    before the write starts.
 4. At the end (also after an error of the worker) the control sends
    ``ReleaseController(False)``: the core connects again, as the menu "Connect the controller
-   again" does. The tab shows the result; the message area of the main window gets one line.
+   again" does. The section shows the result; the message area of the main window gets one line.
 
 The UI sends only ``ReleaseController`` for the update. It never sends an arm command.
 """
 
 from __future__ import annotations
 
-import contextlib
 import logging
 import queue
 import threading
@@ -112,7 +111,7 @@ class FirmwareUpdateControl(QObject):
     USB identity of a port without an open (default ``lookup_port_identity``); the control
     calls it once each time the state becomes PORT OPEN, not for each status event."""
 
-    #: After each change of the state that the tab shows.
+    #: After each change of the state that the section shows.
     changed = Signal()
     #: (level, text): one line for the message area of the main window.
     report = Signal(str, str)
@@ -194,7 +193,7 @@ class FirmwareUpdateControl(QObject):
     def tool_missing(self) -> str | None:
         """``Flasher.unavailable()`` of the flasher of the update (default esptool): a packed
         app or no esptool. Kept for each flasher object: the check does not run for each
-        refresh of the tab."""
+        refresh of the section."""
         flasher = self.flasher
         check = self._tool_check
         if check is not None and check[0] is flasher:
@@ -254,7 +253,7 @@ class FirmwareUpdateControl(QObject):
         if self.store is not None:
             try:
                 self.store.setValue(LAST_FOLDER_KEY, str(path.parent))
-            except Exception:  # the tab works without the stored folder
+            except Exception:  # the section works without the stored folder
                 log.exception("firmware: the last folder is not stored")
         try:
             size = path.stat().st_size
@@ -381,7 +380,7 @@ class FirmwareUpdateControl(QObject):
             )
         except Exception as exc:  # a bug of the update or of the flasher
             log.exception("firmware update")
-            # The state of the chip is not known (None). The tab shows a recovery text only
+            # The state of the chip is not known (None). The section shows a recovery text only
             # for an error in the write stage (fv.recovery_text): before the write the
             # flasher did not touch the chip, after it the write was complete.
             result = UpdateResult(
@@ -498,7 +497,7 @@ class FirmwareUpdateControl(QObject):
         self.changed.emit()
 
 
-# ----- the tab ----------------------------------------------------------------------------------
+# ----- the section ------------------------------------------------------------------------------
 
 
 def choose_file(parent: QWidget, folder: str) -> str | None:
@@ -531,12 +530,19 @@ def run_confirm_box(box: QMessageBox, update: QPushButton) -> bool:
     return box.clickedButton() is update
 
 
-class FirmwareTab(QWidget):
-    """The tab "Firmware" of the settings window (see the module)."""
+class FirmwareBox(QWidget):
+    """The section "Firmware" of the page "Settings" (see the module). ``activity`` sends the user
+    activity before the command of the button "Update" (design 9.1)."""
 
-    def __init__(self, control: FirmwareUpdateControl, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        control: FirmwareUpdateControl,
+        activity: Callable[[], object] = lambda: None,
+        parent: QWidget | None = None,
+    ) -> None:
         super().__init__(parent)
         self.control = control
+        self.activity = activity
 
         # ----- the controller now
         self.state = QLabel("", self)
@@ -558,6 +564,7 @@ class FirmwareTab(QWidget):
 
         # ----- the file
         self.select_button = QPushButton("Select file...", self)
+        self.select_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.select_button.setObjectName("fw_select")
         self.select_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.select_button.clicked.connect(self.ask_file)
@@ -622,6 +629,7 @@ class FirmwareTab(QWidget):
         self.stage.setObjectName("fw_stage")
         self.stage.setWordWrap(True)
         self.cancel_button = QPushButton("Cancel", self)
+        self.cancel_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.cancel_button.setObjectName("fw_cancel")
         self.cancel_button.clicked.connect(self.control.cancel)
         progress_row = QHBoxLayout()
@@ -645,6 +653,7 @@ class FirmwareTab(QWidget):
         self.app_note.setWordWrap(True)
         self.app_note.setStyleSheet("font-weight: bold;")
         self.details_button = QPushButton("Show details", self)
+        self.details_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.details_button.setObjectName("fw_details_button")
         self.details_button.setCheckable(True)
         self.details_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
@@ -703,7 +712,9 @@ class FirmwareTab(QWidget):
             control.notice = fv.CANCELLED_TEXT
             self.refresh()
             return False
-        return control.start()  # the rules again: the state can change while the box is open
+        if control.can_start():  # the rules again: the state can change while the box is open
+            self.activity()
+        return control.start()
 
     # ------------------------------------------------------------------ display
 
@@ -774,8 +785,3 @@ class FirmwareTab(QWidget):
     def _show_details(self, on: bool) -> None:
         self.details_button.setText("Hide details" if on else "Show details")
         self.refresh()
-
-    def detach(self) -> None:
-        """The settings window closes: no more updates from the control."""
-        with contextlib.suppress(RuntimeError, TypeError):
-            self.control.changed.disconnect(self.refresh)

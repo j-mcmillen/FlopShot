@@ -159,7 +159,7 @@ class PreviewEvents(Protocol):
     session_ended: Any  # Signal(object): SessionEnded
     # Optional: app_ended (Signal(object): AppEnded, ui/bridge.py). The window closes on it.
     # Optional: tee_watch_sent (Signal(object): SetTeeWatch, ui/bridge.py). The tee overlay
-    # follows the settings of the settings window.
+    # follows the settings of the page Settings.
     # Optional: tee_event (Signal(object): TeeEvent). The zones follow the settings that the
     # core reports (``AppProxy.tee_watch``) while the user has not changed them.
 
@@ -995,7 +995,7 @@ class PreviewWindow(QDialog):
         self._zone_changed(camera, zone)
 
     def on_tee_watch_sent(self, command: object) -> None:
-        """The settings window sent other tee settings: the detector uses them too."""
+        """The page Settings sent other tee settings: the detector uses them too."""
         config = getattr(command, "config", None)
         if config is not None:
             self._tee_base = config
@@ -1045,7 +1045,7 @@ class PreviewWindow(QDialog):
         elif command.enabled:
             text = "Saved. The tee watcher is on."
         else:
-            text = "Saved. The tee watcher stays off (settings window, Session tab)."
+            text = "Saved. The tee watcher stays off (page Settings, Tee watcher)."
         if missing:
             cams = " and ".join(missing)
             text += (

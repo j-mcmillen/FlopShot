@@ -857,7 +857,7 @@ class TopBar(QFrame):
 
     def set_opengolfsim(self, status: Any | None, last_error: str | None = None) -> None:
         """The last ``OpenGolfSimStatus`` of the core (issue #425), and the last error that the
-        OpenGolfSim tab shows. ``status`` None: OFF."""
+        section "OpenGolfSim" shows. ``status`` None: OFF."""
         self.opengolfsim = status
         self.opengolfsim_error = last_error
         self._refresh_opengolfsim()

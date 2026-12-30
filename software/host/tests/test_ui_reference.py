@@ -16,7 +16,15 @@ import pytest
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QSettings, Qt
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QCheckBox, QComboBox, QLabel, QPushButton, QWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QComboBox,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QWidget,
+)
 from test_ui_main_window import NO_FONTS_CONF, assert_fits_the_screen, fill_with_long_texts
 from ui_rig import UiRig, process_events, qapp
 
@@ -36,7 +44,7 @@ from flopshot.storage.reference import (
     State,
 )
 from flopshot.storage.session import Session
-from flopshot.ui import fake, settings_window
+from flopshot.ui import fake
 from flopshot.ui import opengolfsim_again as again_module
 from flopshot.ui.app import AppOptions, ask_before_played_shots, start_opengolfsim
 from flopshot.ui.fit import ElidedLabel
@@ -44,10 +52,12 @@ from flopshot.ui.keys import Action
 from flopshot.ui.main_window import END_TEXT, ENDING_TEXT, NO_SESSION_TEXT
 from flopshot.ui.opengolfsim_panel import OpenGolfSimControl
 from flopshot.ui.opengolfsim_settings import OgsSettings
+from flopshot.ui.page_frame import Page
 from flopshot.ui.preferences import Preferences
 from flopshot.ui.reference_panel import NOTHING_TYPED_TEXT, ReferenceField, ReferencePanel
-from flopshot.ui.reference_settings import ReferenceSettingsDialog, parse_fields
+from flopshot.ui.reference_settings import parse_fields
 from flopshot.ui.session_dialog import SessionDialog
+from flopshot.ui.settings_catalog import SectionKey
 from flopshot.ui.status import OPENGOLFSIM_OFF_TIP
 from flopshot.ui.stop_path import NO_SESSION_STOP_TEXT
 
@@ -210,12 +220,12 @@ def test_the_stop_button_operates_while_a_field_has_the_focus(rig: UiRig) -> Non
     assert rig.fake_app.commands == [cmd.Stop()]
 
 
-def test_esc_in_the_reference_settings_window_sends_one_stop(rig: UiRig) -> None:
-    rig.window.open_reference_settings()
+def test_esc_in_the_reference_settings_sends_one_stop(rig: UiRig) -> None:
+    rig.window.reference_settings_action.trigger()
     process_events()
-    dialog = rig.window.findChild(ReferenceSettingsDialog)
-    assert dialog is not None and not dialog.isModal()  # the Stop button stays usable
-    QTest.keyClick(dialog.form.serial_edit, KEY.Key_Escape)
+    form = rig.window.settings_page.reference.form
+    form.behind_edit.setFocus()
+    QTest.keyClick(form.behind_edit, KEY.Key_Escape)
     process_events()
     assert rig.fake_app.commands == [cmd.Stop()]
 
@@ -794,22 +804,31 @@ def test_the_session_row_and_the_menu_show_the_mode(rig: UiRig) -> None:
     assert row.mode_label.isHidden() and not rig.window.mode_menu.isEnabled()
 
 
-def test_the_settings_window_of_the_reference_data(rig: UiRig) -> None:
+def type_into(field: QLineEdit, text: str) -> None:
+    """The user types a new text in the field."""
+    field.selectAll()
+    QTest.keyClicks(field, text)
+
+
+def test_the_page_settings_of_the_reference_data(rig: UiRig) -> None:
     opened(rig)
     rig.window.reference_settings_action.trigger()
-    dialog = rig.window.findChild(ReferenceSettingsDialog)
-    assert dialog is not None
-    form = dialog.form
+    page = rig.window.settings_page
+    assert rig.window.page is Page.SETTINGS and page.section is SectionKey.REFERENCE
+    form = page.reference.form
     assert form.ball_combo.currentData() == "rpt"
-    form.fields_edit.setText("ball_speed, balls")
-    dialog._on_save()
-    assert "'balls' is not a field" in dialog.error_label.text() and rig.fake_app.commands == []
-    form.fields_edit.setText("carry, ball_speed")
-    form.behind_edit.setText("2,3")
-    form.offset_edit.setText("-0.1")
+    type_into(form.fields_edit, "ball_speed, balls")
+    page.apply()
+    assert "'balls' is not a field" in page.reference.problem_label.text()
+    assert rig.fake_app.commands == [] and page.changes()[0].when.blocked
+    type_into(form.fields_edit, "carry, ball_speed")
+    type_into(form.behind_edit, "2,3")
+    type_into(form.offset_edit, "-0.1")
     form.unit_combos["distance"].setCurrentText("m")
     form.auto_open_box.setChecked(True)
-    dialog._on_save()
+    assert len(page.changes()) == 5
+    page.bar.apply_button.click()
+    assert page.changes() == []
     assert rig.sent() == ["UserActivity", "SetReferenceSettings"]
     settings = rig.fake_app.commands[-1].settings
     assert settings.fields == ("carry", "ball_speed") and settings.auto_open
@@ -1021,7 +1040,7 @@ def dialogs_at_their_opening_size() -> None:
         # The start-session window also with the offer to continue a session (issue #428).
         Session.create(Path(folder), "crashed " + "x" * 80).close()
         offered = SessionDialog(prefs, root, offer_root=Path(folder))
-        for dialog in (SessionDialog(prefs, root), offered, ReferenceSettingsDialog(settings)):
+        for dialog in (SessionDialog(prefs, root), offered):
             dialog.show()
             if dialog is offered:
                 assert offered.offer is not None and offered.offer.wait_idle()
@@ -1033,7 +1052,7 @@ def dialogs_at_their_opening_size() -> None:
             dialog.close()
 
 
-def test_the_reference_settings_and_the_start_session_window_show_all_their_texts() -> None:
+def test_the_start_session_window_shows_all_its_texts() -> None:
     """Review R7. ``test_the_window_with_the_panel_fits_in_a_child_process`` does it with the
     style of the app and without fonts too."""
     qapp()
@@ -1095,9 +1114,8 @@ def test_the_option_opengolfsim_and_the_modes_of_the_sessions(tmp_path: Path) ->
 
 def test_capture_mode_clears_connect_and_the_tab_tells_it(rig: UiRig) -> None:
     rig.window.open_opengolfsim()
-    window = settings_window.find_settings(rig.window)
-    assert window is not None and window.opengolfsim_tab is not None
-    tab = window.opengolfsim_tab
+    tab = rig.window.settings_page.opengolfsim
+    assert tab is not None
     assert tab.mode_note.isVisibleTo(tab)
     tab.connect_button.click()
     assert ogs_sent(rig) == [] and not tab.connect_button.isChecked()
@@ -1110,7 +1128,6 @@ def test_capture_mode_clears_connect_and_the_tab_tells_it(rig: UiRig) -> None:
     assert not rig.window.opengolfsim.wanted and not tab.connect_button.isChecked()
     rig.emit(out.ModeChanged(3, "opengolfsim"))
     assert ogs_sent(rig) == [True]  # the user pushes Connect again
-    window.close()
 
 
 def ogs_status(*sends: RecordSend, on: bool = True, **fields: Any) -> out.OpenGolfSimStatus:

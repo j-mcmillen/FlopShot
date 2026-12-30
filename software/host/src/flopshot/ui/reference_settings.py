@@ -1,8 +1,9 @@
 """The settings of the reference data in the UI (design section 10.2; issue #140).
 
-``ReferenceSettingsForm`` is a part of the start-session window and of the window "Reference
-data settings" (menu Session). It gives ``storage.reference.ReferenceSettings``: the reference
-device, its position, the units, the sequence of the fields and the automatic open.
+``ReferenceSettingsForm`` is a part of the start-session window. The page "Settings" shows its
+fields in rows (section "Reference device", ui/settings_sections.py). It gives
+``storage.reference.ReferenceSettings``: the reference device, its position, the units, the sequence
+of the fields and the automatic open.
 """
 
 from __future__ import annotations
@@ -10,26 +11,21 @@ from __future__ import annotations
 import dataclasses
 import json
 import math
-from typing import Any
+from dataclasses import dataclass
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
-    QDialog,
-    QDialogButtonBox,
     QFormLayout,
     QGroupBox,
-    QLabel,
     QLineEdit,
-    QVBoxLayout,
     QWidget,
 )
 
 from flopshot.dataset.reference_entry import number_text
 from flopshot.storage import reference as ref
 from flopshot.storage.reference import FIELD_KEYS, FIELDS, UNITS, ReferenceSettings
-from flopshot.ui import style
 
 #: The ball types of the reference device: (text, value in the file).
 BALL_CHOICES: tuple[tuple[str, str | None], ...] = (
@@ -81,9 +77,25 @@ def parse_fields(text: str) -> tuple[str, ...]:
     return tuple(keys) or FIELD_KEYS
 
 
+@dataclass(frozen=True, slots=True)
+class FormField:
+    """One field of the form for a page that shows its own rows."""
+
+    key: str
+    title: str
+    widget: QWidget
+    unit: str = ""
+    info: str = ""
+    help: str = ""
+    more: bool = False
+
+
 class ReferenceSettingsForm(QGroupBox):
+    edited = Signal()
+
     def __init__(self, settings: ReferenceSettings, parent: QWidget | None = None) -> None:
         super().__init__("Reference device", parent)
+        self._loading = True
         self._base = settings  # the fields that the form does not show stay
         device = settings.device
         self.ball_combo = QComboBox()
@@ -136,6 +148,120 @@ class ReferenceSettingsForm(QGroupBox):
             form.addRow(title, self.unit_combos[group])
         form.addRow("Fields", self.fields_edit)
         form.addRow(self.auto_open_box)
+        self._fields = self._make_fields()
+        self._loaded = self._texts()
+        for combo in (self.ball_combo, *self.unit_combos.values()):
+            combo.currentIndexChanged.connect(self._on_edit)
+        for edit in self.findChildren(QLineEdit):
+            edit.textEdited.connect(self._on_edit)
+        self.auto_open_box.toggled.connect(self._on_edit)
+        self._loading = False
+
+    def _on_edit(self, *_args: object) -> None:
+        if not self._loading:
+            self.edited.emit()
+
+    def _make_fields(self) -> tuple[FormField, ...]:
+        units = [
+            FormField(
+                f"unit_{group}",
+                title,
+                self.unit_combos[group],
+                info=f"Default {UNITS[group][0]}",
+                help=f"The unit that you type ({group}).",
+            )
+            for group, title in UNIT_TITLES.items()
+        ]
+        device = "Only for the record: the app writes it with the session."
+        return (
+            FormField(
+                "ball",
+                "Ball type (device)",
+                self.ball_combo,
+                info="Default Not known",
+                help=self.ball_combo.toolTip(),
+            ),
+            FormField(
+                "behind",
+                "Behind the ball",
+                self.behind_edit,
+                "m",
+                "Range 0 or more, default not known",
+                "The distance of the device behind the ball.",
+            ),
+            FormField(
+                "offset",
+                "Right of the line",
+                self.offset_edit,
+                "m",
+                "Default not known",
+                self.offset_edit.toolTip(),
+            ),
+            *units,
+            FormField(
+                "fields",
+                "Fields",
+                self.fields_edit,
+                info="Default all the fields",
+                help=self.fields_edit.toolTip().replace("\n", " All: ") + ".",
+            ),
+            FormField(
+                "auto_open",
+                "Open the panel automatically",
+                self.auto_open_box,
+                info="Default off",
+                help=f"{self.auto_open_box.toolTip()}.",
+            ),
+            FormField("serial", "Serial number", self.serial_edit, help=device, more=True),
+            FormField("app", "App version", self.app_edit, help=device, more=True),
+            FormField("firmware", "Firmware version", self.firmware_edit, help=device, more=True),
+        )
+
+    def rows(self) -> tuple[FormField, ...]:
+        return self._fields
+
+    def _texts(self) -> dict[str, str]:
+        """The value of each field in words."""
+        return {f.key: _widget_text(f.widget) for f in self._fields}
+
+    def edits(self) -> list[tuple[FormField, str, str]]:
+        """The fields with another value than the loaded settings: the field, the old text and the
+        new text."""
+        now = self._texts()
+        return [
+            (f, self._loaded[f.key], now[f.key])
+            for f in self._fields
+            if now[f.key] != self._loaded[f.key]
+        ]
+
+    def load(self, settings: ReferenceSettings, *, keep: bool = True) -> None:
+        """Show these settings. ``keep``: a field that the user edited keeps its text."""
+        kept = {f.key: new for f, _old, new in self.edits()} if keep else {}
+        self._loading = True
+        try:
+            self._show(settings)
+            self._loaded = self._texts()
+            for field in self._fields:
+                if field.key in kept:
+                    _set_widget_text(field.widget, kept[field.key])
+        finally:
+            self._loading = False
+
+    def _show(self, settings: ReferenceSettings) -> None:
+        self._base, device = settings, settings.device
+        if self.ball_combo.findData(settings.ball) < 0:
+            self.ball_combo.addItem(str(settings.ball), settings.ball)
+        self.ball_combo.setCurrentIndex(self.ball_combo.findData(settings.ball))
+        self.serial_edit.setText(device.serial or "")
+        self.app_edit.setText(device.app_version or "")
+        self.firmware_edit.setText(device.firmware_version or "")
+        self.behind_edit.setText(_number_text(settings.behind_ball_m))
+        self.offset_edit.setText(_number_text(settings.offset_right_m))
+        for group, combo in self.unit_combos.items():
+            combo.setCurrentText(settings.units.get(group, UNITS[group][0]))
+        fields = "" if settings.fields == FIELD_KEYS else ", ".join(settings.fields)
+        self.fields_edit.setText(fields)
+        self.auto_open_box.setChecked(settings.auto_open)
 
     def settings(self) -> ReferenceSettings:
         """The settings of the form. ``ValueError`` with a text for the user."""
@@ -171,45 +297,20 @@ def _number_text(value: float | None) -> str:
     return "" if value is None else number_text(value)
 
 
-#: The smallest width of the window.
-MIN_WIDTH_PX = 640
+def _widget_text(widget: QWidget) -> str:
+    if isinstance(widget, QComboBox):
+        return widget.currentText()
+    if isinstance(widget, QCheckBox):
+        return "on" if widget.isChecked() else "off"
+    assert isinstance(widget, QLineEdit)
+    return widget.text().strip()
 
 
-class ReferenceSettingsDialog(QDialog):
-    """The window "Reference data settings" for the running session. It is not modal: the Stop
-    button of the main window stays usable. Esc sends Stop through the main window, then the
-    window closes without a change."""
-
-    applied = Signal(object)  # ReferenceSettings
-
-    def __init__(self, settings: ReferenceSettings, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("FlopShot: reference data settings")
-        self.setWindowModality(Qt.WindowModality.NonModal)
-        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        layout = QVBoxLayout(self)
-        layout.addStrut(MIN_WIDTH_PX)  # not setMinimumWidth: the texts can need more
-        self.form = ReferenceSettingsForm(settings)
-        layout.addWidget(self.form)
-        note = QLabel("The settings apply to the next entries. The stored values do not change.")
-        note.setWordWrap(True)
-        layout.addWidget(note)
-        self.error_label = QLabel()
-        self.error_label.setWordWrap(True)
-        self.error_label.setStyleSheet(f"color: {style.LEVEL_COLOURS['error']};")
-        layout.addWidget(self.error_label)
-        buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
-        )
-        buttons.accepted.connect(self._on_save)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
-
-    def _on_save(self) -> None:
-        try:
-            settings: Any = self.form.settings()
-        except ValueError as exc:
-            self.error_label.setText(str(exc))
-            return
-        self.applied.emit(settings)
-        self.accept()
+def _set_widget_text(widget: QWidget, text: str) -> None:
+    if isinstance(widget, QComboBox):
+        widget.setCurrentText(text)
+    elif isinstance(widget, QCheckBox):
+        widget.setChecked(text == "on")
+    else:
+        assert isinstance(widget, QLineEdit)
+        widget.setText(text)
