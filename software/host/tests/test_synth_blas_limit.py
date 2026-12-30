@@ -12,7 +12,8 @@ from contextlib import nullcontext
 from pathlib import Path
 
 import pytest
-from threadpoolctl import threadpool_info
+from blas_rig import blas_threads as _blas_threads
+from blas_rig import more_blas_threads
 
 from flopshot.synth import session as synth_session
 from flopshot.synth.sets import build as sets_build
@@ -23,10 +24,6 @@ from flopshot.synth.sets.manifest import bytes_digest
 #: Sets with different objects in the frame: a full swing, a slow shot with ball images that
 #: touch, a club that covers the ball, and two ball images in one exposure.
 SETS = ("full-driver", "chips", "club-cover", "two-images")
-
-
-def _blas_threads() -> list[int]:
-    return [p["num_threads"] for p in threadpool_info() if p["user_api"] == "blas"]
 
 
 def test_the_files_are_the_same_with_the_limit_and_with_no_limit(
@@ -62,7 +59,8 @@ def test_the_files_are_the_same_with_the_limit_and_with_no_limit(
     seen_free: list[int] = []
     monkeypatch.setattr(synth_session, "one_blas_thread", free)
     monkeypatch.setattr(sets_build, "one_blas_thread", nullcontext)
-    unlimited = [write_job(job, tmp_path / "free") for job in todo]
+    with more_blas_threads():  # the process of the tests has one BLAS thread
+        unlimited = [write_job(job, tmp_path / "free") for job in todo]
     assert seen_free
 
     files = 0
