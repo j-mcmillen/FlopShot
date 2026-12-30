@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import itertools
 import logging
+import re
 from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -51,6 +52,7 @@ from PySide6.QtWidgets import (
 )
 
 from flopshot import problemreport
+from flopshot.cameras.rotation import load_rotations
 from flopshot.core import commands as cmd
 from flopshot.core.referencing import CAPTURE_ONLY_TEXT, NO_RECORD_TEXT
 from flopshot.dataset.reference_entry import range_warning, reading_text
@@ -110,6 +112,7 @@ from flopshot.ui.reference_panel import NOTHING_TYPED_TEXT, ReferencePanel
 from flopshot.ui.reference_settings import ReferenceSettingsDialog
 from flopshot.ui.session_dialog import SessionDialog
 from flopshot.ui.setup_page import SetupPage
+from flopshot.ui.setup_steps import OutputView, SetupInputs, StepKey, setup_mark, setup_steps
 from flopshot.ui.shot_entry import (
     EARLIER_TEXT,
     LIVE_OFF_TEXT,
@@ -130,7 +133,12 @@ from flopshot.ui.status import (
 )
 from flopshot.ui.stop_path import StopRoute, send_stop, stop_route
 from flopshot.ui.tee_panel import TeePanel
-from flopshot.ui.tee_settings import load_remembered, save_remembered
+from flopshot.ui.tee_settings import (
+    apply_options,
+    base_tee_watch,
+    load_remembered,
+    save_remembered,
+)
 from flopshot.ui.tee_status import GATE_OPEN_TEXT, tee_indicator
 from flopshot.ui.top_bar import TopBar
 
@@ -148,6 +156,10 @@ ROW_SPACING_PX = 3
 LEFT_PART, COLUMN_SPACING_PX = 58, 8
 #: The width of the tee panel in its row, in parts of 100. The capture checks have the rest.
 TEE_PART = 50
+
+#: A text of the core about the tee zone of one camera (core/tee.py): the page Setup shows it while
+#: the core does not use the zone.
+ZONE_MESSAGE = re.compile(r"tee zone of camera ([AB])\b|^Camera ([AB]) does not tell its rotation")
 
 NO_SESSION_TEXT = "No session. Start a session first (menu Session)."
 END_TEXT = "End the session? The app sends stop to the controller."
@@ -257,12 +269,16 @@ class MainWindow(QMainWindow):
         self._last_push_ns: int | None = None  # also a push that the core refused
         #: The text of the problem of the tee watcher until the next arm, or "" (it is no fault).
         self.tee_problem = ""
+        #: For the page Setup: the last text of the core about the tee zone of each camera, and if
+        #: tee watcher settings wait for the next arm.
+        self.zone_texts: dict[str, str] = {}
+        self.tee_waits_for_arm = False
         self.close_after_end = False
         self.end_after_start = False
         self.setWindowTitle("FlopShot capture")
         if getattr(proxy, "remembered_tee_watch", None) is None:
-            # The tee settings of an earlier session: the windows start an edit from them. The
-            # app does not send them (the tee watcher starts off in each session).
+            # The tee settings of an earlier session: the windows start an edit from them. A
+            # session of the real unit starts with them (``with_kept_settings`` of ui/app.py).
             proxy.remembered_tee_watch = load_remembered(store)
         # The OpenGolfSim output of this run of the app (issue #61): off until the user pushes
         # Connect in the OpenGolfSim tab of the settings window, or the option --opengolfsim.
@@ -378,7 +394,7 @@ class MainWindow(QMainWindow):
         play.addWidget(self.labels_bar)
         play.addWidget(self.reference_panel)
         play.addLayout(self._build_buttons())
-        self.setup_page = SetupPage()
+        self.setup_page = SetupPage(self.proxy)
         self.session_box = self.setup_page.session_box
         #: The pages (``Page``). The top bar, the calibration warning and the messages are outside:
         #: they are the same on each page.
@@ -445,14 +461,14 @@ class MainWindow(QMainWindow):
         self.tab_bar.set_menu(self.session_menu)
         tools = bar.addMenu("&Tools")
         self.settings_action = QAction("Settings...", self)
-        self.settings_action.triggered.connect(self.open_settings)
+        self.settings_action.triggered.connect(lambda: self.open_settings())
         self.preview_action = QAction("Setup preview...", self)
         self.preview_action.triggered.connect(self.open_preview)
         # The shot browser opens also without a session and while a session records.
         self.browser_action = QAction("Shot browser...", self)
         self.browser_action.triggered.connect(self.open_browser)
         self.calibration_action = QAction("Calibration...", self)
-        self.calibration_action.triggered.connect(self.open_calibration)
+        self.calibration_action.triggered.connect(lambda: self.open_calibration())
         tools.addAction(self.settings_action)
         self.profile_action = QAction("Unit profile...", self)
         self.profile_action.triggered.connect(self.profiles.show_window)
@@ -552,8 +568,10 @@ class MainWindow(QMainWindow):
             lambda text: self.messages.add("warning", "opengolfsim", text)
         )
         self.tab_bar.page_requested.connect(lambda page: self.show_page(Page(page)))
+        self.setup_page.action_requested.connect(self.on_setup_action)
+        self.opengolfsim.changed.connect(self.update_setup)
         self.top_bar.reconnect.connect(self.reconnect)
-        self.top_bar.calibration_clicked.connect(self.open_calibration)
+        self.top_bar.calibration_clicked.connect(lambda: self.open_calibration())
         self.top_bar.banner.action_requested.connect(self.on_banner_action)
         self.labels_bar.current_changed.connect(self.on_current_selected)
         self.labels_bar.apply_requested.connect(
@@ -580,6 +598,7 @@ class MainWindow(QMainWindow):
             self.pages.setCurrentIndex(int(page))
             self.tab_bar.show_page(page)
             self.centralWidget().setFocus()
+            self.update_setup()  # the page shows values that the page Play does not need
             if page is Page.PLAY:
                 self.open_waiting_record()
 
@@ -587,6 +606,88 @@ class MainWindow(QMainWindow):
         """Menu Session: the note field is on the page Play."""
         self.show_page(Page.PLAY)
         self.do_action(KeyAction(Action.NOTE))
+
+    # ================================================================== the page Setup (#593)
+
+    def update_setup(self) -> None:
+        """Calculate the steps from the last events (ui/setup_steps.py), and show them and the
+        mark of the tab. This only reads: no command goes to the core."""
+        bar, proxy, output = self.top_bar, self.proxy, self.opengolfsim
+        shows = self.page is Page.SETUP
+        base, source = base_tee_watch(proxy)
+        steps = setup_steps(
+            SetupInputs(
+                proxy.state,
+                bar.link_status,
+                bar.cameras,
+                {c: proxy.camera_settings(c) for c in ("a", "b")} if shows else {},
+                load_rotations(self.store) if shows else {},
+                bar.cal_status,
+                self.live_calibration,
+                bar.tee,
+                source == "remembered" and bool(base.config.zones),
+                self.zone_texts,
+                self.tee_waits_for_arm,
+                OutputView(
+                    output.wanted,
+                    output.connection(),
+                    output.settings.host,
+                    output.settings.port,
+                    output.reason,
+                    output.capture_mode,
+                ),
+            )
+        )
+        self.setup_page.show_steps(steps)
+        self.setup_page.pictures.set_tee(bar.tee)
+        mark = setup_mark(proxy.state, steps)
+        self.tab_bar.show_mark(mark.text, mark.colour, mark.tooltip)
+
+    def on_setup_action(self, _key: StepKey, action: str) -> None:
+        """The button of a step: the same functions as the menus and the settings window. None of
+        them arms, stops or triggers. (The setup preview, which the user opens with its button,
+        stops the strobe while it is open, as from the menu Tools.)"""
+        if action.startswith("reconnect:"):
+            self.reconnect(action.partition(":")[2])
+            return
+        does: dict[str, Callable[[], Any]] = {
+            "start_session": self.start_session_dialog,
+            "controller": lambda: self.open_settings("Controller"),
+            "cameras": lambda: self.open_settings("Cameras"),
+            "camera_calibration": lambda: self.open_calibration("Camera calibration"),
+            "session_calibration": lambda: self.open_calibration("Session calibration"),
+            "tee_zones": self.open_preview,
+            "tee_on": lambda: self.switch_tee_watcher(True),
+            "tee_off": lambda: self.switch_tee_watcher(False),
+            "output": self.switch_output,
+        }
+        does[action]()
+        self.update_setup()
+
+    def switch_tee_watcher(self, on: bool) -> None:
+        """The switch of the step "Tee watcher": the path of "Tee watcher on" in the settings
+        window (``tee_settings.apply_options``), with the values in use now."""
+        config = base_tee_watch(self.proxy)[0].config
+        result = apply_options(
+            self.proxy,
+            self.store,
+            lambda command: self.proxy.command(command) is not False,
+            on,
+            config.lit,
+            config.still_s,
+            armed=can_be_armed(self.top_bar.arm),
+        )
+        self.messages.add("info" if result.done else "warning", "tee watcher", result.text)
+
+    def switch_output(self) -> None:
+        """The button of the step "OpenGolfSim": the path of the button "Connect" of the settings
+        window, with the stored values."""
+        if self.opengolfsim.wanted:
+            self.opengolfsim.turn_off()
+        else:
+            self.opengolfsim.turn_on(self.opengolfsim.settings)
+        if self.opengolfsim.notice:
+            self.messages.add("info", "opengolfsim", self.opengolfsim.notice)
 
     # ================================================================== keys and buttons
 
@@ -1272,6 +1373,8 @@ class MainWindow(QMainWindow):
         self.shots_in_work.clear()
         self.last_result = self.blocked_hit = self.missed_press_ns = self._last_push_ns = None
         self.tee_problem = ""
+        self.zone_texts.clear()
+        self.tee_waits_for_arm = False
 
     def on_session_continued(self, event: Any) -> None:
         """The last records of the earlier part go into the history (summaries only)."""
@@ -1320,20 +1423,15 @@ class MainWindow(QMainWindow):
 
     # ================================================================== other windows
 
-    def open_settings(self) -> None:
+    def open_settings(self, tab: str | None = None) -> None:
+        """The settings window, with the tab of this title in front."""
         settings_window.open_settings(
-            self, self.proxy, opengolfsim=self.opengolfsim, firmware=self.firmware
+            self, self.proxy, opengolfsim=self.opengolfsim, firmware=self.firmware, tab=tab
         )
 
     def open_opengolfsim(self) -> None:
         """Menu Connection: the settings window with the OpenGolfSim tab in front."""
-        settings_window.open_settings(
-            self,
-            self.proxy,
-            opengolfsim=self.opengolfsim,
-            firmware=self.firmware,
-            tab="OpenGolfSim",
-        )
+        self.open_settings("OpenGolfSim")
 
     def open_browser(self) -> None:
         root = self.data_root if self.data_root is not None else default_data_root()
@@ -1350,12 +1448,16 @@ class MainWindow(QMainWindow):
         if preview_window.open_preview(self, self.proxy) is None:
             self.messages.add("info", "", "No session: the setup preview did not open.")
 
-    def open_calibration(self) -> None:
+    def open_calibration(self, tab: str | None = None) -> None:
         # The calibration store of the data root of the app (review F9 of #202).
         from flopshot.calibration.store import calibration_root_for
 
         calibration_window.open_calibration(
-            self, self.proxy, self.store, calibration_root=calibration_root_for(self.data_root)
+            self,
+            self.proxy,
+            self.store,
+            calibration_root=calibration_root_for(self.data_root),
+            tab=tab,
         )
 
     # ------------------------------------------------------------------ menu Help (#423)
@@ -1480,6 +1582,7 @@ class MainWindow(QMainWindow):
         bar.banner.show_state(state)
         self.update_reason()
         self._show_shot_in_work()
+        self.update_setup()
 
     def update_reason(self) -> None:
         """The box "Session" does not repeat "Cannot arm: ..." when the banner shows all of the
@@ -1622,12 +1725,16 @@ class MainWindow(QMainWindow):
     def on_arm_state(self, arm: Any) -> None:
         self.top_bar.set_arm(arm, self.proxy.maybe_armed_until_s)
         self.session_box.set_arm(arm)
+        if not can_be_armed(arm):
+            self.tee_waits_for_arm = False
         if arm.state == "armed" and arm.armed and not is_unconfirmed(arm):
             self.after_fault = ""  # the user armed again after the fault
         self.tick()
 
     def on_tee_watch_sent(self, command: Any) -> None:
-        """A window sent ``SetTeeWatch``: keep it for the next sessions (not sent by itself)."""
+        """``SetTeeWatch`` went to the core: keep it. The next session starts with it (issue
+        #555)."""
+        self.tee_waits_for_arm = can_be_armed(self.top_bar.arm)
         try:
             save_remembered(self.store, command)
         except Exception as exc:  # the capture continues without the remembered settings
@@ -1636,6 +1743,10 @@ class MainWindow(QMainWindow):
 
     def on_message(self, message: Any) -> None:
         self.messages.add(message.level, message.source, message.text)
+        zone = ZONE_MESSAGE.search(message.text) if message.source == "tee" else None
+        if zone is not None:
+            self.zone_texts[(zone[1] or zone[2]).lower()] = message.text
+            self.update_setup()
         if is_arm_not_sent(message):
             self.top_bar.set_arm_not_sent(message.text)
             self.update_hit_state()

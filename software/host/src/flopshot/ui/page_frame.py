@@ -186,6 +186,8 @@ class TabBar(QFrame):
         _set_px(self.name_label, info, True)
         _set_px(self.mode_label, info, False)
         _set_px(self.session_button, info, True)
+        # The size hint of the style is too small for the text and the arrow of the menu.
+        self.session_button.setMinimumWidth(self.session_button.sizeHint().width() + info + 4)
         self.setFixedHeight(bar)
         self.mark_button.setMaximumHeight(round(bar * 0.72))
         self.session_button.setMaximumHeight(bar - 4)

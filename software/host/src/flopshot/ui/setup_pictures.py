@@ -1,0 +1,261 @@
+"""The part "What the cameras see now" of the page Setup (design 10.1, issue #593).
+
+It shows the newest frame of each camera that ``AppProxy.latest_frame`` gives, with the circle of
+the tee zone. Safety: it only reads. It sends no command, thus it never stops the strobe, never
+blocks the arm and never changes the mode of a camera. (The setup preview is another window: it
+sends ``SetPreview``, which does all of that.)
+
+Thus a picture is not always possible, and the part tells it:
+
+- Trigger mode: the camera gives a frame only with a flash of a shot or with a watch frame, and
+  the tee watcher and the shot take these frames out of the ring at once. Thus this part has a
+  picture only by accident. It tells this and it names the setup preview.
+- Stream mode: the camera gives frames all the time. With the 850 nm filters, a frame without a
+  flash is black. While the strobe is armed, some of the frames have a watch flash. The part keeps
+  the last picture with light for ``HOLD_S``, then it tells "no light".
+
+Without a picture, the part draws the zone at its place in an empty image: a drawing, not a camera
+picture. It never shows an old picture as a present one.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+from PySide6.QtCore import QRectF, QSize, Qt, QTimer
+from PySide6.QtGui import QColor, QImage, QPainter, QPaintEvent
+from PySide6.QtWidgets import QSizePolicy, QVBoxLayout, QWidget
+
+from flopshot.teewatch.types import TeeZone
+from flopshot.ui import style
+from flopshot.ui.fit import ElidedLabel, wrap_words
+from flopshot.ui.preview_window import decode_payload
+from flopshot.ui.shot_panel import pixel_font
+from flopshot.ui.tee_zone import paint_zone
+
+log = logging.getLogger(__name__)
+
+#: The time between two looks at the newest frames, only while the page shows. In stream mode only
+#: some of the frames have a watch flash: with a longer time the part finds them too seldom.
+INTERVAL_MS = 100
+#: A frame that is older than this is not "now". A picture with light stays for this time while
+#: darker frames come (s).
+HOLD_S = 3.0
+S_NS = 1_000_000_000
+#: An image has light when 0.5 % of its pixels are brighter than this grey value (0 to 255).
+LIGHT_LEVEL = 24
+LIGHT_PERCENTILE = 99.5
+#: The largest side of the picture that the part keeps (px).
+KEEP_PX = 960
+DEFAULT_SIZE = (1280, 800)
+
+TITLE_TEXT = "WHAT THE CAMERAS SEE NOW"
+NO_SESSION_TEXT = "No session: the cameras are not open."
+NO_LIGHT_TEXT = (
+    "No light: the cameras see the tee only during a flash, thus only while the strobe is armed "
+    "and the tee watcher operates."
+)
+TRIGGER_TEXT = (
+    "Drawing, no picture: in trigger mode this page gets no pictures. The setup preview (step 5) "
+    "shows them."
+)
+NO_FRAME_TEXT = "No picture came from the camera in the last seconds."
+NOT_CONNECTED_TEXT = "The camera is not connected."
+NO_ZONE_TEXT = "no tee zone"
+
+
+def has_light(image: np.ndarray) -> bool:
+    """True when a person can see something in the image (each 4th pixel is sufficient)."""
+    return bool(np.percentile(image[::4, ::4], LIGHT_PERCENTILE) >= LIGHT_LEVEL)
+
+
+@dataclass(slots=True)
+class Look:
+    """The last picture with light of one camera, and why there is none now."""
+
+    image: np.ndarray | None = None
+    t_ns: int = 0
+    full_width: int = 0  # the width of the frame: the zone is in its pixels
+    sequence: int | None = None
+    text: str = NO_SESSION_TEXT
+
+    def take(self, frame: Any | None, now_ns: int, *, trigger: bool = False) -> bool:
+        """Take the newest frame. ``trigger``: the camera is in trigger mode. True: the view must
+        paint again."""
+        before = (self.t_ns if self.image is not None else None, self.text)
+        old = HOLD_S * S_NS
+        if frame is None or now_ns - frame.t_ns > old:
+            self.text = TRIGGER_TEXT if trigger else NO_FRAME_TEXT
+        elif frame.sequence != self.sequence:
+            self.sequence = frame.sequence
+            image = decode_payload(frame.payload, frame.encoding, (frame.width, frame.height))
+            if image is None:
+                self.text = "The picture of the camera cannot be read."
+            elif has_light(image):
+                step = max(1, -(-max(image.shape) // KEEP_PX))
+                # A copy: the ring of the camera can use the memory again.
+                self.image = np.ascontiguousarray(image[::step, ::step]).copy()
+                self.t_ns, self.full_width = frame.t_ns, image.shape[1]
+            else:
+                self.text = TRIGGER_TEXT if trigger else NO_LIGHT_TEXT
+        if self.image is not None and now_ns - self.t_ns > old:
+            self.image = None
+        return before != (self.t_ns if self.image is not None else None, self.text)
+
+    def clear(self, text: str) -> bool:
+        changed = self.image is not None or self.text != text
+        self.image, self.sequence, self.text = None, None, text
+        return changed
+
+
+class PictureView(QWidget):
+    """One camera: the picture or the drawing, with its zone. It takes no mouse and no key."""
+
+    def __init__(self, camera: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.camera = camera
+        self.look = Look()
+        self.zone: TeeZone | None = None
+        self.in_use = True
+        self.size_px = DEFAULT_SIZE
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+
+    @property
+    def shows_picture(self) -> bool:
+        return self.look.image is not None
+
+    def set_zone(self, zone: TeeZone | None, in_use: bool, size: tuple[int, int] | None) -> None:
+        new = (zone, in_use, size or DEFAULT_SIZE)
+        if new != (self.zone, self.in_use, self.size_px):
+            self.zone, self.in_use, self.size_px = new
+            self.update()
+
+    def caption(self) -> str:
+        zone = "tee zone" if self.in_use else "tee zone not in use"
+        return f"Camera {self.camera.upper()}: {NO_ZONE_TEXT if self.zone is None else zone}"
+
+    def text(self) -> str:
+        """The reason why there is no picture, or ``""``."""
+        return "" if self.shows_picture else self.look.text
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802 (Qt name)
+        return QSize(120, 60)
+
+    def sizeHint(self) -> QSize:  # noqa: N802 (Qt name)
+        return QSize(400, 250)
+
+    def _target(self, width: int, height: int) -> QRectF:
+        scale = min(self.width() / width, self.height() / height)
+        w, h = width * scale, height * scale
+        return QRectF((self.width() - w) / 2, (self.height() - h) / 2, w, h)
+
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 (Qt name)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        image = self.look.image
+        if image is not None:
+            height, width = image.shape
+            target = self._target(width, height)
+            painter.fillRect(self.rect(), QColor("#000000"))
+            shown = QImage(image.tobytes(), width, height, width, QImage.Format.Format_Grayscale8)
+            painter.drawImage(target, shown)
+            full = self.look.full_width
+        else:
+            full = self.size_px[0]
+            target = self._target(*self.size_px)
+            painter.fillRect(target, QColor("#101216"))
+            painter.setPen(QColor(style.NEUTRAL))
+            painter.drawRect(target.adjusted(0, 0, -1, -1))
+        paint_zone(painter, target, full, self.zone, self.in_use, None)
+        painter.setFont(pixel_font(self, 12, bold=True))
+        fm = painter.fontMetrics()
+        self._line(painter, target.left() + 6, target.top() + 4, self.caption())
+        lines = (
+            wrap_words(fm, self.text(), max(int(target.width()) - 12, 40)) if self.text() else []
+        )
+        room = max(int(target.height() - 8) // fm.height() - 1, 0)
+        lines = lines[:room]
+        y = target.bottom() - 4 - len(lines) * fm.height()
+        for text in lines:
+            self._line(painter, target.left() + 6, y, text)
+            y += fm.height()
+        painter.end()
+
+    @staticmethod
+    def _line(painter: QPainter, x: float, top: float, text: str) -> None:
+        """One line on a dark box: it can be read on a bright picture."""
+        fm = painter.fontMetrics()
+        box = QRectF(x - 3, top, fm.horizontalAdvance(text) + 6, fm.height())
+        painter.fillRect(box, QColor(16, 18, 22, 190))
+        painter.setPen(QColor(style.TEXT))
+        painter.drawText(
+            box.adjusted(3, 0, 40, 0),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            text,
+        )
+
+
+class CameraPictures(QWidget):
+    """The pictures of the two cameras, one above the other. The timer runs only while the part
+    shows: it takes no time from the page Play."""
+
+    def __init__(self, proxy: Any, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.proxy = proxy
+        self.views = {camera: PictureView(camera) for camera in ("a", "b")}
+        self.title_label = ElidedLabel(TITLE_TEXT)
+        style.set_font(self.title_label, 10, bold=True)
+        self.title_label.setStyleSheet("color: #a4a9b2;")
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+        layout.addWidget(self.title_label)
+        for view in self.views.values():
+            layout.addWidget(view, 1)
+        self.timer = QTimer(self)
+        self.timer.setInterval(INTERVAL_MS)
+        self.timer.timeout.connect(self.look)
+
+    def showEvent(self, event: Any) -> None:  # noqa: N802 (Qt name)
+        super().showEvent(event)
+        self.look()
+        self.timer.start()
+
+    def hideEvent(self, event: Any) -> None:  # noqa: N802 (Qt name)
+        super().hideEvent(event)
+        self.timer.stop()
+
+    def set_tee(self, event: Any | None) -> None:
+        """The zones of the last ``TeeEvent``: also a zone that the core does not use now."""
+        used = getattr(event, "config", None)
+        saved = getattr(event, "saved_config", None) or used
+        for camera, view in self.views.items():
+            zone = None if saved is None else saved.zones.get(camera)
+            in_use = used is not None and camera in used.zones
+            size = None if saved is None else saved.image_sizes.get(camera)
+            view.set_zone(zone, in_use, size)
+
+    def look(self) -> None:
+        """Read the newest frames. A failure of one camera does not stop the page."""
+        for camera, view in self.views.items():
+            try:
+                changed = self._look_at(camera, view)
+            except Exception:
+                log.exception("the picture of camera %s", camera)
+                changed = view.look.clear("The picture of the camera cannot be read.")
+            if changed:
+                view.setToolTip(view.text())
+                view.update()
+
+    def _look_at(self, camera: str, view: PictureView) -> bool:
+        if self.proxy.state != "running":
+            return view.look.clear(NO_SESSION_TEXT)
+        status = self.proxy.camera_status(camera)
+        if status is not None and not status.connected:
+            return view.look.clear(NOT_CONNECTED_TEXT)
+        trigger = getattr(status, "mode", None) == "trigger"
+        frame = self.proxy.latest_frame(camera)
+        return view.look.take(frame, self.proxy.now_ns(), trigger=trigger)
