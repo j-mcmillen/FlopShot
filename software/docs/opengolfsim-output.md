@@ -57,7 +57,7 @@ The [Developer API page](https://help.opengolfsim.com/desktop/apis/) (read again
   "sessionId":22}}
 ```
 
-- **The unit is the metre.** The page tells: "at the time of writing result data will always be stored/sent in meters". The event itself has no unit.
+- **The help pages tell that the unit is the metre.** The page tells: "at the time of writing result data will always be stored/sent in meters". This is a statement of the help pages, not a checked fact. The event itself has no unit. Thus the app shows the number as OpenGolfSim sent it, without a conversion.
 - **There is no identifier of the shot.** A `shot` message has no field for an identifier, and the page gives no meaning for `sessionId`. The app does not use it.
 - **The sequence proves nothing.** The app waits for the echo of a shot, not for its result. Thus a second shot can go before the first result comes. OpenGolfSim also gives a result for a shot that the app did not send, for example with its mouse control or from another program.
 - **The time proves nothing**, for the same reasons.
@@ -84,12 +84,12 @@ The [Developer API page](https://help.opengolfsim.com/desktop/apis/) (read again
 | A result while the output is off | The app does not read it |
 | A result without `data.shot` | None |
 
-**What the core gives.** `OpenGolfSimStatus.last_result` is the last result, as before. `last_result_record` is its record, or null. `RecordSend.carry_m` (in `sends`, section 9) keeps the carry of each record in metres, thus a result of the next record does not remove it. After "send again" it is the carry of the newest attempt that has a result. A carry that is not a number, or that is negative, is not used.
+**What the core gives.** `OpenGolfSimStatus.last_result` is the last result, as before. `last_result_record` is its record, or null. `RecordSend.carry_m` (in `sends`, section 9) keeps the carry of each record as OpenGolfSim sent it (metres, as the help pages tell), thus a result of the next record does not remove it. After "send again" it is the carry of the newest attempt that has a result. A carry that is not a number, or that is negative, is not used.
 
 **Not examined with the real program** (issue #435):
 
 - If the real event has `data.shot`, and if its values are exactly the sent values. The live test of 9 December 2026 wrote down only the names of the distances, with `apex` where the help page has `height`. Thus the real event can be different from the help page. If the values are not there or are not exact, each result has no record, and the app shows no carry.
-- If the distances are really in metres.
+- If the distances are really in metres. To check it, compare one `carry` of a result with the screen of the program (the same shot, and the unit that the screen shows).
 
 If `data.shot` is not usable, the app needs one thing from OpenGolfSim: a field of the `shot` message that comes back in its `result`.
 
@@ -268,7 +268,7 @@ The capture app (`flopshot`) has the tab "OpenGolfSim" in its settings window. T
 - **Connect and Disconnect** send `SetOpenGolfSim` with `OpenGolfSimConfig(enabled=True)` or `enabled=False`, through the app proxy. The UI thread never opens a socket, never waits on the network and never reads a record file: the rules of section 5 apply. Its only file work for the tab is the write of the small preference store (on Connect and on a change of a switch).
 - **Host and port**: default `127.0.0.1` and `3111`, checked with `validate_endpoint`. A bad value sends nothing. Locked while the output is on. A host that is not this computer gives a warning, not a refusal.
 - **The rule of the values** (section 4.1): "Send estimated values" is `allow_estimated` (on by default). "When a shot has no spin" is `spin_if_none`: "Do not send" (`"refuse"`, default), "Send a default spin" (`"default"` with `spin_default_rpm`, 0 to 15000 rpm), "Send 0 rpm" (`"zero"`). The tab has no control for `hla_if_none`: an HLA `"none"` goes as 0, and the status shows the note. A change applies at once without a new connection.
-- **Status**: from `OpenGolfSimStatus` (`UiEvents.opengolfsim_status`): the connection (off, connecting, connected, disconnected with the reason and the reconnect rule of section 5), the last sent shot, the `result` event (section 2.1; the tab shows its numbers in metres, as OpenGolfSim sent them), `last_refusal` and `last_error`. A new session clears these texts; the last error goes when the connection is back.
+- **Status**: from `OpenGolfSimStatus` (`UiEvents.opengolfsim_status`): the connection (off, connecting, connected, disconnected with the reason and the reconnect rule of section 5), the last sent shot, the `result` event (section 2.1; the tab shows its numbers as OpenGolfSim sent them, without a unit), `last_refusal` and `last_error`. A new session clears these texts; the last error goes when the connection is back.
 - **The last sent shot** is `OpenGolfSimSnapshot.last_sent_shot` (and `OpenGolfSimStatus.last_sent_shot`), an `OpenGolfSimShotOutcome` of `flopshot.output.integration`: `shot` (the `OpenGolfSimShot` that the bridge gave to the output, in the units of the payload: mph, degrees, rpm, after the rule of the values, for example HLA 0 or the default spin), `ball_speed_mps`, `record` (None for the test shot, `is_test_shot`), `notes` (the notes of that shot), `result` (the `SendResult` of section 5), and from it `sent` and `outcome` (its text, for example "sent: shot echoed"). The bridge keeps the shot in the pending entry of its token and sets the field when the outcome of the shot comes. The tab shows only this field: the values and the notes always belong to the same shot, and a later change of a switch or of `analysis.json` does not change them. `last_test_shot` is the outcome of the last test shot, sent or not (`test_number` counts the test shots of the bridge).
 - **Test shot**: the button "Send test shot" sends `TestOpenGolfSim` with 150 mph, VLA 12.5 degrees, HLA 0, spin 2500 rpm, spin axis 0 (the example of section 2). It operates only while connected. It is a real shot for OpenGolfSim (section 4). The click says "Test shot queued"; `last_test_shot` then gives "Test shot sent" with the answer, or "Test shot not sent" with the reason.
 - **The state objects of issue #425.** `OpenGolfSimSnapshot` and `OpenGolfSimStatus` also have these fields (types: `flopshot.output.sendstate`):

@@ -69,13 +69,17 @@ ANALYSIS_TEXT = "analysis..."
 NOT_AVAILABLE = "not available"
 SMASH_MARK = "calculated: ball speed / club speed"
 SMASH_REASON = "needs two measured speeds"
-#: Short, because the tile is small. ``CARRY_TIP`` (the tooltip) gives all of it.
-CARRY_REASON = "OpenGolfSim does not name the shot"
-CARRY_TIP = (
-    "OpenGolfSim sends the carry back without the number of the shot record. Thus the app cannot "
-    "tell which shot the carry belongs to, and does not show it."
+#: Neutral: the app does not know which of the reasons of ``NO_CARRY_TIP`` (the tooltip) applies.
+NO_CARRY = "no carry from OpenGolfSim for this shot"
+NO_CARRY_TIP = (
+    "Carry: no carry from OpenGolfSim for this shot. Possible reasons: the shot was not sent; the "
+    "result did not come yet; the result does not have the values of the shot; two shots have the "
+    "same values; the carry is not between 0 and 1000."
 )
-CARRY_MARK = "yd, from OpenGolfSim"
+#: The help pages of OpenGolfSim tell the metre. Nobody checked it with the real program
+#: (docs/opengolfsim-output.md, section 2.1), thus the tile does not convert the number.
+CARRY_UNIT = "m"
+CARRY_MARK = f"{CARRY_UNIT}, from OpenGolfSim"
 M_PER_YD = 0.9144
 
 #: The colour of an estimated number and of its mark: orange, with a good contrast on the panel.
@@ -218,18 +222,20 @@ def smash_content(data: ShotData) -> TileContent:
     )
 
 
-def carry_content(carry_m: float | None = None) -> TileContent:
-    """The carry that OpenGolfSim calculated for the shown record (``RecordSend.carry_m``). None:
-    no result names this record, thus the app shows no number (``CARRY_TIP``)."""
-    if carry_m is not None:
-        number = f"{carry_m / M_PER_YD:.0f}"
-        tip = (
-            f"Carry: {number} yd ({carry_m:.1f} m), from OpenGolfSim. OpenGolfSim calculated it "
-            "with the values that the app sent for this shot. The app did not measure it."
-        )
-        return TileContent("CARRY", "yd", number, mark=CARRY_MARK, status=MEASURED, tip=tip)
-    mark = not_available(CARRY_REASON)
-    return TileContent("CARRY", "yd", mark=mark, tip=f"Carry: {NOT_AVAILABLE}. {CARRY_TIP}")
+def carry_content(carry: float | None = None) -> TileContent:
+    """The carry that OpenGolfSim calculated for the shown record (``RecordSend.carry_m``), as
+    OpenGolfSim sent it. None: the app has no carry that belongs to this record with certainty."""
+    if carry is None:
+        return TileContent("CARRY", CARRY_UNIT, mark=NO_CARRY, tip=NO_CARRY_TIP)
+    tip = (
+        f"Carry: {carry:.2f}, from OpenGolfSim. This is the number as OpenGolfSim sent it. The "
+        "help pages of OpenGolfSim tell that the unit is the metre. This is not checked with the "
+        f"real program. If it is metres, it is {carry / M_PER_YD:.0f} yd. OpenGolfSim calculated "
+        "the carry with the values that the app sent for this shot. The app did not measure it."
+    )
+    return TileContent(
+        "CARRY", CARRY_UNIT, f"{carry:.0f}", mark=CARRY_MARK, status=MEASURED, tip=tip
+    )
 
 
 def pixel_font(
@@ -673,7 +679,7 @@ class ShotPanel(QWidget):
         self.ball: str | None = None
         self.dimmed = False
         self.carry_on = False
-        #: The carry (m) of each record that OpenGolfSim gave a proved result for.
+        #: The carry of each record that OpenGolfSim gave a proved result for.
         self.carries: dict[int, float] = {}
         self.reason_box = ReasonBox(self)
         self.tiles: dict[str, ShotTile] = {

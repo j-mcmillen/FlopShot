@@ -135,7 +135,8 @@ class RecordSend:
     ``shot``: the payload that went or that would go; None when no payload was made.
     ``again``: see ``SendAgain``. ``earlier``: ``"sent"`` or ``"possibly sent"`` when an attempt
     before this one went or possibly went (OpenGolfSim has or possibly has the shot), else empty.
-    ``carry_m``: the carry (m) that OpenGolfSim calculated for this record. None: no result came
+    ``carry_m``: the carry that OpenGolfSim calculated for this record, as it sent it. The help
+    pages tell metres; nobody checked it with the real program. None: no result came
     that names the record with certainty (docs/opengolfsim-output.md, section 2.1). It stays
     after a second attempt until the result of that attempt comes.
     """
