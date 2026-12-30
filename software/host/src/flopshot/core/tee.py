@@ -482,6 +482,9 @@ class TeeManager:
         self.gate: out.TeeGate | None = None  # as shown: "open" also before the ack
         self._gate_ok = False  # the ok ack of ``ball present`` for this opening
         self._gate_ok_ns = 0  # the time when the link client received that ack
+        #: The end of the last arm, or the result of the settings of this arm: a tick record of
+        #: before it is possibly of the arm before (``_tick_proves_watch``).
+        self._arm_from_ns = 0
         self._gate_unknown = False  # no ack of ``ball present``: not known until a record
         # The link was lost in this arm and no new gate value came. For ``TeeEvent``
         # (``gate_known``) and ``_watch_proves_closed``: it does not stop the work of the tee
@@ -491,6 +494,8 @@ class TeeManager:
         self.watch = False
         #: The controller makes watch frames without a known start record since (``_no_start``).
         self._no_start_ns: int | None = None
+        #: ``_check_start_lost`` counts its time from here, or from ``_no_start_ns`` if it is later.
+        self._no_start_from_ns = 0
         self._no_start_tick = False  # a tick record came in this state: the start does not come
         self.runs: deque[WatchRun] = deque(maxlen=KEEP_RUNS)
         self._run_ids: dict[int, WatchRun] = {}
@@ -730,8 +735,12 @@ class TeeManager:
             # The ``stop`` went already; the arm manager sends it again if necessary. After a new
             # ``Ready``: not before the controller confirmed it.
             return
+        if arm.ready_or_stop_out:
+            # The answer changes the state: a ``stop`` now would drop the new Ready of the user.
+            self._no_start_from_ns = now_ns
+            return
         limit = START_LOST_STOP_S if self._no_start_tick else START_LOST_NO_TICK_S
-        if now_ns - since < round(limit * S_NS):
+        if now_ns - max(since, self._no_start_from_ns) < round(limit * S_NS):
             return
         text = f"{START_LOST_PROBLEM}. The app stopped the strobe. Push R to arm again."
         self._tell_problem("start_lost", START_LOST_PROBLEM, text)
@@ -1126,6 +1135,7 @@ class TeeManager:
         self._ended_open_gate = None
         self._keep_light_settings(prep)
         self.arm_prep = prep
+        self._arm_from_ns = self.core.now_ns()
         if prep.unknown:
             self.idle_prep = prep  # the reason shows in IDLE too (the arm did not go)
         # The arm job sent the settings of this want: no second send in IDLE after the arm.
@@ -1148,7 +1158,9 @@ class TeeManager:
     def on_user_arm(self) -> None:
         """The controller confirmed an arm or an extension of the Ready key. An extension has no
         tee watcher settings, thus no ``on_arm_prep``. After a problem whose ``stop`` did not
-        reach the controller, the watch flashes need their health check again."""
+        reach the controller, the watch flashes need their health check again. The time of a lost
+        start record starts again (``_check_start_lost``)."""
+        self._no_start_from_ns = self.core.now_ns()
         if self.flash_ok is False and not self.core.arm.tee_stopped:
             self._judge_again()
             self.publish(force=True)
@@ -1326,6 +1338,26 @@ class TeeManager:
             self._absent_sent = False
             self.publish(force=True)
 
+    def _tick_proves_watch(self, t_ns: int) -> None:
+        """A tick record while the strobe is armed and no watch run is open: the watch frames run,
+        thus the gate is closed (R13). The ``state`` and the start record were lost together, and
+        the gate is not known (first arm) or ``watch`` is false (after a shot or calibration
+        frames). ``_check_start_lost`` then counts its time. This never opens the gate.
+
+        A tick record of a run that ended does not come here. The records come in their order, and
+        the firmware sends no tick record after the ``watch`` stop, ``state`` or ``shot`` record
+        that ended the run. Only two answers can come to the core before an older tick record (they
+        have another thread): the ok ack of ``ball present``, and the ack of ``stop`` with the next
+        arm after it. Thus only a tick record that the link client received after them counts."""
+        if self.gate == "closed" and self.watch:
+            return
+        if self.core.arm.controller != "armed" or not self._lost_start():
+            return
+        if t_ns <= max(self._gate_ok_ns, self._arm_from_ns):
+            return
+        self.gate, self.watch = "closed", True
+        self.publish(force=True)
+
     # ------------------------------------------------------------------ blocked triggers
 
     def _block_reason(self) -> out.BlockReason:
@@ -1432,6 +1464,8 @@ class TeeManager:
             self._tell_blocked(self._blocked.counted(t_ns, rec.ev, rec.frames, rec.gated, rec.why))
         if rec.ev in ("start", "tick"):
             self._watch_proves_closed(t_ns)
+        if rec.ev == "tick":
+            self._tick_proves_watch(t_ns)
         if rec.ev == "start":
             if rec.start_us is None or not rec.period_us or rec.period_us <= 0:
                 self.core.warn("tee", "a watch start record without start_us or period_us")
@@ -1647,6 +1681,7 @@ class TeeManager:
         self._blocked.arm_ended()
         self._close_runs(t_ns)
         self.gate, self.watch = None, False
+        self._arm_from_ns = self.core.now_ns()
         self._gate_ok = self._gate_unknown = self._gate_old = False
         self._gate_before = self._gate_lit = None
         self.arm_prep = None
