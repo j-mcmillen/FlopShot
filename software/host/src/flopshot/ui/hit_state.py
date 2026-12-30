@@ -175,10 +175,10 @@ USUAL_LOST_TEXTS = (
 )
 #: The setup light (issue #613): the watch flashes are only for the pictures of the setup.
 LIGHT_ON_TEXT = "The strobe flashes only for the pictures: no shot."
-LIGHT_WAITS_TEXT = "Push R: the strobe then flashes only for the pictures. No shot."
+LIGHT_WAITS_TEXT = "Push R for the light of the pictures. No shot."
 LIGHT_ON_DETAIL = "Push Stop (Esc) to end it. Then push R to hit."
 PREVIEW_REASON = "The setup preview is open."
-LIGHT_PAGE_TEXT = "The page Camera pictures uses the cameras. Ask for the light there, or leave it."
+LIGHT_PAGE_TEXT = "Ask for the light again, or leave Camera pictures."
 DOUBT_TEXT = "The controller did not confirm the arm state. Keep away from the emitters."
 DOUBT_DETAIL = "Push Stop (Esc) to send stop again."
 STOP_SENT_TEXT = "The app sent stop. Wait until the controller confirms it."

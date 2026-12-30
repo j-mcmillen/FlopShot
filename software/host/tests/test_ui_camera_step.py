@@ -344,15 +344,15 @@ def test_the_states_of_the_light(rig: UiRig) -> None:
     rig.emit(light("waiting", watch_light.WAIT_TEXT))
     assert page.light_card.word_label.text() == "push R" and not page.ask_button.isVisible()
     # R does not start a normal arm now: the hit state tells it too.
-    assert hs.LIGHT_WAITS_TEXT in rig.window.top_bar.banner.shown_texts()
+    assert hs.LIGHT_WAITS_TEXT in rig.window.top_bar.banner.state.text
     in_light = replace(tee(NO_ZONES, enabled=True, on=False), gate="closed", lit=True)
     rig.emit(armed(rig.proxy.now_ns()), in_light, light("on", watch_light.ON_TEXT))
     assert page.light_card.word_label.text() == "on"
-    assert hs.LIGHT_ON_TEXT in rig.window.top_bar.banner.shown_texts()
+    assert hs.LIGHT_ON_TEXT in rig.window.top_bar.banner.state.text
     blocked = replace(idle(rig.proxy.now_ns()), can_arm=False, reason=hs.PREVIEW_REASON)
     rig.emit(light("off", "The light ended.", possibly_on=True), blocked)
     assert page.light_label.text() == f"The light ended. {sl.ENDED_TEXT}"
-    assert hs.LIGHT_PAGE_TEXT in rig.window.top_bar.banner.shown_texts()
+    assert hs.LIGHT_PAGE_TEXT in rig.window.top_bar.banner.state.text
     # The app does not ask again by itself.
     assert rig.sent() == []
     page.ask_button.click()
