@@ -24,6 +24,7 @@ import json
 import logging
 import math
 import numbers
+import struct
 import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
@@ -389,6 +390,9 @@ class OpenGolfSimSnapshot:
     device_status: str | None = None
     device_reason: str = ""
     played_held: bool = False
+    #: The record that ``last_result`` belongs to. None: it is not proved
+    #: (docs/opengolfsim-output.md, section 2.1).
+    last_result_record: int | None = None
     #: Each snapshot of a bridge has a larger number than the one before. The snapshots of the
     #: worker and of the core thread can come to the listener in another order.
     sequence: int = field(default=0, compare=False)
@@ -533,6 +537,70 @@ def _result_answer(result: SendResult) -> str:
     return "" if result == NO_ACKNOWLEDGEMENT else result.answer
 
 
+#: The keys of the five values in a ``shot`` message and in ``data.shot`` of a ``result``.
+_SHOT_KEYS = (
+    "ballSpeed",
+    "verticalLaunchAngle",
+    "horizontalLaunchAngle",
+    "spinSpeed",
+    "spinAxis",
+)
+#: These outcomes tell that OpenGolfSim does not have the shot: no result belongs to it.
+_NEVER_PLAYED = frozenset({SendKind.NOT_SENT, SendKind.CLOSED, SendKind.DROPPED, SendKind.REFUSED})
+
+
+#: A larger carry is not plausible, in metres and in yards: the app does not use it.
+MAX_CARRY = 1000.0
+
+
+def _shot_key(values: object) -> tuple[float, ...] | None:
+    """The five values of a shot as 32-bit floats, to compare a ``result`` with a sent shot.
+    OpenGolfSim keeps them in that precision (11.1 comes back as 11.100000381469727). None: a
+    value is missing or is not a finite number."""
+    if not isinstance(values, Mapping):
+        return None
+    key = []
+    for name in _SHOT_KEYS:
+        value = values.get(name)
+        if isinstance(value, bool) or not isinstance(value, int | float):
+            return None
+        try:
+            (short,) = struct.unpack("<f", struct.pack("<f", value))
+        except (OverflowError, struct.error):  # too large
+            return None
+        if not math.isfinite(short):
+            return None
+        key.append(short)
+    return tuple(key)
+
+
+def _carry_m(result: Mapping[str, Any]) -> float | None:
+    """The carry of a ``result`` as OpenGolfSim sent it, or None if it is not a number from 0 to
+    ``MAX_CARRY``."""
+    value = result.get("carry")
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    try:
+        carry = float(value)
+    except OverflowError:
+        return None
+    if not 0 <= carry <= MAX_CARRY:  # also NaN
+        return None
+    return carry + 0.0  # -0.0 is 0.0
+
+
+@dataclass(slots=True)
+class _Played:
+    """A shot that OpenGolfSim has or possibly has. ``record`` None: a test shot.
+    ``answered``: its ``result`` came. ``carry``: the carry of the last ``result`` with these
+    values, None before it."""
+
+    key: tuple[float, ...] | None
+    record: int | None
+    answered: bool = False
+    carry: float | None = None
+
+
 def _record_name(number: int, attempt: int) -> str:
     """The record in a message: the second attempt and the next ones show their number."""
     return f"record {number}" if attempt <= 1 else f"record {number} (attempt {attempt})"
@@ -619,6 +687,10 @@ class OpenGolfSimBridge:
         self._last_error: str | None = None
         self._last_sent_record: int | None = None
         self._last_result: dict[str, Any] | None = None
+        self._last_result_record: int | None = None
+        #: The shots of the session that OpenGolfSim has or possibly has, by their token, also
+        #: after a change of the output: the ``result`` can come over the next connection.
+        self._played_shots: dict[int, _Played] = {}
         #: Each submitted shot that has no outcome yet, by the token of the shot
         #: (``OpenGolfSimOutput.submit``): its payload, its record (None: a test shot), its
         #: attempt, its notes and its test number. The token is unique across outputs: a late
@@ -689,6 +761,7 @@ class OpenGolfSimBridge:
             sends=tuple(self._sends[n] for n in sorted(self._sends)[-MAX_RECORD_SENDS:]),
             device_status=self._device_locked(),
             device_reason="" if self._device is None or self._closed else self._device.reason,
+            last_result_record=self._last_result_record,
             played_held=self._held_locked(),
             sequence=self._snapshots,
         )
@@ -1033,7 +1106,10 @@ class OpenGolfSimBridge:
             elif gone:
                 again = SendAgain.CONFIRM
         earlier = EARLIER_SENT if EARLIER_SENT in before else (before[0] if before else "")
-        self._sends[send.record] = replace(send, again=again, earlier=earlier)
+        # The carry of the newest attempt that has one.
+        carries = [s.carry for s in self._played_shots.values() if s.record == send.record]
+        carry = next((c for c in reversed(carries) if c is not None), None)
+        self._sends[send.record] = replace(send, again=again, earlier=earlier, carry_m=carry)
 
     def _keep_gone_locked(
         self, record: int, attempt: int, sent: bool, kind: SendKind | None
@@ -1150,6 +1226,7 @@ class OpenGolfSimBridge:
             with self._lock:
                 if self._pending_records.pop(token, None) is None:
                     return False  # it has its outcome (``close`` from another thread)
+                self._played_shots.pop(token, None)
                 self._last_test_shot = pending.outcome(result)
                 event = self._finish_locked(pending, result)
             msg = f"OpenGolfSim test shot not queued: {exc}"
@@ -1352,6 +1429,7 @@ class OpenGolfSimBridge:
             with self._lock:
                 if self._pending_records.pop(token, None) is None:
                     return False  # it has its outcome (``close`` from another thread)
+                self._played_shots.pop(token, None)
                 event = self._finish_locked(
                     entry, SendResult(SendKind.NOT_SENT, f"not queued: {exc}")
                 )
@@ -1382,6 +1460,10 @@ class OpenGolfSimBridge:
         before ``submit``: an outcome that comes at once finds it."""
         self._next_token += 1
         self._pending_records[self._next_token] = pending
+        # Already now: the result can come before the outcome.
+        self._played_shots[self._next_token] = _Played(
+            _shot_key(pending.shot.to_payload()["shot"]), pending.record
+        )
         return self._next_token
 
     def _record_error(self, text: str) -> None:
@@ -1448,6 +1530,8 @@ class OpenGolfSimBridge:
             entry = self._pending_records.pop(token, None)
             if entry is None:
                 return
+            if result.kind in _NEVER_PLAYED:
+                self._played_shots.pop(token, None)
             rec, notes = entry.record, entry.notes
             name = "" if rec is None else f" {_record_name(rec, entry.attempt.number)}"
             prefix = f"OpenGolfSim{name}"
@@ -1521,5 +1605,34 @@ class OpenGolfSimBridge:
             if self._closed or (generation is not None and generation != self._generation):
                 return
             self._last_result = dict(result)
+            shots = self._shots_of_result_locked(data)
+            record = shots[0].record if shots else None
+            self._last_result_record = record
+            carry = _carry_m(result)
+            if record is not None and carry is not None:
+                # The attempts with these values are equal: the newest one has the carry too.
+                for shot in shots:
+                    shot.carry = carry
+                if record in self._sends:
+                    self._set_send_locked(self._sends[record])
             snap = self._snapshot_locked()
         self._emit_status(snap)
+
+    def _shots_of_result_locked(self, data: Mapping[str, Any]) -> list[_Played]:
+        """The shots (the attempts of one record) that a ``result`` can belong to, the oldest
+        first (the caller holds the lock). Empty when the record is not proved
+        (docs/opengolfsim-output.md, section 2.1).
+
+        The message has no identifier. The proof is ``data["shot"]``: the values with which
+        OpenGolfSim calculated the result. They must be the values of a shot of this session, of
+        one record only. Each sent shot takes one result: one more result with the same values
+        is not of a shot that the app sent. The sequence and the time prove nothing."""
+        key = _shot_key(data.get("shot"))
+        if key is None:
+            return []
+        same = [shot for shot in self._played_shots.values() if shot.key == key]
+        waiting = [shot for shot in same if not shot.answered]
+        if not waiting or len({shot.record for shot in same}) != 1:
+            return []
+        waiting[0].answered = True
+        return same
