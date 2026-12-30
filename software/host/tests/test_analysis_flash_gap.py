@@ -203,6 +203,76 @@ def test_the_first_moving_image_is_not_too_bright_in_stream_mode() -> None:
     assert _bright([22.0, 20.0, 6.0], False) == [True, False, False]
 
 
+#: The brightness of an image in the light of ``n`` flashes in stream mode: the light minus the
+#: black level that the camera subtracts (vision-design.md section 8.2 step 5).
+def _pixels(brightness: float, light: float = 25.0, black: float = 7.0) -> float:
+    return light * brightness / rig.BRIGHTNESS - black
+
+
+def _with_club_flashes(shot: rig.Shot, club: tuple[int, ...], tell: bool = True) -> tuple[Any, ...]:
+    """The associate step on ``shot`` (flashes 0 and 1 at rest) if the flashes ``club`` are club
+    flashes: they light the ball at rest, but they are in no list of the ball flashes."""
+    t, flashes, cal, _ = rig.truth(shot)
+    dets, want, own = rig.split_perfect(t, cal, {"a": cut(3, 3, 2), "b": cut(3, 3, 2)})
+    label = {(d.camera, b.x, b.y): want[id(b)] for d in dets for b in d.balls}
+    dets = [
+        replace(d, balls=tuple(replace(b, brightness=_pixels(b.brightness)) for b in d.balls))
+        for d in dets
+    ]
+    want = {id(b): label[d.camera, b.x, b.y] for d in dets for b in d.balls}
+    times = {c: {3: tuple(flashes[k].t_us for k in club)} for c in ("a", "b")}
+    result = associate(
+        dets,
+        [f for f in flashes if f.flash not in club],
+        cal,
+        flash_frames={
+            c: {n: tuple(k for k in g if k not in club) for n, g in v.items()}
+            for c, v in own.items()
+        },
+        club_flash_us=times if tell else None,
+    )
+    return (*rig.classify(result, dets, want), result)
+
+
+@pytest.mark.parametrize("club", [(), (0,), (0, 1)])
+@pytest.mark.parametrize("first_after_us", [300.0, 900.0, 1500.0])
+def test_the_club_flashes_light_the_ball_at_rest_too(
+    club: tuple[int, ...], first_after_us: float
+) -> None:
+    """Issue #562, finding 3 of the review of pull request #570. With the club flashes 0 and 1, no
+    ball flash lit the ball at rest (shot 11): the launch is before the first ball flash."""
+    shot = replace(SHOT, first_after_us=first_after_us)
+    kind, wrong, result = _with_club_flashes(shot, club)
+    assert (kind, wrong) == ("correct", [])
+    assert all(result.at_rest[c] is not None for c in ("a", "b"))
+    lo, hi = result.flashes_at_rest_range
+    assert result.flashes_at_rest == 2 - len(club) and lo <= 2 - len(club) <= hi
+
+
+def test_without_the_club_flashes_the_light_of_the_ball_at_rest_is_too_large() -> None:
+    kind, wrong, _ = _with_club_flashes(replace(SHOT, first_after_us=1500.0), (0, 1), tell=False)
+    assert kind != "correct" or wrong
+
+
+def test_the_first_moving_image_is_not_the_ball_at_rest_before_a_bounce() -> None:
+    """Shot 14 of issue #562: the ball touches the mat after flash 2. The line of the later images
+    passes the image of flash 2 and not the ball at rest: that one is still the ball at rest."""
+    t, flashes, cal, _ = rig.truth(SHOT)
+    dets, want, own = rig.split_perfect(t, cal, {"a": cut(3, 3, 2), "b": cut(3, 3, 2)})
+    moved = []
+    for d in dets:
+        rest = next(b for b in d.balls if want[id(b)] == "rest")
+        balls = [
+            replace(b, x=rest.x + 0.9 * rest.r, y=rest.y + 0.2 * rest.r) if want[id(b)] == 2 else b
+            for b in d.balls
+        ]
+        moved.append(replace(d, balls=tuple(replace(b, merged=b.image_frame == 3) for b in balls)))
+    result = associate(moved, flashes, cal, flash_frames=own)
+    for d in moved:
+        assert result.at_rest[d.camera].obs.x == min(b.x for b in d.balls)
+        assert len(result.moving[d.camera]) >= 4
+
+
 def still(shot: rig.Shot, radii: float, light: float = 0.8) -> dict[str, list[Any]]:
     """A round object that does not move, ``radii`` ball radii from the ball at rest along the
     path (negative: behind it), with ``light`` of the light of a ball in a frame of 4 flashes."""

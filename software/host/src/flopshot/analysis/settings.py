@@ -62,6 +62,11 @@ class AnalysisSettings:
     #: Step 6: the count of the flashes at rest is exact only if the brightness ratio is this
     #: near an integer (else ``flashes_at_rest_range`` gives the two integers around it).
     rest_count_tolerance: float = 0.3
+    #: Steps 5 and 6, only for a camera with flash lists (stream mode, issue #562): the black level
+    #: (grey levels) that the camera subtracts from the light (``detect.dimball.BLACK_DN``). The
+    #: light of an image is its brightness plus this value: a ball at rest in 2 flashes has a
+    #: brightness of 48 where a moving image has 18 to 19 (55 / 26 = 2.1, not 48 / 18.5 = 2.6).
+    stream_black_dn: float = 7.0
     #: The ratio of the radius of the ball at rest to the radius of the first moving image:
     #: smallest and largest value (blooming can make the ball at rest larger).
     rest_radius_ratio_min: float = 0.75

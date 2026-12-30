@@ -471,6 +471,21 @@ def _flash_frames(
     return out
 
 
+def _club_flash_us(record: ShotRecord) -> dict[Camera, dict[int, tuple[float, ...]]]:
+    """The times (the middle, controller us, as ``Flash.t_us``) of the club flashes of each frame of
+    a stream window: they light the ball at rest too (issue #562)."""
+    half = flash_width_us(record) / 2.0
+    return {
+        cam: {
+            f.frame: tuple(c.start_us + half for c in f.club_flashes)
+            for f in record.cameras[cam].frames
+            if f.club_flashes
+        }
+        for cam in CAMERAS
+        if is_stream(record, cam)
+    }
+
+
 def _not_exposed(
     record: ShotRecord, cam: Camera, lists: Mapping[int, tuple[int, ...]]
 ) -> tuple[tuple[int, ...], tuple[int, ...]]:
@@ -893,6 +908,7 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         radar_ball_speed_sigma_mps=radar_sigma,
         session_calibration=session_cal,
         flash_frames=flash_frames,
+        club_flash_us=None if record is None else _club_flash_us(record),
     )
     association = _with_club_images(association, joined, flashes, settings, flash_frames)
     association = replace(
