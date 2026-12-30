@@ -337,8 +337,9 @@ fn make_source(input: Input) -> Result<IMFMediaSource> {
 }
 
 /// `IMFSourceResolver::CreateObjectFromURL`. The crate `windows` has this method only with the
-/// feature of the Windows shell, which makes the build much longer. This reads the function from the
-/// table of the object. (`MFCreateSourceReaderFromURL` is not an alternative: it leaks handles, measured.)
+/// feature of the Windows shell, which makes the build much longer. This reads the function from
+/// the table of the object. (`MFCreateSourceReaderFromURL` is not an alternative: with it, each
+/// open and close kept about 14 handles.)
 fn source_of_file(path: &HSTRING) -> Result<IMFMediaSource> {
     type Create = unsafe extern "system" fn(
         *mut c_void,

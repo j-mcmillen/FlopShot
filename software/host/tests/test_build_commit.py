@@ -193,7 +193,8 @@ def test_a_wheel_without_the_libraries_is_for_each_system(project: Path, tmp_pat
     """The build of each crate fails here, also without cargo. A fault does not hide the other."""
     _add_crate(project)
     for crate in (project / "native", project / "native" / "capture"):
-        (crate / "src" / "lib.rs").write_text("this is not Rust\n", encoding="utf-8")
+        # Not ``lib.rs``: cargo would first compile the dependencies.
+        (crate / "Cargo.toml").write_text("this is not TOML\n", encoding="utf-8")
     assert _wheel(project, tmp_path / "auto", "auto") == ("py3-none-any", [])
     assert UV is not None
     done = _run(project, UV, "build", "--wheel", FLOPSHOT_BUILD_NATIVE="require")
