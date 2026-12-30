@@ -15,12 +15,24 @@ Rules for the worker processes (as ``flopshot.synth.parallel``):
   task than its workers into a queue that it cannot cancel, thus a session that waits in the
   pool could start after an error.
 - A worker ignores Ctrl+C: the main process gets it and stops the workers. The main process
-  reads it only between two steps of the loop (``_CtrlC``): a ``KeyboardInterrupt`` in the code
+  reads it only between two steps of the loop (``HoldCtrlC``): a ``KeyboardInterrupt`` in the code
   of ``concurrent.futures`` can leave a lock closed, and the process then never ends.
+- A worker has one thread for BLAS, one for OpenCV and one for the detector, and a low priority
+  (``flopshot.workerprocess``, issue #582): the workers are the threads. The session function
+  gives ``worker_detector()`` to the analysis.
 
-With one process, the session function runs in the main process. Ctrl+C stops it at once. Only
-the record of a finished session (the index, then the tables) holds Ctrl+C back until its end.
-Thus a session that is in the index is also in the tables, for each number of processes.
+With one process, the session function runs in the main process, with one BLAS thread too, but with
+the usual priority and the usual threads of OpenCV and of the detector:
+
+- The limit of BLAS gives the same results for each number of processes, and as in the live
+  analysis: a matrix product of more than one thread can have other last bits, and a few results
+  then have other last digits. The threads of OpenCV and of the detector change no result.
+- The time of an analysis stays the time of one analysis with the full computer. The time of an
+  analysis in a worker is a time under load.
+
+Ctrl+C stops the session function in the main process at once. Only the record of a finished
+session (the index, then the tables) holds Ctrl+C back until its end. Thus a session that is in
+the index is also in the tables, for each number of processes.
 
 The stop. After an error, or after Ctrl+C:
 
@@ -37,17 +49,16 @@ uses the sessions of the index again.
 from __future__ import annotations
 
 import multiprocessing
-import signal
 import sys
-import threading
 from collections.abc import Callable, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ProcessPoolExecutor, wait
 from pathlib import Path
-from types import FrameType
 from typing import Any
 
 from flopshot.benchmark.runner import BenchmarkError
+from flopshot.blasthreads import one_blas_thread
 from flopshot.storage.fileio import rename_with_retry, write_text_durable
+from flopshot.workerprocess import HoldCtrlC, SequentialDetector, prepare_worker
 
 #: The exit status after Ctrl+C (as ``flopshot-analyse``).
 EXIT_INTERRUPTED = 130
@@ -74,39 +85,20 @@ def write_text_atomic(path: Path, text: str) -> None:
         raise
 
 
+#: The detector of a worker process, else None (``worker_detector``).
+_DETECTOR: SequentialDetector | None = None
+
+
 def _init_worker() -> None:
-    # The main process gets Ctrl+C and stops the workers.
-    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    global _DETECTOR
+    prepare_worker()
+    _DETECTOR = SequentialDetector()
 
 
-class _CtrlC:
-    """In the ``with`` block, Ctrl+C sets ``pressed`` and raises nothing. ``check`` raises
-    ``KeyboardInterrupt`` after Ctrl+C. Only the main thread can change the handler of a signal;
-    another handler than that of Python does not change."""
-
-    def __init__(self) -> None:
-        self.pressed = False
-        self._active = False
-
-    def _press(self, _signum: int, _frame: FrameType | None) -> None:
-        self.pressed = True
-
-    def check(self) -> None:
-        if self.pressed:
-            raise KeyboardInterrupt
-
-    def __enter__(self) -> _CtrlC:
-        self._active = (
-            threading.current_thread() is threading.main_thread()
-            and signal.getsignal(signal.SIGINT) is signal.default_int_handler
-        )
-        if self._active:
-            signal.signal(signal.SIGINT, self._press)
-        return self
-
-    def __exit__(self, *_exc: object) -> None:
-        if self._active:
-            signal.signal(signal.SIGINT, signal.default_int_handler)
+def worker_detector() -> SequentialDetector | None:
+    """The detector for the analysis of a session function: in a worker process the detector that
+    examines the frames one after the other; in the main process None (the usual detector)."""
+    return _DETECTOR
 
 
 def _stop_workers(pool: ProcessPoolExecutor) -> None:
@@ -163,7 +155,7 @@ def _run_pool(
     calls: Sequence[tuple[Any, ...]],
     jobs: int,
     recorder: _Recorder,
-    ctrl_c: _CtrlC,
+    ctrl_c: HoldCtrlC,
 ) -> None:
     pool = ProcessPoolExecutor(
         max_workers=max(1, min(jobs, len(calls))),
@@ -228,16 +220,17 @@ def run_sessions(
     try:
         if jobs == 1:
             try:
-                for call in calls:
-                    r = session(*call)
-                    with _CtrlC() as ctrl_c:
-                        recorder.record(r)
-                    ctrl_c.check()
+                with one_blas_thread():
+                    for call in calls:
+                        r = session(*call)
+                        with HoldCtrlC() as ctrl_c:
+                            recorder.record(r)
+                        ctrl_c.check()
             except BaseException:
                 recorder.after_stop(prog, [])
                 raise
         else:
-            with _CtrlC() as ctrl_c:
+            with HoldCtrlC() as ctrl_c:
                 _run_pool(prog, session, calls, jobs, recorder, ctrl_c)
     except (BenchmarkError, OSError, ValueError) as exc:
         print(f"{prog}: {exc}", file=sys.stderr)
@@ -251,4 +244,4 @@ def run_sessions(
     return 0
 
 
-__all__ = ["EXIT_INTERRUPTED", "run_sessions", "write_text_atomic"]
+__all__ = ["EXIT_INTERRUPTED", "run_sessions", "worker_detector", "write_text_atomic"]

@@ -1,7 +1,13 @@
-"""Shared fixtures: the simulated controller on a free TCP port, and link clients for it."""
+"""Shared fixtures: the simulated controller on a free TCP port, and link clients for it.
+
+This file also limits the threads of each process of the test run (``blas_rig.py``)."""
 
 from __future__ import annotations
 
+# isort: split
+import blas_rig  # noqa: F401  (first: the limit of the BLAS threads, before NumPy loads)
+
+# isort: split
 import gc
 import os
 from collections.abc import Callable, Iterator

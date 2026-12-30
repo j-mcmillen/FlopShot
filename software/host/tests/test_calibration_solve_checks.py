@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 import cv2
 import numpy as np
 import pytest
-from threadpoolctl import threadpool_info
+from blas_rig import blas_threads, more_blas_threads
 
 from flopshot.calibration import solve
 from flopshot.calibration.board import DEFAULT_BOARD
@@ -341,10 +341,6 @@ def test_the_shape_step_agrees_with_the_full_inverse(rig, monkeypatch) -> None:
 
 def test_the_calibration_uses_one_blas_thread(rig, monkeypatch) -> None:
     """Each caller of ``calibrate`` gets the limit, and the limit ends with it (issue #374)."""
-
-    def blas_threads() -> list[int]:
-        return [p["num_threads"] for p in threadpool_info() if p["user_api"] == "blas"]
-
     seen: list[list[int]] = []
     real = solve._shape_step
 
@@ -353,8 +349,8 @@ def test_the_calibration_uses_one_blas_thread(rig, monkeypatch) -> None:
         return real(*args)
 
     monkeypatch.setattr(solve, "_shape_step", spy)
-    before = blas_threads()
-    calibrate(truth_pictures(rig, board_poses(8)), DEFAULT_BOARD, jackknife=False)
+    with more_blas_threads() as before:
+        calibrate(truth_pictures(rig, board_poses(8)), DEFAULT_BOARD, jackknife=False)
+        assert blas_threads() == before
     assert seen
     assert all(n == 1 for threads in seen for n in threads)
-    assert blas_threads() == before
