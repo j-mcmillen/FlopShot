@@ -25,7 +25,7 @@ pub type Lane = [f64; LANES];
 pub const ZERO: Lane = [0.0; LANES];
 
 /// The number of the values of `Settings`.
-pub const SETTINGS: usize = 12 + SERIES;
+pub const SETTINGS: usize = 13 + SERIES;
 
 /// The lens and the constants of the method, in the sequence of `_settings` of the reference.
 #[derive(Clone, Copy)]
@@ -41,6 +41,7 @@ pub struct Settings<'a> {
     cost_rtol: f64,
     step_px: f64,
     radius_min: f64,
+    parameter_max: f64,
     cosine_min: f64,
     series: [f64; SERIES],
     power: &'a [f64; POWER_PARTS],
@@ -60,7 +61,7 @@ impl<'a> Settings<'a> {
         moves: bool,
     ) -> Option<Self> {
         let mut series = [0.0; SERIES];
-        series.copy_from_slice(&v[12..]);
+        series.copy_from_slice(&v[13..]);
         let (power, inverse) = table.split_at(POWER_PARTS);
         Some(Self {
             fx: v[0],
@@ -74,7 +75,8 @@ impl<'a> Settings<'a> {
             cost_rtol: v[8],
             step_px: v[9],
             radius_min: v[10],
-            cosine_min: v[11],
+            parameter_max: v[11],
+            cosine_min: v[12],
             series,
             power: power.try_into().ok()?,
             inverse: inverse.try_into().ok()?,
@@ -513,7 +515,7 @@ pub fn minimise(
                 }
             }
             if q.iter()
-                .all(|q| q.iter().all(|v| v.is_finite()) && q[2] > s.radius_min)
+                .all(|q| q.iter().all(|v| v.abs() < s.parameter_max) && q[2] > s.radius_min)
             {
                 for (ball, q) in balls.iter_mut().zip(&mut q) {
                     let tilt = (q[3] * q[3] + q[4] * q[4]).sqrt();

@@ -301,6 +301,8 @@ def fit_balls(
         level = _percentile(prob.grey[inner], 60.0)
         rows.append([*shading.start_sphere(lens, x, y, r), 0.0, 0.0, max(level, 5.0) + BLACK_DN])
     first = np.array(rows)
+    if not np.all(np.abs(first) < dimfit.PARAMETER_MAX):
+        return None
     everything = np.ones(prob.grey.size, dtype=bool)
     best = _fit_from(prob, first, everything)
     if best is None or best[0].share >= CLEAN_SHARE:

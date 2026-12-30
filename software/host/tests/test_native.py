@@ -16,6 +16,7 @@ from __future__ import annotations
 import ast
 import builtins
 import dataclasses
+import functools
 import logging
 import math
 import os
@@ -32,12 +33,13 @@ from typing import Any
 import core_set
 import numpy as np
 import pytest
+import test_analysis_detect_dimball as dim
 import test_analysis_detect_synth as synth
 
 from flopshot import native, native_sources, native_store
 from flopshot.analysis import geometry
 from flopshot.analysis.calibration import CameraModel
-from flopshot.analysis.detect import classic, shading
+from flopshot.analysis.detect import classic, clublight, dimball, dimfit, shading
 
 NUMPY = native.Status(None, "NumPy (the reference of the test)")
 LENS = CameraModel(
@@ -371,6 +373,221 @@ def test_two_threads_use_the_kernels_at_the_same_time(library: native.Status) ->
         assert all(_same(x, y) for x, y in zip(a, b, strict=True))
 
 
+# ------------------------------------------------------------------------------ step 14
+
+
+def _codes(library: native.Status, name: str, calculate: Callable[[], Any]) -> tuple[Any, Any]:
+    """The results of the library: the best code, and the code for each processor. The calculation
+    uses the kernel ``name`` and not NumPy."""
+    kernel, out = getattr(native, name), []
+    for code in (native.BEST_CODE, native.BASELINE_CODE):
+        used: list[bool] = []
+
+        def call(*args: Any, code: int = code, used: list[bool] = used) -> Any:
+            done = kernel(*args, code=code)
+            used.append(done is not None)
+            return done
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(native, name, call)
+            out.append(_with(library, calculate))
+        assert used and all(used)
+    return out[0], out[1]
+
+
+def _fit_both(
+    library: native.Status, px: dimfit.FitPixels, p: Any, use: np.ndarray, move: bool = True
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    def fit() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        return dimfit.minimise(px, start, use, move=move)
+
+    start = np.array(p, dtype=np.float64).reshape(-1, dimfit.PARAMETERS)
+    before = start.copy()
+    want = _with(NUMPY, fit)
+    for got in _codes(library, "dim_minimise", fit):
+        assert all(_same(a, b) for a, b in zip(want, got, strict=True))
+    assert _same(start, before)
+    return want
+
+
+def _fit_pixels(n: int, balls: list[list[float]], seed: int = 1) -> dimfit.FitPixels:
+    """``n`` pixels around the ball images, with their light and with noise."""
+    rng = np.random.default_rng(seed)
+    x, y = rng.uniform(560.0, 760.0, n), rng.uniform(330.0, 470.0, n)
+    lens = shading.Lens.of(LENS, (800, 1280))
+    background = rng.uniform(0.0, 9.0, n)
+    m = lens.model
+    px = dimfit.FitPixels(
+        *lens.rays(x, y),
+        np.zeros(n),
+        background,
+        background / 3.0,
+        (m.fx_px, m.fy_px, m.cx_px, m.cy_px),
+    )
+    light = background + sum(dimfit.sphere_part(px, p).part for p in balls)
+    grey = np.clip(np.rint(light - dimfit.BLACK_DN + rng.normal(0.0, 1.0, n)), 0.0, 255.0)
+    return dataclasses.replace(px, grey=grey)
+
+
+BALLS = [
+    [640.0, 400.0, 46.0, 0.2, -0.1, 34.0],
+    [712.0, 392.0, 45.0, 0.2, -0.1, 28.0],
+    [600.0, 380.0, 47.0, 0.1, 0.3, 45.0],
+    [660.0, 440.0, 44.0, -0.3, 0.1, 25.0],
+]
+
+
+@pytest.mark.parametrize("n", [0, 1, 63, 64, 65, 130, 2000])
+@pytest.mark.parametrize("count", [1, 2, 4])
+def test_the_fit_of_the_dim_balls_has_the_bits_of_numpy(
+    library: native.Status, n: int, count: int
+) -> None:
+    px = _fit_pixels(n, BALLS[:count])
+    start = np.array(BALLS[:count])
+    start[:, 0:3] += [[4.0, -3.0, 2.0]]
+    start[:, 3:5] = 0.0
+    everything = np.ones(n, dtype=bool)
+    p, res, _ = _fit_both(library, px, start, everything)
+    if n == 2000:  # it is a good test: the fit finds the balls
+        assert np.max(np.abs(p[:, :3] - np.array(BALLS[:count])[:, :3])) < 1.0
+        assert np.median(np.abs(res)) < 1.2
+    part = np.random.default_rng(2).random(n) < 0.7
+    _fit_both(library, px, start, part)
+    _fit_both(library, px, start, ~everything)
+    q, _, _ = _fit_both(library, px, start, everything, move=False)
+    assert np.array_equal(q[:, :3], start[:, :3])
+
+
+def test_the_fit_from_bad_starts_has_the_bits_of_numpy(library: native.Status) -> None:
+    """Starts far from the image, too small, too large, without light, and values that are not
+    numbers; and pixels that are not possible."""
+    px, use = _fit_pixels(700, BALLS[:1]), np.ones(700, dtype=bool)
+    good = BALLS[0]
+    for k in range(dimfit.PARAMETERS):
+        for value in (0.0, -40.0, 1e4, 9e8, -9e8):
+            _fit_both(library, px, [*good[:k], value, *good[k + 1 :]], use)
+            _fit_both(library, px, [good, [*good[:k], value, *good[k + 1 :]]], use)
+        for value in (1e9, 1e200, math.nan, math.inf, -math.inf):
+            for status in (NUMPY, library):
+                start = np.array([[*good[:k], value, *good[k + 1 :]]])
+                with pytest.raises(ValueError, match="finite"):
+                    _with(status, functools.partial(dimfit.minimise, px, start, use))
+    _fit_both(library, px, [good, good], use)  # the normal matrix is singular
+    for name in ("grey", "background", "hidden", "forward"):
+        for value in (math.nan, math.inf, 1e200):
+            values = getattr(px, name).copy()
+            values[[3, 400]] = value
+            _fit_both(library, dataclasses.replace(px, **{name: values}), good, use)
+
+
+def _circle_both(library: native.Status, edges: clublight.EdgePixels, start: Any) -> Any:
+    def circle() -> Any:
+        return dimfit.edge_circle(edges, *start)
+
+    want = _with(NUMPY, circle)
+    for got in _codes(library, "dim_circle", circle):
+        assert (got is None) == (want is None)
+        assert got is None or _same(np.array(got), np.array(want))
+    return want
+
+
+def test_the_circle_of_the_edge_has_the_bits_of_numpy(library: native.Status) -> None:
+    rng = np.random.default_rng(8)
+    circles = 0
+    for n in (0, 5, 15, 16, 17, 64, 65, 127, 128, 400, 1001):
+        for arc in (0.3, 2.0, 6.3):
+            for noise in (0.0, 0.3, 1.5):
+                turn = rng.uniform(0.0, arc, n)
+                dx, dy = -np.cos(turn), -np.sin(turn)
+                far = 25.0 + rng.normal(0.0, noise, n)
+                far[::9] += 3.0  # points that the fit removes
+                edges = clublight.EdgePixels(200.0 - far * dx, 150.0 - far * dy, dx, dy)
+                got = _circle_both(library, edges, (201.0, 149.0, 24.0))
+                circles += got is not None
+                if got is not None and arc > 6.0 and noise < 1.0 and n > 100:
+                    assert got[:3] == pytest.approx((200.0, 150.0, 25.0), abs=0.5)
+                    assert got[3] > 0.7
+    assert circles > 30
+
+
+def test_the_circle_of_bad_points_has_the_bits_of_numpy(library: native.Status) -> None:
+    """Points on a line, at one place and that are not numbers, and starts that are not possible."""
+    k = np.arange(40.0)
+    down = np.full(40, -1.0)
+    line = clublight.EdgePixels(180.0 + k, np.full(40, 175.0), 0.0 * k, down)
+    one = clublight.EdgePixels(np.full(40, 200.0), np.full(40, 175.0), 0.0 * k, down)
+    turn = k * 0.15
+    dx, dy = -np.cos(turn), -np.sin(turn)
+    ring = clublight.EdgePixels(200.0 - 25.0 * dx, 150.0 - 25.0 * dy, dx, dy)
+    for start in ((200.0, 150.0, 25.0), (200.0, 150.0, 25.0 + 1e-9)):
+        for edges in (line, one, ring):
+            _circle_both(library, edges, start)
+    for value in (math.nan, math.inf, 1e200, 0.0, -25.0):
+        for i in range(3):
+            start = [200.0, 150.0, 25.0]
+            start[i] = value
+            _circle_both(library, ring, start)
+        for name in ("x", "y", "dx", "dy"):
+            values = getattr(ring, name).copy()
+            values[[0, 7]] = value
+            _circle_both(library, dataclasses.replace(ring, **{name: values}), (200, 150, 25))
+
+
+@pytest.mark.parametrize("name", dim.fixed_pictures())
+def test_the_dim_balls_are_the_same(library: native.Status, name: str) -> None:
+    image, lens, known = dim.fixed_pictures()[name]
+
+    def find() -> str:
+        return repr(dimball.find_dim_balls(image, dim.R_MIN, dim.R_MAX, 4, lens, known))
+
+    assert _with(library, find) == _with(NUMPY, find)
+
+
+def test_the_kernels_of_step_14_examine_their_arrays(library: native.Status) -> None:
+    px, use = _fit_pixels(200, BALLS[:1]), np.ones(200, dtype=bool)
+    arrays = (px.right, px.down, px.forward, px.grey, px.background, px.hidden)
+    p = np.array(BALLS[:1])
+
+    def fit(arrays: Any = arrays, use: Any = use, table: Any = dimfit._POWER_TABLE) -> Any:
+        settings = dimfit._settings(px.lens)
+        return _with(
+            library, lambda: native.dim_minimise(settings, table, 3, 3, True, arrays, use, p)
+        )
+
+    assert fit() is not None
+    twice = np.repeat(px.grey, 2)[::2]
+    assert fit((*arrays[:3], twice, *arrays[4:])) is None
+    assert fit((*arrays[:3], px.grey.astype(np.float32), *arrays[4:])) is None
+    assert fit((*arrays[:3], px.grey[:-1], *arrays[4:])) is None
+    assert fit(use=use.astype(np.uint8)) is None
+    with pytest.raises(native.NativeError):
+        fit(table=dimfit._POWER_TABLE[:, :-1].copy())
+    want = _with(NUMPY, lambda: dimfit.minimise(px, p, use))
+    got = _with(library, lambda: dimfit.minimise(dataclasses.replace(px, grey=twice), p, use))
+    assert all(_same(a, b) for a, b in zip(want, got, strict=True))
+    x = np.zeros(20)
+    settings = dimfit._circle_settings()
+    call = _with(library, lambda: native.dim_circle(settings, 20, (x, x, x, x[:-1]), (1, 1, 1)))
+    assert call is None
+
+
+def test_two_threads_fit_at_the_same_time(library: native.Status) -> None:
+    pixels = [_fit_pixels(1500, BALLS[: 1 + k % 3], seed=k) for k in range(8)]
+    use = np.ones(1500, dtype=bool)
+
+    def fit(k: int) -> list[Any]:
+        return [dimfit.minimise(pixels[k], np.array(BALLS[: 1 + k % 3]), use) for _ in range(5)]
+
+    want = _with(NUMPY, lambda: [fit(k)[0] for k in range(8)])
+
+    def together() -> list[Any]:
+        with ThreadPoolExecutor(4) as pool:
+            return list(pool.map(fit, range(8)))
+
+    for one, runs in zip(want, _with(library, together), strict=True):
+        assert all(_same(a, b) for got in runs for a, b in zip(one, got, strict=True))
+
+
 # ------------------------------------------------------------------------------ the detector
 
 
@@ -396,6 +613,8 @@ def test_the_detector_has_the_same_result(library: native.Status, name: str) -> 
         (None, None),
         ("undistort", "undistort does not give the bits of NumPy"),
         ("shade_pixels", "shade_pixels does not give the bits of NumPy .array 6"),
+        ("dim_minimise", "dim_minimise does not give the bits of NumPy .array 0"),
+        ("dim_circle", "dim_circle does not give the bits of NumPy .array 0"),
     ],
 )
 def test_the_check_of_the_wheel_compares_the_kernels(
@@ -417,6 +636,12 @@ def undistort(*args):
 def shade_pixels(*args):
     done = kernel(*args)
     return done and (done[0], lambda: np.vstack([(d := done[1]())[:5], last_bit(d[5])]))
+def dim_minimise(*args):
+    done = kernel(*args)
+    return done and (last_bit(done[0]), *done[1:])
+def dim_circle(*args):
+    done = kernel(*args)
+    return done and tuple(last_bit(np.array(done)))
 native.{fault} = {fault}
 """
     command = [sys.executable, "-c", (code if fault else "") + smoke["COMPARE_KERNELS"]]
@@ -627,6 +852,10 @@ NOT_OF_THE_REFERENCE = {
     "_by_kernel",
     "FitPixels",  # the arguments of the fit
     "SpherePart",  # only a set of arrays
+    "_circle_by_kernel",
+    "_Circle",  # a type
+    "clublight",  # its constants are arguments of the library
+    "circlefit",  # its constants are arguments of the library
 }
 
 

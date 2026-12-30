@@ -48,8 +48,9 @@ STEP_PX = 0.3
 #: The parameters of one ball image: the centre and the radius (px, pinhole), the light across the
 #: axis (2), and the light at the point with the most light.
 PARAMETERS = 6
-#: A result with this radius (px) or less is not a trial.
+#: A result with this radius (px) or less, or with a parameter of this size or more, is no trial.
 RADIUS_MIN_PX = 5.0
+PARAMETER_MAX = 1e9
 
 #: The lanes of ``_lane_sum``.
 LANES = 64
@@ -110,21 +111,31 @@ def power_of(cosine: np.ndarray) -> np.ndarray:
     return series
 
 
-def _lane_sum(values: np.ndarray) -> np.ndarray:
-    """The sum along the last axis in a fixed sequence: the value ``k`` goes to the lane ``k %
-    LANES``, and each lane adds its values one after the other. Then the second half of the lanes is
-    added to the first half until one lane stays. (``numpy.add.reduce`` adds one after the other
-    along an axis that is not the last one.)"""
+def _lanes(values: np.ndarray) -> np.ndarray:
+    """The first part of ``_lane_sum``: the sum of each lane."""
     n = values.shape[-1]
     full = n - n % LANES
     rows = values[..., :full].reshape(*values.shape[:-1], full // LANES, LANES)
     lanes = np.add.reduce(rows, axis=-2, initial=0.0)
     lanes[..., : n - full] += values[..., full:]
+    return lanes
+
+
+def _total(lanes: np.ndarray) -> np.ndarray:
+    """The second part of ``_lane_sum``: the sum of the lanes."""
     half = LANES // 2
     while half > 0:
         lanes = lanes[..., :half] + lanes[..., half:]
         half //= 2
     return lanes[..., 0]
+
+
+def _lane_sum(values: np.ndarray) -> np.ndarray:
+    """The sum along the last axis in a fixed sequence: the value ``k`` goes to the lane ``k %
+    LANES``, and each lane adds its values one after the other. Then the second half of the lanes is
+    added to the first half until one lane stays. (``numpy.add.reduce`` adds one after the other
+    along an axis that is not the last one.)"""
+    return _total(_lanes(values))
 
 
 def _solve(matrix: list[list[float]], right: list[float]) -> list[float] | None:
@@ -218,7 +229,10 @@ class SpherePart:
 
 
 def _dot(px: FitPixels, v: Sequence[float]) -> np.ndarray:
-    return px.right * v[0] + px.down * v[1] + px.forward * v[2]
+    out = px.right * v[0]
+    out += px.down * v[1]
+    out += px.forward * v[2]
+    return out
 
 
 def sphere_part(px: FitPixels, p: Sequence[float]) -> SpherePart:
@@ -229,11 +243,20 @@ def sphere_part(px: FitPixels, p: Sequence[float]) -> SpherePart:
 def _part(px: FitPixels, b: _Ball) -> SpherePart:
     along = _dot(px, b.axis)
     sin_sq = np.maximum(1.0 - along * along, 0.0)
-    cover = np.minimum(np.maximum((b.sin_r - np.sqrt(sin_sq)) * px.lens[0] + 0.5, 0.0), 1.0)
+    cover = b.sin_r - np.sqrt(sin_sq)
+    cover *= px.lens[0]
+    cover += 0.5
+    np.minimum(np.maximum(cover, 0.0, out=cover), 1.0, out=cover)
     # The point of the sphere on each ray. Its normal is (distance x ray - axis) / sin_r.
-    distance = along - np.sqrt(np.maximum(b.sin_r * b.sin_r - sin_sq, 0.0))
-    cosine = np.maximum((distance * _dot(px, b.light) + b.toward) * b.inverse, COSINE_MIN)
-    shade = cover * power_of(cosine)
+    distance = np.maximum(b.sin_r * b.sin_r - sin_sq, 0.0)
+    distance = along - np.sqrt(distance, out=distance)
+    cosine = _dot(px, b.light)
+    cosine *= distance
+    cosine += b.toward
+    cosine *= b.inverse
+    np.maximum(cosine, COSINE_MIN, out=cosine)
+    shade = power_of(cosine)
+    shade *= cover
     return SpherePart(cover, b.level * shade - cover * px.hidden, along, distance, cosine, shade)
 
 
@@ -274,8 +297,11 @@ def minimise(
     px: FitPixels, p: np.ndarray, use: np.ndarray, *, move: bool = True
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """One robust run (Levenberg-Marquardt) with the pixels ``use`` for the ball images ``p`` (one
-    row of ``PARAMETERS`` for each): the parameters, the residuals of all the pixels and the normal
-    matrix of the last iteration. ``move`` false: the circles stay, only the light changes."""
+    or more, one row of ``PARAMETERS`` for each): the parameters, the residuals of all the pixels and the normal
+    matrix of the last iteration. ``move`` false: the circles stay, only the light changes.
+    ``ValueError``: a parameter is not a number, or it is ``PARAMETER_MAX`` or more."""
+    if not np.all(np.abs(p) < PARAMETER_MAX):
+        raise ValueError("the parameters of a ball image must be finite")
     done = _by_kernel(px, p, use, move)
     if done is not None:
         return done
@@ -296,11 +322,14 @@ def minimise(
             np.minimum(HUBER_DN / np.maximum(np.abs(res), 1e-9), 1.0),
             0.0,
         )
+        sums = _total(np.concatenate([_lanes(table[i] * weight * table[i:]) for i in range(size)]))
         gradient = [0.0] * size
+        start = 0
         for i in range(size):
-            sums = _lane_sum(table[i] * weight * table[i:])
-            normal[i, i:] = normal[i:, i] = sums[:-1]
-            gradient[i] = float(sums[-1])
+            stop = start + size - i
+            normal[i, i:] = normal[i:, i] = sums[start:stop]
+            gradient[i] = float(sums[stop])
+            start = stop + 1
         matrix = normal.tolist()
         scale = [matrix[i][i] + 1e-6 for i in range(size)]
         better = None
@@ -321,7 +350,7 @@ def minimise(
                 [v - step[i * PARAMETERS + k] for k, v in enumerate(row)]
                 for i, row in enumerate(balls)
             ]
-            if all(math.isfinite(v) for row in q for v in row) and all(
+            if all(abs(v) < PARAMETER_MAX for row in q for v in row) and all(
                 row[2] > RADIUS_MIN_PX for row in q
             ):
                 for row in q:
@@ -340,9 +369,9 @@ def minimise(
             break
         balls, parts, res, c = better
         lam = max(0.1 * lam, 1e-7)
-        stop = now - c < COST_RTOL * now
+        small = now - c < COST_RTOL * now
         now = c
-        if stop:
+        if small:
             break
     return np.array(balls), res, normal
 
@@ -494,6 +523,7 @@ def _settings(lens: tuple[float, float, float, float]) -> np.ndarray:
             COST_RTOL,
             STEP_PX,
             RADIUS_MIN_PX,
+            PARAMETER_MAX,
             COSINE_MIN,
             *_POWER_SERIES,
         ]
