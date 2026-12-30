@@ -1046,7 +1046,7 @@ The simulated controller (issue #25) can send a `link.log` file again. Thus a se
 
 ### 6.4 orphans
 
-Camera frames that the app could not match to a shot, for example the frames of a shot whose records were lost. The watch frames of the tee watcher are not here, also when their `watch` start record was lost. Exception: after a link loss with a possibly open ball gate, a maximum of 20 frames of each camera can be watch frames (capture app design, section 7.3). The name is `<utc>_<camera>.png` (or `.jpg`), with the characters `:` and `.` of the time changed to `-`. The capital letters `T` and `Z` of the time stay. Example: `2026-12-20T19-30-05-123456Z_a.png`.
+Camera frames that the app could not match to a shot, for example the frames of a shot whose records were lost. The watch frames of the tee watcher are usually not here. Exception: when their `watch` start record was lost, some of them are here, because the app cannot tell the first ones from the frame of a shot. These are the first 2 frames of each camera (more if a record came late or if the firmware skipped frames), or the first 20 of each camera for each link loss if no record came in the 5 s after them. The app drops the later watch frames ([capture app design](capture-app-design.md), section 7.3, item 8). The name is `<utc>_<camera>.png` (or `.jpg`), with the characters `:` and `.` of the time changed to `-`. The capital letters `T` and `Z` of the time stay. Example: `2026-12-20T19-30-05-123456Z_a.png`.
 
 If a file with that name exists (two frames of one camera with the same time), the app adds `_2`, `_3` and so on: `2026-12-20T19-30-05-123456Z_a_2.png`. It does not overwrite a file.
 

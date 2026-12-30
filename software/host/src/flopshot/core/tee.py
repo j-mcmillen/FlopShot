@@ -467,7 +467,7 @@ class TeeManager:
         self.runs: deque[WatchRun] = deque(maxlen=KEEP_RUNS)
         self._run_ids: dict[int, WatchRun] = {}
         #: The watch frames without a run (the start record was lost, issue #585).
-        self._lost = LostStarts()
+        self._lost = LostStarts(self._lost_delay_ns)
         self._next_run_id = 0
         self._last_shot: Shot | None = None
 
@@ -1136,7 +1136,7 @@ class TeeManager:
         self.watch = bool(rec.watch)
         if not self.watch:
             self._close_runs(t_ns, hold=rec.gate == "open")
-        elif self.gate != "open" and self._open_run() is None:
+        elif self._lost_start():
             self._lost.watch_runs(t_ns)
         if self.gate != "open":
             self._absent_sent = False
@@ -1326,7 +1326,7 @@ class TeeManager:
                 if rec.frames > run.fw_frames:
                     self._check_no_frames(run, t_ns)
                 run.fw_frames = rec.frames
-            elif run is None and self.gate != "open":  # open: a tick of before the opening
+            elif self._lost_start():
                 hz = self._setting_ms(None, "watch_hz", WATCH_HZ) or WATCH_HZ
                 self._lost.watch_runs(t_ns, rec.frames or 0, S_NS // hz)
         elif rec.ev == "stop":
@@ -1736,6 +1736,18 @@ class TeeManager:
                 return True
         return False
 
+    def _lost_start(self) -> bool:
+        """A record tells that watch frames run: True if their start record is lost or late. Not
+        while the gate is open or an opening is on its way: the record is of before it."""
+        opening = self.gate == "open" or self.core.arm.gate_open_out
+        return not opening and self._open_run() is None
+
+    def _lost_delay_ns(self, camera: CameraId) -> int:
+        """The first watch frame of a run without a start record comes this much, or more, after
+        its camera trigger: the known camera delay minus a quarter period (0: not known)."""
+        d = self._known_delay(camera)
+        return 0 if d is None else max(0, round(d) - S_NS // WATCH_HZ // 4)
+
     def _lost_tail_ns(self) -> int:
         """The last watch frames of a run without a start record come this much after its end: the
         camera delay (the largest one, if it is not known) and a quarter period."""
@@ -1750,10 +1762,10 @@ class TeeManager:
         return self.is_watch_frame(frame) or self._lost.drop(frame)
 
     def _tell_lost(self, now_ns: int | None) -> None:
-        """One message for each time with a lost start record, when its last frames are gone."""
-        n = self._lost.report(now_ns)
-        if n:
-            self.core.warn("tee", LOST_TEXT.format(n=n))
+        """One message for the times with a lost start record, when their last frames are gone."""
+        spans = self._lost.report(now_ns)
+        if spans:
+            self.core.warn("tee", LOST_TEXT.format(n=sum(s.count for s in spans)))
 
     def collect(self) -> None:
         """Trigger mode: take the watch frames from the camera rings and feed them (one feed
@@ -2260,6 +2272,7 @@ class TeeManager:
             if retry_ok and arm.ball_present():
                 self._present_shots = self._shots
                 self._present_losses = self._link_losses
+                self._lost.ended(now, 0)  # from now on, a shot is possible (issue #585)
         elif self.gate == "open" and self.raw_stream and self.active:
             # Contract section 3, raw stream: 'ball absent' when the ball left the tee for
             # 0.5 s (review N1: not for "moving"; review X3: an old status is "stale").
