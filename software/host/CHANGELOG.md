@@ -32,6 +32,8 @@ Rules:
 - The calibration window takes the pictures for the camera calibration with the flashes of the strobe, and calculates. A large display tells when to hold the board still and when to move it. A continuous infrared lamp is not necessary. An optional step before it helps to set the focus of the lenses. This needs firmware 0.8.0 and the stream mode (#528).
 - `events.jsonl` has a line `trigger_blocked` when the controller blocked a trigger because the ball gate was closed, with the reason (for example no ball on the tee) (#559).
 - The main window has a tee panel. A drawing shows the tee zone, the ball and the direction to move it, beside the state of the tee watcher in large letters. The state of the tee is no longer in the top bar. When the closed ball gate blocks a trigger, the window tells "Hit heard, but no shot recorded" with the reason, the history has a row for it, and a button records a missed shot (as the key M). A problem of the tee watcher shows as NOT READY until the next arm (#588).
+- New command `flopshot-evaluate`: the analysis, or a function of your own, on many recorded shots in more than one process, with a low priority. It writes one JSON line for each shot and nothing into the sessions. It keeps the detections of the frames on the disk: a second evaluation with the same detector code does not calculate them again (`FLOPSHOT_DETECTIONS`) (#582).
+- A checkout without its own compiled kernels (for example a git worktree) uses the library that this user built from the same sources: `native/build_library.py` also puts a copy into a store in the cache folder of the user (`FLOPSHOT_NATIVE_STORE`, `--share`). The library also contains a hash of the NumPy code that it replaces, thus it does not hide a change of that code. In a checkout, build the library again one time after this change (#582).
 
 ### Changed
 
@@ -61,6 +63,7 @@ Rules:
 - In stream mode, the app asks the cameras for MJPG with 60 frames each second. The cameras then give a frame each 8 ms. Before, they gave 10 frames each second: a shot had 2 frames for each camera, and the app stopped the strobe with "Watch flash not seen" (#532).
 - The live analysis calculates the shots in two worker processes, not in the process of the app: the shot data comes earlier, uses less processor time, and the camera threads wait less for the calculation. The results do not change (on some computers, the last digits of a value in `analysis.json` can be different). The app uses approximately 0.2 GB more memory during a session (#571).
 - "Watch flash not seen" and "No watch frames" of the tee watcher are not a strobe fault. The app stops the strobe as before and shows an error message, but no fault window opens. Push R to arm again (#560).
+- `flopshot-benchmark-v4` and `flopshot-benchmark-v8` with more than one process use one thread for each process and a low priority: they need less processor time, and other programs come first. The results do not depend on `--jobs`; in a few shots the last digits are different from an earlier report (#582).
 
 ### Fixed
 
