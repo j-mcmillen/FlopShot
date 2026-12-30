@@ -104,8 +104,8 @@ VARIABLE = "FLOPSHOT_DETECTIONS"
 #: The format of a file. A change of the format or of the key changes each key.
 FORMAT = 1
 #: The largest size of all the files on the disk. ``prune`` removes files until ``KEEP_PART`` of it
-#: is used. A file has approximately 1 kB and uses one block: the limit is 50 000 frames.
-LIMIT_BYTES = 200 * 1024 * 1024
+#: is used. A file has approximately 1 kB and uses one block: the limit is 48 000 frames.
+LIMIT_BYTES = 200_000_000
 BLOCK_BYTES = 4096
 KEEP_PART = 0.8
 #: A process looks at the size at its first write and then after this number of writes, but not if
