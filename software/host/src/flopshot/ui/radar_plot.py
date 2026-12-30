@@ -18,6 +18,8 @@ import pyqtgraph as pg
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QWidget
 
+from flopshot.ui.last_shot import DIM_OPACITY, PREVIOUS_TEXT
+
 #: The detector block of the firmware (controller link 7.5): 5 ms.
 DET_BLOCK_US = 5000
 
@@ -146,15 +148,29 @@ def radar_series(record: Any) -> RadarSeries:
     return series
 
 
+class _Title(pg.LabelItem):
+    """A title that does not make the plots wider than the widget: only its end is cut."""
+
+    def updateMin(self) -> None:  # noqa: N802 (pyqtgraph name)
+        super().updateMin()
+        height = self.itemRect().height()
+        self._sizeHint[Qt.SizeHint.MinimumSize] = self._sizeHint[Qt.SizeHint.PreferredSize] = (
+            0,
+            height,
+        )
+        self.setMinimumWidth(0)
+
+
 class RadarPlot(pg.GraphicsLayoutWidget):
     """Q and I (top), the detector value (bottom), with the time markers."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setBackground("#101214")
-        # The main window fits a 1366 x 768 screen, with the shot data row (issue #91).
+        # The main window fits a 1366 x 768 screen, with the shot data panel (issue #576).
         self.setMinimumHeight(92)
-        self.title = self.addLabel("", row=0, col=0)
+        self.title = _Title("", justify="left")
+        self.addItem(self.title, row=0, col=0)
         self.signal_plot = self.addPlot(row=1, col=0)
         self.det_plot = self.addPlot(row=2, col=0)
         self.det_plot.setXLink(self.signal_plot)
@@ -175,22 +191,39 @@ class RadarPlot(pg.GraphicsLayoutWidget):
         )
         self._markers: list[Any] = []
         self.series: RadarSeries | None = None
+        #: The number of the record in the title ("#0042"), or "", and the text after it.
+        self._name = self._text = ""
+        self.dimmed = False
         self.clear_plot("No record yet")
 
-    def clear_plot(self, text: str = "") -> None:
+    def set_dimmed(self, dimmed: bool) -> None:
+        """The main window: a newer shot is in work, and the plot is not the plot of it."""
+        if dimmed != self.dimmed:
+            self.dimmed = dimmed
+            for item in (self.signal_plot, self.det_plot):
+                item.setOpacity(DIM_OPACITY if dimmed else 1.0)
+            self._show_title()
+
+    def _show_title(self) -> None:
+        mark = f" ({PREVIOUS_TEXT})" if self.dimmed and self._name else ""
+        self.title.setText(f"{self._name}{mark}  {self._text}".strip())
+
+    def clear_plot(self, text: str = "", name: str = "") -> None:
+        self._name, self._text = name, text
         self.series = None
         self.q_curve.setData([], [])
         self.i_curve.setData([], [])
         self.det_curve.setData([], [])
         self._clear_markers()
-        self.title.setText(text)
+        self._show_title()
 
     def _clear_markers(self) -> None:
         for plot, line in self._markers:
             plot.removeItem(line)
         self._markers = []
 
-    def show_record(self, record: Any) -> RadarSeries:
+    def show_record(self, record: Any, record_name: str = "") -> RadarSeries:
+        """``record_name``: the record number at the start of the title (the main window)."""
         series = radar_series(record)
         self.series = series
         self._clear_markers()
@@ -222,7 +255,8 @@ class RadarPlot(pg.GraphicsLayoutWidget):
             f'<span style="color:{MARKER_COLOURS.get(n, "#fff")}">| {n}</span>' for n in seen
         )
         self.det_plot.setLabel("bottom", f"ms from the {series.zero}")
-        self.title.setText(f"{keys}  {series.text}".strip())
+        self._name, self._text = record_name, f"{keys}  {series.text}".strip()
+        self._show_title()
         self.signal_plot.enableAutoRange()
         self.det_plot.enableAutoRange()
         return series

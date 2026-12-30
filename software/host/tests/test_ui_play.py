@@ -99,7 +99,7 @@ def test_the_app_records_the_played_session(source: Path, tmp_path: Path) -> Non
         assert sim.player.started == 0  # not armed: no shot
         sim.server.controller.test_ready()  # simulator only: no arm command
         _wait(proxy, lambda: window.shown_number == 2, 20.0)
-        assert window.verdict_bar.verdict_text == "PASS"
+        assert window.capture_checks.verdict_text == "PASS"
         assert window.image_pair.views["a"].has_image
         end_text = ui_app.PLAY_END_TEXT.format(n=2)
         _wait(proxy, lambda: any(end_text in e for e in window.messages.entries()))
@@ -179,7 +179,7 @@ def test_a_stop_from_the_app_during_a_played_shot(source: Path, tmp_path: Path) 
         _wait(proxy, lambda: ctl.seq == "idle")
         stops = [ln for ln in ctl.lines_received if ln.split()[-1] == "stop"]
         assert stops
-        assert window.verdict_bar.verdict_text == "PASS"
+        assert window.capture_checks.verdict_text == "PASS"
         ctl.test_ready()  # a new arm
         _wait(proxy, lambda: window.shown_number == 2, 20.0)
         assert [p.source.number for p in player.history] == [1, 2]

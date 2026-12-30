@@ -372,7 +372,7 @@ GONE_TEXTS = {
 
 
 def tee_text(tee: Mapping[str, Any] | None) -> str:
-    """The result of the ball-gone check for the verdict bar, or ``""`` without a result."""
+    """The result of the ball-gone check for the record header, or ``""`` without a result."""
     if tee is None:
         return ""
     gone = tee.get("gone")

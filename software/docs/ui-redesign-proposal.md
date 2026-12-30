@@ -572,7 +572,7 @@ The review of the build (pull request 563) added these rows and notes:
 
 - Row 7a. An old status never gives READY, but "Wait" is wrong: no watch frames come while the gate is open (issue #567 is the cause in the core).
 - NOT READY when the core does not know the state of the ball gate: "The app does not know the state of the ball gate. Wait."
-- NOT READY when a part of the controller did not start (`LinkStatus.failed`) and a hit gives no shot without it: `sequencer`, `strobe`, `adc` or `camera`, or `mic` and `radar` together. The text is the text of the core. This condition comes before the states 5, 7 and 8. It is a point for the owner: the first table had no row for it.
+- NOT READY when a part of the controller did not start (`LinkStatus.failed`) and a hit gives no shot or no good record without it: `sequencer`, `strobe`, `adc`, `camera` or `radar`. The `radar` alone is an owner decision of 29 December 2026: the microphone still starts a shot, but each such shot fails the required check `radar_data`. The text is the text of the core. This condition comes before the states 5, 7 and 8. It is a point for the owner: the first table had no row for it.
 
 Rules:
 

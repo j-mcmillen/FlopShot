@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from PySide6.QtCore import QSettings, Qt, QTimer
+from PySide6.QtCore import QPoint, QSettings, Qt, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialogButtonBox, QMessageBox
 from test_core_safety import is_arm_command
@@ -30,6 +30,7 @@ from flopshot.ui.bridge import AppProxy
 from flopshot.ui.main_window import MainWindow
 from flopshot.ui.preferences import Preferences
 from flopshot.ui.session_dialog import SessionDialog
+from flopshot.ui.shot_entry import MISSED_TEXT
 
 pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
@@ -67,6 +68,7 @@ class EndToEnd:
         self.sim = sim
         self.ctl = sim.server.controller
         self.tmp_path = tmp_path
+        self.live_analysis = False  # a test sets it before the session start
 
         def factory(params: Any, listeners: Any) -> CaptureApp:
             transport = TcpTransport("127.0.0.1", sim.server.port)
@@ -76,6 +78,7 @@ class EndToEnd:
                 sim.cameras,
                 listeners=listeners,
                 link_options={"reconnect_s": 0.2},
+                live_analysis=self.live_analysis,
             )
 
         self.proxy = AppProxy(factory, autostart_timer=False)
@@ -274,7 +277,7 @@ def test_arm_shots_extensions_and_esc(e2e: EndToEnd) -> None:
     e2e.shot(2)
     e2e.wait(lambda: e2e.arm_lines().count("ready auto 300") == 2, what="second ready auto")
     shots = [s for s in e2e.window.history.summaries if s.kind == "shot"]
-    assert len(shots) == 2 and e2e.window.verdict_bar.verdict_text == "PASS"
+    assert len(shots) == 2 and e2e.window.capture_checks.verdict_text == "PASS"
     assert e2e.window.image_pair.views["a"].has_image
 
     before = len(e2e.arm_lines())
@@ -471,11 +474,103 @@ def test_missed_shot_key_dumps_and_adds_a_missed_record(e2e: EndToEnd) -> None:
     e2e.wait(lambda: any(s.kind == "missed" for s in e2e.window.history.summaries), 30.0, "missed")
     assert progress, "no DumpProgress before the record"
     (missed,) = [s for s in e2e.window.history.summaries if s.kind == "missed"]
-    assert e2e.window.history.button_texts()[0].startswith(missed.strip_text())
-    assert e2e.window.verdict_bar.verdict_text == "MISSED"
-    assert e2e.window.verdict_bar.dump_number is None
+    assert e2e.window.history.row_texts()[0][0] == f"#{missed.number:04d}"
+    assert e2e.window.history.results()[0] == missed.verdict_text
+    assert e2e.window.capture_checks.verdict_text == "MISSED"
+    assert e2e.window.shot_header.dump_number is None
     e2e.wait(lambda: any(line.startswith("dump") for line in e2e.sent()), what="dump")
     assert e2e.arm_lines() == []
+
+
+def test_a_shot_during_a_missed_shot_transfer(e2e: EndToEnd) -> None:
+    """Issue #576: while the data of the missed shot 2 and of shot 3 come, key F changes the record
+    that the header names (controller-link.md 7.6, core/labelling.py)."""
+    e2e.start_from_the_dialog()
+    w, header = e2e.window, e2e.window.shot_header
+    e2e.arm_with_r()
+    e2e.shot(1)
+    e2e.wait(lambda: e2e.arm.state == "armed", what="the next arm")
+    faults = e2e.sim.server.faults
+    faults.rate_bytes_per_s = 20_000  # a slow link: the two transfers take some seconds
+    e2e.key(K.Key_M)
+    e2e.wait(lambda: header.dump_number == 2, what="the transfer of the missed shot")
+    assert header.title_label.text() == "Previous shot #0001" and w.shot_panel.dimmed
+    assert header.older_label.text() == "Missed shot #0002 comes: F, B, L and N change #0002."
+    e2e.wait(lambda: e2e.ctl.inject_shot("radar"), what="the simulator took the trigger")
+    e2e.wait(lambda: w.last_number == 3, 30.0, "the start of shot 3")
+    assert w.history.summary(3) is None
+    assert header.older_label.text() == "Shot #0003 comes: F, B, L and N change #0003."
+    e2e.key(K.Key_F)
+    faults.rate_bytes_per_s = 0.0
+    e2e.wait(lambda: len(w.history.summaries) == 3, 30.0, "the two records")
+    reports = {s.number: s.false_trigger for s in w.history.summaries}
+    assert reports == {1: False, 2: False, 3: True}
+    assert w.shown_number == 3 and header.title_label.text() == "Shot #0003"
+    assert not w.shot_panel.dimmed and not header.older_label.isVisible()
+    e2e.key(K.Key_Escape)
+    e2e.wait(lambda: not e2e.ctl.armed and e2e.arm.state == "idle", what="idle")
+
+
+def test_the_play_screen_with_the_real_core(e2e: EndToEnd) -> None:
+    """Issue #576: a shot without values, a shot with a failed check, a missed shot, an older
+    record, the reference panel at 1366 x 768, and an empty play screen for the next session. The
+    test cameras show no ball in flight. The shot with values: the played session of
+    ``test_ui_shot_panel.py``. The continued session: ``test_ui_continue.py``."""
+    e2e.live_analysis = True
+    e2e.start_from_the_dialog("first")
+    w = e2e.window
+    panel, header, table = w.shot_panel, w.shot_header, w.history
+
+    def result_of(number: int) -> Callable[[], bool]:
+        return lambda: number in w.shot_data and not w.shot_data[number].pending
+
+    e2e.arm_with_r()
+    e2e.shot(1)
+    e2e.wait(result_of(1), 30.0, "the result of shot 1")
+    assert header.title_label.text() == "Shot #0001"
+    assert "radar trigger" in header.info_label.text()
+    assert w.capture_checks.verdict_text == "PASS"
+    assert not panel.tiles_shown and panel.reason_box.headline == "Shot data: failed"
+    assert "No ball image in the frame" in panel.reason_box.reason
+    assert table.results()[0].startswith("NO RESULT: ")
+
+    e2e.wait(lambda: e2e.arm.state == "armed", what="the next arm")
+    e2e.sim.layers["b"].trigger_drop = 1.0
+    e2e.shot(2)
+    e2e.wait(result_of(2), 30.0, "the result of shot 2")
+    assert w.capture_checks.verdict_text == "FAIL"
+    assert ("FAIL", "frame_b", True) in w.checks_list.rows()
+    assert table.results()[0].startswith("FAIL: no frame B")
+    e2e.sim.layers["b"].trigger_drop = 0.0
+
+    e2e.key(K.Key_M)
+    e2e.wait(lambda: w.shown_number == 3, 30.0, "missed")
+    assert header.title_label.text() == "Missed shot #0003"
+    assert w.capture_checks.verdict_text == "MISSED" and table.results()[0] == "MISSED"
+    assert panel.reason_box.reason == MISSED_TEXT and not panel.dimmed
+
+    table.click(2)
+    assert header.title_label.text() == "Shot #0001"
+    assert "#0003" in header.older_label.text() and w.capture_checks.verdict_text == "PASS"
+    table.click(0)
+
+    e2e.key(K.Key_Escape)
+    e2e.wait(lambda: not e2e.ctl.armed and e2e.arm.state == "idle", what="idle")
+    lines = e2e.sent()
+    e2e.key(K.Key_D)
+    w.resize(1366, 768)
+    process_events()
+    assert (w.width(), w.height()) == (1366, 768) and w.reference_panel.isVisible()
+    for part in (w.top_bar, panel, table, w.image_pair, w.capture_checks, w.radar_plot):
+        corner = part.mapTo(w, QPoint(part.width(), part.height()))
+        assert part.isVisible() and w.rect().contains(corner - QPoint(1, 1)), part
+    assert not [line for line in e2e.sent()[len(lines) :] if is_arm_command(line)]
+
+    assert w.end_session()
+    e2e.wait(lambda: e2e.proxy.state == "none", 60.0, "the end of the session")
+    e2e.start_from_the_dialog("second")
+    assert table.row_texts() == [] and w.shot_data == {} and panel.number is None
+    assert header.title_label.text() == "No record yet" and w.capture_checks.verdict_text == "-"
 
 
 def test_end_the_session_from_the_menu_while_armed(e2e: EndToEnd) -> None:

@@ -675,7 +675,7 @@ def test_a_late_analysis_of_an_older_shot_is_not_the_result(rig: UiRig) -> None:
 def test_a_new_session_does_not_keep_the_shot_and_the_result(rig: UiRig) -> None:
     """Review of pull request 563, finding 12."""
     window = rig.window
-    window.shot_in_work = ShotInWork(7, rig.clock.value)
+    window.shots_in_work[7] = ShotInWork(7, rig.clock.value)
     window.last_result = LastResult(6, rig.clock.value, None)
     window.after_fault = "Restart the controller."
     rig.start()
