@@ -491,6 +491,29 @@ def test_an_arm_of_the_tee_watcher_goes_on(t: StepRig) -> None:
 
 
 @STEPS
+def test_a_still_ball_does_not_open_the_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, start: Any, arm: Any
+) -> None:
+    """An arm of the tee watcher with a still ball in the zone: 'ball present' only after the step.
+    The watch frames of the rig are those of the trigger mode; only the command sees the stream
+    mode."""
+    t = LightRig(tmp_path, proto=9)
+    t.enable()
+    t.lit(0.8)
+    n = len(t.sent())
+    with monkeypatch.context() as m:
+        m.setattr(t.core, "session_camera_modes", {"a": "stream", "b": "stream"})
+        t.do(start, arm)
+    t.watch_frames(4.0)
+    assert t.light.state == "on" and "ball present" not in t.since(n)
+    assert not t.core.arm.ball_present() or not t.rig.run_jobs()
+    assert "ball present" not in t.since(n) and t.core.arm.armed
+    t.do(dataclasses.replace(start, active=False))
+    t.watch_frames(3.0)
+    assert t.since(n)[-1] == "ball present" and "stop" not in t.since(n)
+
+
+@STEPS
 def test_an_arm_without_a_gate_never_goes_on(t: StepRig, start: Any, arm: Any) -> None:
     """It gets a stop first. The settings and the new arm come after it."""
     t.arm()
