@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use windows::core::{implement, w, Interface, Result, HRESULT, HSTRING};
+use windows::core::{implement, w, Interface, Result, GUID, HRESULT, HSTRING};
 use windows::Win32::Foundation::E_FAIL;
 use windows::Win32::Media::DirectShow::{IAMCameraControl, IAMVideoProcAmp};
 use windows::Win32::Media::MediaFoundation::*;
@@ -61,12 +61,14 @@ pub struct OpenError {
     pub detail: String,
 }
 
+type Opened<T> = std::result::Result<T, OpenError>;
+
 trait At<T> {
-    fn at(self, stage: Stage) -> std::result::Result<T, OpenError>;
+    fn at(self, stage: Stage) -> Opened<T>;
 }
 
 impl<T> At<T> for Result<T> {
-    fn at(self, stage: Stage) -> std::result::Result<T, OpenError> {
+    fn at(self, stage: Stage) -> Opened<T> {
         self.map_err(|e| OpenError {
             stage,
             hr: e.code().0,
@@ -168,7 +170,14 @@ impl Shared {
         drop(old);
     }
 
-    fn sample(&self, arrival_ns: i64, hr: HRESULT, flags: u32, time: i64, data: Option<&IMFSample>) {
+    fn sample(
+        &self,
+        arrival_ns: i64,
+        hr: HRESULT,
+        flags: u32,
+        time: i64,
+        data: Option<&IMFSample>,
+    ) {
         let turn = self.queue.begin();
         let mut end = end_of_stream(hr, flags);
         // First the request: the camera has a place for the next frame during the copy.
@@ -312,14 +321,41 @@ fn source_of_camera(link: &HSTRING) -> Result<IMFMediaSource> {
     }
 }
 
-fn source_of_file(path: &HSTRING) -> Result<IMFMediaSource> {
+/// A camera, or a video file (only for the tests).
+#[derive(Debug, Clone, Copy)]
+pub enum Input<'a> {
+    Camera(&'a HSTRING),
+    File(&'a HSTRING),
+}
+
+/// The reader and its media source, not started.
+fn open_input(input: Input, options: &IMFAttributes) -> Opened<(IMFSourceReader, Source)> {
+    match input {
+        Input::Camera(link) => {
+            let source = Source(source_of_camera(link).at(Stage::Source)?);
+            let reader = unsafe { MFCreateSourceReaderFromMediaSource(&source.0, options) };
+            Ok((reader.at(Stage::Reader)?, source))
+        }
+        Input::File(path) => {
+            let reader =
+                unsafe { MFCreateSourceReaderFromURL(path, options) }.at(Stage::Source)?;
+            let source = source_of_reader(&reader).at(Stage::Reader)?;
+            Ok((reader, Source(source)))
+        }
+    }
+}
+
+fn source_of_reader(reader: &IMFSourceReader) -> Result<IMFMediaSource> {
+    const MEDIA_SOURCE: u32 = MF_SOURCE_READER_MEDIASOURCE.0 as u32;
+    let mut found = std::ptr::null_mut();
     unsafe {
-        let mut kind = MF_OBJECT_TYPE::default();
-        let mut made = None;
-        let flags = MF_RESOLUTION_MEDIASOURCE.0 as u32;
-        MFCreateSourceResolver()?.CreateObjectFromURL(path, flags, None, &mut kind, &mut made)?;
-        made.ok_or_else(|| windows::core::Error::from(E_FAIL))?
-            .cast()
+        reader.GetServiceForStream(
+            MEDIA_SOURCE,
+            &GUID::zeroed(),
+            &IMFMediaSource::IID,
+            &mut found,
+        )?;
+        Ok(IMFMediaSource::from_raw(found))
     }
 }
 
@@ -332,7 +368,7 @@ pub struct Format {
 }
 
 /// The native MJPG type with this size and this rate.
-fn native_type(reader: &IMFSourceReader, format: Format) -> std::result::Result<IMFMediaType, OpenError> {
+fn native_type(reader: &IMFSourceReader, format: Format) -> Opened<IMFMediaType> {
     let mut rates = Vec::new();
     let mut index = 0;
     let last = loop {
@@ -394,32 +430,19 @@ pub struct Camera {
 
 impl Camera {
     /// `mmcss`: the threads of the reader have the class "Capture" of the scheduler service.
-    pub fn open(link: &HSTRING, format: Format, frames: usize, mmcss: bool) -> std::result::Result<Self, OpenError> {
-        Self::start(|| source_of_camera(link), format, frames, mmcss)
-    }
-
-    /// The same reader with a video file in place of a camera, for the tests.
-    pub fn open_file(path: &HSTRING, format: Format, frames: usize) -> std::result::Result<Self, OpenError> {
-        Self::start(|| source_of_file(path), format, frames, false)
-    }
-
-    fn start(
-        make_source: impl FnOnce() -> Result<IMFMediaSource>,
-        format: Format,
-        frames: usize,
-        mmcss: bool,
-    ) -> std::result::Result<Self, OpenError> {
+    pub fn open(input: Input, format: Format, frames: usize, mmcss: bool) -> Opened<Self> {
         let _com = ComThread::new();
         // At an error, the end of this function releases the objects in the reverse sequence.
         let mta = Mta::new().at(Stage::System)?;
         let startup = Startup::new().at(Stage::System)?;
-        let source = Source(make_source().at(Stage::Source)?);
         let shared = Arc::new(Shared {
             queue: Queue::new(frames),
             reader: Mutex::new(None),
             flushed: Signal::default(),
         });
-        let reader = make_reader(&source.0, &shared, mmcss).at(Stage::Reader)?;
+        let options = reader_options(&shared, mmcss).at(Stage::Reader)?;
+        let (reader, source) = open_input(input, &options)?;
+        only_video(&reader).at(Stage::Reader)?;
         let kind = native_type(&reader, format)?;
         unsafe { reader.SetCurrentMediaType(STREAM, None, &kind) }.at(Stage::Format)?;
         shared.set_reader(Some(reader.clone()));
@@ -448,7 +471,9 @@ impl Camera {
     /// `limit`. Only the first call does something.
     pub fn close(&self, limit: Duration) -> bool {
         self.shared.queue.close(); // each read ends
-        let parts = self.parts.lock().unwrap_or_else(PoisonError::into_inner).take();
+        let mut place = self.parts.lock().unwrap_or_else(PoisonError::into_inner);
+        let parts = place.take();
+        drop(place);
         let Some(parts) = parts else { return true };
         let shared = Arc::clone(&self.shared);
         let done = Arc::new(Signal::default());
@@ -509,7 +534,7 @@ impl Drop for Camera {
     }
 }
 
-fn make_reader(source: &IMFMediaSource, shared: &Arc<Shared>, mmcss: bool) -> Result<IMFSourceReader> {
+fn reader_options(shared: &Arc<Shared>, mmcss: bool) -> Result<IMFAttributes> {
     let callback: IMFSourceReaderCallback = Callback(Arc::clone(shared)).into();
     let options = attributes(4)?;
     unsafe {
@@ -519,11 +544,15 @@ fn make_reader(source: &IMFMediaSource, shared: &Arc<Shared>, mmcss: bool) -> Re
             options.SetString(&MF_READWRITE_MMCSS_CLASS, w!("Capture"))?;
             options.SetUINT32(&MF_READWRITE_MMCSS_PRIORITY, 1)?;
         }
-        let reader = MFCreateSourceReaderFromMediaSource(source, &options)?;
-        // Only the video: a different stream of the camera must not start.
+    }
+    Ok(options)
+}
+
+/// A different stream of the camera must not start.
+fn only_video(reader: &IMFSourceReader) -> Result<()> {
+    unsafe {
         reader.SetStreamSelection(ALL_STREAMS, false)?;
-        reader.SetStreamSelection(STREAM, true)?;
-        Ok(reader)
+        reader.SetStreamSelection(STREAM, true)
     }
 }
 
@@ -662,7 +691,7 @@ mod tests {
             r"\\?\usb#vid_0000&pid_0000&mi_00#flopshot-test-no-camera#{e5323777-f976-4f5b-9b55-b94699c46e44}\global",
         );
         for _ in 0..3 {
-            let error = Camera::open(&link, FORMAT, 64, false).err().unwrap();
+            let error = Camera::open(Input::Camera(&link), FORMAT, 64, false).err().unwrap();
             assert_eq!(error.stage, Stage::Source, "{error:?}");
             assert!(error.hr < 0);
         }

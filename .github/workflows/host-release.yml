@@ -1,8 +1,8 @@
 name: Capture app release
 
 # A tag app-v<version> on a commit of main makes a GitHub release of the capture app: the wheel for
-# each system, the wheel for Windows with the compiled kernels (issue #572), the source
-# distribution, the locked dependencies with their hashes, and the SHA-256 sums (issue #430).
+# each system, the wheel for Windows with the compiled kernels (issue #572) and the
+# compiled reader of the stream cameras (issue #603), the source distribution, the locked dependencies with their hashes, and the SHA-256 sums (issue #430).
 # The version in the tag must be __version__ in software/host/src/flopshot/__init__.py. A release
 # version is X.Y.Z: a development version makes no release. There is no publication to PyPI.
 #
@@ -76,7 +76,7 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
           FLOPSHOT_BUILD_COMMIT: ${{ steps.commit.outputs.commit }}
-          # The wheel for each system. The job "windows" builds the wheel with the kernels.
+          # The wheel for each system. The job "windows" builds the wheel with the libraries.
           FLOPSHOT_BUILD_NATIVE: "off"
         run: |
           uv build --out-dir dist
@@ -128,8 +128,9 @@ jobs:
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
         with:
           enable-cache: false
-      - name: Build the wheel with the compiled kernels
-        # The Rust of the runner builds the crate software/host/native. It has no dependency.
+      - name: Build the wheel with the compiled libraries
+        # The Rust of the runner builds the crates software/host/native, which has no dependency,
+        # and native/capture: cargo downloads its dependencies with the hashes of its Cargo.lock.
         env:
           VERSION: ${{ needs.build.outputs.version }}
           FLOPSHOT_BUILD_COMMIT: ${{ needs.build.outputs.commit }}
@@ -182,9 +183,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-latest, wheel: win_amd64, kernels: compiled }
-          - { os: windows-latest, wheel: any, kernels: numpy }
-          - { os: ubuntu-latest, wheel: any, kernels: numpy }
+          - { os: windows-latest, wheel: win_amd64, kernels: compiled, reader: compiled }
+          - { os: windows-latest, wheel: any, kernels: numpy, reader: none }
+          - { os: ubuntu-latest, wheel: any, kernels: numpy, reader: none }
     defaults:
       run:
         shell: bash
@@ -219,6 +220,7 @@ jobs:
           --expect-commit "$COMMIT"
           --require-commit
           --kernels ${{ matrix.kernels }}
+          --reader ${{ matrix.reader }}
 
   release:
     name: Release (tag app-v* only)

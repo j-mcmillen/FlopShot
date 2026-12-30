@@ -87,14 +87,11 @@ impl Turn<'_> {
 impl Drop for Turn<'_> {
     fn drop(&mut self) {
         if !self.ended {
-            let gap = true;
-            self.queue.end_turn(
-                self.number,
-                Outcome {
-                    gap,
-                    ..Outcome::default()
-                },
-            );
+            let outcome = Outcome {
+                gap: true,
+                ..Outcome::default()
+            };
+            self.queue.end_turn(self.number, outcome);
         }
     }
 }

@@ -24,7 +24,7 @@ use std::time::Duration;
 use windows::core::HSTRING;
 
 use queue::Read;
-use reader::{Camera, Control, Format, OpenError};
+use reader::{Camera, Control, Format, Input, OpenError};
 use table::Table;
 
 /// The version of this interface: `ABI` of `capture_lib.py`.
@@ -146,9 +146,14 @@ pub unsafe extern "C" fn flopshot_capture_open(
     report: *mut OpenReport,
 ) -> i64 {
     guarded(|| {
-        let (link, format) = unsafe { source_arguments(link, length, width, height, rate, frames)? };
+        let (link, format) =
+            unsafe { source_arguments(link, length, width, height, rate, frames)? };
         let report = unsafe { place(report)? };
-        opened(Camera::open(&link, format, frames as usize, mmcss != 0), report)
+        let input = Input::Camera(&link);
+        opened(
+            Camera::open(input, format, frames as usize, mmcss != 0),
+            report,
+        )
     })
 }
 
@@ -168,9 +173,11 @@ pub unsafe extern "C" fn flopshot_capture_open_file(
     report: *mut OpenReport,
 ) -> i64 {
     guarded(|| {
-        let (path, format) = unsafe { source_arguments(path, length, width, height, rate, frames)? };
+        let (path, format) =
+            unsafe { source_arguments(path, length, width, height, rate, frames)? };
         let report = unsafe { place(report)? };
-        opened(Camera::open_file(&path, format, frames as usize), report)
+        let input = Input::File(&path);
+        opened(Camera::open(input, format, frames as usize, false), report)
     })
 }
 

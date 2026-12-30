@@ -2,7 +2,7 @@
 
 **No test opens a camera**: the links here cannot exist. A video file is in the place of a camera
 for the complete path from Windows to Python. The tests that need the library are skipped if nobody
-built it (README, section "The compiled libraries"). With ``FLOPSHOT_TEST_NATIVE=require`` (the job
+built it (README, section "The compiled reader of the stream cameras"). With ``FLOPSHOT_TEST_NATIVE=require`` (the job
 ``kernels`` of the workflow ``host.yml``), a library that is not there is a failure. The other
 tests use a fake library. The tests of the loading do not read or write the store of the user.
 """

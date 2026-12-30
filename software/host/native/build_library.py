@@ -1,4 +1,5 @@
-"""Build the two compiled libraries of the app (README, section "The compiled libraries").
+"""Build the two compiled libraries of the app (README, sections "The compiled
+kernels" and "The compiled reader of the stream cameras").
 
     uv run python native/build_library.py                  build the libraries
     uv run python native/build_library.py --only capture   build only one of them

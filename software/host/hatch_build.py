@@ -28,7 +28,7 @@ A wheel with a library is only for the system of the build: its tag is ``py3-non
 example ``py3-none-win_amd64``. A wheel without them is for each system (``py3-none-any``): the app
 then uses its NumPy code, with the same results, and DirectShow for the cameras. The sdist contains
 the sources of the crates, not the libraries. An editable installation gets no library from the
-hook: ``native/build_library.py`` builds them (README, section "The compiled libraries").
+hook: ``native/build_library.py`` builds them (README, section "The compiled kernels").
 
 The hook writes only to a temporary folder, never to the source tree.
 """

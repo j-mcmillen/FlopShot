@@ -19,7 +19,7 @@ The program on the capture computer. It records the shots of FlopShot and shows 
 3. Do the command `uv sync`. uv installs Python 3.13 and the packages of `uv.lock` in the folder `.venv`.
 4. Optional: the VLM labeller (vision plan, Vision 10) with the Claude API or the Gemini API needs the SDKs. Do the command `uv sync --extra vlm`. The command line backends (Claude Code, Gemini CLI) need no package, but the tool must be installed and logged in. Put an API key only in an environment variable (`ANTHROPIC_API_KEY`, `GEMINI_API_KEY` or `GOOGLE_API_KEY`), never in a file of the app.
 
-5. Optional: build the compiled kernels, see the next section. Without them the app does the same with more processor time.
+5. Optional: build the compiled kernels and the compiled reader of the stream cameras, see the next two sections (one command). Without them the app uses more processor time.
 
 ### The compiled kernels
 
@@ -67,6 +67,34 @@ For a change of the kernels: the NumPy code is the reference. Change the two tog
 
 `tests/test_native.py` compares the library with the NumPy code bit for bit. They use the library of the package folder or of the store; without a library they are skipped, and with `FLOPSHOT_TEST_NATIVE=require` they fail. All the other tests use the code that the app would use, thus also the library of the store. The tests of the loading and of the store do not read or write the store of the user. The workflow "Capture app checks" builds the library on Windows and runs them in the job "Compiled kernels". The tests of its other jobs use NumPy: nobody builds a library there, and the store is empty.
 
+### The compiled reader of the stream cameras
+
+In stream mode the app can read the cameras with its own reader (issue #603): the folder `native/capture` has it in Rust. It uses Media Foundation of Windows, gives the JPEG bytes that the camera sent, and decodes nothing. A callback of Windows puts each frame in a queue of the library, thus a pause of Python loses no frame until the queue is full (64 frames). It is only for Windows, and it is optional: without it the app uses DirectShow. The Python side is `src/flopshot/cameras/capture_lib.py`.
+
+- **A release for Windows** (`...-win_amd64.whl`) contains it.
+- **The source code**: the command of the section before builds it together with the kernels, with the same Rust (also the GNU variant). A fault of one of the two builds does not stop the other; the command names it and has the exit code 1. To build only one: `--only capture` or `--only kernels`. Do the command again after each change of `native/capture`.
+
+      uv run python native/build_library.py --only capture
+
+  This crate has dependencies (the package `windows` of Microsoft for Rust): the first build needs the network. `native/capture/Cargo.lock` has their versions and hashes. The version of `windows` is fixed at 0.58: 0.62 does not build with the GNU variant.
+- **An old library, a second checkout and the store of the user** are as for the kernels: the library has the hash of its sources, the app does not use one from other sources, and the store holds a copy for the other checkouts.
+- `flopshot --env` tells if the library is there, and if not, the reason. The environment variable `FLOPSHOT_CAPTURE_LIBRARY=0` switches it off. `FLOPSHOT_BUILD_NATIVE` of `uv build` applies to the two libraries.
+- **A check with real cameras** (close the app first). The first command shows the links of the cameras and opens none of them. The second one reads the cameras and shows the frames, the lost frames, the processor time of the process and the time of the stop. It changes no camera setting.
+
+      uv run python -m flopshot.cameras.capture_check --list
+      uv run python -m flopshot.cameras.capture_check --link "<link>" --link "<link>" --seconds 20
+
+For a change of the reader: if a function of the library, an argument or a result changes, also increase `ABI` in `native/capture/src/lib.rs` and in `src/flopshot/cameras/capture_lib.py`. Then run:
+
+    uv run python native/build_library.py --only capture
+    uv run pytest tests/test_capture_lib.py
+    cd native/capture
+    cargo test --release
+    cargo clippy --all-targets
+    cargo fmt
+
+The tests open no camera: a video file is in the place of the camera. The tests that need the library are skipped without it, and with `FLOPSHOT_TEST_NATIVE=require` they fail. The job "Compiled kernels" of the workflow "Capture app checks" builds the library and runs them.
+
 ### Install from a release
 
 A release has the built app for a computer without the source code. The steps above are for the work on the code. **No release exists yet.**
@@ -75,8 +103,8 @@ A release on [the page "Releases"](https://github.com/j-mcmillen/flopshot/releas
 
 | File | Contents |
 | --- | --- |
-| `flopshot-<version>-py3-none-win_amd64.whl` | The app (the wheel) for Windows on an x64 processor, with the compiled kernels |
-| `flopshot-<version>-py3-none-any.whl` | The app for each other system, without the compiled kernels. The results are the same. |
+| `flopshot-<version>-py3-none-win_amd64.whl` | The app (the wheel) for Windows on an x64 processor, with the compiled kernels and the compiled reader of the stream cameras |
+| `flopshot-<version>-py3-none-any.whl` | The app for each other system, without the compiled libraries. The results are the same. |
 | `flopshot-<version>-requirements.txt` | The exact versions and the hashes of the packages that the app needs, from `uv.lock` |
 | `flopshot-<version>-SHA256SUMS.txt` | The SHA-256 checksums of the other files |
 | `flopshot-<version>.tar.gz` | The source distribution. It is not necessary for the installation. |
@@ -1644,13 +1672,13 @@ With small images (`--scale 0.25`) the analysis gives most values with the statu
 
 ## The check of the wheel in CI
 
-The other checks run the app from the checkout. The workflow "Capture app wheel" (`.github/workflows/host-wheel.yml`) tests the built package. It fails when a file of `src/flopshot` that git tracks is not in the wheel (a module or a data file), when the wheel has a file that git does not track, when a module cannot be imported (for example because its package is not in the dependencies), and when a step below fails. It does not find a fault that shows only in a function that no step calls, for example an import in that function of a package that is not in the dependencies. It runs on Windows and on Linux for each pull request and each push to `main` that changes `software/host` or the workflow, and by hand. The release workflow does the same check with the files of the release. The job on Windows tests the wheel with the compiled kernels, and the job on Linux tests the wheel for each system. The job on Linux also runs the tests of the crate `native`.
+The other checks run the app from the checkout. The workflow "Capture app wheel" (`.github/workflows/host-wheel.yml`) tests the built package. It fails when a file of `src/flopshot` that git tracks is not in the wheel (a module or a data file), when the wheel has a file that git does not track, when a module cannot be imported (for example because its package is not in the dependencies), and when a step below fails. It does not find a fault that shows only in a function that no step calls, for example an import in that function of a package that is not in the dependencies. It runs on Windows and on Linux for each pull request and each push to `main` that changes `software/host` or the workflow, and by hand. The release workflow does the same check with the files of the release. The job on Windows tests the wheel with the compiled kernels, and the job on Linux tests the wheel for each system. The job on Linux also runs the tests of the crate `native`, and the job on Windows those of the crate `native/capture`.
 
 The script `tools/wheel_smoke.py` does the check:
 
-1. It compares the files of the package in the wheel with the files that git tracks in `src/flopshot` (`--source`). A missing file and an extra file are errors, and the message names the files. The file of the commit (`_build_commit.txt`) and the library of the compiled kernels are the permitted extra files. Without `--source` (no checkout), the script tells that it skipped this step.
+1. It compares the files of the package in the wheel with the files that git tracks in `src/flopshot` (`--source`). A missing file and an extra file are errors, and the message names the files. The file of the commit (`_build_commit.txt`) and the compiled libraries are the permitted extra files. Without `--source` (no checkout), the script tells that it skipped this step.
 2. It makes a new environment out of the checkout and installs the locked dependencies with their hashes, then the wheel. These are the steps of a user (section "Install from a release"). `pip check` tells if the wheel needs a package or a version that is not in the lock.
-3. It runs each command of the installed package with `--help`, then `flopshot --version` and `flopshot --env`. The list of the commands comes from the package: a new command is tested with no change of the script. With `--kernels compiled` or `--kernels numpy`, `flopshot --env` must tell that the installed app uses this code. With `compiled`, a short calculation with each compiled kernel must also give the bits of the NumPy code of the installed app.
+3. It runs each command of the installed package with `--help`, then `flopshot --version` and `flopshot --env`. The list of the commands comes from the package: a new command is tested with no change of the script. With `--kernels compiled` or `--kernels numpy`, `flopshot --env` must tell that the installed app uses this code. With `compiled`, a short calculation with each compiled kernel must also give the bits of the NumPy code of the installed app. With `--reader compiled` or `--reader none`, `flopshot --env` must tell that the installed app has the compiled reader of the stream cameras, or that it has not; with `compiled`, the open of a camera that cannot exist must give an error of Windows.
 4. It imports each module of the installed package, in one process with no screen. The packages of the extra `vlm` are not installed: the app runs without them, thus a module that needs one of them for its import is an error (the modules of `flopshot.vlm` import them in functions).
 5. It loads the code of the main window with no screen (`QT_QPA_PLATFORM=offscreen`). It does not open the window: the window reads the settings of the user, and it has no option to end by itself.
 6. It records a session of 11 s with `flopshot-record --sim`. The session must have `session.json` and at least one record with `shot.json`.
@@ -1721,7 +1749,7 @@ Step 3 is necessary because of a limit of the rule. A test that uses a result th
 
 A new test is not a light test until the list is made again. It runs in the tier "Changed" of its pull request, because its test file is a changed file. The report of the full run of each day lists the light tests that became slow in the full run and the test files without a light test.
 
-GitHub Actions runs lint, format, the tier "Light" and the tier "Changed" on Windows for each pull request that changes this folder (also the example records, the workflow `host-full.yml`, the actions of `.github/actions`, and the files out of this folder that tests read), and for each push to `main` that changes one of them. The job "Light" also runs the small parts of the benchmarks of Vision 4 and Vision 8 with the check of the targets (`--part ci --check`). The job "Compiled kernels" compares the compiled kernels with the NumPy code. The job `checks` is the result of all of them.
+GitHub Actions runs lint, format, the tier "Light" and the tier "Changed" on Windows for each pull request that changes this folder (also the example records, the workflow `host-full.yml`, the actions of `.github/actions`, and the files out of this folder that tests read), and for each push to `main` that changes one of them. The job "Light" also runs the small parts of the benchmarks of Vision 4 and Vision 8 with the check of the targets (`--part ci --check`). The job "Compiled kernels" compares the compiled kernels with the NumPy code and tests the compiled reader of the stream cameras. The job `checks` is the result of all of them.
 
 A later push to the same pull request cancels the run of the earlier push (workflow `host.yml`, `concurrency`). A run of a push to `main` is never cancelled, and it does not cancel another run. In a cancelled run the job `checks` fails: a cancelled run never gives a passed `checks`. The check of the newest push is the one that counts. All runs of a pull request share the group: a re-run of an older run cancels the run of the newest push, thus re-run only the newest run. The full run of each day (`host-full.yml`) is not cancelled.
 
@@ -1792,7 +1820,7 @@ The owner makes a release. The example is version 0.1.0.
        git tag app-v0.1.0 <tested commit>
        git push origin app-v0.1.0
 
-7. The release workflow "Capture app release" starts with the tag. It refuses a tag that differs from `__version__`, a development version, a version whose heading in `CHANGELOG.md` has no date, and a commit that is not on `main`. It builds the wheel for each system, the wheel for Windows with the compiled kernels and the source package, writes the file of the locked dependencies and the SHA-256 sums, and installs and tests the wheels on Windows and the wheel for each system also on Linux. Then it makes the GitHub release with these 5 files and with the part of the version in `CHANGELOG.md` as the text. The release is public at once: it is not a draft. The workflow does not run the test suite. Examine the release on GitHub.
+7. The release workflow "Capture app release" starts with the tag. It refuses a tag that differs from `__version__`, a development version, a version whose heading in `CHANGELOG.md` has no date, and a commit that is not on `main`. It builds the wheel for each system, the wheel for Windows with the compiled libraries and the source package, writes the file of the locked dependencies and the SHA-256 sums, and installs and tests the wheels on Windows and the wheel for each system also on Linux. Then it makes the GitHub release with these 5 files and with the part of the version in `CHANGELOG.md` as the text. The release is public at once: it is not a draft. The workflow does not run the test suite. Examine the release on GitHub.
 
     If the workflow fails, look if the page "Releases" shows a release for the tag:
 
