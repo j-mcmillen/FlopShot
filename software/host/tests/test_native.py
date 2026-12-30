@@ -460,7 +460,7 @@ def test_the_fit_of_the_dim_balls_has_the_bits_of_numpy(
 
 def test_the_fit_from_bad_starts_has_the_bits_of_numpy(library: native.Status) -> None:
     """Starts far from the image, too small, too large, without light, and values that are not
-    numbers; and pixels that are not possible."""
+    numbers."""
     px, use = _fit_pixels(700, BALLS[:1]), np.ones(700, dtype=bool)
     good = BALLS[0]
     for k in range(dimfit.PARAMETERS):
@@ -473,11 +473,37 @@ def test_the_fit_from_bad_starts_has_the_bits_of_numpy(library: native.Status) -
                 with pytest.raises(ValueError, match="finite"):
                     _with(status, functools.partial(dimfit.minimise, px, start, use))
     _fit_both(library, px, [good, good], use)  # the normal matrix is singular
-    for name in ("grey", "background", "hidden", "forward"):
-        for value in (math.nan, math.inf, 1e200):
-            values = getattr(px, name).copy()
-            values[[3, 400]] = value
-            _fit_both(library, dataclasses.replace(px, **{name: values}), good, use)
+
+
+@pytest.mark.parametrize("name", ["grey", "background", "hidden", "right", "forward"])
+def test_the_fit_with_pixels_that_are_not_possible(library: native.Status, name: str) -> None:
+    """The same bits for each finite pixel to 1e150. A pixel that is not finite, or whose square is
+    not finite, gives no promise of the same bits: only that the two give a result and no error.
+    (The library does not calculate a block of 64 pixels that adds only zeros. In NumPy, a value
+    that is not finite makes the sum of such a block NaN.)"""
+    px = _fit_pixels(2000, BALLS[:1])
+    order = np.argsort(px.down)  # as in an image: there are blocks without the ball
+    arrays = ("right", "down", "forward", "grey", "background", "hidden")
+    px = dataclasses.replace(px, **{a: getattr(px, a)[order] for a in arrays})
+    everything, part = np.ones(2000, dtype=bool), np.ones(2000, dtype=bool)
+    part[:400] = False
+    start = [642.0, 401.0, 47.0, 0.0, 0.0, 30.0]
+
+    def with_value(place: int, value: float) -> dimfit.FitPixels:
+        values = getattr(px, name).copy()
+        values[place] = value
+        return dataclasses.replace(px, **{name: values})
+
+    for use in (everything, part):
+        for place in (3, 500, 1000, 1999):
+            for value in (0.0, 1e9, -1e9, 1e150, -1e150):
+                _fit_both(library, with_value(place, value), start, use)
+            for value in (math.nan, math.inf, -math.inf, 1e200):
+                bad = with_value(place, value)
+                fit = functools.partial(dimfit.minimise, bad, np.array([start]), use)
+                for status in (NUMPY, library):
+                    p, res, matrix = _with(status, fit)
+                    assert (p.shape, res.shape, matrix.shape) == ((1, 6), (2000,), (6, 6))
 
 
 def _circle_both(library: native.Status, edges: clublight.EdgePixels, start: Any) -> Any:
@@ -566,9 +592,74 @@ def test_the_kernels_of_step_14_examine_their_arrays(library: native.Status) -> 
     got = _with(library, lambda: dimfit.minimise(dataclasses.replace(px, grey=twice), p, use))
     assert all(_same(a, b) for a, b in zip(want, got, strict=True))
     x = np.zeros(20)
-    settings = dimfit._circle_settings()
-    call = _with(library, lambda: native.dim_circle(settings, 20, (x, x, x, x[:-1]), (1, 1, 1)))
+    settings, shape = dimfit._circle_settings(), dimfit._circle_shape()
+    edges = (x, x, x, x[:-1])
+    call = _with(library, lambda: native.dim_circle(settings, shape, 20, edges, (1, 1, 1)))
     assert call is None
+
+
+@pytest.mark.parametrize("shape", [(6,), (4, 5), (1, 5), (1, 7), (2, 3), (1, 1, 6), ()])
+def test_a_wrong_shape_of_the_parameters_is_an_error(
+    library: native.Status, shape: tuple[int, ...]
+) -> None:
+    """The library reads and writes 6 values for each ball image: it must not get this array."""
+    px, use = _fit_pixels(70, BALLS[:1]), np.ones(70, dtype=bool)
+    arrays = (px.right, px.down, px.forward, px.grey, px.background, px.hidden)
+    p, settings, table = np.ones(shape), dimfit._settings(px.lens), dimfit._POWER_TABLE
+    # A small object in place of the library: a fault of this test must not damage the memory.
+    called: list[Any] = []
+    fake = SimpleNamespace(flopshot_dim_minimise=lambda *a: called.append(a) or 0)
+    for status in (native.Status(fake, "in place of a library"), library):  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="6 parameters for each ball image"):
+            _with(status, lambda: native.dim_minimise(settings, table, 3, 3, True, arrays, use, p))
+        assert not called
+
+
+def test_the_settings_of_the_circle_have_the_number_that_the_library_expects(
+    library: native.Status, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``clublight.ARC_BINS`` and ``FIT_TOLERANCES_PX`` give the number of the settings, and the
+    sizes of the arrays in ``native/src/dimcircle.rs`` are fixed."""
+    turn = np.arange(200) * 0.05
+    edges = (200 + 25 * np.cos(turn), 150 + 25 * np.sin(turn), -np.cos(turn), -np.sin(turn))
+    settings, shape = dimfit._circle_settings(), dimfit._circle_shape()
+
+    def circle(settings: np.ndarray = settings, shape: tuple[int, int] = shape) -> Any:
+        return native.dim_circle(settings, shape, 20, edges, (201.0, 149.0, 24.0))
+
+    assert _with(library, circle)
+    longer = np.append(settings, 1.0)
+    for bad in (
+        (settings[:-1].copy(), shape),
+        (longer, shape),
+        (np.repeat(settings, 2)[::2], shape),  # not contiguous
+        (settings.astype(np.float32), shape),
+        (settings, (3, 48)),
+        (settings, (5, 48)),  # the number 18 is correct
+        (settings, (2, 64)),
+    ):
+        with pytest.raises(ValueError, match=r"dimcircle\.rs"):
+            _with(library, functools.partial(circle, *bad))
+    # The library examines the three numbers too.
+    assert library.library is not None
+    call = library.library.flopshot_dim_circle
+    values = np.array([201.0, 149.0, 24.0, 0.0])
+    for numbers, want in (
+        ((settings.size, *shape), 1),
+        ((settings.size - 1, *shape), -1),
+        ((settings.size + 1, *shape), -1),
+        ((settings.size, 5, 48), -1),
+        ((settings.size, 3, 48), -1),
+    ):
+        start = values.copy()
+        places = (a.ctypes.data for a in edges)
+        args = (longer.ctypes.data, *numbers, 20, 200, *places, start.ctypes.data)
+        assert call(native.BEST_CODE, *args) == want
+        assert (want == 1) or _same(start, values)
+    # Other constants in the NumPy code, and a library that does not know them.
+    monkeypatch.setattr(clublight, "FIT_TOLERANCES_PX", (5.0, 4.0, 3.0, 2.0))
+    with pytest.raises(ValueError, match="4 tolerances"):
+        _with(library, lambda: dimfit.edge_circle(clublight.EdgePixels(*edges), 201.0, 149.0, 24.0))
 
 
 def test_two_threads_fit_at_the_same_time(library: native.Status) -> None:
@@ -811,6 +902,7 @@ def test_the_library_does_not_hide_a_change_of_the_numpy_code(
     package = crate.parent / "src" / "flopshot"
     assert native.load(path, crate).library is fake
     shading_py, geometry_py = package / SHADING, package / "analysis" / "geometry.py"
+    clublight_py = package / "analysis" / "detect" / "clublight.py"
     original = shading_py.read_bytes().replace(b"\r\n", b"\n")
     shading_py.write_bytes(original.replace(b"\n", b"\r\n"))  # a checkout on Windows
     assert native.load(path, crate).library is fake
@@ -820,6 +912,13 @@ def test_the_library_does_not_hide_a_change_of_the_numpy_code(
         (shading_py, b"\n_LIMB_SQ_MIN = 1e-12", b"\n_LIMB_SQ_MIN = 2e-12"),
         (shading_py, b"\ndef shade_samples(", b"\ndef shade_samples_of("),
         (geometry_py, b"g = 2.0 * k1", b"g = 3.0 * k1"),
+        # They give the sizes of arrays in the library.
+        (clublight_py, b"\nARC_BINS = 64", b"\nARC_BINS = 48"),
+        (
+            clublight_py,
+            b"\nFIT_TOLERANCES_PX = (5.0, 3.0, 2.0)",
+            b"\nFIT_TOLERANCES_PX = (5.0, 2.0)",
+        ),
         # A decorator, and a second definition: the text of the first one does not change.
         (shading_py, b"\ndef shade_samples(", b"\n@decorated\ndef shade_samples("),
         (shading_py, original, original + b"\n\n_LIMB_SQ_MIN = 2e-12\n"),
@@ -854,9 +953,21 @@ NOT_OF_THE_REFERENCE = {
     "SpherePart",  # only a set of arrays
     "_circle_by_kernel",
     "_Circle",  # a type
-    "clublight",  # its constants are arguments of the library
-    "circlefit",  # its constants are arguments of the library
+    "_circle_shape",  # the arguments of the library
+    "clublight",  # a module: the names that the code uses from it are here or in ``REFERENCE``
+    "circlefit",
+    "clublight.EdgePixels",  # the arguments of the circle
+    # Arguments of the library.
+    "clublight.DIRECTION_COS_MIN",
+    "clublight.POINTS_MIN",
+    "circlefit.HUBER_PX",
+    "circlefit.ITERATIONS",
+    "circlefit.MIN_POINTS",
+    "circlefit.REJECT_MADS",
+    "circlefit.REJECT_MIN_PX",
 }
+#: The modules of the detector whose names the NumPy code uses, and their files.
+MODULES = {name: f"analysis/detect/{name}.py" for name in ("clublight", "circlefit")}
 
 
 def test_the_hash_has_all_the_numpy_code_of_the_kernels() -> None:
@@ -879,6 +990,11 @@ def test_the_hash_has_all_the_numpy_code_of_the_kernels() -> None:
             assert native_sources.statement(text, name) == want  # one definition, no decorator
             used = {n.id for n in ast.walk(node) if isinstance(n, ast.Name)} - set(dir(builtins))
             assert used & set(top) <= {*names, *NOT_OF_THE_REFERENCE}
+            for n in ast.walk(node):  # a name of a different module: ``clublight.ARC_BINS``
+                if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name):
+                    module, name_there = n.value.id, n.attr
+                    if module in MODULES and f"{module}.{name_there}" not in NOT_OF_THE_REFERENCE:
+                        assert name_there in native_sources.REFERENCE.get(MODULES[module], ())
 
 
 def test_the_text_of_a_statement() -> None:

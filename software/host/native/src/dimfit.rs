@@ -3,7 +3,8 @@
 //! The reference is `flopshot/analysis/detect/dimfit.py`, and the rule of `kernels.rs` applies: the
 //! same operations in the same sequence, no `mul_add`, no function of the C library. The constants
 //! of the method come from Python (`Settings`). The pixels go through in blocks of `LANES`: the
-//! value of a block at the place `k` belongs to the lane `k` of the sums (`_lane_sum`).
+//! value of a block at the place `k` belongs to the lane `k` of the sums (`_lane_sum`). A block that
+//! adds only zeros is not calculated: thus the bits are the same only for finite pixels.
 
 use crate::kernels::{at_least, at_most};
 

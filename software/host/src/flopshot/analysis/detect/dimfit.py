@@ -12,6 +12,9 @@ the NumPy code when the library is not there. Thus these rules apply here:
 - The sequence of the operations is the one that the lines and the brackets give, and a sum over
   pixels is ``_lane_sum``: NumPy selects the sequence of a usual ``sum`` itself.
 - The constants of this file go to the library as arguments. The Rust code has no copy of them.
+- The bits are the same for pixels that are finite and not larger than 1e150: each pixel of an image
+  is. The library does not calculate a block of pixels that adds only zeros, and there a value that
+  is not finite has no effect. In NumPy it makes the sum NaN.
 
 The power of the cosine (``LIGHT_POWER``) is ``power_of``: a table and a short series.
 
@@ -565,9 +568,19 @@ def _circle_settings() -> np.ndarray:
     )
 
 
+def _circle_shape() -> tuple[int, int]:
+    """The two constants that give the number of the values of ``_circle_settings``. The library has
+    arrays of these sizes: it examines them, and they are in the hash of ``native_sources``."""
+    return len(clublight.FIT_TOLERANCES_PX), clublight.ARC_BINS
+
+
 def _circle_by_kernel(
     edges: clublight.EdgePixels, x: float, y: float, r: float
 ) -> tuple[float, ...] | None:
     return native.dim_circle(
-        _circle_settings(), _NEWTON_STEPS, (edges.x, edges.y, edges.dx, edges.dy), (x, y, r)
+        _circle_settings(),
+        _circle_shape(),
+        _NEWTON_STEPS,
+        (edges.x, edges.y, edges.dx, edges.dy),
+        (x, y, r),
     )

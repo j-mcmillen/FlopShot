@@ -263,8 +263,10 @@ DETECTOR_NAME = "classic"
 #: an outline that does not agree. Without a stream window nothing changes.
 #: 1.13.1 (issue #587): less time in step 14: the fit and the circles of the edge pixels are in
 #: ``dimfit.py``, with a compiled kernel, and only the part of the frame with light is searched. The
-#: balls are those of 1.13.0; a centre and a radius change by less than 0.001 px. (One exception in
-#: 1823 synthetic images: a mostly hidden ball, which 1.13.0 also moves for a change of 1e-9 px.)
+#: balls are those of 1.13.0; a centre and a radius usually change by less than 0.001 px. A few
+#: images move more: by up to 0.006 px in 1738 synthetic images, and one mostly hidden ball image of
+#: 1823 others by 2.7 px. 1.13.0 moves these images more than that if its start circles change by
+#: 1e-9 px to 1e-5 px.
 DETECTOR_VERSION = "1.13.1"
 
 # --- First values (vision-design.md section 7.3) ------------------------------------------------

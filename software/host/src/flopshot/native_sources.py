@@ -29,6 +29,8 @@ REFERENCE = {
         "SHADE_CHUNK",
         "_LIMB_SQ_MIN",
     ),
+    # The sizes of two arrays of ``native/src/dimcircle.rs``.
+    "analysis/detect/clublight.py": ("FIT_TOLERANCES_PX", "ARC_BINS"),
     "analysis/detect/dimfit.py": (
         "BLACK_DN",
         "LIGHT_POWER",

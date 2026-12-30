@@ -21,7 +21,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use kernels::{Rays, Sphere, Work, DERIVATIVES, SPHERE_VALUES, WORK_ARRAYS};
 
 /// The version of this interface: `ABI` of `flopshot/native.py`.
-pub const ABI: u32 = 3;
+pub const ABI: u32 = 4;
 /// The hashes of the sources of this library and of the NumPy code with the same results
 /// (`built_text` of `flopshot/native_sources.py`). `build_library.py` gives them to the compiler.
 /// It is empty after a `cargo build` without that script: Python then does not use the library in
@@ -377,15 +377,20 @@ pub unsafe extern "C" fn flopshot_dim_minimise(
 }
 
 /// `dimfit.edge_circle` for `n` edge pixels. `circle`: the circle at the start, and then the result
-/// and the part of its outline. Returns 1, or 0: no circle.
+/// and the part of its outline. Returns 1, or 0: no circle. `n_settings`, `tolerances` and
+/// `arc_bins`: the numbers of the NumPy code. If the arrays of this library have different sizes, the
+/// result is `ERROR_ARGUMENT`, and nothing reads `settings`.
 ///
 /// # Safety
-/// `settings` has `dimcircle::CIRCLE_SETTINGS` elements, the four arrays of the edge pixels have `n`
-/// and `circle` has 4. `circle` is an array of its own.
+/// `settings` has `n_settings` elements, the four arrays of the edge pixels have `n` and `circle` has
+/// 4. `circle` is an array of its own.
 #[no_mangle]
 pub unsafe extern "C" fn flopshot_dim_circle(
     code: u32,
     settings: *const f64,
+    n_settings: usize,
+    tolerances: usize,
+    arc_bins: usize,
     newton_steps: u32,
     n: usize,
     x: *const f64,
@@ -395,9 +400,18 @@ pub unsafe extern "C" fn flopshot_dim_circle(
     circle: *mut f64,
 ) -> i64 {
     guarded(|| {
+        if (n_settings, tolerances, arc_bins)
+            != (
+                dimcircle::CIRCLE_SETTINGS,
+                dimcircle::TOLERANCES,
+                dimcircle::ARC_BINS,
+            )
+        {
+            return None;
+        }
         let (settings, edges, circle) = unsafe {
             (
-                view(settings, dimcircle::CIRCLE_SETTINGS)?,
+                view(settings, n_settings)?,
                 dimcircle::Edges {
                     x: view(x, n)?,
                     y: view(y, n)?,
@@ -660,13 +674,19 @@ mod tests {
         let dy: Vec<f64> = (0..200).map(|i| -angle(i).sin()).collect();
         let x: Vec<f64> = (0..200).map(|i| 200.0 - far(i) * dx[i]).collect();
         let y: Vec<f64> = (0..200).map(|i| 150.0 - far(i) * dy[i]).collect();
-        let settings = [1.0; dimcircle::CIRCLE_SETTINGS];
-        let run = |code: u32, n: usize, settings: *const f64| {
+        // The constants of `circlefit.py`, `clublight.py` and `dimfit.py`.
+        let mut settings = vec![1.0, 2.0, 4.0, 0.94, 1e-7, 16.0, 3.0, 10.0, 5.0, 3.0, 2.0];
+        settings.extend((1..8).map(|k| (f64::from(k) * std::f64::consts::PI / 32.0).tan()));
+        let shape = (settings.len(), 3, 64);
+        let run = |code: u32, n: usize, settings: *const f64, shape: (usize, usize, usize)| {
             let mut circle = [200.5, 149.5, 24.5, 0.0];
             let status = unsafe {
                 flopshot_dim_circle(
                     code,
                     settings,
+                    shape.0,
+                    shape.1,
+                    shape.2,
                     20,
                     n,
                     x.as_ptr(),
@@ -678,11 +698,20 @@ mod tests {
             };
             (status, circle.map(f64::to_bits))
         };
-        for n in [0, 10, 64, 200] {
-            let base = run(CODE_BASELINE, n, settings.as_ptr());
-            assert!(base.0 == 0 || base.0 == 1);
-            assert_eq!(base, run(1, n, settings.as_ptr()));
+        for n in [0, 10, 64, 65, 127, 200] {
+            let base = run(CODE_BASELINE, n, settings.as_ptr(), shape);
+            assert_eq!(base.0, i64::from(n >= 16));
+            assert_eq!(base, run(1, n, settings.as_ptr(), shape));
+            if n >= 127 {
+                // More than one full turn: the circle moved from its start to the points.
+                let [x, y, r, arc] = base.1.map(f64::from_bits);
+                assert!((x - 200.0).abs() < 0.05 && (y - 150.0).abs() < 0.05);
+                assert!((r - 25.0).abs() < 0.05 && arc == 1.0);
+            }
         }
-        assert_eq!(run(1, 200, std::ptr::null()).0, ERROR_ARGUMENT);
+        assert_eq!(run(1, 200, std::ptr::null(), shape).0, ERROR_ARGUMENT);
+        for bad in [(17, 3, 64), (19, 3, 64), (18, 5, 48), (18, 2, 64)] {
+            assert_eq!(run(1, 200, settings.as_ptr(), bad).0, ERROR_ARGUMENT);
+        }
     }
 }
