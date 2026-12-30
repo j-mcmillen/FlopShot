@@ -63,8 +63,10 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from flopshot.analysis.frames import SAME_PLACE_RADII
 from flopshot.analysis.settings import AnalysisSettings
 from flopshot.analysis.types import (
+    BALL_RADIUS_M,
     CAMERAS,
     GRAVITY_MPS2,
     Association,
@@ -606,6 +608,7 @@ def _examine_spacings(
     scale: float | None,
     settings: AnalysisSettings,
     permitted: Collection[tuple[int, int]] | None = None,
+    rest_moved_m: float = 0.0,
 ) -> list[float]:
     """The ball speeds of the other pairs of flashes that ``FitChecks.spacing_alternatives``
     counts (issue #415; its comment gives the rules), one value for each pair.
@@ -623,6 +626,9 @@ def _examine_spacings(
       ``None``: not known, no such limit.
     - ``permitted``: the pairs (indices into ``times``) that the flash lists of the frames permit
       (issue #562), or ``None`` without lists: all pairs.
+    - ``rest_moved_m``: the distance that the ball can have moved in the image that tells
+      ``rest_seen_from_us``. The launch can be earlier by the time of this distance at the speed
+      of the pair.
 
     The fit of a pair depends only on the time between its two flashes. Thus the function makes
     one fit for each different interval (with the time 0 at the flash ``a``), not one for each
@@ -666,7 +672,8 @@ def _examine_spacings(
                 # Rules 2 and 2b.
                 lo, hi = _launch_window(count_window, t_a)
                 if rest_seen_from_us is not None:
-                    lo = rest_seen_from_us if lo is None else max(lo, rest_seen_from_us)
+                    seen = rest_seen_from_us - rest_moved_m / s_pair * 1e6
+                    lo = seen if lo is None else max(lo, seen)
                 if _window_z(launch_us, sigma, lo, hi) > settings.launch_window_z_max:
                     continue
                 # Rule 3.
@@ -909,6 +916,9 @@ def fit(
             scale=scale,
             settings=settings,
             permitted=permitted,
+            # An image nearer than this to the ball at rest is the same object in the two frames
+            # (``frames.join_ball_frames``): in the last frame it can be a moving image.
+            rest_moved_m=0.0 if lists is None else SAME_PLACE_RADII * BALL_RADIUS_M,
         )
         checks["spacing_alternatives"] = len(others)
         checks["spacing_speed_min_mps"] = min([speed, *others])

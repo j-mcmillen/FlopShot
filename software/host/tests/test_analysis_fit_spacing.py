@@ -10,6 +10,7 @@ The tests make the positions directly: a ball with a constant velocity along the
 from __future__ import annotations
 
 from dataclasses import replace
+from typing import Any
 
 import numpy as np
 import pytest
@@ -544,9 +545,12 @@ def _stream_fit(
     cameras: str = "ab",
     lead_m: float = LEAD_M,
     speed: float = SPEED_MPS,
+    launch: bool = True,
+    **more: Any,
 ) -> BallFit:
     """The fit of the 2 images ``pair`` of the moving images, which are at the flashes ``true``
-    and get the numbers ``given``. ``rest``: the saved frames that show the ball at rest."""
+    and get the numbers ``given``. ``rest``: the saved frames that show the ball at rest.
+    ``launch`` false: the ball at rest has no position, thus the fit has no launch time."""
     n = max(k for own in lists.values() for k in own) + 1
     frame_of = {k: saved for saved, own in lists.items() for k in own}
     assert all(frame_of[t] == frame_of[g] for t, g in zip(true, given, strict=True))
@@ -576,11 +580,11 @@ def _stream_fit(
         club={"a": (), "b": ()}, rejected=(), ambiguous=False,
     )  # fmt: skip
     return fit(
-        replace(pos, moving=used),
+        replace(pos, moving=used, at_rest=pos.at_rest if launch else None),
         flashes=_flashes(n),
-        rest_count_independent=False,
         association=found,
         flash_frames={c: lists for c in cameras},
+        **{"rest_count_independent": False, **more},
     )
 
 
@@ -606,6 +610,39 @@ def test_a_ball_at_rest_in_the_frame_of_the_first_image_uses_a_flash(cameras):
     n, low, high, _, ambiguous = _spacing(f)
     assert n == 1 and ambiguous is True
     assert low == pytest.approx(SPEED_MPS / 2) and high == f.ball_speed_mps
+
+
+def test_the_flash_of_the_ball_at_rest_is_not_the_flash_of_a_moving_image():
+    """The same shot without a launch time: only the sequence of the images is evidence."""
+    f = _stream_fit((5, 6), (5, 6), rest=(15, 16, 17), launch=False)
+    assert f.launch_us is None and _spacing(f)[0] == 0 and _spacing(f)[4] is False
+    f = _stream_fit((5, 6), (5, 6), rest=(15, 16), launch=False)
+    assert _spacing(f)[0] == 1 and _spacing(f)[4] is True
+
+
+@pytest.mark.parametrize("moved_mm", [0.0, 1.0, 2.0, 3.0, 4.0, 5.0])
+@pytest.mark.parametrize("speed", [8.0, 12.0, 20.0])
+def test_a_ball_that_moved_a_little_in_the_last_frame_of_the_ball_at_rest(moved_mm, speed):
+    """Finding 1 of the review of pull request #570. The ball leaves shortly before flash 2, and
+    its image there is less than a quarter radius from the ball at rest: the two images are one
+    object. The true flashes 4 and 6 get the numbers 5 and 6, twice the true speed: the true pair
+    has a launch before flash 2, and it is still possible."""
+    lead_m = 2 * PERIOD_US * 1e-6 * speed + moved_mm * 1e-3
+    f = _stream_fit((4, 6), (5, 6), rest=(15, 16), speed=speed, lead_m=lead_m)
+    assert f.ok and f.ball_speed_mps == pytest.approx(2 * speed, rel=0.01)
+    _, low, _, _, ambiguous = _spacing(f)
+    assert ambiguous is True and low == pytest.approx(speed, rel=0.01)
+
+
+def test_the_count_of_the_flashes_at_rest_is_no_evidence_with_the_lists():
+    """The light of other flashes makes the count of the flashes at rest too large: a count of 5
+    excludes the true flashes 4 and 6. The other evidence is not enough, thus no speed is sure."""
+    f = _stream_fit(
+        (4, 6), (5, 6), rest=(15, 16), rest_count_independent=True, rest_count_range=(5, 5)
+    )
+    n, low, _, evidence, ambiguous = _spacing(f)
+    assert n == 1 and ambiguous is True and low == pytest.approx(SPEED_MPS)
+    assert evidence == ("flash_lists",)
 
 
 def test_a_wrong_flash_number_inside_its_frame_is_ambiguous():
@@ -656,6 +693,11 @@ def test_no_wrong_speed_without_the_ambiguity_with_any_frames():
             continue
         rest = [f for f, own in lists.items() if own[0] < first and rng.uniform() > 0.3]
         lead_m = float(rng.uniform(0.02, 0.98)) * PERIOD_US * 1e-6 * SPEED_MPS
+        if first < seen[0] and rng.uniform() < 0.5:
+            # The image of the first flash after the launch is still at the place of the ball at
+            # rest (less than a quarter radius from it): its frame shows the ball at rest too.
+            lead_m = float(rng.uniform(0.0, 5e-3))
+            rest = sorted({*rest, *(f for f, own in lists.items() if first in own)})
         lead_m += (seen[0] - first) * PERIOD_US * 1e-6 * SPEED_MPS
         i, j = sorted(rng.choice(len(seen), 2, replace=False).tolist())
         lead_m += (seen[i] - seen[0]) * PERIOD_US * 1e-6 * SPEED_MPS
