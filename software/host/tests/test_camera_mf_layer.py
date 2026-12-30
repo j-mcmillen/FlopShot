@@ -553,8 +553,10 @@ def test_the_service_tells_wrong_sample_times_one_time_for_each_open(run: Any) -
     assert event.detail["what"] == "frame_clock" and "--camera-backend dshow" in event.text
     assert service.settings()["frame_clock"] == "arrival"
     until(lambda: camera.sources[0].number > 1000)
+    later = [e for e in list(items.q.queue) if isinstance(e, CameraEvent) and e.kind == "error"]
+    assert not [e for e in later if e.detail["what"] == "frame_clock"]
     camera.gone = True
-    items.wait("disconnected")  # no second event: the queue has only the events after the first one
+    items.wait("disconnected")
     camera.gone = False
     items.wait("connected")
     assert items.wait("error").detail["what"] == "frame_clock"
