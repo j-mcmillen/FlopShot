@@ -20,6 +20,7 @@ Method (software/docs/radar-detector-bench.md, section 11):
     main directions of all rows. The C code multiplies 10 numbers in place of 72.
 """
 
+# ruff: noqa: E501 (long lines of text in the output)
 from __future__ import annotations
 
 import argparse
@@ -62,13 +63,22 @@ def load_session(folder: Path):
         for name in sorted(path.glob("analysis*.json")):
             times = json.loads(name.read_text(encoding="utf-8")).get("times") or {}
             launch = ms(times.get("launch_us"))
-        shots.append({
-            "name": path.name[-9:-5], "iq": np.load(path / "radar.npy").astype(np.int32),
-            "first_us": rec["radar"]["first_us"], "det_us": t0,
-            "first_ms": ms(rec["radar"]["first_us"]), "mic": ms(rec.get("mic_us")),
-            "launch": launch, "fw": ms(rec["impact_pred_us"]), "fw_mps": rec.get("club_speed_mps"),
-            "flash_us": sorted([*(rec.get("club_flash_us") or []), *(rec.get("flash_us") or [])]),
-        })
+        shots.append(
+            {
+                "name": path.name[-9:-5],
+                "iq": np.load(path / "radar.npy").astype(np.int32),
+                "first_us": rec["radar"]["first_us"],
+                "det_us": t0,
+                "first_ms": ms(rec["radar"]["first_us"]),
+                "mic": ms(rec.get("mic_us")),
+                "launch": launch,
+                "fw": ms(rec["impact_pred_us"]),
+                "fw_mps": rec.get("club_speed_mps"),
+                "flash_us": sorted(
+                    [*(rec.get("club_flash_us") or []), *(rec.get("flash_us") or [])]
+                ),
+            }
+        )
     return shots
 
 
@@ -90,7 +100,7 @@ def powers(z, ends, mps):
     out = np.full((len(ends), len(mps)), np.nan)
     for k, b in enumerate(ends):
         if b >= WINDOW and b <= len(z):
-            g = z[b - WINDOW:b]
+            g = z[b - WINDOW : b]
             out[k] = np.abs(e @ (g - g.mean())) ** 2
     return out
 
@@ -114,7 +124,7 @@ def find_zero(shot):
     up, down = p[:, :n].sum(axis=1), p[:, n:].sum(axis=1)
     b = np.convolve((up - down) / (up + down), np.ones(5) / 5, "same")
     for i in range(3, len(tc) - 3):
-        after = b[i + 1:i + 12]
+        after = b[i + 1 : i + 12]
         after = after[~np.isnan(after)]
         if b[i] >= 0 > b[i + 1] and len(after) and after.mean() < -0.3:
             return tc[i] + b[i] / (b[i] - b[i + 1])
@@ -153,7 +163,11 @@ def make_table(shots):
     _, vec = np.linalg.eigh(flat.T @ flat)
     basis = vec[:, ::-1][:, :RANK]
     basis = basis * np.sign(basis[np.abs(basis).argmax(axis=0), np.arange(RANK)])
-    return basis, np.concatenate([rows @ basis, (rows ** 2).sum(axis=2)[:, :, None]], axis=2), len(curves)
+    return (
+        basis,
+        np.concatenate([rows @ basis, (rows**2).sum(axis=2)[:, :, None]], axis=2),
+        len(curves),
+    )
 
 
 def header(shots) -> str:
@@ -182,7 +196,8 @@ def header(shots) -> str:
         f"{line((SPEEDS / REF_MPS) ** EXPONENT)};",
         "/* A slice (mean removed) x this = its RCT_RANK numbers. */",
         "RCT_ATTR static const float rct_basis[RCT_N_POS + RCT_N_NEG][RCT_RANK] = {",
-        *(f"    {line(r)}," for r in basis), "};",
+        *(f"    {line(r)}," for r in basis),
+        "};",
         "/* The numbers of each row of the model, and last the sum of the squares of the row. */",
         "RCT_ATTR static const float rct_row[RCT_N_SPEED][RCT_N_TAU][RCT_RANK + 1] = {",
     ]
@@ -192,8 +207,9 @@ def header(shots) -> str:
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__,
-                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     ap.add_argument("sessions", nargs="+", type=Path)
     ap.add_argument("--out", type=Path, required=True)
     args = ap.parse_args()
