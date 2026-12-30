@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QApplication, QHBoxLayout, QWidget
 from ui_rig import process_events, qapp
 
 from flopshot.ui import status, style
-from flopshot.ui.fit import ELLIPSIS, ElidedButton, ElidedLabel, two_line_width
+from flopshot.ui.fit import ELLIPSIS, SCREEN_CHANGES, ElidedButton, ElidedLabel, two_line_width
 from flopshot.ui.status import ArmBadge, arm_text_samples
 
 pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
@@ -173,6 +173,67 @@ def test_the_arm_badge_measures_its_texts_again_only_after_a_change(
         badge.minimumSizeHint()
         assert measured
     assert badge.minimumSizeHint().width() == wide.width() + 2 * (30 - 8)
+
+
+def test_the_arm_badge_measures_again_with_a_new_key_and_no_event(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #604: Qt does not promise an event for each change of the pixels of the screen."""
+    measured: list[str] = []
+    real = status.two_line_width
+
+    def counting(fm: QFontMetrics, text: str) -> int:
+        measured.append(text)
+        return real(fm, text)
+
+    monkeypatch.setattr(status, "two_line_width", counting)
+    badge = ArmBadge()
+    badge.minimumSizeHint()
+    for name in ("logicalDpiX", "logicalDpiY", "devicePixelRatioF"):
+        value = getattr(badge, name)() * 2
+        monkeypatch.setattr(badge, name, lambda value=value: value)
+        measured.clear()
+        badge.minimumSizeHint()
+        assert sorted(measured) == sorted(arm_text_samples()), name
+        measured.clear()
+        badge.minimumSizeHint()
+        assert not measured, name
+
+
+@pytest.mark.parametrize("change", SCREEN_CHANGES)
+@pytest.mark.parametrize("kind", [ElidedLabel, ElidedButton])
+def test_a_screen_change_cuts_the_text_again_and_asks_for_a_new_layout(
+    kind: type, change: QEvent.Type, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #604: ``setText`` with the same text does nothing, thus the event must do it."""
+    requests: list[QEvent.Type] = []
+
+    class Row(QWidget):
+        def event(self, event: QEvent) -> bool:
+            if event.type() == QEvent.Type.LayoutRequest:
+                requests.append(event.type())
+            return super().event(event)
+
+    widget = kind(TEXT)
+    row = Row()
+    QHBoxLayout(row).addWidget(widget)
+    row.show()
+    process_events()
+    assert widget.shown_text() == TEXT
+    requests.clear()
+    # The same text stays on the screen: only a new layout.
+    QApplication.sendEvent(widget, QEvent(change))
+    process_events()
+    assert requests and widget.shown_text() == TEXT
+    # The text is wider on the new screen: it does not fit now.
+    font = QFont(widget.font())
+    font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 20)
+    monkeypatch.setattr(widget, "fontMetrics", lambda: QFontMetrics(font))
+    widget.setText(TEXT)
+    assert widget.shown_text() == TEXT
+    QApplication.sendEvent(widget, QEvent(change))
+    assert widget.shown_text() != TEXT and widget.text() == TEXT
+    row.deleteLater()
 
 
 @pytest.mark.parametrize("kind", [ElidedLabel, ElidedButton])
