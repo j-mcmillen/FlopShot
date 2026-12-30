@@ -181,6 +181,53 @@ def test_the_kernels_that_the_installed_app_uses() -> None:
             smoke.check_kernels(text, expected)
 
 
+#: Runs before the comparison of the kernels: an object in the place of the library. The kernel of
+#: the lens gives the result of NumPy with the change ``CHANGE``.
+FAKE_KERNELS = """
+import numpy as np
+from flopshot import native
+from flopshot.analysis import geometry
+from flopshot.analysis.calibration import CameraModel
+native.load = lambda: native.Status(object(), "a fake library")
+def undistort(dist, xd, yd, iterations):
+    if native._STATE.status.library is None:
+        return None
+    model = CameraModel(1.0, 1.0, 0.0, 0.0, dist, 1, 1)
+    watched, native.undistort = native.undistort, lambda *args: None
+    x, y = geometry.undistort(model, xd, yd)
+    native.undistort = watched
+    CHANGE
+    return x, y
+native.undistort = undistort
+native.shade_pixels = lambda *args: None
+"""
+
+
+@pytest.mark.parametrize(
+    ("change", "error"),
+    [
+        ("y[7] = np.nextafter(y[7], 1.0)", "undistort does not give the bits of NumPy"),
+        ("return None", "uses NumPy and not the compiled kernel undistort"),
+        # The lens is correct: then the light, which has no kernel here, is the fault.
+        ("pass", "uses NumPy and not the compiled kernel shade_pixels"),
+    ],
+)
+def test_the_comparison_of_the_kernels_finds_a_fault(
+    tmp_path: Path, change: str, error: str
+) -> None:
+    """``test_native.py`` has the tests with the library."""
+    code = FAKE_KERNELS.replace("CHANGE", change) + smoke.COMPARE_KERNELS
+    with pytest.raises(smoke.SmokeError, match=error):
+        smoke.run([sys.executable, "-c", code], cwd=tmp_path, env=dict(os.environ), limit_s=120)
+
+
+def test_the_comparison_of_the_kernels_needs_the_library(tmp_path: Path) -> None:
+    env = {**os.environ, native.VARIABLE: "0"}
+    command = [sys.executable, "-c", smoke.COMPARE_KERNELS]
+    with pytest.raises(smoke.SmokeError, match="has no compiled kernels: NumPy"):
+        smoke.run(command, cwd=tmp_path, env=env, limit_s=120)
+
+
 def test_a_missing_wheel_is_an_error(tmp_path: Path) -> None:
     args = argparse.Namespace(wheel=tmp_path / "a.whl", requirements=tmp_path / "r.txt")
     with pytest.raises(smoke.SmokeError):

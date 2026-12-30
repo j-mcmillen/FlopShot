@@ -69,7 +69,8 @@ jobs:
         run: |
           cargo --version
           cargo fmt --check
-          cargo clippy --all-targets --locked -- -D warnings
+          # No "-D warnings": the Rust of the runner is not fixed, and a new version has new warnings.
+          cargo clippy --all-targets --locked
           cargo test --release --locked
       - name: Build the wheel
         id: build

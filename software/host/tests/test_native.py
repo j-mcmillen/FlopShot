@@ -13,6 +13,7 @@ import math
 import os
 import runpy
 import shutil
+import sys
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -64,7 +65,24 @@ def _with(status: native.Status, calculate: Callable[[], Any]) -> Any:
 
 
 def _same(a: np.ndarray, b: np.ndarray) -> bool:
-    return a.shape == b.shape and a.dtype == b.dtype and np.array_equal(a, b, equal_nan=True)
+    """The same bits: 0.0 is not -0.0. A NaN is the same as each other NaN: the bits of a NaN are
+    not a result."""
+
+    def bits(v: np.ndarray) -> np.ndarray:
+        return np.where(np.isnan(v), math.nan, v).view(np.uint64)
+
+    return a.shape == b.shape and a.dtype == b.dtype and np.array_equal(bits(a), bits(b))
+
+
+def test_the_comparison_sees_each_bit() -> None:
+    a = np.array([0.0, 1.0, math.nan, math.inf])
+    assert _same(a, a.copy())
+    assert _same(a, np.array([0.0, 1.0, -math.nan, math.inf]))
+    for index, value in ((0, -0.0), (1, math.nextafter(1.0, 2.0)), (2, 0.0), (3, -math.inf)):
+        b = a.copy()
+        b[index] = value
+        assert not _same(a, b)
+    assert not _same(a, a[:-1]) and not _same(a, a.astype(np.float32))
 
 
 # ------------------------------------------------------------------------------ undistort
@@ -110,6 +128,21 @@ def test_undistort_far_from_the_axis_and_with_values_that_are_not_numbers(
             xy[column][[5, 550]] = bad
             _undistort_both(library, LENS, *xy)
             _undistort_both(library, LENS, np.array([xy[0][5]]), np.array([xy[1][5]]))
+
+
+def test_undistort_with_a_nan_only_in_the_step_of_y(library: native.Status) -> None:
+    """``max(a, NaN)`` of Python is ``a``: with a step of x of zero, NumPy stops there. The library
+    has the same rule. On the axis x = 0 of a lens without tangential distortion, each step of x is
+    zero. For the first point the step of y is infinity / infinity."""
+    lens = dataclasses.replace(LENS, dist=(0.1, 0.0, 0.0, 0.0, 0.0))
+    for size in (2, 600):  # the two points in one block of the library, and in two blocks
+        x, y = np.zeros(size), np.full(size, 0.3)
+        y[0] = 1e100
+        _undistort_both(library, lens, x, y)
+        _, together = _with(NUMPY, lambda x=x, y=y: geometry.undistort(lens, x, y))
+        _, alone = _with(NUMPY, lambda x=x, y=y: geometry.undistort(lens, x[1:], y[1:]))
+        assert math.isnan(together[0])
+        assert np.all(np.abs(together[1:] - alone) > 1e-9)  # stopped before the end
 
 
 def test_undistort_uses_numpy_for_an_array_that_is_not_contiguous(library: native.Status) -> None:
@@ -318,6 +351,51 @@ def test_the_detector_has_the_same_result(library: native.Status, name: str) -> 
                 return repr(classic.ClassicDetector().detect(image, context))
 
             assert _with(library, detect) == _with(NUMPY, detect)
+
+
+# ------------------------------------------------------------------------------ the wheel
+
+
+@pytest.mark.parametrize(
+    ("fault", "error"),
+    [
+        (None, None),
+        ("undistort", "undistort does not give the bits of NumPy"),
+        ("shade_pixels", "shade_pixels does not give the bits of NumPy .array 6"),
+    ],
+)
+def test_the_check_of_the_wheel_compares_the_kernels(
+    library: native.Status, tmp_path: Path, fault: str | None, error: str | None
+) -> None:
+    """``tools/wheel_smoke.py --kernels compiled``. A fault: one value has a different last bit."""
+    smoke = runpy.run_path(str(Path(__file__).parents[1] / "tools" / "wheel_smoke.py"))
+    code = f"""
+import numpy as np
+from flopshot import native
+kernel = native.{fault}
+def last_bit(values):
+    k = np.argmax(np.abs(values))
+    values.flat[k] = np.nextafter(values.flat[k], np.inf)
+    return values
+def undistort(*args):
+    done = kernel(*args)
+    return done and (last_bit(done[0]), done[1])
+def shade_pixels(*args):
+    done = kernel(*args)
+    return done and (done[0], lambda: np.vstack([(d := done[1]())[:5], last_bit(d[5])]))
+native.{fault} = {fault}
+"""
+    command = [sys.executable, "-c", (code if fault else "") + smoke["COMPARE_KERNELS"]]
+    env = {k: v for k, v in os.environ.items() if k != native.VARIABLE}
+
+    def check() -> str:
+        return smoke["run"](command, cwd=tmp_path, env=env, limit_s=120)
+
+    if error is None:
+        assert "values of compiled library" in check()
+    else:
+        with pytest.raises(smoke["SmokeError"], match=error):
+            check()
 
 
 # ------------------------------------------------------------------------------ the loader

@@ -44,7 +44,7 @@ For a change of the kernels: the NumPy code is the reference. Change the two tog
     uv run pytest tests/test_native.py
     cd native
     cargo test --release
-    cargo clippy --all-targets -- -D warnings
+    cargo clippy --all-targets
     cargo fmt --check
 
 **After a change of only the NumPy code** of these two parts (`undistort` in `src/flopshot/analysis/geometry.py`, and `_shade_pixels` with the functions that it calls in `src/flopshot/analysis/detect/shading.py`), a checkout with the library continues to use the old calculation: the hash is only of the Rust sources. Set `FLOPSHOT_NATIVE=0` to use the new NumPy code. Then run `uv run pytest tests/test_native.py`: it fails while the two are different (it uses the library also with `FLOPSHOT_NATIVE=0`). Make the same change in Rust and build the library again. If you do not know Rust, tell it in the pull request: do not merge the change of only one of the two.
@@ -1533,7 +1533,7 @@ The script `tools/wheel_smoke.py` does the check:
 
 1. It compares the files of the package in the wheel with the files that git tracks in `src/flopshot` (`--source`). A missing file and an extra file are errors, and the message names the files. The file of the commit (`_build_commit.txt`) and the library of the compiled kernels are the permitted extra files. Without `--source` (no checkout), the script tells that it skipped this step.
 2. It makes a new environment out of the checkout and installs the locked dependencies with their hashes, then the wheel. These are the steps of a user (section "Install from a release"). `pip check` tells if the wheel needs a package or a version that is not in the lock.
-3. It runs each command of the installed package with `--help`, then `flopshot --version` and `flopshot --env`. The list of the commands comes from the package: a new command is tested with no change of the script. With `--kernels compiled` or `--kernels numpy`, `flopshot --env` must tell that the installed app uses this code.
+3. It runs each command of the installed package with `--help`, then `flopshot --version` and `flopshot --env`. The list of the commands comes from the package: a new command is tested with no change of the script. With `--kernels compiled` or `--kernels numpy`, `flopshot --env` must tell that the installed app uses this code. With `compiled`, a short calculation with each compiled kernel must also give the bits of the NumPy code of the installed app.
 4. It imports each module of the installed package, in one process with no screen. The packages of the extra `vlm` are not installed: the app runs without them, thus a module that needs one of them for its import is an error (the modules of `flopshot.vlm` import them in functions).
 5. It loads the code of the main window with no screen (`QT_QPA_PLATFORM=offscreen`). It does not open the window: the window reads the settings of the user, and it has no option to end by itself.
 6. It records a session of 11 s with `flopshot-record --sim`. The session must have `session.json` and at least one record with `shot.json`.
