@@ -73,6 +73,8 @@ log = logging.getLogger(__name__)
 #: in full milliseconds, thus a value below 1 ms is a wait of 0. A thread that waits for the
 #: interpreter then does not sleep: it asks again and again, and gets the interpreter almost
 #: immediately. The cost is approximately one processor thread more while a thread computes.
+#: The Media Foundation reader (issue #603) has a queue of 0.5 s: it does not need this value. The
+#: value stays for both backends until a measurement with the real cameras shows that it is safe.
 STREAM_SWITCH_S = 0.0005
 
 
@@ -122,6 +124,9 @@ class CameraSetup:
     layer: CameraLayer
     mode: CameraMode = "trigger"
     controls: Mapping[str, float] = field(default_factory=dict)
+    #: A message for the user about the selection of the layer (cameras/backend.py). The same
+    #: text of two cameras is shown one time.
+    note: str = ""
 
 
 class CaptureApp:
@@ -264,6 +269,8 @@ class CaptureApp:
         core_box.append(core)
         for warning in session.warnings:  # for example a data root path that is too long
             core.warn("storage", warning)
+        for note in dict.fromkeys(s.note for s in self.camera_setups.values() if s.note):
+            core.warn("camera", note)
         self.writer.start()
         core.start()
         if any(s.mode == "stream" for s in self.camera_setups.values()):

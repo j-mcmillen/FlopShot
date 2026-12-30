@@ -16,10 +16,11 @@ BACKENDS: dict[str, int] = {"MSMF": cv2.CAP_MSMF, "DSHOW": cv2.CAP_DSHOW, "ANY":
 
 
 def default_backend() -> str:
-    """The default backend: DirectShow on Windows (owner decision, 11 December 2026).
+    """The default OpenCV backend: DirectShow on Windows (owner decision, 11 December 2026).
 
-    CAP_MSMF gave no frames from the cameras of the owner (0C45:636D) in two probe runs
-    (error -1072873821 in each mode). It stays available as an explicit choice.
+    It is for the trigger mode and the fallback of the stream mode (backend.py). In two probe
+    runs CAP_MSMF gave no frames from the cameras of the owner (error -1072873821, that is
+    0xC00D3EA3: another program had the camera). It stays available as an explicit choice.
     """
     return "DSHOW" if sys.platform == "win32" else "ANY"
 

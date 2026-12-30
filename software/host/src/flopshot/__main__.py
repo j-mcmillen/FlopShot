@@ -49,6 +49,8 @@ class _StoreCameraMode(argparse.Action):
 
 
 def build_parser() -> argparse.ArgumentParser:
+    from flopshot.cameras.backend import BACKENDS, OPTION_HELP
+
     p = argparse.ArgumentParser(
         prog="flopshot",
         description="FlopShot capture app. Without --sim, --port and --tcp, the connection page "
@@ -99,6 +101,7 @@ def build_parser() -> argparse.ArgumentParser:
         "(they need the hardware trigger). The watch flashes of the tee watcher operate in the two "
         "modes",
     )
+    p.add_argument("--camera-backend", choices=BACKENDS, help=OPTION_HELP)
     p.add_argument(
         "--camera-stream-focus",
         choices=("auto", "manual"),
@@ -155,6 +158,7 @@ def ignored_options(args: argparse.Namespace) -> list[str]:
                 ("--camera-a", args.camera_a is not None),
                 ("--camera-b", args.camera_b is not None),
                 ("--camera-mode", args.camera_mode != "stream"),
+                ("--camera-backend", getattr(args, "camera_backend", None) is not None),
                 ("--camera-stream-focus", getattr(args, "camera_stream_focus", None) is not None),
             )
             if given
@@ -187,6 +191,7 @@ def ignored_options(args: argparse.Namespace) -> list[str]:
                     ("--camera-a", args.camera_a is not None),
                     ("--camera-b", args.camera_b is not None),
                     ("--camera-mode", args.camera_mode_given),
+                    ("--camera-backend", args.camera_backend is not None),
                     ("--camera-stream-focus", args.camera_stream_focus is not None),
                 ),
             ),
@@ -270,6 +275,7 @@ def main(argv: list[str] | None = None) -> int:
         seed=args.seed,
         camera_mode=args.camera_mode,
         camera_mode_given=args.camera_mode_given,
+        camera_backend=args.camera_backend,
         camera_stream_focus=args.camera_stream_focus,
         play=args.play,
         play_every=args.every,
