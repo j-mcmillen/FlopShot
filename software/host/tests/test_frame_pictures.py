@@ -321,6 +321,8 @@ def test_the_coco_file_names_turned_pictures(tmp_path: Path, copy_files: bool) -
     assert not result.skipped
     (line,) = read_manifest(dest / "manifest.jsonl")
     assert all(i["file_rotation"] == 180 for i in line["files"]["images"])
+    # A reader of version 1 would show these pictures upside down.
+    assert json.loads((dest / "export.json").read_text("utf-8"))["format_version"] == 2
     images = json.loads((dest / COCO_FILE).read_text("utf-8"))["images"]
     assert images
     for image in images:

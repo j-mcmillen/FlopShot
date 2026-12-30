@@ -61,7 +61,7 @@ Manifest only:
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `format` | text | `"flopshot-export"` |
-| `format_version` | number | `1` |
+| `format_version` | number | `2` if an image of the manifest has a `file_rotation` (section 6.2), else `1` |
 | `created_utc` | time | When the app made the export (UTC, as in the shot record format, section 4.2) |
 | `app` | object | `version`: the version of the app |
 | `filter` | text | The filter of the shot browser in words, for example `verdict pass; club 7i`. `all records` if there is no filter. |
@@ -310,7 +310,7 @@ A frame is in the file one time, also if two sources examined it. The examinatio
 ## 8. Changes to the format
 
 - A new field does not change `format_version`. A reader ignores the fields that it does not know.
-- A change that an old reader cannot read correctly increases `format_version`.
+- A change that an old reader cannot read correctly increases `format_version`. An export without such data keeps the older version, thus an old reader can continue to read it (as version 3 of the [shot record format](shot-record-format.md)).
 
 ## 9. Versions
 
@@ -322,6 +322,7 @@ A frame is in the file one time, also if two sources examined it. The examinatio
 | 1 | 2026-12 | Image labels (issue #110, task V9-T5). New fields: `image_labels` in `export.json` (section 5), `files.annotations_json` and the object `image_labels` in the manifest (sections 6.2 and 6.7). New file `image_labels_coco.json` (section 7). No change of `format_version` (section 8). |
 | 1 | 2026-12 | Reference data (issue #144). New fields: `with_reference` and `reference_csv` in `export.json` (section 5), `files.reference_json` and the object `reference` in the manifest (sections 6.2 and 6.8). New file `reference.csv` (section 6.9). No change of `format_version` (section 8). |
 | 1 | 2026-12 | Stream window (issue #512). New optional fields of `frames` in the manifest: `open_us`, `close_us`, `ball_flashes`, `club_flashes`, `level`, `light`, and the new object `stream` of `capture` (section 6.4). `trigger_us` and `frame_delay_ms` of these frames are `null`. |
+| 2 | 2026-12 | Image files that a reader must turn (issue #603). New field `file_rotation` of `files.images` (section 6.2): a reader that does not know it shows the picture upside down. `format_version` is 2 only if an image has this field. The COCO file (section 7) names the turned copies of these images in the new folder `image_labels_coco`; it needs no change of its reader. |
 
 ## 10. Comparison report of the reference data
 

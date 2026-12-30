@@ -65,3 +65,19 @@ def test_the_frame_keeps_the_turn_and_the_times() -> None:
         "frame_clock",
         2,
     )
+
+
+def test_the_turn_comes_only_from_the_field_not_from_exif() -> None:
+    """The camera never sends an EXIF field; a decode that uses one turns the picture twice."""
+    tiff = (
+        b"II*\x00\x08\x00\x00\x00"
+        + b"\x01\x00"
+        + b"\x12\x01\x03\x00\x01\x00\x00\x00\x03\x00\x00\x00"
+    )
+    body = b"Exif\x00\x00" + tiff + b"\x00\x00\x00\x00"
+    data = _jpeg()
+    turned = data[:2] + b"\xff\xe1" + (len(body) + 2).to_bytes(2, "big") + body + data[2:]
+    seen = cv2.imdecode(np.frombuffer(turned, np.uint8), cv2.IMREAD_GRAYSCALE)
+    plain = decode_grey(JpegImage(data))
+    assert plain is not None and np.array_equal(seen, plain[::-1, ::-1])  # OpenCV knows the field
+    assert np.array_equal(decode_grey(JpegImage(turned)), plain)

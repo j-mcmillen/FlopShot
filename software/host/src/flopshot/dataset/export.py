@@ -87,7 +87,9 @@ from flopshot.storage.payload import upright_file
 from flopshot.storage.reference import NO_READING, REFERENCE_FILE, VALUES
 
 EXPORT_FORMAT = "flopshot-export"
-EXPORT_FORMAT_VERSION = 1
+#: The newest version. ``export.json`` has it only if an image of the manifest has a
+#: ``file_rotation``: a reader of version 1 would show that picture upside down. Else version 1.
+EXPORT_FORMAT_VERSION = 2
 COCO_IMAGES = "image_labels_coco"  # the turned image files of the COCO file
 MANIFEST = "manifest.jsonl"
 EXPORT_JSON = "export.json"
@@ -517,6 +519,7 @@ def export_manifest(
         reference_rows: list[list[Any]] = []
         skipped: list[SkippedRecord] = []
         n_files = n_bytes = synthetic = with_analysis = with_reference = 0
+        turned = False
         copied_sessions: set[str] = set()
         for k, record in enumerate(records):
             try:
@@ -560,6 +563,7 @@ def export_manifest(
                     coco.add_record(entry, labels, problems)
             if entry is not None:
                 lines.append(json_line(entry) + "\n")
+                turned |= any("file_rotation" in image for image in entry["files"]["images"])
                 synthetic += 1 if entry["session"]["synthetic"] else 0
                 with_analysis += 1 if entry["analysis"] is not None else 0
                 reference_rows.append(csv_values(entry))
@@ -568,7 +572,7 @@ def export_manifest(
                 progress(k + 1, total)
         info = {
             "format": EXPORT_FORMAT,
-            "format_version": EXPORT_FORMAT_VERSION,
+            "format_version": EXPORT_FORMAT_VERSION if turned else 1,
             "created_utc": utc_now(),
             "app": {"version": __version__},
             "filter": description or "",

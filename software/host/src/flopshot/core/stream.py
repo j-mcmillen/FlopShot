@@ -95,7 +95,6 @@ DARK_FRAMES = 4
 PERIOD_SPAN = 48
 #: The groups start at each 8th frame.
 PERIOD_STEP = 8
-#: The mean level uses each 8th pixel of each 8th row.
 
 NO_FRAMES = "no frame of the stream window is in the camera ring"
 NO_REFERENCE = "the time of the shot is not known (the shot record is lost)"
