@@ -16,6 +16,28 @@ static int64_t next_flash_us(const club_plan_t *p)
     return p->given == 0 ? planned : later(planned, p->last_end_us + STROBE_GAP_MIN_US + CLUB_GAP_MARGIN_US);
 }
 
+/*
+ * 0.14.0: the next club flash of the radar curve. The times are k periods before the predicted impact, k = 1, 2, 3 ...,
+ * and k is not more than the number of flashes that remain. A time that is a quarter of a period or less in the past
+ * still counts (the task is some microseconds late). Two flashes are half a period apart or more: a prediction that moves
+ * later must not give two flashes at almost the same position of the club. False: no more club flashes.
+ */
+static bool curve_flash_us(const club_plan_t *p, int64_t now_us, int64_t *t_us)
+{
+    int64_t from = later(now_us - p->period_us / 4, p->earliest_us);
+    if (p->given > 0) {
+        from = later(from, p->last_end_us + STROBE_GAP_MIN_US + CLUB_GAP_MARGIN_US);
+        from = later(from, p->last_end_us - (int64_t)p->width_us + p->period_us / 2);
+    }
+    for (uint32_t k = p->count - p->given; k > 0; k--) {
+        *t_us = p->impact_us - (int64_t)k * p->period_us;
+        if (*t_us >= from) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool club_applies(const settings_t *s, trig_source_t trigger)
 {
     return trigger == TRIG_RADAR && (s->club_flash_count > 0 || club_auto_applies(s));
@@ -26,6 +48,16 @@ bool club_auto_applies(const settings_t *s)
     return s->club_auto != 0 && s->radar_detector == 1;
 }
 
+bool club_curve_applies(const settings_t *s)
+{
+    return s->club_auto == 2 && club_auto_applies(s);
+}
+
+bool club_edge_early(const club_plan_t *p, int64_t edge_us)
+{
+    return p->curve && p->impact_us != INT64_MIN && edge_us < p->impact_us - (int64_t)p->mic_early_us;
+}
+
 bool club_predicts(const settings_t *s)
 {
     return s->ball_predict_us > 0 && s->ball_predict_us <= (int64_t)s->mic_wait_ms * 1000;
@@ -33,7 +65,13 @@ bool club_predicts(const settings_t *s)
 
 const char *club_wait_warning(const settings_t *s)
 {
-    if (club_auto_applies(s) &&
+    if (club_curve_applies(s)) {
+        int64_t latest_us = (int64_t)CLUB_CURVE_PASS_MAX_MS * 1000
+                            + (int64_t)s->impact_offset_mm * 1000 / CLUB_CURVE_MPS_MIN + (int64_t)s->impact_margin_us;
+        if ((int64_t)s->mic_wait_ms * 1000 < latest_us) {
+            return CLUB_TEXT_CURVE_WAIT;
+        }
+    } else if (club_auto_applies(s) &&
         (int64_t)s->mic_wait_ms * 1000 < (int64_t)CLUB_AUTO_WAIT_MS * 1000 + (int64_t)s->impact_margin_us) {
         return CLUB_TEXT_AUTO_WAIT;
     }
@@ -60,10 +98,12 @@ void club_begin(club_plan_t *p, const settings_t *s, int64_t t_radar_us, int64_t
         .last_end_us = INT64_MIN,
         .t_radar_us = t_radar_us,
         .speed_wait = club_auto_applies(s),
-        .speed_until_us = t_radar_us + CLUB_SPEED_WAIT_US,
+        .speed_until_us = t_radar_us + (club_curve_applies(s) ? CLUB_CURVE_WAIT_US : CLUB_SPEED_WAIT_US),
         .impact_us = INT64_MIN,
         .ball_count = s->flash_count,
         .ball_period_us = s->flash_period_us,
+        .curve = club_curve_applies(s),
+        .mic_early_us = s->mic_early_us,
     };
 }
 
@@ -97,13 +137,33 @@ void club_speed(club_plan_t *p, const settings_t *s, float mps, int64_t now_us)
     p->predict = s->ball_predict_us > 0 && p->predict_us <= p->deadline_us;
 }
 
+void club_curve(club_plan_t *p, const settings_t *s, int64_t pass_us, float mps, int64_t now_us)
+{
+    (void)now_us;
+    /* NULL also for a speed that is 0, negative, not a number or too high. */
+    const radar_flash_row_t *row = radar_flash_select(RADAR_CLUB_RATIO * mps, p->width_us, p->count, p->width_us);
+    if (!p->curve || row == NULL) {
+        return;
+    }
+    p->speed_wait = false;
+    p->speed_mps = mps;
+    /* mm / (m/s) = ms. The limit prevents an overflow; the fit gives 8 m/s or more. */
+    const float offset_us = (float)s->impact_offset_mm * 1000.0f / (mps > 0.1f ? mps : 0.1f);
+    p->impact_us = pass_us + (int64_t)(offset_us + 0.5f);
+    p->period_us = row->club_period_us;
+    p->ball_count = row->ball_count < s->flash_count ? row->ball_count : s->flash_count;
+    p->ball_period_us = row->ball_period_us;
+    p->predict_us = p->impact_us + (int64_t)s->impact_margin_us;
+    p->predict = s->ball_predict_us > 0 && p->predict_us <= p->deadline_us;
+}
+
 club_act_t club_next(const club_plan_t *p, int64_t now_us, bool stop, bool edge, int64_t edge_us, int64_t *until_us)
 {
     *until_us = now_us;
     if (stop) {
         return CLUB_STOP;
     }
-    if (p->mic && edge && edge_us <= (p->predict && !p->speed_wait ? p->predict_us : p->deadline_us)) {
+    if (p->mic && edge && !club_edge_early(p, edge_us) && edge_us <= (p->predict && !p->speed_wait ? p->predict_us : p->deadline_us)) {
         return CLUB_BALL;
     }
     if (p->speed_wait && now_us <= p->deadline_us) {
@@ -117,8 +177,14 @@ club_act_t club_next(const club_plan_t *p, int64_t now_us, bool stop, bool edge,
         return CLUB_END;
     }
     if (!p->refused && p->given < p->count) {
-        int64_t next = next_flash_us(p);
-        if (next <= p->deadline_us && (!p->predict || next < p->predict_us) &&
+        int64_t next = 0;
+        bool more = true;
+        if (p->curve && p->impact_us != INT64_MIN) {
+            more = curve_flash_us(p, now_us, &next);
+        } else {
+            next = next_flash_us(p);
+        }
+        if (more && next <= p->deadline_us && (!p->predict || next < p->predict_us) &&
             (p->impact_us == INT64_MIN || next < p->impact_us)) {
             if (now_us >= next) {
                 return CLUB_FLASH;

@@ -30,6 +30,9 @@
  *
  * 0.13.0 (controller-link.md section 14, issue #286): with club_auto 1, the club speed that the radar task measures gives
  * the times of the flashes (club_speed() in club_logic.c).
+ *
+ * 0.14.0 (controller-link.md section 15, issue #546): with club_auto 2, each new estimate of the radar curve moves the
+ * predicted impact (club_curve() in club_logic.c). A microphone edge that comes too early does not start the ball flashes.
  */
 #include "shot.h"
 #include <stdio.h>
@@ -66,7 +69,8 @@
 #define BIT_GATE     (1u << 8)   /* 0.5.0: the console closed the gate ('ball absent') */
 #define BIT_DISARM   (1u << 9)   /* 0.5.0: the command 'disarm' */
 #define BIT_CAL      (1u << 10)  /* 0.8.0: 'calframes' (s_creq) */
-#define BIT_SPEED    (1u << 11)  /* 0.13.0: a measurement of the club speed ended (radar_club_speed() has the value) */
+#define BIT_SPEED    (1u << 11)  /* 0.13.0: a measurement of the club speed ended (radar_club_speed() has the value).
+                                  * 0.14.0: also a new estimate of the radar curve (radar_club_curve()) */
 #define BITS_TRIG    (BIT_RADAR | BIT_MIC | BIT_MANUAL)
 #define BITS_SHUT    (BIT_SHUT_A | BIT_SHUT_B)
 
@@ -80,6 +84,7 @@
 #define SPIN_US             2000        /* the last part of a precise wait is a busy wait */
 #define CLOSE_EXTRA_US      5000        /* after the last flash: wait for the close edges (first value) */
 #define RADAR_WAIT_EXTRA_US 300000      /* longest wait for radar data after the window end */
+#define CURVE_AFTER_PASS_US 10000       /* 0.14.0: the curve fit continues until this time after the pass */
 #define FRAME_SPIN_US       1500        /* watch frames: the last part of the wait for a frame is a busy wait */
 #define WATCH_LEAD_US       5000        /* frame 0 is this long after the watch start (first value) */
 #define RADAR_GATED_HOLDOFF_US 250000   /* X1: after a gated radar trigger, the detector listens again after this
@@ -87,6 +92,16 @@
 #define BALL_DONE_WAIT_MS   3000        /* 'ball present': the task took the request; its records can wait */
 #define BALL_LAST_WAIT_MS   50          /* recheck R4: after a failed cancel, the answer of the task comes soon */
 #define BALL_STOP_TEXT      "The command 'stop' or 'disarm' came first. The ball gate stays closed."
+
+/* TEMPORARY (issue #546): the real function is in radar.c, from the part of the radar curve. Remove it at the join. */
+bool radar_club_curve(int64_t *pass_us, float *speed_mps, uint32_t *seq);
+__attribute__((weak)) bool radar_club_curve(int64_t *pass_us, float *speed_mps, uint32_t *seq)
+{
+    (void)pass_us;
+    (void)speed_mps;
+    (void)seq;
+    return false;
+}
 
 typedef enum { SQ_IDLE, SQ_READY, SQ_TRIGGERED, SQ_WAIT_SHUTTER, SQ_FLASH, SQ_COLLECT, SQ_SEND, SQ_LOCKOUT } sq_t;
 
@@ -1082,6 +1097,33 @@ static void club_wait(int64_t until_us)
     }
 }
 
+/* 0.14.0: puts the last estimate of the radar curve into the record. True if it is a new one since the last call of this
+ * step (*have and *seq are the state of the caller). No wait. */
+static bool curve_update(shot_record_t *r, bool *have, uint32_t *seq)
+{
+    int64_t pass_us;
+    float mps;
+    uint32_t n;
+    if (!r->curve || !radar_club_curve(&pass_us, &mps, &n) || (*have && n == *seq)) {
+        return false;
+    }
+    *have = true;
+    *seq = n;
+    r->club_pass_us = pass_us;
+    r->club_speed_mps = mps;
+    return true;
+}
+
+/* 0.13.0: the values that the club speed or the curve gave to the plan. */
+static void record_plan(shot_record_t *r, const club_plan_t *p)
+{
+    r->impact_pred_us = p->impact_us;
+    if (p->impact_us != INT64_MIN) {
+        r->auto_count = p->ball_count;
+        r->auto_period_us = p->ball_period_us;
+    }
+}
+
 /*
  * 0.12.0 (club_logic.h): the club flashes, until the microphone edge, the predicted time, the end of mic_wait_ms or
  * 'stop'. Returns the time of the first ball flash and what starts it (*start), or INT64_MIN if there are no ball flashes
@@ -1091,23 +1133,37 @@ static int64_t club_flashes(shot_record_t *r, int64_t earliest_us, ball_start_t 
 {
     club_plan_t p;
     club_begin(&p, &r->set, r->t_radar_us, earliest_us);
+    bool have = false;      /* 0.14.0: curve_update() */
+    uint32_t seq = 0;
     for (;;) {
         absorb(0);
         s_pend &= ~BIT_SPEED;   /* only a wake-up; before radar_club_speed(), so that no value is lost */
         bool edge = (s_pend & BIT_MIC) != 0;
         int64_t edge_us = edge ? mic_edge_us() : INT64_MIN;
-        if (p.speed_wait && !edge) {   /* 0.13.0: an edge before the speed is known: the settings give the ball flashes */
+        if (curve_update(r, &have, &seq)) {   /* 0.14.0: before the decision about the edge */
+            club_curve(&p, &r->set, r->club_pass_us, r->club_speed_mps, esp_timer_get_time());
+            record_plan(r, &p);
+        }
+        if (edge && !(s_pend & BIT_STOP) && club_edge_early(&p, edge_us)) {
+            /* 0.14.0: not the impact. The next edge can still start the ball flashes. */
+            s_pend &= ~BIT_MIC;
+            if (r->mic_early++ == 0) r->t_mic_early_us = edge_us;
+            mic_listen_again(CLUB_EARLY_HOLDOFF_US);
+            continue;
+        }
+        if (p.curve) {
+            int64_t now = esp_timer_get_time();
+            if (p.speed_wait && !edge && now >= p.speed_until_us) {
+                club_speed(&p, &r->set, 0.0f, now);   /* no estimate: the settings */
+            }
+        } else if (p.speed_wait && !edge) {   /* 0.13.0: an edge before the speed is known: the settings give the ball flashes */
             float mps;
             int64_t now = esp_timer_get_time();
             bool known = radar_club_speed(&mps);
             if (known || now >= p.speed_until_us) {
                 club_speed(&p, &r->set, known ? mps : 0.0f, now);
                 r->club_speed_mps = p.speed_mps;
-                r->impact_pred_us = p.impact_us;
-                if (p.impact_us != INT64_MIN) {
-                    r->auto_count = p.ball_count;
-                    r->auto_period_us = p.ball_period_us;
-                }
+                record_plan(r, &p);
             }
         }
         int64_t until;
@@ -1157,6 +1213,7 @@ static void run_shot(uint32_t src_bit, bool gate_open)
     r->t_radar_us = r->t_mic_us = r->t_trigger_us = r->t_camera_us = INT64_MIN;
     r->radar_first_us = INT64_MIN;
     r->impact_pred_us = INT64_MIN;
+    r->club_pass_us = r->t_mic_early_us = INT64_MIN;
     r->gate_open = gate_open;
     const settings_t *s = &r->set;
 
@@ -1193,6 +1250,7 @@ static void run_shot(uint32_t src_bit, bool gate_open)
     if (r->t_trigger_us == INT64_MIN) {
         r->t_trigger_us = r->t_camera_us;   /* cannot occur; keeps the radar window defined */
     }
+    r->curve = r->trigger == TRIG_RADAR && club_curve_applies(s);   /* 0.14.0 */
     hist_push(&s_start_ring, r->t_trigger_us, r->id);   /* 0.4.0: the shots of a dump window */
 
     /* WAIT_SHUTTER (camera_sync strobe) or the fixed delay (camera_sync delay). */
@@ -1255,8 +1313,13 @@ static void run_shot(uint32_t src_bit, bool gate_open)
     bool mic_done = (r->trigger != TRIG_RADAR || !s->mic_enable || r->mic_seen
                      || (club && !r->shutter_timeout && !predicted));
     bool close_done = false, radar_done = false;
+    /* 0.14.0: the curve fit continues until CURVE_AFTER_PASS_US after the pass. The last estimate goes into the record.
+     * Only the record waits for it: the ball flashes were given before this loop. */
+    bool have = false;
+    uint32_t seq = 0;
     while (!(mic_done && close_done && radar_done)) {
         absorb(pdMS_TO_TICKS(1));
+        (void)curve_update(r, &have, &seq);
         now = esp_timer_get_time();
         if (s_pend & BIT_STOP) {
             r->aborted = true;
@@ -1282,12 +1345,20 @@ static void run_shot(uint32_t src_bit, bool gate_open)
             radar_stats_t rs;
             radar_get_stats(&rs);
             int64_t newest = radar_newest_end_us();
-            radar_done = !rs.running || (newest != INT64_MIN && newest >= radar_end)
+            int64_t need = radar_end;
+            if (r->club_pass_us != INT64_MIN && r->club_pass_us + CURVE_AFTER_PASS_US + RADAR_BLOCK_US > need) {
+                need = r->club_pass_us + CURVE_AFTER_PASS_US + RADAR_BLOCK_US;   /* one block: the time of its fit */
+            }
+            radar_done = !rs.running || (newest != INT64_MIN && newest >= need)
                          || now >= radar_end + RADAR_WAIT_EXTRA_US;
         }
     }
     mic_disable();
     s_mic_on = false;
+    if (!r->mic_seen && r->mic_early > 0) {   /* 0.14.0: only early edges came: the first one stays in the record */
+        r->t_mic_us = r->t_mic_early_us;
+        r->mic_seen = true;
+    }
     /* 0.6.0: the blanked edges while this shot listened for the microphone (radar start only; mic_blank_clear()
      * above). A trigger from the microphone or 'trig' stops the listening before the flashes: none. */
     r->t_mic_blank_us = INT64_MIN;
@@ -1846,6 +1917,8 @@ static int cmd_shot(int argc, char **argv)
     if (r.club_flash_error != NULL) cmd_printf("Club flash refused: %s\n", r.club_flash_error);
     if (r.club_speed_mps > 0.0f) cmd_printf("Club speed (radar)   %.2f m/s\n", (double)r.club_speed_mps);
     if (r.impact_pred_us != INT64_MIN) print_time("Predicted impact", r.impact_pred_us, ref);
+    if (r.club_pass_us != INT64_MIN) print_time("Club pass at radar", r.club_pass_us, ref);   /* 0.14.0 */
+    if (r.mic_early > 0) cmd_printf("Early mic edges      %u ignored\n", (unsigned)r.mic_early);
     if (r.bank_mv >= 0) cmd_printf("Bank voltage before  %d.%02d V\n", r.bank_mv / 1000, (r.bank_mv % 1000) / 10);
     else cmd_printf("Bank voltage before  not measured\n");
     cmd_printf("Flashes in exposure  %s\n", exposure_text(&r));
