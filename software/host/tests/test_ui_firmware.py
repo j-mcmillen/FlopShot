@@ -39,10 +39,11 @@ from flopshot.firmware import (
 from flopshot.firmware.image import inspect_bytes
 from flopshot.link.transport import TcpTransport
 from flopshot.sim import SimServer
-from flopshot.ui import firmware_panel, settings_window
+from flopshot.ui import firmware_panel
 from flopshot.ui import firmware_view as fv
-from flopshot.ui.firmware_panel import FirmwareTab, FirmwareUpdateControl
+from flopshot.ui.firmware_panel import FirmwareBox, FirmwareUpdateControl
 from flopshot.ui.keys import Action
+from flopshot.ui.settings_catalog import SectionKey
 
 pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
@@ -77,9 +78,6 @@ def rig(tmp_path: Path) -> Iterator[UiRig]:
         control.cancel()
         control.wait_worker(10.0)
         wait_until(control, lambda: not control.busy)
-    window = settings_window.find_settings(r.window)
-    if window is not None:
-        window.close()
     r.close()
 
 
@@ -119,12 +117,12 @@ def connect(
     )
 
 
-def open_tab(rig: UiRig) -> FirmwareTab:
-    rig.window.open_settings()
+def open_tab(rig: UiRig) -> FirmwareBox:
+    rig.window.open_settings(SectionKey.FIRMWARE)
     process_events()
-    window = settings_window.find_settings(rig.window)
-    assert window is not None and window.firmware_tab is not None
-    return window.firmware_tab
+    box = rig.window.settings_page.firmware_box
+    assert box is not None
+    return box
 
 
 def select(rig: UiRig, path: Path) -> FirmwareUpdateControl:
@@ -198,7 +196,7 @@ def test_the_tab_shows_the_health_of_the_controller(rig: UiRig) -> None:
     assert not tab.detail.isHidden()
 
 
-def _port_open(rig: UiRig, identity: PortIdentity | None) -> tuple[FirmwareTab, list[str]]:
+def _port_open(rig: UiRig, identity: PortIdentity | None) -> tuple[FirmwareBox, list[str]]:
     """The state PORT OPEN with a port of this USB identity. Returns the tab and the ports
     that the lookup got."""
     looked: list[str] = []
@@ -558,8 +556,7 @@ def test_the_app_does_not_close_end_or_arm_during_the_update(
     rig: UiRig, tmp_path: Path, server: SimServer, confirm: list[str]
 ) -> None:
     tab = open_tab(rig)
-    window = settings_window.find_settings(rig.window)
-    assert window is not None
+    page = rig.window.settings_page
     connect(rig)
     select(rig, write_file(tmp_path))
     control = rig.window.firmware
@@ -575,12 +572,6 @@ def test_the_app_does_not_close_end_or_arm_during_the_update(
     answer_release(rig)
     wait_until(control, lambda: control.write_started)
     rig.clear_sent()
-    # The settings window: Close, Esc-free reject and the end of the session do not close it.
-    window.close()
-    window.reject()
-    process_events()
-    assert window.isVisible() and not window.closed
-    assert window.message_label.text() == fv.BUSY_CLOSE_TEXT
     # The main window: no close, no end of the session, no Ready, no bench arm.
     rig.window.close()
     process_events()
@@ -588,8 +579,8 @@ def test_the_app_does_not_close_end_or_arm_during_the_update(
     rig.window.end_session_from_menu()
     assert rig.proxy.running
     rig.window.on_button(Action.READY)
-    window.strobe_tab.bench_button.setEnabled(True)
-    window.strobe_tab.ask_bench_arm()
+    page.bench.bench_button.setEnabled(True)
+    page.bench.ask_bench_arm()
     assert rig.sent() == [] and arm_commands(rig) == []
     # Ctrl+C in the console: the app closes after the update.
     rig.window.end_and_close("Ctrl+C in the console")
@@ -597,9 +588,6 @@ def test_the_app_does_not_close_end_or_arm_during_the_update(
     rig.window.close_after_update = None  # the test closes the app itself
     go_on.set()
     wait_until(control, lambda: not control.busy)
-    window.close()
-    process_events()
-    assert window.closed
 
 
 def test_the_tab_cannot_start_two_updates(
@@ -655,7 +643,7 @@ def test_a_crash_of_the_worker_leaves_the_tab_usable_and_takes_the_port_back(
 
 def _failed_update(
     rig: UiRig, tmp_path: Path, server: SimServer, flasher: Any
-) -> tuple[FirmwareTab, UpdateResult]:
+) -> tuple[FirmwareBox, UpdateResult]:
     tab = open_tab(rig)
     connect(rig)
     select(rig, write_file(tmp_path))

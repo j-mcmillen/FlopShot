@@ -15,8 +15,10 @@ the page asks one question at its top: Apply, Discard or Stay. The question is a
 and not a window: Ready, Stop, R and Esc operate while it shows, and never wait for it. Esc is Stop,
 as on each page; it also answers "Stay", and the changes stay.
 
-Safety: to show the page or a section sends nothing. A click that sends a command sends the user
-activity first, one time (design 9.1). No button takes the keyboard focus.
+Safety: to show the page or a section does nothing to the strobe and sends no user activity. The
+page only reads the settings of the controller one time for each connection, when it shows
+(``ReadSettings``: the core gives them only to a request). A click that sends a command sends the
+user activity first, one time (design 9.1). No button takes the keyboard focus.
 """
 
 from __future__ import annotations
@@ -26,7 +28,7 @@ from collections.abc import Callable
 from typing import Any
 
 from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtGui import QResizeEvent
+from PySide6.QtGui import QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -233,6 +235,7 @@ class SettingsPage(QWidget):
         self.firmware = firmware
         self.output = opengolfsim
         self._activity_sent = False
+        self._read = False  # the settings of this connection are read, or the app asks for them
         self._ready = False  # the parts report their changes while the page is made
         self._after: Callable[[], None] | None = None  # what the question waits for
         self._what = ""
@@ -400,7 +403,22 @@ class SettingsPage(QWidget):
         self.profile_label.setText(
             f"The active unit profile: {name}." if name else "No unit profile is active."
         )
+        self.read_once()
         self.update_changes()
+
+    def read_once(self) -> None:
+        """The core gives the settings only to a request. No user activity: the user pushed no
+        button for it, and the arm time does not start again."""
+        link = getattr(self.proxy, "link_status", None)
+        if self._read or not self.isVisible() or link is None:
+            return
+        state = self.state
+        if state.running and state.connected and not state.firmware_busy:
+            self._read = self.proxy.command(cmd.ReadSettings()) is not False
+
+    def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 (Qt name)
+        super().showEvent(event)
+        self.read_once()
 
     def update_changes(self) -> None:
         if not self._ready:
@@ -561,6 +579,7 @@ class SettingsPage(QWidget):
     # ------------------------------------------------------------------ core events
 
     def on_controller_settings(self, event: Any) -> None:
+        self._read = True
         values = dict(getattr(event, "values", {}) or {})
         ranges = dict(getattr(event, "ranges", {}) or {})
         text = getattr(event, "text", "") or ""
@@ -573,7 +592,10 @@ class SettingsPage(QWidget):
         self.arm_time.on_arm_state(state)
         self.show_state()
 
-    def on_link_status(self, _status: object) -> None:
+    def on_link_status(self, status: Any) -> None:
+        if not (status.connected and status.ready):
+            self._read = False
+            self.controller.link_lost()
         self.show_state()
 
     def on_camera_status(self, status: Any) -> None:
@@ -600,6 +622,7 @@ class SettingsPage(QWidget):
         self.show_state()
 
     def on_app_started(self, _event: object) -> None:
+        self._read = False
         self.arm_time.refresh()
         self.tee_box.load()
         self.cameras.refresh()
@@ -608,6 +631,7 @@ class SettingsPage(QWidget):
 
     def on_session_ended(self, _event: object = None) -> None:
         """The values of the session are gone. A change that is not applied stays."""
+        self._read = False
         for part in (self.controller, *self.cameras.boxes.values(), self.arm_time, self.tee_box):
             part.session_ended()
         self.cameras.set_controller_settings(None)

@@ -21,15 +21,16 @@ from PySide6.QtWidgets import QApplication, QDialogButtonBox, QMessageBox
 from test_core_safety import is_arm_command
 from ui_rig import process_events, qapp
 
-from flopshot.core import commands as cmd
 from flopshot.core.app import CaptureApp
 from flopshot.link.transport import TcpTransport
 from flopshot.runner.simulate import SimSetup
-from flopshot.ui import preview_window, settings_window
+from flopshot.ui import bench_arm, preview_window
 from flopshot.ui.bridge import AppProxy
+from flopshot.ui.keys import Action
 from flopshot.ui.main_window import MainWindow
 from flopshot.ui.preferences import Preferences
 from flopshot.ui.session_dialog import SessionDialog
+from flopshot.ui.settings_catalog import SectionKey
 from flopshot.ui.shot_entry import MISSED_TEXT
 
 pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
@@ -237,8 +238,6 @@ class EndToEnd:
             self.window.end_session()
         self.proxy.wait_worker(60.0)
         self.proxy.drain()
-        for window in list(self.window.findChildren(settings_window.SettingsWindow)):
-            window.close()
         for window in list(self.window.findChildren(preview_window.PreviewWindow)):
             window.close()
         app = QApplication.instance()
@@ -363,23 +362,22 @@ def test_preview_stops_refuses_r_and_restores_the_mode(e2e: EndToEnd) -> None:
     e2e.arm_with_r()
 
 
-def test_settings_window_reads_and_changes_the_sim_settings(e2e: EndToEnd) -> None:
+def test_the_page_settings_reads_and_changes_the_sim_settings(e2e: EndToEnd) -> None:
     e2e.start_from_the_dialog()
     e2e.window.settings_action.trigger()
-    window = settings_window.find_settings(e2e.window)
-    assert window is not None
-    tab = window.controller_tab
+    page = e2e.window.settings_page
+    tab = page.controller
     e2e.wait(lambda: "flash_count" in tab.editors, what="the editors")
     assert e2e.sent().count("get") >= 1
     sim = e2e.ctl.settings
     for name, editor in tab.editors.items():
         assert editor.value() == sim[name], name
-    assert tab.range_labels["flash_count"].text() == "1 to 16"
-    assert tab.range_labels["camera_sync"].text() == "strobe, delay"
+    assert "Range 1 to 16" in tab.rows["flash_count"].info_label.text()
+    assert "camera_sync" in tab.rows["camera_sync"].info_label.text()
 
     editor = tab.editors["flash_count"]
     editor.widget.setValue(4)  # type: ignore[attr-defined]
-    tab.apply_button.click()
+    page.bar.apply_button.click()
     e2e.wait(lambda: sim["flash_count"] == 4, what="set flash_count 4")
     e2e.wait(lambda: editor.baseline == 4 and not editor.changed(), what="new values")
     e2e.wait(lambda: e2e.after("set flash_count 4").count("get") >= 1, what="get after set")
@@ -388,21 +386,25 @@ def test_settings_window_reads_and_changes_the_sim_settings(e2e: EndToEnd) -> No
     assert "get" in lines[index + 1 :]
     assert [line for line in lines if line.startswith("set ")] == ["set flash_count 4"]
 
-    window.send(cmd.ChangeSetting("flash_count", 99))  # outside the range: the sim refuses
+    editor.widget.setMaximum(99)  # type: ignore[attr-defined]
+    editor.widget.setValue(99)  # type: ignore[attr-defined]  # outside the range: refused
+    page.bar.apply_button.click()
     refusal = "Refused: The value must be a whole number in the range that 'get' shows."
-    e2e.wait(lambda: refusal in window.message_label.text(), what="the refusal text")
-    assert refusal in tab.status.text()
+    problem = tab.rows["flash_count"].problem_label
+    e2e.wait(lambda: refusal in problem.text(), what="the refusal at the setting")
     e2e.wait(lambda: "set flash_count 99" in e2e.sent(), what="set flash_count 99")
-    assert sim["flash_count"] == 4 and editor.value() == 4
+    assert sim["flash_count"] == 4 and editor.value() == 99 and editor.changed()
+    assert len(page.changes()) == 1  # it stays, until the user discards it
+    page.bar.discard_button.click()
+    assert editor.value() == 4 and page.changes() == [] and problem.text() == ""
     assert e2e.arm_lines() == []
 
 
-def test_bench_arm_from_the_settings_window(e2e: EndToEnd, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_bench_arm_from_the_page_settings(e2e: EndToEnd, monkeypatch: pytest.MonkeyPatch) -> None:
     e2e.start_from_the_dialog()
     e2e.window.settings_action.trigger()
-    window = settings_window.find_settings(e2e.window)
-    assert window is not None
-    strobe = window.strobe_tab
+    e2e.window.settings_page.show_section(SectionKey.BENCH)
+    strobe = e2e.window.settings_page.bench
     assert strobe.bench_button.isEnabled()  # IDLE and can arm, from the last ArmState
     questions: list[str] = []
     answer = [False]
@@ -411,7 +413,7 @@ def test_bench_arm_from_the_settings_window(e2e: EndToEnd, monkeypatch: pytest.M
         questions.append(box.text())
         return answer[0]
 
-    monkeypatch.setattr(settings_window, "run_confirm_box", fake_run)
+    monkeypatch.setattr(bench_arm, "run_confirm_box", fake_run)
     strobe.seconds.setValue(20)
     strobe.bench_button.click()
     e2e.settle(0.5)
@@ -429,7 +431,7 @@ def test_bench_arm_from_the_settings_window(e2e: EndToEnd, monkeypatch: pytest.M
     e2e.key(K.Key_C)  # a bench arm has no extension
     e2e.settle(0.3)
     assert e2e.arm_lines() == ["ready bench 20"]
-    strobe.stop_button.click()
+    e2e.window.buttons[Action.STOP].click()
     e2e.wait(lambda: not e2e.ctl.armed and e2e.sent()[-1] == "stop", what="stop")
 
 

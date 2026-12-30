@@ -281,8 +281,14 @@ class ControllerValues(QObject):
         self.sent.pop(name, None)
         self.rows[name].set_problem(f"Not changed. {reason[:1].upper()}{reason[1:]}")
 
+    def link_lost(self) -> None:
+        """No answer comes any more: a value that waits is a change again."""
+        self.sent.clear()
+
     def session_ended(self) -> None:
-        """The values belong to the session. Only the changes of the user stay."""
+        """The values belong to the session. Only the changes that are not sent stay."""
+        for name in [n for n in self.sent if self._waits(n)]:
+            self.editors[name].set_value(self.editors[name].present)
         self.sent.clear()
         for name in [n for n, e in self.editors.items() if not e.changed()]:
             self._remove(name)
@@ -558,7 +564,6 @@ class CameraBox(QGroupBox):
         self.show_state()
 
     def session_ended(self) -> None:
-        self.sent_values.clear()
         self.refresh()
 
     def set_controller_settings(self, values: Mapping[str, object] | None) -> None:
@@ -1214,6 +1219,8 @@ class ReferenceValues(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
+        layout.addWidget(self.problem_label)
+        layout.addWidget(self.more)
         for field in self.form.rows():
             prepare_editor(field.widget)
             row = SettingRow(field.title, [field.widget], unit=field.unit, help_text=field.help)
@@ -1222,9 +1229,7 @@ class ReferenceValues(QWidget):
             if field.more:
                 self.more.add(row)
             else:
-                layout.addWidget(row)
-        layout.addWidget(self.problem_label)
-        layout.addWidget(self.more)
+                layout.insertWidget(layout.count() - 2, row)
         self.form.edited.connect(self.show_state)
         self.show_state()
 

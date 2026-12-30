@@ -360,14 +360,17 @@ class SettingRow(QFrame):
         #: The range, the default value and the name in the controller.
         self.info_label = text_label(colour=style.MUTED)
         self.help_label = text_label(help_text, "#c3c7ce")
-        self.help_label.setVisible(bool(help_text))
         self.unit_label = QLabel(unit)
-        self.unit_label.setVisible(bool(unit))
         #: While the value is not applied: when it takes effect. After a refusal: the reason.
         self.note_label = text_label()
         self.problem_label = text_label(colour=style.LEVEL_COLOURS["error"])
+        # Only hide here: a label without a parent that shows is a window for a moment.
         for label in (self.note_label, self.problem_label):
             label.hide()
+        if not help_text:
+            self.help_label.hide()
+        if not unit:
+            self.unit_label.hide()
         self.editor_box = QHBoxLayout()
         self.editor_box.setContentsMargins(0, 0, 0, 0)
         for widget in editors:

@@ -61,7 +61,6 @@ SECTION_INTROS: dict[SectionKey, str] = {
 class Applies(Enum):
     """When the controller uses a changed setting (firmware README, "Settings")."""
 
-    AT_ONCE = auto()
     NEXT_SHOT = auto()
     NEXT_EXTENSION = auto()
     CALIBRATION = auto()  # the next calibration frames
@@ -93,7 +92,7 @@ CONTROLLER_TEXTS: dict[str, SettingText] = {
         "Start a shot with the radar",
         "On: a radar detection starts a shot.",
         _T,
-        Applies.AT_ONCE,
+        Applies.NEXT_SHOT,
         False,
         ON_OFF,
     ),
@@ -101,7 +100,7 @@ CONTROLLER_TEXTS: dict[str, SettingText] = {
         "Start a shot with the microphone",
         "On: the microphone starts a shot.",
         _T,
-        Applies.AT_ONCE,
+        Applies.NEXT_SHOT,
         False,
         ON_OFF,
     ),
@@ -110,7 +109,7 @@ CONTROLLER_TEXTS: dict[str, SettingText] = {
         "The limit for the detector value: a power divided by its noise floor. A lower value "
         "triggers more easily.",
         _T,
-        Applies.AT_ONCE,
+        Applies.NEXT_SHOT,
         False,
     ),
     "lockout_ms": SettingText(
@@ -123,7 +122,7 @@ CONTROLLER_TEXTS: dict[str, SettingText] = {
         "Radar blocks above the limit",
         "The number of consecutive blocks of 5 ms that must be above the limit.",
         _T,
-        Applies.AT_ONCE,
+        Applies.NEXT_SHOT,
     ),
     "radar_detector": SettingText(
         "Radar detector",
@@ -406,8 +405,7 @@ ARMED_TEXT = (
 UNCONFIRMED_TEXT = "Not possible now: the app does not know if the strobe is armed. Push Stop."
 
 APPLIES_TEXTS: dict[Applies, str] = {
-    Applies.AT_ONCE: "It operates at once, also while the strobe is armed.",
-    Applies.NEXT_SHOT: "It operates from the next shot.",
+    Applies.NEXT_SHOT: "It operates from the next shot, also while the strobe is armed.",
     Applies.NEXT_EXTENSION: "It operates from the next automatic extension (after a shot).",
     Applies.CALIBRATION: "It operates from the next calibration frames.",
     Applies.DETECTOR: "It operates at once.",
