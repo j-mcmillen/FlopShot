@@ -79,7 +79,10 @@ The rules (design 9 and 9.1):
   acknowledgement: the next ``Ready`` (or bench arm) of the user arms, with the usual checks.
   Until then (``tee_stopped``) nothing else arms: an arm that shows gets a ``stop``.
 - Setup preview open: ``stop`` always, also when the app thinks that the strobe is idle (an
-  arm command can be on its way).
+  arm command can be on its way). No arm while it is open, with one exception: after it asked for
+  the setup light (issue #557, ``core/watch_light.py``), ``Ready`` arms with the watch flashes and
+  the closed ball gate. The gate does not open in that arm, and a bench arm (it has no gate) is
+  refused. The last check before the write compares the settings of the job with the request.
 - Less than 2 GB free: ``stop`` after the current shot record if armed with a shot open, else
   ``stop`` at once (also when the app thinks that the strobe is idle).
 - Link lost while armed: the state stays "armed" until ``arm_end_ns`` (the firmware disarms by
@@ -406,6 +409,7 @@ class ArmManager:
         self.ended = False
         self._arm_no = 0  # the arm session: one more at each disarm (_set_idle)
         self._stop_no = 0  # one more at each stop(): a stop after an R wins over that R
+        self.stop_why = ""  # of the last stop()
         self._assumed = False  # an arm command without an answer: armed, not confirmed
         self._ready_unanswered = False  # the same for a Ready, and no stop came after it
         self._ready_state_ns: int | None = None  # the last state record with "ready"
@@ -493,12 +497,25 @@ class ArmManager:
             return "The controller has protocol version 1. Load firmware 0.4.0 or later."
         if problem := getattr(host, "stream_problem", ""):
             return problem
-        if self.preview_open:
+        if self.preview_open and not self._preview_light():
             return "The setup preview is open."
+        if reason := getattr(host, "light_reason", ""):
+            return str(reason)
         if host.no_arm:
             return "The free disk space is less than 2 GB."
         if self.controller == "bench":
             return "Bench arm: the firmware does not extend a bench arm."
+        return ""
+
+    def _preview_light(self) -> bool:
+        """The setup preview asked for the setup light (issue #557): Ready can arm for it. The ball
+        gate stays closed (``ArmHost.tee_may_open``)."""
+        return bool(getattr(self._host, "preview_light", False))
+
+    def _bench_reason(self) -> str:
+        """Why no bench arm can go (issue #557): it has no ball gate and no watch flashes."""
+        if self.preview_open or getattr(self._host, "light_requested", False):
+            return "The setup uses the light of the watch flashes: no bench arm."
         return ""
 
     def publish(self, note: str | None = None) -> None:
@@ -620,6 +637,7 @@ class ArmManager:
         reason = self.block_reason()
         if not reason and self.armed:
             reason = "The strobe is armed. Push Stop first."
+        reason = reason or self._bench_reason()
         if reason:
             self._refuse(reason)
             return
@@ -646,6 +664,7 @@ class ArmManager:
         self.owned = False
         self.stop_after_record = False
         self._stop_no += 1
+        self.stop_why = why
         # A user extension on its way must not absorb the next Ready (R after Esc).
         self._user_pending = self._ready_unanswered = False
         if self.ended or self._stop_link is None:
@@ -856,6 +875,8 @@ class ArmManager:
         reason = self.block_reason()
         if reason:
             return reason
+        if self.preview_open:
+            return "The setup preview is open."
         if self.stop_pending:
             return "A stop waits for the confirmation of the controller."
         if self.controller != "armed" or not self.owned:
@@ -990,12 +1011,20 @@ class ArmManager:
             self.stop("fault window open")
         elif self.tee_stopped:
             self.stop("tee watcher: no new Ready")
-        elif self.preview_open:
+        elif self.preview_open and not self._preview_arm():
             self.stop("setup preview")
         elif self.stop_pending and self._stops_out == 0:
             self.stop("stop not confirmed")
         elif self._host.no_arm and not self.stop_after_record:
             self._disk_stop()
+
+    def _preview_arm(self) -> bool:
+        """The arm of now is the one of the setup light that the setup preview asked for. The
+        ``state`` record can come before the result of its Ready job (then ``_enforce`` runs
+        again)."""
+        if self.controller != "armed" or not self._preview_light():
+            return False
+        return self._ready_jobs_out > 0 or bool(getattr(self._host, "light_arm", False))
 
     def on_record(self, kind: str, checks: Mapping[str, Any] | None) -> None:
         """A completed record: the stop of a low disk, or the automatic extension."""
@@ -1075,6 +1104,7 @@ class ArmManager:
         # An arm from IDLE: the tee watcher settings go first (firmware: only in IDLE).
         prep_fn = self._host.tee_arm_prep() if tag == TAG_ARM else None
         token = _ArmJob(tag)
+        refusal = getattr(self._host, "tee_arm_refusal", lambda prep: "")
 
         def refuse(reason: str, prep: object = None) -> ArmNotSent:
             if tag == TAG_USER and arm_no != self._arm_no:
@@ -1104,6 +1134,8 @@ class ArmManager:
                 why = self._send_check(tag, arm_no)
                 if not why and stops is not None and not stops.clear:
                     why = "A stop is on its way."
+                if not why and prep_fn is not None:
+                    why = refusal(prep)
                 if why:
                     raise refuse(why, prep)
 
@@ -1137,6 +1169,8 @@ class ArmManager:
             return reason
         if self.stop_pending:
             return "A stop waits for the confirmation of the controller."
+        if tag == TAG_BENCH and (reason := self._bench_reason()):
+            return reason
         if tag == TAG_EXTEND and not self._has_extend_only():
             return "The firmware does not have the extend-only command."
         if tag == TAG_EXTEND and self.stop_after_record:

@@ -355,7 +355,7 @@ The watch frames (trigger mode):
    - **What the rule guarantees:** it never drops the first 2 frames of a camera after the last known end of the watch frames. What it does not guarantee: if more frames of the same camera than that come between that end and the frame of the shot, it drops the frame of the shot. A stray frame, or a watch frame of before the opening that no record explains, can do this.
    - At the end, one message tells how many frames the app did not write. The message is also in the log of the app. Each time span with dropped frames also gives one event `watch_frames_dropped` in `events.jsonl`, with the number of dropped frames of each camera and the time of the first and of the last one (shot record format, section 6.2).
    - The health check (section 9.2) does not operate in this state: it needs the schedule of the frames. The watch flashes continue until the user pushes Stop or the arm time ends. The core tells the user to push Stop, then R (item 2 of "The ball gate").
-9. The camera service permits the watch frames: its limit for a camera that streams in trigger mode is 5 frames each second plus the watch rate. The core sets the watch rate only while the tee watcher can operate on protocol 3 in trigger mode, or while the controller makes watch frames.
+9. The camera service permits the watch frames: its limit for a camera that streams in trigger mode is 5 frames each second plus the watch rate. The core sets the watch rate only while the tee watcher can operate on protocol 3 in trigger mode, or while the controller makes watch frames. The rate also stays for 2 s after the last watch frame, because the camera service counts the frames of the last second: the end of an arm gives no false error. A camera that goes on with more frames than the limit gives the error after this time.
 
 The watch flashes in stream mode (issue #527):
 
@@ -397,6 +397,33 @@ After the shot:
 The real-shot rule and the automatic extension of the arm time do not change (section 9).
 
 The core sends `TeeEvent` to the user interface when a value changes, a maximum of 10 events each second: on or off, the reason, the status of the detector, the gate, the watch frames, the watch flashes, the result of the health check, and the settings of the session (`config`, `config_enabled`, `kept`, `saved_config`: also after the app opened a session again). `config` has the settings in use. `saved_config` also has the zones that the core does not use now, and an edit starts from it. `kept` is true for the kept settings of an earlier session (above). `config` and `saved_config` are null until a `SetTeeWatch` of this session, the settings of `session.json` or the kept settings: then the windows keep the settings that they remember. A status older than 0.5 s shows as "stale" while frames are due (watch frames, or stream mode without watch flashes). The end of the arm (also the end of the arm time that the arm manager finds without a record) and a lost link with no arm clear the gate and the watch run: the event shows no gate. While the strobe is armed, on or off, the watch frames and the watch flashes are those of the controller for this arm (`lit`: the `flash_div` of the running watch frames); in IDLE, on or off is the session setting with protocol 3.
+
+**The setup light** (issue #557, `core/watch_light.py`). The setup preview and the camera calibration need light in the pictures. Behind the 850 nm filters only the watch flashes give it, also before the first tee zone. The command `SetWatchLight(user, on)` asks for the watch flashes without a tee zone. `user` is `preview` or `calibration`. The rules:
+
+1. The request never arms, and it sends no extension. The user pushes the Ready key after the request. The arm job then sends the settings of rule 3 above, with the watch flashes and with `ball_gate` 1, also when the tee watcher is off or has no zone. There is no other rate, pulse width or limit. If the controller does not have all of these settings, the arm command does not go. After the arm, the core sets the settings of the session again.
+2. A request belongs to a user of the light that the core knows: `preview` while the setup preview is open, `calibration` during the focus step, the cycle of the pictures or its pause (section 10.2). When this ends, the request ends. Thus a window that closed cannot keep the watch flashes on.
+3. While a request exists, the core never sends `ball present`, and it refuses a bench arm. If the gate is open at the request, or a `ball present` is on its way, the core sends `ball absent`. The state is `waiting`, not `on`, until the records of the controller tell that the gate is closed and no gate command is on its way. The text tells that a trigger can still start a shot. The longest usual time is the time-out of `ball present` (4.5 s) plus the time of `ball absent`; a failed `ball absent` goes again after 1 s.
+4. A request is for one arm. It ends with each `stop` of the app, the end of the arm time, a lost link, a restart of the controller, an error in `WatchLight.poll` and the end of the session. The light does not come back in a new arm: the window must ask again.
+5. A user that asked one time, with success or with a refusal, blocks each arm and each extension while it is active and has no request in force. Such an arm can have no ball gate, with a person at the unit who expects no shot. The reason is in `ArmState`. The block ends when this user asks again with success, or when the user ends. `SetWatchLight(user, false)` does not end it. If an arm shows during the block, the core sends `stop`. The exception is the arm that was on, with the link ready, when the core refused the request or when the user let the light go: it goes on, without an extension and without `ball present`. A user that never asked does not block. The present windows do not send the command, thus they do not get this block.
+6. The firmware cannot stop the watch flashes in an arm. Thus the end of the last request sends `stop` if the arm was for the light. If the request came in an arm of the tee watcher with watch flashes, that arm goes on as before, without a `stop`. If the preview lets the light go and stays open, the core always sends `stop`, also when the calibration has a request: no arm while the preview is open, except the arm for its own light (section 9). The request of the calibration ends with this `stop`.
+7. If the link is lost, the app cannot stop the strobe. The `stop` goes when the link is ready again. Without the link, the controller stops at the end of the arm time.
+8. If no camera shows a picture with light for 4 s in an arm for the light, the app sends `stop` and tells the reason. This is the health check of section 9.2 for this arm. If one camera shows no light for 2 s, the light stays on, and the text of the event names this camera.
+9. An error in `WatchLight.poll` ends the requests with one `stop` and one error message. The block of rule 5 stays.
+
+The core refuses a request, with the reason, when its user is not active, the session ends, the controller is not connected or has a protocol version below 3, the two cameras have different modes, an arm command is on its way, or the strobe is armed without watch flashes. In the last condition the user pushes Stop, asks again and pushes Ready: the firmware changes the watch settings only while the strobe is not armed. This arm goes on, and the text tells that a trigger can start a shot now.
+
+In an arm for the light, the tee watcher does not operate, also when it has zones: the detector gets no frames, there is no status, and `TeeEvent.reason` tells "The watch flashes are only light for the setup. The ball gate stays closed." The core takes the watch frames as in each other arm: they are not orphan frames and not in a record. The core looks for the pictures with the light of a watch flash. In stream mode this is the lit frame of the window of the watch flash. In trigger mode it is a watch frame in the pattern dark, light, dark, light, dark of five frames that follow each other (a difference of 1 grey level or more at each step), because every second watch frame has a flash. Thus one change of the brightness is not light. The core does not use the index of the frame in the watch run: before the first shot record, it does not know the camera delay in whole periods. While the light is on, `CaptureApp.latest_frame` gives the newest picture with light, approximately 9 each second, thus the picture of a window does not change between light and dark. If this picture is older than 1 s (a dark camera), `latest_frame` gives the newest frame in the ring, as without the light. With the cameras in trigger mode, that is usually no frame, because the core takes the watch frames from the ring. The focus step gets the same pictures.
+
+The event `WatchLightEvent` answers each command of a known user and tells each change. A command with an unknown user gives only a warning:
+
+| Field of `WatchLightEvent` | Meaning |
+| --- | --- |
+| `t_ns` | The app time. |
+| `state` | `off`: no request. This does not tell that the strobe is dark: see `possibly_on`. `waiting`: a request, but no light yet (for example, the strobe is not armed, or the ball gate is not closed yet). `on`: the watch flashes give light, and the ball gate is closed. |
+| `users` | Who asks for the light: `preview`, `calibration`, or the two. |
+| `text` | The text for the user: what is missing, the reason of the end, or the reason of the refusal. |
+| `refused` | The user of a refused request, else null. The state did not change. |
+| `possibly_on` | True: the light ended, but its arm did not end yet. The strobe possibly still flashes: the `stop` is not confirmed, the link is lost, or the arm of the tee watcher goes on. `text` tells it. One more event with false comes when this arm ended. A window must not show `off` as "dark" while this is true. |
 
 **Blocked triggers** (issue #559, `core/blocked.py`). The `watch` records of the controller count the triggers that the closed gate blocked (`gated`, [controller link](controller-link.md) sections 8.5 and 8.6). The core takes the difference between two records and sends the event `TriggerBlocked`. It changes nothing in the gate, the arm or the tee watcher, it sends nothing to the controller, and it makes no record. Each event is also a line `trigger_blocked` in `events.jsonl` (shot record format, section 6.2). It is not certain that there was a hit: the radar also counts a practice swing or a person who moves. With `mic_blank` 0, a watch flash can also give a false microphone trigger ([controller link](controller-link.md) section 9.5). How frequently this occurs must be measured at the bench.
 
@@ -470,6 +497,7 @@ The firmware enforces the strobe rules (firmware README, rules R1 to R10). The a
 - A `stop` during a flash sequence acts at the end of the sequence (12.3 ms or less with the default 8-flash pattern of firmware 0.6.1). Because the shot task of the firmware has a higher priority than the console, the `ack` of a `stop` during a shot can arrive before or after the shot lines and the `state` record `idle`. The core and the arm manager accept both orders.
 - The app keeps a stop until the controller confirms it. If `stop` fails, the app sends it again when the link is ready. The app waits 0.5 s for the acknowledgement of `stop` and of each `ready` command, also when a slow dump can make it later (owner decision, [controller link](controller-link.md), section 7.1): a lost `stop` must go again fast, and the app must not show "Not armed" for a long time while an arm command is on its way. Thus, during a slow dump, a second `stop` can go although the controller did the first one (this does no damage), or the app tells that the controller did not confirm the arm and the user pushes R again. Only the Ready key, the Ready button and a bench arm cancel a stop that waits.
 - When the setup preview opens, the app always sends `stop`, also when it shows "not armed".
+- While the setup preview is open, the app does not arm. The only exception is an arm for the setup light (section 7.3): the preview asked for it, the user pushes Ready, and the ball gate stays closed for all of this arm. Thus no trigger can start a shot.
 - If the link stops, the app cannot stop the strobe. The firmware disarms at the end of the arm time. The app shows this time.
 - When a `fault` record arrives, or a `state` record with `fault` `true` (controller link, section 7.8), the app shows the text of the firmware in a red window over the main window. The app goes to "stopped" and sends `stop` one time, also if the firmware reports the fault two times (a `fault` record and a `state` record). It does not arm again until the user closes the window. If the text tells the user to disconnect the power supply, the window shows this instruction first.
 - The app does not arm when the free disk space is less than 2 GB. If the free space goes below 2 GB while the strobe is armed, the app sends `stop` after the current record. If no record is open, it sends `stop` immediately.
@@ -547,7 +575,8 @@ Guards at the send. The arm manager sends the commands in its own job thread. Ju
 
 Checks at each sign of an arm. When an arm command gets its `ack` (or no answer), when a `state` record shows an arm, and when the link is ready again, the arm manager checks the rules again:
 
-- If the fault window or the setup preview is open, it sends `stop`.
+- If the fault window or the setup preview is open, it sends `stop`. The exception is the arm for the setup light that the setup preview asked for (section 7.3).
+- If the controller is armed with the settings of the setup light and nobody asks for the light, it sends `stop`. The same applies to each arm that shows while a user of the setup light blocks the arm (section 7.3, rule 5).
 - If the tee watcher stopped the strobe and the user did not push Ready after that (section 9.2), it sends `stop`.
 - If a stop waits and no `stop` is on its way, it sends `stop`.
 - If the free disk space is less than 2 GB, it applies the disk rule below.
@@ -557,7 +586,10 @@ Refusals: the app does not arm, and it tells the user why, in these conditions:
 - The session ends.
 - The controller is not connected, or it has protocol version 1.
 - The fault window is open.
-- The setup preview is open.
+- The setup preview is open and did not ask for the setup light (section 7.3).
+- The setup preview or the camera calibration asked for the setup light, is still active, and has no request in force: the light ended, the window let it go, or the core refused it (section 7.3, rule 5). This also refuses each extension.
+- For a bench arm: the setup preview is open, or a request for the setup light exists. A bench arm has no ball gate.
+- For an arm from idle: the settings that the arm job sent do not agree with the requests for the setup light. The arm manager compares them just before it sends `ready`.
 - The free disk space is less than 2 GB.
 - The strobe has a bench arm. The firmware does not extend a bench arm.
 - The port is released for the firmware update (section 10.2).
@@ -610,6 +642,8 @@ The ball gate:
 - `ball present` and `ball absent` go in their own job thread. The firmware sends the acknowledgement of `ball present` only after the end of the last watch frame and the records of its sequencer (approximately 2.4 s on a slow link; it refuses after 3 s). The app waits 4.5 s. `stop` (in its own job thread) never waits for it. An arm command waits for it (the `ArmLink` sends one command at a time); it checks the rules again after the wait.
 - `stop` removes a `ball present` that waits in the queue. A restart of the controller and the end of the session do the same. The end of the session does not wait for a `ball present` on its way: it sends `stop` at once, and again after the `ball present` (so `stop` is the last command). A late acknowledgement of `stop` after a `state` record with `idle` gives no warning.
 - The source-code test also finds the text `ball present`, also when the code makes it from constants (a tuple or a list of words, `+`, `str.format` or `%` of constants, an f-string of constants, a name with one text constant) or has it as bytes (`b"ball present"`). The test finds the arm commands in the same forms. Only `core/arm.py` and the two guard modules can contain it: `link/client.py` (the guard of the link) and `core/safety.py` (the `ArmLink`), with exactly that text.
+
+While a request for the setup light exists (section 7.3), the core does not send `ball present`. The check is the same as for the tee status: also just before the send.
 
 The health check (with watch flashes):
 
@@ -1098,7 +1132,7 @@ The unit profile window (issue #427, menu "Tools", "Unit profile...", code `ui/p
 The setup preview:
 
 - It opens only while a session runs. The menu item does not operate without a session. If the core does not get the open command, the window closes at once.
-- While the window is open, the core keeps the cameras in stream mode and does not arm the strobe. When it closes, the cameras go back to the camera mode of the session.
+- While the window is open, the core keeps the cameras in stream mode and does not arm the strobe. The exception is the setup light (`SetWatchLight("preview", True)`, section 7.3): from the request to its end the cameras have the mode of the session, and the Ready key arms for the light, with the closed ball gate. The window does not send this command yet. When it closes, the cameras go back to the camera mode of the session.
 - It closes at the end of the session, also when the end has an error.
 - It starts with the last status of each camera.
 - The focus value is the mean of the squared gradient (5 x 5 Sobel) in the centre quarter of the image. Turn the lens until the value is at its maximum. The "best" value is the largest median of 5 frames in a row. Thus one noisy frame does not set it.
@@ -1174,11 +1208,13 @@ The shot browser:
 | `StartBoardCapture(board, optics, optics_note, pose_s, start_delay_s, max_pictures, uncertainty, resume)` | Start the cycle, or continue it with the pictures until now (`resume`; a `board` with other sizes is used for them too, another layout is refused). Refused without a normal arm of the user, in trigger mode, and during a session calibration. |
 | `EndBoardCapture(calculate, board)` | End the cycle: calculate with the pictures (true), or only end (false). After a result, false ends the procedure, and the ball gate can open again. `board`: the board as measured now, for the calculation. |
 | `SetFocusStep(active, board)` | Start or end the focus step. |
+| `SetWatchLight("calibration", on)` | Ask for the watch flashes without a tee zone, or let them go (section 7.3). Only while the focus step or the cycle is active: to have light for the first picture, start the focus step first. The start of the cycle keeps the light. The end of the pictures ends it. The window does not send this command yet. |
 
 | Event | Content |
 | --- | --- |
 | `BoardCaptureEvent` | `phase` (`off`, `start`, `still`, `picture`, `move`, `wait`, `paused`, `calculating`, `done`, `failed`), `text`, the end of the phase, the counts, what is missing, the last pose with a small picture of each camera, the folder, and at the end the result with its status. |
 | `FocusEvent` | For each camera with a new value: the source (`board` or `centre`), the value, the best value, the trend, a small picture. |
+| `WatchLightEvent` | The state of the setup light (section 7.3). |
 
 - The flash sequence goes through the calibration manager (`CalibrationManager.board_flash`) and the arm manager, as the calibration frames of the session calibration. The manager never arms and never extends the arm.
 - One pose is two flash sequences (bursts). The manager sets `cal_flash_count` and `cal_flash_period_us` for the cycle, and sets the values of the session again after it, also at the session end. A session calibration that needs calibration frames does not start before the controller confirmed these values (issue #541; [camera calibration](calibration.md), section 5.5).
