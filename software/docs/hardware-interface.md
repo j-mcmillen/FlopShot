@@ -17,7 +17,7 @@ If this document and the hardware specifications are different, the hardware spe
 The controller firmware exists at version 0.13.0 (27 December 2026). The file [the firmware README](../firmware/README.md) gives its status. The strobe, the camera, the microphone and the radar functions operated on a board of revision N (26 to 29 December 2026).
 A board of revision N exists. The owner uses it since 26 December 2026 with two cameras of the type 0C45:636D (issue #37). The firmware is for revision N.
 Revision O is a design only (17 December 2026). No board of revision O exists. The firmware has no function for the new pins of revision O.
-No person made a complete test of the rules in this document. The bench measurements of issues #37, #502, #503 and #506 examined some values. The hardware limit of the flash time and the radiation are not measured.
+No person made a complete test of the rules in this document. The bench measurements of issues #37, #502, #503 and #506 examined some values. The owner told on 30 December 2026 that the test of the hardware limit of the flash time passed; the measured value is not recorded (issue #37). The radiation is not measured.
 
 Ten independent reviewers examined revision M on 6 December 2026. Some rules in section 4 and section 5 come from that design review. They show "(design review of revision M)".
 Three independent reviewers examined revision N on 6 December 2026. One rule in section 6 comes from that review.

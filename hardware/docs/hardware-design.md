@@ -499,7 +499,7 @@ If you install the emitters by hand, obey these steps:
 
 **WARNING: THE EMITTERS GIVE INFRARED RADIATION THAT YOU CANNOT SEE. DO NOT LOOK AT THE EMITTERS WHEN THE BOARD HAS POWER. PUT A COVER ON THE EMITTERS DURING THESE PROCEDURES.**
 
-The bring-up of the first board on 26 December 2026 did only a part of these procedures (issue #37). The first power came from the USB-C power supply, not from a laboratory power supply (section 10.1). **The check of the hardware limit of the flash time (section 10.3, steps 6 to 10) was not done: no measurement shows that the hardware stops a flash that is too long.**
+The bring-up of the first board on 26 December 2026 did only a part of these procedures (issue #37). The first power came from the USB-C power supply, not from a laboratory power supply (section 10.1). The check of the hardware limit of the flash time (section 10.3, steps 6 to 10) was not a part of that bring-up. **The owner told on 30 December 2026 that this check was done later and passed (issue #37). The date of the check and the measured pulse time are not recorded.** The exposure calculation uses 52 microseconds as the longest flash ([safety](../../docs/safety.md), section 2.2), but step 8 permits a pulse of up to 55 microseconds. Thus write down the measured value. Do this check on each new board.
 
 ### 10.1 First power from a laboratory power supply
 
