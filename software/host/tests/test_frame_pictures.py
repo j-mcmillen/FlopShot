@@ -354,3 +354,10 @@ def test_the_test_camera_gives_the_frames_of_the_reader(rotation: int) -> None:
         assert jpeg.time_source == "frame_clock" and jpeg.arrival_ns == jpeg.t_ns + 5_000_000
         assert (jpeg.t_ns, jpeg.lost_before) == (plain.t_ns, plain.lost_before)
     assert [f.lost_before for f in frames[False] if f] == [0, 0, 2, 0]
+
+
+def test_a_picture_that_is_set_later_keeps_its_turn() -> None:
+    """The core sets the picture of a calibration frame after it made the record."""
+    record = FrameRecord(0, "ok")
+    record.encoding, record.image = "jpeg", JpegImage(b"\xff\xd8", 180)
+    assert record.to_json("a")["file_rotation"] == 180
