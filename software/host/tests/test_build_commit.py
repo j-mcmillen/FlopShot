@@ -1,13 +1,17 @@
-"""The build hook ``hatch_build.py`` writes the git commit into the built package (#430).
+"""The build hook ``hatch_build.py`` writes the git commit into the built package (#430), and puts
+the compiled kernels into the wheel (#572).
 
 The tests build a very small project with the real ``pyproject.toml`` and the real hook, in a git
 repository of their own. One test builds the wheel of the app itself."""
 
 from __future__ import annotations
 
+import ctypes
 import os
+import runpy
 import shutil
 import subprocess
+import sysconfig
 import tarfile
 import zipfile
 from pathlib import Path
@@ -16,6 +20,8 @@ import pytest
 
 HOST = Path(__file__).resolve().parents[1]
 IN_WHEEL = "flopshot/_build_commit.txt"
+LIBRARY = runpy.run_path(str(HOST / "native" / "build_library.py"))["FILE_NAME"]
+SOURCES = runpy.run_path(str(HOST / "src" / "flopshot" / "native_sources.py"))
 UV = os.environ.get("UV") or shutil.which("uv")
 
 pytestmark = pytest.mark.skipif(
@@ -25,6 +31,7 @@ pytestmark = pytest.mark.skipif(
 
 def _run(folder: Path, *args: str, **variables: str) -> subprocess.CompletedProcess[str]:
     drop = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "FLOPSHOT_BUILD_COMMIT")
+    drop += ("FLOPSHOT_BUILD_NATIVE",)
     env = {k: v for k, v in os.environ.items() if k not in drop} | variables
     return subprocess.run(
         args, cwd=folder, env=env, capture_output=True, encoding="utf-8", errors="replace"
@@ -126,3 +133,60 @@ def test_the_wheel_of_the_app_has_the_commit(tmp_path: Path) -> None:
     assert (
         text is not None and text.removesuffix("\n").removesuffix("-dirty") == head.stdout.strip()
     )
+
+
+# ------------------------------------------------------------------------- the compiled kernels
+
+
+def _add_crate(project: Path) -> None:
+    ignore = shutil.ignore_patterns("target", "__pycache__")
+    shutil.copytree(HOST / "native", project / "native", ignore=ignore)
+    shutil.copy(HOST / "src" / "flopshot" / "native_sources.py", project / "src" / "flopshot")
+    _git(project, "add", ".")
+    _git(project, "commit", "-q", "-m", "the crate")
+
+
+def _wheel(project: Path, out: Path, mode: str) -> tuple[str, list[str]]:
+    """The tag of the wheel, and the names of the libraries in it."""
+    _build(project, out, FLOPSHOT_BUILD_NATIVE=mode)  # the wheel comes from the sdist
+    (wheel,) = out.glob("*.whl")
+    with zipfile.ZipFile(wheel) as z:
+        libraries = [n for n in z.namelist() if "_flopshot_native" in n]
+    return wheel.stem.split("-", 2)[2], libraries
+
+
+@pytest.mark.skipif(shutil.which("cargo") is None, reason="the build of the kernels needs cargo")
+def test_the_wheel_of_one_system_has_the_kernels(project: Path, tmp_path: Path) -> None:
+    _add_crate(project)
+    old = project / "src" / "flopshot" / LIBRARY
+    old.write_bytes(b"old")
+    tag, libraries = _wheel(project, tmp_path / "out", "require")
+    system = sysconfig.get_platform().replace("-", "_").replace(".", "_")
+    assert tag == f"py3-none-{system}"
+    assert libraries == [f"flopshot/{LIBRARY}"]
+    (wheel,) = (tmp_path / "out").glob("*.whl")
+    with zipfile.ZipFile(wheel) as z:
+        z.extract(libraries[0], tmp_path)
+    built = ctypes.CDLL(str(tmp_path / libraries[0]))
+    assert built.flopshot_native_abi() > 0
+    # The wheel comes from the sdist: the library has the same hash as one from the checkout.
+    text = ctypes.create_string_buffer(65)
+    assert built.flopshot_native_sources(text, ctypes.c_size_t(64)) == 64
+    assert text.value.decode() == SOURCES["sources_hash"](HOST / "native")
+    # The build writes nothing to the source tree.
+    assert old.read_bytes() == b"old"
+    assert _git(project, "status", "--porcelain", "src", "native") == (f"?? src/flopshot/{LIBRARY}")
+    # No library, and not the old one.
+    assert _wheel(project, tmp_path / "off", "off") == ("py3-none-any", [])
+
+
+def test_a_wheel_without_the_kernels_is_for_each_system(project: Path, tmp_path: Path) -> None:
+    """The build of the crate fails here, also without cargo."""
+    _add_crate(project)
+    (project / "native" / "src" / "lib.rs").write_text("this is not Rust\n", encoding="utf-8")
+    assert _wheel(project, tmp_path / "auto", "auto") == ("py3-none-any", [])
+    assert UV is not None
+    for mode, text in (("require", "BuildError"), ("yes", "FLOPSHOT_BUILD_NATIVE is 'yes'")):
+        done = _run(project, UV, "build", "--wheel", FLOPSHOT_BUILD_NATIVE=mode)
+        assert done.returncode != 0
+        assert text in done.stderr

@@ -96,6 +96,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from flopshot import native
 from flopshot.analysis import geometry
 from flopshot.analysis.calibration import CameraModel
 from flopshot.analysis.levenberg import Normal, Rules, Step, minimise
@@ -427,9 +428,10 @@ Triple = tuple[np.ndarray, np.ndarray, np.ndarray]
 
 
 class ShadeWork:
-    """Reusable L2-cache-sized workspace buffers for ``shade_samples_chunk``."""
+    """Reusable L2-cache-sized workspace buffers for ``shade_samples_chunk``. ``compiled``: the
+    workspace of the compiled kernel (``flopshot.native``), which does not use the others."""
 
-    __slots__ = (
+    _ARRAYS = (
         "b",
         "u_c",
         "u_a",
@@ -455,6 +457,7 @@ class ShadeWork:
         "d2",
         "ndot",
     )
+    __slots__ = (*_ARRAYS, "compiled")
 
     def __init__(self, size: int = SHADE_CHUNK) -> None:
         n = max(1, size)
@@ -482,12 +485,19 @@ class ShadeWork:
         self.tz = np.empty(n, dtype=np.float64)
         self.d2 = np.empty(n, dtype=np.float64)
         self.ndot = np.empty(n, dtype=np.float64)
+        self.compiled: native.ShadeBuffers | None = None
 
     def ensure(self, n: int) -> None:
         if n <= self.b.size:
             return
-        for name in self.__slots__:
+        for name in self._ARRAYS:
             setattr(self, name, np.empty(n, dtype=np.float64))
+
+    def compiled_buffers(self, n: int) -> native.ShadeBuffers:
+        """The workspace of the compiled kernel for ``n`` samples."""
+        if self.compiled is None or self.compiled.size < n:
+            self.compiled = native.ShadeBuffers(n)
+        return self.compiled
 
 
 def shade_samples_chunk(
@@ -973,6 +983,33 @@ def shade_samples(
     return lit_idx, vv_all, jl_out, jg_out
 
 
+def _of_kernel(
+    light: np.ndarray,
+    derivatives: Callable[[], np.ndarray] | None,
+    *,
+    light_jac: bool,
+    geom_jac: bool,
+    later: list[Callable[[], tuple[Triple, Triple]]] | None,
+) -> tuple[np.ndarray, Triple | None, Triple | None]:
+    """The result of ``_shade_pixels`` from the result of ``native.shade_pixels``."""
+    if derivatives is None:  # no sample is lit
+        zero = np.zeros(light.size, dtype=np.float64)
+        none = (zero, zero, zero)
+        return light, none if light_jac else None, none if geom_jac else None
+    calculate = derivatives
+
+    def pixel_derivatives() -> tuple[Triple, Triple]:
+        lx, ly, lz, xc, yc, rc = calculate()
+        return (lx, ly, lz), (xc, yc, rc)
+
+    if later is not None:
+        later.append(pixel_derivatives)
+    if not (light_jac or geom_jac):
+        return light, None, None
+    jl, jg = pixel_derivatives()
+    return light, jl if light_jac else None, jg if geom_jac else None
+
+
 def _shade_pixels(
     lens: Lens,
     s: Samples,
@@ -988,7 +1025,10 @@ def _shade_pixels(
 
     ``later``: a list that gets a function which gives the two derivatives of this call without
     calculating the light again (correct until the next call with the same ``work``). It stays
-    empty if no sample is lit or if the samples need more than one part."""
+    empty if no sample is lit or, with NumPy, if the samples need more than one part.
+
+    The compiled kernel (``flopshot.native``) does the work if it is there. It gives the same
+    bits as the NumPy code below, which is the reference."""
     parts: list[Callable[[bool, bool], tuple[Triple | None, Triple | None]]] = []
     c, c0, dist, sin_a, alpha, inv_r0, dalpha_r, ddist_r = _sphere_state(lens, p)
     lrel_x, lrel_y, lrel_z = float(p[3]), float(p[4]), float(p[5])
@@ -998,6 +1038,38 @@ def _shade_pixels(
     half_band = 0.5 / (f * s.across)
     cos_lo = math.cos(alpha + half_band) if alpha + half_band < math.pi else -2.0
     cos_hi = math.cos(alpha - half_band) if alpha - half_band > 0.0 else 2.0
+
+    if native.status().library is not None:
+        done = native.shade_pixels(
+            (
+                *c,
+                *c0,
+                dist,
+                sin_a,
+                alpha,
+                inv_r0,
+                dalpha_r,
+                ddist_r,
+                lx,
+                ly,
+                lz,
+                lrel_x,
+                lrel_y,
+                lrel_z,
+                cos_lo,
+                cos_hi,
+                f * s.across,
+                lens.model.fx_px,
+                lens.model.fy_px,
+            ),
+            s.rays,
+            s.weight,
+            s.owner,
+            s.n_pixels,
+            None if work is None else work.compiled_buffers(dx.size),
+        )
+        if done is not None:
+            return _of_kernel(*done, light_jac=light_jac, geom_jac=geom_jac, later=later)
 
     lit_idx, val_s, jl_s, jg_s = shade_samples(
         dx,
