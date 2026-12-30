@@ -23,6 +23,18 @@
  *   apply to them: no club flash comes at or after the predicted time of the impact.
  * With no speed or no predicted time, all the settings of 0.12.0 apply. An edge before the speed is known starts the ball
  * flashes at once with the settings flash_count and flash_period_us.
+ *
+ * 0.14.0 (issue #546, radar-impact-prediction.md, controller-link.md section 15): with club_auto 2 the times come from the
+ * radar curve. The radar gives estimates of the time at which the club passes the radar. club_curve() uses each new one
+ * until the ball flashes start:
+ * - Predicted impact = pass time + impact_offset_mm / speed. A good estimate can come only 8 ms to 16 ms before it.
+ * - The club flashes that are not given yet move with it. Their times are one, two, three ... periods before the predicted
+ *   impact, thus the last one is one period before it. Only the times that are not in the past count: with too little
+ *   time, fewer club flashes come. The ball flashes always have priority.
+ * - club_edge_early(): a microphone edge earlier than mic_early_us before the predicted impact does not start the ball
+ *   flashes. shot.c counts it and listens again, so that the next edge can start them.
+ * - With no estimate until the end of the wait (CLUB_CURVE_WAIT_US), the settings of 0.12.0 apply. An estimate that comes
+ *   later still replaces them, if the ball flashes did not start.
  */
 #pragma once
 #include <stdbool.h>
@@ -46,8 +58,22 @@
 #define CLUB_AUTO_WAIT_MS    140
 #define CLUB_TEXT_AUTO_WAIT  "Warning: mic_wait_ms is less than 140 ms plus impact_margin_us. With club_auto 1, the impact of a slow swing or the predicted start can come later than mic_wait_ms, and the shot then has no ball flash."
 
+/* 0.14.0: with club_auto 2, the longest wait for the first estimate after the detection (first value). It is long: the
+ * impact of the 19 recorded hits was 53 ms to 101 ms after the detection, and a good estimate can come only 8 ms before
+ * it. With a short wait, ball_predict_us (62 ms) would start the ball flashes of a slow swing before its estimate comes.
+ * A microphone edge in this time starts the ball flashes. */
+#define CLUB_CURVE_WAIT_US   100000
+/* 0.14.0: the latest pass time after the detection and the lowest speed of the curve fit (radar-impact-prediction.md
+ * section 2). mic_wait_ms must hold the latest impact: 140 ms + impact_offset_mm / (8 m/s) + impact_margin_us. */
+#define CLUB_CURVE_PASS_MAX_MS  140
+#define CLUB_CURVE_MPS_MIN      8
+#define CLUB_TEXT_CURVE_WAIT "Warning: mic_wait_ms is less than 140 ms plus impact_offset_mm / 8 plus impact_margin_us. With club_auto 2, the impact of a slow swing or the predicted start can come later than mic_wait_ms, and the shot then has no ball flash."
+/* 0.14.0: after a microphone edge that came too early, the microphone listens again after this time (first value). One
+ * sound gives many edges: without it, each of them counts. The 20 ms of MIC_HOLDOFF_US would hide the impact. */
+#define CLUB_EARLY_HOLDOFF_US   2000
+
 /* A line in the answer of 'set club_flash_count' and 'set mic_wait_ms' (club_wait_warning()). 0.13.0: also of 'set
- * club_auto', 'set impact_margin_us' and 'set radar_detector'. */
+ * club_auto', 'set impact_margin_us' and 'set radar_detector'. 0.14.0: also of 'set impact_offset_mm'. */
 #define CLUB_TEXT_SHORT_WAIT "Warning: mic_wait_ms is shorter than the club flashes. With no microphone edge in this time, a shot has no ball flash."
 
 typedef struct {
@@ -71,6 +97,9 @@ typedef struct {
     int64_t impact_us;      /* the predicted time of the impact, without the margin. INT64_MIN: none, the settings give all the times */
     uint32_t ball_count;    /* the ball flashes: flash_count and flash_period_us, or the values of the table */
     uint32_t ball_period_us;
+    /* 0.14.0 */
+    bool curve;             /* club_auto 2. The curve gives the times if impact_us is also not INT64_MIN */
+    uint32_t mic_early_us;
 } club_plan_t;
 
 typedef enum {
@@ -82,8 +111,11 @@ typedef enum {
     CLUB_STOP,   /* 'stop': no more flashes */
 } club_act_t;
 
-/* 0.13.0: true if the club speed gives the times: club_auto is 1 and radar_detector is 1 (v1). */
+/* 0.13.0: true if the club speed gives the times: club_auto is 1 and radar_detector is 1 (v1). 0.14.0: also with
+ * club_auto 2. */
 bool club_auto_applies(const settings_t *s);
+/* 0.14.0: true if the radar curve gives the times: club_auto is 2 and radar_detector is 1 (v1). */
+bool club_curve_applies(const settings_t *s);
 
 /* True if a shot with this trigger waits for the microphone edge (or the predicted time) before its ball flashes: the radar
  * started it, and club_flash_count is 1 or more. 0.13.0: with club_auto_applies(), also with club_flash_count 0. */
@@ -95,7 +127,8 @@ bool club_predicts(const settings_t *s);
 
 /* CLUB_TEXT_SHORT_WAIT if mic_wait_ms ends before the end of the last club flash and club_predicts() is false. Else, or
  * with club_flash_count 0: NULL. 0.13.0: with club_auto_applies(), also with club_flash_count 0: CLUB_TEXT_AUTO_WAIT if
- * mic_wait_ms is less than CLUB_AUTO_WAIT_MS plus impact_margin_us. */
+ * mic_wait_ms is less than CLUB_AUTO_WAIT_MS plus impact_margin_us. 0.14.0: with club_curve_applies(), the limit and the
+ * text are those of CLUB_TEXT_CURVE_WAIT. */
 const char *club_wait_warning(const settings_t *s);
 
 /* The schedule. t_radar_us: the radar detection. earliest_us: now, or with camera_sync strobe the time after the two
@@ -105,16 +138,28 @@ void club_begin(club_plan_t *p, const settings_t *s, int64_t t_radar_us, int64_t
 /*
  * The next step at now_us. stop: the command 'stop' came. edge, edge_us: the first microphone edge came at this time.
  * An edge has priority over a club flash. An edge at the predicted time counts, a later edge does not. With no
- * predicted time, the same is true for deadline_us.
+ * predicted time, the same is true for deadline_us. 0.14.0: an edge with club_edge_early() never counts.
  */
 club_act_t club_next(const club_plan_t *p, int64_t now_us, bool stop, bool edge, int64_t edge_us, int64_t *until_us);
 
 /*
  * 0.13.0: the club speed is known, or its wait ended (now_us is speed_until_us or later). mps: the value of
  * radar_club_speed(), 0: none. Call it one time, while speed_wait is true and no microphone edge came. It sets the times
- * (the text above).
+ * (the text above). 0.14.0: with club_auto 2, only at the end of the wait, with mps 0.
  */
 void club_speed(club_plan_t *p, const settings_t *s, float mps, int64_t now_us);
+
+/*
+ * 0.14.0: a new estimate of the radar curve: the club passes the radar at pass_us with the radar speed mps. Call it for
+ * each new estimate until the ball flashes start, also after the end of the wait. It moves the predicted impact, the start
+ * of the ball flashes if no edge came, and the club flashes that are not given. A speed that is not a positive number or
+ * that has no row in the flash table changes nothing. A predicted impact in the past starts the ball flashes at the next
+ * club_next(). now_us has no effect at this time: club_next() compares the plan with the time.
+ */
+void club_curve(club_plan_t *p, const settings_t *s, int64_t pass_us, float mps, int64_t now_us);
+
+/* 0.14.0: true if the curve gave a predicted impact and the edge is earlier than mic_early_us before it. */
+bool club_edge_early(const club_plan_t *p, int64_t edge_us);
 
 /* After a club flash: start_us is the start in the record of the strobe module. */
 void club_flash_given(club_plan_t *p, int64_t start_us);
