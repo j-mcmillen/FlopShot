@@ -444,11 +444,11 @@ def test_the_core_uses_the_session_calibration_after_the_continue(
     session = reopen(calibrated)
     update_session_calibration_state(session, True, "2026-12-20T12:02:00.000000Z")
     session.close()
+    text = check_session_calibration(calibrated).text  # before the app writes the file (#629)
     app, events = continue_app(calibrated, sim_setup)
     status = events.of(out.CalibrationStatusEvent)[0]
     assert status.session_calibration_id == SC_ID and status.session_cal_active
     assert status.movement == "not_run"
-    text = check_session_calibration(calibrated).text
     assert text in [m.text for m in events.of(out.Message)]
     # Each new record names the camera calibration of session.json (format section 5.1).
     record = read_shot(calibrated / "records" / "0001_shot")
