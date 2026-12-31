@@ -218,7 +218,7 @@ def test_a_job_that_waited_sends_nothing_after_the_last_stop(
     the session end: no line goes, also no ``get``. The value of before stays."""
     rig = make("step")
     core = rig.core
-    _wait(lambda: not core.tee._settings_out, what="the settings of the start")
+    rig.started()
     if job == "burst":
         rig.arm()
         _wait(lambda: not core.board._blocked(), what="the arm in the core")
@@ -232,7 +232,7 @@ def test_a_job_that_waited_sends_nothing_after_the_last_stop(
         _wait(lambda: len(asked) > n, what="the job at the lock")
         ending.start()
         # The core sent its last ``stop``, and it waits for the job.
-        _wait(lambda: core._link_jobs._closed, what="the last stop")
+        _wait(lambda: core._link_jobs._closed, timeout=HOLD_S, what="the last stop")
         assert wire.after_the_last_stop() == []
     ending.join(30.0)
     assert wire.after_the_last_stop() == [], wire.rows
@@ -250,7 +250,7 @@ def test_no_line_of_a_change_after_the_last_stop(
     """A ``set`` has no answer, and the session ends. The job that waited sends nothing then, and
     the job without an answer does not read the settings again."""
     rig = make("zone")
-    _wait(lambda: not rig.core.tee._settings_out, what="the settings of the start")
+    rig.started()
     wire = Wire(rig)
     if place == "behind an arm":
         rig.do(cmd.SetTeeWatch(True, rig.config))
@@ -284,22 +284,29 @@ def test_a_refused_job_tells_that_nothing_changed(
     ``stop``). The restore has no new try."""
     rig = make("step")
     core = rig.core
+    rig.started()
     kept, shown = dict(core.session_settings), len(rig.events.of(out.ControllerSettings))
     wire = Wire(rig)
     grace = core._grace
+
+    def told() -> list[str]:
+        texts = [m.text for m in rig.events.of(out.Message)]
+        return [x for x in texts if x.endswith("The session ends.")]
 
     def changed(seconds: float) -> None:
         rig.do(cmd.ChangeSetting("flash_count", 3))
         core.session_settings["lockout_ms"] = 700
         core._submit_restore(attempt=1)
+        end = time.monotonic() + HOLD_S
+        while len(told()) < 2 and time.monotonic() < end:  # the two results, not a fixed time
+            grace(0.05)
         grace(seconds)
 
     core._grace = changed
     rig.app.end()
-    texts = [m.text for m in rig.events.of(out.Message)]
-    assert "setting flash_count not changed: The session ends." in texts
+    assert "setting flash_count not changed: The session ends." in told()
     assert "set flash_count 3" not in [x for _, x, _ in wire.rows]
-    assert "the session settings were not sent again: The session ends." in texts
+    assert "the session settings were not sent again: The session ends." in told()
     assert not core._restore_retry and rig.sim.settings["lockout_ms"] != 700
     assert core.session_settings == {**kept, "lockout_ms": 700}
     assert len(rig.events.of(out.ControllerSettings)) == shown
