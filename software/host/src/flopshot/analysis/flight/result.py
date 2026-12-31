@@ -114,6 +114,8 @@ def judge(c: Candidate, others: Sequence[Candidate], ctx: Context) -> FitReason 
         return "image_mismatch"
     if off + lost > s.flight_lost_part * len(c.checks) or quality(c) > s.flight_chi2_max:
         return "image_mismatch"
+    if c.missing():
+        return "image_mismatch"
     if _speed_sigma(c.path, v, s) > s.flight_speed_sigma_max * speed:
         return "few_images"
     best = value(c, s)

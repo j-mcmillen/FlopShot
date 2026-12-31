@@ -13,7 +13,6 @@ Two sizes of a ball image are in use:
 
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass
 
 import numpy as np
@@ -112,10 +111,3 @@ def midpoint(o1: np.ndarray, d1: np.ndarray, o2: np.ndarray, d2: np.ndarray):
     x1 = o1 + s[..., None] * d1[:, None, :]
     x2 = o2 + u[..., None] * d2[None, :, :]
     return 0.5 * (x1 + x2), np.linalg.norm(x1 - x2, axis=-1)
-
-
-def turned(r: np.ndarray, pitch_rad: float) -> np.ndarray:
-    """The pose rotation ``r`` of a camera after a turn about the X axis of the camera. A positive
-    turn moves the image of a fixed point down (increasing y)."""
-    c, s = math.cos(pitch_rad), math.sin(pitch_rad)
-    return r @ np.array([[1.0, 0.0, 0.0], [0.0, c, s], [0.0, -s, c]])

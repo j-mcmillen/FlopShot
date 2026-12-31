@@ -58,7 +58,13 @@ class Shot:
 
 @cache
 def shot(
-    profile: str, distance_m: float, speed: float, vla: float, hla: float, hand: str = "right"
+    profile: str,
+    distance_m: float,
+    speed: float,
+    vla: float,
+    hla: float,
+    hand: str = "right",
+    delay_us: float = 700.0,
 ) -> Shot:
     prof = profiles.PROFILES[profile]
     rig, geometry = profiles.unit(prof, distance_m)
@@ -74,7 +80,7 @@ def shot(
         club_speed_mps=speed / 1.4,
         ball_fixture_m=(0.0, 0.0, BALL_Z_M),
     )
-    pattern: FlashPattern = profiles.pattern(prof, LAUNCH_US, 700.0)
+    pattern: FlashPattern = profiles.pattern(prof, LAUNCH_US, delay_us)
     frames = render_shot(spec, geometry, rig, pattern, seed=7, renderer=Renderer(rig))
     flashes = tuple(
         Flash(f.frame, f.flash, f.start_us, f.t_us, f.width_us) for f in pattern.flashes()
@@ -119,6 +125,27 @@ def test_the_values_of_a_shot(
     moving = result.association.moving
     assert len(moving["a"]) >= 3 and all(i.flash is not None for i in moving["a"])
     assert not result.association.ambiguous
+
+
+@pytest.mark.parametrize(
+    ("speed", "vla", "hla", "delay_us", "distance"),
+    [
+        # The ball at rest and the first image overlap: with a wrong place of the ball at rest, a
+        # path with each second image had half the speed.
+        (54.8, 18.2, 2.3, 633.0, 0.5),
+        # Three flashes: a second image of the ball was taken as the ball at rest (15 % slower).
+        (13.2, 25.8, -4.7, 1062.0, 0.6),
+    ],
+)
+def test_few_flashes_give_the_correct_speed_or_none(
+    speed: float, vla: float, hla: float, delay_us: float, distance: float
+) -> None:
+    s = shot("default", distance, speed, vla, hla, delay_us=delay_us)
+    result = s.fit()
+    if result.fit.status == "ok":
+        assert s.values(result)[0] == pytest.approx(speed, rel=0.02)
+    else:
+        assert result.fit.reason is not None
 
 
 def test_the_microphone_selects_the_launch_time() -> None:

@@ -76,22 +76,23 @@ class ScoreMap:
 
     def peaks(self, score_min: float, most: int) -> np.ndarray:
         """The places with the best scores: (n, 4) with x, y, r (px) and the score."""
-        best = self.values.max(axis=0)
-        which = self.values.argmax(axis=0)
-        top = cv2.dilate(best, np.ones((5, 5), np.uint8))
-        ys, xs = np.nonzero((best == top) & (best >= score_min))
-        keep = (
-            (xs >= _BORDER)
-            & (ys >= _BORDER)
-            & (xs < best.shape[1] - _BORDER)
-            & (ys < best.shape[0] - _BORDER)
-        )
-        xs, ys = xs[keep], ys[keep]
-        order = np.argsort(-best[ys, xs], kind="stable")[:most]
-        xs, ys = xs[order], ys[order]
-        r = self.r_first + self.r_step * which[ys, xs]
+        # The largest score of the places and the radii beside it. Two balls that overlap can have
+        # one place that is good for a small radius, near the place of one of them.
+        flat = np.stack([cv2.dilate(v, np.ones((5, 5), np.uint8)) for v in self.values])
+        top = flat.copy()
+        for k in (1, 2):
+            top[k:] = np.maximum(top[k:], flat[:-k])
+            top[:-k] = np.maximum(top[:-k], flat[k:])
+        ks, ys, xs = np.nonzero((self.values == top) & (self.values >= score_min))
+        h, w = self.values.shape[1:]
+        keep = (xs >= _BORDER) & (ys >= _BORDER) & (xs < w - _BORDER) & (ys < h - _BORDER)
+        ks, xs, ys = ks[keep], xs[keep], ys[keep]
+        score = self.values[ks, ys, xs]
+        order = np.argsort(-score, kind="stable")[:most]
+        ks, xs, ys, score = ks[order], xs[order], ys[order], score[order]
+        r = self.r_first + self.r_step * ks
         return np.stack(
-            [(xs + 0.5) * SCALE - 0.5, (ys + 0.5) * SCALE - 0.5, r, best[ys, xs]], axis=1
+            [(xs + 0.5) * SCALE - 0.5, (ys + 0.5) * SCALE - 0.5, r, score], axis=1
         ).astype(np.float64)
 
 

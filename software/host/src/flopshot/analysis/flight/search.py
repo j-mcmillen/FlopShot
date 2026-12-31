@@ -218,15 +218,20 @@ class Scene:
         score = np.where(count > 0, score / np.maximum(count, 1), 0.0) - lower
         first = np.where(count > 0, first / np.maximum(count, 1), 0.0) - lower
         out: list[Rest] = []
+        middle = self.tee if self.tee is not None else p[int(np.argmax(np.where(ok, score, -1.0)))]
         fair = ok & (score >= s.flight_rest_score_min)
         if fair.any() and all(len(f) == 1 for f in frames.values()):
             # One picture with all the flashes shows the ball in flight also: a ball at rest is
             # behind these images. The hindmost good place is thus always one of the places.
-            good = np.nonzero(fair & (score >= score[fair].max() - s.flight_rest_behind))[0]
+            line = fair & (np.abs((p - middle) @ np.cross(self.ahead, self.up)) < s.flight_side_m)
+            line = line if line.any() else fair
+            good = np.nonzero(line & (score >= score[line].max() - s.flight_rest_behind))[0]
             k = good[np.argmin(p[good] @ self.ahead)]
             near = good[np.linalg.norm(p[good] - p[k], axis=1) < 0.012]
             k = near[np.argmax(score[near])]
             out.append(Rest(p[k], cams[k], float(score[k])))
+            if score[k] >= s.flight_rest_sure:
+                return out  # the other places are balls in flight
         for i in np.argsort(-np.where(ok, score, -1.0), kind="stable"):
             if not ok[i] or score[i] < s.flight_rest_score_min or len(out) >= s.flight_rests_max:
                 break

@@ -50,6 +50,9 @@ class Check:
     distance: float | None
     state: str
     used: bool
+    #: True if the picture is dark at the predicted place: no ball is there. Not measured can also
+    #: mean that the club or another ball image covers the ball.
+    dark: bool = False
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -65,6 +68,13 @@ class Candidate:
     seen: tuple[Seen, ...]
     seen_rest: tuple[Seen, ...]
     score: float
+
+    def missing(self) -> int:
+        """The number of the flashes whose ball image is in no camera, at dark places."""
+        flashes: dict[tuple[str, int, int], bool] = {}
+        for c in self.checks:
+            flashes[c.event.key] = flashes.get(c.event.key, True) and c.dark
+        return sum(flashes.values())
 
     def count(self, state: str) -> int:
         return sum(1 for c in self.checks if c.state == state)
@@ -362,7 +372,36 @@ def _examine(
             was_used = (cam, e.key) in used and state != "not_measured"
             out.append(Check(cam, e, frame, xy, centre, distance, state, was_used))
     out.sort(key=lambda c: (c.event.t, c.camera))
-    return tuple(out)
+    return tuple(_dark(shot, path, out))
+
+
+def _dark(shot: Shot, path: Path, checks: Sequence[Check]) -> Iterator[Check]:
+    """The checks, with ``dark`` for the images that are not measured."""
+
+    def level(c: Check) -> float:
+        view = shot.scene.views[c.camera]
+        r = 0.6 * float(view.radius(path.at(c.event.t)))
+        x, y = c.xy
+        found = 0.0
+        for frame in c.event.frames:
+            soft = shot.picture(c.camera, frame)
+            if soft is not None:
+                part = soft[
+                    max(0, int(y - r)) : int(y + r) + 1, max(0, int(x - r)) : int(x + r) + 1
+                ]
+                if part.size:
+                    found = max(found, float(np.median(part)))
+        return found
+
+    usual: dict[str, float] = {}
+    for cam in shot.scene.views:
+        levels = [level(c) for c in checks if c.camera == cam and c.state == "agrees"]
+        if levels:
+            usual[cam] = float(np.median(levels))
+    for c in checks:
+        if c.state == "not_measured" and c.camera in usual:
+            c = replace(c, dark=level(c) < shot.settings.flight_dark_part * usual[c.camera])
+        yield c
 
 
 def value(c: Candidate, s: AnalysisSettings) -> float:
@@ -376,6 +415,7 @@ def value(c: Candidate, s: AnalysisSettings) -> float:
             total -= 0.8
         else:
             total -= 0.5
+    total -= c.missing()
     if c.rest is None:
         total -= s.flight_no_rest_cost
     # Images of the two cameras from different flashes can agree with a wrong path, but only with

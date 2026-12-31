@@ -34,8 +34,9 @@ from dataclasses import dataclass
 #: ``spacing_speed_tolerance``, the value of the examination of the other flash spacings of a
 #: fit of 2 positions (section 8.4, issue #415). 0.11.0: ``mic_hint``, off (section 8.4, issue
 #: #335). 0.12.0: ``stream_black_dn`` (section 8.2), ``rest_miss_max_m`` and
-#: ``rest_miss_chi2_max`` (section 8.4), only for a stream window (issue #562).
-SETTINGS_VERSION = "0.12.0"
+#: ``rest_miss_chi2_max`` (section 8.4), only for a stream window (issue #562). 0.13.0:
+#: the values ``flight_*`` of the flight fit (flight-fit-contract.md, issue #627).
+SETTINGS_VERSION = "0.13.0"
 
 
 @dataclass(frozen=True, slots=True)
@@ -464,3 +465,9 @@ class AnalysisSettings:
     #: The largest distance of the start of a straight path from the ball at rest (m). The real
     #: shots of 30 December 2026 had 0.010 or less.
     flight_rest_miss_max_m: float = 0.015
+    #: The place of a ball image is dark if its level is lower than this part of the level of the
+    #: ball images of the same camera that agree.
+    flight_dark_part: float = 0.25
+    #: One picture with all the flashes: the ball at rest is nearer to the line through the tee
+    #: than this (m).
+    flight_side_m: float = 0.05
