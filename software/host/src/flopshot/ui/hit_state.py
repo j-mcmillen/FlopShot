@@ -205,7 +205,7 @@ AFTER_POWER_OFF_TEXT = (
     "Disconnect the power supply first. Do the steps of the fault text. Restart the controller."
 )
 MARK_NO_HLA = "not calibrated: no horizontal launch angle"
-MARK_NOMINAL = "not calibrated: the shot data is estimated"
+MARK_NOMINAL = "not calibrated: no ball speed and no launch angles"
 MARK_MOVED = "not calibrated: the unit moved after the session calibration"
 
 #: The next action for each reason of ``ArmManager.block_reason`` (core/arm.py) that does not tell
@@ -470,8 +470,7 @@ def missing_calibration(calibration: Any | None, live: Any | None) -> tuple[str,
             if problem or getattr(calibration, "camera_calibration_id", None)
             else "There is no camera calibration."
         )
-        has_hla = getattr(live, "session_calibration_id", None) is not None
-        return what, MARK_NOMINAL if has_hla else MARK_NO_HLA
+        return what, MARK_NOMINAL
     if mode == MODE_NO_SESSION:
         return _no_session_calibration(calibration), MARK_NO_HLA
     if calibration is None:

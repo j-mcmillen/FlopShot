@@ -358,10 +358,21 @@ def run_record(task: tuple[str, int]) -> tuple[list[dict[str, Any]], dict[str, A
     m2 = heard.spin_measurement
     mic_items = spin_images(heard)
     mic_rows = compare_images(truth, mic_items)
-    mic_err = {
-        (str(c), obs.x, obs.y): r["err_given_deg"]
+    mic_err = [
+        (str(c), obs, r["err_given_deg"])
         for (c, _, obs, _), r in zip(mic_items, mic_rows, strict=True)
-    }
+    ]
+
+    def mic_error(cam: str, obs: Any) -> Any:
+        """The error of the same ball image (the circle of the other fit is a little different)."""
+        near = [
+            (math.hypot(o.x - obs.x, o.y - obs.y), k)
+            for k, (c, o, _) in enumerate(mic_err)
+            if c == cam
+        ]
+        dist, k = min(near, default=(math.inf, 0))
+        return mic_err[k][2] if dist < 0.3 * obs.r else ""
+
     pat = load_pattern()
     rows: list[dict[str, Any]] = []
     used: list[tuple[ori.Pixels, np.ndarray]] = []
@@ -375,7 +386,7 @@ def run_record(task: tuple[str, int]) -> tuple[list[dict[str, Any]], dict[str, A
                 **head,
                 **row,
                 "err_checked_deg": "",
-                "err_mic_deg": mic_err.get((str(im.camera), obs.x, obs.y), ""),
+                "err_mic_deg": mic_error(str(im.camera), obs),
                 "score": "" if im.score is None else sy._r(im.score, 4),
                 "reason": im.reason or "",
             }
@@ -872,8 +883,6 @@ class RenderedShot:
             moving,
             (),
             {"a": (), "b": ()},
-            (),
-            False,
         )
         return spin.measure_spin(
             asc,

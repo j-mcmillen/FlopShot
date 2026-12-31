@@ -189,9 +189,9 @@ class Scene:
                 p = view.t + ((self.tee - view.t) @ d.T)[:, None] * d
                 points.append(p)
                 cams.extend([(cam,)] * len(p))
-        if not points:
+        p = np.concatenate(points) if points else np.zeros((0, 3))
+        if not len(p):
             return []
-        p = np.concatenate(points)
         ok = np.ones(len(p), dtype=bool)
         if self.tee is not None:
             off = p - self.tee

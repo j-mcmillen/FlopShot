@@ -497,14 +497,6 @@ def test_few_ball_images_without_an_effect_is_a_warning(session):
     assert b.ok and warnings(b) == ["flag:few_ball_images"]
 
 
-def test_the_texts_of_few_ball_images_are_those_of_the_analysis():
-    from flopshot.analysis import quality
-
-    source = " ".join(Path(quality.__file__).read_text("utf-8").split())
-    assert '"The flash numbers of the ball images are not certain." if limited' in source
-    assert '"do not depend on them."' in source
-
-
 def test_a_rejected_fit(session):
     flags = tr.quality(tr.flag("fit_rejected", value=20.0))
     tr.shot_with_result(session, result="failed", quality=flags)

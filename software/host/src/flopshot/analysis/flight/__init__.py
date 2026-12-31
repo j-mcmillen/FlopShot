@@ -12,6 +12,7 @@ associate, position and fit for the ball.
 - ``measure``: the centre of a ball image, also if the club covers a part of it;
 - ``path``: the least-squares fit of a path;
 - ``engine``: the sequence of these steps, and the choice between the paths;
+- ``spacing``: the check of a path with only two flashes;
 - ``result``: the decision, the uncertainty and the data types of the analysis.
 """
 

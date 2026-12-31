@@ -395,8 +395,8 @@ class LiveCalibrationStatus:
 
     ``mode``: ``"synthetic"``, ``"full"`` (a camera calibration and a session calibration
     apply), ``"no_session"`` (a camera calibration, but no session calibration: no horizontal
-    launch angle), ``"nominal"`` (no camera calibration: the default lens and one camera, the
-    shot data is estimated) or ``"unknown"`` (the analysis thread did not answer yet).
+    launch angle), ``"nominal"`` (no camera calibration: no ball speed and no launch
+    angles) or ``"unknown"`` (the analysis thread did not answer yet).
     ``reason_code``, ``text``: as ``LiveCalibration``. With ``"full"`` they are empty, or
     ``"session_calibration_old_camera"``: the session calibration was made with another camera
     calibration than the active one, and the user must do it again. ``number``: the shot record

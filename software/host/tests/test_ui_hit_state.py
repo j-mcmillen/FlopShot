@@ -472,7 +472,7 @@ def test_the_first_required_check_that_failed() -> None:
         (CAL, None, "", ""),
         (NO_CAL, "synthetic", "", ""),
         (NO_CAL, None, "There is no camera calibration.", hs.MARK_NO_HLA),
-        (NO_CAL, "nominal", "There is no camera calibration.", hs.MARK_NO_HLA),
+        (NO_CAL, "nominal", "There is no camera calibration.", hs.MARK_NOMINAL),
         (CAL, "no_session", "There is no session calibration.", hs.MARK_NO_HLA),
         (replace(CAL, status="fail"), None, "The session calibration failed.", hs.MARK_NO_HLA),
         (

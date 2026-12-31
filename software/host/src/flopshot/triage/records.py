@@ -447,7 +447,8 @@ def _is_attempt(record: ShotRecord | MissedRecord) -> bool:
 
 
 def _numbers_text(flag: Mapping[str, Any]) -> bool:
-    """The flag ``few_ball_images`` is about flash numbers that are not certain
+    """The flag ``few_ball_images`` is about flash numbers that are not certain: only a result of an
+    analysis before 0.19.0
     (``quality.flags_of``: its other text is "The fit uses n ball positions")."""
     return "not certain" in _text(flag.get("text"))
 
@@ -608,8 +609,9 @@ class _ShotJudge(_Judge):
         if not self.no_camera_calibration():
             return steps, first, causes
         text = (
-            "No camera calibration applies: the analysis used the default lens. This is a "
-            "possible cause of the failure of this step."
+            "No camera calibration applies: the analysis gives no ball values then (before "
+            "analysis 0.19.0 it used the default lens). This is a possible cause of the failure "
+            "of this step."
         )
         self.add(first, _WARNING, f"default_lens:{first}", text, "analysis")
         steps, first, causes = super().result()
@@ -619,8 +621,8 @@ class _ShotJudge(_Judge):
     # -------------------------------------------------- helpers
 
     def no_camera_calibration(self) -> bool:
-        """The analysis gave a result with the default lens. An analysis that stopped does not
-        tell it: its identifiers are always null."""
+        """The analysis gave a result without a camera calibration. An analysis that stopped does
+        not tell it: its identifiers are always null."""
         a = self.analysis
         if a is None or self.stopped:
             return False

@@ -35,21 +35,11 @@ from flopshot.ui.fit import ElidedLabel
 #: The first line for each mode that has a warning. The effect on the shot data comes before
 #: the details: a narrow window shows only the start of the line.
 HEADLINES: dict[str, str] = {
-    MODE_NOMINAL: (
-        "CAMERA CALIBRATION NOT USED: shot data estimated, no horizontal launch angle "
-        "(default lens of another unit, one camera)"
-    ),
+    MODE_NOMINAL: "NO CAMERA CALIBRATION: no ball speed and no launch angles",
     MODE_NO_SESSION: (
         "NO SESSION CALIBRATION: no horizontal launch angle (the camera calibration is used)"
     ),
 }
-#: The first line for "nominal" when a session calibration applies: the horizontal launch angle
-#: has a value (the same distinction as ``_effect`` in core/analysis.py).
-NOMINAL_WITH_SESSION_HEADLINE = (
-    "CAMERA CALIBRATION NOT USED: shot data estimated, also the horizontal launch angle "
-    "(default lens of another unit, one camera)"
-)
-
 #: The reason code of a session calibration that still uses the old camera calibration, because
 #: the app could not solve it again for the new one (owner decision of 25 December 2026).
 SESSION_CALIBRATION_OLD_CAMERA = REASON_SESSION_CALIBRATION_OLD_CAMERA
@@ -86,16 +76,12 @@ def _headline(status: LiveCalibrationStatus) -> str | None:
     camera calibration)."""
     if status.mode == MODE_FULL and status.reason_code == SESSION_CALIBRATION_OLD_CAMERA:
         return OLD_CAMERA_HEADLINE
-    if status.mode == MODE_NOMINAL and status.session_calibration_id is not None:
-        return NOMINAL_WITH_SESSION_HEADLINE
     return HEADLINES.get(status.mode)
 
 
 def _has_hla(status: LiveCalibrationStatus) -> bool:
     """True if a session calibration applies: the analysis can give a horizontal launch angle."""
-    return status.mode == MODE_FULL or (
-        status.mode == MODE_NOMINAL and status.session_calibration_id is not None
-    )
+    return status.mode == MODE_FULL
 
 
 def calibration_warning(

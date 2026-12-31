@@ -286,8 +286,7 @@ def test_a_camera_calibration_that_comes_after_the_first_shot(world: World) -> N
         assert message.text.startswith(f"Live analysis: {used.text} ")
     assert {m.level for m in world.messages} == {"warning"}
     assert world.messages[0].text == live.NOMINAL_TEXT
-    assert "estimated" in live.NOMINAL_TEXT
-    assert "lens values of one measured unit, not of this unit" in live.NOMINAL_TEXT
+    assert "no ball speed and no launch angles" in live.NOMINAL_TEXT
 
 
 def test_the_same_state_gives_one_message(world: World) -> None:

@@ -608,7 +608,12 @@ def choose(
         return found
     a, b = straight[0], bounce[0]
     va, vb = value(a, s), value(b, s)
-    if _same_flight(a, b) and a.count("off") <= 1 and quality(a) <= s.flight_bounce_chi2:
+    if (
+        _same_flight(a, b)
+        and a.count("agrees") >= b.count("agrees")
+        and a.count("off") <= 1
+        and quality(a) <= s.flight_bounce_chi2
+    ):
         # The path "after a bounce" is the straight path without its first image, for example one
         # that touches the image of the ball at rest: nothing changed the flight.
         return [a, *(c for c in found if c is not a)]

@@ -85,7 +85,7 @@ import threading
 import time
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -258,6 +258,19 @@ def _circle_in_box(obs: BallObservation, box: tuple[float, float, float, float])
     return dx * dx + dy * dy < obs.r * obs.r
 
 
+def detector_circle(image: BallImage, frame: FrameDetections | None) -> BallImage:
+    """The ball image with the circle of the detector for the same image, if there is one. The
+    circle of the flight fit is on its path and its centre has an error of 1 px to 2 px on the
+    shaded side of the ball (issue #627): the orientation needs a better one."""
+    if frame is None or not frame.balls:
+        return image
+    obs = image.obs
+    best = min(frame.balls, key=lambda b: math.hypot(b.x - obs.x, b.y - obs.y))
+    if math.hypot(best.x - obs.x, best.y - obs.y) < SAME_IMAGE_RADII * obs.r:
+        return replace(image, obs=best)
+    return image
+
+
 def image_check(
     obs: BallObservation,
     frame: FrameDetections | None,
@@ -295,14 +308,7 @@ def image_check(
         for other in frame.balls:
             if other is obs:
                 continue
-            gap = math.hypot(other.x - obs.x, other.y - obs.y)
-            if gap < SAME_IMAGE_RADII * obs.r:
-                # The circle of the detector for this image: the circle of ``obs`` is that of the
-                # flight fit (issue #627), thus the two are not equal.
-                if other.merged:
-                    return "touches"
-                continue
-            if gap < obs.r + other.r + mg:
+            if math.hypot(other.x - obs.x, other.y - obs.y) < obs.r + other.r + mg:
                 return "touches"
     return None
 
@@ -736,7 +742,8 @@ def measure_spin(
             frame = bi.obs.real_frame
             if (cam, frame) not in images:
                 frame = flash_frame.get(bi.flash, frame)
-            imgs.append(_Img(len(imgs), bi, cam, frame, bi.flash, float(bi.t_us) * 1e-6))
+            own = detector_circle(bi, frames.get((cam, frame)))
+            imgs.append(_Img(len(imgs), own, cam, frame, bi.flash, float(bi.t_us) * 1e-6))
 
     # The line of sight and the cone of each circle, for each camera in one call.
     spheres: dict[int, tuple[np.ndarray, float]] = {}

@@ -242,25 +242,31 @@ def test_a_given_calibration_wins_over_the_default_lens_in_the_analysis(
 ) -> None:
     """With the camera calibration of the session (and no session calibration) the analysis
     uses the calibration: two cameras, the calibration id, no flag ``no_camera_calibration``.
-    A WRONG calibration of the frame size is used too (the default lens does not replace it):
-    the ball speed is then wrong (a shot can have no value)."""
-    good = _analyse(full_size_session, SyntheticCalibrationProvider(with_session_calibration=False))
+    A WRONG calibration (the distance of the cameras is 4 % too large) is used too: the ball speed
+    is then wrong by approximately this part."""
+    provider = SyntheticCalibrationProvider(with_session_calibration=False)
+    good = _analyse(full_size_session, provider)
     for truth, res in good:
         assert res.calibration_id is not None and res.cameras_used == ("a", "b")
         assert not res.positions.nominal_lens
         assert "no_camera_calibration" not in {f.name for f in res.quality.flags}
         speed = res.quality.values["ball_speed_mps"]
         assert abs(speed.value / truth["ball_speed_mps"] - 1.0) < _SPEED_LIMIT
-    wrong_lens = ageo.nominal_camera_model(1280, 800)
-    wrong = CameraCalibration("wrong-lens", {"a": wrong_lens, "b": wrong_lens})
+    session = read_session(full_size_session)
+    first = session.records[0]
+    given = provider.calibration(session, first.path, read_shot(first.path)).camera_calibration
+    assert given is not None
+    wrong = dataclasses.replace(
+        given, calibration_id="wrong-pose", t_unit_cam_b=1.04 * given.t_unit_cam_b
+    )
     errors = []
     for truth, res in _analyse(full_size_session, _FixedCalibration(wrong)):
-        assert res.calibration_id == "wrong-lens"
+        assert res.calibration_id == "wrong-pose"
         assert "no_camera_calibration" not in {f.name for f in res.quality.flags}
         speed = res.quality.values["ball_speed_mps"].value
         if speed is not None:
             errors.append(speed / truth["ball_speed_mps"] - 1.0)
-    print("\nball speed error, wrong lens:", ", ".join(f"{e * 100:+.3f} %" for e in errors))
+    print("\nball speed error, wrong pose:", ", ".join(f"{e * 100:+.3f} %" for e in errors))
     assert errors and max(abs(e) for e in errors) > 2.0 * _SPEED_LIMIT
 
 

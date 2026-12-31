@@ -481,8 +481,8 @@ def test_known_limit_only_the_log_tells_that_a_radar_that_disagrees_is_lost(
 ) -> None:
     """A known limit (issue #244), not a wanted behaviour. A radar that disagrees with the images
     makes the ball speed ``estimated``. When ``radar.npy`` is missing, this check cannot run, and
-    the ball speed is ``measured``. ``analysis.json`` does not tell that the file is lost: only
-    the warning of the reader in the log tells it."""
+    the ball speed looks better than it is. ``analysis.json`` does not tell that the file is lost:
+    only the warning of the reader in the log tells it."""
     folder = _records(session)[0]
     _write_physical_radar(folder, ball_speed_factor=0.8)
     whole = _analyse_first(session)
@@ -493,7 +493,7 @@ def test_known_limit_only_the_log_tells_that_a_radar_that_disagrees_is_lost(
     data = _analyse_first(session)
     assert "radar_disagrees" not in [flag["name"] for flag in data["quality"]["flags"]]
     speed = data["shot"]["ball_speed_mps"]
-    assert speed["status"] == "measured"
+    assert speed["confidence"] > whole["shot"]["ball_speed_mps"]["confidence"]
     assert speed["value"] == whole["shot"]["ball_speed_mps"]["value"]
     assert data["error"] is None
     assert _reader_warnings(caplog) == ["0001_shot: the file radar.npy is missing; ignored"]

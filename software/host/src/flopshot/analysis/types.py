@@ -507,14 +507,13 @@ class FitChecks:
 
 @dataclass(frozen=True, slots=True, eq=False)
 class BallFit:
-    """The output of the fit (section 8.4).
+    """The path of the ball from the flight fit (sections 8.2 and 8.4).
 
-    The fields after ``gravity`` are additions of task V4-T4. With the status ``"none"`` the
-    values of the velocity are ``None``.
+    With the status ``"none"`` the values of the velocity are ``None``.
     """
 
-    #: The reference time of the fit: ``launch_us`` if known, else the time of the first
-    #: position (controller us). ``None`` without a fit.
+    #: The reference time of the path (controller us): the start of a straight path, or
+    #: ``bounce_us``. ``None`` without a path.
     t0_us: float | None
     #: The position of the ball at ``t0_us`` (m, unit frame).
     p_unit_m: np.ndarray | None
@@ -526,17 +525,17 @@ class BallFit:
     ball_speed_mps: float | None
     ball_speed_sigma_mps: float | None
     #: The time when the fitted path passes the centre of the ball at rest (controller us), and
-    #: its standard uncertainty. ``None`` without a ball at rest.
+    #: its standard uncertainty. ``None`` without a ball at rest, or if launch times that are one
+    #: flash period apart are possible.
     launch_us: float | None
     launch_sigma_us: float | None
     #: The number of positions that the fit used.
     n_positions: int
     #: The flash numbers of the positions that the fit removed (outlier or not usable).
     removed: tuple[int | None, ...]
-    #: The sum of the squared normalised residuals divided by the degrees of freedom
-    #: (3 n - 6). ``None`` for 2 positions.
+    #: The sum of the squared normalised residuals divided by the degrees of freedom.
     chi2_per_dof: float | None
-    #: True if the fit included gravity (only with a session calibration).
+    #: True: the path includes gravity (a path with status ``"none"``: False).
     gravity: bool
     status: FitStatus = "none"
     reason: FitReason | None = None

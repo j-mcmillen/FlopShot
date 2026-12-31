@@ -31,9 +31,9 @@ Rules (owner decisions of 11 December 2026):
   for each shot: a calibration that is made during the session applies to the next shot.
 - **The nominal calibration.** When no camera calibration can be used for a shot (the session
   names none, its file is not in the store or is damaged, or it is for another rotation or
-  image size), that shot uses no calibration at all: the default lens (the measured lens of one
-  unit, not of this unit) and one camera (vision design section 11.4). The values are then
-  "estimated", there is no horizontal launch angle, and ``calibration_id`` is ``null``. This is
+  image size), that shot uses no calibration at all, and ``calibration_id`` is ``null``. It has
+  no ball speed and no launch angle (vision design section 11.4): the path of the ball needs the
+  calibration of the two cameras. The club speed can have an estimated value. This is
   not a failed result (``flopshot-analyse`` gives a failed result for a calibration that does
   not agree with the frames or is damaged).
 - **The user knows it.** Each analysed record tells its calibration (``LiveCalibration`` in
@@ -162,7 +162,7 @@ CALIBRATION_REAL = "real"
 MODE_SYNTHETIC = "synthetic"  # the synthetic calibration of a played session
 MODE_FULL = "full"  # a camera calibration and a session calibration apply
 MODE_NO_SESSION = "no_session"  # a camera calibration applies, no session calibration
-MODE_NOMINAL = "nominal"  # no camera calibration: the default lens and one camera
+MODE_NOMINAL = "nominal"  # no camera calibration: no ball values
 
 #: The values of ``LiveCalibration.reason_code``. Empty for the mode "synthetic", and for "full"
 #: but for ``REASON_SESSION_CALIBRATION_OLD_CAMERA``.
@@ -184,8 +184,8 @@ CALIBRATION_TEXT_MAX = 180
 
 #: The effect of the nominal calibration on the shot data (the messages).
 _NOMINAL_EFFECT = (
-    "The analysis uses the nominal calibration with the lens values of one measured unit, not "
-    "of this unit, and one camera: the shot data is estimated"
+    "The path of the ball needs the calibration of the two cameras: the shots have no ball speed "
+    "and no launch angles"
 )
 _NO_HLA = "there is no horizontal launch angle"
 
@@ -193,7 +193,7 @@ _NO_HLA = "there is no horizontal launch angle"
 _MESSAGE_START = "Live analysis: "
 
 #: The text of the message for a shot of a session without a camera calibration.
-NOMINAL_TEXT = f"{_MESSAGE_START}No camera calibration. {_NOMINAL_EFFECT}, and {_NO_HLA}."
+NOMINAL_TEXT = f"{_MESSAGE_START}No camera calibration. {_NOMINAL_EFFECT}."
 
 #: The message for the user when the worker processes are lost for the first time.
 WORKERS_LOST_TEXT = (
@@ -332,9 +332,7 @@ def _effect(live: LiveCalibration) -> str:
         return f"The direction of the aim is not known: {_NO_HLA}."
     if live.mode == MODE_FULL:
         return f"The shots use the camera calibration {live.calibration_id}."
-    if live.session_calibration_id is not None:
-        return f"{_NOMINAL_EFFECT}."
-    return f"{_NOMINAL_EFFECT}, and {_NO_HLA}."
+    return f"{_NOMINAL_EFFECT}."
 
 
 def _of_values(cal: RecordCalibration) -> LiveCalibration:

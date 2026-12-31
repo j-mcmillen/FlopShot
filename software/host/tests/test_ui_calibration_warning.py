@@ -30,7 +30,6 @@ from flopshot.ui.calibration_warning import (
     ESTIMATED_ON_TEXT,
     HEADLINES,
     HLA_AS_ZERO_TEXT,
-    NOMINAL_WITH_SESSION_HEADLINE,
     OLD_CAMERA_HEADLINE,
     calibration_warning,
 )
@@ -112,20 +111,18 @@ def test_the_other_modes_do_not_warn(output_on: bool) -> None:
 
 def test_the_two_states_have_their_own_text() -> None:
     assert HEADLINES[MODE_NOMINAL] != HEADLINES[MODE_NO_SESSION]
-    assert "one camera" in HEADLINES[MODE_NOMINAL]
-    assert "estimated" in HEADLINES[MODE_NOMINAL]
+    assert "no ball speed" in HEADLINES[MODE_NOMINAL]
     assert "NO SESSION CALIBRATION" in HEADLINES[MODE_NO_SESSION]
 
 
-def test_nominal_with_a_session_calibration_has_a_horizontal_launch_angle() -> None:
+def test_nominal_with_a_session_calibration_has_no_launch_angles() -> None:
     """The rare case of vision design 11.4: the analysis refused the camera calibration, and the
     session calibration still applies."""
     status = replace(live(MODE_NOMINAL, MISMATCH), session_calibration_id="sc-20261225-1")
     warning = calibration_warning(status, True, True)
-    assert warning is not None
-    assert warning.headline == NOMINAL_WITH_SESSION_HEADLINE
-    assert "no horizontal" not in warning.headline
-    assert warning.detail.split("\n") == [warning.headline, MISMATCH, ESTIMATED_ON_TEXT]
+    assert warning is not None and warning.headline == HEADLINES[MODE_NOMINAL]
+    lines = [warning.headline, MISMATCH, HLA_AS_ZERO_TEXT, ESTIMATED_ON_TEXT]
+    assert warning.detail.split("\n") == lines
 
 
 def test_full_with_the_old_camera_calibration_warns_only_with_the_output_on() -> None:
