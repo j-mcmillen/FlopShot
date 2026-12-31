@@ -142,16 +142,17 @@ void club_speed(club_plan_t *p, const settings_t *s, float mps, int64_t now_us)
 
 void club_curve(club_plan_t *p, const settings_t *s, int64_t pass_us, float mps, int64_t now_us)
 {
-    (void)now_us;
     /* NULL also for a speed that is 0, negative, not a number or too high. */
     const radar_flash_row_t *row = radar_flash_select(RADAR_CLUB_RATIO * mps, p->width_us, p->count, p->width_us);
     if (!p->curve || p->ball_started || row == NULL) {
         return;
     }
+    /* 0.15.0: the shot is in the margin after a predicted impact. The edge can come at each moment. */
+    p->impact_passed = p->impact_passed || (p->impact_us != INT64_MIN && now_us >= p->impact_us);
     p->speed_wait = false;
     p->speed_mps = mps;
     p->pass_us = pass_us;
-    /* mm / (m/s) = ms. The limit prevents an overflow; the fit gives 6.44 m/s or more (CLUB_CURVE_CMPS_MIN). */
+    /* mm / (m/s) = ms. The limit prevents an overflow; the fit gives 3.68 m/s or more (CLUB_CURVE_CMPS_MIN). */
     const float offset_us = (float)s->impact_offset_mm * 1000.0f / (mps > 0.1f ? mps : 0.1f);
     p->impact_us = pass_us + (int64_t)(offset_us + 0.5f);
     p->period_us = row->club_period_us;
@@ -180,7 +181,7 @@ club_act_t club_next(const club_plan_t *p, int64_t now_us, bool stop, bool edge,
     if (now_us > p->deadline_us) {
         return CLUB_END;
     }
-    if (!p->refused && p->given < p->count) {
+    if (!p->refused && !p->impact_passed && p->given < p->count) {
         int64_t next = 0;
         bool more = true;
         if (p->curve && p->impact_us != INT64_MIN) {

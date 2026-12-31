@@ -362,6 +362,29 @@ def test_the_defaults_of_firmware_0_11_0(version: str) -> None:
     curve = pr.defaults_profile(version.replace("0.11.0", "0.14.0"))  # issue #546
     added = {"impact_offset_mm": 50, "mic_early_us": 7000}
     assert dict(curve.controller) == {**auto.controller, **added}
+    last = pr.defaults_profile(version.replace("0.11.0", "0.15.0"))  # controller link 16.5
+    changed = {
+        "club_auto": 2,
+        "impact_margin_us": 5000,
+        "radar_min_hz": 1050,
+        "club_flash_count": 4,
+    }
+    assert dict(last.controller) == {**curve.controller, **changed, "mic_wait_ms": 200}
+
+
+def test_a_club_flash_count_of_an_old_profile_wins() -> None:
+    """Firmware 0.15.0 has 4 club flashes by default (issue #625). A profile with 0 is a difference
+    that the app can send. A profile of firmware 0.11.0 does not have the setting: the value of
+    the controller stays."""
+    present, limits = cfg.default_settings(), RANGES
+    assert present["club_flash_count"] == 4
+    old = pr.defaults_profile("0.14.0")
+    found = {d.name: d for d in pr.controller_differences(old, present, limits)}
+    club = found["club_flash_count"]
+    assert (club.wanted, club.present, club.problem) == (0, 4, "")
+    older = pr.defaults_profile("0.11.0")
+    names = {d.name for d in pr.controller_differences(older, present, limits)}
+    assert "mic_wait_ms" in names and "club_flash_count" not in names
 
 
 # ----- the calibration flashes (protocol 6) ----------------------------------------------------

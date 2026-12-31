@@ -324,7 +324,7 @@ def fill_slots(
 
 
 def stream_info(open_shot: OpenShot, config: CoreConfig) -> StreamInfo:
-    """The window of the shot (decision of the owner, issue #512): from ``stream_before_ms``
+    """The window of the shot (decisions of the owner, #512, #625): from ``stream_before_ms``
     before the radar detection to ``stream_after_ms`` after it. A shot that the radar did not
     start: from its trigger. A lost ``shot`` record: from the estimated trigger. ``from_us`` is
     None if no time is known."""

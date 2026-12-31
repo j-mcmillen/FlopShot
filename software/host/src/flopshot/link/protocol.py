@@ -1,4 +1,4 @@
-"""Records of the controller link, protocol versions 1 to 9.
+"""Records of the controller link, protocol versions 1 to 11.
 
 The specification is software/docs/controller-link.md (version 1: sections 2 to 6,
 version 2: section 7, version 3: section 8, the tee watcher of issues #53 and #54, version 4:
@@ -6,7 +6,8 @@ section 9, the microphone blank of issue #162, version 5: section 10, no new rec
 section 11, the calibration frames of issue #132: the records ``cal`` and ``calframe``,
 version 7: section 12, the health of the controller in ``hello``, issue #429, version 8:
 section 13, the club flashes of a shot, issue #504, version 9: section 14, the club speed and
-the predicted time of the impact, issue #286).
+the predicted time of the impact, issue #286, version 10: section 15, the radar curve, issue #546,
+version 11: section 16, no new record, issue #625).
 This module only converts text: it does no I/O.
 
 Rules that this module follows:
@@ -31,7 +32,7 @@ from typing import Any
 import numpy as np
 
 #: The protocol versions that this module knows.
-KNOWN_PROTOCOLS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
+KNOWN_PROTOCOLS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)
 
 #: Version 7: the names in ``failed`` of ``hello``, in the sequence of the firmware.
 CONTROLLER_PARTS = ("adc", "strobe", "link", "camera", "mic", "radar", "sequencer", "dump")

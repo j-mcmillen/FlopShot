@@ -102,7 +102,7 @@ def test_the_window_has_all_frames_with_their_flashes(tmp_path: Path) -> None:
         assert (info.reference, info.from_us, info.to_us) == (
             "radar_us",
             radar - 50_000,
-            radar + 150_000,
+            radar + 220_000,
         )
         assert info.shutter_source == "edges" and info.open_rule == "exposure_setting"
         assert info.delay_source == "light" and abs(info.frame_delay_us - 14_000) < 50
@@ -113,9 +113,9 @@ def test_the_window_has_all_frames_with_their_flashes(tmp_path: Path) -> None:
             k
             for k in range(560, 660)
             if SHUTTERS.open_us(c, k) + 7831 > radar - 50_000
-            and SHUTTERS.open_us(c, k) < radar + 150_000
+            and SHUTTERS.open_us(c, k) < radar + 220_000
         ]
-        assert [f.frame for f in cam.frames] == list(range(len(due))) and len(due) >= 24
+        assert [f.frame for f in cam.frames] == list(range(len(due))) and len(due) >= 32
         ball, club = (true_flashes(head, k, c) for k in ("flash_us", "club_flash_us"))
         for f, k in zip(cam.frames, due, strict=True):
             assert abs(f.open_us - SHUTTERS.open_us(c, k)) <= 2
@@ -170,7 +170,7 @@ def test_a_lost_shot_record_keeps_the_frames_without_flash_times(tmp_path: Path)
     for c in ("a", "b"):
         cam = r.cameras[c]
         assert cam.stream.reference == "estimate" and cam.stream.shutter_source == "none"
-        assert 23 <= len(cam.frames) <= 26
+        assert 31 <= len(cam.frames) <= 34
         assert all(f.open_us is None and not f.lit for f in cam.frames)
         assert cam.frames_to_examine() == cam.frames
 
@@ -247,7 +247,7 @@ def test_one_camera_in_each_mode(tmp_path: Path) -> None:
     fb = rig.frame("b", 5.03)
     rig.feed(lines, at_s=5.4)
     (r,) = records(rig)
-    assert r.cameras["a"].stream is not None and len(r.cameras["a"].frames) >= 24
+    assert r.cameras["a"].stream is not None and len(r.cameras["a"].frames) >= 32
     assert r.cameras["b"].stream is None and r.cameras["b"].frames[0].image is fb.payload
     assert r.format_version == 2
 

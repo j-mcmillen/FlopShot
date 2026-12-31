@@ -3,17 +3,28 @@
 The table is the mean radar curve of a swing: the mean slice (radar_curve.h) against the time before
 the pass and against speed / speed of the club. It has no recording and no data of one shot.
 
-    python radar_curve_table.py --out ../main/radar_curve_table.h <session folder> [...]
+    python radar_curve_table.py --out ../main/radar_curve_table.h [--min-hz 1050] <session folder> [...]
 
 The records of a session are in <session folder>/records/*_shot (shot.json, radar.npy); numpy is
 necessary. Only shots with a radar start and with a prediction of the impact (club_auto) count:
 the others are bench tests. The script only reads the records. It does not read truth.json.
 
+--min-hz: the detection that detector v1 gives with this radar_min_hz, in place of that of the record.
+It is possible for the records with 300 ms or more of radar data before the trigger and with a
+microphone edge, also if the microphone started the shot (a slow chip that the radar missed). The
+detection is the first one in the last 250 ms before the edge; without one, the shot does not count.
+The other records keep their detection. The detector is the C code of the firmware: the replay of the
+radar test bench runs it, and it needs a C compiler (CC, or gcc). A record starts in the middle of the
+noise floor of the controller, thus a detection can differ by one block from that of the controller.
+
 Method (software/docs/radar-detector-bench.md, section 11):
  1. The zero of each shot: with windows of 10 ms, the balance of the approaching and the receding
     power (3 to 25 m/s) changes its sign. This is the reference of the pass time. It is not causal.
  2. The slices of the shot, for each millisecond from 110 ms before the zero to 12 ms after it.
- 3. The speed scale: the largest mean speed (4 to 24 m/s) of the last 45 ms before the zero.
+ 3. The speed scale: the largest mean speed (4 to 24 m/s) before the zero, from the power above
+    the lower limit of the slices. The time is the last 45 ms for 12 m/s, and longer for a slower
+    swing, with the time scale of step 4 (issue #625: with a fixed time and with the lower limit in
+    the mean, a chip of 5 m/s got 13.7 m/s, the mean of the empty bands).
  4. The slices of all shots on one grid: speed / speed of the shot, and time x (speed / 12)^1.25.
     The mean of them is the curve.
  5. The curve for each reference speed at the bands of the C code, as RANK numbers for each row: the
@@ -25,6 +36,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -34,7 +46,7 @@ HZ_PER_MPS = 161.0
 WINDOW = 480
 # The grid of the C code. The bands: +/-(BAND_MIN + k x BAND_STEP), N_POS approaching, N_NEG receding.
 BAND_MIN, BAND_STEP, N_POS, N_NEG = 1.75, 0.75, 39, 33
-SPEEDS = np.arange(7.0, 19.1, 1.0)
+SPEEDS = np.arange(4.0, 19.1, 1.0)
 REF_MPS, EXPONENT = 12.0, 1.25
 TAU_MIN, TAU_STEP, N_TAU = -12.0, 2.0, 62
 RANK = 10
@@ -42,6 +54,12 @@ LOG_MIN = -2.5
 U = np.arange(-2.6, 3.01, 0.08)
 TAU_FINE = np.arange(TAU_MIN, TAU_MIN + TAU_STEP * N_TAU + 0.5, 1.0)
 MIN_SHOTS = 3
+#: The time before the pass that has the largest speed (step 3), ms at REF_MPS: from the first value
+#: to the second one.
+SPEED_MS = (45.0, 9.0)
+#: --min-hz: the records with this time before the trigger (ms), and the detections that count.
+LONG_PRE_MS, DETECTION_MS = 300, 250
+HOST_SRC = Path(__file__).resolve().parents[2] / "host" / "src"
 
 
 def bands():
@@ -49,14 +67,43 @@ def bands():
     return np.concatenate([v, -v[:N_NEG]])
 
 
-def load_session(folder: Path):
+def detect_us(rec, block_us, iq, min_hz):
+    """The detection of v1 with another radar_min_hz (the text of --min-hz), or None. The blocks have
+    the phase that they had on the controller; block_us: the start of one of them."""
+    if str(HOST_SRC) not in sys.path:
+        sys.path.insert(0, str(HOST_SRC))
+    from flopshot.radarbench.replay import Replayer, Run
+
+    s, first = rec["settings"], rec["radar"]["first_us"]
+    replayer = Replayer()
+    v1 = replayer.detector("v1")
+    names = {"max_hz": "radar_max_hz", "dir_ratio": "radar_dir_ratio"}
+    names |= {"direction": "radar_direction", "track_hz": "radar_track_hz"}
+    extra = {"min_hz": min_hz} | {k: s[name] for k, name in names.items()}
+    phase = round((block_us - first) * 0.048) % replayer.block_frames
+    run = Run(v1, v1.params(s["radar_threshold"], s["radar_blocks"], extra), phase)
+    found = replayer.run(iq, [run], first_us=first)[0].detection_us
+    found = found[(found < rec["mic_us"]) & (found > rec["mic_us"] - DETECTION_MS * 1000)]
+    return round(found[0]) if len(found) else None
+
+
+def load_session(folder: Path, min_hz: float | None = None):
     """The shots of a session. Times are ms after the end of the block of the detection."""
     shots = []
     for path in sorted(Path(folder).glob("records/*_shot")):
         text = (path / "shot.json").read_text(encoding="utf-8")
-        rec = json.loads(text).get("controller_record") or {}
+        whole = json.loads(text)
+        rec = whole.get("controller_record") or {}
         t0 = rec.get("radar_us")
-        if rec.get("trigger") != "radar" or not t0 or not rec.get("impact_pred_us"):
+        iq = None
+        pre_ms = (rec.get("settings") or {}).get("radar_pre_ms", 0)
+        if min_hz is not None and rec.get("mic_us") and pre_ms >= LONG_PRE_MS:
+            iq = np.load(path / "radar.npy").astype(np.int32)
+            t0 = detect_us(rec, whole["radar"]["det_first_us"], iq, min_hz)
+            if t0 is None:
+                print(f"{path.name[-9:-5]}: no detection with radar_min_hz {min_hz:g}")
+                continue
+        elif rec.get("trigger") != "radar" or not t0 or not rec.get("impact_pred_us"):
             continue
         ms = lambda us, t0=t0: None if us is None else (us - t0) / 1000.0  # noqa: E731
         launch = None
@@ -66,13 +113,13 @@ def load_session(folder: Path):
         shots.append(
             {
                 "name": path.name[-9:-5],
-                "iq": np.load(path / "radar.npy").astype(np.int32),
+                "iq": np.load(path / "radar.npy").astype(np.int32) if iq is None else iq,
                 "first_us": rec["radar"]["first_us"],
                 "det_us": t0,
                 "first_ms": ms(rec["radar"]["first_us"]),
                 "mic": ms(rec.get("mic_us")),
                 "launch": launch,
-                "fw": ms(rec["impact_pred_us"]),
+                "fw": ms(rec.get("impact_pred_us")),
                 "fw_mps": rec.get("club_speed_mps"),
                 "flash_us": sorted(
                     [*(rec.get("club_flash_us") or []), *(rec.get("flash_us") or [])]
@@ -117,7 +164,7 @@ def slices(z, ends, mps):
 def find_zero(shot):
     """The time of the pass: the reference. None: not found. The raw samples, as the first study."""
     z = shot["iq"][:, 0].astype(float) + 1j * shot["iq"][:, 1]
-    tc = np.arange(20.0, 140.0)
+    tc = np.arange(20.0, 160.0)
     mps = np.concatenate([np.arange(3.0, 25.01, 0.25), -np.arange(3.0, 25.01, 0.25)])
     p = powers(z, ends_of(shot, tc) + WINDOW // 2, mps)
     n = len(mps) // 2
@@ -131,12 +178,24 @@ def find_zero(shot):
     return None
 
 
+def shot_speed(shot, zero, z, mps):
+    """Step 3. The time depends on the speed, thus some passes are necessary."""
+    band = (mps >= 4) & (mps <= 24)
+    speed = 9.0
+    for _ in range(6):
+        first, last = (t * (REF_MPS / speed) ** EXPONENT for t in SPEED_MS)
+        s = slices(z, ends_of(shot, np.arange(zero - first, zero - last, 2.5)), mps)[:, band]
+        p = 10**s - 10**LOG_MIN
+        total = p.sum(axis=1)
+        ok = total > 0.05  # else there is only noise, or no data
+        speed = ((p * mps[band]).sum(axis=1)[ok] / total[ok]).max()
+    return speed
+
+
 def one_curve(shot, zero):
     """Steps 2 to 4 for one shot: the time grid x the grid of speed / speed of the shot."""
     z, mps = repaired(shot), np.sort(bands())
-    band = (mps >= 4) & (mps <= 24)
-    p = 10 ** slices(z, ends_of(shot, np.arange(zero - 45, zero + 1, 2.5)), mps)[:, band]
-    speed = np.nanmax((p * mps[band]).sum(axis=1) / p.sum(axis=1))
+    speed = shot_speed(shot, zero, z, mps)
     s = slices(z, ends_of(shot, zero - TAU_FINE), mps)
     nan = {"left": np.nan, "right": np.nan}
     t = np.array([np.interp(U * speed, mps, row, **nan) for row in s])
@@ -212,8 +271,9 @@ def main():
     )
     ap.add_argument("sessions", nargs="+", type=Path)
     ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--min-hz", type=float, help="see above")
     args = ap.parse_args()
-    shots = [s for folder in args.sessions for s in load_session(folder)]
+    shots = [s for folder in args.sessions for s in load_session(folder, args.min_hz)]
     args.out.write_text(header(shots), encoding="utf-8", newline="\n")
     print(f"{args.out.name}: {len(shots)} shots")
 

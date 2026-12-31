@@ -9,6 +9,7 @@ import pytest
 from flopshot.core.impact_offset import (
     MAX_SHOTS,
     MIC_LIMIT_US,
+    MIN_MPS,
     MIN_SHOTS,
     START_WEIGHT_SHOTS,
     Distance,
@@ -65,6 +66,16 @@ def test_a_record_that_is_not_usable_has_a_reason(fields: dict[str, Any], reason
     found = shot_times(record(**fields))
     assert isinstance(found, Rejected) and reason in found.reason
     assert isinstance(shot_times(None), Rejected)
+
+
+def test_each_speed_of_the_curve_fit_is_usable() -> None:
+    """The lowest speed is 0.92 x the lowest reference speed of 4 m/s (issue #625)."""
+    assert MIN_MPS == 3.68
+    times = shot_times(record(club_speed_mps=3.68))
+    assert isinstance(times, ShotTimes) and shot_distance(times, 1_013_587.0) == Distance(
+        pytest.approx(50.0, abs=0.01), "launch"
+    )
+    assert isinstance(shot_times(record(club_speed_mps=3.67)), Rejected)
 
 
 def test_the_prediction_is_the_one_that_the_ball_flashes_used() -> None:

@@ -1,6 +1,6 @@
-# FlopShot controller link, protocol versions 1, 2, 3, 4, 5, 6, 7, 8, 9 and 10
+# FlopShot controller link, protocol versions 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 and 11
 
-Applies to: controller firmware 0.3.0 (protocol version 1, sections 2 to 6), controller firmware 0.4.0 (protocol version 2, sections 2 to 7), controller firmware 0.5.0 (protocol version 3, sections 2 to 8), controller firmware 0.6.0 and 0.6.1 (protocol version 4, sections 2 to 9; section 9.5 gives the changes of 0.6.1), controller firmware 0.7.0 (protocol version 5, sections 2 to 10), controller firmware 0.8.0 (protocol version 6, sections 2 to 11) and controller firmware 0.9.0, 0.10.0 and 0.11.0 (protocol version 7, sections 2 to 12; 0.10.0 changes no record and no command; section 12.4 gives the changes of 0.11.0) and controller firmware 0.12.0 (protocol version 8, sections 2 to 13) and controller firmware 0.13.0 (protocol version 9, sections 2 to 14) and controller firmware 0.14.0 (protocol version 10, sections 2 to 15).
+Applies to: controller firmware 0.3.0 (protocol version 1, sections 2 to 6), controller firmware 0.4.0 (protocol version 2, sections 2 to 7), controller firmware 0.5.0 (protocol version 3, sections 2 to 8), controller firmware 0.6.0 and 0.6.1 (protocol version 4, sections 2 to 9; section 9.5 gives the changes of 0.6.1), controller firmware 0.7.0 (protocol version 5, sections 2 to 10), controller firmware 0.8.0 (protocol version 6, sections 2 to 11) and controller firmware 0.9.0, 0.10.0 and 0.11.0 (protocol version 7, sections 2 to 12; 0.10.0 changes no record and no command; section 12.4 gives the changes of 0.11.0) and controller firmware 0.12.0 (protocol version 8, sections 2 to 13) and controller firmware 0.13.0 (protocol version 9, sections 2 to 14) and controller firmware 0.14.0 (protocol version 10, sections 2 to 15) and controller firmware 0.15.0 (protocol version 11, sections 2 to 16).
 
 ## 1. About this document
 
@@ -10,7 +10,7 @@ An STE checker tool did not examine the text.
 
 **The link check ran on hardware on 12 December 2026**, with firmware 0.6.0 (protocol 4) on the controller board alone (no timing and strobe board), on Windows: the `hello` record, 50 `clock` requests, `get`, a dump of 10 s and a `stop` during the dump were correct ([firmware README](../firmware/README.md), section "First run on hardware"). Later, firmware 0.13.0 (protocol 9) ran with the app on a timing and strobe board of revision N: watch flashes and calibration frames on 28 December 2026, and 13 real shots with club flashes on 29 December 2026 (issues #527, #528 and #546). There is no recorded test on hardware of the `fault` record, the `dump_gated` record and the microphone blank of section 9. The firmware build has no errors and no warnings.
 
-Sections 2 to 6 give version 1, which firmware 0.3.0 has. Section 7 gives the changes of version 2, which firmware 0.4.0 has. Version 2 keeps all records of version 1. Other documents refer to the sections 7.1 to 7.8, so the text of version 2 stays in section 7. Section 8 gives the changes of version 3, which firmware 0.5.0 has. Version 3 keeps all records, fields and commands of version 2. Section 9 gives the changes of version 4, which firmware 0.6.0 and 0.6.1 have. Version 4 keeps all records, fields and commands of version 3. Section 10 gives the change of version 5, which firmware 0.7.0 has. Version 5 keeps all records, fields and commands of version 4 and adds one form of the command `ready`. Section 11 gives the changes of version 6, which firmware 0.8.0 has. Version 6 keeps all records, fields and commands of version 5. Section 12 gives the change of version 7, which firmware 0.9.0, 0.10.0 and 0.11.0 have. Version 7 keeps all records, fields and commands of version 6. Section 13 gives the changes of version 8, which firmware 0.12.0 has. Version 8 keeps all records, fields and commands of version 7. Section 14 gives the changes of version 9, which firmware 0.13.0 has. Version 9 keeps all records, fields and commands of version 8. Section 15 gives the changes of version 10, which firmware 0.14.0 has. Version 10 keeps all records, fields and commands of version 9.
+Sections 2 to 6 give version 1, which firmware 0.3.0 has. Section 7 gives the changes of version 2, which firmware 0.4.0 has. Version 2 keeps all records of version 1. Other documents refer to the sections 7.1 to 7.8, so the text of version 2 stays in section 7. Section 8 gives the changes of version 3, which firmware 0.5.0 has. Version 3 keeps all records, fields and commands of version 2. Section 9 gives the changes of version 4, which firmware 0.6.0 and 0.6.1 have. Version 4 keeps all records, fields and commands of version 3. Section 10 gives the change of version 5, which firmware 0.7.0 has. Version 5 keeps all records, fields and commands of version 4 and adds one form of the command `ready`. Section 11 gives the changes of version 6, which firmware 0.8.0 has. Version 6 keeps all records, fields and commands of version 5. Section 12 gives the change of version 7, which firmware 0.9.0, 0.10.0 and 0.11.0 have. Version 7 keeps all records, fields and commands of version 6. Section 13 gives the changes of version 8, which firmware 0.12.0 has. Version 8 keeps all records, fields and commands of version 7. Section 14 gives the changes of version 9, which firmware 0.13.0 has. Version 9 keeps all records, fields and commands of version 8. Section 15 gives the changes of version 10, which firmware 0.14.0 has. Version 10 keeps all records, fields and commands of version 9. Section 16 gives the changes of version 11, which firmware 0.15.0 has. Version 11 keeps all records, fields and commands of version 10.
 
 ## 2. Connection
 
@@ -1185,7 +1185,7 @@ Firmware 0.11.0 keeps protocol version 7: `hello` has `fw` `"0.11.0"` and `proto
 - The six settings change only while the sequencer is IDLE and the strobe is disarmed. The text of the refusal is `change the radar detector settings while the strobe is disarmed.` After `stop`, a `set` waits up to 2.5 s for IDLE, as for the watch settings (section 8.1). Thus the `ack` can be late by the same time.
 - `radar_max_hz` must be `radar_min_hz` plus 200 Hz or more. The firmware examines the rule at each `set` with the current value of the other setting: the sequence of the two commands is important.
 - A changed value that the selected detector uses starts the detector again. A `set` to the present value, or a change of a setting of v1 while `radar_detector` is 0, does not. v1 gives no detection for the first 20 blocks (100 ms) after a start.
-- Known limit: with the default settings, a radar start gives no images of the ball, and usually no microphone time. The flashes come immediately after the detection and end after approximately 12.5 ms, and the firmware waits only 50 ms (`mic_wait_ms`) for the microphone. The measured times from the detection to the first microphone edge are 47 ms to 106 ms (issue #413). The edge then comes during the shot or its lock-out, so the microphone cannot start a second shot. This also applies to firmware 0.12.0 and 0.13.0 with their default settings: in 9 of 9 shots of 29 December 2026 the ball was at rest in the pictures (issue #546). For a radar start, set the club flashes and `mic_wait_ms` (sections 13 and 14; they are off by default), or use the microphone start (`radar_enable` 0).
+- Known limit (firmware 0.11.0 to 0.14.0; section 16.5 changes the defaults): with the default settings, a radar start gives no images of the ball, and usually no microphone time. The flashes come immediately after the detection and end after approximately 12.5 ms, and the firmware waits only 50 ms (`mic_wait_ms`) for the microphone. The measured times from the detection to the first microphone edge are 47 ms to 106 ms (issue #413). The edge then comes during the shot or its lock-out, so the microphone cannot start a second shot. This also applies to firmware 0.12.0 and 0.13.0 with their default settings: in 9 of 9 shots of 29 December 2026 the ball was at rest in the pictures (issue #546). For a radar start, set the club flashes and `mic_wait_ms` (sections 13 and 14; they are off by default), or use the microphone start (`radar_enable` 0).
 - Known limit: the first 20 blocks (100 ms) that the firmware does not ignore after a start of v1 make its noise floor, with no check of their power. A strong movement in this time makes v1 insensitive: in a computer test, the first detection came 1 s to 6 s later. A changed setting of the detector, `radar restart` and the end of the 5 s after the start of the radar clocks can cause this. Do not move in front of the radar at these times.
 - `radar_threshold` and `radar_blocks` apply to the two detectors, and they change at any time as before.
 - The values of `shot_det` and `dump_det` are the values of the selected detector. A block that the firmware ignores (a flash, the first 5 s after the start-up) has the value 0. Before 0.11.0 it had the value of v0.
@@ -1372,7 +1372,7 @@ The `shot` record has two new fields after `ball_start`:
 
 ## 15. Protocol version 10
 
-**Status: implemented in firmware 0.14.0. No shot has used it on hardware.** It ran on a rev N board on 30 December 2026 only for a measurement of the step time ([the test bench](radar-detector-bench.md), section 11.4): no swing and no ball. Issue #546 is the source. [The design](radar-impact-prediction.md) gives the method. The host tests of the pure functions pass.
+**Status: implemented in firmware 0.14.0.** It ran on a rev N board on 30 December 2026: first a measurement of the step time ([the test bench](radar-detector-bench.md), section 11.4), then 14 swings with a radar start and `club_auto` 2, with `impact_margin_us` 0 (issue #625). The microphone edge started the ball flashes in 7 of them and the prediction in 7. **Version 11 changes some numbers of this section: section 16.2.** Issue #546 is the source. [The design](radar-impact-prediction.md) gives the method. The host tests of the pure functions pass.
 
 The radar data make a curve while the club moves past the radar. The firmware fits this curve during the shot and calculates the time of the pass. From it, it predicts the impact, again with each new estimate. Version 10 keeps everything of version 9. The changes are:
 
@@ -1437,7 +1437,73 @@ The `shot` record has two new optional fields after `impact_pred_us`. An optiona
 
 ### 15.5 Items that are open
 
-- No shot with a swing used `club_auto` 2 on hardware. The offset of 50 mm, the 7 ms, the wait of 100 ms and the 2 ms before the microphone listens again are first values.
+- Only 14 swings used `club_auto` 2 on hardware, all of one person with one club. The offset of 50 mm, the 7 ms, the wait of 100 ms and the 2 ms before the microphone listens again are first values.
 - An early edge in the 2 ms after another early edge is not counted.
-- The app cannot change `impact_offset_mm` while the strobe is armed. A learned value applies from the next arm.
+- With version 10, the app cannot change `impact_offset_mm` while the strobe is armed. A learned value applies from the next arm. Version 11 permits it (section 16.1).
 - The clocks: the CPU has 240 MHz from this version (before: 160 MHz). The RMT (the strobe pulses), the capture timers of the shutter signals, the I2S of the radar and the system timer do not use the CPU clock.
+
+## 16. Protocol version 11
+
+**Status: implemented in firmware 0.15.0. It did not run on hardware.** Issue #625 is the source. The host tests of the pure functions pass.
+
+Version 11 keeps everything of version 10. The changes are:
+
+- `hello`: `fw` `"0.15.0"`, `proto` `11`.
+- `set impact_offset_mm` is also permitted while the strobe is armed (section 16.1).
+- Five defaults change (section 16.5).
+- With `club_auto` 2: slower swings, a longer wait for the first estimate, and a different limit of the warning (section 16.2). A microphone edge in the margin starts the ball flashes with no delay (section 16.3).
+
+No command, no record and no field is new. The strobe rules, the arm logic and the ranges of the settings do not change.
+
+### 16.1 `impact_offset_mm` while the strobe is armed
+
+- The firmware takes `set impact_offset_mm` in each state of the sequencer in which no shot runs: IDLE, READY and the lock-out. It does not disarm the strobe, and the arm time does not change. The second line of the answer is `The value applies from the next shot.`
+- From the trigger of a shot to its last record, it refuses the command: `Refused: change impact_offset_mm while no shot is in progress.` After `stop`, while the last records go out, the command waits for IDLE as before (2.5 s at most).
+- A shot takes one copy of all the settings at its start and uses only this copy, also for its record. A value that comes at the same time as the trigger is thus in the complete shot or not in it. `settings` in the `shot` record has the value that the shot used.
+- The other settings of the club flashes, also `mic_early_us`, change only while the strobe is not armed, as before.
+- The app sends the learned value between two shots only to a controller with version 11 or later. With version 10, the value waits for the end of the arm, as before.
+
+### 16.2 The numbers of the radar curve
+
+| Item | Version 10 | Version 11 |
+| --- | --- | --- |
+| Lowest speed of an estimate | 6.44 m/s (reference speed 7 m/s) | 3.68 m/s (reference speed 4 m/s) |
+| Latest pass time after the detection | 139 ms | 159 ms |
+| End of the wait with no estimate (section 15.2, step 9) | 100 ms | 140 ms |
+| Limit of the warning for `mic_wait_ms` | 140 ms + `impact_offset_mm` / 6.44 ms + `impact_margin_us` | 160 ms + `impact_offset_mm` / 3.68 ms + `impact_margin_us` |
+
+- The text of the warning is `Warning: mic_wait_ms is less than 160 ms plus impact_offset_mm / 3.68 plus impact_margin_us. With club_auto 2, the impact of a slow swing or the predicted start can come later than mic_wait_ms, and the shot then has no ball flash.` With 50 mm and a margin of 0, the limit is 173.6 ms. With a margin of 5000 it is 178.6 ms.
+- The `set` that gives the warning is accepted. After "Apply the differences..." and after the `set` of a learned distance, the app shows the warning if it is still true after the last `set`. The app does not change a value because of it. An example is a unit profile from before version 9 with `mic_wait_ms` 50 and no `club_auto`: `club_auto` keeps the value of the controller, and with the value 2 a shot from the radar has no ball flash if its impact comes after 50 ms.
+- [The test bench](radar-detector-bench.md), section 11.6, gives the reasons and the results.
+
+### 16.3 The microphone corrects the start
+
+With `club_auto` 2, a microphone edge from `mic_early_us` before the predicted impact to `impact_margin_us` after it starts the ball flashes. With no such edge, they start at the predicted impact plus the margin. Version 10 has this rule too, with one fault: an estimate that came in the margin could make a new schedule with a club flash after the first predicted impact. That flash and the gap of rule R3 (400 us) could delay the start by the edge. In version 11, no club flash comes after a predicted impact that passed, also if a later estimate moves the prediction.
+
+The start of the ball flashes freezes the estimate, also for a start by an edge in the margin. An estimate that comes in the margin, before the start, replaces the one before it and goes into the record.
+
+### 16.4 Old firmware and old apps
+
+- An app that knows versions up to 10 refuses a controller with version 11 ([the compatibility table](compatibility.md)).
+- An app that knows version 11 accepts the older versions.
+- The simulated controller has `fw` `"0.15.0-sim"` and `proto` 11. With `proto` 10 it refuses `set impact_offset_mm` while the strobe is armed. It has the numbers of section 16.2 also with `proto` 10.
+
+### 16.5 New defaults
+
+Five settings have a new default (decisions of the owner of 30 December 2026, issue #625, and what they need to operate). The ranges do not change.
+
+| Setting | Default of version 10 | Default of version 11 | Reason |
+| --- | --- | --- | --- |
+| `club_auto` | 0 | 2 | The prediction from the radar curve is the normal function |
+| `impact_margin_us` | 0 | 5000 | The microphone corrects the start until 5 ms after the predicted impact |
+| `radar_min_hz` | 1500 | 1050 | Slow chips. The mean curve is for the detections with this value |
+| `mic_wait_ms` | 50 | 200 | The other defaults need 178.6 ms (section 16.2). 200 ms gives no warning with an `impact_offset_mm` of 128 or less |
+| `club_flash_count` | 0 | 4 | Images of the club before the impact |
+
+- `club_flash_count` 4: the complete default set obeys the strobe rules and gives no warning. A shot has 12 flashes or fewer (R15 permits 32 in 500 ms). A start by the microphone or by `trig`, and a shot with no estimate of the curve, have no club flash. With `club_auto` 2, the table of section 14.2 gives the period of the club flashes: `club_flash_period_us` and `club_delay_us` have no effect on them. A club flash immediately before the edge can delay the ball flashes by up to `flash_width_us` + 420 us (0.43 ms, R3).
+- The club flashes need a predicted start. With `club_auto` 0 and a `mic_wait_ms` of less than 62 (`ball_predict_us`), an impact after `mic_wait_ms` gets no ball flash, and the warning of section 13 does not come, because the 4 club flashes end at 45 ms. The defaults do not have this combination.
+- `ball_predict_us` stays 62000: it must not be 0, because 0 switches the predicted start off. `camera_sync` stays `strobe`.
+- `radar_post_ms` stays 100: the start of the flashes does not need the radar data of the record. But this data can then end before the impact of a slow swing. Set 200 for the radar plot and the analysis of the radar data.
+- The start of the sequence by the microphone or by `trig` does not change.
+- The controller does not keep its settings: each restart gives the defaults. The app sends no value by itself for these five settings. A user with a unit profile thus gets the new defaults after a restart, and the app shows the differences from the profile. "Apply the differences..." sends the values of the profile, also old values such as `radar_min_hz` 1500 or `club_flash_count` 0. A profile of firmware 0.11.0 or earlier has no `club_flash_count`: the value of the controller stays. To use the new values, save the present values in the profile.
+- The simulated controller has the new defaults with `proto` 11, and the old ones with `proto` 10 and lower.

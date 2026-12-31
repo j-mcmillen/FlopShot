@@ -34,8 +34,8 @@ def test_window_constants_are_the_design_values() -> None:
     cfg = CoreConfig()
     assert cfg.frame_wait_s == 2.0 and cfg.shot_end_timeout_s == 3.0
     assert cfg.lost_shot_wait_s == 3.0 and cfg.dump_timeout_s == 30.0
-    # Stream mode (decision of the owner, issue #512).
-    assert (cfg.stream_before_ms, cfg.stream_after_ms) == (50.0, 150.0)
+    # Stream mode (decisions of the owner, issues #512 and #625).
+    assert (cfg.stream_before_ms, cfg.stream_after_ms) == (50.0, 220.0)
 
 
 def test_first_frame_in_the_window_is_used(tmp_path: Any) -> None:

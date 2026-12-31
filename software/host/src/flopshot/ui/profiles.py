@@ -338,6 +338,8 @@ def firmware_defaults(firmware: object) -> dict[str, SettingValue] | None:
     ``tests/test_ui_profiles.py`` compares it with the simulated controller, and
     ``tests/test_sim_firmware_agree.py`` compares that one with the firmware source."""
     version = str(firmware or "").removesuffix("-sim")
+    if version == "0.15.0":  # issue #625
+        return default_settings(11)
     if version == "0.14.0":  # club_auto 2, impact_offset_mm, mic_early_us (issue #546)
         return default_settings(10)
     if version == "0.13.0":  # club_auto, impact_margin_us (controller link 14.1)

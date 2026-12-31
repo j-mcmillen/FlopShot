@@ -228,8 +228,10 @@ static void make_slice(radar_curve_t *c, size_t from, bool negative, radar_curve
             top = p[RC_N_POS + b] > top ? p[RC_N_POS + b] : top;
         }
     }
-    /* Samples are counts of 24 bits: below 1e-6 there is no signal. The comparison is also false for "not a number". */
-    out->ok = top > 1e-6f && top < 1e30f;
+    /* A power, in counts of 24 bits: below 100 there is no signal. A constant input gives up to 0.6 (the rounding), and it
+     * is near the row of a slow swing long before the pass. White noise of 2000 counts gives 6e7. The comparison is also
+     * false for "not a number". */
+    out->ok = top > 100.0f && top < 1e30f;
     if (!out->ok) {
         return;
     }

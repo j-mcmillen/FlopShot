@@ -106,7 +106,7 @@ SPEED_KNOWN_US = 31_000
 #: first estimate of the radar curve, and ``CLUB_EARLY_HOLDOFF_US``: after an early edge, the
 #: microphone listens again after this time. In the simulator, the first estimate is known at
 #: ``SPEED_KNOWN_US``, if a test does not give other estimates (``ShotRun.club_estimates``).
-CLUB_CURVE_WAIT_US = 100_000
+CLUB_CURVE_WAIT_US = 140_000
 CLUB_EARLY_HOLDOFF_US = 2000
 #: radar_speed.c ``radar_impact_defaults``: a_ms, b, min_mps, max_mps, min_ms, max_ms.
 IMPACT = (7.0, 676.0, 4.0, 60.0, 30.0, 180.0)
@@ -685,11 +685,13 @@ def _curve_plan(
     club: list[int] = []
     early_us: list[int] = []  # the edges that came too early
     start: str | None = None
+    passed = False  # firmware 0.15.0: a predicted impact is in the past, no more club flashes
     while True:
+        over = auto.impact_us is not None and now >= auto.impact_us
         while estimates and run.trigger_us + estimates[0].known_us <= now:
             values = _curve_values(run, estimates.pop(0))
             if values is not None:
-                auto, waiting = values, False
+                auto, waiting, passed = values, False, passed or over
         impact = auto.impact_us
         if impact is not None:
             at = impact + margin
@@ -714,14 +716,19 @@ def _curve_plan(
             break
         else:
             flash: int | None = None
-            if len(club) < count and (run.club_budget is None or len(club) < run.club_budget):
+            given = len(club)
+            if (
+                not passed
+                and given < count
+                and (run.club_budget is None or given < run.club_budget)
+            ):
                 last = club[-1] if club else None
                 if impact is not None and auto.row is not None:
-                    left = count - len(club)
+                    left = count - given
                     period = auto.row[3]
                     flash = _curve_flash_us(impact, period, left, now, earliest, last, width)
                 else:
-                    flash = first + len(club) * int(s["club_flash_period_us"])
+                    flash = first + given * int(s["club_flash_period_us"])
                     if last is not None:
                         flash = max(flash, last + width + CLUB_GAP_US)
             ends = [t for t in (predicted, impact, deadline + 1) if t is not None]

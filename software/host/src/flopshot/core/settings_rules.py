@@ -26,10 +26,12 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from flopshot.sim.settings import (
+    CLUB_WARN_NAMES,
     check_club_pattern,
     check_flash_pattern,
     check_radar_band,
     check_watch_rate,
+    club_wait_warning,
 )
 
 SettingValue = int | float | str
@@ -167,6 +169,27 @@ def next_setting(present: Mapping[str, object], left: Mapping[str, SettingValue]
         if not _broken_rules({**present, name: value}):
             return name
     return next(iter(left))
+
+
+def controller_warning(text: str) -> str:
+    """The warning in the answer to an accepted ``set`` (its last line), or an empty text."""
+    at = text.find("Warning:")
+    return "" if at < 0 else text[at:].strip()
+
+
+def warning_after(warning: str, name: str, answer: str) -> str:
+    """The warning after the accepted ``set`` of ``name``. The settings ``CLUB_WARN_NAMES`` tell
+    in each answer if the values are good together. The other settings tell nothing."""
+    return controller_warning(answer) if name in CLUB_WARN_NAMES else warning
+
+
+def warning_still_true(warning: str, values: Mapping[str, Any]) -> str:
+    """``warning``, or an empty text if ``values`` (all the values at the end) are good. A setting
+    that gives no warning in its answer (for example ``club_flash_period_us``) can solve it."""
+    try:
+        return warning if club_wait_warning(values) is not None else ""
+    except KeyError:  # not all the settings: the controller decides
+        return warning
 
 
 def as_setting(value: Any) -> SettingValue:
