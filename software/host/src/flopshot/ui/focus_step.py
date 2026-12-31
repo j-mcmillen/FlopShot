@@ -87,8 +87,8 @@ BEFORE_TEXT = (
 #: In place of it for an arm of the tee watcher with watch flashes: the core does not stop that one.
 TEE_BEFORE_TEXT = (
     "This is an arm of the tee watcher, and the button does not stop it. The app closes the ball "
-    "gate for the step: no shot. You do not push R. The strobe stays armed after the step, also "
-    "when you leave this page. Push Stop (Esc) to stop it."
+    "gate for the step: no shot when the light is on. You do not push R. The strobe stays armed "
+    "after the step, also when you leave this page. Push Stop (Esc) to stop it."
 )
 WAIT_NOTE = "Do not go to the unit before the light is on."
 WAIT_TRIGGER = "Until the light is on, a trigger can still start a shot."
