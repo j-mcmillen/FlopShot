@@ -30,11 +30,14 @@ here, because this module is a guard.
 
 from __future__ import annotations
 
+import logging
 import threading
 from collections.abc import Callable
 from typing import Protocol
 
-from flopshot.link.client import Reply
+from flopshot.link.client import LinkError, Reply
+
+log = logging.getLogger(__name__)
 
 #: The first words that the core may send. Everything else is refused before it is sent.
 ALLOWED_COMMANDS = frozenset(
@@ -54,6 +57,13 @@ CAL_FRAMES_MAX = 8
 
 class SafetyError(RuntimeError):
     """The core tried to send a command that its path does not allow."""
+
+
+class SessionEnds(LinkError):
+    """The line did not go: the session ends, and ``stop`` is the last command (issue #614)."""
+
+    def __init__(self) -> None:
+        super().__init__("The session ends.")
 
 
 def check_command(command: str) -> str:
@@ -139,18 +149,36 @@ class SettingsLock:
 
 class SafeLink:
     """A ``LinkClient`` (or a test fake) behind the allowed list. ``lock``: held for each ``set``,
-    until its answer or its time-out. The line goes on the wire in that time, or never."""
+    until its answer or its time-out. The line goes on the wire in that time, or never.
 
-    def __init__(self, link: Requester, lock: SettingsLock | None = None) -> None:
+    ``ended``: True when the session end began and no arm can go any more. From then on, the link
+    with the lock refuses each ``set`` (``SessionEnds``), also one that waited for the lock: it
+    would go after the last ``stop``. The ``set`` lines of the session end use ``without_lock``."""
+
+    def __init__(
+        self,
+        link: Requester,
+        lock: SettingsLock | None = None,
+        ended: Callable[[], bool] = lambda: False,
+    ) -> None:
         self._link = link
         self._lock = lock
+        self._ended = ended
 
     def request(self, command: str, timeout: float | None = None) -> Reply:
         text = check_command(command)
         if self._lock is None or text.split()[0].lower() != "set":
             return self._link.request(text, timeout)
         with self._lock:
+            if self._ended():
+                log.info("session end: not sent: %s", text)
+                raise SessionEnds
             return self._link.request(text, timeout)
+
+    @property
+    def ended(self) -> bool:
+        """This link refuses each ``set`` now. A job then sends no other line too."""
+        return self._ended()
 
     def without_lock(self) -> SafeLink:
         """The same link and list, without the lock. Only for ``Core.end_link``."""

@@ -12,11 +12,20 @@ from typing import Any
 
 import pytest
 from integration_rig import usual_switch_interval  # noqa: F401
-from test_calibration_arms_race import RaceRig, make  # noqa: F401
+from test_calibration_arms_race import (
+    LAST_SET,
+    RaceRig,
+    _idle_job,
+    _restore,
+    _sync,
+    make,  # noqa: F401
+)
 from test_calibration_arms_sim import setup  # noqa: F401
 from test_tee_integration import _wait
 
 from flopshot.core import commands as cmd
+from flopshot.core import outputs as out
+from flopshot.core.offset_learning import TAG_OFFSET
 from flopshot.core.safety import SafeLink, SettingsLock
 from flopshot.runner.simulate import SimSetup
 
@@ -64,6 +73,11 @@ class Wire:
     def stops(self, t: float) -> list[float]:
         return [s for s, x in self.since(t) if x == "stop"]
 
+    def after_the_last_stop(self) -> list[str]:
+        """Each line, also a ``get``; not the clock measurements of the link client."""
+        lines = [x for _, x, _ in self.rows if not x.startswith("clock")]
+        return lines[len(lines) - lines[::-1].index("stop") :]
+
 
 Asked = list[tuple[str, str]]
 
@@ -86,6 +100,8 @@ def asked(monkeypatch: pytest.MonkeyPatch) -> Asked:
 def _burst(rig: RaceRig) -> None:
     """The pictures of the board started: the controller has the calibration flashes for them."""
     board = rig.core.board
+    # The simulator arms before the core has the answer: until then the core refuses the start.
+    _wait(lambda: rig.core.arm.owned, what="the answer to the arm command")
     rig.do(cmd.StartBoardCapture(pose_s=8.0, start_delay_s=5.0, uncertainty=False))
     _wait(lambda: board._burst_on and not board._settings_busy, what="the settings of the burst")
 
@@ -179,6 +195,124 @@ def test_the_link_without_the_lock_only_after_the_arm_manager_ended(
         ending.join(30.0)
     assert [x for _, x in wire.since(t)] == ["stop", SYNC_BACK, "stop"]
     assert rig.arms == [] and not rig.sim.armed
+
+
+def _learned(rig: RaceRig) -> None:
+    """As the learned distance, but its job does not see the session end: only the link does."""
+    core = rig.core
+    _core_call(rig, lambda: core.submit_settings(TAG_OFFSET, {"flash_count": 3}, lambda: ""))
+
+
+def _arm_job(rig: RaceRig) -> None:
+    rig.do(cmd.SetFocusStep(True), cmd.ArmForCalibration("calibration"))
+
+
+def _burst_job(rig: RaceRig) -> None:
+    rig.do(cmd.StartBoardCapture(pose_s=8.0, start_delay_s=5.0, uncertainty=False))
+
+
+JOBS: dict[str, Callable[[RaceRig], None]] = {
+    "change": lambda rig: rig.do(cmd.ChangeSetting("flash_count", 3)),
+    "apply": lambda rig: rig.do(cmd.ApplySettings({"flash_count": 3})),
+    "restore": _restore,
+    "learned": _learned,
+    "camera_sync": _sync,
+    "idle": _idle_job,
+    "arm": _arm_job,
+    "burst": _burst_job,
+}
+
+
+@pytest.mark.parametrize("job", list(JOBS))
+def test_a_job_that_waited_sends_nothing_after_the_last_stop(
+    make: Make,  # noqa: F811
+    asked: Asked,
+    job: str,
+) -> None:
+    """Each job that can wait for the settings lock. It gets the lock after the last ``stop`` of
+    the session end: no line goes, also no ``get``. The value of before stays."""
+    rig = make("step")
+    core = rig.core
+    _wait(lambda: not core.tee._settings_out, what="the settings of the start")
+    if job == "burst":
+        rig.arm()
+        _wait(lambda: core.arm.owned, what="the answer to the arm command")
+    wire = Wire(rig)
+    before = dict(rig.sim.settings)
+    kept = dict(core.session_settings)
+    ending = threading.Thread(target=rig.app.end)
+    with core.settings_lock:  # as an arm job that waits for an answer
+        n = len(asked)
+        JOBS[job](rig)
+        _wait(lambda: len(asked) > n, what="the job at the lock")
+        ending.start()
+        # The core sent its last ``stop``, and it waits for the job.
+        _wait(lambda: core._link_jobs._closed, what="the last stop")
+        assert wire.after_the_last_stop() == []
+    ending.join(30.0)
+    assert wire.after_the_last_stop() == [], wire.rows
+    assert not rig.sim.armed and rig.sim.settings["flash_count"] == before["flash_count"]
+    if job != "restore":  # its test value is the kept value
+        assert core.session_settings == kept
+
+
+@pytest.mark.parametrize("place", ["behind an arm", "its own set"])
+def test_no_line_of_a_change_after_the_last_stop(
+    make: Make,  # noqa: F811
+    asked: Asked,
+    place: str,
+) -> None:
+    """A ``set`` has no answer, and the session ends. The job that waited sends nothing then, and
+    the job without an answer does not read the settings again."""
+    rig = make("zone")
+    _wait(lambda: not rig.core.tee._settings_out, what="the settings of the start")
+    wire = Wire(rig)
+    if place == "behind an arm":
+        rig.do(cmd.SetTeeWatch(True, rig.config))
+        _wait(lambda: LAST_SET in rig.lines, what="the job for IDLE")
+        _wait(lambda: not rig.core.tee._settings_out, what="its result")
+        wire.lose = [LAST_SET]
+        rig.do(cmd.Ready())
+        _wait(lambda: not wire.lose, what="the set without an answer")
+        n = len(asked)
+    else:
+        wire.lose = ["set flash_count 3"]
+    rig.do(cmd.ChangeSetting("flash_count", 3))
+    if place == "behind an arm":
+        _wait(
+            lambda: any(name == "core-link-jobs" for name, _ in asked[n:]), what="the waiting job"
+        )
+    else:
+        _wait(lambda: not wire.lose, what="the set without an answer")
+    t = time.monotonic()
+    rig.app.end()
+    print("\n", place, [(round(s, 2), x) for s, x in wire.since(t)])
+    assert wire.after_the_last_stop() == [], wire.rows
+    assert [x for _, x in wire.since(t)] == ["stop", SYNC_BACK, "stop"]
+    assert rig.arms == [] and rig.sim.settings["flash_count"] != 3
+
+
+def test_a_refused_change_tells_that_nothing_changed(
+    make: Make,  # noqa: F811
+) -> None:
+    """A change that comes in the grace time of the session end (after the first ``stop``)."""
+    rig = make("step")
+    core = rig.core
+    kept, shown = dict(core.session_settings), len(rig.events.of(out.ControllerSettings))
+    wire = Wire(rig)
+    grace = core._grace
+
+    def changed(seconds: float) -> None:
+        rig.do(cmd.ChangeSetting("flash_count", 3))
+        grace(seconds)
+
+    core._grace = changed
+    rig.app.end()
+    texts = [m.text for m in rig.events.of(out.Message)]
+    assert "setting flash_count not changed: The session ends." in texts
+    assert "set flash_count 3" not in [x for _, x, _ in wire.rows]
+    assert core.session_settings == kept
+    assert len(rig.events.of(out.ControllerSettings)) == shown
 
 
 # ====================================================================== each way to a stop

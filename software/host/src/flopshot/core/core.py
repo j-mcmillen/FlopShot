@@ -91,7 +91,7 @@ from flopshot.core.offset_learning import TAG_OFFSET, OffsetManager
 from flopshot.core.ogs_device import DeviceTracker
 from flopshot.core.referencing import OUTPUT_OFF_TEXT, ReferenceManager
 from flopshot.core.rotation import CameraRotations
-from flopshot.core.safety import Requester, SafeLink, SettingsLock
+from flopshot.core.safety import Requester, SafeLink, SessionEnds, SettingsLock
 from flopshot.core.settings_rules import next_setting, plan_settings, same_value
 from flopshot.core.shots import CLOSED_SESSION_END, ShotContext
 from flopshot.core.tee import TAG_SETTINGS, TEE_SETTINGS, TEE_TAGS, TeeManager, WatcherFactory
@@ -341,7 +341,9 @@ class Core:
         self._ending = False
         #: Held for each ``set``, and by an arm job from its settings to its arm command.
         self.settings_lock = SettingsLock()
-        self._link = SafeLink(link, self.settings_lock) if link is not None else None
+        self._link = (
+            SafeLink(link, self.settings_lock, lambda: self.arm.ended) if link is not None else None
+        )
         # Reconnect (design 12): the LinkClient opens the port at once. Only this method.
         self._reconnect_link: Callable[..., None] | None = getattr(link, "reconnect_now", None)
         # The firmware update (design 10.2, ReleaseController): only these two methods.
@@ -1717,7 +1719,7 @@ class Core:
 
     def _on_restore(self, done: JobDone) -> None:
         if done.error is not None:
-            if done.data.get("attempt") == 1:
+            if done.data.get("attempt") == 1 and not isinstance(done.error, SessionEnds):
                 self._restore_retry = True
                 self.warn(
                     "controller",
@@ -3283,17 +3285,28 @@ class SettingChange:
     set_error: str | None = None
 
 
+def _read_again(link: SafeLink) -> Reply:
+    """The ``get`` after a ``set``. Not after the session end began: ``stop`` is the last command,
+    and nobody uses the answer."""
+    if getattr(link, "ended", False):
+        raise SessionEnds
+    return link.request("get")
+
+
 def change_setting(link: SafeLink, name: str, value_text: str) -> SettingChange:
     """``set <name> <value>``, then ``get`` (also after a refusal or a failed ``set``: the
-    controller can have taken the value). Link job thread."""
+    controller can have taken the value). Link job thread. Raises ``SessionEnds`` if the ``set``
+    did not go."""
     set_reply: Reply | None = None
     set_error: str | None = None
     try:
         set_reply = link.request(f"set {name} {value_text}")
+    except SessionEnds:
+        raise
     except LinkError as exc:
         set_error = str(exc)
     try:
-        return SettingChange(set_reply, link.request("get"), None, set_error)
+        return SettingChange(set_reply, _read_again(link), None, set_error)
     except LinkError as exc:
         return SettingChange(set_reply, None, str(exc), set_error)
 
@@ -3373,6 +3386,8 @@ def apply_settings(
                 if not stopped and text is not None:
                     try:
                         answer = link.request(f"set {name} {text}", TEE_ACK_S)
+                    except SessionEnds as exc:
+                        stopped = str(exc)
                     except LinkError as exc:
                         stopped = f"No answer to 'set {name} {text}': {exc}"
                         unknown = name
@@ -3387,7 +3402,7 @@ def apply_settings(
     get_reply: Reply | None = None
     get_error = ""
     try:
-        get_reply = link.request("get")
+        get_reply = _read_again(link)
         if get_reply.ok and get_reply.ack.settings is not None:
             after = dict(get_reply.ack.settings)
         else:

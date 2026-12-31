@@ -463,7 +463,7 @@ class TeeManager:
         self.sync_sent = False
         self._idle_key: tuple[Any, ...] | None = None
         self._idle_retry_ns: int | None = None  # a failed IDLE job goes again at this time
-        #: An arm job sent all the settings since the start of the last job for IDLE.
+        #: Since the start of the last job for IDLE, an arm job sent all the settings that it needs.
         self._arm_sent_all = False
         self._settings_out = False
         #: TeeEvent.config only after a SetTeeWatch of this session or the settings of
@@ -1143,15 +1143,20 @@ class TeeManager:
         self._arm_from_ns = self.core.now_ns()
         if prep.unknown:
             self.idle_prep = prep  # the reason shows in IDLE too (the arm did not go)
-        # The arm job sent the settings of this want: no second send in IDLE after the arm.
-        # A cancelled or unknown result: again in IDLE.
         w = prep.want
-        again = prep.unknown or prep.cancelled
-        self._idle_key = None if again else w.key
-        if not again:
-            # Also not for a job for IDLE that stopped because of this arm job: its settings are in
-            # the controller now, and nothing has to go after the next ``stop`` (issue #614).
-            self._arm_sent_all, self._idle_retry_ns = True, None
+        if prep.unknown or prep.cancelled:
+            self._idle_key = None  # again in IDLE, at once: a new try has no effect on this
+        else:
+            # The arm job sent the settings of this want: no second send in IDLE after the arm.
+            self._idle_key = w.key
+            if prep.on == w.on:
+                # Also not for a job for IDLE that stopped because of this arm job: its settings
+                # are in the controller now, and nothing has to go after the next ``stop`` (issue
+                # #614). The text of an arm that failed before ends too. After a failed ``set`` the
+                # controller has the settings for "off", and IDLE needs "on": the new try stays.
+                self._arm_sent_all, self._idle_retry_ns = True, None
+                if self.idle_prep is not None and not self.idle_prep.on:
+                    self.idle_prep = None
         self._report_prep(prep, "this arm")
         if not self.core.arm.tee_stopped:  # else: the problem came after the Ready of this job
             self._judge_again()
@@ -1250,6 +1255,8 @@ class TeeManager:
 
         def job(link: SafeLink) -> TeePrep:
             with lock:
+                if core.ending:  # also no ``get`` after the last ``stop``
+                    return TeePrep(want, False, "Cancelled: the session ends.", cancelled=True)
                 return apply_firmware_settings(link, want, cancel)
 
         core.submit_link_job(TAG_SETTINGS, job)
@@ -1262,7 +1269,9 @@ class TeeManager:
             self.core.warn("tee", f"the tee watcher settings were not sent: {done.error}")
             self._idle_retry_ns = retry  # review N9: again after some seconds, not each tick
             return
-        by_arm = prep.cancelled and not prep.sent and self._arm_sent_all  # (``on_arm_prep``)
+        # An arm job sent the settings in place of this job (``on_arm_prep``). Not if this job sent
+        # a part: it possibly ran after that arm job, and another arm job stopped it.
+        by_arm = prep.cancelled and not prep.sent and self._arm_sent_all
         if (prep.unknown or prep.cancelled) and not by_arm:
             self._idle_retry_ns = retry  # again later (and the arm job checks again)
         if not prep.cancelled:
