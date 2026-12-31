@@ -3,7 +3,6 @@ pictures of the board pause. The core with its threads and the simulated control
 
 from __future__ import annotations
 
-import itertools
 import threading
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -35,7 +34,6 @@ class PauseRig:
         self.setup, self.sim = sim, sim.server.controller
         self.app, self.events = start_app(tmp_path, sim)
         self.core: Any = self.app.core
-        self.numbers = itertools.count(1)
         self.lines: list[str] = []  # what the controller got
         handle = self.sim.handle_line
 
@@ -50,10 +48,15 @@ class PauseRig:
             self.app.command(c)
 
     def handled(self) -> None:
-        """The core handled each command of before, and the rules after it."""
-        number = next(self.numbers)
-        self.do(cmd.ReadSettings(request=number))
-        self.events.wait(out.ControllerSettings, timeout=LONG_S, pred=lambda e: e.request == number)
+        """The core handled each command of before, and the rules after it. The answer comes from
+        the core thread: a job of the link can wait for a lock that the test holds."""
+
+        def answers() -> int:
+            return len(self.events.of(out.Message, lambda e: e.text == "Arm time: 300 s."))
+
+        n = answers()
+        self.do(cmd.SetArmTime(300))
+        self.wait(lambda: answers() > n, "the answer of the core")
 
     def wait(self, cond: Callable[[], Any], what: str) -> None:
         _wait(cond, timeout=LONG_S, what=what)

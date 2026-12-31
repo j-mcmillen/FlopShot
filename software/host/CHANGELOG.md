@@ -15,6 +15,7 @@ Rules:
 
 - The core of the app can use the watch flashes as light for the setup preview and the camera calibration, without a tee zone. You arm with R, and the ball gate stays closed: a trigger starts no shot. The pages Camera pictures (#613) and Tee zones (#623) have a button for it; the calibration window does not have one (#557).
 - The core of the app can arm the strobe at the start of a calibration step (the focus step, the pictures of the board, the session calibration), without R and without a tee zone. The ball gate stays closed: a trigger starts no shot. Only R and the Ready button extend such an arm. The page Focus of the lenses has a button for it (#630); the pictures of the board and the session calibration do not have one yet (#614).
+- The core of the app can arm the strobe for the pictures of the board and start them when the light is on, with one command. Stop, a lost camera or a lost link in this time cancels the pictures. The calibration window does not use it yet (#638).
 - The core of the app gives the shot record of each result that OpenGolfSim sends back, when the values of the shot prove it, and keeps the carry of each record. The play screen does not show the carry yet: the tile CARRY has no number until the result is checked with the real program (#577, #435).
 - Each record and each `session.json` has the git commit of the app in `app.commit`. Before, the value was always `null` (#430).
 - A built package of the app (wheel and sdist) contains the git commit of the build (#430).

@@ -50,8 +50,8 @@ class LateLink:
 
 
 class RaceRig:
-    """``path``: "step" (``ArmForCalibration``), "light" (``SetWatchLight``, then R) or "zone" (R
-    with a tee zone)."""
+    """``path``: "step" (``ArmForCalibration``), "pictures" (``ArmAndStartBoardCapture``, issue
+    #638), "light" (``SetWatchLight``, then R) or "zone" (R with a tee zone)."""
 
     def __init__(self, tmp_path: Path, sim: SimSetup, path: str) -> None:
         self.path, self.sim = path, sim.server.controller
@@ -90,6 +90,8 @@ class RaceRig:
         n = len(self.arms)
         if self.path == "step":
             self.do(FOCUS, CAMERA)
+        elif self.path == "pictures":
+            self.do(cmd.ArmAndStartBoardCapture())
         elif self.path == "light":
             self.do(FOCUS, cmd.SetWatchLight("calibration", True), cmd.Ready())
         else:
@@ -99,7 +101,8 @@ class RaceRig:
 
     def end(self) -> None:
         """The arm ends, and the app wants the settings without a gate."""
-        self.do(cmd.Stop() if self.path == "zone" else cmd.SetFocusStep(False))
+        ends = {"zone": cmd.Stop(), "pictures": cmd.EndBoardCapture(False)}
+        self.do(ends.get(self.path, cmd.SetFocusStep(False)))
         _wait(lambda: not self.sim.armed and not self.core.arm.stop_pending, what="the stop")
         if self.path == "zone":
             self.do(cmd.SetTeeWatch(False, self.config))
@@ -162,7 +165,7 @@ def asked(monkeypatch: pytest.MonkeyPatch) -> Asked:
     return found
 
 
-PATHS = pytest.mark.parametrize("path", ["step", "light", "zone"])
+PATHS = pytest.mark.parametrize("path", ["step", "pictures", "light", "zone"])
 
 
 def _change(rig: RaceRig) -> None:
