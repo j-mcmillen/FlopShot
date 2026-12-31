@@ -95,6 +95,7 @@ Rules:
 
 ### Fixed
 
+- The top bar no longer shows "auto 59 min" in an arm that a calibration step started. Nothing extends this arm automatically: it ends at the end of its arm time (300 s if you did not change the setting) (#633).
 - The strobe no longer stays armed after the end of a calibration step while the pictures of the board pause: the end of the focus step sends `stop` also in a pause. The same applies when "Continue" is refused because the app still examines the last pose. An arm that you made with R goes on as before (#642).
 - An old settings job of the app can no longer switch the ball gate off directly before the arm command. Before, with a tee zone or with the light for the setup, a trigger could then start a shot in such an arm (#614).
 - If the controller tells that an arm for the light of the setup has no closed ball gate, the app stops the strobe at once (#614).

@@ -87,7 +87,8 @@ class ArmState:
     user did not close: no arm until ``AcknowledgeFault``).
     ``arm_end_ns``: app clock time when the arm time ends (the UI counts down by itself).
     ``auto_end_ns``: app clock time when the automatic extensions stop (last user extension +
-    ``auto_limit_s``), for an arm that the app started; else None.
+    ``auto_limit_s``), for an arm that the app started; else None. Also None for an arm that a
+    calibration step started: nothing extends it automatically, it ends at ``arm_end_ns``.
     ``can_arm``: the Ready key would arm (in IDLE) or extend (while armed). ``reason``: why
     not, in words (empty when ``can_arm``).
     ``arm_time_s``: the arm time setting of the app (``SetArmTime``, 10 s to 600 s), for the
