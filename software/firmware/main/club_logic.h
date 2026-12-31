@@ -35,10 +35,16 @@
  *   flashes. shot.c counts it and listens again, so that the next edge can start them.
  * - With no estimate until the end of the wait (CLUB_CURVE_WAIT_US), the settings of 0.12.0 apply. An estimate that comes
  *   later still replaces them, if the ball flashes did not start.
+ * - An estimate can be temporary. If its predicted start is after mic_wait_ms, the shot does not end before the end of
+ *   mic_wait_ms: a later estimate can still give a start in time.
+ * - club_ball_start() freezes the estimate. The record (club_record()) thus has the estimate that the ball flashes used.
+ *   The app learns impact_offset_mm from it. The estimates after the pass are later by 0.2 ms to 1.9 ms (mean of each
+ *   recorded session): a distance from them would move the predicted start of the next shots before the impact.
  */
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
+#include "radar_curve.h"
 #include "settings.h"
 #include "shot_record.h"
 
@@ -64,10 +70,12 @@
  * A microphone edge in this time starts the ball flashes. */
 #define CLUB_CURVE_WAIT_US   100000
 /* 0.14.0: the latest pass time after the detection and the lowest speed of the curve fit (radar-impact-prediction.md
- * section 2). mic_wait_ms must hold the latest impact: 140 ms + impact_offset_mm / (8 m/s) + impact_margin_us. */
+ * section 2). mic_wait_ms must hold the latest impact: 140 ms + impact_offset_mm / (6.44 m/s) + impact_margin_us. The speed
+ * comes from the constants of the fit. If it changes, change the text and the documents also. */
 #define CLUB_CURVE_PASS_MAX_MS  140
-#define CLUB_CURVE_MPS_MIN      8
-#define CLUB_TEXT_CURVE_WAIT "Warning: mic_wait_ms is less than 140 ms plus impact_offset_mm / 8 plus impact_margin_us. With club_auto 2, the impact of a slow swing or the predicted start can come later than mic_wait_ms, and the shot then has no ball flash."
+#define CLUB_CURVE_CMPS_MIN     RC_EST_MIN_CMPS      /* cm/s */
+_Static_assert(CLUB_CURVE_CMPS_MIN == 644, "CLUB_TEXT_CURVE_WAIT tells 6.44 m/s");
+#define CLUB_TEXT_CURVE_WAIT "Warning: mic_wait_ms is less than 140 ms plus impact_offset_mm / 6.44 plus impact_margin_us. With club_auto 2, the impact of a slow swing or the predicted start can come later than mic_wait_ms, and the shot then has no ball flash."
 /* 0.14.0: after a microphone edge that came too early, the microphone listens again after this time (first value). One
  * sound gives many edges: without it, each of them counts. The 20 ms of MIC_HOLDOFF_US would hide the impact. */
 #define CLUB_EARLY_HOLDOFF_US   2000
@@ -100,6 +108,9 @@ typedef struct {
     /* 0.14.0 */
     bool curve;             /* club_auto 2. The curve gives the times if impact_us is also not INT64_MIN */
     uint32_t mic_early_us;
+    bool may_predict;       /* ball_predict_us is not 0: an estimate can give a predicted start */
+    int64_t pass_us;        /* the pass time of the estimate in use, INT64_MIN: none. speed_mps and impact_us go with it */
+    bool ball_started;      /* club_ball_start(): the estimate does not change any more */
 } club_plan_t;
 
 typedef enum {
@@ -154,7 +165,8 @@ void club_speed(club_plan_t *p, const settings_t *s, float mps, int64_t now_us);
  * each new estimate until the ball flashes start, also after the end of the wait. It moves the predicted impact, the start
  * of the ball flashes if no edge came, and the club flashes that are not given. A speed that is not a positive number or
  * that has no row in the flash table changes nothing. A predicted impact in the past starts the ball flashes at the next
- * club_next(). now_us has no effect at this time: club_next() compares the plan with the time.
+ * club_next(). now_us has no effect at this time: club_next() compares the plan with the time. After club_ball_start() it
+ * changes nothing.
  */
 void club_curve(club_plan_t *p, const settings_t *s, int64_t pass_us, float mps, int64_t now_us);
 
@@ -168,5 +180,13 @@ void club_flash_refused(club_plan_t *p);
 
 /* The start of the ball flashes: now, but 400 us (R3) and the margin after the last club flash. */
 int64_t club_ball_us(const club_plan_t *p, int64_t now_us);
+/* After CLUB_BALL or CLUB_PREDICTED: club_ball_us(), and from now on club_curve() changes nothing. */
+int64_t club_ball_start(club_plan_t *p, int64_t now_us);
+/*
+ * The values of the plan for the record: club_speed_mps, impact_pred_us, and the count and the period of the ball flashes if
+ * there is a predicted impact. 0.14.0: also club_pass_us. With club_auto 2, the three values are of one estimate: the one
+ * that the ball flashes used, or the last one if there were no ball flashes.
+ */
+void club_record(const club_plan_t *p, shot_record_t *r);
 /* The reason for CLUB_END. */
 const char *club_end_text(const club_plan_t *p);

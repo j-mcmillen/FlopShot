@@ -67,7 +67,8 @@ const char *club_wait_warning(const settings_t *s)
 {
     if (club_curve_applies(s)) {
         int64_t latest_us = (int64_t)CLUB_CURVE_PASS_MAX_MS * 1000
-                            + (int64_t)s->impact_offset_mm * 1000 / CLUB_CURVE_MPS_MIN + (int64_t)s->impact_margin_us;
+                            + ((int64_t)s->impact_offset_mm * 100000 + CLUB_CURVE_CMPS_MIN - 1) / CLUB_CURVE_CMPS_MIN
+                            + (int64_t)s->impact_margin_us;
         if ((int64_t)s->mic_wait_ms * 1000 < latest_us) {
             return CLUB_TEXT_CURVE_WAIT;
         }
@@ -104,6 +105,8 @@ void club_begin(club_plan_t *p, const settings_t *s, int64_t t_radar_us, int64_t
         .ball_period_us = s->flash_period_us,
         .curve = club_curve_applies(s),
         .mic_early_us = s->mic_early_us,
+        .may_predict = s->ball_predict_us > 0,
+        .pass_us = INT64_MIN,
     };
 }
 
@@ -142,12 +145,13 @@ void club_curve(club_plan_t *p, const settings_t *s, int64_t pass_us, float mps,
     (void)now_us;
     /* NULL also for a speed that is 0, negative, not a number or too high. */
     const radar_flash_row_t *row = radar_flash_select(RADAR_CLUB_RATIO * mps, p->width_us, p->count, p->width_us);
-    if (!p->curve || row == NULL) {
+    if (!p->curve || p->ball_started || row == NULL) {
         return;
     }
     p->speed_wait = false;
     p->speed_mps = mps;
-    /* mm / (m/s) = ms. The limit prevents an overflow; the fit gives 8 m/s or more. */
+    p->pass_us = pass_us;
+    /* mm / (m/s) = ms. The limit prevents an overflow; the fit gives 6.44 m/s or more (CLUB_CURVE_CMPS_MIN). */
     const float offset_us = (float)s->impact_offset_mm * 1000.0f / (mps > 0.1f ? mps : 0.1f);
     p->impact_us = pass_us + (int64_t)(offset_us + 0.5f);
     p->period_us = row->club_period_us;
@@ -197,9 +201,10 @@ club_act_t club_next(const club_plan_t *p, int64_t now_us, bool stop, bool edge,
         *until_us = p->predict_us;
         return CLUB_WAIT;
     }
-    if (!p->mic) {
+    if (!p->mic && !(p->curve && p->may_predict)) {
         return CLUB_END;   /* no edge can come: no wait after the last club flash */
     }
+    /* 0.14.0: also without the microphone, a later estimate of the curve can still give a predicted start in time. */
     *until_us = p->deadline_us + 1;
     return CLUB_WAIT;
 }
@@ -219,6 +224,23 @@ int64_t club_ball_us(const club_plan_t *p, int64_t now_us)
 {
     int64_t t = later(now_us, p->earliest_us);
     return p->given == 0 ? t : later(t, p->last_end_us + STROBE_GAP_MIN_US + CLUB_GAP_MARGIN_US);
+}
+
+int64_t club_ball_start(club_plan_t *p, int64_t now_us)
+{
+    p->ball_started = true;
+    return club_ball_us(p, now_us);
+}
+
+void club_record(const club_plan_t *p, shot_record_t *r)
+{
+    r->club_speed_mps = p->speed_mps;
+    r->club_pass_us = p->pass_us;
+    r->impact_pred_us = p->impact_us;
+    if (p->impact_us != INT64_MIN) {
+        r->auto_count = p->ball_count;
+        r->auto_period_us = p->ball_period_us;
+    }
 }
 
 const char *club_end_text(const club_plan_t *p)

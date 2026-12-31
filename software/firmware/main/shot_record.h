@@ -57,11 +57,10 @@ typedef struct {
     int64_t impact_pred_us;             /* the predicted time of the impact, or INT64_MIN: the settings gave the times */
     uint32_t auto_count;                /* the ball flashes that the speed selected, 0: flash_count and flash_period_us */
     uint32_t auto_period_us;
-    /* 0.14.0 (issue #546): with club_auto 2, club_speed_mps is the speed of the last estimate of the radar curve, and
-     * impact_pred_us is the prediction in use when the ball flashes started. */
+    /* 0.14.0 (issue #546): with club_auto 2, club_pass_us, club_speed_mps and impact_pred_us are of one estimate of the radar
+     * curve: the one in use when the ball flashes started, or the last one if there were no ball flashes. */
     bool curve;                         /* the radar started this shot with club_auto 2 and detector v1 */
-    int64_t club_pass_us;               /* the last estimate of the pass time, also after the ball flashes started, or
-                                         * INT64_MIN */
+    int64_t club_pass_us;               /* the pass time of this estimate, or INT64_MIN */
     uint32_t mic_early;                 /* microphone edges that came too early to start the ball flashes. If no other
                                          * edge came, t_mic_us is the first of them */
     int64_t t_mic_early_us;             /* the first of them, or INT64_MIN */
