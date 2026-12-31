@@ -223,7 +223,7 @@ If you move the folder of the repository, do `uv sync` and make the shortcut aga
 | Buttons | Ready, Stop, Missed shot, False trigger, Bad capture and Undo. Each label shows its key (section "Keys"). |
 | Messages | On each page: the warnings and the errors of the app. Errors are red. The large line shows the newest message in one line; a long message ends with "..." (the tooltip and the list give all of it). |
 
-The menu "Tools" shows the page `Settings` and opens the page `Tee zones`, the unit profile window, the shot browser and the window "Session calibration". It also shows the pages `Focus of the lenses` and `Camera calibration`. The menu "Connection" connects the controller or a camera again, shows the section OpenGolfSim and sends the last shot to OpenGolfSim again.
+The menu "Tools" shows the page `Settings` and opens the page `Tee zones`, the unit profile window and the shot browser. It also shows the pages `Focus of the lenses`, `Camera calibration` and `Session calibration`. The menu "Connection" connects the controller or a camera again, shows the section OpenGolfSim and sends the last shot to OpenGolfSim again.
 
 The arm state shows "ARMED" only when the controller reported the arm. It never shows "NOT ARMED" when the strobe can be armed:
 
