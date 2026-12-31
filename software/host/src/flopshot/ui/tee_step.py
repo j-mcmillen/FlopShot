@@ -271,10 +271,10 @@ class TeeStepPage(StepPage):
         self._told: tuple[set[CameraId], set[CameraId]] = set(), set()
         self._missing: list[CameraId] = []  # of this Save: the cameras without a measured ball
         self._result = self._problem = ""
-        #: What the result tells about the arm of now: "", "next arm", "flash" or "stop".
+        #: What the result tells about the arm of now: "", "next arm", "tee watcher" or "no zone".
         self._result_arm = ""
         self._sent_arm = ""  # the same for the Save that waits
-        self._stopped = False  # after "stop": the strobe is not armed any more
+        self._stopped = False  # after "no zone": the strobe is not armed any more
         self._light_gone = ""  # ``LightView.gone``
         self._notes: dict[CameraId, str] = {}  # what the page did to the zone of a camera
         self._answer_limit = QTimer(self)
@@ -733,7 +733,9 @@ class TeeStepPage(StepPage):
         in_use = not self.light.held and tee.arm_uses_tee_watcher(
             getattr(self.proxy, "arm_state", None), getattr(self.proxy, "tee_event", None)
         )
-        self._sent_arm = "next arm" if not in_use else "flash" if command.enabled else "stop"
+        self._sent_arm = (
+            "next arm" if not in_use else "tee watcher" if command.enabled else "no zone"
+        )
         self._sent, self._missing = command, missing
         self._last_sent, self._unanswered = command, None
         self._answer_limit.start()
@@ -873,7 +875,7 @@ class TeeStepPage(StepPage):
     def _follow_arm(self) -> None:
         """The part of the result about the arm: it is true only until the end of this arm."""
         armed = can_be_armed(getattr(self.proxy, "arm_state", None))
-        if self._result_arm != "stop":
+        if self._result_arm != "no zone":
             self._result_arm = self._result_arm if armed else ""
         elif not armed:
             self._stopped = True
@@ -881,8 +883,8 @@ class TeeStepPage(StepPage):
             self._result_arm = ""  # the user armed again
 
     def _result_text(self) -> str:
-        if self._result_arm != "stop":
-            more = {"next arm": tee.NEXT_ARM_TEXT, "flash": tee.FLASH_NEXT_ARM_TEXT}
+        if self._result_arm != "no zone":
+            more = {"next arm": tee.NEXT_ARM_TEXT, "tee watcher": tee.FLASH_NEXT_ARM_TEXT}
             return f"{self._result} {more.get(self._result_arm, '')}".strip()
         linked = tee.has_link(self.proxy)
         now = STOPPED_TEXT if self._stopped else STOPS_NOW_TEXT if linked else tee.CANNOT_STOP_TEXT
