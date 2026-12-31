@@ -407,7 +407,7 @@ class AnalysisSettings:
     flight_fits_max: int = 5
     #: The choice between a straight path and a bounce. A straight path with a mean squared residual
     #: below this, and without an image that does not agree, passes its images.
-    flight_bounce_chi2: float = 3.0
+    flight_bounce_chi2: float = 4.0
     #: A flight after a bounce that begins after the first images can lose this number of images.
     flight_bounce_lost_max: int = 4
     #: ... and it must explain the images better by this (approximately images) if the straight

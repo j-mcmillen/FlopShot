@@ -141,40 +141,38 @@ def measure(
     # The votes of each line for each distance of its edge, in steps of ``_STEP``.
     far = reach_px + abs(grow_px) + limit + 2.0
     at = np.arange(-far, far + _STEP, _STEP)
-    away = np.abs(place[:, :, None] - at).min(axis=1)
+    # Each second line is sufficient for the start.
+    away = np.abs(place[::2, :, None] - at).min(axis=1)
     profile = np.maximum(0.0, 1.0 - (away / (1.5 * _GRID_PX)) ** 2)  # (lines, distances)
-    want = (moves @ normals.T)[:, None, :] + grows[None, :, None]  # (moves, grows, lines)
+    want = (moves @ normals[::2].T)[:, None, :] + grows[None, :, None]  # (moves, grows, lines)
     k = np.rint((want + far) / _STEP).astype(np.intp)
-    votes = profile[np.arange(OUTLINE_POINTS), k].sum(axis=-1)
+    votes = 2.0 * profile[np.arange(OUTLINE_POINTS // 2), k].sum(axis=-1)
     votes -= 0.5 * ((grows - grow_px) / grow_sigma_px)[None, :] ** 2
     votes -= 2.0 * (np.hypot(moves[:, 0], moves[:, 1]) / max(reach_px, 1.0))[:, None] ** 2
 
     a = np.concatenate([normals, np.ones((OUTLINE_POINTS, 1))], axis=1)
     prior = np.diag([1e-3, 1e-3, (_SCALE_PX / grow_sigma_px) ** 2])
-    best = None
     order = np.argsort(-votes, axis=None, kind="stable")
-    for start in _apart(order, votes.shape, moves):
-        z = np.array([*moves[start[0]], grows[start[1]]])
-        for k in range(_ITERATIONS):
-            scale = _SCALE_PX * (2.0 if k < 2 else 1.0)
-            miss = place - (a @ z)[:, None]
-            pick = np.abs(miss).argmin(axis=1)
-            r = miss[np.arange(OUTLINE_POINTS), pick]
-            weight = np.where(np.abs(r) < 1e5, 1.0 / (1.0 + (r / scale) ** 2) ** 2, 0.0)
-            r = np.where(weight > 0.0, r, 0.0)
-            rhs = a.T @ (weight * r)
-            rhs[2] += prior[2, 2] * (grow_px - z[2])
-            step = np.linalg.solve(a.T @ (weight[:, None] * a) + prior, rhs)
-            z = z + step
-            if float(np.abs(step).max()) < 0.005 and k >= 2:
-                break
-        miss = np.abs(place - (a @ z)[:, None]).min(axis=1)
-        good = miss < settings.flight_edge_near_px
-        score = float(np.maximum(0.0, 1.0 - (miss / settings.flight_edge_near_px) ** 2).sum())
-        if best is None or score > best[0]:
-            best = score, z, good, miss
-    assert best is not None
-    _, z, good, miss = best
+    starts = _apart(order, votes.shape, moves)
+    z = np.array([[*moves[i], grows[k]] for i, k in starts])  # (starts, 3)
+    for k in range(_ITERATIONS):
+        scale = _SCALE_PX * (2.0 if k < 2 else 1.0)
+        miss = place - (z @ a.T)[..., None]  # (starts, lines, edges)
+        pick = np.abs(miss).argmin(axis=2)[..., None]
+        near = np.take_along_axis(miss, pick, axis=2)[..., 0]
+        weight = np.where(np.abs(near) < 1e5, 1.0 / (1.0 + (near / scale) ** 2) ** 2, 0.0)
+        rhs = (weight * near) @ a
+        rhs[:, 2] += prior[2, 2] * (grow_px - z[:, 2])
+        normal = np.einsum("sl,li,lj->sij", weight, a, a, optimize=False) + prior
+        step = np.linalg.solve(normal, rhs[..., None])[..., 0]
+        z = z + step
+        if k >= 2 and float(np.abs(step).max()) < 0.005:
+            break
+    away = np.abs(place - (z @ a.T)[..., None]).min(axis=2)  # (starts, lines)
+    limit_px = settings.flight_edge_near_px
+    k = int(np.argmax(np.maximum(0.0, 1.0 - (away / limit_px) ** 2).sum(axis=1)))
+    z, miss = z[k], away[k]
+    good = miss < limit_px
     n = int(np.count_nonzero(good))
     if n < least or math.hypot(z[0], z[1]) > reach_px + 1.0 or abs(z[2] - grow_px) > limit:
         return None

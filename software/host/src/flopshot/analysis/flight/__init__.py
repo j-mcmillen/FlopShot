@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 import numpy as np
@@ -46,6 +47,8 @@ from flopshot.analysis.types import BALL_RADIUS_M, BallObservation
 log = logging.getLogger(__name__)
 
 GRAVITY_MPS2 = 9.81
+#: The threads for the score maps of the pictures.
+MAP_THREADS = 4
 
 
 def _views(
@@ -177,9 +180,11 @@ def solve_shot(
         for name in views
     }
     small, large = _radii(views, s)
-    maps = {
-        key: score_map(im, small, large) for key, im in pictures.images.items() if key[0] in views
-    }
+    keys = [key for key in pictures.images if key[0] in views]
+    # OpenCV and NumPy do most of the work without the lock of Python: threads make it faster.
+    with ThreadPoolExecutor(MAP_THREADS) as pool:
+        made = pool.map(lambda key: score_map(pictures.images[key], small, large), keys)
+        maps = dict(zip(keys, made, strict=True))
     scene = Scene(views, maps, events, -GRAVITY_MPS2 * up, r_fix[:, 0], up, s, tee)
     shot = Shot(scene, pictures.images, s)
     ctx = Context(shot, pictures, zero, r_fix, session, scale_sigma_ratio, s)
