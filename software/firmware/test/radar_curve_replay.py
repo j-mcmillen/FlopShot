@@ -1,7 +1,7 @@
 """Runs the C code of the curve fit (main/radar_curve.c) on session records (issue #546).
 
     python radar_curve_replay.py --test <session> [...] [--train <session> [...]] [--each] [--shift N]
-                                 [--min-hz 1050] [--offset-mm 50 [...]]
+                                 [--min-hz 1050] [--offset-mm 50 [...]] [--margin-us 5000]
 
 Without --train: the table of the repository. With --train: a table of these sessions; a session
 that is also under test is not in its own table. Do not compare results on a session that is in
@@ -16,8 +16,9 @@ the microphone edge; first: the time of the first estimate; ok: the time of the 
 from which all estimates up to the pass are 5 ms or less from the zero; at L: the first estimate
 that gives the pass L ms or less after the end of the block, and the time that is then left up to
 the zero; impact: the pass plus the learned offset distance (impact_error()); use: the
-error of the predicted impact against the microphone edge at the time when it starts the ball flashes
-(in_use(); --offset-mm: one distance, or one for each session under test); fw: the prediction of the
+error of the predicted impact against the microphone edge, for the estimate in use when the ball
+flashes start (in_use()); none: the start of the ball flashes minus --margin-us minus the edge, if the
+microphone gives no edge (no_edge()); --offset-mm: one distance, or one for each session under test; fw: the prediction of the
 impact in the record.
 """
 
@@ -40,6 +41,7 @@ HERE = Path(__file__).resolve().parent
 MAIN = HERE.parent / "main"
 NOTICE = (16, 8)
 OK_MS = 5.0
+EARLY_MS = 7.0  # mic_early_us
 NONE = float("nan")
 
 
@@ -108,18 +110,42 @@ def result(rows, shot):
     return r
 
 
-def in_use(rows, mic, offset_mm):
-    """The predicted impact minus the edge, for the estimate in use at the start of the ball flashes:
-    at the predicted impact, or at an edge that is 7 ms (mic_early_us) or less before it. An estimate
-    is known 1 ms after the end of its block. An edge before the first estimate does not count here."""
-    impact = NONE
-    for t, valid, passed, mps, _ in rows:
+def ball_start(rows, mic, offset_mm, margin_ms):
+    """The start of the ball flashes as the shot plan of the firmware gives it (club_logic.c, club_auto 2):
+    the predicted impact of the estimate in use at the start, and the time of the start. mic: the
+    microphone edge, or nan. The rules:
+
+    - An estimate is known 1 ms after the end of its block, and replaces the one before it until the start.
+    - An edge that is EARLY_MS (mic_early_us) or less before the predicted impact in use at that time
+      starts the flashes. An earlier one starts nothing, also if a later estimate moves the impact.
+    - With no edge, the start is the predicted impact plus margin_ms (impact_margin_us). An estimate that
+      moves it into the past starts the flashes at once.
+
+    An edge before the first estimate starts the flashes with no prediction: the impact is then nan.
+    mic_wait_ms, the wait for the first estimate and the club flashes are not in this calculation."""
+    impact, start = NONE, float("inf")
+    for t, valid, passed, mps, _ in [*rows, (float("inf"), 0, 0, 0, 0)]:
         t += 1.0
-        if impact == impact and (impact - 7.0 <= mic <= t or impact <= t):
+        if mic <= min(t, start):  # false for nan
+            if not mic < impact - EARLY_MS:
+                return impact, mic
+            mic = NONE
+        if start <= t:
             break
         if valid:
             impact = passed + offset_mm / mps
-    return impact - mic
+            start = max(impact + margin_ms, t)
+    return impact, start if impact == impact else NONE
+
+
+def in_use(rows, mic, offset_mm, margin_ms):
+    """The predicted impact minus the edge, for the estimate in use at the start of the ball flashes."""
+    return ball_start(rows, mic, offset_mm, margin_ms)[0] - mic
+
+
+def no_edge(rows, mic, offset_mm, margin_ms):
+    """The start of the ball flashes minus margin_ms minus the edge, if the microphone gives no edge."""
+    return ball_start(rows, NONE, offset_mm, margin_ms)[1] - margin_ms - mic
 
 
 def line(name, e):
@@ -162,6 +188,7 @@ def report(name, res):
             )
         print(line(f"impact at {n:2d} ms of notice of the pass - microphone", impact_error(res, n)))
     print(line("impact in use at the start of the ball flashes - microphone", a["use"]))
+    print(line("no edge: start of the ball flashes - margin - microphone", a["none"]))
     print(line("last estimate - zero", a["last"] - a["zero"]))
     print(line("firmware 0.13.0 - zero", a["fw"] - a["zero"]))
     print(line("firmware 0.13.0 - microphone", a["fw"] - a["mic"]))
@@ -188,6 +215,7 @@ def main():
     )
     ap.add_argument("--min-hz", type=float, help="radar_min_hz (radar_curve_table.py)")
     ap.add_argument("--offset-mm", type=float, nargs="+", default=[50.0], help="impact_offset_mm")
+    ap.add_argument("--margin-us", type=float, default=5000.0, help="impact_margin_us")
     args = ap.parse_args()
     if len(args.offset_mm) not in (1, len(args.test)):
         ap.error("--offset-mm: one value, or one for each session under test")
@@ -210,7 +238,8 @@ def main():
                 shot["zero"] = table.find_zero(shot)
                 rows = replay(program, shot, args.shift)
                 r = result(rows, shot) | {"session": n}
-                r["use"] = in_use(rows, r["mic"], offsets[n])
+                plan = (rows, r["mic"], offsets[n], args.margin_us / 1000)
+                r["use"], r["none"] = in_use(*plan), no_edge(*plan)
                 res.append(r)
                 if args.each:
                     print(
@@ -232,6 +261,7 @@ def main():
                                 "v8",
                                 "last",
                                 "use",
+                                "none",
                             )
                         ),
                     )
