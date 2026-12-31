@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from integration_rig import running_session_info
 from PySide6.QtCore import QPoint, QSettings, Qt, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialogButtonBox, QMessageBox
@@ -457,7 +458,7 @@ def test_the_reference_data_goes_from_the_keys_to_the_record(e2e: EndToEnd) -> N
     path = e2e.folder / "records" / "0001_shot" / "reference.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     assert data["values"]["ball_speed"] == {"value": 125.3, "unit": "mph", "kind": "measured"}
-    settings = json.loads((e2e.folder / "session.json").read_text(encoding="utf-8"))["settings"]
+    settings = running_session_info(e2e.proxy._app).extra["settings"]
     assert settings["mode"] == "capture" and settings["reference"]["auto_open"] is False
     # Key D and Enter are user activity, as each key (issue #50): they only extend the arm.
     assert set(e2e.arm_lines()[lines:]) <= {"ready extend 300"}
