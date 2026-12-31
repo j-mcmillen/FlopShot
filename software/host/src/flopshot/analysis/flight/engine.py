@@ -610,12 +610,13 @@ def choose(
     va, vb = value(a, s), value(b, s)
     if (
         _same_flight(a, b)
-        and a.count("agrees") >= b.count("agrees")
+        and len(a.seen_rest) >= len(b.seen_rest)
         and a.count("off") <= 1
         and quality(a) <= s.flight_bounce_chi2
     ):
         # The path "after a bounce" is the straight path without its first image, for example one
-        # that touches the image of the ball at rest: nothing changed the flight.
+        # that touches the image of the ball at rest: nothing changed the flight. The pictures must
+        # show the ball at rest of the straight path: else its start is only a place on the line.
         return [a, *(c for c in found if c is not a)]
     if vb <= va:
         # A bounce after the first images has fewer images: it must be much better.
