@@ -18,7 +18,8 @@ of before used a part of the limit, the firmware refuses, and the cycle waits ("
 The cycle itself never arms and never extends the arm time. The user arms before it, with ``Ready``
 or with ``ArmForCalibration`` (issue #614). When the strobe is not armed any more (Stop, a fault,
 the end of the arm time), it pauses and keeps the pictures; the user arms and continues
-(``StartBoardCapture`` with ``resume``). A pause ends an arm of ``ArmForCalibration``.
+(``StartBoardCapture`` with ``resume``). A pause ends an arm of ``ArmForCalibration``. So does the
+end of the focus step in a pause, and a start that is refused (issue #642).
 
 **The settings of the burst** (``BURST``). The app sets them when the cycle starts, and sets the
 values of the session (``Core.session_settings``) again when the cycle does not run any more: a
@@ -145,6 +146,7 @@ NEEDS_FIRMWARE = (
     "The camera calibration needs the controller firmware 0.8.0 or later. Write the newer firmware "
     "to the controller."
 )
+EXAMINES = "The app still examines the last pose. Wait some seconds, then start again."
 CAMERAS_CHANGED = (
     "The rotation or a camera changed after the first pictures. Start the camera calibration again."
 )
@@ -401,12 +403,12 @@ class BoardCaptureManager:
     # ------------------------------------------------------------------ commands
 
     def start(self, command: cmd.StartBoardCapture) -> None:
-        if self.phase in _CYCLE or self.phase == "calculating" or self._checking:
+        if self.phase in _CYCLE or self.phase == "calculating":
             # The display keeps its instruction: the user is possibly at the unit.
             self.core.warn("calibration", "The camera calibration is in progress already.")
             self._emit()
             return
-        reason = self._blocked()
+        reason = EXAMINES if self._checking else self._blocked()
         if not reason and self.core.calibration.frames_in_work:
             reason = "A session calibration is in progress."
         if not reason and command.resume:
@@ -435,7 +437,7 @@ class BoardCaptureManager:
                 return
             self._cameras = self._camera_state()
             self._poses = 0
-        self.set_focus(cmd.SetFocusStep(False))
+        self._set_focus(cmd.SetFocusStep(False))  # its light stays for the pictures
         self._command, self._failures = command, 0
         self._last = self._solved = None
         self._set(
@@ -848,6 +850,15 @@ class BoardCaptureManager:
         if command.active and (self.phase in _CYCLE or self.phase == "calculating"):
             self._refuse("End the pictures of the board before you set the focus.")
             return
+        if command.active == self.focus:
+            return
+        self._set_focus(command)
+        if not command.active and self.in_use:
+            # A pause: nothing uses the light of the step now (issue #642). Without a pause,
+            # ``WatchLight.poll`` ends it.
+            self.core.light.end_step("calibration", "the focus step ended.")
+
+    def _set_focus(self, command: cmd.SetFocusStep) -> None:
         if command.active == self.focus:
             return
         held = self.holds_gate

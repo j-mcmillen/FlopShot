@@ -94,6 +94,7 @@ Rules:
 
 ### Fixed
 
+- The strobe no longer stays armed after the end of a calibration step while the pictures of the board pause: the end of the focus step sends `stop` also in a pause. The same applies when "Continue" is refused because the app still examines the last pose. An arm that you made with R goes on as before (#642).
 - An old settings job of the app can no longer switch the ball gate off directly before the arm command. Before, with a tee zone or with the light for the setup, a trigger could then start a shot in such an arm (#614).
 - If the controller tells that an arm for the light of the setup has no closed ball gate, the app stops the strobe at once (#614).
 - The state of the tee watcher does not change to "stale" ("Camera A did not see the last watch flashes") when the last watch frames come after the ball gate opened (#567).
