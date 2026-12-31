@@ -398,6 +398,11 @@ class StartBoardCapture:
     #: The expected distance between the cameras (m), for the trial calculation of the guidance and
     #: for the final calculation (issue #658). None: 0.25 m; with ``resume``: no change.
     camera_spacing_m: float | None = None
+    #: What starts the picture of a pose (issue #558). "time": the clock, with ``pose_s``. "still":
+    #: the app takes it when the board is in the target (``BoardCaptureEvent.target``) and still;
+    #: ``pose_s`` is then only for the time after a fault of the live view. ``resume`` uses the
+    #: value of the new command, as for the other values.
+    trigger: Literal["time", "still"] = "time"
 
 
 @dataclass(frozen=True, slots=True)
@@ -417,6 +422,16 @@ class ArmAndStartBoardCapture:
     ``start``: the values of the pictures, also with ``resume``."""
 
     start: StartBoardCapture = StartBoardCapture()
+
+
+@dataclass(frozen=True, slots=True)
+class SetBoardPoseTime:
+    """Change the time of one pose (8 s to 30 s) while the pictures of the board run in the mode
+    "time" (issue #558). It applies from the next pose: a pose that is in progress does not change.
+    Refused with a warning when the cycle does not run (also in a pause) and in the mode "still".
+    It never starts a picture sooner than 1.5 s after the command."""
+
+    pose_s: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -545,6 +560,7 @@ Command = (
     | ReloadCameraCalibration
     | StartBoardCapture
     | ArmAndStartBoardCapture
+    | SetBoardPoseTime
     | EndBoardCapture
     | SetFocusStep
     | SetMode
