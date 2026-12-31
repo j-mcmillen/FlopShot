@@ -58,6 +58,8 @@ takes the newest frame of each camera, at most one time in ``LIVE_PERIOD_NS`` an
 time, in the same job runner as the poses. No job starts in the phase "picture" (a busy computer
 loses the frames of the bursts) and while a pose is examined (the picture would be old at the end of
 that job). In the mode "time", the live view changes nothing in the cycle, also not when it fails.
+In the mode "still", a job examines the complete picture of a far board (``far_corners``) and takes
+longer, thus a pose starts only when no job is in work.
 
 **The automatic picture** (issue #558, ``StartBoardCapture.trigger`` "still"). The bursts, their
 examination and the guidance are the same. Only the start of a pose is different: the phase "move"
@@ -81,7 +83,7 @@ phase "still" with a text that tells it: the burst has 5 times the light of a wa
 can show a board that the live view does not find, and the cycle never stops without an end. A
 target whose pose did not help goes to the end of the list, thus a target that the user cannot
 reach does not stay. After a fault of the live view, the pictures go on by the clock (``pose_s``).
-A lost camera pauses the mode "still" at once.
+A lost camera pauses the mode "still" at once, also after such a fault.
 
 **The ball gate** (``holds_gate``). It stays closed in the focus step, in the cycle and in a pause.
 The calculation starts by itself, when the user is still at the unit with the board. Thus the gate
@@ -532,8 +534,12 @@ class BoardCaptureManager:
     # ------------------------------------------------------------------ commands
 
     def start(self, command: cmd.StartBoardCapture) -> None:
-        if not self._in_progress():
+        if self._in_progress():
+            return
+        try:
             self._begin(command)
+        except Exception as exc:
+            self._start_failed(exc)
 
     def _in_progress(self) -> bool:
         """The pictures or the calculation run, or a start waits for the light: a new start does
@@ -625,8 +631,12 @@ class BoardCaptureManager:
             elif core.clock.now_ns() >= self._wait_end_ns:
                 self._not_started(f"no light of the watch flashes in {LIGHT_WAIT_S:.0f} s.")
         except Exception as exc:
-            log.exception("calibration: the start of the pictures")
-            self._not_started(f"an error in the app ({type(exc).__name__}: {exc}).")
+            self._start_failed(exc)
+
+    def _start_failed(self, exc: Exception) -> None:
+        """An error in the start: refused, thus the arm for the pictures ends."""
+        log.exception("calibration: the start of the pictures", exc_info=exc)
+        self._not_started(f"an error in the app ({type(exc).__name__}: {exc}).")
 
     def _camera_lost(self) -> str:
         lost = [c.upper() for c in CAMERA_IDS if not self.core.camera_connected[c]]
@@ -664,13 +674,16 @@ class BoardCaptureManager:
                 return
             self._cameras = self._camera_state()
             self._poses = 0
-            self._pose_by = None
+            # Nothing of the capture before: the first target is frequently at the same place.
+            self._pose_by = self._pose_ns = None
+            self._place = {}
+            self._sizes.clear()
         self._set_focus(cmd.SetFocusStep(False))  # its light stays for the pictures
         self._command, self._failures = command, 0
         self._last = self._solved = None
         self._live_begin()
         self._tried.clear()
-        self._aim()
+        self._aim_or_clock()
         self._set(
             "start",
             f"{new_sizes}Take the board and go to the unit. The first flash sequence comes soon.",
@@ -780,6 +793,8 @@ class BoardCaptureManager:
         text = f"Camera calibration paused: {reason}"
         if capture is not None:
             text += f" The app keeps the {count} good pictures. Continue, or calculate with them."
+        if self.phase == "picture":
+            self._place = {}  # this pose has no picture: the board can stay where it is
         self.core.warn("calibration", text)
         self._set("paused", text)
         self.core.light.end_step("calibration", "the pictures of the board pause.")
@@ -905,7 +920,8 @@ class BoardCaptureManager:
         if self.phase not in _CYCLE or (self.phase == "picture" and not self._next_burst):
             return  # the end of a flash sequence comes with ``_flashed``
         reason = self._blocked()
-        if not reason and self._by_still:
+        # Also after a fault of the live view, when the clock takes the pictures.
+        if not reason and self._command is not None and self._command.trigger == "still":
             reason = self._camera_lost()
         if not reason and self._cameras != self._camera_state():
             reason, self._capture = CAMERAS_CHANGED, None
@@ -923,6 +939,8 @@ class BoardCaptureManager:
         if self.phase == "still":
             if not self._burst_on:
                 return  # the settings are on their way
+            if self._by_still and self._live_busy:
+                return  # its result comes before the next job of the live view starts
             self._start_pose(now, "clock")
             return
         if self._by_still and self.phase != "move":  # after "start" and "wait"
@@ -1097,7 +1115,7 @@ class BoardCaptureManager:
                 return
             if self._by_still and self.phase in _CYCLE:
                 # After a lost frame, the same target again.
-                self._aim(tried=self._pose_by != "still" and pose.complete)
+                self._aim_or_clock(tried=self._pose_by != "still" and pose.complete)
             if self.phase == "move":
                 self._text = self._move_text()
                 now = self.core.clock.now_ns()  # the user must see the result, then move
@@ -1238,15 +1256,27 @@ class BoardCaptureManager:
         if capture is None or not self._by_still or capture.start_again:
             return
         sizes = {c: (s.width_px, s.height_px) for c, s in self._sizes.items()}
-        found = targets(capture.guidance, capture.board, sizes)
+        found = targets(capture.guidance, capture.board, sizes, tuple(capture.pictures))
         if tried and old is not None:
             self._tried = [k for k in self._tried if k != old.key] + [old.key]
         new = next_target(found, self._target_no + 1, self._tried)
-        if new is not None and old is not None and new.key == old.key:
+        if (
+            new is not None
+            and old is not None
+            and dataclasses.replace(new, number=old.number) == old
+        ):
             new = old
         if new is not None and new is not old:
             self._target_no += 1
         self._target = new
+
+    def _aim_or_clock(self, tried: bool = False) -> None:
+        """``_aim``. After an error the clock takes the pictures. The caller sends the event."""
+        try:
+            self._aim(tried)
+        except Exception as exc:
+            log.exception("calibration: the next target of the board")
+            self._live_fault(f"{type(exc).__name__}: {exc}")
 
     def _fresh(self, sight: BoardSight, now: int) -> bool:
         return sight.found and sight.t_ns is not None and now - sight.t_ns <= RESULT_AGE_NS
@@ -1316,7 +1346,7 @@ class BoardCaptureManager:
         elif not still_ns:
             return "still", "Hold the board still."
         else:
-            wanted = "same", "The last picture was at this place. Move the board."
+            wanted = "same", "An earlier picture was at this place. Move the board."
         live = live_picture(self._sights, capture.board)
         limit_px = capture.guide.duplicate_px
         if self._place and not moved(self._place, live, limit_px):
@@ -1332,6 +1362,7 @@ class BoardCaptureManager:
             self.phase == "move"
             and self._by_still
             and not self._checking
+            and not self._live_busy
             and self._burst_on
             and self._waits[0] == "now"
             and self._time_passed(now)
@@ -1392,11 +1423,14 @@ class BoardCaptureManager:
         ):
             return
         images, self._live_images = self._live_images, {}
-        board = self._capture.board
+        board, far = self._capture.board, self._by_still
         self._live_busy, self._live_job_ns = True, now
         self.core._calibration_jobs.submit(
             TAG_BOARD_LIVE,
-            lambda: {c: board_sight(image, board, t_ns) for c, (t_ns, image) in images.items()},
+            lambda: {
+                c: board_sight(image, board, t_ns, far_corners=far)
+                for c, (t_ns, image) in images.items()
+            },
             number=self._live_no,
         )
 
@@ -1420,17 +1454,22 @@ class BoardCaptureManager:
         """No live view until the next start. The clock takes the pictures, also in the mode
         "still"."""
         by_still = self._by_still
+        self._live_fault(error)
+        if by_still:
+            self._emit()
+
+    def _live_fault(self, error: str) -> None:
+        """``_live_stopped`` without its event."""
+        by_still = self._by_still
         self._live_fault_no = self._live_no
         self._target = None
         goes_on = "The pictures go on" + (" by the clock." if by_still else ".")
         text = f"The live view of the board stopped ({error}). {goes_on}"
         self.core.warn("calibration", text)
-        if by_still:
-            if self.phase == "move":
-                now = self.core.clock.now_ns()
-                self._text = self._move_text()
-                self._deadline_ns = now + round(self._move_s(now) * S_NS)
-            self._emit()
+        if by_still and self.phase == "move":
+            now = self.core.clock.now_ns()
+            self._text = self._move_text()
+            self._deadline_ns = now + round(self._move_s(now) * S_NS)
 
     def _measure_focus(self) -> None:
         """One job at a time, with the newest image of each camera."""

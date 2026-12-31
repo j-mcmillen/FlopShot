@@ -805,7 +805,7 @@ class BoardLiveEvent:
     #: The mode "still" (issue #558), else None and empty. ``target``: the number of the
     #: ``BoardTarget`` that ``in_target`` and ``change`` of the cameras are for. ``waits``: the
     #: first thing that the automatic picture waits for: "board" (a camera does not see it, or it is
-    #: too bright), "target", "still", "same" (the board is where the last picture was), "time"
+    #: too bright), "target", "still", "same" (the board is where an earlier picture was), "time"
     #: (too soon after the last pose), "limit" (of the flash sequences), or "now": it comes now.
     #: ``text``: the same as one instruction for the user.
     target: int | None = None

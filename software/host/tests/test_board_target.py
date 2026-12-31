@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from typing import Any
 
 import numpy as np
 import pytest
@@ -14,6 +13,8 @@ from flopshot.calibration.board import DEFAULT_BOARD
 from flopshot.calibration.board_live import BoardSight, board_sight, no_picture
 from flopshot.calibration.board_target import (
     CHANGE_TEXT,
+    PLACE_PX,
+    PLACES,
     STILL_NS,
     BoardTarget,
     StillBoard,
@@ -23,7 +24,13 @@ from flopshot.calibration.board_target import (
     targets,
 )
 from flopshot.calibration.detect import detect_board
-from flopshot.calibration.guidance import Guidance, check_picture, guidance
+from flopshot.calibration.guidance import (
+    DEFAULT_GUIDANCE,
+    Guidance,
+    check_picture,
+    guidance,
+    same_pose,
+)
 from flopshot.calibration.solve import DEFAULT_SETTINGS, Picture, coverage_grid
 from flopshot.core.flash_limit import FLASH_MAX, FLASH_WINDOW_NS, FlashLimit
 from flopshot.link.protocol import Cal, CalFrame
@@ -48,23 +55,22 @@ def first(guide: Guidance) -> BoardTarget:
 
 
 @pytest.mark.parametrize("seed", [0, 1, 2])
-def test_the_targets_follow_what_is_missing(seed: int) -> None:
-    """A user who follows each target: each hit gives the guidance what it was for, and the pictures
-    are enough after a number of poses near that of the pairs."""
+@pytest.mark.parametrize("error", [0.0, 0.25, 0.5, 1.0])
+def test_the_targets_follow_what_is_missing(error: float, seed: int) -> None:
+    """A user who follows each target, exact or not: each hit gives the guidance what it was for, no
+    target is at the place of a picture that the guidance has, and the pictures are enough after a
+    number of poses near that of the pairs."""
     rng = np.random.default_rng(seed)
     pictures: list[Picture] = []
-    tried: list[Any] = []
     guide, kinds, n = guide_of(pictures), [], 0
     while not guide.enough:
         n += 1
-        assert n <= 24, guide.text()
-        target = next_target(targets(guide, DEFAULT_BOARD), n, tried)
+        assert n <= 22, guide.text()
+        target = next_target(targets(guide, DEFAULT_BOARD, None, pictures), n)
         assert target is not None
         kinds.append(target.kind)
-        (shown,) = truth_pictures(RIG, [user_pose(target, rng, name=f"p{n}")], seed=n)
-        if not check_picture(shown, pictures, DEFAULT_BOARD).useful:
-            tried.append(target.key)
-            continue
+        (shown,) = truth_pictures(RIG, [user_pose(target, rng, f"p{n}", error)], seed=n)
+        assert check_picture(shown, pictures, DEFAULT_BOARD).useful, target.text
         before = guide.cameras[target.camera]
         pictures.append(shown)
         guide = guide_of(pictures)
@@ -82,6 +88,42 @@ def test_the_targets_follow_what_is_missing(seed: int) -> None:
     # The sequence: the cells, the tilts, the distances, more pairs.
     assert kinds == sorted(kinds, key=["coverage", "tilt", "distance", "more"].index)
     assert set(kinds) == {"coverage", "tilt", "distance", "more"}
+
+
+def test_the_places_of_the_tilts() -> None:
+    """Each target of a camera without cells is at another place, and a place with a kept picture
+    is not used again. The other camera sees the board at each place."""
+    guide = guide_of([])
+    limit = DEFAULT_GUIDANCE.duplicate_px
+    for camera in "ab":
+        made = [t for t in targets(guide, DEFAULT_BOARD) if t.camera == camera]
+        tilts = [t for t in made if t.kind == "tilt"]
+        shown = truth_pictures(RIG, [user_pose(t) for t in tilts])
+        assert len(shown) == 3
+        for k, one in enumerate(shown):
+            for two in shown[:k]:
+                assert not same_pose(one.detections, two.detections, PLACE_PX - 5.0)
+        for tilt in [t.tilt for t in tilts]:
+            pictures: list[Picture] = []
+            for _ in PLACES:
+                found = targets(guide, DEFAULT_BOARD, None, pictures)
+                target = next(t for t in found if (t.camera, t.tilt) == (camera, tilt))
+                (now,) = truth_pictures(RIG, [user_pose(target)])
+                ids = [now.detections[c].ids for c in "ab"]
+                assert np.intersect1d(*ids).size >= DEFAULT_SETTINGS.min_pair_corners
+                assert not any(same_pose(now.detections, p.detections, limit) for p in pictures)
+                pictures.append(now)
+            # A tilt that did not help is the same target for the core, also at another place.
+            assert target.key == next(t.key for t in tilts if t.tilt == tilt)
+
+
+def test_a_target_at_the_place_of_a_picture_is_not_chosen() -> None:
+    """Also one with cells, for example when only the other rules refused its picture."""
+    guide = guide_of([])
+    corner = first(guide)
+    kept = truth_pictures(RIG, [user_pose(corner)])
+    found = targets(guide, DEFAULT_BOARD, None, kept)
+    assert found and corner.key not in [t.key for t in found]
 
 
 def test_the_first_target_is_a_corner_of_the_picture() -> None:
@@ -232,9 +274,13 @@ def test_a_still_board_needs_some_results_in_sequence() -> None:
     assert board.still_ns("a") == 0
     assert not add(1400, 131) and not add(1600, 131)
     assert not add(2700, 131)  # a long time without a result
+    # Three results in a shorter time are not sufficient.
+    board.clear()
+    assert not add(5000, 100) and not add(5100, 100) and not add(5200, 100)
+    assert not add(5340, 100) and add(5350, 100)
     # A slow movement: near the result before it, but not near the first one.
     board.clear()
-    assert not any(add(3000 + 200 * k, 100 + 8 * k) for k in range(20))
+    assert not any(add(6000 + 200 * k, 100 + 8 * k) for k in range(20))
     # The same picture two times is one result, and the time has a lower limit.
     board.clear()
     assert not add(9000, 100) and not add(9000, 100) and not add(9000, 100)

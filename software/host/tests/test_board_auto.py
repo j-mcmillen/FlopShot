@@ -18,6 +18,8 @@ from test_board_live import later, lit, lives, queued, shine
 from test_core_safety import is_arm_command
 
 from flopshot.calibration.board import DEFAULT_BOARD
+from flopshot.calibration.board_live import board_sight
+from flopshot.calibration.board_target import STILL_NS
 from flopshot.calibration.detect import detect_board
 from flopshot.cameras.service import CameraEvent
 from flopshot.core import board_capture
@@ -92,6 +94,23 @@ class AutoRig(BoardRig):
 @pytest.fixture
 def t(tmp_path: Path) -> AutoRig:
     return AutoRig(tmp_path)
+
+
+def _fail(*args: Any) -> None:
+    raise ValueError("no target")
+
+
+def ready(t: AutoRig, images: Images) -> None:
+    """The live view shows the board until the pose starts with the next tick."""
+    t.until("move")
+    for _ in range(12):
+        lit(t, images)
+        later(t, 0.05)
+        t.rig.run_jobs()
+        if lives(t)[-1].waits == "now":
+            break
+        later(t, 0.2)
+    assert lives(t)[-1].waits == "now" and t.board.phase == "move"
 
 
 # ====================================================================== the target
@@ -245,6 +264,20 @@ def test_a_copy_of_an_older_picture_does_not_count(t: AutoRig, others: list[Imag
     assert not t.show(others[5], 12.0) and t.flashes == 4
 
 
+def test_the_text_at_the_place_of_an_earlier_picture(t: AutoRig) -> None:
+    """The board is in the target, and at the place of a picture before the last one."""
+    t.still()
+    images = t.in_target()
+    target = t.board._target
+    t.take(images)
+    t.take(t.in_target(3))
+    t.board._target = replace(target, number=99)
+    t.show(images, 2.0)
+    live = lives(t)[-1]
+    assert live.cameras["a"].in_target and live.cameras["a"].still and live.waits == "same"
+    assert live.text == "An earlier picture was at this place. Move the board."
+
+
 def test_no_pose_while_the_app_examines_the_last_one(t: AutoRig) -> None:
     t.still()
     images = t.in_target()
@@ -253,6 +286,91 @@ def test_no_pose_while_the_app_examines_the_last_one(t: AutoRig) -> None:
     assert not t.show(images, 4.0) and t.flashes == 0
     t.board._checking = False
     assert t.show(images, 1.0)
+
+
+def test_a_result_that_is_ready_waits_for_the_examination(t: AutoRig) -> None:
+    """The live view tells "now", and the app still examines a pose at the next tick."""
+    t.still()
+    images = t.in_target()
+    ready(t, images)
+    t.board._checking = True
+    for _ in range(4):
+        later(t, 0.05)
+    assert t.board.phase == "move" and t.flashes == 0
+    t.board._checking = False
+    later(t, 0.05)
+    assert t.board.phase == "picture"
+
+
+def test_only_results_after_the_pose_count(t: AutoRig) -> None:
+    """The board stays where it is. A picture from the time of the bursts waits for its job, and
+    the results from before the pose are not old: the board is still only after a new sequence."""
+    t.still()
+    images = t.in_target()
+    assert t.show(images)
+    t.flash_times.append(t.now)
+    t.watch_before(images)
+    t.burst(images)
+    lit(t, images)
+    t.burst(images)
+    end, shown = t.board._sights_from_ns, len(lives(t))
+    assert t.board.phase == "move" and t.last().poses == 1
+    t.show(images, 1.5)
+    seen = [e.cameras["a"] for e in lives(t)[shown:]]
+    new = [s for s in seen if s.t_ns > end]
+    still = [s for s in new if s.still]
+    assert still and still[0].t_ns - new[0].t_ns >= STILL_NS
+    assert not any(s.still for s in seen if s.t_ns <= end)
+
+
+def test_no_pose_while_a_job_of_the_live_view_is_in_work(t: AutoRig) -> None:
+    """The job takes the time of the computer from the pictures of the burst (review of #651)."""
+    t.still()
+    t.take(t.in_target())
+    images = t.in_target()
+    t.show(images, AUTO_MIN_S - (t.now - t.flash_times[0]) - 0.3)
+    assert lives(t)[-1].waits == "time"
+    while "board_live" not in queued(t):
+        lit(t, images)
+        later(t, 0.05)
+    while not t.board._time_passed(t.core.now_ns()):
+        later(t, 0.05)
+    for _ in range(3):
+        later(t, 0.05)
+    assert t.board._waits[0] == "now" and t.board.phase == "move"
+    t.rig.run_jobs()
+    later(t, 0.05)
+    assert t.board.phase == "picture" and t.board._pose_by == "target"
+
+
+def test_the_clock_waits_for_the_job_of_the_live_view(t: AutoRig) -> None:
+    t.still()
+    t.until("still", AUTO_WAIT_S + 3.0)
+    while "board_live" not in queued(t):
+        lit(t, empty())
+        later(t, 0.05)
+    for _ in range(round(HOLD_S / 0.05) + 5):
+        later(t, 0.05)
+    assert t.board.phase == "still" and t.flashes == 0
+    t.rig.run_jobs()
+    later(t, 0.05)
+    assert t.board.phase == "picture" and t.board._pose_by == "clock"
+
+
+@pytest.mark.parametrize("trigger", ["time", "still"])
+def test_only_the_mode_still_looks_for_more_corners_of_a_far_board(
+    t: AutoRig, trigger: str
+) -> None:
+    """The complete picture takes longer: the mode "time" has the live view of before."""
+    pose = BoardPose("far", "a", 0.5, 0.5, 0.8)
+    images = {c: RENDER.image(c, pose) for c in "ab"}
+    small = {c: board_sight(i, DEFAULT_BOARD, 0) for c, i in images.items()}
+    full = {c: board_sight(i, DEFAULT_BOARD, 0, far_corners=True) for c, i in images.items()}
+    t.begin(trigger=trigger, start_delay_s=LONG)
+    shine(t, images, 0.5)
+    for c, sight in lives(t)[-1].cameras.items():
+        assert len(small[c].ids) < 0.7 * len(full[c].ids)
+        assert len(sight.ids) == len((small if trigger == "time" else full)[c].ids)
 
 
 def test_a_pose_that_was_not_good_needs_a_movement(t: AutoRig) -> None:
@@ -336,16 +454,66 @@ def test_a_fault_of_the_live_view_gives_the_mode_time(
     t.still()
     t.take(t.in_target())
 
-    def fail(*args: Any) -> None:
-        raise ValueError("no target")
-
-    monkeypatch.setattr(board_capture, "changes", fail)
+    monkeypatch.setattr(board_capture, "changes", _fail)
     shine(t, others[0], 0.5)
     text = t.rig.messages("warning")[-1]
     assert "no target" in text and "by the clock" in text and t.last().target is None
     t.pose(others[0])
     t.pose(others[1])
     assert np.diff(t.flash_times) == pytest.approx(8.0, abs=0.3) and t.last().pictures == 3
+
+
+@pytest.mark.parametrize("name", ["targets", "next_target"])
+def test_an_error_in_the_next_target_gives_the_mode_time(
+    t: AutoRig, others: list[Images], monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """After a pose. The user gets the result of the pose."""
+    t.still()
+    images = t.in_target()
+    assert t.show(images)
+    monkeypatch.setattr(board_capture, name, _fail)
+    event = t.bursts(images)
+    assert event.pose_good and event.pictures == event.pairs == 1 and event.phase == "move"
+    assert event.target is None and "NOT" not in event.pose_text
+    text = t.rig.messages("warning")[-1]
+    assert "no target" in text and "by the clock" in text and not t.rig.messages("error")
+    t.pose(others[0])
+    t.pose(others[1])
+    assert np.diff(t.flash_times) == pytest.approx(8.0, abs=0.3) and t.last().pictures == 3
+
+
+@pytest.mark.parametrize("name", ["targets", "next_target"])
+def test_an_error_in_the_first_target_gives_the_mode_time(
+    t: AutoRig, others: list[Images], monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    monkeypatch.setattr(board_capture, name, _fail)
+    t.still()
+    assert t.last().phase == "start" and t.last().start is None and t.last().target is None
+    text = t.rig.messages("warning")[-1]
+    assert "no target" in text and "by the clock" in text and not t.rig.messages("error")
+    t.pose(others[0])
+    t.pose(others[1])
+    assert np.diff(t.flash_times) == pytest.approx(8.0, abs=0.3) and t.last().pictures == 2
+    # The next start has its targets again.
+    monkeypatch.undo()
+    t.board._pause("a test.")
+    t.still(resume=True)
+    assert t.last().target is not None
+
+
+def test_a_lost_camera_pauses_after_a_fault_of_the_live_view(
+    t: AutoRig, others: list[Images], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    t.still()
+    t.take(t.in_target())
+    monkeypatch.setattr(board_capture, "changes", _fail)
+    shine(t, others[0], 0.5)
+    assert not t.board._by_still and t.board.phase == "move"
+    _camera(t)
+    t.wait(0.05)
+    assert t.board.phase == "paused" and "Camera B is not connected" in t.last().text
+    t.wait(10.0)
+    assert t.flashes == 2
 
 
 # ====================================================================== the limit of the firmware
@@ -395,6 +563,40 @@ def test_the_sequences_of_before_count(t: AutoRig, others: list[Images], trigger
     assert t.flashes == 1 and t.board.phase == "wait"
     t.until("picture", 40.0)
     assert t.now - learned > 59.0
+
+
+@pytest.mark.parametrize("trigger", ["time", "still"])
+def test_a_pose_needs_room_for_its_two_sequences(
+    t: AutoRig, others: list[Images], trigger: str
+) -> None:
+    """The core knows 15 sequences before the pose: no pose with one burst."""
+    t.begin(trigger=trigger)
+    images = t.in_target() if trigger == "still" else others[0]
+    t.record("cal", ev="start", cal=1, frames=1, used=15, max=16, window_s=60)
+    learned = t.now
+    if trigger == "still":
+        t.show(images, 5.0)
+    else:
+        t.until("wait")
+    assert t.board.phase == "wait" and t.flashes == 0 and "limit of 16" in t.last().text
+    t.until("picture", 90.0)
+    assert t.now - learned > 59.0
+    t.bursts(images)
+    assert t.flashes == 2 and t.last().poses == 1 and t.last().pose_good
+
+
+def test_a_pose_that_the_limit_ended_can_be_at_the_same_place(t: AutoRig) -> None:
+    """The first burst tells 15 sequences: there is no pose, and the board can stay."""
+    t.still()
+    images = t.in_target()
+    assert t.show(images)
+    t.record("cal", ev="start", cal=1, frames=1, used=15, max=16, window_s=60)
+    t.watch_before(images)
+    t.burst(images)
+    t.until("wait")
+    assert t.flashes == 1 and t.last().poses == 0
+    event = t.take(images, 70.0)
+    assert event.pose_by == "target" and event.pose_good and event.poses == 1
 
 
 def test_a_refusal_of_the_firmware_is_still_a_wait(t: AutoRig) -> None:
@@ -525,6 +727,13 @@ def test_a_lost_camera_pauses_between_the_two_bursts(t: AutoRig) -> None:
     t.wait(1.0)
     assert t.board.phase == "paused" and "Camera B is not connected" in t.last().text
     assert t.flashes == 1
+    # The pose has no picture: the board can stay at its place.
+    device = {"name": "camera b", "path": "usb-b", "serial": "serial-b"}
+    detail = {"device": device, "settings": {"rotation": 0, "mode": "stream"}}
+    t.core.handle(CameraEvent("b", "connected", 5, "Camera B.", detail))
+    t.still(resume=True)
+    assert t.board.phase == "start", t.last().text
+    assert t.take(images).pose_by == "target"
 
 
 # ====================================================================== the commands
@@ -542,6 +751,43 @@ def test_a_continue_uses_the_mode_of_the_new_command(t: AutoRig, others: list[Im
     t.still(resume=True)
     assert t.last().trigger == "still" and t.last().target is not None
     assert t.take(t.in_target()).pictures == 3
+
+
+def test_a_new_capture_knows_nothing_of_the_one_before(t: AutoRig) -> None:
+    """Its first target is the same one, thus the board is frequently still there."""
+    t.still()
+    images, target = t.in_target(), t.last().target
+    assert t.take(images).pictures == 1
+    t.core.handle(cmd.EndBoardCapture(False))
+    assert t.board.phase == "off"
+    t.still()
+    assert t.last().target.key == target.key and t.last().pose_by is None
+    event = t.take(images, 3.0)
+    assert (event.poses, event.pictures, event.pose_by) == (1, 1, "target")
+
+
+def test_a_continue_keeps_the_place_of_the_last_pose(t: AutoRig) -> None:
+    t.still()
+    images = t.in_target()
+    t.take(images)
+    t.board._pause("a test.")
+    t.still(resume=True)
+    assert not t.show(images, 12.0) and t.flashes == 2
+
+
+@pytest.mark.parametrize("resume", [False, True])
+def test_a_start_begins_with_the_best_target_again(t: AutoRig, resume: bool) -> None:
+    """Its pose did not help before the end or the pause."""
+    t.still()
+    first = t.last().target.key
+    assert t.show(t.in_target())
+    assert t.bursts(empty()).target.key != first
+    if resume:
+        t.board._pause("a test.")
+    else:
+        t.core.handle(cmd.EndBoardCapture(False))
+    t.still(resume=resume)
+    assert t.last().target.key == first
 
 
 def test_an_unknown_mode_is_refused(t: AutoRig) -> None:
@@ -594,19 +840,24 @@ def test_the_time_of_a_pose_is_refused(t: AutoRig, state: str) -> None:
 # ====================================================================== a complete calibration
 
 
-def test_a_complete_calibration(t: AutoRig) -> None:
-    """A user with the errors of a person follows the targets until the guidance is content. The
-    mode "time" with the plan of ``board_poses`` needs 20 to 22 poses."""
+@pytest.mark.parametrize(
+    ("error", "seed"), [(1.0, 4), (0.0, 0), (0.25, 1), (0.5, 1), (0.5, 2), (1.0, 1)]
+)
+def test_a_complete_calibration(t: AutoRig, error: float, seed: int) -> None:
+    """A user follows the targets until the guidance is content, exact (0) or with the errors of a
+    person (1). No target is a dead end, and the time is not longer than by the time (a pose each
+    8 s). The mode "time" with the plan of ``board_poses`` needs 20 to 22 poses."""
     arms = [c for c in t.sent() if is_arm_command(c)]
-    rng = np.random.default_rng(4)
-    t.still(uncertainty=True)
+    rng = np.random.default_rng(seed)
+    t.still(uncertainty=seed == 4)
     n = 0
     while t.board.phase == "move" or n == 0:
         n += 1
-        assert n <= 26, t.last().missing
+        assert n <= 22, t.last().missing
         target = t.board._target
-        pose = user_pose(target, rng)
-        t.take({c: RENDER.image(c, pose, seed=2 * n + k) for k, c in enumerate("ab")}, 30.0)
+        pose = user_pose(target, rng, error=error)
+        event = t.take({c: RENDER.image(c, pose, seed=2 * n + k) for k, c in enumerate("ab")}, 30.0)
+        assert event.pose_good, (n, target.text, event.pose_text)
     event = t.last()
     assert event.phase == "done", event.text
     assert event.status in ("ok", "warning") and event.pairs >= 20
@@ -614,8 +865,11 @@ def test_a_complete_calibration(t: AutoRig) -> None:
     assert all(lens.rms_px < 0.3 for lens in event.result.cameras.values())
     by = [e.pose_by for e in t.rig.of(out.BoardCaptureEvent) if e.phase == "picture"]
     span = t.flash_times[-1] - t.flash_times[0]
-    print(f"\nSTILL {n} poses, {by.count('target')} in the target, {span:.0f} s, {event.status}")
-    assert by.count("target") >= 0.8 * n and "clock" not in by
+    print(
+        f"\nSTILL error x {error}, seed {seed}: {n} poses, {by.count('target')} in the target, "
+        f"{span:.0f} s, {event.status}"
+    )
+    assert by.count("target") >= 0.8 * n and "clock" not in by and span <= 8.0 * (n - 1)
     assert [c for c in t.sent() if is_arm_command(c)] == [*arms, *[ONE] * (2 * n)]
     times = [round(x * 1e6) for x in t.flash_times]
     assert all(2 * used_in_window(times[:k], times[k]) <= 14 for k in range(len(times)))

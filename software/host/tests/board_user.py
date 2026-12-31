@@ -9,11 +9,14 @@ from flopshot.synth.camcal import BoardPose
 
 
 def user_pose(
-    target: BoardTarget, rng: np.random.Generator | None = None, name: str = "pose"
+    target: BoardTarget,
+    rng: np.random.Generator | None = None,
+    name: str = "pose",
+    error: float = 1.0,
 ) -> BoardPose:
     """The pose of the target. ``rng``: with the errors of a person (one standard deviation: 15 px,
-    3 % of the distance, 3 degrees)."""
-    e = np.zeros(6) if rng is None else rng.normal(0.0, 1.0, 6)
+    3 % of the distance, 3 degrees), times ``error``."""
+    e = np.zeros(6) if rng is None else error * rng.normal(0.0, 1.0, 6)
     x, y = target.centre_px
     tilt_x = {"top_away": -1.0, "bottom_away": 1.0}.get(target.tilt, 0.0) * target.tilt_deg
     tilt_y = {"left_away": 1.0, "right_away": -1.0}.get(target.tilt, 0.0) * target.tilt_deg

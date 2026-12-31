@@ -13,9 +13,11 @@ window: the core (``flopshot.core.board_capture``) gives the pictures and sends 
 - The small picture needs a quarter of the time or less, and its corners are correct to
   approximately 1 px of the complete picture. The distance and the tilt are approximate
   (``rough_pose``: the nominal lens). They are for the display, not for the calculation.
-- The markers of a far board (from approximately 0.7 m) are too small in the small picture. If it
-  shows a marker but not the place of the board, or less than ``FAR_PART`` of the corners of a board
-  that is farther away than ``FAR_M``, the complete picture is examined too.
+- The markers of a far board (from approximately 0.8 m) are too small in the small picture. If it
+  shows a marker but not the place of the board, the complete picture is examined too.
+- With ``far_corners`` (the mode "still" of the pictures), the complete picture is also examined if
+  the small one shows less than ``FAR_PART`` of the corners of a board that is farther away than
+  ``FAR_M``. This takes two to three times as long, thus the mode "time" does not do it.
 
 It does not tell if the calibration can use a picture of this pose: the light of the burst is 4.5 to
 5.1 times that of a watch flash, and the small picture does not tell the sharpness. The result of
@@ -49,8 +51,8 @@ _NO_PLACE = frozenset({"no_board", "no_corners", "few_corners", "one_line"})
 #: The gain of the second try gives this percentile of the picture the level of the display. Thus a
 #: bright place can have some percent of the picture, up to approximately 15 %.
 DARK_PERCENTILE = 80.0
-#: A far board: the complete picture is examined too if the small one shows less than this part of
-#: the corners that are in the picture. The target of the next picture needs them (issue #558).
+#: ``far_corners``: the complete picture is examined too if the small one shows less than this part
+#: of the corners that are in the picture. The target of the next picture needs them (issue #558).
 FAR_M = 0.65
 FAR_PART = 0.7
 #: No second try if its gain is less than this many times the gain of the first one.
@@ -90,8 +92,9 @@ class BoardSight:
     view: np.ndarray | None = None
     #: The mode "still" of the pictures (``calibration/board_target.py``); None and empty in the
     #: mode "time". ``in_target``: only for the camera of the target, None for the other one.
-    #: ``still``: the board did not move in the last results. ``change``: what the user must change
-    #: for this camera (codes of ``CHANGE_TEXT``), with ``change_text`` as one instruction.
+    #: ``still``: the board moved less than ``STILL_PX`` in the last results. ``change``: what the
+    #: user must change for this camera (codes of ``CHANGE_TEXT``), with ``change_text`` as one
+    #: instruction.
     in_target: bool | None = None
     still: bool | None = None
     change: tuple[str, ...] = ()
@@ -104,7 +107,9 @@ def _dark_gain(image: np.ndarray) -> float:
     return min(VIEW_GAIN_MAX, max(1.0, VIEW_LEVEL / max(level, 1.0)))
 
 
-def board_sight(image: np.ndarray, board: BoardSpec, t_ns: int) -> BoardSight:
+def board_sight(
+    image: np.ndarray, board: BoardSpec, t_ns: int, *, far_corners: bool = False
+) -> BoardSight:
     """The board in a grey picture with the light of a watch flash (module text)."""
     height, width = image.shape
     scale = VIEW_WIDTH / width
@@ -130,7 +135,7 @@ def board_sight(image: np.ndarray, board: BoardSpec, t_ns: int) -> BoardSight:
             bright, _, settings, det = again
     if det.reason in _NO_PLACE and det.markers:  # a far board (module text)
         det, scale = detect_board(bright, board, settings=settings), 1.0
-    elif _far_with_few_corners(det, board, scale):
+    elif far_corners and _far_with_few_corners(det, board, scale):
         full = detect_board(bright, board, settings=settings)
         if full.count > det.count and full.reason not in _NO_PLACE:
             det, scale = full, 1.0

@@ -20,6 +20,13 @@ second rule of "enough": a picture in the target gives a value that ``guidance``
 - The place of the centre for the targets without cells: only a wide area, to help the user to show
   the board to the two cameras.
 
+**The place of a target** (``_free``). The guidance does not keep a picture of a pose that it has
+already (``same_pose``), and a tilt moves the corners only a little. Thus the targets without cells
+have different places (``PLACES``): each number of tilted pictures has its own one, and a place is
+not used if a board there, with the distance and the tilt of the target, is less than ``PLACE_PX``
+from a kept picture. The test is that of the guidance, with this larger limit. It uses the nominal
+lens and only the camera of the target: if the board moved in one camera, the pose is new.
+
 **The other camera.** A pose needs the two cameras. The boxes are at places that the other camera
 sees too, with the nominal arrangement (``BASELINE_M``, ``CROSSING_M``). The boxes and the tilts to
 the side use that camera B sees the scene from the right of camera A, with pictures that are
@@ -42,6 +49,7 @@ from flopshot.calibration.board import BoardSpec
 from flopshot.calibration.board_live import BoardSight
 from flopshot.calibration.detect import Detection, from_points
 from flopshot.calibration.guidance import (
+    DEFAULT_GUIDANCE,
     NOMINAL_FOCAL_PX,
     CameraState,
     Guidance,
@@ -83,6 +91,23 @@ TILT_BAND_M = (0.40, 0.80)
 #: For a target without cells, the centre of the board can be this far from that of the box.
 CENTRE_TOLERANCE_PX = (240.0, 160.0)
 
+#: The places of a target without cells, from its usual one, in units of ``PLACE_STEP_PX``.
+PLACES: tuple[tuple[int, int], ...] = (
+    (0, 0),
+    (-1, 0),
+    (1, 0),
+    (0, -1),
+    (0, 1),
+    (-1, -1),
+    (1, 1),
+    (1, -1),
+    (-1, 1),
+)
+PLACE_STEP_PX = (120.0, 80.0)
+#: A target without cells is this far from each kept picture (px, median of the corners): more than
+#: two times the limit of the guidance for the same pose, because the user is not exact.
+PLACE_PX = 60.0
+
 #: The near and the far band for the distances. The guidance asks for 0.25 m between the smallest
 #: and the largest one; the far band starts ``RANGE_M`` after the nearest picture.
 NEAR_M, NEAR_BAND_M = 0.47, (0.42, 0.52)
@@ -105,8 +130,9 @@ MORE_PLAN: tuple[tuple[str, float, int, int], ...] = (
 MORE_STEP_PX = (150.0, 90.0)
 
 #: The board is still if its corners stay inside this distance (px, median) of the first result of
-#: the sequence. Two results are 0.2 s apart, thus the board moves with 60 px/s or less: 0.08 px in
-#: the 1.39 ms of a burst. Half of ``GuidanceSettings.duplicate_px``.
+#: the sequence. The board can still move slowly: three results are 0.4 s apart, thus with less
+#: than approximately 30 px/s (12 mm/s at 0.55 m) it counts as still, also if it never stops. It
+#: then moves 0.04 px in the 1.39 ms of a burst. Half of ``GuidanceSettings.duplicate_px``.
 STILL_PX = 12.0
 #: This number of results in sequence, in this time or more.
 STILL_RESULTS = 3
@@ -175,8 +201,11 @@ class BoardTarget:
 
     @property
     def key(self) -> tuple[object, ...]:
-        """The same for a target with the same conditions."""
-        place = self.box_px, self.cells, self.width_px, self.height_px
+        """The same for a target that asks the user for the same thing. A tilt or a distance can
+        have another place each time."""
+        place: tuple[object, ...] = ()
+        if self.kind in ("coverage", "more"):
+            place = self.box_px, self.cells, self.width_px, self.height_px
         return self.camera, self.kind, self.tilt, self.distance_band_m, *place
 
     @property
@@ -261,17 +290,54 @@ def _region(box: tuple[float, float, float, float], size: Size) -> str:
     return empty_regions(marks)[0]
 
 
+def _expected(
+    camera: str,
+    size: Size,
+    board: BoardSpec,
+    centre: tuple[float, float],
+    distance_m: float,
+    tilt: TargetTilt,
+) -> Detection:
+    """The corners of a board in the target, with the nominal lens."""
+    points = board.corner_points_m() - (board.size_m[0] / 2, board.size_m[1] / 2, 0.0)
+    if tilt != "any":
+        axis, sign = _TILT_AXIS[tilt]
+        angle = math.radians(TILT_DEG) * sign
+        along = points[:, 1 - axis].copy()
+        points[:, 1 - axis] = along * math.cos(angle)
+        points[:, 2] = -along * math.sin(angle)
+    middle = (np.array(size) - 1) / 2
+    ray = (np.array(centre) - middle) / NOMINAL_FOCAL_PX
+    z = distance_m + points[:, 2]
+    px = middle + NOMINAL_FOCAL_PX * (points[:, :2] + ray * distance_m) / z[:, None]
+    inside = ((px >= -0.5) & (px <= np.array(size) - 0.5)).all(axis=1)
+    return from_points("target", camera, size, np.flatnonzero(inside), px[inside], board)
+
+
+def _free(now: Detection, pictures: Sequence[Picture], limit_px: float) -> bool:
+    """If no kept picture shows this pose (module text)."""
+    c = now.camera
+    assert c is not None
+    kept = (p.detections[c] for p in pictures if c in p.detections)
+    return not any(same_pose({c: now}, {c: d}, limit_px) for d in kept if d.accepted)
+
+
 def targets(
-    guide: Guidance, board: BoardSpec, sizes: Mapping[str, Size] | None = None
+    guide: Guidance,
+    board: BoardSpec,
+    sizes: Mapping[str, Size] | None = None,
+    pictures: Sequence[Picture] = (),
 ) -> list[BoardTarget]:
     """The targets that help the guidance now, the best one first (module text). Empty when the
-    guidance is content. The numbers are all 0: ``next_target`` gives them."""
+    guidance is content. The numbers are all 0: ``next_target`` gives them. ``pictures``: the kept
+    ones, those of ``guide``. A target at the place of one of them is not in the list."""
     if guide.enough:
         return []
     s = DEFAULT_SETTINGS
     limit = s.tilt_deg + TILT_MARGIN_DEG
     size_of = {c: (sizes or {}).get(c, DEFAULT_SIZE) for c in CAMERAS}
     out: list[BoardTarget] = []
+    not_free: list[BoardTarget] = []
 
     def add(
         camera: str,
@@ -282,17 +348,33 @@ def targets(
         tilt: TargetTilt = "any",
         *,
         offset: tuple[float, float] = (0.0, 0.0),
+        first: int = 0,
         box: tuple[float, float, float, float] | None = None,
         cells: tuple[tuple[int, int], ...] = (),
     ) -> None:
+        """``offset``: the usual place, from the middle. ``first``: the first one of ``PLACES``."""
         size = size_of[camera]
-        if box is None:
+
+        def free(at: tuple[float, float, float, float], limit_px: float) -> bool:
+            centre = (at[0] + at[2]) / 2, (at[1] + at[3]) / 2
+            now = _expected(camera, size, board, centre, distance_m, tilt)
+            return _free(now, pictures, limit_px)
+
+        if box is not None:
+            is_free = free(box, DEFAULT_GUIDANCE.duplicate_px)
+        else:
             x, y = _middle(camera, size, distance_m)
-            box = _box(board, size, (x + offset[0], y + offset[1]), distance_m)
+            boxes = []
+            for n in range(len(PLACES)):
+                dx, dy = PLACES[(first + n) % len(PLACES)]
+                at = x + offset[0] + dx * PLACE_STEP_PX[0], y + offset[1] + dy * PLACE_STEP_PX[1]
+                boxes.append(_box(board, size, at, distance_m))
+            found = next((b for b in boxes if free(b, PLACE_PX)), None)
+            box, is_free = found or boxes[0], found is not None
         tilted = tilt != "any"
         if tilted:
             text += f", and tilt it by approximately {TILT_DEG:.0f} degrees with {_TILT_TEXT[tilt]}"
-        out.append(
+        (out if is_free else not_free).append(
             BoardTarget(
                 number=0,
                 camera=camera,
@@ -330,8 +412,8 @@ def targets(
                 tilts.reverse()
         if not state.tilt_y_done:
             tilts.append(_side(c))
-        for tilt in tilts:
-            add(c, "tilt", "show the board near the middle", TILT_M, TILT_BAND_M, tilt)
+        for k, tilt in enumerate(tilts, state.tilted):
+            add(c, "tilt", "show the board near the middle", TILT_M, TILT_BAND_M, tilt, first=k)
     for c in order:
         done, drange = states[c].distances_done, states[c].distance_range_m
         if done or drange is None:
@@ -357,7 +439,7 @@ def targets(
             _side(c) if tilt_name == "side" else tilt_name,  # type: ignore[arg-type]
             offset=(dx * MORE_STEP_PX[0], dy * MORE_STEP_PX[1]),
         )
-    return out
+    return out or not_free
 
 
 def next_target(
