@@ -13,7 +13,14 @@ from typing import Any
 
 import pytest
 from core_rig import Rig
-from integration_rig import Events, SimSetup, crash, session_folder, start_app
+from integration_rig import (
+    Events,
+    SimSetup,
+    crash,
+    running_session_info,
+    session_folder,
+    start_app,
+)
 from tee_fake import FakeTeeWatcher
 
 from flopshot.cameras.service import CameraEvent
@@ -392,7 +399,7 @@ def test_the_lines_from_the_session_start_to_the_first_arm(
         assert [c for c in lines if c.startswith("ready")] == ["ready 120"]
         assert lines.index("set ball_gate 1") < lines.index("ready 120")
         events.wait(out.TeeEvent, pred=lambda e: e.enabled and e.gate == "closed" and e.kept)
-        settings = read_session_info(session_folder(tmp_path)).extra["settings"]
+        settings = running_session_info(app).extra["settings"]
         assert settings["arm_time_s"] == 120 and settings["tee_watch"]["enabled"] is True
     finally:
         app.end()
@@ -464,7 +471,7 @@ def test_without_kept_values_the_session_is_as_before(tmp_path: Path, sim_setup:
     try:
         assert app.core is not None and app.core.arm.arm_time_s == 300
         assert not events.of(out.TeeEvent, lambda e: e.kept or e.config is not None)
-        settings = read_session_info(session_folder(tmp_path)).extra["settings"]
+        settings = running_session_info(app).extra["settings"]
         assert "tee_watch" not in settings
     finally:
         app.end()
