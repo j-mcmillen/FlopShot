@@ -463,6 +463,8 @@ class TeeManager:
         self.sync_sent = False
         self._idle_key: tuple[Any, ...] | None = None
         self._idle_retry_ns: int | None = None  # a failed IDLE job goes again at this time
+        #: An arm job sent all the settings since the start of the last job for IDLE.
+        self._arm_sent_all = False
         self._settings_out = False
         #: TeeEvent.config only after a SetTeeWatch of this session or the settings of
         #: session.json (review N2): else the windows keep the remembered settings.
@@ -1146,6 +1148,10 @@ class TeeManager:
         w = prep.want
         again = prep.unknown or prep.cancelled
         self._idle_key = None if again else w.key
+        if not again:
+            # Also not for a job for IDLE that stopped because of this arm job: its settings are in
+            # the controller now, and nothing has to go after the next ``stop`` (issue #614).
+            self._arm_sent_all, self._idle_retry_ns = True, None
         self._report_prep(prep, "this arm")
         if not self.core.arm.tee_stopped:  # else: the problem came after the Ready of this job
             self._judge_again()
@@ -1234,6 +1240,7 @@ class TeeManager:
             return
         self._idle_key = key
         self._idle_retry_ns = None
+        self._arm_sent_all = False
         self._settings_out = True
         lock = self._fw_lock
 
@@ -1255,7 +1262,8 @@ class TeeManager:
             self.core.warn("tee", f"the tee watcher settings were not sent: {done.error}")
             self._idle_retry_ns = retry  # review N9: again after some seconds, not each tick
             return
-        if prep.unknown or prep.cancelled:
+        by_arm = prep.cancelled and not prep.sent and self._arm_sent_all  # (``on_arm_prep``)
+        if (prep.unknown or prep.cancelled) and not by_arm:
             self._idle_retry_ns = retry  # again later (and the arm job checks again)
         if not prep.cancelled:
             self.idle_prep = prep

@@ -18,6 +18,9 @@ from test_calibration_arms_sim import setup  # noqa: F401
 from test_tee_integration import _wait
 
 from flopshot.core import commands as cmd
+from flopshot.core import tee
+from flopshot.core.jobs import JobDone
+from flopshot.core.tee_fw import TeePrep
 from flopshot.runner.simulate import SimSetup
 from flopshot.teewatch.types import TeeWatchConfig, TeeZone
 
@@ -220,3 +223,36 @@ def test_no_arm_after_a_restart_that_the_core_knows(make: Callable[[str], RaceRi
     time.sleep(0.5)
     assert rig.arms == [] and not rig.sim.armed
     assert not rig.core.light.requested and "restarted" in rig.core.light.text
+
+
+@pytest.mark.parametrize("result", ["before the arm", "after the arm"])
+def test_no_settings_after_the_stop_of_an_arm_that_sent_them(
+    make: Callable[[str], RaceRig], monkeypatch: pytest.MonkeyPatch, result: str
+) -> None:
+    """A settings job for IDLE stops because of an arm job. The arm job sends the same settings:
+    they do not go again after the next ``stop``. ``result``: when the core gets the one of the
+    job for IDLE."""
+    monkeypatch.setattr(tee, "IDLE_RETRY_S", 0.2)
+    rig = make("zone")
+    watcher = rig.core.tee
+    _wait(lambda: not watcher._settings_out, what="the settings of the start")
+    if result == "before the arm":
+        rig.set_time_s = 0.05
+        rig.do(cmd.SetTeeWatch(True, rig.config))
+        _wait(lambda: any(x.startswith("set ") for x in rig.lines), what="the job for IDLE")
+        assert watcher._settings_out
+    else:
+        rig.do(cmd.SetTeeWatch(True, rig.config))
+        _wait(lambda: LAST_SET in rig.lines, what="the job for IDLE")
+        _wait(lambda: not watcher._settings_out, what="its result")
+    n = len(rig.arms)
+    rig.do(cmd.Ready())
+    _wait(lambda: len(rig.arms) > n and rig.core.arm.owned, what="the arm")
+    if result == "after the arm":
+        late = TeePrep(watcher.want(), False, "Cancelled.", cancelled=True)
+        rig.core.put(JobDone(tee.TAG_SETTINGS, late))
+    time.sleep(0.4)
+    rig.do(cmd.Stop())
+    _wait(lambda: rig.lines[-1] == "stop" and not rig.sim.armed, what="the stop")
+    time.sleep(1.5)
+    assert rig.lines[-1] == "stop" and rig.good(), rig.lines
