@@ -737,7 +737,8 @@ class TeeStepPage(StepPage):
 
     def _effect(self) -> str:
         armed = can_be_armed(getattr(self.proxy, "arm_state", None))
-        return tee.save_effect(self.proxy, self._command()[0], armed=armed)
+        command = self._command()[0]
+        return tee.save_effect(self.proxy, command, armed=armed, light=self.light.held)
 
     def _texts(
         self,

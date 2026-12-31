@@ -296,9 +296,10 @@ def with_zones(
     return SetTeeWatch(enabled, checked_config(config)[0], examined)
 
 
-def save_effect(proxy: object, command: SetTeeWatch, *, armed: bool) -> str:
+def save_effect(proxy: object, command: SetTeeWatch, *, armed: bool, light: bool = False) -> str:
     """What a Save of the tee zones does, for the page Tee zones before the click. ``command``: of
-    ``with_zones``. ``armed``: the strobe is or can be armed. It never arms. The core stops the
+    ``with_zones``. ``armed``: the strobe is or can be armed. ``light``: this arm is only for the
+    light of the setup, thus it does not use the tee watcher. It never arms. The core stops the
     strobe only when the arm of now uses the tee watcher and there is no zone any more."""
     base, source = base_tee_watch(proxy)
     arm, event = getattr(proxy, "arm_state", None), getattr(proxy, "tee_event", None)
@@ -315,7 +316,7 @@ def save_effect(proxy: object, command: SetTeeWatch, *, armed: bool) -> str:
         text = "Without a tee zone, this switches the tee watcher off."
     else:
         text = "Without a tee zone, the tee watcher stays off."
-    if arm_uses_tee_watcher(arm, event):
+    if not light and arm_uses_tee_watcher(arm, event):
         if command.enabled:
             now = GATE_STAYS_TEXT if event is not None and event.gate == "open" else ZONES_NOW_TEXT
             return f"{text} {now} {NEXT_ARM_TEXT}"

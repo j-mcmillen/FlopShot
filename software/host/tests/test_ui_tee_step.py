@@ -727,6 +727,23 @@ def test_the_real_way_from_no_zone_to_a_shot(tee_e2e: Real) -> None:  # noqa: F8
     assert rig.ctl.armed and not rig.ctl.gate_open and "stop" not in rig.sent()[before:]
     assert not rig.ctl.inject_shot("radar")
     assert hs.LIGHT_ON_TEXT in rig.window.top_bar.banner.state.text
+    # Also a Save without a zone does not stop the light, and the text tells no stop.
+    for row in page.zone_rows.values():
+        row.clear_button.click()
+    effect = page.save_button.toolTip()
+    assert "The strobe stays armed." in effect and ts.STOPS_TEXT not in effect
+    page.save_button.click()
+    rig.wait(lambda: page.zones_saved, what="the answer")
+    rig.settle(0.5)
+    assert rig.ctl.armed and not rig.ctl.gate_open
+    draw(page)
+    effect = page.save_button.toolTip()
+    page.save_button.click()
+    rig.wait(lambda: page.zones_saved, what="the answer")
+    rig.settle(0.3)
+    page.zone_rows["a"].spins["r"].setValue(61.0)
+    assert ts.ZONES_NOW_TEXT not in page.save_button.toolTip()  # not in an arm for the light
+    page.discard()
     rig.window.show_page(Page.PLAY)
     rig.wait(lambda: not rig.ctl.armed, what="the light ends with the page")
     rig.wait(lambda: rig.arm.can_arm and rig.arm.state == "idle", what="R operates again")
