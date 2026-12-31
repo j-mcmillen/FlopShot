@@ -22,7 +22,8 @@ SAFETY. This page can arm the strobe while a person goes to the unit. The rules:
   (``FocusStep.loose``).
 - After an end, only a new click starts the step again.
 - While the light is not on, the page never tells to go to the unit. With a lost link the word is
-  "possibly on", never "off".
+  "possibly on" while the strobe is armed or not known. It is "off" only if the controller told
+  "not armed" before.
 
 The best value is of this page: the largest value for each camera since the start of the page or
 since "Reset best focus". The core has a best value too, but it can only forget it with a new step,
