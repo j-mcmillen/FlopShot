@@ -1048,6 +1048,23 @@ def test_the_trigger_names_of_the_simulator() -> None:
     assert [*names, "none"] == list(texts.values())
 
 
+def test_the_states_with_a_shot_in_progress() -> None:
+    """``shot_is_active`` (issue #625): the controller refuses ``set impact_offset_mm`` in each
+    state from the trigger to the last record. The host tests of the firmware do not run shot.c,
+    so this test reads its text."""
+    text = FirmwareSource(TEXTS).texts["shot.c"]
+    enum = re.search(r"typedef enum \{([^}]*)\} sq_t;", text)
+    body = re.search(r"bool shot_is_active\(void\)\s*\{(.*?)\n\}", text, re.S)
+    assert enum is not None and body is not None
+    states = set(re.findall(r"SQ_\w+", enum[1]))
+    rule = re.search(r"bool active = \((.*?)\);", body[1])
+    assert rule is not None and "return active;" in body[1]
+    quiet = [re.fullmatch(r"s_state != (SQ_\w+)", part) for part in rule[1].split(" && ")]
+    active = states - {m[1] for m in quiet if m is not None}
+    assert None not in quiet
+    assert active == {f"SQ_{n}" for n in ("TRIGGERED", "WAIT_SHUTTER", "FLASH", "COLLECT", "SEND")}
+
+
 def test_the_state_names_of_a_shot() -> None:
     run = records.ShotRun(
         1, "manual", 1_000_000, None, None, 0, cfg.default_settings(), 14_980, proto=4

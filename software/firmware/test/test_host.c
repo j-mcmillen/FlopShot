@@ -3555,6 +3555,17 @@ static bool curve_near(int mps, float pass_ms, float limit_ms, const char *name)
     return ok;
 }
 
+/* The time scale of each reference speed: (speed / 12 m/s) ^ 1.25 (radar_curve.h, step 6). The synthetic swings use the
+ * table itself, so they do not find a wrong value. x^1.25 = x * sqrt(sqrt(x)). */
+static void test_curve_scale(void)
+{
+    CHECK(sizeof(rct_scale) / sizeof(rct_scale[0]) == RC_N_SPEED);
+    for (int v = 0; v < RC_N_SPEED; v++) {
+        const double x = (RC_SPEED_MIN_MPS + (double)v) / 12.0;
+        CHECK(fabs((double)rct_scale[v] / (x * sqrt(sqrt(x))) - 1.0) < 1e-4);
+    }
+}
+
 static void test_curve_swings(void)
 {
     static const struct { int mps; float pass_ms; } swing[] = { { 5, 140 }, { 6, 120 }, { 8, 101 }, { 10, 79.7f }, { 12, 65 }, { 14, 53.3f }, { 17, 42 } };
@@ -5786,6 +5797,7 @@ int main(int argc, char **argv)
     test_shot_budget_model();
     test_radar_run();
     test_radar_run_direct();
+    test_curve_scale();
     test_curve_swings();
     test_curve_flashes();
     test_curve_lost();
