@@ -18,7 +18,7 @@
  * 0.13.0 adds club_auto: the club speed from the radar gives the times of the flashes (issue #286): radar_speed.c,
  * radar_run.c, club_logic.c, shot.c.
  * 0.14.0 adds club_auto 2: the prediction of the impact from the radar curve, and the window for early microphone edges
- * (issue #546): radar_curve.c, club_logic.c, shot.c, mic.c. Nobody ran it on hardware. The CPU clock is 240 MHz.
+ * (issue #546): radar_curve.c, club_logic.c, shot.c, mic.c. On hardware, only its step time was measured. The CPU clock is 240 MHz.
  * It never starts Wi-Fi or Bluetooth (the radar module is approximately 10 mm from the antenna).
  * Rule R15 of version 0.10.0 ran on a rev N board on 27 December 2026 (README.md, section "Status").
  */

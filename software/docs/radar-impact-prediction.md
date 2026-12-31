@@ -29,9 +29,10 @@ Not in this work: a different position of the radar, the cameras or the illumina
 - Bands: +/-(1.75 + k x 0.75) m/s, from -25.75 to +30.25 m/s (72 bands). The two sides have the same speeds and share their products. 161 Hz is 1 m/s. Positive is approaching (`radar_direction` gives the sign).
 - One slice: log10(power / largest power of the slice), limited to -2.5 to 0, mean removed.
 - Model: a table of the mean slice against (time before the pass, speed / reference speed). The time scale is (12 / speed)^1.25 with the speed in m/s: with 1 / speed, the estimates were too early for slow swings. Each row of the table is 10 numbers (the main directions of all rows). A script makes the table from records.
-- Hypotheses: pass time (25 to 139 ms after the detection, 2 ms steps, with a parabola between them) x reference speed (7 to 19 m/s, 1 m/s steps). Each step multiplies the cost of each hypothesis by 0.9 and adds the squared difference between the slice and the model. The smallest cost gives the estimate.
+- Hypotheses: pass time (25 to 139 ms after the detection, 2 ms steps, with a parabola between them) x reference speed (7 to 19 m/s, 1 m/s steps). The speed of the estimate is 0.92 x the reference speed, thus 6.44 m/s to 17.48 m/s. Each step multiplies the cost of each hypothesis by 0.9 and adds the squared difference between the slice and the model. The smallest cost gives the estimate.
 - The comparison starts with slices of the last 30 ms: the code keeps them all the time. It uses each second one with the weight 2, in the two blocks after the detection, to share the work.
 - The first estimate comes 10 ms after the detection, then one at the end of each block. There is no estimate if the score is less than 0.45 or if the best pass time is the first or the last one.
+- **Limit: a swing that is faster than the table.** The fit then gives the highest speed (17.48 m/s), its pass time is late, and the estimate is still valid. The records go only up to 15.3 m/s, and full swings are not tested. In a model (32 recorded swings played faster), a factor of 1.3 (up to 19.9 m/s) gave a pass error of 2.4 ms RMS and 7.5 ms at most, and a factor of 2.0 gave no estimate for 21 of the 32. Decision of the review of pull request #620: the firmware keeps these estimates, because with a factor of 1.3 the error is smaller than the error with no estimate. Above approximately 17 m/s on the radar, do not use the result without a test.
 - A flash of the strobe disturbs approximately 0.15 ms. Samples from 0.05 ms before the start of a flash to 0.35 ms after it are replaced by a straight line. The detector keeps its own blanking. The start of a flash goes into a log before the transmission starts (`blank_flash_starts()`), so the reader task knows each flash of a block when it calculates the block.
 - The details, the results and the time on the controller: [the test bench](radar-detector-bench.md), section 11.
 
@@ -56,19 +57,25 @@ bool radar_club_curve(int64_t *pass_us, float *speed_mps, uint32_t *seq);
 
 - `club_auto` 0: the settings. 1: the method of 0.13.0, no change. **2: the curve.** The default stays 0. `club_auto` 2 needs detector v1, as 1.
 - New setting `impact_offset_mm`: unsigned, 0 to 400, default 50. Predicted impact = pass time + `impact_offset_mm` / speed.
-- Interface: `void club_curve(club_plan_t *p, const settings_t *s, int64_t pass_us, float mps, int64_t now_us);` It can be called for each new estimate, until the ball flashes start. Each call moves the predicted impact and the plan of the club flashes that are not given. Periods come from `radar_flash_select()`, as now.
+- Interface: `void club_curve(club_plan_t *p, const settings_t *s, int64_t pass_us, float mps, int64_t now_us);` It can be called for each new estimate, until the ball flashes start (`club_ball_start()`); after that it changes nothing. Each call moves the predicted impact and the plan of the club flashes that are not given. Periods come from `radar_flash_select()`, as now.
 - Club flashes: the last one is one period before the predicted impact. With too little time, FEWER club flashes come, as many as fit; the ball flashes always have priority.
 - With no estimate until the end of the wait, the settings of 0.12.0 apply.
+- An early estimate can be wrong. If its predicted start is after `mic_wait_ms`, the shot does not end before the end of `mic_wait_ms`, also with no microphone: a later estimate can still give a start in time.
+- The warning for a short `mic_wait_ms` uses the lowest speed of the fit, 6.44 m/s. The compiler compares this number with the constants of the fit.
 - New setting `mic_early_us`: 0 to 50000, default 7000. With `club_auto` 2 and a prediction, a microphone edge earlier than predicted impact - `mic_early_us` does not start the ball flashes. It is ignored for the start, kept in the record, and THE NEXT edge can still start them. `impact_margin_us` keeps its meaning: the latest start if no accepted edge came.
 - No change of the rules R1 to R15 of the strobe module, of the arm logic, or of the SAFE logic.
 
 ## 4. Records and link
 
-Firmware 0.14.0, protocol 10. New optional fields of a shot (absent if there is no value): `club_pass_us` (last estimate of the pass time, the same time base as `impact_pred_us`), `mic_early_ignored` (number of edges that the window refused). `club_speed_mps` and `impact_pred_us` keep their meaning, with `club_auto` 2 from the curve: `impact_pred_us` is the prediction in use when the ball flashes started. `club_pass_us` can be better: the fit continues after the pass, until 10 ms after it.
+Firmware 0.14.0, protocol 10. New optional fields of a shot (absent if there is no value): `club_pass_us` (the pass time of the estimate that the ball flashes used, the same time base as `impact_pred_us`), `mic_early_ignored` (number of edges that the window refused). `club_speed_mps` and `impact_pred_us` keep their meaning, with `club_auto` 2 from the curve: the three values are of one estimate.
+
+**The estimate is frozen when the ball flashes start** (at the predicted time or by an edge). Later estimates do not go into the record. If the shot has no ball flash, the last estimate stays. If the ball flashes start before the first estimate, there is no `club_pass_us`, and the two other values are `null`.
+
+Reason: the app learns the offset distance from these values, and the distance must agree with the estimate that starts the flashes. The estimates after the pass are later. In a replay of the four sessions, the last pass time was 0.2 ms to 1.9 ms later than the pass time in use at the start (mean of each session). The median distance of the evening session was 9 mm with the last estimate and 39 mm with the estimate in use. A distance from the last estimate thus moves the predicted start too early (review of pull request #620).
 
 ## 5. The app learns the offset distance
 
-- For each good shot with `club_pass_us` and `club_speed_mps`: distance = (reference time - pass time) x speed. Reference: the launch time of the image analysis; without it, the microphone edge if it is not more than 7 ms from the prediction.
+- For each good shot with `club_pass_us` and `club_speed_mps`: distance = (reference time - pass time) x speed. The pass time and the speed are of the estimate that started the ball flashes (section 4). Reference: the launch time of the image analysis; without it, the microphone edge if it is not more than 7 ms from the prediction.
 - Value: from 3 shots or more, it goes step by step from the start value to the median of the last 15 distances of the setup. The start value counts as 5 shots: (5 x start value + shots x median) / (5 + shots). Reason: in one session of 8 shots, the median of a few shots was less accurate than the default of 50 mm.
 - The app sends the value with `set impact_offset_mm` only if it changes by 5 mm or more, and only with `club_auto` 2. The controller takes it only in IDLE with the strobe not armed, as the other settings of the club flashes. The app never sends `stop` or `disarm` for it: the value waits, and goes at the next time that the controller is in IDLE, and before the next arm. The user interface shows that a value waits ("used from the next arm").
 - The learned value belongs to the setup: the unit profile keeps it as a start value. A new session calibration starts the learning again from this start value.
@@ -76,4 +83,4 @@ Firmware 0.14.0, protocol 10. New optional fields of a shot (absent if there is 
 
 ## 6. Clock
 
-`CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y` and `CONFIG_COMPILER_OPTIMIZATION_PERF=y`. Measured on the controller, detector only: 0.62 ms for each 5 ms block before, 0.30 ms after. Target: detector and curve together below 2.5 ms for each block. A bench check with the strobe and the cameras is necessary before the merge.
+`CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y` and `CONFIG_COMPILER_OPTIMIZATION_PERF=y`. Measured on the controller, detector only: 0.62 ms for each 5 ms block before, 0.30 ms after. Target: detector and curve together below 2.5 ms for each block. Measured with no swing: 2.24 ms at most ([the test bench](radar-detector-bench.md), section 11.4). A bench check with the strobe and the cameras is necessary before the merge.

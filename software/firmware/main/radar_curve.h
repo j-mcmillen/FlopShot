@@ -3,7 +3,7 @@
  * Pure code: no hardware access, no allocation, no lock. Design: software/docs/radar-impact-prediction.md, section 2.
  * The replay and the results: software/docs/radar-detector-bench.md, section 11.
  *
- * NOBODY RAN IT ON HARDWARE. All values are FIRST VALUES from 35 swings of one person, with one club, in one room.
+ * ON HARDWARE, ONLY THE STEP TIME WAS MEASURED (no swing). All values are FIRST VALUES from 35 swings of one person, with one club, in one room.
  *
  * The radar speed of the club increases, decreases to zero when the club passes the radar, and changes its sign. The
  * time of the zero is the PASS TIME. This code compares the last 10 ms spectra with the mean curve of recorded swings
@@ -55,7 +55,11 @@
 #define RC_AFTER_PASS_MS      10.0f       /* the comparison ends this time after the estimate of the pass */
 #define RC_END_MS             150.0f      /* and always at this time after the detection */
 #define RC_MIN_SCORE          0.45f       /* below it: no estimate */
-#define RC_SPEED_RATIO        0.92f       /* radar_speed_get() / reference speed: the median of the recorded shots */
+#define RC_SPEED_RATIO_PCT    92          /* radar_speed_get() / reference speed, in %: the median of the recorded shots */
+#define RC_SPEED_RATIO        ((float)RC_SPEED_RATIO_PCT / 100.0f)
+#define RC_SPEED_MIN_MPS      7           /* the lowest reference speed, m/s. radar_curve.c compares it with the table */
+/* The lowest speed of a valid estimate, in cm/s (6.44 m/s). club_logic.h uses it for the limit of mic_wait_ms. */
+#define RC_EST_MIN_CMPS       (RC_SPEED_RATIO_PCT * RC_SPEED_MIN_MPS)
 
 /* The sizes of the table. radar_curve.c compares them with radar_curve_table.h. */
 #define RC_N_POS              39

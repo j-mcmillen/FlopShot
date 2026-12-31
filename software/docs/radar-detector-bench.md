@@ -403,7 +403,7 @@ The numbers of the last two parts come from the review of pull request #508. The
 
 ## 11. The pass time from the radar curve
 
-The design is [the prediction of the impact](radar-impact-prediction.md) (issue #546). The code is `radar_curve.h` and `radar_curve.c`; the comment at the top of `radar_curve.h` gives the method and each value. The firmware uses it with `club_auto` 2 (`radar_predict_block()` in `radar_run.c`). **Nobody ran it on a controller.** All results of this section are calculations on session records.
+The design is [the prediction of the impact](radar-impact-prediction.md) (issue #546). The code is `radar_curve.h` and `radar_curve.c`; the comment at the top of `radar_curve.h` gives the method and each value. The firmware uses it with `club_auto` 2 (`radar_predict_block()` in `radar_run.c`). **On a controller, only the time of the steps was measured (section 11.4), with no swing.** All other results of this section are calculations on session records.
 
 ### 11.1 Tools
 
@@ -450,7 +450,7 @@ The impact against the microphone edge: impact = pass + distance / speed, and th
 - The microphone is not a perfect reference. On 29 December, 4 of the 12 edges came 5.6 ms to 15.0 ms BEFORE the zero, where the other 8 came 0.5 ms to 6.1 ms after it. These 4 edges are probably false. In the session with the moved unit, the edge of shot 8 is probably false. All these shots are in the numbers.
 - **The notice is a prediction, not a guarantee.** If the estimate is too late, less time is left. At 16 ms of notice, the smallest time left up to the zero was 5.6 ms; at 8 ms it was 0.6 ms, and -0.9 ms in the unseen session.
 - **The first estimate** came 10 ms after the detection in 33 of the 35 shots, and after 25 ms and 30 ms in the other two. This is 31 ms to 92 ms before the zero (median 58 ms). From a median of 43 ms before the zero, all later estimates were 5 ms or less from it. But in 5 of the 35 shots this was only true in the last 12 ms before the zero.
-- The estimate after the pass (the last one) is not better in each session: the mean error was +3.2 ms on 30 December evening and +2.8 ms in the unseen session. The app learns the offset distance from it, thus a constant error does not matter, but a difference between the estimate before and after the pass does.
+- The estimate after the pass (the last one) is not better in each session: the mean error was +3.2 ms on 30 December evening and +2.8 ms in the unseen session. Thus the app does not learn the offset distance from the last estimate. The firmware freezes the estimate when the ball flashes start, and the record has this one ([the design](radar-impact-prediction.md), section 4).
 - Noise only: 40 synthetic runs gave no estimate; the score was 0 or less. `RC_MIN_SCORE` is 0.45. The recorded shots had a score of 0.61 to 0.76 at 16 ms of notice.
 
 ### 11.3 Selection of the values
@@ -477,7 +477,20 @@ Exponents of 1.5 and more made the opposite error. The exponent was selected on 
 
 ### 11.4 Time on the controller
 
-Not measured. This estimate comes from the machine code of `radar_curve.c` (xtensa-esp32s3-elf-gcc, `-O2`), with the cycles counted by hand, for a block of 5 ms with two steps, at 240 MHz:
+**Measured** on 30 December 2026: a rev N board, the joined firmware 0.14.0 (before the corrections of the review), 240 MHz, `-O2`. The times are for one block of 5 ms.
+
+| State | Time of a step |
+| --- | --- |
+| Detector only (no `club_auto` 2) | 305 us mean, 528 us longest |
+| Detector and curve, strobe disarmed | 1165 us longest |
+| Detector and curve, armed, after detections that noise started | 2244 us longest |
+
+- The longest step is below the target of 2.5 ms.
+- 0 of 19399 blocks were dropped.
+- 2888 bytes of the stack of the reader task were never used. 194 kB of the internal RAM are free.
+- **Not measured:** a real swing, and a `dump` at the same time.
+
+**Estimate, made before the measurement.** It comes from the machine code of `radar_curve.c` (xtensa-esp32s3-elf-gcc, `-O2`), with the cycles counted by hand, for a block of 5 ms with two steps, at 240 MHz:
 
 | Part | Cycles | Notes |
 | --- | --- | --- |
@@ -487,13 +500,13 @@ Not measured. This estimate comes from the machine code of `radar_curve.c` (xten
 | 754 hypotheses, 2 steps | 118 000 | only during the comparison |
 | 3 slices of the history | 147 000 | only in the first two blocks after the detection |
 
-Thus approximately 0.6 ms for each block with no swing, 1.1 ms during the comparison, 1.2 ms with flashes and 1.7 ms in the first two blocks. With the detector (0.30 ms, measured): 0.9 ms, 1.4 ms, 1.5 ms and 2.0 ms. The limit is 2.5 ms. Interrupts and cache misses are not in it. The command `radar` shows the real time.
+Thus approximately 0.6 ms for each block with no swing, 1.1 ms during the comparison, 1.2 ms with flashes and 1.7 ms in the first two blocks. With the detector (0.30 ms, measured): 0.9 ms, 1.4 ms, 1.5 ms and 2.0 ms. The limit is 2.5 ms. Interrupts and cache misses are not in it: the longest measured step was 0.24 ms longer. The command `radar` shows the real time.
 
 The state is 29 KB and the table 38 KB, both in the internal RAM: from the flash memory, the cache misses of the table would take approximately 1 ms for each step.
 
 ### 11.5 Limits
 
-- One person, one club (6-iron), one room, 35 shots and 9 unseen shots. No shot was faster than 15.3 m/s on the radar. The reference speeds end at 19 m/s.
+- One person, one club (6-iron), one room, 35 shots and 9 unseen shots. No shot was faster than 15.3 m/s on the radar, and full swings are not tested. The reference speeds end at 19 m/s, thus the speed of an estimate ends at 17.48 m/s (0.92 x 19). A faster swing gives a valid estimate with this speed and a pass time that is late ([the design](radar-impact-prediction.md), section 2).
 - A pass earlier than 25 ms or later than 139 ms after the detection is not in the hypotheses: there is no estimate at these limits.
 - The estimates come at the end of a block, thus each 5 ms. The calculation and the start of the shot task add their time.
 - After a block that the reader task did not get, the window needs 12.5 ms of new samples. During this time the estimates use only the slices before.

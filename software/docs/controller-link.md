@@ -1372,7 +1372,7 @@ The `shot` record has two new fields after `ball_start`:
 
 ## 15. Protocol version 10
 
-**Status: implemented in firmware 0.14.0. Nobody has run it on hardware.** Issue #546 is the source. [The design](radar-impact-prediction.md) gives the method. The host tests of the pure functions pass.
+**Status: implemented in firmware 0.14.0. No shot has used it on hardware.** It ran on a rev N board on 30 December 2026 only for a measurement of the step time ([the test bench](radar-detector-bench.md), section 11.4): no swing and no ball. Issue #546 is the source. [The design](radar-impact-prediction.md) gives the method. The host tests of the pure functions pass.
 
 The radar data make a curve while the club moves past the radar. The firmware fits this curve during the shot and calculates the time of the pass. From it, it predicts the impact, again with each new estimate. Version 10 keeps everything of version 9. The changes are:
 
@@ -1393,7 +1393,7 @@ No command is new. The strobe rules do not change.
 - The settings change only in IDLE, with the same refusal and the same wait as the club flash settings (section 13.1). They apply from the next arm.
 - `impact_margin_us` operates with `club_auto` 2 as with 1.
 - With `club_auto` 0 or 1, or with `radar_detector` 0, `impact_offset_mm` and `mic_early_us` have no effect.
-- With `club_auto` 2 and detector v1, the settings of section 14.1 and `impact_offset_mm` give this warning if `mic_wait_ms` is less than 140 ms plus `impact_offset_mm` / 8 ms plus `impact_margin_us`: `Warning: mic_wait_ms is less than 140 ms plus impact_offset_mm / 8 plus impact_margin_us. With club_auto 2, the impact of a slow swing or the predicted start can come later than mic_wait_ms, and the shot then has no ball flash.` With the defaults, the limit is 146.25 ms. The number 8 is the lowest speed of a valid curve (8 m/s). This text replaces the text of section 14.1. If the condition is not true, the condition of section 13.1 applies.
+- With `club_auto` 2 and detector v1, the settings of section 14.1 and `impact_offset_mm` give this warning if `mic_wait_ms` is less than 140 ms plus `impact_offset_mm` / 6.44 ms plus `impact_margin_us`: `Warning: mic_wait_ms is less than 140 ms plus impact_offset_mm / 6.44 plus impact_margin_us. With club_auto 2, the impact of a slow swing or the predicted start can come later than mic_wait_ms, and the shot then has no ball flash.` With the defaults, the limit is 147.8 ms. The number 6.44 is the lowest speed of a valid curve (6.44 m/s: 0.92 x the lowest reference speed of 7 m/s). This text replaces the text of section 14.1. If the condition is not true, the condition of section 13.1 applies.
 
 ### 15.2 The sequence of the shot
 
@@ -1401,15 +1401,15 @@ The rules of section 13.1 apply, with these changes:
 
 1. After the detection, the radar task fits the curve again with each part of the radar data. An estimate has the pass time and the speed. **No club flash and no predicted start come before the first estimate.** The estimate can be known only 8 ms to 16 ms before the impact.
 2. The predicted time of the impact is the pass time plus `impact_offset_mm` x 1000 / speed (m/s) us: 4.2 ms after the pass with 50 mm and 12 m/s.
-3. The table of section 14.2 gives the periods and the count of the ball flashes, with the speed of the estimate. `flash_count` and `club_flash_count` are the largest numbers. An estimate for which the table has no row (faster than 35.3 m/s on the radar) changes nothing.
+3. The table of section 14.2 gives the periods and the count of the ball flashes, with the speed of the estimate. `flash_count` and `club_flash_count` are the largest numbers. The speed of an estimate is always 6.44 m/s to 17.48 m/s (the reference speeds of the fit), so the table always has a row. **A swing that is faster than approximately 17 m/s on the radar** gives an estimate with the highest speed and a pass time that is late: the ball flashes can come some milliseconds too late. The record does not mark it. The recorded swings go only up to 15.3 m/s, and full swings are not tested.
 4. The club flashes come at whole periods before the predicted impact, the last one a period before it. If the time is short, fewer club flashes come. No club flash comes at or after the predicted impact.
 5. **Each new estimate replaces the one before it until the ball flashes start.** The club flashes that remain move with it, and the period and the count can change. The firmware leaves out a time that is less than half a period after the last club flash.
-6. The predicted start of the ball flashes is the predicted impact plus `impact_margin_us`. `ball_predict_us` 0 switches it off, and a start later than `mic_wait_ms` does not come, as in section 14.2, step 8. If a new estimate moves this start into the past, the ball flashes start at once (400 us or more after a club flash, rule R3).
-7. **An early microphone edge** comes more than `mic_early_us` before the predicted impact in use at that time. It does not start the ball flashes. The firmware counts it, and the microphone listens again 2 ms later. The next edge that is not early starts the ball flashes. Without the rule, one sound before the impact would use the only edge of the shot.
+6. The predicted start of the ball flashes is the predicted impact plus `impact_margin_us`. `ball_predict_us` 0 switches it off, and a start later than `mic_wait_ms` does not come, as in section 14.2, step 8. If a new estimate moves this start into the past, the ball flashes start at once (400 us or more after a club flash, rule R3). If the start of an estimate is later than `mic_wait_ms`, the shot does not end before the end of `mic_wait_ms`, also with `mic_enable` 0: a later estimate can still give a start in time.
+7. **An early microphone edge** comes more than `mic_early_us` before the predicted impact in use at that time. It does not start the ball flashes. The firmware counts it, and the microphone listens again 2 ms later. The next edge that is not early starts the ball flashes. Without the rule, one sound before the impact would use the only edge of the shot. The firmware does not examine an ignored edge again: if a later estimate moves the prediction earlier, so that the edge would not be early any more, it still starts nothing. The next edge or the predicted start then starts the ball flashes. This did not occur in the replay of the 40 recorded shots.
 8. **A microphone edge before the first estimate** starts the ball flashes immediately, with `flash_count` and `flash_period_us`, as in version 9.
 9. **No estimate.** The wait ends 100 ms after the detection. The settings then give all the times, but not before the end of the wait: a `ball_predict_us` of less than 100 ms starts the ball flashes at this time, if it is not later than `mic_wait_ms`. If an estimate comes later, it replaces the settings.
 10. `stop` stops the flashes at once, as before.
-11. After the ball flashes, the fit continues until 10 ms after the pass. The last pass time and its speed go into the record. The ball flashes do not wait for this.
+11. **The start of the ball flashes freezes the estimate**, at the predicted time and with a microphone edge. Later estimates have no effect on the shot and on its record.
 
 The strobe module examines its rules for each flash as before (R1 to R7 and R15).
 
@@ -1419,12 +1419,13 @@ The `shot` record has two new optional fields after `impact_pred_us`. An optiona
 
 | Field | Unit | Meaning |
 | --- | --- | --- |
-| `club_pass_us` | us | The time of the pass at the radar from the last estimate, a time of the controller as `radar_us`. Not in the record: `club_auto` 0 or 1, or no estimate. |
-| `mic_early_ignored` | - | The number of the early microphone edges that started nothing. It is in the record, also with the value 0, if `club_pass_us` is in the record and `impact_pred_us` is a number. |
+| `club_pass_us` | us | The time of the pass at the radar, a time of the controller as `radar_us`. It is from the estimate that the ball flashes used or, if the shot had no ball flashes, from the last estimate. Not in the record: `club_auto` 0 or 1, or no estimate before the start of the ball flashes. |
+| `mic_early_ignored` | - | The number of the early microphone edges that started nothing. It is in the record, also with the value 0, if `club_pass_us` is in the record. |
 
-- `club_speed_mps` is the speed of the last estimate, thus of the same estimate as `club_pass_us`.
-- `impact_pred_us` is the prediction that the firmware used for the ball flashes. It can be different from `club_pass_us` plus the offset, because the last estimate can come later. The app calculates the correction of `impact_offset_mm` from `club_pass_us` and the microphone time.
-- `impact_pred_us` is `null` with a number in `club_pass_us` if the first estimate came after the start of the ball flashes.
+- `club_pass_us`, `club_speed_mps` and `impact_pred_us` are of the same estimate: `impact_pred_us` is `club_pass_us` + `impact_offset_mm` x 1000 / speed. The speed in the record has two decimals, so a calculation from the record can be different by some microseconds.
+- The reason for the frozen estimate: the app learns `impact_offset_mm` from `club_pass_us`, `club_speed_mps` and a reference time. The estimates after the pass are later (0.2 ms to 1.9 ms, the mean of each recorded session). A distance from them would be too small, and the next predicted start too early.
+- The reference time of the app is the launch time of the image analysis. Only without it, the app uses the microphone time ([the design](radar-impact-prediction.md), section 5).
+- If the ball flashes started before the first estimate, `club_speed_mps` and `impact_pred_us` are `null`, and `club_pass_us` is not in the record.
 - `mic_us` is the first edge that was not early. If all the edges were early, it is the first early edge: `mic_early_ignored` is then 1 or more, and `ball_start` is not `"mic"`.
 - `flash` has the count and the period that the firmware used.
 - Worst lines with the line end (host test): `shot` 4689 characters, `dump` 4197, `ack` of `get` 2391.
@@ -1436,7 +1437,7 @@ The `shot` record has two new optional fields after `impact_pred_us`. An optiona
 
 ### 15.5 Items that are open
 
-- `club_auto` 2 did not run on hardware. The offset of 50 mm, the 7 ms, the wait of 100 ms and the 2 ms before the microphone listens again are first values.
+- No shot with a swing used `club_auto` 2 on hardware. The offset of 50 mm, the 7 ms, the wait of 100 ms and the 2 ms before the microphone listens again are first values.
 - An early edge in the 2 ms after another early edge is not counted.
 - The app cannot change `impact_offset_mm` while the strobe is armed. A learned value applies from the next arm.
 - The clocks: the CPU has 240 MHz from this version (before: 160 MHz). The RMT (the strobe pulses), the capture timers of the shutter signals, the I2S of the radar and the system timer do not use the CPU clock.

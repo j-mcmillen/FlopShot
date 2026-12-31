@@ -23,6 +23,7 @@
 
 _Static_assert(RCT_N_POS == RC_N_POS && RCT_N_NEG == RC_N_NEG && RCT_N_SPEED == RC_N_SPEED && RCT_RANK == RC_RANK,
                "radar_curve.h must have the sizes of the table");
+_Static_assert((int)RCT_SPEED_MIN == RC_SPEED_MIN_MPS, "RC_EST_MIN_CMPS needs the lowest reference speed of the table");
 _Static_assert(RC_RANK == 10, "distance() has 10 products");
 _Static_assert(RADAR_BLOCK_FRAMES % (2 * RC_DECIM) == 0 && RC_WINDOW == 2 * RC_OUT && RC_TAPS % 2 == 0,
                "the window is two blocks, and a step is half a block");
