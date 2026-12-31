@@ -772,28 +772,43 @@ def test_the_close_waits_for_all_workers_against_one_shared_limit(
 
 @pytest.mark.usefixtures("in_workers")
 def test_an_error_of_latest_frame_is_not_hidden_by_a_result_of_the_worker(
-    parent: QWidget,
+    parent: QWidget, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Review B5 of #384: in a read in which ``latest_frame`` raises, the result of the worker
     is not shown: the error text stays. The result shows at the next read."""
+    go = threading.Event()
+    real_decode = pw.decode_payload
+
+    def held(payload: Any, encoding: str, expected: Any = None) -> Any:
+        go.wait(10.0)
+        return real_decode(payload, encoding, expected)
+
+    monkeypatch.setattr(pw, "decode_payload", held)
     proxy = FakeProxy()
     proxy.frames = {"a": grey_frame("a", 1, scene(320, 200))}
-    window = open_window(parent, proxy)
-    window.update_frames()  # the frame goes to the worker
-    assert window.workers["a"].wait_idle(10.0)
-    real = proxy.latest_frame
+    window = open_window(parent, proxy)  # the frame goes to the worker
+    try:
+        # The worker has no result before ``go`` (issue #634): no read before the error takes it.
+        window.update_frames()
+        assert window.feeds["a"].image is None and window.feeds["a"].error is None
+        go.set()
+        assert window.workers["a"].wait_idle(10.0)  # the result waits for the next read
+        assert window.workers["a"].done_count == 1
+        real = proxy.latest_frame
 
-    def broken(camera: str) -> Frame | None:
-        raise RuntimeError("the app ended")
+        def broken(camera: str) -> Frame | None:
+            raise RuntimeError("the app ended")
 
-    proxy.latest_frame = broken  # type: ignore[method-assign]
-    window.update_frames()
-    assert "the app ended" in (window.feeds["a"].error or "")
-    assert window.feeds["a"].image is None
-    proxy.latest_frame = real  # type: ignore[method-assign]
-    window.update_frames()
-    assert window.feeds["a"].image is not None and window.feeds["a"].error is None
-    window.close()
+        proxy.latest_frame = broken  # type: ignore[method-assign]
+        window.update_frames()
+        assert "the app ended" in (window.feeds["a"].error or "")
+        assert window.feeds["a"].image is None
+        proxy.latest_frame = real  # type: ignore[method-assign]
+        window.update_frames()
+        assert window.feeds["a"].image is not None and window.feeds["a"].error is None
+    finally:
+        go.set()
+        window.close()
 
 
 @pytest.mark.usefixtures("in_workers")
