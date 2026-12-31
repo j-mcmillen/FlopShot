@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import threading
 import time
+import traceback
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -20,6 +21,7 @@ from test_tee_integration import _wait
 from flopshot.core import commands as cmd
 from flopshot.core import tee
 from flopshot.core.jobs import JobDone
+from flopshot.core.safety import SettingsLock
 from flopshot.core.tee_fw import TeePrep
 from flopshot.runner.simulate import SimSetup
 from flopshot.teewatch.types import TeeWatchConfig, TeeZone
@@ -28,6 +30,8 @@ pytestmark = pytest.mark.usefixtures("usual_switch_interval")
 
 READY = "ready 300"
 LAST_SET = "set ball_hold_s 120"
+#: A limit for a job that this test holds: it does not end by itself on a slow computer.
+HOLD_S = 30.0
 
 
 class LateLink:
@@ -90,7 +94,8 @@ class RaceRig:
             self.do(FOCUS, cmd.SetWatchLight("calibration", True), cmd.Ready())
         else:
             self.do(cmd.SetTeeWatch(True, self.config), cmd.Ready())
-        _wait(lambda: len(self.arms) > n and self.sim.armed, what="the arm")
+        # The simulator arms before the core has the answer.
+        _wait(lambda: len(self.arms) > n and self.sim.armed and self.core.arm.owned, what="the arm")
 
     def end(self) -> None:
         """The arm ends, and the app wants the settings without a gate."""
@@ -99,6 +104,13 @@ class RaceRig:
         if self.path == "zone":
             self.do(cmd.SetTeeWatch(False, self.config))
         _wait(lambda: self.core.tee._settings_out, what="the settings job for IDLE")
+
+    def link_jobs_done(self) -> None:
+        """Each link job of now ended, and the core has the result of the one for IDLE."""
+        done = threading.Event()
+        self.core.submit_link_job("test_mark", lambda link: done.set())
+        assert done.wait(HOLD_S)
+        _wait(lambda: not self.core.tee._settings_out, what="the result of the job for IDLE")
 
     def good(self) -> bool:
         """Each arm had the gate, and its last ``set`` was directly before it."""
@@ -117,6 +129,24 @@ def make(tmp_path: Path, setup: SimSetup) -> Iterator[Callable[[str], RaceRig]]:
     yield start
     for rig in rigs:
         rig.app.end()
+
+
+Asked = list[tuple[str, str]]
+
+
+@pytest.fixture
+def asked(monkeypatch: pytest.MonkeyPatch) -> Asked:
+    """The thread and the stack of each request for a settings lock, before the wait for it."""
+    found: Asked = []
+    enter = SettingsLock.__enter__
+
+    def recorded(lock: SettingsLock) -> SettingsLock:
+        stack = "".join(traceback.format_stack(limit=8))
+        found.append((threading.current_thread().name, stack))
+        return enter(lock)
+
+    monkeypatch.setattr(SettingsLock, "__enter__", recorded)
+    return found
 
 
 PATHS = pytest.mark.parametrize("path", ["step", "light", "zone"])
@@ -152,7 +182,7 @@ def test_an_old_settings_job_does_not_go_between(
     rig.arm()
     for _ in range(2):
         go = threading.Event()
-        rig.core.submit_link_job("test_wait", lambda link, go=go: go.wait(3.0))
+        rig.core.submit_link_job("test_wait", lambda link, go=go: go.wait(HOLD_S))
         rig.end()
         if other is not None:
             other(rig)
@@ -160,7 +190,7 @@ def test_an_old_settings_job_does_not_go_between(
         rig.on_line = lambda line, go=go: go.set() if line == LAST_SET else None
         rig.arm()
         rig.on_line = lambda line: None
-        time.sleep(0.1)
+        rig.link_jobs_done()
     assert rig.good(), (rig.arms, rig.lines)
 
 
@@ -168,16 +198,18 @@ def test_an_old_settings_job_does_not_go_between(
 def test_a_new_click_0_6_s_after_the_end_with_a_busy_link(
     make: Callable[[str], RaceRig], path: str
 ) -> None:
-    """The link job runner is busy for 0.9 s, and each ``set`` takes 60 ms."""
+    """The link job runner is busy until 0.3 s after the click, and each ``set`` takes 60 ms."""
     rig = make(path)
     rig.arm()
     rig.late.delay_s, rig.set_time_s = 0.005, 0.06
     for _ in range(2):
-        rig.core.submit_link_job("test_busy", lambda link: time.sleep(0.9))
+        go = threading.Event()
+        rig.core.submit_link_job("test_busy", lambda link, go=go: go.wait(HOLD_S))
         rig.end()
         time.sleep(0.6)
+        threading.Timer(0.3, go.set).start()
         rig.arm()
-        time.sleep(0.4)
+        rig.link_jobs_done()
     assert rig.good(), (rig.arms, rig.lines)
 
 
@@ -196,14 +228,17 @@ def _sync(rig: RaceRig) -> None:
 
 @pytest.mark.parametrize("job", [_change, _apply, _restore, _burst, _idle_job, _sync])
 def test_each_set_needs_the_lock_and_a_stop_does_not(
-    make: Callable[[str], RaceRig], job: Callable[[RaceRig], None]
+    make: Callable[[str], RaceRig], asked: Asked, job: Callable[[RaceRig], None]
 ) -> None:
     rig = make("step")
     _wait(lambda: not rig.core.tee._settings_out, what="the settings of the start")
     n = len(rig.lines)
     with rig.core.settings_lock:
+        k = len(asked)
         job(rig)
         rig.do(cmd.Stop())
+        _wait(lambda: "stop" in rig.lines[n:], what="the stop")
+        _wait(lambda: "core-link-jobs" in [name for name, _ in asked[k:]], what="the job")
         time.sleep(0.4)
         assert rig.lines[n:] == ["stop"]
     _wait(lambda: any(x.startswith("set ") for x in rig.lines[n:]), what="the setting")
@@ -220,7 +255,7 @@ def test_no_arm_after_a_restart_that_the_core_knows(make: Callable[[str], RaceRi
     rig.on_line = restart
     rig.do(FOCUS, CAMERA)
     _wait(lambda: LAST_SET in rig.lines, what="the settings")
-    time.sleep(0.5)
+    _wait(lambda: "restarted" in rig.core.light.text, what="the refusal of the arm")
     assert rig.arms == [] and not rig.sim.armed
     assert not rig.core.light.requested and "restarted" in rig.core.light.text
 
@@ -236,17 +271,29 @@ def test_no_settings_after_the_stop_of_an_arm_that_sent_them(
     rig = make("zone")
     watcher = rig.core.tee
     _wait(lambda: not watcher._settings_out, what="the settings of the start")
+    at_set, go = threading.Event(), threading.Event()
     if result == "before the arm":
-        rig.set_time_s = 0.05
+        request = rig.core._link.request
+
+        def held(command: str, *args: Any) -> Any:
+            if command.startswith("set "):
+                at_set.set()
+                assert go.wait(HOLD_S)
+            return request(command, *args)
+
+        rig.core._link.request = held  # only the job for IDLE: the arm job has its own link
         rig.do(cmd.SetTeeWatch(True, rig.config))
-        _wait(lambda: any(x.startswith("set ") for x in rig.lines), what="the job for IDLE")
-        assert watcher._settings_out
+        assert at_set.wait(HOLD_S)
     else:
         rig.do(cmd.SetTeeWatch(True, rig.config))
         _wait(lambda: LAST_SET in rig.lines, what="the job for IDLE")
         _wait(lambda: not watcher._settings_out, what="its result")
     n = len(rig.arms)
     rig.do(cmd.Ready())
+    if result == "before the arm":
+        _wait(lambda: rig.core.arm.arm_jobs_out, what="the arm job")
+        assert watcher._settings_out and len(rig.arms) == n
+        go.set()  # the job sends one line, then it sees the arm job
     _wait(lambda: len(rig.arms) > n and rig.core.arm.owned, what="the arm")
     if result == "after the arm":
         late = TeePrep(watcher.want(), False, "Cancelled.", cancelled=True)

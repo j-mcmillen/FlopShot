@@ -6,18 +6,20 @@ from __future__ import annotations
 
 import threading
 import time
-import traceback
 from collections.abc import Callable
 from typing import Any
 
 import pytest
 from integration_rig import usual_switch_interval  # noqa: F401
 from test_calibration_arms_race import (
+    HOLD_S,
     LAST_SET,
+    Asked,
     RaceRig,
     _idle_job,
     _restore,
     _sync,
+    asked,  # noqa: F401
     make,  # noqa: F401
 )
 from test_calibration_arms_sim import setup  # noqa: F401
@@ -26,7 +28,7 @@ from test_tee_integration import _wait
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core.offset_learning import TAG_OFFSET
-from flopshot.core.safety import SafeLink, SettingsLock
+from flopshot.core.safety import SafeLink
 from flopshot.runner.simulate import SimSetup
 
 pytestmark = pytest.mark.usefixtures("usual_switch_interval")
@@ -79,29 +81,11 @@ class Wire:
         return lines[len(lines) - lines[::-1].index("stop") :]
 
 
-Asked = list[tuple[str, str]]
-
-
-@pytest.fixture
-def asked(monkeypatch: pytest.MonkeyPatch) -> Asked:
-    """The thread and the stack of each request for a settings lock, before the wait for it."""
-    found: Asked = []
-    enter = SettingsLock.__enter__
-
-    def recorded(lock: SettingsLock) -> SettingsLock:
-        stack = "".join(traceback.format_stack(limit=8))
-        found.append((threading.current_thread().name, stack))
-        return enter(lock)
-
-    monkeypatch.setattr(SettingsLock, "__enter__", recorded)
-    return found
-
-
 def _burst(rig: RaceRig) -> None:
     """The pictures of the board started: the controller has the calibration flashes for them."""
     board = rig.core.board
-    # The simulator arms before the core has the answer: until then the core refuses the start.
-    _wait(lambda: rig.core.arm.owned, what="the answer to the arm command")
+    # The simulator arms before the core knows it: until then the core refuses the start.
+    _wait(lambda: rig.core.arm.owned and not board._blocked(), what="the arm in the core")
     rig.do(cmd.StartBoardCapture(pose_s=8.0, start_delay_s=5.0, uncertainty=False))
     _wait(lambda: board._burst_on and not board._settings_busy, what="the settings of the burst")
 
@@ -122,8 +106,8 @@ def test_a_set_without_an_answer_does_not_delay_the_repeat_of_the_stop(
         _burst(rig)
     wire.lose = ["set ball_hold_s 119", "stop"]
     rig.do(cmd.ChangeSetting("ball_hold_s", 119))
-    _wait(lambda: rig.core.settings_lock.locked(), what="the set without an answer")
-    assert rig.sim.armed
+    _wait(lambda: "set ball_hold_s 119" in [x for _, x, _ in wire.rows], what="the set")
+    assert rig.core.settings_lock.locked() and rig.sim.armed
     t = time.monotonic()
     rig.app.end()
     sent = wire.since(t)
@@ -136,13 +120,14 @@ def test_a_set_without_an_answer_does_not_delay_the_repeat_of_the_stop(
 
 def test_a_job_that_waits_for_the_lock_does_not_delay_the_repeat_of_the_stop(
     make: Make,  # noqa: F811
-    asked: Asked,
+    asked: Asked,  # noqa: F811
 ) -> None:
     """The job for the settings of the burst is on its way and waits for the settings lock. The core
     needs the lock of these jobs (``BoardCaptureManager._settings_lock``) at the session end."""
     rig = make("step")
     wire = Wire(rig)
     rig.arm()
+    _wait(lambda: not rig.core.board._blocked(), what="the arm in the core")
     ending = threading.Thread(target=rig.app.end)
     with rig.core.settings_lock:  # as an arm job that waits for an answer
         n = len(asked)
@@ -153,10 +138,10 @@ def test_a_job_that_waits_for_the_lock_does_not_delay_the_repeat_of_the_stop(
         wire.lose = ["stop"]
         t = time.monotonic()
         ending.start()
-        time.sleep(REPEAT_S)
-        stops = wire.stops(t)
+        # The test has the lock: if the core needs it, the repeat never comes.
+        _wait(lambda: len(wire.stops(t)) >= 2, timeout=HOLD_S, what="the repeat of the stop")
+        assert wire.stops(t)[1] < REPEAT_S
     ending.join(30.0)
-    assert len(stops) >= 2, stops
     assert not rig.sim.armed and wire.since(t)[-1][1] == "stop"
     assert rig.sim.settings["cal_flash_count"] == 8
 
@@ -174,7 +159,7 @@ def test_the_link_without_the_lock_only_after_the_arm_manager_ended(
 
     def late(*args: Any, **kwargs: Any) -> Any:
         at_send.set()
-        assert go.wait(10.0)
+        assert go.wait(HOLD_S)
         return request(*args, **kwargs)
 
     core.arm._arm_link.request = late  # the job sent its settings; its ``ready`` waits here
@@ -226,7 +211,7 @@ JOBS: dict[str, Callable[[RaceRig], None]] = {
 @pytest.mark.parametrize("job", list(JOBS))
 def test_a_job_that_waited_sends_nothing_after_the_last_stop(
     make: Make,  # noqa: F811
-    asked: Asked,
+    asked: Asked,  # noqa: F811
     job: str,
 ) -> None:
     """Each job that can wait for the settings lock. It gets the lock after the last ``stop`` of
@@ -236,7 +221,7 @@ def test_a_job_that_waited_sends_nothing_after_the_last_stop(
     _wait(lambda: not core.tee._settings_out, what="the settings of the start")
     if job == "burst":
         rig.arm()
-        _wait(lambda: core.arm.owned, what="the answer to the arm command")
+        _wait(lambda: not core.board._blocked(), what="the arm in the core")
     wire = Wire(rig)
     before = dict(rig.sim.settings)
     kept = dict(core.session_settings)
@@ -259,7 +244,7 @@ def test_a_job_that_waited_sends_nothing_after_the_last_stop(
 @pytest.mark.parametrize("place", ["behind an arm", "its own set"])
 def test_no_line_of_a_change_after_the_last_stop(
     make: Make,  # noqa: F811
-    asked: Asked,
+    asked: Asked,  # noqa: F811
     place: str,
 ) -> None:
     """A ``set`` has no answer, and the session ends. The job that waited sends nothing then, and
@@ -385,7 +370,7 @@ WAYS: dict[str, Callable[[Any], None]] = {
 def test_no_stop_takes_the_settings_lock(
     make: Make,  # noqa: F811
     setup: SimSetup,  # noqa: F811
-    asked: Asked,
+    asked: Asked,  # noqa: F811
     way: str,
 ) -> None:
     """The test has the lock from before the wish for the ``stop`` until the line. No thread that
