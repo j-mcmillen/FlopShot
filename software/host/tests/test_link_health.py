@@ -73,7 +73,7 @@ def _client_hello(**sim_args: Any) -> Hello:
 
 def test_the_client_gets_the_health_from_the_simulated_controller() -> None:
     h = _client_hello(reset_reason="brownout", health_failed=("mic", "radar"))
-    assert (h.fw, h.proto, h.reset, h.failed) == ("0.15.0-sim", 11, "brownout", ("mic", "radar"))
+    assert (h.fw, h.proto, h.reset, h.failed) == ("0.15.1-sim", 11, "brownout", ("mic", "radar"))
     assert list(h.raw)[-3:] == ["reset", "failed", "sim"]
     h = _client_hello()
     assert (h.reset, h.failed) == ("power_on", ())

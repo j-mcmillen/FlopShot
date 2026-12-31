@@ -55,6 +55,7 @@ Each portion has its own folder, its own README file and its own documents.
 | Full system | [docs/what-works-today.md](docs/what-works-today.md) | The functions that work at this time, with the evidence |
 | Full system | [docs/troubleshooting.md](docs/troubleshooting.md) | Symptom, cause, action |
 | Full system | [docs/bench-test-checklist.md](docs/bench-test-checklist.md) | The measurements that wait for a session at the bench, in groups, each with its issue |
+| Full system | [docs/unit-v2-test-plan.md](docs/unit-v2-test-plan.md) | Test plan of the unit with enclosure version 2 (design, not built, issue #621) |
 | Full system | [docs/system-overview.md](docs/system-overview.md) | Purpose, portions, parts, sequence of operation, interfaces |
 | Full system | [docs/critical-path.md](docs/critical-path.md) | Sequence of the work from the present condition to a shot in the simulator software |
 | Full system | [docs/safety.md](docs/safety.md) | Hazards |

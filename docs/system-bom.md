@@ -82,8 +82,8 @@ You need a 3D printer. The camera bar is 300 mm long. It fits a print bed of 256
 
 | Item | Quantity | Specification | Source | Status |
 | --- | --- | --- | --- | --- |
-| Camera bar, revision 3 | 1 | `enclosure-v1-camera-bar-r3.stl`. PETG or PLA, matte black is better. It holds the two cameras and the board. Use it only with tower revision 2. | [Enclosure README, "Parts"](../hardware/enclosure/README.md#parts) and ["Print"](../hardware/enclosure/README.md#print) | **not measured**. Designed and examined by the script. No person printed it. The owner printed and used camera bar revision 2. |
-| Tower, revision 2 | 1 | `enclosure-v1-tower-r2.stl`. PETG or PLA, matte black is better. | The same sections | **not measured**. No person printed it. The unit of the owner has tower revision 1. |
+| Camera bar, revision 3 | 1 | `enclosure-v1-camera-bar-r3.stl`. PETG or PLA, matte black is better. It holds the two cameras and the board. Use it only with tower revision 2. | [Enclosure README, "Parts"](../hardware/enclosure/README.md#parts) and ["Print"](../hardware/enclosure/README.md#print) | Printed and in use by the owner. The dimensions of the printed part: **not measured**. |
+| Tower, revision 2 | 1 | `enclosure-v1-tower-r2.stl`. PETG or PLA, matte black is better. | The same sections | Printed and in use by the owner. The dimensions of the printed part: **not measured**. |
 | Test coupon for the inserts | 1 | `insert-test-coupon.stl`. Print it before the camera bar. | [Enclosure README, "Hardware"](../hardware/enclosure/README.md#hardware) | **not measured** |
 | Filter cap | 2 | `filter-cap-bore-14.2.stl`. Print one and examine it before you print the second cap. If it is loose, use `filter-cap-bore-14.1.stl`. If it does not go on the lens, use `filter-cap-bore-14.3.stl`. Matte black PETG or PLA. | [Filter cap README, "Files"](../hardware/filter-cap/README.md#files) and ["Print"](../hardware/filter-cap/README.md#print) | **not measured**. The README tells that no person printed it. |
 | Retainer ring for the filter | 0 to 2 | `filter-retainer-ring.stl`. Necessary only if the opening of the lens rim is 12.4 mm or larger. | [Filter cap README, "Assemble"](../hardware/filter-cap/README.md#assemble) | **not measured** |
@@ -96,7 +96,7 @@ You need a 3D printer. The camera bar is 300 mm long. It fits a print bed of 256
 | Rubber feet | Optional. The repository does not give the quantity. | They go below the base of the tower. The repository does not give the dimensions. | [Enclosure README, "Use"](../hardware/enclosure/README.md#use) | **not measured** |
 
 - The enclosure has no front cover. It does not keep the eyes 100 mm from the emitters. The repository has no part for this ([enclosure README, "Status"](../hardware/enclosure/README.md#status)).
-- The folder also has the files of camera bar revision 2 and tower revision 1. They are the unit of the owner. Do not mix them with the new parts: the screw positions and the board supports are different.
+- The folder also has the files of camera bar revision 2 and tower revision 1. They were the first unit of the owner. Do not mix them with the new parts: the screw positions and the board supports are different.
 - The repository gives no quantity of filament for these parts.
 - The owner used the filters for a camera calibration, but the filter cap README tells that no person printed the cap. No document tells how the owner attached the filters.
 

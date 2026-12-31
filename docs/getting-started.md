@@ -252,7 +252,7 @@ Make sure that the bank voltage is less than 1 V. Remove the wire that you solde
 - Keep the shunt on J10 pins 1-2 (SAFE).
 
 **Result:** nothing moves when you touch the unit, and the USB plugs go into their sockets without force.\
-**Status:** the owner installed the two cameras in camera bar revision 2 ([enclosure, status](../hardware/enclosure/README.md#status)). Camera bar revision 3, the tower revision 2 and the board in the enclosure: **not measured**.
+**Status:** the owner uses camera bar revision 3 and tower revision 2 with the board and the two cameras ([enclosure, status](../hardware/enclosure/README.md#status)). The dimensions of the printed parts: **not measured**.
 
 ## 7. Install the capture app
 
