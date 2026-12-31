@@ -114,7 +114,7 @@ IMPACT = (7.0, 676.0, 4.0, 60.0, 30.0, 180.0)
 CLUB_RATIO = 1.7
 #: radar_speed.c ``radar_flash_table``: below_mps, ball_count, ball_period_us, club_period_us.
 #: Firmware 0.15.1 (issue #643) has these rows. The simulator uses them for each protocol version;
-#: firmware 0.13.0 to 0.15.0 had 3 rows with longer periods.
+#: firmware 0.13.0 to 0.15.0 had 3 rows with other limits and periods.
 FLASH_TABLE = (
     (8.0, 8, 8500, 5000),
     (10.0, 7, 4400, 5000),

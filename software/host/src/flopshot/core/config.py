@@ -23,8 +23,11 @@ TRIGGER_WINDOW_MS: tuple[float, float] = (-20.0, 1000.0)
 #: arrives (the ring keeps them 4 s, or 2.18 s for 1 MB frames at 120 fps).
 #: The end was 150 ms until issue #625. Then the 8 ball flashes of a slow chip took 59.5 ms, and
 #: the last one came up to 199.7 ms after the detection (a calculation with 49 recorded swings).
-#: From firmware 0.15.1 (issue #643) no speed of the radar curve gives this row (the longest row in
-#: use is 26.4 ms), but an older firmware still does.
+#: From firmware 0.15.1 (issue #643) only a club speed below 8 m/s at the impact has this pattern.
+#: The window does not always contain it: with the latest possible prediction, the last flash comes
+#: 234 to 238 ms after the detection, and 5 or 6 of the 8 flashes are in the window. No recorded
+#: swing does this (the latest last flash of 53 shots: 165 ms, a calculation). The other rows of
+#: the table take 26.4 ms or less and are always in the window with the default settings.
 STREAM_BEFORE_MS = 50.0
 STREAM_AFTER_MS = 220.0
 #: Stream mode: the longest time from the opening of the shutter to the frame on the computer.
