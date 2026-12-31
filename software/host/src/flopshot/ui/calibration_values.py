@@ -234,16 +234,21 @@ class ValuesCard(Card):
 
     # ------------------------------------------------------------------ the click
 
+    def take_board(self) -> BoardSpec | None:
+        """The board with its sizes for a click, or None: it is not valid."""
+        self.commit()
+        self.kept.look()
+        return self.kept.board
+
     def take(self) -> CaptureValues | None:
         """The values for a click, also of a field that still has the focus. None: the board or the
         optics are not valid, and the list of the page tells it."""
-        self.commit()
-        self.kept.look()
-        if self.kept.board is None or self.optics_problem():
+        board = self.take_board()
+        if board is None or self.optics_problem():
             return None
         state, note = self.optics()
         return CaptureValues(
-            self.kept.board,
+            board,
             state,
             note,
             float(self.pose_spin.value()),

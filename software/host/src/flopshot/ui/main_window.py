@@ -883,13 +883,18 @@ class MainWindow(QMainWindow):
         }
         return state, connected
 
-    def end_page_light(self) -> None:
+    def end_page_light(self, fault: bool = False) -> None:
         """The user does not look at the step page any more: its light, its cameras, its focus step
         and its pictures of the board end. Each of them sends its end one time, and nothing without
-        a start. The last two send their end again if the core did not confirm the first one."""
+        a start. The last two send their end again if the core did not confirm the first one.
+        ``fault``: the window of a fault opened by itself. The strobe stops, and the pictures of the
+        board stay, thus the user can continue."""
         self.setup_light.release()
         self.focus_step.release()
-        self.board_step.release()
+        if fault:
+            self.board_step.fault()
+        else:
+            self.board_step.release()
 
     def light_page(self) -> LightPage | None:
         """The step page that has the cameras for its pictures."""
@@ -965,7 +970,9 @@ class MainWindow(QMainWindow):
         if kind in (QEvent.Type.Show, QEvent.Type.WindowActivate) and self._is_other_window(obj):
             # The user looks at that window now, not at the pictures: it opens, or it was open and
             # comes to the front. A window that does not show is not in front.
-            if kind == QEvent.Type.Show or (isinstance(obj, QWidget) and obj.isVisible()):
+            if isinstance(obj, FaultWindow):  # it opens without a click of the user
+                self.end_page_light(fault=True)
+            elif kind == QEvent.Type.Show or (isinstance(obj, QWidget) and obj.isVisible()):
                 self.end_page_light()
             return False
         if kind == QEvent.Type.MouseButtonRelease and isinstance(obj, QWidget):
@@ -1075,6 +1082,10 @@ class MainWindow(QMainWindow):
         and the Stop button must always operate, also after an error elsewhere. The main
         window shows no text when Stop is sent: the arm state shows it."""
         result = send_stop(self.proxy)
+        try:
+            self.board_step.user_stop()  # after it: a start that waits does not go on
+        except Exception:
+            log.exception("Stop: the camera calibration step")
         if result.level == "error":
             self.messages.add("error", "app", result.text)
         elif not result.sent:

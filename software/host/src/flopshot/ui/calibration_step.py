@@ -15,13 +15,22 @@ SAFETY. This page can arm the strobe while a person goes to the unit. The rules:
   accepts an arm only for a step that is active, and it accepts ``StartBoardCapture`` only when the
   strobe is armed. Thus the start of the pictures follows the click later: one time, when the core
   tells that the light of this click is on (design 7.3). It arms nothing. Each way out, each
-  refusal and the end of the light before it cancel it.
+  refusal, the end of the light before it and the Stop of the user (``user_stop``) cancel it.
 - **The step ends one time** (``BoardStep.release``): with the button, when the page hides, when
   another window of the app opens, when the app window is made small, at the end of the session and
   of the app; also after a refusal, after the end of the light before the pictures, and when a
   camera is lost. The pictures end with ``EndBoardCapture(False)``, the light before them with
   ``SetFocusStep(False)``. This is also true for pictures that the page did not start.
-- **An end counts only when the core confirms it**: the phase "off" and ``FocusEvent.active`` False.
+- **A start after a pause that does not reach the pictures** (a lost camera, a refusal, the end of
+  the light) also ends the arm: in a pause, the core keeps the light of the step also after
+  ``SetFocusStep(False)``. The page sends ``Stop`` one time, the command of the Stop button, which
+  keeps the pictures of the pause (``release`` with ``keep``). A way out sends
+  ``EndBoardCapture(False)``: this ends the pause and the arm. ``Stop`` is a temporary rule of the
+  page, until the core does it (issue #642). It never arms.
+- **A fault** opens its window without a click of the user. The strobe stops, and the pictures stay
+  (``fault``).
+- **An end counts only when the core confirms it**: the phase "off", ``FocusEvent.active`` False,
+  and after a ``Stop`` the arm state that the controller confirmed.
   Without the answer the state is "late": the word is "possibly on", no start is possible, and the
   button and each way out send the end again.
 - Stop (Esc) makes a pause: the pictures stay, and only a new click on the button continues.
@@ -60,7 +69,9 @@ from flopshot.ui.focus_step import (
     LOST_TEXT,
     NO_R_TEXT,
     NO_SESSION_TEXT,
+    R_TEXT,
     RED,
+    STILL_ARMED_NO_R_TEXT,
     TEE_BEFORE_TEXT,
     WAIT_NOTE,
     WAIT_TRIGGER,
@@ -74,7 +85,9 @@ from flopshot.ui.page_names import page_names
 from flopshot.ui.setting_editors import set_css, text_label
 from flopshot.ui.setup_light import POSSIBLY_ON_WORD
 from flopshot.ui.setup_steps import StepKey
+from flopshot.ui.status import is_unconfirmed
 from flopshot.ui.step_page import TEXT_PX, Card, StepPage, push_button, set_px
+from flopshot.ui.stop_path import send_stop
 from flopshot.ui.top_bar import scaled
 
 log = logging.getLogger(__name__)
@@ -140,10 +153,35 @@ NO_WAY_TEXT = (
     "The step is ended, and R operates as before. Go on with the next step of the setup, or end "
     "the session, correct the reason and start a new one."
 )
+USER_STOP_TEXT = "You pushed Stop before the first picture: the app takes no pictures."
+CAMERA_TEXT = "Camera {name} is not connected: the camera calibration step ended."
+CAMERA_KEPT_TEXT = (
+    "Camera {name} is not connected: the pictures did not go on, and the app stopped the strobe."
+)
+FAULT_TEXT = "A fault of the controller stopped the pictures."
+#: The core answers with the event of before (issue #642).
+EXAMINES_TEXT = (
+    "The pictures did not start: the app still examined the last pose. Wait some seconds. "
+    f"{CORE_AGAIN}"
+)
+#: After a refusal, while the controller did not confirm that the strobe is off.
+DOUBT_TEXT = (
+    "The strobe is possibly armed: the app waits for the answer of the controller. Keep away from "
+    "the emitters."
+)
+ARMED_NOW_TEXT = "The strobe is armed now."
+REFUSED_WORD, REFUSED_ARMED_WORD = "refused", "refused, but armed"
+#: In a pause, the core holds the ball gate closed: an arm of the user starts no shot.
+PAUSE_R_TEXT = (
+    "R arms the strobe, but the app keeps the ball gate closed until you end this step: no shot."
+)
+PAUSE_GATE_TEXT = "The app keeps the ball gate closed until you end this step."
 LEFT_TEXT = "The camera calibration step ended: its page does not show any more."
 
 #: These phases need the strobe, or wait for a new click.
 BUSY_PHASES = CYCLE | {"paused", "calculating"}
+#: The core keeps pictures, and it can go on with them.
+KEPT_PHASES = frozenset({"paused", "failed"})
 PX = (16, 26)
 LEFT_PART, RIGHT_PART = 34, 66
 WIDE_PX = 900
@@ -189,6 +227,36 @@ def _refusal(text: str, button: str) -> str:
     """The reason of the core, with the way out of this page."""
     text = page_names(text).replace(CORE_NO_WAY, NO_WAY_TEXT)
     return text.replace(CORE_AGAIN, f'Then push "{button}".')
+
+
+def _after(text: str) -> str:
+    """The text of an end. The doubt of the event is over: else the word is "possibly on"."""
+    return page_names(text.replace(STOP_DOUBT, "").strip())
+
+
+def _r_text(i: BoardInputs) -> str:
+    """What R does now. The core holds the ball gate closed in a pause, and in an arm from before
+    the result: then R does not arm for a shot."""
+    if not i.connected:
+        return ""
+    paused = i.phase == "paused"
+    if i.armed and i.phase != "off":
+        parts = (STILL_ARMED_NO_R_TEXT, "" if i.can_arm else NO_R_TEXT, PAUSE_GATE_TEXT)
+        return " ".join(text for text in parts[: 3 if paused else 2] if text)
+    if i.phase in KEPT_PHASES:
+        return NO_R_TEXT if not i.can_arm else PAUSE_R_TEXT if paused else R_TEXT
+    return r_text(i)
+
+
+def _refused_view(i: BoardInputs, start: str) -> tuple[str, str]:
+    """The word and the text of a refusal, with the state of the strobe."""
+    text = _refusal(i.refused, start)
+    if i.unconfirmed:
+        return POSSIBLY_ON_WORD, f"{text} {DOUBT_TEXT}"
+    if i.armed:
+        before = TEE_BEFORE_TEXT if i.tee_arm else BEFORE_TEXT
+        return REFUSED_ARMED_WORD, f"{text} {ARMED_NOW_TEXT} {before}"
+    return REFUSED_WORD, text
 
 
 def board_view(i: BoardInputs) -> BoardView:
@@ -245,22 +313,21 @@ def board_view(i: BoardInputs) -> BoardView:
     if i.phase == "calculating":
         return BoardView(word, GREY, CALCULATING_TEXT, lists)
     if i.refused:
-        text = _refusal(i.refused, start)
+        word, text = _refused_view(i, start)
+        colour = style.WARNING if i.unconfirmed else RED
+        enabled = enabled and not i.unconfirmed  # no new start before the state is confirmed
         return BoardView(
-            "refused", RED, text, lists, start, enabled, end, calculate=calculate, problem=True
+            word, colour, text, lists, start, enabled, end, calculate=calculate, problem=True
         )
     if i.state == "ending":
         return BoardView("wait", GREY, ENDS_TEXT, lists, start)
-    if i.phase in ("paused", "failed"):
-        after = NO_R_TEXT if i.connected and not i.can_arm else r_text(i)
-        text = f"{KEPT_TEXT} {after}".strip()
+    if i.phase in KEPT_PHASES:
+        text = f"{_after(i.ended)} {KEPT_TEXT} {_r_text(i)}".strip()
         return BoardView(word, GREY, text, lists, start, enabled, end, calculate=calculate)
     if i.ended or i.phase == "done":
-        # The doubt of the event is over here: else the word above is "possibly on".
-        text = page_names(i.ended.replace(STOP_DOUBT, "").strip())
-        text = f"{text} {r_text(i)}".strip()
+        text = f"{_after(i.ended)} {_r_text(i)}".strip()
         return BoardView(word, GREY, text, lists, start, enabled, end)
-    now = "The strobe is armed now. " if i.armed else ""
+    now = f"{ARMED_NOW_TEXT} " if i.armed else ""
     text = (
         f"{now}{TEE_BEFORE_TEXT if i.tee_arm else BEFORE_TEXT}"
         if ready
@@ -298,6 +365,11 @@ class BoardStep(QObject):
         self._lit = False  # the core accepted the light: its state was not "off"
         self._board_waits = False  # the end of the pictures is sent, without an answer
         self._released = False  # the end is sent during the calculation: it goes on
+        self._keeps = False  # the end on its way keeps pictures of the core: a way out ends them
+        self._arm: Any | None = None  # the last ``ArmState``
+        #: A Stop has no confirmed answer: "" (none is on its way), "sent", or "seen" (the arm state
+        #: showed that the core has it).
+        self._stop_answer = ""
         self.calculate_sent = False
         self._timer = QTimer(self)  # it sends nothing: it only makes the state "late"
         self._timer.setSingleShot(True)
@@ -305,6 +377,7 @@ class BoardStep(QObject):
         self._timer.timeout.connect(self._no_answer)
         events = proxy.events
         events.focus_step.connect(self._on_focus)
+        events.arm_state.connect(self._on_arm)
         events.watch_light.connect(self._on_light)
         events.board_capture.connect(self._on_board)
         events.camera_status.connect(self._on_camera)
@@ -316,15 +389,22 @@ class BoardStep(QObject):
     @property
     def held(self) -> bool:
         """There is something to end."""
+        if self.state == "ending":
+            return self._keeps
         if self.state != "idle":
-            return self.state != "ending"
+            return True
         return self.phase != "off" and not (self.phase == "calculating" and self._released)
+
+    @property
+    def waits_for_stop(self) -> bool:
+        """A Stop is sent, and the controller did not confirm that the strobe is off."""
+        return bool(self._stop_answer)
 
     @property
     def can_continue(self) -> bool:
         """The core has pictures of a pause or of a refused result."""
         event = self.last
-        return self.phase in ("paused", "failed") and bool(getattr(event, "can_continue", False))
+        return self.phase in KEPT_PHASES and bool(getattr(event, "can_continue", False))
 
     # ------------------------------------------------------------------ the buttons
 
@@ -381,46 +461,89 @@ class BoardStep(QObject):
         if self.focus.loose:
             self.focus.end()
         if self.held:
-            self.proxy.command(cmd.UserActivity())
+            if not self.waits_for_stop:  # never an activity before a Stop (``stop_path``)
+                self.proxy.command(cmd.UserActivity())
             self.release()
+
+    def user_stop(self) -> None:
+        """The main window sent the Stop of the user. A start that waits for its light, or whose
+        first picture did not come, does not go on. It sends no second Stop."""
+        if self.state in ("arming", "starting"):
+            self.release(USER_STOP_TEXT, keep=True, stopped=True)
+
+    def fault(self) -> None:
+        """The window of a fault opened by itself. The strobe stops, and the pictures stay."""
+        waits = self.state in ("arming", "starting")
+        if waits or (self.state == "idle" and self.phase in CYCLE):
+            self.release(FAULT_TEXT, keep=self.state != "starting" or self.phase in KEPT_PHASES)
 
     # ------------------------------------------------------------------ the end
 
-    def release(self, why: str = ENDED_TEXT, *, refused: str = "", keep: bool = False) -> None:
+    def release(
+        self,
+        why: str = ENDED_TEXT,
+        *,
+        refused: str = "",
+        keep: bool = False,
+        stopped: bool = False,
+    ) -> None:
         """End the step of the core, one time; again only after an end without an answer. Never
-        raises: a page that hides must hide. ``keep``: only the light before the pictures ends, and
-        the pictures of a pause or of a refused result stay."""
+        raises: a page that hides must hide. ``keep``: the pictures of a pause or of a refused
+        result stay; the arm of the step ends with a Stop. ``stopped``: the user sent it."""
         if not self.held:
             return
-        late, calculates = self.state == "late", self.phase == "calculating"
-        board = self._board_waits if late else self.state == "starting" or self.phase != "off"
-        if keep:
-            board = False
-        if calculates and self.state == "idle":
+        before, calculates = self.state, self.phase == "calculating"
+        # The core tells their end: it has them, or the start of the pictures is on its way.
+        pictures = before == "starting" or self.phase != "off" or self._keeps
+        board = pictures and not keep
+        if calculates and before == "idle":
             self._released = True  # it goes to its end: there is nothing to confirm
         else:
-            self._board_waits = board
+            self._board_waits = board or (before == "late" and self._board_waits)
+            board = self._board_waits
+            self._keeps = keep and pictures
             self.state = "ending"
             self._timer.start()
         self.refused, self.ended = refused, "" if refused else why
+        stop = keep and self.phase in KEPT_PHASES | CYCLE
+        if before == "late":
+            stop = self.waits_for_stop
         try:
+            if stopped or stop:
+                self._wait_for_stop()
             sent = True
-            if self.has_focus:
-                sent = self.proxy.command(cmd.SetFocusStep(False)) is not False
+            if stop and not stopped:  # SAFETY: first. The core keeps the light in a pause (#642).
+                sent = send_stop(self.proxy).sent
+            if self.has_focus and before != "ending":
+                sent = self.proxy.command(cmd.SetFocusStep(False)) is not False and sent
             if board:
                 sent = self.proxy.command(cmd.EndBoardCapture(False)) is not False and sent
             if not sent and self.proxy.state == "none":  # no core: no step
                 self.has_focus = self._board_waits = False
+                self._stop_answer = ""
             self._confirm()
         except Exception:
             log.exception("the end of the camera calibration step")
         self.changed.emit()
 
+    def _wait_for_stop(self) -> None:
+        """The answer of the controller to a Stop. Only an arm state after it counts: the core
+        tells first that the stop is on its way."""
+        arm = self._arm
+        off = arm is not None and arm.state == "fault" and self._is_off(arm)
+        seen = arm is not None and (arm.state == "stopped" or is_unconfirmed(arm))
+        self._stop_answer = "" if off else "seen" if seen else "sent"
+
+    @staticmethod
+    def _is_off(arm: Any) -> bool:
+        return arm.state in ("idle", "fault") and not arm.armed and not is_unconfirmed(arm)
+
     def _confirm(self) -> None:
         """The step is over when the core told each end."""
-        if self.state in ("ending", "late") and not (self.has_focus or self._board_waits):
+        waits = self.has_focus or self._board_waits or self.waits_for_stop or self.phase in CYCLE
+        if self.state in ("ending", "late") and not waits:
             self._timer.stop()
-            self.state = "idle"
+            self.state, self._keeps = "idle", False
 
     def _no_answer(self) -> None:
         """SAFETY: this is not an end. The strobe is possibly armed by the step."""
@@ -437,7 +560,8 @@ class BoardStep(QObject):
         self._timer.stop()
         self.state, self.phase = "idle", "off"
         self.has_focus = self._focus_seen = self._lit = self._board_waits = False
-        self._released = self.calculate_sent = False
+        self._released = self.calculate_sent = self._keeps = False
+        self._stop_answer, self._arm = "", None
         self.last = self.solved = self.light = self.values = None
         self.refused = self.ended = ""
         self.changed.emit()
@@ -453,11 +577,25 @@ class BoardStep(QObject):
         if self.state == "arming" and not self._focus_seen:
             return  # of a step before the click
         self.has_focus = False
+        if self.state == "arming" and self.phase in KEPT_PHASES:  # the core keeps the light (#642)
+            self.release(event.text or ENDED_TEXT, keep=True)
+            return
         if self.state == "arming":  # the core ended it
             self.state, self.ended = "idle", page_names(event.text) or ENDED_TEXT
         # In "starting", the start of the pictures ends it: the next phase tells the rest.
         self._confirm()
         self.changed.emit()
+
+    def _on_arm(self, arm: Any) -> None:
+        self._arm = arm
+        if not self._stop_answer:
+            return
+        if arm.state == "stopped" or is_unconfirmed(arm):
+            self._stop_answer = "seen"
+        elif self._is_off(arm) and (self._stop_answer == "seen" or arm.state == "fault"):
+            self._stop_answer = ""
+            self._confirm()
+            self.changed.emit()
 
     def _on_light(self, event: Any) -> None:
         self.light = event
@@ -477,7 +615,8 @@ class BoardStep(QObject):
         self.changed.emit()
 
     def _on_board(self, event: Any) -> None:
-        before, self.last, self.phase = self.phase, event, event.phase
+        old, before = self.last, self.phase
+        self.last, self.phase = event, event.phase
         self.calculate_sent = False
         if event.phase != "calculating":
             self._released = False
@@ -489,7 +628,8 @@ class BoardStep(QObject):
             if event.phase in CYCLE:
                 self.state, self.has_focus = "idle", False
             else:  # the core refused the start: the focus step is still there
-                self.release(refused=event.text, keep=True)
+                same = old is not None and (old.phase, old.text) == (event.phase, event.text)
+                self.release(refused=EXAMINES_TEXT if same else event.text, keep=True)
                 return
         elif event.phase in ("off", "calculating"):
             if event.phase == "off":
@@ -497,16 +637,17 @@ class BoardStep(QObject):
                 if by_core or (self._board_waits and self.ended == ENDED_TEXT):
                     self.ended = event.text or ENDED_TEXT  # it tells where the pictures are
             self._board_waits = False
-            self._confirm()
+        self._confirm()
         self.changed.emit()
 
     def _on_camera(self, status: Any) -> None:
         if status.connected or self.state in ("ending", "late"):
             return
         if self.state in ("arming", "starting") or self.phase in CYCLE:
-            name = status.camera.upper()
-            why = f"Camera {name} is not connected: the camera calibration step ended."
-            self.release(why, keep=self.state == "arming")
+            keep = self.state != "idle" and self.phase in KEPT_PHASES
+            text = CAMERA_KEPT_TEXT if keep else CAMERA_TEXT
+            why = text.format(name=status.camera.upper())
+            self.release(why, keep=keep or self.state == "arming")
 
 
 # ---------------------------------------------------------------- the page
@@ -594,9 +735,10 @@ class CalibrationStepPage(StepPage):
             self.step.start(values)
 
     def _calculate(self) -> None:
-        values = self.values.take()
-        if values is not None:
-            self.step.calculate(values.board)
+        """The calculation uses the optics of the start of the pictures, not those of the fields."""
+        board = self.values.take_board()
+        if board is not None:
+            self.step.calculate(board)
 
     # ------------------------------------------------------------------ the state
 
@@ -606,6 +748,7 @@ class CalibrationStepPage(StepPage):
         focus = step.focus
         kept = self.values.kept
         kept.look()
+        state = {**state, "unconfirmed": state["unconfirmed"] or step.waits_for_stop}
         return BoardInputs(
             board_ok=kept.board is not None,
             board_text=kept.text,
@@ -658,7 +801,7 @@ class CalibrationStepPage(StepPage):
         self.display.show_state(step.last, i.phase, step.state, light)
         self.result_card.show_event(None if taking else step.solved)
         self.values.setVisible(not taking)
-        self.values.keep_file(i.phase in ("paused", "failed"))
+        self.values.keep_file(i.phase in KEPT_PHASES)
         self.stored.setVisible(quiet)
         self.folder.setVisible(quiet)
         self._show_result()
