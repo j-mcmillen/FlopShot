@@ -34,8 +34,9 @@ from dataclasses import dataclass
 #: ``spacing_speed_tolerance``, the value of the examination of the other flash spacings of a
 #: fit of 2 positions (section 8.4, issue #415). 0.11.0: ``mic_hint``, off (section 8.4, issue
 #: #335). 0.12.0: ``stream_black_dn`` (section 8.2), ``rest_miss_max_m`` and
-#: ``rest_miss_chi2_max`` (section 8.4), only for a stream window (issue #562).
-SETTINGS_VERSION = "0.12.0"
+#: ``rest_miss_chi2_max`` (section 8.4), only for a stream window (issue #562). 0.13.0:
+#: the values ``flight_*`` of the flight fit (flight-fit-contract.md, issue #627).
+SETTINGS_VERSION = "0.13.0"
 
 
 @dataclass(frozen=True, slots=True)
@@ -326,3 +327,147 @@ class AnalysisSettings:
     #: this part of the measured limit ``sigma_m`` of section 10.2, or less (BS 0.1 %, VLA and
     #: HLA 0.05 degrees).
     rival_agreement_part: float = 0.2
+
+    # --- The flight fit (issue #627, ``flopshot.analysis.flight``) ---
+    #: The measurement of a ball image. The smallest change of the grey level at an edge (levels for
+    #: each px, after a blur of 1.2 px), and as a part of the usual edge of the same ball image.
+    flight_edge_min_dn: float = 0.35
+    flight_edge_part: float = 0.3
+    #: An edge nearer to the measured outline than this (px) is an edge of the ball.
+    flight_edge_near_px: float = 1.5
+    #: The smallest number of the 48 lines of an outline with an edge of the ball: 15 lines are an
+    #: arc of 112 degrees.
+    flight_lines_min: int = 15
+    #: The smallest standard error of one edge (px), and the number of adjacent lines that have the
+    #: same error.
+    flight_edge_sigma_px: float = 0.4
+    flight_edge_correlation: float = 3.0
+    #: A centre that is less certain than this in one direction (px) is not a measurement.
+    flight_centre_sigma_max_px: float = 2.0
+    #: The fit of the path. The standard uncertainty that each centre gets in addition to its own
+    #: (px): the shade of the ball and the lens. And that of each radius (px).
+    flight_centre_sigma_px: float = 0.6
+    flight_radius_sigma_px: float = 1.0
+    #: The distance of the start of the free flight from the ball at rest (m).
+    flight_launch_sigma_m: float = 0.003
+    #: How much the cameras can move after their calibration: the vertical move of the pictures of
+    #: camera B (px).
+    flight_down_sigma_px: float = 1.0
+    #: The relative error of the size of the ball images of a shot.
+    flight_grow_sigma: float = 0.05
+    #: The search. The smallest score of a place of a picture, and the largest number of places of
+    #: one picture. The score is 0 to 1: 0.73 (median) for the ball images of 30 December 2026, 0.2
+    #: or less for 90 % of the other places.
+    flight_peak_min: float = 0.3
+    flight_peaks_max: int = 10
+    #: A place with a lower score than this is evidence against a path.
+    flight_score_zero: float = 0.33
+    #: The largest difference between the radius of a place and the radius of the ball there (px),
+    #: and the largest distance of the two lines of sight of one ball (m).
+    flight_peak_radius_px: float = 9.0
+    flight_stereo_gap_m: float = 0.008
+    #: The first pictures of each camera in which the search looks for the ball at rest, the
+    #: smallest score, and the largest number of places that it tries.
+    flight_rest_frames: int = 5
+    flight_rest_score_min: float = 0.45
+    #: With a lower score than this, the search also tries a flight without a ball at rest.
+    flight_rest_sure: float = 0.7
+    flight_rests_max: int = 3
+    #: The ball at rest is this near to the place of the session calibration (m): on the mat, and
+    #: in height.
+    flight_tee_reach_m: float = 0.20
+    flight_tee_height_m: float = 0.06
+    #: The grid of the launch time: its start before the first flash (s) and its step (s).
+    flight_launch_early_s: float = 0.006
+    flight_launch_step_s: float = 0.0005
+    #: The largest angle from the target line that the search tries with one camera (degrees).
+    flight_side_deg: float = 25.0
+    #: The number of paths of each model that the search gives to the fit.
+    flight_starts_max: int = 3
+    #: The ball bounces nearer to its rest position than this (m).
+    flight_bounce_reach_m: float = 0.35
+    #: A measured ball image. The part of the lines of the outline with an edge of the ball, and the
+    #: standard uncertainty of the growth of one image (px).
+    flight_seen_min: float = 0.35
+    flight_grow_px: float = 1.2
+    #: The comparison of a predicted ball image with the picture (``ImageCheck``): the search around
+    #: the predicted centre, and the largest distance of an image that agrees (px).
+    flight_check_reach_px: float = 12.0
+    flight_agree_px: float = 4.0
+    #: The bounce. The distance of the ball at rest from the vertical plane of the flight after the
+    #: bounce (standard uncertainty, m). An image that is lower than the ball at rest by more than
+    #: ``flight_bounce_sink_m`` is before the bounce, and an image that does not agree can be before
+    #: the bounce if it is lower than ``flight_bounce_height_m`` above the ball at rest.
+    flight_bounce_side_m: float = 0.010
+    flight_bounce_sink_m: float = 0.008
+    flight_bounce_height_m: float = 0.012
+    #: The mean relative difference between the measured and the real radius of a ball image: the
+    #: edge of a ball is dark, thus the measured radius is too small.
+    flight_grow: float = -0.09
+    #: The number of starts of each model that the fit examines.
+    flight_fits_max: int = 5
+    #: The choice between a straight path and a bounce. A straight path with a mean squared residual
+    #: below this, and without an image that does not agree, passes its images.
+    flight_bounce_chi2: float = 4.0
+    #: A flight after a bounce that begins after the first images can lose this number of images.
+    flight_bounce_lost_max: int = 4
+    #: ... and it must explain the images better by this (approximately images) if the straight
+    #: path passes its images.
+    flight_bounce_better: float = 0.8
+    #: The decision. The smallest number of ball images that agree with the path.
+    flight_images_min: int = 3
+    #: The ball images that do not agree: the largest number, or this part of all the images. The
+    #: part of images that do not agree or cannot be measured, and the largest mean squared
+    #: residual.
+    flight_off_max: int = 1
+    flight_off_part: float = 0.2
+    flight_lost_part: float = 0.35
+    flight_chi2_max: float = 12.0
+    #: The largest relative uncertainty of the ball speed.
+    flight_speed_sigma_max: float = 0.08
+    #: Another path with the same number of images, a value that is less by at most this, and a
+    #: velocity that differs by more than this part: the images do not select the path.
+    flight_rival_value: float = 0.3
+    flight_rival_speed: float = 0.12
+    #: The uncertainty. The factor that the difference between two halves of the images gives, and
+    #: the turn of the cameras relative to each other (degrees, about the vertical axis).
+    flight_sigma_factor: float = 1.3
+    flight_turn_sigma_deg: float = 0.2
+    #: One camera: the standard uncertainty of the direction from the target line (degrees).
+    flight_side_sigma_deg: float = 8.0
+    #: The part of the horizontal speed that a bounce keeps (for the time of the impact).
+    flight_bounce_speed_kept: float = 0.8
+    #: How far a position of one flash can be from the path (m), in the output.
+    flight_spread_m: float = 0.01
+    #: The distances from the camera for the size of the ball images in the search (m).
+    flight_distance_min_m: float = 0.35
+    flight_distance_max_m: float = 1.0
+    #: An image of the moving ball that is nearer to the ball at rest than this part of its radius
+    #: tells nothing: the ball at rest looks the same.
+    flight_still_part: float = 0.5
+    #: The hindmost place of a ball at rest counts if its score is not lower than the best score
+    #: less this.
+    flight_rest_behind: float = 0.25
+    #: The fit of a straight path stops if fewer than this part of its expected images is measured.
+    flight_seen_part: float = 0.5
+    #: The same for the first fit of a path (part of the radius).
+    flight_grow_first: float = 0.05
+    #: A flight that passes nearer to the ball at rest than this (m) is possibly a straight path.
+    flight_near_by_m: float = 0.03
+    #: A path without a ball at rest explains less: its value is lower by this (images).
+    flight_no_rest_cost: float = 0.3
+    #: The largest vertical move of the pictures of camera B (px). Larger: the path takes images of
+    #: different flashes in the two cameras. The real shots of 30 December 2026 had 1.3 or less.
+    flight_down_max_px: float = 4.0
+    #: The cost of an unusual move of camera B or an unusual size of the ball (images for each
+    #: squared standard uncertainty), in the choice between the paths.
+    flight_odd_cost: float = 0.1
+    #: The largest distance of the start of a straight path from the ball at rest (m). The real
+    #: shots of 30 December 2026 had 0.010 or less.
+    flight_rest_miss_max_m: float = 0.015
+    #: The place of a ball image is dark if its level is lower than this part of the level of the
+    #: ball images of the same camera that agree.
+    flight_dark_part: float = 0.25
+    #: One picture with all the flashes: the ball at rest is nearer to the line through the tee
+    #: than this (m).
+    flight_side_m: float = 0.05
