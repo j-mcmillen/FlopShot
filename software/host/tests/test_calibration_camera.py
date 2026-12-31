@@ -424,43 +424,64 @@ def test_the_command_keeps_a_result_in_the_store(rendered, tmp_path: Path, capsy
     assert [r.calibration_id for r in list_camera_calibrations(root)] == [active.calibration_id]
 
 
-def test_the_window_calculates_in_a_worker_and_shows_the_result(rendered, tmp_path: Path) -> None:
-    """The camera tab: a folder of pairs gives the result (numbers, optics state, identifier)
-    without work in the GUI thread; a folder without the board gives the refusal reasons; a
-    folder that does not exist gives a message. No exception goes out of a slot."""
+class Cards:
+    """The parts of the page "Camera calibration" for the calibration store and for a folder of
+    pictures (issue #637), with a store of the test."""
+
+    def __init__(self, proxy: Any, root: Path, store: Any) -> None:
+        from flopshot.ui.calibration_files import FolderCard, StoredCard
+        from flopshot.ui.calibration_values import ValuesCard
+
+        self.values = ValuesCard(store)
+        self.stored = StoredCard(proxy, lambda: root)
+        self.folder = FolderCard(proxy, store, lambda: root, self.values)
+        self.folder.kept.connect(self.stored.refresh)
+        self.stored.refresh()
+
+    def wait(self, seconds: float) -> bool:
+        jobs = self.folder.jobs
+        return jobs is not None and jobs.wait_idle(seconds)
+
+    def close(self) -> None:
+        self.folder.close_jobs()
+        for card in (self.values, self.stored, self.folder):
+            card.deleteLater()
+
+
+def test_the_page_calculates_in_a_worker_and_shows_the_result(rendered, tmp_path: Path) -> None:
+    """The page Camera calibration: a folder of pairs gives the result (numbers, optics
+    state, identifier) without work in the GUI thread; a folder without the board gives the
+    refusal reasons; a folder that does not exist gives a message. No exception
+    goes out of a slot."""
     import cv2
     from ui_rig import UiRig
-
-    from flopshot.ui.calibration_window import CalibrationWindow
 
     root = tmp_path / "store"
     rig = UiRig(tmp_path / "ui")
     # The stored rotation of the cameras (a fake of the preference store, never the real file).
-    win = CalibrationWindow(
-        rig.proxy, calibration_root=root, store=FakeStore({"a": "180", "b": "180"})
-    )
+    win = Cards(rig.proxy, root, FakeStore({"a": "180", "b": "180"}))
     try:
-        assert "No camera calibration exists" in win.cam_active_label.text()
-        win.uncertainty_check.setChecked(False)
+        assert "No camera calibration exists" in win.stored.active_label.text()
+        win.values.uncertainty_check.setChecked(False)
 
-        win.pair_dir_edit.setText(str(_write_pictures(tmp_path / "pics", rendered)))
+        win.folder.folder_edit.setText(str(_write_pictures(tmp_path / "pics", rendered)))
         # capture.json of the folder gives the rotation: no confirmation is necessary.
-        assert win.rotations() == {"a": 180, "b": 180}
-        assert not win.rotation_needs_confirmation()
-        assert win.rotation_source_label.text() == "From capture.json of the folder."
-        win.run_camera_calibration_from_dir()
-        assert not win.run_cam_btn.isEnabled()  # the job runs in the worker
-        assert win.jobs.wait_idle(120.0)
+        assert win.folder.rotations() == {"a": 180, "b": 180}
+        assert not win.folder.needs_confirmation()
+        assert win.folder.source_label.text() == "From capture.json of the folder."
+        win.folder.run()
+        assert not win.folder.run_button.isEnabled()  # the job runs in the worker
+        assert win.wait(120.0)
         active = get_active_calibration_result(root)
         assert active is not None and active.optics.state == "provisional"
-        assert win.run_cam_btn.isEnabled()
+        assert win.folder.run_button.isEnabled()
         assert f"WARNING: {active.calibration_id} (optics provisional)" in (
-            win.cam_result_label.text()
+            win.folder.result_label.text()
         )
-        report = win.cam_report.toPlainText()
+        report = win.folder.report.toPlainText()
         assert "camera B: baseline" in report and "error RMS" in report
-        assert "Provisional" in win.cam_active_label.text()
-        assert win.cam_list.count() == 1 and "[ACTIVE]" in win.cam_list.item(0).text()
+        assert "Provisional" in win.stored.active_label.text()
+        assert win.stored.list.count() == 1 and "[ACTIVE]" in win.stored.list.item(0).text()
         # The result file in the folder has the identifier in its name (review U8).
         assert (tmp_path / "pics" / f"camera_calibration_{active.calibration_id}.json").is_file()
 
@@ -471,43 +492,43 @@ def test_the_window_calculates_in_a_worker_and_shows_the_result(rendered, tmp_pa
         for k in range(4):
             for c in ("a", "b"):
                 cv2.imwrite(str(blank / f"pair_{k:04d}_{c}.png"), grey)
-        win.pair_dir_edit.setText(str(blank))
+        win.folder.folder_edit.setText(str(blank))
         # Review I6: no capture.json, so the stored rotation of the cameras, and the user must
         # confirm it: never a silent calculation at 0.
-        assert win.rotations() == {"a": 180, "b": 180}
-        assert win.rotation_needs_confirmation()
-        assert "no rotation information" in win.rotation_source_label.text()
-        win.run_camera_calibration_from_dir()
-        assert win.cam_result_label.text().startswith("Check the rotation of each camera")
-        assert not win.jobs.busy()
-        win.rotation_confirm_check.setChecked(True)
-        win.run_camera_calibration_from_dir()
-        assert win.jobs.wait_idle(60.0)
-        assert win.cam_result_label.text().startswith("REFUSED")
-        assert "REFUSED:" in win.cam_report.toPlainText()
+        assert win.folder.rotations() == {"a": 180, "b": 180}
+        assert win.folder.needs_confirmation()
+        assert "no rotation information" in win.folder.source_label.text()
+        win.folder.run()
+        assert win.folder.result_label.text().startswith("Check the rotation of each camera")
+        assert not win.folder.running
+        win.folder.confirm_check.setChecked(True)
+        win.folder.run()
+        assert win.wait(60.0)
+        assert win.folder.result_label.text().startswith("REFUSED")
+        assert "REFUSED:" in win.folder.report.toPlainText()
         assert get_active_calibration_result(root).calibration_id == active.calibration_id
 
         # A final calibration needs the filters and the locked focus; a folder must exist.
-        win.optics_combo.setCurrentIndex(1)
-        win.run_camera_calibration_from_dir()
-        assert "needs the IR filters" in win.cam_result_label.text()
-        win.pair_dir_edit.setText(str(tmp_path / "missing"))
-        win.run_camera_calibration_from_dir()
-        assert "Folder not found" in win.cam_result_label.text()
+        win.values.optics_combo.setCurrentIndex(1)
+        win.folder.run()
+        assert "needs the IR filters" in win.folder.result_label.text()
+        win.folder.folder_edit.setText(str(tmp_path / "missing"))
+        win.folder.run()
+        assert "Folder not found" in win.folder.result_label.text()
 
         # A bad board file: the job error is a message, not an exception.
-        win.optics_combo.setCurrentIndex(0)
-        win.pair_dir_edit.setText(str(blank))
+        win.values.optics_combo.setCurrentIndex(0)
+        win.folder.folder_edit.setText(str(blank))
         bad_board = tmp_path / "board.json"
         bad_board.write_text("{}", encoding="utf-8")
-        win.board_edit.setText(str(bad_board))
-        win.rotation_confirm_check.setChecked(True)
-        win.run_camera_calibration_from_dir()
-        assert win.jobs.wait_idle(60.0)
-        assert win.cam_result_label.text().startswith("The calculation stopped:")
-        assert win.run_cam_btn.isEnabled()
+        win.values.board_edit.setText(str(bad_board))
+        win.values.is_kept = False  # as after the keys of the user
+        win.folder.confirm_check.setChecked(True)
+        win.folder.run()
+        assert win.wait(60.0)
+        assert win.folder.result_label.text().startswith("The calculation stopped:")
+        assert win.folder.run_button.isEnabled()
     finally:
-        win.jobs.close()
         win.close()
         rig.close()
 
@@ -759,44 +780,112 @@ def test_the_badge_shows_the_optics_state_and_a_problem() -> None:
     assert text == "Cam cal problem" and "does not apply" in tip
 
 
-def test_a_second_window_does_not_start_a_second_calculation(rendered, tmp_path: Path) -> None:
-    """Review I6: one camera calculation at a time in the app. A window that is closed during
-    its calculation is shown again by open_calibration."""
+def test_a_second_click_does_not_start_a_second_calculation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review I6: one camera calculation at a time. It goes on while the page does not show, and its
+    result arrives in the page. (Before issue #637, the closed window stayed for it.)"""
+    import threading
+
     from ui_rig import UiRig
 
-    from flopshot.ui import calibration_window as cw
+    from flopshot.ui import calibration_files
+    from flopshot.ui.main_window import Page
+    from flopshot.ui.setup_steps import StepKey
 
-    root = tmp_path / "store"
-    folder = _write_pictures(tmp_path / "pics", rendered[:8])
+    go, runs = threading.Event(), []
+
+    def slow_solve(folder: Path, **_kwargs: object) -> object:
+        runs.append(folder)
+        go.wait(10.0)
+        raise ValueError("stopped by the test")
+
+    monkeypatch.setattr(calibration_files, "solve_picture_folder", slow_solve)
+    folder = tmp_path / "pics"
+    folder.mkdir()
     rig = UiRig(tmp_path / "ui")
-    first = cw.CalibrationWindow(rig.proxy, calibration_root=root, store=FakeStore({}))
-    second = cw.CalibrationWindow(rig.proxy, calibration_root=root, store=FakeStore({}))
-    old_dialog = cw._DIALOG
     try:
-        first.uncertainty_check.setChecked(False)
-        first.pair_dir_edit.setText(str(folder))
-        first.run_camera_calibration_from_dir()
-        assert first.camera_job_running
-        second.pair_dir_edit.setText(str(folder))
-        second.run_camera_calibration_from_dir()
-        assert "is being calculated" in second.cam_result_label.text()
-        assert not second.jobs.busy()
-
-        # The window is closed during the job: open_calibration shows the same window.
-        cw._DIALOG = first
-        first.close()
-        assert cw.open_calibration(None, rig.proxy) is first
-
-        assert first.jobs.wait_idle(120.0)
-        assert not first.camera_job_running
-        second.run_camera_calibration_from_dir()
-        assert second.camera_job_running
-        assert second.jobs.wait_idle(120.0)
+        rig.window.show_step(StepKey.CAMERA_CALIBRATION)
+        card = rig.window.calibration_page.folder
+        card.folder_edit.setText(str(folder))
+        card.confirm_check.setChecked(True)
+        card.run_button.click()
+        assert card.running and not card.run_button.isEnabled()
+        card.run()
+        assert "is being calculated" in card.result_label.text()
+        rig.window.show_page(Page.PLAY)
+        assert card.running and card.jobs is not None
+        go.set()
+        assert card.jobs.wait_idle(10.0)
+        assert not card.running and card.run_button.isEnabled() and len(runs) == 1
+        assert "stopped by the test" in card.result_label.text()
+        rig.window.show_step(StepKey.CAMERA_CALIBRATION)
+        assert "stopped by the test" in card.result_label.text()
     finally:
-        cw._DIALOG = old_dialog
-        for win in (first, second):
-            win.jobs.close()
-            win.close()
+        go.set()
+        rig.close()
+
+
+def test_the_app_closes_during_a_calculation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+
+    from ui_rig import UiRig
+
+    from flopshot.ui import calibration_files
+
+    go = threading.Event()
+    monkeypatch.setattr(calibration_files, "solve_picture_folder", lambda *_a, **_k: go.wait(10.0))
+    folder = tmp_path / "pics"
+    folder.mkdir()
+    rig = UiRig(tmp_path / "ui")
+    try:
+        card = rig.window.calibration_page.folder
+        card.folder_edit.setText(str(folder))
+        card.confirm_check.setChecked(True)
+        card.run()
+        assert card.jobs is not None
+        rig.window.close()
+        assert not rig.window.isVisible() and card.jobs.closed
+    finally:
+        go.set()
+        rig.close()
+
+
+def test_the_selected_calibration_becomes_active(tmp_path: Path) -> None:
+    """ "Set active": the store, the list and the command to the core of a session that runs."""
+    from ui_rig import UiRig
+
+    from flopshot.core import commands as cmd
+    from flopshot.ui.setup_steps import StepKey
+
+    rig = UiRig(tmp_path / "ui")
+    try:
+        root = rig.window.calibration_root()
+        res = _exact()
+        save_camera_calibration(res, root)
+        rig.window.show_step(StepKey.CAMERA_CALIBRATION)
+        card = rig.window.calibration_page.stored
+        assert card.list.count() == 1 and not card.activate_button.isEnabled()
+        card.activate()
+        card.list.setCurrentRow(0)
+        card.activate_button.click()
+        assert "[ACTIVE]" in card.list.item(0).text() and not card.message.isVisible()
+        rig.start()
+        rig.clear_sent()
+        card.list.setCurrentRow(0)
+        card.activate_button.click()
+        assert rig.fake_app.commands == [
+            cmd.UserActivity(),
+            cmd.ReloadCameraCalibration(res.calibration_id),
+        ]
+        (root / f"{res.calibration_id}.json").unlink()
+        card.list.setCurrentRow(0)
+        rig.clear_sent()
+        card.activate_button.click()
+        assert "cannot be made active" in card.message.text() and rig.sent() == []
+    finally:
         rig.close()
 
 
@@ -805,8 +894,8 @@ def test_a_second_window_does_not_start_a_second_calculation(rendered, tmp_path:
 
 @pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 def test_a_closed_calibration_window_is_released(tmp_path: Path) -> None:
-    """Issue #345: a closed window is disconnected, its job runner is closed and the window is
-    deleted. Open and close some times: only one window object stays."""
+    """Issue #345: a closed window is disconnected and deleted. Open and close
+    some times: only one window object stays."""
     import shiboken6
     from PySide6.QtCore import QEvent
     from PySide6.QtWidgets import QApplication
@@ -827,10 +916,10 @@ def test_a_closed_calibration_window_is_released(tmp_path: Path) -> None:
     try:
         for _ in range(4):
             win = cw.open_calibration(rig.window, rig.proxy, calibration_root=root)
-            assert win not in closed and not win.jobs.closed
+            assert win not in closed
             win.sess_status_label.setText("x")
             win.close()
-            assert win.jobs.closed and cw._DIALOG is None
+            assert cw._DIALOG is None
             # Disconnected: a new calibration status does not go to the closed window.
             rig.proxy.events.calibration_status.emit(None)
             assert win.sess_status_label.text() == "x"
@@ -847,60 +936,6 @@ def test_a_closed_calibration_window_is_released(tmp_path: Path) -> None:
 
 
 @pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
-def test_a_window_closed_during_its_calculation_is_released_at_the_end(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Issue #345: a window that is closed during its camera calculation stays until the end of
-    the calculation (``open_calibration`` can show it again), then it is released."""
-    import threading
-
-    import shiboken6
-    from PySide6.QtCore import QEvent
-    from PySide6.QtWidgets import QApplication
-    from ui_rig import UiRig, process_events
-
-    from flopshot.ui import calibration_window as cw
-
-    go = threading.Event()
-
-    def slow_solve(*_args: object, **_kwargs: object) -> object:
-        go.wait(10.0)
-        raise ValueError("stopped by the test")
-
-    monkeypatch.setattr(cw, "solve_picture_folder", slow_solve)
-    folder = tmp_path / "pics"
-    folder.mkdir()
-    rig = UiRig(tmp_path / "ui")
-    old_dialog = cw._DIALOG
-    cw._DIALOG = None
-    try:
-        win = cw.open_calibration(
-            rig.window, rig.proxy, store=FakeStore({}), calibration_root=tmp_path / "store"
-        )
-        win.pair_dir_edit.setText(str(folder))
-        win.rotation_confirm_check.setChecked(True)
-        win.run_camera_calibration_from_dir()
-        assert win.camera_job_running
-        win.close()
-        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-        # Kept: hidden, not released, its job runner open, shown again by open_calibration.
-        assert shiboken6.isValid(win) and not win.isVisible() and not win.jobs.closed
-        assert cw.open_calibration(rig.window, rig.proxy) is win
-        win.close()
-        go.set()
-        assert win.jobs.wait_idle(10.0)
-        assert not win.camera_job_running
-        process_events()
-        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-        assert not shiboken6.isValid(win)
-        assert cw._DIALOG is None
-    finally:
-        go.set()
-        cw._DIALOG = old_dialog
-        rig.close()
-
-
-@pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 def test_the_folder_field_is_read_after_the_typing_not_at_each_key(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -912,7 +947,7 @@ def test_the_folder_field_is_read_after_the_typing_not_at_each_key(
     from ui_rig import UiRig
 
     import flopshot.calibration.capture as capture_module
-    from flopshot.ui import calibration_window as cw
+    from flopshot.ui import calibration_files as cw
 
     folder = _write_pictures(tmp_path / "pics", [])
     reads: list[Path] = []
@@ -932,32 +967,31 @@ def test_the_folder_field_is_read_after_the_typing_not_at_each_key(
 
     monkeypatch.setattr(cw, "scan_camera_calibrations", counted_scan)
     rig = UiRig(tmp_path / "ui")
-    win = cw.CalibrationWindow(
-        rig.proxy, calibration_root=tmp_path / "store", store=FakeStore({"a": "0", "b": "0"})
-    )
+    cards = Cards(rig.proxy, tmp_path / "store", FakeStore({"a": "0", "b": "0"}))
+    win = cards.folder
     try:
         assert len(scans) == 1  # one scan, also without active.json (two before #345)
         win.show()
-        win.pair_dir_edit.setFocus()
-        QTest.keyClicks(win.pair_dir_edit, str(folder))
+        win.folder_edit.setFocus()
+        QTest.keyClicks(win.folder_edit, str(folder))
         assert reads == []  # no file work at the keys
         assert win.rotations() == {"a": 180, "b": 180}  # the waiting folder is read now
         assert reads == [folder]
-        assert not win.rotation_needs_confirmation()
+        assert not win.needs_confirmation()
 
         # The timer reads the folder after the last key.
-        QTest.keyClick(win.pair_dir_edit, Qt.Key.Key_Backspace)
-        QTest.keyClicks(win.pair_dir_edit, str(folder)[-1])
+        QTest.keyClick(win.folder_edit, Qt.Key.Key_Backspace)
+        QTest.keyClicks(win.folder_edit, str(folder)[-1])
         assert len(reads) == 1
         QTest.qWait(cw.FOLDER_CHECK_DELAY_MS + 300)
         assert len(reads) == 2
-        assert win.rotation_source_label.text() == "From capture.json of the folder."
+        assert win.source_label.text() == "From capture.json of the folder."
 
         # A text that the program sets is read at once.
-        win.pair_dir_edit.setText(str(tmp_path))
-        assert len(reads) == 3 and win.rotation_needs_confirmation()
+        win.folder_edit.setText(str(tmp_path))
+        assert len(reads) == 3 and win.needs_confirmation()
     finally:
-        win.close()
+        cards.close()
         rig.close()
 
 
@@ -990,13 +1024,13 @@ def cal_rig(tmp_path: Path) -> Iterator[Any]:
 
     from flopshot.ui import calibration_window as cw
 
-    old_dialog, old_owner = cw._DIALOG, cw._CAMERA_JOB_OWNER
+    old_dialog = cw._DIALOG
     cw._DIALOG = None
     rig = UiRig(tmp_path / "ui")
     try:
         yield rig
     finally:
-        cw._DIALOG, cw._CAMERA_JOB_OWNER = old_dialog, old_owner
+        cw._DIALOG = old_dialog
         rig.close()
 
 
@@ -1017,13 +1051,13 @@ def test_esc_releases_the_calibration_window_and_the_menu_opens_a_new_one(
     win = cw.open_calibration(cal_rig.window, cal_rig.proxy, calibration_root=root)
     win.sess_status_label.setText("x")
     QTest.keyClick(win, Qt.Key.Key_Escape)
-    assert win.jobs.closed and cw._DIALOG is None
+    assert cw._DIALOG is None
     cal_rig.proxy.events.calibration_status.emit(None)  # disconnected
     assert win.sess_status_label.text() == "x"
     _flush_deletes()
     assert not shiboken6.isValid(win)
     again = cw.open_calibration(cal_rig.window, cal_rig.proxy, calibration_root=root)
-    assert again is not win and again.isVisible() and not again.jobs.closed
+    assert again is not win and again.isVisible()
     assert [w for w in _live_calibration_windows() if w not in before] == [again]
     again.close()
     assert [w for w in _live_calibration_windows() if w not in before] == []
@@ -1045,66 +1079,12 @@ def test_reject_accept_and_done_release_the_calibration_window(
         win.done(5)
     else:
         getattr(win, way)()
-    assert win.jobs.closed and cw._DIALOG is None
+    assert cw._DIALOG is None
     _flush_deletes()
     assert not shiboken6.isValid(win)
     again = cw.open_calibration(cal_rig.window, cal_rig.proxy, calibration_root=root)
     assert again is not win
     again.close()
-
-
-@pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
-def test_esc_during_the_calculation_hides_the_window_and_the_menu_shows_it_again(
-    cal_rig: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Review B1 of #384 (the rule of review I6 of #201): Esc during the camera calculation only
-    hides the window. The menu shows the same window again, and the result of the calculation
-    arrives in it."""
-    import threading
-
-    import shiboken6
-    from PySide6.QtCore import Qt
-    from PySide6.QtTest import QTest
-    from ui_rig import process_events
-
-    from flopshot.ui import calibration_window as cw
-
-    go = threading.Event()
-
-    def slow_solve(*_args: object, **_kwargs: object) -> object:
-        go.wait(10.0)
-        raise ValueError("stopped by the test")
-
-    monkeypatch.setattr(cw, "solve_picture_folder", slow_solve)
-    folder = tmp_path / "pics"
-    folder.mkdir()
-    root = tmp_path / "store"
-    try:
-        win = cw.open_calibration(
-            cal_rig.window, cal_rig.proxy, store=FakeStore({}), calibration_root=root
-        )
-        win.pair_dir_edit.setText(str(folder))
-        win.rotation_confirm_check.setChecked(True)
-        win.run_camera_calibration_from_dir()
-        assert win.camera_job_running
-        QTest.keyClick(win, Qt.Key.Key_Escape)
-        _flush_deletes()
-        assert shiboken6.isValid(win) and not win.isVisible() and not win.jobs.closed
-        assert cw._camera_job_owner() is win
-        assert cw.open_calibration(cal_rig.window, cal_rig.proxy, calibration_root=root) is win
-        assert win.isVisible()
-        go.set()
-        assert win.jobs.wait_idle(10.0)
-        process_events()
-        assert not win.camera_job_running
-        assert "stopped by the test" in win.cam_result_label.text()
-        _flush_deletes()
-        assert shiboken6.isValid(win) and cw._DIALOG is win  # shown again: it stays
-        win.close()
-        _flush_deletes()
-        assert not shiboken6.isValid(win) and cw._DIALOG is None
-    finally:
-        go.set()
 
 
 @pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
@@ -1130,8 +1110,8 @@ def test_esc_in_the_calibration_window_sends_one_stop(cal_rig: Any, tmp_path: Pa
 
 @pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 def test_a_calibration_window_deleted_by_qt_is_not_used_again(cal_rig: Any, tmp_path: Path) -> None:
-    """Review B1 of #384: ``open_calibration`` and the calculation owner do not use a window
-    that Qt already deleted (for example with its parent)."""
+    """Review B1 of #384: ``open_calibration`` does not use a window that Qt already
+    deleted (for example with its parent)."""
     import shiboken6
     from PySide6.QtWidgets import QWidget
 
@@ -1140,10 +1120,8 @@ def test_a_calibration_window_deleted_by_qt_is_not_used_again(cal_rig: Any, tmp_
     root = tmp_path / "store"
     parent = QWidget()
     win = cw.open_calibration(parent, cal_rig.proxy, calibration_root=root)
-    cw._CAMERA_JOB_OWNER = win
     shiboken6.delete(parent)
     assert not shiboken6.isValid(win)
-    assert cw._camera_job_owner() is None
     again = cw.open_calibration(cal_rig.window, cal_rig.proxy, calibration_root=root)
     assert again is not win and shiboken6.isValid(again)
     again.close()

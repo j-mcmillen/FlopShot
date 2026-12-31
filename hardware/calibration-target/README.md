@@ -94,7 +94,7 @@ A scale error of the target goes into the distance between the cameras, and then
 
 **WARNING: THE STROBE GIVES INFRARED RADIATION THAT YOU CANNOT SEE. THE FILTERS STOP THE ROOM LIGHT, THUS THE CALIBRATION NEEDS 850 NM LIGHT. READ [THE SAFETY DOCUMENT](../../docs/safety.md) BEFORE YOU HOLD THE TARGET IN FRONT OF THE UNIT.**
 
-- Use the procedure of the calibration window ([camera calibration](../../software/docs/calibration.md), section 5.5). The strobe gives the light. Select `board.json` of this folder and give the measured sizes of the square and of the marker.
+- Use the page "Camera calibration" of the capture app ([camera calibration](../../software/docs/calibration.md), section 5.5). The strobe gives the light. Select `board.json` of this folder and give the measured sizes of the square and of the marker.
 - Do the camera calibration with the filters installed and the focus locked.
 - Show the target to the two cameras in many positions: near and far, in the centre and in each corner of the image, and tilted in different directions.
 - Hold the target at its edge. Your hand can cover a part of the pattern.

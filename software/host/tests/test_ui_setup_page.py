@@ -150,19 +150,23 @@ def test_the_texts_of_an_old_session_go_with_the_session(rig: UiRig) -> None:
 # ---------------------------------------------------------------- the buttons
 
 
-@pytest.mark.parametrize(
-    ("key", "tab"),
-    [
-        (StepKey.CAMERA_CALIBRATION, "Camera calibration"),
-        (StepKey.SESSION_CALIBRATION, "Session calibration"),
-    ],
-)
-def test_a_calibration_button_opens_its_tab(rig: UiRig, key: StepKey, tab: str) -> None:
+def test_the_button_of_the_session_calibration_opens_its_window(rig: UiRig) -> None:
     rig.start()
     all_done(rig)
-    push(rig, key)
+    push(rig, StepKey.SESSION_CALIBRATION)
     (window,) = rig.window.findChildren(calibration_window.CalibrationWindow)
-    assert window.isVisible() and window.tabs.tabText(window.tabs.currentIndex()) == tab
+    assert window.isVisible() and "Session calibration" in window.windowTitle()
+    no_forbidden_command(rig)
+
+
+def test_the_button_of_the_camera_calibration_shows_its_page(rig: UiRig) -> None:
+    rig.start()
+    all_done(rig)
+    rig.clear_sent()
+    push(rig, StepKey.CAMERA_CALIBRATION)
+    assert rig.window.step_page is StepKey.CAMERA_CALIBRATION
+    assert rig.window.calibration_page.isVisible() and rig.sent() == []
+    assert not rig.window.findChildren(calibration_window.CalibrationWindow)
     no_forbidden_command(rig)
 
 
@@ -254,7 +258,7 @@ def test_each_button_sends_what_its_kind_sends(rig: UiRig, monkeypatch: pytest.M
     for key in (StepKey.CONNECTION, StepKey.PICTURES, StepKey.FOCUS, StepKey.TEE_ZONES):
         assert of_row(key) == []  # only another view
     menus = {
-        StepKey.CAMERA_CALIBRATION: window.calibration_action,
+        StepKey.CAMERA_CALIBRATION: window.camera_calibration_action,
         StepKey.SESSION_CALIBRATION: window.calibration_action,
     }
     for key, action in menus.items():

@@ -637,6 +637,7 @@ def test_each_menu_entry_asks_or_keeps_the_page_and_ends_the_light(
     assert asked == {
         "Settings...",
         "Focus of the lenses...",
+        "Camera calibration...",
         "OpenGolfSim...",
         "Reference data settings...",
         "Note for the last record (N)",  # the page Play
