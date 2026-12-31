@@ -51,7 +51,7 @@ from typing import Any
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QHideEvent, QResizeEvent, QShowEvent
-from PySide6.QtWidgets import QBoxLayout, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QBoxLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from flopshot.core import commands as cmd
 from flopshot.core.watch_light import POSSIBLY_ON as STOP_DOUBT
@@ -196,6 +196,11 @@ LEFT_PART, RIGHT_PART = 34, 66
 WIDE_PX = 900
 #: While the display shows, it stays beside the card if it has this width or more (px).
 DISPLAY_MIN_PX = 480
+#: While the display shows, the card and the display fit in the height of the page (``_fit_card``):
+#: the card gets more width, in steps of this (px). Then the letters get smaller, in this sequence:
+#: (the letters of the card in px, the part of the size of the letters of the display).
+CARD_STEP_PX = 24
+SMALLER = ((0, 1.0), (1, 1.0), (2, 1.0), (2, 0.9), (2, 0.8), (3, 0.7))
 
 
 # ---------------------------------------------------------------- the words
@@ -714,12 +719,16 @@ class CalibrationStepPage(StepPage):
             self.eyes_label,
             self.safety_label,
             self.start_button,
-            self.calculate_button,
-            self.end_button,
-            self.conditions_label,
-            self.focus_button,
         ):
             self.card.rows.addWidget(widget)
+        # The two buttons that never arm have one line: the card must fit in the height of the page.
+        self.ends = QHBoxLayout()
+        self.ends.setSpacing(6)
+        self.ends.addWidget(self.calculate_button, 1)
+        self.ends.addWidget(self.end_button, 1)
+        self.card.rows.addLayout(self.ends)
+        self.card.rows.addWidget(self.conditions_label)
+        self.card.rows.addWidget(self.focus_button)
         self.card.rows.addStretch(1)
         self.display = PoseDisplay(proxy)
         self.result_card = ResultCard()
@@ -728,7 +737,7 @@ class CalibrationStepPage(StepPage):
         self.folder = FolderCard(proxy, store, calibration_root, self.values)
         self.folder.kept.connect(self.stored.refresh)
         self.values.changed.connect(step.changed)
-        right = QWidget()
+        self.right = right = QWidget()
         lines = QVBoxLayout(right)
         lines.setContentsMargins(0, 0, 0, 0)
         lines.setSpacing(8)
@@ -740,6 +749,9 @@ class CalibrationStepPage(StepPage):
         lines.addStretch(1)  # a high card at the left must not pull the display down
         self._wide = True
         self._display_width = 0
+        self._waits = False  # ``_arrange_later`` is on its way
+        self._card_key: Any = None  # what the last ``_fit_card`` used, and its result
+        self._card_width = 0
         self.columns = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self.columns.setSpacing(12)
         self.columns.addWidget(self.card, LEFT_PART)
@@ -864,8 +876,9 @@ class CalibrationStepPage(StepPage):
 
     def set_window_width(self, width: int) -> None:
         super().set_window_width(width)
+        self._card_key = None
         self._display_width = 0  # the line above gave its labels the size of the page text
-        self._size_display()
+        self._arrange_later()
         self.result_card.set_window_width(width)
         set_px(self.keep_label, scaled(PX, width), True)
         for button in self.findChildren(ElidedButton):
@@ -884,35 +897,130 @@ class CalibrationStepPage(StepPage):
         """The width that shows the longest button of the card complete. While the display shows,
         only the buttons that are there count: the display must stay beside the card."""
         margins = self.card.rows.contentsMargins()
+        button = self.focus_button.width_for  # the buttons have the same letters
         texts = [START_BUTTON, AGAIN_BUTTON, CONTINUE_BUTTON, NO_RESULT_BUTTON, FOCUS_BUTTON]
+        row = 0
         if not self.display.isHidden():
-            texts = [b.text() for b in self.card.findChildren(ElidedButton) if not b.isHidden()]
-        widest = max((self.start_button.width_for(text) for text in texts), default=0)
+            pair = [b for b in (self.calculate_button, self.end_button) if not b.isHidden()]
+            ends = [b.text() for b in pair]
+            texts = [
+                b.text()
+                for b in self.card.findChildren(ElidedButton)
+                if not b.isHidden() and b not in pair
+            ]
+            row = sum(button(t) for t in ends) + self.ends.spacing()
+            for index, end in enumerate((self.calculate_button, self.end_button)):
+                self.ends.setStretch(index, button(end.text()))
+        widest = max(row, *(button(text) for text in texts), 0)
         return widest + margins.left() + margins.right()
 
+    def _card_height(self, width: int) -> int:
+        """The height of the card with this width, to the end of its buttons."""
+        margins, space = self.card.rows.contentsMargins(), self.card.rows.spacing()
+        labels = (
+            self.state_label,
+            self.keep_label,
+            self.caution_label,
+            self.eyes_label,
+            self.safety_label,
+        )
+        inner = width - margins.left() - margins.right()
+        parts = [self.card.head.sizeHint().height()]
+        parts += [label.heightForWidth(inner) for label in labels if not label.isHidden()]
+        parts += [0 if i.isEmpty() else i.sizeHint().height() for i in self._button_rows()]
+        shown = [p for p in parts if p > 0]
+        return margins.top() + sum(shown) + space * len(shown)
+
+    def _button_rows(self) -> list[Any]:
+        rows = self.card.rows
+        first = rows.indexOf(self.safety_label) + 1
+        return [rows.itemAt(first), rows.itemAt(first + 1)]
+
+    def _set_letters(self, smaller: int) -> None:
+        """The letters of the card. Not ``font().bold()``: this is also true from a style sheet."""
+        for label in self.card.findChildren(QLabel):
+            keep = label is self.keep_label  # a time that ends: larger
+            if label is not self.card.title_label:
+                pixels = scaled(PX if keep else TEXT_PX, self._width) - smaller
+                set_px(label, pixels, keep or label is self.card.word_label)
+
+    def _fit_card(self, least: int, whole: int, room: int) -> int:
+        """The width of the card that shows its warnings and its buttons without a scroll, for each
+        size of the letters of the system. The results at the right keep their place: the card gets
+        only the width that they do not need."""
+        labels = [w for w in self.card.findChildren(QLabel) if w is not self.card.title_label]
+        key = (
+            least,
+            whole,
+            room,
+            self._width,
+            self._display_width,
+            self.display.texts(),
+            tuple((w.text(), w.isHidden()) for w in labels),
+            tuple(b.isHidden() for b in self.card.findChildren(ElidedButton)),
+        )
+        if key == self._card_key:
+            return self._card_width
+        other = max(DISPLAY_MIN_PX, self.right.minimumSizeHint().width())
+        best = least
+        for smaller, part in SMALLER:
+            self._set_letters(smaller)
+            self.display.set_window_width(self._display_width, part)
+            widths = [
+                w
+                for w in range(least, max(least, whole - other) + 1, CARD_STEP_PX)
+                if self.display.least_height(whole - w) <= room
+            ]
+            fits = [w for w in widths if self._card_height(w) <= room]
+            if fits:
+                best = fits[0]
+                break
+            best = min(widths, key=self._card_height, default=least)
+        self._card_key, self._card_width = key, best
+        return best
+
+    def _arrange_later(self) -> None:
+        """After the layout pass of Qt, one time. It is only for the places and the sizes."""
+        if not self._waits:
+            self._waits = True
+            QTimer.singleShot(0, self, self._arrange)
+
     def _arrange(self) -> None:
-        """The place of the card and of the display, and the height of the display that shows."""
+        """The place of the card and of the display, and the height of the display that shows. Not
+        in a layout pass of Qt: ``_arrange_later`` calls it after the pass (see ``PoseDisplay``)."""
+        self._waits = False
         self._size_display()
         width, needed = self.width(), self.complete_width()
         left = width * LEFT_PART // (LEFT_PART + RIGHT_PART)
         wide = width >= WIDE_PX and left - 20 >= needed
+        margins = self.body.contentsMargins()
+        view = self.scroll.viewport()
+        room = view.height() - margins.top() - margins.bottom()
         if not self.display.isHidden() and width - needed - 40 >= DISPLAY_MIN_PX:
-            left, wide = max(left, needed + 20), width >= WIDE_PX
+            wide = width >= WIDE_PX
+            width = view.width() - margins.left() - margins.right() - self.columns.spacing()
+            left = width * LEFT_PART // (LEFT_PART + RIGHT_PART)
+            left = self._fit_card(max(left, needed), width, room) if wide else left
+        elif self._card_key is not None:  # the usual letters again
+            self._card_key = None
+            self._set_letters(0)
         self.columns.setStretch(0, left)
         self.columns.setStretch(1, width - left)
         if wide is not self._wide:
             self._wide = wide
             direction = QBoxLayout.Direction
             self.columns.setDirection(direction.LeftToRight if wide else direction.TopToBottom)
-        margins = self.body.contentsMargins()
-        room = self.scroll.viewport().height() - margins.top() - margins.bottom()
+        self.columns.update()  # ``setStretch`` does not ask Qt for a new layout
+        content = self.content.layout()
+        if content is not None:
+            content.activate()
         self.display.set_room(room)
 
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802 (Qt name)
         if event.type() == QEvent.Type.Resize and obj is self.scroll.viewport():
-            self._arrange()
+            self._arrange_later()
         return super().eventFilter(obj, event)
 
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 (Qt name)
         super().resizeEvent(event)
-        self._arrange()
+        self._arrange_later()

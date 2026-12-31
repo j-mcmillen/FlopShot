@@ -79,8 +79,6 @@ PICTURE_MIN, PICTURE_LEAST = 90, 40
 #: The height of a picture of a camera, as a part of its width.
 PICTURE_SHAPE = 0.625
 PANEL_GAP = 12
-#: The most calculations of the heights one after the other.
-FIT_MAX = 5
 #: The core tells a pause with the reason why R is blocked. The user reads this page from the unit:
 #: the page has the button, and the light ended (Stop, the end of the arm time).
 LIGHT_GONE = re.compile(r"The camera calibration asked for the light.*?Then push Ready \(R\)\.")
@@ -231,9 +229,9 @@ class CameraPanel(QWidget):
         super().resizeEvent(event)
         self._keep_text_height()
 
-    def set_window_width(self, width: int) -> None:
-        set_px(self.title, scaled(SMALL_PX, width), True)
-        set_px(self.text, scaled(SMALL_PX, width), True)
+    def set_letters(self, pixels: int) -> None:
+        set_px(self.title, pixels, True)
+        set_px(self.text, pixels, True)
         self._keep_text_height()
 
 
@@ -248,7 +246,10 @@ class PoseDisplay(QWidget):
         self._end_ns: int | None = None
         self._event: Any = None
         self._room = 0  # the height that shows without a scroll, or 0: not known
-        self._fits = self._fit_again = False
+        self._resized = QTimer(self)  # only for the heights; it sends nothing
+        self._resized.setSingleShot(True)
+        self._resized.setInterval(0)
+        self._resized.timeout.connect(self._fit)
         self._counts = False  # the phase has a count and a list "Still missing"
 
         def centred(name: str) -> QLabel:
@@ -324,31 +325,37 @@ class PoseDisplay(QWidget):
 
     def set_room(self, height: int) -> None:
         """The height of the page that shows without a scroll."""
-        if height != self._room:
-            self._room = height
-            self._fit()
+        self._room = height
+        self._fit()
+
+    def texts(self) -> tuple[Any, ...]:
+        """What ``least_height`` depends on, without the letters."""
+        labels = [self.instruction, self.pose, self.count]
+        labels += [panel.text for panel in self.panels.values()]
+        shown = tuple((label.text(), label.isHidden()) for label in labels)
+        return (*shown, self._counts, None if self._event is None else self._event.missing)
+
+    def least_height(self, width: int) -> int:
+        """The height that this display needs with this width: without the pictures and the line of
+        the details, with the short list."""
+        if not self._counts:
+            return 0  # no result that must show
+        details, missing = self.details.isHidden(), self.missing.text()
+        self.details.setVisible(False)
+        self._show_missing(STEPS[-1][1])
+        height = self._texts_height(width)
+        self.missing.setText(missing)
+        self.details.setVisible(not details)
+        return height
 
     def _fit(self) -> None:
         """The texts first, then the pictures: a person at the unit sees each result and the list
         "Still missing" without a scroll. Long texts, wide letters or a small window make the
         pictures lower, then the list shorter.
 
-        A change here can give the display another width at once (``resizeEvent``). Then the
-        calculation goes again with that width after this one: an inner one loses its result."""
-        self._fit_again = True
-        if self._fits:
-            return
-        self._fits = True
-        try:
-            for _ in range(FIT_MAX):
-                if not self._fit_again:
-                    break
-                self._fit_again = False
-                self._fit_once(self.width())
-        finally:
-            self._fits = False
-
-    def _fit_once(self, width: int) -> None:
+        Never call this in a layout pass of Qt (``resizeEvent``): Qt can lose a height that changes
+        in it, and a picture was then on the text below it. ``_resized`` calls it after the pass."""
+        width = self.width()
         height = PICTURE_MIN
         for details, lines in STEPS:
             self.details.setVisible(self._counts and details)
@@ -361,6 +368,10 @@ class PoseDisplay(QWidget):
             panel.picture.setVisible(height >= PICTURE_LEAST)
             panel.picture.setFixedHeight(max(height, PICTURE_LEAST))
             panel._keep_text_height()
+        layouts = [*(panel.layout() for panel in self.panels.values()), self.layout()]
+        for layout in layouts:  # at once: no picture is on a text until the next pass
+            if layout is not None:
+                layout.activate()
 
     def _texts_height(self, width: int) -> int:
         """The height of all of the display without the pictures."""
@@ -387,8 +398,7 @@ class PoseDisplay(QWidget):
 
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 (Qt name)
         super().resizeEvent(event)
-        if event.size().width() != event.oldSize().width():
-            self._fit()
+        self._resized.start()
 
     def _instruction(self, event: Any) -> str:
         if event is None:
@@ -432,15 +442,20 @@ class PoseDisplay(QWidget):
         self.word.setText(word)
         set_css(self.word, style.badge_css(colour))
 
-    def set_window_width(self, width: int) -> None:
-        set_px(self.word, scaled(WORD_PX, width), True)
-        set_px(self.instruction, scaled(TEXT_PX, width), True)
-        set_px(self.pose, scaled(POSE_PX, width), True)
-        set_px(self.count, scaled(TEXT_PX, width), True)
-        set_px(self.details, scaled(SMALL_PX, width), False)
-        set_px(self.missing, scaled(SMALL_PX, width), True)
+    def set_window_width(self, width: int, part: float = 1.0) -> None:
+        """``part``: smaller letters, for a system where the texts need too much height."""
+
+        def px(sizes: tuple[int, int]) -> int:
+            return round(scaled(sizes, width) * part)
+
+        set_px(self.word, px(WORD_PX), True)
+        set_px(self.instruction, px(TEXT_PX), True)
+        set_px(self.pose, px(POSE_PX), True)
+        set_px(self.count, px(TEXT_PX), True)
+        set_px(self.details, px(SMALL_PX), False)
+        set_px(self.missing, px(SMALL_PX), True)
         for panel in self.panels.values():
-            panel.set_window_width(width)
+            panel.set_letters(px(SMALL_PX))
         self._fit()
 
 

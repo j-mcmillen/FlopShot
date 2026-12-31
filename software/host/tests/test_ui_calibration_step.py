@@ -28,7 +28,7 @@ from test_ui_camera_step import (  # noqa: F401
 from test_ui_end_to_end import EndToEnd
 from test_ui_setup_steps import CAL, NO_CAL, TeeWatchConfig, TeeZone
 from test_ui_top_bar import armed, idle
-from ui_rig import UiRig, process_events
+from ui_rig import UiRig, font_boxes, process_events
 
 from flopshot.calibration.board import DEFAULT_BOARD, write_board
 from flopshot.calibration.flash_pictures import START_AGAIN, CameraPose
@@ -45,6 +45,7 @@ from flopshot.synth.camcal import FastBoardRenderer, board_poses, calibration_ri
 from flopshot.ui import board_capture as bc
 from flopshot.ui import calibration_step as cs
 from flopshot.ui import focus_step as fs
+from flopshot.ui import step_page
 from flopshot.ui.board_settings import BoardValues, load_board_values
 from flopshot.ui.calibration_values import OPTICS_TEXT
 from flopshot.ui.fit import ElidedButton
@@ -930,7 +931,12 @@ def sent_start_after_click(rig: UiRig) -> cs.CalibrationStepPage:
 
 def test_the_beeps(rig: UiRig, monkeypatch: pytest.MonkeyPatch) -> None:
     beeps: list[int] = []
-    monkeypatch.setattr(bc.QTimer, "singleShot", lambda ms, *_a: beeps.append(ms))
+
+    def later(ms: int, _owner: Any, call: Any) -> None:
+        if call == bc.QApplication.beep:  # not the places of the page
+            beeps.append(ms)
+
+    monkeypatch.setattr(bc.QTimer, "singleShot", later)
     in_phase(rig, "still")
     in_phase(rig, "still")
     assert beeps == [0]
@@ -1200,6 +1206,20 @@ def assert_the_calibration_page_is_complete(rig: UiRig) -> None:
         assert page.content.minimumSizeHint().width() <= view.width()
 
 
+def sizes_of(page: cs.CalibrationStepPage) -> str:
+    """The sizes of the card, for the message: the letters of another computer are different."""
+    view = page.scroll.viewport()
+    lines = [f"viewport {view.width()}x{view.height()}, display {page.display.width()}"]
+    for w in page.card.findChildren(QWidget):
+        if isinstance(w, QLabel | ElidedButton) and w.isVisible() and w.text():
+            fm, top = w.fontMetrics(), w.mapTo(view, w.rect().topLeft()).y()
+            lines.append(
+                f"y {top} {w.width()}x{w.height()} px {w.font().pixelSize()} line "
+                f"{fm.lineSpacing()} em {fm.horizontalAdvance('M')} {w.text()[:20]!r}"
+            )
+    return "\n".join(lines)
+
+
 def is_seen(page: cs.CalibrationStepPage, widget: QWidget) -> bool:
     view = page.scroll.viewport()
     top = widget.mapTo(view, widget.rect().topLeft())
@@ -1260,7 +1280,7 @@ def test_what_shows_without_a_scroll(rig: UiRig, size: tuple[int, int]) -> None:
     rig.emit(event("failed", can_continue=True, result=result(), status="refused"))
     process_events()
     for widget in (page.start_button, page.calculate_button, page.end_button):
-        assert is_seen(page, widget), size
+        assert is_seen(page, widget), (size, sizes_of(page))
 
 
 #: The longest usual texts of the core for one pose.
@@ -1311,7 +1331,8 @@ def assert_the_results_show_without_a_scroll(rig: UiRig) -> None:
                 rig.emit(event(phase, text=text, **fields))
                 process_events(6)
             where = (sizes, phase)
-            assert (rig.window.width(), rig.window.height()) == size, where
+            window = (rig.window.width(), rig.window.height())
+            assert window == size, (where, "size of the window", window)
             seen = [view.word, view.instruction, view.count, view.missing]
             seen += [view.pose] if phase != "paused" else []
             seen += [p.text for p in view.panels.values()]
@@ -1323,16 +1344,54 @@ def assert_the_results_show_without_a_scroll(rig: UiRig) -> None:
             assert view.missing.text().startswith("Still missing:\n- camera A: show the board")
             for panel in view.panels.values():
                 if panel.picture.isVisible():
-                    assert panel.picture.geometry().bottom() < panel.text.geometry().top(), where
+                    places = panel.picture.geometry(), panel.text.geometry()
+                    assert places[0].bottom() < places[1].top(), (where, "on the text", places)
             buttons = [page.end_button, page.calculate_button]
             if phase == "paused":
                 buttons.append(page.start_button)
             for button in buttons:
-                assert button.isVisible() and is_seen(page, button), (where, button.text())
+                message = (where, button.text(), sizes_of(page))
+                assert button.isVisible() and is_seen(page, button), message
+    for size in ((1366, 768), (1920, 1080)):
+        rig.window.resize(*size)
+        rig.emit(event("failed", can_continue=True, result=result(), status="refused"))
+        process_events(6)
+        for button in (page.end_button, page.calculate_button, page.start_button):
+            assert button.isVisible() and is_seen(page, button), (size, "refused", sizes_of(page))
+    for label in (page.caution_label, page.eyes_label, page.safety_label):
+        assert is_seen(page, label), (label.text(), sizes_of(page))
     rig.emit(event("off"))
 
 
 def test_the_results_show_without_a_scroll(rig: UiRig) -> None:
+    assert_the_results_show_without_a_scroll(rig)
+
+
+def with_larger_letters(patch: pytest.MonkeyPatch, factor: float) -> None:
+    """The letters of the page (not of the top bar) as in a system with larger ones."""
+    for module in (step_page, cs, bc):
+        usual = module.scaled
+        patch.setattr(module, "scaled", lambda *a, f=usual: round(f(*a) * factor))
+
+
+def test_the_letters_of_the_card_stay(rig: UiRig) -> None:
+    """The size that fits does not make a usual text bold, and it keeps the larger line of the arm
+    time."""
+    page = in_phase(rig, "paused", can_continue=True)
+    rig.emit(armed(rig.proxy.now_ns(), unconfirmed=True))  # a text with a bold style sheet
+    process_events(6)
+    rig.emit(idle(rig.proxy.now_ns()))
+    rig.window.resize(1366, 768)
+    process_events(6)
+    assert not page.state_label.font().bold() and not page.safety_label.font().bold()
+    assert page.keep_label.font().bold() and page.card.word_label.font().bold()
+    assert page.keep_label.font().pixelSize() > page.state_label.font().pixelSize()
+
+
+def test_the_results_show_with_larger_letters(rig: UiRig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The rule does not depend on the letters of this computer (Windows on GitHub: #640)."""
+    boxes = font_boxes()[0]  # letters 1 em wide are already the widest ones
+    with_larger_letters(monkeypatch, 1.1 if boxes else 1.25)
     assert_the_results_show_without_a_scroll(rig)
 
 

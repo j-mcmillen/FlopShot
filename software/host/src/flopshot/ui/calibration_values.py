@@ -98,6 +98,9 @@ class ValuesCard(Card):
         for text, state in OPTICS:
             self.optics_combo.addItem(text, state)
         prepare_editor(self.optics_combo)
+        # Not the length of its longest text: this was the width of the right part of the page, and
+        # the card with the warnings and the buttons was too narrow (Windows, #640).
+        self.optics_combo.setMinimumContentsLength(12)
         self.filters_check = QCheckBox("IR filters installed")
         self.focus_check = QCheckBox("Focus locked")
         self.uncertainty_check = QCheckBox("Calculate the uncertainty (slower)")
