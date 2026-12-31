@@ -236,6 +236,25 @@ def test_a_still_board_at_another_place_counts_later(t: AutoRig, others: list[Im
     assert not t.show(images, 12.0) and t.flashes == 2
 
 
+def test_a_copy_of_an_older_picture_does_not_count(t: AutoRig, others: list[Images]) -> None:
+    """The board left the place of the last pose, but it is where it was one pose before."""
+    t.still()
+    t.take(others[5])
+    t.take(others[6], 12.0)
+    assert t.flashes == 4
+    assert not t.show(others[5], 12.0) and t.flashes == 4
+
+
+def test_no_pose_while_the_app_examines_the_last_one(t: AutoRig) -> None:
+    t.still()
+    images = t.in_target()
+    t.until("move")
+    t.board._checking = True
+    assert not t.show(images, 4.0) and t.flashes == 0
+    t.board._checking = False
+    assert t.show(images, 1.0)
+
+
 def test_a_pose_that_was_not_good_needs_a_movement(t: AutoRig) -> None:
     t.still()
     images = t.in_target()
@@ -476,11 +495,16 @@ def test_a_result_that_is_ready_does_not_survive_the_pause(t: AutoRig) -> None:
     t.core.handle(cmd.Stop())
     t.rig.run_jobs()
     t.disarm()
-    t.wait(1.0)
+    t.wait(0.05)
     assert t.board.phase == "paused" and t.flashes == 0
     t.arm()
+    # A quick user: the old results are not older than 1 s when the pictures go on.
+    seen = t.now
     t.still(resume=True, start_delay_s=0.0)
-    t.wait(1.5)
+    while t.board.phase != "move":
+        t.wait(0.05)
+    assert t.now - seen < 0.5
+    t.wait(0.3)
     assert t.board.phase == "move" and t.flashes == 0
     assert t.show(images)
 
