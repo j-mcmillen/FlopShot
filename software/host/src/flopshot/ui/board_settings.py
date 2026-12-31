@@ -1,8 +1,8 @@
 """The board of the camera calibration that the app keeps: its file and its measured sizes (issue
 #630).
 
-The user gives these values one time, in the calibration window (tab "Camera calibration"). The page
-"Focus of the lenses" only shows them and uses them. They are in the preference store. The numbers
+The user gives these values one time, on the page "Camera calibration". The page "Focus of the
+lenses" only shows them and uses them. They are in the preference store. The numbers
 of the board itself stay in its file (``calibration.board.read_board``): the app reads the file
 again when it changed.
 """
@@ -25,10 +25,7 @@ MARKER_KEY = "calibration_board/marker_mm"
 
 NO_BOARD_TEXT = "No board is selected."
 #: Where the user gives the values.
-WHERE_TEXT = (
-    "Give the board in the calibration window: tab Camera calibration, field Board, with its "
-    "measured sizes."
-)
+WHERE_TEXT = "Give the board on the page Camera calibration, field Board, with its measured sizes."
 
 
 @dataclass(frozen=True, slots=True)

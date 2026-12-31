@@ -314,7 +314,8 @@ def test_the_menu_bar_keeps_all_its_entries(rig: UiRig) -> None:
         "Tee zones...",
         "Focus of the lenses...",
         "Shot browser...",
-        "Calibration...",
+        "Camera calibration...",
+        "Session calibration...",
     }
     assert {
         "Connect the controller again",

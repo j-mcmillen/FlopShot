@@ -1,90 +1,61 @@
-"""Camera and session calibration dialog (V3-T1, V3-T2, V3-T5, V3-T7, V3-T10).
+"""The window of the session calibration (V3-T2, V3-T5, V3-T7, V3-T10).
 
-The camera calibration tab uses the ChArUco tool of task V3-T1 (issue #75;
-software/docs/calibration.md). It starts the pictures of the board with the flashes of the strobe
-(issue #528): the core takes them and calculates (``flopshot.core.board_capture``), and the tab
-"Pictures of the board" shows the timed guidance (``flopshot.ui.board_capture``). The focus
-step is the page "Focus of the lenses" of the main window (issue #630): a button here shows it. The
-app keeps the board and its measured sizes for the two (``flopshot.ui.board_settings``). It can also
-calculate from a folder of picture pairs, in a worker thread. It shows the result (quality
-numbers, reasons, optics state, identifier). A result that is not refused is kept in the
-calibration store as the active camera calibration.
+The camera calibration is the page "Camera calibration" of the main window (issue #637,
+``flopshot.ui.calibration_step``). This window only shows which one the core uses. While the
+pictures of the board are in work, the button "Run session calibration" is disabled.
 
-The rotation of each camera (0 or 180) is an input of the tab (review I6 of pull request #201).
-It starts from ``capture.json`` of the folder, else from the rotation that the app stored for
-the cameras (page Settings, key ``cameras/<camera>/rotation`` of the preference store of the
-main window). The user must confirm values
-that do not come from ``capture.json``. Only one camera calculation runs at a time in the app:
-a window that is closed during a calculation is shown again by ``open_calibration``, and a
-second window does not start a second calculation.
-
-A closed window is released (issue #345): it is disconnected from the events of the core, its
-job runner is closed and the window is deleted. A window that is closed during its camera
-calculation is released when the calculation ends, if it is not shown again before. The folder
-field is read when the user stops typing, not at each key.
+A closed window is released (issue #345): it is disconnected from the events of the core and
+deleted.
 """
 
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
 import shiboken6
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QCloseEvent, QFontDatabase, QKeyEvent, QShowEvent
+from PySide6.QtGui import QCloseEvent, QKeyEvent
 from PySide6.QtWidgets import (
-    QCheckBox,
     QComboBox,
     QDialog,
-    QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
-    QListWidget,
-    QListWidgetItem,
     QMessageBox,
-    QPlainTextEdit,
     QPushButton,
-    QScrollArea,
-    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
-from flopshot.calibration.folder import FolderSolve, folder_rotations, solve_picture_folder
 from flopshot.calibration.store import (
-    active_camera_calibration_id,
     default_calibration_root,
     default_fixture_file,
-    load_calibration_result,
     load_fixture_definition,
     save_fixture_definition,
-    scan_camera_calibrations,
-    set_active_camera_calibration,
 )
 from flopshot.core import commands as cmd
 from flopshot.ui import style
-from flopshot.ui.board_capture import SAFETY_TEXT, BoardCaptureView
-from flopshot.ui.board_settings import BoardValues, load_board_values, save_board_values
+from flopshot.ui.board_capture import CYCLE
 from flopshot.ui.bridge import AppProxy
-from flopshot.ui.browser_jobs import JobRunner
 
 _DIALOG: CalibrationWindow | None = None
-#: The window whose camera calculation runs, or None: one calculation at a time in the app.
-_CAMERA_JOB_OWNER: CalibrationWindow | None = None
-
-#: The job lane of the camera calibration (one job at a time).
-CAMERA_LANE = "files"
-#: The folder field is read this time after the last key (issue #345).
-FOLDER_CHECK_DELAY_MS = 400
+#: The pictures of the board are in work (``BoardCaptureEvent.phase``).
+BOARD_PHASES = CYCLE | {"paused", "calculating"}
 #: The button "Run session calibration" waits for the answer of the core at most this time
 #: after a click (finding S2 of pull request #471).
 RUN_ANSWER_MS = 3000
+#: The size of the window that also had the camera calibration. With it, the steps for the user show
+#: until the start of step 5 (safety). A smaller window cuts them.
+WINDOW_SIZE = (736, 705)
+#: "Run session calibration" does not operate while the core has these pictures, also in a pause.
+BOARD_BUSY_TEXT = (
+    "The app has pictures of the camera calibration that are not complete. End them on the page "
+    "Camera calibration (the button 'End without a result'), then run the session calibration."
+)
 _ENTER_KEYS = (Qt.Key.Key_Return, Qt.Key.Key_Enter)
 
 
@@ -129,40 +100,6 @@ CALIBRATION_FRAMES_TEXT = (
 )
 
 
-def _board_folder() -> str:
-    """The folder of the printed calibration target, when the app runs from the repository."""
-    parents = Path(__file__).resolve().parents
-    folder = parents[5] / "hardware" / "calibration-target" if len(parents) > 5 else None
-    return str(folder) if folder is not None and folder.is_dir() else ""
-
-
-#: The place of the focus step (issue #630).
-FOCUS_PLACE_TEXT = (
-    "Set the focus of the lenses before you take the pictures: page Setup, step Focus of the "
-    "lenses. A new focus makes each earlier camera calibration not valid."
-)
-FOCUS_PAGE_BUTTON = "Close this window, show the focus page"
-#: The board fields have the values of the last time.
-KEPT_BOARD_TEXT = (
-    "The app kept this board and its measured sizes. Examine them before you start. A folder of "
-    "pictures uses its own board until you change a value here."
-)
-
-#: The instructions of the pictures of the board (issue #528).
-BOARD_STEPS_TEXT = (
-    "1. The cameras must be in the stream mode (the default), and the controller needs the "
-    "firmware 0.8.0 or later. Select the file of your board above (the printed calibration target: "
-    "hardware/calibration-target/board.json), and give its measured sizes.\n"
-    "2. Switch the tee watch on with its watch flashes, and arm the strobe (Ready key in the main "
-    "window). An arm time of 300 s is sufficient for approximately 35 poses of 8 s.\n"
-    "3. Push 'Start', then take the board and go to the unit. The display tells when to HOLD STILL "
-    "(two short flash sequences) and when to MOVE. No key is necessary.\n"
-    "4. Show the board to the two cameras at 0.35 m to 0.8 m: in each corner of the pictures, "
-    "tilted by 20 degrees or more up, down, left and right. The app stops when the pictures are "
-    "enough, and calculates.\n" + SAFETY_TEXT
-)
-
-
 #: What the state "session calibration" waits for, and how to leave it (review F6 of #202,
 #: calibration-fixture-spec.md section 14.6).
 GATE_LOCKED_TEXT = (
@@ -181,58 +118,6 @@ LEAVE_CONFIRM_TEXT = (
     "tee watch: the tee watch can see the ball B1 of the fixture as a ball on the tee. Remove "
     "the fixture first (with the strobe not armed)."
 )
-
-
-def _camera_job_owner() -> CalibrationWindow | None:
-    """The window whose camera calculation runs, or None. A window whose job runner was closed
-    keeps the calculation only while its worker still runs. A window that Qt deleted (for
-    example with its parent) has no calculation."""
-    global _CAMERA_JOB_OWNER
-    owner = _CAMERA_JOB_OWNER
-    if owner is not None and (
-        not shiboken6.isValid(owner) or (owner.jobs.closed and not owner.jobs.busy())
-    ):
-        _CAMERA_JOB_OWNER = owner = None
-    return owner
-
-
-def stored_rotations(store: Any) -> dict[str, int]:
-    """The rotation of each camera that the app stored (``cameras/<camera>/rotation`` of the
-    preference store of the main window, as ``flopshot-record`` reads it). 0 without a store,
-    without a value, or if the store cannot be read."""
-    from flopshot.cameras.rotation import load_rotations
-
-    try:
-        return load_rotations(store)
-    except Exception:
-        return {"a": 0, "b": 0}
-
-
-def active_from_scan(results: list[Any], root: Path) -> Any:
-    """The active camera calibration, with the result of ``scan_camera_calibrations`` (newest
-    first): the same choice as ``get_active_calibration_result``, without a second scan. The
-    calibration that ``active.json`` names is read again only if it is not in ``results`` (a
-    file that is not valid: the error of the store goes to the caller)."""
-    cid = active_camera_calibration_id(root)
-    if cid is None:
-        return results[0] if results else None
-    for result in results:
-        if result.calibration_id == cid:
-            return result
-    return load_calibration_result(cid, root)
-
-
-def calibration_line(result: Any, active_id: str | None) -> str:
-    """One line of the list of the stored camera calibrations."""
-    st = result.stereo
-    base = "-" if st is None else f"{st.baseline_m * 1000:.2f} mm"
-    rms = ", ".join(f"{lens.rms_px:.3f}" for _, lens in sorted(result.cameras.items()))
-    mark = " [ACTIVE]" if result.calibration_id == active_id else ""
-    rot = "/".join(str(v) for _, v in sorted(result.rotation.items()))
-    return (
-        f"{result.calibration_id}{mark} | {result.status} | optics {result.optics.state} | "
-        f"rotation {rot} | baseline {base} | rms ({rms}) px | {result.created_utc}"
-    )
 
 
 class RunButton(QPushButton):
@@ -255,16 +140,15 @@ class RunButton(QPushButton):
 
 
 class CalibrationWindow(QDialog):
-    """Non-modal dialog for camera calibration management and session fixture calibration."""
+    """Non-modal dialog for the session calibration with the fixture."""
 
     def __init__(
         self,
         proxy: AppProxy,
         *,
         calibration_root: Path | None = None,
-        store: Any = None,
+        board_phase: str = "off",
         parent: QWidget | None = None,
-        focus_page: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(parent)
         self.proxy = proxy
@@ -273,19 +157,9 @@ class CalibrationWindow(QDialog):
         self.calibration_root: Path = (
             Path(calibration_root) if calibration_root is not None else default_calibration_root()
         )
-        #: The preference store of the main window (the stored rotation of the cameras).
-        self.store = store
-        #: Shows the page "Focus of the lenses" of the main window.
-        self.focus_page = focus_page
-        self.jobs = JobRunner(self)
-        # A closed window is released (issue #345), except while its camera calculation runs:
-        # ``_closed`` then keeps it, and ``open_calibration`` shows it again. Each way to close
-        # (the Close button, ``close()``, Esc, ``reject()``, ``accept()``, ``done()``) goes to
-        # ``_closed``. No ``WA_DeleteOnClose``: ``QDialog.done`` would delete the window with
-        # no close event (review B1 of #384).
-        #: True if the window was closed while its camera calculation ran: the window is
-        #: released when the calculation ends, if it is not shown again before.
-        self._release_after_job = False
+        # Each way to close (the Close button, ``close()``, Esc, ``reject()``, ``accept()``,
+        # ``done()``) goes to ``_closed``. No ``WA_DeleteOnClose``: ``QDialog.done`` would delete
+        # the window with no close event (review B1 of #384).
         #: True after ``_release``: the window is deleted.
         self._released = False
         #: True while the window is connected to ``calibration_status``.
@@ -299,29 +173,14 @@ class CalibrationWindow(QDialog):
         self._run_timer.setSingleShot(True)
         self._run_timer.setInterval(RUN_ANSWER_MS)
         self._run_timer.timeout.connect(self._run_answered)
-        #: The start command of the camera calibration that waits for the answer of the core: a
-        #: second click sends no second one. The same time limit.
-        self._board_waits = False
-        self._board_timer = QTimer(self)
-        self._board_timer.setSingleShot(True)
-        self._board_timer.setInterval(RUN_ANSWER_MS)
-        self._board_timer.timeout.connect(self._board_answered)
-        self.setWindowTitle("FlopShot Calibration")
-        self.resize(640, 520)
+        #: The pictures of the board are in work: they use the strobe and the cameras.
+        self._board_busy = board_phase in BOARD_PHASES
+        self.setWindowTitle("FlopShot Session calibration")
+        self.resize(*WINDOW_SIZE)
 
         root_layout = QVBoxLayout(self)
-        self.tabs = QTabWidget()
-        root_layout.addWidget(self.tabs, 1)
-
-        self.camera_tab = self._build_camera_tab()
         self.session_tab = self._build_session_tab()
-        self.tabs.addTab(self.session_tab, "Session calibration")
-        self.tabs.addTab(self.camera_tab, "Camera calibration")
-        #: The timed guidance of the pictures of the board (issue #528).
-        self.board_view = BoardCaptureView(self.proxy)
-        self.board_view.start_requested.connect(self.start_board_capture)
-        self.board_view.calculate_requested.connect(self.calculate_board_capture)
-        self.tabs.addTab(self.board_view, "Pictures of the board")
+        root_layout.addWidget(self.session_tab, 1)
 
         close_row = QHBoxLayout()
         close_row.addStretch(1)
@@ -334,7 +193,6 @@ class CalibrationWindow(QDialog):
         self.proxy.events.board_capture.connect(self.on_board_capture)
         self.proxy.events.app_ended.connect(self._on_app_ended)
         self._connected = True
-        self.refresh_camera_list()
         self.refresh_fixture_state()
         self.on_calibration_status(self.proxy.calibration_status)
 
@@ -354,31 +212,15 @@ class CalibrationWindow(QDialog):
             self._closed()
 
     def _closed(self) -> None:
-        """Release the closed window (issue #345): disconnect it from the proxy, close its job
-        runner and delete it. While its camera calculation runs, the window is only hidden: it
-        keeps the calculation, ``open_calibration`` shows it again, and it is released when the
-        calculation ends (if it is not shown again before)."""
+        """Release the closed window (issue #345): disconnect it from the proxy and delete it."""
         if self._released:
-            return
-        self.board_view.end()  # nobody sees the guidance: no more flash sequences
-        if self.camera_job_running:
-            self._release_after_job = True
             return
         self._release()
         self.deleteLater()
 
-    def _release_if_closed(self) -> None:
-        """After the calculation of a window that was closed during it: release the window if
-        it was not shown again. (Qt sends no second close event to the hidden window.)"""
-        if self._release_after_job and not self.isVisible() and not self.camera_job_running:
-            self._release()
-            self.deleteLater()
-
     def _release(self) -> None:
-        """Disconnect the window from the proxy and close its job runner (the window is
-        deleted after this)."""
+        """Disconnect the window from the proxy (the window is deleted after this)."""
         global _DIALOG
-        self._release_after_job = False
         self._released = True
         if self._connected:
             self._connected = False
@@ -386,17 +228,9 @@ class CalibrationWindow(QDialog):
                 self.proxy.events.calibration_status.disconnect(self.on_calibration_status)
                 self.proxy.events.board_capture.disconnect(self.on_board_capture)
                 self.proxy.events.app_ended.disconnect(self._on_app_ended)
-        self._folder_timer.stop()
         self._run_timer.stop()
-        self._board_timer.stop()
-        self.jobs.close()
         if _DIALOG is self:
             _DIALOG = None
-
-    def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 (Qt name)
-        # Shown again during its calculation: the window stays after the calculation.
-        self._release_after_job = False
-        super().showEvent(event)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802 (Qt name)
         # A held Enter, or Enter while the tab keeps the focus of the disabled button "Run
@@ -406,179 +240,9 @@ class CalibrationWindow(QDialog):
         ):
             event.accept()
             return
-        # Esc stops the strobe (the main window sends it, ``stop_path``). It must not also close
-        # the window during the pictures of the board: the user continues after the stop.
-        if event.key() == Qt.Key.Key_Escape and self.board_view.takes_esc:
-            event.accept()
-            return
         super().keyPressEvent(event)
 
     # ------------------------------------------------------------------ tabs
-
-    def _build_camera_tab(self) -> QWidget:
-        tab = QScrollArea()
-        tab.setWidgetResizable(True)
-        content = QWidget()
-        tab.setWidget(content)
-        layout = QVBoxLayout(content)
-
-        self.cam_active_label = QLabel()
-        self.cam_active_label.setWordWrap(True)
-        layout.addWidget(self.cam_active_label)
-
-        box_list = QGroupBox("Stored camera calibrations")
-        bl = QVBoxLayout(box_list)
-        self.cam_list = QListWidget()
-        bl.addWidget(self.cam_list)
-        row_btn = QHBoxLayout()
-        self.activate_btn = QPushButton("Set active")
-        self.activate_btn.clicked.connect(self.activate_selected_camera_calibration)
-        refresh_btn = QPushButton("Refresh")
-        refresh_btn.clicked.connect(self.refresh_camera_list)
-        row_btn.addWidget(self.activate_btn)
-        row_btn.addWidget(refresh_btn)
-        row_btn.addStretch(1)
-        bl.addLayout(row_btn)
-        layout.addWidget(box_list)
-
-        box_board = QGroupBox("Board and optics")
-        form = QFormLayout(box_board)
-        board_row = QHBoxLayout()
-        self.board_edit = QLineEdit()
-        self.board_edit.setPlaceholderText(
-            "board.json (for a picture folder, empty: the board of the folder)"
-        )
-        board_btn = QPushButton("Browse...")
-        board_btn.clicked.connect(self._browse_board)
-        board_row.addWidget(self.board_edit, 1)
-        board_row.addWidget(board_btn)
-        form.addRow("Board:", board_row)
-
-        self.square_spin = QDoubleSpinBox()
-        self.square_spin.setRange(0.0, 200.0)
-        self.square_spin.setDecimals(3)
-        self.square_spin.setSpecialValueText("as the board")
-        self.marker_spin = QDoubleSpinBox()
-        self.marker_spin.setRange(0.0, 200.0)
-        self.marker_spin.setDecimals(3)
-        self.marker_spin.setSpecialValueText("as the board")
-        form.addRow("Measured square (mm):", self.square_spin)
-        form.addRow("Measured marker (mm):", self.marker_spin)
-        self.kept_label = QLabel(KEPT_BOARD_TEXT)
-        self.kept_label.setWordWrap(True)
-        self.kept_label.hide()
-        form.addRow(self.kept_label)
-        #: The fields have the kept values, and the user did not change them in this window.
-        self._board_is_kept = False
-        self._board_file = ""  # the file that the measured sizes are for
-        self._show_kept_board()
-        self.board_edit.textEdited.connect(self._board_changed)
-        self.board_edit.editingFinished.connect(self._board_edited)
-        for spin in (self.square_spin, self.marker_spin):
-            spin.valueChanged.connect(self._board_changed)
-            spin.editingFinished.connect(self._board_edited)
-
-        self.optics_combo = QComboBox()
-        self.optics_combo.addItem("Provisional (no IR filters or focus not locked)", "provisional")
-        self.optics_combo.addItem("Final (IR filters installed, focus locked)", "final")
-        self.filters_check = QCheckBox("IR filters installed")
-        self.focus_check = QCheckBox("Focus locked")
-        form.addRow("Optics:", self.optics_combo)
-        form.addRow("", self.filters_check)
-        form.addRow("", self.focus_check)
-        self.uncertainty_check = QCheckBox("Calculate the uncertainty (slower)")
-        self.uncertainty_check.setChecked(True)
-        form.addRow("", self.uncertainty_check)
-        layout.addWidget(box_board)
-
-        box_take = QGroupBox("Take the pictures with the strobe")
-        form = QFormLayout(box_take)
-        self.board_steps = QLabel(BOARD_STEPS_TEXT)
-        self.board_steps.setWordWrap(True)
-        form.addRow(self.board_steps)
-        self.focus_place_label = QLabel(FOCUS_PLACE_TEXT)
-        self.focus_place_label.setWordWrap(True)
-        form.addRow(self.focus_place_label)
-        self.focus_page_btn = QPushButton(FOCUS_PAGE_BUTTON)
-        self.focus_page_btn.setAutoDefault(False)
-        self.focus_page_btn.clicked.connect(self._show_focus_page)
-        form.addRow(self.focus_page_btn)
-        if self.focus_page is None:
-            self.focus_page_btn.hide()
-        self.pose_spin = QDoubleSpinBox()
-        self.pose_spin.setRange(8.0, 30.0)
-        self.pose_spin.setSingleStep(0.5)
-        self.pose_spin.setDecimals(1)
-        self.pose_spin.setValue(8.0)
-        form.addRow("Time for each pose (s):", self.pose_spin)
-        self.start_board_btn = RunButton("Start")
-        self.start_board_btn.clicked.connect(lambda: self.start_board_capture(False))
-        form.addRow(self.start_board_btn)
-        self.board_message = QLabel()
-        self.board_message.setWordWrap(True)
-        form.addRow(self.board_message)
-        layout.addWidget(box_take)
-
-        box_run = QGroupBox("Calculate from a folder of picture pairs")
-        form = QFormLayout(box_run)
-        dir_row = QHBoxLayout()
-        self.pair_dir_edit = QLineEdit()
-        self.pair_dir_edit.setPlaceholderText("folder in calibrations/board-pictures")
-        browse_btn = QPushButton("Browse...")
-        browse_btn.clicked.connect(self._browse_pair_dir)
-        dir_row.addWidget(self.pair_dir_edit, 1)
-        dir_row.addWidget(browse_btn)
-        form.addRow("Pictures folder:", dir_row)
-
-        # The rotation of each camera at the pictures (review I6 of #201).
-        rot_row = QHBoxLayout()
-        self.rotation_combos: dict[str, QComboBox] = {}
-        for cam in ("a", "b"):
-            combo = QComboBox()
-            combo.addItem("0 degrees", 0)
-            combo.addItem("180 degrees", 180)
-            combo.currentIndexChanged.connect(self._rotation_changed)
-            self.rotation_combos[cam] = combo
-            rot_row.addWidget(QLabel(f"Camera {cam.upper()}:"))
-            rot_row.addWidget(combo)
-        rot_row.addStretch(1)
-        form.addRow("Rotation:", rot_row)
-        self.rotation_source_label = QLabel()
-        self.rotation_source_label.setWordWrap(True)
-        form.addRow("", self.rotation_source_label)
-        self.rotation_confirm_check = QCheckBox(
-            "The rotation values are those of the cameras when the pictures were taken"
-        )
-        form.addRow("", self.rotation_confirm_check)
-        #: The rotation of capture.json of the folder, or None.
-        self.folder_rotation: dict[str, int] | None = None
-        self._setting_rotation = False
-        # The folder is read when the user stops typing, not at each key (issue #345): a
-        # short timer, or at once when the field loses the focus or a value of the rotation
-        # is read (``_check_folder_now``).
-        self._folder_pending = False
-        self._folder_timer = QTimer(self)
-        self._folder_timer.setSingleShot(True)
-        self._folder_timer.setInterval(FOLDER_CHECK_DELAY_MS)
-        self._folder_timer.timeout.connect(self._check_folder_now)
-        self.pair_dir_edit.textChanged.connect(self._folder_text_changed)
-        self.pair_dir_edit.editingFinished.connect(self._check_folder_now)
-
-        self.run_cam_btn = QPushButton("Calculate and keep")
-        self.run_cam_btn.clicked.connect(self.run_camera_calibration_from_dir)
-        form.addRow(self.run_cam_btn)
-
-        self.cam_result_label = QLabel()
-        self.cam_result_label.setWordWrap(True)
-        form.addRow("Result:", self.cam_result_label)
-        self.cam_report = QPlainTextEdit()
-        self.cam_report.setReadOnly(True)
-        self.cam_report.setMinimumHeight(180)
-        self.cam_report.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
-        form.addRow(self.cam_report)
-        layout.addWidget(box_run)
-        self._folder_changed("")
-        return tab
 
     def _build_session_tab(self) -> QWidget:
         tab = QWidget()
@@ -621,6 +285,12 @@ class CalibrationWindow(QDialog):
         btn_row.addWidget(self.unlock_gate_btn)
         layout.addLayout(btn_row)
 
+        self.board_note = QLabel(BOARD_BUSY_TEXT)
+        self.board_note.setWordWrap(True)
+        self.board_note.setStyleSheet(f"color: {style.WARNING};")
+        self.board_note.setVisible(self._board_busy)
+        layout.addWidget(self.board_note)
+
         box_status = QGroupBox("Session calibration and movement status")
         sl = QFormLayout(box_status)
         # The active camera calibration: identifier, optics state, or why it is not used
@@ -648,41 +318,6 @@ class CalibrationWindow(QDialog):
         return tab
 
     # ------------------------------------------------------------------ actions
-
-    def refresh_camera_list(self) -> None:
-        self.cam_list.clear()
-        # One scan of the store (issue #345): the active calibration comes from its result,
-        # as ``get_active_calibration_result`` selects it (the file that ``active.json`` names,
-        # else the newest one).
-        results, skipped = scan_camera_calibrations(self.calibration_root)
-        try:
-            active = active_from_scan(results, self.calibration_root)
-        except (OSError, ValueError) as exc:
-            active = None
-            self.cam_active_label.setText(f"The active camera calibration cannot be read: {exc}")
-            self.cam_active_label.setStyleSheet(f"color: {style.FAIL}; font-weight: bold;")
-        else:
-            if active is None:
-                self.cam_active_label.setText(
-                    "No camera calibration exists. Take the pictures of the board below."
-                )
-                self.cam_active_label.setStyleSheet(f"color: {style.WARNING}; font-weight: bold;")
-            else:
-                text = f"Active camera calibration: {active.calibration_id} ({active.status}, "
-                text += f"optics {active.optics.state})"
-                if active.optics.state == "provisional":
-                    text += ". Provisional: calibrate again with the IR filters and locked focus."
-                self.cam_active_label.setText(text)
-                color = style.OK if active.optics.state == "final" else style.WARNING
-                self.cam_active_label.setStyleSheet(f"color: {color}; font-weight: bold;")
-        if skipped:
-            # Review I7 of #201: a file that is not used is visible, not only in the log.
-            self.cam_active_label.setText(self.cam_active_label.text() + "\n" + "\n".join(skipped))
-        active_id = None if active is None else active.calibration_id
-        for result in results:
-            item = QListWidgetItem(calibration_line(result, active_id))
-            item.setData(1000, result.calibration_id)
-            self.cam_list.addItem(item)
 
     def refresh_fixture_state(self) -> None:
         """Show the fixture definition of the store, or tell the user that there is none."""
@@ -732,375 +367,15 @@ class CalibrationWindow(QDialog):
         self.refresh_fixture_state()
         return True
 
-    def activate_selected_camera_calibration(self) -> None:
-        item = self.cam_list.currentItem()
-        if item is None:
-            return
-        cid = str(item.data(1000))
-        try:
-            set_active_camera_calibration(cid, self.calibration_root)
-        except (OSError, ValueError) as exc:
-            self.cam_result_label.setText(f"{cid} cannot be made active: {exc}")
-            return
-        self.refresh_camera_list()
-        if self.proxy.running:
-            self.proxy.command(cmd.ReloadCameraCalibration(cid))
-
-    def _browse_pair_dir(self) -> None:
-        picked = QFileDialog.getExistingDirectory(self, "Select the folder of the pictures")
-        if picked:
-            self.pair_dir_edit.setText(picked)
-
-    def _browse_board(self) -> None:
-        picked, _ = QFileDialog.getOpenFileName(
-            self, "Select board.json", _board_folder(), "Board (board.json *.json)"
-        )
-        if picked:
-            self.board_edit.setText(picked)
-            self._board_changed()
-            self._board_edited()
-
-    # ------------------------------------------------------------------ the kept board
-
-    def _show_kept_board(self) -> None:
-        """The board of the last time (issue #630). It sends nothing."""
-        values = load_board_values(self.store)
-        if not values.path:
-            return
-        self.board_edit.setText(values.path)
-        self.square_spin.setValue(values.square_mm)
-        self.marker_spin.setValue(values.marker_mm)
-        self._board_file, self._board_is_kept = values.path, True
-        self.kept_label.show()
-
-    def _board_changed(self, *_: Any) -> None:
-        """The user changed a value: the fields are for all the functions of the tab."""
-        self._board_is_kept = False
-        self.kept_label.hide()
-
-    def _board_edited(self) -> None:
-        """The user completed a value. Another file is another board: its sizes are not known."""
-        path = self.board_edit.text().strip()
-        if self._board_file and path != self._board_file:
-            self.square_spin.setValue(0.0)
-            self.marker_spin.setValue(0.0)
-        self._board_file = path
-        self._keep_board()
-
-    def _board_values(self) -> BoardValues:
-        return BoardValues(
-            self.board_edit.text().strip(), self.square_spin.value(), self.marker_spin.value()
-        )
-
-    def _keep_board(self) -> None:
-        try:
-            save_board_values(self.store, self._board_values())
-        except Exception as exc:  # the calibration continues
-            self.board_message.setText(f"The app did not keep the board: {exc}")
-
-    def _show_focus_page(self) -> None:
-        """Show the focus page of the main window in the place of this window."""
-        if self.focus_page is not None and self.close():
-            self.focus_page()
-
-    # ------------------------------------------------------------------ the rotation input
-
-    def rotations(self) -> dict[str, int]:
-        """The rotation of each camera in the tab (after the check of a changed folder)."""
-        self._check_folder_now()
-        return self._combo_rotations()
-
-    def _combo_rotations(self) -> dict[str, int]:
-        return {cam: int(combo.currentData()) for cam, combo in self.rotation_combos.items()}
-
-    def _folder_text_changed(self, _text: str) -> None:
-        """A key in the folder field: the folder is read later (no file work at each key).
-        A text that the program sets (``setText``, the "Browse..." button) is read at once."""
-        self._folder_pending = True
-        if self.pair_dir_edit.isModified():
-            self._folder_timer.start()
-        else:
-            self._check_folder_now()
-
-    def _check_folder_now(self) -> None:
-        """Read the changed folder now, if a change waits."""
-        if not self._folder_pending:
-            return
-        self._folder_pending = False
-        self._folder_timer.stop()
-        self._folder_changed(self.pair_dir_edit.text())
-
-    def _set_rotations(self, values: Mapping[str, int]) -> None:
-        self._setting_rotation = True
-        try:
-            for cam, combo in self.rotation_combos.items():
-                combo.setCurrentIndex(max(0, combo.findData(int(values.get(cam, 0)))))
-        finally:
-            self._setting_rotation = False
-
-    def rotation_needs_confirmation(self) -> bool:
-        """True if the values do not come from ``capture.json`` of the folder."""
-        self._check_folder_now()
-        return self._needs_confirmation()
-
-    def _needs_confirmation(self) -> bool:
-        return self.folder_rotation is None or self._combo_rotations() != self.folder_rotation
-
-    def _folder_changed(self, text: str) -> None:
-        """A new folder: the rotation of ``capture.json``, else the stored rotation."""
-        from flopshot.calibration.capture import read_capture_info
-
-        folder = Path(text.strip()) if text.strip() else None
-        self.folder_rotation = None
-        if folder is not None and folder.is_dir():
-            try:
-                self.folder_rotation = folder_rotations(read_capture_info(folder))
-            except (OSError, ValueError):
-                self.folder_rotation = None
-        self._set_rotations(
-            self.folder_rotation
-            if self.folder_rotation is not None
-            else stored_rotations(self.store)
-        )
-        self._rotation_changed()
-
-    def _rotation_changed(self, *_: Any) -> None:
-        if self._setting_rotation:
-            return
-        self.rotation_confirm_check.setChecked(False)
-        folder_rot = self.folder_rotation
-        if folder_rot is not None and self._combo_rotations() == folder_rot:
-            text = "From capture.json of the folder."
-        elif folder_rot is not None:
-            text = (
-                f"Changed: capture.json of the folder has A {folder_rot['a']}, B "
-                f"{folder_rot['b']} degrees. Confirm the values below."
-            )
-        else:
-            text = (
-                "The folder has no rotation information (capture.json). The values are the "
-                "stored rotation of the cameras of the app. Check them and confirm below."
-            )
-        self.rotation_source_label.setText(text)
-        self.rotation_confirm_check.setVisible(self._needs_confirmation())
-
-    # ------------------------------------------------------------------ the strobe (issue #528)
-
-    def _optics(self) -> tuple[str, str] | None:
-        """The state of the optics and its note, or None if they do not agree."""
-        state = str(self.optics_combo.currentData())
-        filters, focus = self.filters_check.isChecked(), self.focus_check.isChecked()
-        if state == "final" and not (filters and focus):
-            return None
-        note = ", ".join(
-            [
-                "filters installed" if filters else "no IR filters",
-                "focus locked" if focus else "focus not locked",
-            ]
-        )
-        return state, note
-
-    def _board(self) -> Any:
-        """The board of the file in the tab, with the measured sizes. Raises ValueError (also
-        without a file: a wrong board gives a wrong scale or no detection) or OSError."""
-        values = self._board_values()
-        if not values.path:
-            raise ValueError(
-                "select the file of your board (field 'Board'). The printed calibration target of "
-                "the repository has the file hardware/calibration-target/board.json."
-            )
-        board = values.board()
-        self._keep_board()  # a good board: also for the focus page
-        return board
-
-    def start_board_capture(self, resume: bool) -> None:
-        """Start the pictures of the board (``resume``: with the pictures until now)."""
-        if self._board_waits:
-            return
-        message = ""
-        board, optics = None, self._optics()
-        if not self.proxy.running:
-            message = "Start a session first."
-        elif optics is None:
-            message = "A final calibration needs the IR filters installed and the focus locked."
-        else:
-            try:
-                board = self._board()
-            except (OSError, ValueError) as exc:
-                message = f"The board is not valid: {exc}"
-        self.board_message.setText(message)
-        if message or optics is None:
-            self.tabs.setCurrentWidget(self.camera_tab)
-            return
-        self._show_board_view()
-        self.board_view.started()
-        sent = self.proxy.command(
-            cmd.StartBoardCapture(
-                board=board,
-                optics=optics[0],
-                optics_note=optics[1],
-                pose_s=float(self.pose_spin.value()),
-                uncertainty=self.uncertainty_check.isChecked(),
-                resume=resume,
-            )
-        )
-        if sent:
-            self._wait_for_board()
-
-    def calculate_board_capture(self) -> None:
-        """The button "Calculate now": with the sizes of the board that are in the tab now."""
-        try:
-            board = self._board()
-        except (OSError, ValueError) as exc:
-            self.board_view.show_notice(f"The board is not valid: {exc}")
-            return
-        self.proxy.command(cmd.EndBoardCapture(True, board))
-
-    def _wait_for_board(self) -> None:
-        self._board_waits = True
-        self._board_timer.start()
-        self._enable_board_buttons()
-
-    def _board_answered(self) -> None:
-        """The core answered, or the time limit ended."""
-        self._board_waits = False
-        self._board_timer.stop()
-        self._enable_board_buttons()
-
-    def _show_board_view(self) -> None:
-        """The display must be readable from the unit: a large window."""
-        self.tabs.setCurrentWidget(self.board_view)
-        area = self.screen().availableGeometry()
-        size = self.size()
-        self.resize(
-            max(size.width(), min(1300, area.width() - 40)),
-            max(size.height(), min(950, area.height() - 60)),
-        )
-
     def on_board_capture(self, event: Any) -> None:
-        from flopshot.calibration.cli import report_text
-
-        self.board_view.on_board_capture(event)
-        self._board_answered()
-        self.board_message.setText(event.text)
-        if event.result is None:
-            return
-        self.cam_report.setPlainText(report_text(event.result) + f"\nfolder: {event.folder}")
-        self.cam_result_label.setText(event.text)
-        color = {"ok": style.OK, "warning": style.WARNING}.get(event.status, style.FAIL)
-        self.cam_result_label.setStyleSheet(f"color: {color};")
-        self.refresh_camera_list()
-
-    def _on_app_ended(self, _event: Any) -> None:
-        self.board_view.reset()
-        self._board_answered()
-
-    def _enable_board_buttons(self) -> None:
-        self.start_board_btn.setEnabled(not self.board_view.in_work and not self._board_waits)
-        self.focus_page_btn.setEnabled(not self.board_view.in_work and not self._board_waits)
-        self.board_view.enable_start(not self._board_waits)
+        self._board_busy = event.phase in BOARD_PHASES
+        self.board_note.setVisible(self._board_busy)
         self._enable_run_button()
 
-    # ------------------------------------------------------------------ the calculation
-
-    @property
-    def camera_job_running(self) -> bool:
-        """True while the camera calculation of this window runs."""
-        return _camera_job_owner() is self
-
-    def run_camera_calibration_from_dir(self) -> None:
-        """Start the calculation in the worker (the GUI thread does not wait). Only one
-        calculation at a time in the app (review I6 of #201)."""
-        global _CAMERA_JOB_OWNER
-        from flopshot.calibration.result import Optics
-
-        if _camera_job_owner() is not None:
-            self.cam_result_label.setText(
-                "A camera calibration is being calculated. Wait for its result."
-            )
-            return
-        folder_text = self.pair_dir_edit.text().strip()
-        if not folder_text:
-            self.cam_result_label.setText("Select the folder of the pictures.")
-            return
-        folder = Path(folder_text)
-        if not folder.is_dir():
-            self.cam_result_label.setText(f"Folder not found: {folder}")
-            return
-        state_note = self._optics()
-        if state_note is None:
-            self.cam_result_label.setText(
-                "A final calibration needs the IR filters installed and the focus locked."
-            )
-            return
-        if self.rotation_needs_confirmation() and not self.rotation_confirm_check.isChecked():
-            self.cam_result_label.setText(
-                "Check the rotation of each camera and confirm it: "
-                + self.rotation_source_label.text()
-            )
-            return
-        # The board of the last time is only for the strobe: the folder has its own one.
-        values = BoardValues() if self._board_is_kept else self._board_values()
-        kwargs: dict[str, Any] = {
-            "board_file": Path(values.path) if values.path else None,
-            "square_mm": values.square_mm,
-            "marker_mm": values.marker_mm,
-            "optics": Optics(*state_note),
-            "jackknife": self.uncertainty_check.isChecked(),
-            "calibration_root": self.calibration_root,
-            "rotation": self.rotations(),
-        }
-        if not self.jobs.submit(
-            CAMERA_LANE,
-            lambda: solve_picture_folder(folder, **kwargs),
-            self._camera_calibration_done,
-            self._camera_calibration_failed,
-        ):
-            self.cam_result_label.setText("The window is closed: the calculation did not start.")
-            return
-        _CAMERA_JOB_OWNER = self
-        self.run_cam_btn.setEnabled(False)
-        self.cam_result_label.setText("Calculating...")
-        self.cam_report.setPlainText("")
-
-    def _camera_job_ended(self) -> None:
-        global _CAMERA_JOB_OWNER
-        if _CAMERA_JOB_OWNER is self:
-            _CAMERA_JOB_OWNER = None
-        self.run_cam_btn.setEnabled(True)
-        if self._release_after_job and not self.isVisible():
-            # Closed during the calculation and not shown again: release the window now
-            # (after the result slot, not inside the drain of its job runner).
-            QTimer.singleShot(0, self, self._release_if_closed)
-
-    def _camera_calibration_done(self, done: FolderSolve) -> None:
-        from flopshot.calibration.cli import report_text
-
-        self._camera_job_ended()
-        result = done.result
-        self.cam_report.setPlainText(report_text(result) + f"\nfile: {done.file}")
-        if done.stored is None:
-            self.cam_result_label.setText(
-                f"REFUSED: {result.calibration_id} is not kept and not used. "
-                + "; ".join(r.text for r in result.refusals())
-            )
-            self.cam_result_label.setStyleSheet(f"color: {style.FAIL};")
-            return
-        self.cam_result_label.setText(
-            f"{result.status.upper()}: {result.calibration_id} (optics {result.optics.state}) "
-            "is kept and is the active camera calibration."
-        )
-        self.cam_result_label.setStyleSheet(
-            f"color: {style.OK if result.status == 'ok' else style.WARNING};"
-        )
-        self.refresh_camera_list()
-        if self.proxy.running:
-            self.proxy.command(cmd.ReloadCameraCalibration(result.calibration_id))
-
-    def _camera_calibration_failed(self, exc: BaseException) -> None:
-        self._camera_job_ended()
-        self.cam_result_label.setText(f"The calculation stopped: {exc}")
-        self.cam_result_label.setStyleSheet(f"color: {style.FAIL};")
+    def _on_app_ended(self, _event: Any) -> None:
+        self._board_busy = False
+        self.board_note.hide()
+        self._enable_run_button()
 
     def confirm_leave(self, text: str) -> bool:
         """Ask the user (Yes/No, default No). The tests replace this method."""
@@ -1144,7 +419,7 @@ class CalibrationWindow(QDialog):
             self.proxy.running
             and not self._run_waits
             and not self._frames_running
-            and not self.board_view.in_work
+            and not self._board_busy
         )
         button = self.run_sess_btn
         if not enable and button.isEnabled() and self.focusWidget() is button:
@@ -1237,34 +512,19 @@ def metrics_text(event: Any) -> str:
 def open_calibration(
     parent: QWidget | None,
     proxy: AppProxy,
-    store: Any = None,
     *,
     calibration_root: Path | None = None,
-    tab: str | None = None,
-    focus_page: Callable[[], None] | None = None,
+    board_phase: str = "off",
 ) -> CalibrationWindow:
-    """Show the calibration window. The open window, or a closed window whose camera
-    calculation still runs, is shown again: never a second calculation (review I6 of #201).
-    ``calibration_root``: the calibration store of the data root of the app. ``tab``: the title
-    of the tab to show. A window whose pictures of the board run keeps its tab. ``focus_page``
-    shows the focus page of the main window."""
+    """Show the window. The open window is shown again. ``calibration_root``: the calibration store
+    of the data root of the app. ``board_phase``: the last phase of the pictures of the board."""
     global _DIALOG
     if _DIALOG is not None and not shiboken6.isValid(_DIALOG):
         _DIALOG = None  # deleted by Qt (for example with its parent)
-    keep = _DIALOG is not None and (_DIALOG.isVisible() or _DIALOG.camera_job_running)
-    if not keep:
+    if _DIALOG is None or not _DIALOG.isVisible():
         _DIALOG = CalibrationWindow(
-            proxy,
-            calibration_root=calibration_root,
-            store=store,
-            parent=parent,
-            focus_page=focus_page,
+            proxy, calibration_root=calibration_root, board_phase=board_phase, parent=parent
         )
-    assert _DIALOG is not None
-    if tab is not None and not _DIALOG.board_view.in_work:
-        for index in range(_DIALOG.tabs.count()):
-            if _DIALOG.tabs.tabText(index) == tab:
-                _DIALOG.tabs.setCurrentIndex(index)
     _DIALOG.show()
     _DIALOG.raise_()
     _DIALOG.activateWindow()

@@ -16,7 +16,7 @@ from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication, QPushButton
 from ui_rig import UiRig, process_events
 
-from flopshot.core.outputs import CalibrationStatusEvent
+from flopshot.core.outputs import BoardCaptureEvent, CalibrationStatusEvent
 from flopshot.ui import calibration_window
 from flopshot.ui.calibration_window import CalibrationWindow
 
@@ -189,3 +189,31 @@ def test_without_a_session_the_button_does_not_wait(rig: UiRig, tmp_path: Path) 
     assert "Start a session first" in w.sess_reasons_label.text()
     assert not w._run_timer.isActive() and not w._run_waits
     w.close()
+
+
+def test_the_run_button_is_disabled_while_the_pictures_of_the_board_are_in_work(
+    rig: UiRig, win: CalibrationWindow, tmp_path: Path
+) -> None:
+    """The pictures use the strobe and the cameras (page Camera calibration)."""
+    phases = ("still", False), ("calculating", False), ("done", True), ("paused", False)
+    for phase, there in phases:
+        rig.emit(BoardCaptureEvent(1, phase, ""))  # type: ignore[arg-type]
+        assert win.run_sess_btn.isEnabled() is there, phase
+        assert win.board_note.isVisibleTo(win) is not there, phase  # it tells why
+    # A window that opens during the calculation: no event tells it again.
+    w = CalibrationWindow(rig.proxy, calibration_root=tmp_path / "store", board_phase="calculating")
+    assert not w.run_sess_btn.isEnabled()
+    rig.proxy.end_session()
+    rig.proxy.wait_worker(5.0)
+    rig.drain()
+    assert not w._board_busy
+    w.close()
+
+
+def test_the_window_has_only_the_session_calibration(win: CalibrationWindow) -> None:
+    """Issue #637: the camera calibration is a page of the main window."""
+    # As large as before: else the safety text of the steps is cut (the review of #640).
+    assert win.width() >= 736 and win.height() >= 705
+    texts = [b.text() for b in win.findChildren(QPushButton)]
+    assert "Session calibration" in win.windowTitle() and "Start" not in texts
+    assert not hasattr(win, "tabs") and not hasattr(win, "store")

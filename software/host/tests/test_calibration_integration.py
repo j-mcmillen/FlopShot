@@ -888,7 +888,6 @@ def test_ui_calibration_window_and_status_badge(tmp_path: Path) -> None:
     assert "MOVED" in row.cal_button.text()
 
     win = CalibrationWindow(rig.proxy, calibration_root=tmp_path / "empty_cals")
-    assert "No camera calibration exists" in win.cam_active_label.text()
     win.on_calibration_status(mv_evt)
     assert win.sess_movement_label.text() == "moved"
     # The session tab shows the state of the camera calibration (review I2, I4 of #201).

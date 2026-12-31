@@ -330,9 +330,9 @@ def test_the_capture_command_records_the_identity(tmp_path: Path, capsys) -> Non
 
 
 def test_the_window_copies_the_identity_from_capture_json(tmp_path: Path) -> None:
-    """The calculation of the calibration window (not the command): the result file has the
+    """The calculation of the page Camera calibration (not the command): the result file has the
     identity of capture.json. The grey pictures give a refused result, which is written too."""
-    from flopshot.ui.calibration_window import solve_picture_folder
+    from flopshot.ui.calibration_files import solve_picture_folder
 
     grey = np.full((400, 640), 90, np.uint8)
     for name, devices in (("known", SERIALS), ("old", None)):
