@@ -213,6 +213,8 @@ def _same(scene: Scene, a: Path, b: Path) -> bool:
         return False
     if a.straight and abs(a.t0 - b.t0) > 4e-4:
         return False
+    if np.any(a.rest) and np.any(b.rest) and np.linalg.norm(a.rest - b.rest) > 0.012:
+        return False
     first, last = sorted((_begin(scene, a), _begin(scene, b)))
     images = 0
     for cam, view in scene.views.items():
@@ -303,10 +305,18 @@ def _refine(
             miss = shown(scene.views[x.camera], path.at(x.t), path.down_px) - x.xy
             agree.append((x.t, float(np.hypot(*miss)) <= s.flight_agree_px))
         after = _first(scene, path, agree, after)
-        if k < 2 and any(_same(scene, path, c.path) for c in known):
+        # The same path without a ball at rest is no reason to stop: it tells less.
+        equal = (c for c in known if c.rest is not None or found.rest is None)
+        if k < 2 and any(_same(scene, path, c.path) for c in equal):
             return None
         if k >= 1 and change < _SAME_PX:
             break  # one more round measures the same edges
+    if path.straight and found.rest is not None and path.t0 < scene.first_time():
+        return None  # a flash showed the ball at rest: the launch is after it
+    if path.straight and np.linalg.norm(path.start - path.rest) > s.flight_rest_miss_max_m:
+        return None  # the path does not come from the ball at rest
+    if abs(path.down_px) > s.flight_down_max_px:
+        return None  # the images of the two cameras are not from the same flashes
     begin = max(_begin(scene, path, sink), after)
     checks = _examine(shot, path, begin, used, found.rest)
     first = _first(scene, path, [(c.event.t, c.state == "agrees") for c in checks], begin)
@@ -366,6 +376,13 @@ def value(c: Candidate, s: AnalysisSettings) -> float:
             total -= 0.8
         else:
             total -= 0.5
+    if c.rest is None:
+        total -= s.flight_no_rest_cost
+    # Images of the two cameras from different flashes can agree with a wrong path, but only with
+    # an unusual difference between the cameras or an unusual size of the ball.
+    odd = (c.path.down_px / s.flight_down_sigma_px) ** 2
+    odd += ((c.path.grow - s.flight_grow) / s.flight_grow_sigma) ** 2
+    total -= s.flight_odd_cost * odd
     return total - 0.1 * max(0.0, c.path.chi2 / c.path.dof - 2.0)
 
 
@@ -414,6 +431,58 @@ def _enough(
     return images <= value(c, s) - s.flight_rival_value
 
 
+def _flash_gap(scene: Scene) -> float | None:
+    """The time between two flashes (s) if a picture has more than one flash: only then the images
+    can belong to flashes one place earlier or later. Else ``None``."""
+    for events in scene.events.values():
+        if len(events) > 1 and len({f for e in events for f in e.frames}) == 1:
+            t = sorted(e.t for e in events)
+            return float(np.median(np.diff(t)))
+    return None
+
+
+def _in_view(scene: Scene, path: Path, begin: float) -> int:
+    """The number of the images of a path that are fully in the pictures."""
+    out = 0
+    for cam, view in scene.views.items():
+        t = np.array([e.t for e in _events_after(scene, cam, begin)])
+        if len(t):
+            p = path.at(t)
+            xy = shown(view, p, path.down_px)
+            out += int(np.count_nonzero(view.inside(xy, view.radius(p) + 2.0)))
+    return out
+
+
+def launch_shifts(scene: Scene, c: Candidate) -> list[float]:
+    """The other launch times (s, relative to that of ``c``) that give the same images: the ball
+    is out of the view before the last flash, thus the flash of its first image is not known. The
+    speed and the direction are the same for all of them."""
+    gap = _flash_gap(scene)
+    if gap is None or not c.path.straight:
+        return []
+    images = _in_view(scene, c.path, c.path.t0)
+    out = []
+    for k in range(-8, 9):
+        t0 = c.path.t0 + k * gap
+        if k == 0 or t0 < scene.first_time():
+            continue
+        if _in_view(scene, replace(c.path, t0=t0), t0) == images:
+            out.append(k * gap)
+    return out
+
+
+def at_impact(shot: Shot, c: Candidate, prior_of: PriorOf, impact_s: float) -> Candidate:
+    """``c`` with the launch time nearest to ``impact_s`` of those that give the same images."""
+    shift = min([0.0, *launch_shifts(shot.scene, c)], key=lambda d: abs(c.path.t0 + d - impact_s))
+    if shift == 0.0 or c.rest is None:
+        return c
+    start = Found(replace(c.path, t0=c.path.t0 + shift), c.rest, c.score)
+    new = _refine(shot, start, prior_of, ())
+    if new is None or new.count("agrees") < c.count("agrees"):
+        return c
+    return new
+
+
 def _near_by(shot: Shot, best: Candidate) -> list[Found]:
     """More starts from a good path. The same images can belong to flashes one place earlier or
     later in the series, and a flight that comes from the ball at rest can be a straight path."""
@@ -432,13 +501,9 @@ def _near_by(shot: Shot, best: Candidate) -> list[Found]:
     first = replace(path, straight=True, t0=t0, start=path.rest, v=v)
     if not path.straight:
         out.append(first)
-    # Only a picture with more than one flash can hide a change of the flash numbers.
-    for events in scene.events.values():
-        if len({f for e in events for f in e.frames}) < len(events):
-            t = sorted(e.t for e in events)
-            gap = float(np.median(np.diff(t)))
-            out.extend(replace(first, t0=t0 + k * gap) for k in (-1, 1))
-            break
+    gap = _flash_gap(scene)
+    if gap is not None:
+        out.extend(replace(first, t0=t0 + k * gap) for k in (-1, 1))
     return [Found(p, best.rest, best.score) for p in out]
 
 

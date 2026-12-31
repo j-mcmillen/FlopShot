@@ -26,7 +26,7 @@ import numpy as np
 
 from flopshot.analysis.calibration import CameraCalibration, SessionCalibration
 from flopshot.analysis.fit import nominal_r_unit_fixture
-from flopshot.analysis.flight.engine import Candidate, PriorOf, Shot, fit_paths
+from flopshot.analysis.flight.engine import Candidate, PriorOf, Shot, at_impact, fit_paths
 from flopshot.analysis.flight.optics import View
 from flopshot.analysis.flight.path import Prior, Seen, solve
 from flopshot.analysis.flight.pictures import CAMERAS, Pictures, record_pictures
@@ -88,6 +88,7 @@ def fit_flight(
     *,
     detections: Sequence[BallObservation] = (),
     scale_sigma_ratio: float | None = None,
+    impact_us: float | None = None,
     settings: AnalysisSettings | None = None,
 ) -> FlightResult:
     """The path of the ball of one shot.
@@ -100,7 +101,11 @@ def fit_flight(
     - ``detections``: ball images of a detector (``BallObservation`` with the real frame), only
       more places for the ball at rest;
     - ``scale_sigma_ratio``: the relative uncertainty of the scale of stereo positions, or
-      ``None``: not known.
+      ``None``: not known;
+    - ``impact_us``: the time of the impact from the microphone (controller us), or ``None``. It
+      does not change the speed or the direction. In a picture with all the flashes, the ball
+      images can agree with launch times one or more flashes apart: it selects one of them.
+      Without it ``launch_sigma_us`` contains their distance.
     """
     return solve_shot(
         pictures,
@@ -108,6 +113,7 @@ def fit_flight(
         session_calibration,
         detections=detections,
         scale_sigma_ratio=scale_sigma_ratio,
+        impact_us=impact_us,
         settings=settings,
     ).result
 
@@ -152,6 +158,7 @@ def solve_shot(
     *,
     detections: Sequence[BallObservation] = (),
     scale_sigma_ratio: float | None = None,
+    impact_us: float | None = None,
     settings: AnalysisSettings | None = None,
 ) -> Solution:
     """``fit_flight`` with the values of its steps."""
@@ -187,7 +194,8 @@ def solve_shot(
         maps = dict(zip(keys, made, strict=True))
     scene = Scene(views, maps, events, -GRAVITY_MPS2 * up, r_fix[:, 0], up, s, tee)
     shot = Shot(scene, pictures.images, s)
-    ctx = Context(shot, pictures, zero, r_fix, session, scale_sigma_ratio, s)
+    impact_s = None if impact_us is None else (impact_us - zero) * 1e-6
+    ctx = Context(shot, pictures, zero, r_fix, session, scale_sigma_ratio, s, impact_s)
     rests = scene.rests(_places(detections, views))
 
     across = np.cross(scene.ahead, up)
@@ -213,6 +221,8 @@ def solve_shot(
     found = fit_paths(shot, prior_of, rests, lambda c: not_a_hit(c, ctx) is None)
     if not found:
         return Solution(nothing(ctx, pictures, "no_path", rests[0] if rests else None), (), ctx)
+    if impact_s is not None:
+        found[0] = at_impact(shot, found[0], prior_of, impact_s)
     result = build(found[0], judge(found[0], found[1:], ctx), ctx)
     return Solution(result, tuple(found), ctx, prior_of)
 

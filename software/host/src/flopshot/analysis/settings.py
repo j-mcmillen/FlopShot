@@ -453,3 +453,14 @@ class AnalysisSettings:
     flight_grow_first: float = 0.05
     #: A flight that passes nearer to the ball at rest than this (m) is possibly a straight path.
     flight_near_by_m: float = 0.03
+    #: A path without a ball at rest explains less: its value is lower by this (images).
+    flight_no_rest_cost: float = 0.3
+    #: The largest vertical move of the pictures of camera B (px). Larger: the path takes images of
+    #: different flashes in the two cameras. The real shots of 30 December 2026 had 1.3 or less.
+    flight_down_max_px: float = 4.0
+    #: The cost of an unusual move of camera B or an unusual size of the ball (images for each
+    #: squared standard uncertainty), in the choice between the paths.
+    flight_odd_cost: float = 0.1
+    #: The largest distance of the start of a straight path from the ball at rest (m). The real
+    #: shots of 30 December 2026 had 0.010 or less.
+    flight_rest_miss_max_m: float = 0.015

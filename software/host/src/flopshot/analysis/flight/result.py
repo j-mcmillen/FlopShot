@@ -13,7 +13,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from flopshot.analysis.calibration import SessionCalibration
-from flopshot.analysis.flight.engine import Candidate, Check, Shot, quality, value
+from flopshot.analysis.flight.engine import Candidate, Check, Shot, launch_shifts, quality, value
 from flopshot.analysis.flight.optics import View
 from flopshot.analysis.flight.path import Path, Seen
 from flopshot.analysis.flight.pictures import CAMERAS, Pictures
@@ -58,6 +58,8 @@ class Context:
     session: SessionCalibration | None
     scale_sigma: float | None
     settings: AnalysisSettings
+    #: The time of the impact from the microphone (s), or ``None``.
+    impact_s: float | None = None
 
     @property
     def views(self) -> dict[str, View]:
@@ -331,7 +333,12 @@ def _launch(c: Candidate, ctx: Context) -> tuple[float | None, float | None]:
         return None, None
     if path.straight:
         more = max(1.0, path.chi2 / path.dof) * s.flight_sigma_factor**2
-        return path.t0, math.sqrt(max(float(path.cov[6, 6]) * more, 0.0))
+        # The images can agree with more than one launch time (one picture with all the flashes).
+        # The time of the impact, if it is known, selected one of them.
+        other = 0.0
+        if ctx.impact_s is None:
+            other = max((abs(d) for d in launch_shifts(ctx.shot.scene, c)), default=0.0)
+        return path.t0, math.hypot(math.sqrt(max(float(path.cov[6, 6]) * more, 0.0)), other)
     if not math.isfinite(c.begin):
         return None, None
     # Before the bounce the ball had a larger horizontal speed: a bounce takes a part of it.

@@ -85,6 +85,10 @@ class Scene:
         for key, m in self.maps.items():
             self.peaks[key] = m.peaks(s.flight_peak_min, s.flight_peaks_max)
 
+    def first_time(self) -> float:
+        """The time of the first flash (s)."""
+        return min(e.t for events in self.events.values() for e in events)
+
     # ------------------------------------------------------------ the scores
 
     def size(self, view: View, p: np.ndarray) -> np.ndarray:
@@ -195,19 +199,24 @@ class Scene:
             level = np.linalg.norm(off - height[:, None] * self.up, axis=1)
             ok = (level < s.flight_tee_reach_m) & (np.abs(height) < s.flight_tee_height_m)
         score = np.zeros(len(p))
+        first = np.zeros(len(p))
         count = np.zeros(len(p))
         for cam, view in self.views.items():
             xy, r = view.project(p), self.size(view, p)
             mine = np.array([cam in c for c in cams])
             looks = [self.maps[cam, f].look(xy, r) for f in frames[cam]]
             if looks:
-                q = np.sort(np.nan_to_num(np.array(looks)), axis=0)[::-1]
+                each = np.nan_to_num(np.array(looks))
+                q = np.sort(each, axis=0)[::-1]
                 # The two best pictures: later ones show it only if the launch is late.
                 top = q[:2].mean(axis=0)
+                first += np.where(mine, each[0], 0.0)
                 score += np.where(mine, top, 0.0)
                 count += mine
         # A place that the two cameras show is more certain than a place in one picture.
-        score = np.where(count > 0, score / np.maximum(count, 1), 0.0) - 0.15 * (count < 2)
+        lower = 0.15 * (count < 2)
+        score = np.where(count > 0, score / np.maximum(count, 1), 0.0) - lower
+        first = np.where(count > 0, first / np.maximum(count, 1), 0.0) - lower
         out: list[Rest] = []
         fair = ok & (score >= s.flight_rest_score_min)
         if fair.any() and all(len(f) == 1 for f in frames.values()):
@@ -224,6 +233,14 @@ class Scene:
             if not any(self._one_ball(o, p[i], cams[i]) for o in out):
                 out.append(Rest(p[i], cams[i], float(score[i])))
         out.sort(key=lambda o: -o.score)
+        if not ok.any():
+            return out
+        k = int(np.argmax(np.where(ok, first, -1.0)))
+        sure = s.flight_rest_sure
+        early = ok[k] and first[k] > sure and (not out or out[0].score < sure)
+        if early and not any(self._one_ball(o, p[k], cams[k]) for o in out):
+            # The launch is possibly so early that only the first picture shows the ball at rest.
+            out.append(Rest(p[k], cams[k], float(first[k])))
         return out
 
     def _one_ball(self, better: Rest, p: np.ndarray, cams: tuple[str, ...]) -> bool:
@@ -346,8 +363,7 @@ class Scene:
             for k in _different(total, v, t0, s.flight_starts_max):
                 path = Path(True, float(t0[k]), rest.p, v[k], rest.p, 0.0, s.flight_grow, g)
                 out.append(Found(path, rest, float(total[k])))
-        out.sort(key=lambda f: -f.score)
-        return out
+        return _in_turn(out)
 
     def flights(self, rests: Sequence[Rest]) -> list[Found]:
         """The best free flights through two stereo places."""
@@ -413,8 +429,7 @@ class Scene:
                     g,
                 )
                 out.append(Found(path, rest, float(total[k])))
-        out.sort(key=lambda f: -f.score)
-        return out
+        return _in_turn(out)
 
     def _with_one_camera(
         self, t: np.ndarray, p: np.ndarray, rest: Rest
@@ -452,6 +467,18 @@ class Scene:
                     j, i = np.nonzero(ok)
                     out.append((t[i], p[i], np.full(len(i), e.t), q[j, i]))
         return out
+
+
+def _in_turn(found: list[Found]) -> list[Found]:
+    """The best path of each place of the ball at rest, then the second of each place, and so on:
+    a wrong place must not take all the fits."""
+    found = sorted(found, key=lambda f: -f.score)
+    place: dict[int, int] = {}
+    turn = []
+    for f in found:
+        turn.append(place.get(id(f.rest), 0))
+        place[id(f.rest)] = turn[-1] + 1
+    return [found[i] for i in sorted(range(len(found)), key=lambda i: (turn[i], i))]
 
 
 def mat_time(
