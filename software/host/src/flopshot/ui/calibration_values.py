@@ -61,13 +61,12 @@ SPACING_TIP = (
 AS_FILE = "as the file"
 #: ``SpacingOffer``.
 MEASURED_TEXT = (
-    "The calibration measured {measured:.1f} mm between the cameras. The field Camera spacing has "
+    "This calibration measured {measured:.1f} mm between the cameras. The field Camera spacing has "
     "{expected:.1f} mm."
 )
 CHECK_BOARD_TEXT = (
-    "Before you use the measured value, make sure that the measured sizes of the board are "
-    "correct. A wrong size of the board gives the same difference, and it makes each ball speed "
-    "wrong by the same percentage."
+    "Use the measured value only if the sizes of the board are correct: a wrong size gives the "
+    "same difference, and wrong ball speeds."
 )
 TAKEN_TEXT = "The field Camera spacing has the measured value now: {measured:.1f} mm."
 OPTICS = (

@@ -472,8 +472,8 @@ class ResultCard(Card):
         self.hide()
 
     def add_offer(self, offer: QWidget) -> None:
-        """The ``SpacingOffer`` of the page, below the reasons and the numbers."""
-        self.rows.addWidget(offer)
+        """The ``SpacingOffer`` of the page, directly below the reasons."""
+        self.rows.insertWidget(self.rows.indexOf(self.numbers), offer)
 
     def show_event(self, event: Any) -> None:
         """An event with a result, or None."""

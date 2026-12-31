@@ -1920,6 +1920,7 @@ def new_camera_calibration_scene(stage: Stage) -> None:
 
         stage.wait(page.start_button.isEnabled, "the button")
         done = events[-1].poses
+        values.spacing_spin.setValue(350.0)  # not that of the unit (issue #658)
         page.start_button.click()
         for images in pictures[3:]:
             for _ in range(4):  # a slow computer can lose the pictures of a pose
@@ -1931,6 +1932,14 @@ def new_camera_calibration_scene(stage: Stage) -> None:
         stage.wait(lambda: events[-1].phase == "calculating", "the calculation")
         stage.pump(0.05)
         app.grab("11-calculating", "The app calculates")
+        stage.wait(lambda: events[-1].phase in ("done", "failed"), "the result", 120.0)
+        stage.pump(0.4)
+        both(app, "14-other-spacing", "Refused: another camera spacing, and the measured one")
+        page.offer.button.click()
+        stage.pump(0.4)
+        both(app, "15-spacing-used", "The measured spacing is in the field: Calculate now")
+        page.calculate_button.click()
+        stage.wait(lambda: events[-1].phase == "calculating", "the calculation")
         stage.wait(lambda: events[-1].phase in ("done", "failed"), "the result", 120.0)
         stage.pump(0.4)
         both(app, "12-result", f"The result: {events[-1].status}")

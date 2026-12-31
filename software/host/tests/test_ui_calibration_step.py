@@ -1146,7 +1146,8 @@ def test_the_app_keeps_the_board_and_its_sizes(rig: UiRig, board_file: Path) -> 
 def spacing_result(measured_m: float, *reasons: Reason) -> Any:
     solved = result(*reasons)
     place = solved.stereo.t_unit_cam_b * (measured_m / solved.stereo.baseline_m)
-    return replace(solved, stereo=replace(solved.stereo, t_unit_cam_b=place))
+    status = "refused" if solved.refusals() else "ok"
+    return replace(solved, status=status, stereo=replace(solved.stereo, t_unit_cam_b=place))
 
 
 WRONG_SPACING = Reason("refuse", "baseline", "the distance between the cameras is 349.6 mm")
@@ -1201,7 +1202,7 @@ def test_the_measured_camera_spacing_after_a_refusal(rig: UiRig) -> None:
     offer = page.offer
     assert offer.isVisible() and offer.button.isVisible() and not page.folder.offer.isVisible()
     assert "349.6 mm" in offer.text.text() and "250.0 mm" in offer.text.text()
-    assert "sizes of the board are correct" in offer.text.text()
+    assert "only if the sizes of the board are correct" in offer.text.text()
     assert page.values.spacing_mm() == 250.0  # the app changes nothing by itself
     rig.clear_sent()
     offer.button.click()

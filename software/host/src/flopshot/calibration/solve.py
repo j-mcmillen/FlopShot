@@ -863,10 +863,8 @@ def calibrate(
                     "refuse",
                     "baseline",
                     text + f": more than the tolerance of the camera bar "
-                    f"({settings.baseline_limit * 100:g} %). The board numbers (the square size) "
-                    "or the expected camera spacing are wrong. Measure the printed board and give "
-                    "the measured numbers. If they are correct, give the camera spacing of this "
-                    "unit",
+                    f"({settings.baseline_limit * 100:g} %). The square size of the board or "
+                    "the expected camera spacing is wrong. Measure the printed board first",
                 )
             )
         elif abs(rel) > settings.baseline_warning:
