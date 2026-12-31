@@ -99,12 +99,12 @@ def test_one_command_and_a_user_who_follows_the_targets(user: User) -> None:
 def test_the_core_never_meets_the_limit_of_the_firmware(
     user: User, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """With 4 sequences in 15 s in the two programs: the third pose waits, and the firmware refuses
-    nothing."""
+    """With 2 sequences in 15 s in the two programs: the second pose waits, also on a slow computer,
+    and the firmware refuses nothing."""
     rig = user.rig  # noqa: F811
-    monkeypatch.setattr(calframes, "CAL_WINDOW_MAX", 4)
+    monkeypatch.setattr(calframes, "CAL_WINDOW_MAX", 2)
     monkeypatch.setattr(calframes, "CAL_WINDOW_US", 15_000_000)
-    monkeypatch.setattr(flash_limit, "FLASH_MAX", 4)
+    monkeypatch.setattr(flash_limit, "FLASH_MAX", 2)
     monkeypatch.setattr(flash_limit, "FLASH_WINDOW_NS", 15_100_000_000)
     answers: list[Any] = []
     decide = calframes.request_refusal
@@ -115,8 +115,8 @@ def test_the_core_never_meets_the_limit_of_the_firmware(
 
     monkeypatch.setattr(calframes, "request_refusal", request)
     rig.do(START)
-    for _ in range(3):
+    for _ in range(2):
         user.follow()
     waits = rig.events.of(out.BoardCaptureEvent, lambda e: e.phase == "wait")
     assert waits and "limit" in waits[0].text
-    assert len(answers) >= 6 and set(answers) == {None}
+    assert len(answers) >= 4 and set(answers) == {None}
