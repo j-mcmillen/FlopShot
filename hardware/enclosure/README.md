@@ -1,6 +1,6 @@
 # Enclosure, version 1
 
-This folder contains the print files for the first enclosure of FlopShot.
+This document is for the first enclosure of FlopShot. [Enclosure version 2](README-v2.md) is a new design with other positions of the cameras and with the radar module on its own board (issue #621). It is not built.
 Version 1 is an open frame. It has no front cover.
 It holds the timing and strobe board and the two cameras in a fixed position. You put it on the ground.
 
@@ -10,7 +10,7 @@ It holds the timing and strobe board and the two cameras in a fixed position. Yo
 
 The board of revision N exists and is in use since 26 December 2026. No person recorded a measurement of its dimensions.
 The owner printed the camera bar of revision 2 and installed the two cameras in it. A camera calibration measured the arrangement of these cameras on 12 December 2026 (section "Measured arrangement").
-Camera bar revision 3 and tower revision 2 (issue #282) are designed and checked by the script. No person printed them.
+The owner printed camera bar revision 3 and tower revision 2 (issue #282) with no change, and uses them with the board of revision N (told by the owner on 31 December 2026). The shots of 29 and 30 December 2026 come from this unit. No person recorded a measurement of the dimensions of these two printed parts.
 In revision 3 the board is on the camera bar, upside down, with the emitters level with the cameras. The camera mounts are the same as in revision 2.
 The dimensions of the board come from the KiCad file of revision N. The script reads the positions from this file.
 Revision O of the board (150 mm x 100 mm, second layout of 18 December 2026) does not fit camera bar revision 3. It needs a new camera bar (issue #321). On that bar, revision O mounts the right way up: its emitters are at the top edge, J4 (CAM A) on the right and J5 (CAM B) on the left, seen from the front. The board README (section "Second layout") gives the positions and the requirements for the new bar. This script is not changed.
@@ -35,8 +35,8 @@ A screw M2 goes through the holes of the camera of the owner and a screw M3 does
 | `enclosure-v1-assembly.step` | Bar revision 3 and tower revision 2 with models of the board, its parts, its leads, the plugs and the cameras | - |
 | `enclosure-v1-front-iso.png`, `enclosure-v1-rear-iso.png`, `enclosure-v1-front.png`, `enclosure-v1-top.png` | Pictures of the assembly (the script makes them with `--render`) | - |
 | `make_enclosure.py` | Python script that makes the files above | - |
-| `enclosure-v1-camera-bar-r2.stl`, `.step` | Camera bar, revision 2 (the unit of the owner) | - |
-| `enclosure-v1-tower.stl`, `.step` | Tower, revision 1 (the unit of the owner): the board is on the tower | - |
+| `enclosure-v1-camera-bar-r2.stl`, `.step` | Camera bar, revision 2 (the earlier unit of the owner) | - |
+| `enclosure-v1-tower.stl`, `.step` | Tower, revision 1 (the earlier unit of the owner): the board is on the tower | - |
 
 - The script of this commit makes only camera bar revision 3 and tower revision 2.
 - The files of camera bar revision 2 and tower revision 1 come from commit 6dbb457 (the script of that commit makes them). Keep them until the parts of revision 3 are printed and the cameras are calibrated on them (issue #283).
