@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
 )
 
 from flopshot.calibration.flash_pictures import START_AGAIN
+from flopshot.core.board_capture import STOP_TEXT
 from flopshot.ui import style
 from flopshot.ui.fit import ElidedLabel
 from flopshot.ui.page_names import page_names
@@ -166,6 +167,7 @@ class CameraPanel(QWidget):
         self.picture = PictureLabel()
         self.picture.setMinimumSize(120, 100)
         self.text = text_label(name=f"pose_{camera}")
+        self.text.setAlignment(Qt.AlignmentFlag.AlignTop)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(3)
@@ -189,6 +191,7 @@ class CameraPanel(QWidget):
 
     def _keep_text_height(self) -> None:
         """The place of the complete text: a layout in a scroll area takes it from the picture."""
+        self.text.setMinimumHeight(0)  # a QLabel adds its minimum to the result below
         self.text.setMinimumHeight(max(0, self.text.heightForWidth(self.width())))
 
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 (Qt name)
@@ -248,8 +251,9 @@ class PoseDisplay(QWidget):
         self._timer.timeout.connect(self._show_word)
         self.hide()
 
-    def show_state(self, event: Any, phase: str, state: str) -> None:
-        """``event``: the last ``BoardCaptureEvent``. ``state``: ``BoardStep.state``."""
+    def show_state(self, event: Any, phase: str, state: str, dark: bool = False) -> None:
+        """``event``: the last ``BoardCaptureEvent``. ``state``: ``BoardStep.state``. ``dark``: the
+        controller told that the strobe is not armed."""
         before, self.phase = self.phase, phase
         waits = WAIT_WORDS.get(state, "")
         self.setVisible(bool(waits) and state != "ending" or phase != "off")
@@ -266,7 +270,10 @@ class PoseDisplay(QWidget):
         self.pose.setVisible(phase in CYCLE and not waits and bool(self.pose.text()))
         for panel in self.panels.values():
             panel.setVisible(phase not in ("done", "failed") or bool(waits))
-        self.instruction.setText(waits or self._instruction(event))
+        text = waits or self._instruction(event)
+        if dark:  # the end of the pictures ended the arm of the step
+            text = text.replace(f"{STOP_TEXT} ", "").removesuffix(f" {STOP_TEXT}")
+        self.instruction.setText(text)
         if self._end_ns is not None and self.isVisible():
             self._timer.start()
         else:

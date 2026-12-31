@@ -225,7 +225,7 @@ def board_view(i: BoardInputs) -> BoardView:
             text,
             lists,
             button,
-            enabled,
+            False,  # no new start before the end of the strobe is confirmed
             end,
             problem=True,
         )
@@ -653,7 +653,8 @@ class CalibrationStepPage(StepPage):
         self.focus_button.setVisible(quiet)
         taking = step.state in ("arming", "starting") or i.phase in CYCLE | {"calculating"}
         self.intro_label.setVisible(quiet)
-        self.display.show_state(step.last, i.phase, step.state)
+        dark = i.connected and not i.armed and not i.unconfirmed
+        self.display.show_state(step.last, i.phase, step.state, dark)
         self.result_card.show_event(None if taking else step.solved)
         self.values.setVisible(not taking)
         self.values.keep_file(i.phase in ("paused", "failed"))

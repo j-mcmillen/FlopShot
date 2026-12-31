@@ -35,6 +35,7 @@ from flopshot.calibration.result import Reason
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core import watch_light as core_light
+from flopshot.core.board_capture import STOP_TEXT
 from flopshot.link.transport import TcpTransport
 from flopshot.runner.simulate import SimSetup, make_sim_setup
 from flopshot.synth.calibration import synthetic_camera_calibration
@@ -489,9 +490,36 @@ def test_the_unconfirmed_stop_is_possibly_on(rig: UiRig) -> None:
     page.end_button.click()
     doubt = armed(rig.proxy.now_ns(), unconfirmed=True)
     rig.emit(doubt, light("off", "Ended. " + cs.STOP_DOUBT, possibly_on=True), event("off"))
-    assert word(page) == "possibly on"
+    assert word(page) == "possibly on" and not page.start_button.isEnabled()
     rig.emit(light("off"), idle(rig.proxy.now_ns()))
     assert word(page) == "off" and fs.R_TEXT in page.state_label.text()
+    assert page.start_button.isEnabled()
+
+
+def test_a_pause_with_an_unconfirmed_stop_does_not_start_again(rig: UiRig) -> None:
+    """The link is good, but the controller did not confirm the stop: found in a screenshot."""
+    page = taking(rig, "move")
+    doubt = light("off", "Ended. " + cs.STOP_DOUBT, possibly_on=True)
+    rig.emit(armed(rig.proxy.now_ns(), unconfirmed=True), doubt, event("paused", can_continue=True))
+    assert word(page) == "possibly on" and not page.start_button.isEnabled()
+    rig.clear_sent()
+    page.start_button.click()
+    assert rig.sent() == [] and page.end_button.isEnabled()
+    rig.emit(light("off"), idle(rig.proxy.now_ns()))
+    assert word(page) == "off" and page.start_button.isEnabled()
+
+
+def test_push_stop_shows_only_while_the_strobe_is_armed(rig: UiRig) -> None:
+    """The end of the pictures ends the arm of the step: "Push Stop" of the core is then late."""
+    page = taking(rig, "move")
+    now = rig.proxy.now_ns()
+    text = f"The app calculates. {STOP_TEXT} Then go on."
+    rig.emit(armed(now), replace(event("calculating"), text=text))
+    assert page.display.instruction.text() == text
+    rig.emit(idle(now))
+    assert page.display.instruction.text() == "The app calculates. Then go on."
+    rig.emit(out.LinkStatus(1, False, False, "lost"))
+    assert page.display.instruction.text() == text  # not known
 
 
 def test_r_only_when_the_core_permits_it(rig: UiRig) -> None:
@@ -959,6 +987,11 @@ def test_what_shows_without_a_scroll(rig: UiRig, size: tuple[int, int]) -> None:
         assert panel.text.height() >= panel.text.heightForWidth(panel.text.width()), size
         assert panel.picture.geometry().bottom() < panel.text.geometry().top(), size
         assert panel.text.geometry().bottom() <= panel.height(), size
+        high = panel.text.minimumHeight()
+        panel.show_pose(CameraPose(True, 60, "word " * 60, VIEW))
+        assert panel.text.minimumHeight() > high, size
+        panel.show_pose(poses["a"])
+        assert panel.text.minimumHeight() == high, size  # no empty place stays
     rig.emit(event("failed", can_continue=True, result=result(), status="refused"))
     process_events()
     for widget in (page.start_button, page.calculate_button, page.end_button):

@@ -1944,7 +1944,8 @@ def new_camera_calibration_scene(stage: Stage) -> None:
         stage.pump(3.5)
         both(app, "13-possibly-on", "Stop without an answer of the controller: possibly on")
         setup.server._on_line = real
-        app.stop()
+        app.key(_escape())
+        stage.wait(lambda: not app.ctl.armed, "the second stop")
 
 
 def _escape() -> Any:

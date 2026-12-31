@@ -346,7 +346,7 @@ Do this step one time, or when a picture is not sharp. A new focus makes each ea
 4. Obey the large word on the display. HOLD STILL: do not move the calibration target; the strobe gives two short groups of flashes. MOVE: go to the next position. Do not push a key. The display shows the two pictures, GOOD or NOT USED, the count, and what is missing.
 5. The app stops when it has sufficient pictures (20 with the two cameras or more; approximately 2 to 3 minutes), and calculates.
 6. If the display shows PAUSED (for example at the end of the arm time), push "Continue with these pictures: this arms the strobe". The same button is there after a result that is refused.
-7. After the result, push "End": the app ends the step and stops the strobe that it armed. If the strobe was armed with R before, push Esc.
+7. After the result, push "End". The app stopped the strobe when it started to calculate. If the top bar still shows ARMED (you armed with R before), push Esc.
 
 [Calibration, section 4](../software/docs/calibration.md#4-the-pictures) tells how to hold the calibration target, and [section 5.5](../software/docs/calibration.md#55-the-pictures-with-the-strobe-in-the-app) tells what the app does.
 
