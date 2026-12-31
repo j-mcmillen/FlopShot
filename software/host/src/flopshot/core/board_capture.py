@@ -360,6 +360,8 @@ class BoardCaptureManager:
     def _set(self, phase: out.BoardPhase, text: str, seconds: float | None = None) -> None:
         held = self.holds_gate
         self.phase, self._text = phase, text
+        if phase not in _CYCLE:
+            self._live_images.clear()  # the live view ended: the next cycle does not show them
         now = self.core.clock.now_ns()
         self._deadline_ns = None if seconds is None else now + round(seconds * S_NS)
         self._gate(held)
@@ -672,6 +674,7 @@ class BoardCaptureManager:
         now = self.core.clock.now_ns()
         if self.core.ending:
             self.phase, self.focus = "off", False
+            self._live_images.clear()
             return
         self._cycle_step(now)
         self._live_step(now)
@@ -932,7 +935,6 @@ class BoardCaptureManager:
     def _live_begin(self) -> None:
         """A cycle starts or continues. A job of before is not for it."""
         self._live_no += 1
-        self._live_images.clear()
         self._live_quiet.clear()
         now = self.core.clock.now_ns()
         self._live_last = {c: (None, now) for c in CAMERA_IDS}

@@ -7,6 +7,9 @@ window: the core (``flopshot.core.board_capture``) gives the pictures and sends 
 - One watch flash gives a dark picture: with the unit, 6 grey levels above the dark frames. The
   detector does not find the board in such a picture (OpenCV needs a contrast of some grey levels),
   but it finds it after the gain. Thus the gain comes before the detection.
+- A bright place (a near hand, a shiny part, a reflection on the board) makes the gain of the
+  display small, and the board stays dark. If the board is not found, there is one more try with
+  the gain of the darker parts (``DARK_PERCENTILE``). The display keeps its own gain.
 - The small picture needs a quarter of the time or less, and its corners are correct to
   approximately 1 px of the complete picture. The distance and the tilt are approximate
   (``rough_pose``: the nominal lens). They are for the display, not for the calculation.
@@ -27,15 +30,26 @@ import cv2
 import numpy as np
 
 from flopshot.calibration.board import BoardSpec
-from flopshot.calibration.detect import DEFAULT_DETECT, REASONS, detect_board
+from flopshot.calibration.detect import (
+    DEFAULT_DETECT,
+    REASONS,
+    Detection,
+    DetectSettings,
+    detect_board,
+)
 from flopshot.calibration.flash_pictures import FLASH_REASONS, NO_LIGHT, VIEW_WIDTH
 from flopshot.calibration.guidance import NOMINAL_FOCAL_PX, rough_pose
-from flopshot.calibration.lens_focus import display_gain
+from flopshot.calibration.lens_focus import VIEW_GAIN_MAX, VIEW_LEVEL, display_gain
 
 #: The code (``BoardSight.reason``) of a camera that gave no lit picture for some time.
 NO_PICTURE = "no_picture"
 #: With one of these codes of the detection, the corners do not tell the place of the board.
 _NO_PLACE = frozenset({"no_board", "no_corners", "few_corners", "one_line"})
+#: The gain of the second try gives this percentile of the picture the level of the display. Thus a
+#: bright place can have some percent of the picture, up to approximately 15 %.
+DARK_PERCENTILE = 80.0
+#: No second try if its gain is less than this many times the gain of the first one.
+DARK_GAIN_MIN = 1.3
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -71,22 +85,36 @@ class BoardSight:
     view: np.ndarray | None = None
 
 
+def _dark_gain(image: np.ndarray) -> float:
+    """The gain of the second try (``DARK_PERCENTILE``)."""
+    level = float(np.percentile(image[::4, ::4], DARK_PERCENTILE))
+    return min(VIEW_GAIN_MAX, max(1.0, VIEW_LEVEL / max(level, 1.0)))
+
+
 def board_sight(image: np.ndarray, board: BoardSpec, t_ns: int) -> BoardSight:
     """The board in a grey picture with the light of a watch flash (module text)."""
     height, width = image.shape
     scale = VIEW_WIDTH / width
-    gain = display_gain(image)
-    bright = cv2.convertScaleAbs(image, alpha=gain)
     size = (VIEW_WIDTH, round(height * scale))
-    small = cv2.resize(bright, size, interpolation=cv2.INTER_AREA)
-    # The sharpness of the small picture is not that of the picture. And a gain makes small bright
-    # parts white, thus the light is too much only in a picture that is bright itself.
-    settings = dataclasses.replace(
-        DEFAULT_DETECT,
-        min_sharpness=0.0,
-        max_saturated=1.0 if gain > 1.0 else DEFAULT_DETECT.max_saturated,
-    )
-    det = detect_board(small, board, settings=settings)
+
+    def look(gain: float) -> tuple[np.ndarray, np.ndarray, DetectSettings, Detection]:
+        bright = cv2.convertScaleAbs(image, alpha=gain)
+        small = cv2.resize(bright, size, interpolation=cv2.INTER_AREA)
+        # The sharpness of the small picture is not that of the picture. And a gain makes small
+        # bright parts white, thus the light is too much only in a picture that is bright itself.
+        settings = dataclasses.replace(
+            DEFAULT_DETECT,
+            min_sharpness=0.0,
+            max_saturated=1.0 if gain > 1.0 else DEFAULT_DETECT.max_saturated,
+        )
+        return bright, small, settings, detect_board(small, board, settings=settings)
+
+    gain = display_gain(image)
+    bright, view, settings, det = look(gain)
+    if det.reason in _NO_PLACE and (dark_gain := _dark_gain(image)) >= DARK_GAIN_MIN * gain:
+        again = look(dark_gain)
+        if again[3].reason not in _NO_PLACE or again[3].markers > det.markers:
+            bright, _, settings, det = again
     if det.reason in _NO_PLACE and det.markers:  # a far board (module text)
         det, scale = detect_board(bright, board, settings=settings), 1.0
     corners = (det.corners_px + 0.5) / scale - 0.5
@@ -110,7 +138,7 @@ def board_sight(image: np.ndarray, board: BoardSpec, t_ns: int) -> BoardSight:
         tilt_deg=pose.tilt_deg if pose is not None and found else None,
         tilt_x_deg=pose.tilt_x_deg if pose is not None and found else None,
         tilt_y_deg=pose.tilt_y_deg if pose is not None and found else None,
-        view=cv2.cvtColor(small, cv2.COLOR_GRAY2BGR),
+        view=cv2.cvtColor(view, cv2.COLOR_GRAY2BGR),
     )
 
 
