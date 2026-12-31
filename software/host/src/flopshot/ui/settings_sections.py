@@ -405,7 +405,7 @@ class ControllerValues(QObject):
         except ValueError:
             kind = "whole number" if editor.kind is int else "number"
             return When(f"Not possible: the value is not a {kind}.", blocked=True)
-        return cat.controller_when(cat.controller_text(name).applies, self.page.state)
+        return cat.controller_when(cat.controller_applies(name, self.page.state), self.page.state)
 
     def changes(self) -> list[Change]:
         out = []

@@ -95,6 +95,9 @@ FAR_TEXT = (
 
 #: ``poll``: the job did not send, because an arm or a shot came, or the value does not wait now.
 CHANGED_TEXT = "The state changed."
+#: A value waits: the texts for ``armed_send`` and for an older controller.
+WAITS_SHOT_TEXT = "A new value waits: {} mm, used from the next shot."
+WAITS_TEXT = "A new value waits: {} mm, used from the next arm."
 
 
 @dataclass(slots=True)
@@ -364,8 +367,7 @@ class OffsetManager:
         if not self.enabled:
             return OFF_TEXT
         if (value := self.waiting_mm) is not None:
-            when = "shot" if self.armed_send else "arm"
-            return f"A new value waits: {value} mm, used from the next {when}."
+            return (WAITS_SHOT_TEXT if self.armed_send else WAITS_TEXT).format(value)
         if (far := self.far_shots) >= FAR_SHOTS:
             return FAR_TEXT.format(far)
         if self.learning.learned_mm is None:
