@@ -49,7 +49,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QHideEvent, QResizeEvent, QShowEvent
 from PySide6.QtWidgets import QBoxLayout, QVBoxLayout, QWidget
 
@@ -194,6 +194,8 @@ KEPT_PHASES = frozenset({"paused", "failed"})
 PX = (16, 26)
 LEFT_PART, RIGHT_PART = 34, 66
 WIDE_PX = 900
+#: While the display shows, it stays beside the card if it has this width or more (px).
+DISPLAY_MIN_PX = 480
 
 
 # ---------------------------------------------------------------- the words
@@ -730,19 +732,24 @@ class CalibrationStepPage(StepPage):
         lines = QVBoxLayout(right)
         lines.setContentsMargins(0, 0, 0, 0)
         lines.setSpacing(8)
-        lines.addWidget(self.display, 1)
+        lines.addWidget(self.display)
         lines.addWidget(self.result_card)
         lines.addWidget(self.values)
         lines.addWidget(self.stored)
         lines.addWidget(self.folder)
-        lines.addStretch(0)
+        lines.addStretch(1)  # a high card at the left must not pull the display down
         self._wide = True
+        self._display_width = 0
         self.columns = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self.columns.setSpacing(12)
         self.columns.addWidget(self.card, LEFT_PART)
         self.columns.addWidget(right, RIGHT_PART)
         self.columns.setAlignment(self.card, Qt.AlignmentFlag.AlignTop)
         self.body.addLayout(self.columns, 1)
+        self.scroll.viewport().installEventFilter(self)  # its height is the room of the display
+        # Always there: the texts can need the bar at the full width and not at the width beside it.
+        # Then Qt shows and hides it without an end, until the app stops (stack overflow).
+        self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
         self._seen: Any = None  # the last event that the page showed
 
     # ------------------------------------------------------------------ the buttons
@@ -824,6 +831,7 @@ class CalibrationStepPage(StepPage):
         self.stored.setVisible(quiet)
         self.folder.setVisible(quiet)
         self._show_result()
+        self._arrange()
 
     def _show_result(self) -> None:
         """A new result goes into the report, and the list of the calibrations is read again."""
@@ -856,25 +864,55 @@ class CalibrationStepPage(StepPage):
 
     def set_window_width(self, width: int) -> None:
         super().set_window_width(width)
-        self.display.set_window_width(width)
+        self._display_width = 0  # the line above gave its labels the size of the page text
+        self._size_display()
         self.result_card.set_window_width(width)
         set_px(self.keep_label, scaled(PX, width), True)
         for button in self.findChildren(ElidedButton):
             if button is not self.back_button:
                 set_px(button, scaled(TEXT_PX, width), True)
 
+    def _size_display(self) -> None:
+        """The letters of the display. A wide but low window gets the letters of its height."""
+        window = self.window()
+        width = min(window.width(), round(window.height() * 16 / 9))
+        if width != self._display_width:
+            self._display_width = width
+            self.display.set_window_width(width)
+
     def complete_width(self) -> int:
-        """The width that shows the longest button of the card complete."""
+        """The width that shows the longest button of the card complete. While the display shows,
+        only the buttons that are there count: the display must stay beside the card."""
         margins = self.card.rows.contentsMargins()
-        texts = (START_BUTTON, AGAIN_BUTTON, CONTINUE_BUTTON, NO_RESULT_BUTTON, FOCUS_BUTTON)
-        widest = max(self.start_button.width_for(text) for text in texts)
+        texts = [START_BUTTON, AGAIN_BUTTON, CONTINUE_BUTTON, NO_RESULT_BUTTON, FOCUS_BUTTON]
+        if not self.display.isHidden():
+            texts = [b.text() for b in self.card.findChildren(ElidedButton) if not b.isHidden()]
+        widest = max((self.start_button.width_for(text) for text in texts), default=0)
         return widest + margins.left() + margins.right()
 
-    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 (Qt name)
-        super().resizeEvent(event)
-        part = self.width() * LEFT_PART / (LEFT_PART + RIGHT_PART)
-        wide = self.width() >= WIDE_PX and part - 20 >= self.complete_width()
+    def _arrange(self) -> None:
+        """The place of the card and of the display, and the height of the display that shows."""
+        self._size_display()
+        width, needed = self.width(), self.complete_width()
+        left = width * LEFT_PART // (LEFT_PART + RIGHT_PART)
+        wide = width >= WIDE_PX and left - 20 >= needed
+        if not self.display.isHidden() and width - needed - 40 >= DISPLAY_MIN_PX:
+            left, wide = max(left, needed + 20), width >= WIDE_PX
+        self.columns.setStretch(0, left)
+        self.columns.setStretch(1, width - left)
         if wide is not self._wide:
             self._wide = wide
             direction = QBoxLayout.Direction
             self.columns.setDirection(direction.LeftToRight if wide else direction.TopToBottom)
+        margins = self.body.contentsMargins()
+        room = self.scroll.viewport().height() - margins.top() - margins.bottom()
+        self.display.set_room(room)
+
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802 (Qt name)
+        if event.type() == QEvent.Type.Resize and obj is self.scroll.viewport():
+            self._arrange()
+        return super().eventFilter(obj, event)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 (Qt name)
+        super().resizeEvent(event)
+        self._arrange()

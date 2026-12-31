@@ -10,7 +10,10 @@ from pathlib import Path
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from test_ui_calibration_step import assert_the_calibration_page_is_complete  # noqa: E402
+from test_ui_calibration_step import (  # noqa: E402
+    assert_the_calibration_page_is_complete,
+    assert_the_results_show_without_a_scroll,
+)
 from test_ui_camera_step import assert_the_step_pages_fit  # noqa: E402
 from test_ui_focus_step import assert_the_focus_page_is_complete  # noqa: E402
 from test_ui_tee_step import assert_the_tee_page_is_complete  # noqa: E402
@@ -43,6 +46,7 @@ def main(folder: Path) -> int:
         rig.window.calibration_page.values.board_edit.setText(str(third / "board.json"))
         rig.window.calibration_page.values.commit()
         assert_the_calibration_page_is_complete(rig)
+        assert_the_results_show_without_a_scroll(rig)
     return 0
 
 

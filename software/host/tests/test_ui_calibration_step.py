@@ -1263,6 +1263,73 @@ def test_what_shows_without_a_scroll(rig: UiRig, size: tuple[int, int]) -> None:
         assert is_seen(page, widget), size
 
 
+#: The longest usual texts of the core for one pose.
+LONG_POSE = {
+    "pose_good": False,
+    "pose_text": "NOT USED: the board moved between the two bursts. Hold it still for 2 seconds.",
+    "cameras": {
+        "a": CameraPose(
+            True, 60, "board found, 60 corners, moved 12.0 px between the bursts", VIEW
+        ),
+        "b": CameraPose(False, 0, "no picture with the complete light of the burst", VIEW),
+    },
+    "pairs_wanted": 20,
+    "missing": (
+        "camera A: show the board in the top right, bottom left, bottom right of the image",
+        "camera A: tilt the board up or down by 20 degrees or more",
+        "camera B: show the board in the top right, bottom left, bottom right of the image",
+        "camera B: tilt the board up or down by 20 degrees or more",
+        "17 more pictures where both cameras see the board (hold it between the cameras)",
+    ),
+}
+LONG_TEXTS = {
+    **dict.fromkeys(("start", "still", "picture", "wait"), "Hold the board still in the box."),
+    "move": "Move the board. Next: camera A: show the board in the top right, bottom left, "
+    "bottom right of the image.",
+    "paused": "Camera calibration paused: the light of the strobe ended. The app keeps the good "
+    "pictures. Continue, or calculate with them.",
+}
+
+
+def assert_the_results_show_without_a_scroll(rig: UiRig) -> None:
+    """In each phase with pictures, a person at the unit sees the result of each camera and what is
+    missing: also after the window was made smaller, and with wide letters."""
+    page = shown(rig)
+    view = page.display
+    for sizes in (((1366, 768),), ((1920, 1080),), ((1920, 1080), (1366, 768))):
+        for phase, text in LONG_TEXTS.items():
+            for size in sizes:
+                rig.window.resize(*size)
+                process_events(6)
+                fields = {**LONG_POSE, "can_continue": phase == "paused"}
+                rig.emit(event(phase, text=text, **fields))
+                process_events(6)
+            where = (sizes, phase)
+            assert (rig.window.width(), rig.window.height()) == size, where
+            seen = [view.word, view.instruction, view.count, view.missing]
+            seen += [view.pose] if phase != "paused" else []
+            seen += [p.text for p in view.panels.values()]
+            for widget in seen:
+                assert widget.isVisible() and is_seen(page, widget), (where, widget.text())
+                if widget.wordWrap():
+                    needed = widget.heightForWidth(widget.width())
+                    assert widget.height() >= needed, (where, widget.text())
+            assert view.missing.text().startswith("Still missing:\n- camera A: show the board")
+            for panel in view.panels.values():
+                if panel.picture.isVisible():
+                    assert panel.picture.geometry().bottom() < panel.text.geometry().top(), where
+            buttons = [page.end_button, page.calculate_button]
+            if phase == "paused":
+                buttons.append(page.start_button)
+            for button in buttons:
+                assert button.isVisible() and is_seen(page, button), (where, button.text())
+    rig.emit(event("off"))
+
+
+def test_the_results_show_without_a_scroll(rig: UiRig) -> None:
+    assert_the_results_show_without_a_scroll(rig)
+
+
 # ---------------------------------------------------------------- the real core
 
 

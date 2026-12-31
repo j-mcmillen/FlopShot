@@ -6,8 +6,9 @@ the screen. The page "Camera calibration" (``ui/calibration_step.py``) shows it.
 now, the result of the pose with its reason, the count, and what to do next. The two pictures are
 those of the last pose. Their place is also the place of a later live picture. ``ResultCard`` shows
 the result of the calculation with a short list of its reasons. The two send nothing and decide
-nothing. The beeps are only an addition: the display alone is sufficient (the bench computer has no
-speaker).
+nothing. A person at the unit cannot scroll: ``PoseDisplay`` gets the height that shows, and its
+pictures get the part of it that the texts do not need (``set_room``). The beeps are only an
+addition: the display alone is sufficient (the bench computer has no speaker).
 """
 
 from __future__ import annotations
@@ -70,7 +71,14 @@ REFUSED_TEXT = "The camera calibration is REFUSED and not used. The list below h
 NEXT_TEXT = "Continue with more pictures, or correct the sizes of the board and calculate again."
 #: (small, large): the letters (px), readable from the unit.
 WORD_PX, TEXT_PX, POSE_PX, SMALL_PX = (50, 96), (18, 32), (22, 40), (14, 20)
-MISSING_LINES = 3
+#: How the display saves height when the texts are long: (the line of the details, the lines of the
+#: list "Still missing"). The first one that leaves ``PICTURE_MIN`` for the pictures operates.
+STEPS = ((True, 3), (False, 3), (False, 2), (False, 1))
+#: (px) A lower picture tells nothing: then the texts have its place.
+PICTURE_MIN, PICTURE_LEAST = 90, 40
+#: The height of a picture of a camera, as a part of its width.
+PICTURE_SHAPE = 0.625
+PANEL_GAP = 12
 #: The core tells a pause with the reason why R is blocked. The user reads this page from the unit:
 #: the page has the button, and the light ended (Stop, the end of the arm time).
 LIGHT_GONE = re.compile(r"The camera calibration asked for the light.*?Then push Ready \(R\)\.")
@@ -160,13 +168,13 @@ def number_lines(result: Any) -> list[str]:
 
 
 class _PosePicture(PictureLabel):
-    """The picture of a pose. Its smallest height is its wanted height: the scroll area of the page
-    gives a part with long texts only the wanted height, and the text was on the picture."""
+    """The picture of a pose. ``PoseDisplay`` gives its height."""
 
     def __init__(self) -> None:
         super().__init__()
-        self.setMinimumSize(120, 100)
-        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
+        self.setMinimumWidth(120)
+        self.setFixedHeight(PICTURE_MIN)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
 
     def sizeHint(self) -> QSize:  # noqa: N802 (Qt name)
         return self.minimumSize()
@@ -186,8 +194,9 @@ class CameraPanel(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(3)
         layout.addWidget(self.title)
-        layout.addWidget(self.picture, 1)
+        layout.addWidget(self.picture)
         layout.addWidget(self.text)
+        layout.addStretch(1)
         self._pose: Any = None
         self.show_pose(None)
 
@@ -207,6 +216,14 @@ class CameraPanel(QWidget):
         """The place of the complete text: a layout in a scroll area takes it from the picture."""
         self.text.setMinimumHeight(0)  # a QLabel adds its minimum to the result below
         self.text.setMinimumHeight(max(0, self.text.heightForWidth(self.width())))
+
+    def texts_height(self, width: int) -> int:
+        """The height without the picture."""
+        layout = self.layout()
+        assert layout is not None
+        self.text.setMinimumHeight(0)
+        text = self.text.heightForWidth(width)
+        return self.title.sizeHint().height() + max(0, text) + 2 * layout.spacing()
 
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 (Qt name)
         super().resizeEvent(event)
@@ -228,6 +245,8 @@ class PoseDisplay(QWidget):
         self._word = WORDS["off"]
         self._end_ns: int | None = None
         self._event: Any = None
+        self._room = 0  # the height that shows without a scroll, or 0: not known
+        self._counts = False  # the phase has a count and a list "Still missing"
 
         def centred(name: str) -> QLabel:
             label = text_label(name=name)
@@ -245,7 +264,7 @@ class PoseDisplay(QWidget):
         self.details = centred("board_details")
         self.missing = text_label(name="board_missing")
         row = QHBoxLayout()
-        row.setSpacing(12)
+        row.setSpacing(PANEL_GAP)
         self.panels = {c: CameraPanel(c) for c in ("a", "b")}
         for panel in self.panels.values():
             row.addWidget(panel, 1)
@@ -258,7 +277,7 @@ class PoseDisplay(QWidget):
         layout.addWidget(self.count)
         layout.addWidget(self.progress)
         layout.addWidget(self.details)
-        layout.addLayout(row, 1)
+        layout.addLayout(row)
         layout.addWidget(self.missing)
         self._timer = QTimer(self)  # the countdown of the word; it sends nothing
         self._timer.setInterval(100)
@@ -279,8 +298,9 @@ class PoseDisplay(QWidget):
             self._show_event(event)
         self._event = event
         counts = phase in CYCLE or phase == "paused"
-        for widget in (self.count, self.progress, self.details, self.missing):
-            widget.setVisible(counts and not waits)
+        self._counts = counts and not waits
+        for widget in (self.count, self.progress):
+            widget.setVisible(self._counts)
         self.pose.setVisible(phase in CYCLE and not waits and bool(self.pose.text()))
         for panel in self.panels.values():
             panel.setVisible(phase not in ("done", "failed") or bool(waits))
@@ -295,6 +315,61 @@ class PoseDisplay(QWidget):
         else:
             self._timer.stop()
         self._show_word()
+        self._fit()
+
+    # ------------------------------------------------------------------ the height
+
+    def set_room(self, height: int) -> None:
+        """The height of the page that shows without a scroll."""
+        if height != self._room:
+            self._room = height
+            self._fit()
+
+    def _fit(self) -> None:
+        """The texts first, then the pictures: a person at the unit sees each result and the list
+        "Still missing" without a scroll. Long texts, wide letters or a small window make the
+        pictures lower, then the list shorter."""
+        width = self.width()
+        height = PICTURE_MIN
+        for details, lines in STEPS:
+            self.details.setVisible(self._counts and details)
+            self._show_missing(lines)
+            left = self._room - self._texts_height(width)
+            height = min(left, round((width - PANEL_GAP) / 2 * PICTURE_SHAPE))
+            if left >= PICTURE_MIN or not self._counts:
+                break
+        for panel in self.panels.values():
+            panel.picture.setVisible(height >= PICTURE_LEAST)
+            panel.picture.setFixedHeight(max(height, PICTURE_LEAST))
+            panel._keep_text_height()
+
+    def _texts_height(self, width: int) -> int:
+        """The height of all of the display without the pictures."""
+        layout = self.layout()
+        assert layout is not None
+        parts = [self.word.sizeHint().height()]
+        for label in (self.instruction, self.pose, self.count, self.details, self.missing):
+            if not label.isHidden():
+                parts.append(max(0, label.heightForWidth(width)))
+        if not self.progress.isHidden():
+            parts.append(self.progress.height())
+        panels = [p for p in self.panels.values() if not p.isHidden()]
+        if panels:
+            parts.append(max(p.texts_height((width - PANEL_GAP) // 2) for p in panels))
+        return sum(parts) + layout.spacing() * (len(parts) - 1)
+
+    def _show_missing(self, wanted: int) -> None:
+        missing = () if self._event is None else self._event.missing
+        lines = missing[:wanted]
+        more = len(missing) - len(lines)
+        text = "\n".join(f"- {m}" for m in lines)
+        self.missing.setText(f"Still missing:\n{text}" + (f" (and {more} more)" if more else ""))
+        self.missing.setVisible(self._counts and bool(lines))
+
+    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 (Qt name)
+        super().resizeEvent(event)
+        if event.size().width() != event.oldSize().width():
+            self._fit()
 
     def _instruction(self, event: Any) -> str:
         if event is None:
@@ -323,12 +398,6 @@ class PoseDisplay(QWidget):
         wanted = max(1, event.pairs_wanted)
         self.progress.setRange(0, wanted)
         self.progress.setValue(min(event.pairs, wanted))
-        lines = event.missing[:MISSING_LINES]
-        more = len(event.missing) - len(lines)
-        text = "\n".join(f"- {m}" for m in lines)
-        self.missing.setText(f"Still missing:\n{text}" + (f" (and {more} more)" if more else ""))
-        if not lines:
-            self.missing.setText("")
 
     def _beep(self) -> None:
         """One beep: hold still. Two: move. Three: the user must do something."""
@@ -353,6 +422,7 @@ class PoseDisplay(QWidget):
         set_px(self.missing, scaled(SMALL_PX, width), True)
         for panel in self.panels.values():
             panel.set_window_width(width)
+        self._fit()
 
 
 class ResultCard(Card):
