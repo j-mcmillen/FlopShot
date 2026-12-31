@@ -183,9 +183,15 @@ def test_camera_pictures_gives_the_values_and_never_counts() -> None:
     assert without.text.endswith("Camera B: rotation 0 degrees. The exposure is not known.")
 
 
-def test_the_focus_is_always_optional() -> None:
+def test_the_focus_is_optional_or_done_in_this_session() -> None:
     got = step(StepKey.FOCUS, ALL_DONE)
-    assert (got.state, got.text, got.action) == (OPTIONAL, ss.FOCUS_TEXT, "camera_calibration")
+    assert (got.state, got.text, got.action) == (OPTIONAL, ss.FOCUS_TEXT, "focus")
+    done = replace(ALL_DONE, focus_done=True)
+    assert (step(StepKey.FOCUS, done).state, step(StepKey.FOCUS, done).text) == (
+        DONE,
+        ss.FOCUS_DONE_TEXT,
+    )
+    assert step(StepKey.FOCUS, replace(done, session="none")).state is OPTIONAL
 
 
 @pytest.mark.parametrize(
@@ -461,6 +467,7 @@ def test_no_action_arms_stops_or_triggers() -> None:
         "start_session",
         "connection",
         "pictures",
+        "focus",
         "camera_calibration",
         "session_calibration",
         "tee_zones",

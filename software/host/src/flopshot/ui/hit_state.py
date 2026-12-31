@@ -186,6 +186,8 @@ USUAL_LOST_TEXTS = (
 #: Short texts: the smallest window shows all of them.
 LIGHT_ON_TEXT = "Light for the pictures: no shot."
 LIGHT_WAITS_TEXT = "Push R for the light of the pictures. No shot."
+#: A calibration step (issue #630): the app arms, the user does not push R.
+STEP_WAITS_TEXT = "The app arms the strobe for the calibration. Wait."
 LIGHT_ON_DETAIL = "Push Stop (Esc) to end it. To hit, leave this page, then push R."
 #: Armed, but the light is not "on": the gate can still be open (core/watch_light.py), thus this
 #: text does not tell "no shot".
@@ -608,6 +610,12 @@ def _result(i: HitInputs, after: HitState) -> HitState | None:
     return HitState(HitKind.RESULT, word, f"NO RESULT: {text}.", colour, symbol, what)  # type: ignore[arg-type]
 
 
+def _light_waits_text(i: HitInputs) -> str:
+    """Who arms for the light: the user for the setup preview, the app for a calibration step."""
+    users = getattr(i.light, "users", ())
+    return LIGHT_WAITS_TEXT if not users or "preview" in users else STEP_WAITS_TEXT
+
+
 def _light_waits(i: HitInputs) -> bool:
     """The next arm is only light for the setup: R gives no shot."""
     return _light_state(i) == "waiting"
@@ -680,7 +688,7 @@ def _not_calibrated(i: HitInputs) -> HitState | None:
     elif i.not_sent or i.arm is None or not i.arm.can_arm:
         detail = _not_ready(i).action  # R does not arm now, or not before other steps
     elif _light_waits(i):
-        detail = LIGHT_WAITS_TEXT
+        detail = _light_waits_text(i)
     else:
         detail = NO_CALIBRATION_ACTION
     waits = waits_for_camera(i.calibration)
@@ -750,7 +758,7 @@ def _not_ready(i: HitInputs) -> HitState:
             return state(_tee_fault_text(i.tee, tee.hint))
         if i.not_sent:
             return state(sentence(i.not_sent), "Push R to try again.")
-        return state(LIGHT_WAITS_TEXT if _light_waits(i) else ARM_TEXT)
+        return state(_light_waits_text(i) if _light_waits(i) else ARM_TEXT)
     if seconds_left(arm.arm_end_ns, i.now_ns) == 0:
         return state(TIME_END_TEXT)
     if tee.text in (FLASH_FAULT_TEXT, FRAMES_FAULT_TEXT):

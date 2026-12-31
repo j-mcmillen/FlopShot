@@ -81,6 +81,7 @@ from flopshot.ui.connection_step import ConnectionInputs, ConnectionStepPage
 from flopshot.ui.fault_window import FaultWindow
 from flopshot.ui.firmware_panel import FirmwareUpdateControl
 from flopshot.ui.fit import ElidedButton
+from flopshot.ui.focus_step import FocusStep, FocusStepPage
 from flopshot.ui.history import NO_OUTCOME_REASON, PRESS_SLACK_S, BlockedRow, RecordSummary
 from flopshot.ui.hit_state import (
     AFTER_FAULT_TEXT,
@@ -152,6 +153,7 @@ from flopshot.ui.status import (
     can_be_armed,
     is_arm_not_sent,
     is_unconfirmed,
+    seconds_left,
 )
 from flopshot.ui.step_page import StepPage
 from flopshot.ui.stop_path import StopRoute, send_stop, stop_route
@@ -468,9 +470,12 @@ class MainWindow(QMainWindow):
         self.setup_light = SetupLight(self.proxy, self)  # one for the step pages with pictures
         self.camera_page = CameraStepPage(self.proxy, self.settings_page, self.setup_light)
         self.tee_page = TeeStepPage(self.proxy, self.setup_light)
+        self.focus_step = FocusStep(self.proxy, self)
+        self.focus_page = FocusStepPage(self.proxy, self.focus_step, self.store)
         self.step_pages: dict[StepKey, StepPage] = {
             StepKey.CONNECTION: self.connection_page,
             StepKey.PICTURES: self.camera_page,
+            StepKey.FOCUS: self.focus_page,
             StepKey.TEE_ZONES: self.tee_page,
         }
         for step_page in self.step_pages.values():
@@ -542,6 +547,8 @@ class MainWindow(QMainWindow):
         self.settings_action.triggered.connect(lambda: self.open_settings())
         self.tee_zones_action = QAction("Tee zones...", self)
         self.tee_zones_action.triggered.connect(lambda: self.show_step(StepKey.TEE_ZONES))
+        self.focus_action = QAction("Focus of the lenses...", self)
+        self.focus_action.triggered.connect(lambda: self.show_step(StepKey.FOCUS))
         # The shot browser opens also without a session and while a session records.
         self.browser_action = QAction("Shot browser...", self)
         self.browser_action.triggered.connect(self.open_browser)
@@ -552,6 +559,7 @@ class MainWindow(QMainWindow):
         self.profile_action.triggered.connect(self.open_profiles)
         tools.addAction(self.profile_action)
         tools.addAction(self.tee_zones_action)
+        tools.addAction(self.focus_action)
         tools.addAction(self.browser_action)
         tools.addAction(self.calibration_action)
         connection = bar.addMenu("&Connection")
@@ -663,6 +671,7 @@ class MainWindow(QMainWindow):
         self.settings_page.profiles_requested.connect(self.open_profiles)
         self.opengolfsim.changed.connect(self.update_setup)
         self.setup_light.changed.connect(self.update_hit_state)
+        self.focus_step.changed.connect(self.update_setup)
         self.top_bar.reconnect.connect(self.reconnect)
         self.top_bar.calibration_clicked.connect(lambda: self.open_calibration())
         self.top_bar.banner.action_requested.connect(self.on_banner_action)
@@ -774,6 +783,7 @@ class MainWindow(QMainWindow):
                 bar.arm,
                 self.camera_page.changes() if shows else 0,
                 getattr(self.setup_light.event, "state", "") == "on",
+                self.focus_step.done,
             )
         )
         self.setup_page.show_steps(steps)
@@ -784,6 +794,8 @@ class MainWindow(QMainWindow):
             self._update_camera_page()
         elif self.step_page is StepKey.TEE_ZONES:
             self._update_tee_page()
+        elif self.step_page is StepKey.FOCUS:
+            self._update_focus_page()
         mark = setup_mark(proxy.state, steps)
         self.tab_bar.show_mark(mark.text, mark.colour, mark.tooltip)
 
@@ -831,6 +843,27 @@ class MainWindow(QMainWindow):
             running=self.proxy.state == "running",
         )
 
+    def _update_focus_page(self) -> None:
+        bar, link, arm = self.top_bar, self.top_bar.link_status, self.top_bar.arm
+        connected = {c: bool(getattr(s, "connected", False)) for c, s in bar.cameras.items()}
+        lost = [c.upper() for c, there in connected.items() if not there]
+        state = {
+            "session": self.proxy.state,
+            "connected": link is not None and link.connected and link.ready,
+            "firmware_busy": self.firmware.busy,
+            "camera_problem": f"Camera {' and '.join(lost)}: not connected." if lost else "",
+            "armed": can_be_armed(arm),
+            "unconfirmed": arm is not None and (is_unconfirmed(arm) or arm.state == "stopped"),
+            "seconds": None if arm is None else seconds_left(arm.arm_end_ns, self.proxy.now_ns()),
+        }
+        self.focus_page.show_state(self.focus_page.inputs(state), connected)
+
+    def end_page_light(self) -> None:
+        """The user does not look at the step page any more: its light, its cameras and its focus
+        step end. Each of them sends its end one time, and nothing without a start."""
+        self.setup_light.release()
+        self.focus_step.release()
+
     def light_page(self) -> LightPage | None:
         """The step page that has the cameras for its pictures."""
         key = self.step_page
@@ -860,6 +893,7 @@ class MainWindow(QMainWindow):
             "pictures": lambda: self.show_step(StepKey.PICTURES),
             "camera_calibration": lambda: self.open_calibration("Camera calibration"),
             "session_calibration": lambda: self.open_calibration("Session calibration"),
+            "focus": lambda: self.show_step(StepKey.FOCUS),
             "tee_zones": lambda: self.show_step(StepKey.TEE_ZONES),
             "tee_on": lambda: self.switch_tee_watcher(True),
             "tee_off": lambda: self.switch_tee_watcher(False),
@@ -902,7 +936,7 @@ class MainWindow(QMainWindow):
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802 (Qt name)
         kind = event.type()
         if kind == QEvent.Type.Show and self._is_other_window(obj):
-            self.setup_light.release()  # the user looks at that window now, not at the pictures
+            self.end_page_light()  # the user looks at that window now, not at the pictures
             return False
         if kind == QEvent.Type.MouseButtonRelease and isinstance(obj, QWidget):
             if self.control_of(obj) is not None:
@@ -1509,7 +1543,7 @@ class MainWindow(QMainWindow):
 
     def confirm(self, text: str) -> bool:
         """A yes/no question. Tests replace this method."""
-        self.setup_light.release()  # also for a question that the system itself draws
+        self.end_page_light()  # also for a question that the system itself draws
         answer = QMessageBox.question(self, "FlopShot", text)
         return answer == QMessageBox.StandardButton.Yes
 
@@ -1557,7 +1591,7 @@ class MainWindow(QMainWindow):
         if self._firmware_refuses():
             return False
         self.send_stop()  # disarm at once; the end of the session also sends stop last
-        self.setup_light.release()
+        self.end_page_light()
         ok = self.proxy.end_session()
         if ok:
             self.messages.add("info", "", "The session ends. Wait: the records are written.")
@@ -1694,6 +1728,7 @@ class MainWindow(QMainWindow):
         self.tee_problem = ""
         self.setup_light.session_gone()
         self.tee_page.session_gone()
+        self.focus_step.session_gone()
         self.zone_texts.clear()
         self.tee_waits_for_arm = False
 
@@ -1756,7 +1791,7 @@ class MainWindow(QMainWindow):
         self.open_settings(SectionKey.OPENGOLFSIM)
 
     def open_browser(self) -> None:
-        self.setup_light.release()  # an open browser comes to the front without a new window
+        self.end_page_light()  # an open browser comes to the front without a new window
         root = self.data_root if self.data_root is not None else default_data_root()
         try:
             browser_window.open_browser(self, self.proxy, root)
@@ -1768,21 +1803,27 @@ class MainWindow(QMainWindow):
         # The calibration store of the data root of the app (review F9 of #202).
         from flopshot.calibration.store import calibration_root_for
 
-        self.setup_light.release()  # the calibration uses the cameras itself
+        self.end_page_light()  # the calibration uses the cameras itself
         calibration_window.open_calibration(
             self,
             self.proxy,
             self.store,
             calibration_root=calibration_root_for(self.data_root),
             tab=tab,
+            focus_page=self.show_focus_page,
         )
+
+    def show_focus_page(self) -> None:
+        """The button of the calibration window, which closed."""
+        self.show_step(StepKey.FOCUS)
+        self.activateWindow()
 
     # ------------------------------------------------------------------ menu Help (#423)
 
     def open_log_folder(self) -> None:
         if self.log_dir is None:
             return
-        self.setup_light.release()  # the window of another program covers the page
+        self.end_page_light()  # the window of another program covers the page
         try:
             self.log_dir.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
@@ -1792,11 +1833,11 @@ class MainWindow(QMainWindow):
             self.messages.add("warning", "app", f"Open this folder yourself: {self.log_dir}")
 
     def open_profiles(self) -> None:
-        self.setup_light.release()  # as for the shot browser
+        self.end_page_light()  # as for the shot browser
         self.profiles.show_window()
 
     def open_problem_report(self) -> None:
-        self.setup_light.release()  # as for the shot browser
+        self.end_page_light()  # as for the shot browser
         root = self.data_root if self.data_root is not None else default_data_root()
         folder = getattr(self.proxy.session, "folder", None)
         try:
