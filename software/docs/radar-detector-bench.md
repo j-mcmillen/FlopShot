@@ -304,8 +304,8 @@ The table of the flash periods is for the speed of the club **at the impact**:
 
 | Club speed at the impact | Ball flashes | Club period |
 | --- | --- | --- |
-| Below 6 m/s | 8, 8500 us apart | 5000 us |
-| 6 m/s to 10 m/s | 7, 4400 us apart | 5000 us |
+| Below 8 m/s | 8, 8500 us apart | 5000 us |
+| 8 m/s to 10 m/s | 7, 4400 us apart | 5000 us |
 | 10 m/s to 15 m/s | 8, 2800 us apart | 3500 us |
 | 15 m/s to 25 m/s | 8, 2000 us apart | 3500 us |
 | 25 m/s to 60 m/s | 8, 2000 us apart | 1750 us |

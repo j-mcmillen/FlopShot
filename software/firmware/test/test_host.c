@@ -4712,7 +4712,7 @@ static void test_flash_select(void)
     }
     /* The decision of the owner (issue #643) at each side of each limit. The club periods do not become longer. */
     static const struct { float mps; uint32_t count, ball_us, club_us; } want[] = {
-        { 0.1f, 8, 8500, 5000 }, { 5.99f, 8, 8500, 5000 }, { 6.0f, 7, 4400, 5000 }, { 9.99f, 7, 4400, 5000 },
+        { 0.1f, 8, 8500, 5000 }, { 7.99f, 8, 8500, 5000 }, { 8.0f, 7, 4400, 5000 }, { 9.99f, 7, 4400, 5000 },
         { 10.0f, 8, 2800, 3500 }, { 14.99f, 8, 2800, 3500 }, { 15.0f, 8, 2000, 3500 }, { 24.99f, 8, 2000, 3500 },
         { 25.0f, 8, 2000, 1750 }, { 60.0f, 8, 2000, 1750 },
     };

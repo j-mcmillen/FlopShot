@@ -576,6 +576,18 @@ def test_the_curve_gives_the_times() -> None:
     assert any(line.startswith("Club pass at radar") for line in console.shot_lines("READY", 0, r))
 
 
+@pytest.mark.parametrize(
+    ("mps", "pattern"), [(3.7, (8, 8500)), (4.7, (8, 8500)), (4.8, (7, 4400)), (5.5, (7, 4400))]
+)
+def test_a_slow_shot_gets_the_first_row(mps: float, pattern: tuple[int, int]) -> None:
+    """The first row (issue #643): only ``club_auto`` 2 gives a speed below 5.24 m/s. The limit
+    of 8 m/s at the impact is 4.71 m/s on the radar."""
+    r = curve_shot(mps=mps)
+    assert flash(r) == pattern and r["impact_pred_us"] is not None
+    club = r["club_flash_us"]
+    assert club[-1] - club[-2] == r["impact_pred_us"] - club[-1] == 5000
+
+
 def test_the_offset_distance_changes_between_two_shots_of_an_arm() -> None:
     """Protocol 11 (issue #625). A shot uses the value that it had at its start."""
     rig = Rig(*AUTO, "club_auto 2", "impact_offset_mm 50", gate=False)

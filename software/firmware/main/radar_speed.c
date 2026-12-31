@@ -120,7 +120,7 @@ bool radar_impact_time(const radar_impact_params_t *p, float mps, uint32_t *t_us
  * No club speed has a longer club period than in 0.13.0 to 0.15.0. The club moves 88 mm or less between two club flashes
  * up to 50 m/s. */
 const radar_flash_row_t radar_flash_table[RADAR_FLASH_ROWS] = {
-    { 6.0f, 8, 8500, 5000 },
+    { 8.0f, 8, 8500, 5000 },
     { 10.0f, 7, 4400, 5000 },
     { 15.0f, 8, 2800, 3500 },
     { 25.0f, 8, 2000, 3500 },

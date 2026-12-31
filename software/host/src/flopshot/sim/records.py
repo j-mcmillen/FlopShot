@@ -116,7 +116,7 @@ CLUB_RATIO = 1.7
 #: Firmware 0.15.1 (issue #643) has these rows. The simulator uses them for each protocol version;
 #: firmware 0.13.0 to 0.15.0 had 3 rows with longer periods.
 FLASH_TABLE = (
-    (6.0, 8, 8500, 5000),
+    (8.0, 8, 8500, 5000),
     (10.0, 7, 4400, 5000),
     (15.0, 8, 2800, 3500),
     (25.0, 8, 2000, 3500),

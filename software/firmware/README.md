@@ -314,7 +314,7 @@ The file `main/club_logic.c` has the decisions. [The controller link](../docs/co
 - No club flash comes before the speed is known, approximately 31 ms after the detection. A microphone edge before it starts the ball flashes with `flash_count` and `flash_period_us`.
 - With no speed, or with no valid predicted time, the settings give the times. `impact_pred_us` in the record is then `null`.
 - The table uses 1.7 x the radar speed. This factor is a rough first value.
-- The table of 0.15.1 (issue #643; [controller link](../docs/controller-link.md), section 14.2): below 6 m/s 8 ball flashes 8500 us apart, 6 m/s to 10 m/s 7 flashes 4400 us apart, 10 m/s to 15 m/s 8 flashes 2800 us apart, 15 m/s or more 8 flashes 2000 us apart. The periods of the ball flashes are an estimate (ball speed = 1.4 x club speed), not a result of a study.
+- The table of 0.15.1 (issue #643; [controller link](../docs/controller-link.md), section 14.2): below 8 m/s 8 ball flashes 8500 us apart, 8 m/s to 10 m/s 7 flashes 4400 us apart, 10 m/s to 15 m/s 8 flashes 2800 us apart, 15 m/s or more 8 flashes 2000 us apart. The periods of the ball flashes are an estimate (ball speed = 1.4 x club speed), not a result of a study.
 - Set `mic_wait_ms` to 150 and `radar_post_ms` to 200, as for the club flashes. `set club_auto 1`, `set impact_margin_us` and `set radar_detector 1` give a warning if `mic_wait_ms` is less than 140 ms plus `impact_margin_us`. With a margin of more than 10000, 150 ms is thus too short.
 
 ### The times from the radar curve (0.14.0)
@@ -655,7 +655,7 @@ Nobody did this test in full: 14 swings ran with 0.14.0 on 30 December 2026. The
 
 ## Known limits
 
-- 0.15.1: nobody measured the new table of the flash periods. The row of 8500 us is for less than 3.53 m/s on the radar. The radar gives no such speed (3.68 m/s or more with `club_auto` 2, 5.24 m/s or more with `club_auto` 1), thus no shot gets this row at this time. At the slow end of a row, two ball images can overlap: with a ball speed of 1.4 x the club speed, the ball moves 37 mm to 42 mm between two flashes there, and its diameter is 42.7 mm.
+- 0.15.1: nobody measured the new table of the flash periods. The row of 8500 us is for less than 4.7 m/s on the radar. With `club_auto` 2 the radar gives 3.68 m/s or more, thus only shots of 3.68 m/s to 4.7 m/s get this row. With `club_auto` 1 it gives 5.24 m/s or more, thus no shot gets it. At 10 m/s and at 15 m/s, the slow end of a row, two ball images can overlap: with a ball speed of 1.4 x the club speed, the ball moves 39 mm to 42 mm between two flashes there, and its diameter is 42.7 mm.
 - 0.15.1: with the default settings and `impact_offset_mm` 50, the latest predicted start is 178.6 ms after the radar detection, and the longest row in use takes 26.4 ms. Thus the last flash comes 205 ms or less after the detection, in the window of the app (220 ms).
 - 0.15.0: with the default `radar_min_hz` of 1050, a fast movement that is not a swing (a waggle) starts a shot more easily than with 1500 (the numbers are below, in "the waggles with 1050 Hz"). The 49 recorded swings had no detection too early. The owner accepts this risk for now (30 December 2026, issue #625): the default stays 1050. Nobody measured it with real waggles: the next live session must have this test.
 - 0.15.0: the default `radar_post_ms` is 100: the radar data of the record can end before the impact of a slow swing. The start of the flashes does not need this data. For the radar plot and the ball speed from the radar, set 200.
@@ -781,7 +781,7 @@ The run for version 0.8.0 on a computer (25 December 2026, issue #132, after the
 
 The run for version 0.9.0 on a computer (25 December 2026, issue #429, after the corrections of the review): 2415 checks pass. The new checks are for the health in `hello`: the exact text with no failure, with all parts failed, with two parts failed and with a firmware version that is too long (it is cut at 32 characters), and the worst line (232 characters).
 
-The run for version 0.15.1 on a computer (31 December 2026, issue #643, compiled with clang, not gcc): 601305 checks pass. The new checks are for the table: each row at the two sides of its limits, 8 ball flashes or fewer and 1500 us or more between them, and a period of the club flashes that is not longer than that of 0.15.0 for each speed.
+The run for version 0.15.1 on a computer (31 December 2026, issue #643, compiled with clang, not gcc): 601305 checks pass. That run was before the limit of the first row changed from 6 m/s to 8 m/s; the CI runs the tests with gcc. The new checks are for the table: each row at the two sides of its limits, 8 ball flashes or fewer and 1500 us or more between them, and a period of the club flashes that is not longer than that of 0.15.0 for each speed.
 
 The run for version 0.15.0 on a computer (30 December 2026, issue #625, only the part of the sequence, the settings and the records): 593723 checks pass. The new checks are for `club_auto` 2: an edge at each time in the margin, an estimate that comes in the margin, slow synthetic swings of 5 m/s and 6 m/s, an input with no signal, the new limits of the warning, and `impact_offset_mm` in each state of the sequencer.
 

@@ -1326,13 +1326,13 @@ The rules of section 13.1 apply, with these changes:
 
 | 1.7 x radar speed | Radar speed | Ball flashes | Period of the club flashes |
 | --- | --- | --- | --- |
-| less than 6 m/s | less than 3.5 m/s | 8, 8500 us apart | 5000 us |
-| 6 m/s to less than 10 m/s | 3.5 m/s to less than 5.9 m/s | 7, 4400 us apart | 5000 us |
+| less than 8 m/s | less than 4.7 m/s | 8, 8500 us apart | 5000 us |
+| 8 m/s to less than 10 m/s | 4.7 m/s to less than 5.9 m/s | 7, 4400 us apart | 5000 us |
 | 10 m/s to less than 15 m/s | 5.9 m/s to less than 8.8 m/s | 8, 2800 us apart | 3500 us |
 | 15 m/s to less than 25 m/s | 8.8 m/s to less than 14.7 m/s | 8, 2000 us apart | 3500 us |
 | 25 m/s or more | 14.7 m/s or more | 8, 2000 us apart | 1750 us |
 
-   This is the table of firmware 0.15.1, a decision of the owner (issue #643). The periods of the ball flashes are an estimate with a ball speed of 1.4 x the club speed, not a result of a study. The radar gives no speed below 5.24 m/s here (3.68 m/s with `club_auto` 2, section 16.2), thus no shot gets the first row at this time. Firmware 0.13.0 to 0.15.0 had 3 rows: less than 12 m/s 8 flashes 8500 us apart (club 5000 us), 12 m/s to less than 25 m/s 7 flashes 4400 us apart (club 3500 us), 25 m/s or more 8 flashes 1750 us apart (club 1750 us). The protocol version does not tell which table a controller has: `fw` in `hello` tells it, and `flash` in the `shot` record gives the count and the period of the shot.
+   This is the table of firmware 0.15.1, a decision of the owner (issue #643). The periods of the ball flashes are an estimate with a ball speed of 1.4 x the club speed, not a result of a study. The radar gives no speed below 5.24 m/s here, thus no shot gets the first row with `club_auto` 1. With `club_auto` 2 (the default, section 16.2) it gives 3.68 m/s or more, thus a shot of 3.68 m/s to 4.7 m/s on the radar gets the first row. Firmware 0.13.0 to 0.15.0 had 3 rows: less than 12 m/s 8 flashes 8500 us apart (club 5000 us), 12 m/s to less than 25 m/s 7 flashes 4400 us apart (club 3500 us), 25 m/s or more 8 flashes 1750 us apart (club 1750 us). The protocol version does not tell which table a controller has: `fw` in `hello` tells it, and `flash` in the `shot` record gives the count and the period of the shot.
 
 5. `flash_count` is the largest number of ball flashes: the table can give fewer, never more. `club_flash_count` is the largest number of club flashes, and `flash_width_us` is the width of all flashes. If a row does not obey the rules R3 and R4 with these settings, step 9 applies.
 6. The last club flash is planned one period before the predicted time: the first one comes `club_flash_count` periods before it. If that time is in the past, the club flashes start immediately, and only the flashes before the predicted time come. `impact_margin_us` does not change this schedule: no club flash comes at or after the predicted time of the impact, also if the ball flashes start later.
