@@ -122,6 +122,7 @@ class UiEvents(QObject):
     session_continued = Signal(object)
     controller_settings = Signal(object)
     settings_applied = Signal(object)
+    impact_offset = Signal(object)  # the learned distance from the radar (issue #546)
     fault_raised = Signal(object)
     fault_cleared = Signal(object)
     tee_watch_problem = Signal(object)
@@ -178,6 +179,7 @@ SIGNAL_FOR_TYPE: dict[str, str] = {
     "SessionContinued": "session_continued",
     "ControllerSettings": "controller_settings",
     "SettingsApplied": "settings_applied",
+    "ImpactOffsetStatus": "impact_offset",
     "FaultRaised": "fault_raised",
     "FaultCleared": "fault_cleared",
     "TeeWatchProblem": "tee_watch_problem",

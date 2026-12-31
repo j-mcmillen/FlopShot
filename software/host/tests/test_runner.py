@@ -280,3 +280,23 @@ def test_blocked_console_does_not_stop_the_core(
     )
     assert code == 0
     assert written_while_blocked and written_while_blocked[0] >= 3
+
+
+def test_the_runner_does_not_learn_the_distance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #546: this tool has no switch for it and does not show the learned value."""
+    from flopshot.core import app as app_mod
+    from flopshot.runner import cli
+
+    made: list[Any] = []
+
+    class SpyApp(app_mod.CaptureApp):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            made.append(self)
+
+    monkeypatch.setattr(app_mod, "CaptureApp", SpyApp)
+    args = ["--sim", "--every", "5", "--seconds", "0.5", "--data-root", str(tmp_path)]
+    assert cli.main(args, keys=NoKeys()) == 0
+    assert [a.core.offset.enabled for a in made] == [False]

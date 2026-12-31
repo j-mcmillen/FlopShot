@@ -70,5 +70,16 @@ bool blank_overlaps(int64_t t0_us, int64_t t1_us);
  */
 uint32_t blank_mic_key(int64_t t_us, uint32_t *gen);
 
+/*
+ * 0.14.0 (issue #546): the starts of the flashes in [from_us, to_us), relative to base_us, in increasing sequence, at most
+ * max. For the reader task of the radar. It has no race for a flash of strobe_flash() and strobe_cal_flash():
+ * blank_seq_start() writes the planned starts BEFORE the transmission starts, so a caller that asks after to_us knows
+ * each flash that started before to_us. The first start is the earliest one, 10 us to 50 us (200 us at most) before
+ * the real one (blank_logic.h). Each other flash (the watch flash, the tests of the strobe) is known at its
+ * blank_end_after_strobe(), some hundreds of microseconds after it: ask again for the block before. The setting
+ * mic_blank has no effect. Not for an interrupt handler.
+ */
+size_t blank_flash_starts(int64_t from_us, int64_t to_us, int64_t base_us, int32_t *out, size_t max);
+
 /* 0.6.0: per-flash windows whose start estimate came more than BLANK_SLACK_US after the anchor (blank_logic.h). */
 uint32_t blank_late_count(void);

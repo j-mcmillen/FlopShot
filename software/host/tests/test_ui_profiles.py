@@ -359,6 +359,9 @@ def test_the_defaults_of_firmware_0_11_0(version: str) -> None:
     assert dict(new.controller) == {**p.controller, **club}
     auto = pr.defaults_profile(version.replace("0.11.0", "0.13.0"))  # controller link 14.1
     assert dict(auto.controller) == {**new.controller, "club_auto": 0, "impact_margin_us": 0}
+    curve = pr.defaults_profile(version.replace("0.11.0", "0.14.0"))  # issue #546
+    added = {"impact_offset_mm": 50, "mic_early_us": 7000}
+    assert dict(curve.controller) == {**auto.controller, **added}
 
 
 # ----- the calibration flashes (protocol 6) ----------------------------------------------------

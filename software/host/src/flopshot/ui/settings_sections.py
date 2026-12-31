@@ -9,6 +9,7 @@ Each part keeps its changes until the user pushes Apply of the page (``ui/settin
   its rotation (``SetCameraRotation`` during a session; the preference store keeps it for the next
   one). The step page "Camera pictures" shows the same object: one value, one Apply rule.
 - ``ArmTime``: ``SetArmTime``, and the preference store.
+- ``OffsetLearningBox``: ``SetOffsetLearning``, the preference store and the learned distance.
 - ``TeeWatchBox``: ``SetTeeWatch`` through ``tee_settings.apply_options``.
 - ``ReferenceValues``: ``SetReferenceSettings``, and the preference store.
 
@@ -64,7 +65,12 @@ from flopshot.ui import settings_catalog as cat
 from flopshot.ui import style
 from flopshot.ui import tee_settings as tee
 from flopshot.ui.page_names import page_names
-from flopshot.ui.preferences import load_arm_time, save_arm_time
+from flopshot.ui.preferences import (
+    load_arm_time,
+    load_learn_offset,
+    save_arm_time,
+    save_learn_offset,
+)
 from flopshot.ui.reference_settings import ReferenceSettingsForm
 from flopshot.ui.rotation_notes import rotations_differ
 from flopshot.ui.setting_editors import (
@@ -1204,6 +1210,110 @@ class ArmTime(QWidget):
         elif self._edit_open():
             when = cat.arm_time_when(self.page.state)
             note = change_note(f"{self.present} s", when)
+            self.row.set_change(True, note, blocked=when.blocked)
+        else:
+            self.row.set_change(False)
+        self.changed.emit()
+
+
+OFFSET_TITLE = "Club: learn the distance from the shots"
+OFFSET_HELP = (
+    "The app compares the time of each shot with the time at which the club passed the radar. It "
+    "moves the distance step by step to the value of your setup, only while the strobe is not "
+    "armed. A new session calibration starts the learning again."
+)
+OFFSET_NO_SESSION_TEXT = "Learned distance: not known without a session."
+
+
+def offset_text(event: Any) -> str:
+    """The state of the learning (``ImpactOffsetStatus``) in words."""
+    if event is None:
+        return OFFSET_NO_SESSION_TEXT
+    if not event.in_use:
+        return str(event.text)
+    shots = f"{event.shots} good shot{'' if event.shots == 1 else 's'}"
+    if event.learned_mm is None:
+        first = f"Learned distance: none yet ({shots})."
+    else:
+        first = f"Learned distance: {event.learned_mm} mm ({shots}, start {event.start_mm} mm)."
+    return f"{first} {event.text}".strip()
+
+
+class OffsetLearningBox(QWidget):
+    """The switch of the learned distance (issue #546), the distance and the number of the shots."""
+
+    changed = Signal()
+
+    def __init__(self, page: Page, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.page = page
+        self.switch = OnOff()
+        self.switch.setObjectName("learn_impact_offset")
+        prepare_editor(self.switch)
+        #: The switch of the core, or (without a session) of the next session.
+        self.present = load_learn_offset(page.store)
+        self.switch.setChecked(self.present)
+        self.switch.toggled.connect(self._edited)
+        self.row = SettingRow(OFFSET_TITLE, [self.switch], help_text=OFFSET_HELP)
+        self.state_label = text_label(OFFSET_NO_SESSION_TEXT, name="impact_offset_state")
+        self.row.add_line(self.state_label)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.row)
+
+    def on_status(self, event: Any) -> None:
+        self.state_label.setText(offset_text(event))
+        # An edit of the user stays. After Apply, the value of the core is the value of the switch.
+        self._set_present(bool(event.enabled), follow=not self._edit_open())
+
+    def session_ended(self) -> None:
+        self.state_label.setText(OFFSET_NO_SESSION_TEXT)
+        self._set_present(load_learn_offset(self.page.store), follow=not self._edit_open())
+
+    def _set_present(self, on: bool, *, follow: bool) -> None:
+        self.present = on
+        if follow:
+            self.switch.setChecked(on)
+        self.show_state()
+
+    def _edited(self, _on: bool) -> None:
+        self.row.set_problem("")
+        self.show_state()
+
+    def _edit_open(self) -> bool:
+        return self.switch.isChecked() != self.present
+
+    def changes(self) -> list[Change]:
+        if not self._edit_open():
+            return []
+        old, new = ("On", "Off") if self.present else ("Off", "On")
+        when = cat.offset_learning_when(self.page.state)
+        return [Change(SectionKey.FLASHES, OFFSET_TITLE, old, new, when)]
+
+    def apply(self) -> bool:
+        changes = self.changes()
+        if not changes or changes[0].when.blocked:
+            return True
+        on = self.switch.isChecked()
+        if not self.page.send(cmd.SetOffsetLearning(on)):
+            return False
+        self.present = on  # the core accepts it always
+        try:
+            save_learn_offset(self.page.store, on)
+        except Exception as exc:
+            log.exception("the switch of the learned distance was not stored")
+            self.row.set_problem(f"The change was sent. It was not stored: {exc}")
+        self.show_state()
+        return True
+
+    def discard(self) -> None:
+        self.row.set_problem("")
+        self._set_present(self.present, follow=True)
+
+    def show_state(self) -> None:
+        if self._edit_open():
+            when = cat.offset_learning_when(self.page.state)
+            note = change_note("On" if self.present else "Off", when)
             self.row.set_change(True, note, blocked=when.blocked)
         else:
             self.row.set_change(False)

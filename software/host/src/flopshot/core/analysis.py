@@ -234,6 +234,8 @@ class LiveSummary:
     duration_ms: int | None
     calibration_id: str | None
     cameras_used: tuple[str, ...] | None = None
+    #: The launch time of a result that did not fail (controller us, ``times.launch_us``), or None.
+    launch_us: float | None = None
 
     def text(self) -> str:
         """One line for the user: the result word, then each value with its status."""
@@ -482,6 +484,9 @@ def summary_of(obj: Mapping[str, Any]) -> LiveSummary:
     duration = times.get("duration_ms") if isinstance(times, Mapping) else None
     shot = obj.get("shot")
     used = obj.get("cameras_used")
+    launch = times.get("launch_us") if isinstance(times, Mapping) else None
+    if obj.get("result") == "failed" or isinstance(launch, bool):
+        launch = None
     return LiveSummary(
         result=str(obj.get("result")),
         shot=dict(shot) if isinstance(shot, Mapping) else {},
@@ -491,6 +496,7 @@ def summary_of(obj: Mapping[str, Any]) -> LiveSummary:
             str(obj["calibration_id"]) if obj.get("calibration_id") is not None else None
         ),
         cameras_used=tuple(str(c) for c in used) if isinstance(used, (list, tuple)) else None,
+        launch_us=float(launch) if isinstance(launch, (int, float)) else None,
     )
 
 

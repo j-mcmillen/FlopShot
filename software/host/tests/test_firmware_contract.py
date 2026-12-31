@@ -265,6 +265,7 @@ SHOTS: dict[int, Json] = {
         "gate": "open", "mic_blank_us": 50000250, "mic_blanked": 13,
         "club_flash_us": [49990000, 49995000], "club_flash_error": "The strobe is disarmed.",
         "ball_start": "mic", "club_speed_mps": 12.5, "impact_pred_us": 50000350,
+        "club_pass_us": 49996000, "mic_early_ignored": 2,
     },
 }  # fmt: skip
 
@@ -377,6 +378,15 @@ def _simulated(cameras: bool) -> list[Json]:
     dump("@90 dump 10")
     ask("stop")
     run(10_000)
+    # A shot with the radar curve (protocol 10): the two optional fields of the record.
+    ask("set club_auto 2")
+    ask("ready 60")
+    ask("ball present")
+    rig.ctl.inject_shot("radar")
+    run(1_500_000)
+    ask("stop")
+    run(10_000)
+    ask("set club_auto 0")
     ask("ready bench 60")
     rig.ctl.inject_fault()
     run(10_000)
@@ -610,6 +620,17 @@ CASES: list[Case] = [
     (("set club_auto 1", "set mic_wait_ms 140"), "set impact_margin_us 1", True,
      [L("impact_margin_us", 1), T("settings.c", SET, "The value applies from the next arm"),
       D("CLUB_TEXT_AUTO_WAIT", refused=False)]),
+    ((), "set club_auto 2", True,
+     [L("club_auto", 2), T("settings.c", SET, "The value applies from the next arm"),
+      D("CLUB_TEXT_CURVE_WAIT", refused=False)]),
+    (("set club_auto 2",), "set mic_wait_ms 147", True,
+     [L("mic_wait_ms", 147), NEXT_SHOT, D("CLUB_TEXT_CURVE_WAIT", refused=False)]),
+    (("set club_auto 2",), "set mic_wait_ms 148", True, [L("mic_wait_ms", 148), NEXT_SHOT]),
+    (("set club_auto 2", "set mic_wait_ms 148"), "set impact_offset_mm 100", True,
+     [L("impact_offset_mm", 100), T("settings.c", SET, "The value applies from the next arm"),
+      D("CLUB_TEXT_CURVE_WAIT", refused=False)]),
+    ((), "set mic_early_us 5000", True,
+     [L("mic_early_us", 5000), T("settings.c", SET, "The value applies from the next arm")]),
     (("set radar_detector 0", "set club_auto 1"), "set radar_detector 1", True,
      [L("radar_detector", 1), T("settings.c", SET, "The value applies now"),
       D("CLUB_TEXT_AUTO_WAIT", refused=False)]),
@@ -689,6 +710,8 @@ CASES: list[Case] = [
     (NORMAL_ARM, "set watch_hz 5", False, [D("WATCH_SETTING_REFUSAL")]),
     (NORMAL_ARM, "set radar_detector 0", False, [D("RADAR_SETTING_REFUSAL")]),
     (NORMAL_ARM, "set club_flash_count 1", False, [D("CLUB_SETTING_REFUSAL")]),
+    (NORMAL_ARM, "set impact_offset_mm 60", False, [D("CLUB_SETTING_REFUSAL")]),
+    (NORMAL_ARM, "set mic_early_us 5000", False, [D("CLUB_SETTING_REFUSAL")]),
     # calframes
     ((), "calframes 1", False, [R("cal_logic.c", CAL, "The sequencer is IDLE")]),
     ((), "calframes 9", False, [R("cal_logic.c", CAL, "The number of")]),

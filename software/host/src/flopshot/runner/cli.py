@@ -439,6 +439,8 @@ def main(argv: list[str] | None = None, keys: Any = None) -> int:
         player=args.player,
         continue_folder=args.continue_folder,
         mode="opengolfsim" if args.opengolfsim else None,  # the output needs this mode
+        # As the kept settings of the unit: this tool has no switch and shows no learned value.
+        learn_offset=False,
     )
     # The listener runs in the core thread: it only puts the event in the queue.
     events = EventQueue()

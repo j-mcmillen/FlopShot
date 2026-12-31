@@ -89,11 +89,13 @@ _Static_assert(FITS(WATCH_STOP_LINE_MAX), "the watch stop and tick records must 
          "\"radar_ok\":false},\"ignored_triggers\":,\"radar\":{\"fs\":48000,\"first_us\":,\"n\":,\"missing\":," \
          "\"chunks\":,\"det_chunks\":},\"settings\":,\"camera_trigger_us\":[],\"frame_flash_us\":[[]]," \
          "\"gate\":\"closed\",\"mic_blank_us\":,\"mic_blanked\":,\"club_flash_us\":[],\"club_flash_error\":\"\"," \
-         "\"ball_start\":\"predicted\",\"club_speed_mps\":,\"impact_pred_us\":}") \
+         "\"ball_start\":\"predicted\",\"club_speed_mps\":,\"impact_pred_us\":,\"club_pass_us\":," \
+         "\"mic_early_ignored\":}") \
      + U32 + I64 + U32 /* 0.6.0 */ + 4u * I64 + 2u * SHUTTER_MAX + STROBE_COUNT_MAX * (I64 + 1u) + LINK_REASON_MAX + 4u * U32 \
      + 3u * U32 + I64 + I64 + U32 + (I64 + 4u * U32) + SETTINGS_JSON_MAX + I64 + STROBE_COUNT_MAX * (I64 + 1u) \
      + STROBE_COUNT_MAX * (I64 + 1u) + LINK_REASON_MAX /* 0.12.0: the club flashes */ \
-     + 2u * I64 /* 0.13.0: the club speed (less than I64) and the predicted time */)
+     + 2u * I64 /* 0.13.0: the club speed (less than I64) and the predicted time */ \
+     + I64 + U32 /* 0.14.0: the pass time and the early edges */)
 _Static_assert(FITS(SHOT_LINE_MAX), "the shot record must fit in one line");
 
 /* 0.8.0 (section 11.4): cal start, cal end, calframe. */
@@ -338,6 +340,14 @@ void linkf_shot(jsonw_t *w, const shot_record_t *r, uint32_t chunks, uint32_t de
     jsonw_key(w, "club_speed_mps");
     if (r->club_speed_mps > 0.0f) jsonw_fixed2(w, r->club_speed_mps); else jsonw_null(w);
     jsonw_key(w, "impact_pred_us"); jsonw_time(w, r->impact_pred_us);
+    /* 0.14.0 (protocol 10, section 15.3): only in a shot with club_auto 2. With no value, the field is absent. The count is
+     * present, also with the value 0, if the curve gave a predicted impact: without one, there is no window. */
+    if (r->curve && r->club_pass_us != INT64_MIN) {
+        jsonw_key(w, "club_pass_us"); jsonw_i64(w, r->club_pass_us);
+    }
+    if (r->curve && r->impact_pred_us != INT64_MIN) {
+        jsonw_key(w, "mic_early_ignored"); jsonw_u32(w, r->mic_early);
+    }
 }
 
 void linkf_radar(jsonw_t *w, const char *type, const char *id_key, uint32_t id, uint32_t seq, uint32_t of,

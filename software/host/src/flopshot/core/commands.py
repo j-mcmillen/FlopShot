@@ -148,6 +148,15 @@ class SetArmTime:
 
 
 @dataclass(frozen=True, slots=True)
+class SetOffsetLearning:
+    """Learn the distance from the radar to the impact (``impact_offset_mm``) from the shots, or not
+    (issue #546, core/offset_learning.py). Off: the app does not change the setting. The value in
+    the controller stays."""
+
+    enabled: bool
+
+
+@dataclass(frozen=True, slots=True)
 class BenchArm:
     """Bench arm, only from the settings window after the warning (design 9). ``confirmed``
     must be True, or the core refuses. ``seconds``: 1 s to 600 s (firmware rule R5)."""
@@ -463,6 +472,7 @@ Command = (
     | UserActivity
     | Stop
     | SetArmTime
+    | SetOffsetLearning
     | BenchArm
     | AcknowledgeFault
     | SetPreview

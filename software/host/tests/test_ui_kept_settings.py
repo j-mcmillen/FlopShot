@@ -21,7 +21,14 @@ from flopshot.teewatch.types import TeeWatchConfig, TeeZone
 from flopshot.ui import app as ui_app
 from flopshot.ui import fake
 from flopshot.ui import tee_settings as tee
-from flopshot.ui.preferences import ARM_TIME_KEY, load_arm_time, save_arm_time
+from flopshot.ui.preferences import (
+    ARM_TIME_KEY,
+    LEARN_OFFSET_KEY,
+    load_arm_time,
+    load_learn_offset,
+    save_arm_time,
+    save_learn_offset,
+)
 from flopshot.ui.setup_steps import KEPT_TEXT, StepKey
 
 pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
@@ -76,6 +83,20 @@ def test_the_arm_time_survives_the_store(tmp_path: Path) -> None:
     assert load_arm_time(store) == 120
     store.setValue(ARM_TIME_KEY, "two minutes")
     assert load_arm_time(store) is None
+
+
+def test_the_switch_of_the_learned_distance_survives_the_store(tmp_path: Path) -> None:
+    store = new_store(tmp_path)
+    assert load_learn_offset(None) and load_learn_offset(store)  # the default is on
+    save_learn_offset(None, False)
+    save_learn_offset(store, False)
+    del store
+    store = new_store(tmp_path)
+    assert load_learn_offset(store) is False
+    assert ui_app.with_kept_settings(SessionParams("s"), store).learn_offset is False
+    assert load_learn_offset(ui_app.SimStore(store)) is True  # a simulated unit has its own
+    save_learn_offset(store, True)
+    assert load_learn_offset(new_store(tmp_path)) is True
 
 
 def test_the_factory_of_the_real_unit_gives_the_kept_values(
@@ -157,10 +178,11 @@ def test_the_window_of_a_simulated_session_gets_the_other_store(
         ui_app._run_window(options, None, lambda *a: None)
     given = got[0]
     assert isinstance(given, ui_app.SimStore) is sim and (sim or given is store)
-    # Only the tee settings and the arm time are apart: all other keys are those of the store.
-    for key in ("name", "clubs", tee.STORE_KEY, ARM_TIME_KEY):
+    # Only the tee settings, the arm time and the switch of the distance are apart: all
+    # other keys are those of the store.
+    for key in ("name", "clubs", tee.STORE_KEY, ARM_TIME_KEY, LEARN_OFFSET_KEY):
         given.setValue(key, "7")
-        apart = sim and key in (tee.STORE_KEY, ARM_TIME_KEY)
+        apart = sim and key in (tee.STORE_KEY, ARM_TIME_KEY, LEARN_OFFSET_KEY)
         assert given.value(key) == "7" and store.value(key) == (None if apart else "7")
         assert store.value(f"sim/{key}") == ("7" if apart else None)
 

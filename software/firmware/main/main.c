@@ -1,5 +1,5 @@
 /*
- * FlopShot controller firmware 0.13.0: the capture pipeline with controller link protocol version 9.
+ * FlopShot controller firmware 0.14.0: the capture pipeline with controller link protocol version 10.
  *
  * This build puts the board pins in their safe condition, reports the controller board, gives a console
  * (cmdline.c: requests with a number and ack records), operates the strobe (strobe.c), and runs the shot
@@ -16,9 +16,11 @@
  * 0.11.0 adds the club detector v1 and the settings that select it (issue #413): radar.c, radar_run.c, radar_det_v1.c.
  * 0.12.0 adds the club flashes before the ball flashes (issue #504): shot.c, club_logic.c.
  * 0.13.0 adds club_auto: the club speed from the radar gives the times of the flashes (issue #286): radar_speed.c,
- * radar_run.c, club_logic.c, shot.c. Nobody ran club_auto on hardware.
+ * radar_run.c, club_logic.c, shot.c.
+ * 0.14.0 adds club_auto 2: the prediction of the impact from the radar curve, and the window for early microphone edges
+ * (issue #546): radar_curve.c, club_logic.c, shot.c, mic.c. On hardware, only its step time was measured. The CPU clock is 240 MHz.
  * It never starts Wi-Fi or Bluetooth (the radar module is approximately 10 mm from the antenna).
- * Rule R15 of this version ran on a rev N board on 27 December 2026 (README.md, section "Status").
+ * Rule R15 of version 0.10.0 ran on a rev N board on 27 December 2026 (README.md, section "Status").
  */
 #include <stdio.h>
 #include <string.h>
@@ -51,7 +53,7 @@
 #include "cmdreq.h"
 
 #define FW_NAME    "FlopShot firmware"
-#define FW_VERSION "0.13.0"
+#define FW_VERSION "0.14.0"
 
 /* 0.9.0: the parts whose start failed (link_part_bit()). app_main() writes it before it starts the console; after
  * that, only the console task reads it (cmd_info()). */
