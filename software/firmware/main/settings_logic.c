@@ -153,7 +153,8 @@ void settings_defaults(settings_t *s)
         .radar_dir_ratio = 2.0f,         /* first value */
         .radar_direction = -1,           /* measured on the rev N board on 27 December 2026 */
         .radar_track_hz = 0,
-        .club_flash_count = 0,           /* 0.12.0 (issue #504): off until the bench test */
+        .club_flash_count = 4,           /* 0.15.0 (before: 0), a decision of the owner (issue #625). It needs a predicted
+                                          * start: club_auto 2, or a mic_wait_ms that contains ball_predict_us */
         .club_flash_period_us = 5000,    /* first value: 16 flashes are from 30 ms to 105 ms after the detection. The
                                           * shot waits for the edge only until mic_wait_ms. */
         .club_delay_us = 30000,          /* first value */

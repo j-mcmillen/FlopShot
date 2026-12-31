@@ -374,7 +374,7 @@ RADAR_NAMES = frozenset(s.name for s in RADAR_SPECS)
 CLUB_SPECS: tuple[SettingSpec, ...] = (
     SettingSpec(
         "club_flash_count",
-        0,
+        4,  # firmware 0.15.0 (issue #625); ``default_settings`` has the 0 of the versions before
         int,
         (0, 16),
         help="club flashes after a radar start, before the impact; 0: off",
@@ -517,6 +517,8 @@ def default_settings(proto: int = LATEST) -> dict[str, Any]:
     values = {s.name: s.default for s in specs(proto)}
     if proto < 4:
         values.update(OLD_PATTERN)
+    if 8 <= proto < 11:
+        values["club_flash_count"] = 0
     return values
 
 

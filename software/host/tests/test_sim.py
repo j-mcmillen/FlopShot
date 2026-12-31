@@ -229,6 +229,7 @@ def test_radar_shot_with_swing_and_ignored_trigger(
     sim: SimServer, make_client: ClientFactory
 ) -> None:
     c = make_client(sim)
+    assert c.request("set club_flash_count 0").ok
     assert c.request("set camera_sync delay").ok
     assert c.request("set club_auto 0").ok  # the flashes start at the trigger
     assert c.request("ready 60").ok

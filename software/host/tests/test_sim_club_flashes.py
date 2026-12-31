@@ -27,7 +27,13 @@ STREAM = ("camera_sync delay", "mic_wait_ms 150", "radar_post_ms 200")
 CLUB = (*STREAM, "club_flash_count 16")
 WIDTH = 12
 #: The defaults that firmware 0.15.0 changed (issue #625). The tests start from the old values.
-OLD = ("club_auto 0", "impact_margin_us 0", "mic_wait_ms 50", "radar_min_hz 1500")
+OLD = (
+    "club_auto 0",
+    "impact_margin_us 0",
+    "mic_wait_ms 50",
+    "radar_min_hz 1500",
+    "club_flash_count 0",
+)
 
 
 class Rig(SimRig):
@@ -720,11 +726,12 @@ def test_the_other_choices_do_not_change(value: str) -> None:
 
 def test_the_defaults_of_firmware_0_15_0_give_a_predicted_shot() -> None:
     """No setting is necessary (issue #625): the edge until 5 ms after the predicted impact starts
-    the ball flashes, else the prediction plus 5 ms. No club flashes. The microphone and ``trig``
-    start a shot as before."""
+    the ball flashes, else the prediction plus 5 ms. 4 club flashes come before the impact. The
+    microphone and ``trig`` start a shot as before, with no club flash."""
     for edge_us, start, first_us in (
         (CURVE_IMPACT + 4999, "mic", CURVE_IMPACT + 4999),
-        (CURVE_IMPACT - 6999, "mic", CURVE_IMPACT - 6999),
+        # A club flash started 1 us before this edge: its 12 us and the gap (R3) come first.
+        (CURVE_IMPACT - 6999, "mic", CURVE_IMPACT - 7000 + 12 + 420),
         (None, "predicted", CURVE_IMPACT + 5000),
     ):
         rig = SimRig(gate=False)
@@ -733,7 +740,10 @@ def test_the_defaults_of_firmware_0_15_0_give_a_predicted_shot() -> None:
         shutter = max(r[f"shutter_{c}"]["open_us"] for c in "ab") - r["radar_us"]
         assert shutter < first_us  # camera_sync strobe, the default
         assert (r["ball_start"], after_radar(r, "flash_us")[0]) == (start, first_us)
-        assert r["club_flash_us"] == [] and r["impact_pred_us"] == r["radar_us"] + CURVE_IMPACT
+        assert r["impact_pred_us"] == r["radar_us"] + CURVE_IMPACT
+        # The last one is one period (3500 us) before the predicted impact.
+        club = [CURVE_IMPACT - k * 3500 for k in (4, 3, 2, 1)]
+        assert after_radar(r, "club_flash_us") == [t for t in club if t < first_us]
     for trigger in ("mic", "manual"):
         r = shot(SimRig(gate=False), trigger)
-        assert r["ball_start"] is None and len(r["flash_us"]) == 8
+        assert r["ball_start"] is None and len(r["flash_us"]) == 8 and r["club_flash_us"] == []

@@ -400,6 +400,7 @@ class Rig:
         s.update(club_auto=0, impact_margin_us=0, mic_wait_ms=50)
         if stream is not None:
             s["camera_sync"] = "delay"  # as the app sets it for the cameras in stream mode
+        s["club_flash_count"] = 0  # also a default until 0.14.0
         s.update(settings or {})
         if records is None:
             at = round(trigger_s * 1e6)

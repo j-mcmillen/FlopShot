@@ -480,7 +480,7 @@ static void test_cmdreq(void)
 /* ---------------------------------------------------------------------------------------------------------- */
 /* Settings (sections 7.3, 7.4)                                                                                */
 
-/* The defaults of firmware 0.14.0 (0.15.0 changed four of them, issue #625). The tests of the functions of the versions
+/* The defaults of firmware 0.14.0 (0.15.0 changed five of them, issue #625). The tests of the functions of the versions
  * before start from them. */
 static void old_defaults(settings_t *s)
 {
@@ -489,6 +489,7 @@ static void old_defaults(settings_t *s)
     s->radar_min_hz = 1500;
     s->club_auto = 0;
     s->impact_margin_us = 0;
+    s->club_flash_count = 0;
 }
 
 static void test_settings(void)
@@ -521,6 +522,8 @@ static void test_settings(void)
     /* The JSON of the defaults. The example session (controller-link.md 7.3, 7.7) has the settings of 0.6.0:
      * 3 flashes, 1500 us apart, mic_blank_after_us 1500 and no mic_blank. */
     settings_defaults(&s);
+    CHECK(s.club_flash_count == 4);              /* 0.15.0; the text below has the value 0 of 0.12.0 */
+    s.club_flash_count = 0;
     jsonw_t w;
     jsonw_init(&w, s_buf, sizeof(s_buf));
     settings_json(&w, &s);
@@ -4061,7 +4064,17 @@ static void test_club_settings(void)
                                          "ball_predict_us", "club_auto", "impact_margin_us",
                                          "impact_offset_mm", "mic_early_us" };
     settings_t s;
+    /* 0.15.0 (issue #625): 4 club flashes. The complete default set passes the checks, also with each flash width, and
+     * gives no warning. One shot has 12 flashes: R15 permits 32 in 500 ms. */
     settings_defaults(&s);
+    CHECK(s.club_flash_count == 4 && settings_check(&s) == NULL && club_wait_warning(&s) == NULL);
+    CHECK(s.club_flash_count + s.flash_count <= STROBE_SHOT_WINDOW_MAX);
+    for (uint32_t w = STROBE_WIDTH_MIN_US; w <= STROBE_WIDTH_MAX_US; w++) {
+        s.flash_width_us = w;
+        CHECK(settings_check(&s) == NULL && club_wait_warning(&s) == NULL);
+    }
+    settings_defaults(&s);
+    s.club_flash_count = 0;                      /* the other defaults, with no club flash */
     CHECK(s.club_flash_count == 0 && s.club_flash_period_us == 5000 && s.club_delay_us == 30000 &&
           s.ball_predict_us == 62000 && s.club_auto == 2 && s.impact_margin_us == 5000 &&
           s.impact_offset_mm == 50 && s.mic_early_us == 7000);

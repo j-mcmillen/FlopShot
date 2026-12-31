@@ -11,6 +11,7 @@ Each pull request that changes the behaviour of the firmware adds a line here. A
 - **Four defaults change: `club_auto` 2 (before: 0), `impact_margin_us` 5000 (0), `radar_min_hz` 1050 (1500) and `mic_wait_ms` 200 (50).** After a restart, the controller predicts the impact of a shot that the radar starts. To have the function of before, set the old values (#625).
 - With `club_auto` 2, the curve fit has slower swings: an estimate of 3.68 m/s to 17.48 m/s (before: from 6.44 m/s) and a pass up to 159 ms after the detection (before: 139 ms). The mean curve comes from 71 recorded swings of six sessions (before: 35 of three) (#625).
 - With `club_auto` 2, the wait for the first estimate ends 140 ms after the detection (before: 100 ms) (#625).
+- **The default `club_flash_count` is 4 (before: 0).** A shot that the radar starts has up to 4 club flashes before the predicted impact and up to 8 ball flashes after it. The strobe rules do not change. To switch the club flashes off, set 0 (#625).
 - With `club_auto` 2, the limit of the warning for a short `mic_wait_ms` is 160 ms plus `impact_offset_mm` / 3.68 plus `impact_margin_us` (#625).
 - With `club_auto` 2, no club flash comes after a predicted impact that passed. Before, a new estimate in the margin could cause one, and it could delay the start of the ball flashes by the microphone (#625).
 - The curve fit gives no estimate for a signal with no power (for example a constant input) (#625).

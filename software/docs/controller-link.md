@@ -1450,7 +1450,7 @@ Version 11 keeps everything of version 10. The changes are:
 
 - `hello`: `fw` `"0.15.0"`, `proto` `11`.
 - `set impact_offset_mm` is also permitted while the strobe is armed (section 16.1).
-- Four defaults change (section 16.5).
+- Five defaults change (section 16.5).
 - With `club_auto` 2: slower swings, a longer wait for the first estimate, and a different limit of the warning (section 16.2). A microphone edge in the margin starts the ball flashes with no delay (section 16.3).
 
 No command, no record and no field is new. The strobe rules, the arm logic and the ranges of the settings do not change.
@@ -1490,7 +1490,7 @@ The start of the ball flashes freezes the estimate, also for a start by an edge 
 
 ### 16.5 New defaults
 
-Four settings have a new default (decisions of the owner of 30 December 2026, issue #625, and what they need to operate). The ranges do not change.
+Five settings have a new default (decisions of the owner of 30 December 2026, issue #625, and what they need to operate). The ranges do not change.
 
 | Setting | Default of version 10 | Default of version 11 | Reason |
 | --- | --- | --- | --- |
@@ -1498,9 +1498,12 @@ Four settings have a new default (decisions of the owner of 30 December 2026, is
 | `impact_margin_us` | 0 | 5000 | The microphone corrects the start until 5 ms after the predicted impact |
 | `radar_min_hz` | 1500 | 1050 | Slow chips. The mean curve is for the detections with this value |
 | `mic_wait_ms` | 50 | 200 | The other defaults need 178.6 ms (section 16.2). 200 ms gives no warning with an `impact_offset_mm` of 128 or less |
+| `club_flash_count` | 0 | 4 | Images of the club before the impact |
 
-- `club_flash_count` stays 0: `club_auto` 2 operates without club flashes. `ball_predict_us` stays 62000: it must not be 0, because 0 switches the predicted start off. `camera_sync` stays `strobe`.
+- `club_flash_count` 4: the complete default set obeys the strobe rules and gives no warning. A shot has 12 flashes or fewer (R15 permits 32 in 500 ms). A start by the microphone or by `trig`, and a shot with no estimate of the curve, have no club flash. With `club_auto` 2, the table of section 14.2 gives the period of the club flashes: `club_flash_period_us` and `club_delay_us` have no effect on them. A club flash immediately before the edge can delay the ball flashes by up to `flash_width_us` + 420 us (0.43 ms, R3).
+- The club flashes need a predicted start. With `club_auto` 0 and a `mic_wait_ms` of less than 62 (`ball_predict_us`), an impact after `mic_wait_ms` gets no ball flash, and the warning of section 13 does not come, because the 4 club flashes end at 45 ms. The defaults do not have this combination.
+- `ball_predict_us` stays 62000: it must not be 0, because 0 switches the predicted start off. `camera_sync` stays `strobe`.
 - `radar_post_ms` stays 100: the start of the flashes does not need the radar data of the record. But this data can then end before the impact of a slow swing. Set 200 for the radar plot and the analysis of the radar data.
 - The start of the sequence by the microphone or by `trig` does not change.
-- The controller does not keep its settings: each restart gives the defaults. The app sends no value by itself for these four settings. A user with a unit profile thus gets the new defaults after a restart, and the app shows the differences from the profile. "Apply the differences..." sends the values of the profile, also old values such as `radar_min_hz` 1500. To use the new values, save the present values in the profile.
+- The controller does not keep its settings: each restart gives the defaults. The app sends no value by itself for these five settings. A user with a unit profile thus gets the new defaults after a restart, and the app shows the differences from the profile. "Apply the differences..." sends the values of the profile, also old values such as `radar_min_hz` 1500 or `club_flash_count` 0. A profile of firmware 0.11.0 or earlier has no `club_flash_count`: the value of the controller stays. To use the new values, save the present values in the profile.
 - The simulated controller has the new defaults with `proto` 11, and the old ones with `proto` 10 and lower.
