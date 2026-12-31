@@ -11,9 +11,12 @@ shutter signals, as the trial of issue #527 with the real cameras.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import json
 import math
+import os
+import re
 import time
 import warnings
 from collections import Counter
@@ -58,6 +61,8 @@ CALFRAMES = "calframes 8"
 LIMIT_DEG = 0.1
 LIMIT_MM = 5.0
 Images = dict[str, np.ndarray]
+#: Lost frames: the camera, and the first and the last time (``time.perf_counter_ns``).
+type Loss = tuple[str, int, int]
 #: The limit of each wait for an event or a state. It is only for a fault: a busy computer needs
 #: more than 20 s for the pictures and the solve job of one session calibration.
 LIMIT_S = 60.0
@@ -108,6 +113,8 @@ class Rig:
     source: Source
     app: CaptureApp
     events: Events
+    #: The cameras that see no flash.
+    dark: str = ""
     ended: bool = False
 
     @property
@@ -182,6 +189,8 @@ class Start:
     starts: int = 0
     #: The frames that the test cameras lost since the last start.
     lost: Counter[str] = field(default_factory=Counter)
+    #: The camera, and the due times of the first and the last frame, of each such loss.
+    losses: list[Loss] = field(default_factory=list)
 
     def __call__(
         self, proto: int = 9, *, tee_watch: bool = True, dark: str = "", rotation: int | None = None
@@ -190,16 +199,16 @@ class Start:
         root = self.tmp_path / f"start{self.starts}"
         root.mkdir()
         s = _setup(self.source, proto, dark, rotation)
-        self.lost = Counter()
+        self.lost, self.losses = Counter(), []
         for camera, layer in s.layers.items():
-            count_lost_frames(camera, layer, self.lost)
+            count_lost_frames(camera, layer, self.lost, self.losses)
         try:
             _store(root, self.source, rotation or 0)
             app, events = start_app(root, s)
         except BaseException:
             s.close()
             raise
-        rig = Rig(s, self.source, app, events)
+        rig = Rig(s, self.source, app, events, dark)
         self.made.append(rig)
         if tee_watch:
             rig.tee_watch(True)
@@ -212,18 +221,63 @@ class Start:
         self.made.clear()
 
 
-def count_lost_frames(camera: str, layer: TestCameraLayer, lost: Counter[str]) -> None:
+def count_lost_frames(
+    camera: str, layer: TestCameraLayer, lost: Counter[str], losses: list[Loss]
+) -> None:
     """Count the frames that a test camera loses: its thread was late by more than
-    ``STREAM_KEPT_FRAMES`` frames, as the thread of a real camera on a busy computer."""
+    ``STREAM_KEPT_FRAMES`` frames, as the thread of a real camera on a busy computer. A loss starts
+    with the frame that the thread takes too late: the app possibly does not wait for it."""
     consume = layer._consume
 
     def counted(now: int) -> object:
-        before = layer._lost
+        before, due = layer._lost, layer._next_ns
         tag = consume(now)
-        lost[camera] += layer._lost - before
+        if layer._lost > before:
+            lost[camera] += layer._lost - before
+            losses.append((camera, due, layer._next_ns - 1))
         return tag
 
     layer._consume = counted  # type: ignore[method-assign]
+
+
+def lost_pictures(rig: Rig, losses: list[Loss]) -> str:
+    """The good pictures that the app does not have because a test camera lost frames, as a text.
+    Empty: no picture is missing, or a lost frame is not the cause of each missing picture.
+
+    The app tells "Good pictures: " when a camera has fewer than 8, and the calibration record tells
+    which ones. A lost frame can be the cause only if the same camera lost it in the time in which
+    the app looks for this picture: from the camera trigger of the calibration frame to
+    ``stream_delay_max_ms`` after its last flash. A camera with no light is not examined."""
+    clock, core = rig.ctl.clock, rig.app.core
+    assert core is not None
+    delay_us = core.config.stream_delay_max_ms * 1000
+    found = []
+    for message in rig.events.of(out.Message, lambda e: "Good pictures: " in e.text):
+        number = re.match(r"Session calibration #(\d+)", message.text)
+        assert number is not None, message.text
+        cameras = rig.record(int(number[1]))["cameras"]
+        for camera in sorted({"a", "b"} - set(rig.dark)):
+            frames = {f["frame"]: f for f in cameras[camera]["frames"]}
+            for k in range(8):
+                frame = frames.get(k)
+                if frame is not None and frame["status"] == "ok":
+                    continue
+                if frame is None or frame["trigger_us"] is None or not frame["flash_us"]:
+                    return ""  # the controller gave no flashes
+                start = clock.to_perf_ns(frame["trigger_us"])
+                end = clock.to_perf_ns(frame["flash_us"][-1] + round(delay_us))
+                if not any(c == camera and t0 <= end and t1 >= start for c, t0, t1 in losses):
+                    return ""
+                found.append(f"{k} of camera {camera.upper()}")
+    return ", ".join(found)
+
+
+def tell_on_github(text: str) -> None:
+    """One line in the summary of the job on GitHub. Elsewhere, this writes nothing."""
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if path:
+        with contextlib.suppress(OSError), open(path, "a", encoding="utf-8") as summary:
+            summary.write(f"- {' '.join(text.split())}\n")
 
 
 type Body[**P] = Callable[P, None]
@@ -235,9 +289,20 @@ def lost_frames[**P](tries: int) -> Callable[[Body[P]], Body[P]]:
 
     A test camera whose thread is late on a busy computer loses frames, as a real camera. If the
     light of a calibration frame is in them, the app correctly tells that it has fewer good
-    pictures, and the test cannot examine the rest. All other failures are failures at once: no lost
-    frame, all the pictures, or a command that opens the ball gate. The last try also fails.
-    ``tries`` 1: only the text, for a test that does not need each calibration picture."""
+    pictures, and the test cannot examine the rest.
+
+    A failure starts a new try only if all of these are true:
+
+    - the app told "Good pictures: ", and a camera that sees the flashes has fewer than 8;
+    - for each missing picture of these cameras, the same camera lost frames in the time in which
+      the app looks for this picture (``lost_pictures``);
+    - the app did not send ``ball present``, the command that opens the ball gate;
+    - it was not the last try.
+
+    All other failures are failures at once, also if the cameras lost frames at another time. The
+    code does not examine which check of the test failed. Each new try gives a warning, and a line
+    in the summary of the job on GitHub. ``tries`` 1: only the text, for a test that does not need
+    each calibration picture."""
 
     def decorate(test: Body[P]) -> Body[P]:
         @functools.wraps(test)
@@ -248,7 +313,7 @@ def lost_frames[**P](tries: int) -> Callable[[Body[P]], Body[P]]:
                 try:
                     return test(*args, **kwargs)
                 except (AssertionError, pytest.fail.Exception) as exc:
-                    if not start.made or not start.lost.total():
+                    if not start.made or not start.losses:
                         raise
                     late_ms = STREAM_KEPT_FRAMES * SHUTTERS.period_us / 1000
                     text = (
@@ -258,10 +323,24 @@ def lost_frames[**P](tries: int) -> Callable[[Body[P]], Body[P]]:
                     )
                     exc.add_note(text)
                     rig = start.made[-1]
-                    told = rig.events.of(out.Message, lambda e: "Good pictures: " in e.text)
-                    if n == tries or not told or "ball present" in _sent(rig.app):
+                    try:
+                        pictures = lost_pictures(rig, list(start.losses))
+                    except Exception as error:  # the failure of the test is the important one
+                        exc.add_note(f"The calibration record cannot be examined: {error!r}")
+                        raise exc from None
+                    if not pictures:
+                        exc.add_note(
+                            "No new try: no calibration picture is missing, or the lost frames are "
+                            "not the cause of each missing one."
+                        )
                         raise
-                    warnings.warn(f"{text} {told[0].text} The test starts again.", stacklevel=1)
+                    pictures = f"This took calibration pictures from the app: {pictures}."
+                    exc.add_note(pictures)
+                    if n == tries or "ball present" in _sent(rig.app):
+                        raise
+                    text = f"{text} {pictures} The test starts again."
+                    warnings.warn(text, stacklevel=1)
+                    tell_on_github(f"{os.environ.get('PYTEST_CURRENT_TEST', '')}: {text}")
                     start.end()
 
         return run
