@@ -318,6 +318,9 @@ class AnalysisSettings:
     #: The place of a ball image is dark if its level is lower than this part of the level of the
     #: ball images of the same camera that agree.
     flight_dark_part: float = 0.25
+    #: A camera whose pictures are all darker than this (levels between the middle and the brightest
+    #: 0.1 % of the pixels) saw no flash: its missing ball images say nothing about the path.
+    flight_no_light_dn: float = 10.0
     #: One picture with all the flashes: the ball at rest is nearer to the line through the tee
     #: than this (m).
     flight_side_m: float = 0.05

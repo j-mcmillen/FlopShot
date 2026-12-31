@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal
 
@@ -70,6 +70,22 @@ class Pictures:
     not_sure: tuple[Camera, ...] = ()
     #: The ball flashes of the record (``record_flashes``), also those without a picture.
     ball_flashes: tuple[Flash, ...] = field(default_factory=tuple)
+
+    def with_light(self, least_dn: float) -> Pictures:
+        """Without the cameras whose pictures are all dark (a covered lens, a lost flash)."""
+
+        def lit(image: np.ndarray) -> bool:
+            middle, bright = np.percentile(image[::3, ::3], (50.0, 99.9))
+            return bool(bright - middle >= least_dn)
+
+        good = {
+            c for c in self.flashes if any(lit(im) for (k, _), im in self.images.items() if k == c)
+        }
+        return replace(
+            self,
+            images={key: im for key, im in self.images.items() if key[0] in good},
+            flashes={c: flashes for c, flashes in self.flashes.items() if c in good},
+        )
 
 
 def possible_frames(

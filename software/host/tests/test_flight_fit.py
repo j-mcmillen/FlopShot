@@ -19,6 +19,7 @@ from flopshot.analysis.flight import FlightResult, fit_flight
 from flopshot.analysis.flight.pictures import FlashFrames, Pictures
 from flopshot.analysis.reference import angles_of
 from flopshot.analysis.result import to_json
+from flopshot.analysis.settings import AnalysisSettings
 from flopshot.analysis.types import Flash
 from flopshot.core.analysis import summary_of
 from flopshot.output.shotvalues import decide_shot
@@ -355,3 +356,17 @@ def test_pictures_without_a_moving_ball_give_no_value() -> None:
         part[:, math.ceil(rest.obs.x + rest.obs.r) + 2 :] = 0
         still[camera, frame] = part
     assert s.fit(images=still).fit.status != "ok"
+
+
+def test_a_camera_without_light_says_nothing_about_the_path() -> None:
+    """A black picture (a covered lens) is not a list of missing ball images."""
+    black = np.zeros((90, 120), np.uint8)
+    ball = black.copy()
+    ball[30:50, 30:50] = 200
+    flashes = tuple(FlashFrames("ball", 0, k, 1000.0 * k, (0,)) for k in range(3))
+    both = Pictures({("a", 0): ball, ("b", 0): black}, {"a": flashes, "b": flashes})
+    lit = both.with_light(AnalysisSettings().flight_no_light_dn)
+    assert set(lit.images) == {("a", 0)} and set(lit.flashes) == {"a"}
+    # A weak light of the room is not a flash.
+    dim = Pictures({("a", 0): ball, ("b", 0): black + 6}, both.flashes)
+    assert set(dim.with_light(AnalysisSettings().flight_no_light_dn).images) == {("a", 0)}

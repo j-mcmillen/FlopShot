@@ -1181,7 +1181,7 @@ The two have the same extra unknowns: the place of the ball at rest, the vertica
 | --- | --- |
 | `agrees` | The measured centre is `flight_agree_px` (4 px) or less from the path |
 | `off` | It is not |
-| `not_measured` | The centre cannot be measured: for example the club or another ball image covers the ball |
+| `not_measured` | The centre cannot be measured: for example the club or another ball image covers the ball. A camera whose pictures are all dark (a covered lens; `flight_no_light_dn`) is not used and has no states |
 
 `BallFit`:
 
