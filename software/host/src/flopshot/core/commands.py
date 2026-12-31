@@ -1,10 +1,11 @@
 """User commands to the core (design sections 8, 9, 10 and 11). The UI or the runner puts them
 in the core queue (``CaptureApp.command``).
 
-Only ``Ready`` and ``BenchArm`` can arm the strobe, and only through the arm manager
-(core/arm.py), which checks the arm rules of design section 9 first. ``UserActivity`` and a
-real shot only extend an arm that the app started. The runner (flopshot-record) never sends
-``Ready``, ``UserActivity`` or ``BenchArm``.
+Only ``Ready``, ``BenchArm`` and ``ArmForCalibration`` can arm the strobe, and only through the
+arm manager (core/arm.py), which checks the arm rules of design section 9 first.
+``UserActivity`` and a real shot only extend an arm that the app started, and not one of
+``ArmForCalibration``. The runner
+(flopshot-record) never sends ``Ready``, ``UserActivity``, ``BenchArm`` or ``ArmForCalibration``.
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ Report = Literal["false_trigger", "bad_capture"]
 CurrentField = Literal["club", "ball", "player"]
 CameraName = Literal["a", "b"]
 LightUser = Literal["preview", "calibration"]
+CalibrationStep = Literal["calibration", "session_calibration"]
 ReconnectTarget = Literal["controller", "a", "b"]
 
 
@@ -195,6 +197,28 @@ class SetWatchLight:
 
 
 @dataclass(frozen=True, slots=True)
+class ArmForCalibration:
+    """ARMS THE STROBE for a calibration step (issue #614, decision of the owner of 30 December
+    2026; core/watch_light.py). A window sends it ONLY when the user clicks a button whose text
+    tells that it arms the strobe: never when a window or a page opens, never from a timer, and
+    never after another command by itself.
+
+    It asks for the setup light of the step and arms, in one action. The arm always has the ball
+    gate, and the gate stays closed: a trigger starts no shot. If the core cannot get such an arm,
+    it does not arm. While the light is there or on its way, a second command sends nothing: it
+    does not extend the arm time. Only ``Ready`` extends this arm, ``UserActivity`` does not. The
+    arm ends with the step, and when ``StartBoardCapture`` or ``RunSessionCalibration`` is refused.
+
+    ``step``: the step of the button, which must be active in the core. "calibration": the focus
+    step or the pictures of the board (also their pause). "session_calibration": the state "session
+    calibration" until its calibration frames end. The core answers with ``WatchLightEvent``
+    (``refused``: not armed, with the reason) and ``ArmState`` (``step``). The step can use the
+    light when the event tells "on"."""
+
+    step: CalibrationStep
+
+
+@dataclass(frozen=True, slots=True)
 class ReadSettings:
     """``get`` (controller link 7.3): the core answers with ``ControllerSettings``.
 
@@ -352,7 +376,8 @@ class ReloadCameraCalibration:
 class StartBoardCapture:
     """Take the pictures of the calibration board with the calibration flashes, one pose after the
     other by the time, then calculate the camera calibration (issue #528, core/board_capture.py).
-    It never arms: the user arms first. The core answers with ``BoardCaptureEvent``."""
+    It never arms: ``ArmForCalibration`` or the user arms first. The core answers
+    with ``BoardCaptureEvent``."""
 
     #: The board as measured. None: the board of the tool (``DEFAULT_BOARD``).
     board: BoardSpec | None = None
@@ -477,6 +502,7 @@ Command = (
     | AcknowledgeFault
     | SetPreview
     | SetWatchLight
+    | ArmForCalibration
     | ReadSettings
     | ChangeSetting
     | ApplySettings

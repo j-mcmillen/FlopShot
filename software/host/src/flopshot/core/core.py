@@ -61,6 +61,7 @@ from flopshot.core.arm import (
     GATE_OPEN_TIMEOUT_S,
     GATE_TAGS,
     TAG_CAL_FRAMES,
+    USER_STOP,
     ArmManager,
     ArmPrep,
     check_arm_time,
@@ -90,7 +91,7 @@ from flopshot.core.offset_learning import TAG_OFFSET, OffsetManager
 from flopshot.core.ogs_device import DeviceTracker
 from flopshot.core.referencing import OUTPUT_OFF_TEXT, ReferenceManager
 from flopshot.core.rotation import CameraRotations
-from flopshot.core.safety import Requester, SafeLink
+from flopshot.core.safety import Requester, SafeLink, SessionEnds, SettingsLock
 from flopshot.core.settings_rules import next_setting, plan_settings, same_value
 from flopshot.core.shots import CLOSED_SESSION_END, ShotContext
 from flopshot.core.tee import TAG_SETTINGS, TEE_SETTINGS, TEE_TAGS, TeeManager, WatcherFactory
@@ -338,7 +339,11 @@ class Core:
         self.events: queue.Queue[out.CoreEvent] | None = queue.Queue() if keep_events else None
         self.ended = False  # ``put`` reads it in other threads
         self._ending = False
-        self._link = SafeLink(link) if link is not None else None
+        #: Held for each ``set``, and by an arm job from its settings to its arm command.
+        self.settings_lock = SettingsLock()
+        self._link = (
+            SafeLink(link, self.settings_lock, lambda: self.arm.ended) if link is not None else None
+        )
         # Reconnect (design 12): the LinkClient opens the port at once. Only this method.
         self._reconnect_link: Callable[..., None] | None = getattr(link, "reconnect_now", None)
         # The firmware update (design 10.2, ReleaseController): only these two methods.
@@ -1128,7 +1133,7 @@ class Core:
 
     @property
     def light_requested(self) -> bool:
-        """For the arm manager (any thread), as the four below: the setup light (issue #557)."""
+        """For the arm manager (any thread), as the seven below: the setup light (issue #557)."""
         return self.light.requested
 
     @property
@@ -1138,6 +1143,17 @@ class Core:
     @property
     def light_reason_bench(self) -> str:
         return self.light.arm_reason(bench=True)
+
+    def light_reason_step(self, step: str) -> str:
+        return self.light.arm_reason(step=step)
+
+    @property
+    def arm_step(self) -> out.LightUser | None:
+        return self.light.step
+
+    @property
+    def step_arm(self) -> bool:
+        return self.light.step_arm
 
     @property
     def light_arm(self) -> bool:
@@ -1178,6 +1194,9 @@ class Core:
         self.tee.on_arm_prep(prep)
         self.offset.on_arm_prepared()
 
+    def tee_forget_gate(self) -> None:
+        self.tee.forget_gate()
+
     def tee_user_arm(self) -> None:
         self.tee.on_user_arm()
 
@@ -1188,6 +1207,15 @@ class Core:
             self.put(JobDone(tag, None, LinkError("no link")))
             return
         self._link_jobs.submit(tag, lambda: fn(link))
+
+    def end_link(self) -> SafeLink | None:
+        """The link for the ``set`` lines of the session end (core thread). A ``stop`` goes after
+        them, thus they must not wait for the settings lock: a job can hold it for seconds (issue
+        #614). They do not need it: the lock keeps each ``set`` away from an arm, and after
+        ``ArmManager.shutdown`` no arm command can go (the ``ArmLink`` waited for the one on its way
+        and refuses each later one). Before that: the usual link, with the lock."""
+        link = self._link
+        return link.without_lock() if link is not None and self.arm.ended else link
 
     def controller_values(self, values: dict[str, Any]) -> None:
         """New values of controller settings that the core set (the tee watcher)."""
@@ -1691,6 +1719,9 @@ class Core:
 
     def _on_restore(self, done: JobDone) -> None:
         if done.error is not None:
+            if isinstance(done.error, SessionEnds):  # no new try
+                self.warn("controller", f"the session settings were not sent again: {done.error}")
+                return
             if done.data.get("attempt") == 1:
                 self._restore_retry = True
                 self.warn(
@@ -2295,7 +2326,7 @@ class Core:
             self.tee.on_trig_sent()
             self._link_job("trig", "trig")
         elif isinstance(c, cmd.Stop | cmd.StopController):
-            self.arm.stop("user")
+            self.arm.stop(USER_STOP)
         elif isinstance(c, cmd.Ready):
             self.arm.ready()
         elif isinstance(c, cmd.UserActivity):
@@ -2313,6 +2344,8 @@ class Core:
             self._set_preview(bool(c.open))
         elif isinstance(c, cmd.SetWatchLight):
             self.light.request(c.user, bool(c.on))
+        elif isinstance(c, cmd.ArmForCalibration):
+            self.light.arm_for_step(c.step)
         elif isinstance(c, cmd.ApplySettings):
             self._apply_settings(dict(c.values))
         elif isinstance(c, cmd.ReadSettings | cmd.ChangeSetting) and self.link_released:
@@ -3035,7 +3068,8 @@ class Core:
         back, for the next session (it can have cameras in trigger mode). ``stop`` stays the last
         command. If the value cannot go back, a warning tells it."""
         old = (self.session_settings or {}).get(CAMERA_SYNC)
-        if self._link is None or self.app_sync is None or old == self.app_sync:
+        link = self.end_link()
+        if link is None or self.app_sync is None or old == self.app_sync:
             return
         if old is None or not self.link_ready:
             if self.tee.sync_sent:
@@ -3048,7 +3082,7 @@ class Core:
             return
         command = f"set {CAMERA_SYNC} {old}"
         try:
-            reply = self._link.request(command)
+            reply = link.request(command)
             problem = "" if reply.ok else reply.text
         except LinkError as exc:
             problem = str(exc)
@@ -3254,17 +3288,28 @@ class SettingChange:
     set_error: str | None = None
 
 
+def _read_again(link: SafeLink) -> Reply:
+    """The ``get`` after a ``set``. Not after the session end began: ``stop`` is the last command,
+    and nobody uses the answer."""
+    if getattr(link, "ended", False):
+        raise SessionEnds
+    return link.request("get")
+
+
 def change_setting(link: SafeLink, name: str, value_text: str) -> SettingChange:
     """``set <name> <value>``, then ``get`` (also after a refusal or a failed ``set``: the
-    controller can have taken the value). Link job thread."""
+    controller can have taken the value). Link job thread. Raises ``SessionEnds`` if the ``set``
+    did not go."""
     set_reply: Reply | None = None
     set_error: str | None = None
     try:
         set_reply = link.request(f"set {name} {value_text}")
+    except SessionEnds:
+        raise
     except LinkError as exc:
         set_error = str(exc)
     try:
-        return SettingChange(set_reply, link.request("get"), None, set_error)
+        return SettingChange(set_reply, _read_again(link), None, set_error)
     except LinkError as exc:
         return SettingChange(set_reply, None, str(exc), set_error)
 
@@ -3307,15 +3352,18 @@ def _not_sent(values: dict[str, Any], reason: str) -> tuple[out.SettingOutcome, 
 
 
 def apply_settings(
-    link: SafeLink, wanted: dict[str, Any], cancel: Callable[[], str], lock: threading.Lock
+    link: SafeLink,
+    wanted: dict[str, Any],
+    cancel: Callable[[], str],
+    lock: SettingsLock | threading.Lock,
 ) -> ApplyResult:
     """``get``, the ``set`` commands of the values that differ and are permitted, then ``get``
     (``ApplySettings``, issue #427). Link job thread. Only ``get`` and ``set`` go.
 
     ``cancel`` gives the reason to stop, or an empty text. It is examined before each ``set``,
     with ``lock``. What the lock covers: ``Ready`` from IDLE with protocol 3 or later. That arm
-    job takes the same lock for the tee watcher settings before its arm command, thus no
-    ``set`` of this job goes after that arm command. The lock does not cover a bench arm or an
+    job holds the same lock from its tee watcher settings to its arm command, thus no ``set`` of
+    this job goes between them or after that arm command. The lock does not cover a bench arm or an
     arm with protocol 2: these jobs do not take it. For them there is only the check before
     each ``set``, and at most one ``set`` can go after the arm command.
     """
@@ -3341,6 +3389,8 @@ def apply_settings(
                 if not stopped and text is not None:
                     try:
                         answer = link.request(f"set {name} {text}", TEE_ACK_S)
+                    except SessionEnds as exc:
+                        stopped = str(exc)
                     except LinkError as exc:
                         stopped = f"No answer to 'set {name} {text}': {exc}"
                         unknown = name
@@ -3355,7 +3405,7 @@ def apply_settings(
     get_reply: Reply | None = None
     get_error = ""
     try:
-        get_reply = link.request("get")
+        get_reply = _read_again(link)
         if get_reply.ok and get_reply.ack.settings is not None:
             after = dict(get_reply.ack.settings)
         else:

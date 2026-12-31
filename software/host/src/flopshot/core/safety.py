@@ -4,7 +4,8 @@ Two paths to the controller:
 
 - ``SafeLink`` (the core, the runner): lets through the commands of ``ALLOWED_COMMANDS`` and
   refuses all others. The arm commands are not in the list. ``stop`` is in it (session end,
-  fault, Esc). This list must not get wider.
+  fault, Esc). This list must not get wider. The one of the core takes the ``SettingsLock`` for
+  each ``set`` (issue #614).
 - ``ArmLink`` (milestone 4): the separate path for the arm commands. The arm manager
   (core/arm.py) creates the only one, for its own use. It lets through only ``ready <s>``,
   ``ready extend <s>`` (protocol 5: extends only), ``ready auto <s>`` and ``ready bench <s>``
@@ -29,11 +30,14 @@ here, because this module is a guard.
 
 from __future__ import annotations
 
+import logging
 import threading
 from collections.abc import Callable
 from typing import Protocol
 
-from flopshot.link.client import Reply
+from flopshot.link.client import LinkError, Reply
+
+log = logging.getLogger(__name__)
 
 #: The first words that the core may send. Everything else is refused before it is sent.
 ALLOWED_COMMANDS = frozenset(
@@ -53,6 +57,13 @@ CAL_FRAMES_MAX = 8
 
 class SafetyError(RuntimeError):
     """The core tried to send a command that its path does not allow."""
+
+
+class SessionEnds(LinkError):
+    """The line did not go: the session ends, and ``stop`` is the last command (issue #614)."""
+
+    def __init__(self) -> None:
+        super().__init__("The session ends.")
 
 
 def check_command(command: str) -> str:
@@ -109,14 +120,69 @@ class Requester(Protocol):
     def request(self, command: str, timeout: float | None = None) -> Reply: ...
 
 
-class SafeLink:
-    """A ``LinkClient`` (or a test fake) behind the allowed list."""
+class SettingsLock:
+    """The lock of the controller settings, one for a session (issue #614).
 
-    def __init__(self, link: Requester) -> None:
+    SAFETY: the settings of an arm (the ball gate, the watch flashes) and its arm command are one
+    unit. The arm job holds this lock from before its first ``set`` until the answer to its arm
+    command. Each ``set`` of the core needs the lock (``SafeLink``), thus none can go between.
+    A ``stop`` never waits for it: no thread that sends a ``stop`` takes this lock, or another lock
+    that a job holds while it waits for this one. Thus the core thread never takes it, also not at
+    the session end (``Core.end_link``). The thread that has the lock can take it again."""
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._depth = 0  # only the thread that has the lock changes it
+
+    def __enter__(self) -> SettingsLock:
+        self._lock.acquire()
+        self._depth += 1
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self._depth -= 1
+        self._lock.release()
+
+    def locked(self) -> bool:
+        return self._depth > 0
+
+
+class SafeLink:
+    """A ``LinkClient`` (or a test fake) behind the allowed list. ``lock``: held for each ``set``,
+    until its answer or its time-out. The line goes on the wire in that time, or never.
+
+    ``ended``: True when the session end began and no arm can go any more. From then on, the link
+    with the lock refuses each ``set`` (``SessionEnds``), also one that waited for the lock: it
+    would go after the last ``stop``. The ``set`` lines of the session end use ``without_lock``."""
+
+    def __init__(
+        self,
+        link: Requester,
+        lock: SettingsLock | None = None,
+        ended: Callable[[], bool] = lambda: False,
+    ) -> None:
         self._link = link
+        self._lock = lock
+        self._ended = ended
 
     def request(self, command: str, timeout: float | None = None) -> Reply:
-        return self._link.request(check_command(command), timeout)
+        text = check_command(command)
+        if self._lock is None or text.split()[0].lower() != "set":
+            return self._link.request(text, timeout)
+        with self._lock:
+            if self._ended():
+                log.info("session end: not sent: %s", text)
+                raise SessionEnds
+            return self._link.request(text, timeout)
+
+    @property
+    def ended(self) -> bool:
+        """This link refuses each ``set`` now. A job then sends no other line too."""
+        return self._ended()
+
+    def without_lock(self) -> SafeLink:
+        """The same link and list, without the lock. Only for ``Core.end_link``."""
+        return SafeLink(self._link)
 
 
 class ArmLink:

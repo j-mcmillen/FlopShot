@@ -275,7 +275,15 @@ On the pages `Setup` and `Settings`, only R, Esc, M, Ctrl+1, Ctrl+2 and Ctrl+3 o
 | D | Open the reference panel for the last record, or for the record of a typed text that is not saved (capture mode) |
 | Ctrl+D | "No reading" of the second launch monitor for the last record, or for the record in the title of the reference panel (capture mode) |
 
-With firmware 0.7.0 or later (protocol version 5), each key and each button of the main window extends the arm time while the app's normal arm runs. With older firmware, only R and the Ready button extend it. Only R and the Ready button arm the strobe. Esc and the Stop button never extend the arm time. The button of the hit state opens a window and does not extend the arm time. Only its button "M  Record it as a missed shot" is the same as the key M, and thus extends it.
+With firmware 0.7.0 or later (protocol version 5), each key and each button of the main window extends the arm time while the app's normal arm runs. With older firmware, only R and the Ready button extend it. Three actions of the user arm the strobe, and nothing else does:
+
+- R or the Ready button;
+- the bench arm on the page `Settings`, after its warning;
+- the start of a calibration step, with a button whose text tells that it arms (issue #614). The windows do not have these buttons yet: until then, only a script can send the command. In such an arm, only R and the Ready button extend the arm time, not the other keys.
+
+While a calibration is active (the focus step, the pictures of the board, the state "session calibration"), the app does not arm without the ball gate: set a tee zone and switch the tee watcher on, or end the calibration.
+
+Esc and the Stop button never extend the arm time. The button of the hit state opens a window and does not extend the arm time. Only its button "M  Record it as a missed shot" is the same as the key M, and thus extends it.
 
 Without a session, Esc shows "No session: the app cannot send stop." While the session ends, only Esc and the Stop button operate.
 
