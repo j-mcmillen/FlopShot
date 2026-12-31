@@ -765,6 +765,9 @@ class BoardCaptureEvent:
     #: ``ArmAndStartBoardCapture`` arms, and the pictures start when the light is on. "refused":
     #: this start did not go, or it was cancelled before the light; ``text`` tells why. Only the one
     #: event of the refusal has it. None: all other events, also the one of the phase "start".
+    #: A second command gets no "refused": in the wait, during the pictures and in the calculation
+    #: it changes nothing. The answer is a warning and one event with the state of now (``start``
+    #: "waiting" in the wait, else None).
     start: BoardStart | None = None
     #: For each camera a ``CameraState`` (calibration/guidance.py) of the good pictures: the cells
     #: of the image, the tilts and the distances that are done (issue #558). Empty without a

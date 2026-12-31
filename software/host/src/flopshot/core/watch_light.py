@@ -123,6 +123,8 @@ _NOT_THERE: dict[out.LightUser, str] = {
     "session_calibration": "The session calibration did not start, or it has its pictures.",
 }
 
+#: The end of a request.
+ENDED = "The light of the watch flashes ended: {why}"
 WAIT_TEXT = "The strobe is not armed. Push Ready (R) for the light of the watch flashes."
 STEP_TEXT = "The app arms the strobe for the calibration. Wait for the light of the watch flashes."
 STEP_OLD_ARM = (
@@ -190,6 +192,10 @@ OLD_STOP_LOST = (
     "The controller did not confirm the stop of the arm of before: a trigger can possibly start a "
     "shot. Push Stop. Wait until the strobe is off."
 )
+#: An arm command for no step (for example R) is on its way: that arm possibly stays on.
+OTHER_ARM_COMES = "Another arm command is on its way. Push Stop. Wait until the strobe is off."
+#: The arm on its way has its ``stop`` already.
+OLD_ARM_COMES = "An arm command is on its way, and its stop too. Wait until the strobe is off."
 STEP_BENCH = "A bench arm has no ball gate. The app stops it. Wait until the strobe is off."
 STEP_STREAM = (
     "This step needs the two cameras in the stream mode. Start the app without "
@@ -300,6 +306,8 @@ class WatchLight:
         self._error_told = False
         #: The step whose ``ArmForCalibration`` started this arm (or its arm job).
         self._step: out.LightUser | None = None
+        #: For each user that let the light go while another one kept it: the reason.
+        self._let_go_texts: dict[out.LightUser, str] = {}
         self._shown_step: out.LightUser | None = None  # ``step`` in the last ``ArmState``
         self._armed_ns = 0  # the arm with the light began, for the core
         self._no_gate = ""  # the last result of ``_no_gate_reason``
@@ -450,6 +458,7 @@ class WatchLight:
             self._error_told = False
         self._users |= {user}
         self._asked |= {user}
+        self._let_go_texts.pop(user, None)
         tee = self.core.tee
         if tee.gate == "open" or arm.gate_open_out:
             tee.close_gate("light for the setup")
@@ -502,7 +511,8 @@ class WatchLight:
         reason = arm.block_reason(step=step) or arm.step_reason() or self._refusal(step)
         if reason == ARM_ON_ITS_WAY:
             # With an arm that has the light, it is only an extension (a key of the user).
-            reason = "" if lit else "An arm command is on its way. Wait until the strobe is off."
+            # The arm of a step that ended has its ``stop`` already. Another one possibly stays on.
+            reason = "" if lit else OLD_ARM_COMES if arm.stop_pending else OTHER_ARM_COMES
         if reason:
             return reason
         # The focus step operates in the trigger mode too: it uses the pictures of the watch frames.
@@ -597,6 +607,7 @@ class WatchLight:
             self.end(why)
             return
         self._users -= {user}
+        self._let_go_texts[user] = ENDED.format(why=why)
         if self._step == user:
             self._step = next((u for u in STEPS if u in self._users), None)
             if self._step is None:
@@ -640,7 +651,7 @@ class WatchLight:
             if "preview" in users:
                 core.preview_modes()
             arm.publish()
-        text = text or f"The light of the watch flashes ended: {why}"
+        text = text or ENDED.format(why=why)
         core.info("light", text)
         self._tell_end(text)
 
@@ -697,8 +708,8 @@ class WatchLight:
                 self._error_told = True
                 log.error("the setup light", exc_info=exc)
                 text = f"an error in the app ({type(exc).__name__}: {exc})."
-                self.core.error("light", f"The light of the watch flashes ended: {text}")
-                self._tell_end(f"The light of the watch flashes ended: {text}")
+                self.core.error("light", ENDED.format(why=text))
+                self._tell_end(ENDED.format(why=text))
                 self.core.preview_modes()
         except Exception:
             log.exception("the end of the setup light after an error")
@@ -726,12 +737,14 @@ class WatchLight:
         for user in USERS:
             if user in self._users and not self._holds(user):
                 self._let_go(user, f"{_NAMES[user]} ended.")
-        self._asked = frozenset(u for u in self._asked if self._holds(u))
+        asked = frozenset(u for u in self._asked if self._holds(u))
+        ended, self._asked = asked != self._asked, asked
         self._check_left()
         reason = self._no_gate_reason()
-        if reason != self._no_gate:
+        if ended or reason != self._no_gate:
+            # Ready is possible now, or not any more, or for another reason (``arm_reason``).
             self._no_gate = reason
-            arm.publish()  # Ready is possible now, or not any more
+            arm.publish()
         if not self._users:
             self._stop_unasked()
             return
@@ -846,6 +859,12 @@ class WatchLight:
         if refused is None:
             self._event = key
         self.core.emit(out.WatchLightEvent(self.core.now_ns(), state, users, text, refused, left))
+
+    def let_go_text(self, user: out.LightUser) -> str:
+        """Why the last request of this user ended while another user kept the light: ``text`` is
+        then about the light of the other one. Empty: it ended with all the requests, or it is
+        there."""
+        return self._let_go_texts.get(user, "")
 
     @property
     def text(self) -> str:

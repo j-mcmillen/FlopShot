@@ -512,7 +512,8 @@ class BoardCaptureManager:
             if core.ending:
                 self._not_started("the session ends.")
             elif not core.light.has("calibration"):
-                self._not_started(core.light.text, told=True)
+                why = core.light.let_go_text("calibration")
+                self._not_started(why or core.light.text, told=not why)
             elif reason := self._camera_lost():
                 self._not_started(reason)
             elif core.light.confirmed("calibration"):
