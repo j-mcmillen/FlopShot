@@ -1,7 +1,7 @@
 """Tee watcher settings on the UI side (issues #53 and #54). No Qt widgets.
 
-The UI sends the tee watcher settings with ``SetTeeWatch(enabled, config)``: the setup preview
-(the tee zones) and the page Settings (on/off, watch flashes, still time). Each window starts
+The UI sends the tee watcher settings with ``SetTeeWatch(enabled, config)``: the page of the step
+"Tee zones" and the page Settings (on/off, watch flashes, still time). Each window starts
 from the same base (``base_tee_watch``):
 
 1. the ``SetTeeWatch`` that the app sent in this session, or the kept settings that the core
@@ -21,8 +21,8 @@ zone only after its camera connected with the same rotation and image size, and 
 settings with ``TeeEvent.kept``: nobody examined the zones in this session (``KeptTeeWatch``).
 This does not arm. A simulated session does not get them, and it keeps its own settings
 (``SimStore`` of ui/app.py). The pages Settings and Setup do not turn the tee watcher on
-with zones that the core does not have (review finding m3): the user must check them in the setup
-preview and push Save tee zones. The two use ``apply_options``.
+with zones that the core does not have (review finding m3): the user must check them on the page
+Tee zones and push a button of it. The two use ``apply_options``.
 
 The record texts: the ``tee`` object of a record (shot-record-format.md, new optional object)
 and the automatic false-trigger report (history source "auto").
@@ -54,6 +54,19 @@ STILL_DEFAULT_S = 1.0
 AUTO_SOURCE = "auto"
 
 NEXT_ARM_TEXT = "The tee watcher settings apply at the next arm."
+#: In an arm that uses the tee watcher, the zones operate at once: only the firmware settings wait.
+FLASH_NEXT_ARM_TEXT = "The flash settings apply at the next arm."
+#: A new zone in an arm that uses the tee watcher: the detector is in the app.
+ZONES_NOW_TEXT = (
+    "The strobe stays armed. The app looks for the ball in the new zones at once. The gate can "
+    "then open: a hit starts a shot."
+)
+#: With an open ball gate there are no watch frames (firmware R13): the gate stays open until a shot
+#: or the end of its time.
+GATE_STAYS_TEXT = (
+    "The strobe stays armed, and the ball gate stays open for now: a hit starts a shot. The app "
+    "looks for the ball in the new zones when the gate is closed again."
+)
 #: The still time is a value of the detector in the app, not of the firmware.
 STILL_NOW_TEXT = "The still time operates at once, also while the strobe is armed."
 STILL_LATER_TEXT = "The still time operates when the tee watcher is on."
@@ -62,13 +75,13 @@ STILL_LATER_TEXT = "The still time operates when the tee watcher is on."
 STOPS_TEXT = "This stops the strobe. Push R to arm again."
 CANNOT_STOP_TEXT = "The controller is not connected: the app cannot stop the strobe now."
 #: The answers of ``apply_options`` that send nothing.
-NO_ZONE_TEXT = "Set a tee zone in the setup preview first. Nothing is sent."
+NO_ZONE_TEXT = "Set a tee zone on the page Tee zones first. Nothing is sent."
 REMEMBERED_ON_TEXT = (
-    "The tee zones are from an earlier session. Check them in the setup preview and push "
-    "Save tee zones. Then turn the tee watcher on. Nothing is sent."
+    "The tee zones are from an earlier session. Check them on the page Tee zones and push "
+    '"The zones are correct". Then turn the tee watcher on. Nothing is sent.'
 )
 REMEMBERED_KEPT_TEXT = (
-    "Kept for the next Save of the tee zones in the setup preview. The tee watcher stays off."
+    "Kept for the next Save of the tee zones on the page Tee zones. The tee watcher stays off."
 )
 NOT_SENT_TEXT = "No session: not sent."
 
@@ -247,17 +260,31 @@ def base_tee_watch(proxy: object) -> tuple[SetTeeWatch, str]:
     return default_tee_watch(), "default"
 
 
+def reported_tee_watch(proxy: object) -> tuple[SetTeeWatch, str] | None:
+    """The settings that the core reported last in this session, as ``base_tee_watch``, or None: no
+    report yet. Never a command that went without an answer."""
+    value = event_tee_watch(getattr(proxy, "tee_event", None))
+    if value is None:
+        return None
+    return value, "kept" if isinstance(value, KeptTeeWatch) else "session"
+
+
 def with_zones(
     proxy: object,
     zones: Mapping[CameraId, TeeZone | None],
     ball_r_ref_px: Mapping[CameraId, float] | None = None,
     image_sizes: Mapping[CameraId, tuple[int, int]] | None = None,
     rotations: Mapping[CameraId, int] | None = None,
+    *,
+    start: tuple[SetTeeWatch, str] | None = None,
 ) -> SetTeeWatch:
-    """The ``SetTeeWatch`` that the setup preview sends: the base with these zones, the ball
-    radius that the preview measured, the image size and the rotation of each camera with a
-    zone (review findings M2 and m3; a camera without a measured ball has no reference
-    radius: the global radius range applies).
+    """The ``SetTeeWatch`` that the page Tee zones sends: the base with these zones, the ball
+    radius that the page measured, the image size and the rotation of each camera with a
+    zone (review findings M2 and m3). ``start``: the base and its source, else
+    ``base_tee_watch``.
+
+    A camera without a measured ball keeps the radius of the base when its zone and its image size
+    did not change. Else it has no reference radius: the global radius range applies.
 
     Saving a zone turns the tee watcher on (contract section 3: off until the owner sets a
     zone), except when the user turned it off in this session. Without a zone it is off:
@@ -266,7 +293,7 @@ def with_zones(
     A zone of the base that did not change, of a camera without a picture (no image size),
     keeps its saved image size and rotation: nobody examined it (``zones_examined`` False).
     """
-    base, source = base_tee_watch(proxy)
+    base, source = start or base_tee_watch(proxy)
     clean: dict[CameraId, TeeZone] = {
         cam: zone for cam, zone in zones.items() if zone is not None and cam in CAMERA_IDS
     }
@@ -282,14 +309,64 @@ def with_zones(
             sizes[cam] = old.image_sizes[cam]
             if cam in old.rotations:
                 turns[cam] = old.rotations[cam]
+        size = old.image_sizes.get(cam)
+        same = zone == old.zones.get(cam) and size in (None, sizes.get(cam))
+        if same and cam not in refs and cam in old.ball_r_ref_px:
+            refs[cam] = old.ball_r_ref_px[cam]
     config = replace(
         base.config, zones=clean, ball_r_ref_px=refs, image_sizes=sizes, rotations=turns
     )
     return SetTeeWatch(enabled, checked_config(config)[0], examined)
 
 
+def save_effect(
+    proxy: object,
+    command: SetTeeWatch,
+    *,
+    armed: bool,
+    light: bool = False,
+    start: tuple[SetTeeWatch, str] | None = None,
+) -> str:
+    """What a Save of the tee zones does, for the page Tee zones before the click. ``command``: of
+    ``with_zones``. ``armed``: the strobe is or can be armed. ``light``: this arm is only for the
+    light of the setup, thus it does not use the tee watcher. ``start``: as in ``with_zones``. It
+    never arms. The core stops the
+    strobe only when the arm of now uses the tee watcher and there is no zone any more."""
+    base, source = start or base_tee_watch(proxy)
+    arm, event = getattr(proxy, "arm_state", None), getattr(proxy, "tee_event", None)
+    before = base.enabled and source in ("session", "kept")
+    if command.enabled and before:
+        text = "The tee watcher stays on."
+    elif command.enabled:
+        text = "This switches the tee watcher on."
+        if command.config.lit:
+            text += " From the next arm, the strobe makes watch flashes for it."
+    elif command.config.zones:
+        text = "The tee watcher stays off (page Settings, Tee watcher)."
+    elif before:
+        text = "Without a tee zone, this switches the tee watcher off."
+    else:
+        text = "Without a tee zone, the tee watcher stays off."
+    if not light and arm_uses_tee_watcher(arm, event):
+        if command.enabled:
+            now = GATE_STAYS_TEXT if event is not None and event.gate == "open" else ZONES_NOW_TEXT
+            return f"{text} {now} {FLASH_NEXT_ARM_TEXT}"
+        return f"{text} {STOPS_TEXT if has_link(proxy) else CANNOT_STOP_TEXT}"
+    if armed:
+        text += " The strobe stays armed."
+        waits = (command.enabled or before) and "next arm" not in text  # else nothing changes
+        return f"{text} {NEXT_ARM_TEXT}" if waits else text
+    return f"{text} It does not arm the strobe."
+
+
+def has_link(proxy: object) -> bool:
+    """The controller is connected: a stop can go to it."""
+    link = getattr(proxy, "link_status", None)
+    return link is None or bool(link.connected and link.ready)
+
+
 def zones_checked(proxy: object) -> bool:
-    """True when the core has the zones of the base in this session: the setup preview saved
+    """True when the core has the zones of the base in this session: the page Tee zones saved
     them, or the core reports them (also kept zones: the core examines them). Remembered zones
     are not checked (review finding m3)."""
     return base_tee_watch(proxy)[1] in ("session", "kept")
@@ -342,7 +419,7 @@ def apply_options(
     gives ``SetTeeWatch`` of ``with_options`` to ``send``.
 
     It refuses "on" without a zone, and "on" with the zones of an earlier session that the core
-    does not have (review finding m3): the user must check them in the setup preview. With such
+    does not have (review finding m3): the user must check them on the page Tee zones. With such
     zones, "off" sends nothing: the values are kept for the next Save of the zones and for the
     next session. ``armed``: the strobe is or can be armed, thus the settings wait. "Off" while
     the present arm uses the tee watcher does not wait: the core stops the strobe."""
@@ -368,9 +445,8 @@ def apply_options(
         return OptionsResult(False, NOT_SENT_TEXT)
     text = "Sent: tee watcher " + ("on." if command.enabled else "off.")
     if in_use and not command.enabled:
-        link = getattr(proxy, "link_status", None)
-        connected = link is None or (link.connected and link.ready)
-        return OptionsResult(True, f"{text} {STOPS_TEXT if connected else CANNOT_STOP_TEXT}")
+        stops = STOPS_TEXT if has_link(proxy) else CANNOT_STOP_TEXT
+        return OptionsResult(True, f"{text} {stops}")
     if not armed:
         return OptionsResult(True, text)
     if only_still_time(base, command):

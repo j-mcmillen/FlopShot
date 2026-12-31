@@ -311,7 +311,7 @@ def test_the_menu_bar_keeps_all_its_entries(rig: UiRig) -> None:
     assert texts["Tools"] == {
         "Settings...",
         "Unit profile...",
-        "Setup preview...",
+        "Tee zones...",
         "Shot browser...",
         "Calibration...",
     }

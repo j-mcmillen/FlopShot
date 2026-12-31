@@ -209,9 +209,10 @@ class ChangesBar(QFrame):
 
 
 class LeaveQuestion(QFrame):
-    """The question at the top of the page: Apply, Discard or Stay."""
+    """The question at the top of the page: Apply, Discard or Stay. ``apply``: the text of the first
+    button, for another page."""
 
-    def __init__(self) -> None:
+    def __init__(self, apply: str = "Apply") -> None:
         super().__init__()
         self.setObjectName("leaveQuestion")
         self.setStyleSheet(
@@ -220,7 +221,7 @@ class LeaveQuestion(QFrame):
         )
         self.label = text_label(name="leave_text")
         set_bold(self.label, True)
-        self.apply_button = ElidedButton("Apply", min_text="Apply")
+        self.apply_button = ElidedButton(apply, min_text=apply)
         self.discard_button = ElidedButton("Discard", min_text="Discard")
         self.stay_button = ElidedButton("Stay", min_text="Stay")
         row = QHBoxLayout(self)
@@ -807,7 +808,7 @@ class SettingsPage(QWidget):
             self.cameras.show_state()
 
     def on_tee_watch_sent(self, _command: object) -> None:
-        """A window (this page, the page Setup or the setup preview) sent ``SetTeeWatch``."""
+        """A window (this page, the page Setup or the page Tee zones) sent ``SetTeeWatch``."""
         self.tee_box.load()
 
     def on_reference_settings(self, _event: object) -> None:

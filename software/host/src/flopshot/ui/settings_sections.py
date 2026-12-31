@@ -64,6 +64,7 @@ from flopshot.storage.reference import ReferenceSettings
 from flopshot.ui import settings_catalog as cat
 from flopshot.ui import style
 from flopshot.ui import tee_settings as tee
+from flopshot.ui.page_names import page_names
 from flopshot.ui.preferences import (
     load_arm_time,
     load_learn_offset,
@@ -1345,10 +1346,10 @@ def tee_state_text(event: Any) -> str:
     if event is None:
         return "Tee watcher of the session: not known."
     if not event.enabled:
-        reason = f" {event.reason}" if event.reason else ""
+        reason = f" {page_names(event.reason)}" if event.reason else ""
         return f"Tee watcher of the session: not used.{reason}"
     if event.flash_ok is False:
-        return f"Tee watcher of the session: problem. {event.reason}".rstrip()
+        return f"Tee watcher of the session: problem. {page_names(event.reason)}".rstrip()
     return "Tee watcher of the session: on."
 
 
@@ -1357,10 +1358,10 @@ class TeeWatchBox(QWidget):
     sends ``SetTeeWatch`` with the zones of the base (ui/tee_settings.py).
 
     The box refuses "Tee watcher on" with zones of an earlier session (review finding m3):
-    the user must check them in the setup preview. With such zones and the tee watcher off,
+    the user must check them on the page Tee zones. With such zones and the tee watcher off,
     Apply sends nothing (the core does not have these zones) and keeps the values for the next
     Save of the zones and for the next session. The box shows again the settings of the session
-    when they change (the setup preview saved zones, or the core reports other settings); a change
+    when they change (the page Tee zones saved zones, or the core reports other settings); a change
     that is not applied stays."""
 
     changed = Signal()
@@ -1456,7 +1457,7 @@ class TeeWatchBox(QWidget):
         elif source == "kept" and base.config.zones:
             text += " (Kept from the last session: check the circle in the pictures.)"
         elif not base.config.zones:
-            text = "No zones. Set them in the setup preview (menu Tools)."
+            text = "No zones. Set them on the page Tee zones (menu Tools)."
         if base.config.zones and unused:
             text += f" {unused}"
         self.zones.setText(f"Tee zones: {text}")

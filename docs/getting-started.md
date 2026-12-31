@@ -298,7 +298,7 @@ A camera without a serial number has the identity of its USB port. Do not move i
 ### 7.5 Operate the app with the unit
 
 1. Do the command `uv run flopshot --port COM5 --camera-a <text> --camera-b <text>` with your port and the identifications of step 7.4 ([options](../software/host/README.md#options)). Start a session.
-2. Open the page `Setup` (Ctrl+2) and push "Adjust..." of the step "Camera pictures". The images must be upright. If they are not, set "Rotation" to 180 degrees below the picture, then push "Apply". The value applies at once ([settings and setup preview](../software/host/README.md#settings-and-setup-preview)).
+2. Open the page `Setup` (Ctrl+2) and push "Adjust..." of the step "Camera pictures". The images must be upright. If they are not, set "Rotation" to 180 degrees below the picture, then push "Apply". The value applies at once ([settings and tee zones](../software/host/README.md#settings-and-tee-zones)).
 3. Do the check "Shade from the cap" for each filter cap ([filter cap, checks](../hardware/filter-cap/README.md#checks)). Remove the filter disc and the ring for this check. Install them again after it.
 4. Set the rotation before you calibrate: a calibration is valid only for the rotation of its pictures.
 
@@ -434,7 +434,11 @@ The firmware gives the flashes of a shot only when the signals of the two camera
 
 ### 10.5 Set the tee zones
 
-A new session starts with the tee zones of the last session if the rotation and the image size of the cameras are the same. Thus do this step in the first session. In each later session, the page `Setup` shows "done, check it" for the step "Tee zones": check the circle in the pictures, because the unit or the tee can be at another place. Put a ball on the tee. Open the setup preview: push "Set the zones..." on the page `Setup` (key Ctrl+2). Set a tee zone on the image of each camera and push "Save tee zones" ([capture app design, section 10.2](../software/docs/capture-app-design.md#102-other-windows)). The strobe is not armed in the preview, thus use a continuous 850 nm lamp to see the ball through the filters. The repository gives no procedure for the light in this step. Close the preview.
+A new session starts with the tee zones of the last session if the rotation and the image size of the cameras are the same. Thus do this step in the first session. In each later session, the page `Setup` shows "done, check it" for the step "Tee zones": check the circle in the pictures, because the unit or the tee can be at another place, then push "The zones are correct".
+
+**CAUTION: THE STROBE FLASHES WHILE YOU ARE AT THE UNIT. KEEP 100 MM OR MORE BETWEEN THE EMITTERS AND THE EYES. KEEP CHILDREN AND ANIMALS AWAY** ([safety, section 2.3](safety.md)).
+
+Put a ball on the tee. Push "Set the zones..." on the page `Setup` (key Ctrl+2). Push "Stop the strobe, prepare the light", then push R: the watch flashes give the light, and no trigger starts a shot. Set a tee zone on the picture of each camera and push "Save tee zones" ([capture app README, "Settings and tee zones"](../software/host/README.md#settings-and-tee-zones)). Go back to the page `Setup`: the light ends.
 
 **Result:** each image shows a solid circle and the ball that the detector found. The tee watcher is on.\
 **Status:** **not measured**.
