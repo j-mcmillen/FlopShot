@@ -105,6 +105,19 @@ class RaceRig:
             self.do(cmd.SetTeeWatch(False, self.config))
         _wait(lambda: self.core.tee._settings_out, what="the settings job for IDLE")
 
+    def started(self) -> None:
+        """The first settings of the session: the core read them, and the job for IDLE ended."""
+        core, watcher = self.core, self.core.tee
+        _wait(
+            lambda: (
+                core.session_settings is not None
+                and watcher._idle_key is not None
+                and not watcher._settings_out
+            ),
+            timeout=HOLD_S,
+            what="the settings of the start",
+        )
+
     def link_jobs_done(self) -> None:
         """Each link job of now ended, and the core has the result of the one for IDLE."""
         done = threading.Event()
@@ -231,7 +244,7 @@ def test_each_set_needs_the_lock_and_a_stop_does_not(
     make: Callable[[str], RaceRig], asked: Asked, job: Callable[[RaceRig], None]
 ) -> None:
     rig = make("step")
-    _wait(lambda: not rig.core.tee._settings_out, what="the settings of the start")
+    rig.started()
     n = len(rig.lines)
     with rig.core.settings_lock:
         k = len(asked)
@@ -270,7 +283,7 @@ def test_no_settings_after_the_stop_of_an_arm_that_sent_them(
     monkeypatch.setattr(tee, "IDLE_RETRY_S", 0.2)
     rig = make("zone")
     watcher = rig.core.tee
-    _wait(lambda: not watcher._settings_out, what="the settings of the start")
+    rig.started()
     at_set, go = threading.Event(), threading.Event()
     if result == "before the arm":
         request = rig.core._link.request

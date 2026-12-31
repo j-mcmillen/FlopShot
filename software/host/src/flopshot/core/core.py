@@ -1719,7 +1719,10 @@ class Core:
 
     def _on_restore(self, done: JobDone) -> None:
         if done.error is not None:
-            if done.data.get("attempt") == 1 and not isinstance(done.error, SessionEnds):
+            if isinstance(done.error, SessionEnds):  # no new try
+                self.warn("controller", f"the session settings were not sent again: {done.error}")
+                return
+            if done.data.get("attempt") == 1:
                 self._restore_retry = True
                 self.warn(
                     "controller",
