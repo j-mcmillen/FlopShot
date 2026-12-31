@@ -61,6 +61,7 @@ import logging
 import re
 import threading
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
@@ -213,11 +214,16 @@ def _set_values(
     link: SafeLink,
     wanted: Callable[[], dict[str, Any]],
     cancel: Callable[[], bool],
+    settings_lock: AbstractContextManager[object],
     lock: threading.Lock,
 ) -> _SetResult:
     """``get``, then ``set`` for each value that differs. Never raises ``LinkError``. ``cancel``
-    is examined before each ``set``, with ``lock``. The count goes before the period: in this
-    order, each step obeys the rule of the flash pattern (0.5 s at most) in the two directions."""
+    is examined before each ``set``, with ``lock``. The count goes before the period: in this order,
+    each step obeys the rule of the flash pattern (0.5 s at most) in the two directions.
+
+    The wait for ``settings_lock`` (the lock of the core) comes before ``lock``: the core thread
+    takes ``lock`` at the session end, before the last ``stop``. It must not wait there for a job
+    that waits for ``settings_lock`` (issue #614)."""
     res = _SetResult()
     try:
         reply = link.request("get")
@@ -229,7 +235,7 @@ def _set_values(
         for name, value in wanted().items():
             if res.before.get(name) == value:
                 continue
-            with lock:
+            with settings_lock, lock:
                 if cancel():
                     res.error = CANCELLED
                     return res
@@ -564,12 +570,12 @@ class BoardCaptureManager:
         first = not self._burst_left
         self._settings_busy = self._burst_left = True
         self._burst_boot = core.boot_id
-        lock = self._settings_lock
+        locks = core.settings_lock, self._settings_lock
 
         def job(link: SafeLink) -> _SetResult:
             if cycle:
-                return _set_values(link, lambda: dict(BURST), self._not_in_cycle, lock)
-            return _set_values(link, self._session_values, self._in_cycle, lock)
+                return _set_values(link, lambda: dict(BURST), self._not_in_cycle, *locks)
+            return _set_values(link, self._session_values, self._in_cycle, *locks)
 
         self._settings_for = (cycle, first)
         core.submit_link_job(TAG_BOARD_SETTINGS, job)
@@ -614,12 +620,16 @@ class BoardCaptureManager:
         core = self.core
         if not self._burst_left or core.boot_id != self._burst_boot:
             return
-        if core._link is None or not core.link_ready:
+        link = core.end_link()
+        if link is None or not core.link_ready:
             core.warn("controller", f"{SETTINGS_STAY} Cause: the controller is not connected.")
             return
         # A job on its way sends no ``set`` after this one: it examines ``core.ending``.
+        # It has this lock only during its own ``set``, not while it waits for the settings lock.
         with self._settings_lock:
-            res = _set_values(core._link, self._session_values, lambda: False, threading.Lock())
+            res = _set_values(
+                link, self._session_values, lambda: False, nullcontext(), threading.Lock()
+            )
         if res.error:
             core.warn("controller", f"{SETTINGS_STAY} Cause: {res.error}.")
         else:

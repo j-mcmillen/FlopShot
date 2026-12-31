@@ -116,7 +116,9 @@ class SettingsLock:
     SAFETY: the settings of an arm (the ball gate, the watch flashes) and its arm command are one
     unit. The arm job holds this lock from before its first ``set`` until the answer to its arm
     command. Each ``set`` of the core needs the lock (``SafeLink``), thus none can go between.
-    ``stop`` never waits for it. The thread that has the lock can take it again."""
+    A ``stop`` never waits for it: no thread that sends a ``stop`` takes this lock, or another lock
+    that a job holds while it waits for this one. Thus the core thread never takes it, also not at
+    the session end (``Core.end_link``). The thread that has the lock can take it again."""
 
     def __init__(self) -> None:
         self._lock = threading.RLock()
@@ -149,6 +151,10 @@ class SafeLink:
             return self._link.request(text, timeout)
         with self._lock:
             return self._link.request(text, timeout)
+
+    def without_lock(self) -> SafeLink:
+        """The same link and list, without the lock. Only for ``Core.end_link``."""
+        return SafeLink(self._link)
 
 
 class ArmLink:

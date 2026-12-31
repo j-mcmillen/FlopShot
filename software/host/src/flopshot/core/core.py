@@ -1183,6 +1183,15 @@ class Core:
             return
         self._link_jobs.submit(tag, lambda: fn(link))
 
+    def end_link(self) -> SafeLink | None:
+        """The link for the ``set`` lines of the session end (core thread). A ``stop`` goes after
+        them, thus they must not wait for the settings lock: a job can hold it for seconds (issue
+        #614). They do not need it: the lock keeps each ``set`` away from an arm, and after
+        ``ArmManager.shutdown`` no arm command can go (the ``ArmLink`` waited for the one on its way
+        and refuses each later one). Before that: the usual link, with the lock."""
+        link = self._link
+        return link.without_lock() if link is not None and self.arm.ended else link
+
     def controller_values(self, values: dict[str, Any]) -> None:
         """New values of controller settings that the core set (the tee watcher)."""
         if self.controller_settings is not None:
@@ -2985,7 +2994,8 @@ class Core:
         back, for the next session (it can have cameras in trigger mode). ``stop`` stays the last
         command. If the value cannot go back, a warning tells it."""
         old = (self.session_settings or {}).get(CAMERA_SYNC)
-        if self._link is None or self.app_sync is None or old == self.app_sync:
+        link = self.end_link()
+        if link is None or self.app_sync is None or old == self.app_sync:
             return
         if old is None or not self.link_ready:
             if self.tee.sync_sent:
@@ -2998,7 +3008,7 @@ class Core:
             return
         command = f"set {CAMERA_SYNC} {old}"
         try:
-            reply = self._link.request(command)
+            reply = link.request(command)
             problem = "" if reply.ok else reply.text
         except LinkError as exc:
             problem = str(exc)
