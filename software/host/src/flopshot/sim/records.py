@@ -118,8 +118,7 @@ CLUB_RATIO = 1.7
 FLASH_TABLE = (
     (8.0, 8, 8500, 5000),
     (10.0, 7, 4400, 5000),
-    (15.0, 8, 2800, 3500),
-    (25.0, 8, 2000, 3500),
+    (25.0, 8, 3500, 3500),
     (60.0, 8, 2000, 1750),
 )
 #: The causes of a halt and the text of ``strobe_flash`` after them.

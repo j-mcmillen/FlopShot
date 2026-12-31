@@ -99,7 +99,7 @@ typedef struct {
     uint32_t club_period_us;
 } radar_flash_row_t;
 
-#define RADAR_FLASH_ROWS 5
+#define RADAR_FLASH_ROWS 4
 extern const radar_flash_row_t radar_flash_table[RADAR_FLASH_ROWS];
 
 /*

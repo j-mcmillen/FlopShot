@@ -115,15 +115,15 @@ bool radar_impact_time(const radar_impact_params_t *p, float mps, uint32_t *t_us
     return true;
 }
 
-/* First values. Ball, 0.15.1: a decision of the owner (issue #643), an estimate with a ball speed of 1.4 x the club speed.
- * It is not a result of a study. The row of 4400 us keeps the 7 flashes of opt1-t3x4 (flash pattern study). Club: no study.
+/* First values. Ball, 0.15.1: a decision of the owner (issue #643). 3500 us comes from synthetic shots with a simple model
+ * of the bounce on the mat, and the flight fit: at 2000 us, few images remain after the bounce of a slow ball. No real
+ * record has 3500 us. The row of 4400 us keeps the 7 flashes of opt1-t3x4 (flash pattern study). Club: no study.
  * No club speed has a longer club period than in 0.13.0 to 0.15.0. The club moves 88 mm or less between two club flashes
  * up to 50 m/s. */
 const radar_flash_row_t radar_flash_table[RADAR_FLASH_ROWS] = {
     { 8.0f, 8, 8500, 5000 },
     { 10.0f, 7, 4400, 5000 },
-    { 15.0f, 8, 2800, 3500 },
-    { 25.0f, 8, 2000, 3500 },
+    { 25.0f, 8, 3500, 3500 },
     { 60.0f, 8, 2000, 1750 },
 };
 
