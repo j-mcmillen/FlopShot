@@ -18,6 +18,8 @@
 #include "radar_detector.h"
 #include "radar_det_v1.h"
 #include "radar_run.h"
+#define RCT_ATTR
+#include "radar_curve_table.h"
 #include "watch_logic.h"
 #include "blank_logic.h"
 #include "cal_logic.h"
@@ -521,7 +523,7 @@ static void test_settings(void)
                      "\"cal_flash_period_us\":1500,\"radar_detector\":1,\"radar_min_hz\":1500,"
                      "\"radar_max_hz\":10000,\"radar_dir_ratio\":2.0,\"radar_direction\":-1,\"radar_track_hz\":0,"
                      "\"club_flash_count\":0,\"club_flash_period_us\":5000,\"club_delay_us\":30000,"
-                     "\"ball_predict_us\":62000,\"club_auto\":0,\"impact_margin_us\":0}");
+                     "\"ball_predict_us\":62000,\"club_auto\":0,\"impact_margin_us\":0,\"impact_offset_mm\":50,\"mic_early_us\":7000}");
     jsonw_init(&w, s_buf, sizeof(s_buf));
     settings_ranges_json(&w);
     CHECK(strstr(s_buf, "\"flash_count\":[1,16]") != NULL);
@@ -535,8 +537,9 @@ static void test_settings(void)
     CHECK(strstr(s_buf, "\"radar_detector\":[0,1],\"radar_min_hz\":[200,5000],\"radar_max_hz\":[1000,23800],"
                         "\"radar_dir_ratio\":[0.0,100.0],\"radar_direction\":[-1,1],\"radar_track_hz\":[0,10000],"
                         "\"club_flash_count\":[0,16],\"club_flash_period_us\":[421,100000],\"club_delay_us\":[0,200000],"
-                        "\"ball_predict_us\":[0,500000],\"club_auto\":[0,1],"
-                        "\"impact_margin_us\":[0,50000]}") != NULL);   /* 0.13.0 */
+                        "\"ball_predict_us\":[0,500000],\"club_auto\":[0,2],"
+                        "\"impact_margin_us\":[0,50000],\"impact_offset_mm\":[0,400],"
+                        "\"mic_early_us\":[0,50000]}") != NULL);   /* 0.14.0 */
     /* The ranges of radar_pre_ms and radar_post_ms are RADAR_PRE_MS_MAX and RADAR_POST_MS_MAX (radar.h asserts
      * them against the window buffer). */
     char range[64];
@@ -914,6 +917,9 @@ static void test_lines(void)
     r.ball_start = BALL_START_PREDICTED;
     r.club_speed_mps = 1e9f;         /* 0.13.0: jsonw_fixed2() cuts it */
     r.impact_pred_us = T_MIN_PLUS;
+    r.curve = true;                  /* 0.14.0 */
+    r.club_pass_us = T_MIN_PLUS;
+    r.mic_early = UINT32_MAX;
     r.auto_count = r.auto_period_us = UINT32_MAX;
     size_t shot_len = line_check("shot", fill_shot, &r);
     CHECK(shot_len > 3500);   /* the test really fills the record */
@@ -1047,6 +1053,25 @@ static void test_lines(void)
     CHECK(strstr(auto_buf, "\"flash\":{\"count\":7,\"width_us\":12,\"period_us\":4400,") != NULL);
     CHECK(strstr(auto_buf, "\"settings\":{\"flash_count\":3,\"flash_width_us\":12,\"flash_period_us\":1500,") != NULL);
     CHECK(strstr(auto_buf, "\"club_speed_mps\":12.75,\"impact_pred_us\":41263333}") != NULL);
+    /* 0.14.0: the two fields only with club_auto 2 (curve), each one only with its value. */
+    CHECK(strstr(auto_buf, "club_pass_us") == NULL && strstr(auto_buf, "mic_early_ignored") == NULL);
+    const struct { int64_t pass, pred; uint32_t early; const char *end; } fields[] = {
+        { 41259000, 41263333, 0, "\"impact_pred_us\":41263333,\"club_pass_us\":41259000,\"mic_early_ignored\":0}" },
+        { 41259000, 41263333, 3, "\"impact_pred_us\":41263333,\"club_pass_us\":41259000,\"mic_early_ignored\":3}" },
+        { 41259000, INT64_MIN, 0, "\"impact_pred_us\":null,\"club_pass_us\":41259000}" },   /* shot.c does not make it */
+        { INT64_MIN, INT64_MIN, 0, "\"impact_pred_us\":null}" },
+    };
+    ra.curve = true;
+    for (size_t k = 0; k < sizeof(fields) / sizeof(fields[0]); k++) {
+        ra.club_pass_us = fields[k].pass;
+        ra.impact_pred_us = fields[k].pred;
+        ra.mic_early = fields[k].early;
+        jsonw_init(&wa, auto_buf, sizeof(auto_buf));
+        jsonw_begin_obj(&wa);
+        linkf_shot(&wa, &ra, 16, 1);
+        jsonw_end_obj(&wa);
+        CHECK(strstr(auto_buf, fields[k].end) != NULL);
+    }
     /* 0.12.0: the club flashes are not in flash_us and frame_flash_us. */
     CHECK(strstr(s_buf, "\"frame_flash_us\":[[41205431,41206931,41208431]]") != NULL);
     if (s_lines != NULL) fprintf(s_lines, "@%s\n", s_buf);
@@ -1895,14 +1920,14 @@ static void test_records_exact(void)
     jsonw_begin_obj(&w);
     linkf_hello(&w, "0.9.0", 5000000, 7, 16, "power_on", 0);
     jsonw_end_obj(&w);
-    CHECK_STR(s_buf, "{\"t\":\"hello\",\"fw\":\"0.9.0\",\"proto\":9,\"now_us\":5000000,\"boot\":7,\"ring_s\":16,"
+    CHECK_STR(s_buf, "{\"t\":\"hello\",\"fw\":\"0.9.0\",\"proto\":10,\"now_us\":5000000,\"boot\":7,\"ring_s\":16,"
                      "\"reset\":\"power_on\",\"failed\":[]}");
     /* 0.9.0, section 12: the health. All parts failed, the longest reset word. */
     jsonw_init(&w, s_buf, sizeof(s_buf));
     jsonw_begin_obj(&w);
     linkf_hello(&w, "0.9.0", 5000000, UINT32_MAX, 16, "deep_sleep", UINT32_MAX);
     jsonw_end_obj(&w);
-    CHECK_STR(s_buf, "{\"t\":\"hello\",\"fw\":\"0.9.0\",\"proto\":9,\"now_us\":5000000,\"boot\":4294967295,"
+    CHECK_STR(s_buf, "{\"t\":\"hello\",\"fw\":\"0.9.0\",\"proto\":10,\"now_us\":5000000,\"boot\":4294967295,"
                      "\"ring_s\":16,\"reset\":\"deep_sleep\",\"failed\":[\"adc\",\"strobe\",\"link\",\"camera\","
                      "\"mic\",\"radar\",\"sequencer\",\"dump\"]}");
     /* The set that app_main() makes: only the parts that did not start, always in the same sequence. */
@@ -1912,7 +1937,7 @@ static void test_records_exact(void)
                 link_part_bit(LINK_PART_RADAR, true) | link_part_bit(LINK_PART_DUMP, false)
                     | link_part_bit(LINK_PART_MIC, true));
     jsonw_end_obj(&w);
-    CHECK_STR(s_buf, "{\"t\":\"hello\",\"fw\":\"0.9.0\",\"proto\":9,\"now_us\":1,\"boot\":2,\"ring_s\":16,"
+    CHECK_STR(s_buf, "{\"t\":\"hello\",\"fw\":\"0.9.0\",\"proto\":10,\"now_us\":1,\"boot\":2,\"ring_s\":16,"
                      "\"reset\":\"brownout\",\"failed\":[\"mic\",\"radar\"]}");
     CHECK(link_part_name(LINK_PART_COUNT) == NULL);
     /* A version that is too long is cut at LINK_FW_MAX (32) characters. */
@@ -1921,7 +1946,7 @@ static void test_records_exact(void)
     jsonw_begin_obj(&w);
     linkf_hello(&w, "0.9.0-a-version-that-is-longer-than-32-characters", 1, 2, 16, "power_on", 0);
     jsonw_end_obj(&w);
-    CHECK_STR(s_buf, "{\"t\":\"hello\",\"fw\":\"0.9.0-a-version-that-is-longer-t\",\"proto\":9,\"now_us\":1,"
+    CHECK_STR(s_buf, "{\"t\":\"hello\",\"fw\":\"0.9.0-a-version-that-is-longer-t\",\"proto\":10,\"now_us\":1,"
                      "\"boot\":2,\"ring_s\":16,\"reset\":\"power_on\",\"failed\":[]}");
     /* 0.8.0: the records of 'calframes' (section 11.4) */
     jsonw_init(&w, s_buf, sizeof(s_buf));
@@ -3403,6 +3428,325 @@ static void test_radar_run(void)
 }
 
 /* ---------------------------------------------------------------------------------------------------------- */
+/* 0.14.0: the curve fit (radar_curve.h) and its hookup (radar_run.h), issue #546                             */
+
+enum { CURVE_BLOCKS = 60, CURVE_DET = 20 };
+static struct {
+    int32_t q[CURVE_BLOCKS * RADAR_BLOCK_FRAMES], i[CURVE_BLOCKS * RADAR_BLOCK_FRAMES];
+    radar_curve_est_t est[CURVE_BLOCKS];     /* of each block after the detection */
+    int n_est;                               /* the valid ones */
+    int last;                                /* the block of the last one */
+} s_sw;
+static radar_curve_t s_curve;
+
+static uint32_t s_curve_rng;
+static float curve_noise(void)               /* -1 to 1 */
+{
+    s_curve_rng = s_curve_rng * 1664525u + 1013904223u;
+    return (float)(s_curve_rng >> 16) / 32768.0f - 1.0f;
+}
+
+/*
+ * A synthetic swing: one tone for each of the 72 bands, with the level that the model (radar_curve_table.h) has at that
+ * time. A row of the model is the spectrum of a window of 10 ms that ends at its time, thus the levels are those of the row 5 ms
+ * later (6 ms: each level is complete at the end of its millisecond). mps: a reference speed of the table (7 to 19); pass_ms: after the detection (the end of block CURVE_DET). sign -1:
+ * approaching is a negative frequency. mps 0: noise only. It is a test of the calculation (time, sides, speed), not of
+ * the model: only recorded swings can test the model (radar_curve_replay.py).
+ */
+static void curve_swing(int mps, float pass_ms, float sign, float noise)
+{
+    enum { N_BAND = RCT_N_POS + RCT_N_NEG, HOP = 48 };
+    static double phase[N_BAND];
+    static float level[N_BAND], to[N_BAND];
+    s_curve_rng = 546;
+    for (int b = 0; b < N_BAND; b++) phase[b] = 3.14 * (double)curve_noise();
+    for (int k = 0; k < CURVE_BLOCKS * RADAR_BLOCK_FRAMES; k++) {
+        if (k % HOP == 0) {                 /* the levels of the next millisecond */
+            const int v = mps > 0 ? mps - 7 : 0;
+            float x = ((pass_ms - ((float)k / 48.0f + 6.0f - (float)(CURVE_DET + 1) * 5.0f)) * rct_scale[v] - RCT_TAU_MIN) / RCT_TAU_STEP;
+            x = x < 0.0f ? 0.0f : x > (float)(RCT_N_TAU - 1) ? (float)(RCT_N_TAU - 1) : x;
+            for (int b = 0; b < N_BAND; b++) {
+                float sum = 0.0f;
+                for (int r = 0; r < RCT_RANK; r++) sum += rct_basis[b][r] * rct_row[v][(int)(x + 0.5f)][r];
+                level[b] = k == 0 ? 0.0f : to[b];
+                to[b] = mps > 0 ? 20000.0f * powf(10.0f, 0.5f * sum) : 0.0f;
+            }
+        }
+        float re = 0.0f, im = 0.0f;
+        const float w = (float)(k % HOP) / (float)HOP;
+        for (int b = 0; b < N_BAND && mps > 0; b++) {
+            const float v = b < RCT_N_POS ? RCT_BAND_MIN + RCT_BAND_STEP * (float)b
+                                          : -RCT_BAND_MIN - RCT_BAND_STEP * (float)(b - RCT_N_POS);
+            phase[b] += 2.0 * 3.14159265358979 * (double)(sign * v * 161.0f / 48000.0f);
+            const float a = level[b] + (to[b] - level[b]) * w;
+            re += a * cosf((float)fmod(phase[b], 6.283185307179586));
+            im += a * sinf((float)fmod(phase[b], 6.283185307179586));
+        }
+        s_sw.q[k] = (int32_t)(re + noise * curve_noise()) + 30000;      /* with an offset */
+        s_sw.i[k] = (int32_t)(im + noise * curve_noise()) - 20000;
+    }
+}
+
+/* flash_us: from sample 0. lost_at: this block and lost - 1 blocks after it do not come. */
+static void curve_run(float direction, const int32_t *flash_us, size_t n_flash, int lost_at, int lost)
+{
+    memset(&s_curve, 0xA5, sizeof(s_curve));
+    radar_curve_init(&s_curve);
+    s_sw.n_est = 0;
+    s_sw.last = -1;
+    for (int b = 0; b < CURVE_BLOCKS; b++) {
+        s_sw.est[b] = (radar_curve_est_t){ 0 };
+        if (lost > 0 && b >= lost_at && b < lost_at + lost) {
+            continue;
+        }
+        if (lost > 0 && b == lost_at + lost) {
+            radar_curve_lost(&s_curve, (uint32_t)lost);
+        }
+        int32_t near[RC_FLASHES_MAX];
+        size_t n = 0;
+        for (size_t k = 0; k < n_flash; k++) {
+            const int32_t t = flash_us[k] - b * 5000;
+            if (t >= -5000 && t < 5000 && n < RC_FLASHES_MAX) near[n++] = t;
+        }
+        const bool on = radar_curve_running(&s_curve);
+        const bool r = radar_curve_block(&s_curve, &s_sw.q[b * RADAR_BLOCK_FRAMES], &s_sw.i[b * RADAR_BLOCK_FRAMES],
+                                         direction, near, n, &s_sw.est[b]);
+        CHECK(r == s_sw.est[b].valid && (on || !r));
+        if (r) {
+            CHECK(isfinite(s_sw.est[b].pass_ms) && isfinite(s_sw.est[b].speed_mps) && isfinite(s_sw.est[b].score));
+            CHECK(s_sw.est[b].steps == 2u * (uint32_t)(b - CURVE_DET));
+            s_sw.n_est++;
+            s_sw.last = b;
+        }
+        if (b == CURVE_DET) radar_curve_start(&s_curve);
+    }
+}
+
+/* The first estimate with the pass 'notice' ms or less after the end of its block; NULL: none. */
+static const radar_curve_est_t *curve_at(float notice)
+{
+    for (int b = CURVE_DET + 1; b < CURVE_BLOCKS; b++) {
+        if (s_sw.est[b].valid && s_sw.est[b].pass_ms - (float)(b - CURVE_DET) * 5.0f <= notice) return &s_sw.est[b];
+    }
+    return NULL;
+}
+
+/* The pass and the speed of the synthetic swing are found at 16 ms and at 8 ms of notice. */
+static bool curve_near(int mps, float pass_ms, float limit_ms, const char *name)
+{
+    const radar_curve_est_t *a = curve_at(16.0f), *b = curve_at(8.0f);
+    const bool ok = a != NULL && b != NULL && fabsf(a->pass_ms - pass_ms) < limit_ms && fabsf(b->pass_ms - pass_ms) < limit_ms &&
+                    fabsf(a->speed_mps - RC_SPEED_RATIO * (float)mps) < 1.2f;
+    printf("curve, %s, %d m/s, pass %.1f ms: at 16 ms %+.1f ms, at 8 ms %+.1f ms, speed %.1f (%.1f), score %.2f\n", name, mps,
+           (double)pass_ms, a ? (double)(a->pass_ms - pass_ms) : NAN, b ? (double)(b->pass_ms - pass_ms) : NAN,
+           a ? (double)a->speed_mps : NAN, (double)(RC_SPEED_RATIO * (float)mps), a ? (double)a->score : NAN);
+    return ok;
+}
+
+static void test_curve_swings(void)
+{
+    static const struct { int mps; float pass_ms; } swing[] = { { 8, 101 }, { 10, 79.7f }, { 12, 65 }, { 14, 53.3f }, { 17, 42 } };
+    for (size_t k = 0; k < sizeof(swing) / sizeof(swing[0]); k++) {
+        curve_swing(swing[k].mps, swing[k].pass_ms, -1.0f, 1000.0f);
+        curve_run(-1.0f, NULL, 0, 0, 0);
+        CHECK(curve_near(swing[k].mps, swing[k].pass_ms, 2.0f, "synthetic"));
+        /* the first estimate 10 ms after the detection, one for each block, and the end 10 ms after the pass */
+        CHECK(!s_sw.est[CURVE_DET + 1].valid && s_sw.est[CURVE_DET + 2].valid && s_sw.n_est == s_sw.last - CURVE_DET - 1);
+        const float end = (float)(s_sw.last - CURVE_DET) * 5.0f - s_sw.est[s_sw.last].pass_ms;
+        CHECK(end >= RC_AFTER_PASS_MS && end < RC_AFTER_PASS_MS + 5.0f && !radar_curve_running(&s_curve));
+        /* the wrong side, the two sides, not a number: no estimate */
+        const radar_curve_est_t before = *curve_at(16.0f);
+        static const float none[] = { 0.0f, 0.4f, NAN };
+        for (size_t d = 0; d < 3; d++) {
+            curve_run(none[d], NULL, 0, 0, 0);
+            CHECK(s_sw.n_est == 0);
+        }
+        curve_run(1.0f, NULL, 0, 0, 0);
+        CHECK(curve_at(16.0f) == NULL || curve_at(16.0f)->score < before.score - 0.1f);
+        /* the other sign of the direction with the mirrored signal: the same result */
+        for (int n = 0; n < CURVE_BLOCKS * RADAR_BLOCK_FRAMES; n++) s_sw.i[n] = -s_sw.i[n];
+        curve_run(1.0f, NULL, 0, 0, 0);
+        CHECK(memcmp(&before, curve_at(16.0f), sizeof(before)) == 0);
+    }
+    /* A weak signal and a large one (near the full scale) give the same pass. */
+    curve_swing(12, 65.0f, -1.0f, 1000.0f);
+    int32_t top = 0;
+    for (int n = 0; n < CURVE_BLOCKS * RADAR_BLOCK_FRAMES; n++) {
+        const int32_t a = abs(s_sw.q[n]);
+        top = a > top ? a : top;
+    }
+    for (int n = 0; n < CURVE_BLOCKS * RADAR_BLOCK_FRAMES; n++) {
+        s_sw.q[n] = (int32_t)((float)s_sw.q[n] * (8000000.0f / (float)top) * 0.7f);
+        s_sw.i[n] = (int32_t)((float)s_sw.i[n] * (8000000.0f / (float)top) * 0.7f);
+    }
+    curve_run(-1.0f, NULL, 0, 0, 0);
+    CHECK(curve_near(12, 65.0f, 4.0f, "full scale"));
+}
+
+/* Flashes: a pulse of 40 us and its tail of 0.1 ms on the two channels, much larger than the signal. */
+static void curve_add_flash(int32_t start_us)
+{
+    const int a = (int)((int64_t)start_us * 48 / 1000);
+    for (int n = a; n < a + 7 && n < CURVE_BLOCKS * RADAR_BLOCK_FRAMES; n++) {
+        s_sw.q[n] += 6000000;
+        s_sw.i[n] -= 5000000;
+    }
+}
+
+static void test_curve_flashes(void)
+{
+    /* club flashes each 3.5 ms, then ball flashes each 1.75 ms, also at the start and at the end of a block; a pair with
+     * 0.44 ms between the starts (one line for the two) */
+    int32_t t[40];
+    size_t n = 0;
+    const int32_t det = (CURVE_DET + 1) * 5000;
+    for (int k = 0; k < 6; k++) t[n++] = det + 20000 + 3500 * k;
+    t[n++] = det + 39960;                   /* 40 us before the end of a block */
+    t[n++] = det + 45000;                   /* at the start of a block */
+    t[n++] = det + 45440;
+    for (int k = 0; k < 8; k++) t[n++] = det + 50000 + 1750 * k;
+    curve_swing(12, 65.0f, -1.0f, 1000.0f);
+    curve_run(-1.0f, NULL, 0, 0, 0);
+    const radar_curve_est_t clean = *curve_at(16.0f);
+    for (size_t k = 0; k < n; k++) curve_add_flash(t[k]);
+    curve_run(-1.0f, t, n, 0, 0);
+    CHECK(curve_near(12, 65.0f, 4.0f, "flashes, repaired"));
+    CHECK(fabsf(curve_at(16.0f)->pass_ms - clean.pass_ms) < 2.0f);
+    curve_run(-1.0f, NULL, 0, 0, 0);
+    printf("curve, the same flashes with no repair: score %.2f, repaired %.2f\n",
+           curve_at(16.0f) ? (double)curve_at(16.0f)->score : 0.0, (double)clean.score);
+    /* Flash times out of the range, or too many of them: no write out of the buffer. */
+    static const int32_t odd[] = { INT32_MIN, -5000, -1, 0, 4999, 5000, INT32_MAX };
+    int32_t many[RC_FLASHES_MAX + 40];
+    for (size_t k = 0; k < RC_FLASHES_MAX + 40; k++) many[k] = -5000 + (int32_t)k * 100;
+    radar_curve_est_t e;
+    radar_curve_start(&s_curve);
+    for (int k = 0; k < 30; k++) {
+        radar_curve_block(&s_curve, s_sw.q, s_sw.i, -1.0f, k % 2 ? odd : many, k % 2 ? 7 : RC_FLASHES_MAX + 40, &e);
+        CHECK(isfinite(e.pass_ms) && isfinite(e.speed_mps) && isfinite(e.score));
+    }
+    CHECK(!radar_curve_running(&s_curve));  /* the end at RC_END_MS */
+}
+
+static void test_curve_lost(void)
+{
+    curve_swing(12, 65.0f, -1.0f, 1000.0f);
+    curve_run(-1.0f, NULL, 0, 0, 0);
+    /* One or two lost blocks: before the detection, and after it. The time continues (curve_run() checks the steps). */
+    static const int at[] = { CURVE_DET - 6, CURVE_DET + 1, CURVE_DET + 3, CURVE_DET + 6 };
+    for (size_t k = 0; k < sizeof(at) / sizeof(at[0]); k++) {
+        for (int n = 1; n <= 2; n++) {
+            char name[40];
+            snprintf(name, sizeof(name), "%d lost at %+d", n, at[k] - CURVE_DET);
+            curve_run(-1.0f, NULL, 0, at[k], n);
+            CHECK(curve_near(12, 65.0f, 6.0f, name));
+        }
+    }
+    /* No slices at the detection: the comparison starts with no history and gives no estimate from old data. */
+    curve_run(-1.0f, NULL, 0, CURVE_DET - 1, 1);
+    CHECK(curve_at(8.0f) != NULL);
+    /* Many lost blocks end the comparison. */
+    curve_run(-1.0f, NULL, 0, CURVE_DET + 5, 1);
+    radar_curve_start(&s_curve);
+    radar_curve_lost(&s_curve, 29);
+    CHECK(radar_curve_running(&s_curve));
+    radar_curve_lost(&s_curve, UINT32_MAX);
+    CHECK(!radar_curve_running(&s_curve));
+    radar_curve_start(&s_curve);
+    radar_curve_stop(&s_curve);
+    CHECK(!radar_curve_running(&s_curve));
+}
+
+static void test_curve_no_signal(void)
+{
+    int valid = 0;
+    float top = -1.0f;
+    /* no signal at all, a constant, full scale of one sign */
+    static const int32_t level[] = { 0, 12345, 8388607, -8388608 };
+    for (size_t k = 0; k < 4; k++) {
+        for (int n = 0; n < CURVE_BLOCKS * RADAR_BLOCK_FRAMES; n++) s_sw.q[n] = s_sw.i[n] = level[k];
+        curve_run(-1.0f, NULL, 0, 0, 0);
+        CHECK(s_sw.n_est == 0);
+    }
+    for (int k = 0; k < 40; k++) {
+        curve_swing(0, 60.0f, -1.0f, 2000.0f);
+        for (int n = 0; n < k * 7; n++) (void)curve_noise();
+        for (int n = 0; n < CURVE_BLOCKS * RADAR_BLOCK_FRAMES; n++) {
+            s_sw.q[n] = (int32_t)(2000.0f * curve_noise());
+            s_sw.i[n] = (int32_t)(2000.0f * curve_noise());
+        }
+        curve_run(-1.0f, NULL, 0, 0, 0);
+        valid += s_sw.n_est;
+        for (int b = 0; b < CURVE_BLOCKS; b++) top = s_sw.est[b].score > top ? s_sw.est[b].score : top;
+    }
+    printf("curve, noise only, 40 runs: %d estimates, largest score %.2f\n", valid, (double)top);
+    CHECK(valid == 0);
+}
+
+static void test_curve_hookup(void)
+{
+    static radar_predict_t p;
+    settings_t s;
+    radar_run_cfg_t c;
+    radar_curve_est_t e;
+    memset(&p, 0xA5, sizeof(p));
+    radar_predict_init(&p);
+    settings_defaults(&s);
+    for (uint32_t a = 0; a <= 2; a++) {
+        s.club_auto = a;
+        s.radar_detector = 1;
+        radar_run_config(&s, &c);
+        CHECK(c.speed == (a == 1) && c.curve == (a == 2));
+        s.radar_detector = 0;
+        radar_run_config(&s, &c);
+        CHECK(!c.speed && !c.curve);
+    }
+    s.radar_detector = 1;
+    curve_swing(12, 65.0f, -1.0f, 1000.0f);
+    curve_run(-1.0f, NULL, 0, 0, 0);
+    const radar_curve_est_t want = *curve_at(16.0f);
+    /* mode 0: as curve_run(). 1: club_auto 1, no work. 2: a start of the detector in the comparison ends it. 3: club_auto
+     * changes to 2 only after the detection: no comparison. */
+    for (int mode = 0; mode < 4; mode++) {
+        int n = 0;
+        bool same = false;
+        p.fed = false;
+        for (int b = 0; b < CURVE_BLOCKS; b++) {
+            s.club_auto = mode == 1 || (mode == 3 && b <= CURVE_DET) ? 1 : 2;
+            radar_run_config(&s, &c);
+            const bool r = radar_predict_block(&p, &c, mode == 2 && b == CURVE_DET + 5, 0, &s_sw.q[b * RADAR_BLOCK_FRAMES],
+                                               &s_sw.i[b * RADAR_BLOCK_FRAMES], NULL, 0, &e);
+            CHECK(r == e.valid);
+            n += r;
+            same = same || (r && memcmp(&e, &want, sizeof(e)) == 0);
+            if (b == CURVE_DET) radar_predict_start(&p, &c);
+        }
+        CHECK(mode == 0 ? n == s_sw.n_est && same : mode == 2 ? n == 3 : n == 0);
+    }
+}
+
+static void test_blank_log(void)
+{
+    static blank_log_t l;
+    int32_t out[40];
+    CHECK(blank_log_find(&l, INT64_MIN, INT64_MAX, 0, out, 40) == 0);
+    const int64_t t0 = 5000000000LL;
+    blank_log_add(&l, t0 + 7000, 3, 1750);          /* 7000, 8750, 10500 */
+    blank_log_add(&l, t0 + 1000, 1, 0);             /* an older flash that came later into the log */
+    blank_log_add(&l, t0 + 9000, 2, 500);           /* 9000, 9500 */
+    CHECK(blank_log_find(&l, t0, t0 + 10500, t0 + 5000, out, 40) == 5);
+    CHECK(out[0] == -4000 && out[1] == 2000 && out[2] == 3750 && out[3] == 4000 && out[4] == 4500);
+    CHECK(blank_log_find(&l, t0 + 1001, t0 + 10501, t0, out, 40) == 5 && out[4] == 10500);
+    CHECK(blank_log_find(&l, t0, t0 + 10500, t0, out, 2) == 2 && out[0] == 1000 && out[1] == 7000);   /* the first ones */
+    CHECK(blank_log_find(&l, t0, t0 + 10500, t0, out, 0) == 0);
+    CHECK(blank_log_find(&l, t0 - 100, t0, t0, out, 40) == 0);
+    for (int k = 0; k < 3 * BLANK_LOG_N; k++) blank_log_add(&l, t0 + 100000 + k * 100, 1, 0);
+    CHECK(blank_log_find(&l, t0, t0 + 900000, t0, out, 40) == BLANK_LOG_N && out[0] == 100000 + 2 * BLANK_LOG_N * 100);
+    blank_log_add(&l, t0 + 900000, 1000, 1);        /* the count has a limit */
+    CHECK(blank_log_find(&l, t0 + 900000, t0 + 901000, t0, out, 40) == STROBE_COUNT_MAX);
+}
+
+/* ---------------------------------------------------------------------------------------------------------- */
 /* Issue #429: lines with usual values for the contract test of the app                                        */
 /* (software/host/tests/test_firmware_contract.py). That test has the expected values: change the two together. */
 
@@ -3510,6 +3854,9 @@ static void test_contract_lines(void)
     r.ball_start = BALL_START_MIC;
     r.club_speed_mps = 12.5f;          /* 0.13.0; 'flash' has the settings: auto_count is 0 */
     r.impact_pred_us = 50000350;
+    r.curve = true;                    /* 0.14.0 */
+    r.club_pass_us = 49996000;
+    r.mic_early = 2;
     r.radar_ok = true;
     r.radar_first_us = 49950000;
     r.radar_n = 7200;
@@ -3687,13 +4034,15 @@ static void test_shot_budget_model(void)
 static void test_club_settings(void)
 {
     static const char *const names[] = { "club_flash_count", "club_flash_period_us", "club_delay_us",
-                                         "ball_predict_us", "club_auto", "impact_margin_us" };
+                                         "ball_predict_us", "club_auto", "impact_margin_us",
+                                         "impact_offset_mm", "mic_early_us" };
     settings_t s;
     settings_defaults(&s);
     CHECK(s.club_flash_count == 0 && s.club_flash_period_us == 5000 && s.club_delay_us == 30000 &&
-          s.ball_predict_us == 62000 && s.club_auto == 0 && s.impact_margin_us == 0);
+          s.ball_predict_us == 62000 && s.club_auto == 0 && s.impact_margin_us == 0 &&
+          s.impact_offset_mm == 50 && s.mic_early_us == 7000);
     CHECK(settings_check(&s) == NULL);
-    for (int k = 0; k < 6; k++) {
+    for (int k = 0; k < 8; k++) {
         CHECK(settings_index(names[k]) == settings_index("radar_track_hz") + 1 + k && settings_is_club(names[k]));
         CHECK(settings_check_when(names[k], true, false) == NULL);
         CHECK_STR(STR0(settings_check_when(names[k], false, false)), CLUB_SETTING_REFUSAL);
@@ -3704,7 +4053,8 @@ static void test_club_settings(void)
     const struct { const char *name, *low, *high, *over; } range[] = {
         { "club_flash_count", "0", "16", "17" }, { "club_flash_period_us", "432", "100000", "100001" },
         { "club_delay_us", "0", "200000", "200001" }, { "ball_predict_us", "0", "500000", "500001" },
-        { "club_auto", "0", "1", "2" }, { "impact_margin_us", "0", "50000", "50001" },
+        { "club_auto", "0", "2", "3" }, { "impact_margin_us", "0", "50000", "50001" },
+        { "impact_offset_mm", "0", "400", "401" }, { "mic_early_us", "0", "50000", "50001" },
     };
     for (size_t k = 0; k < sizeof(range) / sizeof(range[0]); k++) {
         settings_defaults(&s);
@@ -4619,6 +4969,562 @@ static void test_club_auto_limits(void)
     CHECK(bad == 0 && selected > 5000);
 }
 
+/* ---- 0.14.0, issue #546: club_auto 2, the radar curve (club_curve()) ---- */
+
+static void curve_settings(settings_t *s)
+{
+    settings_defaults(s);
+    s->club_auto = 2;
+    s->club_flash_count = 4;
+    s->mic_wait_ms = 150;
+}
+
+/* The settings, the wait with no estimate, and the plan of one estimate. */
+static void test_curve_plan(void)
+{
+    const int64_t T = 1000000;
+    settings_t s;
+    club_plan_t p;
+    int64_t until;
+    curve_settings(&s);
+    CHECK(club_curve_applies(&s) && club_auto_applies(&s) && club_applies(&s, TRIG_RADAR));
+    CHECK(!club_applies(&s, TRIG_MIC) && !club_applies(&s, TRIG_MANUAL));
+    s.radar_detector = 0;
+    CHECK(!club_curve_applies(&s) && !club_auto_applies(&s));
+    s.radar_detector = 1;
+    s.club_auto = 1;
+    CHECK(!club_curve_applies(&s) && club_auto_applies(&s));
+
+    /* No estimate: no club flash and no predicted start until the end of the wait. Then the settings of 0.12.0. */
+    curve_settings(&s);
+    club_begin(&p, &s, T, T + 40);
+    CHECK(p.speed_wait && p.curve && p.speed_until_us == T + CLUB_CURVE_WAIT_US);
+    CHECK(club_next(&p, T + 70000, false, false, INT64_MIN, &until) == CLUB_WAIT && until == T + CLUB_CURVE_WAIT_US);
+    s.ball_predict_us = 120000;
+    club_begin(&p, &s, T, T + 40);
+    club_speed(&p, &s, 0.0f, T + CLUB_CURVE_WAIT_US);
+    CHECK(p.impact_us == INT64_MIN && p.period_us == 5000 && p.ball_count == 8 && p.ball_period_us == 1750);
+    CHECK(p.first_us == T + CLUB_CURVE_WAIT_US && p.predict && p.predict_us == T + 120000);
+    CHECK(club_next(&p, T + CLUB_CURVE_WAIT_US, false, false, INT64_MIN, &until) == CLUB_FLASH);
+    club_flash_given(&p, T + CLUB_CURVE_WAIT_US);
+    CHECK(!club_edge_early(&p, T + 101000));                      /* no window without a prediction */
+    CHECK(club_next(&p, T + 101010, false, true, T + 101000, &until) == CLUB_BALL);
+    CHECK(club_next(&p, T + 120000, false, false, INT64_MIN, &until) == CLUB_PREDICTED);
+    /* An edge before the first estimate starts the ball flashes with the settings, as club_auto 1. */
+    curve_settings(&s);
+    club_begin(&p, &s, T, T + 40);
+    CHECK(!club_edge_early(&p, T + 20000));
+    CHECK(club_next(&p, T + 20010, false, true, T + 20000, &until) == CLUB_BALL && p.ball_period_us == 1750);
+
+    /* 12.5 m/s and 50 mm: the impact 4 ms after the pass. 21.25 m/s at the impact: 7 x 4400 us, club flashes 3500 us. */
+    club_begin(&p, &s, T, T + 40);
+    club_curve(&p, &s, T + 60000, 12.5f, T + 40000);
+    const int64_t P = T + 64000;
+    CHECK(!p.speed_wait && p.impact_us == P && p.predict && p.predict_us == P && p.speed_mps == 12.5f);
+    CHECK(p.period_us == 3500 && p.ball_count == 7 && p.ball_period_us == 4400);
+    for (int k = 4; k >= 1; k--) {
+        CHECK(club_next(&p, P - 3500 * k - 1, false, false, INT64_MIN, &until) == CLUB_WAIT && until == P - 3500 * k);
+        CHECK(club_next(&p, P - 3500 * k + 60, false, false, INT64_MIN, &until) == CLUB_FLASH);   /* a late task */
+        club_flash_given(&p, P - 3500 * k + 60);
+    }
+    CHECK(club_next(&p, P - 3000, false, false, INT64_MIN, &until) == CLUB_WAIT && until == P);
+    CHECK(club_next(&p, P, false, false, INT64_MIN, &until) == CLUB_PREDICTED && club_ball_us(&p, P) == P);
+    CHECK(club_next(&p, P, true, true, P, &until) == CLUB_STOP);
+
+    /* The normal case of the present unit (design, section 1.1): the offset time of 50 mm. */
+    const struct { float mps; int64_t us; } offset[] = { { 8.0f, 6250 }, { 10.0f, 5000 }, { 12.0f, 4167 }, { 18.0f, 2778 } };
+    for (size_t k = 0; k < sizeof(offset) / sizeof(offset[0]); k++) {
+        club_curve(&p, &s, T + 60000, offset[k].mps, T + 40000);
+        CHECK(p.impact_us == T + 60000 + offset[k].us);
+    }
+    s.impact_offset_mm = 0;
+    club_curve(&p, &s, T + 60000, 12.0f, T + 40000);
+    CHECK(p.impact_us == T + 60000);
+    s.impact_offset_mm = 400;
+    club_curve(&p, &s, T + 60000, 8.0f, T + 40000);
+    CHECK(p.impact_us == T + 110000);
+
+    /* flash_count and the margin: as club_auto 1. The margin moves only the start of the ball flashes. */
+    s.impact_offset_mm = 50;
+    s.impact_margin_us = 5000;
+    s.flash_count = 3;
+    club_begin(&p, &s, T, T + 40);
+    club_curve(&p, &s, T + 60000, 12.5f, T + 40000);
+    CHECK(p.impact_us == P && p.predict_us == P + 5000 && p.ball_count == 3);
+    CHECK(club_next(&p, P + 100, false, false, INT64_MIN, &until) == CLUB_WAIT && until == P + 5000);   /* no club flash */
+    /* ball_predict_us 0, and a start later than mic_wait_ms: no predicted start. A later estimate gives it again. */
+    s.mic_wait_ms = 68;
+    club_begin(&p, &s, T, T + 40);
+    club_curve(&p, &s, T + 60000, 12.5f, T + 40000);
+    CHECK(!p.predict && p.impact_us == P);
+    club_curve(&p, &s, T + 58000, 12.5f, T + 42500);
+    CHECK(p.predict && p.predict_us == P + 3000);
+    s.ball_predict_us = 0;
+    club_curve(&p, &s, T + 58000, 12.5f, T + 42500);
+    CHECK(!p.predict && p.impact_us == P - 2000);
+
+    /* An estimate that has no meaning changes nothing. */
+    curve_settings(&s);
+    club_begin(&p, &s, T, T + 40);
+    const float bad[] = { 0.0f, -12.0f, NAN, INFINITY, 40.0f };
+    for (size_t k = 0; k < sizeof(bad) / sizeof(bad[0]); k++) {
+        club_curve(&p, &s, T + 60000, bad[k], T + 40000);
+        CHECK(p.speed_wait && p.impact_us == INT64_MIN);
+    }
+}
+
+/* club_auto 0 and 1 do not use the new settings and club_curve(). The tests of 0.12.0 and 0.13.0 above did not change. */
+static void test_curve_off(void)
+{
+    const int64_t T = 1000000;
+    for (uint32_t on = 0; on <= 1; on++) {
+        settings_t s, s2;
+        curve_settings(&s);
+        s.club_auto = on;
+        s2 = s;
+        s2.impact_offset_mm = 400;
+        s2.mic_early_us = 50000;
+        club_plan_t a, b;
+        club_begin(&a, &s, T, T + 40);
+        club_begin(&b, &s2, T, T + 40);
+        if (on) {
+            club_speed(&a, &s, 12.7f, T + 31000);
+            club_speed(&b, &s2, 12.7f, T + 31000);
+        }
+        club_curve(&b, &s2, T + 45000, 12.5f, T + 33000);
+        int wrong = 0;
+        for (int64_t now = T + 31000; now < T + 160000; now += 100) {
+            int64_t ua, ub;
+            const bool edge = (now / 100) % 7 == 0;
+            const club_act_t x = club_next(&a, now, false, edge, now - 50, &ua);
+            wrong += x != club_next(&b, now, false, edge, now - 50, &ub) || ua != ub || club_edge_early(&b, now);
+            if (x == CLUB_FLASH) {
+                club_flash_given(&a, now);
+                club_flash_given(&b, now);
+            }
+        }
+        CHECK(wrong == 0 && a.given == 4 && b.given == 4);
+    }
+}
+
+typedef struct { int64_t at, pass; float mps; } curve_est_t;   /* the time at which the estimate is known; the pass time */
+
+typedef struct {
+    club_act_t act;        /* the last step */
+    int64_t ball;          /* the start of the ball flashes, INT64_MIN: none */
+    int64_t impact;        /* the prediction in use */
+    uint32_t club, early;
+    int64_t club_us[16];
+    int64_t edge;          /* the edge that started the ball flashes */
+    shot_record_t rec;     /* club_record(), after all the estimates; the times are of the controller */
+    bool rec_one;          /* the values of the record are of one estimate: impact = pass + offset / speed */
+} curve_shot_t;
+
+#define CURVE_T INT64_C(5000000)   /* the detection of curve_shot() */
+
+/* A model of club_flashes() in shot.c, with the hold-off of mic.c. The times are after the detection. It examines R3 and
+ * R15 for each flash. late_us: the task wakes this much later. stop: the time of 'stop', INT64_MAX: none. */
+static curve_shot_t curve_shot(const settings_t *s, const curve_est_t *est, size_t n_est, const int64_t *edges,
+                               size_t n_edge, int64_t stop, int64_t late_us)
+{
+    const int64_t T = CURVE_T;
+    curve_shot_t r = { .ball = INT64_MIN, .edge = INT64_MIN };
+    int64_t starts[STROBE_SHOT_WINDOW_MAX], now = T + 60, listen = 0, last_end = INT64_MIN / 2, until;
+    uint32_t n_starts = 0;
+    size_t e = 0, m = 0;
+    club_plan_t p;
+    club_begin(&p, s, T, T + 60);
+    for (int step = 0; step < 100000; step++) {
+        for (; e < n_est && T + est[e].at <= now; e++) {
+            club_curve(&p, s, T + est[e].pass, est[e].mps, now);
+        }
+        while (m < n_edge && T + edges[m] < listen) m++;          /* in the hold-off after an early edge */
+        const bool edge = m < n_edge && T + edges[m] <= now;
+        const int64_t edge_us = edge ? T + edges[m] : INT64_MIN;
+        const bool stopped = now >= T && stop != INT64_MAX && now >= T + stop;
+        if (edge && !stopped && club_edge_early(&p, edge_us)) {
+            r.early++;
+            m++;
+            listen = now + CLUB_EARLY_HOLDOFF_US;
+            continue;
+        }
+        if (p.speed_wait && !edge && now >= p.speed_until_us) club_speed(&p, s, 0.0f, now);
+        r.act = club_next(&p, now, stopped, edge, edge_us, &until);
+        if (r.act == CLUB_WAIT) {
+            CHECK(until > now);
+            int64_t wake = until;                                 /* or an estimate, an edge or 'stop' */
+            if (e < n_est && T + est[e].at < wake) wake = T + est[e].at;
+            if (stop != INT64_MAX && T + stop < wake) wake = T + stop;
+            for (size_t k = m; k < n_edge; k++) {
+                if (T + edges[k] >= listen) {
+                    if (T + edges[k] < wake) wake = T + edges[k];
+                    break;
+                }
+            }
+            now = (wake > now ? wake : now) + late_us;
+            continue;
+        }
+        if (r.act != CLUB_FLASH) break;
+        CHECK(now - last_end >= STROBE_GAP_MIN_US);
+        CHECK(p.impact_us == INT64_MIN || now < p.impact_us);     /* no club flash at or after the predicted impact */
+        CHECK(strobe_check_shot_flash(1, 1000, now, starts, n_starts) == NULL);
+        n_starts = strobe_shot_record(starts, n_starts, 1, 1000, now + 5);
+        club_flash_given(&p, now + 5);
+        last_end = now + 5 + s->flash_width_us + 1;
+        if (r.club < 16) r.club_us[r.club] = now - T;
+        r.club++;
+        now = last_end + 10;
+    }
+    r.impact = p.impact_us == INT64_MIN ? INT64_MIN : p.impact_us - T;
+    if (r.act == CLUB_BALL || r.act == CLUB_PREDICTED) {
+        const int64_t ball = club_ball_start(&p, now);
+        CHECK(ball - last_end >= STROBE_GAP_MIN_US && ball - now <= STROBE_GAP_MIN_US + 50);   /* never a long delay */
+        CHECK(strobe_check_shot_flash(p.ball_count, p.ball_period_us, ball, starts, n_starts) == NULL);
+        r.ball = ball - T;
+        if (r.act == CLUB_BALL) r.edge = edges[m];
+    }
+    CHECK(r.club <= s->club_flash_count);
+    /* The fit continues after the ball flashes. The estimates that come now do not go into the record of the shot. */
+    const club_plan_t used = p;
+    if (r.ball != INT64_MIN) {
+        for (; e < n_est; e++) club_curve(&p, s, T + est[e].pass, est[e].mps, T + est[e].at);
+    }
+    club_record(&p, &r.rec);
+    CHECK(r.rec.club_pass_us == used.pass_us && r.rec.club_speed_mps == used.speed_mps
+          && r.rec.impact_pred_us == used.impact_us);
+    r.rec_one = used.pass_us == INT64_MIN ? r.rec.impact_pred_us == INT64_MIN
+        : llabs(r.rec.impact_pred_us - r.rec.club_pass_us
+                - (int64_t)((float)s->impact_offset_mm * 1000.0f / r.rec.club_speed_mps)) <= 1;
+    return r;
+}
+#define CURVE_SHOT(s, est, edges, stop) \
+    curve_shot(s, est, sizeof(est) / sizeof((est)[0]), edges, sizeof(edges) / sizeof((edges)[0]), stop, 0)
+#define NO_EDGE  ((const int64_t[]){ 900000 })   /* after mic_wait_ms */
+
+static void test_curve_shot(void)
+{
+    settings_t s;
+    curve_shot_t r;
+    curve_settings(&s);
+
+    /* The estimate is known only 16, 8, 4 and 1 ms before the impact at 64 ms: as many club flashes as fit, the last one
+     * one period (3.5 ms) before it. The ball flashes start at the edge, or at the predicted impact. */
+    const struct { int64_t notice; uint32_t club; int64_t first; } late[] = {
+        { 16000, 4, 50000 }, { 8000, 2, 57000 }, { 4000, 1, 60500 }, { 1000, 0, 0 },
+    };
+    for (size_t k = 0; k < 4; k++) {
+        const curve_est_t est[] = { { 64000 - late[k].notice, 60000, 12.5f } };
+        r = CURVE_SHOT(&s, est, NO_EDGE, INT64_MAX);
+        CHECK(r.act == CLUB_PREDICTED && r.ball == 64000 && r.impact == 64000);
+        CHECK(r.club == late[k].club && (r.club == 0 || (r.club_us[0] == late[k].first && r.club_us[r.club - 1] == 60500)));
+        const int64_t edges[] = { 63800 };
+        r = CURVE_SHOT(&s, est, edges, INT64_MAX);
+        CHECK(r.act == CLUB_BALL && r.ball == 63800 && r.early == 0);
+        /* The slowest recorded hit (the impact at 101 ms): ball_predict_us (62 ms) does not start the ball flashes. */
+        const curve_est_t slow[] = { { 101000 - late[k].notice, 97000, 12.5f } };
+        if (101000 - late[k].notice <= CLUB_CURVE_WAIT_US) {
+            r = CURVE_SHOT(&s, slow, NO_EDGE, INT64_MAX);
+            CHECK(r.act == CLUB_PREDICTED && r.ball == 101000 && r.club == late[k].club);
+        }
+    }
+
+    /* A very fast swing: 18 m/s (period 1750 us, 2.8 ms from the pass to the impact). */
+    {
+        const curve_est_t few[] = { { 25000, 27000, 18.0f } }, none[] = { { 25000, 23000, 18.0f } };
+        r = CURVE_SHOT(&s, few, NO_EDGE, INT64_MAX);
+        CHECK(r.act == CLUB_PREDICTED && r.ball == 29778 && r.club == 2 && r.club_us[1] == 29778 - 1750);
+        r = CURVE_SHOT(&s, none, NO_EDGE, INT64_MAX);
+        CHECK(r.act == CLUB_PREDICTED && r.club == 0 && r.ball == 25778);
+    }
+
+    /* The estimate moves earlier than now: the ball flashes start at once, 400 us (R3) after a club flash. */
+    {
+        const curve_est_t est[] = { { 40000, 66000, 12.5f }, { 56100, 50000, 12.5f } };
+        r = CURVE_SHOT(&s, est, NO_EDGE, INT64_MAX);
+        CHECK(r.act == CLUB_PREDICTED && r.club == 1 && r.club_us[0] == 56000 && r.impact == 54000);
+        CHECK(r.ball == 56005 + 12 + STROBE_GAP_MIN_US + CLUB_GAP_MARGIN_US);
+        const curve_est_t past[] = { { 45000, 30000, 12.5f } };   /* the first estimate is in the past */
+        r = CURVE_SHOT(&s, past, NO_EDGE, INT64_MAX);
+        CHECK(r.act == CLUB_PREDICTED && r.club == 0 && r.ball == 45000);
+    }
+
+    /* The estimate moves during the club flashes: the flashes that remain move with it. */
+    {
+        const curve_est_t earlier[] = { { 40000, 60000, 12.5f }, { 52500, 58000, 12.5f } };
+        r = CURVE_SHOT(&s, earlier, NO_EDGE, INT64_MAX);          /* 64 ms, then 62 ms. Given: 50.0 ms */
+        CHECK(r.act == CLUB_PREDICTED && r.ball == 62000 && r.club == 3);
+        CHECK(r.club_us[0] == 50000 && r.club_us[1] == 55000 && r.club_us[2] == 58500);
+        const curve_est_t later[] = { { 40000, 60000, 12.5f }, { 52500, 61000, 12.5f } };
+        r = CURVE_SHOT(&s, later, NO_EDGE, INT64_MAX);            /* 64 ms, then 65 ms */
+        CHECK(r.act == CLUB_PREDICTED && r.ball == 65000 && r.club == 4);
+        CHECK(r.club_us[1] == 54500 && r.club_us[2] == 58000 && r.club_us[3] == 61500);
+        /* 0.6 ms later immediately after a flash: no second flash at almost the same position. */
+        const curve_est_t small[] = { { 40000, 60000, 12.5f }, { 53600, 60600, 12.5f } };
+        r = CURVE_SHOT(&s, small, NO_EDGE, INT64_MAX);
+        CHECK(r.club == 4 && r.club_us[1] == 53500 && r.club_us[2] == 57600 && r.club_us[3] == 61100 && r.ball == 64600);
+        /* Another row of the table: the period changes from 3500 us to 1750 us. */
+        const curve_est_t faster[] = { { 40000, 60000, 12.5f }, { 52500, 56000, 16.0f } };
+        r = CURVE_SHOT(&s, faster, NO_EDGE, INT64_MAX);
+        CHECK(r.club == 4 && r.ball == 59125 && r.club_us[1] == 59125 - 3 * 1750 && r.club_us[3] == 59125 - 1750);
+    }
+
+    /* Early edge, then the true edge: 7 ms is the window. */
+    {
+        const curve_est_t est[] = { { 40000, 60000, 12.5f } };    /* the impact at 64 ms: the window from 57 ms */
+        const int64_t two[] = { 52000, 63000 };
+        r = CURVE_SHOT(&s, est, two, INT64_MAX);
+        CHECK(r.act == CLUB_BALL && r.early == 1 && r.edge == 63000 && r.ball == 63000 && r.club == 4);
+        const int64_t near[] = { 56999, 59100 };                  /* 1 us too early; the next edge is after the hold-off */
+        r = CURVE_SHOT(&s, est, near, INT64_MAX);
+        CHECK(r.act == CLUB_BALL && r.early == 1 && r.edge == 59100);
+        const int64_t limit[] = { 57000 };
+        r = CURVE_SHOT(&s, est, limit, INT64_MAX);
+        CHECK(r.act == CLUB_BALL && r.early == 0 && r.edge == 57000);
+        /* The many edges of one early sound are one edge (the hold-off). */
+        const int64_t burst[] = { 50000, 50100, 50200, 50900, 51800, 62500 };
+        r = CURVE_SHOT(&s, est, burst, INT64_MAX);
+        CHECK(r.act == CLUB_BALL && r.early == 1 && r.edge == 62500);
+        /* An early edge and no true edge: the predicted impact starts the ball flashes. */
+        const int64_t one[] = { 45000 };
+        r = CURVE_SHOT(&s, est, one, INT64_MAX);
+        CHECK(r.act == CLUB_PREDICTED && r.early == 1 && r.ball == 64000 && r.club == 4);
+        /* The same with ball_predict_us 0: no ball flash. */
+        s.ball_predict_us = 0;
+        r = CURVE_SHOT(&s, est, one, INT64_MAX);
+        CHECK(r.act == CLUB_END && r.early == 1 && r.ball == INT64_MIN && r.club == 4);
+        r = CURVE_SHOT(&s, est, two, INT64_MAX);
+        CHECK(r.act == CLUB_BALL && r.early == 1 && r.edge == 63000);
+        s.ball_predict_us = 62000;
+        /* The last estimate decides: an edge at 54 ms is early for 64 ms, but not for 60 ms. */
+        const curve_est_t moved[] = { { 40000, 60000, 12.5f }, { 53000, 56000, 12.5f } };
+        const int64_t mid[] = { 54000 };
+        r = CURVE_SHOT(&s, moved, mid, INT64_MAX);
+        CHECK(r.act == CLUB_BALL && r.early == 0 && r.edge == 54000);
+        /* mic_early_us 0: only an edge at or after the predicted impact. */
+        s.mic_early_us = 0;
+        s.impact_margin_us = 5000;
+        const int64_t around[] = { 60000, 64500 };
+        r = CURVE_SHOT(&s, est, around, INT64_MAX);
+        CHECK(r.act == CLUB_BALL && r.early == 1 && r.edge == 64500);
+        s.mic_early_us = 7000;
+        s.impact_margin_us = 0;
+    }
+
+    /* 'stop': no more flashes, also with an edge at the same time. */
+    {
+        const curve_est_t est[] = { { 40000, 60000, 12.5f } };
+        const int64_t edges[] = { 54000 };
+        r = CURVE_SHOT(&s, est, NO_EDGE, 54000);
+        CHECK(r.act == CLUB_STOP && r.ball == INT64_MIN && r.club == 2);
+        r = CURVE_SHOT(&s, est, edges, 54000);
+        CHECK(r.act == CLUB_STOP && r.ball == INT64_MIN && r.early == 0);
+        r = CURVE_SHOT(&s, est, NO_EDGE, 1000);
+        CHECK(r.act == CLUB_STOP && r.club == 0);
+    }
+
+    /* No estimate: the settings from the end of the wait (100 ms). ball_predict_us (62 ms) is then in the past. */
+    {
+        r = curve_shot(&s, NULL, 0, NO_EDGE, 1, INT64_MAX, 0);
+        CHECK(r.act == CLUB_PREDICTED && r.ball == CLUB_CURVE_WAIT_US && r.impact == INT64_MIN && r.club == 0);
+        s.ball_predict_us = 112000;
+        r = curve_shot(&s, NULL, 0, NO_EDGE, 1, INT64_MAX, 0);
+        CHECK(r.act == CLUB_PREDICTED && r.ball == 112000 && r.club == 3 && r.club_us[0] == 100000);
+        s.ball_predict_us = 0;
+        r = curve_shot(&s, NULL, 0, NO_EDGE, 1, INT64_MAX, 0);
+        CHECK(r.act == CLUB_END && r.club == 4 && r.ball == INT64_MIN);
+        s.ball_predict_us = 140000;
+        /* An estimate after the end of the wait takes the plan over. */
+        const curve_est_t after[] = { { 107000, 126000, 12.5f } };
+        r = CURVE_SHOT(&s, after, NO_EDGE, INT64_MAX);
+        CHECK(r.act == CLUB_PREDICTED && r.ball == 130000 && r.club == 4 && r.club_us[1] == 105000);
+        CHECK(r.club_us[2] == 123000 && r.club_us[3] == 126500);
+        s.ball_predict_us = 62000;
+        /* mic_wait_ms ends before the wait. */
+        s.mic_wait_ms = 50;
+        s.ball_predict_us = 0;
+        r = curve_shot(&s, NULL, 0, NO_EDGE, 1, INT64_MAX, 0);
+        CHECK(r.act == CLUB_END && r.club == 0);
+        s.mic_wait_ms = 150;
+        s.ball_predict_us = 62000;
+        const int64_t edges[] = { 30000 };
+        r = curve_shot(&s, NULL, 0, edges, 1, INT64_MAX, 0);
+        CHECK(r.act == CLUB_BALL && r.ball == 30000 && r.early == 0 && r.club == 0);
+    }
+}
+
+/* Random estimates that move, random edges, a late task: curve_shot() examines R3 and R15 and the limits of each shot.
+ * Here: the ball flashes start at the first edge in the window or at the prediction in use, never later. */
+static void test_curve_model(void)
+{
+    settings_t s;
+    uint32_t rnd = 4711, shots = 0, by_edge = 0, by_time = 0, wrong = 0, last_ok = 0, last_n = 0;
+#define RND(n) (rnd = rnd * 1103515245u + 12345u, (int64_t)((rnd >> 8) % (uint32_t)(n)))
+    for (int k = 0; k < 20000; k++) {
+        curve_settings(&s);
+        s.club_flash_count = (uint32_t)RND(17);
+        s.flash_width_us = 1 + (uint32_t)RND(40);
+        s.flash_count = 16;
+        curve_est_t est[60];
+        const int64_t first = 5000 + RND(80000);
+        int64_t pass = first - 5000 + RND(60000);
+        size_t n = 1 + (size_t)RND(60);
+        for (size_t j = 0; j < n; j++) {
+            est[j] = (curve_est_t){ first + (int64_t)j * 2500, pass, 8.0f + (float)RND(11) };
+            pass += RND(3001) - 1500;
+        }
+        int64_t edges[2] = { 20000 + RND(120000), 0 };
+        edges[1] = edges[0] + 100 + RND(30000);
+        const int64_t late = RND(300);
+        const curve_shot_t r = curve_shot(&s, est, n, edges, 2, INT64_MAX, late);
+        shots++;
+        by_edge += r.act == CLUB_BALL;
+        by_time += r.act == CLUB_PREDICTED;
+        wrong += r.act != CLUB_BALL && r.act != CLUB_PREDICTED && r.act != CLUB_END;
+        wrong += !r.rec_one;
+        if (r.act == CLUB_BALL) {
+            wrong += r.ball - r.edge > late + STROBE_GAP_MIN_US + 150;
+            wrong += r.impact != INT64_MIN && r.edge < r.impact - 7000;
+        }
+        if (r.act == CLUB_PREDICTED && r.impact != INT64_MIN && r.club > 0 && n < 3) {
+            last_n++;
+            last_ok += r.impact - r.club_us[r.club - 1] <= 5000 + 5000 / 4 + 300;
+        }
+    }
+#undef RND
+    printf("curve model: %u shots, %u started by an edge, %u by the prediction; the last club flash near the impact in %u of "
+           "%u\n", shots, by_edge, by_time, last_ok, last_n);
+    CHECK(wrong == 0 && by_edge > 1000 && by_time > 1000);
+}
+
+/* Review of PR 620, finding 1: the record has the estimate that the ball flashes used, not the last one. */
+static void test_curve_record(void)
+{
+    settings_t s;
+    curve_shot_t r;
+    curve_settings(&s);
+    /* The estimates in use: 60 ms and 12.5 m/s (the impact at 64 ms). The later ones say 62 ms, then 65 ms and 14 m/s. */
+    const curve_est_t est[] = { { 40000, 57000, 11.0f }, { 50000, 60000, 12.5f }, { 65000, 62000, 12.0f }, { 70000, 65000, 14.0f } };
+    r = CURVE_SHOT(&s, est, NO_EDGE, INT64_MAX);
+    CHECK(r.act == CLUB_PREDICTED && r.ball == 64000 && r.rec_one);
+    CHECK(r.rec.club_pass_us == CURVE_T + 60000 && r.rec.club_speed_mps == 12.5f && r.rec.impact_pred_us == CURVE_T + 64000);
+    CHECK(r.rec.auto_count == 7 && r.rec.auto_period_us == 4400);
+    /* The microphone edge starts the ball flashes: the same estimate. */
+    const int64_t edges[] = { 62000 };
+    r = CURVE_SHOT(&s, est, edges, INT64_MAX);
+    CHECK(r.act == CLUB_BALL && r.ball == 62000 && r.rec_one);
+    CHECK(r.rec.club_pass_us == CURVE_T + 60000 && r.rec.club_speed_mps == 12.5f && r.rec.impact_pred_us == CURVE_T + 64000);
+    /* An edge before the first estimate: the ball flashes used none, so the record has none. */
+    const int64_t before[] = { 30000 };
+    r = CURVE_SHOT(&s, est, before, INT64_MAX);
+    CHECK(r.act == CLUB_BALL && r.ball == 30000 && r.rec_one);
+    CHECK(r.rec.club_pass_us == INT64_MIN && r.rec.club_speed_mps == 0.0f && r.rec.impact_pred_us == INT64_MIN);
+    CHECK(r.rec.auto_count == 0);
+    /* No ball flash: the last estimate stays. */
+    s.ball_predict_us = 0;
+    r = CURVE_SHOT(&s, est, NO_EDGE, INT64_MAX);
+    CHECK(r.act == CLUB_END && r.ball == INT64_MIN && r.rec_one);
+    CHECK(r.rec.club_pass_us == CURVE_T + 65000 && r.rec.club_speed_mps == 14.0f);
+
+    /* club_auto 1: the record has the speed and the prediction as in 0.13.0, and no pass time. */
+    s.club_auto = 1;
+    club_plan_t p;
+    shot_record_t rec = { 0 };
+    club_begin(&p, &s, CURVE_T, CURVE_T + 40);
+    club_speed(&p, &s, 12.7f, CURVE_T + 31000);
+    club_record(&p, &rec);
+    CHECK(rec.club_speed_mps == 12.7f && rec.impact_pred_us == p.impact_us && rec.club_pass_us == INT64_MIN);
+    CHECK(rec.auto_count == p.ball_count && rec.auto_period_us == p.ball_period_us && rec.auto_count > 0);
+}
+
+/* Review of PR 620, finding 2: an estimate with a start after mic_wait_ms does not end the shot. */
+static void test_curve_temporary(void)
+{
+    settings_t s;
+    curve_shot_t r;
+    curve_settings(&s);
+    s.mic_wait_ms = 190;
+    s.mic_enable = 0;
+    s.impact_offset_mm = 400;
+    for (uint32_t count = 0; count <= 4; count += 4) {
+        s.club_flash_count = count;
+        /* The first one: 130 ms and 6.44 m/s, the impact at 192.1 ms. Then 60 ms and 12.5 m/s: 92 ms. */
+        const curve_est_t est[] = { { 11000, 130000, 6.44f }, { 40000, 60000, 12.5f } };
+        r = CURVE_SHOT(&s, est, NO_EDGE, INT64_MAX);
+        CHECK(r.act == CLUB_PREDICTED && r.ball == 92000 && r.club == count);
+        /* Only the first one: the shot ends at the end of mic_wait_ms, with no ball flash. */
+        r = curve_shot(&s, est, 1, NO_EDGE, 1, INT64_MAX, 0);
+        CHECK(r.act == CLUB_END && r.ball == INT64_MIN && r.rec.club_pass_us == CURVE_T + 130000);
+        club_plan_t p;
+        int64_t until;
+        club_begin(&p, &s, CURVE_T, CURVE_T + 40);
+        club_curve(&p, &s, CURVE_T + 130000, 6.44f, CURVE_T + 11000);
+        p.given = p.count;
+        CHECK(club_next(&p, CURVE_T + 11000, false, false, INT64_MIN, &until) == CLUB_WAIT && until == CURVE_T + 190001);
+        CHECK(club_next(&p, CURVE_T + 190001, false, false, INT64_MIN, &until) == CLUB_END);
+        /* The same with no estimate and with settings that have no predicted start. */
+        s.ball_predict_us = 195000;
+        const curve_est_t late[] = { { 125000, 100000, 12.5f } };
+        r = CURVE_SHOT(&s, late, NO_EDGE, INT64_MAX);
+        CHECK(r.act == CLUB_PREDICTED && r.ball == 132000);
+        s.ball_predict_us = 62000;
+    }
+    /* ball_predict_us 0 and no microphone: no estimate can give a start, so there is no wait. */
+    s.ball_predict_us = 0;
+    s.club_flash_count = 0;
+    const curve_est_t one[] = { { 11000, 60000, 12.5f } };
+    r = CURVE_SHOT(&s, one, NO_EDGE, INT64_MAX);
+    CHECK(r.act == CLUB_END && r.ball == INT64_MIN);
+    club_plan_t p;
+    int64_t until;
+    club_begin(&p, &s, CURVE_T, CURVE_T + 40);
+    club_curve(&p, &s, CURVE_T + 60000, 12.5f, CURVE_T + 11000);
+    CHECK(club_next(&p, CURVE_T + 11000, false, false, INT64_MIN, &until) == CLUB_END);
+    /* club_auto 1 does not change: a start after mic_wait_ms and no microphone end the shot at once. */
+    s.club_auto = 1;
+    s.ball_predict_us = 62000;
+    s.mic_wait_ms = 50;
+    club_begin(&p, &s, CURVE_T, CURVE_T + 40);
+    club_speed(&p, &s, 12.7f, CURVE_T + 31000);
+    CHECK(!p.predict && club_next(&p, CURVE_T + 31000, false, false, INT64_MIN, &until) == CLUB_END);
+}
+
+static void test_curve_warning(void)
+{
+    settings_t s;
+    curve_settings(&s);
+    /* The limit uses the lowest speed that the fit can give. */
+    CHECK(CLUB_CURVE_CMPS_MIN == 644 && fabsf(RC_SPEED_RATIO * RC_SPEED_MIN_MPS * 100.0f - CLUB_CURVE_CMPS_MIN) < 0.01f);
+    CHECK(RC_SPEED_RATIO == 0.92f && strstr(CLUB_TEXT_CURVE_WAIT, " / 6.44 ") != NULL);
+    s.mic_wait_ms = 147;                        /* 140 ms and 50 mm at 6.44 m/s: 147.764 ms */
+    CHECK_STR(STR0(club_wait_warning(&s)), CLUB_TEXT_CURVE_WAIT);
+    s.mic_wait_ms = 148;
+    CHECK(club_wait_warning(&s) == NULL);
+    s.impact_margin_us = 237;
+    CHECK_STR(STR0(club_wait_warning(&s)), CLUB_TEXT_CURVE_WAIT);
+    s.impact_margin_us = 236;
+    CHECK(club_wait_warning(&s) == NULL);
+    s.impact_offset_mm = 400;                   /* 202.348 ms */
+    s.mic_wait_ms = 202;
+    CHECK_STR(STR0(club_wait_warning(&s)), CLUB_TEXT_CURVE_WAIT);
+    s.mic_wait_ms = 203;
+    CHECK(club_wait_warning(&s) == NULL);
+    /* With no warning, the slowest estimate has its predicted start in mic_wait_ms. */
+    club_plan_t p;
+    club_begin(&p, &s, 0, 40);
+    club_curve(&p, &s, CLUB_CURVE_PASS_MAX_MS * 1000, (float)CLUB_CURVE_CMPS_MIN / 100.0f, 11000);
+    CHECK(p.predict && p.predict_us > 202000);
+    s.club_auto = 1;                            /* the limit and the text of 0.13.0 do not change */
+    s.mic_wait_ms = 140;
+    CHECK_STR(STR0(club_wait_warning(&s)), CLUB_TEXT_AUTO_WAIT);
+    s.mic_wait_ms = 141;
+    CHECK(club_wait_warning(&s) == NULL);
+    s.club_auto = 2;
+    s.radar_detector = 0;
+    s.mic_wait_ms = 50;
+    s.club_flash_count = 0;
+    CHECK(club_wait_warning(&s) == NULL);
+}
+
 /* The path of the reader task: the detection of v1 starts the measurement, and the value comes 6 blocks later. */
 static void test_radar_measure(void)
 {
@@ -4796,6 +5702,12 @@ int main(int argc, char **argv)
     test_shot_budget_model();
     test_radar_run();
     test_radar_run_direct();
+    test_curve_swings();
+    test_curve_flashes();
+    test_curve_lost();
+    test_curve_no_signal();
+    test_curve_hookup();
+    test_blank_log();
     test_club_settings();
     test_club_plan();
     test_club_predict();
@@ -4812,6 +5724,13 @@ int main(int argc, char **argv)
     test_impact_margin();
     test_impact_margin_hits();
     test_club_auto_limits();
+    test_curve_plan();
+    test_curve_off();
+    test_curve_shot();
+    test_curve_model();
+    test_curve_record();
+    test_curve_temporary();
+    test_curve_warning();
     test_radar_measure();
     test_speed_golden();
     if (s_lines != NULL) fclose(s_lines);

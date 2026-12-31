@@ -31,7 +31,7 @@ from typing import Any
 import numpy as np
 
 #: The protocol versions that this module knows.
-KNOWN_PROTOCOLS = (1, 2, 3, 4, 5, 6, 7, 8, 9)
+KNOWN_PROTOCOLS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
 
 #: Version 7: the names in ``failed`` of ``hello``, in the sequence of the firmware.
 CONTROLLER_PARTS = ("adc", "strobe", "link", "camera", "mic", "radar", "sequencer", "dump")
@@ -211,6 +211,14 @@ class Shot(Record):
     #: protocol.
     club_speed_mps: float | None = None
     impact_pred_us: int | None = None
+    #: Version 10, setting ``club_auto`` 2 (radar-impact-prediction.md section 4): the time
+    #: when the club passed the radar (controller us), and the number of microphone edges that came
+    #: too early and did not start the ball flashes (``mic_early_us``). ``club_pass_us``,
+    #: ``club_speed_mps`` and ``impact_pred_us`` are of one estimate: the one that the ball flashes
+    #: used, or the last one if the shot had no ball flashes. None: no value (the field is not in
+    #: the record), or an older protocol.
+    club_pass_us: int | None = None
+    mic_early_ignored: int | None = None
 
     @property
     def radar_chunks(self) -> int | None:
@@ -533,6 +541,8 @@ def _make_shot(raw: JsonDict) -> Record:
         ball_start=_str(raw, "ball_start"),
         club_speed_mps=_num(raw, "club_speed_mps"),
         impact_pred_us=_int(raw, "impact_pred_us"),
+        club_pass_us=_int(raw, "club_pass_us"),
+        mic_early_ignored=_int(raw, "mic_early_ignored"),
     )
 
 

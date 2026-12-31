@@ -88,6 +88,7 @@ def help_text(rig: Rig) -> str:
 def test_hello_gives_the_versions() -> None:
     for proto, fw in (
         (9, "0.13.0-sim"),
+        (10, "0.14.0-sim"),
         (8, "0.12.0-sim"),
         (7, "0.11.0-sim"),
         (6, "0.8.0-sim"),

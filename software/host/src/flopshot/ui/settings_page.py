@@ -64,6 +64,7 @@ from flopshot.ui.settings_sections import (
     ArmTime,
     CamerasBox,
     ControllerValues,
+    OffsetLearningBox,
     ReferenceValues,
     TeeWatchBox,
     read_button,
@@ -130,6 +131,13 @@ class SectionView(QScrollArea):
             self.more.add(widget)
         else:
             self.rows.addWidget(widget)
+
+    def move_below(self, widget: QWidget, row: QWidget | None) -> None:
+        """Put ``widget`` of "More settings" below ``row``, or at the end."""
+        rows = self.more.rows
+        rows.removeWidget(widget)
+        at = -1 if row is None else rows.indexOf(row)
+        rows.insertWidget(-1 if at < 0 else at + 1, widget)
 
     def set_window_width(self, width: int) -> None:
         for widget, sizes, bold in (
@@ -274,6 +282,7 @@ class SettingsPage(QWidget):
         self.views = {key: SectionView(key) for key in SectionKey}
         self.controller = ControllerValues(self, self._place, self)
         self.arm_time = ArmTime(self)
+        self.offset_box = OffsetLearningBox(self)
         self.tee_box = TeeWatchBox(self)
         self.cameras = CamerasBox(self)
         self.reference = ReferenceValues(
@@ -286,7 +295,13 @@ class SettingsPage(QWidget):
 
         #: The parts with values, in the order in which Apply uses them. The controller comes
         #: before the cameras: the core compares an exposure with the flash sequence.
-        self.parts: list[Any] = [self.controller, self.cameras, self.arm_time, self.tee_box]
+        self.parts: list[Any] = [
+            self.controller,
+            self.cameras,
+            self.arm_time,
+            self.offset_box,
+            self.tee_box,
+        ]
         if self.opengolfsim is not None:
             self.parts.append(self.opengolfsim)
         self.parts.append(self.reference)
@@ -356,6 +371,7 @@ class SettingsPage(QWidget):
         for key in (SectionKey.TRIGGER, SectionKey.FLASHES):
             self.no_values[key] = text_label(NO_VALUES_TEXT, style.WARNING)
             views[key].add(self.no_values[key])
+        views[SectionKey.FLASHES].add(self.offset_box, more=True)
         # Each section with values of the controller.
         for key in (SectionKey.SESSION, SectionKey.TEE, SectionKey.TRIGGER, SectionKey.FLASHES):
             views[key].head.addWidget(read_button(self.read_settings, READ_TIP))
@@ -388,6 +404,7 @@ class SettingsPage(QWidget):
             ("link_status", self.on_link_status),
             ("message", self.on_message),
             ("tee_event", self.on_tee_event),
+            ("impact_offset", self.offset_box.on_status),
             ("tee_watch_sent", self.on_tee_watch_sent),
             ("reference_settings_changed", self.on_reference_settings),
             ("opengolfsim_status", self.on_output_changed),
@@ -745,6 +762,9 @@ class SettingsPage(QWidget):
         ranges = dict(getattr(event, "ranges", {}) or {})
         text = getattr(event, "text", "") or ""
         self.controller.show_settings(values, ranges, getattr(event, "app_settings", None), text)
+        # Below the distance itself. The last one if the controller does not have the distance.
+        row = self.controller.rows.get("impact_offset_mm")
+        self.views[SectionKey.FLASHES].move_below(self.offset_box, row)
         self.cameras.set_controller_settings(values)
         self.show_state()
 
@@ -823,6 +843,7 @@ class SettingsPage(QWidget):
             self.stay()  # no answer comes any more: the app does not go on alone
         for part in (self.controller, *self.cameras.boxes.values(), self.arm_time, self.tee_box):
             part.session_ended()
+        self.offset_box.session_ended()
         self.cameras.set_controller_settings(None)
         self.reference.session_ended()
         self.bench.session_ended()

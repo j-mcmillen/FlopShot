@@ -21,6 +21,8 @@ log = logging.getLogger(__name__)
 
 #: The key of the arm time (s) that the user set last (issue #555).
 ARM_TIME_KEY = "arm_time_s"
+#: The key of the switch "learn the distance from the radar to the impact" (issue #546).
+LEARN_OFFSET_KEY = "learn_impact_offset"
 
 
 def settings_store() -> QSettings:
@@ -46,6 +48,20 @@ def save_arm_time(store: Any, seconds: int) -> None:
     if store is None:
         return
     store.setValue(ARM_TIME_KEY, int(seconds))
+    store.sync()
+
+
+def load_learn_offset(store: Any) -> bool:
+    """The kept switch of the learning of ``impact_offset_mm``. The default is on."""
+    value = None if store is None else store.value(LEARN_OFFSET_KEY)
+    return str(value).strip().lower() not in ("0", "false")
+
+
+def save_learn_offset(store: Any, on: bool) -> None:
+    """Keep the switch that the user set for the next sessions."""
+    if store is None:
+        return
+    store.setValue(LEARN_OFFSET_KEY, "1" if on else "0")
     store.sync()
 
 

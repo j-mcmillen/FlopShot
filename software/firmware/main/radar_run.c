@@ -18,7 +18,8 @@ void radar_run_config(const settings_t *s, radar_run_cfg_t *c)
         c->p.extra[V1_DIR_RATIO] = s->radar_dir_ratio;
         c->p.extra[V1_DIRECTION] = (float)s->radar_direction;
         c->p.extra[V1_TRACK_HZ] = (float)s->radar_track_hz;
-        c->speed = s->club_auto != 0;
+        c->speed = s->club_auto == 1;
+        c->curve = s->club_auto == 2;
     }
 }
 
@@ -85,6 +86,36 @@ bool radar_measure_block(radar_measure_t *m, const radar_run_t *r, bool started,
         (void)radar_speed_get(&m->s, &m->p, mps);    /* 0 if there is no value */
     }
     return done;
+}
+
+void radar_predict_init(radar_predict_t *p)
+{
+    p->fed = false;
+    radar_curve_init(&p->c);
+}
+
+bool radar_predict_block(radar_predict_t *p, const radar_run_cfg_t *c, bool started, uint32_t lost, const int32_t *q,
+                         const int32_t *i, const int32_t *flash_us, size_t n_flash, radar_curve_est_t *est)
+{
+    if (!c->curve) {
+        p->fed = false;
+        *est = (radar_curve_est_t){ 0 };
+        return false;
+    }
+    if (!p->fed || started) {
+        radar_curve_reset(&p->c);
+        p->fed = true;
+    } else {
+        radar_curve_lost(&p->c, lost);
+    }
+    return radar_curve_block(&p->c, q, i, c->p.extra[V1_DIRECTION], flash_us, n_flash, est);
+}
+
+void radar_predict_start(radar_predict_t *p, const radar_run_cfg_t *c)
+{
+    if (c->curve && p->fed) {
+        radar_curve_start(&p->c);
+    }
 }
 
 void radar_step_time_add(radar_step_time_t *t, int64_t us)
