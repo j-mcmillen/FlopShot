@@ -365,7 +365,9 @@ class AnalysisWritten:
     ``method``). ``calibration_id``: None for the nominal calibration. ``duration_ms``: the
     time of the calculation. ``text``: one line for the user. ``cameras_used``: the
     ``cameras_used`` of the file (one name: a result from one camera), None when no file was
-    written or when the file does not give it.
+    written or when the file does not give it. ``flags``: the names of the quality flags that
+    apply. ``path_reason``: ``ball_path.reason`` of the file, why there are no ball values (issue
+    #627), or None.
     """
 
     t_ns: int
@@ -378,6 +380,8 @@ class AnalysisWritten:
     duration_ms: int | None
     text: str
     cameras_used: tuple[str, ...] | None = None
+    flags: tuple[str, ...] = ()
+    path_reason: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

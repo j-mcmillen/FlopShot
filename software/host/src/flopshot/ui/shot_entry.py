@@ -12,7 +12,13 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from flopshot.dataset.shotdata import NONE, ShotData, no_shot_data, shot_data_from_shot
+from flopshot.dataset.shotdata import (
+    BOUNCED_REASON,
+    NONE,
+    ShotData,
+    no_shot_data,
+    shot_data_from_shot,
+)
 from flopshot.storage.model import BALL_TYPES, MARKED_BALL_TYPES
 
 MISSED_TEXT = "a missed-shot record has no analysis"
@@ -26,6 +32,9 @@ EARLIER_TEXT = "before the continue: refer to the shot browser"
 #: its data proves it (``missing_reason``).
 NO_SESSION_CALIBRATION_TEXT = "no session calibration"
 NO_MARKS_TEXT = "ball has no marks"
+NO_BALL_SPEED_TEXT = "no ball speed"
+BALL_KEYS = ("ball_speed_mps", "vla_deg", "hla_deg")
+SPIN_KEYS = ("spin_rate_rpm", "spin_axis_deg")
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +78,8 @@ def entry_of_event(event: Any) -> ShotDataEntry:
         event.shot,
         event.result,
         cameras_used=getattr(event, "cameras_used", None),
+        flags=getattr(event, "flags", ()),
+        path_reason=getattr(event, "path_reason", None),
         file=event.file,
         error=event_reason(event) if event.result == "failed" else None,
     )
@@ -107,10 +118,20 @@ def missing_reason(entry: ShotDataEntry, key: str, ball: str | None) -> str:
 
     The spin axis: the model of the spin gives no axis. When the ball type of the record has no
     marking pattern, the marks are the reason. A marked ball whose marks were not found gets the
-    model too: then the reason is not known here."""
+    model too: then the reason is not known here.
+
+    The flight fit (issue #627): the result tells why it has no ball values. After a bounce on the
+    mat there is no spin from the model."""
     data = entry.data
     if data is None or data.value(key).has_value:
         return ""
+    if key in BALL_KEYS and data.no_path_text:
+        return data.no_path_text
+    if key in SPIN_KEYS and not data.value("spin_rate_rpm").has_value:
+        if data.bounced:
+            return BOUNCED_REASON
+        if data.no_path_text:
+            return NO_BALL_SPEED_TEXT
     if key == "spin_axis_deg":
         spin = data.value("spin_rate_rpm")
         plain = ball in BALL_TYPES and ball not in MARKED_BALL_TYPES

@@ -114,6 +114,8 @@ Flag                             Step          Severity
                                                ball (an earlier step has the cause)
 ``fit_rejected``                 fit           fail
 ``path_misses_rest``             fit           fail (the path is not the launch: a bounce)
+``ball_bounced``                 fit           fail (the values are those after the bounce)
+``ball_images_disagree``         fit           fail
 ``radius_contradiction``         fit           fail
 ``launch_outside_window``        fit           fail
 ``mic_disagrees``                fit           fail
@@ -156,6 +158,7 @@ from flopshot.core.checks import check_detection_before_impact, exposure_not_exa
 from flopshot.core.config import MIC_DISTANCE_M
 from flopshot.core.counts import SessionCounter
 from flopshot.dataset.comparison import _best, shot_row, sound_delay_us
+from flopshot.dataset.shotdata import NO_PATH_TEXTS
 from flopshot.output.integration import (
     OpenGolfSimConfig,
     is_eligible_record,
@@ -207,6 +210,8 @@ FLAG_RULES: Mapping[str, tuple[str, frozenset[str]]] = {
     "flash_not_exposed": (m.EXPOSURE, _NONE),
     "fit_rejected": (m.FIT, _ALL),
     "path_misses_rest": (m.FIT, _ALL),
+    "ball_bounced": (m.FIT, _ALL),
+    "ball_images_disagree": (m.FIT, _ALL),
     "no_session_calibration": (m.CALIBRATION, frozenset({_VLA, _HLA})),
     "unit_moved": (m.CALIBRATION, frozenset({_VLA, _HLA})),
     "movement_not_known": (m.CALIBRATION, _NONE),
@@ -948,8 +953,9 @@ class _ShotJudge(_Judge):
             self.add(m.FIT, _FAIL, "flag:few_ball_images", text, "analysis", n)
         for key in open_keys:
             facts = a.shot.get(key, m.ValueFacts())
+            why = NO_PATH_TEXTS.get(_text(_map(self.data.get("ball_path")).get("reason")), "")
             text = (
-                f"The {_VALUE_NAMES[key]} has no value."
+                f"The {_VALUE_NAMES[key]} has no value{': ' if why else ''}{why}."
                 if facts.status == "none"
                 else f"The {_VALUE_NAMES[key]} is only {facts.status}, not measured: its "
                 "uncertainty is possibly above the limit."

@@ -598,6 +598,8 @@ def _result(i: HitInputs, after: HitState) -> HitState | None:
     word = f"RESULT {name}"
     values = values_text(result.data)
     if values:
+        # Issue #627: after a bounce, ball pictures that do not fit, or why there is no ball speed.
+        values += "".join(f"   ({remark})" for remark in result.data.remarks)
         return HitState(HitKind.RESULT, word, values, style.RESULT, "flag", then)
     reason = result.data.error or "no value"
     what, colour, symbol = NO_RESULT_ACTION, style.FAIL, "cross"

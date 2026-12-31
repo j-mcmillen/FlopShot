@@ -13,7 +13,13 @@ import dataset_rig as rig
 import pytest
 import triage_rig as tr
 
-from flopshot.analysis.quality import FLAG_NAMES, NOT_EXPOSED_FLAG, PATH_MISSES_REST
+from flopshot.analysis.quality import (
+    BALL_BOUNCED,
+    FLAG_NAMES,
+    IMAGES_DISAGREE,
+    NOT_EXPOSED_FLAG,
+    PATH_MISSES_REST,
+)
 from flopshot.analysis.result import failed_json
 from flopshot.storage.model import AppInfo
 from flopshot.storage.reader import FormatError
@@ -860,7 +866,8 @@ def test_two_faults_give_the_earlier_step(session):
 
 
 def test_the_table_has_each_flag_of_the_analysis():
-    assert set(FLAG_RULES) == {*FLAG_NAMES, NOT_EXPOSED_FLAG, PATH_MISSES_REST}
+    added = {NOT_EXPOSED_FLAG, PATH_MISSES_REST, BALL_BOUNCED, IMAGES_DISAGREE}
+    assert set(FLAG_RULES) == {*FLAG_NAMES, *added}
 
 
 def test_an_unknown_flag_is_a_warning_with_its_text(session):

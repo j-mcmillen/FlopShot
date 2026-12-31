@@ -132,6 +132,7 @@ def row_result(summary: RecordSummary, entry: ShotDataEntry | None) -> RowResult
         elif values:
             if summary.verdict == "pass":
                 parts.append(data.result or "ok")
+            parts += data.remarks
         elif data.error in (EARLIER_TEXT, LIVE_OFF_TEXT):  # not a fault of this shot
             parts = parts or [summary.verdict_text]
             parts.append(data.error)

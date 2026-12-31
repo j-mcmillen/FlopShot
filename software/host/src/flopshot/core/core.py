@@ -2056,6 +2056,8 @@ class Core:
                     summary.duration_ms,
                     text,
                     summary.cameras_used,
+                    summary.flags,
+                    summary.path_reason,
                 )
             )
             self.message("info", "analysis", text)

@@ -99,6 +99,8 @@ from flopshot.analysis.frames import (
 )
 from flopshot.analysis.position import camera_lenses, position
 from flopshot.analysis.quality import (
+    BOUNCE_TEXT,
+    FLIGHT_REASON_TEXT,
     ambiguity_reasons,
     club_cause_applies,
     club_overlap_flashes,
@@ -686,7 +688,8 @@ def _notes(
     positions: BallPositions | None,
     ball_fit: BallFit | None,
 ) -> dict[Camera, str]:
-    """``cameras.<x>.text`` of ``analysis.json``: why a camera gave no position."""
+    """``cameras.<x>.text`` of ``analysis.json``: why a camera gave no position, why the fit gave no
+    value, and that the ball touched the mat (issue #627)."""
     out = dict(notes)
     for cam in CAMERAS:
         if cam in out:
@@ -711,9 +714,13 @@ def _notes(
             "speed": "The fit gave a speed that is not possible: no value.",
             "direction": "The fit gave a direction that is not possible: no value.",
             "chi2": "The positions do not agree with one path: no value.",
+            **FLIGHT_REASON_TEXT,
         }[ball_fit.reason]
         for cam in CAMERAS:
             out[cam] = (out[cam] + " " + text).strip()
+    elif ball_fit is not None and ball_fit.ok and ball_fit.model == "bounce":
+        for cam in CAMERAS:
+            out[cam] = (out[cam] + " " + BOUNCE_TEXT).strip()
     return out
 
 

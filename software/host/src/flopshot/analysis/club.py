@@ -1018,20 +1018,23 @@ def club_differences(
     12.7): ``radar_club_difference`` is ``None`` if the club speed has the status ``none``,
     ``radar_ball_difference`` if the ball speed has the status ``none``; ``impact_us`` and
     ``mic_difference_us`` are ``None`` if the launch time has the status ``none``. A radar
-    value that is ``None`` gives ``None`` (the radar status ``none``)."""
+    value that is ``None`` gives ``None`` (the radar status ``none``). After a bounce on the mat
+    (``BallFit.model``, issue #627) ``radar_ball_difference`` is ``None``: the radar can measure the
+    ball before the bounce, the fit measures it after the bounce."""
     values = q.values
     club_none = values["club_speed_mps"].status == "none"
     ball_none = values["ball_speed_mps"].status == "none"
     radar_club = _num(getattr(radar, "club_speed_mps", None))
     radar_ball = _num(getattr(radar, "ball_speed_mps", None))
     launch_none = q.launch_status == "none"
+    bounced = fit is not None and fit.model == "bounce"
     return replace(
         club,
         radar_club_difference=None
         if club_none or radar_club is None
         else club.radar_club_difference,
         radar_ball_difference=None
-        if ball_none or radar_ball is None
+        if ball_none or radar_ball is None or bounced
         else club.radar_ball_difference,
         impact_us=None if launch_none else club.impact_us,
         impact_sigma_us=None if launch_none else club.impact_sigma_us,

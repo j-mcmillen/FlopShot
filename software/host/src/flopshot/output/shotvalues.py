@@ -27,7 +27,10 @@ The rule (each step refuses the shot or goes to the next one):
    switch, with the note ``NOTE_SPIN_PATTERN``. An estimated spin rate of another method is
    sent only when estimated values are allowed. This exception trusts the ``method`` field of
    the file: the rule does not examine where the spin rate came from. ``"none"``: the spin
-   policy (``SPIN_IF_NONE_REFUSE``, ``SPIN_IF_NONE_DEFAULT``, ``SPIN_IF_NONE_ZERO``).
+   policy (``SPIN_IF_NONE_REFUSE``, ``SPIN_IF_NONE_DEFAULT``, ``SPIN_IF_NONE_ZERO``). After a
+   bounce on the mat (the flag ``ball_bounced``, issue #627) a result never has a spin of the
+   model, and no setting of the user changes this. Thus ``SPIN_IF_NONE_REFUSE`` does not refuse
+   the shot: the spin rate is sent as 0 with the note ``NOTE_SPIN_BOUNCE``.
 6. Spin axis: ``"measured"`` or ``"estimated"``. An ``"estimated"`` spin axis is sent in both
    positions of the ``allow_estimated`` switch (the switch does not apply to the spin axis).
    ``"none"`` is sent as 0 (pure back spin, the rule of the spin model, section 12.5). The note
@@ -106,6 +109,9 @@ NOTE_HLA_ZERO = "direction not measured: sent as 0"
 NOTE_SPIN_MODEL = "spin rate from the spin model (model, estimated)"
 NOTE_SPIN_PATTERN = "spin rate measured from the marked ball (pattern, estimated)"
 NOTE_SPIN_ZERO = "no spin rate: sent as 0"
+FLAG_BOUNCED = "ball_bounced"
+NOTE_BOUNCE = "the ball bounced on the mat: the values after the bounce"
+NOTE_SPIN_BOUNCE = "no spin rate after a bounce: sent as 0"
 NOTE_AXIS_ZERO = "spin axis not measured: sent as 0 (pure back spin)"
 REASON_NO_SPIN_LIVE = "no spin: select a club"
 
@@ -357,14 +363,21 @@ def decide_shot(
     elif hla not in image_ok:
         return _refused(REFUSE_STATUS, f"the HLA is {hla}", key="hla_deg", status=hla)
 
+    bounced = FLAG_BOUNCED in ball_flags(data)
+    if bounced:
+        notes.append(NOTE_BOUNCE)
+
     _, spin, spin_method = _entry(shot, "spin_rate_rpm")
     spin_value: float | None = None
     if spin == STATUS_NONE:
-        if rules.spin_if_none == SPIN_IF_NONE_REFUSE:
+        if rules.spin_if_none == SPIN_IF_NONE_REFUSE and not bounced:
             return _refused(
                 REFUSE_SPIN_NONE, "the spin rate is none", key="spin_rate_rpm", status=spin
             )
-        if rules.spin_if_none == SPIN_IF_NONE_ZERO:
+        if rules.spin_if_none == SPIN_IF_NONE_REFUSE:
+            spin_value = 0.0
+            notes.append(NOTE_SPIN_BOUNCE)
+        elif rules.spin_if_none == SPIN_IF_NONE_ZERO:
             spin_value = 0.0
             notes.append(NOTE_SPIN_ZERO)
         else:

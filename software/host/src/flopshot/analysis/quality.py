@@ -51,6 +51,17 @@ with a stream window):
   (``FitChecks.path_misses_rest``, section 8.4), for example after a bounce on the mat: BS, VLA,
   HLA, the launch time, the spin rate and the spin axis. The club speed is ``estimated`` at best.
 
+The flight fit (issue #627, ``BallFit.model`` is not ``None``) adds two causes. Each has a flag of
+the same name:
+
+- ``ball_bounced``: the model ``"bounce"``. The values are those of the flight after the bounce on
+  the mat: BS, VLA, HLA, the launch time and a measured spin are ``estimated`` at best. The spin
+  model gives no value (``with_spin``): its table is for the ball speed at the club. The causes
+  ``path_misses_rest`` and ``radar_disagrees`` of the ball do not apply: the path after a bounce
+  does not come from the ball at rest, and the radar can measure the ball before the bounce.
+- ``ball_images_disagree``: a ball image is not on the path, or a ball image that must be visible
+  cannot be measured (``bad_images``): BS, VLA, HLA and the launch time ``estimated``.
+
 ``quality`` gives the club speed, the spin rate and the spin axis the status ``none``.
 ``with_spin`` then adds the spin of step 7: the spin model (task V4-T8, best status
 ``estimated`` for the spin rate, no spin axis), because the spin model needs the status of the
@@ -79,6 +90,7 @@ from flopshot.analysis.types import (
     BallPositions,
     Camera,
     ClubResult,
+    FitReason,
     Flash,
     FrameDetections,
     LaunchAngles,
@@ -111,6 +123,73 @@ _PATH_TEXT = (
     "The path of the ball images does not pass the place of the ball at rest: it is not the launch "
     "(for example, the ball touched the mat first)."
 )
+
+#: The flight fit (issue #627): the names of the two causes and of their flags.
+BALL_BOUNCED = "ball_bounced"
+IMAGES_DISAGREE = "ball_images_disagree"
+BOUNCE_TEXT = (
+    "The ball touched the mat after the impact. The values are for the flight after the bounce."
+)
+#: Why the flight fit gave no value, in plain words: the reasons that issue #627 adds to
+#: ``FitReason``. The notes of the cameras, the flag ``fit_rejected`` and ``error`` of the result
+#: file use them.
+FLIGHT_REASON_TEXT: Mapping[FitReason, str] = {
+    "no_calibration": "The cameras are not calibrated: no ball path can be calculated.",
+    "no_path": "No ball path agrees with the pictures.",
+    "few_images": "There are too few clear pictures of the ball after the impact.",
+    "left_view": "The ball left the pictures too early.",
+    "image_mismatch": "Too many ball images do not agree with the ball path.",
+}
+
+
+def _bounced(fit: BallFit | None) -> bool:
+    """True if the values of the fit are those of the flight after a bounce (issue #627)."""
+    return fit is not None and fit.ok and fit.model == "bounce"
+
+
+def _misses_rest(fit: BallFit) -> bool | None:
+    """``FitChecks.path_misses_rest``, or ``None`` (not examined) after a bounce."""
+    return None if fit.model == "bounce" else fit.checks.path_misses_rest
+
+
+def bad_images(fit: BallFit | None) -> tuple[int, int]:
+    """(off, hidden): the ball images of the flight fit that do not agree with its path (issue
+    #627, ``BallFit.image_checks``).
+
+    ``off``: the images with the state ``"off"``. ``hidden``: the images with the state
+    ``"not_measured"`` that must show a clear ball. The type does not tell if the ball is clear.
+    The rule, for each camera:
+
+    1. An image between two measured images (``"agrees"`` or ``"off"``) in time counts: the camera
+       saw the ball before it and after it.
+    2. If more images are not measured than measured, all those not measured count: the pictures
+       then do not confirm most of the path.
+
+    The other images do not count: the club can hide the first images, and the last images can be
+    dim."""
+    if fit is None or fit.model is None:
+        return 0, 0
+    off = sum(1 for c in fit.image_checks if c.state == "off")
+    hidden = 0
+    for cam in {c.camera for c in fit.image_checks}:
+        mine = [c for c in fit.image_checks if c.camera == cam]
+        times = [c.t_us for c in mine if c.state != "not_measured"]
+        lost = [c.t_us for c in mine if c.state == "not_measured"]
+        if len(lost) > len(times):
+            hidden += len(lost)
+        elif times:
+            hidden += sum(1 for t in lost if min(times) < t < max(times))
+    return off, hidden
+
+
+def _images_text(fit: BallFit, off: int, hidden: int) -> str:
+    n = len(fit.image_checks)
+    parts = []
+    if off:
+        parts.append(f"{off} of {n} ball images are not on the ball path.")
+    if hidden:
+        parts.append(f"{hidden} of {n} ball images on the ball path cannot be measured.")
+    return " ".join(parts)
 
 
 def _spacing_ambiguous(fit: BallFit | None) -> bool:
@@ -196,7 +275,12 @@ def causes_of(
         else:
             add("few_ball_images", (*_BALL, LAUNCH_KEY), "The flash numbers are not certain.")
     c = fit.checks
-    if c.path_misses_rest:
+    if _bounced(fit):
+        add(BALL_BOUNCED, (*_BALL, LAUNCH_KEY, "spin_rate_rpm", "spin_axis_deg"), BOUNCE_TEXT)
+    off, hidden = bad_images(fit)
+    if off or hidden:
+        add(IMAGES_DISAGREE, (*_BALL, LAUNCH_KEY), _images_text(fit, off, hidden))
+    if _misses_rest(fit):
         # The fit is the movement after a bounce, or the ball at rest is a different object: no
         # value tells the launch.
         out.append(StatusCause(PATH_MISSES_REST, _PATH_KEYS, "none", _PATH_TEXT))
@@ -209,7 +293,7 @@ def causes_of(
         )
     if c.mic_contradiction:
         add("mic_disagrees", _TIME, "The launch time disagrees with the microphone.")
-    if c.radar_contradiction:
+    if c.radar_contradiction and not _bounced(fit):
         add("radar_disagrees", _TIME, "The ball speed disagrees with the radar.")
     if c.radius_contradictions > 0 or c.rest_radius_contradiction:
         add(
@@ -474,12 +558,21 @@ def with_spin(q: Quality, spin: SpinResult | None) -> Quality:
     ``None`` or ``method`` ``"none"``: no spin values. With the cause ``spacing_ambiguous`` (issue
     #415) the two values have the status ``none``: the model uses the ball speed, and a
     measured spin uses the time between the flashes (also for its number of turns).
+
+    With the cause ``ball_bounced`` (issue #627) the spin of the model has the status ``none``: the
+    table of the model is for the ball speed at the club, not for the speed after a bounce. A
+    measured spin is that of the flight after the bounce, ``estimated`` at best.
     """
     if spin is None or spin.method not in ("model", "pattern"):
+        return q
+    bounced = any(c.name == BALL_BOUNCED for c in q.causes)
+    if bounced and spin.method == "model":
         return q
     rate_best: ValueStatus = "estimated" if spin.method == "model" else "measured"
     axis_best: ValueStatus = "none" if spin.method == "model" else "measured"
     if spin.method == "pattern" and is_top_spin(spin.spin_axis_deg):
+        rate_best = axis_best = "estimated"
+    if bounced:
         rate_best = axis_best = "estimated"
     if _has_spacing_cause(q):
         rate_best = axis_best = "none"
@@ -715,6 +808,8 @@ def club_overlap_flashes(
     if fit.t0_us is None:
         return 0
     start = fit.launch_us if fit.launch_us is not None else fit.t0_us
+    if _bounced(fit):  # the path of the fit starts at the bounce
+        start = max(start, fit.t0_us)
     m = settings.club_overlap_margin_px
     boxes: dict[tuple[Camera, int], list[tuple[float, float, float, float]]] = {}
     for d in detections:
@@ -911,7 +1006,9 @@ def flags_of(
             FlagResult(
                 "fit_rejected",
                 _finite(fit.chi2_per_dof),
-                "The fit of the ball path was rejected.",
+                "The fit of the ball path was rejected."
+                if fit.reason is None or fit.reason not in FLIGHT_REASON_TEXT
+                else FLIGHT_REASON_TEXT[fit.reason],
                 _limits((BS, VLA, HLA, SR, SA), "none"),
             )
         )
@@ -970,7 +1067,7 @@ def flags_of(
     # radar_disagrees
     radar_keys: list[str] = []
     differences: list[float] = []
-    if fit_ok and fit is not None and fit.checks.radar_contradiction:
+    if fit_ok and fit is not None and fit.checks.radar_contradiction and not _bounced(fit):
         radar_keys.append(BS)
         d = _finite(fit.checks.radar_ball_difference)
         if d is not None:
@@ -1089,7 +1186,12 @@ def flags_of(
             )
 
     order = {n: i for i, n in enumerate(FLAG_NAMES)}
-    stream = (_path_flag(fit, club_method != "none"), _not_exposed_flag(association))
+    stream = (
+        _path_flag(fit, club_method != "none"),
+        _not_exposed_flag(association),
+        _bounce_flag(fit),
+        _images_flag(fit),
+    )
     return (*sorted(out, key=lambda f: order[f.name]), *(f for f in stream if f is not None))
 
 
@@ -1098,20 +1200,53 @@ _RANK: Mapping[str, int] = {"none": 0, "estimated": 1, "measured": 2}
 
 def examined_flags(association: Association | None, fit: BallFit | None = None) -> tuple[str, ...]:
     """The flags that ``flags_of`` examined: ``FLAG_NAMES``, ``PATH_MISSES_REST`` if the
-    fit examined it (a stream window and a launch time), and ``NOT_EXPOSED_FLAG`` if the flash
-    lists of a camera are known (``not_exposed``)."""
+    fit examined it (a stream window and a launch time), ``NOT_EXPOSED_FLAG`` if the flash
+    lists of a camera are known (``not_exposed``), and ``BALL_BOUNCED`` and ``IMAGES_DISAGREE`` if
+    the flight fit gave a path (``BallFit.model``, issue #627)."""
     names = FLAG_NAMES
-    if fit is not None and fit.ok and fit.checks.path_misses_rest is not None:
+    if fit is not None and fit.ok and _misses_rest(fit) is not None:
         names = (*names, PATH_MISSES_REST)
     if association is not None and association.not_exposed:
         names = (*names, NOT_EXPOSED_FLAG)
+    if fit is not None and fit.ok and fit.model is not None:
+        names = (*names, BALL_BOUNCED, IMAGES_DISAGREE)
     return names
+
+
+def _bounce_flag(fit: BallFit | None) -> FlagResult | None:
+    """The flag of a ball that touched the mat (issue #627). Its value is the time from the impact
+    to the bounce in ms. It has no factor: the uncertainty tells how good the values of the flight
+    after the bounce are, and the status tells that they are not the values of the launch."""
+    if fit is None or not _bounced(fit):
+        return None
+    bounce, launch = _finite(fit.bounce_us), _finite(fit.launch_us)
+    return FlagResult(
+        BALL_BOUNCED,
+        None if bounce is None or launch is None else round((bounce - launch) * 1e-3, 2),
+        BOUNCE_TEXT,
+        _limits((BS, VLA, HLA, SR, SA), "estimated"),
+    )
+
+
+def _images_flag(fit: BallFit | None) -> FlagResult | None:
+    """The flag of the ball images that do not agree with the path of the flight fit (issue
+    #627). Its value is the number of these images. The factor gives the mark "low confidence"."""
+    off, hidden = bad_images(fit)
+    if fit is None or not fit.ok or not (off or hidden):
+        return None
+    return FlagResult(
+        IMAGES_DISAGREE,
+        off + hidden,
+        _images_text(fit, off, hidden),
+        _limits((BS, VLA, HLA), "estimated"),
+        _factors((BS, VLA, HLA), 0.7),
+    )
 
 
 def _path_flag(fit: BallFit | None, club: bool) -> FlagResult | None:
     """The flag of a path that does not pass the ball at rest (issue #562). ``club``: the club step
     gave a club speed. Its value is the distance in mm."""
-    if fit is None or not fit.ok or not fit.checks.path_misses_rest:
+    if fit is None or not fit.ok or not _misses_rest(fit):
         return None
     limits = _limits((BS, VLA, HLA, SR, SA), "none")
     if club:
@@ -1195,7 +1330,12 @@ def with_flags(
 
 
 __all__ = [
+    "BALL_BOUNCED",
+    "BOUNCE_TEXT",
     "FLAG_NAMES",
+    "FLIGHT_REASON_TEXT",
+    "IMAGES_DISAGREE",
+    "bad_images",
     "PATH_MISSES_REST",
     "SPACING_CAUSE",
     "GOOD_CONFIDENCE",
