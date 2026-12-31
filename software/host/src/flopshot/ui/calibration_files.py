@@ -298,6 +298,7 @@ class FolderCard(Card):
 
         folder = Path(text.strip()) if text.strip() else None
         self.folder_rotation = None
+        self.offer.show_result(None)  # it is of the folder before
         if folder is not None and folder.is_dir():
             try:
                 self.folder_rotation = folder_rotations(read_capture_info(folder))
@@ -384,6 +385,7 @@ class FolderCard(Card):
                 "Check the rotation of each camera and confirm it: " + self.source_label.text()
             )
             return
+        self.values.complete()
         # The kept board is only for the strobe: the folder has its own one.
         board = BoardValues() if self.values.is_kept else self.values.board_values()
         kwargs: dict[str, Any] = {

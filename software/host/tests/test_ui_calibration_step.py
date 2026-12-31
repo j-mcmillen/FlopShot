@@ -1189,10 +1189,29 @@ def test_a_kept_camera_spacing_that_is_not_valid_gives_the_default(rig: UiRig, v
 
 def test_a_camera_spacing_that_is_not_complete(rig: UiRig) -> None:
     """The field shows the value that the click sends."""
-    page = shown(rig)
-    page.values.spacing_spin.lineEdit().setText("35")
-    page.start_button.click()
-    assert page.values.spacing_spin.text() == "250.0"
+    values = shown(rig).values
+    values.spacing_spin.lineEdit().setText("35")
+    assert values.take_board() is not None
+    assert values.spacing_spin.text() == "250.0"
+
+
+def test_no_offer_after_a_change_of_the_board(rig: UiRig) -> None:
+    """The measured value is for the sizes of its calculation: with the correct sizes it is
+    wrong (review of #659)."""
+    page = taking(rig, "calculating")
+    solved = spacing_result(0.225, WRONG_SPACING)
+    rig.emit(event("failed", result=solved, status="refused", can_continue=True, folder="x"))
+    assert page.offer.button.isVisible()
+    page.values.square_spin.setValue(20.0)
+    assert not page.offer.isVisible()
+    rig.emit(event("failed", result=solved, status="refused", can_continue=True, folder="x"))
+    assert not page.offer.isVisible()
+    page.values.square_spin.setValue(0.0)
+    assert page.offer.button.isVisible()
+    page.values.square_spin.setValue(20.0)  # the next calculation has the new sizes
+    again = spacing_result(0.2454)
+    rig.emit(event("done", result=again, status="ok", folder="x"))
+    assert page.offer.button.text() == "Use 245.4 mm" and page.offer.button.isVisible()
 
 
 def test_the_measured_camera_spacing_after_a_refusal(rig: UiRig) -> None:
@@ -1285,7 +1304,9 @@ def test_a_picture_folder_does_not_get_the_kept_board(
     assert (seen[1]["board_file"], seen[1]["square_mm"]) == (board_file, 18.1)
     assert seen[1]["settings"].mechanical_baseline_m == 0.25
     page.values.spacing_spin.setValue(350.0)
+    page.values.spacing_spin.lineEdit().setText("25")  # not complete
     run()
+    assert page.values.spacing_spin.text() == "350.0"
     assert seen[2]["settings"].mechanical_baseline_m == 0.35
 
 
@@ -1297,6 +1318,8 @@ def test_a_picture_folder_offers_its_measured_camera_spacing(rig: UiRig, tmp_pat
     page.folder.offer.button.click()
     assert page.values.spacing_mm() == 350.0
     assert 'Push "Calculate and keep"' in page.folder.offer.text.text()
+    page.folder.folder_edit.setText(str(tmp_path / "other"))
+    assert not page.folder.offer.isVisible()
 
 
 def test_the_mark_of_the_top_bar_shows_what_is_missing(

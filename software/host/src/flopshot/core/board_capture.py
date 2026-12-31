@@ -953,8 +953,12 @@ class BoardCaptureManager:
                 )
                 if self._failed(why):
                     return
+            guide = self._capture.guidance
+            # ``only_spacing``: more pictures do not help. The calculation gives the refusal with
+            # the measured camera spacing, and the light of the step ends (issue #658).
             if self.phase in _CYCLE and (
-                self._capture.guidance.enough
+                guide.enough
+                or guide.only_spacing
                 or len(self._capture.pictures) >= (self._command or _DEFAULT).max_pictures
             ):
                 self.core.calibration.drop_board_flash()

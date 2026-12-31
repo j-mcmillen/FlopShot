@@ -61,6 +61,23 @@ def test_a_unit_with_350_mm_from_the_start_to_the_result(
     assert result.stereo.baseline_m == pytest.approx(0.35, abs=0.001)
 
 
+def test_a_wrong_value_ends_the_pictures_and_calculate_now_corrects_it(
+    t: BoardRig, pictures: list[Images]
+) -> None:
+    """The first use of a unit with 350 mm: the field has 250 mm. More flashes do not help."""
+    t.begin()
+    for images in pictures:
+        t.pose(images)
+        if t.board.phase != "move":
+            break
+    event = t.last()
+    assert event.phase == "failed" and event.pairs < POSES, event.text
+    assert {r.code for r in event.result.refusals()} == {"baseline"}
+    t.core.handle(cmd.EndBoardCapture(True, camera_spacing_m=0.35))
+    t.rig.run_jobs()
+    assert t.last().phase == "done", t.last().text
+
+
 def test_the_start_uses_the_default_or_the_given_value(t: BoardRig) -> None:
     t.begin()
     assert spacing(t) == 0.25

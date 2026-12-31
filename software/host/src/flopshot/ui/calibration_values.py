@@ -292,9 +292,14 @@ class ValuesCard(Card):
 
     # ------------------------------------------------------------------ the click
 
+    def complete(self) -> None:
+        """Before a click uses the camera spacing: a number that is not complete gets the last value
+        that was, thus the field shows the value that the click uses."""
+        self.spacing_spin.interpretText()
+
     def take_board(self) -> BoardSpec | None:
         """The board with its sizes for a click, or None: it is not valid."""
-        self.spacing_spin.interpretText()  # a number that is not complete gets the last value
+        self.complete()
         self.commit()
         self.kept.look()
         return self.kept.board
@@ -318,13 +323,18 @@ class ValuesCard(Card):
 
 class SpacingOffer(QWidget):
     """The camera spacing that a calibration measured, and the button that uses it (module text).
-    It shows only while the field has another value, or to tell what is next after a refusal."""
+    It shows only while the field has another value, or to tell what is next after a refusal.
+
+    The measured value is for the board of its calculation. After a change of the board or of its
+    sizes it is wrong, and the offer does not show."""
 
     def __init__(self, values: ValuesCard) -> None:
         super().__init__()
         self.values = values
         self._result: Any = None
         self._again = ""
+        self._last: Any = None  # the last result that is not None, and the board of the page then
+        self._board = values.board_values()
         self.text = text_label(name="spacing_offer")
         self.button = push_button("Use the measured spacing", "It changes the field Camera spacing")
         self.button.clicked.connect(self._use)
@@ -340,10 +350,14 @@ class SpacingOffer(QWidget):
         """``result``: a ``CalibrationResult``, or None. ``again``: the button that calculates with
         the same pictures, or "": there is none."""
         self._result, self._again = result, again
+        if result is not None and result is not self._last:
+            self._last, self._board = result, self.values.board_values()
         self._show()
 
     def _show(self) -> None:
         measured, expected = measured_spacing_mm(self._result), self.values.spacing_mm()
+        if self.values.board_values() != self._board:
+            measured = None
         refused = measured is not None and self._result.refused
         other = measured is not None and measured != expected
         text = ""

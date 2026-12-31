@@ -93,9 +93,9 @@ def test_the_trial_calculation_uses_the_expected_camera_spacing(
     """Issue #658: with the value of another unit, the guidance never says "enough"."""
     pics = truth_pictures(calibration_rig(baseline_m=unit_m), board_poses(20))
     g = guidance(pics, DEFAULT_BOARD, settings=CalibrationSettings(mechanical_baseline_m=unit_m))
-    assert g.enough and g.missing == ()
+    assert g.enough and g.missing == () and not g.only_spacing
     g = guidance(pics, DEFAULT_BOARD, settings=CalibrationSettings(mechanical_baseline_m=wrong_m))
-    assert g.ready and not g.enough and len(g.missing) == 1
+    assert g.ready and g.only_spacing and not g.enough and len(g.missing) == 1
     assert "more pictures do not correct it" in g.missing[0]
     assert "Add pictures" not in g.missing[0]
 

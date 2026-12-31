@@ -68,7 +68,7 @@ WAIT_WORDS = {
     "ending": "The step ends.",
 }
 REFUSED_TEXT = "The camera calibration is REFUSED and not used. The list below has the reasons."
-NEXT_TEXT = "Continue with more pictures, or correct the sizes of the board and calculate again."
+NEXT_TEXT = "Correct them and calculate again, or continue with more pictures."
 #: (small, large): the letters (px), readable from the unit.
 WORD_PX, TEXT_PX, POSE_PX, SMALL_PX = (50, 96), (18, 32), (22, 40), (14, 20)
 #: How the display saves height when the texts are long: (the line of the details, the lines of the

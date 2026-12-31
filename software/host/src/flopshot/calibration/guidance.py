@@ -150,6 +150,12 @@ class Guidance:
     advice: tuple[str, ...] = ()
     trial_result: Any = None
 
+    @property
+    def only_spacing(self) -> bool:
+        """The trial calculation refuses the pictures only because of the distance between the
+        cameras: stop the pictures, more of them do not correct it (issue #658)."""
+        return self.trial_result is not None and _only_spacing(self.trial_result)
+
     def text(self) -> str:
         lines = [
             f"pairs {self.pairs}; "
@@ -273,19 +279,28 @@ def guidance(
                 if r.text not in texts:
                     texts.append(r.text)
             # More pictures do not change the distance between the cameras.
-            only_spacing = all(r.code == "baseline" for r in trial.refusals())
             missing.append(
                 "the calculation refuses these pictures now: "
                 + "; ".join(texts)
                 + (
                     ". Then calculate again: more pictures do not correct it"
-                    if only_spacing
+                    if _only_spacing(trial)
                     else ". Add pictures at other distances (0.35 m to 0.8 m) and tilts"
                 )
             )
     return Guidance(
-        ready, not missing, pairs, states, tuple(missing), tuple(advice), trial_result=trial
+        ready,
+        not missing,
+        pairs,
+        states,
+        tuple(missing),
+        tuple(advice),
+        trial_result=trial,
     )
+
+
+def _only_spacing(result: Any) -> bool:
+    return bool(result.refused) and all(r.code == "baseline" for r in result.refusals())
 
 
 def _more(n: int) -> str:
