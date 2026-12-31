@@ -118,6 +118,8 @@ def judge(c: Candidate, others: Sequence[Candidate], ctx: Context) -> FitReason 
     for other in others:
         if value(other, s) < best - s.flight_rival_value or other.count("agrees") < agree:
             continue
+        if not_a_hit(other, ctx) is not None:
+            continue  # for example the ball at rest, "seen" at each flash
         w = velocity(other)
         if float(np.linalg.norm(w - v)) > s.flight_rival_speed * speed:
             return "few_images"  # two different paths explain the images almost equally well

@@ -353,7 +353,7 @@ class AnalysisSettings:
     #: camera B (px).
     flight_down_sigma_px: float = 1.0
     #: The relative error of the size of the ball images of a shot.
-    flight_grow_sigma: float = 0.03
+    flight_grow_sigma: float = 0.05
     #: The search. The smallest score of a place of a picture, and the largest number of places of
     #: one picture. The score is 0 to 1: 0.73 (median) for the ball images of 30 December 2026, 0.2
     #: or less for 90 % of the other places.
@@ -444,3 +444,12 @@ class AnalysisSettings:
     #: An image of the moving ball that is nearer to the ball at rest than this part of its radius
     #: tells nothing: the ball at rest looks the same.
     flight_still_part: float = 0.5
+    #: The hindmost place of a ball at rest counts if its score is not lower than the best score
+    #: less this.
+    flight_rest_behind: float = 0.25
+    #: The fit of a straight path stops if fewer than this part of its expected images is measured.
+    flight_seen_part: float = 0.5
+    #: The same for the first fit of a path (part of the radius).
+    flight_grow_first: float = 0.05
+    #: A flight that passes nearer to the ball at rest than this (m) is possibly a straight path.
+    flight_near_by_m: float = 0.03

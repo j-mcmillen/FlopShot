@@ -209,11 +209,21 @@ class Scene:
         # A place that the two cameras show is more certain than a place in one picture.
         score = np.where(count > 0, score / np.maximum(count, 1), 0.0) - 0.15 * (count < 2)
         out: list[Rest] = []
+        fair = ok & (score >= s.flight_rest_score_min)
+        if fair.any() and all(len(f) == 1 for f in frames.values()):
+            # One picture with all the flashes shows the ball in flight also: a ball at rest is
+            # behind these images. The hindmost good place is thus always one of the places.
+            good = np.nonzero(fair & (score >= score[fair].max() - s.flight_rest_behind))[0]
+            k = good[np.argmin(p[good] @ self.ahead)]
+            near = good[np.linalg.norm(p[good] - p[k], axis=1) < 0.012]
+            k = near[np.argmax(score[near])]
+            out.append(Rest(p[k], cams[k], float(score[k])))
         for i in np.argsort(-np.where(ok, score, -1.0), kind="stable"):
             if not ok[i] or score[i] < s.flight_rest_score_min or len(out) >= s.flight_rests_max:
                 break
             if not any(self._one_ball(o, p[i], cams[i]) for o in out):
                 out.append(Rest(p[i], cams[i], float(score[i])))
+        out.sort(key=lambda o: -o.score)
         return out
 
     def _one_ball(self, better: Rest, p: np.ndarray, cams: tuple[str, ...]) -> bool:

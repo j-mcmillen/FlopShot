@@ -90,7 +90,7 @@ class Shot:
         return self.soft[key]
 
     def _centre(
-        self, view: View, frame: int, p: np.ndarray, path: Path, reach: float
+        self, view: View, frame: int, p: np.ndarray, path: Path, reach: float, first: bool = False
     ) -> Centre | None:
         soft = self.picture(view.camera, frame)
         if soft is None:
@@ -105,15 +105,21 @@ class Shot:
             down_px=down,
             reach_px=reach,
             grow_px=path.grow * r,
-            grow_sigma_px=self.settings.flight_grow_px,
+            # The size of the edge of this ball is not known before the first fit.
+            grow_sigma_px=max(
+                self.settings.flight_grow_px,
+                self.settings.flight_grow_first * r if first else 0.0,
+            ),
         )
 
-    def ball(self, view: View, event: Event, path: Path, reach: float) -> tuple[int, Centre] | None:
+    def ball(
+        self, view: View, event: Event, path: Path, reach: float, first: bool = False
+    ) -> tuple[int, Centre] | None:
         """The best measurement of the ball image of one flash."""
         p = path.at(event.t)
         best = None
         for frame in event.frames:
-            c = self._centre(view, frame, p, path, reach)
+            c = self._centre(view, frame, p, path, reach, first)
             if c is not None and (best is None or c.seen > best[1].seen):
                 best = frame, c
         return best
@@ -130,7 +136,7 @@ class Shot:
                 key = (f"{cam}{np.round(rest.p, 4).tolist()}", frame)
                 if key not in self.rest_seen:
                     fixed = replace(path, straight=False, start=rest.p, v=np.zeros(3))
-                    c = self._centre(view, frame, rest.p, replace(fixed, down_px=0.0), 9.0)
+                    c = self._centre(view, frame, rest.p, replace(fixed, down_px=0.0), 9.0, True)
                     self.rest_seen[key] = None if c is None else _seen(view, None, rest.p, c, 0.0)
                 s = self.rest_seen[key]
                 if s is not None:
@@ -205,16 +211,21 @@ def _same(scene: Scene, a: Path, b: Path) -> bool:
         return False
     if a.straight and abs(a.t0 - b.t0) > 4e-4:
         return False
-    begin = max(_begin(scene, a), _begin(scene, b))
+    first, last = sorted((_begin(scene, a), _begin(scene, b)))
+    images = 0
     for cam, view in scene.views.items():
-        t = np.array([e.t for e in _events_after(scene, cam, begin)])
+        t = np.array([e.t for e in _events_after(scene, cam, last)])
+        if a.straight and len(_events_after(scene, cam, first)) != len(t):
+            return False
         if not len(t):
             continue
         xa, xb = shown(view, a.at(t), a.down_px), shown(view, b.at(t), b.down_px)
         near = view.inside(xa, 0.0) | view.inside(xb, 0.0)
         if np.any(np.hypot(*(xa - xb)[near].T) > 4.0):
             return False
-    return True
+        images += int(np.count_nonzero(near))
+    # Without an image in the view, nothing shows that they are equal.
+    return images > 0
 
 
 def _at_rest(scene: Scene, view: View, path: Path, p: np.ndarray, rest: Rest | None) -> bool:
@@ -244,6 +255,7 @@ def _refine(
         begin = max(_begin(scene, path, sink), after)
         seen, used = [], set()
         times = []
+        expected = 0
         for cam, view in scene.views.items():
             for e in _events_after(scene, cam, begin):
                 p = path.at(e.t)
@@ -253,7 +265,8 @@ def _refine(
                     continue
                 if _at_rest(scene, view, path, p, found.rest):
                     continue
-                got = shot.ball(view, e, path, reach)
+                expected += 1
+                got = shot.ball(view, e, path, reach, k == 0)
                 if got is None or got[1].seen < s.flight_seen_min:
                     continue
                 seen.append(_seen(view, e.t, p, got[1], path.down_px))
@@ -261,6 +274,9 @@ def _refine(
                 times.append(e.t)
         least = 2 if path.straight else 3
         if len(seen) < least or len(set(times)) < 2 - (path.straight and len(seen) >= 2):
+            return None
+        # A bounce can have more images before it: only for a straight path.
+        if path.straight and k > 0 and len(seen) < s.flight_seen_part * expected:
             return None
         rest_seen = [] if found.rest is None else shot.rest_images(found.rest, path, begin)
         if not path.straight and k == 0:
@@ -367,6 +383,55 @@ def quality(c: Candidate) -> float:
     return c.path.chi2 / c.path.dof
 
 
+def _enough(
+    scene: Scene,
+    c: Candidate,
+    start: Found,
+    possible: Callable[[Candidate], bool],
+    s: AnalysisSettings,
+) -> bool:
+    """True if a path from ``start`` cannot be better than ``c``, which passes all its images: it
+    has fewer images (each image adds 1 or less to ``value``)."""
+    if c.count("agrees") < len(c.checks) or quality(c) > s.flight_bounce_chi2 or not possible(c):
+        return False
+    path = start.path
+    begin = _begin(scene, path, s.flight_bounce_sink_m)
+    images = 0
+    for cam, view in scene.views.items():
+        t = np.array([e.t for e in _events_after(scene, cam, begin)])
+        if len(t):
+            images += int(np.count_nonzero(view.inside(shown(view, path.at(t), path.down_px), 0.0)))
+    return images <= value(c, s) - s.flight_rival_value
+
+
+def _near_by(shot: Shot, best: Candidate) -> list[Found]:
+    """More starts from a good path. The same images can belong to flashes one place earlier or
+    later in the series, and a flight that comes from the ball at rest can be a straight path."""
+    if best.rest is None:
+        return []
+    scene, path = shot.scene, best.path
+    t0 = path.t0
+    v = path.v
+    if not path.straight:
+        to_rest = path.rest - path.at(best.begin)
+        v = path.speed_at(best.begin)
+        t0 = best.begin + float(to_rest @ v) / float(v @ v)
+        if np.linalg.norm(path.at(t0) - path.rest) > shot.settings.flight_near_by_m:
+            return []
+    out = []
+    first = replace(path, straight=True, t0=t0, start=path.rest, v=v)
+    if not path.straight:
+        out.append(first)
+    # Only a picture with more than one flash can hide a change of the flash numbers.
+    for events in scene.events.values():
+        if len({f for e in events for f in e.frames}) < len(events):
+            t = sorted(e.t for e in events)
+            gap = float(np.median(np.diff(t)))
+            out.extend(replace(first, t0=t0 + k * gap) for k in (-1, 1))
+            break
+    return [Found(p, best.rest, best.score) for p in out]
+
+
 def fit_paths(
     shot: Shot,
     prior_of: PriorOf,
@@ -379,12 +444,21 @@ def fit_paths(
     starts = scene.launches(rests, one_camera=True)[: s.flight_fits_max]
     starts.extend(scene.flights(rests)[: s.flight_fits_max])
     for f in starts:
+        if any(_enough(scene, c, f, possible, s) for c in out):
+            continue
         c = _refine(shot, f, prior_of, out)
         if c is not None:
             out.append(c)
     out.sort(key=lambda c: (not possible(c), -value(c, s)))
     if not out:
         return out
+    if possible(out[0]):
+        for f in _near_by(shot, out[0]):
+            if not any(_same(scene, f.path, c.path) for c in out):
+                c = _refine(shot, f, prior_of, out)
+                if c is not None:
+                    out.append(c)
+        out.sort(key=lambda c: (not possible(c), -value(c, s)))
     best = out[0]
     if quality(best) > s.flight_bounce_chi2 or best.count("off"):
         more = list(_later(shot, best, prior_of))
@@ -417,6 +491,7 @@ def choose(
             for c in bounce
             if a.count("agrees") - c.count("agrees") <= s.flight_bounce_lost_max
             and not c.count("off")
+            and c.count("agrees") > s.flight_images_min
             and np.linalg.norm(c.path.v - a.path.v) < 0.2 * np.linalg.norm(a.path.v)
             and quality(c) < 0.5 * quality(a)
             and (quality(a) > s.flight_bounce_chi2 or a.count("off"))
