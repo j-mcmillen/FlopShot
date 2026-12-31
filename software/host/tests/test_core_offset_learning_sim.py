@@ -53,10 +53,42 @@ def start(
     return app, events
 
 
-def test_the_app_learns_the_distance_and_sends_it_after_the_arm(
+def test_the_app_sends_the_distance_between_two_shots_of_an_arm(
     tmp_path: Path, arm_sim_setup: SimSetup
 ) -> None:
+    """Protocol 11 (issue #625): the arm continues, and the record of a shot has the value that the
+    shot used."""
     s, ctl = arm_sim_setup, arm_sim_setup.server.controller
+    ctl.settings.update(
+        club_auto=2, club_flash_count=4, mic_wait_ms=150, impact_margin_us=0, impact_offset_mm=50
+    )
+    ctl.club_pass_after_us = PASS_US
+    app, events = start(tmp_path, s)
+    try:
+        before = offset_sets(s)
+        shots(s, events, 3)
+        wait_for(lambda: last(events).present_mm not in (None, 50))
+        learned = last(events).learned_mm
+        assert learned is not None and abs(learned - 79) <= 2
+        assert ctl.armed and ctl.settings["impact_offset_mm"] == learned
+        assert offset_sets(s)[len(before) :] == [f"set impact_offset_mm {learned}"]
+        shots(s, events, 1, first=4)
+        records_ = [e.record for e in events.of(out.RecordCompleted, lambda e: e.kind == "shot")]
+        used = [r.controller_record["settings"]["impact_offset_mm"] for r in records_]
+        assert used == [50, 50, 50, learned]
+        for r, mm in zip(records_, used, strict=True):
+            c = r.controller_record
+            way = c["impact_pred_us"] - c["club_pass_us"]
+            assert abs(way - mm * 1000 / c["club_speed_mps"]) <= 2
+    finally:
+        app.end()
+
+
+def test_the_app_learns_the_distance_and_sends_it_after_the_arm(tmp_path: Path) -> None:
+    """Protocol 10: the controller refuses the value while the strobe is armed."""
+    s = make_sim_setup(seed=13, proto=10)
+    ctl = s.server.controller
+    ctl.settings["lockout_ms"] = 100
     ctl.settings.update(club_auto=2, club_flash_count=4, mic_wait_ms=150)
     ctl.club_pass_after_us = PASS_US
     app, events = start(tmp_path, s)
@@ -83,6 +115,7 @@ def test_the_app_learns_the_distance_and_sends_it_after_the_arm(
         wait_for(lambda: last(events).shots == 4)
     finally:
         app.end()
+        s.close()
 
 
 def test_the_learning_stays_at_the_true_distance_when_later_estimates_are_late() -> None:
@@ -140,7 +173,7 @@ def test_the_app_learns_from_the_estimate_that_the_flashes_used(
         app.end()
 
 
-@pytest.mark.parametrize("proto", [9, 10])
+@pytest.mark.parametrize("proto", [9, 10, 11])
 def test_nothing_goes_with_an_old_controller_or_with_the_switch_off(
     tmp_path: Path, proto: int
 ) -> None:

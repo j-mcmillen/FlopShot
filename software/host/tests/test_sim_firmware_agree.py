@@ -108,6 +108,7 @@ STRING_DEFINES = {
     "WATCH_SETTING_REFUSAL": cfg.WATCH_IDLE_ONLY.removeprefix("Refused: "),
     "RADAR_SETTING_REFUSAL": cfg.RADAR_IDLE_ONLY.removeprefix("Refused: "),
     "CLUB_SETTING_REFUSAL": cfg.CLUB_IDLE_ONLY.removeprefix("Refused: "),
+    "OFFSET_SETTING_REFUSAL": cfg.OFFSET_IN_SHOT.removeprefix("Refused: "),
     "CLUB_TEXT_NO_EDGE": records.CLUB_NO_EDGE,
     "CLUB_TEXT_MIC_OFF": records.CLUB_MIC_OFF,
     "CLUB_TEXT_SHORT_WAIT": cfg.CLUB_SHORT_WAIT,

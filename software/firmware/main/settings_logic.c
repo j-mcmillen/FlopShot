@@ -104,7 +104,8 @@ static const sdesc_t DESC[] = {
     /* 0.13.0, controller-link.md section 14.1 (issue #286). Only in IDLE (settings_check_when). */
     U32(club_auto, 0, 2, "", "1: the club speed gives the times of the flashes, 2: the radar curve (detector v1)"),
     U32(impact_margin_us, 0, 50000, "us", "with club_auto 1: predicted impact to the ball flashes if no microphone edge came"),
-    /* 0.14.0, controller-link.md section 15.1 (issue #546). Only in IDLE (settings_check_when). */
+    /* 0.14.0, controller-link.md section 15.1 (issue #546). Only in IDLE (settings_check_when). 0.15.0: impact_offset_mm
+     * also between two shots (section 16.1). */
     U32(impact_offset_mm, 0, 400, "mm",
         "with club_auto 2: from the pass at the radar to the impact, in the radar speed scale"),
     U32(mic_early_us, 0, 50000, "us",
@@ -288,8 +289,13 @@ const char *settings_check(const settings_t *s)
     return strobe_check_sequence(s->cal_flash_count, s->cal_flash_width_us, s->cal_flash_period_us);
 }
 
-const char *settings_check_when(const char *name, bool seq_idle, bool strobe_armed)
+const char *settings_check_when(const char *name, bool seq_idle, bool strobe_armed, bool shot_active)
 {
+    /* 0.15.0: each shot takes one copy of the settings at its start, so a new distance is only for the next shot. The
+     * refusal during a shot makes this clear for the person or the app that sends it. */
+    if (name != NULL && strcmp(name, "impact_offset_mm") == 0) {
+        return shot_active ? OFFSET_SETTING_REFUSAL : NULL;
+    }
     if (name != NULL && watch_is_watch_setting(name) && (!seq_idle || strobe_armed)) {
         return WATCH_SETTING_REFUSAL;
     }

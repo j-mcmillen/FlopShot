@@ -45,10 +45,12 @@ const char *settings_set(const char *name, const char *value)
 {
     /* 0.5.0, section 8.1: the watch settings (0.11.0: also the radar detector settings, 0.12.0: also the
      * club flash settings) only in IDLE with the strobe disarmed. The console is the only task that starts an arm ('ready', 'arm'), and it also runs this
-     * function, so the state cannot change between the check and the store. */
+     * function, so the state cannot change between the check and the store. 0.15.0: only impact_offset_mm can also
+     * change while the strobe is armed. A shot can then start between the check and the store: it has the old value or the
+     * new one, in one copy for the complete shot (shot.c). */
     bool idle = shot_is_idle();
     bool armed = strobe_is_armed();
-    if (settings_check_when(name, idle, armed) != NULL && !armed) {
+    if (settings_check_when(name, idle, armed, shot_is_active()) != NULL && !armed) {
         /* Review M2: after 'stop' the sequencer sends its last records before it is IDLE (a slow link: about
          * 1.6 s). If the only reason is "not IDLE" and the strobe is disarmed, wait for IDLE. Nothing can arm in this
          * time: only the console arms, and the console is here. */
@@ -59,7 +61,7 @@ const char *settings_set(const char *name, const char *value)
         idle = shot_is_idle();
         armed = strobe_is_armed();
     }
-    const char *when = settings_check_when(name, idle, armed);
+    const char *when = settings_check_when(name, idle, armed, shot_is_active());
     if (when != NULL) {
         return when;
     }
@@ -143,7 +145,9 @@ static int cmd_set(int argc, char **argv)
     settings_t s;
     settings_get(&s);
     print_one(&s, (size_t)settings_index(argv[1]));
-    if (watch_is_watch_setting(argv[1]) || settings_is_club(argv[1])) {   /* 0.12.0: also the club flashes */
+    if (strcmp(argv[1], "impact_offset_mm") == 0) {   /* 0.15.0 */
+        cmd_printf("The value applies from the next shot.\n");
+    } else if (watch_is_watch_setting(argv[1]) || settings_is_club(argv[1])) {   /* 0.12.0: also the club flashes */
         cmd_printf("The value applies from the next arm.\n");
     } else if (settings_is_radar_detector(argv[1])) {   /* 0.11.0, section 12.4 */
         cmd_printf("The value applies now. The radar detector starts again if it uses this value and the value "

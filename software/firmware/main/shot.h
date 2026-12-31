@@ -33,6 +33,9 @@ esp_err_t shot_init(void);
 void shot_register_commands(void);
 /* True if the sequencer is IDLE (the console uses it to refuse strobe test commands during a session). */
 bool shot_is_idle(void);
+/* 0.15.0: true from the trigger of a shot to its last record (TRIGGERED to SEND). False in IDLE, READY and LOCKOUT. A shot
+ * uses the one copy of the settings that it takes at its start (before TRIGGERED). */
+bool shot_is_active(void);
 
 /*
  * 0.4.0 (controller-link.md sections 7.5 and 7.6), for the dump:

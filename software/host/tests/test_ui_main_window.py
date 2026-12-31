@@ -191,7 +191,7 @@ def test_a_start_failure_stays_in_the_status_row_of_a_real_session(tmp_path: Pat
         assert red(), label.text()
         sim.server.controller.health_failed = ()
         sim.server.controller.restart()
-        e.wait(lambda: label.text().startswith("Controller OK fw 0.14.0"), what="OK again")
+        e.wait(lambda: label.text().startswith("Controller OK fw 0.15.0"), what="OK again")
         assert style.OK in label.styleSheet()
     finally:
         e.close()

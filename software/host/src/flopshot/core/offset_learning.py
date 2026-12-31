@@ -12,13 +12,18 @@ that ``before_arm`` gives (the arm job).
   the shots whose analysis is not complete, and the app goes back to the start value. The start
   value is the value of the controller at the session start, or the last value that the user or a
   unit profile set. When the user sets a value, the learning starts again from it.
-- **The send never disturbs a shot or an arm.** The controller takes the setting only while the
-  strobe is not armed, as the other settings of the club flashes. The app never sends ``stop`` for
-  it. A new value waits, also during a long arm with many extensions, and goes at the first of two
-  moments: as soon as the controller is IDLE (``poll``, each tick), or in the arm job from IDLE,
-  after the settings of the tee watcher and before the arm command (``before_arm``). The second one
-  is for a user who pushes R immediately after the end of an arm. A problem with this ``set`` never
-  prevents the arm.
+- **The send never disturbs a shot or an arm.** The app never sends ``stop`` for it. A new value
+  waits and goes at the first of these moments:
+
+  - with protocol 11 or later (firmware 0.15.0, issue #625): between two shots, also while the
+    strobe is armed (``poll``, each tick). The controller uses it from the next shot. It refuses it
+    during a shot: the app then tries again soon, with no warning.
+  - with protocol 10, the controller takes the setting only while the strobe is not armed, as the
+    other settings of the club flashes. The value also waits during a long arm with many
+    extensions. It goes as soon as the controller is IDLE (``poll``).
+  - in the arm job from IDLE, after the settings of the tee watcher and before the arm command
+    (``before_arm``). This is for a user who pushes R immediately after the end of an arm. A problem
+    with this ``set`` never prevents the arm.
 - The job examines again, immediately before the ``set``, that the learning is on and that the value
   is still the one that waits.
 - **A value that is far from the true distance.** Without a launch time, the microphone edge of each
@@ -50,6 +55,7 @@ from flopshot.core.impact_offset import (
 )
 from flopshot.core.tee_fw import TEE_ACK_S
 from flopshot.link.client import LinkError
+from flopshot.sim.settings import OFFSET_IN_SHOT
 
 if TYPE_CHECKING:
     from flopshot.core.core import Core
@@ -59,9 +65,14 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 SETTING = "impact_offset_mm"
+#: The first protocol version that takes the setting while the strobe is armed (controller link
+#: section 16.1).
+ARMED_PROTO = 11
 TAG_OFFSET = "offset_apply"
 #: The wait after a ``set`` that the controller did not take.
 RETRY_NS = 30_000_000_000
+#: The wait after a refusal because of a shot that started before the ``set``.
+SHOT_RETRY_NS = 2_000_000_000
 #: The shots whose values stay for a (repeated) result of the analysis.
 KEEP_SHOTS = 40
 #: After this number of consecutive shots with an edge that is too far from the prediction, the
@@ -226,10 +237,25 @@ class OffsetManager:
 
     @property
     def waiting_mm(self) -> int | None:
-        """The value that waits for the next moment without an arm, or None."""
+        """The value that waits until the controller can take it, or None."""
         if not self.enabled or self.problem:
             return None
         return self.learning.to_send((self.core.controller_settings or {}).get(SETTING))
+
+    @property
+    def armed_send(self) -> bool:
+        """The controller takes the value also while the strobe is armed."""
+        hello = self.core.hello
+        return hello is not None and (hello.proto or 0) >= ARMED_PROTO
+
+    def _armed_now(self) -> bool:
+        """The strobe is surely or possibly armed, and the controller does not take the value
+        now. With ``armed_send`` only a state that is not clear counts: an arm command or a
+        ``stop`` on its way."""
+        arm = self.core.arm
+        if self.armed_send and arm.armed:
+            return bool(arm.arm_jobs_out or arm.start_unknown or arm.stop_pending)
+        return bool(self.core.not_idle_text())
 
     def _not_now(self) -> bool:
         """The controller cannot take the setting now, or a shot is possibly in work. The job calls
@@ -239,7 +265,7 @@ class OffsetManager:
             core.ending
             or core.link_released
             or not core.link_ready
-            or core.not_idle_text()
+            or self._armed_now()
             or core.shot_in_work
         )
 
@@ -271,6 +297,8 @@ class OffsetManager:
         self._job_out = False
         if outcome is not None and outcome.state == "set":
             self._told(outcome.value)
+        elif outcome is not None and outcome.text.strip() == OFFSET_IN_SHOT:
+            self._retry_ns = self.core.now_ns() + SHOT_RETRY_NS
         elif outcome is None or outcome.text != CHANGED_TEXT:  # else again when it is possible
             self._failed(error if outcome is None else outcome.text or outcome.state)
         self.publish()
@@ -336,7 +364,8 @@ class OffsetManager:
         if not self.enabled:
             return OFF_TEXT
         if (value := self.waiting_mm) is not None:
-            return f"A new value waits: {value} mm, used from the next arm."
+            when = "shot" if self.armed_send else "arm"
+            return f"A new value waits: {value} mm, used from the next {when}."
         if (far := self.far_shots) >= FAR_SHOTS:
             return FAR_TEXT.format(far)
         if self.learning.learned_mm is None:

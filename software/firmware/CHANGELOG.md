@@ -4,6 +4,16 @@ This file gives the versions of the controller firmware (`FW_VERSION` in `main/m
 
 Each pull request that changes the behaviour of the firmware adds a line here. A change of `FW_VERSION` or of the protocol version also changes [the compatibility table](../docs/compatibility.md).
 
+## [0.15.0] - not in `main` yet
+
+- Protocol version 11. The records and the commands are those of version 10.
+- `set impact_offset_mm` is also permitted while the strobe is armed, when no shot is in progress. The value applies from the next shot. A shot uses one copy of the settings. From the trigger of a shot to its last record, the firmware refuses the command. The arm logic and the strobe rules do not change (#625).
+- With `club_auto` 2, the curve fit has slower swings: an estimate of 3.68 m/s to 17.48 m/s (before: from 6.44 m/s) and a pass up to 159 ms after the detection (before: 139 ms). The mean curve comes from 71 recorded swings of six sessions (before: 35 of three) (#625).
+- With `club_auto` 2, the wait for the first estimate ends 140 ms after the detection (before: 100 ms) (#625).
+- With `club_auto` 2, the limit of the warning for a short `mic_wait_ms` is 160 ms plus `impact_offset_mm` / 3.68 plus `impact_margin_us` (#625).
+- With `club_auto` 2, no club flash comes after a predicted impact that passed. Before, a new estimate in the margin could cause one, and it could delay the start of the ball flashes by the microphone (#625).
+- The curve fit gives no estimate for a signal with no power (for example a constant input) (#625).
+
 ## [0.14.0] - not in `main` yet
 
 - Protocol version 10.

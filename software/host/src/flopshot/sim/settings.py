@@ -17,7 +17,8 @@ section 12.4) adds the six settings of the radar club detector (``RADAR_SPECS``)
 Protocol 9 (firmware 0.13.0, issue #286, section 14.1) adds ``club_auto`` and
 ``impact_margin_us`` (``AUTO_SPECS``). Protocol 10 (firmware 0.14.0, issue #546,
 radar-impact-prediction.md) adds the value 2 of ``club_auto``, and ``impact_offset_mm`` and
-``mic_early_us`` (``CURVE_SPECS``).
+``mic_early_us`` (``CURVE_SPECS``). Protocol 11 (firmware 0.15.0, issue #625) has the same settings:
+``impact_offset_mm`` also changes while the strobe is armed (``OFFSET_IN_SHOT``).
 """
 
 from __future__ import annotations
@@ -463,13 +464,16 @@ CLUB_WARN_NAMES = (
 #: The smallest speed band (settings.h ``RADAR_BAND_MIN_HZ``).
 MIN_BAND_HZ = 200
 #: The latest protocol version (``controller.PROTO``).
-LATEST = 10
+LATEST = 11
 #: Rule R11 with slack (contract section 7): watch_flash_div x period_us must be 101000 us or
 #: more (period_us = 1000000 / watch_hz, an integer). Exactly 10 flashes each second is refused.
 MIN_FLASH_SPACING_US = 101_000
 WATCH_IDLE_ONLY = "Refused: change the watch settings while the strobe is disarmed."
 RADAR_IDLE_ONLY = "Refused: change the radar detector settings while the strobe is disarmed."
 CLUB_IDLE_ONLY = "Refused: change the club flash settings while the strobe is disarmed."
+#: Protocol 11 (issue #625): ``impact_offset_mm`` changes in each state without a shot.
+OFFSET_NAME = "impact_offset_mm"
+OFFSET_IN_SHOT = "Refused: change impact_offset_mm while no shot is in progress."
 
 
 def specs(proto: int = LATEST) -> tuple[SettingSpec, ...]:

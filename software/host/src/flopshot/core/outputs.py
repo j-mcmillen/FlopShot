@@ -196,8 +196,9 @@ class ImpactOffsetStatus:
     (firmware 0.14.0 or later, ``club_auto`` 2, detector v1); if not, ``text`` tells why.
     ``present_mm``: the value in the controller, or None. ``learned_mm``: the learned value, or None
     with too few shots. ``shots``: the number of the good shots of this setup. ``start_mm``: the
-    value before the learning. ``waiting_mm``: a value that the app sends when the strobe is not
-    armed, before the next arm. ``text``: one line for the user."""
+    value before the learning. ``waiting_mm``: a value that the app sends between two shots
+    (protocol 10: when the strobe is not armed, before the next arm). ``text``: one line for the
+    user."""
 
     t_ns: int
     enabled: bool

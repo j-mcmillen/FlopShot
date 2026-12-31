@@ -258,9 +258,11 @@ def test_a_halt_in_the_shot(
 
 def test_the_settings_change_only_in_idle() -> None:
     rig = Rig(gate=False)
-    for name in cfg.CLUB_NAMES:
+    for name in cfg.CLUB_NAMES - {cfg.OFFSET_NAME}:
         ack = rig.ask(f"set {name} 10")
         assert not ack["ok"] and ack["text"] == cfg.CLUB_IDLE_ONLY
+    ack = Rig(gate=False, proto=10).ask("set impact_offset_mm 10")  # firmware 0.14.0
+    assert not ack["ok"] and ack["text"] == cfg.CLUB_IDLE_ONLY
     assert not Rig(gate=False, arm=None, proto=7).ask("set club_flash_count 1")["ok"]
 
 
@@ -551,6 +553,23 @@ def test_the_curve_gives_the_times() -> None:
     moved = shift_shot_record(copy.deepcopy(r), 5000)
     assert moved["club_pass_us"] == r["club_pass_us"] + 5000
     assert any(line.startswith("Club pass at radar") for line in console.shot_lines("READY", 0, r))
+
+
+def test_the_offset_distance_changes_between_two_shots_of_an_arm() -> None:
+    """Protocol 11 (issue #625). A shot uses the value that it had at its start."""
+    rig = Rig(*AUTO, "club_auto 2", "impact_offset_mm 50", gate=False)
+    rig.ctl.club_pass_after_us = PASS
+    first = shot(rig, halt=(30_000, "set impact_offset_mm 90"))
+    answer = next(r for r in rig.out.records() if r["t"] == "ack" and r["req"] == 99)
+    assert not answer["ok"] and answer["text"] == cfg.OFFSET_IN_SHOT
+    assert first["settings"]["impact_offset_mm"] == 50
+    assert first["impact_pred_us"] - first["club_pass_us"] == 3937
+    assert rig.ctl.armed
+    ack = rig.ask("set impact_offset_mm 120")  # ready or in the lock-out
+    assert ack["ok"] and ack["text"].splitlines()[1] == "The value applies from the next shot."
+    second = shot(rig)
+    assert second["settings"]["impact_offset_mm"] == 120
+    assert second["impact_pred_us"] - second["club_pass_us"] == 9449
 
 
 def test_the_offset_distance_moves_the_prediction() -> None:

@@ -106,6 +106,62 @@ def test_a_value_waits_for_the_end_of_an_arm_and_no_stop_goes(tmp_path: Path) ->
     assert status(rig).waiting_mm is None
 
 
+def test_with_protocol_11_the_value_goes_while_the_strobe_is_armed(tmp_path: Path) -> None:
+    """Issue #625: between two shots, with no ``stop`` and no arm command."""
+    rig = make_rig(tmp_path, proto=11)
+    rig.state_ready(300)
+    shots(rig, 2)
+    rig.run_jobs()
+    assert sent(rig) == []
+    shot(rig, 3)
+    assert status(rig).text == "A new value waits: 65 mm, used from the next shot."
+    rig.run_jobs()
+    assert rig.core.arm.armed and sent(rig) == ["set impact_offset_mm 65"]
+    assert (status(rig).present_mm, status(rig).waiting_mm) == (65, None)
+    words = {c.split()[0] for c in rig.link.commands}
+    assert words <= {"get", "set"} and not rig.messages("warning")
+
+
+@pytest.mark.parametrize("name", ["shot", "stop", "arm", "unknown"])
+def test_with_protocol_11_the_value_waits_for_a_shot_and_for_a_clear_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    rig = make_rig(tmp_path, proto=11)
+    rig.state_ready(300)
+    arm = rig.core.arm
+    if name == "shot":
+        monkeypatch.setattr(rig.core, "_shot_needs_its_mode", lambda: True)
+    elif name == "stop":
+        arm.stop_pending = True
+    elif name == "arm":
+        arm._arm_jobs_out = 1
+    else:
+        arm._start_unknown = True
+    shots(rig, 3)
+    rig.run_jobs()
+    assert sent(rig) == [] and status(rig).waiting_mm == 65
+    monkeypatch.undo()
+    arm.stop_pending, arm._arm_jobs_out, arm._start_unknown = False, 0, False
+    rig.at(3.0)
+    rig.run_jobs()
+    assert sent(rig) == ["set impact_offset_mm 65"]
+
+
+def test_a_shot_that_starts_before_the_set_gives_no_warning(tmp_path: Path) -> None:
+    rig = make_rig(tmp_path, proto=11)
+    rig.state_ready(300)
+    rig.link.replies["set impact_offset_mm 65"] = reply("set", False, cfg.OFFSET_IN_SHOT)
+    shots(rig, 3)
+    rig.run_jobs()
+    rig.at(3.0)
+    rig.run_jobs()
+    assert len(sent(rig)) == 1 and status(rig).present_mm == 50 and not rig.messages("warning")
+    rig.link.replies.clear()
+    rig.at(4.5)  # 2 s after the refusal
+    rig.run_jobs()
+    assert len(sent(rig)) == 2 and status(rig).present_mm == 65
+
+
 def arm_with_a_waiting_value(rig: Rig) -> None:
     """R in the moment in which the value is learned: the tick did not send it."""
     rig.core.offset._retry_ns = rig.clock.now_ns() + 1

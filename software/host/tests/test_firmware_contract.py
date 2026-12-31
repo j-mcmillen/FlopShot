@@ -627,7 +627,7 @@ CASES: list[Case] = [
      [L("mic_wait_ms", 173), NEXT_SHOT, D("CLUB_TEXT_CURVE_WAIT", refused=False)]),
     (("set club_auto 2",), "set mic_wait_ms 174", True, [L("mic_wait_ms", 174), NEXT_SHOT]),
     (("set club_auto 2", "set mic_wait_ms 174"), "set impact_offset_mm 100", True,
-     [L("impact_offset_mm", 100), T("settings.c", SET, "The value applies from the next arm"),
+     [L("impact_offset_mm", 100), NEXT_SHOT,
       D("CLUB_TEXT_CURVE_WAIT", refused=False)]),
     ((), "set mic_early_us 5000", True,
      [L("mic_early_us", 5000), T("settings.c", SET, "The value applies from the next arm")]),
@@ -710,7 +710,8 @@ CASES: list[Case] = [
     (NORMAL_ARM, "set watch_hz 5", False, [D("WATCH_SETTING_REFUSAL")]),
     (NORMAL_ARM, "set radar_detector 0", False, [D("RADAR_SETTING_REFUSAL")]),
     (NORMAL_ARM, "set club_flash_count 1", False, [D("CLUB_SETTING_REFUSAL")]),
-    (NORMAL_ARM, "set impact_offset_mm 60", False, [D("CLUB_SETTING_REFUSAL")]),
+    (NORMAL_ARM, "set impact_offset_mm 60", True, [L("impact_offset_mm", 60), NEXT_SHOT]),
+    ((*NORMAL_ARM, "trig"), "set impact_offset_mm 60", False, [D("OFFSET_SETTING_REFUSAL")]),
     (NORMAL_ARM, "set mic_early_us 5000", False, [D("CLUB_SETTING_REFUSAL")]),
     # calframes
     ((), "calframes 1", False, [R("cal_logic.c", CAL, "The sequencer is IDLE")]),

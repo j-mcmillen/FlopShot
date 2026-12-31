@@ -3,7 +3,8 @@
  * Pure code: no hardware access, no allocation, no lock. Design: software/docs/radar-impact-prediction.md, section 2.
  * The replay and the results: software/docs/radar-detector-bench.md, section 11.
  *
- * NO SHOT WITH A SWING USED IT ON HARDWARE. The step time was measured only with the 13 reference speeds of 0.14.0. All
+ * Firmware 0.14.0 used it with 13 reference speeds (from 7 m/s) for 14 swings on 30 December 2026. NO SHOT USED THE PRESENT
+ * VALUES ON HARDWARE, and the step time with 16 reference speeds is an estimate (radar-detector-bench.md, section 11.4). All
  * values are FIRST VALUES from 71 swings of one person, with one club, in one room. Only 7 of them are slow chips.
  *
  * The radar speed of the club increases, decreases to zero when the club passes the radar, and changes its sign. The

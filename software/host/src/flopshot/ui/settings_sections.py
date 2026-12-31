@@ -1218,8 +1218,9 @@ class ArmTime(QWidget):
 OFFSET_TITLE = "Club: learn the distance from the shots"
 OFFSET_HELP = (
     "The app compares the time of each shot with the time at which the club passed the radar. It "
-    "moves the distance step by step to the value of your setup, only while the strobe is not "
-    "armed. A new session calibration starts the learning again."
+    "moves the distance step by step to the value of your setup, between two shots (firmware "
+    "0.14.0: only while the strobe is not armed). A new session calibration starts "
+    "the learning again."
 )
 OFFSET_NO_SESSION_TEXT = "Learned distance: not known without a session."
 

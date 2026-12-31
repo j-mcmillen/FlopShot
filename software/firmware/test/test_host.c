@@ -497,13 +497,13 @@ static void test_settings(void)
     CHECK(settings_apply(&s, "mic_blank", "1") == NULL && s.mic_blank == 1);
     CHECK(settings_apply(&s, "mic_blank", "2") != NULL && s.mic_blank == 1);
     CHECK(settings_apply(&s, "mic_blank", "0") == NULL && s.mic_blank == 0);
-    CHECK(settings_check_when("mic_blank", false, true) == NULL);   /* not a watch setting */
+    CHECK(settings_check_when("mic_blank", false, true, false) == NULL);   /* not a watch setting */
     CHECK(settings_index("mic_blank") == settings_index("mic_blank_after_us") + 1);
     CHECK(settings_apply(&s, "mic_blank_after_us", "0") == NULL && s.mic_blank_after_us == 0);
     CHECK(settings_apply(&s, "mic_blank_after_us", "20000") == NULL && s.mic_blank_after_us == 20000);
     CHECK(settings_apply(&s, "mic_blank_after_us", "20001") != NULL && s.mic_blank_after_us == 20000);
     CHECK(settings_apply(&s, "mic_blank_after_us", "-1") != NULL && s.mic_blank_after_us == 20000);
-    CHECK(settings_check_when("mic_blank_after_us", false, true) == NULL);   /* not a watch setting */
+    CHECK(settings_check_when("mic_blank_after_us", false, true, false) == NULL);   /* not a watch setting */
     char line[200];
     CHECK(settings_line(&s, (size_t)settings_index("mic_blank_after_us"), line, sizeof(line)) &&
           strstr(line, "(0 to 20000)") != NULL);
@@ -1761,14 +1761,14 @@ static void test_watch_settings(void)
     CHECK(rate != NULL && strstr(rate, "Lower the rate first"));
     CHECK(watch_check_rate(20, 0) == NULL && watch_check_rate(0, 1) == NULL);
     /* only in IDLE with the strobe disarmed */
-    CHECK(settings_check_when("watch_hz", true, false) == NULL);
-    CHECK_STR(settings_check_when("watch_hz", false, true), "change the watch settings while the strobe is disarmed.");
-    CHECK(settings_check_when("ball_gate", false, false) != NULL);   /* READY, shot, lock-out */
-    CHECK(settings_check_when("ball_hold_s", true, true) != NULL);   /* IDLE, but 'arm' */
-    CHECK(settings_check_when("watch_flash_div", false, true) != NULL);
-    CHECK(settings_check_when("watch_flash_width_us", false, true) != NULL);
-    CHECK(settings_check_when("flash_count", false, true) == NULL);   /* the other settings: as 0.4.0 */
-    CHECK(settings_check_when("auto_limit_s", false, true) == NULL);
+    CHECK(settings_check_when("watch_hz", true, false, false) == NULL);
+    CHECK_STR(settings_check_when("watch_hz", false, true, false), "change the watch settings while the strobe is disarmed.");
+    CHECK(settings_check_when("ball_gate", false, false, false) != NULL);   /* READY, shot, lock-out */
+    CHECK(settings_check_when("ball_hold_s", true, true, false) != NULL);   /* IDLE, but 'arm' */
+    CHECK(settings_check_when("watch_flash_div", false, true, false) != NULL);
+    CHECK(settings_check_when("watch_flash_width_us", false, true, false) != NULL);
+    CHECK(settings_check_when("flash_count", false, true, false) == NULL);   /* the other settings: as 0.4.0 */
+    CHECK(settings_check_when("auto_limit_s", false, true, false) == NULL);
     /* 'ball present' wait: trigger_high_us + shutter_timeout_us + the time to the flash + width + margin */
     settings_defaults(&s);
     CHECK(watch_ball_wait_ms(&s) == (1000 + 20000 + 200 + 12 + 999) / 1000 + WATCH_BALL_MARGIN_MS);
@@ -1807,9 +1807,9 @@ static void test_cal_settings(void)
     CHECK(settings_apply(&s, "flash_count", "3") == NULL && s.cal_flash_count == 8);
     CHECK(settings_apply(&s, "cal_flash_width_us", "20") == NULL && s.flash_width_us == 12 && s.watch_flash_width_us == 12);
     /* at any time: not a watch setting */
-    CHECK(settings_check_when("cal_flash_count", false, true) == NULL &&
-          settings_check_when("cal_flash_width_us", false, true) == NULL &&
-          settings_check_when("cal_flash_period_us", false, true) == NULL);
+    CHECK(settings_check_when("cal_flash_count", false, true, false) == NULL &&
+          settings_check_when("cal_flash_width_us", false, true, false) == NULL &&
+          settings_check_when("cal_flash_period_us", false, true, false) == NULL);
 }
 
 /* 0.11.0 (issue #413, controller-link.md section 12.4): the settings of the radar detector. */
@@ -1826,14 +1826,14 @@ static void test_radar_settings(void)
     for (int k = 0; k < 6; k++) {
         CHECK(settings_index(names[k]) == first + k && settings_is_radar_detector(names[k]));
         /* only in IDLE with the strobe disarmed */
-        CHECK(settings_check_when(names[k], true, false) == NULL);
-        CHECK_STR(STR0(settings_check_when(names[k], false, false)), RADAR_SETTING_REFUSAL);
-        CHECK_STR(STR0(settings_check_when(names[k], true, true)), RADAR_SETTING_REFUSAL);
-        CHECK_STR(STR0(settings_check_when(names[k], false, true)), RADAR_SETTING_REFUSAL);
+        CHECK(settings_check_when(names[k], true, false, false) == NULL);
+        CHECK_STR(STR0(settings_check_when(names[k], false, false, false)), RADAR_SETTING_REFUSAL);
+        CHECK_STR(STR0(settings_check_when(names[k], true, true, false)), RADAR_SETTING_REFUSAL);
+        CHECK_STR(STR0(settings_check_when(names[k], false, true, false)), RADAR_SETTING_REFUSAL);
     }
-    CHECK(settings_check_when("radar_threshold", false, true) == NULL && settings_check_when("radar_blocks", false, true) == NULL);
-    CHECK(settings_check_when(NULL, false, true) == NULL && !settings_is_radar_detector("radar_enable"));
-    CHECK_STR(STR0(settings_check_when("watch_hz", false, true)), WATCH_SETTING_REFUSAL);
+    CHECK(settings_check_when("radar_threshold", false, true, false) == NULL && settings_check_when("radar_blocks", false, true, false) == NULL);
+    CHECK(settings_check_when(NULL, false, true, false) == NULL && !settings_is_radar_detector("radar_enable"));
+    CHECK_STR(STR0(settings_check_when("watch_hz", false, true, false)), WATCH_SETTING_REFUSAL);
     /* the ranges */
     const struct { const char *name, *low, *high, *under, *over; } range[] = {
         { "radar_detector", "0", "1", "-1", "2" },          { "radar_min_hz", "200", "5000", "199", "5001" },
@@ -1920,14 +1920,14 @@ static void test_records_exact(void)
     jsonw_begin_obj(&w);
     linkf_hello(&w, "0.9.0", 5000000, 7, 16, "power_on", 0);
     jsonw_end_obj(&w);
-    CHECK_STR(s_buf, "{\"t\":\"hello\",\"fw\":\"0.9.0\",\"proto\":10,\"now_us\":5000000,\"boot\":7,\"ring_s\":16,"
+    CHECK_STR(s_buf, "{\"t\":\"hello\",\"fw\":\"0.9.0\",\"proto\":11,\"now_us\":5000000,\"boot\":7,\"ring_s\":16,"
                      "\"reset\":\"power_on\",\"failed\":[]}");
     /* 0.9.0, section 12: the health. All parts failed, the longest reset word. */
     jsonw_init(&w, s_buf, sizeof(s_buf));
     jsonw_begin_obj(&w);
     linkf_hello(&w, "0.9.0", 5000000, UINT32_MAX, 16, "deep_sleep", UINT32_MAX);
     jsonw_end_obj(&w);
-    CHECK_STR(s_buf, "{\"t\":\"hello\",\"fw\":\"0.9.0\",\"proto\":10,\"now_us\":5000000,\"boot\":4294967295,"
+    CHECK_STR(s_buf, "{\"t\":\"hello\",\"fw\":\"0.9.0\",\"proto\":11,\"now_us\":5000000,\"boot\":4294967295,"
                      "\"ring_s\":16,\"reset\":\"deep_sleep\",\"failed\":[\"adc\",\"strobe\",\"link\",\"camera\","
                      "\"mic\",\"radar\",\"sequencer\",\"dump\"]}");
     /* The set that app_main() makes: only the parts that did not start, always in the same sequence. */
@@ -1937,7 +1937,7 @@ static void test_records_exact(void)
                 link_part_bit(LINK_PART_RADAR, true) | link_part_bit(LINK_PART_DUMP, false)
                     | link_part_bit(LINK_PART_MIC, true));
     jsonw_end_obj(&w);
-    CHECK_STR(s_buf, "{\"t\":\"hello\",\"fw\":\"0.9.0\",\"proto\":10,\"now_us\":1,\"boot\":2,\"ring_s\":16,"
+    CHECK_STR(s_buf, "{\"t\":\"hello\",\"fw\":\"0.9.0\",\"proto\":11,\"now_us\":1,\"boot\":2,\"ring_s\":16,"
                      "\"reset\":\"brownout\",\"failed\":[\"mic\",\"radar\"]}");
     CHECK(link_part_name(LINK_PART_COUNT) == NULL);
     /* A version that is too long is cut at LINK_FW_MAX (32) characters. */
@@ -1946,7 +1946,7 @@ static void test_records_exact(void)
     jsonw_begin_obj(&w);
     linkf_hello(&w, "0.9.0-a-version-that-is-longer-than-32-characters", 1, 2, 16, "power_on", 0);
     jsonw_end_obj(&w);
-    CHECK_STR(s_buf, "{\"t\":\"hello\",\"fw\":\"0.9.0-a-version-that-is-longer-t\",\"proto\":10,\"now_us\":1,"
+    CHECK_STR(s_buf, "{\"t\":\"hello\",\"fw\":\"0.9.0-a-version-that-is-longer-t\",\"proto\":11,\"now_us\":1,"
                      "\"boot\":2,\"ring_s\":16,\"reset\":\"power_on\",\"failed\":[]}");
     /* 0.8.0: the records of 'calframes' (section 11.4) */
     jsonw_init(&w, s_buf, sizeof(s_buf));
@@ -4045,12 +4045,22 @@ static void test_club_settings(void)
     CHECK(settings_check(&s) == NULL);
     for (int k = 0; k < 8; k++) {
         CHECK(settings_index(names[k]) == settings_index("radar_track_hz") + 1 + k && settings_is_club(names[k]));
-        CHECK(settings_check_when(names[k], true, false) == NULL);
-        CHECK_STR(STR0(settings_check_when(names[k], false, false)), CLUB_SETTING_REFUSAL);
-        CHECK_STR(STR0(settings_check_when(names[k], true, true)), CLUB_SETTING_REFUSAL);
+        CHECK(settings_check_when(names[k], true, false, false) == NULL);
+        if (strcmp(names[k], "impact_offset_mm") == 0) continue;
+        CHECK_STR(STR0(settings_check_when(names[k], false, false, false)), CLUB_SETTING_REFUSAL);
+        CHECK_STR(STR0(settings_check_when(names[k], true, true, false)), CLUB_SETTING_REFUSAL);
+        CHECK_STR(STR0(settings_check_when(names[k], false, true, true)), CLUB_SETTING_REFUSAL);
     }
+    /* 0.15.0 (issue #625): impact_offset_mm changes in each state without a shot, also while the strobe is armed. */
+    for (int k = 0; k < 4; k++) {
+        CHECK(settings_check_when("impact_offset_mm", k & 1, k & 2, false) == NULL);
+        CHECK_STR(STR0(settings_check_when("impact_offset_mm", k & 1, k & 2, true)), OFFSET_SETTING_REFUSAL);
+    }
+    CHECK(settings_check_when("flash_count", false, true, true) == NULL);      /* the others: as before */
+    CHECK_STR(STR0(settings_check_when("watch_hz", false, true, true)), WATCH_SETTING_REFUSAL);
+    CHECK_STR(STR0(settings_check_when("radar_min_hz", false, true, true)), RADAR_SETTING_REFUSAL);
     CHECK(!settings_is_club(NULL) && !settings_is_club("flash_count") && !settings_is_club("cal_flash_count"));
-    CHECK(settings_check_when("flash_count", false, true) == NULL);
+    CHECK(settings_check_when("flash_count", false, true, false) == NULL);
     const struct { const char *name, *low, *high, *over; } range[] = {
         { "club_flash_count", "0", "16", "17" }, { "club_flash_period_us", "432", "100000", "100001" },
         { "club_delay_us", "0", "200000", "200001" }, { "ball_predict_us", "0", "500000", "500001" },
