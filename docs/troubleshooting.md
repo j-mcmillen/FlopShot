@@ -218,6 +218,9 @@ The repository gives no procedure for the adjustment of RV1. It does not tell if
 
 | Symptom | Cause | Action |
 | --- | --- | --- |
+| `The app has no ball size for camera <A or B>` (page `Tee zones`) | You changed the zone of this camera, and the page did not measure a ball. The app then accepts a ball of each usual size. | Get a picture with a ball on the tee, wait 1 second, then push "Save tee zones": [capture app README, "Settings and tee zones"](../software/host/README.md#settings-and-tee-zones). |
+| `Not saved. The app did not get an answer in the time limit.` (page `Tee zones`) | The app did not confirm the tee zones in 5 seconds | Push "Save tee zones" again. Your changes stay on the page. "Discard" shows the zones that the app reported last. |
+| `The light ended. R now arms for a shot.` or `The pictures ended. R now arms for a shot.` | You started to leave the page, or another window of the app opened. The light or the pictures ended, and R arms for a hit again. | For more pictures, push the button for the light or for the lamp again. To hit, push R. |
 | `TEE NOT WATCHED` | The tee watcher is off, or it has no tee zone | Set a tee zone for each camera on the page `Tee zones`: [capture app design, section 7.3](../software/docs/capture-app-design.md#73-tee-watcher-watch-frames-and-the-ball-gate). |
 | `The controller firmware is older than 0.5.0` | The tee watcher needs protocol version 3 | Load a newer firmware: [firmware README, "Load the firmware from the capture app"](../software/firmware/README.md#load-the-firmware-from-the-capture-app). |
 | `The tee watcher needs the cameras with a zone in one mode (all trigger or all stream).` | The two cameras have different modes | Use one mode for the two cameras: [capture app README, "Options"](../software/host/README.md#options). |

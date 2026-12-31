@@ -305,13 +305,15 @@ The menu "Tools" also has the unit profile:
 **The tee zones.** On the page `Setup`, push "Set the zones..." of the step "Tee zones", or use the menu "Tools", "Tee zones...". To show the page changes nothing: the strobe stays as it is.
 
 1. Put a ball on the tee. The app then also keeps the size of the ball image.
-2. Get a picture. The cameras see only a flash. Push "Stop the strobe, prepare the light", then push R: the strobe flashes approximately 10 times each second, and no trigger starts a shot. Keep the eyes of persons and animals 100 mm or more away from the emitters: you cannot see the flashes. If you have a continuous 850 nm lamp, push "Stop the strobe, use a lamp" in place of it (this button shows only in trigger mode).
+2. Get a picture. The cameras see only a flash. Push "Stop the strobe, prepare the light", then push R: the strobe flashes approximately 10 times each second, and no trigger starts a shot. Keep the eyes of persons and animals 100 mm or more away from the emitters: you cannot see the flashes. If you have a continuous 850 nm lamp, push "Stop the strobe, use a lamp" in place of it (this button shows only in trigger mode). It also operates while the controller is not connected, but the app then cannot stop the strobe: the page tells it.
 3. In each picture, click the centre of the tee and drag to set the radius, or type the numbers below the picture. A dashed circle is not saved.
-4. Read the line at the bottom: it tells what Save does to the tee watcher and to the strobe. Then push "Save tee zones". The circle is solid when the app saved the zone. If the zone is not saved, the reason shows there, and your changes stay.
+4. Read the line at the bottom: it tells what Save does to the tee watcher and to the strobe. If the strobe is armed for a hit and the ball is in the new zone, the ball gate can open after Save: a hit starts a shot. Then push "Save tee zones". The circle is solid when the app saved the zone. If the zone is not saved, the reason shows there, and your changes stay.
 5. Leave the page. The light ends. Push R to hit.
 
 - **Zones of the last session.** The page tells "Kept from the last session: check the circle in the pictures." Get a picture. If the two circles are at the tee, push "The zones are correct". Else, set them again and save.
-- If you leave the page with zones that are not saved, it asks "Save", "Discard" or "Stay". The light ends at once, also if you select "Stay". R, Ready and Stop never wait for this question.
+- If you leave the page with zones that are not saved, it asks "Save", "Discard" or "Stay". The light ends at once, also if you select "Stay": the page tells "The light ended. R now arms for a shot." R, Ready and Stop never wait for this question.
+- **The size of the ball.** Save measures the ball on the tee. If no ball is on the tee and you did not change the zone of a camera, the app keeps the size that it has. If you changed the zone, the page tells that the app has no ball size: put a ball on the tee and save again.
+- If the page tells "Not saved", push "Save tee zones" again. "Discard" shows the zones that the app reported last.
 - The page also has a centre cross and a focus value. Turn the lens until the focus value is at its maximum. The "best" value is the best median of 5 frames. Lock the lens.
 
 ### Capture mode and the reference data
