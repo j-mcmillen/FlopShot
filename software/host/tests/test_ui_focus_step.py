@@ -5,6 +5,7 @@ SAFETY: the button of this page arms the strobe while a person goes to the unit.
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
@@ -14,7 +15,7 @@ import numpy as np
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QLabel, QMessageBox, QWidget
+from PySide6.QtWidgets import QApplication, QLabel, QMenu, QMessageBox, QToolTip, QWidget
 from test_calibration_arms import SETS
 from test_calibration_calframes_e2e import SHUTTERS
 from test_ui_camera_step import (  # noqa: F401
@@ -33,6 +34,7 @@ from ui_rig import UiRig, process_events
 
 from flopshot.calibration.board import DEFAULT_BOARD, write_board
 from flopshot.calibration.lens_focus import FocusReading
+from flopshot.core import board_capture as core_board
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core import watch_light as core_light
@@ -43,6 +45,8 @@ from flopshot.ui import focus_step as fs
 from flopshot.ui import hit_state as hs
 from flopshot.ui import status
 from flopshot.ui.board_settings import BoardValues, save_board_values
+from flopshot.ui.calibration_window import CalibrationWindow
+from flopshot.ui.fake import tee_event
 from flopshot.ui.fit import ElidedButton
 from flopshot.ui.hit_state import HitKind
 from flopshot.ui.main_window import Page
@@ -243,13 +247,101 @@ def test_the_end_of_the_light_and_a_lost_camera_end_the_step_one_time(
     assert fs.R_TEXT in page.state_label.text() and word(page) == "off"
 
 
-def test_the_end_without_an_answer_has_a_time_limit(rig: UiRig) -> None:
+def late(rig: UiRig) -> fs.FocusStepPage:
+    """The core did not confirm the end in the time limit."""
     page = lit(rig)
     page.end_button.click()
     assert rig.sent() == ["UserActivity", "SetFocusStep"] and not page.start_button.isEnabled()
     rig.window.focus_step._timer.timeout.emit()
-    assert page.start_button.isEnabled() and len(rig.sent()) == 2
-    assert page.state_label.text() == f"{fs.ENDED_TEXT} {fs.STILL_ARMED_TEXT}"  # as the core tells
+    rig.clear_sent()
+    return page
+
+
+def test_an_end_without_an_answer_is_not_an_end(rig: UiRig) -> None:
+    """SAFETY: else a new start is possible while the step of before still arms the strobe."""
+    page = late(rig)
+    for arm in (armed(rig.proxy.now_ns(), step=fs.STEP), idle(rig.proxy.now_ns())):
+        rig.emit(arm)
+        assert word(page) == "possibly on" and page.state_label.text() == fs.LOOSE_TEXT
+        assert not page.start_button.isVisible() and not page.start_button.isEnabled()
+        assert page.end_button.isVisible() and not page.done_button.isVisible()
+    page._start()
+    assert rig.sent() == []
+    page.end_button.click()  # the end again
+    assert rig.fake_app.commands == [cmd.UserActivity(), END]
+    assert word(page) == "wait" and not page.start_button.isEnabled()
+    rig.window.focus_step._timer.timeout.emit()
+    assert word(page) == "possibly on" and page.end_button.isVisible()
+    rig.emit(out.FocusEvent(1, False), light("off"))
+    assert word(page) == "off" and page.start_button.isEnabled()
+    assert not page.end_button.isVisible() and ends(rig) == 1
+
+
+def test_an_end_that_did_not_go_is_not_an_end(rig: UiRig, monkeypatch: pytest.MonkeyPatch) -> None:
+    page = lit(rig)
+
+    def fails(_command: Any) -> bool:
+        raise ValueError("test")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(rig.proxy, "command", fails)
+        rig.window.focus_step.release()
+    rig.window.focus_step._timer.timeout.emit()
+    assert word(page) == "possibly on" and page.end_button.isVisible()
+
+
+WAYS_OUT: dict[str, Callable[[UiRig], object]] = {
+    name: LEAVES[name]
+    for name in ("tab Play", "minimised", "unit profile", "a question", "end of the session")
+} | {"close of the app": lambda r: r.window.close()}
+
+
+@pytest.mark.parametrize("way", WAYS_OUT)
+@pytest.mark.parametrize("shows", ["no answer", "focus event", "arm state"])
+def test_each_way_out_ends_a_step_that_the_page_does_not_hold(
+    rig: UiRig, way: str, shows: str
+) -> None:
+    now = 10**9
+    if shows == "no answer":
+        page = late(rig)
+    else:
+        page = shown(rig)
+        now = rig.proxy.now_ns()
+        rig.emit(out.FocusEvent(1, True) if shows == "focus event" else armed(now, step=fs.STEP))
+        rig.clear_sent()
+    assert not rig.window.focus_step.held and rig.window.focus_step.loose
+    assert page.end_button.isVisible() and not page.start_button.isEnabled()
+    assert word(page) == "possibly on"
+    app = rig.fake_app
+    WAYS_OUT[way](rig)
+    process_events()
+    rig.window.end_page_light()
+    assert app.commands.count(END) == 1
+    assert not any(isinstance(c, cmd.ArmForCalibration) for c in app.commands)
+    if rig.proxy.running:
+        rig.emit(idle(now) if shows == "arm state" else out.FocusEvent(1, False))
+        assert rig.window.focus_step.state == "idle" and not rig.window.focus_step.loose
+        rig.window.end_page_light()
+        assert app.commands.count(END) == 1
+    close_windows(rig)
+    rig.proxy.wait_worker(5.0)
+    rig.window.close_after_end = False
+
+
+def test_the_arm_of_the_pictures_of_the_board_is_not_a_step_of_the_page(rig: UiRig) -> None:
+    """The pictures use the arm of the step (``ArmState.step``): the page does not end them."""
+    page = lit(rig)
+    now = rig.proxy.now_ns()
+    rig.emit(
+        out.FocusEvent(1, False, {}, "The focus step ended."),
+        out.BoardCaptureEvent(1, "start", "Take the board."),
+        armed(now, step=fs.STEP),
+    )
+    assert not rig.window.focus_step.loose and not page.end_button.isVisible()
+    rig.window.show_page(Page.PLAY)
+    rig.emit(out.BoardCaptureEvent(1, "off", "ended"))
+    rig.window.end_page_light()
+    assert rig.sent() == []
 
 
 def test_events_of_the_step_before_do_not_end_a_new_one(rig: UiRig) -> None:
@@ -260,6 +352,119 @@ def test_events_of_the_step_before_do_not_end_a_new_one(rig: UiRig) -> None:
     page.start_button.click()
     rig.emit(light("off", "The light of before ended."))  # it was on its way
     assert rig.fake_app.commands == START and rig.window.focus_step.held
+
+
+def test_a_late_end_of_the_step_before_does_not_end_a_new_one(rig: UiRig) -> None:
+    """The scenario of the review of #631, with the events in the sequence of the core."""
+    page = shown(rig)
+    page.start_button.click()
+    rig.clear_sent()
+    rig.emit(light("on"))  # of before: it is not the light of this step
+    assert word(page) == "wait" and fs.WAIT_NOTE in page.state_label.text()
+    rig.emit(out.FocusEvent(1, False, {}, "The focus step ended."), light("off", "ended"))
+    assert rig.window.focus_step.held and page.end_button.isVisible() and word(page) == "wait"
+    now = rig.proxy.now_ns()
+    rig.emit(
+        out.FocusEvent(1, True),
+        light("waiting"),
+        armed(now, 280, step=fs.STEP),
+        light("on"),
+        out.FocusEvent(now, True, {"a": reading(5.0)}),
+    )
+    assert word(page) == "on" and page.panels["a"].value.text() == "5.0" and rig.sent() == []
+    rig.window.show_page(Page.PLAY)
+    assert rig.fake_app.commands == [END]
+
+
+def test_a_start_that_the_core_refused_waits_for_no_end(rig: UiRig) -> None:
+    """The step never was in the core: ``SetFocusStep(False)`` has no answer then."""
+    page = shown(rig)
+    page.start_button.click()
+    rig.clear_sent()
+    rig.emit(light("off", AGAIN, refused=fs.STEP))
+    assert rig.fake_app.commands == [END] and rig.window.focus_step.state == "idle"
+    assert word(page) == "refused" and page.start_button.isEnabled()
+
+
+def bring_to_the_front(rig: UiRig, window: QWidget) -> None:
+    window.raise_()
+    window.activateWindow()
+    process_events()
+    assert window.isActiveWindow()
+
+
+@pytest.mark.parametrize("key", [StepKey.FOCUS, StepKey.PICTURES, StepKey.TEE_ZONES])
+@pytest.mark.parametrize("use", ["light", "lamp"])
+def test_an_open_window_that_comes_to_the_front_ends_the_light(
+    rig: UiRig, key: StepKey, use: str
+) -> None:
+    """docs/safety.md: "when another window of the app opens or comes to the front"."""
+    shown(rig)
+    rig.window.profile_action.trigger()
+    (other,) = windows(rig)
+    rig.window.show_step(key)
+    bring_to_the_front(rig, rig.window)
+    if key is StepKey.FOCUS:
+        page = started(rig)
+        held, end = rig.window.focus_step, END
+    else:
+        page = rig.window.step_pages[key]
+        held, end = rig.window.setup_light, cmd.SetPreview(False)
+        held.ask() if use == "light" else held.look()
+    rig.clear_sent()
+    menu = QMenu(page)
+    menu.addAction("x")
+    menu.popup(page.mapToGlobal(page.rect().center()))
+    QToolTip.showText(page.mapToGlobal(page.rect().center()), "tip", page)
+    process_events()
+    menu.close()
+    QToolTip.hideText()
+    bring_to_the_front(rig, rig.window)
+    assert held.held and rig.sent() == []  # a menu, a tool tip and this window itself
+    bring_to_the_front(rig, other)
+    assert not held.held and rig.fake_app.commands == [end]
+    close_windows(rig)
+
+
+def test_the_app_ends_the_step_before_a_question_and_before_the_browser(
+    rig: UiRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The system can draw a question, and an open browser gives no new window: the event filter
+    then sees nothing."""
+    seen: list[int] = []
+
+    def question(*_args: Any) -> Any:
+        seen.append(ends(rig))
+        return QMessageBox.StandardButton.No
+
+    monkeypatch.setattr(QMessageBox, "question", question)
+    monkeypatch.setattr(
+        "flopshot.ui.browser_window.open_browser", lambda *_a: seen.append(ends(rig))
+    )
+    started(rig)
+    assert not type(rig.window).confirm(rig.window, "?")
+    rig.emit(out.FocusEvent(1, False), light("off"))
+    started(rig)
+    rig.window.open_browser()
+    assert seen == [1, 1]
+
+
+def test_the_keyboard_never_pushes_the_start_button(rig: UiRig) -> None:
+    page = shown(rig)
+    assert page.start_button.isEnabled()
+    assert page.start_button.focusPolicy() is Qt.FocusPolicy.NoFocus
+    assert page.start_button.shortcut().isEmpty() and "&" not in page.start_button.text()
+    rig.clear_sent()
+    page.start_button.setFocus()  # it does not take it
+    QTest.mouseClick(page.card, Qt.MouseButton.LeftButton)
+    for _ in range(40):
+        focus = QApplication.focusWidget() or rig.window
+        assert focus is not page.start_button
+        if focus in (rig.window, rig.window.centralWidget()) or page.isAncestorOf(focus):
+            for key in (K.Key_Space, K.Key_Return, K.Key_Enter):
+                QTest.keyClick(focus, key)
+        QTest.keyClick(focus, K.Key_Tab)
+    assert not {"SetFocusStep", "ArmForCalibration"} & set(rig.sent())
 
 
 # ---------------------------------------------------------------- refusals
@@ -370,8 +575,33 @@ def test_the_values_the_best_and_the_reset(rig: UiRig) -> None:
     rig.emit(out.FocusEvent(1, False), light("off"))
     page.start_button.click()
     now = rig.proxy.now_ns()
-    rig.emit(light("on"), out.FocusEvent(now, True, {"a": reading(100.0)}))
+    rig.emit(out.FocusEvent(1, True), light("on"))
+    rig.emit(out.FocusEvent(now, True, {"a": reading(100.0)}))
     assert "best 216" in panel.best.text()
+
+
+def test_the_light_of_a_second_start_in_an_arm_of_the_tee_watcher(rig: UiRig) -> None:
+    """The core sends ``possibly_on`` with the state "on", because the arm of before goes on. The
+    light is confirmed: the values show."""
+    page = lit(rig)
+    now = rig.proxy.now_ns()
+    rig.emit(armed(now, 280), light("on", core_light.ON_TEXT, possibly_on=True))
+    assert word(page) == "on" and fs.ON_TEXT in page.state_label.text()
+    assert page.panels["a"].value.text() == "431" and page.panels["a"].picture.isVisible()
+    rig.emit(light("waiting", core_light.GATE_TEXT, possibly_on=True))
+    assert word(page) == "possibly on" and page.panels["a"].value.text() == "-"
+
+
+def test_the_session_end_forgets_the_step(rig: UiRig) -> None:
+    lit(rig)
+    step = rig.window.focus_step
+    step.done = True
+    rig.window.end_session()
+    rig.proxy.wait_worker(5.0)
+    rig.drain()
+    assert rig.proxy.state == "none"  # without an answer of the core to the end of the step
+    assert (step.state, step.loose, step.light, step.done) == ("idle", False, None, False)
+    assert not step.best and not step.run.values and not step._timer.isActive()
 
 
 def test_the_focus_is_set_marks_the_row(rig: UiRig) -> None:
@@ -456,7 +686,7 @@ def test_keep_the_light(rig: UiRig) -> None:
     assert rig.sent() == ["UserActivity", "Ready"] and rig.window.focus_step.held
 
 
-BASE = fs.FocusInputs("running", True, board_ok=True, board_text="board")
+BASE = fs.FocusInputs("running", True, board_ok=True, board_text="board", can_arm=True)
 
 
 @pytest.mark.parametrize("state", ["idle", "starting", "active", "ending"])
@@ -482,6 +712,83 @@ def test_an_arm_that_goes_on_after_the_step(rig: UiRig) -> None:
     """The arm of the tee watcher from before the step goes on: a trigger can start a shot."""
     view = fs.focus_view(replace(BASE, armed=True, ended=core_light.ARM_GOES_ON))
     assert view.word == "armed" and fs.STILL_ARMED_TEXT in view.text
+
+
+def test_the_text_about_r_is_true() -> None:
+    """R is refused, for example by a fault window that is open: the page tells the reason."""
+    reason = "A fault occurred. Close the fault window first."
+    no_r = replace(BASE, can_arm=False, no_arm=reason, ended="The focus step ended.")
+    text = fs.focus_view(no_r).text
+    assert text == f"The focus step ended. {fs.NO_R_TEXT} {reason}"
+    text = fs.focus_view(replace(no_r, armed=True)).text
+    assert "R now arms" not in text and reason in text and "Push Stop (Esc)" in text
+
+
+def test_the_page_gets_the_reason_why_r_does_not_arm(rig: UiRig) -> None:
+    page = lit(rig)
+    reason = "A fault occurred. Close the fault window first."
+    rig.emit(light("off", "ended"), out.FocusEvent(1, False), idle(rig.proxy.now_ns(), reason))
+    assert page.state_label.text() == f"ended {fs.NO_R_TEXT} {reason}"
+    rig.emit(idle(rig.proxy.now_ns()))
+    assert page.state_label.text() == f"ended {fs.R_TEXT}"
+
+
+def test_the_pictures_of_the_board_use_the_arm_of_the_step(rig: UiRig) -> None:
+    page = lit(rig)
+    rig.emit(
+        out.FocusEvent(1, False, {}, "The focus step ended."),
+        out.BoardCaptureEvent(1, "start", "Take the board."),
+        armed(rig.proxy.now_ns(), step=fs.STEP),
+    )
+    text = page.state_label.text()
+    assert word(page) == "armed" and not page.start_button.isEnabled()
+    assert text == f"{fs.BOARD_ARMED_TEXT} {fs.GATE_CLOSED_TEXT} {fs.BOARD_END_TEXT}"
+    assert page.panels["a"].reason.text() == fs.BOARD_REASON
+    rig.emit(armed(rig.proxy.now_ns()))  # the gate is not known to be closed
+    assert fs.GATE_CLOSED_TEXT not in page.state_label.text()
+    rig.emit(idle(rig.proxy.now_ns()))
+    assert page.state_label.text() == fs.BOARD_BUSY_TEXT and word(page) == "off"
+
+
+def test_the_text_before_the_click_in_an_arm_of_the_tee_watcher(rig: UiRig) -> None:
+    page = shown(rig)
+    now = rig.proxy.now_ns()
+    lit_config = TeeWatchConfig(lit=True)
+    rig.emit(tee_event(config=lit_config), armed(now))
+    assert fs.TEE_BEFORE_TEXT in page.state_label.text()
+    assert fs.BEFORE_TEXT not in page.state_label.text() and word(page) == "armed"
+    # The gate is open for a ball: no watch frames now, and the core does not stop this arm.
+    rig.emit(tee_event("placed", gate="open", watch=False, lit=False, config=lit_config))
+    assert fs.TEE_BEFORE_TEXT in page.state_label.text()
+    # The core stops each of these arms.
+    dark = TeeWatchConfig(lit=False)
+    for tee, arm in (
+        (tee_event(lit=False, config=dark), armed(now)),
+        (tee_event(None, enabled=False, gate=None, watch=False, lit=False), armed(now)),
+        (tee_event(config=lit_config), armed(now, state="bench")),
+    ):
+        rig.emit(tee, arm)
+        text = page.state_label.text()
+        assert fs.BEFORE_TEXT in text and fs.TEE_BEFORE_TEXT not in text
+    rig.emit(idle(now))
+    assert page.state_label.text() == fs.BEFORE_TEXT
+
+
+def test_an_arm_state_that_is_not_confirmed_before_the_click(rig: UiRig) -> None:
+    page = shown(rig)
+    for arm in (
+        armed(rig.proxy.now_ns(), unconfirmed=True),
+        replace(idle(rig.proxy.now_ns()), state="stopped", unconfirmed=True),
+    ):
+        rig.emit(arm)
+        assert word(page) == "not known"
+    rig.emit(idle(rig.proxy.now_ns()))
+    assert word(page) == "off"
+
+
+def test_a_firmware_update_blocks_the_start(rig: UiRig) -> None:
+    view = fs.focus_view(replace(BASE, firmware_busy=True))
+    assert not view.start_enabled and (False, fs.FIRMWARE_TEXT) in view.conditions
 
 
 # ---------------------------------------------------------------- the hit state
@@ -553,6 +860,11 @@ def assert_the_focus_page_is_complete(rig: UiRig) -> None:
     all_sizes(rig.window.focus_page, "no session")
     page = shown(rig)
     all_sizes(page, "before")
+    rig.emit(tee_event(), armed(rig.proxy.now_ns()))
+    all_sizes(page, "before, in an arm of the tee watcher")
+    rig.emit(idle(rig.proxy.now_ns()), out.FocusEvent(1, True))
+    all_sizes(page, "the end is not confirmed")
+    rig.emit(out.FocusEvent(1, False))
     lit(rig, 40, a=reading(8431.0, "centre", "worse"), b=reading(206.0))
     all_sizes(page, "on")
     dark = core_light.CAMERA_DARK.format(cameras="A, B")
@@ -562,6 +874,10 @@ def assert_the_focus_page_is_complete(rig: UiRig) -> None:
     all_sizes(page, "dark")
     rig.emit(light("off", NO_WAY, refused=fs.STEP), out.FocusEvent(1, False))
     all_sizes(page, "refused")
+    rig.emit(out.BoardCaptureEvent(1, "move", "x"), armed(rig.proxy.now_ns(), step=fs.STEP))
+    rig.window.focus_step.forget_end()
+    all_sizes(page, "pictures of the board")
+    rig.emit(out.BoardCaptureEvent(1, "off", "x"), idle(rig.proxy.now_ns()))
     save_board_values(rig.store, BoardValues())
     rig.emit(out.LinkStatus(1, False, False, "lost"), out.CameraStatus(1, "a", False, None, "x"))
     all_sizes(page, "missing")
@@ -774,12 +1090,85 @@ def test_the_real_arm_of_the_tee_watcher_goes_on(real: EndToEnd) -> None:
     lines = [x for x in rig.arm_lines() if x.startswith("ready 3")]
     page = start_real(rig)
     assert [x for x in rig.arm_lines() if x.startswith("ready 3")] == lines  # no second arm
+    for _ in range(2):  # the second start of the step in the same arm shows the values too
+        rig.wait(
+            lambda: all(p.picture.isVisible() for p in page.panels.values()), what="the values"
+        )
+        page.end_button.click()
+        rig.wait(lambda: rig.window.focus_step.state == "idle", what="the end")
+        rig.settle(0.3)
+        assert rig.ctl.armed and word(page) == "armed"
+        assert "Push Stop (Esc)" in page.state_label.text()
+        assert status.can_be_armed(rig.arm)
+        rig.window.show_step(StepKey.PICTURES)
+        rig.window.show_step(StepKey.FOCUS)
+        assert fs.TEE_BEFORE_TEXT in page.state_label.text()
+        page.start_button.click()
+        rig.wait(lambda: word(page) == "on", what=f"the light ({page.state_label.text()})")
+    rig.window.show_page(Page.PLAY)
+    rig.settle(0.5)
+    assert rig.ctl.armed and [x for x in rig.arm_lines() if x.startswith("ready 3")] == lines
+
+
+def test_the_real_core_answers_the_end_late(
+    real: EndToEnd, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The scenario of the review of #631: the core does the end after the time limit."""
+    rig = real
+    monkeypatch.setattr(fs, "END_ANSWER_MS", 100)
+    page = start_real(rig)
+    step = rig.window.focus_step
+    step._timer.setInterval(100)
+    old, go = core_board.BoardCaptureManager.set_focus, threading.Event()
+
+    def slow(manager: Any, command: cmd.SetFocusStep) -> None:
+        if not command.active:
+            go.wait(10.0)
+        old(manager, command)
+
+    monkeypatch.setattr(core_board.BoardCaptureManager, "set_focus", slow)
     page.end_button.click()
-    rig.wait(lambda: rig.window.focus_step.state == "idle", what="the end")
-    rig.settle(0.3)
-    assert rig.ctl.armed and word(page) == "armed"
-    assert "Push Stop (Esc)" in page.state_label.text()
-    assert status.can_be_armed(rig.arm)
+    rig.wait(lambda: step.state == "late", what="the time limit")
+    assert rig.ctl.armed and word(page) == "possibly on" and not page.start_button.isEnabled()
+    page._start()
+    assert step.state == "late"
+    go.set()
+    rig.wait(lambda: page.start_button.isEnabled() and not rig.ctl.armed, what="the end")
+    page.start_button.click()
+    rig.wait(lambda: word(page) in ("on", "refused"), what="the light")
+    assert word(page) == "on" and step.held and rig.arm.step == fs.STEP
+    rig.window.show_page(Page.PLAY)
+    r_arms(rig)
+
+
+def test_the_real_calibration_window_comes_to_the_front(real: EndToEnd) -> None:
+    rig = real
+    rig.window.open_calibration("Camera calibration")
+    window = rig.window.findChildren(CalibrationWindow)[0]
+    rig.window.activateWindow()  # as the click of the user does
+    process_events()
+    page = start_real(rig)
+    window.raise_()
+    window.activateWindow()
+    rig.wait(lambda: not rig.window.focus_step.held, what="the end of the step")
+    rig.wait(lambda: not rig.ctl.armed, what="the strobe is off")
+    rig.wait(lambda: fs.R_TEXT in page.state_label.text(), what="the text")
+    window.close()
+
+
+def test_the_real_pictures_of_the_board_use_the_arm(real: EndToEnd) -> None:
+    """The core permits this sequence. (A window that comes to the front ends the step: here the
+    command goes without the window.)"""
+    rig = real
+    page = start_real(rig)
+    rig.proxy.command(cmd.StartBoardCapture(board=DEFAULT_BOARD))
+    rig.wait(lambda: rig.window.focus_step.phase in fs.BUSY_PHASES, what="the pictures")
+    rig.wait(lambda: fs.BOARD_ARMED_TEXT in page.state_label.text(), what="the text")
+    assert rig.arm.step == fs.STEP and not rig.window.focus_step.loose
+    assert fs.R_TEXT not in page.state_label.text() and "R now" not in page.state_label.text()
+    assert fs.GATE_CLOSED_TEXT in page.state_label.text() and not rig.ctl.gate_open
+    rig.proxy.command(cmd.EndBoardCapture(False))
+    rig.wait(lambda: not rig.ctl.armed, what="the strobe is off")
 
 
 def test_the_real_refusal_of_an_old_firmware(tmp_path: Path) -> None:

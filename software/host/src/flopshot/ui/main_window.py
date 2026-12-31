@@ -81,7 +81,7 @@ from flopshot.ui.connection_step import ConnectionInputs, ConnectionStepPage
 from flopshot.ui.fault_window import FaultWindow
 from flopshot.ui.firmware_panel import FirmwareUpdateControl
 from flopshot.ui.fit import ElidedButton
-from flopshot.ui.focus_step import FocusStep, FocusStepPage
+from flopshot.ui.focus_step import FocusStep, FocusStepPage, goes_on
 from flopshot.ui.history import NO_OUTCOME_REASON, PRESS_SLACK_S, BlockedRow, RecordSummary
 from flopshot.ui.hit_state import (
     AFTER_FAULT_TEXT,
@@ -855,12 +855,17 @@ class MainWindow(QMainWindow):
             "armed": can_be_armed(arm),
             "unconfirmed": arm is not None and (is_unconfirmed(arm) or arm.state == "stopped"),
             "seconds": None if arm is None else seconds_left(arm.arm_end_ns, self.proxy.now_ns()),
+            "can_arm": arm is not None and arm.can_arm,
+            "no_arm": "" if arm is None else arm.reason,
+            "tee_arm": goes_on(arm, bar.tee),
+            "gate_closed": arm is not None and arm.step is not None,
         }
         self.focus_page.show_state(self.focus_page.inputs(state), connected)
 
     def end_page_light(self) -> None:
         """The user does not look at the step page any more: its light, its cameras and its focus
-        step end. Each of them sends its end one time, and nothing without a start."""
+        step end. Each of them sends its end one time, and nothing without a start. The focus step
+        sends its end again if the core did not confirm the first one."""
         self.setup_light.release()
         self.focus_step.release()
 
@@ -935,8 +940,11 @@ class MainWindow(QMainWindow):
 
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802 (Qt name)
         kind = event.type()
-        if kind == QEvent.Type.Show and self._is_other_window(obj):
-            self.end_page_light()  # the user looks at that window now, not at the pictures
+        if kind in (QEvent.Type.Show, QEvent.Type.WindowActivate) and self._is_other_window(obj):
+            # The user looks at that window now, not at the pictures: it opens, or it was open and
+            # comes to the front. A window that does not show is not in front.
+            if kind == QEvent.Type.Show or (isinstance(obj, QWidget) and obj.isVisible()):
+                self.end_page_light()
             return False
         if kind == QEvent.Type.MouseButtonRelease and isinstance(obj, QWidget):
             if self.control_of(obj) is not None:

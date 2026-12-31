@@ -16,6 +16,10 @@ SAFETY. This page can arm the strobe while a person goes to the unit. The rules:
   of the app; also after a refused start, after the end of the light, and when a camera is lost. An
   end sends only ``SetFocusStep(False)``. The core then stops the strobe, except an arm of the tee
   watcher from before the step: that one goes on.
+- **An end counts only when the core confirms it** (``FocusEvent.active`` False). Without the answer
+  the state is "late": the word is "possibly on", no start is possible, and the button and each way
+  out send the end again. The same applies to a step of the core that the page does not have
+  (``FocusStep.loose``).
 - After an end, only a new click starts the step again.
 - While the light is not on, the page never tells to go to the unit. With a lost link the word is
   "possibly on", never "off".
@@ -49,6 +53,7 @@ from flopshot.ui.page_names import page_names
 from flopshot.ui.setting_editors import set_css, text_label
 from flopshot.ui.setup_light import EYES_TEXT, POSSIBLY_ON_WORD
 from flopshot.ui.setup_steps import StepKey
+from flopshot.ui.status import can_be_armed, is_unconfirmed
 from flopshot.ui.step_page import TEXT_PX, Card, StepPage, push_button, set_px
 from flopshot.ui.top_bar import scaled
 
@@ -79,6 +84,12 @@ BEFORE_TEXT = (
     "for the pictures (approximately 10 times each second), and the ball gate stays closed: no "
     "shot. You do not push R. When you leave this page, the app ends the step."
 )
+#: In place of it for an arm of the tee watcher with watch flashes: the core does not stop that one.
+TEE_BEFORE_TEXT = (
+    "This is an arm of the tee watcher, and the button does not stop it. The app closes the ball "
+    "gate for the step: no shot. You do not push R. The strobe stays armed after the step, also "
+    "when you leave this page. Push Stop (Esc) to stop it."
+)
 WAIT_NOTE = "Do not go to the unit before the light is on."
 WAIT_TRIGGER = "Until the light is on, a trigger can still start a shot."
 ON_TEXT = (
@@ -88,9 +99,16 @@ ON_TEXT = (
 ENDED_TEXT = "The focus step ended."
 DONE_TEXT = "The focus is set. The step ended."
 R_TEXT = "R now arms for a shot."
+NO_R_TEXT = "R does not arm now."  # then the reason of the core
 STILL_ARMED_TEXT = (
     "The strobe is still armed, and R now arms for a shot. Push Stop (Esc) before you go to the "
     "unit."
+)
+STILL_ARMED_NO_R_TEXT = "The strobe is still armed. Push Stop (Esc) before you go to the unit."
+#: The core did not confirm the end, or it has a step that this page does not have.
+LOOSE_TEXT = (
+    "The app did not confirm the end of the focus step. The strobe possibly flashes: keep away "
+    'from the emitters. Push "End the focus step" again, or push Stop (Esc).'
 )
 ENDS_TEXT = "The step ends. Wait."
 STARTS_TEXT = "The app starts the step. Wait."
@@ -102,6 +120,10 @@ LOST_TEXT = (
 )
 FIRMWARE_TEXT = "A firmware update uses the controller. Wait until it is complete."
 BOARD_BUSY_TEXT = "The pictures of the board are in work. End them in the calibration window first."
+BOARD_ARMED_TEXT = "The pictures of the board are in work and use the strobe. It is armed."
+GATE_CLOSED_TEXT = "The ball gate is closed: no shot."
+BOARD_END_TEXT = "End the pictures in the calibration window."
+BOARD_REASON = "The pictures of the board are in work. See the calibration window."
 #: The core tells to end "the focus step and the pictures": this page did it.
 CORE_NO_WAY = "To go on without it, end the focus step and the pictures of the board."
 NO_WAY_TEXT = (
@@ -117,7 +139,7 @@ KEEP_S = 60
 KEEP_TEXT = "Push R to keep the light: the arm time ends in {seconds} s."
 #: Without a new value for this time, the page shows the reason, not the old value.
 FRESH_NS = 2_000_000_000
-#: After an end, the core tells that the step ended. The start waits at most this time for it.
+#: After an end, the core tells that the step ended. Without this answer the state is "late".
 END_ANSWER_MS = 3000
 #: The board pictures use the light: the core refuses the focus step, or both would share it.
 BUSY_PHASES = CYCLE | {"paused", "calculating"}
@@ -166,6 +188,20 @@ class FocusInputs:
     refused: str = ""
     ended: str = ""
     was_done: bool = False
+    loose: bool = False  # ``FocusStep.loose``
+    can_arm: bool = False  # ``ArmState.can_arm``: R arms, or extends
+    no_arm: str = ""  # the reason of the core, if not
+    tee_arm: bool = False  # ``goes_on``
+    gate_closed: bool = False  # a record of the controller showed it for this arm
+
+
+def goes_on(arm: Any, tee: Any) -> bool:
+    """This arm is of the tee watcher and has watch flashes: ``ArmForCalibration`` does not stop
+    it, and it goes on after the step."""
+    if arm is None or arm.state != "armed" or is_unconfirmed(arm) or arm.step is not None:
+        return False
+    lit = getattr(tee, "lit", False) or getattr(getattr(tee, "config", None), "lit", False)
+    return bool(getattr(tee, "enabled", False) and tee.gate is not None and lit)
 
 
 @dataclass(frozen=True, slots=True)
@@ -202,9 +238,20 @@ def _possibly_on(i: FocusInputs) -> bool:
     held = i.state in ("starting", "active")
     if i.connected and i.armed and not i.unconfirmed and not held:
         return False  # another arm is known to be on, for example of the tee watcher
-    if bool(getattr(i.light, "possibly_on", False)):
+    # With "on", the light is confirmed. The flag then only tells that an arm of before goes on.
+    if getattr(i.light, "possibly_on", False) and getattr(i.light, "state", "off") != "on":
         return True
     return i.session == "running" and not i.connected and i.armed
+
+
+def _r_text(i: FocusInputs) -> str:
+    """What R does after the end of the step. Nothing while the link is lost."""
+    if not i.connected:
+        return ""
+    if i.can_arm:
+        return STILL_ARMED_TEXT if i.armed else R_TEXT
+    text = f"{NO_R_TEXT} {page_names(i.no_arm)}".strip()
+    return f"{STILL_ARMED_NO_R_TEXT} {text}" if i.armed else text
 
 
 def focus_view(i: FocusInputs) -> FocusView:
@@ -215,15 +262,16 @@ def focus_view(i: FocusInputs) -> FocusView:
     keep = ""
     if held and light != "off" and i.seconds is not None and i.seconds < KEEP_S and i.connected:
         keep = KEEP_TEXT.format(seconds=i.seconds)
-    if _possibly_on(i):
-        text = page_names(getattr(i.light, "text", "")) if i.connected else LOST_TEXT
-        again = AGAIN_BUTTON if not held else ""
+    if i.loose or _possibly_on(i):
+        text = LOOSE_TEXT if i.loose else page_names(getattr(i.light, "text", ""))
+        text = text if i.connected else LOST_TEXT
+        again = "" if held or i.loose else AGAIN_BUTTON
         enabled = bool(again) and ready and i.state == "idle"
         return FocusView(
             POSSIBLY_ON_WORD, style.WARNING, text, conditions, again, enabled, held, problem=True
         )
     if held:
-        if light == "on":
+        if light == "on" and i.state == "active":  # else it is of the step before
             text = ON_TEXT
             dark = DARK_CAMERA.search(getattr(i.light, "text", ""))
             if dark is not None:
@@ -239,18 +287,26 @@ def focus_view(i: FocusInputs) -> FocusView:
         text = _refusal(i.refused)
         return FocusView("refused", RED, text, conditions, AGAIN_BUTTON, idle, problem=True)
     if i.state == "ending":
-        word = "wait" if i.armed or light != "off" else "off"
-        return FocusView(word, GREY, ENDS_TEXT, conditions, AGAIN_BUTTON)
+        return FocusView("wait", GREY, ENDS_TEXT, conditions, AGAIN_BUTTON)
+    word = "not known" if i.unconfirmed else "armed" if i.armed else "off"
+    if i.board_busy:  # they can use the arm of the step that ended
+        gate = f" {GATE_CLOSED_TEXT}" if i.gate_closed else ""
+        text = f"{BOARD_ARMED_TEXT}{gate} {BOARD_END_TEXT}" if i.armed else BOARD_BUSY_TEXT
+        button = AGAIN_BUTTON if i.ended or i.was_done else START_BUTTON
+        return FocusView(word, GREY, text, conditions, button)
     if i.ended:
         # Another part of the app can have an arm (the tee watcher): then it is not "off".
         # The doubt of the event is over here: else the word above is "possibly on".
         text = page_names(i.ended.replace(STOP_DOUBT, "").strip())
-        next_step = "" if not i.connected else STILL_ARMED_TEXT if i.armed else R_TEXT
         word = "armed" if i.armed else "off"
-        return FocusView(word, GREY, f"{text} {next_step}".strip(), conditions, AGAIN_BUTTON, ready)
-    word = "not known" if i.unconfirmed else "armed" if i.armed else "off"
+        text = f"{text} {_r_text(i)}".strip()
+        return FocusView(word, GREY, text, conditions, AGAIN_BUTTON, ready)
     now = "The strobe is armed now. " if i.armed else ""
-    text = f"{now}{BEFORE_TEXT}" if ready else "Something is missing: see the list below."
+    text = (
+        f"{now}{TEE_BEFORE_TEXT if i.tee_arm else BEFORE_TEXT}"
+        if ready
+        else "Something is missing: see the list below."
+    )
     button = AGAIN_BUTTON if i.was_done else START_BUTTON
     return FocusView(word, GREY, text, conditions, button, ready)
 
@@ -268,10 +324,12 @@ def picture_reason(camera: str, i: FocusInputs, connected: bool, step_text: str)
         return f"No session. {NO_SESSION_TEXT}"
     if not connected:
         return "This camera is not connected."
+    if i.loose:
+        return "The end of the focus step is not confirmed."
     if _possibly_on(i):
         return "The controller did not confirm the state of the strobe."
     if i.state in ("starting", "active"):
-        if getattr(i.light, "state", "off") != "on":
+        if getattr(i.light, "state", "off") != "on" or i.state == "starting":
             return "The light is not on yet. Wait."
         name = f"camera {camera.upper()}"
         # The core tells "No light in the pictures of camera A: ...", also with two cameras.
@@ -281,6 +339,8 @@ def picture_reason(camera: str, i: FocusInputs, connected: bool, step_text: str)
         return page_names(step_text) or "No new picture with light. Wait."
     if i.state == "ending":
         return ENDS_TEXT
+    if i.board_busy:
+        return BOARD_REASON
     if i.refused:
         return "The strobe did not arm: no light. See the reason at the left."
     if i.ended:
@@ -311,7 +371,8 @@ class _Run:
 
 
 class FocusStep(QObject):
-    """The commands of the page. ``state``: idle, starting, active or ending."""
+    """The commands of the page. ``state``: idle, starting (the click), active (the core told that
+    the step is active), ending (the end is sent), or late (the core did not confirm the end)."""
 
     changed = Signal()
 
@@ -327,13 +388,17 @@ class FocusStep(QObject):
         self.phase = "off"  # of the pictures of the board
         self.best: dict[tuple[str, str], float] = {}
         self.run = _Run()
-        self._timer = QTimer(self)  # it sends nothing: the start waits for the end of before
+        self.core_active = False  # the last ``FocusEvent``
+        self._arm_step = False  # the last ``ArmState`` is of the step; False after its end
+        self._by_arm = False  # the end that waits is for a step that only the arm state showed
+        self._timer = QTimer(self)  # it sends nothing: it only makes the state "late"
         self._timer.setSingleShot(True)
         self._timer.setInterval(END_ANSWER_MS)
-        self._timer.timeout.connect(self._ended)
+        self._timer.timeout.connect(self._no_answer)
         events = proxy.events
         events.focus_step.connect(self._on_focus)
         events.watch_light.connect(self._on_light)
+        events.arm_state.connect(self._on_arm)
         events.board_capture.connect(self._on_board)
         events.camera_status.connect(self._on_camera)
 
@@ -343,16 +408,26 @@ class FocusStep(QObject):
         return self.state in ("starting", "active")
 
     @property
+    def loose(self) -> bool:
+        """The core has, or possibly has, a focus step that the page does not hold: its end was not
+        confirmed, or the page did not start it. It blocks the start. The button and each way out
+        send its end."""
+        if self.state != "idle":
+            return self.state == "late"
+        # The pictures of the board use the same arm (``ArmState.step``).
+        return self.core_active or (self._arm_step and self.phase not in BUSY_PHASES)
+
+    @property
     def can_be_set(self) -> bool:
         """The user saw a value in this run. Also after its end: the arm time can end while the
         user is at the unit."""
-        return self.state != "ending" and bool(self.run.values)
+        return self.state not in ("ending", "late") and bool(self.run.values)
 
     # ------------------------------------------------------------------ the buttons
 
     def start(self, board: Any) -> None:
         """SAFETY: the click on the button that arms, and nothing else, calls this."""
-        if self.state != "idle" or self.phase in BUSY_PHASES:
+        if self.state != "idle" or self.loose or self.phase in BUSY_PHASES:
             return
         self.refused = self.ended = ""
         self.light, self.run = None, _Run()
@@ -376,8 +451,8 @@ class FocusStep(QObject):
                 self.changed.emit()
 
     def end(self, why: str = ENDED_TEXT) -> None:
-        """ "End the focus step"."""
-        if self.held:
+        """ "End the focus step". Also again, after an end without an answer."""
+        if self.held or self.loose:
             self.proxy.command(cmd.UserActivity())
             self.release(why)
 
@@ -391,24 +466,37 @@ class FocusStep(QObject):
 
     # ------------------------------------------------------------------ the end
 
-    def release(self, why: str = ENDED_TEXT, *, refused: str = "") -> None:
-        """End the step of the core, one time. Never raises: a page that hides must hide."""
-        if not self.held:
+    def release(
+        self, why: str = ENDED_TEXT, *, refused: str = "", never_there: bool = False
+    ) -> None:
+        """End the step of the core, one time; again only after an end without an answer. Never
+        raises: a page that hides must hide. ``never_there``: the core refused the start of the
+        step, thus it has no end to confirm."""
+        if not (self.held or self.loose):
             return
+        self._by_arm = self.state == "idle" and not self.core_active
         self.state = "ending"
         self.refused, self.ended = refused, "" if refused else why
         self._timer.start()
         try:
-            if self.proxy.command(cmd.SetFocusStep(False)) is False:
+            sent = self.proxy.command(cmd.SetFocusStep(False)) is not False
+            if never_there or (not sent and self.proxy.state == "none"):  # no core: no step
                 self._ended()
         except Exception:
             log.exception("the end of the focus step")
         self.changed.emit()
 
     def _ended(self) -> None:
+        """The core has no step."""
         self._timer.stop()
-        if self.state == "ending":
+        if self.state in ("ending", "late"):
             self.state = "idle"
+            self.changed.emit()
+
+    def _no_answer(self) -> None:
+        """SAFETY: this is not an end. The strobe is possibly armed by the step."""
+        if self.state == "ending":
+            self.state = "late"
             self.changed.emit()
 
     def forget_end(self) -> None:
@@ -420,6 +508,7 @@ class FocusStep(QObject):
     def session_gone(self) -> None:
         self._timer.stop()
         self.state, self.phase = "idle", "off"
+        self.core_active = self._arm_step = False
         self.light, self.done, self.run = None, False, _Run()
         self.refused = self.ended = ""
         self.best.clear()
@@ -428,10 +517,12 @@ class FocusStep(QObject):
     # ------------------------------------------------------------------ the events
 
     def _on_focus(self, event: Any) -> None:
+        self.core_active = event.active
         if not event.active:
-            if self.held:  # the core ended it
+            self._arm_step = False  # the arm state of before it does not count
+            if self.state == "active":  # the core ended it
                 self.state, self.ended = "idle", event.text or ENDED_TEXT
-            else:
+            elif self.state != "starting":  # else it is the end of the step before
                 self._ended()
         elif self.held:
             self.state = "active"
@@ -442,12 +533,18 @@ class FocusStep(QObject):
                 self.run.values[camera] = Shown(reading, event.t_ns, self.best[key])
         self.changed.emit()
 
+    def _on_arm(self, arm: Any) -> None:
+        self._arm_step = arm.step == STEP and can_be_armed(arm)
+        if self._by_arm and not (self._arm_step or self.core_active):
+            self._ended()
+
     def _on_light(self, event: Any) -> None:
         self.light = event
-        if self.held:
-            if event.refused == STEP:
-                self.release(refused=event.text)
-                return
+        if self.held and event.refused == STEP:
+            # The core handles the start of the step first: without its event it has no step.
+            self.release(refused=event.text, never_there=self.state == "starting")
+            return
+        if self.state == "active":  # before that, the event is of the step before
             if event.state != "off":
                 self.run.lit = True
             elif self.run.lit:
@@ -456,9 +553,12 @@ class FocusStep(QObject):
         self.changed.emit()
 
     def _on_board(self, event: Any) -> None:
+        if self.phase in BUSY_PHASES and event.phase not in BUSY_PHASES:
+            self._arm_step = False  # the arm was for the pictures
         self.phase = event.phase
         if self.state == "starting" and event.phase in BUSY_PHASES:
-            self.release(refused=event.text or BOARD_BUSY_TEXT)
+            # In a pause, the core accepts the step: then its end has an answer.
+            self.release(refused=event.text or BOARD_BUSY_TEXT, never_there=event.phase != "paused")
             return
         self.changed.emit()
 
@@ -655,6 +755,7 @@ class FocusStepPage(StepPage):
             refused=step.refused,
             ended=step.ended,
             was_done=step.done,
+            loose=step.loose,
             **state,
         )
 
@@ -680,7 +781,7 @@ class FocusStepPage(StepPage):
         self.board_button.setVisible(not view.held)
         self.done_button.setVisible(view.held or self.step.can_be_set)
         self.done_button.setEnabled(self.step.can_be_set)
-        self.end_button.setVisible(view.held)
+        self.end_button.setVisible(view.held or i.loose)
         self.reset_button.setEnabled(bool(self.step.run.values))
         now = self.proxy.now_ns()
         for camera, panel in self.panels.items():
