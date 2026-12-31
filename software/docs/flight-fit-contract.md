@@ -15,8 +15,14 @@ ball. It returns a `FlightResult` (frozen dataclass) with three fields:
 
 Input: the calibration (cameras and session), the flashes and the flash list of each picture, the
 pictures `{(camera, frame): image}`, the detections (only for start points and for the ball at
-rest), and the settings. The radar and the microphone are not inputs of the fit. They stay checks
+rest), and the settings. The radar and the microphone are not inputs of the values. They stay checks
 (`FitChecks`), and the microphone stays off by default.
+
+`impact_us` is an optional input: the time of the impact from the microphone. It has an effect only
+on `launch_us` when all the flashes are in one picture. There, a fast ball can leave the view before
+the last flash. The same images then agree with a launch that is one or more flash periods later.
+The speed and the direction are the same for these launches. Without `impact_us`,
+`launch_sigma_us` includes the possible launches.
 
 ## The values
 
@@ -25,6 +31,9 @@ rest), and the settings. The radar and the microphone are not inputs of the fit.
 - Bounce: `t0_us` = `bounce_us`; the velocity is the velocity after the bounce.
 - `image_checks` has each predicted ball image that is fully in the picture. The fit does not hide
   an image that does not agree.
+- If the picture is dark in each camera at a predicted ball image, no ball was there: the fit is
+  rejected with the reason `image_mismatch`. The club or another ball image can cover a ball image:
+  this is `not_measured` and does not reject the fit.
 - The uncertainty must be honest: the prototype gave values that are too small. Compare with the
   difference between two halves of the images.
 
