@@ -225,7 +225,8 @@ class LiveSummary:
     ``result``: ``"ok"``, ``"partial"`` or ``"failed"``. ``shot``: the ``shot`` object of the
     file (each key: ``value``, ``status``, ``method``). ``error``: the reason of a failed
     result. ``duration_ms``: the time of the calculation. ``calibration_id``: ``None`` for the
-    nominal calibration. ``cameras_used``: the ``cameras_used`` of the file, or None.
+    nominal calibration. ``cameras_used``: the ``cameras_used`` of the file, or None. ``flags``,
+    ``path_reason``, ``remarks``: as ``flopshot.dataset.shotdata.ShotData``.
     """
 
     result: str
@@ -236,6 +237,9 @@ class LiveSummary:
     cameras_used: tuple[str, ...] | None = None
     #: The launch time of a result that did not fail (controller us, ``times.launch_us``), or None.
     launch_us: float | None = None
+    flags: tuple[str, ...] = ()
+    path_reason: str | None = None
+    remarks: tuple[str, ...] = ()
 
     def text(self) -> str:
         """One line for the user: the result word, then each value with its status."""
@@ -252,7 +256,7 @@ class LiveSummary:
             mark = "" if status == "measured" else f" ({status})"
             parts.append(f"{label} {value:.{digits}f}{unit}{mark}")
         values = ", ".join(parts) if parts else "no values"
-        return f"{self.result}: {values}"
+        return "; ".join((f"{self.result}: {values}", *self.remarks))
 
 
 _TEXT_KEYS = (
@@ -487,6 +491,9 @@ def summary_of(obj: Mapping[str, Any]) -> LiveSummary:
     launch = times.get("launch_us") if isinstance(times, Mapping) else None
     if obj.get("result") == "failed" or isinstance(launch, bool):
         launch = None
+    from flopshot.dataset.shotdata import shot_data_from_result
+
+    data = shot_data_from_result(obj)
     return LiveSummary(
         result=str(obj.get("result")),
         shot=dict(shot) if isinstance(shot, Mapping) else {},
@@ -497,6 +504,9 @@ def summary_of(obj: Mapping[str, Any]) -> LiveSummary:
         ),
         cameras_used=tuple(str(c) for c in used) if isinstance(used, (list, tuple)) else None,
         launch_us=float(launch) if isinstance(launch, (int, float)) else None,
+        flags=data.flags,
+        path_reason=data.path_reason,
+        remarks=data.remarks,
     )
 
 

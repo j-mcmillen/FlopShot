@@ -6,6 +6,7 @@ Rules:
 
 - Each pull request that changes the behaviour for a user adds a line to the part "Unreleased". A change of only the tests, the code structure or the documents needs no line.
 - A line tells what changed for the user and gives the number of the issue or of the pull request. Use the parts `### Added`, `### Changed`, `### Fixed` and `### Removed`.
+- The app can show a shot that bounced on the mat: the ball speed and the launch angles after the bounce, marked as estimated, with the note "after a bounce on the mat". Such a shot has no smash factor and no spin from the club, and OpenGolfSim gets it with the spin 0 if no other spin is set. A shot without a ball speed tells the reason in short words, for example "the ball left the pictures too early". A shot with ball pictures that do not fit the path is marked. This operates with the new fit of the ball path (#627).
 - The heading of a version has a fixed form, because a program reads it: `## [X.Y.Z] - YYYY-MM-DD`. The newest version is the first one. A version that is not released has the text `not released yet` in place of the date.
 - [The README](README.md), section "How to make a release", tells what to do with this file at a release.
 

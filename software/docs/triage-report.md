@@ -90,6 +90,8 @@ More rules:
 | `one_camera` | Association | Fail for the ball. Warning if it is only for the club speed, if there is no camera calibration (the analysis then always uses one camera), or if a camera does not show the ball (an earlier step has the cause). |
 | `fit_rejected` | Fit | Fail |
 | `path_misses_rest` | Fit | Fail (the path of the ball images is not the launch, for example after a bounce on the mat) |
+| `ball_bounced` | Fit | Fail (the values are those of the flight after a bounce on the mat, not those of the launch) |
+| `ball_images_disagree` | Fit | Fail |
 | `radius_contradiction` | Fit | Fail |
 | `launch_outside_window` | Fit | Fail |
 | `mic_disagrees` | Fit | Fail |

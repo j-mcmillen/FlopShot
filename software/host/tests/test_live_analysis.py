@@ -347,6 +347,8 @@ def test_the_output_gets_the_record_only_when_its_analysis_json_is_on_the_disk(
         assert event.result == _example()["result"]
         assert event.shot == _example()["shot"]
         assert event.cameras_used == tuple(_example()["cameras_used"])  # issue #91
+        flags = [f["name"] for f in _example()["quality"]["flags"]]
+        assert event.flags == tuple(flags) and event.path_reason is None  # issue #627
         assert event.text.startswith("record 1 analysis (analysis.json): ")
         messages = [e for e in rig.events if isinstance(e, out.Message) and e.source == "analysis"]
         assert [m.text for m in messages] == [event.text]

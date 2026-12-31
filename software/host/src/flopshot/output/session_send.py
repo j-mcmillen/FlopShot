@@ -372,7 +372,8 @@ def value_rules(rules: SendRules) -> ValueRules:
     (``flopshot.output.shotvalues``) for this command: strict by default. The known origins;
     an estimated spin rate of each method (the spin rate needs a value, its status is no gate
     here); the HLA ``"none"`` only with ``--missing-hla-as-zero``; the spin rate ``"none"``
-    only with ``--spin-if-none``; the plausible ranges of the live output."""
+    only with ``--spin-if-none``, also after a bounce on the mat; the plausible ranges of the
+    live output."""
     return ValueRules(
         allow_estimated=rules.allow_estimated,
         origins=ORIGINS,
@@ -385,6 +386,7 @@ def value_rules(rules: SendRules) -> ValueRules:
         ),
         any_estimated_spin=True,
         check_ranges=True,
+        bounce_without_spin=False,
     )
 
 
