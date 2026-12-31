@@ -30,6 +30,8 @@ PriorOf = Callable[[Sequence[Seen], Sequence[Seen], Rest | None], Prior]
 
 #: The reach (px) of the measurement in each round of the fit.
 _REACH = (14.0, 9.0, 6.0, 6.0)
+#: The rounds stop if the images of the path move less than this (px).
+_SAME_PX = 0.5
 #: A ball image this soon after the start of the free flight (s) can still be in contact.
 _CONTACT_S = 3e-4
 
@@ -288,15 +290,23 @@ def _refine(
             return None
         if found.rest is None:
             new = replace(new, rest=path.rest)
-        path = new
+        old, path = path, new
         agree = []
+        change = 0.0
         for x in seen:
             assert x.t is not None
+            view = scene.views[x.camera]
+            before = shown(view, old.at(x.t), old.down_px)
+            change = max(
+                change, float(np.hypot(*(shown(view, path.at(x.t), path.down_px) - before)))
+            )
             miss = shown(scene.views[x.camera], path.at(x.t), path.down_px) - x.xy
             agree.append((x.t, float(np.hypot(*miss)) <= s.flight_agree_px))
         after = _first(scene, path, agree, after)
         if k < 2 and any(_same(scene, path, c.path) for c in known):
             return None
+        if k >= 1 and change < _SAME_PX:
+            break  # one more round measures the same edges
     begin = max(_begin(scene, path, sink), after)
     checks = _examine(shot, path, begin, used, found.rest)
     first = _first(scene, path, [(c.event.t, c.state == "agrees") for c in checks], begin)
