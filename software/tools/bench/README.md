@@ -2,7 +2,7 @@
 
 `focus_gui.py` is a small script for the work with the two cameras on a bench: it helps to set the focus of the lenses. It is a **rough tool**: it is not a part of the capture app, it has no tests in CI, and CI does not examine it. The owner used it on 12 December 2026 to set the focus of the two lenses with the 850 nm filters.
 
-To calibrate the cameras, use the calibration window of the capture app ([camera calibration](../../docs/calibration.md)). It takes the pictures with the light of the strobe, and it has its own step to set the focus of the lenses. The command `flopshot-calibrate` makes the board and calculates again from a folder of pictures. They replace the two scripts of the first lens calibration. They are in [archive/](archive/README.md), as a record.
+To calibrate the cameras, use the calibration window of the capture app ([camera calibration](../../docs/calibration.md)). It takes the pictures with the light of the strobe. To set the focus of the lenses, the app has the page "Focus of the lenses". The command `flopshot-calibrate` makes the board and calculates again from a folder of pictures. They replace the two scripts of the first lens calibration. They are in [archive/](archive/README.md), as a record.
 
 ## Rules
 

@@ -329,14 +329,14 @@ The strobe of the unit gives the light. A lamp is not necessary. The strobe will
 
 Do this step one time, or when a picture is not sharp. A new focus makes each earlier camera calibration not valid.
 
-1. Open the menu "Tools", "Calibration...", tab "Camera calibration". Select the file `hardware/calibration-target/board.json` in the field "Board".
-2. Select "Set the focus of the lenses first". Push R in the main window to arm the strobe, then push "Start".
+1. Open the menu "Tools", "Calibration...", tab "Camera calibration". Select the file `hardware/calibration-target/board.json` in the field "Board". Measure some squares and some markers, and give their sizes. The app keeps these values. Push "Close this window, show the focus page". You can also open the page with "Tools", "Focus of the lenses...".
+2. Read the warning on the page. Make sure that no person has the eyes nearer than 100 mm to the emitters. Then push "Start the focus step: this arms the strobe". You do not push R, and a tee zone is not necessary. Do not go to the unit before the page tells "on".
 3. Put the calibration target at approximately 0.58 m: this one focus is sharp from 0.5 m to 0.7 m by calculation ([camera geometry study, section 11](../software/docs/camera-geometry-study.md#11-focus)).
-4. Turn the lens of one camera. The display shows a large number, BETTER or WORSE, and the best value. Turn the lens until the number is at its best value. Lock the lens. Do the same for the other camera.
-5. Push "The focus is set: take the pictures", and continue with step 8.3.
+4. Turn the lens of one camera. The page shows a large number, BETTER or WORSE, and the best value. Turn the lens until the number is at its best value. Lock the lens. Do the same for the other camera.
+5. Push "The focus is set": the app stops the strobe. Continue with step 8.3.
 
 **Result:** the number stays at its best value after you lock the lens.\
-**Status:** the owner did this step of the app on 29 December 2026, with the filters and the light of the strobe (issue #541). Before, the owner set the focus of the two lenses with the bench tool `focus_gui.py` ([bench tool](../software/tools/bench/README.md#focus_guipy-set-the-focus)), the filters and an infrared lamp on 12 December 2026. The focus with the printed filter cap: **not measured**.
+**Status:** the page and its button are tested only with the simulated controller (issue #630): **not measured** with the hardware. The owner did the earlier focus step, in the calibration window, on 29 December 2026, with the filters and the light of the strobe (issue #541). Before, the owner set the focus of the two lenses with the bench tool `focus_gui.py` ([bench tool](../software/tools/bench/README.md#focus_guipy-set-the-focus)), the filters and an infrared lamp on 12 December 2026. The focus with the printed filter cap: **not measured**.
 
 ### 8.3 Do the camera calibration
 

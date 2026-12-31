@@ -3,7 +3,9 @@
 The camera calibration tab uses the ChArUco tool of task V3-T1 (issue #75;
 software/docs/calibration.md). It starts the pictures of the board with the flashes of the strobe
 (issue #528): the core takes them and calculates (``flopshot.core.board_capture``), and the tab
-"Pictures of the board" shows the timed guidance (``flopshot.ui.board_capture``). It can also
+"Pictures of the board" shows the timed guidance (``flopshot.ui.board_capture``). The focus
+step is the page "Focus of the lenses" of the main window (issue #630): a button here shows it. The
+app keeps the board and its measured sizes for the two (``flopshot.ui.board_settings``). It can also
 calculate from a folder of picture pairs, in a worker thread. It shows the result (quality
 numbers, reasons, optics state, identifier). A result that is not refused is kept in the
 calibration store as the active camera calibration.
@@ -25,10 +27,9 @@ field is read when the user stops typing, not at each key.
 from __future__ import annotations
 
 import contextlib
-import dataclasses
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 import shiboken6
 from PySide6.QtCore import Qt, QTimer
@@ -69,6 +70,7 @@ from flopshot.calibration.store import (
 from flopshot.core import commands as cmd
 from flopshot.ui import style
 from flopshot.ui.board_capture import SAFETY_TEXT, BoardCaptureView
+from flopshot.ui.board_settings import BoardValues, load_board_values, save_board_values
 from flopshot.ui.bridge import AppProxy
 from flopshot.ui.browser_jobs import JobRunner
 
@@ -133,6 +135,18 @@ def _board_folder() -> str:
     folder = parents[5] / "hardware" / "calibration-target" if len(parents) > 5 else None
     return str(folder) if folder is not None and folder.is_dir() else ""
 
+
+#: The place of the focus step (issue #630).
+FOCUS_PLACE_TEXT = (
+    "Set the focus of the lenses before you take the pictures: page Setup, step Focus of the "
+    "lenses. A new focus makes each earlier camera calibration not valid."
+)
+FOCUS_PAGE_BUTTON = "Close this window, show the focus page"
+#: The board fields have the values of the last time.
+KEPT_BOARD_TEXT = (
+    "The app kept this board and its measured sizes. Examine them before you start. A folder of "
+    "pictures uses its own board until you change a value here."
+)
 
 #: The instructions of the pictures of the board (issue #528).
 BOARD_STEPS_TEXT = (
@@ -250,6 +264,7 @@ class CalibrationWindow(QDialog):
         calibration_root: Path | None = None,
         store: Any = None,
         parent: QWidget | None = None,
+        focus_page: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(parent)
         self.proxy = proxy
@@ -260,6 +275,8 @@ class CalibrationWindow(QDialog):
         )
         #: The preference store of the main window (the stored rotation of the cameras).
         self.store = store
+        #: Shows the page "Focus of the lenses" of the main window.
+        self.focus_page = focus_page
         self.jobs = JobRunner(self)
         # A closed window is released (issue #345), except while its camera calculation runs:
         # ``_closed`` then keeps it, and ``open_calibration`` shows it again. Each way to close
@@ -284,7 +301,7 @@ class CalibrationWindow(QDialog):
         self._run_timer.timeout.connect(self._run_answered)
         #: The start command of the camera calibration that waits for the answer of the core: a
         #: second click sends no second one. The same time limit.
-        self._board_waits: Literal["", "focus", "pictures"] = ""
+        self._board_waits = False
         self._board_timer = QTimer(self)
         self._board_timer.setSingleShot(True)
         self._board_timer.setInterval(RUN_ANSWER_MS)
@@ -300,7 +317,7 @@ class CalibrationWindow(QDialog):
         self.session_tab = self._build_session_tab()
         self.tabs.addTab(self.session_tab, "Session calibration")
         self.tabs.addTab(self.camera_tab, "Camera calibration")
-        #: The timed guidance of the pictures of the board, and the focus step (issue #528).
+        #: The timed guidance of the pictures of the board (issue #528).
         self.board_view = BoardCaptureView(self.proxy)
         self.board_view.start_requested.connect(self.start_board_capture)
         self.board_view.calculate_requested.connect(self.calculate_board_capture)
@@ -315,7 +332,6 @@ class CalibrationWindow(QDialog):
 
         self.proxy.events.calibration_status.connect(self.on_calibration_status)
         self.proxy.events.board_capture.connect(self.on_board_capture)
-        self.proxy.events.focus_step.connect(self.on_focus_step)
         self.proxy.events.app_ended.connect(self._on_app_ended)
         self._connected = True
         self.refresh_camera_list()
@@ -369,7 +385,6 @@ class CalibrationWindow(QDialog):
             with contextlib.suppress(RuntimeError, TypeError):  # already disconnected
                 self.proxy.events.calibration_status.disconnect(self.on_calibration_status)
                 self.proxy.events.board_capture.disconnect(self.on_board_capture)
-                self.proxy.events.focus_step.disconnect(self.on_focus_step)
                 self.proxy.events.app_ended.disconnect(self._on_app_ended)
         self._folder_timer.stop()
         self._run_timer.stop()
@@ -449,6 +464,19 @@ class CalibrationWindow(QDialog):
         self.marker_spin.setSpecialValueText("as the board")
         form.addRow("Measured square (mm):", self.square_spin)
         form.addRow("Measured marker (mm):", self.marker_spin)
+        self.kept_label = QLabel(KEPT_BOARD_TEXT)
+        self.kept_label.setWordWrap(True)
+        self.kept_label.hide()
+        form.addRow(self.kept_label)
+        #: The fields have the kept values, and the user did not change them in this window.
+        self._board_is_kept = False
+        self._board_file = ""  # the file that the measured sizes are for
+        self._show_kept_board()
+        self.board_edit.textEdited.connect(self._board_changed)
+        self.board_edit.editingFinished.connect(self._board_edited)
+        for spin in (self.square_spin, self.marker_spin):
+            spin.valueChanged.connect(self._board_changed)
+            spin.editingFinished.connect(self._board_edited)
 
         self.optics_combo = QComboBox()
         self.optics_combo.addItem("Provisional (no IR filters or focus not locked)", "provisional")
@@ -468,11 +496,15 @@ class CalibrationWindow(QDialog):
         self.board_steps = QLabel(BOARD_STEPS_TEXT)
         self.board_steps.setWordWrap(True)
         form.addRow(self.board_steps)
-        self.focus_first_check = QCheckBox(
-            "Set the focus of the lenses first (optional). A new focus makes each earlier camera "
-            "calibration not valid."
-        )
-        form.addRow(self.focus_first_check)
+        self.focus_place_label = QLabel(FOCUS_PLACE_TEXT)
+        self.focus_place_label.setWordWrap(True)
+        form.addRow(self.focus_place_label)
+        self.focus_page_btn = QPushButton(FOCUS_PAGE_BUTTON)
+        self.focus_page_btn.setAutoDefault(False)
+        self.focus_page_btn.clicked.connect(self._show_focus_page)
+        form.addRow(self.focus_page_btn)
+        if self.focus_page is None:
+            self.focus_page_btn.hide()
         self.pose_spin = QDoubleSpinBox()
         self.pose_spin.setRange(8.0, 30.0)
         self.pose_spin.setSingleStep(0.5)
@@ -480,7 +512,7 @@ class CalibrationWindow(QDialog):
         self.pose_spin.setValue(8.0)
         form.addRow("Time for each pose (s):", self.pose_spin)
         self.start_board_btn = RunButton("Start")
-        self.start_board_btn.clicked.connect(self.start_board_calibration)
+        self.start_board_btn.clicked.connect(lambda: self.start_board_capture(False))
         form.addRow(self.start_board_btn)
         self.board_message = QLabel()
         self.board_message.setWordWrap(True)
@@ -725,6 +757,51 @@ class CalibrationWindow(QDialog):
         )
         if picked:
             self.board_edit.setText(picked)
+            self._board_changed()
+            self._board_edited()
+
+    # ------------------------------------------------------------------ the kept board
+
+    def _show_kept_board(self) -> None:
+        """The board of the last time (issue #630). It sends nothing."""
+        values = load_board_values(self.store)
+        if not values.path:
+            return
+        self.board_edit.setText(values.path)
+        self.square_spin.setValue(values.square_mm)
+        self.marker_spin.setValue(values.marker_mm)
+        self._board_file, self._board_is_kept = values.path, True
+        self.kept_label.show()
+
+    def _board_changed(self, *_: Any) -> None:
+        """The user changed a value: the fields are for all the functions of the tab."""
+        self._board_is_kept = False
+        self.kept_label.hide()
+
+    def _board_edited(self) -> None:
+        """The user completed a value. Another file is another board: its sizes are not known."""
+        path = self.board_edit.text().strip()
+        if self._board_file and path != self._board_file:
+            self.square_spin.setValue(0.0)
+            self.marker_spin.setValue(0.0)
+        self._board_file = path
+        self._keep_board()
+
+    def _board_values(self) -> BoardValues:
+        return BoardValues(
+            self.board_edit.text().strip(), self.square_spin.value(), self.marker_spin.value()
+        )
+
+    def _keep_board(self) -> None:
+        try:
+            save_board_values(self.store, self._board_values())
+        except Exception as exc:  # the calibration continues
+            self.board_message.setText(f"The app did not keep the board: {exc}")
+
+    def _show_focus_page(self) -> None:
+        """Show the focus page of the main window in the place of this window."""
+        if self.focus_page is not None and self.close():
+            self.focus_page()
 
     # ------------------------------------------------------------------ the rotation input
 
@@ -826,41 +903,15 @@ class CalibrationWindow(QDialog):
     def _board(self) -> Any:
         """The board of the file in the tab, with the measured sizes. Raises ValueError (also
         without a file: a wrong board gives a wrong scale or no detection) or OSError."""
-        from flopshot.calibration.board import read_board
-
-        text = self.board_edit.text().strip()
-        if not text:
+        values = self._board_values()
+        if not values.path:
             raise ValueError(
                 "select the file of your board (field 'Board'). The printed calibration target of "
                 "the repository has the file hardware/calibration-target/board.json."
             )
-        spec = read_board(Path(text))
-        changes = {}
-        if self.square_spin.value() > 0:
-            changes["square_m"] = self.square_spin.value() / 1000.0
-        if self.marker_spin.value() > 0:
-            changes["marker_m"] = self.marker_spin.value() / 1000.0
-        return dataclasses.replace(spec, **changes) if changes else spec
-
-    def start_board_calibration(self) -> None:
-        """The button "Start": the focus step first if the user selected it, else the pictures."""
-        if self._board_waits:
-            return
-        if not self.focus_first_check.isChecked():
-            self.start_board_capture(False)
-            return
-        if not self.proxy.running:
-            self.board_message.setText("Start a session first.")
-            return
-        try:
-            board = self._board()
-        except (OSError, ValueError) as exc:
-            self.board_message.setText(f"The board is not valid: {exc}")
-            return
-        self._show_board_view()
-        self.board_view.started()
-        if self.proxy.command(cmd.SetFocusStep(True, board)):
-            self._wait_for_board("focus")
+        board = values.board()
+        self._keep_board()  # a good board: also for the focus page
+        return board
 
     def start_board_capture(self, resume: bool) -> None:
         """Start the pictures of the board (``resume``: with the pictures until now)."""
@@ -894,7 +945,7 @@ class CalibrationWindow(QDialog):
             )
         )
         if sent:
-            self._wait_for_board("pictures")
+            self._wait_for_board()
 
     def calculate_board_capture(self) -> None:
         """The button "Calculate now": with the sizes of the board that are in the tab now."""
@@ -905,14 +956,14 @@ class CalibrationWindow(QDialog):
             return
         self.proxy.command(cmd.EndBoardCapture(True, board))
 
-    def _wait_for_board(self, answer: Literal["focus", "pictures"]) -> None:
-        self._board_waits = answer
+    def _wait_for_board(self) -> None:
+        self._board_waits = True
         self._board_timer.start()
         self._enable_board_buttons()
 
     def _board_answered(self) -> None:
         """The core answered, or the time limit ended."""
-        self._board_waits = ""
+        self._board_waits = False
         self._board_timer.stop()
         self._enable_board_buttons()
 
@@ -940,18 +991,13 @@ class CalibrationWindow(QDialog):
         self.cam_result_label.setStyleSheet(f"color: {color};")
         self.refresh_camera_list()
 
-    def on_focus_step(self, event: Any) -> None:
-        self.board_view.on_focus(event)
-        if self._board_waits == "focus":
-            self._board_answered()
-        self._enable_board_buttons()
-
     def _on_app_ended(self, _event: Any) -> None:
         self.board_view.reset()
         self._board_answered()
 
     def _enable_board_buttons(self) -> None:
         self.start_board_btn.setEnabled(not self.board_view.in_work and not self._board_waits)
+        self.focus_page_btn.setEnabled(not self.board_view.in_work and not self._board_waits)
         self.board_view.enable_start(not self._board_waits)
         self._enable_run_button()
 
@@ -993,11 +1039,12 @@ class CalibrationWindow(QDialog):
                 + self.rotation_source_label.text()
             )
             return
-        board_text = self.board_edit.text().strip()
+        # The board of the last time is only for the strobe: the folder has its own one.
+        values = BoardValues() if self._board_is_kept else self._board_values()
         kwargs: dict[str, Any] = {
-            "board_file": Path(board_text) if board_text else None,
-            "square_mm": float(self.square_spin.value()),
-            "marker_mm": float(self.marker_spin.value()),
+            "board_file": Path(values.path) if values.path else None,
+            "square_mm": values.square_mm,
+            "marker_mm": values.marker_mm,
             "optics": Optics(*state_note),
             "jackknife": self.uncertainty_check.isChecked(),
             "calibration_root": self.calibration_root,
@@ -1194,18 +1241,24 @@ def open_calibration(
     *,
     calibration_root: Path | None = None,
     tab: str | None = None,
+    focus_page: Callable[[], None] | None = None,
 ) -> CalibrationWindow:
     """Show the calibration window. The open window, or a closed window whose camera
     calculation still runs, is shown again: never a second calculation (review I6 of #201).
     ``calibration_root``: the calibration store of the data root of the app. ``tab``: the title
-    of the tab to show. A window whose pictures of the board run keeps its tab."""
+    of the tab to show. A window whose pictures of the board run keeps its tab. ``focus_page``
+    shows the focus page of the main window."""
     global _DIALOG
     if _DIALOG is not None and not shiboken6.isValid(_DIALOG):
         _DIALOG = None  # deleted by Qt (for example with its parent)
     keep = _DIALOG is not None and (_DIALOG.isVisible() or _DIALOG.camera_job_running)
     if not keep:
         _DIALOG = CalibrationWindow(
-            proxy, calibration_root=calibration_root, store=store, parent=parent
+            proxy,
+            calibration_root=calibration_root,
+            store=store,
+            parent=parent,
+            focus_page=focus_page,
         )
     assert _DIALOG is not None
     if tab is not None and not _DIALOG.board_view.in_work:

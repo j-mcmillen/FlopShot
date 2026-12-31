@@ -17,13 +17,14 @@ from ui_rig import UiRig, process_events
 
 from flopshot.calibration.board import DEFAULT_BOARD, write_board
 from flopshot.calibration.flash_pictures import CameraPose
-from flopshot.calibration.lens_focus import FocusReading
 from flopshot.core import commands as cmd
-from flopshot.core.outputs import BoardCaptureEvent, FocusEvent
+from flopshot.core.outputs import BoardCaptureEvent
 from flopshot.synth.calibration import synthetic_camera_calibration
 from flopshot.synth.camcal import calibration_rig, exact_result
 from flopshot.ui.board_capture import SAFETY_TEXT
+from flopshot.ui.board_settings import BoardValues, load_board_values, save_board_values
 from flopshot.ui.calibration_window import CalibrationWindow
+from flopshot.ui.setup_steps import StepKey
 
 pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
@@ -87,10 +88,8 @@ def test_a_board_file_that_is_not_valid(rig: UiRig, win: CalibrationWindow, tmp_
 
 def test_the_start_needs_the_file_of_the_board(rig: UiRig, win: CalibrationWindow) -> None:
     win.board_edit.clear()
-    for focus in (False, True):
-        win.focus_first_check.setChecked(focus)
-        win.start_board_btn.click()
-        assert rig.sent() == [] and "board.json" in win.board_message.text()
+    win.start_board_btn.click()
+    assert rig.sent() == [] and "board.json" in win.board_message.text()
 
 
 def test_the_display_of_the_cycle(rig: UiRig, win: CalibrationWindow) -> None:
@@ -157,59 +156,11 @@ def test_the_result(rig: UiRig, win: CalibrationWindow) -> None:
     assert win.start_board_btn.isEnabled() and win.run_sess_btn.isEnabled()
 
 
-def test_the_focus_step_comes_first(rig: UiRig, win: CalibrationWindow) -> None:
-    win.focus_first_check.setChecked(True)
-    win.start_board_btn.click()
-    (sent,) = commands(rig, cmd.SetFocusStep)
-    assert sent.active and commands(rig, cmd.StartBoardCapture) == []
-    rig.emit(FocusEvent(1, True))
-    view = win.board_view
-    assert view.word.text() == "FOCUS" and view.focus_done_btn.isVisible()
-    for reading, word in (
-        (FocusReading("board", 412.0, 412.0, "better", VIEW), "BETTER"),
-        (FocusReading("board", 206.0, 412.0, "worse", VIEW), "WORSE"),
-    ):
-        rig.emit(FocusEvent(2, True, {"a": reading}))
-        assert view.panels["a"].trend.text() == word
-        assert view.panels["a"].source.text() == "BOARD"
-    panel = view.panels["a"]
-    assert panel.value.text() == "206" and panel.bar.value() == 50 and "412" in panel.best.text()
-    centre = FocusReading("centre", 5.4, 5.5, "same", VIEW)
-    rig.emit(FocusEvent(3, True, {"b": centre}))
-    assert view.panels["b"].source.text() == "CENTRE"
-    assert view.panels["b"].best.text() == "Best value (CENTRE): 5.5"
-    rig.emit(FocusEvent(3, True, {}, "No light from the watch flashes."))
-    assert "No light" in view.instruction.text()
-    view.focus_done_btn.click()
-    assert len(commands(rig, cmd.StartBoardCapture)) == 1
-    rig.emit(FocusEvent(4, False))
-    assert not view.focus_done_btn.isVisible() and not panel.focus_box.isVisible()
-
-
-def test_a_refusal_in_the_focus_step_stays_on_the_display(
-    rig: UiRig, win: CalibrationWindow
-) -> None:
-    view = win.board_view
-    win.tabs.setCurrentWidget(view)
-    rig.emit(FocusEvent(1, True))
-    view.focus_done_btn.click()
-    rig.emit(event("off"))
-    for _ in range(3):
-        rig.emit(FocusEvent(2, True, {"a": FocusReading("board", 1.0, 1.0, "same", VIEW)}))
-    assert view.notice.isVisible() and view.notice.text() == "text of off"
-    assert "Turn the lens" in view.instruction.text()
-    view.focus_done_btn.click()  # the next try
-    assert not view.notice.isVisible()
-    rig.emit(FocusEvent(3, False))
-    rig.emit(event("start"))
-    assert not view.notice.isVisible() and view.instruction.text() == "text of start"
-
-
 def test_two_clicks_send_one_start(rig: UiRig, win: CalibrationWindow) -> None:
     view = win.board_view
     win.start_board_btn.click()
     win.start_board_btn.click()
-    win.start_board_calibration()
+    win.start_board_capture(False)
     assert len(commands(rig, cmd.StartBoardCapture)) == 1 and not win.start_board_btn.isEnabled()
     rig.emit(event("off"))  # the core refused it: the user can start again
     assert win.start_board_btn.isEnabled()
@@ -220,20 +171,6 @@ def test_two_clicks_send_one_start(rig: UiRig, win: CalibrationWindow) -> None:
     assert len(commands(rig, cmd.StartBoardCapture)) == 2
     win._board_timer.timeout.emit()  # no answer in the time limit
     assert view.continue_btn.isEnabled()
-
-
-def test_two_clicks_in_the_focus_step(rig: UiRig, win: CalibrationWindow) -> None:
-    view = win.board_view
-    win.focus_first_check.setChecked(True)
-    win.start_board_btn.click()
-    win.start_board_calibration()
-    assert len(commands(rig, cmd.SetFocusStep)) == 1
-    rig.emit(FocusEvent(1, True))
-    assert view.focus_done_btn.isEnabled()
-    view.focus_done_btn.click()
-    rig.emit(FocusEvent(2, True))  # a reading from before the answer
-    view.focus_done_btn.click()
-    assert len(commands(rig, cmd.StartBoardCapture)) == 1
 
 
 def test_continue_and_calculate_send_the_corrected_size(rig: UiRig, win: CalibrationWindow) -> None:
@@ -269,17 +206,13 @@ def test_a_closed_window_ends_the_pictures(rig: UiRig, win: CalibrationWindow) -
     assert commands(rig, cmd.EndBoardCapture) == [cmd.EndBoardCapture(False)]
 
 
-@pytest.mark.parametrize("focus", [False, True])
-def test_a_window_that_closes_before_the_first_event(
-    rig: UiRig, win: CalibrationWindow, focus: bool
-) -> None:
+def test_a_window_that_closes_before_the_first_event(rig: UiRig, win: CalibrationWindow) -> None:
     """The core possibly started: the window ends what it started."""
-    win.focus_first_check.setChecked(focus)
     win.start_board_btn.click()
     win.close()
     start, *end = rig.fake_app.commands
-    assert isinstance(start, cmd.SetFocusStep if focus else cmd.StartBoardCapture)
-    assert end == [cmd.SetFocusStep(False), cmd.EndBoardCapture(False)]
+    assert isinstance(start, cmd.StartBoardCapture)
+    assert end == [cmd.EndBoardCapture(False)]
 
 
 def test_a_window_that_started_nothing_ends_nothing(rig: UiRig, win: CalibrationWindow) -> None:
@@ -317,3 +250,82 @@ def test_the_session_end_resets_the_display(rig: UiRig, win: CalibrationWindow) 
     rig.proxy.wait_worker(5.0)
     rig.drain()
     assert not win.board_view.in_work and win.board_view.word.text() == "NOT STARTED"
+
+
+# ---------------------------------------------------------------- the kept board (issue #630)
+
+
+def kept_window(rig: UiRig, tmp_path: Path) -> CalibrationWindow:
+    return CalibrationWindow(rig.proxy, calibration_root=tmp_path / "store", store=rig.store)
+
+
+def test_the_app_keeps_the_board_and_its_sizes(rig: UiRig, tmp_path: Path) -> None:
+    write_board(DEFAULT_BOARD, tmp_path)
+    path = str(tmp_path / "board.json")
+    first = kept_window(rig, tmp_path)
+    assert not first.board_edit.text() and first.kept_label.isHidden()
+    first.board_edit.setText(path)
+    first.square_spin.setValue(18.05)
+    first.square_spin.editingFinished.emit()
+    first.close()
+    assert load_board_values(rig.store) == BoardValues(path, 18.05, 0.0)
+    again = kept_window(rig, tmp_path)
+    assert again.board_edit.text() == path and again.square_spin.value() == 18.05
+    assert not again.kept_label.isHidden()  # the text: examine the sizes
+    again.start_board_btn.click()
+    assert commands(rig, cmd.StartBoardCapture)[0].board.square_m == pytest.approx(0.01805)
+    again.close()
+
+
+def test_another_board_does_not_get_the_measured_sizes_of_before(
+    rig: UiRig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    save_board_values(rig.store, BoardValues("one/board.json", 18.05, 13.02))
+    window = kept_window(rig, tmp_path)
+    monkeypatch.setattr(
+        "flopshot.ui.calibration_window.QFileDialog.getOpenFileName", lambda *_a: ("two.json", "")
+    )
+    window._browse_board()
+    assert load_board_values(rig.store) == BoardValues("two.json")
+    assert window.square_spin.value() == window.marker_spin.value() == 0.0
+    assert window.kept_label.isHidden()
+    window.close()
+
+
+def test_a_picture_folder_does_not_get_the_kept_board(
+    rig: UiRig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An empty field was "the board of the folder". A kept value must not change this."""
+    save_board_values(rig.store, BoardValues("one/board.json", 18.05, 13.02))
+    window = kept_window(rig, tmp_path)
+    seen: list[Any] = []
+    monkeypatch.setattr(
+        "flopshot.ui.calibration_window.solve_picture_folder", lambda _f, **k: seen.append(k)
+    )
+    monkeypatch.setattr(window.jobs, "submit", lambda _lane, job, *_a: bool(job()))
+    window.pair_dir_edit.setText(str(tmp_path))
+    window._check_folder_now()
+    window.rotation_confirm_check.setChecked(True)
+    window.run_camera_calibration_from_dir()
+    assert (seen[0]["board_file"], seen[0]["square_mm"], seen[0]["marker_mm"]) == (None, 0.0, 0.0)
+    window.square_spin.setValue(18.1)  # the user changed a value: now it is for the folder too
+    window.rotation_confirm_check.setChecked(True)
+    window.run_camera_calibration_from_dir()
+    assert (seen[1]["board_file"], seen[1]["square_mm"]) == (Path("one/board.json"), 18.1)
+    window.close()
+
+
+def test_the_button_for_the_focus_page(rig: UiRig) -> None:
+    """The one place of the focus step is the page. This window starts none."""
+    rig.window.open_calibration("Camera calibration")
+    window = rig.window.findChildren(CalibrationWindow)[0]
+    assert window.camera_tab.isAncestorOf(window.focus_page_btn)
+    rig.emit(event("move"))
+    assert not window.focus_page_btn.isEnabled()  # it would end the pictures
+    rig.emit(event("off"))
+    rig.clear_sent()
+    window.focus_page_btn.click()
+    process_events()
+    assert rig.window.step_page is StepKey.FOCUS and rig.window.focus_page.isVisible()
+    assert not commands(rig, cmd.SetFocusStep) and not commands(rig, cmd.UserActivity)
+    assert not shiboken6.isValid(window) or not window.isVisible()

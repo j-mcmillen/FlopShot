@@ -11,8 +11,12 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from test_ui_camera_step import assert_the_step_pages_fit  # noqa: E402
+from test_ui_focus_step import assert_the_focus_page_is_complete  # noqa: E402
 from test_ui_tee_step import assert_the_tee_page_is_complete  # noqa: E402
 from ui_rig import UiRig, font_boxes  # noqa: E402
+
+from flopshot.calibration.board import DEFAULT_BOARD, write_board  # noqa: E402
+from flopshot.ui.board_settings import BoardValues, save_board_values  # noqa: E402
 
 
 def main(folder: Path) -> int:
@@ -28,6 +32,12 @@ def main(folder: Path) -> int:
     with UiRig(second) as rig:
         assert_the_tee_page_is_complete(rig)
         rig.window.tee_page.discard()
+    third = folder / "focus"
+    third.mkdir()
+    write_board(DEFAULT_BOARD, third)
+    with UiRig(third) as rig:
+        save_board_values(rig.store, BoardValues(str(third / "board.json")))
+        assert_the_focus_page_is_complete(rig)
     return 0
 
 

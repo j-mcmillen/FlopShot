@@ -153,7 +153,6 @@ def test_the_texts_of_an_old_session_go_with_the_session(rig: UiRig) -> None:
 @pytest.mark.parametrize(
     ("key", "tab"),
     [
-        (StepKey.FOCUS, "Camera calibration"),
         (StepKey.CAMERA_CALIBRATION, "Camera calibration"),
         (StepKey.SESSION_CALIBRATION, "Session calibration"),
     ],
@@ -165,13 +164,6 @@ def test_a_calibration_button_opens_its_tab(rig: UiRig, key: StepKey, tab: str) 
     (window,) = rig.window.findChildren(calibration_window.CalibrationWindow)
     assert window.isVisible() and window.tabs.tabText(window.tabs.currentIndex()) == tab
     no_forbidden_command(rig)
-
-
-def test_the_focus_step_is_in_the_tab_that_the_row_opens(rig: UiRig) -> None:
-    rig.start()
-    push(rig, StepKey.FOCUS)
-    (window,) = rig.window.findChildren(calibration_window.CalibrationWindow)
-    assert window.camera_tab.isAncestorOf(window.focus_first_check)
 
 
 @pytest.mark.parametrize(
@@ -259,10 +251,9 @@ def test_each_button_sends_what_its_kind_sends(rig: UiRig, monkeypatch: pytest.M
     # The page Settings reads the settings of the controller when it shows for the first time.
     first = [type(c).__name__ for c in commands_of(rig, window.open_settings)]
     assert first == ["ReadSettings"]
-    for key in (StepKey.CONNECTION, StepKey.PICTURES, StepKey.TEE_ZONES):
+    for key in (StepKey.CONNECTION, StepKey.PICTURES, StepKey.FOCUS, StepKey.TEE_ZONES):
         assert of_row(key) == []  # only another view
     menus = {
-        StepKey.FOCUS: window.calibration_action,
         StepKey.CAMERA_CALIBRATION: window.calibration_action,
         StepKey.SESSION_CALIBRATION: window.calibration_action,
     }
@@ -295,6 +286,7 @@ def test_each_button_sends_what_its_kind_sends(rig: UiRig, monkeypatch: pytest.M
         "start_session",
         "connection",
         "pictures",
+        "focus",
         "camera_calibration",
         "session_calibration",
         "tee_zones",
