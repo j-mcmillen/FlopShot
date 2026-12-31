@@ -21,7 +21,7 @@ from typing import Literal
 
 import numpy as np
 
-from flopshot.analysis.associate import _flash_width_us, record_flashes
+from flopshot.analysis.flashes import flash_width_us, record_flashes
 from flopshot.analysis.frames import SHOT_FRAME, frame_image, is_stream
 from flopshot.analysis.streamflash import count_error
 from flopshot.analysis.types import Camera, Flash
@@ -171,7 +171,7 @@ def record_pictures(
     """The pictures of a record. ``record``: after ``streamflash.with_flash_times``, and with the
     frames of the two cameras that have only club flashes (not ``frames.ball_record``).
     ``loaded``: images that are in the memory already."""
-    half = _flash_width_us(record) / 2.0
+    half = flash_width_us(record) / 2.0
     ball = record_flashes(record)
     lists: dict[Camera, tuple[FlashFrames, ...]] = {}
     not_sure: list[Camera] = []

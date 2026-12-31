@@ -6,32 +6,32 @@ Task V4-T4 (issue #86). ``analyse_record(inp, detector=None)`` runs the steps on
 1. Detect (section 8.1): each frame of each camera (of a stream window: each frame with a ball
    flash, ``flopshot.analysis.frames``) with the detector (default: the first
    detector ``classic``). The radius range comes from the calibrations (section 11.2).
-2. Associate (section 8.2), with the hints of the input: the tee zones, the impact time of the
-   microphone and the radar ball speed, and with the flash list of each frame of a stream window
-   (``_flash_frames``, issue #515). As the boxes that can hide a ball image it gets the
-   ``occluders`` of the detector (the rule of detector 1.2.0, ``_associate_input``); its club
-   images are the club observations of ``club_confidence_min`` or more (``_with_club_images``).
-3. Position (section 8.3).
-4. Fit (section 8.4), with gravity along the level of the session calibration.
-5. Reference (section 8.5).
-6. Club (section 8.6, task V6-T2, ``flopshot.analysis.club``): the club speed from the club
+2. The ball (sections 8.2 to 8.4, issue #627, ``flopshot.analysis.flight``): one path of the ball,
+   fitted to all the pictures of the shot. It gives the flash of each ball image, the positions,
+   the velocity and the launch time. The detections are not an input. The club images of the
+   association come from the club observations of ``club_confidence_min`` or more
+   (``_with_club_images``).
+3. The checks of the path with the microphone and the radar (section 8.4,
+   ``flopshot.analysis.checks``). They change no value of the path.
+4. Reference (section 8.5).
+5. Club (section 8.6, task V6-T2, ``flopshot.analysis.club``): the club speed from the club
    images before the impact, the impact time, and the differences to the microphone and the
    radar. Its status comes after the spin (``with_club``), then ``club_differences`` applies
    the null rules of the comparison values. When the frame has a club observation and the
    step gives no club speed, the cameras get a note in ``AnalysisResult.camera_text``.
-7. Spin (section 8.7): the spin model (``flopshot.analysis.spinmodel``, task V4-T8) from the
+6. Spin (section 8.7): the spin model (``flopshot.analysis.spinmodel``, task V4-T8) from the
    club label, the ball speed and the VLA. The model runs only if the ball speed and the VLA
-   do not have the status ``none`` (section 8.7.2), thus after the first part of step 8. For a
+   do not have the status ``none`` (section 8.7.2), thus after the first part of step 7, and
+   not after a bounce on the mat: its table is for the ball speed at the club. For a
    marked ball (``labels.ball`` ``marked`` or ``radar-marked``) the measured spin of Vision 8
    (``measured_spin``, ``flopshot.analysis.spin``) takes its place when it gives a spin rate;
-   the model rate selects the number of turns. The measured spin needs the images of the
-   frames, thus step 1 keeps them for a marked ball.
-8. Quality (``flopshot.analysis.quality``): the values and their status, then the spin values
+   the model rate selects the number of turns.
+7. Quality (``flopshot.analysis.quality``): the values and their status, then the spin values
    (``with_spin``), the club speed (``with_club``) and the flags of section 10.1 with their
    best status and their factors of the confidence (``flags_of``, ``with_flags``; task V4-T5).
 
-A failure is a result (section 4.3): a missing or bad frame, a record without flashes, no ball
-image, no position or no fit gives the status ``none`` for the values and a note in
+A failure is a result (section 4.3): a missing or bad frame, a record without flashes, no camera
+calibration or no path gives the status ``none`` for the values and a note in
 ``AnalysisResult.camera_text``. ``analyse_record`` does not catch exceptions (section 12.1: an
 exception is an error in the code; the caller writes a failed result). The tests give it
 damaged and hostile records and examine that no exception comes out.
@@ -64,13 +64,6 @@ from typing import Any
 import numpy as np
 
 from flopshot.acoustics import SPEED_OF_SOUND_M_S
-from flopshot.analysis.associate import _flash_width_us as flash_width_us
-from flopshot.analysis.associate import (
-    associate,
-    club_images,
-    impact_from_microphone,
-    record_flashes,
-)
 from flopshot.analysis.calibration import (
     CalibrationProvider,
     CameraCalibration,
@@ -80,12 +73,19 @@ from flopshot.analysis.calibration import (
     applicable_session_calibration,
     ball_radius_range_px,
 )
+from flopshot.analysis.checks import with_checks
 from flopshot.analysis.club import club, club_differences, club_part_notes
 from flopshot.analysis.clubframes import ClubHead, record_club_heads, with_club_heads
 from flopshot.analysis.clubframes import club_images as club_head_images
 from flopshot.analysis.default_lens import default_camera_model
 from flopshot.analysis.detect import ClassicDetector, DetectContext, Detector
-from flopshot.analysis.fit import fit, nominal_r_unit_fixture
+from flopshot.analysis.flashes import (
+    club_images,
+    flash_width_us,
+    impact_from_microphone,
+    record_flashes,
+)
+from flopshot.analysis.flight import Pictures, fit_flight, record_pictures
 from flopshot.analysis.frames import (
     SHOT_FRAME,
     ball_record,
@@ -97,17 +97,15 @@ from flopshot.analysis.frames import (
     is_stream,
     join_ball_frames,
 )
-from flopshot.analysis.position import camera_lenses, position
+from flopshot.analysis.lenses import Lenses, camera_lenses, nominal_r_unit_fixture
 from flopshot.analysis.quality import (
     BOUNCE_TEXT,
     FLIGHT_REASON_TEXT,
-    ambiguity_reasons,
     club_cause_applies,
     club_overlap_flashes,
     examined_flags,
     flags_of,
     quality,
-    rival_check,
     with_club,
     with_flags,
     with_spin,
@@ -187,7 +185,10 @@ log = logging.getLogger(__name__)
 #: rest, and the flag ``path_misses_rest``. A record with one frame for each camera trigger gives
 #: the same values.
 #: 0.18.1: detector 1.13.1, less time in step 14 (issue #587).
-ANALYSIS_VERSION = "0.18.1"
+#: 0.19.0: the flight fit (issue #627, ``flopshot.analysis.flight``) replaces the steps associate,
+#: position and fit. A ball that touches the mat gives the values of the flight after the bounce.
+#: Without a camera calibration there are no ball values.
+ANALYSIS_VERSION = "0.19.0"
 
 #: The most worker threads for parallel frame detection (issue #253; owner limit <= 4).
 _DETECT_WORKERS_MAX = 4
@@ -451,28 +452,10 @@ def _zones(inp: AnalysisInput) -> dict[Camera, Circle]:
     return {cam: c for cam, c in out.items() if c is not None}
 
 
-def _associate_input(detections: list[FrameDetections]) -> list[FrameDetections]:
-    """The detections that the associate step gets: in ``clubs`` the boxes that can hide a
-    ball image (``FrameDetections.occluders``; section 8.2 step 5), not the club observations.
-
-    The first detector gives the boxes of the regions without a ball by the rule of detector
-    1.2.0, independent of the club head detector (section 7.3.2). Thus the ball values do not
-    depend on the club observations: with the club observations of detector 1.3.0 the associate
-    step gave other ball values on frames without a club (a leg of the player: a box of
-    confidence 0.25) and wrong ball values on frames with a club (integration of Vision 6,
-    review J4). A detector without ``occluders`` gives its club observations, as before. The
-    club images of the association come from ``_with_club_images``."""
-    out: list[FrameDetections] = []
-    for d in detections:
-        boxes = d.occluders
-        out.append(d if boxes is None or boxes == d.clubs else replace(d, clubs=tuple(boxes)))
-    return out
-
-
 def _flash_frames(
     record: ShotRecord, detections: list[FrameDetections]
 ) -> dict[Camera, dict[int, tuple[int, ...]]]:
-    """The flash lists for the associate step (``frames.image_flashes``, issue #515), for each
+    """The flash lists of the saved frames (``frames.image_flashes``, issue #515), for each
     camera with confirmed lists. Only the frames that the detector could examine: a flash in an
     unusable or dark frame has no image."""
     usable = {(d.camera, d.frame) for d in detections if d.status == "ok"}
@@ -482,21 +465,6 @@ def _flash_frames(
         if lists is not None:
             out[cam] = {n: flashes for n, flashes in lists.items() if (cam, n) in usable}
     return out
-
-
-def _club_flash_us(record: ShotRecord) -> dict[Camera, dict[int, tuple[float, ...]]]:
-    """The times (the middle, controller us, as ``Flash.t_us``) of the club flashes of each frame of
-    a stream window: they light the ball at rest too (issue #562)."""
-    half = flash_width_us(record) / 2.0
-    return {
-        cam: {
-            f.frame: tuple(c.start_us + half for c in f.club_flashes)
-            for f in record.cameras[cam].frames
-            if f.club_flashes
-        }
-        for cam in CAMERAS
-        if is_stream(record, cam)
-    }
 
 
 def _not_exposed(
@@ -532,10 +500,10 @@ def _with_club_images(
     settings: AnalysisSettings,
     flash_frames: Mapping[Camera, Mapping[int, tuple[int, ...]]],
 ) -> Association:
-    """The association with its club images (section 8.2 step 8) made from the club
+    """The association with its club images (section 8.6.2) made from the club
     observations of the detector with a confidence of ``club_confidence_min`` or more (the
-    club step uses no other; section 7.3.2 step 6), in the sequence of the associate step:
-    the frames with flashes in their sequence, camera A then camera B."""
+    club step uses no other; section 7.3.2 step 6), in the sequence of the frames, camera
+    A then camera B."""
     floor = settings.club_confidence_min
     by_frame: dict[int, list[Flash]] = {}
     for f in sorted(flashes, key=lambda f: (f.frame, f.flash)):
@@ -630,55 +598,13 @@ def _clean_record(record: object) -> tuple[ShotRecord | None, tuple[str, ...]]:
     return replace(record, cameras=clean), tuple(problems)
 
 
-def _scale_sigma(session_calibration: SessionCalibration | None, method: str) -> float | None:
-    """The relative scale uncertainty of the positions (section 8.4): for stereo positions
-    ``scale_error_ratio_sigma`` of the session calibration that applies. ``None`` (not known)
-    without it, and for the radius method (the scale comes from the focal length; no field of
-    the calibration gives its uncertainty)."""
-    if method != "stereo" or session_calibration is None:
-        return None
+def _scale_sigma(session_calibration: SessionCalibration | None) -> float | None:
+    """The relative scale uncertainty of stereo positions (section 8.4):
+    ``scale_error_ratio_sigma`` of the session calibration that applies, or ``None`` (not known)."""
     value = getattr(session_calibration, "scale_error_ratio_sigma", None)
     if not _finite_number(value) or float(value) < 0.0:  # type: ignore[arg-type]
         return None
     return float(value)  # type: ignore[arg-type]
-
-
-def _rest_usable(rest: object) -> bool:
-    """True if the fit can use this ball at rest for the launch point (``fit``: a status that
-    is not ``"none"``, a position and its covariance)."""
-    return (
-        rest is not None
-        and getattr(rest, "status", "none") != "none"
-        and getattr(rest, "p_unit_m", None) is not None
-        and getattr(rest, "p_unit_cov", None) is not None
-    )
-
-
-def rival_positions(rival: BallPositions, selected: BallPositions) -> BallPositions:
-    """The positions of a rival assignment for its fit (section 8.8, issue #231): its moving
-    positions with the ball at rest of the selected positions, if that one is usable.
-
-    The values of a rival are compared at the same point as the selected values: the point of
-    its path nearest to the selected ball at rest. Without this, a rival without a ball at rest
-    gives its values at its first position, and a rival with another image at rest at another
-    point of the path: the difference is then the turn by gravity between the two points, not a
-    dependence on the flash numbers (review of pull request #235, F2)."""
-    if _rest_usable(selected.at_rest):
-        return replace(rival, at_rest=selected.at_rest)
-    return rival
-
-
-def _rest_count_is_lower_limit(association: Association, settings: AnalysisSettings) -> bool:
-    """True if the image of the ball at rest that gave ``flashes_at_rest`` (camera A, else
-    camera B, as the associate step) is saturated: the count is then a lower limit only
-    (section 8.2 step 6)."""
-    for cam in CAMERAS:
-        image = association.at_rest.get(cam) if isinstance(association.at_rest, Mapping) else None
-        if image is not None:
-            obs = getattr(image, "obs", None)
-            fraction = getattr(obs, "saturated_fraction", 0.0)
-            return _finite_number(fraction) and float(fraction) > settings.rest_saturated_limit
-    return False
 
 
 def _notes(
@@ -688,39 +614,33 @@ def _notes(
     positions: BallPositions | None,
     ball_fit: BallFit | None,
 ) -> dict[Camera, str]:
-    """``cameras.<x>.text`` of ``analysis.json``: why a camera gave no position, why the fit gave no
-    value, and that the ball touched the mat (issue #627)."""
+    """``cameras.<x>.text`` of ``analysis.json``: that a camera gave no image for the path, why the
+    fit gave no value, and that the ball touched the mat (issue #627)."""
     out = dict(notes)
+    ok = ball_fit is not None and ball_fit.ok
     for cam in CAMERAS:
         if cam in out:
             continue
         balls = sum(len(d.balls) for d in detections if d.camera == cam)
         moving = len(association.moving.get(cam, ())) if association is not None else 0
-        if balls == 0:
+        if ok and positions is not None and positions.method == "radius":
+            out[cam] = (
+                "The ball path comes from this camera only."
+                if positions.radius_camera == cam
+                else "No image of the ball path: the other camera gave the path."
+            )
+        elif not ok and balls == 0 and moving == 0:
             out[cam] = "No ball image in the frame."
-        elif moving < 2:
-            out[cam] = f"{moving} moving ball image(s) with a flash number; 2 are necessary."
-        elif positions is not None and positions.method == "radius":
-            if positions.radius_camera == cam:
-                out[cam] = "Fewer than 2 stereo positions: the positions of this camera only."
-            else:
-                out[cam] = "Fewer than 2 stereo positions: the other camera gave the positions."
         else:
             out[cam] = ""
-    if ball_fit is not None and ball_fit.status != "ok" and ball_fit.reason is not None:
-        text = {
-            "few_positions": "Fewer than 2 usable positions: no fit.",
-            "singular": "The fit is not defined (the positions are at one time).",
-            "speed": "The fit gave a speed that is not possible: no value.",
-            "direction": "The fit gave a direction that is not possible: no value.",
-            "chi2": "The positions do not agree with one path: no value.",
-            **FLIGHT_REASON_TEXT,
-        }[ball_fit.reason]
-        for cam in CAMERAS:
-            out[cam] = (out[cam] + " " + text).strip()
+    text = None
+    if ball_fit is not None and not ball_fit.ok and ball_fit.reason is not None:
+        text = FLIGHT_REASON_TEXT[ball_fit.reason]
     elif ball_fit is not None and ball_fit.ok and ball_fit.model == "bounce":
+        text = BOUNCE_TEXT
+    if text is not None:
         for cam in CAMERAS:
-            out[cam] = (out[cam] + " " + BOUNCE_TEXT).strip()
+            out[cam] = f"{out[cam]} {text}".strip()
     return out
 
 
@@ -800,7 +720,7 @@ def measured_spin(
     level_sigma_deg: float | None,
     model: SpinResult | None,
 ) -> SpinMeasurement | None:
-    """Step 7 from a marked ball (section 8.7.1, Vision 8 tasks V8-T2 and V8-T3,
+    """Step 6 from a marked ball (section 8.7.1, Vision 8 tasks V8-T2 and V8-T3,
     ``flopshot.analysis.spin``). ``None`` for a ball type without the marking pattern or a fit
     without a velocity: the spin model of section 8.7.2 then gives the spin as before.
 
@@ -838,9 +758,13 @@ def measured_spin(
         )
 
 
-def _model_spin(inp: AnalysisInput, q: Quality) -> SpinResult | None:
-    """Step 7 from the spin model (section 8.7.2, task V4-T8). It runs only if the ball speed
-    and the VLA do not have the status ``none``; an ``estimated`` value is used."""
+def _model_spin(inp: AnalysisInput, q: Quality, ball_fit: BallFit) -> SpinResult | None:
+    """Step 6 from the spin model (section 8.7.2, task V4-T8). It runs only if the ball speed
+    and the VLA do not have the status ``none``; an ``estimated`` value is used. ``None`` after a
+    bounce on the mat (issue #627): the table is for the ball speed at the club. Then the number of
+    turns of a measured spin also has no help from the model."""
+    if ball_fit.model == "bounce":
+        return None
     speed = q.values["ball_speed_mps"]
     vla = q.values["vla_deg"]
     if speed.status == "none" or vla.status == "none":
@@ -889,7 +813,8 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         ball_only, stream_notes = ball_record(record)
         inp = replace(inp, record=ball_only)
     marked = isinstance(inp.labels, Labels) and is_marked(inp.labels.ball)
-    frame_images: dict[tuple[Camera, int], np.ndarray] | None = {} if marked else None
+    # The images for the flight fit and for the spin step of a marked ball.
+    frame_images: dict[tuple[Camera, int], np.ndarray] = {}
     detections, sizes, notes = detect_frames(
         inp, detector, counts, camera_cal, session_cal, frame_images
     )
@@ -908,26 +833,29 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
     radar = _radar(inp)
     impact = impact_from_microphone(record, inp.sound_delay_us) if record is not None else None
     # The microphone time is evidence only with the setting ``mic_hint`` (off by default, issue
-    # #335), and not if it is possibly late (open item 8, task V4-T5). Else the associate step
-    # and the fit do not get it. The club step always gets it for the comparison
+    # #335), and not if it is possibly late (open item 8, task V4-T5). Else the flight fit
+    # and its check do not get it. The club step always gets it for the comparison
     # ``mic_difference_us``.
     evidence = impact if settings.mic_hint and not mic_possibly_late(record) else None
-    radar_speed = radar.ball_speed_mps if radar is not None else None
-    radar_sigma = radar.ball_speed_sigma_mps if radar is not None else None
-    association = associate(
-        _associate_input(joined),
-        flashes,
-        camera_cal,
-        tee_zones=_zones(inp),
-        radar_ball_speed_mps=radar_speed,
-        impact_us=evidence,
-        image_sizes=sizes,
-        settings=settings,
-        radar_ball_speed_sigma_mps=radar_sigma,
-        session_calibration=session_cal,
-        flash_frames=flash_frames,
-        club_flash_us=None if record is None else _club_flash_us(record),
+    scale_sigma = _scale_sigma(session_cal)
+    pictures = (
+        record_pictures(record, inp.record_dir, frame_images)
+        if record is not None
+        else Pictures({}, {c: () for c in CAMERAS})
     )
+    flight = fit_flight(
+        pictures,
+        camera_cal,
+        session_cal,
+        scale_sigma_ratio=scale_sigma,
+        impact_us=evidence,
+        settings=settings,
+    )
+    # The club step uses the default lens if the calibration is not for the two cameras.
+    nominal_lens = Lenses(camera_cal, session_cal, sizes).nominal
+    positions = replace(flight.positions, nominal_lens=nominal_lens)
+    ball_fit = with_checks(flight.fit, evidence, radar, settings)
+    association = flight.association
     association = _with_club_images(association, joined, flashes, settings, flash_frames)
     association = replace(
         association, not_exposed={c: tuple(sorted((*a, *b))) for c, (a, b) in not_exposed.items()}
@@ -936,8 +864,6 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         # The comparison of the frames knows the flash of each head, also of the club flashes.
         club_of = {c: club_head_images(h, SHOT_FRAME) for c, h in heads.items()}
         association = replace(association, club={**association.club, **club_of})
-    positions = position(association, camera_cal, session_cal, image_sizes=sizes, settings=settings)
-    level = None if session_cal is None else session_cal.R_unit_fixture[:, 2]
     # Without a session calibration: the designed mounting of the unit from the pose of camera
     # B of the camera calibration (section 8.5).
     nominal = (
@@ -945,43 +871,7 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         if camera_cal is not None
         else nominal_r_unit_fixture()
     )
-    ball_fit = fit(
-        positions,
-        level,
-        R_unit_fixture=nominal if session_cal is None else session_cal.R_unit_fixture,
-        flashes=association.flashes,
-        mic_impact_us=evidence,
-        radar=radar,
-        settings=settings,
-        scale_sigma_ratio=_scale_sigma(session_cal, positions.method),
-        rest_count_is_lower_limit=_rest_count_is_lower_limit(association, settings),
-        rest_count_range=association.flashes_at_rest_range,
-        rest_count_independent=association.flashes_at_rest_independent,
-        association=association,
-        flash_frames=flash_frames,
-        stream=record is not None and is_stream(record),
-    )
     angles = reference(ball_fit, session_cal, settings, nominal=nominal)
-    # Issue #231 (section 8.8): the rival assignments of the flash numbers, fitted as the
-    # selected one. If their values agree, the flash numbers do not limit the values.
-    rivals = None
-    if association.rivals and ball_fit.ok:
-        fitted = []
-        for alt in association.rivals:
-            alt_positions = position(
-                alt, camera_cal, session_cal, image_sizes=sizes, settings=settings
-            )
-            alt_positions = rival_positions(alt_positions, positions)
-            alt_fit = fit(
-                alt_positions,
-                level,
-                R_unit_fixture=nominal if session_cal is None else session_cal.R_unit_fixture,
-                flashes=alt.flashes,
-                settings=settings,
-                scale_sigma_ratio=_scale_sigma(session_cal, alt_positions.method),
-            )
-            fitted.append((alt_fit, reference(alt_fit, session_cal, settings, nominal=nominal)))
-        rivals = rival_check(ball_fit, angles, fitted, settings)
     club_result = club(
         association,
         ball_fit,
@@ -994,12 +884,10 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         settings=settings,
         heads=heads,
     )
-    q = quality(association, positions, ball_fit, angles, rivals)
-    # Issue #415: the reasons of the association and the reason of an ambiguous flash spacing.
-    reasons = ambiguity_reasons(association, ball_fit)
-    model = _model_spin(inp, q)
+    q = quality(association, positions, ball_fit, angles)
+    model = _model_spin(inp, q, ball_fit)
     measurement = None
-    if marked and frame_images is not None:
+    if marked:
         measurement = measured_spin(
             inp,
             association=association,
@@ -1013,7 +901,7 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         )
     spin = select_spin(None if measurement is None else measurement.spin, model)
     q = with_spin(q, spin)
-    club_scale_known = _scale_sigma(session_cal, club_result.method) is not None
+    club_scale_known = club_result.method == "stereo" and scale_sigma is not None
     q = with_club(
         q,
         club_result,
@@ -1041,7 +929,6 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         settings=settings,
         club_overlap=overlap,
         club_scale_known=club_scale_known,
-        rival_check=rivals,
         spin=spin,
     )
     q = with_flags(q, flags, examined_flags(association, ball_fit))
@@ -1076,9 +963,6 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
             _club_notes(_notes(notes, detections, association, positions, ball_fit), club_result),
             not_exposed,
         ),
-        ambiguous=association.ambiguous or bool(reasons),
-        ambiguous_reasons=reasons,
-        rival_check=rivals,
         input_problems=tuple(problems),
         spin_measurement=measurement,
     )
@@ -1091,5 +975,4 @@ __all__ = [
     "measured_spin",
     "mic_possibly_late",
     "record_input",
-    "rival_positions",
 ]

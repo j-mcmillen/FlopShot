@@ -25,7 +25,6 @@ from dataclasses import dataclass
 import numpy as np
 
 from flopshot.analysis.calibration import CameraCalibration, SessionCalibration
-from flopshot.analysis.fit import nominal_r_unit_fixture
 from flopshot.analysis.flight.engine import Candidate, PriorOf, Shot, at_impact, fit_paths
 from flopshot.analysis.flight.optics import View
 from flopshot.analysis.flight.path import Prior, Seen, solve
@@ -41,6 +40,7 @@ from flopshot.analysis.flight.result import (
 )
 from flopshot.analysis.flight.score import score_map
 from flopshot.analysis.flight.search import Event, Rest, Scene
+from flopshot.analysis.lenses import nominal_r_unit_fixture
 from flopshot.analysis.settings import AnalysisSettings
 from flopshot.analysis.types import BALL_RADIUS_M, BallObservation
 

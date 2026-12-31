@@ -134,6 +134,8 @@ BOUNCE_TEXT = (
 #: ``FitReason``. The notes of the cameras, the flag ``fit_rejected`` and ``error`` of the result
 #: file use them.
 FLIGHT_REASON_TEXT: Mapping[FitReason, str] = {
+    "speed": "The speed of the ball path is not possible.",
+    "direction": "The direction of the ball path is not possible.",
     "no_calibration": "The cameras are not calibrated: no ball path can be calculated.",
     "no_path": "No ball path agrees with the pictures.",
     "few_images": "There are too few clear pictures of the ball after the impact.",
