@@ -1882,11 +1882,13 @@ def new_camera_calibration_scene(stage: Stage) -> None:
         both(app, "05-go-to-the-unit", "The strobe is armed and the pictures start")
 
         def pose(number: int, images: dict[str, Any], grabs: tuple[str, str] = ("", "")) -> None:
-            stage.wait(
-                lambda: events[-1].phase == "still" and events[-1].poses == number - 1,
-                f"hold still, pose {number}",
-                40.0,
-            )
+            def still() -> bool:
+                last = events[-1]
+                if last.phase == "paused" and page.start_button.isEnabled():
+                    page.start_button.click()  # the arm time ended (300 s): continue, as a user
+                return last.phase == "still" and last.poses == number - 1
+
+            stage.wait(still, f"hold still, pose {number}", 40.0)
             for c, item in scenes.items():
                 item.calibration = images[c]
             if grabs[0]:
