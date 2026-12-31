@@ -396,11 +396,11 @@ class TeeStepPage(StepPage):
         )
         if self._live:
             if light:
-                self._seen.add(camera)
+                self._saw(camera)
             view.note = "" if light else DARK_NOW_TEXT if self._lit else LOOK_DARK_TEXT
             return True
         if light:
-            self._seen.add(camera)
+            self._saw(camera)
         else:
             view.reason = (
                 TRIGGER_TEXT
@@ -410,6 +410,11 @@ class TeeStepPage(StepPage):
                 else DARK_TEXT
             )
         return light
+
+    def _saw(self, camera: CameraId) -> None:
+        if camera not in self._seen:
+            self._seen.add(camera)
+            self.show_state()  # "The zones are correct" is possible now
 
     def _gate_open(self) -> bool:
         event = getattr(self.proxy, "tee_event", None)
@@ -723,7 +728,8 @@ class TeeStepPage(StepPage):
             head = KEPT_TEXT if self._source == "kept" else EARLIER_TEXT
             colour = style.WARNING
         self.bar.show_head(head, colour, bool(changes) and not sent)
-        self.tee_label.setText(" ".join(self._texts(changes, to_check, unseen)) if running else "")
+        texts = self._texts(changes, to_check, zones, unseen) if running else []
+        self.tee_label.setText(" ".join(texts))
         self.save_button.setToolTip(self._effect() if running else START_TEXT)
         self.correct_button.setToolTip(self.save_button.toolTip())
         if asks:
@@ -733,7 +739,13 @@ class TeeStepPage(StepPage):
         armed = can_be_armed(getattr(self.proxy, "arm_state", None))
         return tee.save_effect(self.proxy, self._command()[0], armed=armed)
 
-    def _texts(self, changes: list[CameraId], to_check: bool, unseen: list[CameraId]) -> list[str]:
+    def _texts(
+        self,
+        changes: list[CameraId],
+        to_check: bool,
+        zones: list[CameraId],
+        unseen: list[CameraId],
+    ) -> list[str]:
         texts = [t for t in self._notes.values() if t] + self._rotation_texts()
         if text := tee.unused_zones_text(self.proxy):
             texts.append(text)
@@ -745,9 +757,11 @@ class TeeStepPage(StepPage):
             return texts
         if changes or self._problem:
             texts.append(f"{SAVE_BUTTON}: {self._effect()}")
-            others = [c for c in self._base.zones if c not in changes and c in self._seen]
-            if to_check and others:
-                texts.append(f"It also marks the zone of camera {names(others)} as checked.")
+            others = [c for c in zones if c not in changes]
+            if to_check and others:  # the core has one mark for all the zones
+                text = f"It also marks the zone of camera {names(others)} as checked"
+                look = "." if not set(others) & set(unseen) else ": look at its picture before."
+                texts.append(text + look)
         elif to_check:
             if unseen:
                 texts.append(

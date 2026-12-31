@@ -56,6 +56,12 @@ AUTO_SOURCE = "auto"
 NEXT_ARM_TEXT = "The tee watcher settings apply at the next arm."
 #: A new zone in an arm that uses the tee watcher: the detector is in the app.
 ZONES_NOW_TEXT = "The strobe stays armed, and the app looks for the ball in the new zones at once."
+#: With an open ball gate there are no watch frames (firmware R13): the gate stays open until a shot
+#: or the end of its time.
+GATE_STAYS_TEXT = (
+    "The strobe stays armed, and the ball gate stays open for now: a hit starts a shot. The app "
+    "looks for the ball in the new zones when the gate is closed again."
+)
 #: The still time is a value of the detector in the app, not of the firmware.
 STILL_NOW_TEXT = "The still time operates at once, also while the strobe is armed."
 STILL_LATER_TEXT = "The still time operates when the tee watcher is on."
@@ -311,7 +317,8 @@ def save_effect(proxy: object, command: SetTeeWatch, *, armed: bool) -> str:
         text = "Without a tee zone, the tee watcher stays off."
     if arm_uses_tee_watcher(arm, event):
         if command.enabled:
-            return f"{text} {ZONES_NOW_TEXT} {NEXT_ARM_TEXT}"
+            now = GATE_STAYS_TEXT if event is not None and event.gate == "open" else ZONES_NOW_TEXT
+            return f"{text} {now} {NEXT_ARM_TEXT}"
         link = getattr(proxy, "link_status", None)
         connected = link is None or (link.connected and link.ready)
         return f"{text} {STOPS_TEXT if connected else CANNOT_STOP_TEXT}"
