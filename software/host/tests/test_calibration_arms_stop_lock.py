@@ -277,10 +277,11 @@ def test_no_line_of_a_change_after_the_last_stop(
     assert rig.arms == [] and rig.sim.settings["flash_count"] != 3
 
 
-def test_a_refused_change_tells_that_nothing_changed(
+def test_a_refused_job_tells_that_nothing_changed(
     make: Make,  # noqa: F811
 ) -> None:
-    """A change that comes in the grace time of the session end (after the first ``stop``)."""
+    """A change and a restore that come in the grace time of the session end (after the first
+    ``stop``). The restore has no new try."""
     rig = make("step")
     core = rig.core
     kept, shown = dict(core.session_settings), len(rig.events.of(out.ControllerSettings))
@@ -289,6 +290,8 @@ def test_a_refused_change_tells_that_nothing_changed(
 
     def changed(seconds: float) -> None:
         rig.do(cmd.ChangeSetting("flash_count", 3))
+        core.session_settings["lockout_ms"] = 700
+        core._submit_restore(attempt=1)
         grace(seconds)
 
     core._grace = changed
@@ -296,7 +299,9 @@ def test_a_refused_change_tells_that_nothing_changed(
     texts = [m.text for m in rig.events.of(out.Message)]
     assert "setting flash_count not changed: The session ends." in texts
     assert "set flash_count 3" not in [x for _, x, _ in wire.rows]
-    assert core.session_settings == kept
+    assert "the session settings were not sent again: The session ends." in texts
+    assert not core._restore_retry and rig.sim.settings["lockout_ms"] != 700
+    assert core.session_settings == {**kept, "lockout_ms": 700}
     assert len(rig.events.of(out.ControllerSettings)) == shown
 
 
