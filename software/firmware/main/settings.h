@@ -76,8 +76,8 @@ typedef struct {
     /* 0.13.0: from the predicted time of the impact to the predicted start of the ball flashes. Only with a time that the
      * club speed gave: ball_predict_us has no margin. It changes only in IDLE. */
     uint32_t impact_margin_us;
-    /* 0.14.0 (radar-impact-prediction.md section 3, issue #546): only with club_auto 2 (the radar curve). They change only
-     * in IDLE, as the club flash settings. */
+    /* 0.14.0 (radar-impact-prediction.md section 3, issue #546): only with club_auto 2 (the radar curve). mic_early_us
+     * changes only in IDLE, as the club flash settings. 0.15.0: impact_offset_mm also between two shots of an arm. */
     uint32_t impact_offset_mm;    /* from the pass at the radar to the impact, in the speed scale of the radar */
     uint32_t mic_early_us;        /* a microphone edge earlier than this before the predicted impact does not start the
                                    * ball flashes */
@@ -94,6 +94,8 @@ typedef struct {
 #define RADAR_SETTING_REFUSAL     "change the radar detector settings while the strobe is disarmed."
 /* 0.12.0: the reason of the refusal of a club flash setting outside IDLE. */
 #define CLUB_SETTING_REFUSAL      "change the club flash settings while the strobe is disarmed."
+/* 0.15.0: the reason of the refusal of impact_offset_mm during a shot. */
+#define OFFSET_SETTING_REFUSAL    "change impact_offset_mm while no shot is in progress."
 
 /* Pure functions (no hardware, no lock): settings_logic.c. */
 void settings_defaults(settings_t *s);
@@ -140,8 +142,10 @@ void settings_ranges_json(jsonw_t *w);
  * disarmed. Pure: returns NULL if the change of 'name' is permitted, otherwise the reason
  * (WATCH_SETTING_REFUSAL). 0.11.0: the same for the settings of the radar detector (RADAR_SETTING_REFUSAL). 0.12.0:
  * the same for the club flash settings (CLUB_SETTING_REFUSAL). Other settings: always NULL.
+ * 0.15.0 (issue #625): impact_offset_mm also changes while the strobe is armed. Only a shot that runs refuses it
+ * (OFFSET_SETTING_REFUSAL). shot_active: from the trigger to the last record of the shot (shot_is_active()).
  */
-const char *settings_check_when(const char *name, bool seq_idle, bool strobe_armed);
+const char *settings_check_when(const char *name, bool seq_idle, bool strobe_armed, bool shot_active);
 
 /* 0.11.0: true if 'name' is one of the six settings of the radar detector (radar_detector to radar_track_hz). */
 bool settings_is_radar_detector(const char *name);

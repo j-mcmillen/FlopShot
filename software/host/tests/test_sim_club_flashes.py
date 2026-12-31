@@ -14,7 +14,7 @@ import copy
 from typing import Any
 
 import pytest
-from test_sim_calframes import Rig
+from test_sim_calframes import Rig as SimRig
 
 from flopshot.core.settings_rules import plan_settings
 from flopshot.link.protocol import Shot, dumps_record, parse_line
@@ -26,6 +26,19 @@ from flopshot.sim.play import shift_shot_record
 STREAM = ("camera_sync delay", "mic_wait_ms 150", "radar_post_ms 200")
 CLUB = (*STREAM, "club_flash_count 16")
 WIDTH = 12
+#: The defaults that firmware 0.15.0 changed (issue #625). The tests start from the old values.
+OLD = (
+    "club_auto 0",
+    "impact_margin_us 0",
+    "mic_wait_ms 50",
+    "radar_min_hz 1500",
+    "club_flash_count 0",
+)
+
+
+class Rig(SimRig):
+    def __init__(self, *settings: str, **kw: Any) -> None:
+        super().__init__(*(OLD if kw.get("proto", cfg.LATEST) >= 11 else ()), *settings, **kw)
 
 
 def shot(
@@ -203,7 +216,7 @@ def test_the_other_shots_do_not_change(trigger: str, sync: str) -> None:
     assert r["ball_start"] is None
 
 
-def test_the_default_gives_the_shot_of_protocol_7() -> None:
+def test_the_old_defaults_give_the_shot_of_protocol_7() -> None:
     new, old = shot(Rig(gate=False)), shot(Rig(gate=False, proto=7))
     assert new.pop("club_flash_us") == [] and new.pop("club_flash_error") is None
     assert new.pop("ball_start") is None
@@ -258,9 +271,11 @@ def test_a_halt_in_the_shot(
 
 def test_the_settings_change_only_in_idle() -> None:
     rig = Rig(gate=False)
-    for name in cfg.CLUB_NAMES:
+    for name in cfg.CLUB_NAMES - {cfg.OFFSET_NAME}:
         ack = rig.ask(f"set {name} 10")
         assert not ack["ok"] and ack["text"] == cfg.CLUB_IDLE_ONLY
+    ack = Rig(gate=False, proto=10).ask("set impact_offset_mm 10")  # firmware 0.14.0
+    assert not ack["ok"] and ack["text"] == cfg.CLUB_IDLE_ONLY
     assert not Rig(gate=False, arm=None, proto=7).ask("set club_flash_count 1")["ok"]
 
 
@@ -553,6 +568,23 @@ def test_the_curve_gives_the_times() -> None:
     assert any(line.startswith("Club pass at radar") for line in console.shot_lines("READY", 0, r))
 
 
+def test_the_offset_distance_changes_between_two_shots_of_an_arm() -> None:
+    """Protocol 11 (issue #625). A shot uses the value that it had at its start."""
+    rig = Rig(*AUTO, "club_auto 2", "impact_offset_mm 50", gate=False)
+    rig.ctl.club_pass_after_us = PASS
+    first = shot(rig, halt=(30_000, "set impact_offset_mm 90"))
+    answer = next(r for r in rig.out.records() if r["t"] == "ack" and r["req"] == 99)
+    assert not answer["ok"] and answer["text"] == cfg.OFFSET_IN_SHOT
+    assert first["settings"]["impact_offset_mm"] == 50
+    assert first["impact_pred_us"] - first["club_pass_us"] == 3937
+    assert rig.ctl.armed
+    ack = rig.ask("set impact_offset_mm 120")  # ready or in the lock-out
+    assert ack["ok"] and ack["text"].splitlines()[1] == "The value applies from the next shot."
+    second = shot(rig)
+    assert second["settings"]["impact_offset_mm"] == 120
+    assert second["impact_pred_us"] - second["club_pass_us"] == 9449
+
+
 def test_the_offset_distance_moves_the_prediction() -> None:
     r = curve_shot("impact_offset_mm 120")
     assert r["impact_pred_us"] - r["club_pass_us"] == 9449  # 120 mm at 12.7 m/s
@@ -587,8 +619,8 @@ def test_with_no_curve_the_settings_give_the_times(kw: dict[str, Any]) -> None:
     r = curve_shot(**kw)
     assert "club_pass_us" not in r and "mic_early_ignored" not in r
     assert r["club_speed_mps"] is None and r["impact_pred_us"] is None
-    # The controller waits 100 ms for an estimate, then the settings give the times.
-    assert after_radar(r, "flash_us") == [100_000 + 1750 * k for k in range(8)]
+    # The controller waits 140 ms for an estimate, then the settings give the times.
+    assert after_radar(r, "flash_us") == [140_000 + 1750 * k for k in range(8)]
     r = curve_shot(**kw, edge_us=70_000)
     assert r["ball_start"] == "mic" and after_radar(r, "flash_us")[0] == 70_000
     assert r["club_flash_us"] == []
@@ -665,9 +697,9 @@ def test_the_microphone_listens_again_2_ms_after_an_early_edge() -> None:
 
 
 def test_the_warning_of_the_curve_has_its_own_limit() -> None:
-    rig = Rig("mic_wait_ms 147", gate=False, arm=None)
-    assert rig.ask("set club_auto 2")["text"].endswith(cfg.CLUB_CURVE_WAIT)  # 147.764 ms
-    assert "Warning" not in rig.ask("set mic_wait_ms 148")["text"]
+    rig = Rig("mic_wait_ms 173", gate=False, arm=None)
+    assert rig.ask("set club_auto 2")["text"].endswith(cfg.CLUB_CURVE_WAIT)  # 173.587 ms
+    assert "Warning" not in rig.ask("set mic_wait_ms 174")["text"]
     assert rig.ask("set impact_offset_mm 100")["text"].endswith(cfg.CLUB_CURVE_WAIT)
 
 
@@ -690,3 +722,28 @@ def test_the_other_choices_do_not_change(value: str) -> None:
         return r
 
     assert one(10) == one(9)
+
+
+def test_the_defaults_of_firmware_0_15_0_give_a_predicted_shot() -> None:
+    """No setting is necessary (issue #625): the edge until 5 ms after the predicted impact starts
+    the ball flashes, else the prediction plus 5 ms. 4 club flashes come before the impact. The
+    microphone and ``trig`` start a shot as before, with no club flash."""
+    for edge_us, start, first_us in (
+        (CURVE_IMPACT + 4999, "mic", CURVE_IMPACT + 4999),
+        # A club flash started 1 us before this edge: its 12 us and the gap (R3) come first.
+        (CURVE_IMPACT - 6999, "mic", CURVE_IMPACT - 7000 + 12 + 420),
+        (None, "predicted", CURVE_IMPACT + 5000),
+    ):
+        rig = SimRig(gate=False)
+        rig.ctl.club_speed_mps, rig.ctl.club_pass_after_us = 12.7, PASS
+        r = shot(rig, edge_us=edge_us)
+        shutter = max(r[f"shutter_{c}"]["open_us"] for c in "ab") - r["radar_us"]
+        assert shutter < first_us  # camera_sync strobe, the default
+        assert (r["ball_start"], after_radar(r, "flash_us")[0]) == (start, first_us)
+        assert r["impact_pred_us"] == r["radar_us"] + CURVE_IMPACT
+        # The last one is one period (3500 us) before the predicted impact.
+        club = [CURVE_IMPACT - k * 3500 for k in (4, 3, 2, 1)]
+        assert after_radar(r, "club_flash_us") == [t for t in club if t < first_us]
+    for trigger in ("mic", "manual"):
+        r = shot(SimRig(gate=False), trigger)
+        assert r["ball_start"] is None and len(r["flash_us"]) == 8 and r["club_flash_us"] == []

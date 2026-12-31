@@ -301,11 +301,15 @@ class FlashCapture:
             info["board"] = before
             raise
         self.board = board
-        # The reasons of a trial calculation with the old sizes tell nothing now.
-        self.guidance = dataclasses.replace(
-            self.guidance, enough=False, missing=(), trial_result=None
-        )
+        self._state()
         return True
+
+    def _state(self) -> None:
+        """The guidance again after a change of the pictures or of the sizes without a new pose. No
+        trial calculation: ``enough`` comes only with the next pose."""
+        guide = dataclasses.replace(self.guide, trial_calculation=False)
+        state = guidance(self.pictures, self.board, settings=self.settings, guide=guide)
+        self.guidance = dataclasses.replace(state, enough=False)
 
     def _drop_worst(self, result: Any) -> bool:
         """Take the picture with the largest error out (module text). False: the result is not
@@ -346,12 +350,14 @@ class FlashCapture:
                 return
 
     def solve(self, **kwargs: Any) -> FolderSolve:
-        """``solve_picture_folder`` of the pictures, without the bad pictures."""
+        """``solve_picture_folder`` of the pictures, without the bad pictures. ``guidance`` then
+        has the state of the pictures that stay."""
         self.start_again = False
         while True:
             solved = solve_picture_folder(self.folder.path, **kwargs)
             if not solved.result.refused or not self._drop_worst(solved.result):
                 return solved
+            self._state()
             solved.file.unlink()  # one result in the folder: that of the pictures in it
 
     def _pictures(self, bursts: Sequence[Burst]) -> list[dict[str, BurstPicture]]:

@@ -173,7 +173,7 @@ The method, for each block of 240 frames:
 | --- | --- | --- | --- |
 | `threshold` | 6 | - | The value of the band against its noise floor |
 | `blocks` | 3 | - | Consecutive over-blocks |
-| `min_hz` | 1500 Hz | 200 to 5000 | Low limit of the band (9.3 m/s along the line of sight) |
+| `min_hz` | 1050 Hz (firmware 0.14.0 and before: 1500 Hz) | 200 to 5000 | Low limit of the band (6.5 m/s along the line of sight; 1500 Hz: 9.3 m/s). The results of sections 5 to 10 are for 1500 Hz, if they give no other value |
 | `max_hz` | 10 000 Hz | 1000 to 23 800 | High limit of the band (62 m/s) |
 | `dir_ratio` | 2 | 0 to 100 | The approaching band against the receding band |
 | `direction` | 1 | -1 to 1 | The sign of an approaching reflector. 0.5 or more: positive. -0.5 or less: negative. Between them (0): the side with the larger value, with no comparison (`dir_ratio` has no effect) |
@@ -245,7 +245,7 @@ The defaults of each detector, 800 swing runs and 101 cases that are not a swing
   | 1750 | 154 / 176 / 0 / 0 | 86 / 193 / 0 / 0 |
   | 2000 | 156 / 187 / 0 / 0 | 84 / 219 / 0 / 0 |
 
-  The rule for the default (first no detection in the other cases, then the most `in_time` runs) gives 1500 Hz on seed 1. Seed 2 does not confirm the advantage of 1500 Hz against 1000 Hz: 1000 Hz also has no wrong detection and has 33 fewer `missed` runs. The owner decides between 1500 Hz and 1000 Hz.
+  The rule for the default (first no detection in the other cases, then the most `in_time` runs) gives 1500 Hz on seed 1. Seed 2 does not confirm the advantage of 1500 Hz against 1000 Hz: 1000 Hz also has no wrong detection and has 33 fewer `missed` runs. The owner decided on 30 December 2026 for a lower value (issue #625): the default is 1050 Hz from firmware 0.15.0 (section 11.6).
 - **The differences between the seeds are larger than the differences between the points.** The second reviewer measured the 100 swings of six seeds (defaults of v1, only `min_hz` changed; `in_time` / `missed`, 800 runs for each seed):
 
   | Seed | 1500 Hz | 1000 Hz |
@@ -403,7 +403,7 @@ The numbers of the last two parts come from the review of pull request #508. The
 
 ## 11. The pass time from the radar curve
 
-The design is [the prediction of the impact](radar-impact-prediction.md) (issue #546). The code is `radar_curve.h` and `radar_curve.c`; the comment at the top of `radar_curve.h` gives the method and each value. The firmware uses it with `club_auto` 2 (`radar_predict_block()` in `radar_run.c`). **On a controller, only the time of the steps was measured (section 11.4), with no swing.** All other results of this section are calculations on session records.
+The design is [the prediction of the impact](radar-impact-prediction.md) (issue #546). The code is `radar_curve.h` and `radar_curve.c`; the comment at the top of `radar_curve.h` gives the method and each value. The firmware uses it with `club_auto` 2 (`radar_predict_block()` in `radar_run.c`). **On a controller, the time of the steps was measured for firmware 0.14.0 (section 11.4).** All other results of this section are calculations on session records. Sections 11.2 and 11.3 are for the table of 0.14.0 (35 shots, 13 reference speeds). Section 11.6 is for the present table (0.15.0, issue #625).
 
 ### 11.1 Tools
 
@@ -421,8 +421,11 @@ python radar_curve_replay.py --each --test <session>
 
 - With `--train`, the replay makes a table of these sessions for each session under test, and the session under test is never in its own table. Without it, the replay uses the table of the repository. A result on a session that is in the table is too good: do not use it.
 - The detection is that of the record. The blocks have the same phase as on the controller. `--shift N` moves the blocks and the detection by N samples.
+- `--min-hz H` (the two tools): the tool runs the C code of the detector at `radar_min_hz` H on the recorded data, and uses the detection that it gives in place of that of the record. It needs records with `radar_pre_ms` 300 or more; from the others it uses the detection of the record. Shots that the microphone started, with no detection in the record, are then also usable.
+- `--offset-mm MM [...]`: the distance for the line "impact in use at the start of the ball flashes", one value or one for each session under test. This line uses the rules of the firmware: the estimate that is in use when an accepted edge comes or when the predicted start comes. The predicted start is the predicted impact plus the margin.
+- `--margin-us US`: `impact_margin_us` for this line and for the line "no edge" (default 5000). The line "no edge" is for a microphone that gives no edge: the start of the ball flashes, minus the margin, minus the true edge. An estimate that comes in the margin still moves this start, and if it moves the start into the past, the flashes start at once.
 - The C part knows only the flashes that started before the end of a block, as the controller.
-- The table in the repository comes from 35 shots of three sessions: 29 December (13), 30 December morning (7) and 30 December evening (15). It contains only the mean of them. The recordings are not in the repository.
+- The table in the repository comes from 71 shots of six sessions, made with `--min-hz 1050`: 29 December (13), 30 December morning (7), and four sessions of 30 December evening (17, 10, 10 and 16). Of these 73 usable records, the tool used 71. It contains only the mean of them. The recordings are not in the repository.
 
 ### 11.2 Result of the C code
 
@@ -477,6 +480,8 @@ Exponents of 1.5 and more made the opposite error. The exponent was selected on 
 
 ### 11.4 Time on the controller
 
+**This measurement is for firmware 0.14.0, with 13 reference speeds x 58 pass times. The present 16 x 68 is not measured: see the end of section 11.6.**
+
 **Measured** on 30 December 2026: a rev N board, the joined firmware 0.14.0 (before the corrections of the review), 240 MHz, `-O2`. The times are for one block of 5 ms.
 
 | State | Time of a step |
@@ -506,7 +511,68 @@ The state is 29 KB and the table 38 KB, both in the internal RAM: from the flash
 
 ### 11.5 Limits
 
-- One person, one club (6-iron), one room, 35 shots and 9 unseen shots. No shot was faster than 15.3 m/s on the radar, and full swings are not tested. The reference speeds end at 19 m/s, thus the speed of an estimate ends at 17.48 m/s (0.92 x 19). A faster swing gives a valid estimate with this speed and a pass time that is late ([the design](radar-impact-prediction.md), section 2).
-- A pass earlier than 25 ms or later than 139 ms after the detection is not in the hypotheses: there is no estimate at these limits.
+- One person, one club (6-iron), one room, 71 shots with 7 slow chips. No shot was faster than 15.3 m/s on the radar, and full swings are not tested. The reference speeds end at 19 m/s, thus the speed of an estimate ends at 17.48 m/s (0.92 x 19). A faster swing gives a valid estimate with this speed and a pass time that is late ([the design](radar-impact-prediction.md), section 2).
+- A pass earlier than 25 ms or later than 159 ms after the detection is not in the hypotheses: there is no estimate at these limits.
 - The estimates come at the end of a block, thus each 5 ms. The calculation and the start of the shot task add their time.
 - After a block that the reader task did not get, the window needs 12.5 ms of new samples. During this time the estimates use only the slices before.
+
+### 11.6 Slow chips (0.15.0, issue #625)
+
+**What changed.** The recorded evening sessions of 30 December have 49 swings, all with `radar_pre_ms` 500, so the detector can run again on them. The table has reference speeds from 4 m/s (before: 7), pass times up to 159 ms (before: 139), and 71 shots of six sessions. The speed that places a training shot in the table is now the centre of the approaching power above the noise, in a time window that is longer for a slow swing. Before, a chip of 5 m/s got 13.7 m/s.
+
+**The detector** (C code, 49 swings, no change of the other settings):
+
+| `radar_min_hz` | Swings found | Detections more than 250 ms before the edge |
+| --- | --- | --- |
+| 900 to 1100 | 49 | 0 |
+| 1200 | 48 | 0 |
+| 1500 | 46 | 0 |
+
+With 1050 the detection came 79 ms before the edge (median), with 1500 it came 64 ms before it. With 900 the estimates have errors of up to 77 ms, because some detections come much earlier than in the table: **do not use a value below 938 Hz with this table.** The value 1050 is near the middle of the step from 938 to 1125 Hz. **The price:** a fast movement that is not a swing starts a shot more easily (the table of the waggle speeds in the section with the results of v1). The recorded sessions have 49 swings, but they do not have fast movements without a swing that were recorded for this test.
+
+**The predicted impact in use at the start of the ball flashes, minus the microphone edge**, in ms: mean / RMS / largest. New: each session is not in its own table (leave one session out). Offset distance 50 mm, for the moved unit 120 mm. `impact_margin_us` is the default of each version: 0 for the table of 0.14.0, 5000 for the new one.
+
+| Session (30 December) | Table of 0.14.0, 1500 Hz | New, 1050 Hz |
+| --- | --- | --- |
+| 17:39 | 12 of 13 swings: -0.3 / 3.7 / 11.2 | 13 of 13: +1.0 / 2.3 / 4.8 |
+| 18:18 | 10 of 10: +0.2 / 1.1 / 2.4 | 10 of 10: +0.3 / 1.0 / 1.9 |
+| 19:57 (slow chips, half swings and hard swings) | 14 of 16: -0.1 / 3.2 / 6.5 | 16 of 16: +0.5 / 2.9 / 5.2 |
+| **The three together** (normal position) | 36 of 39: -0.1 / 3.0 / 11.2 | 39 of 39: +0.6 / 2.3 / 5.2 |
+| 18:03 (moved unit) | 10 of 10: +1.7 / 3.7 / 10.7 | 10 of 10: +1.6 / 3.6 / 10.4 |
+
+The table of 0.14.0 contains the session 17:39: its results there are too good. The table of 0.14.0 with 1050 Hz is not usable: -1.0 / 5.2 / 23.7. The largest error of the moved unit is shot 8, whose edge is probably false.
+
+**With no microphone edge** (new table, 1050 Hz, margin 5000): the start of the ball flashes minus the margin, minus the true edge, in ms.
+
+| Session (30 December) | Mean / RMS / largest |
+| --- | --- |
+| 17:39 | +0.7 / 1.9 / 4.6 |
+| 18:18 | +0.1 / 0.9 / 1.8 |
+| 19:57 | +0.7 / 3.8 / 12.5 |
+| **The three together** | +0.6 / 2.7 / 12.5 |
+| 18:03 (moved unit) | +1.4 / 3.5 / 10.4 |
+
+The estimate in use at a start by an edge is not the last one: without the edge, an estimate that comes in the margin still moves the start. The largest error is the slow chip 19:57, record 6: with the edge the prediction is 4.6 ms late, and with no edge the flashes start 17.5 ms after the true impact (12.5 ms plus the margin). **Correction (review of pull request #626):** before, the tool did not know `impact_margin_us`, and the two tables above had the numbers for a margin of 0. They changed by 0.3 ms or less. In 20 000 random cases, the rule of the tool and the C code of the shot plan give the same start and the same predicted impact.
+
+**The slow chips** (error in ms, the same conditions):
+
+| Session, record | Table of 0.14.0, 1500 Hz | Table of 0.14.0, 1050 Hz | New, 1050 Hz |
+| --- | --- | --- | --- |
+| 17:39, 4 | -11.2 | -11.7 | -1.0 |
+| 17:39, 6 | not detected | -4.5 | +4.8 |
+| 19:57, 6 | not detected | -23.7 | +4.6 |
+| 19:57, 7 | not detected | -11.5 | -2.6 |
+| 19:57, 8 | -4.3 | - | -0.1 |
+| 19:57, 9 | -6.5 | - | +0.1 |
+| 19:57, 10 | -2.1 | - | -3.4 |
+
+"-": not noted.
+
+**How strong is this evidence? Weak.** There are 7 slow chips of one person with one club, in two sessions. No constant was tuned to a single shot, but the need for speeds below 7 m/s was seen on these same chips. A table made with no slow chip at all gives RMS 2.4 and largest 5.3 (calculated with a margin of 0): the gain comes from the lower reference speeds and not from the slow chips in the table. The table in the repository contains all the sessions, so no recorded session can test it.
+
+- With `impact_margin_us` 5000, an accepted edge starts the ball flashes in all the 39 shots at the normal position.
+- Blocks moved by 48 to 192 samples: RMS 2.2 to 2.3, largest 4.9 to 6.5. With no microphone edge: RMS 2.4 to 2.9, largest 8.5 to 13.5.
+- A training window with other limits: RMS 2.2 to 2.7, largest 6.7 (calculated with a margin of 0).
+- **Early estimates of slow chips can be wrong.** 19:57, record 10: the estimate 15 ms after the detection gives a pass at 29 ms in place of approximately 117 ms, and the next one is correct. 19:57, record 6: from 15 to 40 ms after the detection the estimates give a pass at 34 to 43 ms in place of 68 ms. The correct one comes at 45 ms, some milliseconds before the ball flashes would have started. At 16 ms of notice, the largest error of this session is 87.5 ms.
+
+**Time on the controller: an estimate, not a measurement.** The hypotheses are 1088 (before: 754), 1.44 times as many. The work of the first two blocks after a detection goes from approximately 443 000 to 560 000 cycles. Thus the longest step goes from 2.28 ms (measured) to approximately 2.8 ms, and from 2.62 ms to approximately 3.1 ms with a `dump` at the same time: 1.2 times. The limit is 5 ms. The table has approximately 8 KB more and the state 1.3 KB more, in the internal RAM. The use of the stack does not change. Read the real step time with the command `radar` before you use this version.

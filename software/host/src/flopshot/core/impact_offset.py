@@ -45,6 +45,8 @@ from dataclasses import dataclass
 from statistics import median
 from typing import Any, Literal
 
+from flopshot.sim.settings import CLUB_CURVE_CMPS_MIN
+
 #: The range of the setting ``impact_offset_mm``.
 MIN_MM, MAX_MM = 0, 400
 #: The median is that of the last ``MAX_SHOTS`` distances. With fewer than ``MIN_SHOTS`` shots, the
@@ -56,8 +58,11 @@ START_WEIGHT_SHOTS = 5
 MIN_CHANGE_MM = 5
 #: The largest time between the microphone edge and the prediction.
 MIC_LIMIT_US = 7000
-#: Plausible radar speeds of a club (m/s). FIRST VALUES.
-MIN_MPS, MAX_MPS = 4.0, 30.0
+#: Plausible radar speeds of a club (m/s). The smallest one is the lowest speed that the curve fit
+#: of the controller can give (3.68 m/s: 0.92 x the lowest reference speed, 4 m/s): the controller
+#: uses each estimate for the flashes, so the app can learn from each of them. A test compares the
+#: number with the firmware (tests/test_sim_firmware_agree.py). The largest one is a FIRST VALUE.
+MIN_MPS, MAX_MPS = CLUB_CURVE_CMPS_MIN / 100, 30.0
 #: Plausible distances of one shot. FIRST VALUES. A single distance has an error of some 10 mm, thus
 #: a shot can be a little below 0. Without these shots the median would be too large.
 MIN_SHOT_MM, MAX_SHOT_MM = -50.0, 400.0

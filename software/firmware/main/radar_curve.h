@@ -3,7 +3,9 @@
  * Pure code: no hardware access, no allocation, no lock. Design: software/docs/radar-impact-prediction.md, section 2.
  * The replay and the results: software/docs/radar-detector-bench.md, section 11.
  *
- * ON HARDWARE, ONLY THE STEP TIME WAS MEASURED (no swing). All values are FIRST VALUES from 35 swings of one person, with one club, in one room.
+ * Firmware 0.14.0 used it with 13 reference speeds (from 7 m/s) for 14 swings on 30 December 2026. NO SHOT USED THE PRESENT
+ * VALUES ON HARDWARE, and the step time with 16 reference speeds is an estimate (radar-detector-bench.md, section 11.4). All
+ * values are FIRST VALUES from 71 swings of one person, with one club, in one room. Only 7 of them are slow chips.
  *
  * The radar speed of the club increases, decreases to zero when the club passes the radar, and changes its sign. The
  * time of the zero is the PASS TIME. This code compares the last 10 ms spectra with the mean curve of recorded swings
@@ -20,7 +22,7 @@
  *     is log10(power / largest power), limited to -2.5 to 0, with its mean removed.
  *  5. The slice becomes RCT_RANK numbers (rct_basis). The numbers and the sum of the squares of the slice are
  *     sufficient for its squared distance to each row of the model, which the table has in the same form.
- *  6. Hypotheses: pass time (RC_T0_MIN_MS to RC_T0_MAX_MS after the detection, in steps of 2 ms) x reference speed (7 to
+ *  6. Hypotheses: pass time (RC_T0_MIN_MS to RC_T0_MAX_MS after the detection, in steps of 2 ms) x reference speed (4 to
  *     19 m/s, steps of 1 m/s). The row of the model is (pass time - time of the step) x (speed / 12)^1.25: a slow
  *     swing is longer. Each step multiplies the cost of each hypothesis by RC_FORGET and adds the squared distance. A
  *     time out of the table costs RC_OUTSIDE x the sum of the squares of the slice.
@@ -47,24 +49,24 @@
 #define RC_STEP_MS            2.5f
 #define RC_T0_MIN_MS          25.0f
 #define RC_T0_STEP_MS         2.0f
-#define RC_N_T0               58
-#define RC_T0_MAX_MS          (RC_T0_MIN_MS + RC_T0_STEP_MS * (RC_N_T0 - 1))    /* 139 ms */
+#define RC_N_T0               68
+#define RC_T0_MAX_MS          (RC_T0_MIN_MS + RC_T0_STEP_MS * (RC_N_T0 - 1))    /* 159 ms */
 #define RC_FORGET             0.9f
 #define RC_OUTSIDE            1.3f
 #define RC_MIN_STEPS          4           /* no estimate before 10 ms after the detection */
 #define RC_AFTER_PASS_MS      10.0f       /* the comparison ends this time after the estimate of the pass */
-#define RC_END_MS             150.0f      /* and always at this time after the detection */
+#define RC_END_MS             170.0f      /* and always at this time after the detection */
 #define RC_MIN_SCORE          0.45f       /* below it: no estimate */
 #define RC_SPEED_RATIO_PCT    92          /* radar_speed_get() / reference speed, in %: the median of the recorded shots */
 #define RC_SPEED_RATIO        ((float)RC_SPEED_RATIO_PCT / 100.0f)
-#define RC_SPEED_MIN_MPS      7           /* the lowest reference speed, m/s. radar_curve.c compares it with the table */
-/* The lowest speed of a valid estimate, in cm/s (6.44 m/s). club_logic.h uses it for the limit of mic_wait_ms. */
+#define RC_SPEED_MIN_MPS      4           /* the lowest reference speed, m/s. radar_curve.c compares it with the table */
+/* The lowest speed of a valid estimate, in cm/s (3.68 m/s). club_logic.h uses it for the limit of mic_wait_ms. */
 #define RC_EST_MIN_CMPS       (RC_SPEED_RATIO_PCT * RC_SPEED_MIN_MPS)
 
 /* The sizes of the table. radar_curve.c compares them with radar_curve_table.h. */
 #define RC_N_POS              39
 #define RC_N_NEG              33
-#define RC_N_SPEED            13
+#define RC_N_SPEED            16
 #define RC_RANK               10
 
 #define RC_OUT                (RADAR_BLOCK_FRAMES / RC_DECIM)                   /* 60 samples of 12 kHz in a block */
@@ -87,7 +89,7 @@ typedef struct {
     float pp;           /* the sum of the squares of the slice */
 } radar_curve_slice_t;
 
-/* The state. The caller owns it (approximately 30 KB). */
+/* The state. The caller owns it (approximately 31 KB). */
 typedef struct {
     /* tables of radar_curve_init() */
     float cos_w[RC_N_POS][RC_WINDOW / 2];                  /* cosine and sine x Hann, from the centre of the window */

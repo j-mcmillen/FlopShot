@@ -242,6 +242,15 @@ bool shot_is_idle(void)
     return idle;
 }
 
+bool shot_is_active(void)
+{
+    if (s_mx == NULL) return false;
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    bool active = (s_state != SQ_IDLE && s_state != SQ_READY && s_state != SQ_LOCKOUT);
+    xSemaphoreGive(s_mx);
+    return active;
+}
+
 /* ---------------------------------------------------------------------------------------------------------- */
 /* Waits. Every wait collects the notification bits into s_pend.                                              */
 
@@ -1184,7 +1193,8 @@ static void run_shot(uint32_t src_bit, bool gate_open)
 {
     shot_record_t *r = &s_rec;
     memset(r, 0, sizeof(*r));
-    settings_get(&r->set);   /* the settings of this shot */
+    settings_get(&r->set);   /* the settings of this shot: one copy, also for its record (0.15.0: impact_offset_mm can
+                              * change in READY) */
     r->id = ++s_shot_id;
     r->t_radar_us = r->t_mic_us = r->t_trigger_us = r->t_camera_us = INT64_MIN;
     r->radar_first_us = INT64_MIN;

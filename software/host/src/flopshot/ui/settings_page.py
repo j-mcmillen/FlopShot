@@ -428,12 +428,14 @@ class SettingsPage(QWidget):
         proxy, arm = self.proxy, getattr(self.proxy, "arm_state", None)
         link = getattr(proxy, "link_status", None)
         unconfirmed = arm is not None and is_unconfirmed(arm)
+        proto = (getattr(link, "hello", None) or {}).get("proto")
         return SettingsState(
             running=getattr(proxy, "state", "running") == "running",
             connected=link is None or bool(link.connected and link.ready),
             armed=can_be_armed(arm) and not unconfirmed,
             unconfirmed=unconfirmed,
             firmware_busy=self.firmware_busy(),
+            proto=proto if isinstance(proto, int) else None,
             output_on=self.output is not None and self.output.wanted,
         )
 

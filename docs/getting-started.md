@@ -458,7 +458,7 @@ Push Esc. Remove the fixture and put the tee back. The ball gate stays closed. W
 
 ### 10.7 Hit the ball
 
-The radar of firmware 0.11.0 and later finds the club. But with the default settings, the flashes of a shot that the radar starts come before the impact (issue #546). Thus the microphone must start the first shots, and the images show the ball only.
+The radar of firmware 0.11.0 and later finds the club. But with the default settings of firmware 0.14.0 and older versions, the flashes of a shot that the radar starts come before the impact (issue #546). Firmware 0.15.0 predicts the impact by default, but it has no test on hardware (issue #625). Thus the microphone must start the first shots, and the images show the ball only.
 
 1. Set `radar_enable` to 0 on the page `Settings`, section "Trigger" ("Start a shot with the radar"), then push "Apply". With the default value 1, a radar signal can also start a shot. The firmware does not keep its settings after a restart ([settings](../software/firmware/README.md#settings)). Examine the value again after each restart of the controller.
 2. For the first shot, put the ball on the tee before you arm. Then your hands and your head are not near the emitters during the watch flashes ([safety, section 2.3](safety.md#23-watch-flashes)).
