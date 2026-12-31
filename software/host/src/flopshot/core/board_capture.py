@@ -40,6 +40,13 @@ second), which the tee watch gives in an arm with the closed ball gate, or the s
 (but see "The arm" below).
 ``TeeManager`` gives the lit stream frames; ``FocusMeter`` measures them.
 
+**The live view** (issue #558). While the cycle runs, the same lit frames give ``BoardLiveEvent``:
+the picture of each camera with the found board (``calibration/board_live.py``). ``_live_step``
+takes the newest frame of each camera, at most one time in ``LIVE_PERIOD_NS`` and with one job at a
+time, in the same job runner as the poses. No job starts in the phase "picture" (a busy computer
+loses the frames of the bursts) and while a pose is examined (the picture would be old at the end of
+that job). The live view changes nothing in the cycle, also not when it fails.
+
 **The ball gate** (``holds_gate``). It stays closed in the focus step, in the cycle and in a pause.
 The calculation starts by itself, when the user is still at the unit with the board. Thus the gate
 also stays closed in the calculation and after the result, until the user ends the procedure
@@ -69,6 +76,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from flopshot.calibration.board import DEFAULT_BOARD, BoardSpec
+from flopshot.calibration.board_live import BoardSight, board_sight, no_picture
 from flopshot.calibration.capture import PictureFolder, capture_info
 from flopshot.calibration.flash_pictures import (
     BURST_COUNT,
@@ -103,8 +111,11 @@ log = logging.getLogger(__name__)
 TAG_BOARD_POSE = "board_pose"
 TAG_BOARD_SOLVE = "board_solve"
 TAG_BOARD_FOCUS = "board_focus"
+TAG_BOARD_LIVE = "board_live"
 TAG_BOARD_SETTINGS = "board_settings"
-BOARD_TAGS = frozenset({TAG_BOARD_POSE, TAG_BOARD_SOLVE, TAG_BOARD_FOCUS, TAG_BOARD_SETTINGS})
+BOARD_TAGS = frozenset(
+    {TAG_BOARD_POSE, TAG_BOARD_SOLVE, TAG_BOARD_FOCUS, TAG_BOARD_LIVE, TAG_BOARD_SETTINGS}
+)
 
 #: The folder of the pictures in the calibration store: one folder for each calibration.
 PICTURES_DIR = "board-pictures"
@@ -134,6 +145,12 @@ WATCH_BEFORE_NS = S_NS // 2
 WATCH_LIGHT_MIN = 1.0
 #: No light from a watch flash for this time: the focus step tells it.
 FOCUS_QUIET_NS = 2 * S_NS
+#: The live view: the shortest time between two jobs, thus 5 events or less each second. One job
+#: takes 20 ms to 40 ms for the two cameras, and up to 0.2 s with a far board (more than 0.8 m). The
+#: watch flashes give 9 lit frames each second.
+LIVE_PERIOD_NS = S_NS // 5
+#: A camera without a lit frame for this time: the live view tells it one time.
+LIVE_QUIET_NS = 2 * S_NS
 
 #: The answer and the flash error of the firmware when the limit of rule R14 is reached.
 _LIMIT = re.compile(r"in (?:this|the last) 60 s")
@@ -294,6 +311,16 @@ class BoardCaptureManager:
         self._focus_no = 0
         self._focus_seen_ns = 0
         self._focus_text: str | None = None
+        #: The live view: the newest lit frame of each camera that no job examined yet, the time of
+        #: its last lit frame (time of the frame, or None) and when it came, and the cameras
+        #: without lit frames that an event named.
+        self._live_images: dict[CameraId, tuple[int, np.ndarray]] = {}
+        self._live_last: dict[CameraId, tuple[int | None, int]] = {}
+        self._live_quiet: set[CameraId] = set()
+        self._live_busy = False
+        self._live_job_ns = 0
+        #: The number of the cycle, and the last one with a fault of the live view.
+        self._live_no = self._live_fault_no = 0
 
     # ------------------------------------------------------------------ state
 
@@ -375,6 +402,7 @@ class BoardCaptureManager:
                 calibration_id=None if result is None else result.calibration_id,
                 status=None if result is None else result.status,
                 result=result,
+                coverage={} if guide is None else dict(guide.cameras),
             )
         )
 
@@ -438,6 +466,7 @@ class BoardCaptureManager:
         self.set_focus(cmd.SetFocusStep(False))
         self._command, self._failures = command, 0
         self._last = self._solved = None
+        self._live_begin()
         self._set(
             "start",
             f"{new_sizes}Take the board and go to the unit. The first flash sequence comes soon.",
@@ -645,6 +674,7 @@ class BoardCaptureManager:
             self.phase, self.focus = "off", False
             return
         self._cycle_step(now)
+        self._live_step(now)
         self._settings_step(now)
 
     def _cycle_step(self, now: int) -> None:
@@ -769,6 +799,8 @@ class BoardCaptureManager:
             self._on_settings(done)
         elif done.tag == TAG_BOARD_FOCUS:
             self._on_focus(done)
+        elif done.tag == TAG_BOARD_LIVE:
+            self._on_live(done)
         elif done.tag == TAG_BOARD_SOLVE:
             self._on_solved(done)
         elif done.tag == TAG_BOARD_POSE:
@@ -880,13 +912,78 @@ class BoardCaptureManager:
 
     def on_lit_watch_images(self, images: tuple[tuple[CameraId, int, Any], ...]) -> None:
         """The stream frames with the light of a watch flash (``Core.on_lit_watch_images``)."""
-        if not self.focus:
+        if not self.focus and self.phase not in _CYCLE:
             return
-        for camera, _, image in images:
+        now = self.core.clock.now_ns()
+        for camera, t_ns, image in images:
             if camera in CAMERA_IDS and isinstance(image, np.ndarray) and image.ndim == 2:
-                self._focus_images[camera] = image
-                self._focus_seen_ns = self.core.clock.now_ns()
-        self._measure_focus()
+                if self.focus:
+                    self._focus_images[camera] = image
+                    self._focus_seen_ns = now
+                else:
+                    self._live_images[camera] = (t_ns, image)
+                    self._live_last[camera] = (t_ns, now)
+                    self._live_quiet.discard(camera)
+        if self.focus:
+            self._measure_focus()
+
+    # ------------------------------------------------------------------ the live view
+
+    def _live_begin(self) -> None:
+        """A cycle starts or continues. A job of before is not for it."""
+        self._live_no += 1
+        self._live_images.clear()
+        self._live_quiet.clear()
+        now = self.core.clock.now_ns()
+        self._live_last = {c: (None, now) for c in CAMERA_IDS}
+
+    def _live_step(self, now: int) -> None:
+        """The next job of the live view, and the cameras without light (module text)."""
+        if self.phase not in _CYCLE or self._live_fault_no == self._live_no:
+            return
+        dark: dict[str, BoardSight] = {}
+        for camera, (t_ns, came_ns) in self._live_last.items():
+            if camera not in self._live_quiet and now - came_ns >= LIVE_QUIET_NS:
+                self._live_quiet.add(camera)
+                self._live_images.pop(camera, None)  # too old for a live view
+                dark[camera] = no_picture(t_ns)
+        if dark:
+            self.core.emit(out.BoardLiveEvent(now, dark))
+        if (
+            self._live_busy
+            or self._checking
+            or self.phase == "picture"
+            or not self._live_images
+            or now - self._live_job_ns < LIVE_PERIOD_NS
+            or self._capture is None
+        ):
+            return
+        images, self._live_images = self._live_images, {}
+        board = self._capture.board
+        self._live_busy, self._live_job_ns = True, now
+        self.core._calibration_jobs.submit(
+            TAG_BOARD_LIVE,
+            lambda: {c: board_sight(image, board, t_ns) for c, (t_ns, image) in images.items()},
+            number=self._live_no,
+        )
+
+    def _on_live(self, done: JobDone) -> None:
+        self._live_busy = False
+        if self.core.ending or self.phase not in _CYCLE:
+            return
+        if done.data.get("number") != self._live_no:
+            return
+        if done.error is not None:
+            log.error("calibration: the live view failed: %s", done.error)
+            self._live_fault_no = self._live_no
+            why = f"The live view of the board stopped ({done.error}). The pictures go on."
+            self.core.warn("calibration", why)
+            return
+        # An event told already that a camera of ``_live_quiet`` gives no light: no older picture.
+        found: dict[str, BoardSight] = done.result
+        sights = {c: s for c, s in found.items() if c not in self._live_quiet}
+        if sights:
+            self.core.emit(out.BoardLiveEvent(self.core.clock.now_ns(), sights))
 
     def _measure_focus(self) -> None:
         """One job at a time, with the newest image of each camera."""

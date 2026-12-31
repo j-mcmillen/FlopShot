@@ -757,6 +757,22 @@ class BoardCaptureEvent:
     calibration_id: str | None = None
     status: str | None = None
     result: Any = None
+    #: For each camera a ``CameraState`` (calibration/guidance.py) of the good pictures: the cells
+    #: of the image, the tilts and the distances that are done (issue #558). Empty without a
+    #: capture.
+    coverage: Mapping[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class BoardLiveEvent:
+    """The live view of the calibration board during the cycle of the pictures (issue #558), at most
+    5 times each second. Not during the two bursts of a pose and while the app examines them, and
+    not after the end or a pause of the cycle. ``cameras``: a ``BoardSight``
+    (calibration/board_live.py) for each camera with a newer lit picture, and one time for a camera
+    that gives no lit pictures any more."""
+
+    t_ns: int
+    cameras: Mapping[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -865,6 +881,7 @@ CoreEvent = (
     | OpenGolfSimStatus
     | CalibrationStatusEvent
     | BoardCaptureEvent
+    | BoardLiveEvent
     | FocusEvent
     | ModeChanged
     | ReferenceSettingsChanged
