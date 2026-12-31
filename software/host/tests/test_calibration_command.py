@@ -27,7 +27,7 @@ from flopshot.calibration.capture import (
 from flopshot.calibration.detect import detect_board, from_points
 from flopshot.calibration.guidance import check_picture, guidance, rough_pose, same_pose
 from flopshot.calibration.result import Optics, read_calibration
-from flopshot.calibration.solve import Picture
+from flopshot.calibration.solve import CalibrationSettings, Picture
 from flopshot.cameras.interface import Frame
 from flopshot.cameras.test_layer import TestCameraLayer
 from flopshot.synth.camcal import (
@@ -84,6 +84,20 @@ def test_the_guidance_tells_what_is_missing_until_the_pictures_are_enough(rig) -
     assert g.enough and g.missing == ()
     assert g.pairs == 20
     assert "enough" in g.text()
+
+
+@pytest.mark.parametrize(("unit_m", "wrong_m"), [(0.25, 0.35), (0.35, 0.25)])
+def test_the_trial_calculation_uses_the_expected_camera_spacing(
+    unit_m: float, wrong_m: float
+) -> None:
+    """Issue #658: with the value of another unit, the guidance never says "enough"."""
+    pics = truth_pictures(calibration_rig(baseline_m=unit_m), board_poses(20))
+    g = guidance(pics, DEFAULT_BOARD, settings=CalibrationSettings(mechanical_baseline_m=unit_m))
+    assert g.enough and g.missing == ()
+    g = guidance(pics, DEFAULT_BOARD, settings=CalibrationSettings(mechanical_baseline_m=wrong_m))
+    assert g.ready and not g.enough and len(g.missing) == 1
+    assert "more pictures do not correct it" in g.missing[0]
+    assert "Add pictures" not in g.missing[0]
 
 
 def test_pictures_of_one_camera_only_ask_for_pictures_of_both(rig) -> None:

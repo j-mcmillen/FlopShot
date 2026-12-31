@@ -272,10 +272,16 @@ def guidance(
             for r in trial.refusals():
                 if r.text not in texts:
                     texts.append(r.text)
+            # More pictures do not change the distance between the cameras.
+            only_spacing = all(r.code == "baseline" for r in trial.refusals())
             missing.append(
                 "the calculation refuses these pictures now: "
                 + "; ".join(texts)
-                + ". Add pictures at other distances (0.35 m to 0.8 m) and tilts"
+                + (
+                    ". Then calculate again: more pictures do not correct it"
+                    if only_spacing
+                    else ". Add pictures at other distances (0.35 m to 0.8 m) and tilts"
+                )
             )
     return Guidance(
         ready, not missing, pairs, states, tuple(missing), tuple(advice), trial_result=trial

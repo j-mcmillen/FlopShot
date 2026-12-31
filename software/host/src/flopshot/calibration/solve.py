@@ -88,6 +88,8 @@ DEFAULT_DISTORTION_MODEL = "radial3"
 #: "flat" takes the board numbers as they are (z = 0).
 BOARD_SHAPES: tuple[str, ...] = ("quadratic", "flat")
 DEFAULT_BOARD_SHAPE = "quadratic"
+#: The expected distance between the cameras (m) of a unit with the camera bar of 250 mm.
+DEFAULT_BASELINE_M = 0.25
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,12 +128,13 @@ class CalibrationSettings:
     #: The lens model does not fit when the RMS at the edge is more than this factor times the
     #: RMS at the centre and more than ``rms_warning_px``: a warning.
     edge_factor: float = 2.0
-    #: The mechanical baseline (m) of the design (vision-design.md section 9.11: 0.25 m), or
-    #: None. A relative difference of more than the first value gives a warning, of more than
-    #: the second a refusal (a wrong square size of the board). The refusal limit is the
-    #: tolerance of the mechanical baseline (software/docs/calibration.md section 6.3): a
-    #: smaller scale error is not found here, the scale check of the fixture must find it.
-    mechanical_baseline_m: float | None = 0.25
+    #: The mechanical baseline (m): the expected distance between the cameras of the unit
+    #: (vision-design.md section 9.11: 0.25 m; the user can change it, issue #658), or None. A
+    #: relative difference of more than the first value gives a warning, of more than the second a
+    #: refusal (a wrong square size of the board). The refusal limit is the tolerance of the
+    #: mechanical baseline (software/docs/calibration.md section 6.3): a smaller scale error is not
+    #: found here, the scale check of the fixture must find it.
+    mechanical_baseline_m: float | None = DEFAULT_BASELINE_M
     baseline_warning: float = 0.01
     baseline_limit: float = 0.02
     #: The board shape model (``BOARD_SHAPES``).
@@ -852,7 +855,7 @@ def calibrate(
         }
         text = (
             f"the distance between the cameras is {stereo.baseline_m * 1000:.1f} mm, the "
-            f"design value is {mech * 1000:.1f} mm ({rel * 100:+.1f} %)"
+            f"expected value is {mech * 1000:.1f} mm ({rel * 100:+.1f} %)"
         )
         if abs(rel) > settings.baseline_limit:
             reasons.append(
@@ -861,7 +864,9 @@ def calibrate(
                     "baseline",
                     text + f": more than the tolerance of the camera bar "
                     f"({settings.baseline_limit * 100:g} %). The board numbers (the square size) "
-                    "are probably wrong. Measure the printed board and give the measured numbers",
+                    "or the expected camera spacing are wrong. Measure the printed board and give "
+                    "the measured numbers. If they are correct, give the camera spacing of this "
+                    "unit",
                 )
             )
         elif abs(rel) > settings.baseline_warning:
