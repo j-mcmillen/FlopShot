@@ -376,6 +376,8 @@ def _do(step: Step, source: Path, app: CaptureApp, sim: Any, played: Played) -> 
             timeout=WAIT_S,
             pred=lambda e: e.text == "Session calibration idle.",
         )
+        # The state stopped the arm: this rig has no ball gate (issue #614).
+        sim.server.controller.test_ready()
         assert app.writer is not None and app.writer.wait_idle(WAIT_S)  # session.json
 
 

@@ -15,9 +15,10 @@ the frame of the burst. A pose starts ``POSE_MIN_S`` or more after the one befor
 obeys the limit of the firmware (rule R14: 16 sequences in each 60 s, thus 8 poses). If sequences
 of before used a part of the limit, the firmware refuses, and the cycle waits ("wait").
 
-The cycle never arms and never extends the arm time. When the strobe is not armed any more (Stop,
-a fault, the end of the arm time), it pauses and keeps the pictures; the user arms and continues
-(``StartBoardCapture`` with ``resume``).
+The cycle itself never arms and never extends the arm time. The user arms before it, with ``Ready``
+or with ``ArmForCalibration`` (issue #614). When the strobe is not armed any more (Stop, a fault,
+the end of the arm time), it pauses and keeps the pictures; the user arms and continues
+(``StartBoardCapture`` with ``resume``). A pause ends an arm of ``ArmForCalibration``.
 
 **The settings of the burst** (``BURST``). The app sets them when the cycle starts, and sets the
 values of the session (``Core.session_settings``) again when the cycle does not run any more: a
@@ -60,6 +61,7 @@ import logging
 import re
 import threading
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
@@ -212,11 +214,16 @@ def _set_values(
     link: SafeLink,
     wanted: Callable[[], dict[str, Any]],
     cancel: Callable[[], bool],
+    settings_lock: AbstractContextManager[object],
     lock: threading.Lock,
 ) -> _SetResult:
     """``get``, then ``set`` for each value that differs. Never raises ``LinkError``. ``cancel``
-    is examined before each ``set``, with ``lock``. The count goes before the period: in this
-    order, each step obeys the rule of the flash pattern (0.5 s at most) in the two directions."""
+    is examined before each ``set``, with ``lock``. The count goes before the period: in this order,
+    each step obeys the rule of the flash pattern (0.5 s at most) in the two directions.
+
+    The wait for ``settings_lock`` (the lock of the core) comes before ``lock``: the core thread
+    takes ``lock`` at the session end, before the last ``stop``. It must not wait there for a job
+    that waits for ``settings_lock`` (issue #614)."""
     res = _SetResult()
     try:
         reply = link.request("get")
@@ -228,7 +235,7 @@ def _set_values(
         for name, value in wanted().items():
             if res.before.get(name) == value:
                 continue
-            with lock:
+            with settings_lock, lock:
                 if cancel():
                     res.error = CANCELLED
                     return res
@@ -418,13 +425,13 @@ class BoardCaptureManager:
             except (OSError, ValueError) as exc:
                 reason = str(exc)
         if reason:
-            self._refuse(f"Camera calibration not started: {reason}")
+            self._not_started(reason)
             return
         if not command.resume:
             try:
                 self._capture = self._new_capture(command)
             except (OSError, ValueError) as exc:
-                self._refuse(f"Camera calibration not started: {exc}")
+                self._not_started(str(exc))
                 return
             self._cameras = self._camera_state()
             self._poses = 0
@@ -436,6 +443,12 @@ class BoardCaptureManager:
             f"{new_sizes}Take the board and go to the unit. The first flash sequence comes soon.",
             max(0.0, command.start_delay_s),
         )
+
+    def _not_started(self, reason: str) -> None:
+        """A refused start. The arm that ``ArmForCalibration`` started for the pictures ends: no
+        person needs its light now (issue #614)."""
+        self._refuse(f"Camera calibration not started: {reason}")
+        self.core.light.end_step("calibration", "the pictures of the board did not start.")
 
     def _new_capture(self, command: cmd.StartBoardCapture) -> FlashCapture:
         core = self.core
@@ -527,6 +540,7 @@ class BoardCaptureManager:
             text += f" The app keeps the {count} good pictures. Continue, or calculate with them."
         self.core.warn("calibration", text)
         self._set("paused", text)
+        self.core.light.end_step("calibration", "the pictures of the board pause.")
 
     # ------------------------------------------------------------------ the settings of the burst
 
@@ -556,12 +570,12 @@ class BoardCaptureManager:
         first = not self._burst_left
         self._settings_busy = self._burst_left = True
         self._burst_boot = core.boot_id
-        lock = self._settings_lock
+        locks = core.settings_lock, self._settings_lock
 
         def job(link: SafeLink) -> _SetResult:
             if cycle:
-                return _set_values(link, lambda: dict(BURST), self._not_in_cycle, lock)
-            return _set_values(link, self._session_values, self._in_cycle, lock)
+                return _set_values(link, lambda: dict(BURST), self._not_in_cycle, *locks)
+            return _set_values(link, self._session_values, self._in_cycle, *locks)
 
         self._settings_for = (cycle, first)
         core.submit_link_job(TAG_BOARD_SETTINGS, job)
@@ -606,12 +620,16 @@ class BoardCaptureManager:
         core = self.core
         if not self._burst_left or core.boot_id != self._burst_boot:
             return
-        if core._link is None or not core.link_ready:
+        link = core.end_link()
+        if link is None or not core.link_ready:
             core.warn("controller", f"{SETTINGS_STAY} Cause: the controller is not connected.")
             return
         # A job on its way sends no ``set`` after this one: it examines ``core.ending``.
+        # It has this lock only during its own ``set``, not while it waits for the settings lock.
         with self._settings_lock:
-            res = _set_values(core._link, self._session_values, lambda: False, threading.Lock())
+            res = _set_values(
+                link, self._session_values, lambda: False, nullcontext(), threading.Lock()
+            )
         if res.error:
             core.warn("controller", f"{SETTINGS_STAY} Cause: {res.error}.")
         else:
@@ -854,8 +872,8 @@ class BoardCaptureManager:
         modes = self.core.session_camera_modes
         text = NO_WATCH_LIGHT
         if self.core.light.has("calibration"):
-            text = self.core.light.text
-        if any(modes.get(c) != "stream" for c in CAMERA_IDS):
+            text = self.core.light.text  # the light operates in the trigger mode too
+        elif any(modes.get(c) != "stream" for c in CAMERA_IDS):
             text = NEEDS_STREAM
         if text != self._focus_text:
             self._emit_focus({}, text)
@@ -890,6 +908,8 @@ class BoardCaptureManager:
         if done.data.get("number") == self._focus_no:
             if done.error is not None:
                 log.error("calibration: the focus measurement failed: %s", done.error)
+                why = f"the focus measurement stopped ({done.error})."
+                self.core.light.end_step("calibration", why)
             else:
                 self._emit_focus(done.result, "")
         self._measure_focus()

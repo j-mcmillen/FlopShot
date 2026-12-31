@@ -104,6 +104,10 @@ NO_LINK_TEXT = "The controller is not connected: the app does not know the state
 OTHER_DEVICE_TEXT = "To change the port or the cameras, start the app again."
 DETAILS_TIP = "Show the controller and the two cameras, with their last errors"
 FOCUS_TEXT = "Do this after a change of a lens."
+FOCUS_DONE_TEXT = (
+    "Done in this session. A new focus makes each earlier camera calibration not valid: do step 4 "
+    "again."
+)
 NO_CAMERA_CALIBRATION_TEXT = "No camera calibration: the app can only estimate the shot data."
 SYNTHETIC_TEXT = "The pictures are simulated: no calibration is necessary."
 CAMERA_FIRST_TEXT = "Do the camera calibration first. This step is necessary for each session."
@@ -192,6 +196,8 @@ class SetupInputs:
     camera_changes: int = 0
     #: This arm is only light for the pictures of the setup (``WatchLightEvent``).
     light_on: bool = False
+    #: The user told in this session that the focus is set.
+    focus_done: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -237,14 +243,7 @@ def setup_steps(i: SetupInputs) -> tuple[Step, ...]:
     return (
         _connection(i),
         _pictures(i),
-        Step(
-            StepKey.FOCUS,
-            StepState.OPTIONAL,
-            FOCUS_TEXT,
-            FOCUS,
-            "camera_calibration",
-            "Open the calibration window: the focus step is in the tab Camera calibration",
-        ),
+        _focus(i),
         _camera_calibration(i),
         _tee_zones(i),
         _tee_watcher(i),
@@ -389,6 +388,18 @@ def _pictures(i: SetupInputs) -> Step:
         ADJUST,
         "pictures",
         "Show the picture of each camera, with its rotation and its exposure",
+    )
+
+
+def _focus(i: SetupInputs) -> Step:
+    done = i.focus_done and i.session == "running"
+    return Step(
+        StepKey.FOCUS,
+        StepState.DONE if done else StepState.OPTIONAL,
+        FOCUS_DONE_TEXT if done else FOCUS_TEXT,
+        FOCUS,
+        "focus",
+        "Show the page with the focus value of each camera",
     )
 
 

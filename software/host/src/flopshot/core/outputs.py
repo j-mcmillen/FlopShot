@@ -98,6 +98,9 @@ class ArmState:
     the session start until the controller confirms its arm state (the ``stop`` of the session
     start): then ``armed`` can be False (no arm reported) with the state "stopped". The arm
     state is not known: the UI shows "maybe armed".
+    ``step``: ``ArmForCalibration`` started this arm, for this calibration step (issue #614), and
+    a record of the controller showed the closed ball gate: a trigger starts no shot. None: each
+    other arm, no arm, and before that record.
     """
 
     t_ns: int
@@ -110,6 +113,7 @@ class ArmState:
     reason: str = ""
     arm_time_s: int | None = None
     unconfirmed: bool = False
+    step: LightUser | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -542,14 +546,14 @@ class TeeEvent:
 
 
 #: Who can ask for the setup light, and its state (``WatchLightEvent``).
-LightUser = Literal["preview", "calibration"]
+LightUser = Literal["preview", "calibration", "session_calibration"]
 LightState = Literal["off", "waiting", "on"]
 
 
 @dataclass(frozen=True, slots=True)
 class WatchLightEvent:
     """The watch flashes as light for the setup (issue #557): the answer to each
-    ``SetWatchLight``, and each change.
+    ``SetWatchLight`` and ``ArmForCalibration``, and each change.
 
     ``state``: "off" (no request), "waiting" (a request, but no light yet: ``text`` tells what is
     missing) or "on". ``users``: who asks for the light. ``text``: the state or the reason of the

@@ -26,6 +26,7 @@ reads no clock and sends nothing. The first row that is true gives the state:
    tee watcher (``TeeWatchProblem``, owner decision D13): the text of the core, with "Push R to arm
    again.", until the next arm. It is not a fault. It also comes before the result (row 4): the
    text of a failed result would hide it.
+   An arm that a calibration step started (``ArmState.step``, issue #614) is always ``not_ready``.
    While the setup light (issue #613) is asked for or on, an arm is only for the pictures: the
    states 8 and 9 never come, and the text tells the light.
 8. ``armed_not_watched``: a confirmed normal arm, but the tee watcher is off or has no tee zone,
@@ -163,6 +164,9 @@ ARM_TEXT = "Push R to arm the strobe."
 FIXTURE_TEXT = "The fixture is still on the mat. Remove the fixture."
 FIXTURE_DETAIL = "The session calibration state is active: the ball gate is locked."
 NOT_WATCHED_TEXT = "A trigger starts a shot. The app does not know if a ball is on the tee."
+CALIBRATION_ARM_TEXT = (
+    "The strobe is armed by the calibration. The ball gate stays closed: a trigger starts no shot."
+)
 STALE_OPEN_TEXT = "The ball gate is open: a trigger starts a shot."
 GATE_UNKNOWN_TEXT = "The app does not know the state of the ball gate. Wait."
 NO_CALIBRATION_ACTION = "Push R to hit without it."
@@ -182,6 +186,8 @@ USUAL_LOST_TEXTS = (
 #: Short texts: the smallest window shows all of them.
 LIGHT_ON_TEXT = "Light for the pictures: no shot."
 LIGHT_WAITS_TEXT = "Push R for the light of the pictures. No shot."
+#: A calibration step (issue #630): the app arms, the user does not push R.
+STEP_WAITS_TEXT = "The app arms the strobe for the calibration. Wait."
 LIGHT_ON_DETAIL = "Push Stop (Esc) to end it. To hit, leave this page, then push R."
 #: Armed, but the light is not "on": the gate can still be open (core/watch_light.py), thus this
 #: text does not tell "no shot".
@@ -604,6 +610,12 @@ def _result(i: HitInputs, after: HitState) -> HitState | None:
     return HitState(HitKind.RESULT, word, f"NO RESULT: {text}.", colour, symbol, what)  # type: ignore[arg-type]
 
 
+def _light_waits_text(i: HitInputs) -> str:
+    """Who arms for the light: the user for the setup preview, the app for a calibration step."""
+    users = getattr(i.light, "users", ())
+    return LIGHT_WAITS_TEXT if not users or "preview" in users else STEP_WAITS_TEXT
+
+
 def _light_waits(i: HitInputs) -> bool:
     """The next arm is only light for the setup: R gives no shot."""
     return _light_state(i) == "waiting"
@@ -676,7 +688,7 @@ def _not_calibrated(i: HitInputs) -> HitState | None:
     elif i.not_sent or i.arm is None or not i.arm.can_arm:
         detail = _not_ready(i).action  # R does not arm now, or not before other steps
     elif _light_waits(i):
-        detail = LIGHT_WAITS_TEXT
+        detail = _light_waits_text(i)
     else:
         detail = NO_CALIBRATION_ACTION
     waits = waits_for_camera(i.calibration)
@@ -746,7 +758,7 @@ def _not_ready(i: HitInputs) -> HitState:
             return state(_tee_fault_text(i.tee, tee.hint))
         if i.not_sent:
             return state(sentence(i.not_sent), "Push R to try again.")
-        return state(LIGHT_WAITS_TEXT if _light_waits(i) else ARM_TEXT)
+        return state(_light_waits_text(i) if _light_waits(i) else ARM_TEXT)
     if seconds_left(arm.arm_end_ns, i.now_ns) == 0:
         return state(TIME_END_TEXT)
     if tee.text in (FLASH_FAULT_TEXT, FRAMES_FAULT_TEXT):
@@ -805,6 +817,9 @@ def _armed_states(i: HitInputs) -> HitState | None:
     ):
         return None
     _, mark = missing_calibration(i.calibration, i.live_calibration)
+    if getattr(arm, "step", None) is not None:  # issue #614: never "a trigger starts a shot"
+        text = CALIBRATION_ARM_TEXT
+        return HitState(HitKind.NOT_READY, NOT_READY_WORD, text, style.MISSED, "pause", mark=mark)
     tee = tee_indicator(i.tee, True)
     if tee.text in (OFF_TEXT, NO_ZONE_TEXT):
         return HitState(

@@ -83,9 +83,16 @@ The rules (design 9 and 9.1):
   the setup light (issue #557, ``core/watch_light.py``), ``Ready`` arms with the watch flashes and
   the closed ball gate. The gate does not open in that arm, and a bench arm (it has no gate) is
   refused. The last check before the write compares the settings of the job with the request.
-- Camera calibration (the focus step, the pictures of the board and their result): no arm without a
-  ball gate (issue #605, ``core/watch_light.py``). ``Ready`` is refused, and an arm without a gate
-  that is on gets a ``stop``. The last check before the write examines the settings of the job.
+- Camera calibration (the focus step, the pictures of the board and their result) and the state
+  "session calibration": no arm without a ball gate (issues #605, #614, ``core/watch_light.py``).
+  ``Ready`` is refused, and an arm without a gate that is on gets a ``stop``. The last check before
+  the write examines the settings of the job.
+- A calibration step can start its own arm (issue #614, ``ArmForCalibration``,
+  ``WatchLight.arm_for_step``). It calls ``ready`` of this module, thus it has each rule of
+  ``Ready``. It is only for an arm for the setup light: the ball gate stays closed. The user's
+  ``Stop`` wins also when the two come at the same time: no such arm until the stop is confirmed
+  and ``STEP_AFTER_STOP_S`` passed (``step_reason``). Only ``Ready`` extends such an arm: the user
+  activity and the automatic extension do not (``_step_arm``).
 - Less than 2 GB free: ``stop`` after the current shot record if armed with a shot open, else
   ``stop`` at once (also when the app thinks that the strobe is idle).
 - Link lost while armed: the state stays "armed" until ``arm_end_ns`` (the firmware disarms by
@@ -112,7 +119,10 @@ The rules (design 9 and 9.1):
   an arm command: a lost ack or a crossing with ``stop`` never shows an arm (the firmware refuses
   it in IDLE), and it is not sent again.
 - Before each arm from IDLE (``Ready``), the job first sends the tee watcher settings of the
-  core (``ArmHost.tee_arm_prep``; ``set`` only, through the SafeLink), then the arm command.
+  core (``ArmHost.tee_arm_prep``; ``set`` only, through the SafeLink), then the arm command. The
+  two are one unit (issue #614): the job holds the ``SettingsLock`` of the core from before the
+  settings until the answer to the arm command, and each ``set`` of the core needs that lock. Else
+  an old job could switch the ball gate off between them. ``stop`` does not need the lock.
 
 The arm state comes from the controller: ``state`` records (with the granted seconds) and the
 acks of the arm commands (controller link 7.4, 7.10). The app clock gives ``arm_end_ns``.
@@ -120,6 +130,7 @@ acks of the arm commands (controller link 7.4, 7.10). The app clock gives ``arm_
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import re
 import threading
@@ -166,7 +177,12 @@ ARM_END_GRACE_NS = 2_000_000_000
 #: An arm job waits at most this time for a ``stop`` on its way (its ack time-out is 0.5 s),
 #: so that the ``stop`` is first on the wire. Then the arm command does not go.
 STOP_WAIT_S = 2.0
+#: No arm of a calibration step for this time after the user's Stop: a click that comes together
+#: with Stop loses.
+STEP_AFTER_STOP_S = 1.0
 
+#: ``stop(why)`` of the user's Stop.
+USER_STOP = "user"
 #: The job tags of the arm runner (the core gives their results to ``on_job``).
 TAG_ARM = "arm_ready"
 TAG_USER = "arm_user"
@@ -335,6 +351,11 @@ class ArmHost(Protocol):
 
     def record_in_progress(self) -> bool: ...
 
+    def light_reason_step(self, step: str) -> str:
+        """Why ``ArmForCalibration`` of this step must not arm now, from the requests for the setup
+        light (empty: it can). Any thread: reads only."""
+        ...
+
     def drop_queued_trig(self) -> None:
         """Remove the ``trig`` jobs that wait in the link queue (each ``stop``)."""
         ...
@@ -413,6 +434,12 @@ class ArmManager:
         self._arm_no = 0  # the arm session: one more at each disarm (_set_idle)
         self._stop_no = 0  # one more at each stop(): a stop after an R wins over that R
         self.stop_why = ""  # of the last stop()
+        self._user_stop_ns: int | None = None  # the last Stop of the user, until the next Ready
+        #: Why the last Ready did not arm (its job ended without an arm).
+        self.not_armed = ""
+        #: The arm session that was on at the last Ready from IDLE (its ``stop`` waited), or None.
+        #: Its records can still come before the new arm.
+        self.arm_before: int | None = None
         self._assumed = False  # an arm command without an answer: armed, not confirmed
         self._ready_unanswered = False  # the same for a Ready, and no stop came after it
         self._ready_state_ns: int | None = None  # the last state record with "ready"
@@ -487,10 +514,11 @@ class ArmManager:
             return None
         return self.last_user_ns + self.auto_limit_s() * S_NS
 
-    def block_reason(self, bench: bool = False) -> str:
+    def block_reason(self, bench: bool = False, step: str = "") -> str:
         """Why the Ready key cannot arm (or extend) now, in words. Empty if it can. ``bench``: the
         same for a bench arm, without the rule of issue #605 (no arm without a ball gate in the
-        camera calibration)."""
+        camera calibration). ``step``: the same for ``ArmForCalibration`` of this step, without the
+        block that its request for the setup light ends."""
         host = self._host
         if self.ended or host.ending:
             return "No session: the session ends."
@@ -511,13 +539,32 @@ class ArmManager:
             return "The setup preview is open."
         # A bench arm that is on has its own reason below: Ready does not extend it.
         no_gate_rule = not bench and self.controller != "bench"
-        if reason := getattr(host, "light_reason" if no_gate_rule else "light_reason_bench", ""):
+        if step:
+            reason = host.light_reason_step(step)
+        else:
+            reason = getattr(host, "light_reason" if no_gate_rule else "light_reason_bench", "")
+        if reason:
             return str(reason)
         if host.no_arm:
             return "The free disk space is less than 2 GB."
         if self.controller == "bench":
             return "Bench arm: the firmware does not extend a bench arm."
         return ""
+
+    def step_reason(self) -> str:
+        """Why no calibration step can arm now although ``Ready`` could: the user pushed Stop."""
+        since = self._user_stop_ns
+        if since is None:
+            return ""
+        if self.stop_pending or self._host.now_ns() - since < round(STEP_AFTER_STOP_S * S_NS):
+            return "You pushed Stop. Wait until the strobe is off."
+        return ""
+
+    @property
+    def step(self) -> out.LightUser | None:
+        """The calibration step that started this arm (issue #614), or None. Not before a record of
+        the controller showed the closed ball gate."""
+        return getattr(self._host, "arm_step", None) if self.controller == "armed" else None
 
     def _preview_light(self) -> bool:
         """The setup preview asked for the setup light (issue #557): Ready can arm for it. The ball
@@ -546,6 +593,7 @@ class ArmManager:
             reason,
             self.arm_time_s,
             self.unconfirmed,
+            self.step,
         )
         if key == self._published:
             return
@@ -562,6 +610,7 @@ class ArmManager:
                 reason,
                 self.arm_time_s,
                 self.unconfirmed,
+                self.step,
             )
         )
 
@@ -578,6 +627,13 @@ class ArmManager:
             text = "Stop sent. The controller did not confirm it yet."
         elif self.controller == "armed":
             text = "Armed (normal arm)."
+            if self.step is not None:
+                text = "Armed by the calibration. The ball gate stays closed: no shot."
+            elif self._step_arm:
+                text = (
+                    "Armed by the calibration. The app waits for the ball gate: a trigger can "
+                    "still start a shot."
+                )
         elif self.controller == "bench":
             text = "Armed (BENCH ARM)."
         else:
@@ -613,13 +669,15 @@ class ArmManager:
                 self._submit(TAG_USER, self.arm_time_s, f"ready {self.arm_time_s}")
             self.publish("")
             return
+        self.arm_before = self._arm_no if self.armed else None
         self._submit(TAG_ARM, self.arm_time_s, f"ready {self.arm_time_s}")
         self.publish("Arm requested.")
 
     def user_activity(self) -> None:
         """A key or a button of the main window: the extend-only command (protocol 5). It
         never arms. When the rules do not permit it, nothing goes and nobody is told: the
-        user did not ask for an arm."""
+        user did not ask for an arm. It does not extend an arm that a calibration step started
+        (issue #614): a key on another page is not a sign that a person needs that light."""
         if not self._has_extend_only() or not self._may_extend() or self.stop_after_record:
             return
         if self._user_pending or self._extend_pending:
@@ -661,6 +719,8 @@ class ArmManager:
         """The user wants to arm: a stop that waits in the queue still goes first. An arm
         command on its way that crossed the stop is what the user wants now."""
         self.tee_stopped = False
+        self._user_stop_ns = None
+        self.not_armed = ""
         self.stop_pending = self._held_by_crossing = False
         self._stop_failures = 0
         for job in self._arm_running:
@@ -677,6 +737,8 @@ class ArmManager:
         self.stop_after_record = False
         self._stop_no += 1
         self.stop_why = why
+        if why == USER_STOP:
+            self._user_stop_ns = self._host.now_ns()
         # A user extension on its way must not absorb the next Ready (R after Esc).
         self._user_pending = self._ready_unanswered = False
         if self.ended or self._stop_link is None:
@@ -1052,10 +1114,15 @@ class ArmManager:
     def _may_extend(self) -> bool:
         if self.controller != "armed" or not self.owned or self.stop_pending:
             return False
-        if self.block_reason():
+        if self._step_arm or self.block_reason():
             return False
         end = self.arm_end_ns
         return end is None or self._host.now_ns() < end
+
+    @property
+    def _step_arm(self) -> bool:
+        """A calibration step started this arm: only R and the button Ready extend it."""
+        return bool(getattr(self._host, "step_arm", False))
 
     def on_tick(self, now_ns: int) -> None:
         if self.stop_after_record and not self._host.record_in_progress():
@@ -1117,6 +1184,7 @@ class ArmManager:
         prep_fn = self._host.tee_arm_prep() if tag == TAG_ARM else None
         token = _ArmJob(tag)
         refusal = getattr(self._host, "tee_arm_refusal", lambda prep: "")
+        settings_lock = getattr(self._host, "settings_lock", None) or contextlib.nullcontext()
 
         def refuse(reason: str, prep: object = None) -> ArmNotSent:
             if tag == TAG_USER and arm_no != self._arm_no:
@@ -1128,10 +1196,17 @@ class ArmManager:
             reason = self._send_check(tag, arm_no)
             if reason:
                 raise refuse(reason)
-            prep: object = None
-            if prep_fn is not None and stops is not None and not stops.wait_clear(STOP_WAIT_S):
+            if prep_fn is None:
+                return send()
+            if stops is not None and not stops.wait_clear(STOP_WAIT_S):
                 # The settings only in IDLE: after a stop on its way (R after Esc).
                 raise ArmNotSent("A stop is on its way.")
+            # The settings and the arm command are one unit: no other ``set`` goes between them.
+            with settings_lock:
+                return send()
+
+        def send() -> Sent:
+            prep: object = None
             if prep_fn is not None and stop_link is not None:
                 # Only "get" and "set": nothing that arms. They stop at a stop intention.
                 prep = prep_fn(stop_link)
@@ -1185,6 +1260,8 @@ class ArmManager:
             return reason
         if tag == TAG_EXTEND and not self._has_extend_only():
             return "The firmware does not have the extend-only command."
+        if tag in ONLY_EXTEND_TAGS and self._step_arm:
+            return "A calibration step started this arm: only Ready (R) extends it."
         if tag == TAG_EXTEND and self.stop_after_record:
             return "The app stops the strobe after the current record."
         if tag in ONLY_EXTEND_TAGS and (
@@ -1266,6 +1343,8 @@ class ArmManager:
                 prep = getattr(done.error, "prep", None)
             if prep is not None:
                 self._host.tee_arm_prepared(prep)
+            if not isinstance(done.error, NOT_SENT_ERRORS):
+                self._new_arm_sent(int(done.data.get("t_ns", 0)))
         if self.ended:
             if done.tag == TAG_STOP and self._stops is not None:
                 self._stops.done()
@@ -1288,6 +1367,8 @@ class ArmManager:
         if isinstance(done.error, NOT_SENT_ERRORS):
             self._host.info("arm", f"{what} not sent: {done.error}")
             self._crossing_ended()
+            if done.tag == TAG_ARM:
+                self.not_armed = str(done.error)
             # The reason shows in the arm state (not "Arm requested.").
             self.publish(f"{what} not sent: {done.error}" if done.tag in READY_TAGS else None)
             return
@@ -1314,6 +1395,7 @@ class ArmManager:
                 self._host.info("arm", f"{what} refused by the controller: {reply.text}")
             else:
                 self._host.warn("arm", f"{what} refused by the controller: {reply.text}")
+                self.not_armed = f"The controller refused it: {reply.text}"
             self.publish()
             return
         if done.tag in ONLY_EXTEND_TAGS and not _EXTENSION.search(reply.text):
@@ -1346,6 +1428,14 @@ class ArmManager:
             self._host.tee_user_arm()
         self.publish("")
         self._enforce()
+
+    def _new_arm_sent(self, submitted_ns: int) -> None:
+        """The arm command of ``Ready`` from IDLE went. If the arm of before still seemed to be on,
+        the answer to its ``stop`` was lost: the controller took the settings of the job, thus it
+        was in IDLE. A record of the ball gate from that arm tells nothing about this one."""
+        if self._arm_no == self.arm_before and (self._ready_state_ns or 0) < submitted_ns:
+            getattr(self._host, "tee_forget_gate", lambda: None)()
+        self.arm_before = None
 
     def _stop_unexpected_arm(self, what: str) -> None:
         """The controller armed for a command that only extends: only ``Ready`` arms."""

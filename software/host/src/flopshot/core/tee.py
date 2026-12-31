@@ -86,7 +86,6 @@ import dataclasses
 import logging
 import math
 import statistics
-import threading
 from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -103,7 +102,7 @@ from flopshot.core.arm import NOT_SENT_ERRORS, TAG_GATE_CLOSE, TAG_GATE_OPEN, Ar
 from flopshot.core.blocked import TRIG_GATE_TEXT, BlockedTriggers, Moment
 from flopshot.core.frame_pictures import grey_picture
 from flopshot.core.jobs import JobDone, JobRunner, Jobs
-from flopshot.core.safety import SafeLink
+from flopshot.core.safety import SafeLink, SettingsLock
 from flopshot.core.tee_fw import (
     BALL_HOLD_S,
     CAMERA_SYNC,
@@ -464,18 +463,24 @@ class TeeManager:
         self.sync_sent = False
         self._idle_key: tuple[Any, ...] | None = None
         self._idle_retry_ns: int | None = None  # a failed IDLE job goes again at this time
+        #: Since the start of the last job for IDLE, an arm job sent all the settings that it needs.
+        self._arm_sent_all = False
         self._settings_out = False
         #: TeeEvent.config only after a SetTeeWatch of this session or the settings of
         #: session.json (review N2): else the windows keep the remembered settings.
         self._config_known = False
         self._started_arm_no: int | None = None  # the arm session that the status is of
         # The settings in IDLE (link job thread) and before an arm (arm job thread) never run
-        # at the same time: the order of the contract holds. One lock for the session.
-        self._fw_lock = threading.Lock()
+        # at the same time: the order of the contract holds. One lock for the session. The arm job
+        # holds it until its arm command went (``SettingsLock``, issue #614).
+        self._fw_lock = core.settings_lock
         self._arm_no_seen = core.arm.arm_no
 
         # From the controller (protocol 3 ``state`` and ``watch`` records).
         self.gate: out.TeeGate | None = None  # as shown: "open" also before the ack
+        #: The last armed ``state`` record of this arm shows no ball gate (a normal arm): the
+        #: controller does not have ``ball_gate`` 1, also if the arm job set it (a restart).
+        self.gate_missing = False
         self._gate_ok = False  # the ok ack of ``ball present`` for this opening
         self._gate_ok_ns = 0  # the time when the link client received that ack
         #: The end of the last arm, or the result of the settings of this arm: a tick record of
@@ -636,11 +641,12 @@ class TeeManager:
     @property
     def arm_has_gate(self) -> bool:
         """The arm of now has the ball gate (its settings were confirmed), or the next ``Ready``
-        gives an arm with it. Any thread, reads only. ``arm_refusal`` examines the settings too."""
+        gives an arm with it. A ``state`` record without the gate counts more than the settings.
+        Any thread, reads only. ``arm_refusal`` examines the settings too."""
         arm = self.core.arm
         if arm.armed and not arm.stop_pending:
             if self._prepared:
-                return True
+                return not self.gate_missing
             if not arm.arm_jobs_out:
                 return False  # else: the result of the arm job is not here yet
         return self.core.light.requested or not self.session_reason()
@@ -1060,7 +1066,7 @@ class TeeManager:
     # ------------------------------------------------------------------ firmware settings
 
     @property
-    def firmware_lock(self) -> threading.Lock:
+    def firmware_lock(self) -> SettingsLock:
         """The lock of the firmware settings before an arm: a job that has it can send a
         ``set``, and no arm from IDLE goes at the same time (protocol 3)."""
         return self._fw_lock
@@ -1103,11 +1109,13 @@ class TeeManager:
     def arm_refusal(self, prep: object) -> str:
         """Just before an arm from IDLE (the arm job thread): why it must not go (empty: it can).
         The settings that the job sent must agree with the requests for the setup light."""
+        if isinstance(prep, TeePrep) and prep.want.boot_id != self.core.boot_id:
+            return "The controller restarted. Push R again."  # it has its default settings
         light = isinstance(prep, TeePrep) and prep.on and prep.want.light
         if light != self.core.light.requested:
             return "The request for the light of the watch flashes changed. Push R again."
-        if self.core.board.holds_gate and not (isinstance(prep, TeePrep) and prep.on):
-            # Issue #605: the controller did not take the settings of the ball gate.
+        if self.core.light.needs_gate and not (isinstance(prep, TeePrep) and prep.on):
+            # Issues #605 and #614: the controller did not take the settings of the ball gate.
             return self.core.light.no_gate_text(getattr(prep, "reason", ""))
         return ""
 
@@ -1135,16 +1143,29 @@ class TeeManager:
         self._arm_from_ns = self.core.now_ns()
         if prep.unknown:
             self.idle_prep = prep  # the reason shows in IDLE too (the arm did not go)
-        # The arm job sent the settings of this want: no second send in IDLE after the arm.
-        # A cancelled or unknown result: again in IDLE.
         w = prep.want
-        again = prep.unknown or prep.cancelled
-        self._idle_key = None if again else w.key
+        if prep.unknown or prep.cancelled:
+            self._idle_key = None  # again in IDLE, at once: a new try has no effect on this
+        else:
+            # The arm job sent the settings of this want: no second send in IDLE after the arm.
+            self._idle_key = w.key
+            if prep.on == w.on:
+                # Also not for a job for IDLE that stopped because of this arm job: its settings
+                # are in the controller now, and nothing has to go after the next ``stop`` (issue
+                # #614). The text of an arm that failed before ends too. After a failed ``set`` the
+                # controller has the settings for "off", and IDLE needs "on": the new try stays.
+                self._arm_sent_all, self._idle_retry_ns = True, None
+                if self.idle_prep is not None and not self.idle_prep.on:
+                    self.idle_prep = None
         self._report_prep(prep, "this arm")
         if not self.core.arm.tee_stopped:  # else: the problem came after the Ready of this job
             self._judge_again()
         self._configure()
         self.publish(force=True)
+
+    def forget_gate(self) -> None:
+        """No record of the arm of now told the ball gate (``ArmManager._new_arm_sent``)."""
+        self.gate, self.gate_missing = None, False
 
     def _keep_light_settings(self, prep: TeePrep) -> None:
         if prep.want.light:
@@ -1224,12 +1245,19 @@ class TeeManager:
             return
         self._idle_key = key
         self._idle_retry_ns = None
+        self._arm_sent_all = False
         self._settings_out = True
         lock = self._fw_lock
 
+        def cancel() -> bool:
+            # An arm job sends the settings itself, also one that came after this job.
+            return core.ending or arm.arm_jobs_out
+
         def job(link: SafeLink) -> TeePrep:
             with lock:
-                return apply_firmware_settings(link, want, lambda: core.ending)
+                if core.ending:  # also no ``get`` after the last ``stop``
+                    return TeePrep(want, False, "Cancelled: the session ends.", cancelled=True)
+                return apply_firmware_settings(link, want, cancel)
 
         core.submit_link_job(TAG_SETTINGS, job)
 
@@ -1241,9 +1269,13 @@ class TeeManager:
             self.core.warn("tee", f"the tee watcher settings were not sent: {done.error}")
             self._idle_retry_ns = retry  # review N9: again after some seconds, not each tick
             return
-        if prep.unknown or prep.cancelled:
+        # An arm job sent the settings in place of this job (``on_arm_prep``). Not if this job sent
+        # a part: it possibly ran after that arm job, and another arm job stopped it.
+        by_arm = prep.cancelled and not prep.sent and self._arm_sent_all
+        if (prep.unknown or prep.cancelled) and not by_arm:
             self._idle_retry_ns = retry  # again later (and the arm job checks again)
-        self.idle_prep = prep
+        if not prep.cancelled:
+            self.idle_prep = prep
         self._keep_light_settings(prep)
         self._report_prep(prep, "the session")
         self.publish(force=True)
@@ -1269,6 +1301,9 @@ class TeeManager:
             return
         self._arm_started()
         self._gate_unknown = self._gate_old = False  # the record tells the gate
+        self.gate_missing = (
+            self.proto3 and rec.mode != "bench" and rec.gate not in ("closed", "open")
+        )
         if not rec.has_gate:
             self.gate, self.watch, self._gate_ok = None, False, False
             self.publish()
@@ -1348,7 +1383,9 @@ class TeeManager:
         arm after it. Thus only a tick record that the link client received after them counts."""
         if self.gate == "closed" and self.watch:
             return
-        if self.core.arm.controller != "armed" or not self._lost_start():
+        # In an arm for the light, only the ``state`` record can be lost: the gate never opens.
+        no_state = self.light_arm and self.gate is None and not self.gate_missing
+        if self.core.arm.controller != "armed" or not (self._lost_start() or no_state):
             return
         if t_ns <= max(self._gate_ok_ns, self._arm_from_ns):
             return
@@ -1677,7 +1714,7 @@ class TeeManager:
             self._ended_open_gate = None
         self._blocked.arm_ended()
         self._close_runs(t_ns)
-        self.gate, self.watch = None, False
+        self.gate, self.watch, self.gate_missing = None, False, False
         self._arm_from_ns = self.core.now_ns()
         self._gate_ok = self._gate_unknown = self._gate_old = False
         self._gate_before = self._gate_lit = None
@@ -2481,7 +2518,10 @@ class TeeManager:
         """Why no calibration frames can go now (empty: they can). ``closed``: also the ball
         gate must be closed. Any thread: reads only."""
         if self.light_arm:
-            if not (self.core.light.has("calibration") and self.core.board.in_use):
+            light, board = self.core.light, self.core.board
+            of_board = light.has("calibration") and board.in_use
+            of_session = light.has("session_calibration") and not board.in_use
+            if not (of_board or of_session):
                 return "The strobe is armed only for the setup light. Push Stop, then Ready."
         elif not self.active:
             return "The tee watch does not operate for this arm. Switch it on, then push Ready."
