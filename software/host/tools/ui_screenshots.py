@@ -913,120 +913,6 @@ def calibration_warning_scene(stage: Stage) -> None:
         app.grab("73-main-calibration-warning", "Main window, OpenGolfSim on, no calibration (bar)")
 
 
-@scene("board-calibration")
-def board_calibration_scene(stage: Stage) -> None:
-    """The camera calibration: the pictures of the board. The test cameras in stream mode show
-    synthetic pictures of the board, one for each pose. (104 was the focus step: "new-focus".)"""
-    import numpy as np
-    from PySide6.QtCore import Qt
-    from test_calibration_calframes_e2e import SHUTTERS
-
-    from flopshot.calibration.board import DEFAULT_BOARD, write_board
-    from flopshot.runner.simulate import make_sim_setup
-    from flopshot.synth.camcal import FastBoardRenderer, board_poses, calibration_rig
-    from flopshot.teewatch.types import TeeZone
-    from flopshot.ui.calibration_window import CalibrationWindow
-
-    renderer = FastBoardRenderer(calibration_rig())
-    pictures = [images for _, images in renderer.pictures(board_poses(14, seed=3), seed=1)]
-    setup = make_sim_setup(seed=13, stream=SHUTTERS, calibration_images=pictures[0], proto=9)
-    scenes = setup.stream_scenes
-    board_folder = stage.folder("board")
-    write_board(DEFAULT_BOARD, board_folder)
-    with App(stage, "board", setup=setup) as app:
-        app.start()
-        app.window.calibration_action.trigger()
-        window = app.window.findChild(CalibrationWindow)
-        events: list[Any] = []
-        app.proxy.events.board_capture.connect(events.append)
-        window.tabs.setCurrentWidget(window.camera_tab)
-        stage.pump(0.3)
-        stage.grab("100-camera-calibration", window, "Calibration, tab Camera calibration, opened")
-        stage.grab(
-            "101-camera-calibration-all",
-            window.camera_tab.widget(),
-            "The complete content of the tab Camera calibration (without the scroll area)",
-        )
-        window.start_board_btn.click()
-        window.camera_tab.verticalScrollBar().setValue(480)
-        stage.pump(0.3)
-        stage.grab("102-camera-calibration-no-board", window, "Start without a board file")
-        window.board_edit.setText(str(board_folder / "board.json"))
-        window.start_board_btn.click()
-        stage.pump(0.6)
-        stage.grab("103-board-not-armed", window, "Start with the strobe not armed")
-        window.board_view.end()
-
-        zones = {c: TeeZone(640.0, 600.0, 30.0) for c in ("a", "b")}
-        app.watch_the_tee(zones)
-        for c, item in scenes.items():
-            item.watch = (pictures[0][c] * 0.3).astype(np.uint8)
-        app.arm()
-        window.activateWindow()
-        window.tabs.setCurrentWidget(window.camera_tab)
-        window.pose_spin.setValue(4.0)
-        view = window.board_view
-        window.start_board_btn.click()
-        stage.wait(lambda: events and events[-1].phase == "start", "the start of the pictures")
-        stage.grab("105-board-start", window, "Pictures of the board, go to the unit")
-
-        def pose(number: int, images: dict[str, Any], grabs: tuple[str, str] = ("", "")) -> None:
-            stage.wait(
-                lambda: events[-1].phase == "still" and events[-1].poses == number - 1,
-                f"hold still, pose {number}",
-            )
-            for c, item in scenes.items():
-                item.calibration = images[c]
-            if grabs[0]:
-                stage.pump(0.2)
-                stage.grab(grabs[0], window, "Pictures of the board, hold still")
-            stage.wait(
-                lambda: events[-1].poses == number and events[-1].phase == "move",
-                f"the result of pose {number}",
-            )
-            if grabs[1]:
-                stage.pump(0.2)
-                state = "good" if events[-1].pose_good else "not used"
-                stage.grab(grabs[1], window, f"Pictures of the board, move, last pose {state}")
-
-        pose(1, pictures[0], ("106-board-hold-still", ""))
-        pose(2, pictures[1], ("", "107-board-move"))
-        dark = {c: np.zeros_like(image) for c, image in pictures[0].items()}
-        pose(3, dark, ("", "108-board-pose-not-used"))
-        pose(4, pictures[2])
-        view.stop_btn.click()
-        stage.wait(lambda: events[-1].phase == "paused", "the pause")
-        stage.pump(0.3)
-        stage.grab("109-board-paused", window, "Pictures of the board, paused after Stop")
-        app.wait_can_arm()
-        view.calculate_btn.click()
-        stage.wait(lambda: events[-1].phase == "failed", "the refused result", 90.0)
-        stage.pump(0.3)
-        stage.grab("110-board-refused", window, "Camera calibration refused (3 pictures)")
-
-        app.key(Qt.Key.Key_R)
-        stage.wait(lambda: app.ctl.armed, "the arm")
-        window.activateWindow()
-        done = events[-1].poses
-        view.continue_btn.click()
-        for k, images in enumerate(pictures[3:], start=done + 1):
-            pose(k, images)
-        view.calculate_btn.click()
-        stage.wait(lambda: events[-1].phase == "calculating", "the calculation")
-        stage.grab("111-board-calculating", window, "Camera calibration, the app calculates")
-        stage.wait(lambda: events[-1].phase in ("done", "failed"), "the result", 120.0)
-        stage.pump(0.3)
-        stage.grab("112-board-result", window, f"Camera calibration, result {events[-1].status}")
-        window.tabs.setCurrentWidget(window.camera_tab)
-        stage.pump(0.2)
-        stage.grab(
-            "113-camera-calibration-result-all",
-            window.camera_tab.widget(),
-            "The complete content of the tab Camera calibration after the result",
-        )
-        app.stop()
-
-
 @scene("session-calibration")
 def session_calibration_scene(stage: Stage) -> None:
     """The session calibration with the synthetic pictures of the ball fixture."""
@@ -1916,6 +1802,149 @@ def new_focus_scene(stage: Stage) -> None:
         window.show_page(window.page.SETUP)
         stage.pump(0.4)
         app.grab("10-row-done", "The row of the page Setup")
+
+
+@scene("new-camera-calibration", BUILD_OUTPUT / "part-9")
+def new_camera_calibration_scene(stage: Stage) -> None:
+    """The step Camera calibration as a page (issue #637). The test cameras in stream mode show
+    synthetic pictures of the board, one for each pose."""
+    import numpy as np
+    from test_calibration_calframes_e2e import SHUTTERS
+
+    from flopshot.calibration.board import DEFAULT_BOARD, write_board
+    from flopshot.runner.simulate import make_sim_setup
+    from flopshot.synth.camcal import FastBoardRenderer, board_poses, calibration_rig
+    from flopshot.ui.setup_steps import StepKey
+
+    def both(app: App, name: str, text: str) -> None:
+        """The large screen, then the small one."""
+        app.grab(name, text)
+        app.window.resize(*SMALL_SCREEN)
+        stage.pump(0.4)
+        app.grab(f"{name}-1366x768", f"{text}, small screen")
+        app.window.resize(*SCREEN)
+        stage.pump(0.4)
+
+    renderer = FastBoardRenderer(calibration_rig())
+    pictures = [images for _, images in renderer.pictures(board_poses(14, seed=3), seed=1)]
+    setup = make_sim_setup(seed=13, stream=SHUTTERS, calibration_images=pictures[0], proto=9)
+    scenes = setup.stream_scenes
+    for c, item in scenes.items():
+        item.watch = (pictures[0][c] * 0.3).astype(np.uint8)
+    folder = stage.folder("new-board")
+    write_board(DEFAULT_BOARD, folder)
+    with App(stage, "camera-calibration", setup=setup) as app:
+        window = app.window
+        page, step = window.calibration_page, window.board_step
+        values = page.values
+        events: list[Any] = []
+        app.proxy.events.board_capture.connect(events.append)
+        window.show_step(StepKey.CAMERA_CALIBRATION)
+        both(app, "01-no-session", "The step Camera calibration, no session and no board")
+        app.start()
+        values.board_edit.setText(str(folder / "board.json"))
+        values.commit()
+        values.square_spin.setValue(18.02)
+        values.marker_spin.setValue(13.01)
+        values.commit()
+        values.pose_spin.setValue(8.0)
+        stage.wait(page.start_button.isEnabled, "the button")
+        both(app, "02-before-the-start", "Before the click: the warning and the button that arms")
+        bar = page.scroll.verticalScrollBar()
+        for size, end in ((SCREEN, ""), (SMALL_SCREEN, "-1366x768")):
+            window.resize(*size)
+            stage.pump(0.4)
+            bar.setValue(bar.maximum())
+            stage.pump(0.2)
+            app.grab(f"03-lower-part{end}", "The lower part: the stored ones and a folder")
+            bar.setValue(0)
+        window.resize(*SCREEN)
+        stage.pump(0.4)
+
+        # The light waits: the controller does not answer the arm command yet.
+        server, real = setup.server, setup.server._on_line
+        held: list[str] = []
+
+        def hold(line: str) -> None:
+            if line.split(" ", 1)[-1].startswith("ready"):
+                held.append(line)
+            else:
+                real(line)
+
+        server._on_line = hold
+        page.start_button.click()
+        stage.wait(lambda: bool(held), "the arm command")
+        stage.pump(0.2)
+        app.grab("04-waiting", "After the click: the light is not on yet")
+        server._on_line = real
+        for line in held:
+            real(line)
+        stage.wait(lambda: bool(events) and events[-1].phase == "start", "the pictures")
+        stage.pump(0.3)
+        both(app, "05-go-to-the-unit", "The strobe is armed and the pictures start")
+
+        def pose(number: int, images: dict[str, Any], grabs: tuple[str, str] = ("", "")) -> None:
+            stage.wait(
+                lambda: events[-1].phase == "still" and events[-1].poses == number - 1,
+                f"hold still, pose {number}",
+                40.0,
+            )
+            for c, item in scenes.items():
+                item.calibration = images[c]
+            if grabs[0]:
+                stage.pump(0.2)
+                both(app, grabs[0], "Hold the board still")
+            stage.wait(
+                lambda: events[-1].poses == number and events[-1].phase == "move",
+                f"the result of pose {number}",
+                40.0,
+            )
+            if grabs[1]:
+                stage.pump(0.3)
+                both(app, grabs[1], "The result of the last pose")
+
+        pose(1, pictures[0], ("06-hold-still", "07-pose-accepted"))
+        dark = {c: np.zeros_like(image) for c, image in pictures[0].items()}
+        pose(2, dark, ("", "08-pose-not-used"))
+        pose(3, pictures[1])
+        pose(4, pictures[2])
+        app.key(_escape())
+        stage.wait(lambda: events[-1].phase == "paused", "the pause")
+        stage.wait(page.start_button.isEnabled, "the button")
+        stage.pump(0.3)
+        both(app, "09-paused", "Stop paused the pictures: the core keeps them")
+        page.calculate_button.click()
+        stage.wait(lambda: events[-1].phase == "failed", "the refused result", 90.0)
+        stage.pump(0.4)
+        both(app, "10-refused", "The app refuses the result: the reasons, and Continue")
+
+        stage.wait(page.start_button.isEnabled, "the button")
+        done = events[-1].poses
+        page.start_button.click()
+        for k, images in enumerate(pictures[3:], start=done + 1):
+            pose(k, images)
+        page.calculate_button.click()
+        stage.wait(lambda: events[-1].phase == "calculating", "the calculation")
+        stage.pump(0.05)
+        app.grab("11-calculating", "The app calculates")
+        stage.wait(lambda: events[-1].phase in ("done", "failed"), "the result", 120.0)
+        stage.pump(0.4)
+        both(app, "12-result", f"The result: {events[-1].status}")
+
+        # A lost link while the strobe is armed: never "off".
+        page.end_button.click()
+        stage.wait(lambda: step.state == "idle" and events[-1].phase == "off", "the end")
+        app.wait_can_arm()
+        stage.wait(page.start_button.isEnabled, "the button")
+        page.start_button.click()
+        stage.wait(lambda: events[-1].phase == "start", "the pictures")
+        setup.server._on_line = lambda _line: None
+        window.show_step(StepKey.CAMERA_CALIBRATION)
+        app.key(_escape())
+        stage.pump(3.5)
+        both(app, "13-possibly-on", "Stop without an answer of the controller: possibly on")
+        setup.server._on_line = real
+        app.stop()
 
 
 def _escape() -> Any:

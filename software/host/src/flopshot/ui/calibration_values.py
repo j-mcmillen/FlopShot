@@ -1,0 +1,251 @@
+"""The values of the page "Camera calibration": the board with its measured sizes, the time of a
+pose, and the optics (issues #630 and #637).
+
+The app keeps the board (``ui/board_settings.py``); the page "Focus of the lenses" uses it too.
+Another file is another board: its measured sizes start at "as the file" again. The other values
+apply until the app ends. Nothing here sends a command.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDoubleSpinBox,
+    QFileDialog,
+    QGridLayout,
+    QHBoxLayout,
+    QLineEdit,
+    QWidget,
+)
+
+from flopshot.calibration.board import BoardSpec
+from flopshot.core.board_capture import POSE_MAX_S, POSE_MIN_S
+from flopshot.ui import style
+from flopshot.ui.board_settings import BoardValues, KeptBoard, load_board_values, save_board_values
+from flopshot.ui.setting_editors import prepare_editor, set_css, text_label
+from flopshot.ui.step_page import Card, push_button
+
+log = logging.getLogger(__name__)
+
+BOARD_TIP = (
+    "The file of the printed board. For the board of the repository: "
+    "hardware/calibration-target/board.json"
+)
+SIZE_TIP = "Measure the printed board. The scale of each ball speed comes from this size."
+AS_FILE = "as the file"
+OPTICS = (
+    ("Provisional (no IR filters or focus not locked)", "provisional"),
+    ("Final (IR filters installed, focus locked)", "final"),
+)
+OPTICS_TEXT = "A final calibration needs the IR filters installed and the focus locked."
+HOW_TEXT = (
+    "The display tells when to HOLD STILL (two short flash sequences) and when to MOVE. No key is "
+    "necessary. Show the board to the two cameras at 0.35 m to 0.8 m: in each corner of the "
+    "pictures, and tilted by 20 degrees or more up, down, left and right. The app stops when the "
+    "pictures are enough, and calculates. An arm time of 300 s is sufficient for approximately 35 "
+    "poses of 8 s."
+)
+
+
+@dataclass(frozen=True, slots=True)
+class CaptureValues:
+    """The values of ``StartBoardCapture``."""
+
+    board: BoardSpec
+    optics: str = "provisional"
+    optics_note: str = ""
+    pose_s: float = POSE_MIN_S
+    uncertainty: bool = True
+
+
+def board_folder() -> str:
+    """The folder of the printed calibration target, when the app runs from the repository."""
+    parents = Path(__file__).resolve().parents
+    folder = parents[5] / "hardware" / "calibration-target" if len(parents) > 5 else None
+    return str(folder) if folder is not None and folder.is_dir() else ""
+
+
+class ValuesCard(Card):
+    """The values (module text)."""
+
+    changed = Signal()
+
+    def __init__(self, store: Any) -> None:
+        super().__init__("Board, time and optics")
+        self.store = store
+        self.kept = KeptBoard(store)
+        values = load_board_values(store)
+        self.board_edit = QLineEdit(values.path)
+        self.board_edit.setPlaceholderText("the file board.json of your board")
+        self.board_edit.setToolTip(BOARD_TIP)
+        self.browse_button = push_button("Browse...", BOARD_TIP)
+        self.browse_button.clicked.connect(self._browse)
+        self.square_spin = self._spin(0.0, 200.0, 3, values.square_mm, SIZE_TIP)
+        self.marker_spin = self._spin(0.0, 200.0, 3, values.marker_mm, SIZE_TIP)
+        for spin in (self.square_spin, self.marker_spin):
+            spin.setSpecialValueText(AS_FILE)
+        tip = "The time from one flash sequence to the next one: 8 s to 30 s"
+        self.pose_spin = self._spin(POSE_MIN_S, POSE_MAX_S, 1, POSE_MIN_S, tip)
+        self.pose_spin.setSingleStep(0.5)
+        self.optics_combo = QComboBox()
+        for text, state in OPTICS:
+            self.optics_combo.addItem(text, state)
+        prepare_editor(self.optics_combo)
+        self.filters_check = QCheckBox("IR filters installed")
+        self.focus_check = QCheckBox("Focus locked")
+        self.uncertainty_check = QCheckBox("Calculate the uncertainty (slower)")
+        self.uncertainty_check.setChecked(True)
+        for check in (self.filters_check, self.focus_check, self.uncertainty_check):
+            check.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        #: A problem to store the values.
+        self.message = text_label(colour=style.LEVEL_COLOURS["error"], name="values_message")
+        self.message.hide()
+        self.how_label = text_label(HOW_TEXT, name="values_how")
+
+        #: The fields have the values of before, and the user did not change them since the start of
+        #: the app: a folder of pictures uses its own board then.
+        self.is_kept = bool(values.path)
+        self._file = values.path  # the file that the measured sizes are for
+        self.board_edit.textEdited.connect(self._edited)
+        self.board_edit.editingFinished.connect(self.commit)
+        for spin in (self.square_spin, self.marker_spin):
+            spin.valueChanged.connect(self._size_changed)
+        self.optics_combo.currentIndexChanged.connect(self._other_changed)
+        for check in (self.filters_check, self.focus_check):
+            check.toggled.connect(self._other_changed)
+
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(5)
+        file_row = QHBoxLayout()
+        file_row.addWidget(self.board_edit, 1)
+        file_row.addWidget(self.browse_button)
+        rows: tuple[tuple[str, Any], ...] = (
+            ("Board", file_row),
+            ("Measured square (mm)", self.square_spin),
+            ("Measured marker (mm)", self.marker_spin),
+            ("Time for each pose (s)", self.pose_spin),
+            ("Optics", self.optics_combo),
+        )
+        for row, (text, editor) in enumerate(rows):
+            grid.addWidget(text_label(text), row, 0)
+            if isinstance(editor, QWidget):
+                grid.addWidget(editor, row, 1)
+            else:
+                grid.addLayout(editor, row, 1)
+        checks = QHBoxLayout()
+        checks.addWidget(self.filters_check)
+        checks.addWidget(self.focus_check)
+        checks.addStretch(1)
+        grid.addLayout(checks, len(rows), 1)
+        grid.addWidget(self.uncertainty_check, len(rows) + 1, 1)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 2)
+        self.rows.addLayout(grid)
+        self.rows.addWidget(self.message)
+        self.rows.addWidget(self.how_label)
+
+    def _spin(self, low: float, high: float, decimals: int, value: float, tip: str) -> Any:
+        spin = QDoubleSpinBox()
+        spin.setRange(low, high)
+        spin.setDecimals(decimals)
+        spin.setValue(value)
+        spin.setToolTip(tip)
+        prepare_editor(spin)
+        return spin
+
+    # ------------------------------------------------------------------ the board
+
+    def _browse(self) -> None:
+        picked, _ = QFileDialog.getOpenFileName(
+            self, "Select board.json", board_folder(), "Board (board.json *.json)"
+        )
+        if picked:
+            self.board_edit.setText(picked)
+            self._edited()
+            self.commit()
+
+    def _edited(self, *_: Any) -> None:
+        """The user changed a value of the board: the values are for all the functions now."""
+        self.is_kept = False
+
+    def _size_changed(self, *_: Any) -> None:
+        self._edited()
+        self.commit()  # the list beside the button shows the sizes that the click sends
+
+    def commit(self) -> None:
+        """The user completed a value: the app keeps it."""
+        path = self.board_edit.text().strip()
+        before, self._file = self._file, path
+        if before and path != before:
+            self.square_spin.setValue(0.0)  # another board: its measured sizes are not known
+            self.marker_spin.setValue(0.0)
+        problem = ""
+        try:
+            save_board_values(self.store, self.board_values())
+        except Exception as exc:  # the calibration continues
+            log.exception("the board values")
+            problem = f"The app did not keep the board: {exc}"
+        self.message.setText(problem)
+        self.message.setVisible(bool(problem))
+        self.changed.emit()
+
+    def board_values(self) -> BoardValues:
+        return BoardValues(
+            self.board_edit.text().strip(), self.square_spin.value(), self.marker_spin.value()
+        )
+
+    def keep_file(self, keep: bool) -> None:
+        """While the core has pictures of this board, only the sizes can change: the core refuses a
+        board with another layout, and the window of "Browse..." would end the step."""
+        self.board_edit.setEnabled(not keep)
+        self.browse_button.setEnabled(not keep)
+        self.how_label.setVisible(not keep)
+
+    # ------------------------------------------------------------------ the optics
+
+    def _other_changed(self, *_: Any) -> None:
+        problem = bool(self.optics_problem())
+        set_css(self.optics_combo, f"color: {style.WARNING};" if problem else "")
+        self.changed.emit()
+
+    def optics(self) -> tuple[str, str]:
+        """The state of the optics, and its note."""
+        filters, focus = self.filters_check.isChecked(), self.focus_check.isChecked()
+        note = ", ".join(
+            [
+                "filters installed" if filters else "no IR filters",
+                "focus locked" if focus else "focus not locked",
+            ]
+        )
+        return str(self.optics_combo.currentData()), note
+
+    def optics_problem(self) -> str:
+        checks = self.filters_check.isChecked() and self.focus_check.isChecked()
+        final = self.optics_combo.currentData() == "final"
+        return OPTICS_TEXT if final and not checks else ""
+
+    # ------------------------------------------------------------------ the click
+
+    def take(self) -> CaptureValues | None:
+        """The values for a click, also of a field that still has the focus. None: the board or the
+        optics are not valid, and the list of the page tells it."""
+        self.commit()
+        self.kept.look()
+        if self.kept.board is None or self.optics_problem():
+            return None
+        state, note = self.optics()
+        return CaptureValues(
+            self.kept.board,
+            state,
+            note,
+            float(self.pose_spin.value()),
+            self.uncertainty_check.isChecked(),
+        )

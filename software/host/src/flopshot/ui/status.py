@@ -357,7 +357,7 @@ def calibration_text(cal: Any | None) -> tuple[str, str, str]:
 
 def _calibration_badge(cal: Any | None) -> tuple[str, str, str]:
     if cal is None:
-        return "Calibration", style.NEUTRAL, "Open camera and session calibration."
+        return "Calibration", style.NEUTRAL, "Show the page Camera calibration."
     moved = getattr(cal, "movement", "") == "moved"
     # Review R1-N6 of #202: the gate lock is the more important fact for the user, thus the
     # state "session calibration" comes first, also when the unit moved.
@@ -383,7 +383,7 @@ def _calibration_badge(cal: Any | None) -> tuple[str, str, str]:
         return (
             "No cam cal",
             style.WARNING,
-            "No camera calibration exists. Click Tools -> Calibration to calibrate.",
+            "No camera calibration exists. Do the step Camera calibration on the page Setup.",
         )
     sc_id = getattr(cal, "session_calibration_id", None)
     status = getattr(cal, "status", None)

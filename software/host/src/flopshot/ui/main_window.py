@@ -75,6 +75,7 @@ from flopshot.ui import (
     style,
 )
 from flopshot.ui.bridge import AppProxy
+from flopshot.ui.calibration_step import BoardStep, CalibrationStepPage
 from flopshot.ui.calibration_warning import CalibrationWarningBar, calibration_warning
 from flopshot.ui.camera_step import CameraStepPage
 from flopshot.ui.connection_step import ConnectionInputs, ConnectionStepPage
@@ -472,10 +473,16 @@ class MainWindow(QMainWindow):
         self.tee_page = TeeStepPage(self.proxy, self.setup_light)
         self.focus_step = FocusStep(self.proxy, self)
         self.focus_page = FocusStepPage(self.proxy, self.focus_step, self.store)
+        self.board_step = BoardStep(self.proxy, self.focus_step, self)
+        self.focus_step.taken = lambda: self.board_step.has_focus
+        self.calibration_page = CalibrationStepPage(
+            self.proxy, self.board_step, self.store, self.calibration_root
+        )
         self.step_pages: dict[StepKey, StepPage] = {
             StepKey.CONNECTION: self.connection_page,
             StepKey.PICTURES: self.camera_page,
             StepKey.FOCUS: self.focus_page,
+            StepKey.CAMERA_CALIBRATION: self.calibration_page,
             StepKey.TEE_ZONES: self.tee_page,
         }
         for step_page in self.step_pages.values():
@@ -552,7 +559,11 @@ class MainWindow(QMainWindow):
         # The shot browser opens also without a session and while a session records.
         self.browser_action = QAction("Shot browser...", self)
         self.browser_action.triggered.connect(self.open_browser)
-        self.calibration_action = QAction("Calibration...", self)
+        self.camera_calibration_action = QAction("Camera calibration...", self)
+        self.camera_calibration_action.triggered.connect(
+            lambda: self.show_step(StepKey.CAMERA_CALIBRATION)
+        )
+        self.calibration_action = QAction("Session calibration...", self)
         self.calibration_action.triggered.connect(lambda: self.open_calibration())
         tools.addAction(self.settings_action)
         self.profile_action = QAction("Unit profile...", self)
@@ -560,8 +571,9 @@ class MainWindow(QMainWindow):
         tools.addAction(self.profile_action)
         tools.addAction(self.tee_zones_action)
         tools.addAction(self.focus_action)
-        tools.addAction(self.browser_action)
+        tools.addAction(self.camera_calibration_action)
         tools.addAction(self.calibration_action)
+        tools.addAction(self.browser_action)
         connection = bar.addMenu("&Connection")
         for target, text in (
             ("controller", "Connect the controller again"),
@@ -672,8 +684,11 @@ class MainWindow(QMainWindow):
         self.opengolfsim.changed.connect(self.update_setup)
         self.setup_light.changed.connect(self.update_hit_state)
         self.focus_step.changed.connect(self.update_setup)
+        self.board_step.changed.connect(self.update_setup)
+        for page in (self.focus_page, self.calibration_page):
+            page.reported.connect(lambda text: self.messages.add("info", "calibration", text))
         self.top_bar.reconnect.connect(self.reconnect)
-        self.top_bar.calibration_clicked.connect(lambda: self.open_calibration())
+        self.top_bar.calibration_clicked.connect(self.on_calibration_mark)
         self.top_bar.banner.action_requested.connect(self.on_banner_action)
         self.end_bar.same_requested.connect(self.start_same_session)
         self.end_bar.start_requested.connect(self.start_session_dialog)
@@ -795,7 +810,11 @@ class MainWindow(QMainWindow):
         elif self.step_page is StepKey.TEE_ZONES:
             self._update_tee_page()
         elif self.step_page is StepKey.FOCUS:
-            self._update_focus_page()
+            state, connected = self._arm_page_state()
+            self.focus_page.show_state(self.focus_page.inputs(state), connected)
+        elif self.step_page is StepKey.CAMERA_CALIBRATION:
+            state, _ = self._arm_page_state()
+            self.calibration_page.show_state(self.calibration_page.inputs(state))
         mark = setup_mark(proxy.state, steps)
         self.tab_bar.show_mark(mark.text, mark.colour, mark.tooltip)
 
@@ -843,7 +862,9 @@ class MainWindow(QMainWindow):
             running=self.proxy.state == "running",
         )
 
-    def _update_focus_page(self) -> None:
+    def _arm_page_state(self) -> tuple[dict[str, Any], dict[str, bool]]:
+        """For the two pages with a button that arms (``FocusInputs``), and the cameras that are
+        connected."""
         bar, link, arm = self.top_bar, self.top_bar.link_status, self.top_bar.arm
         connected = {c: bool(getattr(s, "connected", False)) for c, s in bar.cameras.items()}
         lost = [c.upper() for c, there in connected.items() if not there]
@@ -860,14 +881,15 @@ class MainWindow(QMainWindow):
             "tee_arm": goes_on(arm, bar.tee),
             "gate_closed": arm is not None and arm.step is not None,
         }
-        self.focus_page.show_state(self.focus_page.inputs(state), connected)
+        return state, connected
 
     def end_page_light(self) -> None:
-        """The user does not look at the step page any more: its light, its cameras and its focus
-        step end. Each of them sends its end one time, and nothing without a start. The focus step
-        sends its end again if the core did not confirm the first one."""
+        """The user does not look at the step page any more: its light, its cameras, its focus step
+        and its pictures of the board end. Each of them sends its end one time, and nothing without
+        a start. The last two send their end again if the core did not confirm the first one."""
         self.setup_light.release()
         self.focus_step.release()
+        self.board_step.release()
 
     def light_page(self) -> LightPage | None:
         """The step page that has the cameras for its pictures."""
@@ -896,8 +918,8 @@ class MainWindow(QMainWindow):
             "controller": lambda: self.open_settings(SectionKey.TRIGGER),
             "cameras": lambda: self.open_settings(SectionKey.CAMERAS),
             "pictures": lambda: self.show_step(StepKey.PICTURES),
-            "camera_calibration": lambda: self.open_calibration("Camera calibration"),
-            "session_calibration": lambda: self.open_calibration("Session calibration"),
+            "camera_calibration": lambda: self.show_step(StepKey.CAMERA_CALIBRATION),
+            "session_calibration": self.open_calibration,
             "focus": lambda: self.show_step(StepKey.FOCUS),
             "tee_zones": lambda: self.show_step(StepKey.TEE_ZONES),
             "tee_on": lambda: self.switch_tee_watcher(True),
@@ -1639,6 +1661,7 @@ class MainWindow(QMainWindow):
             if browser is not None:
                 browser.close()
             self.countdown.stop()
+            self.calibration_page.folder.close_jobs()
             app = QApplication.instance()
             if app is not None:
                 app.removeEventFilter(self)
@@ -1737,6 +1760,7 @@ class MainWindow(QMainWindow):
         self.setup_light.session_gone()
         self.tee_page.session_gone()
         self.focus_step.session_gone()
+        self.board_step.session_gone()
         self.zone_texts.clear()
         self.tee_waits_for_arm = False
 
@@ -1807,24 +1831,30 @@ class MainWindow(QMainWindow):
             log.exception("shot browser")
             self.messages.add("error", "app", f"The shot browser did not open: {exc}")
 
-    def open_calibration(self, tab: str | None = None) -> None:
-        # The calibration store of the data root of the app (review F9 of #202).
+    def calibration_root(self) -> Path:
+        """The calibration store of the data root of the app (review F9 of #202)."""
         from flopshot.calibration.store import calibration_root_for
 
-        self.end_page_light()  # the calibration uses the cameras itself
+        return calibration_root_for(self.data_root)
+
+    def open_calibration(self) -> None:
+        """The window of the session calibration."""
+        self.end_page_light()  # the session calibration uses the cameras itself
         calibration_window.open_calibration(
             self,
             self.proxy,
-            self.store,
-            calibration_root=calibration_root_for(self.data_root),
-            tab=tab,
-            focus_page=self.show_focus_page,
+            calibration_root=self.calibration_root(),
+            board_phase=self.board_step.phase,
         )
 
-    def show_focus_page(self) -> None:
-        """The button of the calibration window, which closed."""
-        self.show_step(StepKey.FOCUS)
-        self.activateWindow()
+    def on_calibration_mark(self) -> None:
+        """The mark of the calibration in the top bar: the step that is missing."""
+        status = self.top_bar.cal_status
+        there = getattr(status, "camera_calibration_id", None) and not status.camera_problem
+        if there or getattr(status, "session_cal_active", False):
+            self.open_calibration()
+        else:
+            self.show_step(StepKey.CAMERA_CALIBRATION)
 
     # ------------------------------------------------------------------ menu Help (#423)
 
