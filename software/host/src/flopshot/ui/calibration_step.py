@@ -13,8 +13,11 @@ SAFETY. This page can arm the strobe while a person goes to the unit. The rules:
   complete warning shows above it. No event, no timer, no key and no page that shows calls it.
 - The click sends ``UserActivity`` and ``ArmAndStartBoardCapture``, and nothing else follows it: no
   event of the light sends a command. The core arms, waits for the light and starts the pictures,
-  or it refuses (issue #638). It gives one answer to each click: the phase "start", or an event
-  with ``start`` "refused". ``BoardStep.asked`` is true until this answer.
+  or it refuses (issue #638). ``BoardStep.asked`` is true until the answer to the click: the phase
+  "start" (or another phase of the pictures, if they are in work already), or an event with
+  ``start`` "refused". During the calculation the core does nothing with the command, and its answer
+  is one more event with the phase "calculating" and no ``start``: the start did not go.
+- **After "Calculate now"** a click on "Continue" sends nothing until the core answers.
 - **The step ends one time** (``BoardStep.release``): with the button, when the page hides, when
   another window of the app opens, when the app window is made small, at the end of the session and
   of the app (``leave``); also when a camera is lost during the pictures. The end is
@@ -367,6 +370,7 @@ class BoardStep(QObject):
         self.ended = ""
         #: The click, or a start of the core that waits, has no answer: the pictures or a refusal.
         self.asked = False
+        self._asked_ns = 0  # the time of the click (app clock)
         self._board_waits = False  # the end of the pictures is sent, without an answer
         self._released = False  # the end is sent during the calculation: it goes on
         self._keeps = False  # the end on its way keeps pictures of the core: a way out ends them
@@ -424,6 +428,8 @@ class BoardStep(QObject):
         """SAFETY: the click on the button that arms, and nothing else, calls this."""
         if self.state != "idle" or self.phase in CYCLE | {"calculating"} or self.focus.busy:
             return
+        if self.calculate_sent:  # the calculation comes: the core would not start the pictures
+            return
         resume = self.can_continue
         self.refused = self.ended = ""
         self.light = None
@@ -431,6 +437,7 @@ class BoardStep(QObject):
             self.solved = None
         if self.proxy.command(cmd.UserActivity()) is False:
             return
+        self._asked_ns = self.proxy.now_ns()
         sent = self.proxy.command(
             cmd.ArmAndStartBoardCapture(
                 cmd.StartBoardCapture(
@@ -590,7 +597,15 @@ class BoardStep(QObject):
         self.light = event
         self.changed.emit()
 
+    def _not_taken(self, event: Any) -> bool:
+        """The core got the click during the calculation: it did nothing with it, and it told its
+        state one more time. SAFETY: the event of the start of the calculation is not this answer.
+        The core possibly gets the click after a short calculation, and then it arms. That event is
+        the first one with this phase, and it is possibly older than the click."""
+        return self.phase == event.phase == "calculating" and event.t_ns >= self._asked_ns
+
     def _on_board(self, event: Any) -> None:
+        not_taken = self._not_taken(event)
         before = self.phase
         self.last, self.phase = event, event.phase
         self.calculate_sent = False
@@ -604,7 +619,7 @@ class BoardStep(QObject):
             self.asked = True
             if self.state == "idle":
                 self.state = "arming"
-        elif event.start == "refused" or event.phase in CYCLE:  # the answer to the click
+        elif event.start == "refused" or event.phase in CYCLE or not_taken:  # the answer
             self.asked = False
             if self.state == "arming":
                 self.state, self.refused = "idle", event.text if event.start else ""

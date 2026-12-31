@@ -460,6 +460,93 @@ def test_a_late_event_of_the_step_before_does_not_end_the_new_one(rig: UiRig) ->
     assert rig.fake_app.commands == ARM and word(page) == "on"
 
 
+def test_a_start_that_the_page_did_not_send_also_waits_for_its_answer(rig: UiRig) -> None:
+    """For example of a script: a way out ends it, and the focus page does not start."""
+    page = shown(rig)
+    rig.clear_sent()
+    rig.emit(wait_event(), light("waiting", core_light.STEP_TEXT))
+    step = rig.window.board_step
+    assert step.asked and step.state == "arming" and word(page) == "wait"
+    rig.window.show_step(StepKey.FOCUS)
+    assert rig.fake_app.commands == [END]
+    rig.emit(light("off"), idle(rig.proxy.now_ns()))
+    assert step.state == "ending" and not rig.window.focus_page.start_button.isEnabled()
+    rig.emit(refusal("the pictures were ended before the light was on."))
+    assert step.state == "idle" and rig.window.focus_page.start_button.isEnabled()
+    assert rig.fake_app.commands == [END]
+
+
+def test_a_way_out_without_a_core_waits_for_nothing(rig: UiRig, monkeypatch: Any) -> None:
+    """The core is gone before the page gets the end of the session: no answer comes."""
+    page = waiting(rig)
+    step = rig.window.board_step
+    with monkeypatch.context() as patch:
+        patch.setattr(rig.proxy, "_state", "none")
+        assert step.asked and rig.proxy.command(cmd.Stop()) is False
+        page.hide()
+        assert not step.asked and step.state == "idle" and not step._timer.isActive()
+    assert rig.fake_app.commands == ARM
+
+
+# ---------------------------------------------------------------- a click during the calculation
+
+
+def after_continue(rig: UiRig) -> cs.CalibrationStepPage:
+    page = in_phase(rig, "paused", can_continue=True, pictures=3)
+    page.start_button.click()
+    assert rig.fake_app.commands == CONTINUE and rig.window.board_step.asked
+    return page
+
+
+def test_continue_after_calculate_now_sends_nothing(rig: UiRig) -> None:
+    page = in_phase(rig, "paused", can_continue=True, pictures=3)
+    page.calculate_button.click()
+    sent = list(rig.fake_app.commands)
+    page.start_button.click()
+    page._start()
+    assert rig.fake_app.commands == sent and not arms(sent)
+    assert rig.window.board_step.state == "idle" and not rig.window.board_step.asked
+    rig.emit(event("calculating"), event("failed", can_continue=True, pictures=3))
+    page.start_button.click()
+    assert rig.fake_app.commands == [*sent, *CONTINUE]
+
+
+@pytest.mark.parametrize("leave", [False, True])
+def test_the_calculation_is_the_answer_to_a_click(rig: UiRig, leave: bool) -> None:
+    """The core does nothing with the command, and it tells its state one more time."""
+    page = after_continue(rig)
+    step = rig.window.board_step
+    if leave:
+        page.end_button.click()
+    now = rig.proxy.now_ns()
+    rig.emit(replace(event("calculating"), t_ns=now))  # the calculation starts
+    assert step.asked and step.state == ("ending" if leave else "arming")
+    rig.emit(replace(event("calculating"), t_ns=now))
+    assert not step.asked and step.state == "idle" and not step.refused
+    assert word(page) == "off" and page.state_label.text() == cs.CALCULATING_TEXT
+    assert not page.start_button.isVisible()
+    rig.emit(event("failed", can_continue=True, pictures=3))
+    assert page.start_button.isEnabled() and arms(rig.fake_app.commands) == 1
+
+
+def test_an_old_event_of_the_calculation_is_not_the_answer(rig: UiRig) -> None:
+    """SAFETY: the calculation is over when the core gets the click, thus the core arms."""
+    page = after_continue(rig)
+    step = rig.window.board_step
+    old = step._asked_ns - 1
+    kept = {"can_continue": True, "pictures": 3}
+    calculating = replace(event("calculating"), t_ns=old)
+    for item in (calculating, calculating, replace(event("failed", **kept), t_ns=old)):
+        rig.emit(item)
+        assert step.asked and step.state == "arming" and word(page) == "wait"
+        assert not page.start_button.isVisible()
+    rig.emit(wait_event("failed", **kept), light("waiting", core_light.STEP_TEXT))
+    assert step.asked and word(page) == "wait"
+    rig.clear_sent()
+    rig.window.show_page(Page.PLAY)  # a way out ends the arm
+    assert rig.fake_app.commands == [cmd.Stop()]
+
+
 # ---------------------------------------------------------------- a refusal, the light, a camera
 
 
@@ -502,6 +589,18 @@ def test_a_refusal_before_the_arm_state_is_not_the_end_of_the_arm(rig: UiRig) ->
     rig.emit(refusal(REASONS[0]))
     assert word(page) == "possibly on" and not page.start_button.isEnabled()
     rig.emit(light("off", "Ended."))
+    assert word(page) == "refused" and page.start_button.isEnabled()
+
+
+def test_the_end_of_a_refused_arm_changes_the_page(rig: UiRig) -> None:
+    """The arm state is the last event: no other one comes after it."""
+    page = lit(rig)
+    rig.emit(refusal(REASONS[0]), light("off", "Ended."))
+    assert rig.window.board_step.refused_arm and word(page) == "possibly on"
+    changes: list[bool] = []
+    rig.window.board_step.changed.connect(lambda: changes.append(page.step.refused_arm))
+    rig.emit(idle(rig.proxy.now_ns()))
+    assert changes == [False]
     assert word(page) == "refused" and page.start_button.isEnabled()
 
 
@@ -730,6 +829,23 @@ def test_a_fault_keeps_the_pictures(rig: UiRig) -> None:
     rig.emit(idle(rig.proxy.now_ns()))
     assert ends(rig) == [] and page.isVisible()
     assert page.start_button.text() == cs.CONTINUE_BUTTON and page.start_button.isEnabled()
+
+
+@pytest.mark.parametrize("pause", [False, True])
+def test_a_fault_in_the_wait_ends_the_start(rig: UiRig, pause: bool) -> None:
+    """The pictures of a pause stay."""
+    page = continued(rig) if pause else waiting(rig)
+    rig.clear_sent()
+    fault = replace(idle(rig.proxy.now_ns()), state="fault", can_arm=False)
+    rig.emit(armed(rig.proxy.now_ns(), step=cs.STEP), out.FaultRaised(1, "test", False))
+    process_events()
+    step = rig.window.board_step
+    assert rig.fake_app.commands == [cmd.Stop() if pause else END] and step.state == "ending"
+    reason = "The light ended: a fault."
+    rig.emit(fault, kept_refusal(reason) if pause else refusal(reason), light("off"))
+    assert step.state == "idle" and not step.asked and step.can_continue is pause
+    assert cs.FAULT_TEXT in page.state_label.text()
+    assert len(rig.fake_app.commands) == 1
 
 
 @pytest.mark.parametrize("pause", [False, True])
@@ -1134,6 +1250,22 @@ def test_the_end_of_the_session_resets_the_page(rig: UiRig) -> None:
     assert word(page) == "no session" and not page.display.isVisible()
     assert not page.start_button.isEnabled() and not page.end_button.isVisible()
     assert rig.window.board_step.phase == "off"
+
+
+def test_the_end_of_the_session_ends_the_wait_for_an_answer(rig: UiRig) -> None:
+    """Else the two pages do not start in the next session."""
+    waiting(rig)
+    step = rig.window.board_step
+    assert step.asked and rig.window.focus_step.taken()
+    rig.proxy.end_session()
+    rig.proxy.wait_worker(5.0)
+    rig.drain()
+    assert not step.asked and step.state == "idle"
+    page = shown(rig)  # a new session
+    assert page.start_button.isEnabled()
+    rig.window.show_step(StepKey.FOCUS)
+    process_events()
+    assert rig.window.focus_page.start_button.isEnabled()
 
 
 # ---------------------------------------------------------------- the values
@@ -1567,6 +1699,11 @@ def readies(rig: EndToEnd) -> int:
     return sum(line.startswith("ready") for line in rig.arm_lines())
 
 
+def stops_of(rig: EndToEnd) -> int:
+    """The ``stop`` commands that the controller got."""
+    return sum(line.split()[-1:] == ["stop"] for line in rig.ctl.lines_received)
+
+
 def r_arms(rig: EndToEnd) -> None:
     rig.window.show_page(Page.PLAY)
     rig.wait(lambda: not rig.arm.unconfirmed and rig.arm.can_arm, what="R is possible")
@@ -1801,6 +1938,124 @@ def test_the_real_continue_during_the_examination(
         assert readies(rig) == count  # the core refuses it before the arm
     finally:
         go_on.set()
+
+
+def good_pause(rig: EndToEnd) -> cs.CalibrationStepPage:
+    """One good pose, then a pause with Esc, until "Continue" is possible."""
+    page = start_real(rig)
+    good_pose(rig, page)
+    rig.key(K.Key_Escape)
+    rig.wait(lambda: page.step.phase == "paused" and not rig.ctl.armed, what="the pause")
+    rig.settle(1.2)  # the core refuses an arm for 1 s after a Stop
+    rig.wait(page.start_button.isEnabled, what="the button")
+    return page
+
+
+@pytest.mark.parametrize("other", [False, True])
+def test_the_real_continue_directly_after_calculate_now(
+    real: EndToEnd, other: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The start does not go, and the two pages can be used after it. ``other``: a script sent the
+    command to calculate, thus the page sends the click, and the core answers it."""
+    rig = real
+    solve, go_on = core_board.FlashCapture.solve, threading.Event()
+
+    def slow(*args: Any, **kwargs: Any) -> Any:
+        go_on.wait(60.0)
+        return solve(*args, **kwargs)
+
+    page = good_pause(rig)
+    monkeypatch.setattr(core_board.FlashCapture, "solve", slow)
+    count, commands = readies(rig), spied(rig, monkeypatch)
+    try:
+        if other:
+            rig.proxy.command(cmd.EndBoardCapture(True))
+        else:
+            page.calculate_button.click()
+        page.start_button.click()
+        assert arms(commands) == other and page.step.asked is other
+        rig.wait(lambda: page.step.phase == "calculating", what="the calculation")
+        rig.wait(lambda: page.step.state == "idle" and not page.step.asked, what="the answer")
+        assert word(page) == "off" and page.state_label.text() == cs.CALCULATING_TEXT
+    finally:
+        go_on.set()
+    rig.wait(lambda: page.step.phase == "failed", what="the result")
+    rig.settle(0.5)
+    assert page.step.state == "idle" and not page.step.asked and page.step.can_continue
+    assert page.start_button.text() == cs.CONTINUE_BUTTON and page.start_button.isEnabled()
+    page.end_button.click()
+    rig.wait(lambda: page.step.phase == "off" and word(page) == "off", what="the end")
+    assert page.step.state == "idle" and page.start_button.isEnabled()
+    rig.window.show_step(StepKey.FOCUS)
+    focus = rig.window.focus_page
+    rig.wait(focus.start_button.isEnabled, what="the button of the focus step")
+    assert not rig.ctl.armed and readies(rig) == count
+    focus.start_button.click()
+    rig.wait(lambda: rig.window.focus_step.state == "active" and rig.ctl.watch_on, what="focus")
+
+
+@pytest.mark.parametrize("pause", [False, True])
+@pytest.mark.parametrize("way", ["limit", "camera", "link", "Stop", "tab"])
+def test_the_real_wait_while_the_strobe_is_armed(
+    real: EndToEnd, way: str, pause: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SAFETY: the controller is armed, and the light is not confirmed. The controller gets one
+    ``stop``, the page never tells "off" before it, and the pictures of a pause stay."""
+    rig = real
+    page = good_pause(rig) if pause else button_real(rig)
+    last = page.step.last
+    kept = (last.pictures, last.folder) if pause else (0, None)
+    assert bool(kept[0]) is pause
+    monkeypatch.setattr(core_light.WatchLight, "confirmed", lambda _light, _user: False)
+    commands = spied(rig, monkeypatch)
+    shows: list[tuple[str, bool]] = []
+    show_word = page.card.show_word
+
+    def seen(text: str, colour: str) -> None:
+        shows.append((text, rig.ctl.armed))
+        show_word(text, colour)
+
+    monkeypatch.setattr(page.card, "show_word", seen)
+    page.start_button.click()
+    rig.wait(lambda: rig.ctl.armed and rig.arm.step == cs.STEP, what="the arm of the step")
+    rig.settle(0.3)
+    assert rig.ctl.armed and page.step.state == "arming" and word(page) == "wait"
+    count = stops_of(rig)
+    if way == "limit":
+        app: Any = rig.proxy._app
+        app.core.board._wait_end_ns = rig.proxy.now_ns()  # the 20 s are over
+    elif way == "camera":
+        rig.sim.layers["b"].unplug()
+    elif way == "link":
+        opened = TcpTransport.open
+
+        def lost(_transport: Any) -> None:
+            raise OSError("the port is not there")
+
+        monkeypatch.setattr(TcpTransport, "open", lost)
+        rig.sim.server.disconnect()
+        rig.wait(lambda: bool(page.step.refused), what="the refusal")
+        rig.settle(0.5)
+        assert rig.ctl.armed and word(page) == "possibly on"  # no stop can go
+        assert not page.start_button.isEnabled()
+        monkeypatch.setattr(TcpTransport, "open", opened)
+    elif way == "Stop":
+        rig.window.send_stop()
+    else:
+        rig.window.show_page(Page.PLAY)
+    rig.wait(lambda: not rig.ctl.armed, what="the stop")
+    rig.wait(lambda: page.step.state == "idle" and not page.step.asked, what="the end")
+    rig.window.show_step(StepKey.CAMERA_CALIBRATION)
+    by_user = way in ("Stop", "tab")
+    rig.wait(lambda: word(page) == ("off" if by_user else "refused"), what="the last word")
+    rig.settle(1.2)
+    assert not rig.ctl.armed and rig.arm.step is None and not rig.arm.unconfirmed
+    assert stops_of(rig) == count + 1 and readies(rig) == (2 if pause else 1)
+    assert ("off", True) not in shows and ("refused", True) not in shows
+    assert commands[2:] == ([cmd.Stop() if way == "Stop" or pause else END] if by_user else [])
+    assert page.step.phase == ("paused" if pause else "off")
+    assert page.step.can_continue is pause
+    assert (page.step.last.pictures, page.step.last.folder) == kept
 
 
 def test_the_real_stop_at_once(real: EndToEnd, monkeypatch: pytest.MonkeyPatch) -> None:
