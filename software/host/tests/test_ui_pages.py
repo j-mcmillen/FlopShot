@@ -312,6 +312,7 @@ def test_the_menu_bar_keeps_all_its_entries(rig: UiRig) -> None:
         "Settings...",
         "Unit profile...",
         "Tee zones...",
+        "Focus of the lenses...",
         "Shot browser...",
         "Calibration...",
     }

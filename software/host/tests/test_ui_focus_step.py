@@ -232,6 +232,7 @@ def test_the_end_of_the_light_and_a_lost_camera_end_the_step_one_time(
 ) -> None:
     page = lit(rig)
     rig.emit(event, idle(rig.proxy.now_ns()))
+    assert rig.fake_app.commands == [END]
     rig.emit(light("off", "again"), event)
     assert rig.fake_app.commands == [END] and not page.start_button.isEnabled()
     rig.emit(out.FocusEvent(1, False, {}, "The focus step ended."))
