@@ -607,8 +607,12 @@ def test_only_the_end_button_drops_the_pictures_of_a_pause(rig: UiRig) -> None:
     page = in_phase(rig, "paused", can_continue=True)
     rig.window.show_page(Page.PLAY)
     assert rig.fake_app.commands == []
-    assert any(cs.LEFT_KEPT_TEXT in str(t) for t in rig.window.messages.entries())
-    page = shown(rig)
+    for count in (1, 2):  # one message for each way out
+        told = [t for t in rig.window.messages.entries() if cs.LEFT_KEPT_TEXT in str(t)]
+        assert len(told) == count
+        page = shown(rig)
+        if count == 1:
+            rig.window.show_page(Page.PLAY)
     page.end_button.click()
     assert rig.fake_app.commands == [cmd.UserActivity(), END]
 

@@ -755,6 +755,7 @@ class CalibrationStepPage(StepPage):
         # Always there: the texts can need the bar at the full width and not at the width beside it.
         # Then Qt shows and hides it without an end, until the app stops (stack overflow).
         self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+        self._told = False  # the message of the way out is there
         self._seen: Any = None  # the last event that the page showed
 
     # ------------------------------------------------------------------ the buttons
@@ -854,6 +855,7 @@ class CalibrationStepPage(StepPage):
         """It reads the list of the calibrations. It sends nothing."""
         super().showEvent(event)
         if not event.spontaneous():
+            self._told = False
             self.stored.refresh()
 
     def hideEvent(self, event: QHideEvent) -> None:  # noqa: N802 (Qt name)
@@ -863,7 +865,8 @@ class CalibrationStepPage(StepPage):
         held, kept = self.step.held, self.step.phase in KEPT_PHASES
         self.step.leave()
         if not event.spontaneous():  # else the user made the window small: the page comes back
-            if held:
+            if held and not self._told:  # one way out can hide the page two times
+                self._told = True
                 self.reported.emit(LEFT_KEPT_TEXT if kept else LEFT_TEXT)
             self.step.forget_end()
 
