@@ -639,6 +639,24 @@ def test_the_pictures_of_the_board_without_a_tee_zone(
     assert sent.count("stop") == 2
 
 
+def test_a_start_with_an_error_ends_the_arm(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    t = PictureRig(tmp_path)
+    t.core.handle(FOCUS)
+    t.light()
+
+    def fail(*args: Any) -> None:
+        raise RuntimeError("no folder")
+
+    monkeypatch.setattr(t.board, "_new_capture", fail)
+    t.begin(trigger="still")
+    t.rig.run_jobs()
+    event = t.last()
+    assert (event.phase, event.start) == ("off", "refused") and "no folder" in event.text
+    assert "stop" in t.new() and not t.core.light.requested
+
+
 def test_a_pause_in_an_arm_of_the_tee_watcher(tmp_path: Path) -> None:
     t = PictureRig(tmp_path, tee=True)
     t.arm()
