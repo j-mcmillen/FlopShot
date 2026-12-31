@@ -127,24 +127,21 @@ def test_a_job_that_waits_for_the_lock_does_not_delay_the_repeat_of_the_stop(
     rig = make("step")
     wire = Wire(rig)
     rig.arm()
-    _burst(rig)
     ending = threading.Thread(target=rig.app.end)
-    try:
-        with rig.core.settings_lock:  # as an arm job that waits for an answer
-            n = len(asked)
-            rig.do(cmd.EndBoardCapture(False))
-            _wait(lambda: rig.core.board._settings_busy, what="the job that sets the values back")
-            _wait(lambda: len(asked) > n, what="the job at the lock")
-            assert asked[n][0] == "core-link-jobs"
-            wire.lose = ["stop"]
-            t = time.monotonic()
-            ending.start()
-            _wait(lambda: len(wire.stops(t)) >= 2, timeout=3.0, what="the repeat of the stop")
-            assert wire.stops(t)[1] < REPEAT_S
-    finally:
-        ending.join(30.0)
-    sent = [x for _, x in wire.since(t)]
-    assert sent[-1] == "stop" and FLASHES_BACK[0] in sent
+    with rig.core.settings_lock:  # as an arm job that waits for an answer
+        n = len(asked)
+        rig.do(cmd.StartBoardCapture(pose_s=8.0, start_delay_s=5.0, uncertainty=False))
+        _wait(lambda: len(asked) > n, what="the job at the lock")
+        assert asked[n][0] == "core-link-jobs" and "_set_values" in asked[n][1]
+        assert rig.core.board._burst_left and rig.sim.armed
+        wire.lose = ["stop"]
+        t = time.monotonic()
+        ending.start()
+        time.sleep(REPEAT_S)
+        stops = wire.stops(t)
+    ending.join(30.0)
+    assert len(stops) >= 2, stops
+    assert not rig.sim.armed and wire.since(t)[-1][1] == "stop"
     assert rig.sim.settings["cal_flash_count"] == 8
 
 
