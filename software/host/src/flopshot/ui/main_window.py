@@ -887,14 +887,14 @@ class MainWindow(QMainWindow):
         """The user does not look at the step page any more: its light, its cameras, its focus step
         and its pictures of the board end. Each of them sends its end one time, and nothing without
         a start. The last two send their end again if the core did not confirm the first one.
-        ``fault``: the window of a fault opened by itself. The strobe stops, and the pictures of the
-        board stay, thus the user can continue."""
+        In a pause and after a refused result, the core keeps the pictures of the board. ``fault``:
+        the window of a fault opened by itself: it also keeps the pictures of a cycle that runs."""
         self.setup_light.release()
         self.focus_step.release()
         if fault:
             self.board_step.fault()
         else:
-            self.board_step.release()
+            self.board_step.leave()
 
     def light_page(self) -> LightPage | None:
         """The step page that has the cameras for its pictures."""

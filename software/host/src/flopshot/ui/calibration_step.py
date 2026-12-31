@@ -18,17 +18,20 @@ SAFETY. This page can arm the strobe while a person goes to the unit. The rules:
   refusal, the end of the light before it and the Stop of the user (``user_stop``) cancel it.
 - **The step ends one time** (``BoardStep.release``): with the button, when the page hides, when
   another window of the app opens, when the app window is made small, at the end of the session and
-  of the app; also after a refusal, after the end of the light before the pictures, and when a
-  camera is lost. The pictures end with ``EndBoardCapture(False)``, the light before them with
-  ``SetFocusStep(False)``. This is also true for pictures that the page did not start.
+  of the app (``leave``); also after a refusal, after the end of the light before the pictures, and
+  when a camera is lost. The pictures end with ``EndBoardCapture(False)``, the light before them
+  with ``SetFocusStep(False)``. This is also true for pictures that the page did not start.
 - **A start after a pause that does not reach the pictures** (a lost camera, a refusal, the end of
-  the light) also ends the arm: in a pause, the core keeps the light of the step also after
-  ``SetFocusStep(False)``. The page sends ``Stop`` one time, the command of the Stop button, which
-  keeps the pictures of the pause (``release`` with ``keep``). A way out sends
-  ``EndBoardCapture(False)``: this ends the pause and the arm. ``Stop`` is a temporary rule of the
-  page, until the core does it (issue #642). It never arms.
-- **A fault** opens its window without a click of the user. The strobe stops, and the pictures stay
-  (``fault``).
+  the light, a way out) also ends the arm: in a pause, the core keeps the light of the step also
+  after ``SetFocusStep(False)``. The page sends ``Stop`` one time, the command of the Stop button,
+  which keeps the pictures of the pause (``release`` with ``keep``). ``Stop`` is a temporary rule of
+  the page, until the core does it (issue #642). It never arms.
+- **A way out in a pause or after a refused result keeps the pictures** (decision of the owner):
+  the page sends no ``EndBoardCapture(False)``, and ``Stop`` if the strobe is not known to be off.
+  Only the button "End without a result" drops them. When the page shows again, nothing starts:
+  only a new click on "Continue" arms.
+- **A fault** opens its window without a click of the user. It keeps the pictures too, also those of
+  a cycle that runs (``fault``).
 - **An end counts only when the core confirms it**: the phase "off", ``FocusEvent.active`` False,
   and after a ``Stop`` the arm state that the controller confirmed.
   Without the answer the state is "late": the word is "possibly on", no start is possible, and the
@@ -146,8 +149,8 @@ CALCULATING_TEXT = (
 )
 #: The pictures stay until the end: after a pause or a refused result.
 KEPT_TEXT = (
-    "The app keeps the pictures while this page shows. To start with no pictures, end this step "
-    "first."
+    "The app keeps the pictures until the end of the session, also when you leave this page. To "
+    "start with no pictures, end this step first."
 )
 NO_WAY_TEXT = (
     "The step is ended, and R operates as before. Go on with the next step of the setup, or end "
@@ -177,6 +180,12 @@ PAUSE_R_TEXT = (
 )
 PAUSE_GATE_TEXT = "The app keeps the ball gate closed until you end this step."
 LEFT_TEXT = "The camera calibration step ended: its page does not show any more."
+#: The core holds the ball gate for the pictures that it keeps, thus it can refuse R.
+LEFT_KEPT_TEXT = (
+    "The app keeps the pictures of the camera calibration until the end of the session. To "
+    "continue with them, show its page again. If R does not arm, push "
+    f'"{NO_RESULT_BUTTON}" on that page.'
+)
 
 #: These phases need the strobe, or wait for a new click.
 BUSY_PHASES = CYCLE | {"paused", "calculating"}
@@ -473,9 +482,18 @@ class BoardStep(QObject):
 
     def fault(self) -> None:
         """The window of a fault opened by itself. The strobe stops, and the pictures stay."""
-        waits = self.state in ("arming", "starting")
-        if waits or (self.state == "idle" and self.phase in CYCLE):
-            self.release(FAULT_TEXT, keep=self.state != "starting" or self.phase in KEPT_PHASES)
+        if self.state == "idle" and self.phase in CYCLE:
+            self.release(FAULT_TEXT, keep=True)
+        elif self.state != "ending":  # the window comes to the front one more time
+            self.leave(FAULT_TEXT)
+
+    def leave(self, why: str = ENDED_TEXT) -> None:
+        """A way out of the page. The pictures of a pause and of a refused result stay in the core,
+        and the strobe is off after it. Each other phase ends."""
+        keep = self.phase in KEPT_PHASES
+        if keep and (self.state == "ending" or (self.state == "idle" and self._is_off(self._arm))):
+            return  # the strobe is off, or its Stop is sent
+        self.release(why, keep=keep)
 
     # ------------------------------------------------------------------ the end
 
@@ -530,13 +548,14 @@ class BoardStep(QObject):
         """The answer of the controller to a Stop. Only an arm state after it counts: the core
         tells first that the stop is on its way."""
         arm = self._arm
-        off = arm is not None and arm.state == "fault" and self._is_off(arm)
+        off = self._is_off(arm) and arm is not None and arm.state == "fault"
         seen = arm is not None and (arm.state == "stopped" or is_unconfirmed(arm))
         self._stop_answer = "" if off else "seen" if seen else "sent"
 
     @staticmethod
     def _is_off(arm: Any) -> bool:
-        return arm.state in ("idle", "fault") and not arm.armed and not is_unconfirmed(arm)
+        known = arm is not None and arm.state in ("idle", "fault")
+        return known and not arm.armed and not is_unconfirmed(arm)
 
     def _confirm(self) -> None:
         """The step is over when the core told each end."""
@@ -828,11 +847,11 @@ class CalibrationStepPage(StepPage):
         """Each way that hides the page ends the step: another page, the list, a minimised window,
         the end of the app."""
         super().hideEvent(event)
-        held = self.step.held
-        self.step.release()
+        held, kept = self.step.held, self.step.phase in KEPT_PHASES
+        self.step.leave()
         if not event.spontaneous():  # else the user made the window small: the page comes back
             if held:
-                self.reported.emit(LEFT_TEXT)
+                self.reported.emit(LEFT_KEPT_TEXT if kept else LEFT_TEXT)
             self.step.forget_end()
 
     def set_window_width(self, width: int) -> None:

@@ -279,6 +279,8 @@ def test_each_way_out_ends_the_step_one_time(
     monkeypatch.setattr("PySide6.QtGui.QDesktopServices.openUrl", lambda *_a: True)
     rig.window.log_dir = rig.data_root / "log"
     make, wanted = STATES[state]
+    if state in cs.KEPT_PHASES and way != "the end button":
+        wanted = []  # the core keeps the pictures, and the strobe is off
     make(rig)
     app, before = rig.fake_app, len(rig.fake_app.commands)
     WAYS[way](rig)
@@ -287,8 +289,8 @@ def test_each_way_out_ends_the_step_one_time(
     after = app.commands[before:]
     assert [c for c in after if c in (FOCUS_END, END)] == wanted
     assert not arms(after) and TAKE not in after
-    names = [type(c).__name__ for c in after]
-    first = names.index(type(wanted[0]).__name__)
+    names = [type(c).__name__ for c in after if wanted or not isinstance(c, cmd.ReadSettings)]
+    first = names.index(type(wanted[0]).__name__) if wanted else len(names)
     assert names[:first] in ([], ["Stop"], ["UserActivity"])
     close_windows(rig)
     rig.proxy.wait_worker(5.0)
@@ -553,21 +555,69 @@ def test_the_end_of_the_focus_step_by_the_core_after_continue(rig: UiRig) -> Non
     assert word(page) == "off" and "The core ended it." in page.state_label.text()
 
 
-def test_a_way_out_after_continue_ends_the_pause(rig: UiRig) -> None:
-    """Also while the end of a lost camera has no answer: the pause does not stay in the core."""
-    continued(rig)
-    rig.window.show_page(Page.PLAY)
-    assert rig.fake_app.commands == [FOCUS_END, END]
-    rig.emit(out.FocusEvent(1, False), event("off"))
-    continued(rig)
-    rig.emit(LOST)
-    rig.window.show_page(Page.PLAY)
+SHOWS = [way for way in WAYS if way not in ("the end button", "end of the session")]
+
+
+@pytest.mark.parametrize("way", [w for w in SHOWS if w != "close of the app"])
+@pytest.mark.parametrize("state", ["idle", "armed", "arming", "starting"])
+def test_a_way_out_in_a_pause_keeps_the_pictures(
+    rig: UiRig, way: str, state: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The strobe is off after it. When the page shows again, only the click continues."""
+    monkeypatch.setattr("flopshot.ui.calibration_window.open_calibration", lambda *a, **k: None)
+    monkeypatch.setattr("PySide6.QtGui.QDesktopServices.openUrl", lambda *_a: True)
+    rig.window.log_dir = rig.data_root / "log"
+    if state in ("idle", "armed"):
+        in_phase(rig, "paused", can_continue=True, pictures=3)
+        wanted: list[Any] = []
+        if state == "armed":  # for example an arm of the tee watcher
+            rig.emit(armed(rig.proxy.now_ns()))
+            wanted = [cmd.Stop()]
+    else:
+        continued(rig, start=state == "starting")
+        wanted = [cmd.Stop(), FOCUS_END]
+    WAYS[way](rig)
+    process_events()
     rig.window.end_page_light()
-    assert rig.fake_app.commands == [cmd.Stop(), FOCUS_END, END]
-    rig.emit(out.FocusEvent(1, False), event("off"))
-    assert rig.window.board_step.state == "ending"
-    confirm_stop(rig)
+    rig.window.board_step.leave()
+    assert [c for c in rig.fake_app.commands if c in (cmd.Stop(), *wanted, END)] == wanted
+    rig.emit(light("on"))  # late: it starts nothing
+    if state in ("arming", "starting"):
+        rig.emit(out.FocusEvent(1, False))
+    if wanted:
+        assert rig.window.board_step.state == "ending"
+        confirm_stop(rig)
+    rig.emit(light("off"))
     assert rig.window.board_step.state == "idle"
+    close_windows(rig)
+    rig.clear_sent()
+    rig.window.showNormal()
+    page = shown(rig)
+    assert rig.fake_app.commands == [] and word(page) == "off"
+    assert page.display.word.text() == "PAUSED" and "pictures: 3" in page.display.details.text()
+    assert page.start_button.text() == cs.CONTINUE_BUTTON and page.start_button.isEnabled()
+    assert page.calculate_button.isVisible() and page.end_button.isVisible()
+    page.start_button.click()
+    rig.emit(out.FocusEvent(1, True), light("on"))
+    assert rig.fake_app.commands == [*ARM, replace(TAKE, resume=True)]
+
+
+def test_only_the_end_button_drops_the_pictures_of_a_pause(rig: UiRig) -> None:
+    page = in_phase(rig, "paused", can_continue=True)
+    rig.window.show_page(Page.PLAY)
+    assert rig.fake_app.commands == []
+    assert any(cs.LEFT_KEPT_TEXT in str(t) for t in rig.window.messages.entries())
+    page = shown(rig)
+    page.end_button.click()
+    assert rig.fake_app.commands == [cmd.UserActivity(), END]
+
+
+def test_a_way_out_after_the_stop_of_the_user_leaves_no_pause(rig: UiRig) -> None:
+    """The first start was on its way: without pictures there is nothing to keep."""
+    sent_start(rig)
+    rig.window.send_stop()
+    rig.window.show_page(Page.PLAY)
+    assert ends(rig) == [FOCUS_END, END]
 
 
 def test_continue_while_the_core_examines_the_last_pose(rig: UiRig) -> None:
@@ -1262,6 +1312,33 @@ def start_real(rig: EndToEnd) -> cs.CalibrationStepPage:
     return page
 
 
+#: The two bursts of a pose come 315 ms apart: 21 periods of the test cameras (15 ms). Thus the two
+#: come at the same time of an exposure. If the closed shutter (0.7 ms) cuts a part of the 4 flashes
+#: of one, it frequently cuts the other one too, and the pose has no complete burst of that camera.
+#: The time of the next pose in an exposure is different.
+CUT = "NOT USED: no burst with a picture of the two cameras"
+POSES = 6
+
+
+def good_pose(rig: EndToEnd, page: cs.CalibrationStepPage) -> None:
+    """Wait for the first good pose. Only a pose that the shutter cut can come before it."""
+    texts: list[str] = []
+    before = page.step.last.pairs
+
+    def see(event: Any) -> None:
+        if event.pose_text and event.pose_text not in texts:
+            texts.append(event.pose_text)
+
+    rig.proxy.events.board_capture.connect(see)
+    rig.wait(
+        lambda: page.step.last.pairs > before or page.step.last.poses > POSES,
+        POSES * 15.0,
+        "a good pose",
+    )
+    *cut, good = texts
+    assert good.startswith("GOOD") and all(t.startswith(CUT) for t in cut), texts
+
+
 def readies(rig: EndToEnd) -> int:
     """The arm commands, without the calibration frames."""
     return sum(line.startswith("ready") for line in rig.arm_lines())
@@ -1289,9 +1366,9 @@ def test_the_real_pictures_with_one_click(real: EndToEnd, monkeypatch: pytest.Mo
         "StartBoardCapture",
     ]
     assert not rig.ctl.inject_shot("radar") and not rig.ctl.inject_shot("mic")  # no shot
-    rig.wait(lambda: page.step.last.poses >= 1, what="the first pose")
-    rig.wait(lambda: bool(page.display.pose.text()), what="its result")
+    good_pose(rig, page)
     assert page.display.pose.text().startswith("GOOD") and word(page) == "on"
+    assert readies(rig) == 1 and arms(commands) == 1
     assert "1 of" in page.display.count.text()
     assert not page.display.panels["a"].picture.pixmap().isNull()
     assert rig.window.top_bar.banner.state.kind is HitKind.NOT_READY
@@ -1322,11 +1399,93 @@ def paused_real(rig: EndToEnd) -> cs.CalibrationStepPage:
     return page
 
 
+def close_fault(rig: EndToEnd) -> None:
+    if rig.window.fault_window is not None:
+        rig.window.fault_window.close_button.click()
+
+
 def not_armed_by_the_step(rig: EndToEnd, page: cs.CalibrationStepPage) -> None:
     rig.wait(lambda: page.step.state == "idle", what="the confirmed end")
     assert not rig.ctl.armed and rig.arm.step is None and not rig.arm.unconfirmed
     rig.settle(1.5)
     assert not rig.ctl.armed and page.step.phase == "paused" and page.step.can_continue
+
+
+@pytest.mark.parametrize("way", ["tab", "window", "minimised", "focus page", "fault", "arming"])
+def test_the_real_pause_stays_after_a_way_out(
+    real: EndToEnd, way: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Leave in a pause, come back: the strobe is off between, and "Continue" gives pictures."""
+    rig = real
+    page = start_real(rig)
+    good_pose(rig, page)
+    rig.key(K.Key_Escape)
+    rig.wait(lambda: page.step.phase == "paused" and not rig.ctl.armed, what="the pause")
+    rig.settle(1.2)
+    rig.wait(page.start_button.isEnabled, what="the button")
+    pictures, folder = page.step.last.pictures, page.step.last.folder
+    commands = spied(rig, monkeypatch)
+    count = readies(rig)
+    if way == "arming":
+        page.start_button.click()
+        rig.window.show_page(Page.PLAY)
+    elif way == "tab":
+        rig.window.tab_bar.tabs[Page.PLAY].click()
+    elif way == "window":
+        rig.window.profile_action.trigger()
+    elif way == "minimised":
+        rig.window.showMinimized()
+    elif way == "focus page":
+        rig.window.show_step(StepKey.FOCUS)
+    else:
+        rig.ctl.inject_fault("test")
+        rig.wait(lambda: rig.window.fault_window is not None, what="the window of the fault")
+        close_fault(rig)
+    rig.wait(lambda: page.step.state == "idle", what="the confirmed end")
+    rig.settle(1.5)
+    assert not rig.ctl.armed and page.step.phase == "paused" and commands.count(END) == 0
+    if way != "arming":
+        assert readies(rig) == count
+    close_windows(rig)
+    rig.window.showNormal()
+    rig.window.show_step(StepKey.CAMERA_CALIBRATION)
+    rig.settle(1.0)
+    assert not rig.ctl.armed and page.display.word.text() == "PAUSED"
+    assert f"Good pictures: {pictures}." in page.display.details.text()
+    rig.wait(page.start_button.isEnabled, what="the button")
+    assert page.start_button.text() == cs.CONTINUE_BUTTON and page.calculate_button.isVisible()
+    # Another picture of the board: the core does not use the same pose again.
+    scenes = rig.sim.stream_scenes
+    assert scenes is not None
+    poses = board_poses(4, seed=3)
+    images = [i for _, i in FastBoardRenderer(calibration_rig()).pictures(poses, seed=1)][-1]
+    for camera, scene in scenes.items():
+        scene.calibration = images[camera]
+        scene.watch = (images[camera] * 0.3).astype(np.uint8)
+    page.start_button.click()
+    rig.wait(lambda: page.step.phase in bc.CYCLE, what="the pictures again")
+    rig.wait(lambda: page.step.last.pictures > pictures, POSES * 15.0, "one more picture")
+    assert page.step.last.folder == folder and commands.count(END) == 0
+    page.end_button.click()
+    rig.wait(lambda: page.step.phase == "off" and not rig.ctl.armed, what="the end")
+    r_arms(rig)
+
+
+def test_the_real_r_during_a_kept_pause(real: EndToEnd) -> None:
+    """The core holds the ball gate for the pictures that it keeps, thus it refuses R on the page
+    Play. The message tells the way out."""
+    rig = real
+    page = paused_real(rig)
+    rig.window.show_page(Page.PLAY)
+    assert any(cs.LEFT_KEPT_TEXT in str(t) for t in rig.window.messages.entries())
+    rig.wait(lambda: not rig.arm.unconfirmed, what="the state")
+    rig.key(K.Key_R)
+    rig.settle(1.0)
+    assert not rig.ctl.armed and not rig.arm.can_arm and rig.arm.reason
+    rig.window.show_step(StepKey.CAMERA_CALIBRATION)
+    page.end_button.click()
+    rig.wait(lambda: page.step.phase == "off", what="the end")
+    r_arms(rig)
 
 
 def test_the_real_lost_camera_after_continue(
@@ -1447,9 +1606,12 @@ def test_the_real_ways_out(real: EndToEnd, way: str, monkeypatch: pytest.MonkeyP
     if way == "minimised":
         rig.window.showNormal()
         assert page.isVisible() and fs.R_TEXT in page.state_label.text()
-    if way != "fault":
-        r_arms(rig)
-        assert commands.count(END) == 1
+    if stays:  # the core refuses R while it keeps the pictures of a pause
+        close_fault(rig)
+        page.end_button.click()
+        rig.wait(lambda: page.step.phase == "off", what="the end of the pause")
+    r_arms(rig)
+    assert commands.count(END) == 1
 
 
 def test_the_real_way_out_before_the_light(real: EndToEnd, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1497,6 +1659,8 @@ def test_the_real_words_after_a_lost_link(real: EndToEnd, monkeypatch: pytest.Mo
     monkeypatch.setattr(TcpTransport, "open", opened)
     rig.wait(lambda: not rig.ctl.armed, what="the stop after the link is back")
     rig.wait(lambda: word(page) == "off", what="the confirmed stop")
+    page.end_button.click()  # the pause: the core refuses R while it keeps its pictures
+    rig.wait(lambda: page.step.phase == "off", what="the end of the pause")
     r_arms(rig)
 
 

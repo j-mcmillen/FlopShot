@@ -27,15 +27,15 @@ BUTTONS = {"ui/focus_step.py": "start", "ui/calibration_step.py": "start"}
 PLACES = CORE | set(BUTTONS)
 
 
-def uses(text: str) -> bool:
-    """The code has the name: as a name, an attribute, an import, a class or a text constant (for
-    ``getattr``). Comments and the texts of the documentation do not count."""
+def uses(text: str, wanted: str = NAME) -> bool:
+    """The code has the name ``wanted``: as a name, an attribute, an import, a class or a text
+    constant (for ``getattr``). Comments and the texts of the documentation do not count."""
     for node in ast.walk(ast.parse(text)):
         if isinstance(node, ast.Constant):
-            found = node.value == NAME
+            found = node.value == wanted
         else:
             names = [getattr(node, field, None) for field in ("id", "attr", "name")]
-            found = NAME in names
+            found = wanted in names
         if found:
             return True
     return False
@@ -53,6 +53,16 @@ def test_only_the_permitted_files_use_the_command() -> None:
         f"{sorted(found ^ PLACES)}: only a button whose text tells that it arms the strobe can "
         "send ArmForCalibration. Read the text of this file before you change the list."
     )
+
+
+def test_only_the_permitted_files_start_the_pictures() -> None:
+    """``StartBoardCapture`` starts the calibration flashes: the second half of the click."""
+    found = {
+        path.relative_to(SOURCES).as_posix()
+        for path in sorted(SOURCES.rglob("*.py"))
+        if uses(path.read_text(encoding="utf-8"), PICTURES)
+    }
+    assert found == PICTURE_PLACES, sorted(found ^ PICTURE_PLACES)
 
 
 def test_the_core_does_not_make_the_command() -> None:
@@ -115,11 +125,15 @@ OWN = {
 }
 #: What the page itself can do with the button. "clicked": only the one ``connect``.
 BUTTON_USES = {"setText", "setVisible", "setEnabled", "setToolTip", "width_for"}
-#: What the main window can do with a step and with its page.
+#: What the main window can do with a step and with its page. "leave", "fault" and "user_stop" are
+#: ends of a step: they never start one.
 STEP_USES = {
     "changed",
     "done",
     "release",
+    "leave",
+    "fault",
+    "user_stop",
     "session_gone",
     "connect",
     "taken",
@@ -131,12 +145,18 @@ PAGE_USES = {"show_state", "inputs", "folder"}
 #: and ``focus``): it ends that step, and it never starts it.
 OTHER_USES = {"busy", "loose", "end"}
 #: No code gets a part of the path by its name.
-WORDS = {"_start", "start_button", "animateClick", "_pictures", "board_step"} | {
+WORDS = {"_start", "start_button", "animateClick", "_pictures", "_on_light", "board_step"} | {
     word for p in PAGES for word in (p.page_name, p.step, p.page)
 }
 #: The start of the pictures. It arms nothing, but it is the second half of the click: one place
 #: makes the command, and only the event of the light calls it.
 PICTURES = "StartBoardCapture"
+PICTURE_PLACES = CORE | {"core/board_capture.py", BOARD}
+#: The slot of the event of the light: the only caller of the function that makes the command. The
+#: event comes only from the queue of the core (``ui/bridge.py``).
+LIGHT_SLOT = "events.watch_light.connect(self._on_light)"
+#: Each use of that event in ``ui/``. The second one is of the setup light, which never arms.
+LIGHT_READERS = (LIGHT_SLOT, "proxy.events.watch_light.connect(self._on_event)")
 
 
 def sources() -> dict[str, str]:
@@ -187,7 +207,7 @@ def tree(text: str) -> Tree:
 def other_ways(files: dict[str, str]) -> list[str]:
     """Each use of a part of the path that is not the one click."""
     found: list[str] = []
-    commands, calls, slots, takes, lights = [], [], [], [], []
+    commands, calls, slots, takes, lights, events = [], [], [], [], [], []
     here = {p.path: p for p in PAGES}
     steps = {p.step_name for p in PAGES}
     for path, text in files.items():
@@ -202,6 +222,19 @@ def other_ways(files: dict[str, str]) -> list[str]:
                 places.append((path, t.place(node)))
                 if not (isinstance(up := t.up[node], ast.Call) and up.func is node):
                     bad(node)
+        # Each other form of the two names: an import, a name, a text for ``getattr``.
+        for node in ast.walk(t.tree):
+            names = [getattr(node, field, None) for field in ("id", "name", "asname", "value")]
+            if any(isinstance(n, str) and n in (NAME, PICTURES) for n in names):
+                bad(node)
+        for node in t.attributes("_on_light"):
+            if t.around(t.up[node]) == LIGHT_SLOT:
+                events.append((path, t.place(node)))
+            else:
+                bad(node)
+        for node in t.attributes("watch_light"):
+            if t.around(node) not in LIGHT_READERS:
+                bad(node)
         for node in t.attributes("_pictures"):
             if t.around(node) == "self._pictures()":
                 lights.append((path, t.place(node)))
@@ -280,6 +313,7 @@ def other_ways(files: dict[str, str]) -> list[str]:
         ("the slots of the buttons", slots, [(p.path, f"{p.page}.__init__") for p in PAGES]),
         ("the start of the pictures", takes, [(BOARD, "BoardStep._pictures")]),
         ("the call for the pictures", lights, [(BOARD, "BoardStep._on_light")]),
+        ("the event of the light", events, [(p.path, f"{p.step}.__init__") for p in PAGES]),
     ):
         if sorted(got) != sorted(want):
             found.append(f"{name}: {got}")
@@ -297,7 +331,10 @@ TIMER = "        QTimer.singleShot(1500, {})\n"
 IN_STEP = "        self.phase = event.phase\n"
 IN_PAGE = "        self.kept = KeptBoard(store)\n"
 IN_WINDOW = "        self.profiles.show_window()\n"
-IN_BOARD = "        self._released = self.calculate_sent = False\n"
+IN_BOARD = "        self._released = self.calculate_sent = self._keeps = False\n"
+IN_BOARD_EVENT = '        self.calculate_sent = False\n        if event.phase != "calculating":\n'
+FILES, IN_FILES = "ui/calibration_files.py", "        self.list.clear()\n"
+COMMANDS = "flopshot.core.commands"
 IN_BOARD_PAGE = "        self.values.changed.connect(step.changed)\n"
 
 
@@ -335,6 +372,27 @@ IN_BOARD_PAGE = "        self.values.changed.connect(step.changed)\n"
         (BOARD, IN_BOARD, "        self._pictures()\n"),
         (BOARD, IN_BOARD, TIMER.format("self._pictures")),
         (BOARD, IN_BOARD, "        self.proxy.command(cmd.StartBoardCapture())\n"),
+        # A second start of the pictures. The first five: the review of #640.
+        (BOARD, IN_BOARD_EVENT, "        self._on_light(self.light)\n"),
+        (BOARD, IN_BOARD_EVENT, TIMER.format("lambda: self._on_light(self.light)")),
+        (
+            BOARD,
+            IN_BOARD_PAGE,
+            "        self.values.changed.connect(lambda: step._on_light(step.light))\n",
+        ),
+        (FILES, IN_FILES, f"        from {COMMANDS} import StartBoardCapture\n"),
+        (FILES, IN_FILES, "        self.proxy.command(getattr(cmd, 'StartBoardCapture')())\n"),
+        (FILES, IN_FILES, "        self.proxy.command(cmd.StartBoardCapture())\n"),
+        (FILES, IN_FILES, f"        from {COMMANDS} import StartBoardCapture as Later\n"),
+        (FILES, IN_FILES, "        make = cmd.StartBoardCapture\n"),
+        (BOARD, IN_BOARD_EVENT, TIMER.format("self._on_light")),
+        (BOARD, IN_BOARD_EVENT, "        later = self._on_light\n"),
+        (BOARD, IN_BOARD_EVENT, "        BoardStep._on_light(self, event)\n"),
+        (BOARD, IN_BOARD_EVENT, "        getattr(self, '_on_light')(event)\n"),
+        (BOARD, IN_BOARD_PAGE, "        self.values.changed.connect(step._on_light)\n"),
+        (BOARD, IN_BOARD_PAGE, "        proxy.events.watch_light.emit(step.light)\n"),
+        ("ui/main_window.py", IN_WINDOW, "        self.board_step._on_light(None)\n"),
+        (FOCUS, IN_STEP, f"        from {COMMANDS} import ArmForCalibration\n"),
         (BOARD, IN_BOARD_PAGE, TIMER.format("self._start")),
         (BOARD, IN_BOARD_PAGE, TIMER.format("lambda: self.step.start(values)")),
         (BOARD, IN_BOARD_PAGE, "        step.changed.connect(self._start)\n"),
@@ -361,7 +419,8 @@ def test_the_scan_finds_each_other_way_to_arm(path: str, after: str, line: str) 
     files = {name: text for name, text in sources().items() if name in {FOCUS, BOARD, path}}
     assert other_ways(files) == []
     assert files[path].count(after) == 1
-    files[path] = files[path].replace(after, after + line)
+    before = after == IN_BOARD_EVENT  # its last line starts a block
+    files[path] = files[path].replace(after, line + after if before else after + line)
     assert other_ways(files)
 
 
@@ -373,4 +432,5 @@ def test_the_scan_finds_each_form() -> None:
         "make = cmd.ArmForCalibration",
     ):
         assert uses(text), text
+        assert uses(text.replace(NAME, PICTURES), PICTURES), text
     assert not uses('"""The text tells ``ArmForCalibration``."""\n# ArmForCalibration\n')

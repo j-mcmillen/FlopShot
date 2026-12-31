@@ -48,6 +48,14 @@ BOARD_PHASES = CYCLE | {"paused", "calculating"}
 #: The button "Run session calibration" waits for the answer of the core at most this time
 #: after a click (finding S2 of pull request #471).
 RUN_ANSWER_MS = 3000
+#: The size of the window that also had the camera calibration. With it, the steps for the user show
+#: until the start of step 5 (safety). A smaller window cuts them.
+WINDOW_SIZE = (736, 705)
+#: "Run session calibration" does not operate while the core has these pictures, also in a pause.
+BOARD_BUSY_TEXT = (
+    "The app has pictures of the camera calibration that are not complete. End them on the page "
+    "Camera calibration (the button 'End without a result'), then run the session calibration."
+)
 _ENTER_KEYS = (Qt.Key.Key_Return, Qt.Key.Key_Enter)
 
 
@@ -168,7 +176,7 @@ class CalibrationWindow(QDialog):
         #: The pictures of the board are in work: they use the strobe and the cameras.
         self._board_busy = board_phase in BOARD_PHASES
         self.setWindowTitle("FlopShot Session calibration")
-        self.resize(640, 520)
+        self.resize(*WINDOW_SIZE)
 
         root_layout = QVBoxLayout(self)
         self.session_tab = self._build_session_tab()
@@ -277,6 +285,12 @@ class CalibrationWindow(QDialog):
         btn_row.addWidget(self.unlock_gate_btn)
         layout.addLayout(btn_row)
 
+        self.board_note = QLabel(BOARD_BUSY_TEXT)
+        self.board_note.setWordWrap(True)
+        self.board_note.setStyleSheet(f"color: {style.WARNING};")
+        self.board_note.setVisible(self._board_busy)
+        layout.addWidget(self.board_note)
+
         box_status = QGroupBox("Session calibration and movement status")
         sl = QFormLayout(box_status)
         # The active camera calibration: identifier, optics state, or why it is not used
@@ -355,10 +369,12 @@ class CalibrationWindow(QDialog):
 
     def on_board_capture(self, event: Any) -> None:
         self._board_busy = event.phase in BOARD_PHASES
+        self.board_note.setVisible(self._board_busy)
         self._enable_run_button()
 
     def _on_app_ended(self, _event: Any) -> None:
         self._board_busy = False
+        self.board_note.hide()
         self._enable_run_button()
 
     def confirm_leave(self, text: str) -> bool:
