@@ -166,6 +166,9 @@ def solve_shot(
     s = settings or AnalysisSettings()
     if camera_calibration is None:
         return Solution(nothing(None, pictures, "no_calibration"))
+    if any(len(flashes) > s.flight_flashes_max for flashes in pictures.flashes.values()):
+        log.warning("flight fit: more than %d flashes: a damaged record", s.flight_flashes_max)
+        return Solution(nothing(None, pictures, "no_path"))
     session = session_calibration
     views = _views(pictures, camera_calibration, session)
     if not views:

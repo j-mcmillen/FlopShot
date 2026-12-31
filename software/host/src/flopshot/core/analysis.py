@@ -33,9 +33,9 @@ Rules (owner decisions of 11 December 2026):
   names none, its file is not in the store or is damaged, or it is for another rotation or
   image size), that shot uses no calibration at all, and ``calibration_id`` is ``null``. It has
   no ball speed and no launch angle (vision design section 11.4): the path of the ball needs the
-  calibration of the two cameras. The club speed can have an estimated value. This is
-  not a failed result (``flopshot-analyse`` gives a failed result for a calibration that does
-  not agree with the frames or is damaged).
+  calibration of the two cameras. The club speed can have an estimated value. Without
+  a value the result is ``"failed"`` with this reason. ``flopshot-analyse`` stops the analysis
+  of a record with a calibration that does not agree with the frames or is damaged.
 - **The user knows it.** Each analysed record tells its calibration (``LiveCalibration`` in
   ``LiveWrite``). A message tells each change of the mode or of the reason. The core can ask for
   the calibration of the next shot (``check_calibration``). The core gives what the files do not

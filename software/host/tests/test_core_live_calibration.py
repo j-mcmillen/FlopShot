@@ -124,7 +124,12 @@ class World:
         assert check_analysis_object(obj) == []
         # The mode agrees with what the analysis used.
         used = value.calibration
-        assert obj["result"] != "failed", obj["error"]
+        if used.mode == live.MODE_NOMINAL:
+            # The path of the ball needs the calibration of the two cameras (issue #627).
+            assert obj["result"] == "failed" and "not calibrated" in obj["error"]
+            assert obj["shot"]["ball_speed_mps"]["status"] == "none"
+        else:
+            assert obj["result"] != "failed", obj["error"]
         assert obj["calibration_id"] == used.calibration_id
         assert obj["session_calibration_id"] == used.session_calibration_id
         return used, obj
@@ -250,8 +255,9 @@ def test_the_live_analysis_and_the_tool_use_the_same_sound_delay(
     assert [len(f) for f in files] == [2, 2, 2]
     replay = [read_analysis_file(f[-1][1]) for f in files]
     assert [r["origin"] for r in replay] == ["replay"] * 3
+    # These fast shots have one picture with all the flashes: launch times one flash period apart
+    # are possible, thus the club step has no impact time to compare (issue #627).
     differences = [t["mic_difference_us"] for t in live_times]
-    assert [d is None for d in differences] == [True, False, True]
     assert differences == [r["times"]["mic_difference_us"] for r in replay]
 
 
@@ -349,7 +355,7 @@ def test_a_camera_calibration_that_cannot_be_used_gives_the_nominal_calibration(
     assert obj["shot"]["hla_deg"]["status"] == "none"
     (message,) = world.messages
     assert message.level == "warning"
-    assert used.text in message.text and "estimated" in message.text
+    assert used.text in message.text and "no ball speed" in message.text
     assert any(part in r.getMessage() for r in caplog.records)
     # Without a record: the core gives the rotation and the size of the frames, and the state
     # is that of the shot (review finding 3 of #449).

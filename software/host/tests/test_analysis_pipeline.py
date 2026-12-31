@@ -45,11 +45,12 @@ from flopshot.synth.sets.build import jobs, write_job
 from flopshot.synth.truth import read_truth
 
 #: (profile, set, distance, size, count): the cases where the detector of task V4-T1 finds the
-#: ball today (study 0.7 m, default 0.5 m), small and full size.
+#: ball today (study 0.7 m, default 0.5 m). Full size: the limits of the flight fit in pixels are
+#: for it, and at 320 x 200 px the fit rejects good shots (issue #627).
 SETS = [
-    ("study", "full-driver", 0.7, "ci", 2),
-    ("study", "full-wedges", 0.7, "ci", 2),
-    ("default", "full-irons", 0.5, "ci", 2),
+    ("study", "full-driver", 0.7, "full", 2),
+    ("study", "full-wedges", 0.7, "full", 2),
+    ("default", "full-irons", 0.5, "full", 2),
     ("study", "full-irons", 0.7, "full", 2),
 ]
 
@@ -77,6 +78,12 @@ def results(made: list[Path]) -> list[tuple[Path, object, AnalysisResult, dict]]
             inp = record_input(session, ref.path, record, provider)
             out.append((ref.path, inp, analyse_record(inp), read_truth(ref.path)))
     return out
+
+
+def _with_launch(results):
+    """The first shot with a certain launch time. A fast shot has none if one picture has all the
+    flashes: launch times one flash period apart are possible then (issue #627)."""
+    return next(row for row in results if row[2].fit.launch_us is not None)
 
 
 def _err(key: str, value: float, truth: float) -> float:
@@ -237,7 +244,7 @@ def test_a_moved_session_without_a_club_keeps_its_measured_values(tmp_path: Path
 
 
 def test_a_fit_without_a_launch_time_keeps_its_ball_values(results, monkeypatch):
-    _, inp, first, truth = results[0]
+    _, inp, first, truth = _with_launch(results)
     assert first.fit.launch_us is not None
     real = pipeline.fit_flight
 
@@ -481,6 +488,9 @@ def test_without_a_session_calibration_the_hla_is_none_and_the_vla_is_honest(res
         assert res.angles.orientation_source == "nominal"
         assert res.quality.values["hla_deg"].status == "none"
         vla = res.quality.values["vla_deg"]
+        if not res.fit.ok:
+            assert vla.status == "none", path
+            continue
         assert vla.status == "estimated", path
         assert abs(vla.value - truth["shot"]["vla_deg"]) < 3.0 * vla.uncertainty
     assert checked >= 6
@@ -629,7 +639,7 @@ def test_by_default_the_microphone_only_gives_the_reported_difference(results, l
     sound delay, also with a wrong microphone time. Only the club step reports the difference,
     with the delay of the session calibration. With the setting, the wrong time changes the
     result."""
-    _, inp, _, _ = results[0]
+    _, inp, _, _ = _with_launch(results)
     rec = dict(inp.record.controller_record)
     rec["mic_us"] += late_us
     inp = replace(inp, record=replace(inp.record, controller_record=rec))

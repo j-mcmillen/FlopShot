@@ -95,6 +95,10 @@ def spacing_is_certain(
                 return False
         return True
 
+    # One picture with all the flashes shows the ball at rest: a flash was before the launch.
+    seen = c.rest is not None and not pictures.stream
+    first_flash = min((f.t_us for f in every.values()), default=zero_us)
+
     if limits and launches and not any(light_permits(t) for t in launches):
         return False
     for f in first:
@@ -102,9 +106,11 @@ def spacing_is_certain(
             other = (g.t_us - f.t_us) * 1e-6
             if other <= 0.0 or abs(other / gap - 1.0) < s.flight_spacing_same:
                 continue
-            if not limits or not launches:
+            if not launches or not (limits or seen):
                 return False
             start = (f.t_us - zero_us) * 1e-6 - (times[0] - launches[0]) * other / gap
+            if seen and start < (first_flash - zero_us) * 1e-6:
+                continue
             if light_permits(start):
                 return False
     return True

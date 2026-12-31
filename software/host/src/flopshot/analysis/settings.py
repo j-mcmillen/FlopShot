@@ -170,6 +170,9 @@ class AnalysisSettings:
     spin_flashes_min: int = 3
 
     # --- The flight fit (section 8.2, issue #627, ``flopshot.analysis.flight``) ---
+    #: A record with more flashes for one camera than this is damaged: no path. The controller makes
+    #: at most 16 flashes in each of the two groups. The time of the search increases with them.
+    flight_flashes_max: int = 32
     #: The measurement of a ball image. The smallest change of the grey level at an edge (levels for
     #: each px, after a blur of 1.2 px), and as a part of the usual edge of the same ball image.
     flight_edge_min_dn: float = 0.35
