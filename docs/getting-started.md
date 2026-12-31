@@ -357,7 +357,7 @@ The tool compares the distance between the cameras with 250 mm. It gives a warni
 
 ### 8.4 Assemble and measure the calibration fixture
 
-You need the calibration fixture for the session calibration. Install four golf balls and the spirit level ([assembly](../hardware/calibration-fixture/README.md#assembly)). Measure the fixture and make its fixture definition file ([measurement procedure](../hardware/calibration-fixture/README.md#measurement-procedure)). This needs a height gauge, a surface plate, a caliper and a Python command. Then select the file in the calibration window with "Select fixture file...".
+You need the calibration fixture for the session calibration. Install four golf balls and the spirit level ([assembly](../hardware/calibration-fixture/README.md#assembly)). Measure the fixture and make its fixture definition file ([measurement procedure](../hardware/calibration-fixture/README.md#measurement-procedure)). This needs a height gauge, a surface plate, a caliper and a Python command. Then select the file on the page "Session calibration" with "Select fixture file...".
 
 Without a measurement you can select `hardware/calibration-fixture/fixture-definition-design.json`. The app then gives the warning `fixture_not_measured` and does not correct the scale.
 

@@ -363,10 +363,13 @@ def test_each_way_out_ends_the_step_one_time(
     app, before = rig.fake_app, len(rig.fake_app.commands)
     WAYS[way](rig)
     process_events()
-    rig.window.end_page_light()  # the next way out sends nothing more
-    after = app.commands[before:]
     if way == "lost camera" and state == "not of this page":
-        wanted = 1  # of ``end_page_light``
+        wanted = 0  # the page does not hold this step: the core ends it
+    first = app.commands.count(STOP)
+    if wanted:
+        rig.window.end_page_light()  # the next way out sends nothing more
+    after = app.commands[before:]
+    assert app.commands.count(STOP) == first
     if way == "Esc":
         wanted = 1  # the Stop of the user, and no second one
     if way in ("end of the session", "close of the app"):

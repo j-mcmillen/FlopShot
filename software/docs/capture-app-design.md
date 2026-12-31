@@ -1249,7 +1249,7 @@ The core tells the user about these differences, and does not change them:
 - The controller has other settings than in the earlier part (for example after a power failure). The app does not send the earlier settings.
 - Camera A or camera B is not the camera of the earlier part.
 
-**The page Settings** (issue #599, `ui/settings_page.py`, `ui/settings_sections.py`, `ui/settings_catalog.py`). The page `Settings` of the main window (Ctrl+3) replaces the settings window of the earlier versions. At the left, it has the list of the sections. At the right, it shows one section, and it scrolls when the section is too long. At the bottom, it has the bar of the changes with "Discard" and "Apply". The entries of the menus "Tools", "Connection" and "Session", the buttons of the page `Setup` and the calibration window show the page with the correct section.
+**The page Settings** (issue #599, `ui/settings_page.py`, `ui/settings_sections.py`, `ui/settings_catalog.py`). The page `Settings` of the main window (Ctrl+3) replaces the settings window of the earlier versions. At the left, it has the list of the sections. At the right, it shows one section, and it scrolls when the section is too long. At the bottom, it has the bar of the changes with "Discard" and "Apply". The entries of the menus "Tools", "Connection" and "Session", and the buttons of the page `Setup` show the page with the correct section.
 
 Each setting has a row: its name in words, its value, its unit, a short help text, its range and its default. The name of the controller setting shows in small letters, so that the documents and the log can be compared. The values that a user does not change usually are below "More settings", which is closed at first.
 
