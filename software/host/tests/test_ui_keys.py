@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QLineEdit, QVBoxLayout
 from ui_rig import UiRig, process_events
 
 from flopshot.core import commands as cmd
-from flopshot.ui import fake, preview_window
+from flopshot.ui import fake
 from flopshot.ui.keys import DEFAULT_CLUBS, Action, ActionMapper, KeyAction, action_for_key
 from flopshot.ui.main_window import BUTTONS
 
@@ -318,19 +318,6 @@ def test_esc_on_the_page_settings_sends_one_stop_and_keeps_the_page(rig: UiRig) 
     process_events()
     assert app.commands == [cmd.Stop()]
     assert page.isVisible()
-
-
-def test_esc_in_the_preview_stops_and_closes_it(rig: UiRig) -> None:
-    app = rig.start()
-    rig.window.preview_action.trigger()
-    process_events()
-    window = preview_window.find_preview(rig.window)
-    assert window is not None and window.isVisible()
-    assert app.commands == [cmd.SetPreview(open=True)]
-    QTest.keyClick(window, K.Key_Escape)
-    process_events()
-    assert app.commands == [cmd.SetPreview(open=True), cmd.Stop(), cmd.SetPreview(open=False)]
-    assert preview_window.find_preview(rig.window) is None  # closed (and deleted)
 
 
 def test_the_stop_path_never_raises(rig: UiRig, monkeypatch: pytest.MonkeyPatch) -> None:

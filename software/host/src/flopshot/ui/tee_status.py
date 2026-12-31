@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from flopshot.ui import style
+from flopshot.ui.page_names import page_names
 
 OFF_TEXT = "TEE NOT WATCHED"
 NO_ZONE_TEXT = "NO TEE ZONE"
@@ -67,7 +68,7 @@ STATE_COLOURS: dict[str, str] = {
     FRAMES_FAULT_TEXT: style.FAIL,
 }
 
-OFF_DETAIL = "The tee watcher is off. Set a tee zone for each camera in the setup preview."
+OFF_DETAIL = "The tee watcher is off. Set a tee zone for each camera on the page Tee zones."
 FAULT_DETAIL = (
     "The app sent stop. Look at the arm state: the strobe can stay armed until the controller "
     "confirms the stop. Find the cause. Push R to arm again."
@@ -111,7 +112,7 @@ def _status_texts(status: Any, armed: bool) -> tuple[str, str]:
             return NO_IMAGE_TEXT, "Wait for the watch frames"
         return NO_IMAGE_TEXT, "The watch starts at the arm (R)"
     if state == "off":
-        return NO_ZONE_TEXT, "Set the zones in the setup preview"
+        return NO_ZONE_TEXT, "Set the zones on the page Tee zones"
     if state in ("no_ball", "outside"):
         return NO_BALL_TEXT, ""
     if state == "several":
@@ -136,7 +137,7 @@ def tee_indicator(event: Any | None, armed: bool = False) -> TeeIndicator:
     """The indicator for a ``TeeEvent`` (or None: no event yet). ``armed``: the strobe is
     armed or can be armed (``status.can_be_armed`` of the ``ArmState``)."""
     if event is None or not event.enabled:
-        reason = "" if event is None else (event.reason or "")
+        reason = "" if event is None else page_names(event.reason or "")
         details = [reason] if reason else []
         details.append(OFF_DETAIL)
         if event is not None:
@@ -144,7 +145,7 @@ def tee_indicator(event: Any | None, armed: bool = False) -> TeeIndicator:
         return TeeIndicator(OFF_TEXT, "", STATE_COLOURS[OFF_TEXT], "\n".join(details))
     details = []
     if event.reason:
-        details.append(event.reason)
+        details.append(page_names(event.reason))
     if event.flash_ok is False:
         text = FLASH_FAULT_TEXT
         if "no watch frames" in (event.reason or "").lower():

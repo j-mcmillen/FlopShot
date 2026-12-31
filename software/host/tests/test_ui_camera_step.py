@@ -45,9 +45,9 @@ from flopshot.synth.camcal import exact_result
 from flopshot.synth.sets import profiles
 from flopshot.teewatch.types import TeeWatchConfig, TeeZone
 from flopshot.ui import hit_state as hs
-from flopshot.ui import preview_window, style
 from flopshot.ui import settings_catalog as cat
 from flopshot.ui import setup_light as sl
+from flopshot.ui import style
 from flopshot.ui.camera_step import CameraStepPage
 from flopshot.ui.main_window import field_key_text
 from flopshot.ui.page_frame import Page
@@ -61,6 +61,7 @@ K = Qt.Key
 NONE, CTRL = Qt.KeyboardModifier.NoModifier, Qt.KeyboardModifier.ControlModifier
 SETTINGS = {"mode": "trigger", "rotation": 0, "exposure": -6.0, "gain": 10.0}
 SETTINGS |= {"exposure_unit": "log2 s", "ranges": {"exposure": [-13, -1], "gain": [0, 100]}}
+PAGE = hs.LightPage("Camera pictures")
 ASK = ["UserActivity", "SetPreview", "SetWatchLight"]
 
 
@@ -69,8 +70,6 @@ def rig(tmp_path: Path) -> Iterator[UiRig]:
     with UiRig(tmp_path) as r:
         yield r
         r.window.settings_page.discard()
-        for window in r.window.findChildren(preview_window.PreviewWindow):
-            window.close()
 
 
 def shown(rig: UiRig) -> CameraStepPage:
@@ -429,7 +428,7 @@ def test_each_menu_action_that_shows_another_window_ends_the_light(
         "Reference data settings...",
         "Settings...",
         "Unit profile...",
-        "Setup preview...",
+        "Tee zones...",
         "Shot browser...",
         "Calibration...",
         "OpenGolfSim...",
@@ -501,23 +500,6 @@ def test_the_close_of_the_app_gives_the_light_back(rig: UiRig) -> None:
     rig.drain()
 
 
-def test_the_setup_preview_and_the_light_do_not_share_the_cameras(rig: UiRig) -> None:
-    page = ask(rig)
-    rig.window.open_preview()
-    process_events()
-    opens = [c.open for c in rig.fake_app.commands if isinstance(c, cmd.SetPreview)]
-    assert opens == [False, True]
-    rig.window.tick()
-    assert page.light_label.text() == sl.WINDOW_TEXT and not page.ask_button.isEnabled()
-    rig.clear_sent()
-    rig.window.setup_light.ask()
-    rig.window.show_page(Page.PLAY)
-    assert rig.sent() == []  # the page does not end the preview of the window
-    preview_window.find_preview(rig.window).close()  # type: ignore[union-attr]
-    rig.window.show_step(StepKey.PICTURES)
-    assert page.ask_button.isEnabled()
-
-
 def test_the_states_of_the_light(rig: UiRig) -> None:
     page = ask(rig)
     assert page.light_label.text() == sl.ASKED_TEXT and page.end_button.isVisible()
@@ -537,7 +519,7 @@ def test_the_states_of_the_light(rig: UiRig) -> None:
     rig.emit(light("off", "The light ended."))
     assert page.light_card.word_label.text() == "ended"
     assert page.light_label.text() == f"The light ended. {sl.ENDED_TEXT}"
-    assert hs.LIGHT_PAGE_TEXT in rig.window.top_bar.banner.state.text
+    assert PAGE.way_out in rig.window.top_bar.banner.state.text
     # The app does not ask again by itself.
     assert rig.sent() == []
     page.ask_button.click()
@@ -607,15 +589,10 @@ def test_a_refused_arm_names_the_page_that_has_the_light(rig: UiRig, text: str) 
     assert "setup preview" not in line.text() and text.split(":")[0] in line.text()
     assert "The page Camera pictures is open." in line.text()
     assert "Ask for the light again, or leave Camera pictures." in line.text()
-    # Without the page, and with the window of the setup preview: the text of the core.
+    # The page gave the cameras back a moment ago: no name of a window that does not exist.
     rig.window.show_page(Page.PLAY)
     rig.emit(out.Message(1, "warning", "arm", text))
-    assert line.text().endswith(text)
-    rig.window.show_step(StepKey.PICTURES)
-    rig.window.open_preview()
-    process_events()
-    rig.emit(out.Message(1, "warning", "arm", text))
-    assert line.text().endswith(text)
+    assert line.text().endswith(text.replace("setup preview", "page with the pictures"))
 
 
 def blocked_by(rig: UiRig, reason: str = "not_watched", source: Any = "radar") -> Any:
@@ -641,7 +618,7 @@ def test_a_trigger_during_the_light_has_the_light_as_its_cause(rig: UiRig) -> No
     rig.emit(replace(light("off"), t_ns=now), blocked)
     rig.clock.advance(0.5)
     rig.emit(blocked_by(rig))
-    assert hs.LIGHT_PAGE_TEXT in bar.banner.state.text and rig.window.blocked_hit is None
+    assert PAGE.way_out in bar.banner.state.text and rig.window.blocked_hit is None
     # Later, without the light: the usual text.
     rig_page.end_button.click()
     rig.clock.advance(3)
@@ -665,7 +642,6 @@ def test_a_refusal_of_the_light_shows_its_reason(rig: UiRig) -> None:
         (sl.LightInputs(), sl.NO_SESSION_TEXT),
         (sl.LightInputs("running"), sl.NO_LINK_TEXT),
         (sl.LightInputs("running", True, firmware_busy=True), sl.FIRMWARE_TEXT),
-        (sl.LightInputs("running", True, window_open=True), sl.WINDOW_TEXT),
     ],
 )
 def test_the_light_that_is_not_possible(inputs: sl.LightInputs, text: str) -> None:
@@ -815,7 +791,7 @@ def test_the_page_setup_keeps_its_rule_for_a_dark_picture(rig: UiRig) -> None:
 # ---------------------------------------------------------------- the keys
 
 
-@pytest.mark.parametrize("key", [StepKey.CONNECTION, StepKey.PICTURES])
+@pytest.mark.parametrize("key", [StepKey.CONNECTION, StepKey.PICTURES, StepKey.TEE_ZONES])
 def test_each_control_of_the_step_pages_obeys_the_rule(rig: UiRig, key: StepKey) -> None:
     """While a control has the focus, only Esc operates. The controls are found at run time."""
     shown(rig)
@@ -1193,12 +1169,12 @@ def test_the_real_texts_of_a_trigger_and_of_a_refused_arm(tee_e2e: EndToEnd) -> 
     rig.wait(lambda: page.light_card.word_label.text() == "ended", what="the end of the light")
     for _ in range(15):
         rig.settle(0.1)
-        assert hs.LIGHT_PAGE_TEXT in bar.banner.state.text, bar.banner.state
+        assert PAGE.way_out in bar.banner.state.text, bar.banner.state
     assert rig.window.blocked_hit is None
     # R and the extension by the click: the core refuses, and the line names this page.
     lines = len(rig.arm_lines())
     rig.key(K.Key_R)
-    rig.wait(lambda: hs.LIGHT_PAGE_REASON in line.text(), what="the refusal")
+    rig.wait(lambda: PAGE.reason in line.text(), what="the refusal")
     assert "setup preview" not in line.text() and len(rig.arm_lines()) == lines
     rig.window.show_page(Page.PLAY)
     rig.wait(lambda: rig.arm.can_arm, what="R operates again")

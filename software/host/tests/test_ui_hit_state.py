@@ -16,6 +16,7 @@ from flopshot.ui import fake, style
 from flopshot.ui import hit_state as hs
 from flopshot.ui import tee_status as ts
 from flopshot.ui.hit_state import HitInputs, HitKind, LastResult, ShotInWork, hit_state
+from flopshot.ui.page_names import page_names
 from flopshot.ui.shot_entry import LIVE_OFF_TEXT
 from flopshot.ui.status import calibration_text
 
@@ -249,7 +250,7 @@ def test_the_reasons_of_not_ready(changes: dict, action: str) -> None:
             "The controller has protocol version 1. Load firmware 0.4.0 or later.",
             "Use the page Settings",
         ),
-        ("The setup preview is open.", "Close the setup preview."),
+        ("The setup preview is open.", "Leave that page."),
         ("The free disk space is less than 2 GB.", "Make free space on the disk."),
     ],
 )
@@ -258,7 +259,7 @@ def test_a_reason_why_the_app_cannot_arm_keeps_its_text_and_has_an_action(
 ) -> None:
     state = hit_state(inputs(arm=cannot_arm(reason)))
     assert state.kind is HitKind.NOT_READY
-    assert state.action.startswith(reason)
+    assert state.action.startswith(page_names(reason))
     assert next_action in state.action
 
 
@@ -360,7 +361,7 @@ def test_the_instruction_of_a_closed_fault_comes_before_the_calibration() -> Non
         state = hit_state(inputs(arm=arm, **changes))
         assert (state.kind, state.action) == (HitKind.NOT_READY, hs.AFTER_POWER_OFF_TEXT)
     assert hit_state(inputs(arm=blocked, **changes)).detail == (
-        "The setup preview is open. Close the setup preview."
+        "The page with the pictures is open. Leave that page."
     )
 
 
@@ -541,7 +542,7 @@ def test_not_calibrated_offers_the_key_r_only_when_it_arms() -> None:
     changes: dict[str, Any] = {"calibration": NO_CAL, "live_calibration": None}
     assert hit_state(inputs(arm=IDLE, **changes)).detail == "Push R to hit without it."
     blocked = hit_state(inputs(arm=cannot_arm("The setup preview is open."), **changes))
-    assert blocked.detail == "The setup preview is open. Close the setup preview."
+    assert blocked.detail == "The page with the pictures is open. Leave that page."
     fixture = replace(NO_CAL, session_cal_active=True)
     state = hit_state(inputs(arm=IDLE, calibration=fixture, live_calibration=None))
     assert state.detail == hs.FIXTURE_TEXT
@@ -590,7 +591,7 @@ def test_the_sequence_in_not_ready() -> None:
         hs.FIXTURE_TEXT,
         "Put a ball on the tee.",
     ]
-    assert third.action.startswith("The setup preview is open.")
+    assert third.action.startswith("The page with the pictures is open.")
 
 
 def test_a_gate_that_the_core_does_not_know_gives_no_ready() -> None:
@@ -716,8 +717,19 @@ def test_without_the_light_the_states_are_those_of_before() -> None:
 
 def test_the_page_of_the_light_has_its_own_words_for_the_reason_of_the_core() -> None:
     refused = "The app does not arm the strobe: The setup preview is open."
-    assert hs.page_words(refused, False) == refused
-    text = hs.page_words(refused, True)
-    assert "setup preview" not in text and "The page Camera pictures is open" in text
-    assert "Ask for the light again, or leave Camera pictures." in text
-    assert hs.page_words("The free disk space is less than 2 GB.", True).startswith("The free")
+    assert hs.page_words(refused, None) == refused
+    for title in ("Camera pictures", "Tee zones"):
+        text = hs.page_words(refused, hs.LightPage(title))
+        assert "setup preview" not in text and f"The page {title} is open" in text
+        assert f"Ask for the light again, or leave {title}." in text
+    # Without the light (the pictures with a lamp) there is no light to ask for.
+    text = hs.page_words(refused, hs.LightPage("Tee zones", looking=True))
+    assert text.endswith("The page Tee zones is open. End the pictures, or leave Tee zones.")
+    free = "The free disk space is less than 2 GB."
+    assert hs.page_words(free, hs.LightPage("Tee zones")) == free
+    page = hs.LightPage("Tee zones", looking=True)
+    state = hit_state(inputs(arm=cannot_arm("The setup preview is open."), light_page=page))
+    assert state.action == "End the pictures, or leave Tee zones."
+    # A moment after the page is left, the core still blocks the arm: no old window is named.
+    state = hit_state(inputs(arm=cannot_arm("The setup preview is open.")))
+    assert "preview" not in state.text

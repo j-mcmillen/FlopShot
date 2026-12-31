@@ -6,7 +6,7 @@ work. All core events arrive through ``AppProxy.events`` in the UI thread.
 Keys (design 11): they operate when the main window has the focus and no text field is
 active. Exception (safety): Esc always sends ``Stop()`` in the main window, also from a text
 field. Esc in a dialog of the main window also sends ``Stop()``; the dialog then gets the key
-as usual (the setup preview closes, the fault window stays open). A window that sends
+as usual (the shot browser closes, the fault window stays open). A window that sends
 ``Stop()`` for Esc itself (the shot browser, ``SENDS_STOP_ON_ESC``) gets no second one. The Stop
 button always operates. The Stop path never raises: a failure is shown as a message.
 """
@@ -72,7 +72,6 @@ from flopshot.ui import (
     browser_window,
     calibration_window,
     firmware_view,
-    preview_window,
     style,
 )
 from flopshot.ui.bridge import AppProxy
@@ -93,6 +92,7 @@ from flopshot.ui.hit_state import (
     HitInputs,
     HitKind,
     LastResult,
+    LightPage,
     ShotInWork,
     first_failed_check,
     follow_tee,
@@ -113,6 +113,7 @@ from flopshot.ui.page_frame import (
     Page,
     TabBar,
 )
+from flopshot.ui.page_names import page_names
 from flopshot.ui.play_screen import CaptureChecks, ShotColumn
 from flopshot.ui.preferences import Preferences, load_arm_time
 from flopshot.ui.problem_report import CLOSE_TEXT, ReportSources, open_problem_report, saving_report
@@ -123,7 +124,7 @@ from flopshot.ui.session_dialog import SessionDialog, params_of
 from flopshot.ui.session_end import SAME_TEXT, SAME_TIP, SessionEndBar, counts_sentence
 from flopshot.ui.settings_catalog import SectionKey
 from flopshot.ui.settings_page import SettingsPage
-from flopshot.ui.setup_light import LightInputs, SetupLight, light_view
+from flopshot.ui.setup_light import LightInputs, LightView, SetupLight, light_view
 from flopshot.ui.setup_page import SetupPage
 from flopshot.ui.setup_steps import (
     TITLES,
@@ -165,6 +166,7 @@ from flopshot.ui.tee_settings import (
     save_remembered,
 )
 from flopshot.ui.tee_status import GATE_OPEN_TEXT, tee_indicator
+from flopshot.ui.tee_step import TeeStepPage
 from flopshot.ui.top_bar import TopBar
 
 log = logging.getLogger(__name__)
@@ -463,13 +465,13 @@ class MainWindow(QMainWindow):
         )
         self.pages.addWidget(self.settings_page)
         self.connection_page = ConnectionStepPage(self.proxy)
-        self.setup_light = SetupLight(
-            self.proxy, lambda: preview_window.find_preview(self) is not None, self
-        )
+        self.setup_light = SetupLight(self.proxy, self)  # one for the step pages with pictures
         self.camera_page = CameraStepPage(self.proxy, self.settings_page, self.setup_light)
+        self.tee_page = TeeStepPage(self.proxy, self.setup_light)
         self.step_pages: dict[StepKey, StepPage] = {
             StepKey.CONNECTION: self.connection_page,
             StepKey.PICTURES: self.camera_page,
+            StepKey.TEE_ZONES: self.tee_page,
         }
         for step_page in self.step_pages.values():
             self.setup_stack.addWidget(step_page)
@@ -538,8 +540,8 @@ class MainWindow(QMainWindow):
         tools = bar.addMenu("&Tools")
         self.settings_action = QAction("Settings...", self)
         self.settings_action.triggered.connect(lambda: self.open_settings())
-        self.preview_action = QAction("Setup preview...", self)
-        self.preview_action.triggered.connect(self.open_preview)
+        self.tee_zones_action = QAction("Tee zones...", self)
+        self.tee_zones_action.triggered.connect(lambda: self.show_step(StepKey.TEE_ZONES))
         # The shot browser opens also without a session and while a session records.
         self.browser_action = QAction("Shot browser...", self)
         self.browser_action.triggered.connect(self.open_browser)
@@ -549,7 +551,7 @@ class MainWindow(QMainWindow):
         self.profile_action = QAction("Unit profile...", self)
         self.profile_action.triggered.connect(self.open_profiles)
         tools.addAction(self.profile_action)
-        tools.addAction(self.preview_action)
+        tools.addAction(self.tee_zones_action)
         tools.addAction(self.browser_action)
         tools.addAction(self.calibration_action)
         connection = bar.addMenu("&Connection")
@@ -653,6 +655,9 @@ class MainWindow(QMainWindow):
         self.settings_page.reported.connect(
             lambda level, text: self.messages.add(level, "settings", text)
         )
+        self.tee_page.reported.connect(
+            lambda level, text: self.messages.add(level, "tee zones", text)
+        )
         self.settings_page.question_asked.connect(lambda: self._switch_page(Page.SETTINGS))
         self.settings_page.counted.connect(self.tab_bar.show_changes)
         self.settings_page.profiles_requested.connect(self.open_profiles)
@@ -681,17 +686,26 @@ class MainWindow(QMainWindow):
     def page(self) -> Page:
         return Page(self.pages.currentIndex())
 
-    def show_page(self, page: Page, then: Callable[[], None] | None = None) -> None:
+    def show_page(
+        self, page: Page, then: Callable[[], None] | None = None, *, step: StepKey | None = None
+    ) -> None:
         """Show a page, then run ``then``. This is only a change of the view: no command goes to the
-        core. With changes on the page Settings that are not applied, the page asks first: it
-        shows the other page after Apply or Discard (issue #599)."""
+        core. With changes on the page Settings that are not applied, or tee zones that are not
+        saved, the page asks first: the other page shows after the answer (issues #599, #623).
+        ``step``: the page of this step in the page Setup, else the list of the steps."""
 
         def go() -> None:
             self._switch_page(page)
-            self._show_step_page(None)  # the tab Setup always shows the list of the steps
+            self._show_step_page(step)
             if then is not None:
                 then()
 
+        if self.step_page is StepKey.TEE_ZONES and step is not StepKey.TEE_ZONES:
+            what = "go to another page of the setup"
+            if page is not Page.SETUP:
+                what = f"go to the page {PAGE_TITLES[page]}"
+            if not self.tee_page.leave(what, lambda: self.show_page(page, then, step=step)):
+                return
         leaves = self.page is Page.SETTINGS and page is not Page.SETTINGS
         if not leaves or self.settings_page.leave(f"go to the page {PAGE_TITLES[page]}", go):
             go()
@@ -704,7 +718,7 @@ class MainWindow(QMainWindow):
 
     def show_step(self, key: StepKey) -> None:
         """The page of one step (issue #613), inside the page Setup. It sends nothing."""
-        self.show_page(Page.SETUP, lambda: self._show_step_page(key))
+        self.show_page(Page.SETUP, step=key)
 
     def _show_step_page(self, key: StepKey | None) -> None:
         if key is not self.step_page:
@@ -768,6 +782,8 @@ class MainWindow(QMainWindow):
             self._update_connection()
         elif self.step_page is StepKey.PICTURES:
             self._update_camera_page()
+        elif self.step_page is StepKey.TEE_ZONES:
+            self._update_tee_page()
         mark = setup_mark(proxy.state, steps)
         self.tab_bar.show_mark(mark.text, mark.colour, mark.tooltip)
 
@@ -786,31 +802,51 @@ class MainWindow(QMainWindow):
             )
         )
 
-    def _update_camera_page(self) -> None:
+    def _light_view(self) -> LightView:
+        """The words of the light, for the step page that shows."""
         bar, link, light = self.top_bar, self.top_bar.link_status, self.setup_light
         unconfirmed = bar.arm is not None and is_unconfirmed(bar.arm)
-        self.camera_page.pictures.set_tee(bar.tee, can_be_armed(bar.arm))
-        self.camera_page.pictures.set_live(light.on)
-        self.camera_page.show_light(
-            light_view(
-                LightInputs(
-                    self.proxy.state,
-                    link is not None and link.connected and link.ready,
-                    self.firmware.busy,
-                    light.window_open(),
-                    light.held,
-                    light.event,
-                    can_be_armed(bar.arm) and not unconfirmed,
-                    unconfirmed,
-                )
+        return light_view(
+            LightInputs(
+                self.proxy.state,
+                link is not None and link.connected and link.ready,
+                self.firmware.busy,
+                light.looking,
+                light.held,
+                light.event,
+                can_be_armed(bar.arm) and not unconfirmed,
+                unconfirmed,
             )
         )
+
+    def _update_tee_page(self) -> None:
+        light = self.setup_light
+        modes = [getattr(status, "mode", None) for status in self.top_bar.cameras.values()]
+        self.tee_page.show_light(
+            self._light_view(),
+            live=light.on or light.looking,
+            lit=light.on,
+            trigger="trigger" in modes,
+            running=self.proxy.state == "running",
+        )
+
+    def light_page(self) -> LightPage | None:
+        """The step page that has the cameras for its pictures."""
+        key = self.step_page
+        if not self.setup_light.held or key is None:
+            return None
+        return LightPage(TITLES[key], self.setup_light.looking)
+
+    def _update_camera_page(self) -> None:
+        bar = self.top_bar
+        self.camera_page.pictures.set_tee(bar.tee, can_be_armed(bar.arm))
+        self.camera_page.pictures.set_live(self.setup_light.on)
+        self.camera_page.show_light(self._light_view())
 
     def on_setup_action(self, _key: StepKey, action: str) -> None:
         """The button of a step: the same functions as the menus and the page Settings. None of
         them arms or triggers. "Switch off" of the tee watcher makes the core stop the strobe when
-        the present arm uses it. (The setup preview, which the user opens with its button, stops the
-        strobe while it is open, as from the menu Tools.) A button that sends a command sends the
+        the present arm uses it. A button that sends a command sends the
         user activity first, as the other buttons of the window (design 9.1)."""
         if action.startswith("reconnect:"):
             self.reconnect(action.partition(":")[2])
@@ -823,7 +859,7 @@ class MainWindow(QMainWindow):
             "pictures": lambda: self.show_step(StepKey.PICTURES),
             "camera_calibration": lambda: self.open_calibration("Camera calibration"),
             "session_calibration": lambda: self.open_calibration("Session calibration"),
-            "tee_zones": self.open_preview,
+            "tee_zones": lambda: self.show_step(StepKey.TEE_ZONES),
             "tee_on": lambda: self.switch_tee_watcher(True),
             "tee_off": lambda: self.switch_tee_watcher(False),
             "output": self.switch_output,
@@ -879,6 +915,8 @@ class MainWindow(QMainWindow):
             self.send_stop()
             self._no_automatic_open()
             self.settings_page.stay()  # the question of the page: the changes stay
+            if self.tee_page.asking:
+                self.tee_page.stay()
             focus = QApplication.focusWidget()
             in_field = is_text_field(focus) or self.control_of(focus) is not None
             if in_field and focus is not None and focus.window() is self:
@@ -1390,8 +1428,6 @@ class MainWindow(QMainWindow):
         self.same_action.setEnabled(state == "none" and self.prefs.from_start)
         self.end_bar.same_button.setVisible(self.prefs.from_start)
         self.end_action.setEnabled(state == "running")
-        # The setup preview needs a running session: only the core can block the arm.
-        self.preview_action.setEnabled(state == "running")
         self.mode_menu.setEnabled(state == "running")
         self._show_mode()
         self.update_hit_state()
@@ -1481,10 +1517,17 @@ class MainWindow(QMainWindow):
             return
         if self._firmware_refuses():
             return
-        if not self.settings_page.leave("end the session", self.end_session_from_menu):
+        if not self._leave_pages("end the session", self.end_session_from_menu):
             return
         if self.confirm(self._end_question(END_TEXT)):
             self.end_session()
+
+    def _leave_pages(self, what: str, then: Callable[[], None]) -> bool:
+        """The two pages that keep edits ask before the session or the app ends. One after the
+        other: ``then`` comes here again."""
+        if self.step_page is StepKey.TEE_ZONES and not self.tee_page.leave(what, then):
+            return False
+        return self.settings_page.leave(what, then)
 
     def _end_question(self, question: str) -> str:
         unsaved = self.unsaved_reference_text()
@@ -1545,7 +1588,7 @@ class MainWindow(QMainWindow):
             self.close_after_end = False
             return
         # Not for the end that the user confirmed before, and not for Ctrl+C in the console.
-        if not self.close_after_end and not self.settings_page.leave("close the app", self.close):
+        if not self.close_after_end and not self._leave_pages("close the app", self.close):
             event.ignore()
             return
         state = self.proxy.state
@@ -1649,6 +1692,7 @@ class MainWindow(QMainWindow):
         self.last_result = self.blocked_hit = self.missed_press_ns = self._last_push_ns = None
         self.tee_problem = ""
         self.setup_light.session_gone()
+        self.tee_page.session_gone()
         self.zone_texts.clear()
         self.tee_waits_for_arm = False
 
@@ -1718,14 +1762,6 @@ class MainWindow(QMainWindow):
         except Exception as exc:  # for example a damaged data root: the capture continues
             log.exception("shot browser")
             self.messages.add("error", "app", f"The shot browser did not open: {exc}")
-
-    def open_preview(self) -> None:
-        if self.proxy.state != "running":
-            self.messages.add("info", "", "The setup preview needs a running session.")
-            return
-        self.setup_light.release()  # before the window opens the same preview of the core
-        if preview_window.open_preview(self, self.proxy) is None:
-            self.messages.add("info", "", "No session: the setup preview did not open.")
 
     def open_calibration(self, tab: str | None = None) -> None:
         # The calibration store of the data root of the app (review F9 of #202).
@@ -1861,7 +1897,7 @@ class MainWindow(QMainWindow):
                 self.blocked_hit,
                 self.tee_problem,
                 self.setup_light.event,
-                self.setup_light.held,
+                self.light_page(),
             )
         )
         gate_open = self.tee_panel.state_text == GATE_OPEN_TEXT  # also while a result shows
@@ -1875,31 +1911,31 @@ class MainWindow(QMainWindow):
     def update_reason(self) -> None:
         """The box "Session" does not repeat "Cannot arm: ..." when the banner shows all of the
         reason. In each other case (another state, an ellipsis) the box keeps it."""
-        reason = " ".join(getattr(self.top_bar.arm, "reason", "").split()).lower()
+        reason = " ".join(page_names(getattr(self.top_bar.arm, "reason", "")).split()).lower()
         shown = self.top_bar.banner.shown_texts().lower()
         self.session_box.set_reason_shown(bool(reason) and reason in shown)
 
     def on_banner_action(self, action: str) -> None:
-        """The button of the hit state. "calibration" and "tee_zones" show the page Setup and mark
-        the step: the user pushes the button of the step (issue #593). There the user sees why the
-        step is necessary, and that the setup preview stops the strobe. It never arms, stops or
-        triggers."""
+        """The button of the hit state. "calibration" shows the page Setup and marks the step: the
+        user pushes the button of the step (issue #593). "tee_zones" shows the page of the step
+        (issue #623). It never arms, stops or triggers."""
         if action == "missed":
             self.on_button(Action.MISSED)  # the same path as the button "M  Missed shot"
             return
         if action == "start_session":
             self.start_session_dialog()
             return
-        step = self.step_of_action(action)
+        if action == "tee_zones":
+            self.show_step(StepKey.TEE_ZONES)
+            return
+        step = self.step_of_action()
         self.show_page(Page.SETUP, lambda: self.setup_page.mark(step))
 
-    def step_of_action(self, action: str) -> StepKey:
-        """The step for the button of the hit state. "calibration": the session calibration, except
-        when the camera calibration, which comes first, is to do or has a problem. While the
-        calibration state is active, the hit state tells "Remove the fixture": the text of the step
-        "Session calibration" has this too."""
-        if action == "tee_zones":
-            return StepKey.TEE_ZONES
+    def step_of_action(self) -> StepKey:
+        """The step for the button "Setup: calibration" of the hit state: the session
+        calibration, except when the camera calibration, which comes first, is to do or has a
+        problem. While the calibration state is active, the hit state tells "Remove the
+        fixture": the text of the step "Session calibration" has this too."""
         if getattr(self.top_bar.cal_status, "session_cal_active", False):
             return StepKey.SESSION_CALIBRATION
         states = {step.key: step.state for step in self.setup_page.steps}
@@ -2059,7 +2095,8 @@ class MainWindow(QMainWindow):
     def on_message(self, message: Any) -> None:
         text = message.text
         if message.source == "arm":  # a refused arm or extension: who has the cameras
-            text = page_words(text, self.setup_light.held)
+            text = page_words(text, self.light_page())
+        text = page_names(text)
         self.messages.add(message.level, message.source, text)
         zone = ZONE_MESSAGE.search(message.text) if message.source == "tee" else None
         if zone is not None:

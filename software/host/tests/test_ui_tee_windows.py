@@ -1,5 +1,5 @@
-"""Tee watcher in the setup preview (the tee zone tool) and in the settings window (issues #53
-and #54). The windows use the real ``AppProxy`` over the fake app: each round trip ends in a
+"""The tee zones on the page "Tee zones" and the tee watcher on the page Settings (issues #53, #54
+and #623). The pages use the real ``AppProxy`` over the fake app: each round trip ends in a
 ``SetTeeWatch`` that the fake app records. Qt runs offscreen."""
 
 from __future__ import annotations
@@ -19,24 +19,26 @@ from flopshot.cameras.interface import Frame
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.teewatch.types import BallSpot, TeeView, TeeWatchConfig, TeeZone
-from flopshot.ui import fake, preview_window, tee_zone
+from flopshot.ui import fake, live_view, tee_step, tee_zone
 from flopshot.ui import tee_settings as tee
 from flopshot.ui.page_frame import Page
 from flopshot.ui.settings_catalog import NO_SESSION_TEXT, SectionKey
 from flopshot.ui.settings_page import SettingsPage
 from flopshot.ui.settings_sections import TeeWatchBox
+from flopshot.ui.setup_steps import StepKey
+from flopshot.ui.tee_step import TeeStepPage
 
 pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
 
 @pytest.fixture(autouse=True)
 def decode_in_workers(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The tests run on the path of the product: the decode workers of the preview (issue
+    """The tests run on the path of the product: the decode workers of the page (issue
     #367, review B3 of #384). ``tick`` reads the frames and takes the results of the workers."""
-    monkeypatch.setattr(preview_window, "DECODE_IN_WORKER", True)
+    monkeypatch.setattr(live_view, "DECODE_IN_WORKER", True)
 
 
-def tick(window: preview_window.PreviewWindow) -> None:
+def tick(window: TeeStepPage) -> None:
     """One read of the frames, as the timer does. With the decode workers: wait until each
     worker has done its frame, then one more read at the same clock takes the results."""
     window.update_frames()
@@ -54,15 +56,24 @@ WIDTH, HEIGHT = 1280, 800
 def rig(tmp_path: Path) -> Iterator[UiRig]:
     with UiRig(tmp_path) as r:
         yield r
+        r.window.tee_page.discard()
 
 
 def tee_commands(app: fake.FakeApp) -> list[cmd.SetTeeWatch]:
     return [c for c in app.commands if isinstance(c, cmd.SetTeeWatch)]
 
 
-def frame(camera: str, seq: int) -> Frame:
+def frame(camera: str, seq: int, now_ns: int) -> Frame:
     image = np.full((HEIGHT, WIDTH), 30, dtype=np.uint8)
-    return Frame(camera, seq, seq * 8_333_333, image, "png-gray8", WIDTH, HEIGHT)  # type: ignore[arg-type]
+    return Frame(camera, seq, now_ns + seq, image, "png-gray8", WIDTH, HEIGHT)  # type: ignore[arg-type]
+
+
+def answer(rig: UiRig, **more: Any) -> cmd.SetTeeWatch:
+    """The core reports the last ``SetTeeWatch``: then the zones are saved."""
+    sent = tee_commands(rig.fake_app)[-1]
+    more = {"config": sent.config, "config_enabled": sent.enabled, "enabled": sent.enabled} | more
+    rig.emit(fake.tee_event("no_ball", t_ns=rig.proxy.now_ns(), **more))
+    return sent
 
 
 class FakeDetector:
@@ -88,23 +99,22 @@ class FakeDetector:
         return TeeView(camera, t, "still", ball, 1.2, None)  # type: ignore[arg-type]
 
 
-def open_preview(
-    rig: UiRig, monkeypatch: pytest.MonkeyPatch, detector: Any = None
-) -> preview_window.PreviewWindow:
-    monkeypatch.setattr(preview_window, "make_detector", lambda: detector)
-    app = rig.fake_app
-    app.frames = {"a": frame("a", 1), "b": frame("b", 1)}
-    window = preview_window.open_preview(rig.window, rig.proxy)
-    assert window is not None
-    window.timer.stop()  # the test reads the frames itself
-    window.resize(1280, 700)
+def open_page(rig: UiRig, detector: Any = None) -> TeeStepPage:
+    """The page "Tee zones" with a picture of each camera."""
+    page = rig.window.tee_page
+    page.detector = tee_zone.PreviewDetector(detector)
+    now = rig.proxy.now_ns()
+    rig.fake_app.frames = {"a": frame("a", 1, now), "b": frame("b", 1, now)}
+    rig.window.resize(1366, 768)
+    rig.window.show_step(StepKey.TEE_ZONES)
+    page.timer.stop()  # the test reads the frames itself
     process_events()
-    tick(window)
+    tick(page)
     process_events()
-    return window
+    return page
 
 
-def mouse(view: preview_window.CameraView, kind: QEvent.Type, point: QPointF) -> None:
+def mouse(view: live_view.CameraView, kind: QEvent.Type, point: QPointF) -> None:
     buttons = (
         Qt.MouseButton.NoButton
         if kind == QEvent.Type.MouseButtonRelease
@@ -121,18 +131,16 @@ def mouse(view: preview_window.CameraView, kind: QEvent.Type, point: QPointF) ->
     QApplication.sendEvent(view, event)
 
 
-def view_point(view: preview_window.CameraView, x: float, y: float) -> QPointF:
+def view_point(view: live_view.CameraView, x: float, y: float) -> QPointF:
     return tee_zone.to_view(x, y, view.image_target(), WIDTH)
 
 
-# ---------------------------------------------------------------- setup preview
+# ---------------------------------------------------------------- the page "Tee zones"
 
 
-def test_click_and_drag_set_a_zone_and_save_sends_set_tee_watch(
-    rig: UiRig, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_click_and_drag_set_a_zone_and_save_sends_set_tee_watch(rig: UiRig) -> None:
     app = rig.start()
-    window = open_preview(rig, monkeypatch)
+    window = open_page(rig)
     view = window.views["a"]
     assert not view.image_target().isEmpty()
     centre = view_point(view, 640, 400)
@@ -147,21 +155,20 @@ def test_click_and_drag_set_a_zone_and_save_sends_set_tee_watch(
     assert row.zone() == zone
     assert "Save" in window.tee_label.text()
     view.grab()  # the overlay paints without an error
-    window.save_zones_button.click()
+    window.save_button.click()
     sent = tee_commands(app)
-    assert len(sent) == 1
+    assert app.command_names()[-2:] == ["UserActivity", "SetTeeWatch"] and len(sent) == 1
     assert sent[0].enabled and sent[0].config.zones == {"a": zone}
+    assert not view.zone_saved and window.tee_label.text().count("Saved") == 0
+    answer(rig)
     assert view.zone_saved and window.zones_saved
     assert rig.proxy.tee_watch == sent[0]
     assert "on" in window.tee_label.text()
-    window.close()
 
 
-def test_a_click_without_a_drag_sets_the_centre_with_the_default_radius(
-    rig: UiRig, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_click_without_a_drag_sets_the_centre_with_the_default_radius(rig: UiRig) -> None:
     rig.start()
-    window = open_preview(rig, monkeypatch)
+    window = open_page(rig)
     view = window.views["b"]
     point = view_point(view, 100, 200)
     mouse(view, QEvent.Type.MouseButtonPress, point)
@@ -169,94 +176,84 @@ def test_a_click_without_a_drag_sets_the_centre_with_the_default_radius(
     mouse(view, QEvent.Type.MouseButtonRelease, point)
     assert view.zone is not None and view.zone.r == tee_zone.DEFAULT_ZONE_R_PX
     assert abs(view.zone.cx - 100) < 3 and abs(view.zone.cy - 200) < 3
-    # A click outside the image does nothing.
+    # A click beside the image does nothing.
     mouse(view, QEvent.Type.MouseButtonPress, QPointF(view.width() + 50, 1))
     assert abs(view.zone.cx - 100) < 3
-    window.close()
 
 
-def test_the_numeric_edit_and_clear_round_trip_to_set_tee_watch(
-    rig: UiRig, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    app = rig.start()
-    window = open_preview(rig, monkeypatch)
+def test_the_numeric_edit_and_clear_round_trip_to_set_tee_watch(rig: UiRig) -> None:
+    rig.start()
+    window = open_page(rig)
     row = window.zone_rows["b"]
     row.spins["cx"].setValue(5000.0)  # limited to the image (1280 x 800)
     row.spins["cy"].setValue(410.0)
     row.spins["r"].setValue(66.0)
     zone = window.views["b"].zone
     assert zone is not None and zone.cx == WIDTH - 1 and (zone.cy, zone.r) == (410.0, 66.0)
-    window.save_zones_button.click()
-    assert tee_commands(app)[-1].config.zones == {"b": zone}
+    window.save_button.click()
+    assert answer(rig).config.zones == {"b": zone}
     row.clear_button.click()
     assert window.views["b"].zone is None and row.zone() is None
-    window.save_zones_button.click()
-    last = tee_commands(app)[-1]
+    window.save_button.click()
+    last = answer(rig)
     assert not last.enabled and last.config.zones == {}  # no zone: the tee watcher is off
     assert "off" in window.tee_label.text()
-    window.close()
 
 
-def test_the_preview_starts_from_the_zones_of_an_earlier_session(
-    rig: UiRig, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_the_page_starts_from_the_zones_of_an_earlier_session(rig: UiRig) -> None:
     zones = {"a": TeeZone(300.0, 300.0, 50.0)}
     rig.proxy.remembered_tee_watch = cmd.SetTeeWatch(True, TeeWatchConfig(zones=zones, lit=False))
     app = rig.start()
-    window = open_preview(rig, monkeypatch)
+    window = open_page(rig)
     assert window.views["a"].zone == zones["a"] and not window.views["a"].zone_saved
     assert window.zone_rows["a"].zone() == zones["a"]
-    assert window.tee_label.text() == preview_window.REMEMBERED_TEXT
+    assert window.bar.head_label.text() == tee_step.EARLIER_TEXT
     assert tee_commands(app) == []  # nothing is sent until the user saves
-    window.save_zones_button.click()
+    assert window.correct_button.isEnabled() and not window.save_button.isVisible()
+    window.correct_button.click()
     sent = tee_commands(app)[-1]
     assert sent.enabled and sent.config.zones == zones and not sent.config.lit
-    window.close()
 
 
-def test_saving_while_armed_says_that_the_settings_apply_at_the_next_arm(
-    rig: UiRig, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_saving_while_armed_says_that_the_settings_apply_at_the_next_arm(rig: UiRig) -> None:
     rig.start()
     now = rig.clock.value
     rig.emit(out.ArmState(now, True, "armed", "armed", arm_end_ns=now + 100 * S))
-    window = open_preview(rig, monkeypatch)
+    window = open_page(rig)
     window.zone_rows["a"].spins["r"].setValue(70.0)
-    window.save_zones_button.click()
+    before = window.tee_label.text()  # before the click
+    assert "From the next arm" in before and "The strobe stays armed." in before
+    window.save_button.click()
+    answer(rig)
     assert tee.NEXT_ARM_TEXT in window.tee_label.text()
-    window.close()
 
 
-def test_without_a_session_nothing_is_saved(rig: UiRig, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_without_a_session_nothing_is_saved(rig: UiRig) -> None:
     app = rig.start()
-    window = open_preview(rig, monkeypatch)
+    window = open_page(rig)
     window.zone_rows["a"].spins["r"].setValue(70.0)
     rig.proxy._state = "ending"  # as end_session() sets it, without the end thread
-    window.save_zones_button.click()
-    assert "not sent" in window.tee_label.text() and not window.zones_saved
+    window.save_button.click()
+    assert "not sent" in window.bar.head_label.text() and not window.zones_saved
     assert tee_commands(app) == []
     rig.proxy._state = "running"
-    window.close()
+    window.discard()
 
 
-def test_the_overlay_shows_the_ball_that_the_detector_finds(
-    rig: UiRig, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_the_overlay_shows_the_ball_that_the_detector_finds(rig: UiRig) -> None:
     rig.start()
     detector = FakeDetector()
-    window = open_preview(rig, monkeypatch, detector)
+    window = open_page(rig, detector)
     window.zone_rows["a"].spins["cx"].setValue(600.0)
     assert detector.config is not None and "a" in detector.config.zones
     assert detector.resets >= 1
-    window.feeds["a"].sequence = None  # a new frame
-    rig.fake_app.frames["a"] = frame("a", 2)
+    rig.fake_app.frames["a"] = frame("a", 2, rig.proxy.now_ns())
     tick(window)
     tee_view = window.views["a"].tee_view
     assert tee_view is not None and tee_view.state == "still" and tee_view.ball is not None
     assert all(lit is None for _, _, lit in detector.fed)  # stream frames: not lit
     assert "ball still 1.2 s" in tee_zone.view_text(tee_view)
     window.views["a"].grab()  # paints the zone and the ball
-    window.close()
 
 
 def test_the_detector_is_fed_at_most_five_times_a_second() -> None:
@@ -271,7 +268,7 @@ def test_the_detector_is_fed_at_most_five_times_a_second() -> None:
     assert len(detector.fed) == 3
 
 
-def test_a_detector_error_stops_the_overlay_but_not_the_preview() -> None:
+def test_a_detector_error_stops_the_overlay_but_not_the_page() -> None:
     class Broken(FakeDetector):
         def feed(self, camera: str, t: float, image: np.ndarray, lit: bool | None) -> TeeView:
             raise ValueError("bad image")
@@ -282,17 +279,14 @@ def test_a_detector_error_stops_the_overlay_but_not_the_preview() -> None:
     assert pd.feed("a", 1.0, np.zeros((4, 4), dtype=np.uint8)) is None
 
 
-def test_without_the_detector_the_preview_shows_only_the_zones(
-    rig: UiRig, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_without_the_detector_the_page_shows_only_the_zones(rig: UiRig) -> None:
     rig.start()
-    window = open_preview(rig, monkeypatch, None)
-    assert preview_window.NO_DETECTOR_TEXT in window.tee_label.text()
+    window = open_page(rig)
+    assert tee_step.NO_DETECTOR_TEXT in window.tee_label.text()
     window.zone_rows["a"].spins["r"].setValue(70.0)
     tick(window)
     assert window.views["a"].tee_view is None
     window.views["a"].grab()
-    window.close()
 
 
 def test_make_detector_gives_none_when_the_package_has_no_detector(
@@ -341,7 +335,7 @@ def test_the_settings_start_off_with_the_default_still_time(rig: UiRig) -> None:
     assert not box.enabled.isChecked() and box.lit.isChecked()
     assert box.still.value() == tee.STILL_DEFAULT_S
     assert (box.still.minimum(), box.still.maximum()) == (tee.STILL_MIN_S, tee.STILL_MAX_S)
-    assert "setup preview" in box.zones.text()
+    assert "page Tee zones" in box.zones.text()
 
 
 def test_the_tee_watcher_cannot_be_turned_on_without_a_zone(rig: UiRig) -> None:
@@ -406,17 +400,14 @@ def test_the_settings_show_the_tee_state_of_the_core(rig: UiRig) -> None:
     assert text == "Tee watcher of the session: problem. Watch flash not seen"
 
 
-def test_the_settings_follow_the_zones_that_the_preview_saves(
-    rig: UiRig, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_the_settings_follow_the_zones_that_the_page_saves(rig: UiRig) -> None:
     rig.start()
     page = open_settings(rig)
-    preview = open_preview(rig, monkeypatch)
-    preview.zone_rows["a"].spins["r"].setValue(70.0)
-    preview.save_zones_button.click()
+    tee_page = open_page(rig)
+    tee_page.zone_rows["a"].spins["r"].setValue(70.0)
+    tee_page.save_button.click()
     assert tee_box(page).enabled.isChecked()
     assert "radius 70 px" in tee_box(page).zones.text()
-    preview.close()
 
 
 def test_without_a_session_the_settings_say_not_sent(rig: UiRig) -> None:

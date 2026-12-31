@@ -1,11 +1,13 @@
-"""The light for the pictures of the step page "Camera pictures" (issue #613, design 7.3).
+"""The light for the pictures of the step pages "Camera pictures" and "Tee zones" (issues #613 and
+#623, design 7.3).
 
 With the 850 nm filters, the cameras see only a flash. Without a tee zone there are no watch
 flashes, thus no picture. The core has the setup light for that (``core/watch_light.py``): the next
 arm of the user makes watch flashes, and the ball gate stays closed, thus a trigger starts no shot.
 It is only possible while the setup preview is open (``SetPreview``), and that stops the strobe.
 
-``SetupLight`` keeps what the page asked for. The rules:
+``SetupLight`` keeps what the page asked for. The two pages share one object: only one of them shows
+at a time, and a page that hides gives everything back. The rules:
 
 - Nothing goes to the core before the user pushes the button. Its text tells before the click that
   it stops the strobe.
@@ -18,8 +20,8 @@ It is only possible while the setup preview is open (``SetPreview``), and that s
   and stops the strobe if it is armed for the light. The page calls it each time it hides, and the
   main window calls it each time another window of the app opens: the light is on only while the
   page is what the user looks at.
-- While the setup preview window is open, the button does not operate: the two would share one
-  ``SetPreview``, and the close of one would end the other.
+- ``look`` is for other light, for example a lamp: only ``SetPreview(True)``. It stops the strobe
+  and puts the cameras in stream mode. It asks for no flash, and nothing can arm.
 
 ``light_view`` is a pure function: the words of the page for the last events.
 """
@@ -27,7 +29,6 @@ It is only possible while the setup preview is open (``SetPreview``), and that s
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -58,7 +59,20 @@ BEFORE_TEXT = (
 )
 ARMED_NOW_TEXT = "The strobe is armed now. "
 DOUBT_NOW_TEXT = "The app does not know if the strobe is armed. "
-WINDOW_TEXT = "The setup preview window is open and uses the cameras. Close it first."
+LOOK_BUTTON = "Stop the strobe, use a lamp"
+LOOK_END_BUTTON = "End the pictures"
+#: What the button does, before the click. The button itself tells that it stops the strobe.
+LOOK_TIP = (
+    "For other light at 850 nm, for example a lamp. This button stops the strobe, also a shot that "
+    "is in work, and puts the cameras in stream mode. There is no flash, and R does not arm until "
+    "you end the pictures or leave this page."
+)
+LOOK_WORD = "lamp"
+LOOK_TEXT = (
+    "The strobe does not flash. The cameras see only other light at 850 nm, for example a lamp. R "
+    "does not arm now."
+)
+LOOK_STOPS_TEXT = "The app stops the strobe. Wait."
 NO_SESSION_TEXT = "Start a session first."
 NO_LINK_TEXT = "The controller is not connected: no light is possible."
 FIRMWARE_TEXT = "A firmware update uses the controller. Wait until it is complete."
@@ -74,7 +88,7 @@ class LightInputs:
     session: str = "none"
     connected: bool = False
     firmware_busy: bool = False
-    window_open: bool = False  # the setup preview window
+    looking: bool = False  # ``SetupLight.looking``
     held: bool = False
     event: Any | None = None
     armed: bool = False
@@ -88,7 +102,7 @@ class LightView:
     text: str
     ask: str = ""  # the text of the button that asks, or "": no button
     ask_enabled: bool = True
-    end: bool = False  # the button "End the light"
+    end: str = ""  # the text of the button that ends it, or "": no button
     problem: bool = False
 
 
@@ -105,8 +119,6 @@ def _light_view(i: LightInputs) -> LightView:
         blocked = (
             NO_SESSION_TEXT
             if i.session != "running"
-            else WINDOW_TEXT
-            if i.window_open
             else FIRMWARE_TEXT
             if i.firmware_busy
             else ""
@@ -119,27 +131,37 @@ def _light_view(i: LightInputs) -> LightView:
         # Without a session the app does not know the strobe: the safety block tells what it knows.
         word = "off" if i.session == "running" else "no session"
         return LightView(word, grey, text, ASK_BUTTON, not blocked, problem=possibly)
+    if i.looking:
+        wait = i.armed or i.unconfirmed
+        text = LOOK_STOPS_TEXT if wait else LOOK_TEXT
+        return LightView(LOOK_WORD, grey, text, ASK_BUTTON, i.connected, end=LOOK_END_BUTTON)
     event = i.event
     if event is None:
         text = ASKED_TEXT if i.connected else NO_LINK_TEXT
-        return LightView("asked", grey, text, end=True, problem=not i.connected)
+        return LightView("asked", grey, text, end=END_BUTTON, problem=not i.connected)
     if event.refused == USER:
         # The reason of the core, for example "armed without the watch flashes: a trigger starts a
         # shot now".
         return LightView(
-            "refused", "#ff6a63", event.text, AGAIN_BUTTON, i.connected, end=True, problem=True
+            "refused",
+            "#ff6a63",
+            event.text,
+            AGAIN_BUTTON,
+            i.connected,
+            end=END_BUTTON,
+            problem=True,
         )
     if event.state == "on":
-        return LightView("on", "#4cd27a", f"{event.text} {ON_TEXT}", end=True)
+        return LightView("on", "#4cd27a", f"{event.text} {ON_TEXT}", end=END_BUTTON)
     if event.state == "waiting":
-        return LightView("push R", "#f0a03c", event.text, end=True)
+        return LightView("push R", "#f0a03c", event.text, end=END_BUTTON)
     return LightView(
         "ended",
         style.MISSED,
         f"{event.text} {ENDED_TEXT}",
         AGAIN_BUTTON,
         i.connected,
-        end=True,
+        end=END_BUTTON,
         problem=bool(event.possibly_on),
     )
 
@@ -149,14 +171,12 @@ class SetupLight(QObject):
 
     changed = Signal()
 
-    def __init__(
-        self, proxy: Any, window_open: Callable[[], bool], parent: QObject | None = None
-    ) -> None:
+    def __init__(self, proxy: Any, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self.proxy = proxy
-        self.window_open = window_open
         self.held = False
         self.event: Any | None = None
+        self._asked = False  # for the light, not only for the pictures
         self._due = False  # the request of the last click waits for the confirmed stop
         #: The start of the last light (its request) and its end, or None: it goes on.
         self._since_ns: int | None = None
@@ -178,6 +198,11 @@ class SetupLight(QObject):
         """The page has the light, and the core tells "on"."""
         return self.held and getattr(self.event, "state", "") == "on"
 
+    @property
+    def looking(self) -> bool:
+        """The page has the cameras for other light (``look``), and did not ask for the flashes."""
+        return self.held and not self._asked
+
     def was_there(self, since_ns: int, until_ns: int) -> bool:
         """The light was asked for or on at a time between the two: a trigger of that time started
         no shot because of the light."""
@@ -186,19 +211,26 @@ class SetupLight(QObject):
 
     def ask(self) -> None:
         """The button. The user activity first (design 9.1). ``SetPreview`` stops the strobe."""
-        if self.window_open():
-            return
+        if self._open():
+            self._asked = self._due = True
+            self._send_request()
+        self.changed.emit()
+
+    def look(self) -> None:
+        """The button for other light: the pictures of the cameras, and no flash."""
+        if not self.held:
+            self._open()
+            self.changed.emit()
+
+    def _open(self) -> bool:
         commands: list[object] = [cmd.UserActivity()]
         if not self.held:
             commands.append(cmd.SetPreview(True))
         self.event = None
-        for command in commands:
-            if self.proxy.command(command) is False:
-                self.changed.emit()
-                return
-        self.held = self._due = True
-        self._send_request()
-        self.changed.emit()
+        if any(self.proxy.command(command) is False for command in commands):
+            return False
+        self.held = True
+        return True
 
     def _send_request(self) -> None:
         arm = self.proxy.arm_state
@@ -207,7 +239,7 @@ class SetupLight(QObject):
             self.proxy.command(cmd.SetWatchLight(USER, True))
 
     def end(self) -> None:
-        """The button "End the light"."""
+        """The button "End the light" or "End the pictures"."""
         if self.held:
             self.proxy.command(cmd.UserActivity())
             self.release()
@@ -216,7 +248,7 @@ class SetupLight(QObject):
         """Give the light and the cameras back. Never raises: a page that hides must hide."""
         if not self.held:
             return
-        self.held = self._due = False
+        self.held = self._asked = self._due = False
         try:
             self.proxy.command(cmd.SetPreview(False))
         except Exception:
@@ -225,6 +257,6 @@ class SetupLight(QObject):
 
     def session_gone(self) -> None:
         """The session ended or starts: the core has no request any more."""
-        self.held = self._due = False
+        self.held = self._asked = self._due = False
         self.event = self._since_ns = self._until_ns = None
         self.changed.emit()

@@ -1,4 +1,6 @@
-"""Setup preview window (ui/preview_window.py, issue #36). Qt runs offscreen."""
+"""The live pictures of the page "Tee zones" (ui/live_view.py and ui/tee_step.py; issues #36, #367
+and #623): the frames, the decode workers, the rate, the focus value. Qt runs offscreen. The zones
+and the light are in test_ui_tee_step.py."""
 
 from __future__ import annotations
 
@@ -15,15 +17,15 @@ import cv2
 import numpy as np
 import pytest
 import shiboken6
-from PySide6.QtCore import QObject, QRectF, Qt, Signal
+from PySide6.QtCore import QObject, QRectF, Signal
 from PySide6.QtGui import QImage
-from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
 from flopshot.cameras.interface import Frame
-from flopshot.core import commands
-from flopshot.core.outputs import CameraStatus, SessionEnded
-from flopshot.ui import preview_window as pw
+from flopshot.core.outputs import CameraStatus
+from flopshot.ui import live_view as pw
+from flopshot.ui.setup_light import LightInputs, SetupLight, light_view
+from flopshot.ui.tee_step import TeeStepPage
 
 pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
@@ -40,8 +42,8 @@ class FakeEvents(QObject):
     arm_state = Signal(object)
     camera_status = Signal(object)
     message = Signal(object)
-    session_ended = Signal(object)
-    app_ended = Signal(object)
+    watch_light = Signal(object)
+    tee_event = Signal(object)
 
 
 class FakeProxy:
@@ -52,6 +54,13 @@ class FakeProxy:
         self.calls = 0
         self.result: Any = None  # False: as AppProxy without a session (nothing sent)
         self.statuses: dict[str, CameraStatus] = {}
+        self.state = "running"
+        self.arm_state = self.tee_event = None
+        self.late_ns = 0  # the age of the newest frame
+
+    def now_ns(self) -> int:
+        times = [f.t_ns for f in self.frames.values() if f is not None]
+        return max(times, default=0) + self.late_ns
 
     def command(self, command: Any) -> Any:
         self.commands.append(command)
@@ -79,14 +88,10 @@ def qapp() -> QApplication:
 def parent(qapp: QApplication) -> Iterator[QWidget]:
     widget = QWidget()
     yield widget
-    for window in widget.findChildren(pw.PreviewWindow):
-        window.close()
+    for page in widget.findChildren(TeeStepPage):
+        page.close()
     widget.deleteLater()
     qapp.processEvents()
-
-
-def previews(proxy: FakeProxy) -> list[bool]:
-    return [c.open for c in proxy.commands if isinstance(c, commands.SetPreview)]
 
 
 def grey_frame(camera: str, seq: int, image: np.ndarray, t_ns: int | None = None) -> Frame:
@@ -109,15 +114,24 @@ def scene(width: int = 1280, height: int = 800) -> np.ndarray:
     return image
 
 
-def open_window(parent: QWidget, proxy: FakeProxy) -> pw.PreviewWindow:
-    pw.open_preview(parent, proxy)
-    window = pw.find_preview(parent)
-    assert window is not None
-    window.timer.stop()  # the tests call update_frames() themselves
-    return window
+def set_live(page: TeeStepPage, live: bool, lit: bool = False) -> None:
+    view = light_view(LightInputs("running", True))
+    page.show_light(view, live=live, lit=lit, trigger=False, running=True)
 
 
-def tick(window: pw.PreviewWindow) -> None:
+def open_window(
+    parent: QWidget, proxy: FakeProxy, clock: Any = time.monotonic, live: bool = True
+) -> TeeStepPage:
+    page = TeeStepPage(proxy, SetupLight(proxy), parent, clock=clock)
+    set_live(page, live)
+    page.resize(1000, 600)
+    parent.resize(1000, 600)
+    parent.show()
+    page.timer.stop()  # the tests call update_frames() themselves
+    return page
+
+
+def tick(window: TeeStepPage) -> None:
     """One read of the frames, as the timer does. With the decode workers: wait until each
     worker has done its frame, then one more read at the same clock takes the results (the
     image of a new frame shows at the next read, review B3 of #384)."""
@@ -128,104 +142,29 @@ def tick(window: pw.PreviewWindow) -> None:
         window.update_frames()
 
 
-# ----- open and close -------------------------------------------------------------------------
+# ----- show and hide --------------------------------------------------------------------------
 
 
-def test_open_then_close_sends_set_preview_true_then_false(parent: QWidget) -> None:
+def test_to_show_and_to_hide_the_page_sends_nothing(parent: QWidget) -> None:
     proxy = FakeProxy()
-    window = open_window(parent, proxy)
-    assert previews(proxy) == [True]
-    assert window.isVisible() and not window.isModal()
-    window.close_button.click()
-    assert previews(proxy) == [True, False]
-    assert not window.isVisible()
+    page = open_window(parent, proxy)
+    page.update_frames()
+    page.close()
+    assert not page.isVisible() and proxy.commands == []
 
 
-def test_esc_closes_and_sends_set_preview_false(parent: QWidget, qapp: QApplication) -> None:
-    proxy = FakeProxy()
-    window = open_window(parent, proxy)
-    QTest.keyClick(window, Qt.Key.Key_Escape)
-    qapp.processEvents()
-    assert previews(proxy) == [True, False]
-    assert not shiboken6.isValid(window) or not window.isVisible()  # closed and deleted
+def test_the_timer_reads_frames_at_about_15_fps_only_while_the_page_shows(parent: QWidget) -> None:
+    page = open_window(parent, FakeProxy())
+    page.hide()
+    page.show()
+    assert page.timer.isActive()
+    assert 50 <= page.timer.interval() <= 80
+    page.close()
+    assert not page.timer.isActive() and page.workers == {}
 
 
-def test_window_close_button_and_repeated_close_send_one_false(parent: QWidget) -> None:
-    proxy = FakeProxy()
-    window = open_window(parent, proxy)
-    window.close()
-    window.close()
-    window.reject()
-    assert previews(proxy) == [True, False]
-
-
-def test_session_end_and_app_end_close_the_preview(parent: QWidget, qapp: QApplication) -> None:
-    proxy = FakeProxy()
-    window = open_window(parent, proxy)
-    proxy.events.session_ended.emit(SessionEnded(1, "folder", {}))
-    assert previews(proxy) == [True, False]
-    assert window.finished_preview
-
-    proxy2 = FakeProxy()
-    window2 = open_window(parent, proxy2)
-    qapp.aboutToQuit.emit()
-    assert previews(proxy2) == [True, False]
-    assert window2.finished_preview
-
-
-def test_open_twice_gives_one_window_and_one_set_preview(parent: QWidget) -> None:
-    proxy = FakeProxy()
-    pw.open_preview(parent, proxy)
-    pw.open_preview(parent, proxy)
-    windows = [w for w in parent.findChildren(pw.PreviewWindow) if not w.finished_preview]
-    assert len(windows) == 1
-    assert previews(proxy) == [True]
-    windows[0].close()
-    pw.open_preview(parent, proxy)  # a new window after the close
-    assert previews(proxy) == [True, False, True]
-
-
-def test_timer_reads_frames_at_about_15_fps(parent: QWidget) -> None:
-    proxy = FakeProxy()
-    pw.open_preview(parent, proxy)
-    window = pw.find_preview(parent)
-    assert window is not None
-    assert window.timer.isActive()
-    assert 50 <= window.timer.interval() <= 80
-    window.close()
-    assert not window.timer.isActive()
-
-
-def test_note_says_the_strobe_is_not_armed() -> None:
-    assert "strobe is not armed while this window is open" in pw.NOTE_TEXT
-    assert "Close this window before you push R to arm the strobe." in pw.NOTE_TEXT
-
-
-def test_no_preview_when_the_proxy_does_not_send_set_preview(
-    parent: QWidget, qapp: QApplication
-) -> None:
-    """Review P-1 (inverted): without a session the window stayed open, the core did not
-    know it, and the next session could arm with the preview open."""
-    proxy = FakeProxy()
-    proxy.result = False
-    assert pw.open_preview(parent, proxy) is None
-    qapp.processEvents()
-    assert pw.find_preview(parent) is None
-    assert previews(proxy) == [True]  # tried once; no SetPreview(False) for nothing
-    assert all(not w.isVisible() for w in parent.findChildren(pw.PreviewWindow))
-
-
-def test_app_end_closes_the_preview(parent: QWidget) -> None:
-    """Review P-1: the preview closes when the app of the session ends (also a failed end,
-    which gives no SessionEnded)."""
-    proxy = FakeProxy()
-    window = open_window(parent, proxy)
-    proxy.events.app_ended.emit(object())
-    assert window.finished_preview and previews(proxy) == [True, False]
-
-
-def test_preview_starts_from_the_last_camera_status(parent: QWidget) -> None:
-    """Review P-3 (inverted): a preview opened after a disconnect said "Status not known."."""
+def test_the_page_starts_from_the_last_camera_status(parent: QWidget) -> None:
+    """Review P-3: a page that shows after a disconnect does not tell "Status not known."."""
     proxy = FakeProxy()
     proxy.statuses = {"b": CameraStatus(1, "b", False, None, "Camera B is disconnected.")}
     window = open_window(parent, proxy)
@@ -416,8 +355,7 @@ def test_same_frame_is_not_decoded_again(parent: QWidget, monkeypatch: pytest.Mo
 def test_fps_and_stale_image(parent: QWidget) -> None:
     now = [100.0]
     proxy = FakeProxy()
-    window = pw.PreviewWindow(parent, proxy, clock=lambda: now[0])
-    window.timer.stop()
+    window = open_window(parent, proxy, lambda: now[0])
     image = scene(320, 200)
     for seq in range(31):  # 30 frames in 0.25 s: 120 fps
         proxy.frames = {"a": grey_frame("a", seq, image, t_ns=seq * 8_333_333)}
@@ -436,9 +374,7 @@ def test_views_paint_only_for_a_new_frame_or_a_new_text(parent: QWidget) -> None
     """Review P-8: both views painted at each tick (4-5 ms each) without a new frame."""
     now = [100.0]
     proxy = FakeProxy()
-    window = pw.PreviewWindow(parent, proxy, clock=lambda: now[0])
-    window.timer.stop()
-    window.show()
+    window = open_window(parent, proxy, lambda: now[0])
     painted: list[str] = []
     for camera, view in window.views.items():
         view.update = lambda c=camera: painted.append(c)  # type: ignore[method-assign]
@@ -533,7 +469,6 @@ def test_one_update_with_two_1280x800_frames_takes_less_than_15_ms(parent: QWidg
     proxy = FakeProxy()
     window = open_window(parent, proxy)
     window.resize(1280, 520)
-    window.show()
     images = [scene(), cv2.GaussianBlur(scene(), (0, 0), 1.0)]
     times = []
     for seq in range(12):
@@ -553,7 +488,6 @@ def test_one_update_with_two_noisy_1280x800_jpeg_frames(parent: QWidget) -> None
     proxy = FakeProxy()
     window = open_window(parent, proxy)
     window.resize(1280, 520)
-    window.show()
     rng = np.random.default_rng(5)
     frames = []
     for k in range(4):
@@ -591,7 +525,7 @@ def in_workers(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     assert left == []
 
 
-def settle(window: pw.PreviewWindow) -> None:
+def settle(window: TeeStepPage) -> None:
     """Wait until each worker has done its frame, then take the results (one tick)."""
     for worker in window.workers.values():
         assert worker.wait_idle(10.0)
@@ -609,10 +543,9 @@ def test_the_workers_decode_scale_and_give_the_focus_value(
     )
     proxy = FakeProxy()
     grey, jpeg_image = scene(), scene(640, 400)
-    proxy.frames = {"a": grey_frame("a", 1, grey), "b": jpeg_frame("b", 1, jpeg_image)}
     window = open_window(parent, proxy)
-    window.resize(1000, 400)
-    window.show()
+    QApplication.processEvents()
+    proxy.frames = {"a": grey_frame("a", 1, grey), "b": jpeg_frame("b", 1, jpeg_image)}
     assert set(window.workers) == {"a", "b"}
     window.update_frames()  # the frames go to the workers
     settle(window)
@@ -631,9 +564,9 @@ def test_the_workers_decode_scale_and_give_the_focus_value(
     grab = view.grab().toImage()
     c = grab.pixelColor(grab.width() // 2 + 6, grab.height() // 2 + 6)
     assert c.red() > 200 and c.blue() > 200
+    workers = list(window.workers.values())
     window.close()
-    assert previews(proxy) == [True, False]
-    assert all(w.thread is not None and not w.thread.is_alive() for w in window.workers.values())
+    assert all(w.thread is not None and not w.thread.is_alive() for w in workers)
 
 
 @pytest.mark.usefixtures("in_workers")
@@ -684,8 +617,7 @@ def test_with_workers_the_old_frame_rule_and_the_errors_do_not_change(
     now = [100.0]
     go_event = threading.Event()
     proxy = FakeProxy()
-    window = pw.PreviewWindow(parent, proxy, clock=lambda: now[0])
-    window.timer.stop()
+    window = open_window(parent, proxy, lambda: now[0])
     try:
         proxy.frames = {
             "a": grey_frame("a", 1, scene(320, 200)),
@@ -750,7 +682,6 @@ def test_the_ui_thread_of_one_update_with_two_noisy_jpeg_frames_in_workers(
     proxy = FakeProxy()
     window = open_window(parent, proxy)
     window.resize(1280, 520)
-    window.show()
     try:
         rng = np.random.default_rng(5)
         frames = []
@@ -781,21 +712,23 @@ def test_the_ui_thread_of_one_update_with_two_noisy_jpeg_frames_in_workers(
 
 
 @pytest.mark.usefixtures("in_workers")
-def test_esc_with_running_workers_closes_and_ends_the_workers(
-    parent: QWidget, qapp: QApplication
+def test_a_page_that_hides_ends_its_workers_and_a_new_visit_starts_new_ones(
+    parent: QWidget,
 ) -> None:
-    """Review A10 and B3 of #384: Esc closes a preview whose workers run, sends
-    ``SetPreview(open=False)`` one time and ends the decode threads."""
+    """Review A10 and B3 of #384, for the page."""
     proxy = FakeProxy()
     proxy.frames = {"a": grey_frame("a", 1, scene(320, 200)), "b": grey_frame("b", 1, scene())}
     window = open_window(parent, proxy)
     tick(window)
     workers = list(window.workers.values())
     assert all(w.thread is not None and w.thread.is_alive() for w in workers)
-    QTest.keyClick(window, Qt.Key.Key_Escape)
-    qapp.processEvents()
-    assert previews(proxy) == [True, False]
+    window.hide()
     assert all(w.thread is not None and not w.thread.is_alive() for w in workers)
+    window.show()
+    window.timer.stop()
+    tick(window)
+    assert window.feeds["a"].image is not None and proxy.commands == []
+    window.close()
 
 
 @pytest.mark.usefixtures("in_workers")
@@ -825,7 +758,6 @@ def test_the_close_waits_for_all_workers_against_one_shared_limit(
         start = time.perf_counter()
         window.close()
         elapsed = time.perf_counter() - start
-        assert previews(proxy) == [True, False]
         assert all(w.thread is not None and w.thread.is_alive() for w in workers)
         assert elapsed < 2 * pw.WORKER_JOIN_S, f"close took {elapsed:.2f} s"
     finally:

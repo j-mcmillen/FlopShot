@@ -1,7 +1,7 @@
 """Tee watcher settings on the UI side (issues #53 and #54). No Qt widgets.
 
-The UI sends the tee watcher settings with ``SetTeeWatch(enabled, config)``: the setup preview
-(the tee zones) and the page Settings (on/off, watch flashes, still time). Each window starts
+The UI sends the tee watcher settings with ``SetTeeWatch(enabled, config)``: the page of the step
+"Tee zones" and the page Settings (on/off, watch flashes, still time). Each window starts
 from the same base (``base_tee_watch``):
 
 1. the ``SetTeeWatch`` that the app sent in this session, or the kept settings that the core
@@ -21,8 +21,8 @@ zone only after its camera connected with the same rotation and image size, and 
 settings with ``TeeEvent.kept``: nobody examined the zones in this session (``KeptTeeWatch``).
 This does not arm. A simulated session does not get them, and it keeps its own settings
 (``SimStore`` of ui/app.py). The pages Settings and Setup do not turn the tee watcher on
-with zones that the core does not have (review finding m3): the user must check them in the setup
-preview and push Save tee zones. The two use ``apply_options``.
+with zones that the core does not have (review finding m3): the user must check them on the page
+Tee zones and push a button of it. The two use ``apply_options``.
 
 The record texts: the ``tee`` object of a record (shot-record-format.md, new optional object)
 and the automatic false-trigger report (history source "auto").
@@ -54,6 +54,8 @@ STILL_DEFAULT_S = 1.0
 AUTO_SOURCE = "auto"
 
 NEXT_ARM_TEXT = "The tee watcher settings apply at the next arm."
+#: A new zone in an arm that uses the tee watcher: the detector is in the app.
+ZONES_NOW_TEXT = "The strobe stays armed, and the app looks for the ball in the new zones at once."
 #: The still time is a value of the detector in the app, not of the firmware.
 STILL_NOW_TEXT = "The still time operates at once, also while the strobe is armed."
 STILL_LATER_TEXT = "The still time operates when the tee watcher is on."
@@ -62,13 +64,13 @@ STILL_LATER_TEXT = "The still time operates when the tee watcher is on."
 STOPS_TEXT = "This stops the strobe. Push R to arm again."
 CANNOT_STOP_TEXT = "The controller is not connected: the app cannot stop the strobe now."
 #: The answers of ``apply_options`` that send nothing.
-NO_ZONE_TEXT = "Set a tee zone in the setup preview first. Nothing is sent."
+NO_ZONE_TEXT = "Set a tee zone on the page Tee zones first. Nothing is sent."
 REMEMBERED_ON_TEXT = (
-    "The tee zones are from an earlier session. Check them in the setup preview and push "
-    "Save tee zones. Then turn the tee watcher on. Nothing is sent."
+    "The tee zones are from an earlier session. Check them on the page Tee zones and push "
+    '"The zones are correct". Then turn the tee watcher on. Nothing is sent.'
 )
 REMEMBERED_KEPT_TEXT = (
-    "Kept for the next Save of the tee zones in the setup preview. The tee watcher stays off."
+    "Kept for the next Save of the tee zones on the page Tee zones. The tee watcher stays off."
 )
 NOT_SENT_TEXT = "No session: not sent."
 
@@ -254,8 +256,8 @@ def with_zones(
     image_sizes: Mapping[CameraId, tuple[int, int]] | None = None,
     rotations: Mapping[CameraId, int] | None = None,
 ) -> SetTeeWatch:
-    """The ``SetTeeWatch`` that the setup preview sends: the base with these zones, the ball
-    radius that the preview measured, the image size and the rotation of each camera with a
+    """The ``SetTeeWatch`` that the page Tee zones sends: the base with these zones, the ball
+    radius that the page measured, the image size and the rotation of each camera with a
     zone (review findings M2 and m3; a camera without a measured ball has no reference
     radius: the global radius range applies).
 
@@ -288,8 +290,39 @@ def with_zones(
     return SetTeeWatch(enabled, checked_config(config)[0], examined)
 
 
+def save_effect(proxy: object, command: SetTeeWatch, *, armed: bool) -> str:
+    """What a Save of the tee zones does, for the page Tee zones before the click. ``command``: of
+    ``with_zones``. ``armed``: the strobe is or can be armed. It never arms. The core stops the
+    strobe only when the arm of now uses the tee watcher and there is no zone any more."""
+    base, source = base_tee_watch(proxy)
+    arm, event = getattr(proxy, "arm_state", None), getattr(proxy, "tee_event", None)
+    before = base.enabled and source in ("session", "kept")
+    if command.enabled and before:
+        text = "The tee watcher stays on."
+    elif command.enabled:
+        text = "This switches the tee watcher on."
+        if command.config.lit:
+            text += " From the next arm, the strobe makes watch flashes for it."
+    elif command.config.zones:
+        text = "The tee watcher stays off (page Settings, Tee watcher)."
+    elif before:
+        text = "Without a tee zone, this switches the tee watcher off."
+    else:
+        text = "Without a tee zone, the tee watcher stays off."
+    if arm_uses_tee_watcher(arm, event):
+        if command.enabled:
+            return f"{text} {ZONES_NOW_TEXT} {NEXT_ARM_TEXT}"
+        link = getattr(proxy, "link_status", None)
+        connected = link is None or (link.connected and link.ready)
+        return f"{text} {STOPS_TEXT if connected else CANNOT_STOP_TEXT}"
+    if armed:
+        text += " The strobe stays armed."
+        return text if "next arm" in text else f"{text} {NEXT_ARM_TEXT}"
+    return f"{text} It does not arm the strobe."
+
+
 def zones_checked(proxy: object) -> bool:
-    """True when the core has the zones of the base in this session: the setup preview saved
+    """True when the core has the zones of the base in this session: the page Tee zones saved
     them, or the core reports them (also kept zones: the core examines them). Remembered zones
     are not checked (review finding m3)."""
     return base_tee_watch(proxy)[1] in ("session", "kept")
@@ -342,7 +375,7 @@ def apply_options(
     gives ``SetTeeWatch`` of ``with_options`` to ``send``.
 
     It refuses "on" without a zone, and "on" with the zones of an earlier session that the core
-    does not have (review finding m3): the user must check them in the setup preview. With such
+    does not have (review finding m3): the user must check them on the page Tee zones. With such
     zones, "off" sends nothing: the values are kept for the next Save of the zones and for the
     next session. ``armed``: the strobe is or can be armed, thus the settings wait. "Off" while
     the present arm uses the tee watcher does not wait: the core stops the strobe."""

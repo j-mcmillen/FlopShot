@@ -1,4 +1,4 @@
-"""The tee zone tool of the setup preview (design 10.2; issues #53 and #54).
+"""The tee zone tool of the page "Tee zones" (design 10.1; issues #53 and #54).
 
 - ``ZoneRow``: the numeric edit of the zone of one camera (centre x, centre y, radius, in
   image pixels) and its Clear button.
@@ -23,9 +23,17 @@ from typing import Any
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import QDoubleSpinBox, QHBoxLayout, QLabel, QPushButton, QWidget
+from PySide6.QtWidgets import (
+    QDoubleSpinBox,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QSizePolicy,
+    QWidget,
+)
 
 from flopshot.teewatch.types import CameraId, TeeView, TeeWatchConfig, TeeZone
+from flopshot.ui.setting_editors import prepare_editor
 
 log = logging.getLogger(__name__)
 
@@ -158,7 +166,7 @@ class PreviewDetector:
         return None
 
     def _fail(self, exc: Exception) -> None:
-        log.exception("tee watcher in the setup preview")
+        log.exception("tee watcher on the page Tee zones")
         self.error = f"The ball finder stopped: {type(exc).__name__}: {exc}"
         self.views.clear()
 
@@ -239,7 +247,7 @@ def view_text(view: TeeView) -> str:
 
 
 class ZoneRow(QWidget):
-    """``Tee zone A: x [..] y [..] r [..] [Clear]``. ``changed`` gives the camera and the zone
+    """``Zone A (px) x [..] y [..] radius [..] [Clear]``. ``changed`` gives the camera and the zone
     (None after Clear) for each edit of the user."""
 
     changed = Signal(str, object)
@@ -251,26 +259,28 @@ class ZoneRow(QWidget):
         self._has_zone = False
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(QLabel(f"Tee zone {camera.upper()}:", self))
+        self.name_label = QLabel(self)
+        layout.addWidget(self.name_label)
         self.spins: dict[str, QDoubleSpinBox] = {}
         for key, text in (("cx", "x"), ("cy", "y"), ("r", "radius")):
             spin = QDoubleSpinBox(self)
             spin.setObjectName(f"tee_zone_{camera}_{key}")
             spin.setDecimals(1)
             spin.setRange(MIN_ZONE_R_PX if key == "r" else 0.0, MAX_COORDINATE_PX)
-            spin.setSuffix(" px")
             spin.setKeyboardTracking(False)  # one change at the end of the typing
             spin.valueChanged.connect(self._edited)
             layout.addWidget(QLabel(text, self))
             layout.addWidget(spin)
             self.spins[key] = spin
+            spin.setMinimumWidth(56)
+            spin.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+            prepare_editor(spin)  # no change by the wheel: the page scrolls
         self.clear_button = QPushButton("Clear", self)
+        self.clear_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # Space and Enter clear nothing
         self.clear_button.setObjectName(f"tee_zone_{camera}_clear")
-        self.clear_button.setAutoDefault(False)
         self.clear_button.clicked.connect(self._clear)
         layout.addWidget(self.clear_button)
-        self.state = QLabel("", self)
-        layout.addWidget(self.state, 1)
+        layout.addStretch(1)
         self.set_zone(None)
 
     def set_limits(self, width: int, height: int) -> None:
@@ -292,7 +302,7 @@ class ZoneRow(QWidget):
                 self.spins["cx"].setValue(zone.cx)
                 self.spins["cy"].setValue(zone.cy)
                 self.spins["r"].setValue(zone.r)
-            self.state.setText("" if zone is not None else "no zone: click the image")
+            self._show_name()
         finally:
             self._setting = False
 
@@ -305,8 +315,13 @@ class ZoneRow(QWidget):
         if self._setting:
             return
         self._has_zone = True
-        self.state.setText("")
+        self._show_name()
         self.changed.emit(self.camera, self.zone())
+
+    def _show_name(self) -> None:
+        name = self.camera.upper()
+        self.name_label.setText(f"Zone {name} (px)" if self._has_zone else f"No zone {name}")
+        self.clear_button.setEnabled(self._has_zone)
 
     def _clear(self) -> None:
         self.set_zone(None)

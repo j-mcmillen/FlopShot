@@ -24,7 +24,7 @@ from ui_rig import process_events, qapp
 from flopshot.core.app import CaptureApp
 from flopshot.link.transport import TcpTransport
 from flopshot.runner.simulate import SimSetup
-from flopshot.ui import bench_arm, preview_window
+from flopshot.ui import bench_arm
 from flopshot.ui.bridge import AppProxy
 from flopshot.ui.keys import Action
 from flopshot.ui.main_window import MainWindow
@@ -238,8 +238,7 @@ class EndToEnd:
             self.window.end_session()
         self.proxy.wait_worker(60.0)
         self.proxy.drain()
-        for window in list(self.window.findChildren(preview_window.PreviewWindow)):
-            window.close()
+        self.window.tee_page.discard()
         app = QApplication.instance()
         if app is not None:
             app.removeEventFilter(self.window)
@@ -329,35 +328,33 @@ def test_fault_window_stop_once_acknowledge_and_arm_again(e2e: EndToEnd) -> None
     assert e2e.arm_lines()[-1] == "ready 300"
 
 
-def test_preview_stops_refuses_r_and_restores_the_mode(e2e: EndToEnd) -> None:
+def test_the_pictures_with_a_lamp_stop_refuse_r_and_restore_the_mode(e2e: EndToEnd) -> None:
+    """The old setup preview window without the light (design 10.1): the button, not the page."""
     e2e.start_from_the_dialog()
     e2e.arm_with_r()
     before = len(e2e.sent())
-    e2e.window.preview_action.trigger()
-    preview = preview_window.find_preview(e2e.window)
-    assert preview is not None
-    e2e.wait(lambda: "stop" in e2e.sent()[before:], what="stop for the preview")
+    e2e.window.tee_zones_action.trigger()
+    page = e2e.window.tee_page
+    e2e.settle(0.5)
+    assert len(e2e.sent()) == before and e2e.ctl.armed  # to show the page sends nothing
+    assert page.look_button.isVisible() and "Stop the strobe" in page.look_button.text()
+    page.look_button.click()
+    e2e.wait(lambda: "stop" in e2e.sent()[before:], what="stop for the pictures")
     e2e.wait(lambda: not e2e.ctl.armed, what="disarmed")
-    e2e.wait(
-        lambda: all(
-            s is not None and s.mode == "stream" for s in e2e.window.top_bar.cameras.values()
-        ),
-        what="stream mode",
-    )
-    e2e.wait(lambda: preview.feeds["a"].image is not None, what="a preview image")
+
+    def modes(mode: str) -> bool:
+        return all(s is not None and s.mode == mode for s in e2e.window.top_bar.cameras.values())
+
+    e2e.wait(lambda: modes("stream"), what="stream mode")
+    e2e.wait(lambda: page.feeds["a"].image is not None, what="a picture")
     arms = len(e2e.arm_lines())
-    e2e.window.activateWindow()
     e2e.key(K.Key_R)
     e2e.settle(0.5)
-    assert len(e2e.arm_lines()) == arms and not e2e.ctl.armed
-    assert "preview" in e2e.arm.reason and not e2e.arm.can_arm
-    preview.close_button.click()
-    e2e.wait(
-        lambda: all(
-            s is not None and s.mode == "trigger" for s in e2e.window.top_bar.cameras.values()
-        ),
-        what="trigger mode again",
-    )
+    assert len(e2e.arm_lines()) == arms and not e2e.ctl.armed and not e2e.arm.can_arm
+    assert "End the pictures, or leave Tee zones." in e2e.window.top_bar.banner.state.text
+    assert "The page Tee zones is open." in e2e.window.messages.line.text()
+    page.end_button.click()
+    e2e.wait(lambda: modes("trigger"), what="trigger mode again")
     e2e.wait(lambda: e2e.arm.can_arm, what="can arm again")
     e2e.arm_with_r()
 

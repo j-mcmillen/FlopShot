@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
 
 from flopshot.cameras.rotation import ROTATIONS
 from flopshot.ui import style
+from flopshot.ui.light_card import LightCard
 from flopshot.ui.setting_editors import SettingRow, prepare_editor, set_css, text_label
 from flopshot.ui.settings_catalog import camera_text
 from flopshot.ui.settings_page import ChangesBar, SettingsPage
@@ -43,16 +44,15 @@ from flopshot.ui.settings_sections import (
     STEP_VALUES,
     CameraBox,
 )
-from flopshot.ui.setup_light import END_BUTTON, EYES_TEXT, LightView, SetupLight
+from flopshot.ui.setup_light import LightView, SetupLight
 from flopshot.ui.setup_pictures import CameraPictures
 from flopshot.ui.setup_steps import StepKey
-from flopshot.ui.step_page import Card, StepPage, push_button
+from flopshot.ui.step_page import StepPage, push_button
 
 INTRO_TEXT = (
     "Each camera must show the tee the right way up, not too dark and not too bright. The rotation "
     "and the exposure are the same values as in Settings, Cameras."
 )
-LIGHT_TITLE = "Light for the pictures"
 SETTINGS_TEXT = "More camera settings..."
 ROTATION_HELP = "180 degrees for a camera that is mounted upside down."
 #: The page sends nothing when it shows, thus also no read of the controller settings.
@@ -149,19 +149,13 @@ class CameraStepPage(StepPage):
         super().__init__(StepKey.PICTURES, INTRO_TEXT, parent)
         self.settings = settings
         self.light = light
-        self.light_card = Card(LIGHT_TITLE)
-        self.light_label = text_label(name="light_text")
-        self.eyes_label = text_label(EYES_TEXT, style.WARNING)
-        self.ask_button = push_button("")
-        self.ask_button.clicked.connect(light.ask)
-        self.end_button = push_button(END_BUTTON, "Stop the strobe, and give the cameras back")
-        self.end_button.clicked.connect(light.end)
+        self.light_card = LightCard(light)
+        self.light_label = self.light_card.light_label
+        self.ask_button, self.end_button = self.light_card.ask_button, self.light_card.end_button
         self.settings_button = push_button(
             SETTINGS_TEXT, "Open the page Settings, section Cameras", min_text="More"
         )
         self.settings_button.clicked.connect(lambda: self.ask_main_window("cameras"))
-        for widget in (self.light_label, self.eyes_label, self.ask_button, self.end_button):
-            self.light_card.rows.addWidget(widget)
         self.light_card.rows.addStretch(1)
         self.light_card.rows.addWidget(self.settings_button)
         boxes = settings.cameras.boxes
@@ -203,14 +197,7 @@ class CameraStepPage(StepPage):
         self.rotation_warning.setVisible(bool(warning))
 
     def show_light(self, view: LightView) -> None:
-        self.light_card.show_word(view.word, view.colour)
-        self.light_label.setText(view.text)
-        set_css(self.light_label, "color: #ffb0ab; font-weight: bold;" if view.problem else "")
-        self.ask_button.setText(view.ask)
-        self.ask_button.setVisible(bool(view.ask))
-        self.ask_button.setEnabled(view.ask_enabled)
-        self.ask_button.setToolTip(view.ask)
-        self.end_button.setVisible(view.end)
+        self.light_card.show_light(view)
 
     # ------------------------------------------------------------------ the end of the page
 

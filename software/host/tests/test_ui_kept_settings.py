@@ -19,9 +19,10 @@ from flopshot.core.app import SessionParams
 from flopshot.link import transport
 from flopshot.teewatch.types import TeeWatchConfig, TeeZone
 from flopshot.ui import app as ui_app
-from flopshot.ui import fake, preview_window
+from flopshot.ui import fake
 from flopshot.ui import tee_settings as tee
 from flopshot.ui.preferences import ARM_TIME_KEY, load_arm_time, save_arm_time
+from flopshot.ui.setup_steps import KEPT_TEXT, StepKey
 
 pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
@@ -251,25 +252,22 @@ def test_off_with_remembered_zones_goes_into_the_store(rig: UiRig) -> None:
     assert tee.load_remembered(rig.store) == cmd.SetTeeWatch(False, replace(CONFIG, still_s=2.0))
 
 
-def test_the_preview_shows_a_zone_that_is_not_in_use(rig: UiRig) -> None:
+def test_the_page_shows_a_zone_that_is_not_in_use(rig: UiRig) -> None:
     """F5: the circle of camera A stays, and a text tells that the core does not use it."""
     app = rig.start()
+    page = rig.window.tee_page
+    rig.window.show_step(StepKey.TEE_ZONES)
     rig.emit(kept_event(BOTH, used=ONLY_B))
-    window = preview_window.PreviewWindow(rig.window, rig.proxy)
-    try:
-        assert window.zones() == BOTH.zones
-        text = window.tee_label.text()
-        assert preview_window.REMEMBERED_TEXT in text and NOT_IN_USE in text
-        rig.emit(kept_event(BOTH))  # camera A connected
-        assert window.tee_label.text() == preview_window.REMEMBERED_TEXT
-        rig.emit(kept_event(BOTH, used=ONLY_B))
-        window.save_zones()  # without a picture: the core does not use the zone of A yet
-        sent = tee_commands(app)[-1]
-        assert sent == cmd.SetTeeWatch(True, BOTH) and not sent.zones_examined
-        rig.emit(replace(kept_event(BOTH, used=ONLY_B), kept=False, t_ns=1))
-        assert window.zones() == BOTH.zones
-    finally:
-        window.close()
+    assert page.zones() == BOTH.zones
+    assert page.bar.head_label.text() == KEPT_TEXT and NOT_IN_USE in page.tee_label.text()
+    rig.emit(kept_event(BOTH))  # camera A connected
+    assert page.bar.head_label.text() == KEPT_TEXT and NOT_IN_USE not in page.tee_label.text()
+    rig.emit(kept_event(BOTH, used=ONLY_B))
+    page.save_zones()  # without a picture: the core does not use the zone of A yet
+    sent = tee_commands(app)[-1]
+    assert sent == cmd.SetTeeWatch(True, BOTH) and not sent.zones_examined
+    rig.emit(replace(kept_event(BOTH, used=ONLY_B), kept=False, t_ns=1))
+    assert page.zones() == BOTH.zones and NOT_IN_USE in page.tee_label.text()
 
 
 def test_a_late_kept_event_does_not_undo_a_new_setting(rig: UiRig) -> None:
@@ -284,18 +282,19 @@ def test_a_late_kept_event_does_not_undo_a_new_setting(rig: UiRig) -> None:
 
 
 @pytest.mark.parametrize("enabled", [True, False])
-def test_the_preview_shows_kept_zones_as_not_saved_until_the_user_saves(
+def test_the_page_shows_kept_zones_as_not_checked_until_the_user_saves(
     rig: UiRig, enabled: bool
 ) -> None:
     app = rig.start()
+    page = rig.window.tee_page
+    rig.window.show_step(StepKey.TEE_ZONES)
     rig.emit(kept_event(enabled=enabled))
-    window = preview_window.PreviewWindow(rig.window, rig.proxy)
-    try:
-        assert window.views["a"].zone == CONFIG.zones["a"]
-        assert not window.views["a"].zone_saved and not window.zones_saved
-        assert window.tee_label.text() == preview_window.REMEMBERED_TEXT
-        window.save_zones()
-        assert window.zones_saved and tee_commands(app)[-1].enabled  # as with remembered zones
-        assert tee.base_tee_watch(rig.proxy)[1] == "session"
-    finally:
-        window.close()
+    assert page.views["a"].zone == CONFIG.zones["a"]
+    assert not page.views["a"].zone_saved and not page.zones_saved
+    assert page.bar.head_label.text() == KEPT_TEXT
+    page.save_zones()
+    sent = tee_commands(app)[-1]
+    assert sent.enabled and not page.zones_saved  # as with remembered zones
+    assert tee.base_tee_watch(rig.proxy)[1] == "session"
+    rig.emit(replace(kept_event(sent.config), kept=False))
+    assert page.zones_saved and page.views["a"].zone_saved
