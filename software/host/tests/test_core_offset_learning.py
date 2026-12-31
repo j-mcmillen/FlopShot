@@ -15,6 +15,8 @@ from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core.analysis import LiveSummary, LiveWrite, summary_of, task_name
 from flopshot.core.offset_learning import (
+    FAR_SHOTS,
+    FAR_TEXT,
     NOT_CURVE_TEXT,
     OFF_TEXT,
     OLD_FIRMWARE_TEXT,
@@ -43,6 +45,7 @@ def shot(rig: Rig, number: int, mm: float = 90.0, **fields: Any) -> None:
         "flags": {"aborted": False},
         "club_speed_mps": 10.0,
         "club_pass_us": at,
+        "impact_pred_us": at + 5000,
         "settings": {SETTING: 50},
         "mic_us": at + round(mm * 100),
         **fields,
@@ -198,6 +201,85 @@ def test_a_rejected_shot_tells_its_reason(tmp_path: Path) -> None:
     first, second = rig.messages("info")[-2:]
     assert "record 1 is not used" in first and "no microphone time" in first
     assert "record 2 is not used" in second and "no pass time" in second
+
+
+def test_after_some_far_shots_the_page_tells_to_set_the_distance(tmp_path: Path) -> None:
+    """The true distance is 125 mm and the value is 50 mm: the sound is 7.5 ms after each
+    prediction."""
+    rig = make_rig(tmp_path)
+    shots(rig, FAR_SHOTS - 1, 125)
+    assert "3 more good shots" in status(rig).text
+    shot(rig, 20, mic_us=None)  # another reason: no effect on the count
+    shot(rig, 21, 125)
+    assert status(rig).text == FAR_TEXT.format(FAR_SHOTS) and "by hand" in status(rig).text
+    shot(rig, 22, 125)
+    assert "in the last 6 shots" in status(rig).text and status(rig).shots == 0
+    rig.run_jobs()
+    assert sent(rig) == []  # no automatic change
+    shot(rig, 23)  # a good shot
+    assert "2 more good shots" in status(rig).text
+    shots(rig, FAR_SHOTS, 125, first=30)
+    assert status(rig).text == FAR_TEXT.format(FAR_SHOTS)
+    rig.core.handle(cmd.ChangeSetting(SETTING, 120))  # the user measured it
+    rig.run_jobs()
+    assert "3 more good shots" in status(rig).text
+
+
+@pytest.mark.parametrize("arm", [False, True])
+def test_a_set_in_the_queue_is_cancelled_with_the_switch(tmp_path: Path, arm: bool) -> None:
+    rig = make_rig(tmp_path)
+    if arm:
+        rig.core.offset._retry_ns = rig.clock.now_ns() + 1
+    shots(rig, 3)
+    if arm:
+        rig.core.offset._retry_ns = 0
+        rig.core.handle(cmd.Ready())
+    rig.core.handle(cmd.SetOffsetLearning(False))
+    rig.run_jobs()
+    assert sent(rig) == [] and not rig.messages("warning")
+    assert arm is any(c.startswith("ready") for c in rig.link.commands)
+
+
+def test_a_set_in_the_queue_is_cancelled_when_the_value_is_not_the_wanted_one(
+    tmp_path: Path,
+) -> None:
+    rig = make_rig(tmp_path)
+    shots(rig, 3)  # 65 mm is in the queue
+    rig.core.offset.user_value(100)
+    rig.run_jobs()
+    assert "set impact_offset_mm 65" not in sent(rig)
+
+
+def test_the_value_that_the_controller_has_is_also_a_value_of_the_user(tmp_path: Path) -> None:
+    rig = make_rig(tmp_path)
+    shots(rig, 3)
+    rig.run_jobs()
+    rig.core.handle(cmd.ApplySettings({SETTING: 65}))
+    rig.run_jobs()
+    assert (status(rig).start_mm, status(rig).shots, status(rig).present_mm) == (65, 0, 65)
+
+
+def test_no_text_of_a_new_learning_while_it_is_off(tmp_path: Path) -> None:
+    rig = make_rig(tmp_path)
+    shots(rig, 2)
+    rig.core.offset.new_session_calibration()
+    assert any("learns the distance" in m for m in rig.messages("info"))
+    rig = make_rig(tmp_path / "off")
+    shots(rig, 2)
+    rig.core.handle(cmd.SetOffsetLearning(False))
+    rig.core.offset.new_session_calibration()
+    assert not any("learns the distance" in m for m in rig.messages("info"))
+    assert status(rig).shots == 0
+
+
+def test_the_start_value_after_a_firmware_update_in_the_session(tmp_path: Path) -> None:
+    rig = make_rig(tmp_path, proto=9)
+    assert status(rig).start_mm is None
+    rig.core.controller_settings = {**cfg.default_settings(10), "club_auto": 2}
+    rig.core.offset.poll()
+    assert status(rig).start_mm == 50
+    shots(rig, 3)
+    assert status(rig).learned_mm == 65  # not the median alone
 
 
 def test_with_the_analysis_a_shot_waits_for_its_launch_time_and_counts_once(tmp_path: Path) -> None:

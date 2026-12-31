@@ -9,10 +9,19 @@ the radar speed: it is not a true length. Each good shot gives one distance:
 
     distance = (reference time - ``club_pass_us``) x ``club_speed_mps``
 
+The controller estimates the pass time again and again, and the later estimates are later. The start
+of the ball flashes freezes the estimate: ``club_pass_us``, ``club_speed_mps`` and
+``impact_pred_us`` of the record are all of the estimate that the ball flashes used (controller
+link, section 15.3). Thus the learned distance is right for the estimate that uses it.
+
 The reference is the launch time of the image analysis. Without it, it is the microphone edge, but
 only if the edge is not more than ``MIC_LIMIT_US`` from the prediction: an edge far from it is
-probably a different sound. The prediction here is the pass time plus the distance that the shot
-used / speed, all from the last estimate of the controller, as the distance itself.
+probably a different sound. An edge that the controller refused as too early (``mic_early_us``) is
+not a reference.
+
+A known limit: the two references are not the same time. The launch is approximately 0.2 ms after
+the impact. The edge also has the travel time of the sound to the microphone, approximately 1.5 ms
+for 0.5 m. The app does not correct this.
 
 **The value.** A few shots are less accurate than a good start value. Thus the start value counts as
 ``START_WEIGHT_SHOTS`` shots, and the value goes step by step to the median of the last
@@ -64,6 +73,8 @@ class ShotTimes:
     speed_mps: float
     mic_us: int | None = None
     predicted_us: int | None = None
+    #: The controller refused the edge of the record as too early: ``mic_us`` here is None.
+    mic_refused: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,9 +87,11 @@ class Distance:
 
 @dataclass(frozen=True, slots=True)
 class Rejected:
-    """The shot gives no distance. ``reason``: for the log, a sentence without its point."""
+    """The shot gives no distance. ``reason``: for the log, a sentence without its point. ``far``:
+    the only reference is the microphone edge, and it is too far from the prediction."""
 
     reason: str
+    far: bool = False
 
 
 def _number(value: object) -> float | None:
@@ -99,17 +112,16 @@ def shot_times(record: Mapping[str, Any] | None) -> ShotTimes | Rejected:
         return Rejected("the controller gave no pass time or no club speed")
     if not MIN_MPS <= speed <= MAX_MPS:
         return Rejected(f"the club speed {speed:.1f} m/s is not plausible")
-    mic = _number(record.get("mic_us"))
-    # ``club_pass_us`` and ``club_speed_mps`` are of the last estimate. ``impact_pred_us`` can be of
-    # an earlier one (controller link, section 15.3): the prediction here is the same calculation
-    # as in the controller, with the last estimate and the distance that this shot used.
-    used = _number((record.get("settings") or {}).get("impact_offset_mm"))
-    predicted = None if used is None else passed + used * 1000 / speed
+    mic, predicted = _number(record.get("mic_us")), _number(record.get("impact_pred_us"))
+    # Only early edges came, or a later edge after the predicted start: the record does not tell
+    # which one ``mic_us`` is.
+    refused = bool(_number(record.get("mic_early_ignored"))) and record.get("ball_start") != "mic"
     return ShotTimes(
         int(passed),
         float(speed),
-        None if mic is None else int(mic),
+        None if mic is None or refused else int(mic),
         None if predicted is None else int(predicted),
+        refused,
     )
 
 
@@ -119,6 +131,11 @@ def shot_distance(times: ShotTimes, launch_us: float | None) -> Distance | Rejec
     at = _number(launch_us)
     if at is None:
         reference = "mic"
+        if times.mic_refused:
+            return Rejected(
+                "there is no launch time from the images, and the controller refused a microphone "
+                "edge that came too early"
+            )
         if times.mic_us is None:
             return Rejected("there is no launch time from the images and no microphone time")
         if times.predicted_us is None:
@@ -127,7 +144,8 @@ def shot_distance(times: ShotTimes, launch_us: float | None) -> Distance | Rejec
         if abs(off) > MIC_LIMIT_US:
             return Rejected(
                 f"the microphone time is {off / 1000:+.1f} ms from the prediction (limit "
-                f"{MIC_LIMIT_US / 1000:g} ms)"
+                f"{MIC_LIMIT_US / 1000:g} ms)",
+                far=True,
             )
         at = times.mic_us
     mm = (at - times.pass_us) * times.speed_mps / 1000
@@ -144,22 +162,24 @@ class OffsetLearning:
         self.start_mm = start_mm
         self._distances: dict[int, Distance] = {}
         self._dropped = 0  # the shots that are older than the last ``MAX_SHOTS``
+        self._dropped_to = -1  # the largest record number of them
 
     def restart(self, start_mm: int | None) -> None:
         """Another setup, or a value of the user: the distances of before do not count."""
         self.start_mm = start_mm
         self._distances.clear()
-        self._dropped = 0
+        self._dropped, self._dropped_to = 0, -1
 
     def set(self, number: int, distance: Distance) -> None:
         """The distance of record ``number``. A second one replaces the first one. A result of a
         record that is older than the last ``MAX_SHOTS`` changes nothing."""
         full = len(self._distances) >= MAX_SHOTS
-        if full and number < min(self._distances):
+        if number <= self._dropped_to or (full and number < min(self._distances)):
             return
         self._distances[number] = distance
         while len(self._distances) > MAX_SHOTS:
-            del self._distances[min(self._distances)]
+            self._dropped_to = min(self._distances)
+            del self._distances[self._dropped_to]
             self._dropped += 1
 
     def remove(self, number: int) -> None:

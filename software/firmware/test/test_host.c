@@ -1058,7 +1058,7 @@ static void test_lines(void)
     const struct { int64_t pass, pred; uint32_t early; const char *end; } fields[] = {
         { 41259000, 41263333, 0, "\"impact_pred_us\":41263333,\"club_pass_us\":41259000,\"mic_early_ignored\":0}" },
         { 41259000, 41263333, 3, "\"impact_pred_us\":41263333,\"club_pass_us\":41259000,\"mic_early_ignored\":3}" },
-        { 41259000, INT64_MIN, 0, "\"impact_pred_us\":null,\"club_pass_us\":41259000}" },   /* after the ball flashes */
+        { 41259000, INT64_MIN, 0, "\"impact_pred_us\":null,\"club_pass_us\":41259000}" },   /* shot.c does not make it */
         { INT64_MIN, INT64_MIN, 0, "\"impact_pred_us\":null}" },
     };
     ra.curve = true;
@@ -5116,14 +5116,18 @@ typedef struct {
     uint32_t club, early;
     int64_t club_us[16];
     int64_t edge;          /* the edge that started the ball flashes */
+    shot_record_t rec;     /* club_record(), after all the estimates; the times are of the controller */
+    bool rec_one;          /* the values of the record are of one estimate: impact = pass + offset / speed */
 } curve_shot_t;
+
+#define CURVE_T INT64_C(5000000)   /* the detection of curve_shot() */
 
 /* A model of club_flashes() in shot.c, with the hold-off of mic.c. The times are after the detection. It examines R3 and
  * R15 for each flash. late_us: the task wakes this much later. stop: the time of 'stop', INT64_MAX: none. */
 static curve_shot_t curve_shot(const settings_t *s, const curve_est_t *est, size_t n_est, const int64_t *edges,
                                size_t n_edge, int64_t stop, int64_t late_us)
 {
-    const int64_t T = 5000000;
+    const int64_t T = CURVE_T;
     curve_shot_t r = { .ball = INT64_MIN, .edge = INT64_MIN };
     int64_t starts[STROBE_SHOT_WINDOW_MAX], now = T + 60, listen = 0, last_end = INT64_MIN / 2, until;
     uint32_t n_starts = 0;
@@ -5173,13 +5177,24 @@ static curve_shot_t curve_shot(const settings_t *s, const curve_est_t *est, size
     }
     r.impact = p.impact_us == INT64_MIN ? INT64_MIN : p.impact_us - T;
     if (r.act == CLUB_BALL || r.act == CLUB_PREDICTED) {
-        const int64_t ball = club_ball_us(&p, now);
+        const int64_t ball = club_ball_start(&p, now);
         CHECK(ball - last_end >= STROBE_GAP_MIN_US && ball - now <= STROBE_GAP_MIN_US + 50);   /* never a long delay */
         CHECK(strobe_check_shot_flash(p.ball_count, p.ball_period_us, ball, starts, n_starts) == NULL);
         r.ball = ball - T;
         if (r.act == CLUB_BALL) r.edge = edges[m];
     }
     CHECK(r.club <= s->club_flash_count);
+    /* The fit continues after the ball flashes. The estimates that come now do not go into the record of the shot. */
+    const club_plan_t used = p;
+    if (r.ball != INT64_MIN) {
+        for (; e < n_est; e++) club_curve(&p, s, T + est[e].pass, est[e].mps, T + est[e].at);
+    }
+    club_record(&p, &r.rec);
+    CHECK(r.rec.club_pass_us == used.pass_us && r.rec.club_speed_mps == used.speed_mps
+          && r.rec.impact_pred_us == used.impact_us);
+    r.rec_one = used.pass_us == INT64_MIN ? r.rec.impact_pred_us == INT64_MIN
+        : llabs(r.rec.impact_pred_us - r.rec.club_pass_us
+                - (int64_t)((float)s->impact_offset_mm * 1000.0f / r.rec.club_speed_mps)) <= 1;
     return r;
 }
 #define CURVE_SHOT(s, est, edges, stop) \
@@ -5365,6 +5380,7 @@ static void test_curve_model(void)
         by_edge += r.act == CLUB_BALL;
         by_time += r.act == CLUB_PREDICTED;
         wrong += r.act != CLUB_BALL && r.act != CLUB_PREDICTED && r.act != CLUB_END;
+        wrong += !r.rec_one;
         if (r.act == CLUB_BALL) {
             wrong += r.ball - r.edge > late + STROBE_GAP_MIN_US + 150;
             wrong += r.impact != INT64_MIN && r.edge < r.impact - 7000;
@@ -5380,23 +5396,123 @@ static void test_curve_model(void)
     CHECK(wrong == 0 && by_edge > 1000 && by_time > 1000);
 }
 
+/* Review of PR 620, finding 1: the record has the estimate that the ball flashes used, not the last one. */
+static void test_curve_record(void)
+{
+    settings_t s;
+    curve_shot_t r;
+    curve_settings(&s);
+    /* The estimates in use: 60 ms and 12.5 m/s (the impact at 64 ms). The later ones say 62 ms, then 65 ms and 14 m/s. */
+    const curve_est_t est[] = { { 40000, 57000, 11.0f }, { 50000, 60000, 12.5f }, { 65000, 62000, 12.0f }, { 70000, 65000, 14.0f } };
+    r = CURVE_SHOT(&s, est, NO_EDGE, INT64_MAX);
+    CHECK(r.act == CLUB_PREDICTED && r.ball == 64000 && r.rec_one);
+    CHECK(r.rec.club_pass_us == CURVE_T + 60000 && r.rec.club_speed_mps == 12.5f && r.rec.impact_pred_us == CURVE_T + 64000);
+    CHECK(r.rec.auto_count == 7 && r.rec.auto_period_us == 4400);
+    /* The microphone edge starts the ball flashes: the same estimate. */
+    const int64_t edges[] = { 62000 };
+    r = CURVE_SHOT(&s, est, edges, INT64_MAX);
+    CHECK(r.act == CLUB_BALL && r.ball == 62000 && r.rec_one);
+    CHECK(r.rec.club_pass_us == CURVE_T + 60000 && r.rec.club_speed_mps == 12.5f && r.rec.impact_pred_us == CURVE_T + 64000);
+    /* An edge before the first estimate: the ball flashes used none, so the record has none. */
+    const int64_t before[] = { 30000 };
+    r = CURVE_SHOT(&s, est, before, INT64_MAX);
+    CHECK(r.act == CLUB_BALL && r.ball == 30000 && r.rec_one);
+    CHECK(r.rec.club_pass_us == INT64_MIN && r.rec.club_speed_mps == 0.0f && r.rec.impact_pred_us == INT64_MIN);
+    CHECK(r.rec.auto_count == 0);
+    /* No ball flash: the last estimate stays. */
+    s.ball_predict_us = 0;
+    r = CURVE_SHOT(&s, est, NO_EDGE, INT64_MAX);
+    CHECK(r.act == CLUB_END && r.ball == INT64_MIN && r.rec_one);
+    CHECK(r.rec.club_pass_us == CURVE_T + 65000 && r.rec.club_speed_mps == 14.0f);
+
+    /* club_auto 1: the record has the speed and the prediction as in 0.13.0, and no pass time. */
+    s.club_auto = 1;
+    club_plan_t p;
+    shot_record_t rec = { 0 };
+    club_begin(&p, &s, CURVE_T, CURVE_T + 40);
+    club_speed(&p, &s, 12.7f, CURVE_T + 31000);
+    club_record(&p, &rec);
+    CHECK(rec.club_speed_mps == 12.7f && rec.impact_pred_us == p.impact_us && rec.club_pass_us == INT64_MIN);
+    CHECK(rec.auto_count == p.ball_count && rec.auto_period_us == p.ball_period_us && rec.auto_count > 0);
+}
+
+/* Review of PR 620, finding 2: an estimate with a start after mic_wait_ms does not end the shot. */
+static void test_curve_temporary(void)
+{
+    settings_t s;
+    curve_shot_t r;
+    curve_settings(&s);
+    s.mic_wait_ms = 190;
+    s.mic_enable = 0;
+    s.impact_offset_mm = 400;
+    for (uint32_t count = 0; count <= 4; count += 4) {
+        s.club_flash_count = count;
+        /* The first one: 130 ms and 6.44 m/s, the impact at 192.1 ms. Then 60 ms and 12.5 m/s: 92 ms. */
+        const curve_est_t est[] = { { 11000, 130000, 6.44f }, { 40000, 60000, 12.5f } };
+        r = CURVE_SHOT(&s, est, NO_EDGE, INT64_MAX);
+        CHECK(r.act == CLUB_PREDICTED && r.ball == 92000 && r.club == count);
+        /* Only the first one: the shot ends at the end of mic_wait_ms, with no ball flash. */
+        r = curve_shot(&s, est, 1, NO_EDGE, 1, INT64_MAX, 0);
+        CHECK(r.act == CLUB_END && r.ball == INT64_MIN && r.rec.club_pass_us == CURVE_T + 130000);
+        club_plan_t p;
+        int64_t until;
+        club_begin(&p, &s, CURVE_T, CURVE_T + 40);
+        club_curve(&p, &s, CURVE_T + 130000, 6.44f, CURVE_T + 11000);
+        p.given = p.count;
+        CHECK(club_next(&p, CURVE_T + 11000, false, false, INT64_MIN, &until) == CLUB_WAIT && until == CURVE_T + 190001);
+        CHECK(club_next(&p, CURVE_T + 190001, false, false, INT64_MIN, &until) == CLUB_END);
+        /* The same with no estimate and with settings that have no predicted start. */
+        s.ball_predict_us = 195000;
+        const curve_est_t late[] = { { 125000, 100000, 12.5f } };
+        r = CURVE_SHOT(&s, late, NO_EDGE, INT64_MAX);
+        CHECK(r.act == CLUB_PREDICTED && r.ball == 132000);
+        s.ball_predict_us = 62000;
+    }
+    /* ball_predict_us 0 and no microphone: no estimate can give a start, so there is no wait. */
+    s.ball_predict_us = 0;
+    s.club_flash_count = 0;
+    const curve_est_t one[] = { { 11000, 60000, 12.5f } };
+    r = CURVE_SHOT(&s, one, NO_EDGE, INT64_MAX);
+    CHECK(r.act == CLUB_END && r.ball == INT64_MIN);
+    club_plan_t p;
+    int64_t until;
+    club_begin(&p, &s, CURVE_T, CURVE_T + 40);
+    club_curve(&p, &s, CURVE_T + 60000, 12.5f, CURVE_T + 11000);
+    CHECK(club_next(&p, CURVE_T + 11000, false, false, INT64_MIN, &until) == CLUB_END);
+    /* club_auto 1 does not change: a start after mic_wait_ms and no microphone end the shot at once. */
+    s.club_auto = 1;
+    s.ball_predict_us = 62000;
+    s.mic_wait_ms = 50;
+    club_begin(&p, &s, CURVE_T, CURVE_T + 40);
+    club_speed(&p, &s, 12.7f, CURVE_T + 31000);
+    CHECK(!p.predict && club_next(&p, CURVE_T + 31000, false, false, INT64_MIN, &until) == CLUB_END);
+}
+
 static void test_curve_warning(void)
 {
     settings_t s;
     curve_settings(&s);
-    s.mic_wait_ms = 146;                        /* 140 ms and 50 mm at 8 m/s: 146.25 ms */
+    /* The limit uses the lowest speed that the fit can give. */
+    CHECK(CLUB_CURVE_CMPS_MIN == 644 && fabsf(RC_SPEED_RATIO * RC_SPEED_MIN_MPS * 100.0f - CLUB_CURVE_CMPS_MIN) < 0.01f);
+    CHECK(RC_SPEED_RATIO == 0.92f && strstr(CLUB_TEXT_CURVE_WAIT, " / 6.44 ") != NULL);
+    s.mic_wait_ms = 147;                        /* 140 ms and 50 mm at 6.44 m/s: 147.764 ms */
     CHECK_STR(STR0(club_wait_warning(&s)), CLUB_TEXT_CURVE_WAIT);
-    s.mic_wait_ms = 147;
+    s.mic_wait_ms = 148;
     CHECK(club_wait_warning(&s) == NULL);
-    s.impact_margin_us = 751;
+    s.impact_margin_us = 237;
     CHECK_STR(STR0(club_wait_warning(&s)), CLUB_TEXT_CURVE_WAIT);
-    s.impact_margin_us = 750;
+    s.impact_margin_us = 236;
     CHECK(club_wait_warning(&s) == NULL);
-    s.impact_offset_mm = 400;                   /* 190.75 ms */
-    s.mic_wait_ms = 190;
+    s.impact_offset_mm = 400;                   /* 202.348 ms */
+    s.mic_wait_ms = 202;
     CHECK_STR(STR0(club_wait_warning(&s)), CLUB_TEXT_CURVE_WAIT);
-    s.mic_wait_ms = 191;
+    s.mic_wait_ms = 203;
     CHECK(club_wait_warning(&s) == NULL);
+    /* With no warning, the slowest estimate has its predicted start in mic_wait_ms. */
+    club_plan_t p;
+    club_begin(&p, &s, 0, 40);
+    club_curve(&p, &s, CLUB_CURVE_PASS_MAX_MS * 1000, (float)CLUB_CURVE_CMPS_MIN / 100.0f, 11000);
+    CHECK(p.predict && p.predict_us > 202000);
     s.club_auto = 1;                            /* the limit and the text of 0.13.0 do not change */
     s.mic_wait_ms = 140;
     CHECK_STR(STR0(club_wait_warning(&s)), CLUB_TEXT_AUTO_WAIT);
@@ -5612,6 +5728,8 @@ int main(int argc, char **argv)
     test_curve_off();
     test_curve_shot();
     test_curve_model();
+    test_curve_record();
+    test_curve_temporary();
     test_curve_warning();
     test_radar_measure();
     test_speed_golden();

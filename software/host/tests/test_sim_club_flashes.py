@@ -529,8 +529,10 @@ def curve_shot(
     edge_us: int | None = None,
     early: tuple[int, ...] = (),
     halt: tuple[int, str] | None = None,
+    estimates: tuple[records.Estimate, ...] | None = None,
 ) -> dict[str, Any]:
     rig = Rig(*AUTO, "club_auto 2", *settings, gate=False)
+    rig.ctl.club_estimates = estimates
     rig.ctl.club_speed_mps, rig.ctl.club_pass_after_us = mps, passed
     rig.ctl.club_early_edges_us = early
     return shot(rig, halt=halt, edge_us=edge_us)
@@ -592,6 +594,69 @@ def test_with_no_curve_the_settings_give_the_times(kw: dict[str, Any]) -> None:
     assert r["club_flash_us"] == []
 
 
+def moving(*passes: int) -> tuple[records.Estimate, ...]:
+    """One estimate each 5 ms from 31 ms, all with 10 m/s: the impact is 5 ms after the pass."""
+    return tuple(records.Estimate(KNOWN + 5000 * k, p, 10.0) for k, p in enumerate(passes))
+
+
+def values(r: dict[str, Any]) -> tuple[int | None, ...]:
+    """The pass time, the predicted impact and the first ball flash, after the detection."""
+    times = r.get("club_pass_us"), r["impact_pred_us"], next(iter(r["flash_us"]), None)
+    return tuple(None if t is None else t - r["radar_us"] for t in times)
+
+
+def test_the_start_of_the_ball_flashes_freezes_the_estimate() -> None:
+    late = moving(50_000, 45_000, 44_000, 45_000, 60_000, 70_000)  # known until 56 ms
+    # The estimate at 46 ms has its impact at 50 ms, and the next one comes at 51 ms.
+    r = curve_shot(estimates=late)
+    assert values(r) == (45_000, 50_000, 50_000) and r["ball_start"] == "predicted"
+    r = curve_shot(estimates=late, edge_us=48_000)
+    assert values(r) == (45_000, 50_000, 48_000) and r["ball_start"] == "mic"
+    # An edge before the first estimate: the record has no estimate.
+    r = curve_shot(estimates=late, edge_us=KNOWN - 1000)
+    assert values(r) == (None, None, KNOWN - 1000) and r["club_speed_mps"] is None
+    # No ball flashes: the last estimate stays.
+    r = curve_shot("ball_predict_us 0", estimates=late)
+    assert values(r) == (70_000, 75_000, None)
+
+
+@pytest.mark.parametrize("mic", [0, 1])
+def test_a_temporary_estimate_does_not_end_the_shot(mic: int) -> None:
+    """Its predicted start is after ``mic_wait_ms`` (150 ms). The next one is good."""
+    r = curve_shot(f"mic_enable {mic}", estimates=moving(148_000, 60_000))
+    assert values(r) == (60_000, 65_000, 65_000)
+    r = curve_shot(f"mic_enable {mic}", estimates=moving(148_000))
+    assert values(r) == (148_000, 153_000, None)
+    assert r["flash_error"] == (records.CLUB_NO_EDGE if mic else records.CLUB_MIC_OFF)
+    assert records.club_end_us(r) - r["radar_us"] == 150_000
+
+
+def test_no_predicted_start_can_save_a_shot_without_microphone() -> None:
+    r = curve_shot("mic_enable 0", "ball_predict_us 0", estimates=moving(60_000, 61_000))
+    assert values(r)[2] is None and r["flash_error"] == records.CLUB_MIC_OFF
+    assert records.club_end_us(r) < r["radar_us"] + 150_000
+
+
+def test_an_estimate_that_comes_after_its_own_impact_starts_the_flashes_at_once() -> None:
+    r = curve_shot("club_flash_count 0", estimates=moving(50_000, 28_000))
+    assert values(r) == (28_000, 33_000, KNOWN + 5000)
+    assert records.predicted_us(r) == r["flash_us"][0]
+
+
+def test_a_stop_keeps_the_last_estimate_before_it() -> None:
+    r = curve_shot(halt=(38_000, "stop"), estimates=moving(60_000, 65_000, 70_000))
+    assert values(r) == (65_000, 70_000, None) and r["flags"]["aborted"]
+
+
+def test_the_edge_that_was_early_for_an_earlier_estimate_stays_ignored() -> None:
+    # 44 ms is 11 ms before the impact of the first estimate, and 2 ms before that of the second.
+    estimates = (records.Estimate(KNOWN, 50_000, 10.0), records.Estimate(45_000, 41_000, 10.0))
+    r = curve_shot(estimates=estimates, edge_us=44_000)
+    assert (r["ball_start"], r["mic_early_ignored"]) == ("predicted", 1)
+    assert r["mic_us"] - r["radar_us"] == 44_000 and values(r)[2] == 46_000
+    assert records.start_edge_us(r) is None and records.predicted_us(r) == r["flash_us"][0]
+
+
 def test_the_microphone_listens_again_2_ms_after_an_early_edge() -> None:
     early = CURVE_IMPACT - 8000
     r = curve_shot(early=(early, early + 1500), edge_us=CURVE_IMPACT)
@@ -600,9 +665,9 @@ def test_the_microphone_listens_again_2_ms_after_an_early_edge() -> None:
 
 
 def test_the_warning_of_the_curve_has_its_own_limit() -> None:
-    rig = Rig("mic_wait_ms 146", gate=False, arm=None)
-    assert rig.ask("set club_auto 2")["text"].endswith(cfg.CLUB_CURVE_WAIT)  # 146.25 ms
-    assert "Warning" not in rig.ask("set mic_wait_ms 147")["text"]
+    rig = Rig("mic_wait_ms 147", gate=False, arm=None)
+    assert rig.ask("set club_auto 2")["text"].endswith(cfg.CLUB_CURVE_WAIT)  # 147.764 ms
+    assert "Warning" not in rig.ask("set mic_wait_ms 148")["text"]
     assert rig.ask("set impact_offset_mm 100")["text"].endswith(cfg.CLUB_CURVE_WAIT)
 
 

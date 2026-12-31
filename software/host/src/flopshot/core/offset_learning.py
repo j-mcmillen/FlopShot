@@ -19,6 +19,12 @@ that ``before_arm`` gives (the arm job).
   after the settings of the tee watcher and before the arm command (``before_arm``). The second one
   is for a user who pushes R immediately after the end of an arm. A problem with this ``set`` never
   prevents the arm.
+- The job examines again, immediately before the ``set``, that the learning is on and that the value
+  is still the one that waits.
+- **A value that is far from the true distance.** Without a launch time, the microphone edge of each
+  shot is then too far from the prediction, and the app cannot learn. After ``FAR_SHOTS`` such
+  shots, the status tells the user to measure the distance and to set it. The app does not change
+  it.
 - ``set`` goes only with ``club_auto`` 2 and detector v1, and only if the controller has the
   setting (firmware 0.14.0 or later).
 """
@@ -33,6 +39,7 @@ from typing import TYPE_CHECKING, Any
 
 from flopshot.core import outputs as out
 from flopshot.core.impact_offset import (
+    MIC_LIMIT_US,
     MIN_CHANGE_MM,
     MIN_SHOTS,
     OffsetLearning,
@@ -57,6 +64,9 @@ TAG_OFFSET = "offset_apply"
 RETRY_NS = 30_000_000_000
 #: The shots whose values stay for a (repeated) result of the analysis.
 KEEP_SHOTS = 40
+#: After this number of consecutive shots with an edge that is too far from the prediction, the
+#: status tells it. FIRST VALUE.
+FAR_SHOTS = 5
 SOURCE = "impact"
 
 OLD_FIRMWARE_TEXT = "Not available: it needs controller firmware 0.14.0 or later."
@@ -64,9 +74,15 @@ NOT_KNOWN_TEXT = "The settings of the controller are not known yet."
 NOT_CURVE_TEXT = 'Not in use: "Club: how the flashes find the impact" is not "Radar curve".'
 DETECTOR_TEXT = "Not in use: the radar curve needs radar detector v1."
 OFF_TEXT = "The learning is off: the app does not change the distance."
+FAR_TEXT = (
+    "The app cannot learn: in the last {} shots, the sound was more than "
+    f"{MIC_LIMIT_US / 1000:g} ms from the predicted impact. The true distance is possibly far from "
+    "the present value. Measure the distance along the path of the club, from the place where the "
+    "club passes the radar to the ball, and set it by hand."
+)
 
 
-#: ``poll``: the job did not send, because an arm or a shot came.
+#: ``poll``: the job did not send, because an arm or a shot came, or the value does not wait now.
 CHANGED_TEXT = "The state changed."
 
 
@@ -91,6 +107,10 @@ class OffsetManager:
         self.enabled = enabled
         self.learning = OffsetLearning()
         self._times: dict[int, ShotTimes] = {}
+        #: Record number: the edge was too far from the prediction (True), or a good shot (False).
+        self._far: dict[int, bool] = {}
+        #: ``waiting_mm`` of the last ``publish``. The jobs read it from their threads.
+        self._waiting: int | None = None
         self._job_out = False
         self._arm_send: _ArmSend | None = None
         self._retry_ns = 0
@@ -119,9 +139,13 @@ class OffsetManager:
         found = shot_distance(times, launch_us)
         if isinstance(found, Rejected):
             self.learning.remove(number)
+            self._far.pop(number, None)
+            if found.far:
+                self._far[number] = True
             self._not_used(number, found)
         else:
             self.learning.set(number, found)
+            self._far[number] = False
             log.info(
                 "impact offset: record %d gives %.0f mm (reference %s); %d shots, value %s mm",
                 number,
@@ -131,6 +155,17 @@ class OffsetManager:
                 self.learning.wanted_mm,
             )
         self.poll()
+
+    @property
+    def far_shots(self) -> int:
+        """The number of the last consecutive shots with an edge too far from the prediction. Shots
+        that are not usable for another reason do not count and do not start the count again."""
+        count = 0
+        for number in sorted(self._far, reverse=True):
+            if not self._far[number]:
+                break
+            count += 1
+        return count
 
     def _not_used(self, number: int, why: Rejected) -> None:
         text = f"record {number} is not used to learn the distance: {why.reason}."
@@ -142,10 +177,11 @@ class OffsetManager:
     def _restart(self, start_mm: int | None) -> None:
         self.learning.restart(start_mm)
         self._times.clear()
+        self._far.clear()
         self._retry_ns = 0
 
     def first_settings(self, settings: Mapping[str, Any]) -> None:
-        """The first settings of the session: the start value."""
+        """The first settings of the session that have the distance: the start value."""
         value = settings.get(SETTING)
         if self.learning.start_mm is None and isinstance(value, int):
             self.learning.start_mm = value
@@ -158,7 +194,7 @@ class OffsetManager:
 
     def new_session_calibration(self) -> None:
         """Possibly another place of the unit: learn again from the start value."""
-        if self.learning.shots:
+        if self.learning.shots and self.enabled:
             self.core.info(
                 SOURCE,
                 "A new session calibration: the app learns the distance from the radar to the "
@@ -207,9 +243,16 @@ class OffsetManager:
             or core.shot_in_work
         )
 
+    def _not_wanted(self, value: int) -> bool:
+        """The learning is off, or ``value`` is not the value that waits. For the jobs: it only
+        reads."""
+        return not self.enabled or self._waiting != value
+
     def poll(self) -> None:
         """Each tick of the core: tell a change, and send the value if it waits and the controller
         can take it."""
+        # A firmware update during the session can bring the setting.
+        self.first_settings(self.core.controller_settings or {})
         self._take_arm_send()
         self.publish()
         core, value = self.core, self.waiting_mm
@@ -218,7 +261,8 @@ class OffsetManager:
         boot = core.boot
 
         def cancel() -> str:
-            return CHANGED_TEXT if self._not_now() or core.boot != boot else ""
+            changed = self._not_now() or core.boot != boot or self._not_wanted(value)
+            return CHANGED_TEXT if changed else ""
 
         self._job_out = core.submit_settings(TAG_OFFSET, {SETTING: value}, cancel)
 
@@ -237,12 +281,13 @@ class OffsetManager:
         value, core = self.waiting_mm, self.core
         if value is None or core.now_ns() < self._retry_ns:
             return None
+        self._waiting = value
         old = (core.controller_settings or {}).get(SETTING)
         item = self._arm_send = _ArmSend(value, old, core.boot)
 
         def send(link: SafeLink) -> None:
             try:
-                if core.ending or core.arm.stop_pending:
+                if core.ending or core.arm.stop_pending or self._not_wanted(value):
                     return
                 item.sent = True
                 reply = link.request(f"set {SETTING} {value}", TEE_ACK_S)
@@ -292,6 +337,8 @@ class OffsetManager:
             return OFF_TEXT
         if (value := self.waiting_mm) is not None:
             return f"A new value waits: {value} mm, used from the next arm."
+        if (far := self.far_shots) >= FAR_SHOTS:
+            return FAR_TEXT.format(far)
         if self.learning.learned_mm is None:
             left = max(1, MIN_SHOTS - self.learning.shots)
             return f"The app needs {left} more good shot{'' if left == 1 else 's'} for a value."
@@ -300,6 +347,7 @@ class OffsetManager:
     def publish(self, *, force: bool = False) -> None:
         """The event ``ImpactOffsetStatus``, if something changed."""
         present = (self.core.controller_settings or {}).get(SETTING)
+        self._waiting = self.waiting_mm
         event = out.ImpactOffsetStatus(
             self.core.now_ns(),
             enabled=self.enabled,
@@ -308,7 +356,7 @@ class OffsetManager:
             learned_mm=self.learning.learned_mm,
             shots=self.learning.shots,
             start_mm=self.learning.start_mm,
-            waiting_mm=self.waiting_mm,
+            waiting_mm=self._waiting,
             text=self._text(),
         )
         last = self._last

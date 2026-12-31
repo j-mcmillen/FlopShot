@@ -205,6 +205,7 @@ READ_BY_TESTS = {
     "software/firmware/main/": (
         "test_core_blocked.py",
         "test_firmware_contract.py",
+        "test_sim_club_plan.py",
         "test_link_ack_time.py",
         "test_link_health.py",
         "test_radarbench_cli.py",
@@ -221,7 +222,7 @@ READ_BY_TESTS = {
         "test_radarbench_v1.py",
     ),
     "software/firmware/test/run_host_tests.sh": ("test_firmware_contract.py",),
-    "software/firmware/test/stubs/": ("test_firmware_contract.py",),
+    "software/firmware/test/stubs/": ("test_firmware_contract.py", "test_sim_club_plan.py"),
     "software/firmware/test/test_host.c": ("test_firmware_contract.py",),
     "software/firmware/CMakeLists.txt": ("test_firmware_image.py",),
     "software/docs/controller-link.md": ("test_problemreport.py",),

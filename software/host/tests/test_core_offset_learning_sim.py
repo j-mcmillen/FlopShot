@@ -12,8 +12,17 @@ from test_core_arm_sim import arm_state, push_ready, shot, wait_for
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core.app import CaptureApp, SessionParams
+from flopshot.core.impact_offset import (
+    Distance,
+    OffsetLearning,
+    ShotTimes,
+    shot_distance,
+    shot_times,
+)
 from flopshot.core.offset_learning import OLD_FIRMWARE_TEXT
 from flopshot.runner.simulate import SimSetup, make_sim_setup
+from flopshot.sim import records
+from flopshot.sim import settings as cfg
 
 #: The club passes the radar 10 ms before the sound: 127 mm with 12.7 m/s.
 PASS_US = 50_000
@@ -72,6 +81,61 @@ def test_the_app_learns_the_distance_and_sends_it_after_the_arm(
         # The next shots use it: the prediction is nearer to the sound.
         shots(s, events, 1, first=4)
         wait_for(lambda: last(events).shots == 4)
+    finally:
+        app.end()
+
+
+def test_the_learning_stays_at_the_true_distance_when_later_estimates_are_late() -> None:
+    """The closed loop: the controller of the simulator (its plan and its record), the learning and
+    the next shots with the learned value. The estimates until the impact are good, and those after
+    it are 3 ms later. Without the frozen estimate in the record, the distance goes to 20 mm and
+    the flashes come too early (review of pull request 620)."""
+    true_mm, mps, passed = 50, 10.0, 60_000
+    impact = passed + true_mm * 100
+    estimates = tuple(
+        records.Estimate(at, passed + (3000 if at > impact else 0), mps)
+        for at in range(31_000, 80_000, 5000)
+    )
+    settings = cfg.default_settings(10)
+    settings.update(club_auto=2, camera_sync="delay", mic_wait_ms=150, impact_offset_mm=true_mm)
+    learning = OffsetLearning(true_mm)
+    errors = []
+    for number in range(1, 41):
+        at = number * 1_000_000
+        run = records.ShotRun(
+            number, "radar", at, at, at + impact, 0, dict(settings), 15_000, proto=10,
+            club_estimates=estimates,
+        )  # fmt: skip
+        record = records.shot_head(run, cameras=False)
+        errors.append(record["flash_us"][0] - at - impact)
+        times = shot_times(record)
+        assert isinstance(times, ShotTimes)
+        found = shot_distance(times, None)
+        assert isinstance(found, Distance)
+        learning.set(number, found)
+        settings["impact_offset_mm"] = (
+            learning.to_send(settings["impact_offset_mm"]) or (settings["impact_offset_mm"])
+        )
+    assert abs(settings["impact_offset_mm"] - true_mm) <= 2
+    assert max(map(abs, errors)) <= 200
+
+
+def test_the_app_learns_from_the_estimate_that_the_flashes_used(
+    tmp_path: Path, arm_sim_setup: SimSetup
+) -> None:
+    """The same with the threads of the app and the test hook ``club_estimates``."""
+    s, ctl = arm_sim_setup, arm_sim_setup.server.controller
+    ctl.settings.update(club_auto=2, club_flash_count=4, mic_wait_ms=150)
+    passed = 60_000 - 3937  # 50 mm at 12.7 m/s before the sound
+    ctl.club_estimates = tuple(
+        records.Estimate(at, passed + (3000 if at > passed else 0), 12.7)
+        for at in range(31_000, 80_000, 5000)
+    )
+    app, events = start(tmp_path, s)
+    try:
+        shots(s, events, 3)
+        wait_for(lambda: last(events).shots == 3)
+        assert last(events).learned_mm == 50 and last(events).waiting_mm is None
     finally:
         app.end()
 
