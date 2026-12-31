@@ -357,3 +357,76 @@ def test_the_answer_of_a_read_has_its_number(tmp_path: Path) -> None:
     rig.core.handle(cmd.ReadSettings(7))
     rig.run_jobs()
     assert [e.request for e in rig.of(out.ControllerSettings)] == [0, 7]
+
+
+# ----- a warning of the controller with an accepted value (issue #625) ---------------------------
+
+
+#: Values of firmware 0.15.0 that are good together (the tests do not depend on its defaults).
+GOOD = {"club_auto": 2, "mic_wait_ms": 200, "impact_margin_us": 5000, "impact_offset_mm": 50}
+
+
+def new_rig(tmp_path: Path, **settings: Any) -> Rig:
+    rig = Rig(tmp_path)
+    rig.link.settings = {**cfg.default_settings(11), **GOOD, **settings}
+    rig.ready(proto=11)
+    inner = rig.link.request
+
+    def request(command: str, timeout: float | None = None) -> Any:
+        """The answer has the warning of the firmware (settings.c ``cmd_set``)."""
+        answer = inner(command, timeout)
+        words = command.split()
+        warning = cfg.club_wait_warning(rig.link.settings)
+        if words[0] != "set" or words[1] not in cfg.CLUB_WARN_NAMES or not warning:
+            return answer
+        text = f"{words[1]} {words[2]}\nThe value applies from the next arm.\n{warning}"
+        return reply("set", text=text) if answer.ok else answer
+
+    rig.link.request = request  # type: ignore[method-assign]
+    return rig
+
+
+def test_a_warning_of_the_controller_is_shown(tmp_path: Path) -> None:
+    """An old profile: ``mic_wait_ms`` 50 and no ``club_auto``."""
+    rig = new_rig(tmp_path)
+    answer = apply(rig, mic_wait_ms=50, lockout_ms=700)
+    assert answer.ok  # the controller has the values
+    (text,) = rig.messages("warning")
+    assert text.endswith(cfg.CLUB_CURVE_WAIT) and text.count("Warning:") == 1
+    # The message comes after the answer: it stays in the large line of the window.
+    events = [e for e in rig.events if isinstance(e, out.Message | out.SettingsApplied)]
+    assert isinstance(events[-1], out.Message) and events[-1].text == text
+
+
+@pytest.mark.parametrize(
+    ("before", "values"),
+    [
+        ({}, {"mic_wait_ms": 250, "impact_offset_mm": 150}),
+        ({}, {"mic_wait_ms": 50, "club_auto": 0}),  # a later 'set' of the job solves it
+        ({}, {"impact_offset_mm": 200, "mic_wait_ms": 250}),
+        # The 'set' that solves it gives no warning and does not tell that it is solved.
+        (
+            {"club_auto": 0, "ball_predict_us": 0, "mic_wait_ms": 50, "club_flash_count": 0},
+            {"club_flash_count": 4, "club_delay_us": 5000, "club_flash_period_us": 2000},
+        ),
+    ],
+)
+def test_a_good_end_state_gives_no_warning(
+    tmp_path: Path, before: dict[str, Any], values: dict[str, Any]
+) -> None:
+    rig = new_rig(tmp_path, **before)
+    assert apply(rig, **values).ok
+    assert rig.messages("warning") == []
+
+
+def test_a_good_profile_gives_no_warning(tmp_path: Path) -> None:
+    rig = new_rig(tmp_path, club_auto=0, mic_wait_ms=50, impact_margin_us=0, radar_min_hz=1500)
+    values = {**cfg.default_settings(11), **GOOD}
+    assert apply(rig, **values).ok and rig.link.settings == values
+    assert rig.messages("warning") == []
+
+
+def test_a_warning_stays_when_another_value_goes_after_it(tmp_path: Path) -> None:
+    rig = new_rig(tmp_path)
+    assert apply(rig, mic_wait_ms=50, club_flash_period_us=4000, flash_count=4).ok
+    assert len(rig.messages("warning")) == 1

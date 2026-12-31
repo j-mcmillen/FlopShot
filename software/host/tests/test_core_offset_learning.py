@@ -21,7 +21,9 @@ from flopshot.core.offset_learning import (
     OFF_TEXT,
     OLD_FIRMWARE_TEXT,
     SETTING,
+    _ArmSend,
 )
+from flopshot.core.settings_rules import controller_warning
 from flopshot.link.client import LinkError
 from flopshot.sim import settings as cfg
 from flopshot.storage.writer import WriteResult
@@ -412,3 +414,36 @@ def test_the_launch_time_comes_from_a_result_that_did_not_fail() -> None:
     assert summary_of({"result": "failed", "times": {"launch_us": 12.5}}).launch_us is None
     for times in (None, {}, {"launch_us": None}, {"launch_us": "x"}):
         assert summary_of({"result": "good", "times": times}).launch_us is None
+
+
+# ----- the warning of the controller with an accepted value (issue #625) -------------------------
+
+
+def warned(rig: Rig) -> list[str]:
+    return [t for t in rig.messages("warning") if "Warning:" in t]
+
+
+def take(rig: Rig, mm: int, *, warning: bool, arm: bool = False) -> None:
+    """The controller takes the value ``mm`` of the learning, with or without its warning."""
+    text = f"impact_offset_mm {mm}" + (f"\n{cfg.CLUB_CURVE_WAIT}" if warning else "")
+    if arm:
+        rig.core.offset._arm_send = _ArmSend(mm, 50, rig.core.boot, True, True, text, True)
+        rig.core.offset.on_arm_prepared()
+    else:
+        outcome = out.SettingOutcome(SETTING, mm, "set")
+        rig.core.offset.on_done(outcome, "", controller_warning(text))
+
+
+def test_the_warning_of_a_learned_value_comes_one_time(tmp_path: Path) -> None:
+    rig = make_rig(tmp_path, proto=11)
+    take(rig, 135, warning=True)
+    take(rig, 142, warning=True)
+    take(rig, 150, warning=True, arm=True)
+    (text,) = warned(rig)
+    assert text.endswith(cfg.CLUB_CURVE_WAIT)
+    take(rig, 120, warning=False)
+    take(rig, 135, warning=True, arm=True)  # it was solved: a new warning
+    assert len(warned(rig)) == 2
+    rig.core.offset.user_value(100)
+    take(rig, 135, warning=True)
+    assert len(warned(rig)) == 3

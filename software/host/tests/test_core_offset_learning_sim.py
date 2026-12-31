@@ -23,6 +23,7 @@ from flopshot.core.offset_learning import OLD_FIRMWARE_TEXT
 from flopshot.runner.simulate import SimSetup, make_sim_setup
 from flopshot.sim import records
 from flopshot.sim import settings as cfg
+from flopshot.ui.profiles import defaults_profile
 
 #: The club passes the radar 10 ms before the sound: 127 mm with 12.7 m/s.
 PASS_US = 50_000
@@ -199,3 +200,59 @@ def test_nothing_goes_with_an_old_controller_or_with_the_switch_off(
     finally:
         app.end()
         s.close()
+
+
+# ----- a mic_wait_ms that is too short (issue #625) ----------------------------------------------
+
+
+#: The values of 0.15.0 that make a warning possible (the tests do not depend on its defaults).
+CURVE = {"club_auto": 2, "mic_wait_ms": 200, "impact_margin_us": 5000}
+
+
+def wait_warnings(events: Events) -> list[str]:
+    return [e.text for e in events.of(out.Message) if e.level == "warning" and "Warning:" in e.text]
+
+
+@pytest.mark.parametrize(("firmware", "flashes"), [("0.12.0", 0), ("0.15.0", 7)])
+def test_the_user_sees_that_an_old_profile_gives_no_ball_flash(
+    tmp_path: Path, arm_sim_setup: SimSetup, firmware: str, flashes: int
+) -> None:
+    """The defaults of 0.12.0 have ``mic_wait_ms`` 50 and no ``club_auto``. A good profile gives
+    7 flashes (the row of the flash table for this speed) and no warning."""
+    s, ctl = arm_sim_setup, arm_sim_setup.server.controller
+    ctl.club_pass_after_us = PASS_US
+    ctl.settings.update(CURVE)
+    values = dict(defaults_profile(firmware).controller)
+    values |= CURVE if flashes else {}
+    values.pop("camera_sync", None)
+    app, events = start_app(tmp_path, s)
+    try:
+        app.command(cmd.ApplySettings(values))
+        assert events.wait(out.SettingsApplied)[-1].ok
+        push_ready(app)
+        arm_state(events, "armed")
+        shot(s, events, 1)
+        (record,) = [e.record for e in events.of(out.RecordCompleted) if e.kind == "shot"]
+        assert len(record.controller_record["flash_us"]) == flashes
+        shown = [cfg.CLUB_CURVE_WAIT in text for text in wait_warnings(events)]
+        assert shown == ([] if flashes else [True])
+    finally:
+        app.end()
+
+
+def test_the_user_sees_that_a_learned_distance_is_too_long(
+    tmp_path: Path, arm_sim_setup: SimSetup
+) -> None:
+    """More than 128 mm with ``mic_wait_ms`` 200."""
+    s, ctl = arm_sim_setup, arm_sim_setup.server.controller
+    ctl.settings.update(CURVE, impact_offset_mm=125)
+    ctl.club_pass_after_us = 46_000  # 14 ms before the sound: 178 mm with 12.7 m/s
+    app, events = start(tmp_path, s)
+    try:
+        shots(s, events, 8)
+        wait_for(lambda: last(events).shots == 8 and last(events).waiting_mm is None)
+        assert last(events).present_mm == ctl.settings["impact_offset_mm"] > 140
+        (text,) = wait_warnings(events)
+        assert cfg.CLUB_CURVE_WAIT in text
+    finally:
+        app.end()

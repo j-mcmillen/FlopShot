@@ -91,7 +91,13 @@ from flopshot.core.ogs_device import DeviceTracker
 from flopshot.core.referencing import OUTPUT_OFF_TEXT, ReferenceManager
 from flopshot.core.rotation import CameraRotations
 from flopshot.core.safety import Requester, SafeLink
-from flopshot.core.settings_rules import next_setting, plan_settings, same_value
+from flopshot.core.settings_rules import (
+    next_setting,
+    plan_settings,
+    same_value,
+    warning_after,
+    warning_still_true,
+)
 from flopshot.core.shots import CLOSED_SESSION_END, ShotContext
 from flopshot.core.tee import TAG_SETTINGS, TEE_SETTINGS, TEE_TAGS, TeeManager, WatcherFactory
 from flopshot.core.tee_fw import (
@@ -2759,6 +2765,8 @@ class Core:
             return
         result = self._take_applied(done.result, done.data.get("boot"))
         self._emit_applied(result.stopped, held + result.outcomes, result.known)
+        if result.warning:  # after the answer: the window shows the last message in its large line
+            self.settings_warning(result.warning)
         self.arm.publish()  # auto_limit_s can change auto_end_ns
         self.controls.check_exposures()
 
@@ -2802,7 +2810,11 @@ class Core:
             self.offset.on_done(None, str(done.error))
             return
         result = self._take_applied(done.result, done.data.get("boot"), learned=True)
-        self.offset.on_done(result.outcomes[0], result.stopped)
+        self.offset.on_done(result.outcomes[0], result.stopped, result.warning)
+
+    def settings_warning(self, warning: str) -> None:
+        """The controller took the settings, but they are not good together."""
+        self.warn("controller", f"The controller has the new settings. {warning}")
 
     def setting_learned(self, name: str, new: object, old: object) -> None:
         """The arm job sent a learned value, and the controller took it."""
@@ -3272,7 +3284,8 @@ def change_setting(link: SafeLink, name: str, value_text: str) -> SettingChange:
 @dataclass(frozen=True, slots=True)
 class ApplyResult:
     """``stopped``: why the job did not send all the values (else empty). ``get_reply``: the
-    last ``get``, or None (``get_error``)."""
+    last ``get``, or None (``get_error``). ``warning``: the warning that the controller gave with
+    an accepted ``set``, if it is still true after the last ``set`` (else empty)."""
 
     before: dict[str, Any]
     after: dict[str, Any]
@@ -3281,6 +3294,7 @@ class ApplyResult:
     get_reply: Reply | None = None
     get_error: str = ""
     restarted: bool = False
+    warning: str = ""
 
     @property
     def known(self) -> bool:
@@ -3298,7 +3312,7 @@ def _after_restart(result: ApplyResult) -> ApplyResult:
         for o in result.outcomes
     )
     return dataclasses.replace(
-        result, outcomes=outcomes, stopped=APPLY_RESTART_TEXT, restarted=True
+        result, outcomes=outcomes, stopped=APPLY_RESTART_TEXT, restarted=True, warning=""
     )
 
 
@@ -3329,7 +3343,7 @@ def apply_settings(
         name: ("not_sent", problem) for name, problem in plan.problems.items()
     }
     left = dict(plan.send)
-    stopped = ""
+    stopped = warning = ""
     unknown: str | None = None  # the setting without an answer to its ``set``
     while left:
         name = next_setting(after, left)
@@ -3350,6 +3364,7 @@ def apply_settings(
         elif answer.ok:
             after[name] = value
             results[name] = ("set", "")
+            warning = warning_after(warning, name, answer.text)
         else:
             results[name] = ("refused", answer.text)
     get_reply: Reply | None = None
@@ -3378,7 +3393,8 @@ def apply_settings(
     )
     if all(o.state == "set" for o in outcomes):
         stopped = ""  # the last 'set' had no answer, but the controller has its value
-    return ApplyResult(before, after, outcomes, stopped, get_reply, get_error)
+    warning = warning_still_true(warning, after)
+    return ApplyResult(before, after, outcomes, stopped, get_reply, get_error, warning=warning)
 
 
 _SETTING_NAME = re.compile(r"[a-z][a-z0-9_]{0,31}")

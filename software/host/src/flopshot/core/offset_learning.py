@@ -30,6 +30,9 @@ that ``before_arm`` gives (the arm job).
   shot is then too far from the prediction, and the app cannot learn. After ``FAR_SHOTS`` such
   shots, the status tells the user to measure the distance and to set it. The app does not change
   it.
+- **A warning of the controller** in the answer to the ``set`` (``mic_wait_ms`` is too short for the
+  new distance) goes to the user one time, not after each shot. It comes again after a ``set`` with
+  no warning, or after a new start value.
 - ``set`` goes only with ``club_auto`` 2 and detector v1, and only if the controller has the
   setting (firmware 0.14.0 or later).
 """
@@ -53,6 +56,7 @@ from flopshot.core.impact_offset import (
     shot_distance,
     shot_times,
 )
+from flopshot.core.settings_rules import controller_warning
 from flopshot.core.tee_fw import TEE_ACK_S
 from flopshot.link.client import LinkError
 from flopshot.sim.settings import OFFSET_IN_SHOT
@@ -128,6 +132,7 @@ class OffsetManager:
         self._job_out = False
         self._arm_send: _ArmSend | None = None
         self._retry_ns = 0
+        self._warned = ""  # the warning of the controller that the user has
         self._last: out.ImpactOffsetStatus | None = None
 
     # ------------------------------------------------------------------ the shots
@@ -193,6 +198,7 @@ class OffsetManager:
         self._times.clear()
         self._far.clear()
         self._retry_ns = 0
+        self._warned = ""
 
     def first_settings(self, settings: Mapping[str, Any]) -> None:
         """The first settings of the session that have the distance: the start value."""
@@ -295,11 +301,12 @@ class OffsetManager:
 
         self._job_out = core.submit_settings(TAG_OFFSET, {SETTING: value}, cancel)
 
-    def on_done(self, outcome: out.SettingOutcome | None, error: str) -> None:
-        """The answer to the send of ``poll``. ``outcome`` None: the job had an error."""
+    def on_done(self, outcome: out.SettingOutcome | None, error: str, warning: str = "") -> None:
+        """The answer to the send of ``poll``. ``outcome`` None: the job had an error.
+        ``warning``: of the controller, with a value that it took."""
         self._job_out = False
         if outcome is not None and outcome.state == "set":
-            self._told(outcome.value)
+            self._told(outcome.value, warning)
         elif outcome is not None and outcome.text.strip() == OFFSET_IN_SHOT:
             self._retry_ns = self.core.now_ns() + SHOT_RETRY_NS
         elif outcome is None or outcome.text != CHANGED_TEXT:  # else again when it is possible
@@ -346,14 +353,17 @@ class OffsetManager:
             return
         if item.ok:
             self.core.setting_learned(SETTING, item.value, item.old)
-            self._told(item.value)
+            self._told(item.value, controller_warning(item.text))
         else:
             self._failed(item.text)
 
-    def _told(self, value: object) -> None:
+    def _told(self, value: object, warning: str) -> None:
         learned = self.learning.learned_mm is not None
         why = f"learned from {self.learning.shots} shots" if learned else "the start value"
         self.core.info(SOURCE, f"The distance from the radar to the impact is {value} mm ({why}).")
+        if warning and warning != self._warned:
+            self.core.settings_warning(warning)
+        self._warned = warning
 
     def _failed(self, reason: str) -> None:
         self._retry_ns = self.core.now_ns() + RETRY_NS
