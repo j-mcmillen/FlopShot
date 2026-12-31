@@ -3449,7 +3449,7 @@ static float curve_noise(void)               /* -1 to 1 */
 /*
  * A synthetic swing: one tone for each of the 72 bands, with the level that the model (radar_curve_table.h) has at that
  * time. A row of the model is the spectrum of a window of 10 ms that ends at its time, thus the levels are those of the row 5 ms
- * later (6 ms: each level is complete at the end of its millisecond). mps: a reference speed of the table (7 to 19); pass_ms: after the detection (the end of block CURVE_DET). sign -1:
+ * later (6 ms: each level is complete at the end of its millisecond). mps: a reference speed of the table (4 to 19); pass_ms: after the detection (the end of block CURVE_DET). sign -1:
  * approaching is a negative frequency. mps 0: noise only. It is a test of the calculation (time, sides, speed), not of
  * the model: only recorded swings can test the model (radar_curve_replay.py).
  */
@@ -3462,7 +3462,7 @@ static void curve_swing(int mps, float pass_ms, float sign, float noise)
     for (int b = 0; b < N_BAND; b++) phase[b] = 3.14 * (double)curve_noise();
     for (int k = 0; k < CURVE_BLOCKS * RADAR_BLOCK_FRAMES; k++) {
         if (k % HOP == 0) {                 /* the levels of the next millisecond */
-            const int v = mps > 0 ? mps - 7 : 0;
+            const int v = mps > 0 ? mps - RC_SPEED_MIN_MPS : 0;
             float x = ((pass_ms - ((float)k / 48.0f + 6.0f - (float)(CURVE_DET + 1) * 5.0f)) * rct_scale[v] - RCT_TAU_MIN) / RCT_TAU_STEP;
             x = x < 0.0f ? 0.0f : x > (float)(RCT_N_TAU - 1) ? (float)(RCT_N_TAU - 1) : x;
             for (int b = 0; b < N_BAND; b++) {
@@ -3545,7 +3545,7 @@ static bool curve_near(int mps, float pass_ms, float limit_ms, const char *name)
 
 static void test_curve_swings(void)
 {
-    static const struct { int mps; float pass_ms; } swing[] = { { 8, 101 }, { 10, 79.7f }, { 12, 65 }, { 14, 53.3f }, { 17, 42 } };
+    static const struct { int mps; float pass_ms; } swing[] = { { 5, 140 }, { 6, 120 }, { 8, 101 }, { 10, 79.7f }, { 12, 65 }, { 14, 53.3f }, { 17, 42 } };
     for (size_t k = 0; k < sizeof(swing) / sizeof(swing[0]); k++) {
         curve_swing(swing[k].mps, swing[k].pass_ms, -1.0f, 1000.0f);
         curve_run(-1.0f, NULL, 0, 0, 0);
@@ -3553,7 +3553,8 @@ static void test_curve_swings(void)
         /* the first estimate 10 ms after the detection, one for each block, and the end 10 ms after the pass */
         CHECK(!s_sw.est[CURVE_DET + 1].valid && s_sw.est[CURVE_DET + 2].valid && s_sw.n_est == s_sw.last - CURVE_DET - 1);
         const float end = (float)(s_sw.last - CURVE_DET) * 5.0f - s_sw.est[s_sw.last].pass_ms;
-        CHECK(end >= RC_AFTER_PASS_MS && end < RC_AFTER_PASS_MS + 5.0f && !radar_curve_running(&s_curve));
+        CHECK(end < RC_AFTER_PASS_MS + 5.0f && !radar_curve_running(&s_curve));
+        CHECK(end >= (swing[k].mps == 5 ? 0.0f : RC_AFTER_PASS_MS));   /* 5 m/s: the score is too low at 10 ms, the end is RC_END_MS */
         /* the wrong side, the two sides, not a number: no estimate */
         const radar_curve_est_t before = *curve_at(16.0f);
         static const float none[] = { 0.0f, 0.4f, NAN };
@@ -3621,7 +3622,7 @@ static void test_curve_flashes(void)
     for (size_t k = 0; k < RC_FLASHES_MAX + 40; k++) many[k] = -5000 + (int32_t)k * 100;
     radar_curve_est_t e;
     radar_curve_start(&s_curve);
-    for (int k = 0; k < 30; k++) {
+    for (int k = 0; k < 36; k++) {
         radar_curve_block(&s_curve, s_sw.q, s_sw.i, -1.0f, k % 2 ? odd : many, k % 2 ? 7 : RC_FLASHES_MAX + 40, &e);
         CHECK(isfinite(e.pass_ms) && isfinite(e.speed_mps) && isfinite(e.score));
     }
@@ -5000,16 +5001,17 @@ static void test_curve_plan(void)
     club_begin(&p, &s, T, T + 40);
     CHECK(p.speed_wait && p.curve && p.speed_until_us == T + CLUB_CURVE_WAIT_US);
     CHECK(club_next(&p, T + 70000, false, false, INT64_MIN, &until) == CLUB_WAIT && until == T + CLUB_CURVE_WAIT_US);
-    s.ball_predict_us = 120000;
+    s.ball_predict_us = CLUB_CURVE_WAIT_US + 20000;
+    s.mic_wait_ms = 200;
     club_begin(&p, &s, T, T + 40);
     club_speed(&p, &s, 0.0f, T + CLUB_CURVE_WAIT_US);
     CHECK(p.impact_us == INT64_MIN && p.period_us == 5000 && p.ball_count == 8 && p.ball_period_us == 1750);
-    CHECK(p.first_us == T + CLUB_CURVE_WAIT_US && p.predict && p.predict_us == T + 120000);
+    CHECK(p.first_us == T + CLUB_CURVE_WAIT_US && p.predict && p.predict_us == T + CLUB_CURVE_WAIT_US + 20000);
     CHECK(club_next(&p, T + CLUB_CURVE_WAIT_US, false, false, INT64_MIN, &until) == CLUB_FLASH);
     club_flash_given(&p, T + CLUB_CURVE_WAIT_US);
-    CHECK(!club_edge_early(&p, T + 101000));                      /* no window without a prediction */
-    CHECK(club_next(&p, T + 101010, false, true, T + 101000, &until) == CLUB_BALL);
-    CHECK(club_next(&p, T + 120000, false, false, INT64_MIN, &until) == CLUB_PREDICTED);
+    CHECK(!club_edge_early(&p, T + CLUB_CURVE_WAIT_US + 1000));   /* no window without a prediction */
+    CHECK(club_next(&p, T + CLUB_CURVE_WAIT_US + 1010, false, true, T + CLUB_CURVE_WAIT_US + 1000, &until) == CLUB_BALL);
+    CHECK(club_next(&p, T + CLUB_CURVE_WAIT_US + 20000, false, false, INT64_MIN, &until) == CLUB_PREDICTED);
     /* An edge before the first estimate starts the ball flashes with the settings, as club_auto 1. */
     curve_settings(&s);
     club_begin(&p, &s, T, T + 40);
@@ -5325,22 +5327,23 @@ static void test_curve_shot(void)
         CHECK(r.act == CLUB_STOP && r.club == 0);
     }
 
-    /* No estimate: the settings from the end of the wait (100 ms). ball_predict_us (62 ms) is then in the past. */
+    /* No estimate: the settings from the end of the wait (140 ms). ball_predict_us (62 ms) is then in the past. */
     {
         r = curve_shot(&s, NULL, 0, NO_EDGE, 1, INT64_MAX, 0);
         CHECK(r.act == CLUB_PREDICTED && r.ball == CLUB_CURVE_WAIT_US && r.impact == INT64_MIN && r.club == 0);
-        s.ball_predict_us = 112000;
+        s.mic_wait_ms = 200;
+        s.ball_predict_us = 152000;
         r = curve_shot(&s, NULL, 0, NO_EDGE, 1, INT64_MAX, 0);
-        CHECK(r.act == CLUB_PREDICTED && r.ball == 112000 && r.club == 3 && r.club_us[0] == 100000);
+        CHECK(r.act == CLUB_PREDICTED && r.ball == 152000 && r.club == 3 && r.club_us[0] == 140000);
         s.ball_predict_us = 0;
         r = curve_shot(&s, NULL, 0, NO_EDGE, 1, INT64_MAX, 0);
         CHECK(r.act == CLUB_END && r.club == 4 && r.ball == INT64_MIN);
-        s.ball_predict_us = 140000;
+        s.ball_predict_us = 180000;
         /* An estimate after the end of the wait takes the plan over. */
-        const curve_est_t after[] = { { 107000, 126000, 12.5f } };
+        const curve_est_t after[] = { { 147000, 166000, 12.5f } };
         r = CURVE_SHOT(&s, after, NO_EDGE, INT64_MAX);
-        CHECK(r.act == CLUB_PREDICTED && r.ball == 130000 && r.club == 4 && r.club_us[1] == 105000);
-        CHECK(r.club_us[2] == 123000 && r.club_us[3] == 126500);
+        CHECK(r.act == CLUB_PREDICTED && r.ball == 170000 && r.club == 4 && r.club_us[1] == 145000);
+        CHECK(r.club_us[2] == 163000 && r.club_us[3] == 166500);
         s.ball_predict_us = 62000;
         /* mic_wait_ms ends before the wait. */
         s.mic_wait_ms = 50;
@@ -5422,7 +5425,7 @@ static void test_curve_model(void)
         int64_t pass = first - 5000 + RND(60000);
         size_t n = 1 + (size_t)RND(60);
         for (size_t j = 0; j < n; j++) {
-            est[j] = (curve_est_t){ first + (int64_t)j * 2500, pass, 8.0f + (float)RND(11) };
+            est[j] = (curve_est_t){ first + (int64_t)j * 2500, pass, 4.0f + (float)RND(15) };
             pass += RND(3001) - 1500;
         }
         int64_t edges[2] = { 20000 + RND(120000), 0 };
@@ -5516,9 +5519,9 @@ static void test_curve_temporary(void)
         CHECK(club_next(&p, CURVE_T + 190001, false, false, INT64_MIN, &until) == CLUB_END);
         /* The same with no estimate and with settings that have no predicted start. */
         s.ball_predict_us = 195000;
-        const curve_est_t late[] = { { 125000, 100000, 12.5f } };
+        const curve_est_t late[] = { { 145000, 120000, 12.5f } };
         r = CURVE_SHOT(&s, late, NO_EDGE, INT64_MAX);
-        CHECK(r.act == CLUB_PREDICTED && r.ball == 132000);
+        CHECK(r.act == CLUB_PREDICTED && r.ball == 152000);
         s.ball_predict_us = 62000;
     }
     /* ball_predict_us 0 and no microphone: no estimate can give a start, so there is no wait. */
@@ -5546,26 +5549,26 @@ static void test_curve_warning(void)
     settings_t s;
     curve_settings(&s);
     /* The limit uses the lowest speed that the fit can give. */
-    CHECK(CLUB_CURVE_CMPS_MIN == 644 && fabsf(RC_SPEED_RATIO * RC_SPEED_MIN_MPS * 100.0f - CLUB_CURVE_CMPS_MIN) < 0.01f);
-    CHECK(RC_SPEED_RATIO == 0.92f && strstr(CLUB_TEXT_CURVE_WAIT, " / 6.44 ") != NULL);
-    s.mic_wait_ms = 147;                        /* 140 ms and 50 mm at 6.44 m/s: 147.764 ms */
+    CHECK(CLUB_CURVE_CMPS_MIN == 368 && fabsf(RC_SPEED_RATIO * RC_SPEED_MIN_MPS * 100.0f - CLUB_CURVE_CMPS_MIN) < 0.01f);
+    CHECK(RC_SPEED_RATIO == 0.92f && strstr(CLUB_TEXT_CURVE_WAIT, " / 3.68 ") != NULL);
+    s.mic_wait_ms = 173;                        /* 160 ms and 50 mm at 3.68 m/s: 173.587 ms */
     CHECK_STR(STR0(club_wait_warning(&s)), CLUB_TEXT_CURVE_WAIT);
-    s.mic_wait_ms = 148;
+    s.mic_wait_ms = 174;
     CHECK(club_wait_warning(&s) == NULL);
-    s.impact_margin_us = 237;
+    s.impact_margin_us = 414;
     CHECK_STR(STR0(club_wait_warning(&s)), CLUB_TEXT_CURVE_WAIT);
-    s.impact_margin_us = 236;
+    s.impact_margin_us = 413;
     CHECK(club_wait_warning(&s) == NULL);
-    s.impact_offset_mm = 400;                   /* 202.348 ms */
-    s.mic_wait_ms = 202;
+    s.impact_offset_mm = 400;                   /* 269.109 ms */
+    s.mic_wait_ms = 269;
     CHECK_STR(STR0(club_wait_warning(&s)), CLUB_TEXT_CURVE_WAIT);
-    s.mic_wait_ms = 203;
+    s.mic_wait_ms = 270;
     CHECK(club_wait_warning(&s) == NULL);
     /* With no warning, the slowest estimate has its predicted start in mic_wait_ms. */
     club_plan_t p;
     club_begin(&p, &s, 0, 40);
     club_curve(&p, &s, CLUB_CURVE_PASS_MAX_MS * 1000, (float)CLUB_CURVE_CMPS_MIN / 100.0f, 11000);
-    CHECK(p.predict && p.predict_us > 202000);
+    CHECK(p.predict && p.predict_us > 269000);
     s.club_auto = 1;                            /* the limit and the text of 0.13.0 do not change */
     s.mic_wait_ms = 140;
     CHECK_STR(STR0(club_wait_warning(&s)), CLUB_TEXT_AUTO_WAIT);

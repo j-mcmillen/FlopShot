@@ -152,7 +152,7 @@ void club_curve(club_plan_t *p, const settings_t *s, int64_t pass_us, float mps,
     p->speed_wait = false;
     p->speed_mps = mps;
     p->pass_us = pass_us;
-    /* mm / (m/s) = ms. The limit prevents an overflow; the fit gives 6.44 m/s or more (CLUB_CURVE_CMPS_MIN). */
+    /* mm / (m/s) = ms. The limit prevents an overflow; the fit gives 3.68 m/s or more (CLUB_CURVE_CMPS_MIN). */
     const float offset_us = (float)s->impact_offset_mm * 1000.0f / (mps > 0.1f ? mps : 0.1f);
     p->impact_us = pass_us + (int64_t)(offset_us + 0.5f);
     p->period_us = row->club_period_us;

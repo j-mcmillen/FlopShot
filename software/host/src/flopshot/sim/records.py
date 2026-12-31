@@ -106,7 +106,7 @@ SPEED_KNOWN_US = 31_000
 #: first estimate of the radar curve, and ``CLUB_EARLY_HOLDOFF_US``: after an early edge, the
 #: microphone listens again after this time. In the simulator, the first estimate is known at
 #: ``SPEED_KNOWN_US``, if a test does not give other estimates (``ShotRun.club_estimates``).
-CLUB_CURVE_WAIT_US = 100_000
+CLUB_CURVE_WAIT_US = 140_000
 CLUB_EARLY_HOLDOFF_US = 2000
 #: radar_speed.c ``radar_impact_defaults``: a_ms, b, min_mps, max_mps, min_ms, max_ms.
 IMPACT = (7.0, 676.0, 4.0, 60.0, 30.0, 180.0)
@@ -717,7 +717,11 @@ def _curve_plan(
         else:
             flash: int | None = None
             given = len(club)
-            if not passed and given < count and (run.club_budget is None or given < run.club_budget):
+            if (
+                not passed
+                and given < count
+                and (run.club_budget is None or given < run.club_budget)
+            ):
                 last = club[-1] if club else None
                 if impact is not None and auto.row is not None:
                     left = count - given

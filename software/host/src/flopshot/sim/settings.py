@@ -61,9 +61,9 @@ CLUB_AUTO_WAIT = (
 )
 #: club_logic.h ``CLUB_CURVE_PASS_MAX_MS``, ``CLUB_CURVE_CMPS_MIN`` (cm/s) and
 #: ``CLUB_TEXT_CURVE_WAIT`` (protocol 10).
-CLUB_CURVE_PASS_MAX_MS, CLUB_CURVE_CMPS_MIN = 140, 644
+CLUB_CURVE_PASS_MAX_MS, CLUB_CURVE_CMPS_MIN = 160, 368
 CLUB_CURVE_WAIT = (
-    "Warning: mic_wait_ms is less than 140 ms plus impact_offset_mm / 6.44 plus impact_margin_us. "
+    "Warning: mic_wait_ms is less than 160 ms plus impact_offset_mm / 3.68 plus impact_margin_us. "
     "With club_auto 2, the impact of a slow swing or the predicted start can come later than "
     "mic_wait_ms, and the shot then has no ball flash."
 )

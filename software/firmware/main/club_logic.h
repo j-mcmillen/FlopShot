@@ -67,18 +67,20 @@
 #define CLUB_AUTO_WAIT_MS    140
 #define CLUB_TEXT_AUTO_WAIT  "Warning: mic_wait_ms is less than 140 ms plus impact_margin_us. With club_auto 1, the impact of a slow swing or the predicted start can come later than mic_wait_ms, and the shot then has no ball flash."
 
-/* 0.14.0: with club_auto 2, the longest wait for the first estimate after the detection (first value). It is long: the
- * impact of the 19 recorded hits was 53 ms to 101 ms after the detection, and a good estimate can come only 8 ms before
- * it. With a short wait, ball_predict_us (62 ms) would start the ball flashes of a slow swing before its estimate comes.
- * A microphone edge in this time starts the ball flashes. */
-#define CLUB_CURVE_WAIT_US   100000
+/* 0.14.0: with club_auto 2, the longest wait for the first estimate after the detection (first value). It is long: with a
+ * short wait, ball_predict_us (62 ms) would start the ball flashes of a slow swing before its estimate comes. A microphone
+ * edge in this time starts the ball flashes. 0.15.0: 140 ms (0.14.0: 100 ms), because with radar_min_hz 1050 the impact
+ * of the 49 recorded swings is 49 ms to 140 ms after the detection. The first estimate came 10 ms or 15 ms after it. */
+#define CLUB_CURVE_WAIT_US   140000
 /* 0.14.0: the latest pass time after the detection and the lowest speed of the curve fit (radar-impact-prediction.md
- * section 2). mic_wait_ms must hold the latest impact: 140 ms + impact_offset_mm / (6.44 m/s) + impact_margin_us. */
-#define CLUB_CURVE_PASS_MAX_MS  140
-#define CLUB_CURVE_CMPS_MIN     644      /* cm/s. The assertion compares it with the constants of the fit */
+ * section 2). mic_wait_ms must hold the latest impact: 160 ms + impact_offset_mm / (3.68 m/s) + impact_margin_us. */
+#define CLUB_CURVE_PASS_MAX_MS  160
+#define CLUB_CURVE_CMPS_MIN     368      /* cm/s. The assertion compares it with the constants of the fit */
 _Static_assert(CLUB_CURVE_CMPS_MIN == RC_EST_MIN_CMPS,
                "the lowest speed of the fit changed: change this number, CLUB_TEXT_CURVE_WAIT and the documents");
-#define CLUB_TEXT_CURVE_WAIT "Warning: mic_wait_ms is less than 140 ms plus impact_offset_mm / 6.44 plus impact_margin_us. With club_auto 2, the impact of a slow swing or the predicted start can come later than mic_wait_ms, and the shot then has no ball flash."
+_Static_assert((float)CLUB_CURVE_PASS_MAX_MS >= RC_T0_MAX_MS && RC_END_MS >= RC_T0_MAX_MS + RC_AFTER_PASS_MS,
+               "the latest pass time of the fit changed: change these numbers, CLUB_TEXT_CURVE_WAIT and the documents");
+#define CLUB_TEXT_CURVE_WAIT "Warning: mic_wait_ms is less than 160 ms plus impact_offset_mm / 3.68 plus impact_margin_us. With club_auto 2, the impact of a slow swing or the predicted start can come later than mic_wait_ms, and the shot then has no ball flash."
 /* 0.14.0: after a microphone edge that came too early, the microphone listens again after this time (first value). One
  * sound gives many edges: without it, each of them counts. The 20 ms of MIC_HOLDOFF_US would hide the impact. */
 #define CLUB_EARLY_HOLDOFF_US   2000

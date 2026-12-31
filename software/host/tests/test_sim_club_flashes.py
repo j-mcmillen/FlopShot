@@ -587,8 +587,8 @@ def test_with_no_curve_the_settings_give_the_times(kw: dict[str, Any]) -> None:
     r = curve_shot(**kw)
     assert "club_pass_us" not in r and "mic_early_ignored" not in r
     assert r["club_speed_mps"] is None and r["impact_pred_us"] is None
-    # The controller waits 100 ms for an estimate, then the settings give the times.
-    assert after_radar(r, "flash_us") == [100_000 + 1750 * k for k in range(8)]
+    # The controller waits 140 ms for an estimate, then the settings give the times.
+    assert after_radar(r, "flash_us") == [140_000 + 1750 * k for k in range(8)]
     r = curve_shot(**kw, edge_us=70_000)
     assert r["ball_start"] == "mic" and after_radar(r, "flash_us")[0] == 70_000
     assert r["club_flash_us"] == []
@@ -665,9 +665,9 @@ def test_the_microphone_listens_again_2_ms_after_an_early_edge() -> None:
 
 
 def test_the_warning_of_the_curve_has_its_own_limit() -> None:
-    rig = Rig("mic_wait_ms 147", gate=False, arm=None)
-    assert rig.ask("set club_auto 2")["text"].endswith(cfg.CLUB_CURVE_WAIT)  # 147.764 ms
-    assert "Warning" not in rig.ask("set mic_wait_ms 148")["text"]
+    rig = Rig("mic_wait_ms 173", gate=False, arm=None)
+    assert rig.ask("set club_auto 2")["text"].endswith(cfg.CLUB_CURVE_WAIT)  # 173.587 ms
+    assert "Warning" not in rig.ask("set mic_wait_ms 174")["text"]
     assert rig.ask("set impact_offset_mm 100")["text"].endswith(cfg.CLUB_CURVE_WAIT)
 
 
