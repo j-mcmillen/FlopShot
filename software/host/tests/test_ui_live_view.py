@@ -342,11 +342,12 @@ def test_latest_frame_error_does_not_stop_the_preview(parent: QWidget) -> None:
 
 def test_same_frame_is_not_decoded_again(parent: QWidget, monkeypatch: pytest.MonkeyPatch) -> None:
     proxy = FakeProxy()
-    proxy.frames = {"a": grey_frame("a", 7, scene(320, 200))}
     window = open_window(parent, proxy)
     calls: list[int] = []
     real = pw.focus_value
     monkeypatch.setattr(pw, "focus_value", lambda img: calls.append(1) or real(img))
+    # The frame comes after the counter: the worker of a page that is open starts at once.
+    proxy.frames = {"a": grey_frame("a", 7, scene(320, 200))}
     tick(window)
     tick(window)
     assert len(calls) == 1
