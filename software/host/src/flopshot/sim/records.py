@@ -113,7 +113,14 @@ IMPACT = (7.0, 676.0, 4.0, 60.0, 30.0, 180.0)
 #: radar_speed.h ``RADAR_CLUB_RATIO``: the speed for the table / the speed of the radar.
 CLUB_RATIO = 1.7
 #: radar_speed.c ``radar_flash_table``: below_mps, ball_count, ball_period_us, club_period_us.
-FLASH_TABLE = ((12.0, 8, 8500, 5000), (25.0, 7, 4400, 3500), (60.0, 8, 1750, 1750))
+#: Firmware 0.15.1 (issue #643) has these rows. The simulator uses them for each protocol version;
+#: firmware 0.13.0 to 0.15.0 had 3 rows with other limits and periods.
+FLASH_TABLE = (
+    (8.0, 8, 8500, 5000),
+    (10.0, 7, 4400, 5000),
+    (25.0, 8, 3500, 3500),
+    (60.0, 8, 2000, 1750),
+)
 #: The causes of a halt and the text of ``strobe_flash`` after them.
 CAUSES = {"stop": NOT_ARMED, "disarm": NOT_ARMED, "fault": FAULT_LATCHED, "arm_end": ARM_ENDED}
 
