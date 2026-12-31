@@ -915,8 +915,8 @@ def calibration_warning_scene(stage: Stage) -> None:
 
 @scene("board-calibration")
 def board_calibration_scene(stage: Stage) -> None:
-    """The camera calibration: the focus step and the pictures of the board. The test cameras in
-    stream mode show synthetic pictures of the board, one for each pose."""
+    """The camera calibration: the pictures of the board. The test cameras in stream mode show
+    synthetic pictures of the board, one for each pose. (104 was the focus step: "new-focus".)"""
     import numpy as np
     from PySide6.QtCore import Qt
     from test_calibration_calframes_e2e import SHUTTERS
@@ -964,15 +964,9 @@ def board_calibration_scene(stage: Stage) -> None:
         app.arm()
         window.activateWindow()
         window.tabs.setCurrentWidget(window.camera_tab)
-        window.focus_first_check.setChecked(True)
-        window.start_board_btn.click()
-        view = window.board_view
-        stage.wait(lambda: view.focus, "the focus step")
-        stage.pump(3.0)
-        stage.grab("104-focus-step", window, "Focus step")
-
         window.pose_spin.setValue(4.0)
-        view.focus_done_btn.click()
+        view = window.board_view
+        window.start_board_btn.click()
         stage.wait(lambda: events and events[-1].phase == "start", "the start of the pictures")
         stage.grab("105-board-start", window, "Pictures of the board, go to the unit")
 
@@ -1808,6 +1802,120 @@ def new_tee_zones_scene(stage: Stage) -> None:
         stage.wait(lambda: page.zones_saved, "the answer of the core")
         balls(app)
         app.grab("11-kept-checked", "After the button: The zones are correct")
+
+
+@scene("new-focus", BUILD_OUTPUT / "part-8")
+def new_focus_scene(stage: Stage) -> None:
+    """The step Focus of the lenses as a page (issue #630). Synthetic pictures of the board: a
+    blurred one shows a lens that is not in focus."""
+    import cv2
+    import numpy as np
+    from test_calibration_calframes_e2e import SHUTTERS
+
+    from flopshot.calibration.board import DEFAULT_BOARD, write_board
+    from flopshot.runner.simulate import make_sim_setup
+    from flopshot.synth.camcal import FastBoardRenderer, board_poses, calibration_rig
+    from flopshot.ui.board_settings import BoardValues, save_board_values
+    from flopshot.ui.setup_steps import StepKey
+
+    def both(app: App, name: str, text: str) -> None:
+        """The large screen, then the small one."""
+        app.grab(name, text)
+        app.window.resize(*SMALL_SCREEN)
+        stage.pump(0.5)
+        app.grab(f"{name}-1366x768", f"{text}, small screen")
+        app.window.resize(*SCREEN)
+        stage.pump(0.4)
+
+    renderer = FastBoardRenderer(calibration_rig())
+    (images,) = (found for _, found in renderer.pictures(board_poses(1, seed=3), seed=1))
+    setup = make_sim_setup(seed=13, stream=SHUTTERS, calibration_images=images, proto=9)
+    scenes = setup.stream_scenes
+
+    def lens(blur: dict[str, float]) -> None:
+        for c, item in scenes.items():
+            image = images[c]
+            if blur[c]:
+                image = cv2.GaussianBlur(image, (0, 0), blur[c])
+            item.watch = (image * 0.3).astype(np.uint8)
+
+    lens({"a": 0.0, "b": 0.0})
+    folder = stage.folder("focus-board")
+    write_board(DEFAULT_BOARD, folder)
+    with App(stage, "focus", setup=setup) as app:
+        window = app.window
+        page, step = window.focus_page, window.focus_step
+        word = page.card.word_label
+
+        def begin() -> None:
+            stage.wait(page.start_button.isEnabled, "the button")
+            page.start_button.click()
+
+        def values() -> None:
+            stage.wait(lambda: word.text() == "on", "the light")
+            stage.wait(
+                lambda: all(p.picture.isVisible() for p in page.panels.values()), "the values"
+            )
+
+        window.show_step(StepKey.FOCUS)
+        both(app, "01-no-session", "The step Focus, no session and no board")
+        app.start()
+        save_board_values(window.store, BoardValues(str(folder / "board.json"), 18.02, 13.01))
+        stage.pump(0.5)
+        both(app, "02-before-the-start", "Before the click: the warning and the button that arms")
+
+        # The light waits: the controller does not answer the arm command yet.
+        server, real = setup.server, setup.server._on_line
+        held: list[str] = []
+
+        def hold(line: str) -> None:
+            if line.split(" ", 1)[-1].startswith("ready"):
+                held.append(line)
+            else:
+                real(line)
+
+        server._on_line = hold
+        begin()
+        stage.wait(lambda: bool(held), "the arm command")
+        stage.pump(0.2)
+        app.grab("03-waiting", "After the click: the light is not on yet")
+        server._on_line = real
+        for line in held:
+            real(line)
+        values()
+        stage.pump(1.5)
+        both(app, "04-light-on", "The light is on, the board is found")
+        lens({"a": 1.2, "b": 0.0})
+        stage.pump(2.0)
+        both(app, "05-worse", "The lens of camera A was turned past its best value")
+
+        scenes["b"].watch = np.zeros_like(images["b"])
+        stage.wait(lambda: page.panels["b"].reason.text().startswith("No light"), "the dark one")
+        stage.pump(0.3)
+        both(app, "06-dark-picture", "Camera B gives a dark picture, with its reason")
+        app.key(_escape())
+        stage.wait(lambda: not app.ctl.armed and step.state == "idle", "the end")
+        stage.pump(0.5)
+        both(app, "07-light-ended", "Stop ended the light: R arms for a shot again")
+
+        lens({"a": 0.0, "b": 0.0})
+        begin()
+        values()
+        app.key(_escape())
+        begin()  # directly after Stop: the core refuses it
+        stage.wait(lambda: word.text() == "refused", "the refusal")
+        stage.wait(lambda: step.state == "idle", "the end of the refused step")
+        both(app, "08-refused", "The core refuses the start, with its reason")
+        stage.pump(1.2)
+        begin()
+        values()
+        page.done_button.click()
+        stage.wait(lambda: step.state == "idle" and not app.ctl.armed, "the end")
+        stage.pump(0.5)
+        app.grab("09-focus-is-set", "After the button: The focus is set")
+        window.show_page(window.page.SETUP)
+        stage.pump(0.4)
+        app.grab("10-row-done", "The row of the page Setup")
 
 
 def _escape() -> Any:

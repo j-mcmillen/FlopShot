@@ -636,6 +636,7 @@ def test_each_menu_entry_asks_or_keeps_the_page_and_ends_the_light(
         rig.window.setup_light.release()
     assert asked == {
         "Settings...",
+        "Focus of the lenses...",
         "OpenGolfSim...",
         "Reference data settings...",
         "Note for the last record (N)",  # the page Play

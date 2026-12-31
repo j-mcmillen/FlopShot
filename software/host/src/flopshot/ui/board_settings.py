@@ -1,0 +1,124 @@
+"""The board of the camera calibration that the app keeps: its file and its measured sizes (issue
+#630).
+
+The user gives these values one time, in the calibration window (tab "Camera calibration"). The page
+"Focus of the lenses" only shows them and uses them. They are in the preference store. The numbers
+of the board itself stay in its file (``calibration.board.read_board``): the app reads the file
+again when it changed.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any
+
+from flopshot.calibration.board import BoardSpec, read_board
+
+log = logging.getLogger(__name__)
+
+FILE_KEY = "calibration_board/file"
+SQUARE_KEY = "calibration_board/square_mm"
+MARKER_KEY = "calibration_board/marker_mm"
+
+NO_BOARD_TEXT = "No board is selected."
+#: Where the user gives the values.
+WHERE_TEXT = (
+    "Give the board in the calibration window: tab Camera calibration, field Board, with its "
+    "measured sizes."
+)
+
+
+@dataclass(frozen=True, slots=True)
+class BoardValues:
+    """``square_mm``, ``marker_mm``: the measured sizes, or 0: the sizes of the file."""
+
+    path: str = ""
+    square_mm: float = 0.0
+    marker_mm: float = 0.0
+
+    @property
+    def name(self) -> str:
+        """The name of the file. The windows never show the folder: it can have personal data."""
+        return Path(self.path).name
+
+    def board(self) -> BoardSpec:
+        """The board with its measured sizes. Raises ``ValueError`` or ``OSError``."""
+        spec = read_board(Path(self.path))
+        changes = {}
+        if self.square_mm > 0:
+            changes["square_m"] = self.square_mm / 1000.0
+        if self.marker_mm > 0:
+            changes["marker_m"] = self.marker_mm / 1000.0
+        return replace(spec, **changes) if changes else spec
+
+
+def _size(value: Any) -> float:
+    try:
+        number = float(str(value))
+    except ValueError:
+        return 0.0
+    return number if 0.0 < number <= 200.0 else 0.0
+
+
+def load_board_values(store: Any) -> BoardValues:
+    if store is None:
+        return BoardValues()
+    path = str(store.value(FILE_KEY) or "").strip()
+    return BoardValues(path, _size(store.value(SQUARE_KEY)), _size(store.value(MARKER_KEY)))
+
+
+def save_board_values(store: Any, values: BoardValues) -> None:
+    if store is None or load_board_values(store) == values:
+        return
+    store.setValue(FILE_KEY, values.path)
+    store.setValue(SQUARE_KEY, values.square_mm)
+    store.setValue(MARKER_KEY, values.marker_mm)
+    store.sync()
+
+
+def sizes_text(values: BoardValues, board: BoardSpec) -> str:
+    """The board for the user, for example "board.json: 11 x 9 squares, ..."."""
+
+    def size(name: str, metres: float, measured: float) -> str:
+        return f"{name} {metres * 1000:.3f} mm ({'measured' if measured else 'as the file'})"
+
+    return (
+        f"{values.name}: {board.cols} x {board.rows} squares, {board.dictionary}, "
+        f"{size('square', board.square_m, values.square_mm)}, "
+        f"{size('marker', board.marker_m, values.marker_mm)}."
+    )
+
+
+class KeptBoard:
+    """The kept board for a page. ``look`` reads the file only when the values or the file
+    changed."""
+
+    def __init__(self, store: Any) -> None:
+        self.store = store
+        self.board: BoardSpec | None = None
+        self.text = NO_BOARD_TEXT  # the sizes, or why there is no board
+        self._seen: Any = None
+
+    def look(self) -> None:
+        values = load_board_values(self.store)
+        try:
+            stat = os.stat(values.path) if values.path else None
+            key: Any = (values, stat and (stat.st_mtime_ns, stat.st_size))
+        except OSError:
+            key = (values, "no file")
+        if key == self._seen:
+            return
+        self._seen, self.board = key, None
+        if not values.path:
+            self.text = NO_BOARD_TEXT
+            return
+        try:
+            self.board = values.board()
+            self.text = sizes_text(values, self.board)
+        except (OSError, ValueError) as exc:
+            log.warning("the kept board is not valid: %s", exc)
+            why = "the app cannot read the file" if key[1] == "no file" else "its values are wrong"
+            self.text = f"The board {values.name} is not valid: {why}."
