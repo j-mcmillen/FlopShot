@@ -584,7 +584,9 @@ def test_the_command_reports_the_microphone_with_the_sound_delay_of_the_session_
     mic_us = shot["controller_record"]["mic_us"]
     assert seen == [pytest.approx(mic_us - 0.6 / 343.0 * 1e6, abs=0.01)]
     times = read_analysis_file(_records(session)[0] / "analysis.json")["times"]
-    assert times["mic_difference_us"] == pytest.approx(times["impact_us"] - seen[0])
+    # One picture with all the flashes: launch times one flash period apart are possible for this
+    # fast shot, thus there is no impact time and no difference (issue #627).
+    assert times["impact_us"] is None and times["mic_difference_us"] is None
     assert _run(session, "--records", "1", "--calibration", "none", "--force") == cli.EXIT_OK
     assert seen[1:] == [None]
     assert evidence == [None, None]

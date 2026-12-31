@@ -371,7 +371,7 @@ def test_with_spin_keeps_the_other_values_and_the_result_word():
     assert with_spin(base, None) is base
     assert with_spin(base, SpinResult()) is base
     # The quality step alone gives no spin (no fit here: a failed result).
-    assert quality(None, None, None, None).values["spin_rate_rpm"].status == "none"
+    assert quality(None, None, None).values["spin_rate_rpm"].status == "none"
 
 
 # ---------------------------------------------------------------- against the synthetic truth

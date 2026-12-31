@@ -22,7 +22,7 @@ import pytest
 
 from flopshot.analysis import ANALYSIS_VERSION, SETTINGS_VERSION, analyse_record, record_input
 from flopshot.analysis.detect.classic import DETECTOR_VERSION
-from flopshot.analysis.quality import FLAG_NAMES
+from flopshot.analysis.quality import BALL_BOUNCED, FLAG_NAMES, IMAGES_DISAGREE
 from flopshot.analysis.result import (
     NO_VALUE_ERROR,
     current_versions,
@@ -83,6 +83,7 @@ TOP_FIELDS = [
     "cameras",
     "times",
     "ball_at_rest",
+    "ball_path",
     "shot",
     "radar",
     "comparison",
@@ -208,15 +209,13 @@ def test_the_cameras_times_and_ball_at_rest_come_from_the_steps(analysed) -> Non
     expected = sorted(flashes[(p.frame, p.flash)] for p in result.positions.moving)
     assert times["flash_us"] == expected and len(expected) >= 2
     assert all(isinstance(t, int) for t in times["flash_us"])
-    assert times["launch_us"] == pytest.approx(result.fit.launch_us)
-    # The club step (task V6-T2): the impact is 195 us before the launch. The sound
-    # delay comes from the session calibration (issue #335): the microphone difference is the
-    # impact minus the microphone time minus this delay.
-    assert times["impact_us"] == pytest.approx(result.club.impact_us)
-    assert times["impact_us"] == pytest.approx(result.fit.launch_us - 195.0)
-    assert (times["impact_utc"] is None) == (record.clock is None)
-    mic_impact_us = record.controller_record["mic_us"] - inp.sound_delay_us
-    assert times["mic_difference_us"] == pytest.approx(times["impact_us"] - mic_impact_us)
+    # One picture with all the flashes: launch times one flash period apart are possible for this
+    # fast shot (issue #627). Then there is no launch time, no impact time and no difference from
+    # the microphone. With a launch time: test_analysis_club and test_analysis_pipeline.
+    assert result.fit.launch_us is None and times["launch_us"] is None
+    assert result.club.impact_us is None and times["impact_us"] is None
+    assert times["impact_utc"] is None
+    assert inp.sound_delay_us is not None and times["mic_difference_us"] is None
     assert times["duration_ms"] == 123
     rest = obj["ball_at_rest"]
     b = result.ball_at_rest
@@ -238,7 +237,7 @@ def test_radar_comparison_and_quality_without_their_steps(analysed) -> None:
     assert obj["comparison"] == {"radar_ball_difference": None, "radar_club_difference": None}
     # Task V4-T5: each flag of section 10.1 is examined; the flags that apply are in "flags",
     # with the fields of section 12.6, and each is in "examined".
-    assert obj["quality"]["examined"] == list(FLAG_NAMES)
+    assert obj["quality"]["examined"] == [*FLAG_NAMES, BALL_BOUNCED, IMAGES_DISAGREE]
     flags = obj["quality"]["flags"]
     assert flags == [
         {"name": f.name, "keys": list(f.keys), "value": f.value, "text": f.text}
@@ -378,7 +377,8 @@ def test_the_failed_object_after_an_exception_agrees_with_the_format() -> None:
         duration_ms=5,
     )
     assert check_analysis_object(obj) == []
-    assert list(obj) == TOP_FIELDS
+    # The ball step did not run: there is no "ball_path".
+    assert list(obj) == [name for name in TOP_FIELDS if name != "ball_path"]
     assert obj["result"] == "failed" and obj["error"] == "RuntimeError: boom"
     assert obj["run"] == 2 and obj["record"] == 7
     assert obj["analysis_version"] == ANALYSIS_VERSION

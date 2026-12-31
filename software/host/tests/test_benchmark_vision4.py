@@ -636,7 +636,7 @@ def test_the_table_and_the_check_of_the_image_causes_of_the_full_run() -> None:
     assert not any("radius_contradiction" in x.text for x in check(_ci_shots(), "ci"))
 
 
-def test_a_file_without_the_reasons_can_be_read_and_does_not_pass_the_rule() -> None:
+def test_a_file_without_the_reasons_can_be_read_and_has_no_rule_for_them() -> None:
     cell = ("study", 0.5, "full-irons")
     shots = _with_reasons(cell, ["rival unused-on-path"])
     text = shots_csv(shots)
@@ -657,16 +657,10 @@ def test_a_file_without_the_reasons_can_be_read_and_does_not_pass_the_rule() -> 
     row = next(r for r in count_cause_rows(back) if (r.profile, r.distance_m, r.set_name) == cell)
     assert (row.few_ball_images, row.not_known, row.rival) == (1, 1, 0)
     lines = check(back, "full")
-    bad = [x for x in lines if not x.ok]
-    assert len(bad) == 1 and bad[0].rule == "3" and "study 0.50 m full-irons" in bad[0].text
-    assert "the file has no column ambiguous_reasons" in bad[0].text
+    # The flight fit gives no such reasons (issue #627): the rule is only for a file with them.
+    assert all(x.ok for x in lines) and not any(x.rule == "3" for x in lines)
     report = markdown(back, {"part": "full"}, data_folder="data")
-    assert "The data table has no column `ambiguous_reasons`" in report
-    assert "| `study` | 0.5 m | `full-irons` | 100 | 1 | 0 | 0 | 0 | 0 | 1 | not known |" in report
-    assert (
-        'The flash count as a cause (issue #231, section 6): 11 of 12 rows at 0.5 m obey "2 of '
-        '100 or fewer"; rows with reasons that are not known: 1.'
-    ) in report
+    assert "The flash count as a cause" not in report
 
 
 def test_a_file_with_the_column_and_a_short_row_is_refused() -> None:
