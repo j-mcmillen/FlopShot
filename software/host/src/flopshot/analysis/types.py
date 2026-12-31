@@ -545,7 +545,53 @@ FitStatus = Literal["ok", "rejected", "none"]
 #: ``fit_speed_max_mps``. ``direction``: the horizontal angle from the target line is more than
 #: ``fit_side_max_deg``. ``chi2``: ``chi2_per_dof`` stays more than ``fit_chi2_per_dof_max``
 #: after the removal of one outlier.
-FitReason = Literal["few_positions", "singular", "speed", "direction", "chi2"]
+#: The flight fit (issue #627) adds: ``no_calibration``: the fit needs a camera calibration of the
+#: two cameras. ``no_path``: no path of a ball agrees with the pictures. ``few_images``: a path was
+#: found, but fewer than 2 free ball images can be measured. ``left_view``: the ball left the view
+#: of the cameras before it gave sufficient images. ``image_mismatch``: too many ball images do not
+#: agree with the path.
+FitReason = Literal[
+    "few_positions",
+    "singular",
+    "speed",
+    "direction",
+    "chi2",
+    "no_calibration",
+    "no_path",
+    "few_images",
+    "left_view",
+    "image_mismatch",
+]
+
+#: The path of the flight fit (issue #627). ``"straight"``: from the ball at rest, with gravity.
+#: ``"bounce"``: the ball touched the mat after the impact. The values are then those of the
+#: flight AFTER the bounce, and the quality step gives them the status ``estimated``.
+FlightModel = Literal["straight", "bounce"]
+
+#: The comparison of a predicted ball image with the picture (issue #627). ``"agrees"``: the
+#: measured centre is near the path. ``"off"``: it is not. ``"not_measured"``: the image must be
+#: fully in the picture, but its centre cannot be measured (for example the club hides it).
+ImageCheckState = Literal["agrees", "off", "not_measured"]
+
+
+@dataclass(frozen=True, slots=True)
+class ImageCheck:
+    """One predicted ball image of the flight fit that is fully in the picture (issue #627)."""
+
+    camera: Camera
+    frame: int
+    #: The flash number, as ``BallPosition.flash``.
+    flash: int | None
+    t_us: float
+    #: The centre and the radius that the path predicts (px, original image).
+    x: float
+    y: float
+    r: float
+    state: ImageCheckState
+    #: The distance from the measured centre to the predicted centre (px). ``None`` if not measured.
+    distance_px: float | None = None
+    #: True if the fit used the image.
+    used: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -745,6 +791,15 @@ class BallFit:
     #: The relative bias of the speed from the air drag (section 8.4 step 7) that
     #: ``ball_speed_sigma_mps`` includes as an uncertainty.
     drag_sigma_ratio: float | None = None
+    #: The path of the flight fit (issue #627). ``None`` without a path.
+    model: FlightModel | None = None
+    #: The time of the contact with the mat (controller us), only for the model ``"bounce"``.
+    #: ``t0_us``, ``p_unit_m`` and ``v_unit_mps`` are then the values at this time, after the
+    #: bounce. ``launch_us`` stays the time of the impact of the club.
+    bounce_us: float | None = None
+    #: Each predicted ball image of the flight that is fully in the picture, in the sequence of
+    #: the times. The images before the bounce are not in it.
+    image_checks: tuple[ImageCheck, ...] = ()
 
     @property
     def ok(self) -> bool:
