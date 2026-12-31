@@ -60,6 +60,7 @@ class RaceRig:
         self.late = LateLink(self.core.arm._arm_link._link, 0.0)
         self.core.arm._arm_link._link = self.late
         self.lines: list[str] = []
+        self.sent: list[str] = []  # each line, also ``get``
         self.arms: list[tuple[int, int, int]] = []  # the settings of the controller at each arm
         self.set_time_s = 0.0
         self.on_line: Callable[[str], None] = lambda line: None
@@ -67,6 +68,7 @@ class RaceRig:
 
         def record(line: str) -> Any:
             text = line.split(" ", 1)[1] if line.startswith("@") else line
+            self.sent.append(text)
             if text.startswith("set "):
                 time.sleep(self.set_time_s)
             if text.startswith(("set ", "ready", "stop")):
@@ -319,3 +321,51 @@ def test_no_settings_after_the_stop_of_an_arm_that_sent_them(
     _wait(lambda: rig.lines[-1] == "stop" and not rig.sim.armed, what="the stop")
     time.sleep(1.5)
     assert rig.lines[-1] == "stop" and rig.good(), rig.lines
+
+
+@PATHS
+@pytest.mark.parametrize("order", ["after the arm", "with the lock"])
+def test_a_settings_job_for_idle_sends_nothing_in_an_arm(
+    make: Callable[[str], RaceRig], monkeypatch: pytest.MonkeyPatch, path: str, order: str
+) -> None:
+    """Issue #632. The job for IDLE gets the settings lock directly after ``ready``, and the core
+    knows the arm. ``order``: the job starts then, or it waited for the lock before it."""
+    rig = make(path)
+    rig.started()
+    rig.arm()
+    arm = rig.core.arm
+    go = threading.Event()
+    rig.core.submit_link_job("test_wait", lambda link: go.wait(HOLD_S))
+    rig.end()
+    n = len(rig.sent)
+
+    def known() -> bool:
+        return bool(arm.owned and arm.armed and not arm.arm_jobs_out)
+
+    if order == "with the lock":
+        # The lock is free after the answer to ``ready``. Then the core gets this answer first.
+        enter = SettingsLock.__enter__
+
+        def entered(lock: SettingsLock) -> SettingsLock:
+            got = enter(lock)
+            if threading.current_thread().name == "core-link-jobs":
+                _wait(known, timeout=HOLD_S, what="the arm in the core")
+            return got
+
+        rig.on_line = lambda line: go.set() if line == LAST_SET else None
+        monkeypatch.setattr(SettingsLock, "__enter__", entered)
+    rig.arm()
+    _wait(known, timeout=HOLD_S, what="the result of the arm")
+    go.set()
+    rig.link_jobs_done()
+    sent = rig.sent[n:]
+    after = sent[sent.index(READY) + 1 :]
+    # The pictures of the board have a job of their own: ``get`` and the settings of the burst.
+    words = ("set ",) if path == "pictures" else ("set ", "get")
+    assert not [x for x in after if x.startswith(words) and "set cal_flash" not in x], after
+    assert rig.good() and rig.sim.armed
+    # The settings of the session go after the end of the arm.
+    monkeypatch.undo()
+    rig.do(cmd.Stop(), cmd.EndBoardCapture(False), cmd.SetFocusStep(False))
+    rig.do(cmd.SetTeeWatch(False, rig.config))
+    _wait(lambda: rig.sim.settings["ball_gate"] == 0, timeout=HOLD_S, what="the settings in IDLE")
