@@ -217,6 +217,15 @@ def _same(scene: Scene, a: Path, b: Path) -> bool:
     return True
 
 
+def _at_rest(scene: Scene, view: View, path: Path, p: np.ndarray, rest: Rest | None) -> bool:
+    """True if the image of a ball at ``p`` is almost at the image of the ball at rest: the picture
+    does not tell if the ball moved."""
+    if rest is None:
+        return False
+    away = np.hypot(*(view.project(p) - view.project(path.rest)))
+    return bool(away < scene.settings.flight_still_part * float(view.radius(p)))
+
+
 def _refine(
     shot: Shot,
     found: Found,
@@ -241,6 +250,8 @@ def _refine(
                 xy = shown(view, p, path.down_px)
                 r = float(view.radius(p))
                 if not np.all(np.isfinite(xy)) or not view.inside(xy, 0.25 * r):
+                    continue
+                if _at_rest(scene, view, path, p, found.rest):
                     continue
                 got = shot.ball(view, e, path, reach)
                 if got is None or got[1].seen < s.flight_seen_min:
@@ -271,7 +282,7 @@ def _refine(
         if k < 2 and any(_same(scene, path, c.path) for c in known):
             return None
     begin = max(_begin(scene, path, sink), after)
-    checks = _examine(shot, path, begin, used)
+    checks = _examine(shot, path, begin, used, found.rest)
     first = _first(scene, path, [(c.event.t, c.state == "agrees") for c in checks], begin)
     checks = tuple(c for c in checks if c.event.t > first + _CONTACT_S)
     return Candidate(
@@ -286,7 +297,11 @@ def _refine(
 
 
 def _examine(
-    shot: Shot, path: Path, begin: float, used: set[tuple[str, tuple[str, int, int]]]
+    shot: Shot,
+    path: Path,
+    begin: float,
+    used: set[tuple[str, tuple[str, int, int]]],
+    rest: Rest | None,
 ) -> tuple[Check, ...]:
     """The comparison of each predicted ball image with the pictures."""
     scene, s = shot.scene, shot.settings
@@ -296,6 +311,8 @@ def _examine(
             p = path.at(e.t)
             xy = shown(view, p, path.down_px)
             if not np.all(np.isfinite(xy)) or not view.inside(xy, float(view.radius(p)) + 2.0):
+                continue
+            if _at_rest(scene, view, path, p, rest):
                 continue
             got = shot.ball(view, e, path, s.flight_check_reach_px)
             frame = e.frames[0] if got is None else got[0]
@@ -350,7 +367,12 @@ def quality(c: Candidate) -> float:
     return c.path.chi2 / c.path.dof
 
 
-def fit_paths(shot: Shot, prior_of: PriorOf, rests: Sequence[Rest]) -> list[Candidate]:
+def fit_paths(
+    shot: Shot,
+    prior_of: PriorOf,
+    rests: Sequence[Rest],
+    possible: Callable[[Candidate], bool],
+) -> list[Candidate]:
     """The candidates, the best first."""
     scene, s = shot.scene, shot.settings
     out: list[Candidate] = []
@@ -360,25 +382,30 @@ def fit_paths(shot: Shot, prior_of: PriorOf, rests: Sequence[Rest]) -> list[Cand
         c = _refine(shot, f, prior_of, out)
         if c is not None:
             out.append(c)
-    out.sort(key=lambda c: -value(c, s))
+    out.sort(key=lambda c: (not possible(c), -value(c, s)))
     if not out:
         return out
     best = out[0]
     if quality(best) > s.flight_bounce_chi2 or best.count("off"):
         more = list(_later(shot, best, prior_of))
         out.extend(c for c in more if quality(c) < 0.5 * quality(best))
-    return choose(out, s)
+    return choose(out, possible, s)
 
 
-def choose(found: list[Candidate], s: AnalysisSettings) -> list[Candidate]:
-    """The candidates with the selected one first.
+def choose(
+    found: list[Candidate], possible: Callable[[Candidate], bool], s: AnalysisSettings
+) -> list[Candidate]:
+    """The candidates with the selected one first. ``possible``: False for a path with a speed or
+    a direction that a hit does not have.
 
     The straight path from the ball at rest is the simplest explanation: it is selected if it
     passes all its images, also those near the mat. Else a flight after a bounce is selected if it
     explains the images better."""
-    found = sorted(found, key=lambda c: -value(c, s))
-    straight = [c for c in found if c.path.straight]
-    bounce = [c for c in found if not c.path.straight]
+    found = sorted(found, key=lambda c: (not possible(c), -value(c, s)))
+    if not possible(found[0]):
+        return found
+    straight = [c for c in found if c.path.straight and possible(c)]
+    bounce = [c for c in found if not c.path.straight and possible(c)]
     if not straight or not bounce:
         return found
     a, b = straight[0], bounce[0]
@@ -390,6 +417,7 @@ def choose(found: list[Candidate], s: AnalysisSettings) -> list[Candidate]:
             for c in bounce
             if a.count("agrees") - c.count("agrees") <= s.flight_bounce_lost_max
             and not c.count("off")
+            and np.linalg.norm(c.path.v - a.path.v) < 0.2 * np.linalg.norm(a.path.v)
             and quality(c) < 0.5 * quality(a)
             and (quality(a) > s.flight_bounce_chi2 or a.count("off"))
         ]

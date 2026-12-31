@@ -6,8 +6,8 @@
 It only reads the sessions. ``--overlays`` writes one picture for each record with the predicted
 ball images (yellow: agrees, red: off, magenta: not measured; green: the ball at rest) into a local
 folder: do not put these pictures into the repository. The columns ``half`` are the difference
-between the two halves of the flashes (speed in %, angles in degrees), divided by 2 as an estimate
-of the error of the full fit."""
+between the two halves of the flashes (speed in %, angles in degrees). The last lines compare them
+with the uncertainty of the halves: a ratio (RMS) of 1 is an honest uncertainty."""
 
 from __future__ import annotations
 
@@ -94,12 +94,13 @@ def run(job: tuple[str, str, str | None, str | None]) -> dict:
         }
         halves = found.halves()
         if halves is not None:
-            a, b = (angles_of(r.T @ x) for x in halves)
-            row |= {
-                "half_speed": 50.0 * (a[0] - b[0]) / speed,
-                "half_vla": 0.5 * (a[1] - b[1]),
-                "half_hla": 0.5 * (a[2] - b[2]),
-            }
+            (va, ca), (vb, cb) = halves
+            diff, cov = r.T @ (va - vb), r.T @ (ca + cb) @ r
+            along = v / speed
+            for key, axis in (("speed", along), ("vla", up), ("hla", across)):
+                unit = 100.0 / speed if key == "speed" else math.degrees(1.0)
+                row[f"half_{key}"] = unit * float(axis @ diff)
+                row[f"pull_{key}"] = float(axis @ diff) / math.sqrt(axis @ cov @ axis)
     if overlays:
         _overlay(Path(overlays) / f"{row['session']}_{row['record']}.jpg", found, pictures, row)
     return row
@@ -183,17 +184,13 @@ def main() -> None:
     clean = [r for r in good if not r["off"] and not r["not_measured"]]
     print(f"{len(rows)} records, {len(good)} ball speeds, {len(clean)} with all the images")
     for key, name in (("speed", "speed"), ("vla", "vla"), ("hla", "hla")):
-        both = [
-            (r[f"half_{key}"], r[f"{key}_sigma"] * (100.0 / r["speed"] if key == "speed" else 1.0))
-            for r in good
-            if f"half_{key}" in r
-        ]
-        if both:
-            d, s = np.array(both).T
+        d = np.array([r[f"half_{key}"] for r in good if f"half_{key}" in r])
+        p = np.array([r[f"pull_{key}"] for r in good if f"half_{key}" in r])
+        if len(d):
             print(
-                f"{name}: RMS of the half difference {np.sqrt(np.mean(d**2)):.2f}, "
-                f"RMS of the stated uncertainty {np.sqrt(np.mean(s**2)):.2f}, "
-                f"RMS of the ratio {np.sqrt(np.mean((d / s) ** 2)):.2f} ({len(both)} shots)"
+                f"{name}: difference of the halves {np.sqrt(np.mean(d**2)):.2f} (RMS), "
+                f"ratio to its uncertainty {np.sqrt(np.mean(p**2)):.2f} (RMS), "
+                f"{np.max(np.abs(p)):.1f} (largest), {len(d)} shots"
             )
     if args.json:
         Path(args.json).write_text(json.dumps(rows, indent=1), encoding="utf-8")

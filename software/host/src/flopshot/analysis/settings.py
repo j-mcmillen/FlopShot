@@ -441,3 +441,6 @@ class AnalysisSettings:
     #: The distances from the camera for the size of the ball images in the search (m).
     flight_distance_min_m: float = 0.35
     flight_distance_max_m: float = 1.0
+    #: An image of the moving ball that is nearer to the ball at rest than this part of its radius
+    #: tells nothing: the ball at rest looks the same.
+    flight_still_part: float = 0.5

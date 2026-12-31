@@ -74,16 +74,27 @@ def velocity(c: Candidate) -> np.ndarray:
 
 def _speed_sigma(path: Path, v: np.ndarray, s: AnalysisSettings) -> float:
     u = v / max(float(np.linalg.norm(v)), 1e-9)
-    return math.sqrt(max(float(u @ _cov_v(path, s) @ u), 0.0))
+    return math.sqrt(max(float(u @ velocity_cov(path, s) @ u), 0.0))
 
 
-def _cov_v(path: Path, s: AnalysisSettings) -> np.ndarray:
+def velocity_cov(path: Path, s: AnalysisSettings) -> np.ndarray:
     """The covariance of the velocity from the images. The residuals show if the uncertainty of
     the centres is too small for this shot; ``flight_sigma_factor`` is the rest that the two halves
     of the images show."""
     assert path.cov is not None
     more = max(1.0, path.chi2 / path.dof) * s.flight_sigma_factor**2
     return path.cov[3:6, 3:6] * more
+
+
+def not_a_hit(c: Candidate, ctx: Context) -> FitReason | None:
+    """The reason if the speed or the direction is not possible for a hit."""
+    s = ctx.settings
+    v = ctx.r_unit_fixture.T @ velocity(c)
+    if not s.fit_speed_min_mps <= float(np.linalg.norm(v)) <= s.fit_speed_max_mps:
+        return "speed"
+    if math.degrees(abs(math.atan2(v[1], v[0]))) > s.fit_side_max_deg:
+        return "direction"
+    return None
 
 
 def judge(c: Candidate, others: Sequence[Candidate], ctx: Context) -> FitReason | None:
@@ -93,11 +104,8 @@ def judge(c: Candidate, others: Sequence[Candidate], ctx: Context) -> FitReason 
     lost = c.count("not_measured")
     v = velocity(c)
     speed = float(np.linalg.norm(v))
-    if not s.fit_speed_min_mps <= speed <= s.fit_speed_max_mps:
-        return "speed"
-    along = ctx.r_unit_fixture.T @ v
-    if math.degrees(abs(math.atan2(along[1], along[0]))) > s.fit_side_max_deg:
-        return "direction"
+    if (reason := not_a_hit(c, ctx)) is not None:
+        return reason
     if agree < s.flight_images_min or len({k.event.t for k in c.checks if k.used}) < 2:
         return "left_view" if len(c.checks) <= s.flight_images_min else "few_images"
     if off > max(s.flight_off_max, s.flight_off_part * len(c.checks)):
@@ -407,7 +415,7 @@ def build(c: Candidate, reason: FitReason | None, ctx: Context) -> FlightResult:
     assert start.cov is not None
     v0 = start.v
     speed = float(np.linalg.norm(v0))
-    cov_fit = _cov_v(start, s)
+    cov_fit = velocity_cov(start, s)
     # A turn of the cameras relative to each other (about the vertical axis) turns the path in the
     # horizontal plane. The vertical turn shows its usual size.
     side = np.cross(v0, ctx.shot.scene.up)
@@ -489,4 +497,13 @@ def _image_check(k: Check, path: Path, ctx: Context) -> ImageCheck:
     )
 
 
-__all__ = ["Context", "FlightResult", "build", "judge", "nothing", "velocity"]
+__all__ = [
+    "Context",
+    "FlightResult",
+    "build",
+    "judge",
+    "not_a_hit",
+    "nothing",
+    "velocity",
+    "velocity_cov",
+]

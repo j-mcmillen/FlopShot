@@ -136,11 +136,16 @@ class Scene:
                 xy = view.project(p)
                 r = self.size(view, p)
                 q = self.look(cam, e, xy, r)
+                still = np.zeros(n, dtype=bool)
+                if rest_xy is not None:
+                    away = np.hypot(*(xy - rest_xy).T)
+                    # Almost at the ball at rest: the place looks like a ball in each case.
+                    still = away < self.settings.flight_still_part * r
                 total += np.where(
-                    free & np.isfinite(q), np.maximum(np.nan_to_num(q), 0.0) - zero, 0.0
+                    free & ~still & np.isfinite(q), np.maximum(np.nan_to_num(q), 0.0) - zero, 0.0
                 )
                 if rest_xy is not None:
-                    beside = free & (np.hypot(*(xy - rest_xy).T) < 1.3 * r)
+                    beside = free & (away < 1.3 * r)
                     for f in e.frames:
                         if f in before:
                             before[f] |= ~free
@@ -466,7 +471,7 @@ def _different(total: np.ndarray, v: np.ndarray, t0: np.ndarray, most: int) -> l
     order = np.argsort(-total, kind="stable")[:400]
     for k in order:
         if all(
-            np.linalg.norm(v[k] - v[o]) > 0.08 * np.linalg.norm(v[o]) or abs(t0[k] - t0[o]) > 2e-3
+            np.linalg.norm(v[k] - v[o]) > 0.12 * np.linalg.norm(v[o]) or abs(t0[k] - t0[o]) > 2e-3
             for o in out
         ):
             out.append(int(k))

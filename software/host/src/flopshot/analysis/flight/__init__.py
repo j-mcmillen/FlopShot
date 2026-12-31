@@ -29,7 +29,15 @@ from flopshot.analysis.flight.engine import Candidate, PriorOf, Shot, fit_paths
 from flopshot.analysis.flight.optics import View
 from flopshot.analysis.flight.path import Prior, Seen, solve
 from flopshot.analysis.flight.pictures import CAMERAS, Pictures, record_pictures
-from flopshot.analysis.flight.result import Context, FlightResult, build, judge, nothing
+from flopshot.analysis.flight.result import (
+    Context,
+    FlightResult,
+    build,
+    judge,
+    not_a_hit,
+    nothing,
+    velocity_cov,
+)
 from flopshot.analysis.flight.score import score_map
 from flopshot.analysis.flight.search import Event, Rest, Scene
 from flopshot.analysis.settings import AnalysisSettings
@@ -111,9 +119,10 @@ class Solution:
     context: Context | None = None
     prior_of: PriorOf | None = None
 
-    def halves(self) -> tuple[np.ndarray, np.ndarray] | None:
-        """The velocities at the start of the flight from each second flash only. ``None``: one
-        half has fewer than 2 flashes or cannot be solved."""
+    def halves(self) -> list[tuple[np.ndarray, np.ndarray]] | None:
+        """The velocity at the start of the flight, and its covariance, from each second flash
+        only (two values). The covariance has the terms of the images, not those of the calibration
+        and the air. ``None``: one half has fewer than 2 flashes or cannot be solved."""
         if not self.candidates or self.context is None or self.prior_of is None:
             return None
         c, ctx = self.candidates[0], self.context
@@ -127,8 +136,10 @@ class Solution:
             half = solve(ctx.views, [*part, *c.seen_rest], c.path, prior, ctx.settings)
             if half is None:
                 return None
-            out.append(half.speed_at(c.begin if np.isfinite(c.begin) else half.t0))
-        return out[0], out[1]
+            if not half.straight and np.isfinite(c.begin):
+                half = half.moved(c.begin)
+            out.append((half.v, velocity_cov(half, ctx.settings)))
+        return out
 
 
 def solve_shot(
@@ -194,7 +205,7 @@ def solve_shot(
             np.radians(s.flight_side_sigma_deg),
         )
 
-    found = fit_paths(shot, prior_of, rests)
+    found = fit_paths(shot, prior_of, rests, lambda c: not_a_hit(c, ctx) is None)
     if not found:
         return Solution(nothing(ctx, pictures, "no_path", rests[0] if rests else None), (), ctx)
     result = build(found[0], judge(found[0], found[1:], ctx), ctx)
