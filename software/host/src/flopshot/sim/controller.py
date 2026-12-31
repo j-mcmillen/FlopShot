@@ -62,12 +62,13 @@ that the radar started: four settings (only in IDLE), and the fields ``club_flas
 ``club_flash_error`` and ``ball_start`` of the ``shot`` record (``flopshot.sim.records``). The
 default is off.
 With club flashes, the simulated microphone edge comes ``CLUB_MIC_DELAY_US`` after the radar
-detection, as on the bench: with the default ``mic_wait_ms`` (50) it comes too late. The attribute
+detection, as on the bench: with the ``mic_wait_ms`` of 50 (the
+default until protocol 10) it comes too late. The attribute
 ``club_mic_delay_us`` changes this time; None: a shot with no microphone edge. The flag
 ``flashes_in_exposure`` is ``null`` with ``camera_sync`` ``delay``.
 
 Protocol 9 (firmware 0.13.0, issue #286, controller link section 14) adds ``club_auto`` and
-``impact_margin_us`` (default 0) and the fields ``club_speed_mps`` and ``impact_pred_us`` of the
+``impact_margin_us`` and the fields ``club_speed_mps`` and ``impact_pred_us`` of the
 ``shot`` record. The simulator does not measure a speed: the attribute ``club_speed_mps`` gives it
 (None: no value), and it is known ``records.SPEED_KNOWN_US`` after the detection.
 

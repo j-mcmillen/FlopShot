@@ -396,6 +396,8 @@ class Rig:
     ) -> list[str]:
         """The lines of a simulated shot whose trigger is at controller time ``trigger_s``."""
         s = sim_settings.default_settings()
+        # The times of the tests are for ball flashes at the trigger (the defaults until 0.14.0).
+        s.update(club_auto=0, impact_margin_us=0, mic_wait_ms=50)
         if stream is not None:
             s["camera_sync"] = "delay"  # as the app sets it for the cameras in stream mode
         s.update(settings or {})

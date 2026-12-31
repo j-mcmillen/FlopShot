@@ -129,7 +129,8 @@ void settings_defaults(settings_t *s)
         .radar_threshold = 6.0f,         /* first value */
         .radar_blocks = 3,               /* first value */
         .mic_enable = 1,
-        .mic_wait_ms = 50,               /* first value */
+        .mic_wait_ms = 200,              /* 0.15.0 (issue #625; before: 50): club_auto 2 needs 178.6 ms or more with
+                                          * the values below, club_wait_warning() */
         .radar_pre_ms = 50,
         .radar_post_ms = 100,
         .lockout_ms = 500,               /* first value */
@@ -146,20 +147,21 @@ void settings_defaults(settings_t *s)
         .cal_flash_width_us = 40,        /* docs/safety.md section 2.5 has the exposure calculation of this pattern */
         .cal_flash_period_us = 1500,
         .radar_detector = 1,             /* 0.11.0 (issue #413): v0 detects the backswing (bench, 27 December 2026) */
-        .radar_min_hz = 1500,            /* first value */
+        .radar_min_hz = 1050,            /* 0.15.0 (issue #625; before: 1500): slow chips. The table of radar_curve.h is
+                                          * for the detections with this value */
         .radar_max_hz = 10000,           /* first value */
         .radar_dir_ratio = 2.0f,         /* first value */
         .radar_direction = -1,           /* measured on the rev N board on 27 December 2026 */
         .radar_track_hz = 0,
         .club_flash_count = 0,           /* 0.12.0 (issue #504): off until the bench test */
         .club_flash_period_us = 5000,    /* first value: 16 flashes are from 30 ms to 105 ms after the detection. The
-                                          * shot waits for the edge only until mic_wait_ms. The default of mic_wait_ms
-                                          * (50) is too short for that: club_wait_warning() */
+                                          * shot waits for the edge only until mic_wait_ms. */
         .club_delay_us = 30000,          /* first value */
-        .ball_predict_us = 62000,        /* first value: the median of the measured times to the microphone edge. No
-                                          * effect with the default mic_wait_ms (club_predicts()) */
-        .club_auto = 0,                  /* 0.13.0 (issue #286): off until the bench test */
-        .impact_margin_us = 0,           /* 0.13.0: a decision of the owner after the bench test */
+        .ball_predict_us = 62000,        /* first value: the median of the measured times to the microphone edge. With
+                                          * club_auto 1 or 2: only for a shot with no speed or no estimate */
+        .club_auto = 2,                  /* 0.15.0 (before: 0), a decision of the owner (issue #625) */
+        .impact_margin_us = 5000,        /* 0.15.0 (before: 0), a decision of the owner (issue #625): the microphone
+                                          * corrects the start until this time after the predicted impact */
         .impact_offset_mm = 50,          /* 0.14.0 (issue #546), first value: the normal position of the unit */
         .mic_early_us = 7000,            /* 0.14.0, first value */
     };

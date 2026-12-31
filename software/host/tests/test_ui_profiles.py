@@ -362,6 +362,9 @@ def test_the_defaults_of_firmware_0_11_0(version: str) -> None:
     curve = pr.defaults_profile(version.replace("0.11.0", "0.14.0"))  # issue #546
     added = {"impact_offset_mm": 50, "mic_early_us": 7000}
     assert dict(curve.controller) == {**auto.controller, **added}
+    last = pr.defaults_profile(version.replace("0.11.0", "0.15.0"))  # controller link 16.5
+    changed = {"club_auto": 2, "impact_margin_us": 5000, "radar_min_hz": 1050}
+    assert dict(last.controller) == {**curve.controller, **changed, "mic_wait_ms": 200}
 
 
 # ----- the calibration flashes (protocol 6) ----------------------------------------------------

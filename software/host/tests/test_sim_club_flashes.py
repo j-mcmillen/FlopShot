@@ -14,7 +14,7 @@ import copy
 from typing import Any
 
 import pytest
-from test_sim_calframes import Rig
+from test_sim_calframes import Rig as SimRig
 
 from flopshot.core.settings_rules import plan_settings
 from flopshot.link.protocol import Shot, dumps_record, parse_line
@@ -26,6 +26,13 @@ from flopshot.sim.play import shift_shot_record
 STREAM = ("camera_sync delay", "mic_wait_ms 150", "radar_post_ms 200")
 CLUB = (*STREAM, "club_flash_count 16")
 WIDTH = 12
+#: The defaults that firmware 0.15.0 changed (issue #625). The tests start from the old values.
+OLD = ("club_auto 0", "impact_margin_us 0", "mic_wait_ms 50", "radar_min_hz 1500")
+
+
+class Rig(SimRig):
+    def __init__(self, *settings: str, **kw: Any) -> None:
+        super().__init__(*(OLD if kw.get("proto", cfg.LATEST) >= 11 else ()), *settings, **kw)
 
 
 def shot(
@@ -203,7 +210,7 @@ def test_the_other_shots_do_not_change(trigger: str, sync: str) -> None:
     assert r["ball_start"] is None
 
 
-def test_the_default_gives_the_shot_of_protocol_7() -> None:
+def test_the_old_defaults_give_the_shot_of_protocol_7() -> None:
     new, old = shot(Rig(gate=False)), shot(Rig(gate=False, proto=7))
     assert new.pop("club_flash_us") == [] and new.pop("club_flash_error") is None
     assert new.pop("ball_start") is None
@@ -709,3 +716,24 @@ def test_the_other_choices_do_not_change(value: str) -> None:
         return r
 
     assert one(10) == one(9)
+
+
+def test_the_defaults_of_firmware_0_15_0_give_a_predicted_shot() -> None:
+    """No setting is necessary (issue #625): the edge until 5 ms after the predicted impact starts
+    the ball flashes, else the prediction plus 5 ms. No club flashes. The microphone and ``trig``
+    start a shot as before."""
+    for edge_us, start, first_us in (
+        (CURVE_IMPACT + 4999, "mic", CURVE_IMPACT + 4999),
+        (CURVE_IMPACT - 6999, "mic", CURVE_IMPACT - 6999),
+        (None, "predicted", CURVE_IMPACT + 5000),
+    ):
+        rig = SimRig(gate=False)
+        rig.ctl.club_speed_mps, rig.ctl.club_pass_after_us = 12.7, PASS
+        r = shot(rig, edge_us=edge_us)
+        shutter = max(r[f"shutter_{c}"]["open_us"] for c in "ab") - r["radar_us"]
+        assert shutter < first_us  # camera_sync strobe, the default
+        assert (r["ball_start"], after_radar(r, "flash_us")[0]) == (start, first_us)
+        assert r["club_flash_us"] == [] and r["impact_pred_us"] == r["radar_us"] + CURVE_IMPACT
+    for trigger in ("mic", "manual"):
+        r = shot(SimRig(gate=False), trigger)
+        assert r["ball_start"] is None and len(r["flash_us"]) == 8

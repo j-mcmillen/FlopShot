@@ -93,7 +93,7 @@ def test_a_refusal_is_reported_and_the_others_continue(tmp_path: Path) -> None:
         ("mic_wait_ms", "refused", "Refused: no."),
         ("lockout_ms", "set", ""),
     ]
-    assert not answer.ok and rig.core.session_settings["mic_wait_ms"] == 50
+    assert not answer.ok and rig.core.session_settings["mic_wait_ms"] == 200
 
 
 @pytest.mark.parametrize("mode", ["normal", "bench"])

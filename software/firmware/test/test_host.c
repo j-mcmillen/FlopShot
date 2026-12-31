@@ -480,6 +480,17 @@ static void test_cmdreq(void)
 /* ---------------------------------------------------------------------------------------------------------- */
 /* Settings (sections 7.3, 7.4)                                                                                */
 
+/* The defaults of firmware 0.14.0 (0.15.0 changed four of them, issue #625). The tests of the functions of the versions
+ * before start from them. */
+static void old_defaults(settings_t *s)
+{
+    settings_defaults(s);
+    s->mic_wait_ms = 50;
+    s->radar_min_hz = 1500;
+    s->club_auto = 0;
+    s->impact_margin_us = 0;
+}
+
 static void test_settings(void)
 {
     settings_t s;
@@ -516,14 +527,14 @@ static void test_settings(void)
     CHECK_STR(s_buf, "{\"flash_count\":8,\"flash_width_us\":12,\"flash_period_us\":1750,\"flash_delay_us\":200,"
                      "\"camera_sync\":\"strobe\",\"camera_delay_us\":2000,\"shutter_timeout_us\":20000,"
                      "\"shutter_open_level\":0,\"trigger_high_us\":1000,\"radar_enable\":1,\"radar_threshold\":6.0,"
-                     "\"radar_blocks\":3,\"mic_enable\":1,\"mic_wait_ms\":50,\"radar_pre_ms\":50,"
+                     "\"radar_blocks\":3,\"mic_enable\":1,\"mic_wait_ms\":200,\"radar_pre_ms\":50,"
                      "\"radar_post_ms\":100,\"lockout_ms\":500,\"auto_limit_s\":3600,\"watch_hz\":0,"
                      "\"watch_flash_div\":0,\"watch_flash_width_us\":12,\"ball_gate\":0,\"ball_hold_s\":120,"
                      "\"mic_blank_after_us\":0,\"mic_blank\":0,\"cal_flash_count\":8,\"cal_flash_width_us\":40,"
-                     "\"cal_flash_period_us\":1500,\"radar_detector\":1,\"radar_min_hz\":1500,"
+                     "\"cal_flash_period_us\":1500,\"radar_detector\":1,\"radar_min_hz\":1050,"
                      "\"radar_max_hz\":10000,\"radar_dir_ratio\":2.0,\"radar_direction\":-1,\"radar_track_hz\":0,"
                      "\"club_flash_count\":0,\"club_flash_period_us\":5000,\"club_delay_us\":30000,"
-                     "\"ball_predict_us\":62000,\"club_auto\":0,\"impact_margin_us\":0,\"impact_offset_mm\":50,\"mic_early_us\":7000}");
+                     "\"ball_predict_us\":62000,\"club_auto\":2,\"impact_margin_us\":5000,\"impact_offset_mm\":50,\"mic_early_us\":7000}");
     jsonw_init(&w, s_buf, sizeof(s_buf));
     settings_ranges_json(&w);
     CHECK(strstr(s_buf, "\"flash_count\":[1,16]") != NULL);
@@ -1819,7 +1830,7 @@ static void test_radar_settings(void)
                                          "radar_direction", "radar_track_hz" };
     settings_t s;
     settings_defaults(&s);
-    CHECK(s.radar_detector == 1 && s.radar_min_hz == 1500 && s.radar_max_hz == 10000 && s.radar_dir_ratio == 2.0f &&
+    CHECK(s.radar_detector == 1 && s.radar_min_hz == 1050 && s.radar_max_hz == 10000 && s.radar_dir_ratio == 2.0f &&
           s.radar_direction == -1 && s.radar_track_hz == 0);
     CHECK(settings_check(&s) == NULL);
     int first = settings_index("cal_flash_period_us") + 1;
@@ -1841,7 +1852,7 @@ static void test_radar_settings(void)
         { "radar_direction", "-1", "1", "-2", "2" },         { "radar_track_hz", "0", "10000", "-1", "10001" },
     };
     for (size_t k = 0; k < sizeof(range) / sizeof(range[0]); k++) {
-        settings_defaults(&s);
+        old_defaults(&s);
         if (strcmp(range[k].name, "radar_max_hz") == 0) s.radar_min_hz = 200;   /* the band rule permits 1000 Hz */
         const settings_t before = s;
         CHECK(settings_apply(&s, range[k].name, range[k].under) != NULL);
@@ -1851,7 +1862,7 @@ static void test_radar_settings(void)
         CHECK(settings_apply(&s, range[k].name, range[k].high) == NULL);
     }
     /* the signed value: text, value, JSON, table line */
-    settings_defaults(&s);
+    old_defaults(&s);
     char v[24], line[200];
     CHECK(settings_apply(&s, "radar_direction", "1") == NULL && s.radar_direction == 1);
     CHECK(settings_apply(&s, "radar_direction", "0") == NULL && s.radar_direction == 0);
@@ -1873,7 +1884,7 @@ static void test_radar_settings(void)
     s.radar_direction = 2;
     CHECK(settings_check(&s) != NULL);
     /* the band: 200 Hz or more */
-    settings_defaults(&s);
+    old_defaults(&s);
     CHECK(settings_apply(&s, "radar_max_hz", "1700") == NULL && s.radar_max_hz == 1700);
     CHECK_STR(STR0(settings_apply(&s, "radar_max_hz", "1699")), "radar_max_hz must be radar_min_hz plus 200 Hz or more.");
     CHECK_STR(STR0(settings_apply(&s, "radar_min_hz", "1501")), "radar_max_hz must be radar_min_hz plus 200 Hz or more.");
@@ -2676,6 +2687,7 @@ static void v1_start(v1_run_t *t)
     memset(&t->state, 0xA5, sizeof(t->state));
     radar_detector_v1.reset(&t->state);
     radar_detector_defaults(&radar_detector_v1, &t->p);
+    t->p.extra[V1_MIN_HZ] = 1500.0f;   /* the tones and the recorded values of these tests are for this value */
     t->rnd = 1;
     t->frame = 0;
     t->detections = 0;
@@ -2832,7 +2844,7 @@ static void test_detector_list(void)
     radar_det_params_t p;
     radar_detector_defaults(&radar_detector_v1, &p);
     CHECK(p.threshold == 6.0f && p.blocks == 3);
-    CHECK(p.extra[V1_MIN_HZ] == 1500.0f && p.extra[V1_MAX_HZ] == 10000.0f && p.extra[V1_DIR_RATIO] == 2.0f);
+    CHECK(p.extra[V1_MIN_HZ] == 1050.0f && p.extra[V1_MAX_HZ] == 10000.0f && p.extra[V1_DIR_RATIO] == 2.0f);
     CHECK(p.extra[V1_DIRECTION] == 1.0f && p.extra[V1_TRACK_HZ] == 0.0f && p.extra[5] == 0.0f);
     CHECK(strcmp(radar_detector_v1.extra[V1_TRACK_HZ].name, "track_hz") == 0);
 }
@@ -3318,7 +3330,7 @@ static void test_radar_run(void)
     settings_defaults(&s);
     radar_run_config(&s, &c);
     CHECK(c.detector == 1 && c.p.threshold == 6.0f && c.p.blocks == 3);
-    CHECK(c.p.extra[V1_MIN_HZ] == 1500.0f && c.p.extra[V1_MAX_HZ] == 10000.0f && c.p.extra[V1_DIR_RATIO] == 2.0f &&
+    CHECK(c.p.extra[V1_MIN_HZ] == 1050.0f && c.p.extra[V1_MAX_HZ] == 10000.0f && c.p.extra[V1_DIR_RATIO] == 2.0f &&
           c.p.extra[V1_DIRECTION] == -1.0f && c.p.extra[V1_TRACK_HZ] == 0.0f && c.p.extra[5] == 0.0f);
     /* the settings and the descriptor of v1 have the same ranges, and the same defaults but for the direction */
     static const char *const names[] = { "radar_min_hz", "radar_max_hz", "radar_dir_ratio", "radar_direction",
@@ -3372,7 +3384,7 @@ static void test_radar_run(void)
 
     /* A change of a parameter starts the warm-up again: no detection in the first V1_WARMUP blocks, also with a tone
      * that gave one before. A change of the block count applies in the middle of a run. */
-    settings_defaults(&s);
+    old_defaults(&s);
     radar_run_config(&s, &c);
     CHECK(run_tone(&c, -4000.0f, 5000.0f, 3) == 1);
     c.p.blocks = 1;
@@ -3388,7 +3400,7 @@ static void test_radar_run(void)
 
     /* A blanked block: value 0 and no detection, for the two detectors. */
     for (uint32_t d = 0; d < 2; d++) {
-        settings_defaults(&s);
+        old_defaults(&s);
         s.radar_detector = d;
         radar_run_config(&s, &c);
         CHECK(run_tone(&c, -4000.0f, 5000.0f, 2) == 0);
@@ -3692,7 +3704,7 @@ static void test_curve_hookup(void)
     radar_curve_est_t e;
     memset(&p, 0xA5, sizeof(p));
     radar_predict_init(&p);
-    settings_defaults(&s);
+    old_defaults(&s);
     for (uint32_t a = 0; a <= 2; a++) {
         s.club_auto = a;
         s.radar_detector = 1;
@@ -4040,8 +4052,14 @@ static void test_club_settings(void)
     settings_t s;
     settings_defaults(&s);
     CHECK(s.club_flash_count == 0 && s.club_flash_period_us == 5000 && s.club_delay_us == 30000 &&
-          s.ball_predict_us == 62000 && s.club_auto == 0 && s.impact_margin_us == 0 &&
+          s.ball_predict_us == 62000 && s.club_auto == 2 && s.impact_margin_us == 5000 &&
           s.impact_offset_mm == 50 && s.mic_early_us == 7000);
+    /* 0.15.0: the defaults agree with each other. The longest wait contains the latest impact and the margin, and
+     * the prediction can start the ball flashes. */
+    CHECK(club_wait_warning(&s) == NULL && club_applies(&s, TRIG_RADAR) && !club_applies(&s, TRIG_MIC));
+    s.mic_wait_ms = 178;                         /* 160 + 50 / 3.68 + 5 = 178.6 ms */
+    CHECK_STR(STR0(club_wait_warning(&s)), CLUB_TEXT_CURVE_WAIT);
+    settings_defaults(&s);
     CHECK(settings_check(&s) == NULL);
     for (int k = 0; k < 8; k++) {
         CHECK(settings_index(names[k]) == settings_index("radar_track_hz") + 1 + k && settings_is_club(names[k]));
@@ -4068,7 +4086,7 @@ static void test_club_settings(void)
         { "impact_offset_mm", "0", "400", "401" }, { "mic_early_us", "0", "50000", "50001" },
     };
     for (size_t k = 0; k < sizeof(range) / sizeof(range[0]); k++) {
-        settings_defaults(&s);
+        old_defaults(&s);
         const settings_t before = s;
         CHECK(settings_apply(&s, range[k].name, range[k].over) != NULL);
         CHECK(settings_apply(&s, range[k].name, "-1") != NULL);
@@ -4077,14 +4095,14 @@ static void test_club_settings(void)
         CHECK(settings_apply(&s, range[k].name, range[k].high) == NULL);
     }
     /* R3 and the margin, with the width of the ball flashes: from the two sides, also with club_flash_count 0. */
-    settings_defaults(&s);
+    old_defaults(&s);
     CHECK_STR(STR0(settings_apply(&s, "club_flash_period_us", "431")),
               "club_flash_period_us must be flash_width_us plus 420 us or more.");
     CHECK(s.club_flash_period_us == 5000);
     CHECK(settings_apply(&s, "club_flash_period_us", "432") == NULL);
     CHECK(settings_apply(&s, "flash_width_us", "13") != NULL && s.flash_width_us == 12);
     /* R4: 500 ms for the whole pattern. */
-    settings_defaults(&s);
+    old_defaults(&s);
     CHECK(settings_apply(&s, "club_flash_count", "16") == NULL);
     CHECK(settings_apply(&s, "club_flash_period_us", "33332") == NULL);
     CHECK(settings_apply(&s, "club_flash_period_us", "33334") != NULL);
@@ -4094,7 +4112,7 @@ static void test_club_plan(void)
 {
     const int64_t T = 1000000;   /* the radar detection */
     settings_t s;
-    settings_defaults(&s);
+    old_defaults(&s);
     CHECK(!club_applies(&s, TRIG_RADAR));   /* the default: off */
     s.club_flash_count = 3;
     CHECK(club_applies(&s, TRIG_RADAR) && !club_applies(&s, TRIG_MIC) && !club_applies(&s, TRIG_MANUAL) &&
@@ -4179,7 +4197,7 @@ static void test_club_predict(void)
     const int64_t T = 1000000;
     const int64_t P = T + 62000;
     settings_t s;
-    settings_defaults(&s);
+    old_defaults(&s);
     s.club_flash_count = 16;
     CHECK(!club_predicts(&s));      /* the default mic_wait_ms (50) is before the predicted time */
     s.mic_wait_ms = 61;
@@ -4276,7 +4294,7 @@ static void test_club_predict(void)
 static void test_club_warning(void)
 {
     settings_t s;
-    settings_defaults(&s);
+    old_defaults(&s);
     CHECK(club_wait_warning(&s) == NULL);        /* no club flashes */
     s.club_flash_count = 4;                      /* 30 ms + 3 x 5 ms + 12 us: before 50 ms */
     CHECK(club_wait_warning(&s) == NULL);
@@ -4301,7 +4319,7 @@ static void test_club_warning(void)
 static void club_model(int predict_ms)
 {
     settings_t s;
-    settings_defaults(&s);
+    old_defaults(&s);
     s.club_flash_count = 16;
     s.flash_count = 16;
     s.mic_wait_ms = 150;
@@ -4691,7 +4709,7 @@ static void test_club_auto_plan(void)
     settings_t s;
     club_plan_t p;
     int64_t until;
-    settings_defaults(&s);
+    old_defaults(&s);
     CHECK(!club_auto_applies(&s) && !club_applies(&s, TRIG_RADAR));
     s.club_auto = 1;
     CHECK(club_auto_applies(&s) && club_applies(&s, TRIG_RADAR));   /* also with club_flash_count 0 */
@@ -4717,7 +4735,7 @@ static void test_club_auto_plan(void)
     CHECK(club_next(&p, T + 20010, true, true, T + 20000, &until) == CLUB_STOP);
 
     /* 12.7 m/s: the impact at 7 + 676 / 12.7 = 60.23 ms; 21.6 m/s at the impact: 7 x 4400 us, club flashes 3500 us. */
-    settings_defaults(&s);
+    old_defaults(&s);
     s.club_auto = 1;
     s.club_flash_count = 4;
     s.mic_wait_ms = 150;
@@ -4759,7 +4777,7 @@ static void test_club_auto_plan(void)
     CHECK(p.ball_count == 7);
 
     /* No speed (0, not a number) or no predicted time (more than 29.4 m/s): the settings. */
-    settings_defaults(&s);
+    old_defaults(&s);
     s.club_auto = 1;
     s.club_flash_count = 4;
     s.mic_wait_ms = 150;
@@ -4802,7 +4820,7 @@ static void test_club_auto_plan(void)
     CHECK(club_next(&p, T + 20001, false, false, INT64_MIN, &until) == CLUB_PREDICTED);
 
     /* The warning for a short mic_wait_ms. CLUB_AUTO_WAIT_MS is later than the impact of the slowest possible speed. */
-    settings_defaults(&s);
+    old_defaults(&s);
     s.club_auto = 1;
     s.mic_wait_ms = CLUB_AUTO_WAIT_MS - 1;
     CHECK_STR(STR0(club_wait_warning(&s)), CLUB_TEXT_AUTO_WAIT);
@@ -4831,7 +4849,7 @@ static void test_club_speed_timeout(void)
     settings_t s;
     club_plan_t p;
     int64_t until;
-    settings_defaults(&s);
+    old_defaults(&s);
     s.club_auto = 1;
     s.club_flash_count = 4;
     s.mic_wait_ms = 150;
@@ -4862,7 +4880,7 @@ static void test_impact_margin(void)
     settings_t s;
     club_plan_t p;
     int64_t until;
-    settings_defaults(&s);
+    old_defaults(&s);
     s.club_auto = 1;
     s.club_flash_count = 16;
     s.mic_wait_ms = 150;
@@ -4928,7 +4946,7 @@ static void test_impact_margin_hits(void)
     const struct { uint32_t margin_us; int early; } cases[] = { { 0, 12 }, { 5000, 5 }, { 11000, 0 } };
     const int64_t T = 1000000;
     settings_t s;
-    settings_defaults(&s);
+    old_defaults(&s);
     s.club_auto = 1;
     s.club_flash_count = 4;
     s.mic_wait_ms = 150;
@@ -4956,7 +4974,7 @@ static void test_club_auto_limits(void)
 {
     settings_t s;
     club_plan_t p;
-    settings_defaults(&s);
+    old_defaults(&s);
     s.club_auto = 1;
     s.flash_count = STROBE_COUNT_MAX;
     s.mic_wait_ms = 150;
@@ -4984,7 +5002,7 @@ static void test_club_auto_limits(void)
 
 static void curve_settings(settings_t *s)
 {
-    settings_defaults(s);
+    old_defaults(s);
     s->club_auto = 2;
     s->club_flash_count = 4;
     s->mic_wait_ms = 150;
@@ -5598,7 +5616,7 @@ static void test_radar_measure(void)
     radar_run_cfg_t c;
     radar_measure_t m = { 0 };
     float v = 1.0f;
-    settings_defaults(&s);
+    old_defaults(&s);
     radar_run_config(&s, &c);
     CHECK(!c.speed && !radar_measure_start(&m, &c) && !radar_measure_block(&m, &s_run, false, 0, false, &v) && v == 0.0f);
     s.club_auto = 1;

@@ -173,7 +173,7 @@ The method, for each block of 240 frames:
 | --- | --- | --- | --- |
 | `threshold` | 6 | - | The value of the band against its noise floor |
 | `blocks` | 3 | - | Consecutive over-blocks |
-| `min_hz` | 1500 Hz | 200 to 5000 | Low limit of the band (9.3 m/s along the line of sight) |
+| `min_hz` | 1050 Hz (firmware 0.14.0 and before: 1500 Hz) | 200 to 5000 | Low limit of the band (6.5 m/s along the line of sight; 1500 Hz: 9.3 m/s). The results of sections 5 to 10 are for 1500 Hz, if they give no other value |
 | `max_hz` | 10 000 Hz | 1000 to 23 800 | High limit of the band (62 m/s) |
 | `dir_ratio` | 2 | 0 to 100 | The approaching band against the receding band |
 | `direction` | 1 | -1 to 1 | The sign of an approaching reflector. 0.5 or more: positive. -0.5 or less: negative. Between them (0): the side with the larger value, with no comparison (`dir_ratio` has no effect) |
@@ -245,7 +245,7 @@ The defaults of each detector, 800 swing runs and 101 cases that are not a swing
   | 1750 | 154 / 176 / 0 / 0 | 86 / 193 / 0 / 0 |
   | 2000 | 156 / 187 / 0 / 0 | 84 / 219 / 0 / 0 |
 
-  The rule for the default (first no detection in the other cases, then the most `in_time` runs) gives 1500 Hz on seed 1. Seed 2 does not confirm the advantage of 1500 Hz against 1000 Hz: 1000 Hz also has no wrong detection and has 33 fewer `missed` runs. The owner decides between 1500 Hz and 1000 Hz.
+  The rule for the default (first no detection in the other cases, then the most `in_time` runs) gives 1500 Hz on seed 1. Seed 2 does not confirm the advantage of 1500 Hz against 1000 Hz: 1000 Hz also has no wrong detection and has 33 fewer `missed` runs. The owner decided on 30 December 2026 for a lower value (issue #625): the default is 1050 Hz from firmware 0.15.0 (section 11.6).
 - **The differences between the seeds are larger than the differences between the points.** The second reviewer measured the 100 swings of six seeds (defaults of v1, only `min_hz` changed; `in_time` / `missed`, 800 runs for each seed):
 
   | Seed | 1500 Hz | 1000 Hz |
@@ -527,7 +527,7 @@ The state is 29 KB and the table 38 KB, both in the internal RAM: from the flash
 | 1200 | 48 | 0 |
 | 1500 | 46 | 0 |
 
-With 1050 the detection came 79 ms before the edge (median), with 1500 it came 64 ms before it. With 900 the estimates have errors of up to 77 ms, because some detections come much earlier than in the table: **do not use a value below 938 Hz with this table.** The value 1050 is near the middle of the step from 938 to 1125 Hz.
+With 1050 the detection came 79 ms before the edge (median), with 1500 it came 64 ms before it. With 900 the estimates have errors of up to 77 ms, because some detections come much earlier than in the table: **do not use a value below 938 Hz with this table.** The value 1050 is near the middle of the step from 938 to 1125 Hz. **The price:** a fast movement that is not a swing starts a shot more easily (the table of the waggle speeds in the section with the results of v1). The recorded sessions have 49 swings, but they do not have fast movements without a swing that were recorded for this test.
 
 **The predicted impact in use at the start of the ball flashes, minus the microphone edge**, in ms: mean / RMS / largest. New: each session is not in its own table (leave one session out). Offset distance 50 mm, for the moved unit 120 mm.
 

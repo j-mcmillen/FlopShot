@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import struct
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 MAX_FLASHES = 16
@@ -476,7 +476,19 @@ OFFSET_NAME = "impact_offset_mm"
 OFFSET_IN_SHOT = "Refused: change impact_offset_mm while no shot is in progress."
 
 
+#: Protocol 11 (firmware 0.15.0, issue #625): the defaults that changed. The names, the ranges and
+#: the units are those of protocol 10.
+DEFAULTS_11: dict[str, int] = {
+    "mic_wait_ms": 200,
+    "radar_min_hz": 1050,
+    "club_auto": 2,
+    "impact_margin_us": 5000,
+}
+
+
 def specs(proto: int = LATEST) -> tuple[SettingSpec, ...]:
+    if proto >= 11:
+        return tuple(replace(s, default=DEFAULTS_11.get(s.name, s.default)) for s in specs(10))
     if proto >= 10:
         return specs(8) + CURVE_SPECS
     if proto >= 9:

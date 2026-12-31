@@ -1185,7 +1185,7 @@ Firmware 0.11.0 keeps protocol version 7: `hello` has `fw` `"0.11.0"` and `proto
 - The six settings change only while the sequencer is IDLE and the strobe is disarmed. The text of the refusal is `change the radar detector settings while the strobe is disarmed.` After `stop`, a `set` waits up to 2.5 s for IDLE, as for the watch settings (section 8.1). Thus the `ack` can be late by the same time.
 - `radar_max_hz` must be `radar_min_hz` plus 200 Hz or more. The firmware examines the rule at each `set` with the current value of the other setting: the sequence of the two commands is important.
 - A changed value that the selected detector uses starts the detector again. A `set` to the present value, or a change of a setting of v1 while `radar_detector` is 0, does not. v1 gives no detection for the first 20 blocks (100 ms) after a start.
-- Known limit: with the default settings, a radar start gives no images of the ball, and usually no microphone time. The flashes come immediately after the detection and end after approximately 12.5 ms, and the firmware waits only 50 ms (`mic_wait_ms`) for the microphone. The measured times from the detection to the first microphone edge are 47 ms to 106 ms (issue #413). The edge then comes during the shot or its lock-out, so the microphone cannot start a second shot. This also applies to firmware 0.12.0 and 0.13.0 with their default settings: in 9 of 9 shots of 29 December 2026 the ball was at rest in the pictures (issue #546). For a radar start, set the club flashes and `mic_wait_ms` (sections 13 and 14; they are off by default), or use the microphone start (`radar_enable` 0).
+- Known limit (firmware 0.11.0 to 0.14.0; section 16.5 changes the defaults): with the default settings, a radar start gives no images of the ball, and usually no microphone time. The flashes come immediately after the detection and end after approximately 12.5 ms, and the firmware waits only 50 ms (`mic_wait_ms`) for the microphone. The measured times from the detection to the first microphone edge are 47 ms to 106 ms (issue #413). The edge then comes during the shot or its lock-out, so the microphone cannot start a second shot. This also applies to firmware 0.12.0 and 0.13.0 with their default settings: in 9 of 9 shots of 29 December 2026 the ball was at rest in the pictures (issue #546). For a radar start, set the club flashes and `mic_wait_ms` (sections 13 and 14; they are off by default), or use the microphone start (`radar_enable` 0).
 - Known limit: the first 20 blocks (100 ms) that the firmware does not ignore after a start of v1 make its noise floor, with no check of their power. A strong movement in this time makes v1 insensitive: in a computer test, the first detection came 1 s to 6 s later. A changed setting of the detector, `radar restart` and the end of the 5 s after the start of the radar clocks can cause this. Do not move in front of the radar at these times.
 - `radar_threshold` and `radar_blocks` apply to the two detectors, and they change at any time as before.
 - The values of `shot_det` and `dump_det` are the values of the selected detector. A block that the firmware ignores (a flash, the first 5 s after the start-up) has the value 0. Before 0.11.0 it had the value of v0.
@@ -1450,6 +1450,7 @@ Version 11 keeps everything of version 10. The changes are:
 
 - `hello`: `fw` `"0.15.0"`, `proto` `11`.
 - `set impact_offset_mm` is also permitted while the strobe is armed (section 16.1).
+- Four defaults change (section 16.5).
 - With `club_auto` 2: slower swings, a longer wait for the first estimate, and a different limit of the warning (section 16.2). A microphone edge in the margin starts the ball flashes with no delay (section 16.3).
 
 No command, no record and no field is new. The strobe rules, the arm logic and the ranges of the settings do not change.
@@ -1485,3 +1486,20 @@ The start of the ball flashes freezes the estimate, also for a start by an edge 
 - An app that knows versions up to 10 refuses a controller with version 11 ([the compatibility table](compatibility.md)).
 - An app that knows version 11 accepts the older versions.
 - The simulated controller has `fw` `"0.15.0-sim"` and `proto` 11. With `proto` 10 it refuses `set impact_offset_mm` while the strobe is armed. It has the numbers of section 16.2 also with `proto` 10.
+
+### 16.5 New defaults
+
+Four settings have a new default (decisions of the owner of 30 December 2026, issue #625, and what they need to operate). The ranges do not change.
+
+| Setting | Default of version 10 | Default of version 11 | Reason |
+| --- | --- | --- | --- |
+| `club_auto` | 0 | 2 | The prediction from the radar curve is the normal function |
+| `impact_margin_us` | 0 | 5000 | The microphone corrects the start until 5 ms after the predicted impact |
+| `radar_min_hz` | 1500 | 1050 | Slow chips. The mean curve is for the detections with this value |
+| `mic_wait_ms` | 50 | 200 | The other defaults need 178.6 ms (section 16.2). 200 ms gives no warning with an `impact_offset_mm` of 128 or less |
+
+- `club_flash_count` stays 0: `club_auto` 2 operates without club flashes. `ball_predict_us` stays 62000: it must not be 0, because 0 switches the predicted start off. `camera_sync` stays `strobe`.
+- `radar_post_ms` stays 100: the start of the flashes does not need the radar data of the record. But this data can then end before the impact of a slow swing. Set 200 for the radar plot and the analysis of the radar data.
+- The start of the sequence by the microphone or by `trig` does not change.
+- The controller does not keep its settings: each restart gives the defaults. The app sends no value by itself for these four settings. A user with a unit profile thus gets the new defaults after a restart, and the app shows the differences from the profile. "Apply the differences..." sends the values of the profile, also old values such as `radar_min_hz` 1500. To use the new values, save the present values in the profile.
+- The simulated controller has the new defaults with `proto` 11, and the old ones with `proto` 10 and lower.

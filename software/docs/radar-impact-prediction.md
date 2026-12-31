@@ -57,7 +57,7 @@ bool radar_club_curve(int64_t *pass_us, float *speed_mps, uint32_t *seq);
 
 ## 3. The shot sequence (`club_logic.c`, `shot.c`)
 
-- `club_auto` 0: the settings. 1: the method of 0.13.0, no change. **2: the curve.** The default stays 0. `club_auto` 2 needs detector v1, as 1.
+- `club_auto` 0: the settings. 1: the method of 0.13.0, no change. **2: the curve.** The default is 2 from firmware 0.15.0 (before: 0), a decision of the owner (issue #625). `club_auto` 2 needs detector v1, as 1.
 - New setting `impact_offset_mm`: unsigned, 0 to 400, default 50. Predicted impact = pass time + `impact_offset_mm` / speed.
 - Interface: `void club_curve(club_plan_t *p, const settings_t *s, int64_t pass_us, float mps, int64_t now_us);` It can be called for each new estimate, until the ball flashes start (`club_ball_start()`); after that it changes nothing. Each call moves the predicted impact and the plan of the club flashes that are not given. Periods come from `radar_flash_select()`, as now.
 - Club flashes: the last one is one period before the predicted impact. With too little time, FEWER club flashes come, as many as fit; the ball flashes always have priority.
@@ -66,7 +66,7 @@ bool radar_club_curve(int64_t *pass_us, float *speed_mps, uint32_t *seq);
 - With no estimate, the wait ends 140 ms after the detection (firmware 0.14.0: 100 ms), because the impacts of the recorded swings come up to 140 ms after it with the lower `radar_min_hz`.
 - The warning for a short `mic_wait_ms` uses the lowest speed of the fit, 3.68 m/s, and the latest pass time, 159 ms. The compiler compares this number with the constants of the fit.
 - New setting `mic_early_us`: 0 to 50000, default 7000. With `club_auto` 2 and a prediction, a microphone edge earlier than predicted impact - `mic_early_us` does not start the ball flashes. It is ignored for the start, kept in the record, and THE NEXT edge can still start them. `impact_margin_us` keeps its meaning: the latest start if no accepted edge came.
-- **The microphone corrects the prediction (issue #625).** An edge from `mic_early_us` before the predicted impact to `impact_margin_us` after it starts the ball flashes. No club flash comes after a predicted impact that passed: it would delay the start by the edge by up to 400 us (rule R3).
+- **The microphone corrects the prediction (issue #625).** An edge from `mic_early_us` before the predicted impact to `impact_margin_us` after it starts the ball flashes. The default margin is 5000 us from firmware 0.15.0 (before: 0). No club flash comes after a predicted impact that passed: it would delay the start by the edge by up to 400 us (rule R3).
 - No change of the rules R1 to R15 of the strobe module, of the arm logic, or of the SAFE logic.
 
 ## 4. Records and link
