@@ -5,8 +5,8 @@ SIG=0.9   # px per axis, from the real shots (validate2.py)
 #  name            ball  VLA  club  tee
 SHOTS=[('chip',        7, 25,  6, 0),('pitch',      14, 35, 12, 0),('lob wedge',  20, 50, 20, 0),('half iron',  27, 14, 20, 0),
        ('full wedge', 42, 28, 36, 0),('full 6-iron',55, 16, 40, 0),('driver',     70, 11, 48,.04),('low driver', 65,  4, 48,.04)]
-def table(vc):   # flash table of PR 649: ball flashes, ball period, club period
-    for lim,n,b,c in ((8,8,8.5,5.0),(10,7,4.4,5.0),(15,8,2.8,3.5),(25,8,2.0,3.5),(99,8,2.0,1.75)):
+def table(vc):   # radar_flash_table of the firmware 0.15.1 (radar_speed.c): ball flashes, ball period, club period
+    for lim,n,b,c in ((8,8,8.5,5.0),(10,7,4.4,5.0),(25,8,3.5,3.5),(99,8,2.0,1.75)):
         if vc<lim: return n,b*1e-3,c*1e-3
 START=np.array([-1.28,-.52,0,.52,1.28])*2.8e-3     # start error of the flashes: 2.8 ms RMS (bench result of #546)
 FIX=None

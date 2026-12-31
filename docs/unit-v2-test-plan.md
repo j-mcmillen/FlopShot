@@ -9,7 +9,8 @@ Do the steps in this sequence. If a step fails, stop and correct it before the n
 ## 1. Before you take the present unit apart
 
 1. Do the noise test with the present radar on the board (test A of [the build sheet of the radar board](../hardware/docs/external-radar-wiring.md#noise-test)). You cannot do it later without a new assembly.
-2. Write down the software version, the firmware version and the settings of the controller.
+2. Install firmware 0.15.1 or later (the flash table of pull request #649). The limits of section 7 are for this table.
+3. Write down the software version, the firmware version and the settings of the controller.
 
 ## 2. Assembly
 
@@ -40,13 +41,13 @@ Do the steps in this sequence. If a step fails, stop and correct it before the n
 **The page "Camera calibration" of the app expects 250 mm between the cameras. It refuses the correct result of this unit (350 mm). Use the command below for the calculation.**
 
 1. Let the unit operate for 15 minutes first, so that its temperature is stable (the time is a judgement).
-2. Set the focus. Do not touch the lenses after that.
+2. Make sure that the 850 nm filters are on the two lenses. The command below tells that they are installed. Then set the focus. Do not touch the lenses after that.
 3. Take the pictures of the board on the page "Camera calibration", 20 good poses or more. The page possibly never tells "enough", because its trial calculation also expects 250 mm. Stop the pictures yourself.
 4. Find the folder of the pictures in `calibrations\board-pictures` of the data root of the app. Close the app.
-5. Run this command. Give the folder of the pictures and the data root of your app:
+5. Go to the folder `software/host` and run this command. Give the folder of the pictures and the data root of your app (default: `%USERPROFILE%\FlopShot\data`):
 
    ```
-   flopshot-calibrate solve <folder of the pictures> --baseline-mm 350 --optics final --filters-installed --focus-locked --store --store-root <data root>\calibrations
+   uv run flopshot-calibrate solve "<folder of the pictures>" --baseline-mm 350 --optics final --filters-installed --focus-locked --store --store-root "<data root>\calibrations"
    ```
 
 6. Start the app and make sure that this calibration is active.
@@ -63,8 +64,9 @@ Do the steps in this sequence. If a step fails, stop and correct it before the n
 
 ## 6. Radar settings
 
-1. Set `impact_offset_mm` to 80. Let the app learn the value. Use `club_auto` 2.
-2. If the learning goes below 50 or above 120, stop and write it down. The radar factor is then different from the study.
+1. Set `impact_offset_mm` to 100. Let the app learn the value. Use `club_auto` 2. Expected: approximately 80 to 105.
+2. If the learned value goes below 50 or above 150, stop and write it down. The radar factor is then different from the study.
+3. Above 128, the app can warn that `mic_wait_ms` is too short. Follow the warning.
 
 ## 7. Shots
 
@@ -89,14 +91,14 @@ Do shots 13 to 20 where a full swing is safe (the simulator). If this is a diffe
 | --- | --- | --- | --- |
 | Shots with a ball speed | 52 of 70 (74 %, two days together; 19 of these only after a bounce) | 100 % | 11 of 12 |
 | Shots with a ball speed before a bounce | 33 of 70 (47 %) | 100 % | 10 of 12 |
-| Flashes with the ball in the two cameras | - | 6 to 7 | 4 or more in 10 of 12 |
+| Flashes with the ball in the two cameras | - | Chip 6, pitch 7, lob wedge 5, half swing 3 to 4 | Shots 1 to 8: 4 or more in 7 of 8. Shots 9 to 12: 3 or more in 3 of 4 |
 | Two or more club images in the two cameras | - | 100 % | 10 of 12 |
 | Residual of the fit of one shot | 0.9 px for each axis | 0.9 px | 1.2 px or less (median) |
 | Error of the first ball flash | 2.3 ms to 2.7 ms RMS | The same | 3.5 ms RMS or less |
 | HLA scatter between two halves of the images of a shot | 0.64° | 0.3° to 0.6° | 0.7° or less |
 | Ball after the impact too dark to find | Net grey 20 to 38 | The same | No shot |
 
-For the shots 13 to 20: write down the same values. The target is that the ball is found in the two cameras in 6 of 8 shots.
+For the shots 13 to 20: write down the same values. The target is that the ball is in the two cameras for two flashes or more in 6 of 8 shots (expected: full wedge 4 to 5, 6-iron 3, driver 2).
 
 There is no reference launch monitor in this test. Thus it shows if the unit gives results, and how much they scatter. It does not show if they are correct.
 
