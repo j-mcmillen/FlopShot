@@ -2778,6 +2778,8 @@ class Core:
             old, new = result.before.get(outcome.name), result.after.get(outcome.name)
             if outcome.state == "set" and old != new and outcome.name not in self.app_settings:
                 self._session_setting(outcome.name, new, old, learned=learned)
+            elif outcome.state == "set" and outcome.name == OFFSET_SETTING and not learned:
+                self.offset.user_value(new)  # the user wants the value that the app learned
         if result.get_reply is None:
             self.warn("controller", f"the settings were not read after 'set': {result.get_error}")
         else:

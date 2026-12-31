@@ -26,9 +26,11 @@ def record(**fields: Any) -> dict[str, Any]:
         "flags": {"aborted": False},
         "club_speed_mps": 12.5,
         "club_pass_us": 1_000_000,
-        "impact_pred_us": 1_009_000,  # of an earlier estimate: not used
+        "impact_pred_us": 1_004_000,
         "settings": {"impact_offset_mm": 50},
         "mic_us": 1_004_800,
+        "mic_early_ignored": 0,
+        "ball_start": "mic",
         **fields,
     }
 
@@ -65,11 +67,28 @@ def test_a_record_that_is_not_usable_has_a_reason(fields: dict[str, Any], reason
     assert isinstance(shot_times(None), Rejected)
 
 
-def test_the_prediction_is_of_the_last_estimate() -> None:
-    """``impact_pred_us`` can be of an earlier one, or None (controller link, section 15.3)."""
-    late = record(impact_pred_us=None, settings={"impact_offset_mm": 100})
-    times = shot_times(late)
+def test_the_prediction_is_the_one_that_the_ball_flashes_used() -> None:
+    """The three values of the record are of one estimate (controller link, section 15.3)."""
+    times = shot_times(record(impact_pred_us=1_008_000, settings={"impact_offset_mm": 100}))
     assert isinstance(times, ShotTimes) and times.predicted_us == 1_008_000
+
+
+@pytest.mark.parametrize("ball_start", ["predicted", None])
+def test_an_edge_that_the_controller_refused_is_not_a_reference(ball_start: str | None) -> None:
+    refused = record(mic_us=1_000_000, mic_early_ignored=1, ball_start=ball_start)
+    times = shot_times(refused)
+    assert isinstance(times, ShotTimes) and times.mic_us is None
+    found = shot_distance(times, None)
+    assert isinstance(found, Rejected) and "came too early" in found.reason and not found.far
+    assert shot_distance(times, 1_004_000.0) == Distance(50.0, "launch")
+
+
+def test_an_edge_after_an_early_one_is_a_reference_if_it_started_the_flashes() -> None:
+    times = shot_times(record(mic_early_ignored=2))
+    assert isinstance(times, ShotTimes) and shot_distance(times, None) == Distance(60.0, "mic")
+    # No early edge: an edge after the predicted start is a reference.
+    times = shot_times(record(ball_start="predicted"))
+    assert isinstance(times, ShotTimes) and shot_distance(times, None) == Distance(60.0, "mic")
 
 
 @pytest.mark.parametrize("sign", [-1, 1])
@@ -78,7 +97,7 @@ def test_a_microphone_edge_far_from_the_prediction_is_not_a_reference(sign: int)
     assert isinstance(shot_distance(near, None), Distance)
     far = ShotTimes(1_000_000, 10.0, 1_020_000 + sign * (MIC_LIMIT_US + 1), 1_020_000)
     found = shot_distance(far, None)
-    assert isinstance(found, Rejected) and "from the prediction" in found.reason
+    assert isinstance(found, Rejected) and "from the prediction" in found.reason and found.far
     assert isinstance(shot_distance(far, 1_020_000), Distance)  # the launch time has no limit
 
 
@@ -117,6 +136,10 @@ def test_a_record_counts_one_time() -> None:
     learning = learned(50, *[50] * (MAX_SHOTS + 2))
     learning.set(1, Distance(400, "launch"))
     assert (learning.shots, learning.median_mm) == (MAX_SHOTS + 2, 50)
+    # Also after a removal: there is space for one more, but record 1 was counted before.
+    learning.remove(MAX_SHOTS + 2)
+    learning.set(1, Distance(400, "launch"))
+    assert (learning.shots, learning.median_mm) == (MAX_SHOTS + 1, 50)
 
 
 def test_the_value_is_in_the_range_and_a_small_change_is_not_sent() -> None:

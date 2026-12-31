@@ -211,10 +211,12 @@ class Shot(Record):
     #: protocol.
     club_speed_mps: float | None = None
     impact_pred_us: int | None = None
-    #: Version 10, setting ``club_auto`` 2 (radar-impact-prediction.md section 4): the last estimate
-    #: of the time when the club passed the radar (controller us), and the number of microphone
-    #: edges that came too early and did not start the ball flashes (``mic_early_us``). None: no
-    #: value (the field is not in the record), or an older protocol.
+    #: Version 10, setting ``club_auto`` 2 (radar-impact-prediction.md section 4): the time
+    #: when the club passed the radar (controller us), and the number of microphone edges that came
+    #: too early and did not start the ball flashes (``mic_early_us``). ``club_pass_us``,
+    #: ``club_speed_mps`` and ``impact_pred_us`` are of one estimate: the one that the ball flashes
+    #: used, or the last one if the shot had no ball flashes. None: no value (the field is not in
+    #: the record), or an older protocol.
     club_pass_us: int | None = None
     mic_early_ignored: int | None = None
 
