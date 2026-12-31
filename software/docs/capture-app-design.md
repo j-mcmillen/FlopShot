@@ -1399,7 +1399,7 @@ The shot browser:
 - The browser does not close while an export runs or while a label change is not complete. The main window asks the browser before it closes. If the browser cannot close, the main window does not close.
 - The keys of the main window do not operate in the browser. Esc in the browser sends `stop`. The browser stays open.
 
-**The camera calibration with the strobe** (issue #528; [camera calibration](calibration.md), section 5.5). The manager `core/board_capture.py` has the state. The calibration window sends `StartBoardCapture` and `EndBoardCapture`. The page `Focus of the lenses` (section 10.1) sends `SetFocusStep` and `ArmForCalibration`. A script can send all of them.
+**The camera calibration with the strobe** (issue #528; [camera calibration](calibration.md), section 5.5). The manager `core/board_capture.py` has the state. The calibration window sends `StartBoardCapture` and `EndBoardCapture`. The page `Focus of the lenses` (section 10.1) sends `SetFocusStep` and `ArmForCalibration`. A script can send all of them. The window and the page show the events `BoardCaptureEvent` and `FocusEvent`.
 
 | Command | Function |
 | --- | --- |
@@ -1411,7 +1411,8 @@ The shot browser:
 
 | Event | Content |
 | --- | --- |
-| `BoardCaptureEvent` | `phase` (`off`, `start`, `still`, `picture`, `move`, `wait`, `paused`, `calculating`, `done`, `failed`), `text`, the end of the phase, the counts, what is missing, the last pose with a small picture of each camera, the folder, and at the end the result with its status. |
+| `BoardCaptureEvent` | `phase` (`off`, `start`, `still`, `picture`, `move`, `wait`, `paused`, `calculating`, `done`, `failed`), `text`, the end of the phase, the counts, what is missing, the last pose with a small picture of each camera, the folder, and at the end the result with its status. `coverage`: for each camera the state of its good pictures (`CameraState`, below). |
+| `BoardLiveEvent` | The live view during the cycle (issue #558): `t_ns` and `cameras`, a `BoardSight` (below) for each camera with a newer lit picture, and one time for a camera that gives no lit pictures any more. No window shows it yet. |
 | `FocusEvent` | For each camera with a new value: the source (`board` or `centre`), the value, the best value, the trend, a small picture. |
 | `WatchLightEvent` | The state of the setup light (section 7.3). |
 
@@ -1420,6 +1421,39 @@ The shot browser:
 - `holds_gate` is true during the focus step, the cycle and a pause, and also in the phases `calculating`, `done` and `failed` until `EndBoardCapture(False)`, a new arm with the ball gate or the start of a session calibration: the core does not open the ball gate, and the presence check and the movement check do not use the images. The core also refuses an arm without a ball gate and stops one that is on (section 9.1); an arm that gets this `stop` does not count as the new arm. A session calibration does not start during the focus step, the cycle and a pause.
 - The calibration window sends `EndBoardCapture(False)` when it closes after it sent a start command, also before the first event of the core. The page `Focus of the lenses` sends `SetFocusStep(False)` in the same way.
 - The detection and the calculation run in the thread of the calibration jobs.
+
+**The live view of the board** (issue #558, `calibration/board_live.py`). The pictures with the light of the watch flashes, which give the values of the focus step, also give `BoardLiveEvent` while the cycle runs. It sends nothing to the controller and changes nothing in the cycle.
+
+| Field of `BoardSight` | Content |
+| --- | --- |
+| `t_ns` | The time of the picture (app clock). |
+| `found` | The place of the board is known. Then `outline_px`, `distance_m`, `tilt_deg`, `tilt_x_deg` and `tilt_y_deg` are there, else they are None. |
+| `reason`, `text` | Why the board is not found, as a code and in words: `no_board`, `no_corners`, `few_corners`, `one_line`, or `no_picture` (the camera gave no lit picture for 2 s). None and an empty text without a reason. `saturated` (the picture of the watch flash itself is too bright) is also possible with `found`. It comes only for a picture that is so bright that the app does not make it brighter for the detection. Thus the live view does not tell a reflection on the board that refuses the pose. |
+| `width_px`, `height_px` | The size of the complete picture. All positions are in its pixels; (0, 0) is the centre of the top left pixel. |
+| `ids`, `corners_px` | The found inner corners: the identifiers (N) and the positions (N x 2). |
+| `outline_px` | The four corners of the printed pattern (4 x 2): top left, top right, bottom right, bottom left of the board. They can be outside the picture. |
+| `distance_m`, `tilt_deg`, `tilt_x_deg`, `tilt_y_deg` | Approximate values with the nominal lens, as in the guidance ([camera calibration](calibration.md), section 4.3). |
+| `view` | The picture for the display: BGR, 640 pixels wide, made brighter, without marks. The window draws the board. A position in it is `(x + 0.5) * 640 / width_px - 0.5`. |
+
+- **The rate.** At most 5 events each second (`LIVE_PERIOD_NS`), with one job at a time and always with the newest picture of each camera. Thus a slow computer gives fewer events and no queue. An event has at most 1.5 MB of pictures (as a reference, without a copy).
+- **A bright place** in the picture (a near hand, a shiny part, a reflection on the board) makes the gain of the display small. If the board is not found with it, the app examines the picture one more time with the gain of the darker parts. Thus a bright place of some percent of the picture does not hide the board. `view` does not change: the board can be dark in it.
+- **A far board.** The live view can miss a board that is farther away than approximately 1.0 m, although a burst accepts it. The planned distances (0.35 m to 0.9 m) are not affected.
+- **The pauses.** No job starts during the two bursts of a pose (approximately 0.6 s), because a busy computer loses frames of a burst, and while the app examines the pose (up to some seconds when the guidance does its trial calculation). The window shows the last picture in this time; `t_ns` tells its age.
+- **A camera without light.** After 2 s without a lit picture, one event has this camera with `no_picture` and without a `view`. This event can also come during the bursts and while the app examines a pose. The next lit picture ends this state.
+- **The end.** No event comes after a pause, the calculation or the end of the cycle, also not from a job that was on its way.
+- **A fault** in the live view gives one warning and ends the live view until the next start or "Continue". The pictures go on.
+- `BoardSight` does not tell if the calibration can use the pose. The burst has more light than a watch flash, and the small picture does not tell the sharpness. The result of the pose tells it.
+
+**The state of the coverage** (`CameraState`, `calibration/guidance.py`) in `BoardCaptureEvent.coverage`, for `a` and `b`. It is empty without a capture. It changes after each pose. It has only the pictures that the app uses: a picture that the calculation took out because of its error is also not in it, and not in `pairs`, from the event of the result. After "Continue" with new sizes of the board, the first event has the distances and the tilts with these sizes; after "Calculate now" with new sizes, the event of the result has them.
+
+| Field | Content |
+| --- | --- |
+| `views` | The number of the good pictures. |
+| `cells` | The number of the found corners in each cell of the image: 5 rows from the top, each with 8 cells from the left. 0: no good picture shows this cell. |
+| `coverage_fraction`, `corners_covered`, `empty` | The part of the cells with corners, if the four corner cells have some, and the names of the regions with an empty cell. |
+| `tilted`, `max_tilt_x_deg`, `max_tilt_y_deg` | The number of the tilted pictures, and the largest tilt up or down and to the side. |
+| `distance_range_m` | The smallest and the largest distance, or None. |
+| `views_done`, `coverage_done`, `tilt_x_done`, `tilt_y_done`, `distances_done` | If this camera has what the guidance asks for. The distances are only an advice. |
 
 ### 10.3 Capture mode and OpenGolfSim mode
 
