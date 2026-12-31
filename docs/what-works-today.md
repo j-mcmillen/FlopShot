@@ -42,7 +42,7 @@ Some status texts in other documents are older than this table. The evidence col
 | Eye safety of the strobe | Made, not tested: a calculation exists. No person measured the radiation; **not measured**. | [Safety, section 2.2](safety.md#22-exposure-calculation-for-revision-j-to-revision-o) |
 | **The enclosure and the printed parts** | | |
 | Camera bar revision 2 | Works on hardware: the owner printed it and installed the two cameras. A calibration measured the camera positions on 12 December 2026. It is the bar before the present design. | [Enclosure README, "Measured arrangement"](../hardware/enclosure/README.md#measured-arrangement) |
-| Camera bar revision 3 and tower revision 2 (the present design, with the board on the bar) | Designed, not built; **not measured** | [Enclosure README, "Status"](../hardware/enclosure/README.md#status) |
+| Camera bar revision 3 and tower revision 2 (the present design, with the board on the bar) | In use: the owner printed the two parts with no change (told on 31 December 2026). The dimensions are **not measured** | [Enclosure README, "Status"](../hardware/enclosure/README.md#status) |
 | Front cover that keeps the eyes 100 mm from the emitters | Not made; **not measured** | [Enclosure README, "Later"](../hardware/enclosure/README.md#later) |
 | Filter cap | Designed, not built; **not measured** | [Filter cap README, "Status"](../hardware/filter-cap/README.md#status) |
 | Calibration target, bottom variant | Works on hardware: printed on 12 December 2026. The two cameras found its corners, also with the 850 nm filters and an infrared lamp. Some small black cells did not attach well. The flatness is **not measured**. | [Calibration target README, "Status"](../hardware/calibration-target/README.md#status) |
