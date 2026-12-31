@@ -207,6 +207,17 @@ def test_the_lamp_button_shows_only_when_a_camera_is_in_trigger_mode(rig: UiRig)
 
 
 @pytest.mark.parametrize("button", ["light", "lamp"])
+def test_a_command_that_does_not_go_gives_the_page_nothing(rig: UiRig, button: str) -> None:
+    """The session ends at the moment of the click."""
+    page = shown(rig)
+    rig.proxy.command = lambda _command: False  # type: ignore[method-assign]
+    (page.ask_button if button == "light" else page.look_button).click()
+    light = rig.window.setup_light
+    assert not (light.held or light.on or light.looking)
+    del rig.proxy.command
+
+
+@pytest.mark.parametrize("button", ["light", "lamp"])
 @pytest.mark.parametrize("way", LEAVES)
 def test_each_way_out_gives_the_cameras_back_one_time(
     rig: UiRig, way: str, button: str, monkeypatch: pytest.MonkeyPatch
