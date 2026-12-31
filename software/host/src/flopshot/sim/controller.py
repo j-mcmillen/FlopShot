@@ -74,7 +74,9 @@ Protocol 10 (firmware 0.14.0, issue #546, radar-impact-prediction.md) adds the v
 ``club_auto``, the settings ``impact_offset_mm`` and ``mic_early_us``, and the optional fields
 ``club_pass_us`` and ``mic_early_ignored`` of the ``shot`` record. The simulator does not fit a
 curve: the attribute ``club_pass_after_us`` gives the pass time (None: no estimate), and
-``club_early_edges_us`` gives more microphone edges before the impact sound.
+``club_early_edges_us`` gives more microphone edges before the impact sound. ``club_estimates``
+gives more than one estimate for each shot: the plan follows them until the ball flashes start, and
+the record has the estimate that the ball flashes used.
 
 The test methods (``inject_shot``, ``inject_swing``, ``inject_fault``, ``restart``,
 ``test_ready``), the hooks ``on_camera_trigger``, ``on_watch_frame``, ``on_cal_frame``,
@@ -137,6 +139,7 @@ from flopshot.sim.records import (
     LOCKOUT_POLL_US,
     NOT_ARMED,
     SHOT_WINDOW_MAX,
+    Estimate,
     ShotRun,
     add_halt,
     collect_end_us,
@@ -475,6 +478,9 @@ class SimController:
         #: With ``club_auto`` 2: more microphone edges (after the radar detection, us), before the
         #: impact sound, for example a sound of the room.
         self.club_early_edges_us: tuple[int, ...] = ()
+        #: With ``club_auto`` 2: the estimates of each shot, in place of the one from
+        #: ``club_speed_mps`` and ``club_pass_after_us``. None: that one.
+        self.club_estimates: tuple[Estimate, ...] | None = None
         self.on_watch_frame = on_watch_frame
         self.on_cal_frame = on_cal_frame
         self.stream = stream
@@ -1684,6 +1690,7 @@ class SimController:
             club_speed_mps=self.club_speed_mps,
             club_pass_after_us=self.club_pass_after_us,
             early_edges_us=tuple(now + t for t in self.club_early_edges_us),
+            club_estimates=self.club_estimates,
             stream=self.stream,
         )
         camera_us = now + CAMERA_DELAY_US  # the camera_us of the shot record
