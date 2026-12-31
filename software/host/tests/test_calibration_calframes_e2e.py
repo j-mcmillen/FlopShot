@@ -11,11 +11,14 @@ shutter signals, as the trial of issue #527 with the real cameras.
 
 from __future__ import annotations
 
+import functools
 import json
 import math
 import time
+import warnings
+from collections import Counter
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -27,10 +30,11 @@ from test_calibration_calframes import SYNC, SYNC_BACK
 from test_calibration_integration import _write_test_fixture
 from test_core_arm_sim import push_ready
 from test_core_safety import is_arm_command
-from test_tee_integration import _sent, _wait
+from test_tee_integration import _sent
+from test_tee_integration import _wait as _wait_for
 
 from flopshot.calibration.store import save_camera_calibration
-from flopshot.cameras.test_layer import ReaderFrames
+from flopshot.cameras.test_layer import STREAM_KEPT_FRAMES, ReaderFrames, TestCameraLayer
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core.app import CaptureApp
@@ -54,11 +58,26 @@ CALFRAMES = "calframes 8"
 LIMIT_DEG = 0.1
 LIMIT_MM = 5.0
 Images = dict[str, np.ndarray]
+#: The limit of each wait for an event or a state. It is only for a fault: a busy computer needs
+#: more than 20 s for the pictures and the solve job of one session calibration.
+LIMIT_S = 60.0
+#: The number of tries of a test in which the test cameras lost calibration pictures.
+TRIES = 3
+#: The watch flashes light the mat, but they do not show the fixture (a test of the fixture in the
+#: watch flashes sets its own picture). Without a picture, ``StreamScene`` gives 0.2 of the light of
+#: the fixture: less than 1 grey level above the dark frames, which the app does not see as light
+#: (``WATCH_LIGHT_MIN``). The health check then stops the strobe after 4 s of watch flashes ("Watch
+#: flash not seen"): a test passed only if it ended before that time (issue #636).
+WATCH_LEVEL = 8
 #: Slower than the real cameras (8 ms), for the computer of the tests: a sequence of 10.5 ms is in
 #: one or two exposures.
 SHUTTERS = StreamShutters(
     period_us=15_000, exposure_us=14_300, phase_us={"a": 1000, "b": 8500}, delay_us=30_000
 )
+
+
+def _wait(cond: Callable[[], Any], what: str) -> None:
+    _wait_for(cond, LIMIT_S, what)
 
 
 @dataclass(frozen=True)
@@ -101,10 +120,12 @@ class Rig:
         return self.app.core.calibration
 
     def arm(self) -> None:
-        """The Ready key, with the ball gate closed."""
+        """The Ready key, with the ball gate closed. The records of the arm can come before the
+        result of the arm command: only after it, the app knows that the tee watcher operates."""
         push_ready(self.app)
         _wait(lambda: self.ctl.armed and self.app.core.arm.controller == "armed", what="the arm")
-        _wait(lambda: self.app.core.tee.gate == "closed", what="the closed gate")
+        tee = self.app.core.tee
+        _wait(lambda: tee.active and tee.gate == "closed", what="the closed gate")
 
     def synced(self) -> None:
         """``camera_sync`` of the controller stays that of the session in stream mode."""
@@ -114,7 +135,7 @@ class Rig:
         ball = self.source.truth["ball_at_rest"]["cameras"]
         zones = {c: TeeZone(ball[c]["x"], ball[c]["y"], 30.0) for c in ("a", "b")}
         self.app.command(cmd.SetTeeWatch(on, TeeWatchConfig(zones=zones)))  # type: ignore[arg-type]
-        self.events.wait(out.TeeEvent, pred=lambda e: e.enabled is on)
+        self.events.wait(out.TeeEvent, pred=lambda e: e.enabled is on, timeout=LIMIT_S)
 
     def run(self) -> None:
         self.app.command(cmd.RunSessionCalibration(level_reference="mat"))
@@ -138,20 +159,114 @@ class Rig:
         return self.events.wait(
             out.CalibrationStatusEvent,
             n,
-            timeout=20.0,
+            timeout=LIMIT_S,
             pred=lambda e: e.text.startswith("Session calibration ok ("),
         )
 
     def message(self, text: str) -> str:
         """The first message for the user that has ``text``."""
-        return self.events.wait(out.Message, pred=lambda e: text in e.text)[0].text
+        return self.events.wait(out.Message, pred=lambda e: text in e.text, timeout=LIMIT_S)[0].text
 
     def arm_lines(self) -> list[str]:
         """The commands that arm, extend, open the gate or flash (after the end of the app)."""
         return [c for c in _sent(self.app) if is_arm_command(c)]
 
 
-Start = Callable[..., Rig]
+@dataclass
+class Start:
+    """Starts a rig in a new data folder."""
+
+    tmp_path: Path
+    source: Source
+    made: list[Rig] = field(default_factory=list)
+    starts: int = 0
+    #: The frames that the test cameras lost since the last start.
+    lost: Counter[str] = field(default_factory=Counter)
+
+    def __call__(
+        self, proto: int = 9, *, tee_watch: bool = True, dark: str = "", rotation: int | None = None
+    ) -> Rig:
+        self.starts += 1
+        root = self.tmp_path / f"start{self.starts}"
+        root.mkdir()
+        s = _setup(self.source, proto, dark, rotation)
+        self.lost = Counter()
+        for camera, layer in s.layers.items():
+            count_lost_frames(camera, layer, self.lost)
+        try:
+            _store(root, self.source, rotation or 0)
+            app, events = start_app(root, s)
+        except BaseException:
+            s.close()
+            raise
+        rig = Rig(s, self.source, app, events)
+        self.made.append(rig)
+        if tee_watch:
+            rig.tee_watch(True)
+        return rig
+
+    def end(self) -> None:
+        for rig in self.made:
+            rig.end()
+            rig.s.close()
+        self.made.clear()
+
+
+def count_lost_frames(camera: str, layer: TestCameraLayer, lost: Counter[str]) -> None:
+    """Count the frames that a test camera loses: its thread was late by more than
+    ``STREAM_KEPT_FRAMES`` frames, as the thread of a real camera on a busy computer."""
+    consume = layer._consume
+
+    def counted(now: int) -> object:
+        before = layer._lost
+        tag = consume(now)
+        lost[camera] += layer._lost - before
+        return tag
+
+    layer._consume = counted  # type: ignore[method-assign]
+
+
+type Body[**P] = Callable[P, None]
+
+
+def lost_frames[**P](tries: int) -> Callable[[Body[P]], Body[P]]:
+    """For a test with calibration frames: tell in a failure that the test cameras lost frames, and
+    do the test again in a new session if this took calibration pictures from the app (issue #636).
+
+    A test camera whose thread is late on a busy computer loses frames, as a real camera. If the
+    light of a calibration frame is in them, the app correctly tells that it has fewer good
+    pictures, and the test cannot examine the rest. All other failures are failures at once: no lost
+    frame, all the pictures, or a command that opens the ball gate. The last try also fails.
+    ``tries`` 1: only the text, for a test that does not need each calibration picture."""
+
+    def decorate(test: Body[P]) -> Body[P]:
+        @functools.wraps(test)
+        def run(*args: P.args, **kwargs: P.kwargs) -> None:
+            start = kwargs["start"]
+            assert isinstance(start, Start)
+            for n in range(1, tries + 1):
+                try:
+                    return test(*args, **kwargs)
+                except (AssertionError, pytest.fail.Exception) as exc:
+                    if not start.made or not start.lost.total():
+                        raise
+                    late_ms = STREAM_KEPT_FRAMES * SHUTTERS.period_us / 1000
+                    text = (
+                        f"Try {n} of {tries}: the test cameras lost frames ({dict(+start.lost)}). "
+                        f"Their threads were more than {late_ms:.0f} ms late: the computer is too "
+                        "busy for this test, or the app stops the threads of the cameras."
+                    )
+                    exc.add_note(text)
+                    rig = start.made[-1]
+                    told = rig.events.of(out.Message, lambda e: "Good pictures: " in e.text)
+                    if n == tries or not told or "ball present" in _sent(rig.app):
+                        raise
+                    warnings.warn(f"{text} {told[0].text} The test starts again.", stacklevel=1)
+                    start.end()
+
+        return run
+
+    return decorate
 
 
 def _store(root: Path, source: Source, rotation: int = 0) -> Path:
@@ -192,6 +307,9 @@ def _setup(source: Source, proto: int, dark: str = "", rotation: int | None = No
     )
     if rotation:
         turn_cameras(s)
+    assert s.stream_scenes is not None
+    for camera, image in images.items():
+        s.stream_scenes[camera].watch = np.full(image.shape, WATCH_LEVEL, np.uint8)
     for camera in dark:
         s.layers[camera].source.LIGHT = 0  # type: ignore[attr-defined]
     return s
@@ -199,28 +317,9 @@ def _setup(source: Source, proto: int, dark: str = "", rotation: int | None = No
 
 @pytest.fixture
 def start(tmp_path: Path, source: Source) -> Iterator[Start]:
-    made: list[Rig] = []
-
-    def make(
-        proto: int = 9, *, tee_watch: bool = True, dark: str = "", rotation: int | None = None
-    ) -> Rig:
-        s = _setup(source, proto, dark, rotation)
-        try:
-            _store(tmp_path, source, rotation or 0)
-            app, events = start_app(tmp_path, s)
-        except BaseException:
-            s.close()
-            raise
-        rig = Rig(s, source, app, events)
-        made.append(rig)
-        if tee_watch:
-            rig.tee_watch(True)
-        return rig
-
-    yield make
-    for rig in made:
-        rig.end()
-        rig.s.close()
+    starts = Start(tmp_path, source)
+    yield starts
+    starts.end()
 
 
 def _angle_deg(a: np.ndarray, b: np.ndarray) -> float:
@@ -244,6 +343,7 @@ def _result_file(rig: Rig, record: dict[str, Any]) -> Path:
 
 
 @pytest.mark.parametrize("rotation", [None, 180])
+@lost_frames(TRIES)
 def test_the_session_records_its_aim_its_level_and_its_distance(
     start: Start, rotation: int | None
 ) -> None:
@@ -253,7 +353,7 @@ def test_the_session_records_its_aim_its_level_and_its_distance(
     rig.arm()
     end_us = ctl._arm_end_us
     rig.run()
-    _wait(lambda: ctl._cal is not None and ctl._cal.triggered >= 2, what="calibration frame 2")
+    _wait(lambda: len(ctl._cal_starts) >= 2, what="calibration frame 2")
     assert cal.session_cal_active and rig.app.core.tee_may_open() != ""  # the lock
     assert ctl.settings["camera_sync"] == "delay"
     (event,) = rig.results()
@@ -306,6 +406,7 @@ def test_the_session_records_its_aim_its_level_and_its_distance(
 
 
 @pytest.mark.parametrize("rotation", [None, 0, 180])
+@lost_frames(tries=1)
 def test_calibration_tee_watcher_and_shot_in_one_stream_session(
     start: Start, rotation: int | None
 ) -> None:
@@ -316,9 +417,16 @@ def test_calibration_tee_watcher_and_shot_in_one_stream_session(
     scenes = rig.s.stream_scenes
     assert scenes is not None
 
-    def show(state: Any) -> None:
-        images = watch_images(rig.source.scene, state, watch=WatchSettings(watch_flash_width_us=40))
-        for camera, image in images[True].items():
+    # The pictures are made here: to make one can take longer than the time from the shot to the
+    # first frames of the gone check, which then show the ball of before the shot (issue #636).
+    settings = WatchSettings(watch_flash_width_us=40)
+    pictures = {
+        "absent": watch_images(rig.source.scene, "absent", watch=settings)[True],
+        "on_tee": watch_images(rig.source.scene, "on_tee", watch=settings)[True],
+    }
+
+    def show(state: str) -> None:
+        for camera, image in pictures[state].items():
             scenes[camera].watch = image
 
     for camera, image in rig.source.fixture.items():  # one flash: less light than the sequence
@@ -330,16 +438,18 @@ def test_calibration_tee_watcher_and_shot_in_one_stream_session(
     time.sleep(3.0)  # the fixture stays on the mat: the state stays
     assert cal.session_cal_active and rig.app.core.tee.gate == "closed"
     show("absent")
-    _wait(lambda: not cal.session_cal_active, timeout=10, what="the end of the state")
+    _wait(lambda: not cal.session_cal_active, what="the end of the state")
     time.sleep(1.0)
     assert not ctl.gate_open  # an empty mat
     show("on_tee")
-    _wait(lambda: ctl.gate_open, timeout=10, what="the open gate")
+    _wait(lambda: ctl.gate_open, what="the open gate")
     assert ctl.inject_shot("radar")
     show("absent")
-    (done,) = events.wait(out.RecordCompleted, pred=lambda e: e.kind == "shot", timeout=10)
+    (done,) = events.wait(out.RecordCompleted, pred=lambda e: e.kind == "shot", timeout=LIMIT_S)
     gone = events.wait(
-        out.LabelsChanged, pred=lambda e: e.labels.tee is not None and e.labels.tee.gone, timeout=10
+        out.LabelsChanged,
+        pred=lambda e: e.labels.tee is not None and e.labels.tee.gone,
+        timeout=LIMIT_S,
     )[0]
     assert gone.labels.tee.gone == "gone", gone.labels.tee.gone_reason
     assert not gone.labels.false_trigger
@@ -360,6 +470,7 @@ def test_calibration_tee_watcher_and_shot_in_one_stream_session(
 
 
 @pytest.mark.parametrize("light", [0.1, 0.2, 0.3])
+@lost_frames(tries=1)
 def test_a_fixture_in_dim_watch_light_keeps_the_gate_closed(start: Start, light: float) -> None:
     """Review of pull request 529: the ball finder does not find the fixture in dim watch flashes.
     With 0.2 of the light, the state ended and the ball gate opened with the fixture on the mat."""
@@ -380,6 +491,7 @@ def test_a_fixture_in_dim_watch_light_keeps_the_gate_closed(start: Start, light:
     assert "ball present" not in _sent(rig.app)
 
 
+@lost_frames(TRIES)
 def test_a_camera_with_no_light(start: Start) -> None:
     """The flashes of the controller are complete, but camera B sees none of them."""
     rig = start(dark="b")
@@ -396,6 +508,7 @@ def test_a_camera_with_no_light(start: Start) -> None:
     assert not _result_file(rig, record).exists()
 
 
+@lost_frames(TRIES)
 def test_the_app_refuses_camera_sync_strobe(start: Start) -> None:
     """Issue #527: with ``strobe`` the controller gives no flash for cameras in stream mode."""
     rig = start()
@@ -407,12 +520,13 @@ def test_the_app_refuses_camera_sync_strobe(start: Start) -> None:
     rig.synced()
 
 
+@lost_frames(TRIES)
 def test_stop_ends_the_frames_and_the_next_arm_calibrates(start: Start) -> None:
     rig = start()
     ctl = rig.ctl
     rig.arm()
     rig.run()
-    _wait(lambda: ctl._cal is not None and ctl._cal.triggered >= 2, what="calibration frame 2")
+    _wait(lambda: len(ctl._cal_starts) >= 2, what="calibration frame 2")
     rig.app.command(cmd.Stop())
     text = rig.message("Session calibration #1 not done: ")
     assert "the strobe was stopped (Stop)." in text
@@ -447,7 +561,7 @@ def test_the_session_end_during_the_frames_sets_camera_sync_back(start: Start) -
     rig = start()
     rig.arm()
     rig.run()
-    _wait(lambda: rig.ctl._cal is not None and rig.ctl._cal.triggered >= 1, what="frame 0")
+    _wait(lambda: len(rig.ctl._cal_starts) >= 1, what="frame 0")
     rig.end()
     assert rig.ctl.settings["camera_sync"] == "strobe" and not rig.ctl.armed
     sent = _sent(rig.app)
@@ -455,6 +569,7 @@ def test_the_session_end_during_the_frames_sets_camera_sync_back(start: Start) -
     assert sent[k - 1] == "stop" and sent[-1] == "stop"
 
 
+@lost_frames(TRIES)
 def test_the_controller_refuses_the_third_command_in_60_s(start: Start) -> None:
     """16 calibration frames in each 60 s (rule R14): the user gets the text of the controller,
     and the app does not send the command again."""
