@@ -206,6 +206,8 @@ class CameraStepPage(StepPage):
         window, the end of the app. Nobody looks at the pictures then."""
         super().hideEvent(event)
         self.light.release()
+        if not event.spontaneous():  # else the user made the window small: the page comes back
+            self.light.forget_end()
 
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 (Qt name)
         super().resizeEvent(event)

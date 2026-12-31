@@ -21,7 +21,11 @@ at a time, and a page that hides gives everything back. The rules:
   main window calls it each time another window of the app opens: the light is on only while the
   page is what the user looks at.
 - ``look`` is for other light, for example a lamp: only ``SetPreview(True)``. It stops the strobe
-  and puts the cameras in stream mode. It asks for no flash, and nothing can arm.
+  and puts the cameras in stream mode. It asks for no flash, and nothing can arm. It also operates
+  with a lost link: the app then cannot stop the strobe, and the text tells it.
+- When the light or the pictures end because the user started to leave the page or another window
+  opened, R is a normal arm again. ``gone`` keeps this, and the page tells it, until the user asks
+  again or leaves (``forget_end``).
 
 ``light_view`` is a pure function: the words of the page for the last events.
 """
@@ -64,13 +68,25 @@ LOOK_END_BUTTON = "End the pictures"
 #: What the button does, before the click. The button itself tells that it stops the strobe.
 LOOK_TIP = (
     "For other light at 850 nm, for example a lamp. This button stops the strobe, also a shot that "
-    "is in work, and puts the cameras in stream mode. There is no flash, and R does not arm until "
-    "you end the pictures or leave this page."
+    "is in work, and puts the cameras in stream mode. There is no flash, and R does not arm while "
+    'this page has the cameras. This ends when you push "End the pictures", when you leave this '
+    "page, when another window of the app opens, when the app window is made small, and at the end "
+    "of the session. After it, R can arm for a shot."
 )
+#: Beside the button, and after the click, while the link is lost.
+LOOK_LOST_TEXT = (
+    "The controller is not connected: the app cannot stop the strobe now. The strobe possibly "
+    "flashes until the link is back or the arm time ends."
+)
+GONE_TEXTS = {
+    "light": "The light ended. R now arms for a shot.",
+    "look": "The pictures ended. R now arms for a shot.",
+}
 LOOK_WORD = "lamp"
+LOOK_NO_ARM_TEXT = "R does not arm now."
 LOOK_TEXT = (
-    "The strobe does not flash. The cameras see only other light at 850 nm, for example a lamp. R "
-    "does not arm now."
+    "The strobe does not flash. The cameras see only other light at 850 nm, for example a lamp. "
+    f"{LOOK_NO_ARM_TEXT}"
 )
 LOOK_STOPS_TEXT = "The app stops the strobe. Wait."
 NO_SESSION_TEXT = "Start a session first."
@@ -93,6 +109,7 @@ class LightInputs:
     event: Any | None = None
     armed: bool = False
     unconfirmed: bool = False
+    gone: str = ""  # ``SetupLight.gone``
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,10 +121,15 @@ class LightView:
     ask_enabled: bool = True
     end: str = ""  # the text of the button that ends it, or "": no button
     problem: bool = False
+    look_enabled: bool = False  # the button for other light
+    look_note: str = ""  # beside that button
+    gone: str = ""  # the light or the pictures ended, and R is a normal arm again
 
 
 def light_view(i: LightInputs) -> LightView:
-    view = _light_view(i)
+    running = i.session == "running"
+    note = LOOK_LOST_TEXT if running and not i.connected else ""
+    view = replace(_light_view(i), look_enabled=running, look_note=note)
     # The end of the light is not always the end of the flashes (a stop without an answer).
     possibly = bool(getattr(i.event, "possibly_on", False))
     return replace(view, word=POSSIBLY_ON_WORD, colour=style.WARNING) if possibly else view
@@ -127,12 +149,26 @@ def _light_view(i: LightInputs) -> LightView:
         )
         now = DOUBT_NOW_TEXT if i.unconfirmed else ARMED_NOW_TEXT if i.armed else ""
         possibly = bool(getattr(i.event, "possibly_on", False))
+        ends = getattr(i.event, "state", "off") != "off"  # the core did not tell the end yet
+        gone = "" if blocked or possibly or ends else GONE_TEXTS.get(i.gone, "")
+        now = f"{gone} {now}" if gone else now
         text = i.event.text if possibly and i.event is not None else blocked or now + BEFORE_TEXT
         # Without a session the app does not know the strobe: the safety block tells what it knows.
         word = "off" if i.session == "running" else "no session"
-        return LightView(word, grey, text, ASK_BUTTON, not blocked, problem=possibly)
+        return LightView(word, grey, text, ASK_BUTTON, not blocked, problem=possibly, gone=gone)
     if i.looking:
         wait = i.armed or i.unconfirmed
+        if not i.connected:
+            word, colour = (POSSIBLY_ON_WORD, style.WARNING) if wait else (LOOK_WORD, grey)
+            return LightView(
+                word,
+                colour,
+                f"{LOOK_LOST_TEXT} {LOOK_NO_ARM_TEXT}",
+                ASK_BUTTON,
+                False,
+                end=LOOK_END_BUTTON,
+                problem=True,
+            )
         text = LOOK_STOPS_TEXT if wait else LOOK_TEXT
         return LightView(LOOK_WORD, grey, text, ASK_BUTTON, i.connected, end=LOOK_END_BUTTON)
     event = i.event
@@ -176,6 +212,8 @@ class SetupLight(QObject):
         self.proxy = proxy
         self.held = False
         self.event: Any | None = None
+        #: "light" or "look": it ended by ``release``, and the user did not ask again.
+        self.gone = ""
         self._asked = False  # for the light, not only for the pictures
         self._due = False  # the request of the last click waits for the confirmed stop
         #: The start of the last light (its request) and its end, or None: it goes on.
@@ -219,7 +257,10 @@ class SetupLight(QObject):
     def look(self) -> None:
         """The button for other light: the pictures of the cameras, and no flash."""
         if not self.held:
+            event = self.event
             self._open()
+            if getattr(event, "possibly_on", False):
+                self.event = event  # a lost link: the doubt about the light stays
             self.changed.emit()
 
     def _open(self) -> bool:
@@ -229,7 +270,7 @@ class SetupLight(QObject):
         self.event = None
         if any(self.proxy.command(command) is False for command in commands):
             return False
-        self.held = True
+        self.held, self.gone = True, ""
         return True
 
     def _send_request(self) -> None:
@@ -243,11 +284,19 @@ class SetupLight(QObject):
         if self.held:
             self.proxy.command(cmd.UserActivity())
             self.release()
+            self.forget_end()
+
+    def forget_end(self) -> None:
+        """The user ended it, or left the page: there is nothing to tell."""
+        if self.gone:
+            self.gone = ""
+            self.changed.emit()
 
     def release(self) -> None:
         """Give the light and the cameras back. Never raises: a page that hides must hide."""
         if not self.held:
             return
+        self.gone = "light" if self._asked else "look"
         self.held = self._asked = self._due = False
         try:
             self.proxy.command(cmd.SetPreview(False))
@@ -259,4 +308,5 @@ class SetupLight(QObject):
         """The session ended or starts: the core has no request any more."""
         self.held = self._asked = self._due = False
         self.event = self._since_ns = self._until_ns = None
+        self.gone = ""
         self.changed.emit()

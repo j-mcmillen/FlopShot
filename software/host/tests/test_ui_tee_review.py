@@ -30,7 +30,7 @@ from flopshot.dataset.index import DataIndex
 from flopshot.storage import labels as lab
 from flopshot.storage.model import Labels
 from flopshot.teewatch import TeeWatchConfig, TeeWatcher, TeeZone
-from flopshot.ui import fake, live_view, tee_step
+from flopshot.ui import fake, live_view
 from flopshot.ui import tee_settings as tee
 from flopshot.ui import tee_status as ts
 from flopshot.ui.browser_detail import FALSE_TRIGGER_AUTO_TEXT, Detail, DetailPanel
@@ -189,7 +189,7 @@ def test_save_sends_the_measured_ball_radius_and_the_image_size(
     assert sent.config.ball_r_ref_px == {"a": 20.0, "b": 20.0}
     assert sent.config.image_sizes == {"a": (1280, 800), "b": (1280, 800)}
     answer(rig)
-    assert tee_step.MEASURE_TEXT not in window.tee_label.text()
+    assert "ball size" not in window.tee_label.text()
 
 
 def test_save_without_a_ball_saves_the_zone_without_a_reference(
@@ -204,8 +204,9 @@ def test_save_without_a_ball_saves_the_zone_without_a_reference(
     assert sent.config.ball_r_ref_px == {}
     assert sent.config.image_sizes == {"a": (1280, 800)}
     answer(rig)
-    assert "Put a ball on the tee to measure it" in window.tee_label.text()
-    assert "camera A" in window.tee_label.text()
+    text = window.tee_label.text()
+    assert "No ball measured for camera A: the zone is saved without a ball size." in text
+    assert "Put a ball on the tee, then push Save tee zones again." in text
 
 
 def test_the_page_warns_on_another_image_size_and_clamps_the_zone(

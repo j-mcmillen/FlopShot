@@ -12,9 +12,12 @@ from __future__ import annotations
 from flopshot.ui import style
 from flopshot.ui.setting_editors import set_css, text_label
 from flopshot.ui.setup_light import (
+    AGAIN_BUTTON,
+    ASK_BUTTON,
     END_BUTTON,
     EYES_TEXT,
     LOOK_BUTTON,
+    LOOK_END_BUTTON,
     LOOK_TIP,
     LightView,
     SetupLight,
@@ -37,16 +40,26 @@ class LightCard(Card):
         self.end_button.clicked.connect(light.end)
         self.look_button = push_button(LOOK_BUTTON, LOOK_TIP)
         self.look_button.clicked.connect(light.look)
+        self.look_label = text_label(colour=style.WARNING, name="look_text")
         self._has_look = look
         for widget in (
             self.light_label,
             self.eyes_label,
             self.ask_button,
             self.end_button,
+            self.look_label,
             self.look_button,
         ):
             self.rows.addWidget(widget)
+        self.look_label.hide()
         self.look_button.hide()
+
+    def complete_width(self) -> int:
+        """The width that shows the longest texts of the buttons complete, in each state."""
+        texts = (ASK_BUTTON, AGAIN_BUTTON, LOOK_BUTTON, END_BUTTON, LOOK_END_BUTTON)
+        margins = self.rows.contentsMargins()
+        widest = max(self.ask_button.width_for(text) for text in texts)
+        return widest + margins.left() + margins.right()
 
     def show_light(self, view: LightView, *, can_look: bool = False) -> None:
         """``can_look``: other light gives a picture only after ``look`` (a camera is in trigger
@@ -60,5 +73,8 @@ class LightCard(Card):
         self.ask_button.setToolTip(view.ask)
         self.end_button.setText(view.end)
         self.end_button.setVisible(bool(view.end))
-        self.look_button.setVisible(self._has_look and can_look and not view.end)
-        self.look_button.setEnabled(view.ask_enabled)
+        shows = self._has_look and can_look and not view.end
+        self.look_label.setText(view.look_note)
+        self.look_label.setVisible(shows and bool(view.look_note))
+        self.look_button.setVisible(shows)
+        self.look_button.setEnabled(view.look_enabled)

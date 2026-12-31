@@ -22,6 +22,7 @@ from test_ui_camera_step import (
     give,
     light,
     menu_actions,
+    no_health_limits,  # noqa: F401 (a fixture)
     tee_e2e,  # noqa: F401 (a fixture)
     windows,
 )
@@ -40,6 +41,7 @@ from flopshot.ui import hit_state as hs
 from flopshot.ui import live_view, tee_step
 from flopshot.ui import setup_light as sl
 from flopshot.ui import tee_settings as ts
+from flopshot.ui.fit import ElidedButton, ElidedLabel
 from flopshot.ui.keys import Action
 from flopshot.ui.page_frame import Page
 from flopshot.ui.setup_steps import KEPT_TEXT, StepKey, StepState
@@ -54,6 +56,7 @@ CONFIG = TeeWatchConfig(
     image_sizes={"a": (1280, 800), "b": (1280, 800)},
 )
 NEW = TeeZone(640.0, 420.0, 75.0)
+LOST_LINK = replace(LINK, connected=False, ready=False, text="port lost")
 PAGE = hs.LightPage("Tee zones")
 NEVER = (cmd.Ready, cmd.BenchArm, cmd.ManualTrigger)
 
@@ -699,6 +702,15 @@ def real_light(rig: Real, page: TeeStepPage) -> None:
     rig.wait(lambda: all(v.shows_picture for v in page.views.values()), what="the pictures")
 
 
+def measured(page: TeeStepPage) -> list[bool]:
+    return [page.measured_radius(c, page._clock()) is not None for c in ("a", "b")]
+
+
+def gate_opens(rig: Real, what: str) -> None:
+    """The gate of the controller, and its report in the window."""
+    rig.wait(lambda: rig.ctl.gate_open and rig.proxy.tee_event.gate == "open", what=what)
+
+
 def draw(page: TeeStepPage) -> None:
     for camera, view in page.views.items():
         assert view.zone_drawn is not None
@@ -725,7 +737,7 @@ def test_the_real_way_from_no_zone_to_a_shot(tee_e2e: Real) -> None:  # noqa: F8
         lambda: all(v.tee_view is not None and v.tee_view.ball for v in page.views.values()),
         what="the balls",
     )
-    rig.settle(0.8)  # some radii
+    rig.wait(lambda: all(measured(page)), what="the size of the balls")
     effect = page.save_button.toolTip()
     assert "switches the tee watcher on" in effect and "The strobe stays armed." in effect
     before = len(rig.sent())
@@ -759,11 +771,9 @@ def test_the_real_way_from_no_zone_to_a_shot(tee_e2e: Real) -> None:  # noqa: F8
     rig.wait(lambda: not rig.ctl.armed, what="the light ends with the page")
     rig.wait(lambda: rig.arm.can_arm and rig.arm.state == "idle", what="R operates again")
     rig.window.show_page(Page.SETUP)
-    rig.settle(0.3)
-    step = rig.window.setup_page.steps[list(StepKey).index(StepKey.TEE_ZONES)]
-    assert step.state is StepState.DONE
+    rig.wait(lambda: row_5(rig).state is StepState.DONE, what="step 5 is done")  # type: ignore[arg-type]
     rig.arm_with_r()
-    rig.wait(lambda: rig.ctl.gate_open, 15.0, what="the ball opens the gate in a normal arm")
+    gate_opens(rig, "the ball opens the gate in a normal arm")
     assert not rig.window.history.summaries
 
 
@@ -785,7 +795,7 @@ def test_the_real_effect_of_save_on_an_arm(tee_e2e: Real) -> None:  # noqa: F811
     rig.settle(0.3)
     assert not rig.ctl.armed
     rig.arm_with_r()
-    rig.wait(lambda: rig.ctl.gate_open, 15.0, what="the gate")
+    gate_opens(rig, "the gate")
     # The gate is open: it stays open, also with zones that have no ball.
     move(200.0)
     assert ts.GATE_STAYS_TEXT in page.save_button.toolTip()
@@ -797,15 +807,13 @@ def test_the_real_effect_of_save_on_an_arm(tee_e2e: Real) -> None:  # noqa: F811
     rig.wait(lambda: rig.arm.can_arm and rig.arm.state == "idle", what="the stop")
     # The gate is closed (no ball in the zones): the new zones operate at once, in this arm.
     rig.arm_with_r()
-    rig.wait(
-        lambda: getattr(rig.proxy.tee_event.status, "state", "") == "no_ball", 15.0, what="no ball"
-    )
+    rig.wait(lambda: getattr(rig.proxy.tee_event.status, "state", "") == "no_ball", what="no ball")
     assert not rig.ctl.gate_open
     draw(page)
     assert ts.ZONES_NOW_TEXT in page.save_button.toolTip()
     arms = rig.arm_lines().count("ready 300")
     page.save_button.click()
-    rig.wait(lambda: rig.ctl.gate_open, 15.0, what="the ball is in the new zones")
+    gate_opens(rig, "the ball is in the new zones")
     assert rig.ctl.armed and rig.arm_lines().count("ready 300") == arms
     # No zone: the core stops the strobe, and the text tells it before.
     for camera in ("a", "b"):
@@ -813,11 +821,61 @@ def test_the_real_effect_of_save_on_an_arm(tee_e2e: Real) -> None:  # noqa: F811
     assert ts.STOPS_TEXT in page.save_button.toolTip() and rig.ctl.armed
     page.save_button.click()
     rig.wait(lambda: not rig.ctl.armed, what="the stop")
+    rig.wait(lambda: not rig.proxy.tee_event.config_enabled, what="the tee watcher is off")
+    rig.wait(lambda: tee_step.STOPPED_TEXT in page.tee_label.text(), what="the result")
+    rig.wait(lambda: rig.arm.can_arm and rig.arm.state == "idle", what="R operates again")
+    rig.arm_with_r()
+    rig.wait(lambda: "The strobe stopped" not in page.tee_label.text(), what="the text goes")
+
+
+def test_the_real_save_with_a_closed_gate_and_with_the_tee_watcher_off(
+    tee_e2e: Real,  # noqa: F811
+) -> None:
+    """A Save with a closed gate can open it: then a hit starts a shot. With the tee watcher off
+    (page Settings), a Save changes nothing of the arm."""
+    rig = tee_e2e
+    rig.start_from_the_dialog()
+    page = real_page(rig)
+    for row in page.zone_rows.values():
+        for name in ("cx", "cy"):
+            row.spins[name].setValue(200.0)
+    page.save_button.click()
+    rig.wait(lambda: page.zones_saved, what="the answer")
+    rig.arm_with_r()
+    rig.wait(lambda: getattr(rig.proxy.tee_event.status, "state", "") == "no_ball", what="no ball")
+    assert not rig.ctl.inject_shot("radar")  # the closed gate
+    draw(page)
+    effect = page.save_button.toolTip()
+    assert ts.ZONES_NOW_TEXT in effect and effect.endswith(ts.FLASH_NEXT_ARM_TEXT)
+    page.save_button.click()
+    rig.wait(lambda: page.zones_saved, what="the answer")
+    assert page.tee_label.text().startswith("Saved. The tee watcher is on.")
+    gate_opens(rig, "the ball in the new zones opens the gate")
+    rig.shot(1)
+    # The switch of the page Settings: the core stops this arm, and the next arm has no gate.
+    rig.window.switch_tee_watcher(False)
+    rig.wait(lambda: not rig.ctl.armed, what="the stop")
+    rig.wait(lambda: rig.arm.can_arm and rig.arm.state == "idle", what="R operates again")
+    rig.arm_with_r()
+    page.zone_rows["a"].spins["r"].setValue(75.0)
+    effect = page.save_button.toolTip()
+    assert effect == (
+        "The tee watcher stays off (page Settings, Tee watcher). The strobe stays armed."
+    )
+    before = len(rig.sent())
+    page.save_button.click()
+    rig.wait(lambda: page.zones_saved, what="the answer")
+    rig.settle(1.0)
+    assert rig.ctl.armed and "stop" not in rig.sent()[before:]
     assert not rig.proxy.tee_event.config_enabled
+    text = page.tee_label.text()
+    assert "Saved. The tee watcher stays off (page Settings, Tee watcher)." in text
+    assert "next arm" not in text
+    rig.shot(2)  # an arm without the tee watcher: a trigger starts a shot
 
 
 @pytest.fixture
-def kept_e2e(tmp_path: Path) -> Iterator[Real]:
+def kept_e2e(tmp_path: Path, no_health_limits: None) -> Iterator[Real]:  # noqa: F811
     """A session that starts with the zones of the last one (issue #555)."""
     sim = make_sim_setup(seed=13, tee_scene=True)
     rig = EndToEnd(tmp_path, sim)
@@ -925,3 +983,445 @@ def test_the_real_word_after_a_lost_link(
     monkeypatch.setattr(TcpTransport, "open", real)
     rig.wait(lambda: word.text() == "off", what="the confirmed stop")
     assert not rig.ctl.armed
+
+
+# ---------------------------------------------------------------- an event never changes an edit
+
+
+def begin_to_type(page: TeeStepPage, key: str = "r") -> Any:
+    spin = page.zone_rows["a"].spins[key]
+    spin.setFocus(Qt.FocusReason.TabFocusReason)
+    spin.selectAll()
+    return spin
+
+
+def test_an_event_between_two_keys_does_not_change_the_field(rig: UiRig) -> None:
+    """The core sends 10 events each second while the strobe is armed and the gate is closed."""
+    page = shown(rig)
+    spin = begin_to_type(page)
+    for number, key in enumerate((K.Key_1, K.Key_0, K.Key_0)):
+        QTest.keyClick(spin, key)
+        rig.emit(replace(saved(), t_ns=number, gate="closed"))
+    assert spin.lineEdit().text() == "100" and page.changes() == []
+    QTest.keyClick(spin, K.Key_Tab)
+    assert page.changes() == ["a"] and page.zones()["a"] == TeeZone(640.0, 420.0, 100.0)
+    assert spin.value() == 100.0
+
+
+@pytest.mark.parametrize("typed", [True, False])
+def test_other_zones_of_the_core_do_not_change_an_edit(rig: UiRig, typed: bool) -> None:
+    """For example a Save from another place."""
+    page = shown(rig)
+    if typed:
+        spin = begin_to_type(page)
+        QTest.keyClicks(spin, "10")
+    else:
+        spin = page.zone_rows["a"].spins["r"]
+        spin.setValue(100.0)
+    other = replace(CONFIG, zones={"a": TeeZone(300.0, 200.0, 30.0), "b": NEW})
+    rig.emit(saved(other))
+    assert spin.lineEdit().text() == ("10" if typed else "100.0")
+    assert page.zones()["b"] == NEW == page.zone_rows["b"].zone()  # no edit: it follows the core
+    assert "The saved tee zone of camera A changed" in page.tee_label.text()
+    assert not page.views["a"].zone_saved
+    if typed:
+        QTest.keyClicks(spin, "0")
+        QTest.keyClick(spin, K.Key_Tab)
+    assert page.changes() == ["a"] and page.zones()["a"] == TeeZone(640.0, 420.0, 100.0)
+    assert "The saved tee zone of camera A changed" in page.tee_label.text()
+    page.discard_button.click()
+    assert page.zones() == other.zones and "changed" not in page.tee_label.text()
+    assert page.zone_rows["a"].zone() == TeeZone(300.0, 200.0, 30.0)
+
+
+def test_a_field_with_no_typed_number_follows_the_core_when_the_user_leaves_it(rig: UiRig) -> None:
+    page = shown(rig)
+    spin = begin_to_type(page)
+    rig.emit(saved(replace(CONFIG, zones={"a": NEW, "b": ZONES["b"]})))
+    assert spin.value() == 60.0
+    spin.clearFocus()
+    process_events()
+    assert spin.value() == 75.0 and page.changes() == [] and page.views["a"].zone_saved
+
+
+def test_a_picture_of_another_size_does_not_change_the_number_that_the_user_types(
+    rig: UiRig,
+) -> None:
+    """The timer of the pictures gives the size: the limits of the fields wait for the user."""
+    page = shown(rig, saved(replace(CONFIG, zones={"a": TeeZone(5000.0, 420.0, 60.0)})))
+    spin = begin_to_type(page, "cx")
+    QTest.keyClicks(spin, "61")
+    give(rig, 90)
+    page.update_frames()
+    assert spin.lineEdit().text() == "61"
+    QTest.keyClicks(spin, "2")
+    spin.clearFocus()
+    process_events()
+    assert page.zones()["a"] == TeeZone(612.0, 420.0, 60.0) and page.changes() == ["a"]
+
+
+def test_an_event_keeps_the_measured_ball_and_the_note_of_an_edit(rig: UiRig) -> None:
+    page = shown(rig)
+    page.zone_rows["b"].spins["r"].setValue(75.0)
+    now = page._clock()
+    page._radii["a"].extend([(now, 14.0)] * 3)
+    page._notes["b"] = "a note"
+    rig.emit(saved(replace(CONFIG, ball_r_ref_px={"a": 14.0})))
+    assert page.measured_radius("a", now) == 14.0 and "a note" in page.tee_label.text()
+
+
+def test_the_real_events_do_not_change_a_number_that_the_user_types(
+    tee_e2e: Real,  # noqa: F811
+) -> None:
+    """Armed with the tee watcher, the gate closed (no ball in the zones): approximately 10 events
+    each second."""
+    rig = tee_e2e
+    rig.start_from_the_dialog()
+    page = real_page(rig)
+    for camera, row in page.zone_rows.items():
+        row.spins["cx"].setValue(200.0)
+        page.zone_rows[camera].spins["r"].setValue(60.0)
+    page.save_button.click()
+    rig.wait(lambda: page.zones_saved, what="the answer")
+    rig.arm_with_r()
+    rig.wait(lambda: getattr(rig.proxy.tee_event.status, "state", "") == "no_ball", what="no ball")
+    events: list[Any] = []
+    rig.proxy.events.tee_event.connect(events.append)
+    spin = page.zone_rows["a"].spins["r"]
+    results = []
+    for _try in range(20):
+        spin.setFocus(Qt.FocusReason.TabFocusReason)
+        spin.selectAll()
+        for key in (K.Key_1, K.Key_0, K.Key_0):
+            QTest.keyClick(spin, key)
+            rig.settle(0.2)
+        text = spin.lineEdit().text()
+        spin.clearFocus()
+        process_events()
+        results.append((text, spin.value(), page.changes()))
+        page.discard()
+    assert rig.ctl.armed and not rig.ctl.gate_open
+    assert results == [("100", 100.0, ["a"])] * 20
+    assert len(events) > 40, len(events)
+
+
+# ---------------------------------------------------------------- what the core reported
+
+
+def no_answer(page: TeeStepPage) -> None:
+    page._answer_limit.setInterval(50)
+    page.save_button.click()
+    QTest.qWait(150)
+    assert page.bar.head_label.text() == f"Not saved. {tee_step.NO_ANSWER_TEXT}"
+
+
+def test_discard_after_a_save_without_an_answer_shows_the_zones_of_the_core(rig: UiRig) -> None:
+    page = edited(rig)
+    no_answer(page)
+    assert page.changes() == ["a"] and not page.views["a"].zone_saved
+    page.discard_button.click()
+    assert page.zones() == ZONES and page.views["a"].zone_saved and page.changes() == []
+    assert page.zone_rows["a"].spins["r"].value() == 60.0
+    assert page.bar.head_label.text() == tee_step.SAVED_TEXT
+    assert tee_step.UNANSWERED_TEXT in page.tee_label.text()
+    rig.clock.advance(3.0)
+    answer(rig, rig.fake_app.commands[-1])  # it comes later
+    assert page.zones()["a"] == NEW and page.zones_saved
+    assert tee_step.UNANSWERED_TEXT not in page.tee_label.text()
+
+
+def test_discard_after_a_first_save_without_an_answer_shows_no_zone(rig: UiRig) -> None:
+    page = shown(rig, tee(NO_ZONES, enabled=False, on=False))
+    page.zone_rows["a"].spins["r"].setValue(75.0)
+    no_answer(page)
+    page.discard_button.click()
+    assert page.zones() == {"a": None, "b": None} and not page.zone_rows["a"].zone()
+    assert page.bar.head_label.text() == tee_step.NONE_TEXT
+
+
+def test_a_save_without_an_answer_keeps_the_kept_zones_and_their_button(rig: UiRig) -> None:
+    page = shown(rig, kept())
+    give(rig, 90)
+    page.update_frames()
+    page._answer_limit.setInterval(50)
+    page.correct_button.click()
+    QTest.qWait(150)
+    rig.emit(replace(kept(), gate="closed"))  # an event without the answer
+    assert page.bar.head_label.text() == f"Not saved. {tee_step.NO_ANSWER_TEXT}"
+    assert page.correct_button.isVisible() and page.correct_button.isEnabled()
+    text = page.tee_label.text()
+    assert f"{tee_step.CORRECT_BUTTON}: " in text and f"{tee_step.SAVE_BUTTON}: " not in text
+    page.zone_rows["a"].spins["r"].setValue(75.0)
+    no_answer(page)
+    page.discard_button.click()
+    assert page.bar.head_label.text() == KEPT_TEXT and page.zones() == ZONES
+    assert not page.views["a"].zone_saved and page.correct_button.isVisible()
+
+
+def test_a_lost_save_does_not_switch_the_tee_watcher_on(rig: UiRig) -> None:
+    """The user switched it off. A Save without a zone had no answer: the next Save starts from
+    what the core reported, not from the lost command."""
+    page = shown(rig, saved(enabled=False, on=False))
+    for camera in ("a", "b"):
+        page.zone_rows[camera].clear_button.click()  # type: ignore[index]
+    no_answer(page)
+    page.discard_button.click()
+    page.zone_rows["a"].spins["r"].setValue(75.0)
+    assert "The tee watcher stays off" in page.save_button.toolTip()
+    rig.clear_sent()
+    page.save_button.click()
+    assert not sent_zones(rig).enabled
+
+
+def test_a_save_that_stops_the_strobe_tells_it(rig: UiRig) -> None:
+    page = shown(rig)
+    now = rig.proxy.now_ns()
+    rig.emit(armed(now), replace(saved(), gate="closed"))
+    for camera in ("a", "b"):
+        page.zone_rows[camera].clear_button.click()  # type: ignore[index]
+    page.save_button.click()
+    rig.emit(tee(NO_ZONES, enabled=False, on=False))
+    text = page.tee_label.text()
+    assert "The tee watcher is off." in text and tee_step.STOPS_NOW_TEXT in text
+    assert ts.NEXT_ARM_TEXT not in text
+    rig.emit(idle(now + 1))
+    assert tee_step.STOPPED_TEXT in page.tee_label.text()
+    rig.emit(armed(now + 2))  # the user armed again
+    assert "The strobe stopped" not in page.tee_label.text()
+
+
+@pytest.mark.parametrize(
+    ("gate", "text"), [("closed", ts.ZONES_NOW_TEXT), ("open", ts.GATE_STAYS_TEXT)]
+)
+def test_the_text_of_a_save_in_an_arm_of_the_tee_watcher(rig: UiRig, gate: str, text: str) -> None:
+    page = shown(rig)
+    rig.emit(armed(rig.proxy.now_ns()), replace(saved(), gate=gate))
+    page.zone_rows["a"].spins["r"].setValue(75.0)
+    effect = page.save_button.toolTip()
+    assert text in effect and "a hit starts a shot." in effect
+    assert effect.endswith("The flash settings apply at the next arm.")
+    assert ts.NEXT_ARM_TEXT not in effect  # the zones do not wait
+    page.save_button.click()
+    answer(rig, rig.fake_app.commands[-1])
+    assert ts.NEXT_ARM_TEXT not in page.tee_label.text()
+    assert ts.FLASH_NEXT_ARM_TEXT in page.tee_label.text()
+
+
+def test_a_save_with_the_tee_watcher_off_waits_for_no_arm(rig: UiRig) -> None:
+    page = shown(rig, saved(enabled=False, on=False))
+    rig.emit(armed(rig.proxy.now_ns()))
+    page.zone_rows["a"].spins["r"].setValue(75.0)
+    effect = page.save_button.toolTip()
+    assert "stays off" in effect and effect.endswith("The strobe stays armed.")
+    page.save_button.click()
+    rig.emit(saved(rig.fake_app.commands[-1].config, enabled=False, on=False))
+    assert "next arm" not in page.tee_label.text()
+
+
+# ---------------------------------------------------------------- the size of the ball
+
+
+SIZED = replace(CONFIG, ball_r_ref_px={"a": 14.6, "b": 15.5})
+
+
+@pytest.mark.parametrize("kind", ["saved", "kept"])
+@pytest.mark.parametrize("camera", ["a", "b"])
+def test_an_unchanged_zone_keeps_its_ball_size(rig: UiRig, camera: Any, kind: str) -> None:
+    """No ball is measured now. The other camera has a changed zone: its size goes, and the page
+    tells it before the click."""
+    page = shown(rig, saved(SIZED, kept=kind == "kept"))
+    other: Any = "b" if camera == "a" else "a"
+    give(rig, 90)
+    page.update_frames()
+    if kind == "kept":  # "The zones are correct"
+        assert "ball size" not in page.tee_label.text()
+        assert page._command()[0].config.ball_r_ref_px == SIZED.ball_r_ref_px
+    page.zone_rows[other].spins["r"].setValue(75.0)
+    assert (
+        f"The app has no ball size for camera {other.upper()}: put a ball on the tee and save "
+        "again." in page.tee_label.text()
+    )
+    page.save_button.click()
+    assert sent_zones(rig).config.ball_r_ref_px == {camera: SIZED.ball_r_ref_px[camera]}
+    answer(rig, rig.fake_app.commands[-1])
+    assert f"No ball measured for camera {other.upper()}:" in page.tee_label.text()
+
+
+@pytest.mark.parametrize("camera", ["a", "b"])
+def test_a_measured_ball_gives_the_new_size(rig: UiRig, camera: Any) -> None:
+    page = shown(rig, saved(SIZED))
+    page.zone_rows[camera].spins["r"].setValue(75.0)
+    page._radii[camera].extend([(page._clock(), 21.0)] * 3)
+    page.update_frames()
+    assert "no ball size" not in page.tee_label.text()  # the text follows the measurement
+    page.save_button.click()
+    config = sent_zones(rig).config
+    assert config.ball_r_ref_px == {**SIZED.ball_r_ref_px, camera: 21.0}
+
+
+def test_a_size_for_other_pictures_does_not_stay(rig: UiRig) -> None:
+    """The camera gives pictures of another size: the ball has another radius in them."""
+    small = {"a": (640, 400), "b": (1280, 800)}
+    page = shown(rig, saved(replace(SIZED, image_sizes=small)))
+    give(rig, 90)
+    page.update_frames()
+    page.save_button.click()
+    assert sent_zones(rig).config.ball_r_ref_px == {"b": 15.5}
+
+
+def test_without_a_picture_the_page_tells_to_get_one(rig: UiRig) -> None:
+    page = shown(rig)
+    page.zone_rows["a"].spins["r"].setValue(75.0)
+    text = "Get a picture with a ball on the tee to measure it."
+    assert text in page.tee_label.text()
+    give(rig, 90)
+    page.update_frames()
+    assert text not in page.tee_label.text() and "put a ball on the tee" in page.tee_label.text()
+
+
+# ---------------------------------------------------------------- the end of the light, the lamp
+
+
+@pytest.mark.parametrize("way", ["question", "window", "small window"])
+@pytest.mark.parametrize("button", ["light", "lamp"])
+def test_the_page_tells_that_r_arms_for_a_shot_again(rig: UiRig, button: str, way: str) -> None:
+    page = edited(rig)
+    text = "The light ended. R now arms for a shot."
+    if button == "light":
+        light_on(rig, page)
+    else:
+        text = "The pictures ended. R now arms for a shot."
+        page.look_button.click()
+    if way == "question":
+        rig.window.show_page(Page.PLAY)
+        page.question.stay_button.click()
+    elif way == "window":
+        rig.window.browser_action.trigger()
+        close_windows(rig)
+    else:
+        rig.window.showMinimized()
+        process_events()
+        rig.window.showNormal()
+        process_events()
+    if button == "light":  # the core did not tell the end yet
+        assert text not in page.light_label.text() + page.tee_label.text()
+    rig.emit(idle(rig.proxy.now_ns()), light("off", "The light ended."))
+    assert text in page.light_label.text() and text in page.tee_label.text()
+    page.ask_button.click()
+    assert text not in page.light_label.text() + page.tee_label.text()
+    page.end_button.click()  # the user ended it: there is nothing to tell
+    assert text not in page.light_label.text() + page.tee_label.text()
+    page.look_button.click()
+    rig.window.browser_action.trigger()
+    close_windows(rig)
+    page.discard()
+    rig.window.show_page(Page.PLAY)
+    rig.window.show_step(StepKey.TEE_ZONES)
+    assert "R now arms" not in page.light_label.text() + page.tee_label.text()
+
+
+def test_the_tip_of_the_lamp_names_each_way_that_ends_it() -> None:
+    for words in (
+        'push "End the pictures"',
+        "leave this page",
+        "another window of the app opens",
+        "the app window is made small",
+        "the end of the session",
+        "After it, R can arm for a shot.",
+    ):
+        assert words in sl.LOOK_TIP
+
+
+def test_the_lamp_operates_with_a_lost_link_and_the_light_does_not(rig: UiRig) -> None:
+    page = shown(rig)
+    rig.emit(LOST_LINK)
+    assert page.look_button.isEnabled() and not page.ask_button.isEnabled()
+    assert page.light_card.look_label.isVisible()
+    text = page.light_card.look_label.text()
+    assert (
+        "cannot stop the strobe now" in text and "possibly flashes until the link is back" in text
+    )
+    rig.emit(replace(armed(rig.proxy.now_ns()), can_arm=False))
+    page.look_button.click()
+    assert rig.fake_app.commands == [cmd.UserActivity(), cmd.SetPreview(True)]
+    assert page.light_card.word_label.text() == "possibly on"
+    assert "cannot stop the strobe now" in page.light_label.text()
+    assert "does not flash" not in page.light_label.text()
+    rig.emit(LINK, idle(rig.proxy.now_ns()))
+    assert page.light_label.text() == sl.LOOK_TEXT
+    assert page.light_card.word_label.text() == sl.LOOK_WORD
+
+
+def test_the_real_lamp_with_a_lost_link(
+    tee_e2e: Real,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """As the old window: the cameras go to stream mode, and pictures come."""
+    rig = tee_e2e
+    rig.start_from_the_dialog()
+    page = real_page(rig)
+    rig.arm_with_r()
+    real = TcpTransport.open
+
+    def lost(_transport: Any) -> None:
+        raise OSError("the port is not there")
+
+    monkeypatch.setattr(TcpTransport, "open", lost)
+    rig.sim.server.disconnect()
+    rig.wait(lambda: not rig.proxy.link_status.connected, what="the lost link")
+    assert page.look_button.isEnabled() and not page.ask_button.isEnabled()
+    assert page.light_card.look_label.text() == sl.LOOK_LOST_TEXT
+    page.look_button.click()
+    rig.wait(
+        lambda: all(rig.proxy.camera_status(c).mode == "stream" for c in ("a", "b")),
+        what="stream mode",
+    )
+    rig.wait(lambda: all(v.shows_picture for v in page.views.values()), what="the pictures")
+    assert rig.ctl.armed and page.light_card.word_label.text() == "possibly on"
+    assert sl.LOOK_LOST_TEXT in page.light_label.text()
+    monkeypatch.setattr(TcpTransport, "open", real)
+    rig.wait(lambda: not rig.ctl.armed, what="the stop after the link is back")
+    rig.wait(lambda: page.light_label.text() == sl.LOOK_TEXT, what="the text without a doubt")
+    page.end_button.click()
+    rig.wait(lambda: rig.arm.can_arm, what="R operates again")
+
+
+# ---------------------------------------------------------------- the sizes
+
+
+def assert_the_tee_page_is_complete(rig: UiRig) -> None:
+    """The buttons, the full numbers and the line "Not saved ..." show complete at the smallest
+    window, at 1366 x 768 and at 1920 x 1080. ``fit_step_pages_without_fonts.py`` runs this with
+    letters of 1 em."""
+    page = shown(rig)
+    for row in page.zone_rows.values():
+        for name, value in (("cx", 1234.5), ("cy", 1100.5), ("r", 1000.5)):
+            row.spins[name].setValue(value)
+    smallest = rig.window.minimumSizeHint().expandedTo(rig.window.minimumSize())
+    for width, height in ((smallest.width(), smallest.height()), (1366, 768), (1920, 1080)):
+        for problem in ("", tee_step.NO_ANSWER_TEXT):
+            page._problem = problem
+            page.show_state()
+            rig.window.resize(width, height)
+            process_events(8)
+            for button in page.findChildren(ElidedButton):
+                if button.isVisible():
+                    assert not button.is_elided(), (width, button.text(), button.shown_text())
+            for row in page.zone_rows.values():
+                for spin in row.spins.values():
+                    text = spin.fontMetrics().horizontalAdvance(spin.text())
+                    margins = 4  # of ``QLineEdit``, at the two sides of the text
+                    assert text + margins <= spin.lineEdit().width(), (width, spin.text())
+            head = page.bar.head_label
+            assert ("Not saved" in head.text()) and head.isVisible()
+            if isinstance(head, ElidedLabel):
+                assert not head.is_elided(), (width, head.shown_text())
+            else:
+                assert head.height() >= head.heightForWidth(head.width()), (width, head.text())
+            bar = page.bar.geometry()
+            assert page.rect().contains(bar) and page.bar.rect().contains(head.geometry()), width
+    page._problem = ""
+
+
+def test_the_page_shows_its_buttons_and_numbers_complete(rig: UiRig) -> None:
+    assert_the_tee_page_is_complete(rig)

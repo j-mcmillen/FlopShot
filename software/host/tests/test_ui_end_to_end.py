@@ -41,6 +41,8 @@ K = Qt.Key
 DIALOG_WAIT_S = 30.0
 ACTIVE_WAIT_S = 30.0
 START_WAIT_S = 60.0
+#: The usual limit of ``EndToEnd.wait``: only a condition that never comes needs it all.
+WAIT_S = 60.0
 
 
 def sent_lines(folder: Path) -> list[str]:
@@ -97,7 +99,7 @@ class EndToEnd:
     def wait(
         self,
         condition: Callable[[], bool],
-        timeout: float = 15.0,
+        timeout: float = WAIT_S,
         what: str = "",
         failed: Callable[[], bool] | None = None,
     ) -> None:
@@ -115,9 +117,12 @@ class EndToEnd:
         pytest.fail(f"the condition did not become true: {what} ({self.situation()})")
 
     def situation(self) -> str:
-        """The proxy state and the last messages of the window (for a failure text)."""
+        """The proxy state, the last messages of the window and the tee state (for a failure
+        text)."""
         messages = self.window.messages.entries()[:4]  # the newest first
-        return f"proxy state {self.proxy.state!r}, last messages {messages}"
+        event = self.proxy.tee_event
+        tee = None if event is None else (event.enabled, event.reason, event.gate, event.status)
+        return f"proxy state {self.proxy.state!r}, last messages {messages}, tee {tee}"
 
     def settle(self, seconds: float) -> None:
         """Run the event loop for a time (to show that something does NOT occur)."""

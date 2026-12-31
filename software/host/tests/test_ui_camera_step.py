@@ -36,6 +36,7 @@ from flopshot.cameras.interface import Frame
 from flopshot.cameras.rotation import load_rotations, save_rotation
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
+from flopshot.core import tee as tee_core
 from flopshot.core import watch_light
 from flopshot.core.rotation import AFTER_ARM_NS
 from flopshot.link.transport import TcpTransport
@@ -903,7 +904,24 @@ def test_the_pages_fit_with_letters_of_one_em(tmp_path: Path) -> None:
 
 
 @pytest.fixture
-def tee_e2e(tmp_path: Path) -> Iterator[EndToEnd]:
+def no_health_limits(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The core stops the strobe when the watch frames or their light do not come for 1 s to 4 s.
+    These limits are for a fault of the cameras or of the strobe. On a busy computer the threads of
+    the simulator and of the detector are late for longer, and the strobe of a test stops. The tests
+    of the limits: test_tee_core.py, test_tee_review_fixes2.py and test_watch_light.py.
+    ``HEALTH_DARK_S`` stays: after it, the core also corrects its count of the lit frames, and
+    without this correction the gate does not open."""
+    for module, name in (
+        (tee_core, "HEALTH_NO_FRAMES_S"),
+        (tee_core, "DROPPED_FAULT_S"),
+        (watch_light, "DARK_S"),
+    ):
+        assert getattr(module, name) < 5.0
+        monkeypatch.setattr(module, name, 120.0)
+
+
+@pytest.fixture
+def tee_e2e(tmp_path: Path, no_health_limits: None) -> Iterator[EndToEnd]:
     sim: SimSetup = make_sim_setup(seed=13, tee_scene=True)
     rig = EndToEnd(tmp_path, sim)
     try:

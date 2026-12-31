@@ -21,9 +21,14 @@ The zones:
   "Save tee zones". That sends one ``SetTeeWatch`` (``tee_settings.with_zones``) with the zones, the
   image sizes, the rotations and the measured radius of the ball.
 - A zone is saved when the core reports it (``TeeEvent``), not when the command goes. Without an
-  answer in ``ANSWER_MS`` the page tells it, and the edits stay.
-- An edit during a save is not lost and not locked: it is a new change after the answer. The page
-  keeps which cameras the user changed (``_edited``); a report of the core moves only the others.
+  answer in ``ANSWER_MS`` the page tells it, and the edits stay. "Discard" shows the zones of the
+  last report (``_base``), never those of a command without an answer.
+- An edit during a save is not lost and not locked: it is a new change after the answer.
+- **An event of the core and a timer never change what the user edits.** The core sends up to 10
+  events each second. The page writes the numbers of a camera only when they are different from the
+  zone of the report, the camera has no edit (``_edited``), and none of its fields has the keyboard
+  focus (``ZoneRow.busy``). If the saved zone of such a camera changes, the page tells it. A camera
+  without an edit follows the report when the user leaves its field (``on_row_left``).
 - "The zones are correct" is a Save without an edit, for the zones of an earlier session. The core
   has no other way to record that the user checked them. It is possible when each camera with a zone
   gave a picture since the page shows.
@@ -57,11 +62,10 @@ from PySide6.QtWidgets import (
 from flopshot.cameras.rotation import zone_rotation_text
 from flopshot.core import commands as cmd
 from flopshot.teewatch.limits import checked_rotation, checked_size
-from flopshot.teewatch.types import CameraId, TeeZone
+from flopshot.teewatch.types import CameraId, TeeWatchConfig, TeeZone
 from flopshot.ui import live_view, style
 from flopshot.ui import tee_settings as tee
 from flopshot.ui.camera_step import DARK_TEXT, LIGHT_PART, PICTURES_PART, TRIGGER_TEXT, WIDE_PX
-from flopshot.ui.fit import ElidedLabel
 from flopshot.ui.light_card import LightCard
 from flopshot.ui.live_view import (
     CAMERAS,
@@ -115,7 +119,12 @@ SAVING_TEXT = "The app waits for the answer to Save."
 NO_ANSWER_TEXT = "The app did not get an answer in the time limit. Try again."
 NOT_SENT_TEXT = "No session: not sent."
 NO_DETECTOR_TEXT = "The ball finder is not available: the images show the zones only."
-MEASURE_TEXT = "Put a ball on the tee to measure it"
+#: After "Discard", when the last Save had no answer.
+UNANSWERED_TEXT = (
+    "The last Save had no answer. The page shows the zones that the app reported before it."
+)
+STOPS_NOW_TEXT = "The app stops the strobe. Wait."
+STOPPED_TEXT = "The strobe stopped. Push R to arm again."
 NO_LIGHT_MOUSE_TEXT = "Without a picture, only the numbers change a zone."
 LOOK_DARK_TEXT = "The picture is dark: switch the lamp on, or make the exposure time longer."
 LOST_TEXT = "The session ended: the changes of the tee zones are not saved."
@@ -126,9 +135,9 @@ ANSWER_MS = 5000
 RADIUS_SAMPLES = 10
 RADIUS_MIN_SAMPLES = 3
 RADIUS_MAX_AGE_S = 3.0
-#: The page is wide when the two rows of numbers fit at the right of a card of this width (with the
-#: spaces and the scroll bar).
-LIGHT_MIN_PX = 250
+#: The page is wide when the two rows of numbers fit at the right of a light card that shows its
+#: buttons complete (``LightCard.complete_width``). This width is for the spaces and the scroll bar.
+SPACES_PX = 40
 #: A zone value that changes by more than this (px) when it is clamped to the image changed.
 ZONE_CHANGE_PX = 0.05
 
@@ -144,6 +153,22 @@ def size_text(camera: str, got: tuple[int, int], saved: tuple[int, int]) -> str:
     )
 
 
+def no_ball_text(cameras: list[CameraId], shows: Callable[[CameraId], bool]) -> str:
+    """Before the click: a Save gives no ball size for these cameras. ``shows``: a picture shows."""
+    texts = []
+    if seen := [c for c in cameras if shows(c)]:
+        texts.append(
+            f"The app has no ball size for camera {names(seen)}: put a ball on the tee and save "
+            "again."
+        )
+    if unseen := [c for c in cameras if not shows(c)]:
+        texts.append(
+            f"The app has no ball size for camera {names(unseen)}. Get a picture with a ball on "
+            "the tee to measure it."
+        )
+    return " ".join(texts)
+
+
 def zone_moved(a: TeeZone | None, b: TeeZone | None) -> bool:
     if a is None or b is None:
         return a is not b
@@ -156,7 +181,7 @@ class SaveBar(QFrame):
     def __init__(self) -> None:
         super().__init__()
         self.setObjectName("saveBar")
-        self.head_label = ElidedLabel(min_text="Not saved: camera A and B")
+        self.head_label = text_label(name="save_head")  # it wraps: the reason is always complete
         #: The page puts it in its body when it is narrow: many lines must not push the page away.
         self.text_label = text_label(name="tee_status")
         self.correct_button = push_button(CORRECT_BUTTON, min_text="Correct")
@@ -234,12 +259,23 @@ class TeeStepPage(StepPage):
         self.detector = PreviewDetector(make_detector())
         #: The settings that the core reported last (or those of an earlier session), their source
         #: (``tee_settings.base_tee_watch``), and the cameras whose zone the user changed.
-        self._base = tee.default_tee_watch().config
-        self._source = "default"
+        self._saved_watch = self._before_report = tee.default_tee_watch(), "default"
         self._edited: set[CameraId] = set()
+        #: The saved zone of these cameras changed while the user edits them.
+        self._moved: set[CameraId] = set()
         self._sent: cmd.SetTeeWatch | None = None  # a Save that waits for its answer
+        self._last_sent: cmd.SetTeeWatch | None = None
+        self._unanswered: cmd.SetTeeWatch | None = None  # the last Save had no answer
+        self._discarded = False
+        #: What the texts tell: the cameras with a measured ball, and those with a picture.
+        self._told: tuple[set[CameraId], set[CameraId]] = set(), set()
         self._missing: list[CameraId] = []  # of this Save: the cameras without a measured ball
         self._result = self._problem = ""
+        #: What the result tells about the arm of now: "", "next arm", "flash" or "stop".
+        self._result_arm = ""
+        self._sent_arm = ""  # the same for the Save that waits
+        self._stopped = False  # after "stop": the strobe is not armed any more
+        self._light_gone = ""  # ``LightView.gone``
         self._notes: dict[CameraId, str] = {}  # what the page did to the zone of a camera
         self._answer_limit = QTimer(self)
         self._answer_limit.setSingleShot(True)
@@ -274,6 +310,7 @@ class TeeStepPage(StepPage):
         for camera in CAMERAS:
             self.views[camera].zone_drawn = self.on_zone_drawn
             self.zone_rows[camera].changed.connect(self.on_zone_typed)
+            self.zone_rows[camera].left.connect(self.on_row_left)
         self.columns = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self.columns.setSpacing(8)
         self.columns.addWidget(self.light_card, LIGHT_PART)
@@ -305,6 +342,7 @@ class TeeStepPage(StepPage):
         ``lit``: with the watch flashes (else with other light). ``trigger``: a camera is in trigger
         mode."""
         self.light_card.show_light(view, can_look=trigger)
+        self._light_gone = view.gone
         if (live, lit) != (self._live, self._lit):
             self._live, self._lit = live, lit
             for camera in CAMERAS:
@@ -335,6 +373,11 @@ class TeeStepPage(StepPage):
                 self._feed_detector(camera, now)
             elif view.texts_changed():
                 view.update()
+        measured = {c for c in CAMERAS if self.measured_radius(c, now) is not None}
+        told = measured, {c for c in CAMERAS if self.views[c].shows_picture}
+        if told != self._told:
+            self._told = told
+            self.show_state()
 
     def _update_camera(
         self, camera: CameraId, now: float, now_ns: int
@@ -432,8 +475,9 @@ class TeeStepPage(StepPage):
         if self._image_sizes.get(camera) != size:
             self._image_sizes[camera] = size
             self.views[camera].size_px = size
-            self.zone_rows[camera].set_limits(*size)
-            self._check_size(camera, size)
+            if not self.zone_rows[camera].busy:  # else ``on_row_left``
+                self.zone_rows[camera].set_limits(*size)
+                self._check_size(camera, size)
             self.show_state()
         view = self.detector.feed(camera, now, image)
         if view is not None:
@@ -463,6 +507,32 @@ class TeeStepPage(StepPage):
     def zones(self) -> dict[CameraId, TeeZone | None]:
         return {c: self.views[c].zone for c in CAMERAS}
 
+    @property
+    def _base(self) -> TeeWatchConfig:
+        return self._saved_watch[0].config
+
+    @property
+    def _source(self) -> str:
+        return self._saved_watch[1]
+
+    def _reported(self) -> tuple[cmd.SetTeeWatch, str]:
+        """The last settings that the core reported. Before the first report: the settings that the
+        app had before it sent a command."""
+        reported = tee.reported_tee_watch(self.proxy)
+        if reported is not None:
+            return reported
+        if tee.session_tee_watch(self.proxy) is None:
+            self._before_report = tee.base_tee_watch(self.proxy)
+        return self._before_report
+
+    def _start(self) -> tuple[cmd.SetTeeWatch, str]:
+        """The settings that a Save starts from: also a change of the page Settings that waits for
+        its report, but not a Save without an answer."""
+        lost = self._unanswered
+        if lost is not None and tee.session_tee_watch(self.proxy) is lost:
+            return self._saved_watch
+        return tee.base_tee_watch(self.proxy)
+
     def changes(self) -> list[CameraId]:
         """The cameras with a zone that is not saved. During a Save: different from what it sent."""
         base = self._base if self._sent is None else self._sent.config
@@ -477,29 +547,65 @@ class TeeStepPage(StepPage):
         return bool(self.changes())
 
     def reload(self) -> None:
-        """Show the zones of the core (else of an earlier session). An edit of the user stays."""
-        base, self._source = tee.base_tee_watch(self.proxy)
-        config = base.config
-        new = config != self._base
-        if new:
-            self._base = config
-            self._notes.clear()
-            self._stays_outside.clear()
+        """Show the zones that the core reported (else of an earlier session). An edit of the user
+        stays, and a field that the user types in. During a Save nothing changes."""
+        if self._sent is not None:
+            return
+        before, self._saved_watch = self._base, self._reported()
+        config = self._base
         self._edited = set(self.changes())
+        users = {c for c in CAMERAS if c in self._edited or self.zone_rows[c].busy}
+        sent = self._last_sent.config.zones if self._last_sent is not None else None
+        # The detector of the page does not use these values (``_configure_detector``).
+        plain = replace(before, ball_r_ref_px={}, image_sizes={}, rotations={}, zones={})
+        new = plain != replace(config, ball_r_ref_px={}, image_sizes={}, rotations={}, zones={})
         for c in CAMERAS:
-            if c in self._edited:
-                continue
             zone = config.zones.get(c)
+            other = zone != before.zones.get(c)
+            if c in users:
+                if other and (sent is None or zone != sent.get(c)):
+                    self._moved.add(c)
+                continue
+            self._moved.discard(c)
+            if other or config.image_sizes.get(c) != before.image_sizes.get(c):
+                self._notes.pop(c, None)
+                self._stays_outside.discard(c)
             if zone != self.views[c].zone:
                 self.views[c].zone = zone
                 new = True
-            self.zone_rows[c].set_zone(zone)
+            if not self.zone_rows[c].shows(zone):
+                self.zone_rows[c].set_zone(zone)
             size = self._image_sizes.get(c)
             if size is not None:
                 self._check_size(c, size)
         if new:
             self._configure_detector()
         self.show_state()
+
+    def on_row_left(self, camera: str) -> None:
+        """The user completed a number, or left the field: what waited for it."""
+        cam: CameraId = "a" if camera == "a" else "b"
+        if self.zone_rows[cam].busy:
+            return
+        size = self._image_sizes.get(cam)
+        if size is not None:
+            self.zone_rows[cam].set_limits(*size)
+        self.reload()
+
+    def _moved_texts(self) -> list[str]:
+        """The saved zone of a camera changed, and the page kept what the user edits."""
+        edited = [c for c in CAMERAS if c in self._moved and c in self._edited]
+        typed = [c for c in CAMERAS if c in self._moved and c not in self._edited]
+        texts = [
+            f"The saved tee zone of camera {c.upper()} changed. Your change stays: {SAVE_BUTTON} "
+            "replaces the saved zone, and Discard shows it."
+            for c in edited
+        ]
+        return texts + [
+            f"The saved tee zone of camera {c.upper()} changed. The numbers show it when you leave "
+            "the field."
+            for c in typed
+        ]
 
     def camera_rotation(self, camera: CameraId) -> int | None:
         """The rotation of the frames of an open camera (its settings), or None."""
@@ -570,7 +676,7 @@ class TeeStepPage(StepPage):
         self.views[camera].zone = zone
         self._edited.add(camera)
         self._notes.pop(camera, None)
-        self._result = self._problem = ""
+        self._clear_result()
         self._configure_detector()
         self.show_state()
 
@@ -595,13 +701,20 @@ class TeeStepPage(StepPage):
     # ------------------------------------------------------------------ Save
 
     def _command(self) -> tuple[cmd.SetTeeWatch, list[CameraId]]:
-        """The ``SetTeeWatch`` of a Save now, and the cameras without a measured ball."""
+        """The ``SetTeeWatch`` of a Save now, and the cameras for which it has no ball size: no ball
+        measured now, and the size that the core has is of another zone."""
         zones, now = self.zones(), self._clock()
         used = [c for c in CAMERAS if zones[c] is not None]
         refs = {c: r for c in used if (r := self.measured_radius(c, now)) is not None}
         rotations = {c: r for c in CAMERAS if (r := self.camera_rotation(c)) is not None}
-        command = tee.with_zones(self.proxy, zones, refs, dict(self._image_sizes), rotations)
-        return command, [c for c in used if c not in refs]
+        command = tee.with_zones(
+            self.proxy, zones, refs, dict(self._image_sizes), rotations, start=self._start()
+        )
+        return command, [c for c in used if c not in command.config.ball_r_ref_px]
+
+    def _clear_result(self) -> None:
+        self._result = self._problem = self._result_arm = ""
+        self._discarded = False
 
     def _take_typed(self) -> None:
         """A number that the user typed becomes the value of its field."""
@@ -615,9 +728,14 @@ class TeeStepPage(StepPage):
         self._take_typed()
         if self._sent is not None:
             return
-        self._result = self._problem = ""
+        self._clear_result()
         command, missing = self._command()
+        in_use = not self.light.held and tee.arm_uses_tee_watcher(
+            getattr(self.proxy, "arm_state", None), getattr(self.proxy, "tee_event", None)
+        )
+        self._sent_arm = "next arm" if not in_use else "flash" if command.enabled else "stop"
         self._sent, self._missing = command, missing
+        self._last_sent, self._unanswered = command, None
         self._answer_limit.start()
         if not all(self.proxy.command(c) is not False for c in (cmd.UserActivity(), command)):
             self._failed(NOT_SENT_TEXT)
@@ -625,18 +743,20 @@ class TeeStepPage(StepPage):
 
     def on_tee_event(self, event: Any) -> None:
         """The core reports the settings of the session."""
-        if self._sent is None:
-            before = self._base
-            self.reload()
-            if self._problem and self._base != before and not self.changes():
-                self._problem = ""  # a late answer
-                self.show_state()
+        if self._sent is not None:
+            if self._answers(event, self._sent):
+                self._saved(self._sent)
             return
-        got, sent = tee.event_tee_watch(event), self._sent.config
+        if self._unanswered is not None and self._answers(event, self._unanswered):
+            self._unanswered = None  # a late answer
+            self._clear_result()
+        self.reload()
+
+    def _answers(self, event: Any, command: cmd.SetTeeWatch) -> bool:
+        got, sent = tee.event_tee_watch(event), command.config
         if got is None or isinstance(got, tee.KeptTeeWatch):
-            return
-        if (got.config.zones, got.config.ball_r_ref_px) == (sent.zones, sent.ball_r_ref_px):
-            self._saved(self._sent)
+            return False
+        return (got.config.zones, got.config.ball_r_ref_px) == (sent.zones, sent.ball_r_ref_px)
 
     def _saved(self, command: cmd.SetTeeWatch) -> None:
         self._answer_limit.stop()
@@ -649,13 +769,15 @@ class TeeStepPage(StepPage):
         else:
             text = "Saved. The tee watcher stays off (page Settings, Tee watcher)."
         if self._missing:
+            shows = all(self.views[c].shows_picture for c in self._missing)
             text += (
                 f" No ball measured for camera {names(self._missing)}: the zone is saved without a "
-                f"ball size. {MEASURE_TEXT}, then push Save tee zones again."
+                f"ball size. {'Put' if shows else 'Get a picture with'} a ball on the tee"
+                f"{'' if shows else ' to measure it'}, then push Save tee zones again."
             )
-        if can_be_armed(getattr(self.proxy, "arm_state", None)):
-            text += f" {tee.NEXT_ARM_TEXT}"
-        self._result = text
+        self._result, self._result_arm, self._stopped = text, self._sent_arm, False
+        if self._result_arm == "next arm" and not command.enabled:
+            self._result_arm = ""  # the tee watcher is off: nothing waits
         self.reload()
         if self._after is not None:
             self._go_on()
@@ -663,16 +785,20 @@ class TeeStepPage(StepPage):
     def _failed(self, reason: str) -> None:
         """No answer, or nothing was sent: the edits stay."""
         self._answer_limit.stop()
+        self._unanswered = self._sent if reason == NO_ANSWER_TEXT else None
         self._sent = None
+        self.reload()  # a report that came during the Save
         self._problem = reason
         self.stay()
 
     def discard(self) -> None:
-        """Show the saved zones again. It sends nothing."""
+        """Show the zones that the core reported last. It sends nothing."""
         self._take_typed()
         self._stays_outside |= self._edited
         self._edited.clear()
-        self._result = self._problem = ""
+        self._moved.clear()
+        self._clear_result()
+        self._discarded = self._unanswered is not None
         self._notes.clear()
         self.reload()
 
@@ -680,7 +806,7 @@ class TeeStepPage(StepPage):
         """The session ended or starts: there is nothing to save to."""
         lost = bool(self.changes())
         self._answer_limit.stop()
-        self._sent = self._after = None
+        self._sent = self._after = self._last_sent = self._unanswered = None
         self.question.hide()
         self._image_sizes.clear()
         self._seen.clear()
@@ -694,13 +820,15 @@ class TeeStepPage(StepPage):
         """The circles, the texts and the buttons, from the zones and the last events."""
         running = self.proxy.state == "running"
         changes, sent = self.changes(), self._sent is not None
+        self._follow_arm()
         zones = [c for c in CAMERAS if self._base.zones.get(c) is not None]
         to_check = self._source in ("kept", "remembered") and bool(zones)
         unseen = [c for c in zones if c not in self._seen]
         unused = tee.unused_zones(self.proxy)
         for c in CAMERAS:
-            saved = self._source == "session" and not sent and c not in changes and c not in unused
             view = self.views[c]
+            saved = self._source == "session" and not sent and c not in unused
+            saved = saved and view.zone == self._base.zones.get(c)
             size = self._size_of(c)
             if (view.zone_saved, view.size_px) != (saved, size or view.size_px):
                 view.zone_saved, view.size_px = saved, size or view.size_px
@@ -738,7 +866,27 @@ class TeeStepPage(StepPage):
     def _effect(self) -> str:
         armed = can_be_armed(getattr(self.proxy, "arm_state", None))
         command = self._command()[0]
-        return tee.save_effect(self.proxy, command, armed=armed, light=self.light.held)
+        return tee.save_effect(
+            self.proxy, command, armed=armed, light=self.light.held, start=self._start()
+        )
+
+    def _follow_arm(self) -> None:
+        """The part of the result about the arm: it is true only until the end of this arm."""
+        armed = can_be_armed(getattr(self.proxy, "arm_state", None))
+        if self._result_arm != "stop":
+            self._result_arm = self._result_arm if armed else ""
+        elif not armed:
+            self._stopped = True
+        elif self._stopped:
+            self._result_arm = ""  # the user armed again
+
+    def _result_text(self) -> str:
+        if self._result_arm != "stop":
+            more = {"next arm": tee.NEXT_ARM_TEXT, "flash": tee.FLASH_NEXT_ARM_TEXT}
+            return f"{self._result} {more.get(self._result_arm, '')}".strip()
+        linked = tee.has_link(self.proxy)
+        now = STOPPED_TEXT if self._stopped else STOPS_NOW_TEXT if linked else tee.CANNOT_STOP_TEXT
+        return f"{self._result} {now}"
 
     def _texts(
         self,
@@ -747,7 +895,9 @@ class TeeStepPage(StepPage):
         zones: list[CameraId],
         unseen: list[CameraId],
     ) -> list[str]:
-        texts = [t for t in self._notes.values() if t] + self._rotation_texts()
+        texts = [self._light_gone] if self._light_gone else []
+        texts += [t for t in self._notes.values() if t] + self._rotation_texts()
+        texts += self._moved_texts()
         if text := tee.unused_zones_text(self.proxy):
             texts.append(text)
         if self.detector.error:
@@ -756,7 +906,7 @@ class TeeStepPage(StepPage):
             texts.append(NO_DETECTOR_TEXT)
         if self._sent is not None:
             return texts
-        if changes or self._problem:
+        if changes or (self._problem and not to_check):
             texts.append(f"{SAVE_BUTTON}: {self._effect()}")
             others = [c for c in zones if c not in changes]
             if to_check and others:  # the core has one mark for all the zones
@@ -771,11 +921,11 @@ class TeeStepPage(StepPage):
             else:
                 texts.append(f"{CORRECT_BUTTON}: {self._effect()}")
         elif self._result:
-            texts.append(self._result)
+            texts.append(self._result_text())
+        if self._discarded:
+            texts.append(UNANSWERED_TEXT)
         if (changes or to_check) and (without := self._command()[1]):
-            texts.append(
-                f"{MEASURE_TEXT}: the app has no ball size of now for camera {names(without)}."
-            )
+            texts.append(no_ball_text(without, lambda c: self.views[c].shows_picture))
         if not self._base.zones and not changes and not self._result:
             missing = [c for c in CAMERAS if self.views[c].feed.image is None]
             if missing:
@@ -882,6 +1032,8 @@ class TeeStepPage(StepPage):
         pictures")."""
         super().hideEvent(event)
         self.light.release()
+        if not event.spontaneous():  # else the user made the window small: the page comes back
+            self.light.forget_end()
         self.timer.stop()
         stop_workers(self.workers.values())
         self.workers.clear()
@@ -916,4 +1068,5 @@ class TeeStepPage(StepPage):
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 (Qt name)
         super().resizeEvent(event)
         rows = sum(row.minimumSizeHint().width() for row in self.zone_rows.values())
-        self._set_wide(self.width() >= max(WIDE_PX, rows + LIGHT_MIN_PX))
+        needed = rows + self.light_card.complete_width() + SPACES_PX
+        self._set_wide(self.width() >= max(WIDE_PX, needed))

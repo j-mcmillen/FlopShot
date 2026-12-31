@@ -816,6 +816,7 @@ class MainWindow(QMainWindow):
                 light.event,
                 can_be_armed(bar.arm) and not unconfirmed,
                 unconfirmed,
+                light.gone,
             )
         )
 

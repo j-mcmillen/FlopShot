@@ -248,15 +248,18 @@ def view_text(view: TeeView) -> str:
 
 class ZoneRow(QWidget):
     """``Zone A (px) x [..] y [..] radius [..] [Clear]``. ``changed`` gives the camera and the zone
-    (None after Clear) for each edit of the user."""
+    (None after Clear) for each edit of the user. ``left`` gives the camera when the user completed
+    a number or left its field."""
 
     changed = Signal(str, object)
+    left = Signal(str)
 
     def __init__(self, camera: CameraId, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.camera = camera
         self._setting = False
         self._has_zone = False
+        self._limits = dict.fromkeys(("cx", "cy", "r"), MAX_COORDINATE_PX)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.name_label = QLabel(self)
@@ -269,11 +272,12 @@ class ZoneRow(QWidget):
             spin.setRange(MIN_ZONE_R_PX if key == "r" else 0.0, MAX_COORDINATE_PX)
             spin.setKeyboardTracking(False)  # one change at the end of the typing
             spin.valueChanged.connect(self._edited)
+            spin.editingFinished.connect(lambda: self.left.emit(self.camera))
             layout.addWidget(QLabel(text, self))
             layout.addWidget(spin)
             self.spins[key] = spin
-            spin.setMinimumWidth(56)
-            spin.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+            # The size hint is of the longest number: the full number always shows.
+            spin.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
             prepare_editor(spin)  # no change by the wheel: the page scrolls
         self.clear_button = QPushButton("Clear", self)
         self.clear_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # Space and Enter clear nothing
@@ -284,14 +288,30 @@ class ZoneRow(QWidget):
         self.set_zone(None)
 
     def set_limits(self, width: int, height: int) -> None:
-        """The image size: the centre must be in the image."""
-        self._setting = True
-        try:
-            self.spins["cx"].setMaximum(float(max(width - 1, 0)))
-            self.spins["cy"].setMaximum(float(max(height - 1, 0)))
-            self.spins["r"].setMaximum(float(max(width, height, int(MIN_ZONE_R_PX))))
-        finally:
-            self._setting = False
+        """The image size: the centre must be in the image. This never changes a number: a larger
+        number stays until the page or the user changes it."""
+        self._limits = {
+            "cx": float(max(width - 1, 0)),
+            "cy": float(max(height - 1, 0)),
+            "r": float(max(width, height, int(MIN_ZONE_R_PX))),
+        }
+        for key, spin in self.spins.items():
+            spin.setMaximum(max(self._limits[key], spin.value()))
+
+    @property
+    def busy(self) -> bool:
+        """A field has the keyboard focus: the numbers belong to the user."""
+        return any(spin.hasFocus() for spin in self.spins.values())
+
+    def shows(self, zone: TeeZone | None) -> bool:
+        """The fields show this zone (with their one decimal)."""
+        now = self.zone()
+        if now is None or zone is None:
+            return now is zone
+        return all(
+            round(a, 1) == round(b, 1)
+            for a, b in ((now.cx, zone.cx), (now.cy, zone.cy), (now.r, zone.r))
+        )
 
     def set_zone(self, zone: TeeZone | None) -> None:
         """Show a zone (no ``changed`` signal)."""
@@ -299,9 +319,9 @@ class ZoneRow(QWidget):
         try:
             self._has_zone = zone is not None
             if zone is not None:
-                self.spins["cx"].setValue(zone.cx)
-                self.spins["cy"].setValue(zone.cy)
-                self.spins["r"].setValue(zone.r)
+                for key, value in (("cx", zone.cx), ("cy", zone.cy), ("r", zone.r)):
+                    self.spins[key].setMaximum(max(self._limits[key], value))
+                    self.spins[key].setValue(value)
             self._show_name()
         finally:
             self._setting = False

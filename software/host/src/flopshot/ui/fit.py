@@ -266,6 +266,10 @@ class ElidedButton(_Elides, QPushButton):
         option.rect.setSize(size)
         return self.style().sizeFromContents(QStyle.ContentsType.CT_PushButton, option, size, self)
 
+    def width_for(self, text: str) -> int:
+        """The width that shows this text complete."""
+        return self._size_for(text).width() + ELIDE_SLACK
+
     def _padding(self) -> int:
         """Bevel and style sheet padding (measured with a long text: no style minimum)."""
         return self._size_for(_PROBE).width() - text_width(self.fontMetrics(), _PROBE)
