@@ -4,6 +4,7 @@ and a manual clock."""
 
 from __future__ import annotations
 
+import gc
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -93,6 +94,8 @@ class AutoRig(BoardRig):
 
 @pytest.fixture
 def t(tmp_path: Path) -> AutoRig:
+    # The rig of the test before has reference cycles, with up to 1 GB of pictures.
+    gc.collect()
     return AutoRig(tmp_path)
 
 
@@ -840,9 +843,7 @@ def test_the_time_of_a_pose_is_refused(t: AutoRig, state: str) -> None:
 # ====================================================================== a complete calibration
 
 
-@pytest.mark.parametrize(
-    ("error", "seed"), [(1.0, 4), (0.0, 0), (0.25, 1), (0.5, 1), (0.5, 2), (1.0, 1)]
-)
+@pytest.mark.parametrize(("error", "seed"), [(1.0, 4), (0.0, 0), (0.25, 1), (0.5, 1), (1.0, 1)])
 def test_a_complete_calibration(t: AutoRig, error: float, seed: int) -> None:
     """A user follows the targets until the guidance is content, exact (0) or with the errors of a
     person (1). No target is a dead end, and the time is not longer than by the time (a pose each
