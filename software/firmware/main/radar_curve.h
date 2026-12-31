@@ -3,7 +3,7 @@
  * Pure code: no hardware access, no allocation, no lock. Design: software/docs/radar-impact-prediction.md, section 2.
  * The replay and the results: software/docs/radar-detector-bench.md, section 11.
  *
- * NOBODY RAN IT ON HARDWARE. All values are FIRST VALUES from 35 swings of one person, with one club, in one room.
+ * ON HARDWARE, ONLY THE STEP TIME WAS MEASURED (no swing). All values are FIRST VALUES from 35 swings of one person, with one club, in one room.
  *
  * The radar speed of the club increases, decreases to zero when the club passes the radar, and changes its sign. The
  * time of the zero is the PASS TIME. This code compares the last 10 ms spectra with the mean curve of recorded swings
