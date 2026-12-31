@@ -207,7 +207,7 @@ def sessions(tmp_path_factory) -> list[tuple[object, Path]]:
 @pytest.fixture(scope="module")
 def frames(sessions) -> list[dict]:
     """Each rendered frame with its context (the context of the pipeline, as
-    ``test_analysis_associate_synth.py``), its detections, and the truth."""
+    the associate step before analysis 0.19.0), its detections, and the truth."""
     provider = SyntheticCalibrationProvider()
     det = ClassicDetector()
     out = []
