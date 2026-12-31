@@ -1,0 +1,421 @@
+"""The search for the first values of a path (issue #627).
+
+The flash times are known. Thus a path tells where each ball image must be, in each picture of
+each camera. The search makes many paths from the best places of the score maps, and gives each
+path the sum of the scores of the places that it predicts (``Scene.score``). It does not decide
+which flash made which place: each place is tried with each flash of its picture.
+
+Two types of paths:
+
+- ``launches``: from the ball at rest, through one place (a stereo place, or a place of one
+  camera on a vertical plane through the ball at rest), for a grid of launch times.
+- ``flights``: through two stereo places of two flashes, without the ball at rest: the flight
+  after a bounce.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from flopshot.analysis.flight.optics import View, midpoint
+from flopshot.analysis.flight.path import Path, shown
+from flopshot.analysis.flight.score import ScoreMap
+from flopshot.analysis.settings import AnalysisSettings
+
+
+@dataclass(frozen=True, slots=True)
+class Event:
+    """One flash in the pictures of one camera."""
+
+    #: s after the time 0 of the fit.
+    t: float
+    kind: str
+    flash: int
+    #: The pictures that can have its light: more than one if the flash is near the border
+    #: between two exposures.
+    frames: tuple[int, ...]
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class Rest:
+    """A possible place of the ball at rest."""
+
+    p: np.ndarray
+    #: The cameras that show it.
+    cameras: tuple[str, ...]
+    score: float
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class Found:
+    """One path of the search."""
+
+    path: Path
+    rest: Rest | None
+    score: float
+
+
+@dataclass(slots=True, eq=False)
+class Scene:
+    """What the search knows."""
+
+    views: dict[str, View]
+    maps: Mapping[tuple[str, int], ScoreMap]
+    events: Mapping[str, Sequence[Event]]
+    gravity: np.ndarray
+    #: The target line and the up direction (unit vectors in the unit frame).
+    ahead: np.ndarray
+    up: np.ndarray
+    settings: AnalysisSettings
+    #: The expected rest position and how far from it the ball can be (m), or ``None``.
+    tee: np.ndarray | None = None
+    #: True: the ball can also go against ``ahead`` (the hand of the player is not known).
+    both_ways: bool = False
+    peaks: dict[tuple[str, int], np.ndarray] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        s = self.settings
+        for key, m in self.maps.items():
+            self.peaks[key] = m.peaks(s.flight_peak_min, s.flight_peaks_max)
+
+    # ------------------------------------------------------------ the scores
+
+    def look(self, cam: str, event: Event, xy: np.ndarray, r: np.ndarray) -> np.ndarray:
+        """The best score near the places in the pictures of the event. NaN: not in the map."""
+        out = None
+        for frame in event.frames:
+            m = self.maps.get((cam, frame))
+            if m is None:
+                continue
+            q = m.look(xy, r)
+            out = q if out is None else np.fmax(out, q)
+        return np.full(np.shape(r), np.nan) if out is None else out
+
+    def score(
+        self,
+        start: np.ndarray,
+        v: np.ndarray,
+        t0: np.ndarray,
+        rest: Rest | None,
+        begin: np.ndarray,
+    ) -> np.ndarray:
+        """The scores of N paths: ``start`` (N, 3) at ``t0`` (N,) with the velocity ``v`` (N, 3).
+        A flash after ``begin`` (N,) shows the ball on the path. With ``rest``, a picture with an
+        earlier flash shows the ball at rest, and a picture without one does not."""
+        n = len(t0)
+        zero = self.settings.flight_score_zero
+        total = np.zeros(n)
+        for cam, view in self.views.items():
+            events = self.events.get(cam, ())
+            rest_q: dict[int, float] = {}
+            rest_xy = None
+            if rest is not None:
+                rest_xy = shown(view, rest.p, 0.0)
+                rest_r = view.radius(rest.p)
+                for frame in {f for e in events for f in e.frames}:
+                    m = self.maps.get((cam, frame))
+                    if m is not None:
+                        rest_q[frame] = float(np.nan_to_num(m.look(rest_xy, rest_r), nan=zero))
+            before: dict[int, np.ndarray] = {f: np.zeros(n, dtype=bool) for f in rest_q}
+            near: dict[int, np.ndarray] = {f: np.zeros(n, dtype=bool) for f in rest_q}
+            for e in events:
+                free = e.t > begin + 4e-4
+                d = (e.t - t0)[:, None]
+                p = start + v * d + 0.5 * self.gravity * d * d
+                xy = view.project(p)
+                r = view.radius(p)
+                q = self.look(cam, e, xy, r)
+                total += np.where(
+                    free & np.isfinite(q), np.maximum(np.nan_to_num(q), 0.0) - zero, 0.0
+                )
+                if rest_xy is not None:
+                    beside = free & (np.hypot(*(xy - rest_xy).T) < 1.3 * r)
+                    for f in e.frames:
+                        if f in before:
+                            before[f] |= ~free
+                            near[f] |= beside
+            for f, q in rest_q.items():
+                gone = ~before[f] & ~near[f]
+                total += np.where(before[f], max(q - zero, -0.1), 0.0)
+                total -= np.where(gone, 1.5 * max(0.0, q - zero - 0.1), 0.0)
+        return total
+
+    # ------------------------------------------------------------ the ball at rest
+
+    def rests(self, extra: Mapping[str, np.ndarray] | None = None) -> list[Rest]:
+        """The best places of a ball at rest. ``extra``: more places (n, 4) for each camera (the
+        ball images of the detector)."""
+        s = self.settings
+        places: dict[str, np.ndarray] = {}
+        frames: dict[str, list[int]] = {}
+        for cam in self.views:
+            events = self.events.get(cam, ())
+            first = sorted({f for e in events for f in e.frames})[: s.flight_rest_frames]
+            frames[cam] = [f for f in first if (cam, f) in self.maps]
+            lists = [self.peaks[cam, f] for f in frames[cam]]
+            if extra is not None and cam in extra and len(extra[cam]):
+                lists.append(extra[cam])
+            places[cam] = np.concatenate(lists) if lists else np.zeros((0, 4))
+        points: list[np.ndarray] = []
+        cams: list[tuple[str, ...]] = []
+        if "a" in self.views and "b" in self.views and len(places["a"]) and len(places["b"]):
+            p = self._stereo(places["a"], places["b"])[0]
+            points.append(p)
+            cams.extend([("a", "b")] * len(p))
+        if self.tee is not None:
+            for cam, view in self.views.items():
+                # One camera: the point of the line of sight nearest to the expected place.
+                d = view.rays(places[cam][:, :2]) if len(places[cam]) else np.zeros((0, 3))
+                p = view.t + ((self.tee - view.t) @ d.T)[:, None] * d
+                points.append(p)
+                cams.extend([(cam,)] * len(p))
+        if not points:
+            return []
+        p = np.concatenate(points)
+        ok = np.ones(len(p), dtype=bool)
+        if self.tee is not None:
+            off = p - self.tee
+            height = off @ self.up
+            level = np.linalg.norm(off - height[:, None] * self.up, axis=1)
+            ok = (level < s.flight_tee_reach_m) & (np.abs(height) < s.flight_tee_height_m)
+        score = np.zeros(len(p))
+        count = np.zeros(len(p))
+        for cam, view in self.views.items():
+            xy, r = view.project(p), view.radius(p)
+            mine = np.array([cam in c for c in cams])
+            looks = [self.maps[cam, f].look(xy, r) for f in frames[cam]]
+            if looks:
+                q = np.sort(np.nan_to_num(np.array(looks)), axis=0)[::-1]
+                # The two best pictures: later ones show it only if the launch is late.
+                top = q[:2].mean(axis=0)
+                score += np.where(mine, top, 0.0)
+                count += mine
+        # A place that the two cameras show is more certain than a place in one picture.
+        score = np.where(count > 0, score / np.maximum(count, 1), 0.0) - 0.15 * (count < 2)
+        out: list[Rest] = []
+        for i in np.argsort(-np.where(ok, score, -1.0), kind="stable"):
+            if not ok[i] or score[i] < s.flight_rest_score_min or len(out) >= s.flight_rests_max:
+                break
+            if all(np.linalg.norm(p[i] - o.p) > 0.012 for o in out):
+                out.append(Rest(p[i], cams[i], float(score[i])))
+        return out
+
+    def _stereo(self, a: np.ndarray, b: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """The positions of the pairs of places (camera A, camera B) that can be one ball, and
+        the sum of their scores."""
+        s = self.settings
+        va, vb = self.views["a"], self.views["b"]
+        p, gap = midpoint(va.t, va.rays(a[:, :2]), vb.t, vb.rays(b[:, :2]))
+        ra, rb = va.radius(p), vb.radius(p)
+        tol = s.flight_peak_radius_px
+        z = np.linalg.norm(p, axis=-1)
+        ok = (
+            (gap < s.flight_stereo_gap_m)
+            & (np.abs(ra - a[:, None, 2]) < tol)
+            & (np.abs(rb - b[None, :, 2]) < tol)
+            & (z > s.position_distance_min_m)
+            & (z < s.position_distance_max_m)
+        )
+        i, j = np.nonzero(ok)
+        return p[i, j], a[i, 3] + b[j, 3]
+
+    def stereo_places(self) -> tuple[np.ndarray, np.ndarray]:
+        """The times (n,) and the positions (n, 3) of all the pairs of places of one flash."""
+        if "a" not in self.views or "b" not in self.views:
+            return np.zeros(0), np.zeros((0, 3))
+        other = {(e.kind, e.flash): e for e in self.events.get("b", ())}
+        times, points = [], []
+        for e in self.events.get("a", ()):
+            f = other.get((e.kind, e.flash))
+            if f is None:
+                continue
+            for fa in e.frames:
+                for fb in f.frames:
+                    if ("a", fa) in self.peaks and ("b", fb) in self.peaks:
+                        p, _ = self._stereo(self.peaks["a", fa], self.peaks["b", fb])
+                        points.append(p)
+                        times.append(np.full(len(p), e.t))
+        if not points:
+            return np.zeros(0), np.zeros((0, 3))
+        return np.concatenate(times), np.concatenate(points)
+
+    def _forward(self, v: np.ndarray, speed: np.ndarray, side: float) -> np.ndarray:
+        """True for each velocity whose direction a hit can give."""
+        ahead = v @ self.ahead
+        if self.both_ways:
+            ahead = np.abs(ahead)
+        return ahead > side * speed
+
+    # ------------------------------------------------------------ the paths
+
+    def launches(self, rests: Sequence[Rest], *, one_camera: bool) -> list[Found]:
+        """The best paths from each place of the ball at rest."""
+        s = self.settings
+        g = self.gravity
+        t_all = sorted({e.t for events in self.events.values() for e in events})
+        if not t_all:
+            return []
+        grid = np.arange(t_all[0] - s.flight_launch_early_s, t_all[-1], s.flight_launch_step_s)
+        times, points = self.stereo_places()
+        side = np.cross(self.ahead, self.up)
+        out: list[Found] = []
+        for rest in rests:
+            tt, pp = [times], [points]
+            if one_camera:
+                angles = np.radians(np.arange(-s.flight_side_deg, s.flight_side_deg + 0.1, 5.0))
+                for cam, view in self.views.items():
+                    for e in self.events.get(cam, ()):
+                        for f in e.frames:
+                            if (cam, f) not in self.peaks:
+                                continue
+                            place = self.peaks[cam, f]
+                            if not len(place):
+                                continue
+                            d = view.rays(place[:, :2])
+                            # Vertical planes through the ball at rest, with the normal n.
+                            n = np.cos(angles)[:, None] * side - np.sin(angles)[:, None] * (
+                                self.ahead
+                            )
+                            with np.errstate(divide="ignore", invalid="ignore"):
+                                far = ((rest.p - view.t) @ n.T)[None, :] / (d @ n.T)
+                            q = view.t + far[..., None] * d[:, None, :]
+                            r = view.radius(np.nan_to_num(q))
+                            ok = (
+                                np.isfinite(far)
+                                & (far > s.position_distance_min_m)
+                                & (far < s.position_distance_max_m)
+                                & (np.abs(r - place[:, None, 2]) < s.flight_peak_radius_px)
+                            )
+                            pp.append(q[ok])
+                            tt.append(np.full(int(ok.sum()), e.t))
+            t, p = np.concatenate(tt), np.concatenate(pp)
+            far = np.linalg.norm(p - rest.p, axis=1)
+            t, p = t[far > 0.012], p[far > 0.012]
+            if not len(t):
+                continue
+            i, j = np.nonzero(grid[None, :] < t[:, None] - 5e-4)
+            dt = (t[i] - grid[j])[:, None]
+            v = (p[i] - rest.p - 0.5 * g * dt * dt) / dt
+            speed = np.linalg.norm(v, axis=1)
+            ok = (
+                (speed > s.fit_speed_min_mps)
+                & (speed < s.fit_speed_max_mps)
+                & self._forward(v, speed, 0.4)
+                & (v @ self.up > -0.35 * speed)
+            )
+            v, t0 = v[ok], grid[j][ok]
+            if not len(v):
+                continue
+            start = np.broadcast_to(rest.p, v.shape)
+            total = self.score(start, v, t0, rest, t0)
+            for k in _different(total, v, t0, s.flight_starts_max):
+                path = Path(True, float(t0[k]), rest.p, v[k], rest.p, 0.0, 0.0, g)
+                out.append(Found(path, rest, float(total[k])))
+        out.sort(key=lambda f: -f.score)
+        return out
+
+    def flights(self, rests: Sequence[Rest]) -> list[Found]:
+        """The best free flights through two stereo places."""
+        s = self.settings
+        g = self.gravity
+        t, p = self.stereo_places()
+        if len(t) < 2:
+            return []
+        i, j = np.nonzero(t[None, :] > t[:, None] + 1e-3)
+        dt = (t[j] - t[i])[:, None]
+        v = (p[j] - p[i]) / dt - 0.5 * g * dt  # the velocity at t[i]
+        speed = np.linalg.norm(v, axis=1)
+        ok = (
+            (speed > s.fit_speed_min_mps)
+            & (speed < s.fit_speed_max_mps)
+            & self._forward(v, speed, 0.3)
+            & (v @ self.up > 0.05 * speed)
+        )
+        i, v = i[ok], v[ok]
+        if not len(v):
+            return []
+        t0, start = t[i], p[i]
+        out: list[Found] = []
+        for rest in rests or [None]:
+            floor = rest.p if rest is not None else self.tee
+            if floor is None:
+                # Without a mat: the flight begins at its first place.
+                begin = t0 - 1e-3
+                ok = np.ones(len(t0), dtype=bool)
+            else:
+                begin, down = mat_time(start, v, t0, g, self.up, floor)
+                off = down - floor
+                ahead = off @ self.ahead
+                if self.both_ways:
+                    ahead = np.abs(ahead)
+                across = np.abs(off @ np.cross(self.ahead, self.up))
+                ok = (
+                    np.isfinite(begin)
+                    & (ahead > -0.02)
+                    & (ahead < s.flight_bounce_reach_m)
+                    & (across < 0.5 * np.maximum(ahead, 0.0) + 0.03)
+                )
+            if not ok.any():
+                continue
+            # Without the ball at rest in the score: the time of the impact is not known here.
+            total = self.score(start[ok], v[ok], t0[ok], None, begin[ok])
+            for k in _different(total, v[ok], t0[ok], s.flight_starts_max):
+                path = Path(
+                    False,
+                    float(t0[ok][k]),
+                    start[ok][k],
+                    v[ok][k],
+                    np.zeros(3) if rest is None else rest.p,
+                    0.0,
+                    0.0,
+                    g,
+                )
+                out.append(Found(path, rest, float(total[k])))
+        out.sort(key=lambda f: -f.score)
+        return out
+
+
+def mat_time(
+    start: np.ndarray,
+    v: np.ndarray,
+    t0: np.ndarray,
+    g: np.ndarray,
+    up: np.ndarray,
+    floor: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """The time when each flight, backward in time, is at the height of the ball at rest, and the
+    position then. NaN: never."""
+    h = (start - floor) @ up
+    vh, gh = v @ up, float(g @ up)
+    # h + vh d + gh d^2 / 2 = 0: the solution on the way up (gh is negative).
+    root = vh * vh - 2.0 * gh * h
+    with np.errstate(invalid="ignore", divide="ignore"):
+        d = (-vh + np.sqrt(root)) / gh if gh < 0.0 else -h / vh
+        d = np.where(root >= 0.0, d, np.nan)
+    at = start + v * d[:, None] + 0.5 * g * (d * d)[:, None]
+    return t0 + d, at
+
+
+def _different(total: np.ndarray, v: np.ndarray, t0: np.ndarray, most: int) -> list[int]:
+    """The best paths that are not almost equal to a better one."""
+    out: list[int] = []
+    order = np.argsort(-total, kind="stable")[:400]
+    for k in order:
+        if all(
+            np.linalg.norm(v[k] - v[o]) > 0.08 * np.linalg.norm(v[o]) or abs(t0[k] - t0[o]) > 2e-3
+            for o in out
+        ):
+            out.append(int(k))
+            if len(out) >= most:
+                break
+    return out
+
+
+def angle_deg(v: np.ndarray, ahead: np.ndarray, up: np.ndarray) -> float:
+    """The horizontal angle of a velocity from the target line (degrees)."""
+    side = np.cross(ahead, up)
+    return math.degrees(math.atan2(float(v @ side), float(v @ ahead)))

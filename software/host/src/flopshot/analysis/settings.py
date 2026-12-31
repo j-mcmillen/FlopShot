@@ -326,3 +326,71 @@ class AnalysisSettings:
     #: this part of the measured limit ``sigma_m`` of section 10.2, or less (BS 0.1 %, VLA and
     #: HLA 0.05 degrees).
     rival_agreement_part: float = 0.2
+
+    # --- The flight fit (issue #627, ``flopshot.analysis.flight``) ---
+    #: The measurement of a ball image. The smallest change of the grey level at an edge (levels for
+    #: each px, after a blur of 1.2 px), and as a part of the usual edge of the same ball image.
+    flight_edge_min_dn: float = 0.35
+    flight_edge_part: float = 0.3
+    #: An edge nearer to the measured outline than this (px) is an edge of the ball.
+    flight_edge_near_px: float = 1.5
+    #: The smallest number of the 48 lines of an outline with an edge of the ball: 15 lines are an
+    #: arc of 112 degrees.
+    flight_lines_min: int = 15
+    #: The smallest standard error of one edge (px), and the number of adjacent lines that have the
+    #: same error.
+    flight_edge_sigma_px: float = 0.4
+    flight_edge_correlation: float = 3.0
+    #: A centre that is less certain than this in one direction (px) is not a measurement.
+    flight_centre_sigma_max_px: float = 2.0
+    #: The fit of the path. The standard uncertainty that each centre gets in addition to its own
+    #: (px): the shade of the ball and the lens. And that of each radius (px).
+    flight_centre_sigma_px: float = 0.6
+    flight_radius_sigma_px: float = 1.0
+    #: The distance of the start of the free flight from the ball at rest (m).
+    flight_launch_sigma_m: float = 0.003
+    #: How much the cameras can move after their calibration: the vertical move of the pictures of
+    #: camera B (px).
+    flight_down_sigma_px: float = 1.5
+    #: The relative error of the size of the ball images of a shot.
+    flight_grow_sigma: float = 0.05
+    #: The search. The smallest score of a place of a picture, and the largest number of places of
+    #: one picture. The score is 0 to 1: 0.73 (median) for the ball images of 30 December 2026, 0.2
+    #: or less for 90 % of the other places.
+    flight_peak_min: float = 0.3
+    flight_peaks_max: int = 10
+    #: A place with a lower score than this is evidence against a path.
+    flight_score_zero: float = 0.33
+    #: The largest difference between the radius of a place and the radius of the ball there (px),
+    #: and the largest distance of the two lines of sight of one ball (m).
+    flight_peak_radius_px: float = 9.0
+    flight_stereo_gap_m: float = 0.008
+    #: The first pictures of each camera in which the search looks for the ball at rest, the
+    #: smallest score, and the largest number of places that it tries.
+    flight_rest_frames: int = 5
+    flight_rest_score_min: float = 0.45
+    flight_rests_max: int = 3
+    #: The ball at rest is this near to the place of the session calibration (m): on the mat, and
+    #: in height.
+    flight_tee_reach_m: float = 0.20
+    flight_tee_height_m: float = 0.06
+    #: The grid of the launch time: its start before the first flash (s) and its step (s).
+    flight_launch_early_s: float = 0.006
+    flight_launch_step_s: float = 0.0005
+    #: The largest angle from the target line that the search tries with one camera (degrees).
+    flight_side_deg: float = 25.0
+    #: The number of paths of each model that the search gives to the fit.
+    flight_starts_max: int = 3
+    #: The ball bounces nearer to its rest position than this (m).
+    flight_bounce_reach_m: float = 0.35
+    #: A measured ball image. The part of the lines of the outline with an edge of the ball, and the
+    #: standard uncertainty of the growth of one image (px).
+    flight_seen_min: float = 0.35
+    flight_grow_px: float = 1.5
+    #: The comparison of a predicted ball image with the picture (``ImageCheck``): the search around
+    #: the predicted centre, and the largest distance of an image that agrees (px).
+    flight_check_reach_px: float = 12.0
+    flight_agree_px: float = 4.0
+    #: The mean relative difference between the measured and the real radius of a ball image: the
+    #: edge of a ball is dark, thus the measured radius is too small.
+    flight_grow: float = -0.05
