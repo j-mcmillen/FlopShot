@@ -1250,13 +1250,15 @@ class TeeManager:
         lock = self._fw_lock
 
         def cancel() -> bool:
-            # An arm job sends the settings itself, also one that came after this job.
-            return core.ending or arm.arm_jobs_out
+            # An arm job sends the settings itself, also one that came after this job. When its
+            # result is here, the arm is on: the controller refuses the settings (issue #632).
+            return core.ending or arm.arm_jobs_out or arm.armed
 
         def job(link: SafeLink) -> TeePrep:
             with lock:
-                if core.ending:  # also no ``get`` after the last ``stop``
-                    return TeePrep(want, False, "Cancelled: the session ends.", cancelled=True)
+                if cancel():  # also no ``get``, for example after the last ``stop``
+                    why = "Cancelled: an arm came, or the session ends."
+                    return TeePrep(want, False, why, cancelled=True)
                 return apply_firmware_settings(link, want, cancel)
 
         core.submit_link_job(TAG_SETTINGS, job)
