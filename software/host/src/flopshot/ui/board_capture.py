@@ -3,8 +3,12 @@ section 5): the timed guidance for a person that stands at the unit with the boa
 the screen. The page "Camera calibration" (``ui/calibration_step.py``) shows it.
 
 ``PoseDisplay`` shows the events of the core (``BoardCaptureEvent``) in large letters: what to do
-now, the result of the pose with its reason, the count, and what to do next. The two pictures are
-those of the last pose. Their place is also the place of a later live picture. ``ResultCard`` shows
+now, the result of the pose with its reason, the count, and what to do next. While the pictures are
+in work, the two pictures are live (``BoardLiveEvent``, issue #665): with the found board, the areas
+that have corners, and the box for the next pose (``ui/board_live_view.py``). In a pause they are
+those of the last pose. Each picture is a mirror, and the texts tell the left and the right of the
+user. In the mode "still", the large word and the instruction are those of the newest live result,
+because no clock tells the user when to hold still. ``ResultCard`` shows
 the result of the calculation with a short list of its reasons. The two send nothing and decide
 nothing. A person at the unit cannot scroll: ``PoseDisplay`` gets the height that shows, and its
 pictures get the part of it that the texts do not need (``set_room``). The beeps are only an
@@ -13,6 +17,7 @@ addition: the display alone is sufficient (the bench computer has no speaker).
 
 from __future__ import annotations
 
+import dataclasses
 import math
 import re
 from typing import Any
@@ -33,6 +38,18 @@ from PySide6.QtWidgets import (
 from flopshot.calibration.flash_pictures import START_AGAIN
 from flopshot.core.board_capture import STOP_TEXT
 from flopshot.ui import style
+from flopshot.ui.board_live_view import (
+    HOLD,
+    LIVE_OLD_NS,
+    MIRROR_TEXT,
+    Marks,
+    areas_text,
+    draw_picture,
+    live_word,
+    sight_title,
+    user_side,
+)
+from flopshot.ui.board_mode import STILL
 from flopshot.ui.fit import ElidedLabel
 from flopshot.ui.page_names import page_names
 from flopshot.ui.setting_editors import set_css, text_label
@@ -75,6 +92,11 @@ WORD_PX, TEXT_PX, POSE_PX, SMALL_PX = (50, 96), (18, 32), (22, 40), (14, 20)
 STEPS = ((True, 3), (False, 3), (False, 2), (False, 1))
 #: (px) A lower picture tells nothing: then the texts have its place.
 PICTURE_MIN, PICTURE_LEAST = 90, 40
+#: The mode "still": the box on the picture tells what to do, thus the picture is more important
+#: than the line of the details and a long list. A lower picture than this (px) makes them shorter.
+LIVE_PICTURE_MIN = 300
+#: The count in the word (s) in the mode "still", while the clock does not come soon.
+LONG_COUNT_S = 10
 #: The height of a picture of a camera, as a part of its width.
 PICTURE_SHAPE = 0.625
 PANEL_GAP = 12
@@ -143,7 +165,10 @@ def reason_lines(result: Any) -> list[str]:
     kinds: dict[tuple[str, str, str], list[str]] = {}
     for reason in sorted(result.reasons, key=lambda r: r.level != "refuse"):
         key = reason.level, reason.code, str(reason.camera)
-        kinds.setdefault(key, []).append(reason.text)
+        text = reason.text
+        if reason.code == "coverage":  # the report below tells the side of the real picture
+            text = f"{user_side(text)} (as in the mirror pictures of this page)"
+        kinds.setdefault(key, []).append(text)
     lines = []
     for (level, _, _), texts in kinds.items():
         more = f" (and {len(texts) - 1} more: see the report)" if len(texts) > 1 else ""
@@ -167,20 +192,33 @@ def number_lines(result: Any) -> list[str]:
 
 
 class _PosePicture(PictureLabel):
-    """The picture of a pose. ``PoseDisplay`` gives its height."""
+    """A live picture, or that of a pose, with its marks. ``PoseDisplay`` gives its height."""
 
     def __init__(self) -> None:
         super().__init__()
         self.setMinimumWidth(120)
         self.setFixedHeight(PICTURE_MIN)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self._view: np.ndarray | None = None
+        self._marks = Marks()
+
+    def show_marks(self, view: np.ndarray | None, marks: Marks) -> None:
+        self._view, self._marks = view, marks
+        self._scale()
+
+    def _scale(self) -> None:
+        pixmap = draw_picture(self._view, self._marks, self.width(), self.height())
+        if pixmap is None:
+            self.clear()
+        else:
+            self.setPixmap(pixmap)
 
     def sizeHint(self) -> QSize:  # noqa: N802 (Qt name)
         return self.minimumSize()
 
 
 class CameraPanel(QWidget):
-    """One camera: the picture of the last pose, and its result."""
+    """One camera: the live picture or that of the last pose, and the result of the last pose."""
 
     def __init__(self, camera: str) -> None:
         super().__init__()
@@ -197,19 +235,47 @@ class CameraPanel(QWidget):
         layout.addWidget(self.text)
         layout.addStretch(1)
         self._pose: Any = None
+        self._sight: Any = None  # the last live result, until the end of the pictures
+        self._marks = Marks()
         self.show_pose(None)
 
     def show_pose(self, pose: Any) -> None:
         if pose is None:
-            self.picture.show_view(None)
             self.text.setText("No picture yet.")
             set_css(self.text, f"color: {style.MUTED};")
         elif pose is not self._pose:
-            self.picture.show_view(pose.view)
             self.text.setText(pose.text)
             set_css(self.text, f"color: {style.OK if pose.ok else style.WARNING};")
         self._pose = pose
         self._keep_text_height()
+        self._draw()
+
+    # ------------------------------------------------------------------ the picture
+
+    def show_marks(self, coverage: Any, target: Any) -> None:
+        """The areas of a ``CameraState``, and the target if it is of this camera."""
+        mine = target if target is not None and target.camera == self.camera else None
+        self._marks = Marks(getattr(coverage, "cells", ()), mine)
+        self._draw()
+
+    def show_sight(self, sight: Any) -> None:
+        """A live result. None: the pictures ended."""
+        if sight is not self._sight:
+            self._sight = sight
+            self._draw()
+
+    def _draw(self) -> None:
+        sight, pose = self._sight, self._pose
+        view = sight.view if sight is not None else None if pose is None else pose.view
+        self.picture.show_marks(view, dataclasses.replace(self._marks, sight=sight))
+
+    def show_title(self, now_ns: int) -> None:
+        """The distance and the tilt of the live result, or its age: also without a new event."""
+        text, colour = sight_title(self.camera, self._sight, now_ns)
+        if self._sight is None and self._pose is not None:
+            text = f"{text}: last pose"
+        self.title.setText(text)
+        set_css(self.title, f"color: {colour};" if colour else "")
 
     def _keep_text_height(self) -> None:
         """The place of the complete text: a layout in a scroll area takes it from the picture."""
@@ -250,6 +316,10 @@ class PoseDisplay(QWidget):
         self._resized.setInterval(0)
         self._resized.timeout.connect(self._fit)
         self._counts = False  # the phase has a count and a list "Still missing"
+        self._live: Any = None  # the last ``BoardLiveEvent`` of these pictures
+        self._waits, self._light = "", ""
+        self._beeped: int | None = None  # the number of the target with the beep "hold still"
+        self._lines = 0  # the height of the instruction that stays while the live texts change
 
         def centred(name: str) -> QLabel:
             label = text_label(name=name)
@@ -282,9 +352,10 @@ class PoseDisplay(QWidget):
         layout.addWidget(self.details)
         layout.addLayout(row)
         layout.addWidget(self.missing)
-        self._timer = QTimer(self)  # the countdown of the word; it sends nothing
+        # The countdown of the word and the age of the live picture; it sends nothing.
+        self._timer = QTimer(self)
         self._timer.setInterval(100)
-        self._timer.timeout.connect(self._show_word)
+        self._timer.timeout.connect(self._show_now)
         self.hide()
 
     def show_state(self, event: Any, phase: str, state: str, light: str = "") -> None:
@@ -295,10 +366,16 @@ class PoseDisplay(QWidget):
         self.setVisible(bool(waits) and state != "ending" or phase != "off")
         if phase != before:
             self._beep()
+        if phase not in CYCLE or (phase == "start" and before != "start"):
+            self._live = self._beeped = None  # the live view of other pictures
+            for panel in self.panels.values():
+                panel.show_sight(None)
+        self._waits, self._light = waits, light
         self._end_ns = None if waits or event is None else event.phase_end_ns
         self._word = ("WAIT", style.MISSED) if waits else WORDS[phase]
         if event is not None and event is not self._event:
             self._show_event(event)
+            self._lines = 0
         self._event = event
         counts = phase in CYCLE or phase == "paused"
         self._counts = counts and not waits
@@ -307,18 +384,66 @@ class PoseDisplay(QWidget):
         self.pose.setVisible(phase in CYCLE and not waits and bool(self.pose.text()))
         for panel in self.panels.values():
             panel.setVisible(phase not in ("done", "failed") or bool(waits))
-        text = waits or self._instruction(event)
-        if light == "doubt":
-            text = DOUBT_TEXT
-        elif light == "dark":  # the end of the pictures ended the arm of the step
-            text = text.replace(f"{STOP_TEXT} ", "").removesuffix(f" {STOP_TEXT}")
-        self.instruction.setText(text)
-        if self._end_ns is not None and self.isVisible():
+        if (self._end_ns is not None or phase in CYCLE) and self.isVisible():
             self._timer.start()
         else:
             self._timer.stop()
-        self._show_word()
+        self._show_now(fit=False)
         self._fit()
+
+    def show_live(self, event: Any) -> None:
+        """A ``BoardLiveEvent``: the pictures, and in the mode "still" the words. It sends
+        nothing: the core starts the poses."""
+        if self.phase not in CYCLE:
+            return
+        self._live = event
+        for camera, sight in event.cameras.items():
+            if camera in self.panels:
+                self.panels[camera].show_sight(sight)
+        self._show_now()
+
+    # ------------------------------------------------------------------ the words of now
+
+    def _live_now(self) -> Any:
+        """The live event that tells the words, or None: the phase tells them. Only in the mode
+        "still", in the phase "move", for the target of now, and not an old one. SAFETY: a doubt
+        about the strobe comes first."""
+        live, event = self._live, self._event
+        if live is None or event is None or event.trigger != STILL or self.phase != "move":
+            return None
+        if self._waits or self._light == "doubt" or event.target is None:
+            return None
+        if live.target != event.target.number:
+            return None  # for the target of before
+        return live if self.proxy.now_ns() - live.t_ns <= LIVE_OLD_NS else None
+
+    def _show_now(self, fit: bool = True) -> None:
+        """What changes without an event of the pictures: the word with its count, the instruction
+        and the lines above the pictures."""
+        live = self._live_now()
+        change: tuple[str, ...] = ()
+        if live is not None and (own := live.cameras.get(self._event.target.camera)) is not None:
+            change = own.change
+        found = None if live is None else live_word(live, change)
+        self._show_word(found)
+        if found is HOLD and self._beeped != live.target:
+            self._beeped = live.target
+            self._beep_times(1)
+        text = self._waits or self._instruction(self._event)
+        if live is not None and live.text and found is not None:
+            text = user_side(live.text)
+        if self._light == "doubt":
+            text = DOUBT_TEXT
+        elif self._light == "dark":  # the end of the pictures ended the arm of the step
+            text = text.replace(f"{STOP_TEXT} ", "").removesuffix(f" {STOP_TEXT}")
+        now = self.proxy.now_ns()
+        for panel in self.panels.values():
+            panel.show_title(now)
+        if text != self.instruction.text():
+            self.instruction.setText(text)
+            before = self._lines
+            if fit and self._instruction_height(self.width()) > before:
+                self._fit()
 
     # ------------------------------------------------------------------ the height
 
@@ -339,12 +464,13 @@ class PoseDisplay(QWidget):
         the details, with the short list."""
         if not self._counts:
             return 0  # no result that must show
-        details, missing = self.details.isHidden(), self.missing.text()
+        details, missing, lines = self.details.isHidden(), self.missing.text(), self._lines
         self.details.setVisible(False)
         self._show_missing(STEPS[-1][1])
         height = self._texts_height(width)
         self.missing.setText(missing)
         self.details.setVisible(not details)
+        self._lines = lines
         return height
 
     def _fit(self) -> None:
@@ -360,8 +486,10 @@ class PoseDisplay(QWidget):
             self.details.setVisible(self._counts and details)
             self._show_missing(lines)
             left = self._room - self._texts_height(width)
-            height = min(left, round((width - PANEL_GAP) / 2 * PICTURE_SHAPE))
-            if left >= PICTURE_MIN or not self._counts:
+            full = round((width - PANEL_GAP) / 2 * PICTURE_SHAPE)
+            height = min(left, full)
+            wanted = min(full, LIVE_PICTURE_MIN) if self._is_still else PICTURE_MIN
+            if left >= wanted or not self._counts:
                 break
         for panel in self.panels.values():
             panel.picture.setVisible(height >= PICTURE_LEAST)
@@ -377,7 +505,8 @@ class PoseDisplay(QWidget):
         layout = self.layout()
         assert layout is not None
         parts = [self.word.sizeHint().height()]
-        for label in (self.instruction, self.pose, self.count, self.details, self.missing):
+        parts.append(self._instruction_height(width))
+        for label in (self.pose, self.count, self.details, self.missing):
             if not label.isHidden():
                 parts.append(max(0, label.heightForWidth(width)))
         if not self.progress.isHidden():
@@ -387,16 +516,35 @@ class PoseDisplay(QWidget):
             parts.append(max(p.texts_height((width - PANEL_GAP) // 2) for p in panels))
         return sum(parts) + layout.spacing() * (len(parts) - 1)
 
+    def _instruction_height(self, width: int) -> int:
+        """While the live texts change some times each second, the height only becomes larger, and
+        it starts with two lines: the pictures below must not move."""
+        label = self.instruction
+        label.setMinimumHeight(0)  # a QLabel adds its minimum to the result below
+        needed = max(0, label.heightForWidth(width))
+        if self._is_still:
+            self._lines = max(self._lines, needed, 2 * label.fontMetrics().lineSpacing())
+            needed = self._lines
+        label.setMinimumHeight(needed)
+        return needed
+
+    @property
+    def _is_still(self) -> bool:
+        """The pictures are in work in the mode "still"."""
+        busy = self.phase in CYCLE and not self._waits and self._event is not None
+        return busy and self._event.trigger == STILL
+
     def _show_missing(self, wanted: int) -> None:
         missing = () if self._event is None else self._event.missing
         lines = missing[:wanted]
         more = len(missing) - len(lines)
-        text = "\n".join(f"- {m}" for m in lines)
+        text = "\n".join(f"- {user_side(m)}" for m in lines)
         self.missing.setText(f"Still missing:\n{text}" + (f" (and {more} more)" if more else ""))
         self.missing.setVisible(self._counts and bool(lines))
 
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 (Qt name)
         super().resizeEvent(event)
+        self._lines = 0
         self._resized.start()
 
     def _instruction(self, event: Any) -> str:
@@ -405,6 +553,9 @@ class PoseDisplay(QWidget):
         if event.phase == "failed" and event.result is not None:
             again = START_AGAIN in event.missing  # more pictures do not repair it
             return f"{REFUSED_TEXT} {START_AGAIN if again else NEXT_TEXT}"
+        if event.phase in CYCLE:
+            text = user_side(event.text)
+            return f"{text} {MIRROR_TEXT}" if event.phase == "start" else text
         return page_names(KEEPS.sub(KEEPS_TEXT, LIGHT_GONE.sub(LIGHT_ENDED, event.text)))
 
     def _show_event(self, event: Any) -> None:
@@ -416,12 +567,13 @@ class PoseDisplay(QWidget):
                 panel.show_pose(event.cameras[camera])
             elif event.phase == "start" or not event.cameras:
                 panel.show_pose(None)
+            panel.show_marks(event.coverage.get(camera), event.target)
         self.count.setText(
             f"{event.pairs} of {event.pairs_wanted} good pictures with the two cameras"
         )
         self.details.setText(
             f"Good pictures: {event.pictures}. Poses: {event.poses}. "
-            f"Movement not known: {event.unchecked}."
+            f"Movement not known: {event.unchecked}. {areas_text(event.coverage)}".rstrip()
         )
         wanted = max(1, event.pairs_wanted)
         self.progress.setRange(0, wanted)
@@ -429,15 +581,23 @@ class PoseDisplay(QWidget):
 
     def _beep(self) -> None:
         """One beep: hold still. Two: move. Three: the user must do something."""
-        times = {"still": 1, "move": 2, "paused": 3, "done": 3, "failed": 3}.get(self.phase, 0)
+        self._beep_times(
+            {"still": 1, "move": 2, "paused": 3, "done": 3, "failed": 3}.get(self.phase, 0)
+        )
+
+    def _beep_times(self, times: int) -> None:
         for k in range(times):
             QTimer.singleShot(200 * k, self, QApplication.beep)
 
-    def _show_word(self) -> None:
-        word, colour = self._word
-        if self._end_ns is not None:
+    def _show_word(self, live: tuple[str, str] | None = None) -> None:
+        """``live``: the word of the live result. It has no count: the board starts the picture.
+        Without it, a long count in the mode "still" is that of the clock: it does not show,
+        because the board can start the picture before it."""
+        word, colour = live or self._word
+        if self._end_ns is not None and live is None:
             left = max(0, math.ceil((self._end_ns - self.proxy.now_ns()) / 1e9))
-            word = f"{word}  {left}"
+            if self.phase != "move" or not self._is_still or left <= LONG_COUNT_S:
+                word = f"{word}  {left}"
         self.word.setText(word)
         set_css(self.word, style.badge_css(colour))
 
@@ -447,6 +607,7 @@ class PoseDisplay(QWidget):
         def px(sizes: tuple[int, int]) -> int:
             return round(scaled(sizes, width) * part)
 
+        self._lines = 0
         set_px(self.word, px(WORD_PX), True)
         set_px(self.instruction, px(TEXT_PX), True)
         set_px(self.pose, px(POSE_PX), True)

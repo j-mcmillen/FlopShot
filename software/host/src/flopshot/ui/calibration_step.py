@@ -40,6 +40,10 @@ SAFETY. This page can arm the strobe while a person goes to the unit. The rules:
   Without the answer the state is "late": the word is "possibly on", no start is possible, and the
   button and each way out send the end again.
 - Stop (Esc) makes a pause: the pictures stay, and only a new click on the button continues.
+- **The live view sends nothing** (issue #665). ``BoardLiveEvent`` goes to the display only. In the
+  mode "still" the core starts each pose, not the page. ``set_pose_time`` sends only
+  ``SetBoardPoseTime``, at a click, and the core refuses it when the pictures do not run by the
+  time: it never arms, starts or flashes.
 
 ``board_view`` is a pure function: the words of the page.
 """
@@ -60,6 +64,7 @@ from flopshot.core import commands as cmd
 from flopshot.core.watch_light import POSSIBLY_ON as STOP_DOUBT
 from flopshot.ui import style
 from flopshot.ui.board_capture import CYCLE, SAFETY_TEXT, PoseDisplay, ResultCard
+from flopshot.ui.board_mode import STILL, TIME, PoseTimeRow
 from flopshot.ui.calibration_files import FolderCard, StoredCard
 from flopshot.ui.calibration_values import CaptureValues, ValuesCard
 from flopshot.ui.fit import ElidedButton
@@ -117,8 +122,8 @@ FOCUS_BUTTON = "Focus of the lenses..."
 #: Above the button (docs/safety.md, section 2.3, "The arm of a calibration step").
 CAUTION_TEXT = (
     "CAUTION: this button arms the strobe. The flashes start immediately after the click, or some "
-    "seconds after it. Then the calibration flashes come without a key. Before you click: no eyes "
-    "nearer than 100 mm to the emitters."
+    "seconds after it. Then the calibration flashes come without a key, possibly without a "
+    "countdown. Before you click: no eyes nearer than 100 mm to the emitters."
 )
 #: The other sentences for the eyes are in ``SAFETY_TEXT``.
 EYES_TEXT = "A person is at the unit while the strobe is armed. You cannot see the flashes."
@@ -133,6 +138,8 @@ ON_TEXT = (
     "sequences for each pose. The ball gate stays closed: no shot. Stop (Esc) makes a pause and "
     "keeps the pictures. When you leave this page, the app ends the step."
 )
+#: In the mode "still" (docs/safety.md, section 2.5, "The automatic picture").
+ON_STILL_TEXT = "The calibration flashes come without a countdown when the board is still."
 STARTS_TEXT = "The app starts the step. Wait."
 ENDS_TEXT = "The step ends. Wait."
 ENDED_TEXT = "The camera calibration step ended."
@@ -206,6 +213,8 @@ class BoardInputs(FocusInputs):
 
     phase: str = "off"
     can_continue: bool = False
+    #: ``BoardCaptureEvent.trigger`` of the pictures that run.
+    trigger: str = TIME
     #: The text of the core while the start waits for the light.
     waiting: str = ""
     #: Of the page "Focus of the lenses": "", "busy", or "loose": its end is not confirmed.
@@ -320,7 +329,8 @@ def board_view(i: BoardInputs) -> BoardView:
     if cycle and i.state != "ending":
         on = light == "on" or (i.armed and not i.unconfirmed)
         word, colour = ("on", GREEN) if on else ("wait", AMBER)
-        return BoardView(word, colour, ON_TEXT, lists, end=end, calculate=calculate, keep=keep)
+        text = f"{ON_TEXT} {ON_STILL_TEXT}" if i.trigger == STILL else ON_TEXT
+        return BoardView(word, colour, text, lists, end=end, calculate=calculate, keep=keep)
     if i.phase == "calculating":
         return BoardView(word, GREY, CALCULATING_TEXT, lists)
     if i.refused:
@@ -379,6 +389,8 @@ class BoardStep(QObject):
         #: showed that the core has it).
         self._stop_answer = ""
         self.calculate_sent = False
+        #: The time of a pose that the last click asked for, until the next event of the core.
+        self._pose_asked: float | None = None
         self._timer = QTimer(self)  # it sends nothing: it only makes the state "late"
         self._timer.setSingleShot(True)
         self._timer.setInterval(END_ANSWER_MS)
@@ -422,6 +434,14 @@ class BoardStep(QObject):
         event = self.last
         return self.phase in KEPT_PHASES and bool(getattr(event, "can_continue", False))
 
+    @property
+    def pose_time(self) -> float | None:
+        """The time of a pose (s) while it can change: the pictures run by the time."""
+        event = self.last
+        if self.state != "idle" or self.phase not in CYCLE or event.trigger != TIME:
+            return None
+        return self._pose_asked if self._pose_asked is not None else event.pose_s
+
     # ------------------------------------------------------------------ the buttons
 
     def start(self, values: CaptureValues) -> None:
@@ -447,6 +467,7 @@ class BoardStep(QObject):
                     pose_s=values.pose_s,
                     uncertainty=values.uncertainty,
                     resume=resume,
+                    trigger=values.trigger,  # type: ignore[arg-type]
                 )
             )
         )
@@ -464,6 +485,15 @@ class BoardStep(QObject):
         self.calculate_sent = True
         self.proxy.command(cmd.UserActivity())
         self.proxy.command(cmd.EndBoardCapture(True, board))
+        self.changed.emit()
+
+    def set_pose_time(self, seconds: float) -> None:
+        """A click on "less" or "more". It never arms, starts or flashes: the core uses the new time
+        from the next pose."""
+        if self.pose_time is None:
+            return
+        if self.proxy.command(cmd.SetBoardPoseTime(seconds)) is not False:
+            self._pose_asked = seconds
         self.changed.emit()
 
     def end(self) -> None:
@@ -573,7 +603,7 @@ class BoardStep(QObject):
         self.asked = self._board_waits = False
         self._released = self.calculate_sent = self._keeps = False
         self._stop_answer, self._arm = "", None
-        self.last = self.solved = self.light = None
+        self.last = self.solved = self.light = self._pose_asked = None
         self.refused = self.ended = ""
         self.changed.emit()
 
@@ -607,7 +637,7 @@ class BoardStep(QObject):
     def _on_board(self, event: Any) -> None:
         not_taken = self._not_taken(event)
         before = self.phase
-        self.last, self.phase = event, event.phase
+        self.last, self.phase, self._pose_asked = event, event.phase, None
         self.calculate_sent = False
         if event.phase != "calculating":
             self._released = False
@@ -690,10 +720,14 @@ class CalibrationStepPage(StepPage):
         self.ends.addWidget(self.calculate_button, 1)
         self.ends.addWidget(self.end_button, 1)
         self.card.rows.addLayout(self.ends)
+        self.pose_row = PoseTimeRow()
+        self.pose_row.asked.connect(self._pose_time)
+        self.card.rows.addWidget(self.pose_row)
         self.card.rows.addWidget(self.conditions_label)
         self.card.rows.addWidget(self.focus_button)
         self.card.rows.addStretch(1)
         self.display = PoseDisplay(proxy)
+        proxy.events.board_live.connect(self.display.show_live)  # it only shows (issue #665)
         self.result_card = ResultCard()
         self.values = ValuesCard(store)
         self.stored = StoredCard(proxy, calibration_root)
@@ -742,6 +776,10 @@ class CalibrationStepPage(StepPage):
         if board is not None:
             self.step.calculate(board)
 
+    def _pose_time(self, seconds: float) -> None:
+        self.step.set_pose_time(seconds)
+        self.values.pose_spin.setValue(seconds)  # "Continue" uses it too
+
     # ------------------------------------------------------------------ the state
 
     def inputs(self, state: Mapping[str, Any]) -> BoardInputs:
@@ -762,6 +800,7 @@ class CalibrationStepPage(StepPage):
             loose=step.loose,
             phase=step.phase,
             can_continue=step.can_continue,
+            trigger=getattr(step.last, "trigger", TIME),
             waiting=step.last.text if getattr(step.last, "start", None) == "waiting" else "",
             focus="loose" if focus.loose else "busy" if focus.busy else "",
             optics_problem=self.values.optics_problem(),
@@ -796,6 +835,7 @@ class CalibrationStepPage(StepPage):
             else "End the step. The files of the pictures stay in the calibration folder."
         )
         self.end_button.setVisible(bool(view.end))
+        self.pose_row.show_time(step.pose_time)
         quiet = step.state == "idle" and i.phase in ("off", "done")
         self.focus_button.setVisible(quiet)
         taking = step.state == "arming" or i.phase in CYCLE | {"calculating"}
@@ -902,7 +942,7 @@ class CalibrationStepPage(StepPage):
     def _button_rows(self) -> list[Any]:
         rows = self.card.rows
         first = rows.indexOf(self.safety_label) + 1
-        return [rows.itemAt(first), rows.itemAt(first + 1)]
+        return [rows.itemAt(first + n) for n in range(3)]
 
     def _set_letters(self, smaller: int) -> None:
         """The letters of the card. Not ``font().bold()``: this is also true from a style sheet."""

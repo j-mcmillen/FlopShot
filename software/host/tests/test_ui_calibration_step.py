@@ -61,7 +61,10 @@ CAMERAS = {c: out.CameraStatus(1, c, True, "stream", "open") for c in "ab"}
 FOCUS_END = cmd.SetFocusStep(False)
 END = cmd.EndBoardCapture(False)
 TAKE = cmd.StartBoardCapture(
-    board=DEFAULT_BOARD, optics="provisional", optics_note="no IR filters, focus not locked"
+    board=DEFAULT_BOARD,
+    optics="provisional",
+    optics_note="no IR filters, focus not locked",
+    trigger="still",  # the default of the page (issue #665)
 )
 #: All that a click on a button that arms sends (issue #638).
 ARM = [cmd.UserActivity(), cmd.ArmAndStartBoardCapture(TAKE)]
