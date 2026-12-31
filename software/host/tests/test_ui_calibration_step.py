@@ -1291,16 +1291,22 @@ LONG_TEXTS = {
 }
 
 
+#: From here, the change of the heights gives the display another width during the calculation.
+MADE_SMALLER = ((1600, 900), (1366, 768))
+
+
 def assert_the_results_show_without_a_scroll(rig: UiRig) -> None:
     """In each phase with pictures, a person at the unit sees the result of each camera and what is
     missing: also after the window was made smaller, and with wide letters."""
     page = shown(rig)
     view = page.display
-    for sizes in (((1366, 768),), ((1920, 1080),), ((1920, 1080), (1366, 768))):
+    for sizes in (((1366, 768),), ((1920, 1080),), ((1920, 1080), (1366, 768)), MADE_SMALLER):
         for phase, text in LONG_TEXTS.items():
             for size in sizes:
                 rig.window.resize(*size)
                 process_events(6)
+                if size != sizes[0]:
+                    continue  # the user made the window smaller: no new event of the core
                 fields = {**LONG_POSE, "can_continue": phase == "paused"}
                 rig.emit(event(phase, text=text, **fields))
                 process_events(6)

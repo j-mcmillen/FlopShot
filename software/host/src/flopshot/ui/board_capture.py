@@ -79,6 +79,8 @@ PICTURE_MIN, PICTURE_LEAST = 90, 40
 #: The height of a picture of a camera, as a part of its width.
 PICTURE_SHAPE = 0.625
 PANEL_GAP = 12
+#: The most calculations of the heights one after the other.
+FIT_MAX = 5
 #: The core tells a pause with the reason why R is blocked. The user reads this page from the unit:
 #: the page has the button, and the light ended (Stop, the end of the arm time).
 LIGHT_GONE = re.compile(r"The camera calibration asked for the light.*?Then push Ready \(R\)\.")
@@ -246,6 +248,7 @@ class PoseDisplay(QWidget):
         self._end_ns: int | None = None
         self._event: Any = None
         self._room = 0  # the height that shows without a scroll, or 0: not known
+        self._fits = self._fit_again = False
         self._counts = False  # the phase has a count and a list "Still missing"
 
         def centred(name: str) -> QLabel:
@@ -328,8 +331,24 @@ class PoseDisplay(QWidget):
     def _fit(self) -> None:
         """The texts first, then the pictures: a person at the unit sees each result and the list
         "Still missing" without a scroll. Long texts, wide letters or a small window make the
-        pictures lower, then the list shorter."""
-        width = self.width()
+        pictures lower, then the list shorter.
+
+        A change here can give the display another width at once (``resizeEvent``). Then the
+        calculation goes again with that width after this one: an inner one loses its result."""
+        self._fit_again = True
+        if self._fits:
+            return
+        self._fits = True
+        try:
+            for _ in range(FIT_MAX):
+                if not self._fit_again:
+                    break
+                self._fit_again = False
+                self._fit_once(self.width())
+        finally:
+            self._fits = False
+
+    def _fit_once(self, width: int) -> None:
         height = PICTURE_MIN
         for details, lines in STEPS:
             self.details.setVisible(self._counts and details)
