@@ -345,8 +345,8 @@ def test_the_club_speed_gives_the_times() -> None:
     r = auto_shot()
     assert r["club_speed_mps"] == 12.7 and r["impact_pred_us"] == r["radar_us"] + IMPACT
     assert after_radar(r, "club_flash_us") == [IMPACT - 3500 * k for k in (4, 3, 2, 1)]
-    assert after_radar(r, "flash_us") == [IMPACT + 4400 * k for k in range(7)]
-    assert flash(r) == (7, 4400) and r["ball_start"] == "predicted"
+    assert after_radar(r, "flash_us") == [IMPACT + 3500 * k for k in range(8)]
+    assert flash(r) == (8, 3500) and r["ball_start"] == "predicted"
     assert (r["settings"]["flash_count"], r["settings"]["flash_period_us"]) == (8, 1750)
     parsed = parse_line(dumps_record(r))
     assert isinstance(parsed, Shot)
@@ -354,7 +354,7 @@ def test_the_club_speed_gives_the_times() -> None:
     lines = console.shot_lines("READY", 0, r)
     assert "Club speed (radar)   12.70 m/s" in lines
     assert any(line.startswith("Predicted impact") for line in lines)
-    assert any("period 4400 us, delay" in line for line in lines)
+    assert any("period 3500 us, delay" in line for line in lines)
     moved = shift_shot_record(copy.deepcopy(r), 5000)
     assert moved["impact_pred_us"] == r["impact_pred_us"] + 5000
 
@@ -363,9 +363,9 @@ def test_the_club_speed_gives_the_times() -> None:
     ("edge_us", "start", "first_us", "pattern", "club"),
     [
         (KNOWN - 1000, "mic", KNOWN - 1000, (8, 1750), 0),  # before the speed is known
-        (55_000, "mic", 55_000, (7, 4400), 3),
-        (IMPACT, "mic", IMPACT, (7, 4400), 4),
-        (IMPACT + 1, "predicted", IMPACT, (7, 4400), 4),
+        (55_000, "mic", 55_000, (8, 3500), 3),
+        (IMPACT, "mic", IMPACT, (8, 3500), 4),
+        (IMPACT + 1, "predicted", IMPACT, (8, 3500), 4),
     ],
 )
 def test_the_edge_has_priority(
@@ -388,7 +388,15 @@ def test_with_no_value_the_settings_give_the_times(mps: float | None) -> None:
 
 
 @pytest.mark.parametrize(
-    ("mps", "pattern", "club_us"), [(6.0, (8, 8500), 5000), (16.0, (8, 1750), 1750)]
+    ("mps", "pattern", "club_us"),
+    [  # 1.7 x the radar speed: 9.35, 10.2, 17, 24.99, 25.16, 27.2 m/s (issue #643)
+        (5.5, (7, 4400), 5000),
+        (6.0, (8, 3500), 3500),
+        (10.0, (8, 3500), 3500),
+        (14.7, (8, 3500), 3500),
+        (14.8, (8, 2000), 1750),
+        (16.0, (8, 2000), 1750),
+    ],
 )
 def test_the_rows_of_the_table(mps: float, pattern: tuple[int, int], club_us: int) -> None:
     r = auto_shot(mps=mps)
@@ -398,8 +406,9 @@ def test_the_rows_of_the_table(mps: float, pattern: tuple[int, int], club_us: in
 
 
 def test_flash_count_is_the_largest_number_of_ball_flashes() -> None:
-    assert flash(auto_shot("flash_count 3")) == (3, 4400)
-    assert flash(auto_shot("flash_count 16")) == (7, 4400)
+    assert flash(auto_shot("flash_count 3")) == (3, 3500)
+    assert flash(auto_shot("flash_count 16")) == (8, 3500)
+    assert flash(auto_shot("flash_count 8", mps=5.5)) == (7, 4400)
 
 
 def test_no_club_flashes_with_club_auto() -> None:
@@ -412,7 +421,7 @@ def test_ball_predict_us_0_gives_no_predicted_start() -> None:
     assert r["flash_us"] == [] and r["flash_error"] == records.CLUB_NO_EDGE
     assert r["impact_pred_us"] == r["radar_us"] + IMPACT
     r = auto_shot("ball_predict_us 0", edge_us=90_000)
-    assert after_radar(r, "flash_us")[0] == 90_000 and flash(r) == (7, 4400)
+    assert after_radar(r, "flash_us")[0] == 90_000 and flash(r) == (8, 3500)
 
 
 @pytest.mark.parametrize("wait_ms", [20, 60])
@@ -427,7 +436,7 @@ def test_the_margin_moves_only_the_predicted_start() -> None:
     assert r["impact_pred_us"] == r["radar_us"] + IMPACT  # without the margin
     assert after_radar(r, "club_flash_us") == after_radar(base, "club_flash_us")
     assert after_radar(r, "flash_us") == [t + 11_000 for t in after_radar(base, "flash_us")]
-    assert r["ball_start"] == "predicted" and flash(r) == (7, 4400)
+    assert r["ball_start"] == "predicted" and flash(r) == (8, 3500)
     # 16 club flashes start late: no club flash comes in the margin.
     r = auto_shot("impact_margin_us 11000", "club_flash_count 16")
     assert after_radar(r, "club_flash_us") == [KNOWN + 3500 * k for k in range(9)]
@@ -446,7 +455,7 @@ def test_the_margin_moves_only_the_predicted_start() -> None:
 def test_an_edge_in_the_margin(edge_us: int, start: str, first_us: int) -> None:
     r = auto_shot("impact_margin_us 11000", edge_us=edge_us)
     assert (r["ball_start"], after_radar(r, "flash_us")[0]) == (start, first_us)
-    assert flash(r) == (7, 4400) and len(r["club_flash_us"]) == 4
+    assert flash(r) == (8, 3500) and len(r["club_flash_us"]) == 4
 
 
 def test_a_start_with_the_margin_after_mic_wait_ms() -> None:
@@ -492,13 +501,13 @@ def test_detector_v0_gives_the_shot_of_club_auto_0() -> None:
 
 
 @pytest.mark.parametrize(
-    ("at_ms", "known", "club", "ball"), [(20, False, 0, 0), (50, True, 2, 0), (70, True, 4, 7)]
+    ("at_ms", "known", "club", "ball"), [(20, False, 0, 0), (50, True, 2, 0), (70, True, 4, 8)]
 )
 def test_a_stop_with_club_auto(at_ms: int, known: bool, club: int, ball: int) -> None:
     r = auto_shot(halt=(at_ms * 1000, "stop"))
     assert (len(r["club_flash_us"]), len(r["flash_us"])) == (club, ball)
     assert (r["club_speed_mps"] is not None) is known
-    assert flash(r) == ((7, 4400) if known else (8, 1750))
+    assert flash(r) == ((8, 3500) if known else (8, 1750))
     assert r["flash_error"] is None
 
 
@@ -559,13 +568,25 @@ def test_the_curve_gives_the_times() -> None:
     assert (r["club_speed_mps"], r["club_pass_us"] - at) == (12.7, PASS)
     assert r["impact_pred_us"] - at == CURVE_IMPACT and r["mic_early_ignored"] == 0
     assert after_radar(r, "club_flash_us") == [CURVE_IMPACT - 3500 * k for k in (4, 3, 2, 1)]
-    assert after_radar(r, "flash_us")[0] == CURVE_IMPACT and flash(r) == (7, 4400)
+    assert after_radar(r, "flash_us")[0] == CURVE_IMPACT and flash(r) == (8, 3500)
     parsed = parse_line(dumps_record(r))
     assert isinstance(parsed, Shot)
     assert (parsed.club_pass_us, parsed.mic_early_ignored) == (r["club_pass_us"], 0)
     moved = shift_shot_record(copy.deepcopy(r), 5000)
     assert moved["club_pass_us"] == r["club_pass_us"] + 5000
     assert any(line.startswith("Club pass at radar") for line in console.shot_lines("READY", 0, r))
+
+
+@pytest.mark.parametrize(
+    ("mps", "pattern"), [(3.7, (8, 8500)), (4.7, (8, 8500)), (4.8, (7, 4400)), (5.5, (7, 4400))]
+)
+def test_a_slow_shot_gets_the_first_row(mps: float, pattern: tuple[int, int]) -> None:
+    """The first row (issue #643): only ``club_auto`` 2 gives a speed below 5.24 m/s. The limit
+    of 8 m/s at the impact is 4.71 m/s on the radar."""
+    r = curve_shot(mps=mps)
+    assert flash(r) == pattern and r["impact_pred_us"] is not None
+    club = r["club_flash_us"]
+    assert club[-1] - club[-2] == r["impact_pred_us"] - club[-1] == 5000
 
 
 def test_the_offset_distance_changes_between_two_shots_of_an_arm() -> None:

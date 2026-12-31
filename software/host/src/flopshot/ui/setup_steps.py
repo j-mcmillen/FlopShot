@@ -415,7 +415,7 @@ def _camera_calibration(i: SetupInputs) -> Step:
             text,
             CALIBRATE_AGAIN if state is StepState.DONE else CALIBRATE,
             "camera_calibration",
-            "Open the calibration window at the tab Camera calibration",
+            "Show the page Camera calibration",
         )
 
     if text := _no_session(i):
@@ -562,7 +562,7 @@ def _session_calibration(i: SetupInputs) -> Step:
             text,
             CALIBRATE_AGAIN if state is StepState.DONE else CALIBRATE,
             "session_calibration",
-            "Open the calibration window at the tab Session calibration",
+            "Open the calibration window for the session calibration",
         )
 
     if text := _no_session(i):

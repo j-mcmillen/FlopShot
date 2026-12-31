@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import Future
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,8 @@ from flopshot.core.app import CameraSetup, CaptureApp, SessionParams
 from flopshot.core.config import CoreConfig
 from flopshot.link.transport import TcpTransport
 from flopshot.runner.simulate import SimSetup
+from flopshot.storage.model import SessionInfo
+from flopshot.storage.reader import read_session_info
 
 HOST_DIR = Path(__file__).resolve().parents[1]
 
@@ -96,6 +99,25 @@ def start_app(
 def session_folder(tmp_path: Path) -> Path:
     (folder,) = [p for p in tmp_path.iterdir() if p.is_dir()]
     return folder
+
+
+def running_session_info(app: CaptureApp) -> SessionInfo:
+    """``session.json`` of a session that runs. The read is a task of the storage writer: this
+    thread replaces the file, thus no write is in progress, and the writes that waited are done.
+    A read in the thread of the test can come during a write (issue #629): Windows then refuses
+    the read, or the ``os.replace`` of the writer."""
+    assert app.writer is not None and app.session is not None
+    folder = app.session.folder
+    result: Future[SessionInfo] = Future()
+
+    def read() -> None:
+        try:
+            result.set_result(read_session_info(folder))
+        except Exception as exc:
+            result.set_exception(exc)
+
+    app.writer.submit_task(read, name="session.json read by the test")
+    return result.result(timeout=10.0)
 
 
 def crash(app: CaptureApp) -> None:

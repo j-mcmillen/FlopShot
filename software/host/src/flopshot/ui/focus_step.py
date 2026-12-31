@@ -1,6 +1,6 @@
 """The step "Focus of the lenses" as a page (design 10.1, issue #630; docs/safety.md, section 2.3).
 
-It replaced the focus step of the calibration window. At the left: what is necessary, the state of
+At the left: what is necessary, the state of
 the light, the warnings and the buttons. At the right, for each camera: the focus value as the
 largest element, its mark against the best value, and the picture with the found board. The user
 stands at the lens, 1 m to 2 m from the screen.
@@ -36,7 +36,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -98,6 +98,7 @@ ON_TEXT = (
     "in front of the unit. Turn the lens until the value is at its best, then lock the lens."
 )
 ENDED_TEXT = "The focus step ended."
+LEFT_TEXT = "The focus step ended: its page does not show any more."
 DONE_TEXT = "The focus is set. The step ended."
 R_TEXT = "R now arms for a shot."
 NO_R_TEXT = "R does not arm now."  # then the reason of the core
@@ -120,11 +121,11 @@ LOST_TEXT = (
     "flashes until the link is back or the arm time ends. Keep away from the emitters."
 )
 FIRMWARE_TEXT = "A firmware update uses the controller. Wait until it is complete."
-BOARD_BUSY_TEXT = "The pictures of the board are in work. End them in the calibration window first."
+BOARD_BUSY_TEXT = "The pictures of the board are in work. End them on the page Camera calibration."
 BOARD_ARMED_TEXT = "The pictures of the board are in work and use the strobe. It is armed."
 GATE_CLOSED_TEXT = "The ball gate is closed: no shot."
-BOARD_END_TEXT = "End the pictures in the calibration window."
-BOARD_REASON = "The pictures of the board are in work. See the calibration window."
+BOARD_END_TEXT = "End the pictures on the page Camera calibration."
+BOARD_REASON = "The pictures of the board are in work. See the page Camera calibration."
 #: The core tells to end "the focus step and the pictures": this page did it.
 CORE_NO_WAY = "To go on without it, end the focus step and the pictures of the board."
 NO_WAY_TEXT = (
@@ -219,13 +220,15 @@ class FocusView:
     lit: bool = False
 
 
-def _conditions(i: FocusInputs) -> tuple[tuple[bool, str], ...]:
+def base_conditions(i: FocusInputs, where: str = WHERE_TEXT) -> tuple[tuple[bool, str], ...]:
+    """What the two pages that arm need (also ``ui/calibration_step.py``). ``where``: where the
+    user gives the board."""
     running = i.session == "running"
     link = running and i.connected and not i.firmware_busy
     link_text = FIRMWARE_TEXT if i.firmware_busy else NO_LINK_TEXT
     cameras = running and not i.camera_problem
     board = i.board_ok and not i.board_busy
-    board_text = f"Board {i.board_text}" if i.board_ok else f"{i.board_text} {WHERE_TEXT}"
+    board_text = f"Board {i.board_text}" if i.board_ok else f"{i.board_text} {where}"
     return (
         (running, "The session is on." if running else NO_SESSION_TEXT),
         (link, "The controller is connected." if link else link_text),
@@ -234,9 +237,8 @@ def _conditions(i: FocusInputs) -> tuple[tuple[bool, str], ...]:
     )
 
 
-def _possibly_on(i: FocusInputs) -> bool:
-    """The strobe possibly flashes, and the app cannot tell."""
-    held = i.state in ("starting", "active")
+def possibly_on(i: FocusInputs, held: bool) -> bool:
+    """The strobe possibly flashes, and the app cannot tell. ``held``: the step has the strobe."""
     if i.connected and i.armed and not i.unconfirmed and not held:
         return False  # another arm is known to be on, for example of the tee watcher
     # With "on", the light is confirmed. The flag then only tells that an arm of before goes on.
@@ -245,7 +247,11 @@ def _possibly_on(i: FocusInputs) -> bool:
     return i.session == "running" and not i.connected and i.armed
 
 
-def _r_text(i: FocusInputs) -> str:
+def _possibly_on(i: FocusInputs) -> bool:
+    return possibly_on(i, i.state in ("starting", "active"))
+
+
+def r_text(i: FocusInputs) -> str:
     """What R does after the end of the step. Nothing while the link is lost."""
     if not i.connected:
         return ""
@@ -256,7 +262,7 @@ def _r_text(i: FocusInputs) -> str:
 
 
 def focus_view(i: FocusInputs) -> FocusView:
-    conditions = _conditions(i)
+    conditions = base_conditions(i)
     ready = all(ok for ok, _ in conditions)
     light = getattr(i.light, "state", "off")
     held = i.state in ("starting", "active")
@@ -300,7 +306,7 @@ def focus_view(i: FocusInputs) -> FocusView:
         # The doubt of the event is over here: else the word above is "possibly on".
         text = page_names(i.ended.replace(STOP_DOUBT, "").strip())
         word = "armed" if i.armed else "off"
-        text = f"{text} {_r_text(i)}".strip()
+        text = f"{text} {r_text(i)}".strip()
         return FocusView(word, GREY, text, conditions, AGAIN_BUTTON, ready)
     now = "The strobe is armed now. " if i.armed else ""
     text = (
@@ -387,6 +393,9 @@ class FocusStep(QObject):
         #: The user told in this session that the focus is set.
         self.done = False
         self.phase = "off"  # of the pictures of the board
+        #: The page "Camera calibration" has the focus step of the core, for its light. The main
+        #: window sets it.
+        self.taken: Callable[[], bool] = lambda: False
         self.best: dict[tuple[str, str], float] = {}
         self.run = _Run()
         self.core_active = False  # the last ``FocusEvent``
@@ -415,8 +424,15 @@ class FocusStep(QObject):
         send its end."""
         if self.state != "idle":
             return self.state == "late"
+        if self.taken():
+            return False
         # The pictures of the board use the same arm (``ArmState.step``).
         return self.core_active or (self._arm_step and self.phase not in BUSY_PHASES)
+
+    @property
+    def busy(self) -> bool:
+        """The core has a focus step of this page, or possibly has one."""
+        return self.state != "idle" or self.loose
 
     @property
     def can_be_set(self) -> bool:
@@ -428,7 +444,7 @@ class FocusStep(QObject):
 
     def start(self, board: Any) -> None:
         """SAFETY: the click on the button that arms, and nothing else, calls this."""
-        if self.state != "idle" or self.loose or self.phase in BUSY_PHASES:
+        if self.busy or self.taken() or self.phase in BUSY_PHASES:
             return
         self.refused = self.ended = ""
         self.light, self.run = None, _Run()
@@ -682,6 +698,8 @@ class FocusPanel(QWidget):
 class FocusStepPage(StepPage):
     """The page (module text)."""
 
+    reported = Signal(str)  # a text for the messages of the window
+
     def __init__(
         self, proxy: Any, step: FocusStep, store: Any, parent: QWidget | None = None
     ) -> None:
@@ -702,7 +720,9 @@ class FocusStepPage(StepPage):
         self.done_button.clicked.connect(step.set_done)
         self.end_button = push_button(END_BUTTON, "The app ends the step without a mark")
         self.end_button.clicked.connect(lambda: step.end())
-        self.board_button = push_button(BOARD_BUTTON, "Open the calibration window: field Board")
+        self.board_button = push_button(
+            BOARD_BUTTON, "Show the page Camera calibration: field Board"
+        )
         self.board_button.clicked.connect(lambda: self.ask_main_window("camera_calibration"))
         for widget in (
             self.state_label,
@@ -750,7 +770,7 @@ class FocusStepPage(StepPage):
         return FocusInputs(
             board_ok=self.kept.board is not None,
             board_text=self.kept.text,
-            board_busy=step.phase in BUSY_PHASES,
+            board_busy=step.phase in BUSY_PHASES or step.taken(),
             state=step.state,
             light=step.light,
             refused=step.refused,
@@ -798,8 +818,11 @@ class FocusStepPage(StepPage):
         """Each way that hides the page ends the step: another page, the list, a minimised window,
         the end of the app."""
         super().hideEvent(event)
+        held = self.step.held
         self.step.release()
         if not event.spontaneous():  # else the user made the window small: the page comes back
+            if held:
+                self.reported.emit(LEFT_TEXT)
             self.step.forget_end()
 
     def set_window_width(self, width: int) -> None:
