@@ -1,7 +1,8 @@
 """The camera calibration with the flashes (issue #528), as a script or the window drives it: the
 real core with its threads, the simulated controller and the test cameras in stream mode. Each
 pose is a synthetic picture of the board. The time for each pose is shorter than for a person; the
-limit of the simulated firmware (16 flash sequences in 60 s) is higher for the same reason."""
+limit of the simulated firmware (16 flash sequences in 60 s) is higher for the same reason, and that
+of the core too."""
 
 from __future__ import annotations
 
@@ -19,7 +20,7 @@ from test_tee_integration import _sent, _wait
 
 from flopshot.calibration.store import get_active_calibration_result
 from flopshot.cameras.test_layer import ReaderFrames
-from flopshot.core import board_capture
+from flopshot.core import board_capture, flash_limit
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.runner.simulate import SimSetup, make_sim_setup
@@ -47,6 +48,7 @@ def setup(
 ) -> Iterator[SimSetup]:
     """The usual frames, and those of the camera reader with a turn (issue #603)."""
     monkeypatch.setattr(calframes, "CAL_WINDOW_MAX", 2 * TRIES * POSES)
+    monkeypatch.setattr(flash_limit, "FLASH_MAX", 2 * TRIES * POSES)
     reader = None if request.param is None else ReaderFrames()
     s = make_sim_setup(
         seed=13, stream=SHUTTERS, calibration_images=pictures[0], proto=9, reader=reader

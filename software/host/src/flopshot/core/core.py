@@ -2397,6 +2397,8 @@ class Core:
             self.board.start(c)
         elif isinstance(c, cmd.ArmAndStartBoardCapture):
             self.board.arm_and_start(c.start)
+        elif isinstance(c, cmd.SetBoardPoseTime):
+            self.board.set_pose_time(c)
         elif isinstance(c, cmd.EndBoardCapture):
             self.board.end(c)
         elif isinstance(c, cmd.SetFocusStep):

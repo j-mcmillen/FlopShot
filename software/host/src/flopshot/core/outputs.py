@@ -777,6 +777,20 @@ class BoardCaptureEvent:
     #: of the image, the tilts and the distances that are done (issue #558). Empty without a
     #: capture.
     coverage: Mapping[str, Any] = field(default_factory=dict)
+    #: ``StartBoardCapture.trigger`` of these pictures, and the time of a pose (s).
+    trigger: Literal["time", "still"] = "time"
+    pose_s: float | None = None
+    #: Where the board must be for the next picture, a ``BoardTarget``
+    #: (calibration/board_target.py). None in the mode "time", when the cycle does not run, while
+    #: the app takes or examines a pose, and when nothing is missing.
+    target: Any = None
+    #: What started the last pose: "clock", "target" (the board was in the target and still), or
+    #: "still" (it was still for a longer time at another place that helps). None before it.
+    pose_by: Literal["clock", "target", "still"] | None = None
+
+
+#: ``BoardLiveEvent.waits``.
+BoardWaits = Literal["board", "target", "still", "same", "time", "limit", "now"]
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -792,6 +806,15 @@ class BoardLiveEvent:
 
     t_ns: int
     cameras: Mapping[str, Any] = field(default_factory=dict)
+    #: The mode "still" (issue #558), else None and empty. ``target``: the number of the
+    #: ``BoardTarget`` that ``in_target`` and ``change`` of the cameras are for. ``waits``: the
+    #: first thing that the automatic picture waits for: "board" (a camera does not see it, or it is
+    #: too bright), "target", "still", "same" (the board is where an earlier picture was), "time"
+    #: (too soon after the last pose), "limit" (of the flash sequences), or "now": it comes now.
+    #: ``text``: the same as one instruction for the user.
+    target: int | None = None
+    waits: BoardWaits | None = None
+    text: str = ""
 
 
 @dataclass(frozen=True, slots=True, eq=False)
