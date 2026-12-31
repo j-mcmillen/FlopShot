@@ -18,7 +18,7 @@ from PySide6.QtTest import QTest
 from test_ui_end_to_end import EndToEnd
 
 from flopshot.core import commands as cmd
-from flopshot.runner.simulate import SimSetup
+from flopshot.runner.simulate import SimSetup, make_sim_setup
 from flopshot.sim.settings import SPEC_BY_NAME, ranges
 from flopshot.teewatch.types import TeeWatchConfig, TeeZone
 from flopshot.ui import settings_catalog as cat
@@ -148,6 +148,33 @@ def test_each_setting_tells_what_the_controller_answers_and_while_armed_too(
             set_and_wait(e2e, page, name, before[name])
         assert e2e.ctl.armed, name
     assert wrong == [] and "stop" not in e2e.after("ready 300")
+
+
+def test_firmware_0_14_0_takes_the_distance_only_while_the_strobe_is_not_armed(
+    tmp_path: Path,
+) -> None:
+    """Protocol 10: the page tells the next arm and blocks the change while armed (issue #625)."""
+    sim = make_sim_setup(seed=13, proto=10)
+    rig = EndToEnd(tmp_path, sim)
+    name = "impact_offset_mm"
+    try:
+        page = opened(rig, SectionKey.FLASHES)
+        assert page.state.proto == 10
+        edit(page, name, 60)
+        note = page.controller.rows[name].note_label
+        assert cat.APPLIES_TEXTS[Applies.NEXT_ARM] in note.text()
+        page.discard()
+        rig.arm_with_r()
+        edit(page, name, 60)
+        assert page.controller.when(name).blocked and cat.ARMED_TEXT in note.text()
+        assert not page.bar.apply_button.isEnabled()
+        rig.proxy.command(cmd.ChangeSetting(name, 60))
+        rig.wait(lambda: _answered(page, name, 60, rig), what="the refusal")
+        assert rig.ctl.settings[name] == 50 and rig.ctl.armed
+    finally:
+        rig.window.settings_page.discard()
+        rig.close()
+        sim.close()
 
 
 def _answered(page: SettingsPage, name: str, value: object, e2e: EndToEnd) -> bool:

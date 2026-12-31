@@ -30,7 +30,7 @@ Rules:
 - The app accepts protocol version 9 (firmware 0.13.0). The settings window and the unit profiles have the settings `club_auto` (the club speed gives the times of the flashes) and `impact_margin_us` (the time from the predicted impact to the predicted ball flashes). The owner recorded the first real chip shots with it on 29 December 2026 (#286).
 - The triage report tells "not known" for the exposure when the controller did not know the exposures (#504).
 - The check `flashes_in_exposure` does not fail when the controller does not know the exposures (`camera_sync delay`, firmware 0.12.0) (#504).
-- In stream mode, a shot record has all the frames of each camera from 50 ms before the radar detection to 150 ms after it, with the shutter time and the flashes of each frame. Before, it had one frame, which could be dark. Such a `shot.json` has format version 2; an older app cannot read it (#512).
+- In stream mode, a shot record has all the frames of each camera from 50 ms before the radar detection to 220 ms after it, with the shutter time and the flashes of each frame. Before, it had one frame, which could be dark. Such a `shot.json` has format version 2; an older app cannot read it (#512, #625).
 
 - The calibration window takes the pictures for the camera calibration with the flashes of the strobe, and calculates. A large display tells when to hold the board still and when to move it. A continuous infrared lamp is not necessary. An optional step before it helps to set the focus of the lenses. This needs firmware 0.8.0 and the stream mode (#528).
 - `events.jsonl` has a line `trigger_blocked` when the controller blocked a trigger because the ball gate was closed, with the reason (for example no ball on the tee) (#559).
@@ -45,12 +45,15 @@ Rules:
 - New option `--camera-backend auto`, `mf` or `dshow` for `flopshot` and `flopshot-record`: the reader of the cameras in stream mode (#603).
 - The app counts the camera frames that are lost and tells them. If Windows gives wrong times for the frames of a camera, the app uses the times of arrival and tells it (#603).
 - The app accepts protocol version 10 (firmware 0.14.0). The page Settings and the unit profiles have the radar curve (`club_auto` 2: the controller follows the club on the radar and predicts the impact), the distance from the radar to the impact (`impact_offset_mm`) and the time before the impact in which a sound does not count (`mic_early_us`). The app learns the distance from the shots. The page Settings shows the learned distance and the number of the shots, and has a switch for it. It also tells when the sound is far from the prediction in 5 shots one after the other: set the distance by hand then. `flopshot-record` does not learn the distance. With older firmware, the page tells that the function is not available (#546).
+- The app accepts protocol version 11 (firmware 0.15.0). With this firmware, a new learned distance from the radar to the impact goes to the controller between two shots, and the next shot uses it. Before, it waited for the end of the arm. An app without this change refuses firmware 0.15.0: update the two together (#625).
+- Firmware 0.15.0 has four new defaults (`club_auto` 2, `impact_margin_us` 5000, `radar_min_hz` 1050, `mic_wait_ms` 200), and "Compare with the firmware defaults" knows them. A unit profile with the old values shows differences at the session start: save the present values in the profile to use the new ones (#625).
 
 ### Changed
 
 - While the state "session calibration" is active, the strobe does not arm without the ball gate: R is refused with the reason, and such an arm that is on gets a stop. Set a tee zone and switch the tee watcher on, or leave the state (#614).
 - The focus step has a page in the page Setup ("Focus of the lenses") in place of the check box "Set the focus of the lenses first" of the calibration window. One button starts the step and arms the strobe: you do not push R, and a tee zone is not necessary. The page shows the focus value in large letters, with a bar to the best value, and the reason when a picture is dark. When you leave the page, the strobe stops. The app keeps the board and its measured sizes, also for the calibration window (#630).
 - The tee zones have a page in the page Setup in place of the window "Setup preview". To show the page does not stop the strobe: only its buttons do, and they tell it before the click. The page can get light from the watch flashes, tells what "Save tee zones" does to the strobe, shows when the zones are saved, and has the button "The zones are correct" for the zones of the last session. When you leave with zones that are not saved, it asks "Save", "Discard" or "Stay". A Save without a ball on the tee keeps the ball size of each camera whose zone did not change. The menu entry is "Tee zones..." (#623).
+- With firmware 0.15.0, a shot that the radar starts has 4 club flashes by default (`club_flash_count` 4, before: 0). A unit profile with the value 0 keeps 0 after "Apply the differences..." (#625).
 - The strobe does not arm without the ball gate during the camera calibration (the focus step, the pictures of the board and their result). Before, R armed without a tee zone, and a trigger could start a shot while you were at the unit. Now the app refuses R and tells the reason, and it stops such an arm when the calibration starts. Set a tee zone and switch the tee watcher on, or end the calibration, then push R (#605).
 - While a control of the page Settings has the focus (also a choice or a check box), only Esc operates: R does not arm (#599).
 - In the confirmation of the bench arm, no key gives "Yes", also not Tab and then Space or Enter: only a click with the mouse arms the strobe (#599).
@@ -94,6 +97,8 @@ Rules:
 
 ### Fixed
 
+- After "Apply the differences..." and after a learned distance, the app shows the warning of the controller that `mic_wait_ms` is too short: a shot from the radar then possibly has no ball flash. Before, the app did not show it (#625).
+- The app learns the distance from the radar to the impact also from the slowest swings that the controller can measure (3.68 m/s to 4 m/s) (#625).
 - An old settings job of the app can no longer switch the ball gate off directly before the arm command. Before, with a tee zone or with the light for the setup, a trigger could then start a shot in such an arm (#614).
 - If the controller tells that an arm for the light of the setup has no closed ball gate, the app stops the strobe at once (#614).
 - The state of the tee watcher does not change to "stale" ("Camera A did not see the last watch flashes") when the last watch frames come after the ball gate opened (#567).

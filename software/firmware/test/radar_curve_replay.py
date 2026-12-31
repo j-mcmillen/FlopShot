@@ -1,20 +1,25 @@
 """Runs the C code of the curve fit (main/radar_curve.c) on session records (issue #546).
 
     python radar_curve_replay.py --test <session> [...] [--train <session> [...]] [--each] [--shift N]
+                                 [--min-hz 1050] [--offset-mm 50 [...]] [--margin-us 5000]
 
 Without --train: the table of the repository. With --train: a table of these sessions; a session
 that is also under test is not in its own table. Do not compare results on a session that is in
 the table: they are too good. --each: also a line for each shot.
 
 The computer needs numpy and a C compiler (CC, or gcc). The records are only read. The detection is
-that of the record: the blocks have the same phase as on the controller.
+that of the record: the blocks have the same phase as on the controller. --min-hz: the detection with
+another radar_min_hz, also for the shots that the microphone started (radar_curve_table.py).
 
 The columns (ms after the detection): zero: the reference of the pass (radar_curve_table.py); mic:
 the microphone edge; first: the time of the first estimate; ok: the time of the first estimate
 from which all estimates up to the pass are 5 ms or less from the zero; at L: the first estimate
 that gives the pass L ms or less after the end of the block, and the time that is then left up to
-the zero; impact: the pass plus the learned offset distance (impact_error()); fw: the
-prediction of the impact in the record (club_auto 1).
+the zero; impact: the pass plus the learned offset distance (impact_error()); use: the
+error of the predicted impact against the microphone edge, for the estimate in use when the ball
+flashes start (in_use()); none: the start of the ball flashes minus --margin-us minus the edge, if the
+microphone gives no edge (no_edge()); --offset-mm: one distance, or one for each session under test; fw: the prediction of the
+impact in the record.
 """
 
 # ruff: noqa: E501 (long lines of text in the output)
@@ -36,6 +41,7 @@ HERE = Path(__file__).resolve().parent
 MAIN = HERE.parent / "main"
 NOTICE = (16, 8)
 OK_MS = 5.0
+EARLY_MS = 7.0  # mic_early_us
 NONE = float("nan")
 
 
@@ -87,7 +93,7 @@ def result(rows, shot):
         "zero": zero,
         "mic": mic,
         "launch": shot["launch"] or NONE,
-        "fw": shot["fw"],
+        "fw": NONE if shot["fw"] is None else shot["fw"],
         "fw_mps": shot["fw_mps"] or NONE,
         "first": valid[0, 0] if len(valid) else NONE,
         "ok": NONE,
@@ -102,6 +108,44 @@ def result(rows, shot):
         r[f"t{n}"], r[f"p{n}"], r[f"v{n}"] = hit[0, [0, 2, 3]] if len(hit) else (NONE,) * 3
     r["last"] = valid[-1, 2] if len(valid) else NONE
     return r
+
+
+def ball_start(rows, mic, offset_mm, margin_ms):
+    """The start of the ball flashes as the shot plan of the firmware gives it (club_logic.c, club_auto 2):
+    the predicted impact of the estimate in use at the start, and the time of the start. mic: the
+    microphone edge, or nan. The rules:
+
+    - An estimate is known 1 ms after the end of its block, and replaces the one before it until the start.
+    - An edge that is EARLY_MS (mic_early_us) or less before the predicted impact in use at that time
+      starts the flashes. An earlier one starts nothing, also if a later estimate moves the impact.
+    - With no edge, the start is the predicted impact plus margin_ms (impact_margin_us). An estimate that
+      moves it into the past starts the flashes at once.
+
+    An edge before the first estimate starts the flashes with no prediction: the impact is then nan.
+    mic_wait_ms, the wait for the first estimate and the club flashes are not in this calculation."""
+    impact, start = NONE, float("inf")
+    for t, valid, passed, mps, _ in [*rows, (float("inf"), 0, 0, 0, 0)]:
+        t += 1.0
+        if mic <= min(t, start):  # false for nan
+            if not mic < impact - EARLY_MS:
+                return impact, mic
+            mic = NONE
+        if start <= t:
+            break
+        if valid:
+            impact = passed + offset_mm / mps
+            start = max(impact + margin_ms, t)
+    return impact, start if impact == impact else NONE
+
+
+def in_use(rows, mic, offset_mm, margin_ms):
+    """The predicted impact minus the edge, for the estimate in use at the start of the ball flashes."""
+    return ball_start(rows, mic, offset_mm, margin_ms)[0] - mic
+
+
+def no_edge(rows, mic, offset_mm, margin_ms):
+    """The start of the ball flashes minus margin_ms minus the edge, if the microphone gives no edge."""
+    return ball_start(rows, NONE, offset_mm, margin_ms)[1] - margin_ms - mic
 
 
 def line(name, e):
@@ -143,6 +187,8 @@ def report(name, res):
                 f"error against speed: {np.polyfit(a['fw_mps'][m], e[m], 1)[0]:+.2f} ms for each m/s"
             )
         print(line(f"impact at {n:2d} ms of notice of the pass - microphone", impact_error(res, n)))
+    print(line("impact in use at the start of the ball flashes - microphone", a["use"]))
+    print(line("no edge: start of the ball flashes - margin - microphone", a["none"]))
     print(line("last estimate - zero", a["last"] - a["zero"]))
     print(line("firmware 0.13.0 - zero", a["fw"] - a["zero"]))
     print(line("firmware 0.13.0 - microphone", a["fw"] - a["mic"]))
@@ -167,8 +213,15 @@ def main():
         default=0,
         help="the blocks and the detection later by N samples of 48 kHz",
     )
+    ap.add_argument("--min-hz", type=float, help="radar_min_hz (radar_curve_table.py)")
+    ap.add_argument("--offset-mm", type=float, nargs="+", default=[50.0], help="impact_offset_mm")
+    ap.add_argument("--margin-us", type=float, default=5000.0, help="impact_margin_us")
     args = ap.parse_args()
-    data = {p.resolve(): table.load_session(p) for p in [*args.test, *(args.train or [])]}
+    if len(args.offset_mm) not in (1, len(args.test)):
+        ap.error("--offset-mm: one value, or one for each session under test")
+    offsets = args.offset_mm * (len(args.test) if len(args.offset_mm) == 1 else 1)
+    folders = {p.resolve() for p in [*args.test, *(args.train or [])]}
+    data = {p: table.load_session(p, args.min_hz) for p in sorted(folders)}
     everything = []
     with tempfile.TemporaryDirectory() as tmp:
         for n, folder in enumerate(args.test):
@@ -183,7 +236,10 @@ def main():
             res = []
             for shot in data[folder.resolve()]:
                 shot["zero"] = table.find_zero(shot)
-                r = result(replay(program, shot, args.shift), shot) | {"session": n}
+                rows = replay(program, shot, args.shift)
+                r = result(rows, shot) | {"session": n}
+                plan = (rows, r["mic"], offsets[n], args.margin_us / 1000)
+                r["use"], r["none"] = in_use(*plan), no_edge(*plan)
                 res.append(r)
                 if args.each:
                     print(
@@ -204,6 +260,8 @@ def main():
                                 "p8",
                                 "v8",
                                 "last",
+                                "use",
+                                "none",
                             )
                         ),
                     )

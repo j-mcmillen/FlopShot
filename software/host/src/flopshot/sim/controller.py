@@ -1,4 +1,5 @@
-"""The simulated controller: a model of firmware 0.14.0 (protocol version 10), of firmware 0.13.0
+"""The simulated controller: a model of firmware 0.15.0 (protocol version 11), of firmware 0.14.0
+(protocol version 10) with ``proto=10``, of firmware 0.13.0
 (protocol version 9) with ``proto=9``, of firmware 0.12.0
 (protocol version 8) with ``proto=8``, of firmware 0.11.0 (protocol version 7) with ``proto=7``,
 of firmware 0.8.0 (protocol version 6) with
@@ -61,12 +62,13 @@ that the radar started: four settings (only in IDLE), and the fields ``club_flas
 ``club_flash_error`` and ``ball_start`` of the ``shot`` record (``flopshot.sim.records``). The
 default is off.
 With club flashes, the simulated microphone edge comes ``CLUB_MIC_DELAY_US`` after the radar
-detection, as on the bench: with the default ``mic_wait_ms`` (50) it comes too late. The attribute
+detection, as on the bench: with the ``mic_wait_ms`` of 50 (the
+default until protocol 10) it comes too late. The attribute
 ``club_mic_delay_us`` changes this time; None: a shot with no microphone edge. The flag
 ``flashes_in_exposure`` is ``null`` with ``camera_sync`` ``delay``.
 
 Protocol 9 (firmware 0.13.0, issue #286, controller link section 14) adds ``club_auto`` and
-``impact_margin_us`` (default 0) and the fields ``club_speed_mps`` and ``impact_pred_us`` of the
+``impact_margin_us`` and the fields ``club_speed_mps`` and ``impact_pred_us`` of the
 ``shot`` record. The simulator does not measure a speed: the attribute ``club_speed_mps`` gives it
 (None: no value), and it is known ``records.SPEED_KNOWN_US`` after the detection.
 
@@ -77,6 +79,9 @@ curve: the attribute ``club_pass_after_us`` gives the pass time (None: no estima
 ``club_early_edges_us`` gives more microphone edges before the impact sound. ``club_estimates``
 gives more than one estimate for each shot: the plan follows them until the ball flashes start, and
 the record has the estimate that the ball flashes used.
+
+Protocol 11 (firmware 0.15.0, issue #625): ``set impact_offset_mm`` is also permitted while the
+strobe is armed, but not during a shot. A shot uses the settings that it copied at its start.
 
 The test methods (``inject_shot``, ``inject_swing``, ``inject_fault``, ``restart``,
 ``test_ready``), the hooks ``on_camera_trigger``, ``on_watch_frame``, ``on_cal_frame``,
@@ -157,8 +162,10 @@ from flopshot.sim.stream import StreamShutters
 if TYPE_CHECKING:
     from flopshot.sim.play import SessionPlayer
 
-FW_VERSION = "0.14.0-sim"
-PROTO = 10
+FW_VERSION = "0.15.0-sim"
+PROTO = 11
+#: The firmware version of the protocol 10 simulator (``proto=10``: firmware 0.14.0).
+FW_VERSION_10 = "0.14.0-sim"
 #: The firmware version of the protocol 9 simulator (``proto=9``: firmware 0.13.0).
 FW_VERSION_9 = "0.13.0-sim"
 #: The firmware version of the protocol 8 simulator (``proto=8``: firmware 0.12.0).
@@ -176,7 +183,7 @@ FW_VERSION_3 = "0.5.0-sim"
 #: The firmware version of the protocol 2 simulator (``proto=2``: old firmware).
 FW_VERSION_2 = "0.4.0-sim"
 #: The protocol versions that the simulator has.
-PROTOS = (2, 3, 4, 5, 6, 7, 8, 9, 10)
+PROTOS = (2, 3, 4, 5, 6, 7, 8, 9, 10, 11)
 
 
 def fw_version(proto: int) -> str:
@@ -190,6 +197,7 @@ def fw_version(proto: int) -> str:
         7: FW_VERSION_7,
         8: FW_VERSION_8,
         9: FW_VERSION_9,
+        10: FW_VERSION_10,
     }
     return old.get(proto, FW_VERSION)
 
@@ -411,7 +419,9 @@ class SimController:
         ``cameras`` only): the controller time of its camera trigger, its index from 0 and
         the number of the command (the fields ``frame`` and ``cal`` of the record).
 
-        ``proto``: 10 (firmware 0.14.0, the default), 9 (firmware 0.13.0: no ``club_auto`` 2), 8
+        ``proto``: 11 (firmware 0.15.0, the default), 10 (firmware 0.14.0: no
+        ``set impact_offset_mm`` while the strobe is armed), 9 (firmware 0.13.0: also no
+        ``club_auto`` 2), 8
         (firmware 0.12.0: also no ``club_auto``), 7
         (firmware 0.11.0: also no club flashes), 6
         (firmware 0.8.0: also no ``reset`` and no
@@ -463,7 +473,7 @@ class SimController:
         ``reset_reason``, ``health_failed``: the fields ``reset`` and ``failed`` of ``hello``
         (protocol 7 and later). They stay after a ``restart``; a test can change the attributes."""
         if proto not in PROTOS:
-            raise ValueError("proto must be 2, 3, 4, 5, 6, 7, 8, 9 or 10")
+            raise ValueError("proto must be 2, 3, 4, 5, 6, 7, 8, 9, 10 or 11")
         self.proto = proto
         self.fw = fw_version(proto)
         self.reset_reason = reset_reason
@@ -1573,6 +1583,8 @@ class SimController:
             refusal = cfg.CLUB_IDLE_ONLY
         names = cfg.WATCH_NAMES | cfg.RADAR_NAMES | cfg.CLUB_NAMES
         idle_only = args[0] in names and args[0] in self.settings
+        if args[0] == cfg.OFFSET_NAME and self.proto >= 11:  # settings_check_when
+            refusal, idle_only = cfg.OFFSET_IN_SHOT, self.seq == "shot"
         if idle_only and self.armed:
             return _Result(False, refusal)
         if idle_only and self.seq != "idle":
@@ -1592,7 +1604,9 @@ class SimController:
         except ValueError as exc:
             return _Result(False, f"Refused: {exc}")
         applies = SET_APPLIES
-        if args[0] in cfg.WATCH_NAMES | cfg.CLUB_NAMES:
+        if args[0] == cfg.OFFSET_NAME and self.proto >= 11:
+            pass
+        elif args[0] in cfg.WATCH_NAMES | cfg.CLUB_NAMES:
             applies = SET_APPLIES_WATCH
         elif args[0] in cfg.RADAR_NAMES:
             applies = SET_APPLIES_RADAR
