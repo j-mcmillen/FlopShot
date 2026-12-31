@@ -42,6 +42,7 @@ from flopshot.output.sendstate import LinkState
 from flopshot.ui import style
 from flopshot.ui.bridge import ARM_END_GRACE_S
 from flopshot.ui.fit import SCREEN_CHANGES, ElidedLabel, two_line_width
+from flopshot.ui.page_names import page_names
 
 #: Critical path stage 3 (docs/critical-path.md): 100 ball images in a row, and 95 of 100
 #: attempts with a complete set from the first trigger.
@@ -121,7 +122,7 @@ def cannot_arm_text(arm: Any | None) -> str:
     """``Cannot arm: <reason>`` when the core cannot arm and the strobe is not armed."""
     if arm is None or arm.can_arm or not arm.reason or can_be_armed(arm):
         return ""
-    return f"Cannot arm: {arm.reason}"
+    return f"Cannot arm: {page_names(arm.reason)}"
 
 
 LINK_LOST_DETAIL = (

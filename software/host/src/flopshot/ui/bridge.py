@@ -8,7 +8,7 @@
   a worker thread and reports the result through the same queue (``AppStarted``,
   ``AppEnded``).
 
-The other windows (settings, setup preview) get the ``AppProxy`` ("app_proxy"): they use
+The other windows (calibration, shot browser) get the ``AppProxy`` ("app_proxy"): they use
 ``command``, ``latest_frame``, ``camera_settings``, ``camera_status``, ``now_ns``, the
 read-only ``params``, ``session``, ``arm_state``, ``link_status``, ``tee_event`` and
 ``tee_watch``, ``mode``, ``reference_settings``, the
@@ -47,7 +47,7 @@ ARM_END_GRACE_S = 2.0
 #: The longest arm time of the firmware (rule R5). Used when the arm end is not known.
 FIRMWARE_MAX_ARM_S = 600
 #: Commands that the proxy still gives to the core while the session ends: the Stop key,
-#: the close of the fault window and the close of the setup preview. The other commands
+#: the close of the fault window and the end of the pictures of a step page. The other commands
 #: (for example Ready) could reach the core before the end command.
 COMMANDS_WHILE_ENDING = frozenset({"Stop", "StopController", "AcknowledgeFault"})
 #: After a ``SetTeeWatch``, the settings of a ``TeeEvent`` replace it only when they are the

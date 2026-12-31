@@ -125,7 +125,7 @@ LIGHT_COLOURS = frozenset({style.MISSED, style.WARNING})
 ACTION_BUTTONS: dict[str, tuple[str, str]] = {
     "start_session": ("Start a session...", "Open the window for a new session"),
     "calibration": ("Setup: calibration", "Show the step of the calibration on the page Setup"),
-    "tee_zones": ("Setup: tee zones", "Show the step of the tee zones on the page Setup"),
+    "tee_zones": ("Setup: tee zones", "Show the page of the step Tee zones"),
     "missed": ("M  Record it as a missed shot", "Record a missed shot now (key M)"),
 }
 #: A second text for a banner that is too narrow for the first one.

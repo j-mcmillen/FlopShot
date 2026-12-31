@@ -61,6 +61,7 @@ def tee(
 
 MIXED = "The tee watcher needs the cameras with a zone in one mode (all trigger or all stream)."
 NO_ZONE_REASON = "No tee zone: set a zone in the setup preview."
+NO_ZONE_TEXT = "No tee zone: set a zone on the page Tee zones."  # as the user reads it
 
 
 def quiet(event: Any) -> Any:
@@ -272,8 +273,18 @@ def test_zones_of_an_earlier_session_that_the_core_does_not_have() -> None:
         (None, NOT_KNOWN, ss.WAIT_TEXT, ""),
         (MIXED_MODES[0], PROBLEM, f"It cannot operate. {MIXED}", "tee_off"),
         (MIXED_MODES[1], PROBLEM, f"It cannot operate. {MIXED}", "tee_off"),
-        (REFUSED_ZONES[0], TO_DO, f"It cannot operate. {NO_ZONE_REASON}", "tee_off"),
-        (REFUSED_ZONES[1], TO_DO, f"It cannot operate. {NO_ZONE_REASON}", "tee_off"),
+        (
+            REFUSED_ZONES[0],
+            TO_DO,
+            f"It cannot operate. {NO_ZONE_TEXT}",
+            "tee_off",
+        ),
+        (
+            REFUSED_ZONES[1],
+            TO_DO,
+            f"It cannot operate. {NO_ZONE_TEXT}",
+            "tee_off",
+        ),
         (tee(NO_ZONES), TO_DO, ss.ZONES_FIRST_TEXT, "tee_off"),
         (tee(None), NOT_KNOWN, ss.WAIT_TEXT, ""),
     ],

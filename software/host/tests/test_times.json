@@ -222,10 +222,10 @@
  "test_ui_label_browser.py": 3.0,
  "test_ui_label_model.py": 0.0,
  "test_ui_label_panel.py": 4.2,
+ "test_ui_live_view.py": 2.6,
  "test_ui_main_window.py": 19.7,
  "test_ui_opengolfsim.py": 16.8,
  "test_ui_play.py": 9.3,
- "test_ui_preview.py": 3.4,
  "test_ui_review_fix2.py": 2.3,
  "test_ui_review_fix3.py": 10.6,
  "test_ui_session_dialog.py": 1.7,
@@ -239,6 +239,7 @@
  "test_ui_stop_path.py": 1.7,
  "test_ui_tee.py": 3.5,
  "test_ui_tee_review.py": 4.3,
+ "test_ui_tee_step.py": 131.8,
  "test_ui_tee_windows.py": 4.6,
  "test_vlm.py": 1.4
 }
