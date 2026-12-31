@@ -87,7 +87,8 @@ class ArmState:
     user did not close: no arm until ``AcknowledgeFault``).
     ``arm_end_ns``: app clock time when the arm time ends (the UI counts down by itself).
     ``auto_end_ns``: app clock time when the automatic extensions stop (last user extension +
-    ``auto_limit_s``), for an arm that the app started; else None.
+    ``auto_limit_s``), for an arm that the app started; else None. Also None for an arm that a
+    calibration step started: nothing extends it automatically, it ends at ``arm_end_ns``.
     ``can_arm``: the Ready key would arm (in IDLE) or extend (while armed). ``reason``: why
     not, in words (empty when ``can_arm``).
     ``arm_time_s``: the arm time setting of the app (``SetArmTime``, 10 s to 600 s), for the
@@ -98,9 +99,9 @@ class ArmState:
     the session start until the controller confirms its arm state (the ``stop`` of the session
     start): then ``armed`` can be False (no arm reported) with the state "stopped". The arm
     state is not known: the UI shows "maybe armed".
-    ``step``: ``ArmForCalibration`` started this arm, for this calibration step (issue #614), and
-    a record of the controller showed the closed ball gate: a trigger starts no shot. None: each
-    other arm, no arm, and before that record.
+    ``step``: ``ArmForCalibration`` or ``ArmAndStartBoardCapture`` started this arm, for this
+    calibration step (issue #614), and a record of the controller showed the closed ball gate: a
+    trigger starts no shot. None: each other arm, no arm, and before that record.
     """
 
     t_ns: int
@@ -553,7 +554,7 @@ LightState = Literal["off", "waiting", "on"]
 @dataclass(frozen=True, slots=True)
 class WatchLightEvent:
     """The watch flashes as light for the setup (issue #557): the answer to each
-    ``SetWatchLight`` and ``ArmForCalibration``, and each change.
+    ``SetWatchLight``, ``ArmForCalibration`` and ``ArmAndStartBoardCapture``, and each change.
 
     ``state``: "off" (no request), "waiting" (a request, but no light yet: ``text`` tells what is
     missing) or "on". ``users``: who asks for the light. ``text``: the state or the reason of the
@@ -718,6 +719,8 @@ class CalibrationStatusEvent:
     frames_running: bool = False
 
 
+#: ``BoardCaptureEvent.start``.
+BoardStart = Literal["waiting", "refused"]
 #: The phases of the pictures of the calibration board (core/board_capture.py).
 BoardPhase = Literal[
     "off", "start", "still", "picture", "move", "wait", "paused", "calculating", "done", "failed"
@@ -758,6 +761,14 @@ class BoardCaptureEvent:
     calibration_id: str | None = None
     status: str | None = None
     result: Any = None
+    #: Of a start that is not in progress (issue #638; ``phase`` does not change). "waiting":
+    #: ``ArmAndStartBoardCapture`` arms, and the pictures start when the light is on. "refused":
+    #: this start did not go, or it was cancelled before the light; ``text`` tells why. Only the one
+    #: event of the refusal has it. None: all other events, also the one of the phase "start".
+    #: A second command gets no "refused": in the wait, during the pictures and in the calculation
+    #: it changes nothing. The answer is a warning and one event with the state of now (``start``
+    #: "waiting" in the wait, else None).
+    start: BoardStart | None = None
     #: For each camera a ``CameraState`` (calibration/guidance.py) of the good pictures: the cells
     #: of the image, the tilts and the distances that are done (issue #558). Empty without a
     #: capture.

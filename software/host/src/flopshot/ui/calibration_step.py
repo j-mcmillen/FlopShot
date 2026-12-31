@@ -22,10 +22,9 @@ SAFETY. This page can arm the strobe while a person goes to the unit. The rules:
   when a camera is lost. The pictures end with ``EndBoardCapture(False)``, the light before them
   with ``SetFocusStep(False)``. This is also true for pictures that the page did not start.
 - **A start after a pause that does not reach the pictures** (a lost camera, a refusal, the end of
-  the light, a way out) also ends the arm: in a pause, the core keeps the light of the step also
-  after ``SetFocusStep(False)``. The page sends ``Stop`` one time, the command of the Stop button,
-  which keeps the pictures of the pause (``release`` with ``keep``). ``Stop`` is a temporary rule of
-  the page, until the core does it (issue #642). It never arms.
+  the light, a way out) also ends the arm. The core does it (issue #642). The page also sends
+  ``Stop`` one time, the command of the Stop button, as a second protection (``release`` with
+  ``keep``): it keeps the pictures of the pause, and it never arms.
 - **A way out in a pause or after a refused result keeps the pictures** (decision of the owner):
   the page sends no ``EndBoardCapture(False)``, and ``Stop`` if the strobe is not known to be off.
   Only the button "End without a result" drops them. When the page shows again, nothing starts:
@@ -162,11 +161,6 @@ CAMERA_KEPT_TEXT = (
     "Camera {name} is not connected: the pictures did not go on, and the app stopped the strobe."
 )
 FAULT_TEXT = "A fault of the controller stopped the pictures."
-#: The core answers with the event of before (issue #642).
-EXAMINES_TEXT = (
-    "The pictures did not start: the app still examined the last pose. Wait some seconds. "
-    f"{CORE_AGAIN}"
-)
 #: After a refusal, while the controller did not confirm that the strobe is off.
 DOUBT_TEXT = (
     "The strobe is possibly armed: the app waits for the answer of the controller. Keep away from "
@@ -537,7 +531,7 @@ class BoardStep(QObject):
             if stopped or stop:
                 self._wait_for_stop()
             sent = True
-            if stop and not stopped:  # SAFETY: first. The core keeps the light in a pause (#642).
+            if stop and not stopped:  # SAFETY: first, and also after the core (#642)
                 sent = send_stop(self.proxy).sent
             if self.has_focus and before != "ending":
                 sent = self.proxy.command(cmd.SetFocusStep(False)) is not False and sent
@@ -603,7 +597,7 @@ class BoardStep(QObject):
         if self.state == "arming" and not self._focus_seen:
             return  # of a step before the click
         self.has_focus = False
-        if self.state == "arming" and self.phase in KEPT_PHASES:  # the core keeps the light (#642)
+        if self.state == "arming" and self.phase in KEPT_PHASES:  # also after the core (#642)
             self.release(event.text or ENDED_TEXT, keep=True)
             return
         if self.state == "arming":  # the core ended it
@@ -641,7 +635,7 @@ class BoardStep(QObject):
         self.changed.emit()
 
     def _on_board(self, event: Any) -> None:
-        old, before = self.last, self.phase
+        before = self.phase
         self.last, self.phase = event, event.phase
         self.calculate_sent = False
         if event.phase != "calculating":
@@ -654,8 +648,7 @@ class BoardStep(QObject):
             if event.phase in CYCLE:
                 self.state, self.has_focus = "idle", False
             else:  # the core refused the start: the focus step is still there
-                same = old is not None and (old.phase, old.text) == (event.phase, event.text)
-                self.release(refused=EXAMINES_TEXT if same else event.text, keep=True)
+                self.release(refused=event.text, keep=True)
                 return
         elif event.phase in ("off", "calculating"):
             if event.phase == "off":

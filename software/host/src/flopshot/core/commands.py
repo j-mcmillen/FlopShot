@@ -1,11 +1,12 @@
 """User commands to the core (design sections 8, 9, 10 and 11). The UI or the runner puts them
 in the core queue (``CaptureApp.command``).
 
-Only ``Ready``, ``BenchArm`` and ``ArmForCalibration`` can arm the strobe, and only through the
-arm manager (core/arm.py), which checks the arm rules of design section 9 first.
+Only ``Ready``, ``BenchArm``, ``ArmForCalibration`` and ``ArmAndStartBoardCapture`` can arm the
+strobe, and only through the arm manager (core/arm.py), which checks the arm rules of design
+section 9 first.
 ``UserActivity`` and a real shot only extend an arm that the app started, and not one of
-``ArmForCalibration``. The runner
-(flopshot-record) never sends ``Ready``, ``UserActivity``, ``BenchArm`` or ``ArmForCalibration``.
+``ArmForCalibration`` or ``ArmAndStartBoardCapture``. The runner (flopshot-record) never sends
+``Ready``, ``UserActivity``, ``BenchArm``, ``ArmForCalibration`` or ``ArmAndStartBoardCapture``.
 """
 
 from __future__ import annotations
@@ -376,8 +377,8 @@ class ReloadCameraCalibration:
 class StartBoardCapture:
     """Take the pictures of the calibration board with the calibration flashes, one pose after the
     other by the time, then calculate the camera calibration (issue #528, core/board_capture.py).
-    It never arms: ``ArmForCalibration`` or the user arms first. The core answers
-    with ``BoardCaptureEvent``."""
+    It never arms: ``ArmForCalibration`` or the user arms first, or ``ArmAndStartBoardCapture`` does
+    the two. The core answers with ``BoardCaptureEvent`` (``start`` "refused": not started)."""
 
     #: The board as measured. None: the board of the tool (``DEFAULT_BOARD``).
     board: BoardSpec | None = None
@@ -394,6 +395,25 @@ class StartBoardCapture:
     #: Continue after a pause or a refused result, with the pictures until now. New sizes of
     #: ``board`` are for these pictures too; another board is refused.
     resume: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ArmAndStartBoardCapture:
+    """ARMS THE STROBE for the pictures of the board, and starts them when the light is confirmed
+    (issue #638, core/board_capture.py). A window sends it ONLY when the user clicks a button whose
+    text tells that it arms the strobe: the rules of ``ArmForCalibration`` apply.
+
+    The arm is that of ``ArmForCalibration("calibration")``, with the closed ball gate. The focus
+    step is not necessary. Before the light is on, there is no picture and no calibration flash. The
+    core answers with ``BoardCaptureEvent``: ``start`` "waiting", then the phase "start", or
+    ``start`` "refused" with the reason in ``text``. While it waits, ``EndBoardCapture``, ``Stop``,
+    the end of a focus step that was active, a lost camera or link, and each other end of the light
+    cancel the start and the arm. A second command in this time sends nothing. The core keeps
+    nothing for later: a new start is a new click.
+
+    ``start``: the values of the pictures, also with ``resume``."""
+
+    start: StartBoardCapture = StartBoardCapture()
 
 
 @dataclass(frozen=True, slots=True)
@@ -518,6 +538,7 @@ Command = (
     | RunSessionCalibration
     | ReloadCameraCalibration
     | StartBoardCapture
+    | ArmAndStartBoardCapture
     | EndBoardCapture
     | SetFocusStep
     | SetMode

@@ -622,9 +622,10 @@ def test_a_way_out_after_the_stop_of_the_user_leaves_no_pause(rig: UiRig) -> Non
 
 
 def test_continue_while_the_core_examines_the_last_pose(rig: UiRig) -> None:
-    """The core answers with the event of the pause of before: it is not a reason."""
+    """The core tells the reason (#645). The page shows it as it is, also a second time."""
     page = continued(rig, start=True)
-    rig.emit(event("paused", can_continue=True, pictures=4))
+    why = f"Camera calibration not started: {core_board.EXAMINES}"
+    rig.emit(event("paused", can_continue=True, pictures=4, text=why, start="refused"))
     assert rig.fake_app.commands == [cmd.Stop(), FOCUS_END]
     assert word(page) == "possibly on" and cs.DOUBT_TEXT in page.state_label.text()
     assert page.display.instruction.text() == bc.DOUBT_TEXT
@@ -632,9 +633,17 @@ def test_continue_while_the_core_examines_the_last_pose(rig: UiRig) -> None:
     confirm_stop(rig)
     rig.emit(light("off"))
     text = page.state_label.text()
-    assert word(page) == "refused" and "still examined the last pose" in text
-    assert "text of paused" not in text and cs.CONTINUE_BUTTON in text
-    assert page.start_button.isEnabled()
+    assert word(page) == "refused" and why in text and "text of paused" not in text
+    assert page.start_button.text() == cs.CONTINUE_BUTTON and page.start_button.isEnabled()
+    other = "Camera calibration not started: Camera B is not connected."
+    for _ in range(2):  # the same refusal one more time is still this reason
+        page.start_button.click()
+        rig.emit(out.FocusEvent(1, True), light("on"))
+        rig.emit(event("paused", can_continue=True, pictures=4, text=other, start="refused"))
+        rig.emit(out.FocusEvent(1, False))
+        confirm_stop(rig)
+        rig.emit(light("off"))
+        assert other in page.state_label.text() and "examines" not in page.state_label.text()
 
 
 def test_a_fault_keeps_the_pictures(rig: UiRig) -> None:
@@ -1670,7 +1679,7 @@ def test_the_real_continue_during_the_examination(
         rig.wait(lambda: bool(page.step.refused), what="the answer")
         not_armed_by_the_step(rig, page)
         assert word(page) == "refused"
-        assert "still examined the last pose" in page.state_label.text()
+        assert core_board.EXAMINES in page.state_label.text()
     finally:
         go_on.set()
 
