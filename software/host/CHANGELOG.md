@@ -92,6 +92,8 @@ Rules:
 
 ### Fixed
 
+- After "Apply the differences..." and after a learned distance, the app shows the warning of the controller that `mic_wait_ms` is too short: a shot from the radar then possibly has no ball flash. Before, the app did not show it (#625).
+- The app learns the distance from the radar to the impact also from the slowest swings that the controller can measure (3.68 m/s to 4 m/s) (#625).
 - The state of the tee watcher does not change to "stale" ("Camera A did not see the last watch flashes") when the last watch frames come after the ball gate opened (#567).
 - The session calibration finds the real balls of the calibration fixture: balls with a drawn line or a logo, and balls with a lit object behind them (#530).
 - The session calibration can end with `ok` or with a warning with the real balls of the fixture, if the pictures are bright. A new fit gives an accurate centre for balls with marks, and for a camera that compresses the bright grey levels. Before, each such calibration ended with `uncertainty_high`. A shadow or a large mark on one ball still ends with a failure: put the fixture where the light reaches each ball. The true error on real balls is not measured until a camera calibration exists (#535).

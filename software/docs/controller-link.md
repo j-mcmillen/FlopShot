@@ -1473,6 +1473,7 @@ No command, no record and no field is new. The strobe rules, the arm logic and t
 | Limit of the warning for `mic_wait_ms` | 140 ms + `impact_offset_mm` / 6.44 ms + `impact_margin_us` | 160 ms + `impact_offset_mm` / 3.68 ms + `impact_margin_us` |
 
 - The text of the warning is `Warning: mic_wait_ms is less than 160 ms plus impact_offset_mm / 3.68 plus impact_margin_us. With club_auto 2, the impact of a slow swing or the predicted start can come later than mic_wait_ms, and the shot then has no ball flash.` With 50 mm and a margin of 0, the limit is 173.6 ms. With a margin of 5000 it is 178.6 ms.
+- The `set` that gives the warning is accepted. After "Apply the differences..." and after the `set` of a learned distance, the app shows the warning if it is still true after the last `set`. The app does not change a value because of it. An example is a unit profile from before version 9 with `mic_wait_ms` 50 and no `club_auto`: `club_auto` keeps the value of the controller, and with the value 2 a shot from the radar has no ball flash if its impact comes after 50 ms.
 - [The test bench](radar-detector-bench.md), section 11.6, gives the reasons and the results.
 
 ### 16.3 The microphone corrects the start
