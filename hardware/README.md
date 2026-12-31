@@ -58,7 +58,7 @@ Read [section 11 of the hardware design](docs/hardware-design.md#11-items-that-a
 | [timing-strobe-board/README.md](timing-strobe-board/README.md) | Engineering record of the board. This file is not in Simplified Technical English. |
 | [calibration-target/](calibration-target/) | Print files for the flat target of the camera calibration: a ChArUco board for white and black filament, with the pattern on the bottom face or on the top face. |
 | [calibration-target-holder/](calibration-target-holder/) | Print file for a foot that holds the camera calibration target at 10 degrees from the vertical. No person printed the foot at this time. |
-| [enclosure/](enclosure/) | Print files for the enclosure, version 1: an open frame that holds the board and the two cameras. The owner printed camera bar revision 2. The enclosure README has no record of a print of camera bar revision 3 and tower revision 2. |
+| [enclosure/](enclosure/) | Print files for the enclosure, version 1: an open frame that holds the board and the two cameras. The owner uses camera bar revision 3 and tower revision 2. The folder also has [version 2](enclosure/README-v2.md), a new design that is not built (issue #621). |
 | [filter-cap/](filter-cap/) | Print files for the cap that holds the 850 nm filter in front of the camera lens. No person printed the cap at this time. |
 | [ball-marking-jig/](ball-marking-jig/) | Print files for a jig that goes around a golf ball. You use it to put the dots of pattern A1 on the ball with a paint marker. The owner printed the two halves and clips. No person printed the present clip (with the guides). |
 | [calibration-fixture/](calibration-fixture/) | Print files for the calibration fixture: one part that holds four golf balls at known positions for the session calibration. |
@@ -68,7 +68,7 @@ Revision O was made with KiCad 10. Open it in KiCad 10. The archived revisions a
 [The system overview](../docs/system-overview.md) shows how the board operates with the other parts of the system.
 [Getting started](../docs/getting-started.md) gives the sequence of the work. [What works today](../docs/what-works-today.md) gives the status of each function. [Troubleshooting](../docs/troubleshooting.md) helps you when a step fails.
 
-The enclosure of version 1 has no front cover. A front cover is not designed at this time.
+The enclosures of version 1 and version 2 have no front cover.
 
 **WARNING: THE STROBE GIVES INFRARED RADIATION THAT YOU CANNOT SEE. READ [THE SAFETY DOCUMENT](../docs/safety.md) BEFORE YOU APPLY POWER TO THE BOARD.**
 

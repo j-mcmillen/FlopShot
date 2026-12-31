@@ -334,7 +334,26 @@ Rules:
       | 7, 4400 us apart | -6 | 1.0 / 0.8 / 0.6 / 0.5 | 497 (0) / 496 (0) / 282 (0) / 97 (3) | 497 (0) / 496 (0) / 282 (0) / 95 (1) |
       | 7, 4400 us apart | -7 | 1.0 / 0.8 / 0.6 / 0.5 | 488 (1) / 487 (1) / 297 (0) / 70 (5) | 488 (1) / 486 (1) / 296 (0) / 67 (2) |
 
-      In the wrong results with 4400 us at 1.0 and 0.8, the border of an exposure cut a flash that is alone in its frame. The frame was too dark to see, and the list tells that the flash is in no exposure. With 5 club flashes and 8 ball flashes, all 1750 us apart, 3 of 819 sure results of 3200 shots were wrong (without the comparison: 94 of 928). A wrong result stays possible, more frequently if the light of the club flashes differs much from the light of the ball flashes. In 64 camera records of the bench (30 December 2026) all 20 with 4400 us keep the source `"light"`; of 44 with 1750 us, 30 keep it, 8 are `"assumed"` and 6 have no lists.
+      From firmware 0.15.1 (issue #643), most shots of `club_auto` have ball flashes 3500 us apart, a very fast club has 2000 us, and only slow shots have 4400 us or 8500 us. The table below gives the same simulation for the new periods (31 December 2026, seeds 0 to 499, the function `make` of `tests/clock_shots.py`). The seeds of the table above are not known. With the new seeds, its numbers change by 23 or less, thus compare the rows inside one table.
+
+      | Flashes | Exposure setting | Light of the last flash | Without: sure (wrong) | With: sure (wrong) |
+      | --- | --- | --- | --- | --- |
+      | 8, 1750 us apart | -6 | 1.0 / 0.8 / 0.6 / 0.5 | 497 (0) / 487 (0) / 38 (7) / 194 (122) | 340 (0) / 405 (0) / 13 (0) / 38 (0) |
+      | 8, 1750 us apart | -7 | 1.0 / 0.8 / 0.6 / 0.5 | 51 (0) / 63 (0) / 73 (71) / 96 (96) | 11 (0) / 4 (0) / 0 / 0 |
+      | 8, 2000 us apart | -6 | 1.0 / 0.8 / 0.6 / 0.5 | 497 (0) / 483 (0) / 58 (3) / 150 (104) | 405 (0) / 420 (0) / 52 (0) / 43 (0) |
+      | 8, 2000 us apart | -7 | 1.0 / 0.8 / 0.6 / 0.5 | 154 (0) / 111 (0) / 34 (33) / 89 (89) | 83 (0) / 59 (0) / 0 / 0 |
+      | 8, 3500 us apart | -6 | 1.0 / 0.8 / 0.6 / 0.5 | 497 (0) / 493 (0) / 79 (0) / 25 (6) | 497 (0) / 493 (0) / 79 (0) / 19 (0) |
+      | 8, 3500 us apart | -7 | 1.0 / 0.8 / 0.6 / 0.5 | 139 (0) / 97 (0) / 41 (3) / 35 (27) | 137 (0) / 97 (0) / 34 (0) / 1 (0) |
+      | 7, 4400 us apart | -6 | 1.0 / 0.8 / 0.6 / 0.5 | 497 (0) / 499 (0) / 273 (0) / 87 (5) | 497 (0) / 499 (0) / 273 (0) / 82 (0) |
+      | 7, 4400 us apart | -7 | 1.0 / 0.8 / 0.6 / 0.5 | 486 (0) / 488 (0) / 281 (1) / 59 (4) | 486 (0) / 488 (0) / 280 (0) / 55 (0) |
+      | 4 club and 8 ball, all 3500 us apart | -6 | 1.0 / 0.8 / 0.6 / 0.5 | 495 (0) / 459 (0) / 25 (5) / 9 (5) | 495 (0) / 459 (0) / 20 (0) / 4 (0) |
+      | 4 club and 8 ball, all 3500 us apart | -7 | 1.0 / 0.8 / 0.6 / 0.5 | 81 (0) / 80 (1) / 32 (22) / 17 (17) | 81 (0) / 79 (0) / 10 (0) / 0 |
+      | 4 club 1750 us apart, 8 ball 2000 us apart | -6 | 1.0 / 0.8 / 0.6 / 0.5 | 495 (0) / 376 (0) / 58 (46) / 80 (55) | 454 (0) / 321 (0) / 13 (1) / 33 (8) |
+      | 4 club 1750 us apart, 8 ball 2000 us apart | -7 | 1.0 / 0.8 / 0.6 / 0.5 | 168 (0) / 111 (0) / 67 (64) / 29 (29) | 109 (0) / 64 (0) / 3 (1) / 6 (6) |
+
+      With the exposure -6 and light that falls little (1.0 to 0.8), 3500 us is almost as good as 4400 us. With the exposure -7, or with light that falls to 0.6, fewer shots with 3500 us get sure lists than with 4400 us, but none of the sure lists is wrong. With 4 club flashes and 8 ball flashes 2000 us apart (a very fast club), a sure list can be wrong when the light falls to 0.6 or 0.5. No real record has 3500 us. Without the frame clock, 8 ball flashes 3500 us apart are in 4 frames for 96 % of the phases (else in 3), and 8 ball flashes 2000 us apart are in 2 or 3 frames.
+
+      In the wrong results with 4400 us at 1.0 and 0.8 (the first table), the border of an exposure cut a flash that is alone in its frame. The frame was too dark to see, and the list tells that the flash is in no exposure. With 5 club flashes and 8 ball flashes, all 1750 us apart, 3 of 819 sure results of 3200 shots were wrong (without the comparison: 94 of 928). A wrong result stays possible, more frequently if the light of the club flashes differs much from the light of the ball flashes. In 64 camera records of the bench (30 December 2026) all 20 with 4400 us keep the source `"light"`; of 44 with 1750 us, 30 keep it, 8 are `"assumed"` and 6 have no lists.
     - The analysis uses the same rule for a stored record with `source` `"none"` whose frames have `frame_time_utc`.
 - **The number of the missing frames** without shutter edges (`shutter.source` `"none"` or `"flashes"`) is an estimate. A time of two periods between two frames counts as a lost frame, but it is not always one (see above). A frame that is only late is not counted: its delay is not in the frames after it. A lost frame makes all the later frames one period later. The limits:
     - In simulations with the correct period, the number was correct without lost frames, also with frames that were 20 ms late. With lost frames, the error was 1 frame or less in 99 % of the windows or more.
