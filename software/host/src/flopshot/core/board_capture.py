@@ -18,7 +18,17 @@ of before used a part of the limit, the firmware refuses, and the cycle waits ("
 The cycle itself never arms and never extends the arm time. The user arms before it, with ``Ready``
 or with ``ArmForCalibration`` (issue #614). When the strobe is not armed any more (Stop, a fault,
 the end of the arm time), it pauses and keeps the pictures; the user arms and continues
-(``StartBoardCapture`` with ``resume``). A pause ends an arm of ``ArmForCalibration``.
+(``StartBoardCapture`` with ``resume``). A pause ends an arm of ``ArmForCalibration``. So does the
+end of the focus step in a pause, and a start that is refused (issue #642).
+
+**One command for the arm and the start** (``ArmAndStartBoardCapture``, issue #638;
+``arm_and_start``). The manager examines each condition of the start but the arm, then it asks
+``WatchLight.arm_for_step`` for the arm with the closed ball gate and waits (``_wait``; the phase
+does not change, ``in_use`` is true). ``wait_step`` runs after each input and each tick, after the
+rules of the light. It starts the pictures when ``WatchLight.confirmed`` tells that the flashes run
+with the closed gate. If the light ended (Stop, a refusal, a lost link, a restart, the session end
+and each other end), a camera is lost, or ``LIGHT_WAIT_S`` passed, the start is refused, and
+``_not_started`` ends the arm. So do ``EndBoardCapture`` and the end of an active focus step.
 
 **The settings of the burst** (``BURST``). The app sets them when the cycle starts, and sets the
 values of the session (``Core.session_settings``) again when the cycle does not run any more: a
@@ -136,6 +146,10 @@ HOLD_S = 1.5
 MOVE_MIN_S = 1.5
 #: The wait after the firmware refused a sequence because of its limit.
 WAIT_S = 4.0
+#: The longest wait of ``ArmAndStartBoardCapture`` for the light. The parts of the arm path have
+#: their own limits, which are shorter: the ``stop`` of the arm before (2 s), the record of the
+#: closed gate and the light (4 s each), and a lost answer to a ``set`` (up to 4.2 s in the tests).
+LIGHT_WAIT_S = 20.0
 #: This many poses one after the other without the pictures of a burst: pause.
 FAILURES_MAX = 5
 #: The frames of the watch flashes for ``Burst.watch`` came in this time before the first burst of
@@ -161,6 +175,11 @@ NEEDS_STREAM = (
 NEEDS_FIRMWARE = (
     "The camera calibration needs the controller firmware 0.8.0 or later. Write the newer firmware "
     "to the controller."
+)
+EXAMINES = "The app still examines the last pose. Wait some seconds, then start again."
+WAIT_LIGHT = (
+    "The app arms the strobe for the pictures of the board. The pictures start when the light of "
+    "the watch flashes is on. Wait for it before you go to the unit."
 )
 CAMERAS_CHANGED = (
     "The rotation or a camera changed after the first pictures. Start the camera calibration again."
@@ -298,6 +317,9 @@ class BoardCaptureManager:
         self._settings_retry_ns = 0
         self._settings_told = False
         self._settings_lock = threading.Lock()
+        #: ``ArmAndStartBoardCapture``: this start waits for the light, until this time.
+        self._wait: cmd.StartBoardCapture | None = None
+        self._wait_end_ns = 0
         self._checking = False
         self._last: PoseResult | None = None
         self._solved: FolderSolve | None = None
@@ -332,8 +354,9 @@ class BoardCaptureManager:
 
     @property
     def in_use(self) -> bool:
-        """The focus step, the cycle or a pause."""
-        return self.focus or self.phase in _CYCLE or self.phase == "paused"
+        """The focus step, the cycle or a pause, or a start that waits for the light."""
+        busy = self.phase in _CYCLE or self.phase == "paused"
+        return self.focus or busy or self._wait is not None
 
     @property
     def restore_reason(self) -> str:
@@ -360,6 +383,7 @@ class BoardCaptureManager:
     def _set(self, phase: out.BoardPhase, text: str, seconds: float | None = None) -> None:
         held = self.holds_gate
         self.phase, self._text = phase, text
+        self._wait = None  # after the phase: other threads read ``holds_gate``
         if phase not in _CYCLE:
             self._live_images.clear()  # the live view ended: the next cycle does not show them
         now = self.core.clock.now_ns()
@@ -377,7 +401,8 @@ class BoardCaptureManager:
             self.core.calibration.forget_watch_images()
             self.core.tee._gate_decision()
 
-    def _emit(self) -> None:
+    def _emit(self, refused: bool = False) -> None:
+        """``refused``: the event of a start that did not go."""
         capture, last, solved = self._capture, self._last, self._solved
         guide = None if capture is None else capture.guidance
         missing = () if guide is None else guide.missing
@@ -404,6 +429,7 @@ class BoardCaptureManager:
                 calibration_id=None if result is None else result.calibration_id,
                 status=None if result is None else result.status,
                 result=result,
+                start="refused" if refused else None if self._wait is None else "waiting",
                 coverage={} if guide is None else dict(guide.cameras),
             )
         )
@@ -415,14 +441,7 @@ class BoardCaptureManager:
 
     def _blocked(self) -> str:
         """Why no flash sequence can go now (empty: it can, after the ball gate is closed)."""
-        core = self.core
-        reason = core.arm.calibration_reason()
-        modes = core.session_camera_modes
-        if core.hello is not None and not core.arm.has_calibration_frames:
-            reason = NEEDS_FIRMWARE
-        if core.arm.has_calibration_frames and any(modes.get(c) != "stream" for c in CAMERA_IDS):
-            reason = NEEDS_STREAM
-        return reason
+        return self._needs() or self.core.arm.calibration_reason()
 
     def _camera_state(self) -> tuple[Any, Any]:
         cal = self.core.calibration
@@ -431,21 +450,97 @@ class BoardCaptureManager:
     # ------------------------------------------------------------------ commands
 
     def start(self, command: cmd.StartBoardCapture) -> None:
-        if self.phase in _CYCLE or self.phase == "calculating" or self._checking:
-            # The display keeps its instruction: the user is possibly at the unit.
-            self.core.warn("calibration", "The camera calibration is in progress already.")
-            self._emit()
-            return
-        reason = self._blocked()
-        if not reason and self.core.calibration.frames_in_work:
-            reason = "A session calibration is in progress."
-        if not reason and command.resume:
+        if not self._in_progress():
+            self._begin(command)
+
+    def _in_progress(self) -> bool:
+        """The pictures or the calculation run, or a start waits for the light: a new start does
+        nothing."""
+        if self.phase not in _CYCLE and self.phase != "calculating" and self._wait is None:
+            return False
+        # The display keeps its instruction: the user is possibly at the unit.
+        self.core.warn("calibration", "The camera calibration is in progress already.")
+        self._emit()
+        return True
+
+    def _start_reason(self, command: cmd.StartBoardCapture) -> str:
+        """Why this start cannot go, without the conditions of the arm (empty: it can)."""
+        if self.core.calibration.frames_in_work:
+            return "A session calibration is in progress."
+        if command.resume:
             if self._capture is None or self.phase not in ("paused", "failed"):
-                reason = "There are no pictures to continue with."
-            elif self._cameras != self._camera_state():
-                reason = CAMERAS_CHANGED
-        if not reason and not POSE_MIN_S <= command.pose_s <= POSE_MAX_S:
-            reason = f"The time for each pose must be {POSE_MIN_S:.0f} s to {POSE_MAX_S:.0f} s."
+                return "There are no pictures to continue with."
+            if self._cameras != self._camera_state():
+                return CAMERAS_CHANGED
+        if not POSE_MIN_S <= command.pose_s <= POSE_MAX_S:
+            return f"The time for each pose must be {POSE_MIN_S:.0f} s to {POSE_MAX_S:.0f} s."
+        return ""
+
+    # ------------------------------------------------------------------ the start with the arm
+
+    def arm_and_start(self, command: cmd.StartBoardCapture) -> None:
+        """``ArmAndStartBoardCapture`` (module text). What refuses the start refuses it now: no arm
+        for pictures that cannot start."""
+        if self._in_progress():
+            return
+        reason = EXAMINES if self._checking else self._needs() or self._camera_lost()
+        if not reason and self.core.record_in_progress():
+            reason = "A shot record is in progress."
+        reason = reason or self._start_reason(command)
+        board, capture = command.board, self._capture
+        if not reason and command.resume and board is not None:
+            assert capture is not None
+            if not capture.board.same_layout(board):
+                reason = OTHER_LAYOUT
+        if reason:
+            self._not_started(reason)
+            return
+        held = self.holds_gate
+        self._wait, self._text = command, WAIT_LIGHT
+        self._wait_end_ns = self.core.clock.now_ns() + round(LIGHT_WAIT_S * S_NS)
+        self._gate(held)
+        self._emit()
+        if refusal := self.core.light.arm_for_step("calibration"):
+            self._not_started(refusal, told=True)
+
+    def wait_step(self) -> None:
+        """After ``WatchLight.poll``: the start that waits goes, or it ends."""
+        command, core = self._wait, self.core
+        if command is None:
+            return
+        try:
+            if core.ending:
+                self._not_started("the session ends.")
+            elif not core.light.has("calibration"):
+                why = core.light.let_go_text("calibration")
+                self._not_started(why or core.light.text, told=not why)
+            elif reason := self._camera_lost():
+                self._not_started(reason)
+            elif core.light.confirmed("calibration"):
+                self._begin(command)
+            elif core.clock.now_ns() >= self._wait_end_ns:
+                self._not_started(f"no light of the watch flashes in {LIGHT_WAIT_S:.0f} s.")
+        except Exception as exc:
+            log.exception("calibration: the start of the pictures")
+            self._not_started(f"an error in the app ({type(exc).__name__}: {exc}).")
+
+    def _camera_lost(self) -> str:
+        lost = [c.upper() for c in CAMERA_IDS if not self.core.camera_connected[c]]
+        return f"Camera {lost[0]} is not connected." if lost else ""
+
+    def _needs(self) -> str:
+        """The firmware and the camera modes of the pictures (empty: they are there)."""
+        core = self.core
+        if core.hello is None:
+            return ""  # the arm tells it
+        if not core.arm.has_calibration_frames:
+            return NEEDS_FIRMWARE
+        modes = core.session_camera_modes
+        return NEEDS_STREAM if any(modes.get(c) != "stream" for c in CAMERA_IDS) else ""
+
+    def _begin(self, command: cmd.StartBoardCapture) -> None:
+        """The strobe must be armed. A start that waited ends here, also when it does not go."""
+        reason = EXAMINES if self._checking else self._blocked() or self._start_reason(command)
         new_sizes = ""
         if not reason and command.resume and command.board is not None:
             assert self._capture is not None
@@ -465,7 +560,7 @@ class BoardCaptureManager:
                 return
             self._cameras = self._camera_state()
             self._poses = 0
-        self.set_focus(cmd.SetFocusStep(False))
+        self._set_focus(cmd.SetFocusStep(False))  # its light stays for the pictures
         self._command, self._failures = command, 0
         self._last = self._solved = None
         self._live_begin()
@@ -475,10 +570,17 @@ class BoardCaptureManager:
             max(0.0, command.start_delay_s),
         )
 
-    def _not_started(self, reason: str) -> None:
-        """A refused start. The arm that ``ArmForCalibration`` started for the pictures ends: no
-        person needs its light now (issue #614)."""
-        self._refuse(f"Camera calibration not started: {reason}")
+    def _not_started(self, reason: str, told: bool = False) -> None:
+        """A refused start, or the end of one that waits for the light. The arm that
+        ``ArmForCalibration`` or ``ArmAndStartBoardCapture`` started for the pictures ends: no
+        person needs its light now (issue #614). ``told``: a message told the reason already."""
+        held = self.holds_gate
+        self._wait = None
+        self._text = f"Camera calibration not started: {reason}"
+        if not told:
+            self.core.warn("calibration", self._text)
+        self._emit(refused=True)
+        self._gate(held)
         self.core.light.end_step("calibration", "the pictures of the board did not start.")
 
     def _new_capture(self, command: cmd.StartBoardCapture) -> FlashCapture:
@@ -512,6 +614,8 @@ class BoardCaptureManager:
     def end(self, command: cmd.EndBoardCapture) -> None:
         """Calculate with the pictures, or end without a calculation (the pictures stay in the
         folder). A calculation that runs goes to its end; the end releases only the ball gate."""
+        if self._wait is not None:
+            self._not_started("the pictures were ended before the light was on.")
         if self.phase == "calculating":
             if not command.calculate:
                 self._release()
@@ -673,6 +777,8 @@ class BoardCaptureManager:
         """The next step (each tick)."""
         now = self.core.clock.now_ns()
         if self.core.ending:
+            if self._wait is not None:
+                self._not_started("the session ends.")
             self.phase, self.focus = "off", False
             self._live_images.clear()
             return
@@ -683,7 +789,7 @@ class BoardCaptureManager:
     def _cycle_step(self, now: int) -> None:
         if self.focus:
             self._poll_focus(now)
-        if self.phase in _AFTER and not self._released:
+        if self.phase in _AFTER and not self._released and self._wait is None:
             arm_no, armed = self._arm_state()
             # An arm without a gate gets a ``stop`` (issue #605): it does not end the procedure.
             armed = armed and self.core.tee.arm_has_gate and not self.core.arm.stop_pending
@@ -883,6 +989,20 @@ class BoardCaptureManager:
         if command.active and (self.phase in _CYCLE or self.phase == "calculating"):
             self._refuse("End the pictures of the board before you set the focus.")
             return
+        if command.active and self._wait is not None and not self.focus:
+            self._in_progress()
+            return
+        if command.active == self.focus:
+            return
+        self._set_focus(command)
+        if self._wait is not None:
+            self._not_started("the focus step ended.")
+        elif not command.active and self.in_use:
+            # A pause: nothing uses the light of the step now (issue #642). Without a pause,
+            # ``WatchLight.poll`` ends it.
+            self.core.light.end_step("calibration", "the focus step ended.")
+
+    def _set_focus(self, command: cmd.SetFocusStep) -> None:
         if command.active == self.focus:
             return
         held = self.holds_gate

@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from core_rig import reply
+from core_rig import S, reply
 from integration_rig import start_app, usual_switch_interval  # noqa: F401
 from test_calibration_arms import (
     CAMERA,
@@ -35,6 +35,7 @@ from flopshot.core.arm import TAG_AUTO, TAG_EXTEND
 from flopshot.link.client import RequestTimeout
 from flopshot.link.protocol import dumps_record
 from flopshot.runner.simulate import SimSetup, make_sim_setup
+from flopshot.ui.status import auto_text
 
 NO_FOCUS = cmd.SetFocusStep(False)
 NO_STATE = cmd.SetSessionCalibrationState(False)
@@ -246,6 +247,35 @@ def test_ready_at_the_end_of_the_step_does_not_arm_again(t: StepRig) -> None:  #
     t.rig.run_jobs()
     t.wait(1.0)
     assert t.arms() == ["ready 300"] and not t.armed.armed
+
+
+@STEPS
+def test_no_automatic_end_for_the_arm_of_a_step(
+    t: StepRig,  # noqa: F811
+    start: Any,
+    arm: Any,
+) -> None:
+    """Issue #633: nothing extends this arm automatically, thus ``ArmState`` gives no end of the
+    automatic extensions, and the top bar shows none ("auto 59 min"). The arm time stays."""
+    n = len(t.rig.of(out.ArmState))
+    t.do(start, arm)  # also before the record of the closed gate
+    t.on()
+    t.do(cmd.Ready(), cmd.UserActivity())
+    t.on()
+    states = [e for e in t.rig.of(out.ArmState)[n:] if e.armed]
+    assert states and all(e.auto_end_ns is None for e in states)
+    now = t.rig.clock.now_ns()
+    assert t.armed.arm_end_ns is not None and now < t.armed.arm_end_ns <= now + 300 * S
+    assert auto_text(t.armed, now) == "-"
+
+
+def test_the_automatic_end_of_an_arm_that_a_step_only_uses(t: StepRig) -> None:  # noqa: F811
+    t.enable()
+    t.arm()
+    t.on()
+    end = t.armed.auto_end_ns
+    t.do(FOCUS, CAMERA)
+    assert end is not None and t.armed.auto_end_ns == end and t.armed.step is None
 
 
 def test_an_arm_that_a_step_only_uses_keeps_its_rules(t: StepRig) -> None:  # noqa: F811

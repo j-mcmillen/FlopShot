@@ -4,7 +4,10 @@ arms can send it: no window that opens, no timer and no script of the app.
 
 Each part of issue #542 with such a button adds its file to ``BUTTONS``, on purpose. Part 8 (issue
 #630) added ``ui/focus_step.py``: the button "Start the focus step: this arms the strobe". The parts
-9 and 11 add theirs. Add nothing else."""
+9 and 11 add theirs. Add nothing else.
+
+``ArmAndStartBoardCapture`` (issue #638) arms in the same way, for the pictures of the board. Only
+the core has it now: the part with its button adds the file and the scan of its one click."""
 
 from __future__ import annotations
 
@@ -18,6 +21,7 @@ import flopshot
 
 SOURCES = Path(flopshot.__file__).parent
 NAME = "ArmForCalibration"
+START = "ArmAndStartBoardCapture"
 #: The definition of the command, and the core that handles it.
 CORE = {"core/commands.py", "core/core.py"}
 #: The files with a button that arms, and the function that the click calls. None of ``runner/``.
@@ -25,15 +29,15 @@ BUTTONS = {"ui/focus_step.py": "start"}
 PLACES = CORE | set(BUTTONS)
 
 
-def uses(text: str) -> bool:
+def uses(text: str, name: str = NAME) -> bool:
     """The code has the name: as a name, an attribute, an import, a class or a text constant (for
     ``getattr``). Comments and the texts of the documentation do not count."""
     for node in ast.walk(ast.parse(text)):
         if isinstance(node, ast.Constant):
-            found = node.value == NAME
+            found = node.value == name
         else:
             names = [getattr(node, field, None) for field in ("id", "attr", "name")]
-            found = NAME in names
+            found = name in names
         if found:
             return True
     return False
@@ -53,12 +57,23 @@ def test_only_the_permitted_files_use_the_command() -> None:
     )
 
 
-def test_the_core_does_not_make_the_command() -> None:
+def test_only_the_core_has_the_command_that_starts_the_pictures() -> None:
+    files = sorted(SOURCES.rglob("*.py"))
+    found = {
+        path.relative_to(SOURCES).as_posix()
+        for path in files
+        if uses(path.read_text(encoding="utf-8"), START)
+    }
+    assert found == CORE, "a button that arms: read the text of this file before you add it"
+
+
+@pytest.mark.parametrize("name", [NAME, START])
+def test_the_core_does_not_make_the_command(name: str) -> None:
     """``core.py`` handles the command; it never makes one. ``commands.py`` has its class."""
     for path in CORE:
         tree = ast.parse((SOURCES / path).read_text(encoding="utf-8"))
         calls = [n.func for n in ast.walk(tree) if isinstance(n, ast.Call)]
-        assert not [f for f in calls if NAME in (getattr(f, "attr", ""), getattr(f, "id", ""))]
+        assert not [f for f in calls if name in (getattr(f, "attr", ""), getattr(f, "id", ""))]
 
 
 # ---------------------------------------------------------------- the one click
