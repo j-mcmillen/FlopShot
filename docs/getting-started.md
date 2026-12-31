@@ -329,31 +329,31 @@ The strobe of the unit gives the light. A lamp is not necessary. The strobe will
 
 Do this step one time, or when a picture is not sharp. A new focus makes each earlier camera calibration not valid.
 
-1. Open the menu "Tools", "Calibration...", tab "Camera calibration". Select the file `hardware/calibration-target/board.json` in the field "Board". Measure some squares and some markers, and give their sizes. The app keeps these values. Push "Close this window, show the focus page". You can also open the page with "Tools", "Focus of the lenses...".
+1. On the page `Setup`, open the step "Camera calibration". Select the file `hardware/calibration-target/board.json` in the field "Board". Measure some squares and some markers, and give their sizes. The app keeps these values. Then push "Focus of the lenses...".
 2. Read the warning on the page. Make sure that no person has the eyes nearer than 100 mm to the emitters. Then push "Start the focus step: this arms the strobe". You do not push R, and a tee zone is not necessary. Do not go to the unit before the page tells "on".
 3. Put the calibration target at approximately 0.58 m: this one focus is sharp from 0.5 m to 0.7 m by calculation ([camera geometry study, section 11](../software/docs/camera-geometry-study.md#11-focus)).
 4. Turn the lens of one camera. The page shows a large number, BETTER or WORSE, and the best value. Turn the lens until the number is at its best value. Lock the lens. Do the same for the other camera.
 5. Push "The focus is set": the app stops the strobe. Continue with step 8.3.
 
 **Result:** the number stays at its best value after you lock the lens.\
-**Status:** the page and its button are tested only with the simulated controller (issue #630): **not measured** with the hardware. The owner did the earlier focus step, in the calibration window, on 29 December 2026, with the filters and the light of the strobe (issue #541). Before, the owner set the focus of the two lenses with the bench tool `focus_gui.py` ([bench tool](../software/tools/bench/README.md#focus_guipy-set-the-focus)), the filters and an infrared lamp on 12 December 2026. The focus with the printed filter cap: **not measured**.
+**Status:** the page and its button are tested only with the simulated controller (issue #630): **not measured** with the hardware. The owner did the earlier focus step of the app on 29 December 2026, with the filters and the light of the strobe (issue #541). Before, the owner set the focus of the two lenses with the bench tool `focus_gui.py` ([bench tool](../software/tools/bench/README.md#focus_guipy-set-the-focus)), the filters and an infrared lamp on 12 December 2026. The focus with the printed filter cap: **not measured**.
 
 ### 8.3 Do the camera calibration
 
-1. Open the menu "Tools", "Calibration...", tab "Camera calibration". Select the file `hardware/calibration-target/board.json` in the field "Board". Measure some squares and some markers, and give their sizes.
+1. On the page `Setup`, open the step "Camera calibration" (or the menu "Tools", "Camera calibration..."). The page shows the board and its measured sizes of step 8.2. Correct them if necessary.
 2. Set "Optics" to "Final", and select "IR filters installed" and "Focus locked", if this is correct.
-3. Push R in the main window to arm the strobe. Then push "Start" in the calibration window, take the calibration target at its edges and go to the unit. You have 10 s.
+3. Read the warning on the page. Make sure that no person has the eyes nearer than 100 mm to the emitters. Then push "Start the pictures: this arms the strobe". You do not push R, and a tee zone is not necessary. When the display shows GO TO THE UNIT, take the calibration target at its edges and go to the unit. You have 10 s.
 4. Obey the large word on the display. HOLD STILL: do not move the calibration target; the strobe gives two short groups of flashes. MOVE: go to the next position. Do not push a key. The display shows the two pictures, GOOD or NOT USED, the count, and what is missing.
 5. The app stops when it has sufficient pictures (20 with the two cameras or more; approximately 2 to 3 minutes), and calculates.
-6. If the display shows PAUSED (for example at the end of the arm time), push R, then "Continue with these pictures".
-7. Push Esc to disarm the strobe.
+6. If the display shows PAUSED (for example at the end of the arm time), push "Continue with these pictures: this arms the strobe". The same button is there after a result that is refused.
+7. After the result, push "End". The app stopped the strobe when it started to calculate. If the top bar still shows ARMED (you armed with R before), push Esc.
 
 [Calibration, section 4](../software/docs/calibration.md#4-the-pictures) tells how to hold the calibration target, and [section 5.5](../software/docs/calibration.md#55-the-pictures-with-the-strobe-in-the-app) tells what the app does.
 
 The tool compares the distance between the cameras with 250 mm. It gives a warning above 1 % and refuses above 2 % ([section 6.1](../software/docs/calibration.md#61-limits)). The unit of the owner had 245.4 mm, which is 1.8 % less. Thus a warning is possible with a correct unit. First examine the measured square size if you get this result.
 
-**Result:** the status is `ok` or `warning`, not `refused`. The tab "Camera calibration" of the app (menu "Tools", "Calibration...") shows the calibration as the active one.\
-**Status:** the owner's cameras were calibrated on 12 December 2026 with a different, rough script on camera bar revision 2 ([enclosure, measured arrangement](../hardware/enclosure/README.md#measured-arrangement)). The owner did the procedure of the app with the strobe two times on 29 December 2026, and the app refused the two results (issue #541). Pull request #549 then changed how the app takes the pictures. This change with a person at the unit, and camera bar revision 3: **not measured**.
+**Result:** the status is `ok` or `warning`, not `refused`. The page "Camera calibration" shows the calibration as the active one.\
+**Status:** the page and its button are tested only with the simulated controller (issue #637): **not measured** with the hardware. The owner's cameras were calibrated on 12 December 2026 with a different, rough script on camera bar revision 2 ([enclosure, measured arrangement](../hardware/enclosure/README.md#measured-arrangement)). The owner did the procedure of the app with the strobe two times on 29 December 2026, and the app refused the two results (issue #541). Pull request #549 then changed how the app takes the pictures. This change with a person at the unit, and camera bar revision 3: **not measured**.
 
 ### 8.4 Assemble and measure the calibration fixture
 

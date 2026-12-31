@@ -540,7 +540,7 @@ def test_what_is_missing_blocks_the_start(rig: UiRig, tmp_path: Path) -> None:
         rig.window.update_setup()
         shows = page.conditions_label.text()
         assert not page.start_button.isEnabled() and text in shows
-        assert "calibration window" in shows and str(tmp_path) not in shows
+        assert "page Camera calibration" in shows and str(tmp_path) not in shows
         rig.clear_sent()
         page._start()
         assert rig.sent() == []
@@ -1143,7 +1143,7 @@ def test_the_real_core_answers_the_end_late(
 
 def test_the_real_calibration_window_comes_to_the_front(real: EndToEnd) -> None:
     rig = real
-    rig.window.open_calibration("Camera calibration")
+    rig.window.open_calibration()
     window = rig.window.findChildren(CalibrationWindow)[0]
     rig.window.activateWindow()  # as the click of the user does
     process_events()

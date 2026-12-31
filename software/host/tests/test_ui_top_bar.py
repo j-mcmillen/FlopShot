@@ -550,7 +550,7 @@ def test_the_buttons_of_the_banner_show_the_step_and_send_nothing_dangerous(
     window = rig.window
     resize_to(window, (1920, 1040))  # the buttons hide in a narrow window
     monkeypatch.setattr(window, "start_session_dialog", lambda: opened.append("session"))
-    monkeypatch.setattr(window, "open_calibration", lambda tab: opened.append(tab))
+    monkeypatch.setattr(window, "open_calibration", lambda: opened.append("window"))
     banner = window.top_bar.banner
 
     def click() -> None:
@@ -568,7 +568,7 @@ def test_the_buttons_of_the_banner_show_the_step_and_send_nothing_dangerous(
     rig.clear_sent()
 
     def marked_step(key: StepKey) -> None:
-        """The button shows the page and marks the step. The button of the step opens the window."""
+        """The button shows the page and marks the step. The button of the step goes on."""
         window.show_page(Page.PLAY)
         assert window.setup_page.marked is None
         count = len(opened)
@@ -578,9 +578,10 @@ def test_the_buttons_of_the_banner_show_the_step_and_send_nothing_dangerous(
         window.setup_page.rows[key].button.click()
 
     marked_step(StepKey.CAMERA_CALIBRATION)
+    assert window.step_page is StepKey.CAMERA_CALIBRATION  # a page since issue #637
     rig.emit(replace(CAL, movement="moved"))
     marked_step(StepKey.SESSION_CALIBRATION)
-    assert opened == ["session", "Camera calibration", "Session calibration"]
+    assert opened == ["session", "window"]
     rig.emit(CAL)
     window.show_page(Page.PLAY)
     click()
@@ -591,7 +592,7 @@ def test_the_buttons_of_the_banner_show_the_step_and_send_nothing_dangerous(
     window.show_page(Page.PLAY)
     rig.emit(fake.tee_event("placed", gate="open"))
     click()
-    assert len(opened) == 3 and window.page is Page.PLAY
+    assert len(opened) == 2 and window.page is Page.PLAY
     assert rig.sent() == []
 
 

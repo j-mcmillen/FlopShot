@@ -432,7 +432,8 @@ def test_each_menu_action_that_shows_another_window_ends_the_light(
         "Tee zones...",
         "Focus of the lenses...",
         "Shot browser...",
-        "Calibration...",
+        "Camera calibration...",
+        "Session calibration...",
         "OpenGolfSim...",
         "Open the log folder",
         "Save a problem report...",
@@ -794,7 +795,14 @@ def test_the_page_setup_keeps_its_rule_for_a_dark_picture(rig: UiRig) -> None:
 
 
 @pytest.mark.parametrize(
-    "key", [StepKey.CONNECTION, StepKey.PICTURES, StepKey.FOCUS, StepKey.TEE_ZONES]
+    "key",
+    [
+        StepKey.CONNECTION,
+        StepKey.PICTURES,
+        StepKey.FOCUS,
+        StepKey.TEE_ZONES,
+        StepKey.CAMERA_CALIBRATION,
+    ],
 )
 def test_each_control_of_the_step_pages_obeys_the_rule(rig: UiRig, key: StepKey) -> None:
     """While a control has the focus, only Esc operates. The controls are found at run time."""
