@@ -2021,6 +2021,7 @@ The vision design owns the rules (the status, the flags, the confidence). Sectio
 | `cameras_used` | The cameras of the positions of the fit (`BallPositions`) |
 | `cameras.<x>.frames`, `ball_images`, `club_images`, `text` | `FrameDetections` and `Association` of camera x. `text`: the notes for that camera, for example "No ball image in the frame." |
 | `ball_at_rest` (`position_unit_m`, `position_fixture_m`, `uncertainty_m`, `status`, `method`, the circle `x`, `y`, `r` of each camera) | `BallAtRest` (section 8.3) |
+| `ball_path` (`status`, `reason`, `model`, `bounce_us`, `image_checks`), only for a result of the flight fit (issue #627) | `BallFit` (`result.ball_path`). An `ImageCheck` without a finite place is left out. |
 | `quality.flags` (`name`, `keys`, `value`, `text`), `quality.examined` | `Quality.flags`, `Quality.examined` |
 | `run`, `origin`, `created_utc`, `app`, `record`, `session_id` | The caller and the writer (section 12) |
 
