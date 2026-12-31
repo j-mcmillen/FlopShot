@@ -13,8 +13,9 @@ window: the core (``flopshot.core.board_capture``) gives the pictures and sends 
 - The small picture needs a quarter of the time or less, and its corners are correct to
   approximately 1 px of the complete picture. The distance and the tilt are approximate
   (``rough_pose``: the nominal lens). They are for the display, not for the calculation.
-- The markers of a far board (from approximately 0.8 m) are too small in the small picture. If it
-  shows a marker but not the place of the board, the complete picture is examined too.
+- The markers of a far board (from approximately 0.7 m) are too small in the small picture. If it
+  shows a marker but not the place of the board, or less than ``FAR_PART`` of the corners of a board
+  that is farther away than ``FAR_M``, the complete picture is examined too.
 
 It does not tell if the calibration can use a picture of this pose: the light of the burst is 4.5 to
 5.1 times that of a watch flash, and the small picture does not tell the sharpness. The result of
@@ -48,6 +49,10 @@ _NO_PLACE = frozenset({"no_board", "no_corners", "few_corners", "one_line"})
 #: The gain of the second try gives this percentile of the picture the level of the display. Thus a
 #: bright place can have some percent of the picture, up to approximately 15 %.
 DARK_PERCENTILE = 80.0
+#: A far board: the complete picture is examined too if the small one shows less than this part of
+#: the corners that are in the picture. The target of the next picture needs them (issue #558).
+FAR_M = 0.65
+FAR_PART = 0.7
 #: No second try if its gain is less than this many times the gain of the first one.
 DARK_GAIN_MIN = 1.3
 
@@ -83,6 +88,14 @@ class BoardSight:
     tilt_y_deg: float | None = None
     #: The picture for the display (BGR, ``VIEW_WIDTH`` wide, brighter, without marks), or None.
     view: np.ndarray | None = None
+    #: The mode "still" of the pictures (``calibration/board_target.py``); None and empty in the
+    #: mode "time". ``in_target``: only for the camera of the target, None for the other one.
+    #: ``still``: the board did not move in the last results. ``change``: what the user must change
+    #: for this camera (codes of ``CHANGE_TEXT``), with ``change_text`` as one instruction.
+    in_target: bool | None = None
+    still: bool | None = None
+    change: tuple[str, ...] = ()
+    change_text: str = ""
 
 
 def _dark_gain(image: np.ndarray) -> float:
@@ -117,6 +130,10 @@ def board_sight(image: np.ndarray, board: BoardSpec, t_ns: int) -> BoardSight:
             bright, _, settings, det = again
     if det.reason in _NO_PLACE and det.markers:  # a far board (module text)
         det, scale = detect_board(bright, board, settings=settings), 1.0
+    elif _far_with_few_corners(det, board, scale):
+        full = detect_board(bright, board, settings=settings)
+        if full.count > det.count and full.reason not in _NO_PLACE:
+            det, scale = full, 1.0
     corners = (det.corners_px + 0.5) / scale - 0.5
     pose = outline = None
     if det.reason not in _NO_PLACE:
@@ -140,6 +157,22 @@ def board_sight(image: np.ndarray, board: BoardSpec, t_ns: int) -> BoardSight:
         tilt_y_deg=pose.tilt_y_deg if pose is not None and found else None,
         view=cv2.cvtColor(view, cv2.COLOR_GRAY2BGR),
     )
+
+
+def _far_with_few_corners(det: Detection, board: BoardSpec, scale: float) -> bool:
+    """If a far board shows less than ``FAR_PART`` of its corners in the small picture."""
+    if det.reason in _NO_PLACE:
+        return False
+    pose = rough_pose(det, board, NOMINAL_FOCAL_PX * scale)
+    if pose is None or pose.distance_m < FAR_M:
+        return False
+    points = board.corner_points_m()[:, :2]
+    h, _ = cv2.findHomography(points[det.ids], det.corners_px)
+    if h is None:
+        return False
+    places = cv2.perspectiveTransform(points[None], h)[0]
+    inside = ((places >= 0) & (places <= (det.width_px - 1, det.height_px - 1))).all(axis=1)
+    return det.count < FAR_PART * int(np.count_nonzero(inside))
 
 
 def _outline(board: BoardSpec, ids: np.ndarray, corners_px: np.ndarray) -> np.ndarray | None:
