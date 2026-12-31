@@ -13,7 +13,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
 import numpy as np
@@ -23,6 +23,10 @@ from flopshot.analysis.flight.optics import View
 from flopshot.analysis.flight.path import Path, Prior, Seen, shown, solve
 from flopshot.analysis.flight.search import Event, Found, Rest, Scene, mat_time
 from flopshot.analysis.settings import AnalysisSettings
+
+#: Gives the ``Prior`` for the images of the moving ball, those of the ball at rest, and the place
+#: of the ball at rest.
+PriorOf = Callable[[Sequence[Seen], Sequence[Seen], Rest | None], Prior]
 
 #: The reach (px) of the measurement in each round of the fit.
 _REACH = (14.0, 9.0, 6.0, 6.0)
@@ -55,10 +59,10 @@ class Candidate:
     begin: float
     rest: Rest | None
     checks: tuple[Check, ...]
+    #: The images of the fit, and the ball at rest in the pictures before the launch.
     seen: tuple[Seen, ...]
+    seen_rest: tuple[Seen, ...]
     score: float
-    #: The images between the launch and the bounce are not in ``checks``: their number.
-    before: int = 0
 
     def count(self, state: str) -> int:
         return sum(1 for c in self.checks if c.state == state)
@@ -125,7 +129,7 @@ class Shot:
             for frame in frames:
                 key = (f"{cam}{np.round(rest.p, 4).tolist()}", frame)
                 if key not in self.rest_seen:
-                    fixed = replace(path, straight=False, start=rest.p, v=np.zeros(3), grow=0.0)
+                    fixed = replace(path, straight=False, start=rest.p, v=np.zeros(3))
                     c = self._centre(view, frame, rest.p, replace(fixed, down_px=0.0), 9.0)
                     self.rest_seen[key] = None if c is None else _seen(view, None, rest.p, c, 0.0)
                 s = self.rest_seen[key]
@@ -154,17 +158,45 @@ def _events_after(scene: Scene, cam: str, begin: float) -> list[Event]:
     return [e for e in scene.events.get(cam, ()) if e.t > begin + _CONTACT_S]
 
 
-def _begin(scene: Scene, path: Path) -> float:
-    """The start of the free flight (s)."""
+def _begin(scene: Scene, path: Path, sink: float = 0.0) -> float:
+    """The start of the free flight (s). After a bounce: the time when the ball is at the height of
+    the ball at rest, less ``sink`` (m), on its way up."""
     if path.straight:
         return path.t0
     floor = path.rest if np.any(path.rest) else scene.tee
     if floor is None:
         return -math.inf
     t, _ = mat_time(
-        path.start[None], path.v[None], np.array([path.t0]), scene.gravity, scene.up, floor
+        path.start[None],
+        path.v[None],
+        np.array([path.t0]),
+        scene.gravity,
+        scene.up,
+        floor - sink * scene.up,
     )
-    return float(t[0]) if math.isfinite(t[0]) else -math.inf
+    if math.isfinite(t[0]):
+        return float(t[0])
+    # Always higher than the mat: the lowest point of the path.
+    return path.t0 - float(path.v @ scene.up) / float(scene.gravity @ scene.up)
+
+
+def _first(scene: Scene, path: Path, checks: Sequence[tuple[float, bool]], begin: float) -> float:
+    """The start of a flight after a bounce, from the images: an image near the mat that does not
+    agree, before all the images that agree, is before the bounce.
+
+    ``checks``: the time of each image, and True if it agrees."""
+    if path.straight:
+        return begin
+    good = [t for t, ok in checks if ok]
+    if not good:
+        return begin
+    floor = path.rest if np.any(path.rest) else scene.tee
+    for t, ok in checks:
+        if ok or t >= min(good) or floor is None:
+            continue
+        if float((path.at(t) - floor) @ scene.up) < scene.settings.flight_bounce_height_m:
+            begin = max(begin, t - _CONTACT_S + 1e-6)
+    return begin
 
 
 def _same(scene: Scene, a: Path, b: Path) -> bool:
@@ -185,13 +217,22 @@ def _same(scene: Scene, a: Path, b: Path) -> bool:
     return True
 
 
-def _refine(shot: Shot, found: Found, prior_of, known: Sequence[Candidate]) -> Candidate | None:
+def _refine(
+    shot: Shot,
+    found: Found,
+    prior_of: PriorOf,
+    known: Sequence[Candidate],
+    after: float = -math.inf,
+) -> Candidate | None:
+    """The fit from one start. ``known``: the results until now; the fit stops if it gives one of
+    them again. ``after``: the ball bounces after this time (s)."""
     scene, s = shot.scene, shot.settings
     path = found.path
-    seen: list[Seen] = []
-    used: set[tuple[str, int, str]] = set()
+    rest_seen: list[Seen] = []
+    used: set[tuple[str, tuple[str, int, int]]] = set()
+    sink = s.flight_bounce_sink_m
     for k, reach in enumerate(_REACH):
-        begin = _begin(scene, path)
+        begin = max(_begin(scene, path, sink), after)
         seen, used = [], set()
         times = []
         for cam, view in scene.views.items():
@@ -205,9 +246,9 @@ def _refine(shot: Shot, found: Found, prior_of, known: Sequence[Candidate]) -> C
                 if got is None or got[1].seen < s.flight_seen_min:
                     continue
                 seen.append(_seen(view, e.t, p, got[1], path.down_px))
-                used.add((cam, e.flash, e.kind))
+                used.add((cam, e.key))
                 times.append(e.t)
-        least = 2 if path.straight else 4
+        least = 2 if path.straight else 3
         if len(seen) < least or len(set(times)) < 2 - (path.straight and len(seen) >= 2):
             return None
         rest_seen = [] if found.rest is None else shot.rest_images(found.rest, path, begin)
@@ -221,16 +262,31 @@ def _refine(shot: Shot, found: Found, prior_of, known: Sequence[Candidate]) -> C
         if found.rest is None:
             new = replace(new, rest=path.rest)
         path = new
+        agree = []
+        for x in seen:
+            assert x.t is not None
+            miss = shown(scene.views[x.camera], path.at(x.t), path.down_px) - x.xy
+            agree.append((x.t, float(np.hypot(*miss)) <= s.flight_agree_px))
+        after = _first(scene, path, agree, after)
         if k < 2 and any(_same(scene, path, c.path) for c in known):
             return None
-    begin = _begin(scene, path)
+    begin = max(_begin(scene, path, sink), after)
     checks = _examine(shot, path, begin, used)
-    before = 0
-    return Candidate(path, begin, found.rest, checks, tuple(seen), found.score, before)
+    first = _first(scene, path, [(c.event.t, c.state == "agrees") for c in checks], begin)
+    checks = tuple(c for c in checks if c.event.t > first + _CONTACT_S)
+    return Candidate(
+        path,
+        max(_begin(scene, path), first),
+        found.rest,
+        checks,
+        tuple(seen),
+        tuple(rest_seen),
+        found.score,
+    )
 
 
 def _examine(
-    shot: Shot, path: Path, begin: float, used: set[tuple[str, int, str]]
+    shot: Shot, path: Path, begin: float, used: set[tuple[str, tuple[str, int, int]]]
 ) -> tuple[Check, ...]:
     """The comparison of each predicted ball image with the pictures."""
     scene, s = shot.scene, shot.settings
@@ -250,13 +306,13 @@ def _examine(
             state = "not_measured"
             if distance is not None:
                 state = "agrees" if distance <= s.flight_agree_px else "off"
-            was_used = (cam, e.flash, e.kind) in used and state != "not_measured"
+            was_used = (cam, e.key) in used and state != "not_measured"
             out.append(Check(cam, e, frame, xy, centre, distance, state, was_used))
     out.sort(key=lambda c: (c.event.t, c.camera))
     return tuple(out)
 
 
-def _value(c: Candidate, s: AnalysisSettings) -> float:
+def value(c: Candidate, s: AnalysisSettings) -> float:
     """How well a path explains the pictures: more images that agree is better, and an image that
     does not agree costs more than one that cannot be measured."""
     total = 0.0
@@ -270,17 +326,79 @@ def _value(c: Candidate, s: AnalysisSettings) -> float:
     return total - 0.1 * max(0.0, c.path.chi2 / c.path.dof - 2.0)
 
 
-def fit_paths(shot: Shot, prior_of, rests: Sequence[Rest]) -> list[Candidate]:
+def _later(shot: Shot, c: Candidate, prior_of: PriorOf) -> Iterator[Candidate]:
+    """Flights that begin at a bounce between the first images of ``c``: for a path that does not
+    pass its images well. The ball can touch the mat after one or more images."""
+    s = shot.settings
+    floor = c.path.rest if np.any(c.path.rest) else shot.scene.tee
+    if floor is None:
+        return
+    times = sorted({k.event.t for k in c.checks})
+    for t in times[:-2]:
+        height = float((c.path.at(t) - floor) @ shot.scene.up)
+        if height > s.flight_bounce_height_m:
+            return
+        start = c.path.moved(t) if not c.path.straight else c.path
+        free = replace(start, straight=False, t0=t, start=c.path.at(t), v=c.path.speed_at(t))
+        after = _refine(shot, Found(free, c.rest, c.score), prior_of, (), after=t)
+        if after is not None:
+            yield after
+
+
+def quality(c: Candidate) -> float:
+    """The mean squared residual of the images (in standard uncertainties)."""
+    return c.path.chi2 / c.path.dof
+
+
+def fit_paths(shot: Shot, prior_of: PriorOf, rests: Sequence[Rest]) -> list[Candidate]:
     """The candidates, the best first."""
     scene, s = shot.scene, shot.settings
     out: list[Candidate] = []
-    starts: list[Found] = []
-    straight = scene.launches(rests, one_camera=True)
-    starts.extend(straight[: 2 * s.flight_starts_max])
-    starts.extend(scene.flights(rests)[: 2 * s.flight_starts_max])
+    starts = scene.launches(rests, one_camera=True)[: s.flight_fits_max]
+    starts.extend(scene.flights(rests)[: s.flight_fits_max])
     for f in starts:
         c = _refine(shot, f, prior_of, out)
         if c is not None:
             out.append(c)
-    out.sort(key=lambda c: -_value(c, s))
-    return out
+    out.sort(key=lambda c: -value(c, s))
+    if not out:
+        return out
+    best = out[0]
+    if quality(best) > s.flight_bounce_chi2 or best.count("off"):
+        more = list(_later(shot, best, prior_of))
+        out.extend(c for c in more if quality(c) < 0.5 * quality(best))
+    return choose(out, s)
+
+
+def choose(found: list[Candidate], s: AnalysisSettings) -> list[Candidate]:
+    """The candidates with the selected one first.
+
+    The straight path from the ball at rest is the simplest explanation: it is selected if it
+    passes all its images, also those near the mat. Else a flight after a bounce is selected if it
+    explains the images better."""
+    found = sorted(found, key=lambda c: -value(c, s))
+    straight = [c for c in found if c.path.straight]
+    bounce = [c for c in found if not c.path.straight]
+    if not straight or not bounce:
+        return found
+    a, b = straight[0], bounce[0]
+    va, vb = value(a, s), value(b, s)
+    if vb <= va:
+        # A bounce after the first images has fewer images: it must be much better.
+        touch = [
+            c
+            for c in bounce
+            if a.count("agrees") - c.count("agrees") <= s.flight_bounce_lost_max
+            and not c.count("off")
+            and quality(c) < 0.5 * quality(a)
+            and (quality(a) > s.flight_bounce_chi2 or a.count("off"))
+        ]
+        first = min(touch, key=quality) if touch else a
+    else:
+        # Almost equal: the straight path, if it passes its images or the bounce does not pass them
+        # much better.
+        passes = not a.count("off") and (
+            quality(a) <= s.flight_bounce_chi2 or quality(b) > 0.5 * quality(a)
+        )
+        first = a if passes and vb - va < s.flight_bounce_better else b
+    return [first, *(c for c in found if c is not first)]

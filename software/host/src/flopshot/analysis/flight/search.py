@@ -15,7 +15,6 @@ Two types of paths:
 
 from __future__ import annotations
 
-import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
@@ -34,10 +33,16 @@ class Event:
     #: s after the time 0 of the fit.
     t: float
     kind: str
+    #: The camera trigger and the number of the flash.
+    group: int
     flash: int
     #: The pictures that can have its light: more than one if the flash is near the border
     #: between two exposures.
     frames: tuple[int, ...]
+
+    @property
+    def key(self) -> tuple[str, int, int]:
+        return self.kind, self.group, self.flash
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -73,8 +78,6 @@ class Scene:
     settings: AnalysisSettings
     #: The expected rest position and how far from it the ball can be (m), or ``None``.
     tee: np.ndarray | None = None
-    #: True: the ball can also go against ``ahead`` (the hand of the player is not known).
-    both_ways: bool = False
     peaks: dict[tuple[str, int], np.ndarray] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -83,6 +86,10 @@ class Scene:
             self.peaks[key] = m.peaks(s.flight_peak_min, s.flight_peaks_max)
 
     # ------------------------------------------------------------ the scores
+
+    def size(self, view: View, p: np.ndarray) -> np.ndarray:
+        """The usual radius of the edge of a ball image (px)."""
+        return view.radius(p) * (1.0 + self.settings.flight_grow)
 
     def look(self, cam: str, event: Event, xy: np.ndarray, r: np.ndarray) -> np.ndarray:
         """The best score near the places in the pictures of the event. NaN: not in the map."""
@@ -115,7 +122,7 @@ class Scene:
             rest_xy = None
             if rest is not None:
                 rest_xy = shown(view, rest.p, 0.0)
-                rest_r = view.radius(rest.p)
+                rest_r = self.size(view, rest.p)
                 for frame in {f for e in events for f in e.frames}:
                     m = self.maps.get((cam, frame))
                     if m is not None:
@@ -127,7 +134,7 @@ class Scene:
                 d = (e.t - t0)[:, None]
                 p = start + v * d + 0.5 * self.gravity * d * d
                 xy = view.project(p)
-                r = view.radius(p)
+                r = self.size(view, p)
                 q = self.look(cam, e, xy, r)
                 total += np.where(
                     free & np.isfinite(q), np.maximum(np.nan_to_num(q), 0.0) - zero, 0.0
@@ -185,7 +192,7 @@ class Scene:
         score = np.zeros(len(p))
         count = np.zeros(len(p))
         for cam, view in self.views.items():
-            xy, r = view.project(p), view.radius(p)
+            xy, r = view.project(p), self.size(view, p)
             mine = np.array([cam in c for c in cams])
             looks = [self.maps[cam, f].look(xy, r) for f in frames[cam]]
             if looks:
@@ -200,9 +207,21 @@ class Scene:
         for i in np.argsort(-np.where(ok, score, -1.0), kind="stable"):
             if not ok[i] or score[i] < s.flight_rest_score_min or len(out) >= s.flight_rests_max:
                 break
-            if all(np.linalg.norm(p[i] - o.p) > 0.012 for o in out):
+            if not any(self._one_ball(o, p[i], cams[i]) for o in out):
                 out.append(Rest(p[i], cams[i], float(score[i])))
         return out
+
+    def _one_ball(self, better: Rest, p: np.ndarray, cams: tuple[str, ...]) -> bool:
+        """True if ``p`` explains the same ball image as a place that is better."""
+        if np.linalg.norm(p - better.p) < 0.012:
+            return True
+        for cam in cams:
+            view = self.views[cam]
+            if cam in better.cameras and len(better.cameras) >= len(cams):
+                away = np.hypot(*(view.project(p) - view.project(better.p)))
+                if away < 0.6 * float(view.radius(p)):
+                    return True
+        return False
 
     def _stereo(self, a: np.ndarray, b: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """The positions of the pairs of places (camera A, camera B) that can be one ball, and
@@ -210,7 +229,7 @@ class Scene:
         s = self.settings
         va, vb = self.views["a"], self.views["b"]
         p, gap = midpoint(va.t, va.rays(a[:, :2]), vb.t, vb.rays(b[:, :2]))
-        ra, rb = va.radius(p), vb.radius(p)
+        ra, rb = self.size(va, p), self.size(vb, p)
         tol = s.flight_peak_radius_px
         z = np.linalg.norm(p, axis=-1)
         ok = (
@@ -227,10 +246,10 @@ class Scene:
         """The times (n,) and the positions (n, 3) of all the pairs of places of one flash."""
         if "a" not in self.views or "b" not in self.views:
             return np.zeros(0), np.zeros((0, 3))
-        other = {(e.kind, e.flash): e for e in self.events.get("b", ())}
+        other = {e.key: e for e in self.events.get("b", ())}
         times, points = [], []
         for e in self.events.get("a", ()):
-            f = other.get((e.kind, e.flash))
+            f = other.get(e.key)
             if f is None:
                 continue
             for fa in e.frames:
@@ -245,10 +264,7 @@ class Scene:
 
     def _forward(self, v: np.ndarray, speed: np.ndarray, side: float) -> np.ndarray:
         """True for each velocity whose direction a hit can give."""
-        ahead = v @ self.ahead
-        if self.both_ways:
-            ahead = np.abs(ahead)
-        return ahead > side * speed
+        return v @ self.ahead > side * speed
 
     # ------------------------------------------------------------ the paths
 
@@ -283,7 +299,7 @@ class Scene:
                             with np.errstate(divide="ignore", invalid="ignore"):
                                 far = ((rest.p - view.t) @ n.T)[None, :] / (d @ n.T)
                             q = view.t + far[..., None] * d[:, None, :]
-                            r = view.radius(np.nan_to_num(q))
+                            r = self.size(view, np.nan_to_num(q))
                             ok = (
                                 np.isfinite(far)
                                 & (far > s.position_distance_min_m)
@@ -313,7 +329,7 @@ class Scene:
             start = np.broadcast_to(rest.p, v.shape)
             total = self.score(start, v, t0, rest, t0)
             for k in _different(total, v, t0, s.flight_starts_max):
-                path = Path(True, float(t0[k]), rest.p, v[k], rest.p, 0.0, 0.0, g)
+                path = Path(True, float(t0[k]), rest.p, v[k], rest.p, 0.0, s.flight_grow, g)
                 out.append(Found(path, rest, float(total[k])))
         out.sort(key=lambda f: -f.score)
         return out
@@ -323,11 +339,16 @@ class Scene:
         s = self.settings
         g = self.gravity
         t, p = self.stereo_places()
-        if len(t) < 2:
+        if not len(t):
             return []
         i, j = np.nonzero(t[None, :] > t[:, None] + 1e-3)
-        dt = (t[j] - t[i])[:, None]
-        v = (p[j] - p[i]) / dt - 0.5 * g * dt  # the velocity at t[i]
+        pairs = [(t[i], p[i], t[j], p[j])]
+        for rest in rests:
+            pairs.extend(self._with_one_camera(t, p, rest))
+        t0 = np.concatenate([q[0] for q in pairs])
+        start = np.concatenate([q[1] for q in pairs])
+        dt = (np.concatenate([q[2] for q in pairs]) - t0)[:, None]
+        v = (np.concatenate([q[3] for q in pairs]) - start) / dt - 0.5 * g * dt
         speed = np.linalg.norm(v, axis=1)
         ok = (
             (speed > s.fit_speed_min_mps)
@@ -335,23 +356,24 @@ class Scene:
             & self._forward(v, speed, 0.3)
             & (v @ self.up > 0.05 * speed)
         )
-        i, v = i[ok], v[ok]
+        t0, start, v = t0[ok], start[ok], v[ok]
         if not len(v):
             return []
-        t0, start = t[i], p[i]
         out: list[Found] = []
-        for rest in rests or [None]:
+        places: list[Rest | None] = list(rests)
+        if not rests or rests[0].score < s.flight_rest_sure:
+            # The ball was possibly away before the first picture.
+            places.append(None)
+        for rest in places:
             floor = rest.p if rest is not None else self.tee
             if floor is None:
-                # Without a mat: the flight begins at its first place.
-                begin = t0 - 1e-3
+                # Without a mat: the ball flies before the first flash.
+                begin = np.full(len(t0), min(e.t for v in self.events.values() for e in v) - 1e-3)
                 ok = np.ones(len(t0), dtype=bool)
             else:
                 begin, down = mat_time(start, v, t0, g, self.up, floor)
                 off = down - floor
                 ahead = off @ self.ahead
-                if self.both_ways:
-                    ahead = np.abs(ahead)
                 across = np.abs(off @ np.cross(self.ahead, self.up))
                 ok = (
                     np.isfinite(begin)
@@ -362,8 +384,9 @@ class Scene:
             if not ok.any():
                 continue
             # Without the ball at rest in the score: the time of the impact is not known here.
-            total = self.score(start[ok], v[ok], t0[ok], None, begin[ok])
-            for k in _different(total, v[ok], t0[ok], s.flight_starts_max):
+            # An image near the mat can be before the bounce: it does not count.
+            total = self.score(start[ok], v[ok], t0[ok], None, begin[ok] + 1e-3)
+            for k in _different(total, v[ok], begin[ok], s.flight_starts_max):
                 path = Path(
                     False,
                     float(t0[ok][k]),
@@ -371,11 +394,48 @@ class Scene:
                     v[ok][k],
                     np.zeros(3) if rest is None else rest.p,
                     0.0,
-                    0.0,
+                    s.flight_grow,
                     g,
                 )
                 out.append(Found(path, rest, float(total[k])))
         out.sort(key=lambda f: -f.score)
+        return out
+
+    def _with_one_camera(
+        self, t: np.ndarray, p: np.ndarray, rest: Rest
+    ) -> list[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]:
+        """Pairs of a stereo place and a place of one camera at a later flash. The second is on
+        the vertical plane through the ball at rest and the stereo place: a bounce changes the
+        horizontal direction only a little."""
+        s = self.settings
+        out: list[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = []
+        n = np.cross(p - rest.p, self.up)
+        length = np.linalg.norm(n, axis=1)
+        far = length > 0.03
+        t, p, n = t[far], p[far], n[far] / length[far, None]
+        if not len(t):
+            return out
+        for cam, view in self.views.items():
+            for e in self.events.get(cam, ()):
+                late = t < e.t - 1e-3
+                for f in e.frames:
+                    place = self.peaks.get((cam, f))
+                    if place is None or not len(place) or not late.any():
+                        continue
+                    d = view.rays(place[:, :2])
+                    with np.errstate(divide="ignore", invalid="ignore"):
+                        z = ((rest.p - view.t) @ n.T)[None, :] / (d @ n.T)
+                    q = view.t + z[..., None] * d[:, None, :]
+                    r = self.size(view, np.nan_to_num(q))
+                    ok = (
+                        late[None, :]
+                        & np.isfinite(z)
+                        & (z > s.position_distance_min_m)
+                        & (z < s.position_distance_max_m)
+                        & (np.abs(r - place[:, None, 2]) < s.flight_peak_radius_px)
+                    )
+                    j, i = np.nonzero(ok)
+                    out.append((t[i], p[i], np.full(len(i), e.t), q[j, i]))
         return out
 
 
@@ -413,9 +473,3 @@ def _different(total: np.ndarray, v: np.ndarray, t0: np.ndarray, most: int) -> l
             if len(out) >= most:
                 break
     return out
-
-
-def angle_deg(v: np.ndarray, ahead: np.ndarray, up: np.ndarray) -> float:
-    """The horizontal angle of a velocity from the target line (degrees)."""
-    side = np.cross(ahead, up)
-    return math.degrees(math.atan2(float(v @ side), float(v @ ahead)))

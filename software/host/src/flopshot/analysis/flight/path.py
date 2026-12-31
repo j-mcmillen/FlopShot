@@ -145,6 +145,7 @@ class _Problem:
                 )
                 n += len(mine)
         self.images = n
+        self.have_rest = any(s.t is None for s in seen) or prior.rest is not None
         #: True for each row of the ball at rest: a full weight, because a path that does not
         #: begin at the ball at rest is not a launch.
         self.fixed = np.concatenate([np.full(len(g[2]), g[1]) for g in self.groups])
@@ -177,6 +178,14 @@ class _Problem:
         ]
         if self.straight:
             pr.append(x[:, :3] / s.flight_launch_sigma_m)
+        elif self.have_rest:
+            # A bounce changes the horizontal direction only a little: the flight after it goes
+            # away from the ball at rest.
+            v, up = x[:, 3:6], g / max(float(np.linalg.norm(g)), 1e-9)
+            n = np.cross(v, up)
+            n = n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
+            off = ((x[:, :3] - x[:, 7:10]) * n).sum(axis=1, keepdims=True)
+            pr.append(off / s.flight_bounce_side_m)
         if self.prior.rest is not None and self.prior.rest_cov is not None:
             root = np.linalg.cholesky(np.linalg.inv(self.prior.rest_cov)).T
             pr.append((x[:, 7:10] - self.prior.rest) @ root.T)
@@ -224,7 +233,7 @@ def solve(
     start = first.start - first.rest if first.straight else first.start
     if not first.straight:
         free[6] = False  # the reference time of a free path is a constant
-    have_rest = any(s.t is None for s in seen) or prior.rest is not None
+    have_rest = problem.have_rest
     if not have_rest:
         if first.straight:
             return None

@@ -351,9 +351,9 @@ class AnalysisSettings:
     flight_launch_sigma_m: float = 0.003
     #: How much the cameras can move after their calibration: the vertical move of the pictures of
     #: camera B (px).
-    flight_down_sigma_px: float = 1.5
+    flight_down_sigma_px: float = 1.0
     #: The relative error of the size of the ball images of a shot.
-    flight_grow_sigma: float = 0.05
+    flight_grow_sigma: float = 0.03
     #: The search. The smallest score of a place of a picture, and the largest number of places of
     #: one picture. The score is 0 to 1: 0.73 (median) for the ball images of 30 December 2026, 0.2
     #: or less for 90 % of the other places.
@@ -369,6 +369,8 @@ class AnalysisSettings:
     #: smallest score, and the largest number of places that it tries.
     flight_rest_frames: int = 5
     flight_rest_score_min: float = 0.45
+    #: With a lower score than this, the search also tries a flight without a ball at rest.
+    flight_rest_sure: float = 0.7
     flight_rests_max: int = 3
     #: The ball at rest is this near to the place of the session calibration (m): on the mat, and
     #: in height.
@@ -386,11 +388,56 @@ class AnalysisSettings:
     #: A measured ball image. The part of the lines of the outline with an edge of the ball, and the
     #: standard uncertainty of the growth of one image (px).
     flight_seen_min: float = 0.35
-    flight_grow_px: float = 1.5
+    flight_grow_px: float = 1.2
     #: The comparison of a predicted ball image with the picture (``ImageCheck``): the search around
     #: the predicted centre, and the largest distance of an image that agrees (px).
     flight_check_reach_px: float = 12.0
     flight_agree_px: float = 4.0
+    #: The bounce. The distance of the ball at rest from the vertical plane of the flight after the
+    #: bounce (standard uncertainty, m). An image that is lower than the ball at rest by more than
+    #: ``flight_bounce_sink_m`` is before the bounce, and an image that does not agree can be before
+    #: the bounce if it is lower than ``flight_bounce_height_m`` above the ball at rest.
+    flight_bounce_side_m: float = 0.010
+    flight_bounce_sink_m: float = 0.008
+    flight_bounce_height_m: float = 0.012
     #: The mean relative difference between the measured and the real radius of a ball image: the
     #: edge of a ball is dark, thus the measured radius is too small.
-    flight_grow: float = -0.05
+    flight_grow: float = -0.09
+    #: The number of starts of each model that the fit examines.
+    flight_fits_max: int = 5
+    #: The choice between a straight path and a bounce. A straight path with a mean squared residual
+    #: below this, and without an image that does not agree, passes its images.
+    flight_bounce_chi2: float = 3.0
+    #: A flight after a bounce that begins after the first images can lose this number of images.
+    flight_bounce_lost_max: int = 4
+    #: ... and it must explain the images better by this (approximately images) if the straight
+    #: path passes its images.
+    flight_bounce_better: float = 0.8
+    #: The decision. The smallest number of ball images that agree with the path.
+    flight_images_min: int = 3
+    #: The ball images that do not agree: the largest number, or this part of all the images. The
+    #: part of images that do not agree or cannot be measured, and the largest mean squared
+    #: residual.
+    flight_off_max: int = 1
+    flight_off_part: float = 0.2
+    flight_lost_part: float = 0.35
+    flight_chi2_max: float = 12.0
+    #: The largest relative uncertainty of the ball speed.
+    flight_speed_sigma_max: float = 0.08
+    #: Another path with the same number of images, a value that is less by at most this, and a
+    #: velocity that differs by more than this part: the images do not select the path.
+    flight_rival_value: float = 0.3
+    flight_rival_speed: float = 0.12
+    #: The uncertainty. The factor that the difference between two halves of the images gives, and
+    #: the turn of the cameras relative to each other (degrees, about the vertical axis).
+    flight_sigma_factor: float = 1.3
+    flight_turn_sigma_deg: float = 0.2
+    #: One camera: the standard uncertainty of the direction from the target line (degrees).
+    flight_side_sigma_deg: float = 8.0
+    #: The part of the horizontal speed that a bounce keeps (for the time of the impact).
+    flight_bounce_speed_kept: float = 0.8
+    #: How far a position of one flash can be from the path (m), in the output.
+    flight_spread_m: float = 0.01
+    #: The distances from the camera for the size of the ball images in the search (m).
+    flight_distance_min_m: float = 0.35
+    flight_distance_max_m: float = 1.0
