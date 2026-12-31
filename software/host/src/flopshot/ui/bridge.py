@@ -147,6 +147,7 @@ class UiEvents(QObject):
     # The camera calibration with the strobe and its focus step (issue #528).
     board_capture = Signal(object)
     focus_step = Signal(object)
+    watch_light = Signal(object)  # the watch flashes as light for the setup (issue #557)
     # The calibration of the live analysis (issue #411): the warning of the main window.
     live_calibration_status = Signal(object)
     # Capture mode, OpenGolfSim mode and the reference data (issue #140).
@@ -193,6 +194,7 @@ SIGNAL_FOR_TYPE: dict[str, str] = {
     "CalibrationStatusEvent": "calibration_status",
     "BoardCaptureEvent": "board_capture",
     "FocusEvent": "focus_step",
+    "WatchLightEvent": "watch_light",
     "LiveCalibrationStatus": "live_calibration_status",
     "ModeChanged": "mode_changed",
     "ReferenceSettingsChanged": "reference_settings_changed",

@@ -102,6 +102,7 @@ ENDING_TEXT = "The session ends. Wait."
 WAIT_TEXT = "Wait: the app has no state yet."
 NO_LINK_TEXT = "The controller is not connected: the app does not know the state."
 OTHER_DEVICE_TEXT = "To change the port or the cameras, start the app again."
+DETAILS_TIP = "Show the controller and the two cameras, with their last errors"
 FOCUS_TEXT = "Do this after a change of a lens."
 NO_CAMERA_CALIBRATION_TEXT = "No camera calibration: the app can only estimate the shot data."
 SYNTHETIC_TEXT = "The pictures are simulated: no calibration is necessary."
@@ -120,6 +121,7 @@ EARLIER_ZONES_TEXT = (
 )
 WATCHER_OFF_TEXT = "Off: the app cannot see if a ball is on the tee."
 ZONES_FIRST_TEXT = "Set a tee zone first."
+LIGHT_ON_TEXT = "On. Now the strobe flashes only for the pictures of the setup."
 WATCHER_WAITS_TEXT = "On, but the strobe was armed without it."
 OFF_STOPS_TEXT = f'"Switch off": {STOPS_TEXT}'
 CAPTURE_TEXT = (
@@ -186,6 +188,10 @@ class SetupInputs:
     waits_for_arm: bool = False
     output: OutputView = field(default_factory=OutputView)
     arm: Any | None = None
+    #: The changes of the rotation and the exposure that are not applied.
+    camera_changes: int = 0
+    #: This arm is only light for the pictures of the setup (``WatchLightEvent``).
+    light_on: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,6 +203,8 @@ class Step:
     action: str = ""
     tip: str = ""  # the tooltip of the button
     word: str = ""  # the word of the state, if it is not the usual one
+    #: The action of the small second button "Details...", or "": no second button.
+    details: str = ""
 
     @property
     def title(self) -> str:
@@ -299,13 +307,13 @@ def _reconnect(target: str, text: str) -> Step:
         CONNECT_AGAIN,  # the text and the tooltip name the device
         f"reconnect:{target}",
         f"Connect {what} again now",
+        details="connection",
     )
 
 
 def _connection(i: SetupInputs) -> Step:
     def step(state: StepState, text: str) -> Step:
-        tip = f"Open the page Settings: the controller settings. {OTHER_DEVICE_TEXT}"
-        return Step(StepKey.CONNECTION, state, text, DETAILS, "controller", tip)
+        return Step(StepKey.CONNECTION, state, text, DETAILS, "connection", DETAILS_TIP)
 
     if i.session == "none":
         return Step(
@@ -370,13 +378,17 @@ def _pictures(i: SetupInputs) -> Step:
             parts.append(f"Camera {camera.upper()}: {', '.join(words)}.")
     if not any("exposure" in part for part in parts):
         parts.append("The exposure is not known.")
+    if i.camera_changes:
+        count = i.camera_changes
+        changes = "1 change is" if count == 1 else f"{count} changes are"
+        parts.insert(0, f"{changes} not applied.")
     return Step(
         StepKey.PICTURES,
         StepState.OPTIONAL,
         " ".join(parts),
         ADJUST,
-        "cameras",
-        "Open the page Settings, section Cameras",
+        "pictures",
+        "Show the picture of each camera, with its rotation and its exposure",
     )
 
 
@@ -443,7 +455,8 @@ def _zone_state(i: SetupInputs) -> tuple[StepState, str, bool]:
     saved = getattr(tee, "saved_config", None) or used
     # A session without tee watcher settings: the core tells no config (``TeeEvent.config`` None),
     # and it uses no zone.
-    if saved is None and not tee.enabled and not tee.config_enabled:
+    # In an arm that is only light for the setup, ``enabled`` is True without a config.
+    if saved is None and (i.light_on or not tee.enabled) and not tee.config_enabled:
         return StepState.TO_DO, EARLIER_ZONES_TEXT if i.earlier_zones else NO_ZONES_TEXT, False
     if not isinstance(saved, TeeWatchConfig) or not isinstance(used, TeeWatchConfig):
         return StepState.NOT_KNOWN, WAIT_TEXT, False
@@ -510,7 +523,7 @@ def _tee_watcher(i: SetupInputs) -> Step:
         text = WATCHER_OFF_TEXT
         if _zone_state(i)[0] is StepState.TO_DO:
             text += f" {ZONES_FIRST_TEXT}"
-        elif reason and "tee watcher is off" not in reason.lower():
+        elif reason and not i.light_on and "tee watcher is off" not in reason.lower():
             text += f" {reason}"
         return step(StepState.TO_DO, text)
     if tee.enabled and tee.flash_ok is False:
@@ -520,6 +533,8 @@ def _tee_watcher(i: SetupInputs) -> Step:
     if not config.zones:
         # No zone is in use. The step before it tells the cause: this one follows it.
         return step(StepState.TO_DO, f"It cannot operate. {reason or ZONES_FIRST_TEXT}")
+    if i.light_on:  # the reason is that of the light, not a problem of the tee watcher
+        return step(StepState.DONE, LIGHT_ON_TEXT)
     if i.waits_for_arm and not tee.enabled and "tee watcher is off" in reason.lower():
         return step(StepState.TO_DO, WATCHER_WAITS_TEXT)  # the reason is that of the present arm
     if reason or not tee.enabled:

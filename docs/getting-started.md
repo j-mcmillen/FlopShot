@@ -298,11 +298,11 @@ A camera without a serial number has the identity of its USB port. Do not move i
 ### 7.5 Operate the app with the unit
 
 1. Do the command `uv run flopshot --port COM5 --camera-a <text> --camera-b <text>` with your port and the identifications of step 7.4 ([options](../software/host/README.md#options)). Start a session.
-2. Open the setup preview in the menu "Tools". The images must be upright. If they are not, set "Rotation" to 180 degrees on the page `Settings` (Ctrl+3), section "Cameras", then push "Apply". The value applies from the next session ([settings and setup preview](../software/host/README.md#settings-and-setup-preview)).
+2. Open the page `Setup` (Ctrl+2) and push "Adjust..." of the step "Camera pictures". The images must be upright. If they are not, set "Rotation" to 180 degrees below the picture, then push "Apply". The value applies at once ([settings and setup preview](../software/host/README.md#settings-and-setup-preview)).
 3. Do the check "Shade from the cap" for each filter cap ([filter cap, checks](../hardware/filter-cap/README.md#checks)). Remove the filter disc and the ring for this check. Install them again after it.
-4. End the session. Set the rotation before you calibrate: a calibration is valid only for the rotation of its pictures.
+4. Set the rotation before you calibrate: a calibration is valid only for the rotation of its pictures.
 
-With the 850 nm filters, the image is dark in room light. Use an 850 nm lamp to see an image. For the focus, the app can use the light of the strobe (step 8.2).
+With the 850 nm filters, the image is dark in room light. In stream mode, use an 850 nm lamp to see an image. In trigger mode, the page `Camera pictures` shows "No picture" without the light of the strobe, also with a lamp. When the strobe operates, the page can use its light in the two modes: read the text above the button before you push it. For the focus, the app can use the light of the strobe (step 8.2).
 
 **Result:** the top bar shows the controller with its firmware version and the two cameras. The two images are upright. The corners of the images are not darker with the cap. The arm state is "NOT ARMED".\
 **Status:** the owner used the app with the board and the two cameras on 29 December 2026 (issue #546). The check of the filter cap: **not measured**.

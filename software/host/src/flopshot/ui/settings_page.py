@@ -51,6 +51,7 @@ from flopshot.ui.firmware_panel import FirmwareBox, FirmwareUpdateControl
 from flopshot.ui.fit import ElidedButton, ElidedLabel, text_width
 from flopshot.ui.opengolfsim_panel import OpenGolfSimBox, OpenGolfSimControl
 from flopshot.ui.profiles import active_name
+from flopshot.ui.rotation_notes import GENERAL_TEXT, rotation_effects
 from flopshot.ui.setting_editors import MoreBox, SettingRow, set_bold, set_css, text_label
 from flopshot.ui.settings_catalog import (
     SECTION_INTROS,
@@ -59,6 +60,7 @@ from flopshot.ui.settings_catalog import (
     SettingsState,
 )
 from flopshot.ui.settings_sections import (
+    STEP_VALUES,
     ArmTime,
     CamerasBox,
     ControllerValues,
@@ -67,6 +69,7 @@ from flopshot.ui.settings_sections import (
     read_button,
 )
 from flopshot.ui.status import can_be_armed, is_unconfirmed
+from flopshot.ui.step_page import control_in
 from flopshot.ui.tee_settings import NOT_SENT_TEXT
 from flopshot.ui.top_bar import SMALL_WIDTH, scaled
 
@@ -140,10 +143,12 @@ class SectionView(QScrollArea):
 
 
 class ChangesBar(QFrame):
-    """The changes that are not applied, Discard and Apply."""
+    """The changes that are not applied, Discard and Apply. ``no_changes``: the text without
+    one."""
 
-    def __init__(self) -> None:
+    def __init__(self, no_changes: str = NO_CHANGES_TEXT) -> None:
         super().__init__()
+        self.no_changes = no_changes
         self.setObjectName("changesBar")
         self.count_label = ElidedLabel(min_text=changes_text(99))
         set_bold(self.count_label, True)
@@ -167,7 +172,7 @@ class ChangesBar(QFrame):
 
     def show_changes(self, changes: list[Change]) -> None:
         count = len(changes)
-        self.count_label.setText(changes_text(count) if count else NO_CHANGES_TEXT)
+        self.count_label.setText(changes_text(count) if count else self.no_changes)
         parts = []
         if any(c.when.stops for c in changes):
             parts.append("Apply stops the strobe")
@@ -265,6 +270,7 @@ class SettingsPage(QWidget):
         self._look.setInterval(0)
         self._look.timeout.connect(self._look_at_the_answers)
         self._count = 0
+        self._zones: tuple[object, object] = (None, None)
         self.views = {key: SectionView(key) for key in SectionKey}
         self.controller = ControllerValues(self, self._place, self)
         self.arm_time = ArmTime(self)
@@ -377,6 +383,8 @@ class SettingsPage(QWidget):
             ("controller_settings", self.on_controller_settings),
             ("arm_state", self.on_arm_state),
             ("camera_status", self.on_camera_status),
+            ("camera_rotation_changed", self.on_rotation_changed),
+            ("calibration_status", self.on_calibration_status),
             ("link_status", self.on_link_status),
             ("message", self.on_message),
             ("tee_event", self.on_tee_event),
@@ -489,14 +497,9 @@ class SettingsPage(QWidget):
     # ------------------------------------------------------------------ the keys
 
     def control_of(self, widget: QWidget | None) -> QWidget | None:
-        """``widget`` if it is a control of the page, else None. Each widget inside the page counts,
-        of any kind: while it has the focus, the main window takes no key other than Esc (design
-        11). An open list is a window of its own: it counts as its choice."""
-        while widget is not None and widget.window().windowType() == Qt.WindowType.Popup:
-            widget = widget.window().parentWidget()
-        if widget is None or widget is self or not self.isAncestorOf(widget):
-            return None
-        return widget
+        """``widget`` if it is a control of the page, else None: while it has the focus, the main
+        window takes no key other than Esc (design 11, ``step_page.control_in``)."""
+        return control_in(self, widget)
 
     # ------------------------------------------------------------------ the sections
 
@@ -575,6 +578,24 @@ class SettingsPage(QWidget):
     def discard(self) -> None:
         for part in self.parts:
             part.discard()
+        self.update_changes()
+
+    def rotation_effects(self, camera: str, now: int, new: int) -> str:
+        if not self.state.running:
+            return GENERAL_TEXT if now != new else ""
+        tee = getattr(self.proxy, "tee_event", None)
+        calibration = getattr(self.proxy, "calibration_status", None)
+        return " ".join(rotation_effects(camera, now, new, tee, calibration))
+
+    # ---- the step page "Camera pictures" shows two values of each camera (``STEP_VALUES``)
+
+    def apply_step_values(self) -> None:
+        """Apply of the step page: only the values that it shows. The same path as ``apply``."""
+        self.one_click(lambda: self.cameras.apply(STEP_VALUES))
+        self.update_changes()
+
+    def discard_step_values(self) -> None:
+        self.cameras.discard(STEP_VALUES)
         self.update_changes()
 
     # ------------------------------------------------------------------ the question
@@ -743,6 +764,14 @@ class SettingsPage(QWidget):
         if box is not None:
             box.on_status(status)
 
+    def on_rotation_changed(self, event: Any) -> None:
+        box = self.cameras.boxes.get(event.camera)
+        if box is not None:
+            box.on_rotation_changed(event)
+
+    def on_calibration_status(self, _event: object) -> None:
+        self.cameras.show_state()  # what a new rotation makes necessary again
+
     def on_message(self, message: Any) -> None:
         if message.level == "error" and message.text.startswith(READ_FAILED):
             self._read_since = None  # no values follow
@@ -752,6 +781,10 @@ class SettingsPage(QWidget):
 
     def on_tee_event(self, event: Any) -> None:
         self.tee_box.on_tee_event(event)
+        zones = (event.config, getattr(event, "saved_config", None))
+        if zones != self._zones:  # the event comes with each status: not each time
+            self._zones = zones
+            self.cameras.show_state()
 
     def on_tee_watch_sent(self, _command: object) -> None:
         """A window (this page, the page Setup or the setup preview) sent ``SetTeeWatch``."""
