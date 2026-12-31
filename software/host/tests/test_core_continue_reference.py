@@ -14,7 +14,15 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from integration_rig import Events, SimSetup, crash, session_folder, shoot, start_app
+from integration_rig import (
+    Events,
+    SimSetup,
+    crash,
+    running_session_info,
+    session_folder,
+    shoot,
+    start_app,
+)
 from ogs_server import SimOpenGolfSim
 from test_runner import NoKeys
 
@@ -149,8 +157,8 @@ def test_the_file_wins_and_the_output_stays_off_in_capture_mode(
     app.command(cmd.SetOpenGolfSim(config))
     sim_setup.server.controller.test_ready()
     shoot(app, events, [3])
-    app.writer.wait_idle(5)
-    assert session_json(folder)["settings"] == before  # the continue wrote no mode, no settings
+    settings_now = running_session_info(app).extra["settings"]
+    assert settings_now == before  # the continue wrote no mode, no settings
     assert texts(events).count(OUTPUT_OFF_TEXT) == 2
     assert not app.core.opengolfsim or not app.core.opengolfsim.config.enabled
     app.end()
