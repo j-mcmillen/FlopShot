@@ -13,11 +13,25 @@ from functools import cache
 import numpy as np
 import pytest
 
+from flopshot.analysis import AnalysisInput, analyse_record
 from flopshot.analysis.calibration import CameraCalibration, SessionCalibration
 from flopshot.analysis.flight import FlightResult, fit_flight
 from flopshot.analysis.flight.pictures import FlashFrames, Pictures
 from flopshot.analysis.reference import angles_of
+from flopshot.analysis.result import to_json
 from flopshot.analysis.types import Flash
+from flopshot.core.analysis import summary_of
+from flopshot.output.shotvalues import decide_shot
+from flopshot.storage.model import (
+    AppInfo,
+    CameraRecord,
+    ControllerInfo,
+    FrameFlash,
+    FrameRecord,
+    Labels,
+    ShotRecord,
+    StreamInfo,
+)
 from flopshot.synth import Renderer, ShotSpec, render_shot
 from flopshot.synth.calibration import (
     synthetic_camera_calibration,
@@ -116,15 +130,18 @@ def test_the_values_of_a_shot(
     assert got[0] == pytest.approx(speed, rel=0.008)
     assert got[1] == pytest.approx(vla, abs=0.4)
     assert got[2] == pytest.approx(hla, abs=1.5)
-    assert fit.launch_us is not None and fit.launch_sigma_us is not None
-    assert abs(fit.launch_us - LAUNCH_US) < max(150.0, 1.1 * fit.launch_sigma_us)
+    if speed == 70.0:
+        # The ball is out of the view before the last flash: launch times one flash apart are
+        # possible (``test_the_microphone_selects_the_launch_time``).
+        assert fit.launch_us is None and fit.launch_sigma_us is None
+    else:
+        assert fit.launch_us == pytest.approx(LAUNCH_US, abs=150.0)
     assert fit.bounce_us is None
     assert fit.ball_speed_sigma_mps is not None and fit.ball_speed_sigma_mps < 0.02 * speed
     assert fit.image_checks and all(c.state == "agrees" for c in fit.image_checks)
     # The other steps get each image with its flash.
     moving = result.association.moving
     assert len(moving["a"]) >= 3 and all(i.flash is not None for i in moving["a"])
-    assert not result.association.ambiguous
 
 
 @pytest.mark.parametrize(
@@ -153,7 +170,7 @@ def test_the_microphone_selects_the_launch_time() -> None:
     made the first one."""
     s = shot("study", 0.7, 70.0, 11.0, 2.0)
     without, result = s.fit().fit, s.fit(impact_us=LAUNCH_US - 300.0)
-    assert without.launch_sigma_us is not None and without.launch_sigma_us > 1000.0
+    assert without.status == "ok" and without.launch_us is None
     assert result.fit.launch_us == pytest.approx(LAUNCH_US, abs=150.0)
     assert result.fit.launch_sigma_us is not None and result.fit.launch_sigma_us < 150.0
     assert s.values(result) == pytest.approx((70.0, 11.0, 2.0), abs=0.6)
@@ -214,6 +231,86 @@ def test_a_bounce_gives_the_flight_after_it() -> None:
     assert fit.t0_us == fit.bounce_us
     # The impact of the club was before the bounce.
     assert fit.launch_us is not None and fit.launch_us < fit.bounce_us
+
+
+def test_a_record_with_a_bounce_from_the_pictures_to_the_output() -> None:
+    """The complete analysis of a stream record: the values are ``estimated``, they are those after
+    the bounce, and what needs the speed at the impact (spin model, smash factor, launch time for
+    the offset learning) does not use them."""
+    s = bounce_shot(14.0, 30.0, 2.0, 0.08)
+    lists = s.pictures.flashes["a"]
+    cameras = {}
+    for cam in ("a", "b"):
+        frames = []
+        for frame in (0, 1):
+            own = [f for f in lists if f.frames == (frame,)]
+            times = [int(f.t_us) for f in own]
+            image = s.pictures.images[cam, frame]
+            frames.append(
+                FrameRecord(
+                    frame,
+                    "ok",
+                    encoding="png-gray8",
+                    width=image.shape[1],
+                    height=image.shape[0],
+                    flash_us=times,
+                    image=image,
+                    open_us=times[0] - 300,
+                    close_us=times[-1] + 300,
+                    ball_flashes=[FrameFlash(f.flash, int(f.t_us)) for f in own],
+                    level=float(image.mean()),
+                )
+            )
+        info = StreamInfo(
+            from_us=int(LAUNCH_US) - 50_000,
+            to_us=int(LAUNCH_US) + 150_000,
+            reference="trigger_us",
+            reference_us=int(LAUNCH_US),
+            shutter_source="edges",
+            first_open_us=frames[0].open_us,
+            period_us=8290.0,
+            exposure_us=7831.0,
+            open_rule="exposure_setting",
+            frame_delay_us=14_000,
+            delay_source="light",
+            frames_missing=0,
+            ball_outside=[],
+        )
+        cameras[cam] = CameraRecord("ok", None, frames, None, info)
+    record = ShotRecord(
+        number=1,
+        session_id="s",
+        created_utc="2026-12-31T10:00:00Z",
+        app=AppInfo("test"),
+        controller=ControllerInfo(None, None, None, None),
+        trigger="radar",
+        clock=None,
+        controller_record={"flash_us": [int(f.t_us) for f in lists]},
+        cameras=cameras,
+    )
+    result = analyse_record(
+        AnalysisInput(
+            record=record,
+            record_dir=None,
+            labels=Labels(),
+            camera_calibration=s.cameras,
+            session_calibration=s.session,
+        )
+    )
+    obj = to_json(
+        result, 1, "live", record_number=1, session_id="s", created_utc="x", app=AppInfo("test")
+    )
+    assert obj["ball_path"]["status"] == "ok" and obj["ball_path"]["model"] == "bounce"
+    shot_values = obj["shot"]
+    for key, true, limit in (("ball_speed_mps", 14.0, 0.5), ("vla_deg", 30.0, 1.0)):
+        assert shot_values[key]["status"] == "estimated", key
+        assert shot_values[key]["value"] == pytest.approx(true, abs=limit)
+    assert "ball_bounced" in [f["name"] for f in obj["quality"]["flags"]]
+    assert obj["times"]["launch_us"] < obj["ball_path"]["bounce_us"]
+    assert result.spin is None or shot_values["spin_rate_rpm"]["status"] == "none"
+    assert summary_of(obj).bounced
+    sent = decide_shot(obj)
+    assert sent.sent, sent
 
 
 def test_the_same_pictures_give_the_same_result() -> None:

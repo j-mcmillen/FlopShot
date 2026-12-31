@@ -89,11 +89,11 @@ More rules:
 | `few_ball_images` | Association | Fail if the flash numbers are not certain and limit the values, else warning. Fail of the step "fit" if the fit has fewer than 3 positions and this is the reason why a value is not measured (section 4.2). |
 | `one_camera` | Association | Fail for the ball. Warning if it is only for the club speed, if there is no camera calibration (the analysis then always uses one camera), or if a camera does not show the ball (an earlier step has the cause). |
 | `fit_rejected` | Fit | Fail |
-| `path_misses_rest` | Fit | Fail (the path of the ball images is not the launch, for example after a bounce on the mat) |
+| `path_misses_rest` (only a result before analysis 0.19.0) | Fit | Fail (the path of the ball images is not the launch, for example after a bounce on the mat) |
 | `ball_bounced` | Fit | Fail (the values are those of the flight after a bounce on the mat, not those of the launch) |
 | `ball_images_disagree` | Fit | Fail |
-| `radius_contradiction` | Fit | Fail |
-| `launch_outside_window` | Fit | Fail |
+| `radius_contradiction` (only a result before analysis 0.19.0) | Fit | Fail |
+| `launch_outside_window` (only a result before analysis 0.19.0) | Fit | Fail |
 | `mic_disagrees` | Fit | Fail |
 | `radar_disagrees` | Fit | Fail for the ball speed, warning for the club speed |
 | `club_not_found` | Fit | Warning |
@@ -134,7 +134,7 @@ The report has the full text of each line. A number is the stage and the place o
 | 3.7 No false trigger in 30 minutes | The time in which the controller was ready, with the ball gate not closed, is added. Pass: 30 minutes or more of it without a false trigger, at any place of the session. Fail: 30 minutes or more in total, but no 30 minutes without a false trigger. The value gives the longest time without one, and the number of the false triggers. The 5 seconds before the time of a false-trigger record do not count: the trigger was in them. If the app stopped and started again, the ready time ends at the last event before the start. | Less than 30 minutes in total, a record without a known report or time, or no `state` events in the session (also each synthetic session). The files do not tell if the room had normal sounds. |
 | 3.8 200 saved shots | The number of recorded shots that have the frames of the two cameras. Fewer is a fail: the tool sees only the sessions that it gets. | Only if the records that cannot be read, or whose trigger is not known, could complete the number. |
 | 4.1 Shot data for 95 of 100 | Good: the ball speed and the two launch angles are measured, and the club speed has a value. | Fewer than 100 recorded shots with 5 bad ones or fewer, records without an analysis result, or records that are possibly attempts. |
-| 4.2 The times agree | For each recorded shot with a ball speed: the detection is before the impact, and the analysis examined `mic_disagrees` and `launch_outside_window` and did not set them. **Limit:** by default the analysis does not use the microphone as evidence (the setting `mic_hint` is off, vision design, section 8.4). The flag `mic_disagrees` then cannot occur, and this line does not compare the images with the microphone: it can pass with a large microphone difference (issue #498). Read the largest microphone difference in the text of the line. | No such shot, or a time is missing. |
+| 4.2 The times agree | For each recorded shot with a ball speed: the detection is before the impact, and the analysis examined `mic_disagrees` and did not set it (nor `launch_outside_window`, which only a result before analysis 0.19.0 can have). **Limit:** by default the analysis does not use the microphone as evidence (the setting `mic_hint` is off, vision design, section 8.4). The flag `mic_disagrees` then cannot occur, and this line does not compare the images with the microphone: it can pass with a large microphone difference (issue #498). Read the largest microphone difference in the text of the line. | No such shot, or a time is missing. |
 | 4.3 Club speed, radar | The difference between the images and the side radar is 10 percent or less. Only the shots with the two values count. | No shot has the two values. The simulated radar gives no speed. |
 | 4.4 Ball speed, radar | As 4.3, for the ball speed. | As 4.3. |
 | 4.5 Launch angles | None. | Always: there is no second source. A person examines the scale check and the flight in the simulator software. |

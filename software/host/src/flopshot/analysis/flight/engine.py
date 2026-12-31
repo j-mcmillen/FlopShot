@@ -34,6 +34,8 @@ _REACH = (14.0, 9.0, 6.0, 6.0)
 _SAME_PX = 0.5
 #: A ball image this soon after the start of the free flight (s) can still be in contact.
 _CONTACT_S = 3e-4
+#: Two flights whose velocities differ by less than this part are the same flight.
+_SAME_VELOCITY = 0.01
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -321,8 +323,9 @@ def _refine(
             return None
         if k >= 1 and change < _SAME_PX:
             break  # one more round measures the same edges
-    if path.straight and found.rest is not None and path.t0 < scene.first_time():
-        return None  # a flash showed the ball at rest: the launch is after it
+    left = path.t0 if path.straight else max(_begin(scene, path), after)
+    if found.rest is not None and -math.inf < left < scene.first_time():
+        return None  # a flash showed the ball at rest: the launch (or the bounce) is after it
     if path.straight and np.linalg.norm(path.start - path.rest) > s.flight_rest_miss_max_m:
         return None  # the path does not come from the ball at rest
     if abs(path.down_px) > s.flight_down_max_px:
@@ -581,6 +584,12 @@ def fit_paths(
     return choose(out, possible, s)
 
 
+def _same_flight(a: Candidate, b: Candidate) -> bool:
+    """The two paths have the same velocity at the start of the flight ``b``."""
+    va, vb = (c.path.speed_at(b.begin if math.isfinite(b.begin) else b.path.t0) for c in (a, b))
+    return float(np.linalg.norm(va - vb)) < _SAME_VELOCITY * float(np.linalg.norm(va))
+
+
 def choose(
     found: list[Candidate], possible: Callable[[Candidate], bool], s: AnalysisSettings
 ) -> list[Candidate]:
@@ -599,6 +608,10 @@ def choose(
         return found
     a, b = straight[0], bounce[0]
     va, vb = value(a, s), value(b, s)
+    if _same_flight(a, b) and a.count("off") <= 1 and quality(a) <= s.flight_bounce_chi2:
+        # The path "after a bounce" is the straight path without its first image, for example one
+        # that touches the image of the ball at rest: nothing changed the flight.
+        return [a, *(c for c in found if c is not a)]
     if vb <= va:
         # A bounce after the first images has fewer images: it must be much better.
         touch = [

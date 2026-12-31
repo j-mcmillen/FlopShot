@@ -51,9 +51,6 @@ class AnalysisSettings:
     centre_sigma_floor_px: float = 0.25
 
     # --- The microphone and the radar (section 8.4) ---
-    #: A ball observation with a larger saturated part is a candidate for the ball at
-    #: rest.
-    rest_saturated_fraction: float = 0.3
     #: The impact time of the microphone is evidence: the flight fit uses it to select one of the
     #: launch times that agree with the same images, and the check ``FitChecks.mic_launch_z``
     #: (section 8.4) compares the two times. False: they do not get it, thus the microphone
@@ -70,8 +67,6 @@ class AnalysisSettings:
     #: The factor of the flag ``radar_disagrees`` (section 10.1): the number of combined standard
     #: uncertainties.
     radar_sigma_factor: float = 3.0
-    #: Step 7: the largest distance of a pair from the epipolar line (px).
-    epipolar_max_px: float = 2.0
 
     # --- Step 3: position (section 8.3) ---
     #: A position nearer to camera A or farther from it is a failure (``out_of_range``). A
@@ -275,6 +270,12 @@ class AnalysisSettings:
     #: velocity that differs by more than this part: the images do not select the path.
     flight_rival_value: float = 0.3
     flight_rival_speed: float = 0.12
+    #: A path with two flashes only (issue #415): the light of the ball at rest tells the number of
+    #: the flashes before the launch (not in stream mode). The saturated part of a ball at rest
+    #: that gives only a lower limit, and the largest relative difference of two flash spacings
+    #: that are the same.
+    flight_rest_full_part: float = 0.05
+    flight_spacing_same: float = 0.05
     #: The uncertainty. The factor that the difference between two halves of the images gives, and
     #: the turn of the cameras relative to each other (degrees, about the vertical axis).
     flight_sigma_factor: float = 1.3

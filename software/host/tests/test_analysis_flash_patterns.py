@@ -8,8 +8,7 @@ set, full size): the same shot, rig, geometry and flash pattern as the record of
 (``flopshot.synth.sets.build.jobs`` with ``count=20``), in a session of one record. Only the
 test reads ``truth.json``.
 
-- A ball image that the edge of the image cuts: the position is marked with
-  ``radius_contradiction`` or it is accurate (no new rule, section 9.10).
+- A ball image that the edge of the image cuts gives no position or an accurate one (section 9.10).
 - KNOWN FACT, NOT A TARGET: slow wedges (below 20 m/s) give one merged circle with the 8-flash
   pattern and no two-camera result. The test records the behaviour of today on the two
   profiles. A change of the detector that separates the images makes it fail: then change the
@@ -18,6 +17,7 @@ test reads ``truth.json``.
 
 from __future__ import annotations
 
+import math
 from dataclasses import replace
 from functools import cache
 from pathlib import Path
@@ -73,39 +73,46 @@ def cut_fraction(x: float, y: float, r: float, width: int, height: int) -> float
     return float(1.0 - inside.mean())
 
 
-def _cut_positions(result, truth, inp) -> list[tuple[float, float, bool]]:
-    """(cut part, error in mm, marked) of each moving stereo position with a ball image that
-    the edge of the image cuts. The cut part is the largest of the two cameras."""
+def _cut_positions(result, truth, inp) -> list[tuple[float, float]]:
+    """(cut part, error in mm) of each stereo position of the fit. The cut part is that of the
+    truth, the largest of the two cameras. One picture with all the flashes can leave the flash of
+    the first image open: the numbers of all the images can then be shifted by the same number."""
     flashes = {f["flash"]: f for f in truth["flashes"]}
     cams = inp.camera_calibration.cameras
+    places = [p for p in result.positions.moving if p.method == "stereo"]
+
+    def errors(shift: int) -> list[float]:
+        true = [flashes.get(p.flash + shift) for p in places]
+        return [
+            math.inf
+            if f is None
+            else 1000.0 * float(np.linalg.norm(p.p_unit_m - np.asarray(f["p_unit_m"])))
+            for p, f in zip(places, true, strict=True)
+        ]
+
+    shift = min(range(-7, 8), key=lambda k: max(errors(k)))
     out = []
-    for p in result.positions.moving:
-        f = flashes[p.flash]
+    for p, err in zip(places, errors(shift), strict=True):
+        images = flashes[p.flash + shift]["cameras"]
         cut = max(
             cut_fraction(
-                f["cameras"][c]["x"], f["cameras"][c]["y"], f["cameras"][c]["r"],
-                cams[c].width_px, cams[c].height_px,
+                images[c]["x"], images[c]["y"], images[c]["r"], cams[c].width_px, cams[c].height_px
             )
             for c in ("a", "b")
-        )  # fmt: skip
-        if cut > 0.0:
-            err = 1000.0 * float(np.linalg.norm(p.p_unit_m - np.asarray(f["p_unit_m"])))
-            out.append((cut, err, bool(p.radius_contradiction)))
+        )
+        out.append((cut, err))
     return out
 
 
-#: Records of the milestone at 0.5 m with ball images that the edge cuts: (profile, set, record,
-#: the largest cut part). Before detector 1.6.0 (measured on 12 December 2026, issue #190) a
-#: cut of more than about 55 % in camera B gave the circle of step 5 (driver 14, cut 68 %:
-#: marked, 7.5 mm; study-7 driver 18, cut 59 %: marked with 6.9 mm in its session and accurate
-#: alone). Detector 1.6.0 (issue #241) gives the refined circle up to a cut of 70 % and no
-#: observation above it: the four positions are accurate and not marked (0.22 mm, 0.12 mm,
-#: 0.11 mm and 0.04 mm, measured on 14 December 2026).
+#: Records of the milestone at 0.5 m with ball images that the edge cuts: (profile, set, record).
+#: The largest cut part is 68 %, 61 %, 59 % and 38 %. The detector gives a circle for these images
+#: (issue #241). The flight fit does not use an image with too little of its edge: it then gives no
+#: position.
 CUT_CASES = [
-    ("study", "full-driver", 14, 0.65),  # 68 %: 0.22 mm
-    ("study", "full-driver", 16, 0.60),  # 61 %: 0.12 mm
-    ("study-7", "full-driver", 18, 0.55),  # 59 %: 0.11 mm
-    ("study-7", "full-driver", 13, 0.35),  # 38 %: 0.04 mm
+    ("study", "full-driver", 14),
+    ("study", "full-driver", 16),
+    ("study-7", "full-driver", 18),
+    ("study-7", "full-driver", 13),
 ]
 
 #: A position that is not marked must be accurate: the largest error of the whole (not cut)
@@ -113,29 +120,19 @@ CUT_CASES = [
 ACCURATE_MM = 0.5
 
 
-@pytest.mark.parametrize(("profile", "set_name", "number", "cut_min"), CUT_CASES)
-def test_a_ball_image_that_the_edge_cuts_is_marked_or_accurate(
-    root, profile, set_name, number, cut_min
-):
-    """Sections 7.3 (step 6b) and 9.10. The rule of the position step stays: a position that is
-    not marked ``radius_contradiction`` is accurate, and a marked one gives no ``measured``
-    value. With detector 1.6.0 a ball image with a cut of 70 % or less is accurate and is not
-    marked, and no position has an image with a larger cut."""
+@pytest.mark.parametrize(("profile", "set_name", "number"), CUT_CASES)
+def test_the_positions_with_images_at_the_edge_are_accurate(root, profile, set_name, number):
+    """Sections 7.3 (step 6b) and 9.10: a ball image that the edge of the image cuts gives no
+    position or an accurate one."""
     result, truth, inp = _analysed(profile, set_name, 0.5, number, root)
     cuts = _cut_positions(result, truth, inp)
     print(
-        f"\n{profile} 0.5 m {set_name} {number}: cut positions "
-        + ", ".join(f"cut {100 * c:.0f} % error {e:.2f} mm marked {m}" for c, e, m in cuts)
+        f"\n{profile} 0.5 m {set_name} {number}: positions "
+        + ", ".join(f"cut {100 * c:.0f} % error {e:.2f} mm" for c, e in cuts)
     )
-    assert max((c for c, _, _ in cuts), default=0.0) >= cut_min
-    for cut, err, marked in cuts:
-        assert marked or err < ACCURATE_MM, (cut, err)
-        # Detector 1.6.0: accurate, not marked, and no image above the limit of the cut part
-        # (the truth cut and the cut of the detector differ by less than 0.01).
-        assert not marked and err < ACCURATE_MM and cut <= 0.71, (cut, err, marked)
-    if any(m for _, _, m in cuts):
-        values = result.quality.values
-        assert all(values[k].status != "measured" for k in ("ball_speed_mps", "vla_deg"))
+    assert result.fit.status == "ok" and len(cuts) >= 2
+    for cut, err in cuts:
+        assert err < ACCURATE_MM, (cut, err)
 
 
 #: KNOWN FACT, NOT A TARGET (vision-design.md section 9.10). The slow wedges of the milestone
@@ -164,7 +161,7 @@ def test_known_fact_the_slow_wedges_without_a_two_camera_result(root, profile):
         print(
             f"\n{profile} 0.5 m wedges {number} ({truth['shot']['ball_speed_mps']:.1f} m/s): "
             f"two cameras {two_cameras(result)}, merged circles {merged}, moving images "
-            f"{moving}, reasons {result.association.reasons}"
+            f"{moving}, reason {result.fit.reason}"
         )
         if not two_cameras(result):
             failed.add(number)

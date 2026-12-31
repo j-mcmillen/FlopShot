@@ -251,8 +251,6 @@ def club_result(
         moving={"a": (), "b": ()},
         pairs=(),
         club={"a": cf.club_images(heads, 0) if images is None else tuple(images), "b": ()},
-        rejected=(),
-        ambiguous=False,
     )
     model = default_camera_model("a", WIDTH, HEIGHT)
     ray = [float(v[0]) for v in rays_cam(model, np.array([REST[0]]), np.array([REST[1]]))]

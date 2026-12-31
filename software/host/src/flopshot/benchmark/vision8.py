@@ -56,8 +56,8 @@ The other rules apply to the set ``spin-placed`` of the profile ``measured``, ea
 The true flash of an image (issue #305; decision of the owner of 25 December 2026: rule 4
 compares with the flash that the image really shows; the limits of rule 4 did not change). The
 analysis can give all the images of a shot a flash number that is wrong by one (issue #494). The
-orientation of the image is then right, but its error against the flash number given is the turn of the ball in
-one flash time.
+orientation of the image is then right, but its error against the flash number given is the turn
+of the ball in one flash time.
 
 - ``true_flash`` finds the flash by the geometry only, never by the orientation (a selection by
   the orientation makes the error small by construction). It is the flash of ``truth.json``

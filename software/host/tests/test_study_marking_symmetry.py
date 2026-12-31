@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from flopshot.analysis import orientation as ori
-from flopshot.analysis.associate import impact_from_microphone
+from flopshot.analysis.flashes import impact_from_microphone
 from flopshot.analysis.settings import AnalysisSettings
 from flopshot.analysis.types import AnalysisInput
 from flopshot.storage.model import AppInfo, ControllerInfo, Labels, ShotRecord
@@ -251,7 +251,6 @@ def test_the_delay_table_counts_the_shifted_shots() -> None:
             "true_delay_us": 2915.0,
             "error_us": error,
             "result": result,
-            "ambiguous": "" if result == "ok" else "hint-conflict",
             "flash_shift": shift,
             "launch_err_us": 0.0,
             "orient_err_a_deg": a,

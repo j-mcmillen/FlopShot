@@ -18,6 +18,7 @@ from flopshot.analysis.flight.optics import View
 from flopshot.analysis.flight.path import Path, Seen
 from flopshot.analysis.flight.pictures import CAMERAS, Pictures
 from flopshot.analysis.flight.search import Rest
+from flopshot.analysis.flight.spacing import spacing_is_certain
 from flopshot.analysis.settings import AnalysisSettings
 from flopshot.analysis.types import (
     Association,
@@ -365,6 +366,12 @@ def build(c: Candidate, reason: FitReason | None, ctx: Context) -> FlightResult:
     moving: dict[Camera, tuple[BallImage, ...]] = {
         cam: tuple(_ball_image(k, path, ctx) for k in good if k.camera == cam) for cam in CAMERAS
     }
+    if reason is None:
+        launches = [] if launch is None else [launch]
+        if path.straight and c.rest is not None:
+            launches = [path.t0, *(path.t0 + d for d in launch_shifts(ctx.shot.scene, c))]
+        if not spacing_is_certain(c, launches, at_rest, moving, ctx.pictures, ctx.zero_us, s):
+            reason = "few_images"
     by_flash: dict[tuple[str, int, int], list[Check]] = {}
     for k in good:
         by_flash.setdefault(k.event.key, []).append(k)

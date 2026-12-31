@@ -6,7 +6,6 @@ Rules:
 
 - Each pull request that changes the behaviour for a user adds a line to the part "Unreleased". A change of only the tests, the code structure or the documents needs no line.
 - A line tells what changed for the user and gives the number of the issue or of the pull request. Use the parts `### Added`, `### Changed`, `### Fixed` and `### Removed`.
-- The app can show a shot that bounced on the mat: the ball speed and the launch angles after the bounce, marked as estimated, with the note "after a bounce on the mat". Such a shot has no smash factor and no spin from the club, and OpenGolfSim gets it with the spin 0 if no other spin is set. A shot without a ball speed tells the reason in short words, for example "the ball left the pictures too early". A shot with ball pictures that do not fit the path is marked. This operates with the new fit of the ball path (#627).
 - The heading of a version has a fixed form, because a program reads it: `## [X.Y.Z] - YYYY-MM-DD`. The newest version is the first one. A version that is not released has the text `not released yet` in place of the date.
 - [The README](README.md), section "How to make a release", tells what to do with this file at a release.
 
@@ -53,6 +52,10 @@ Rules:
 
 ### Changed
 
+- The app calculates the ball speed and the launch angles with a new fit: one path for the pictures of all the flashes and the two cameras. It replaces the old steps at once. On the 57 real hits of 30 December 2026 it gives many more shots with a ball speed (#627).
+- The app can show a shot that bounced on the mat: the ball speed and the launch angles after the bounce, marked as estimated, with the note "after a bounce on the mat". Such a shot has no smash factor and no spin from the club, and OpenGolfSim gets it with the spin 0 if no other spin is set (#627).
+- A shot without a ball speed tells the reason in short words, for example "the ball left the pictures too early". A shot with ball pictures that do not fit the path is marked (#627).
+- Without a camera calibration the app gives no ball speed and no launch angle. Before, it gave estimated values from one camera with the lens values of another unit. Calibrate the cameras first (#627).
 - While the state "session calibration" is active, the strobe does not arm without the ball gate: R is refused with the reason, and such an arm that is on gets a stop. Set a tee zone and switch the tee watcher on, or leave the state (#614).
 - The focus step has a page in the page Setup ("Focus of the lenses") in place of the check box "Set the focus of the lenses first" of the calibration window. One button starts the step and arms the strobe: you do not push R, and a tee zone is not necessary. The page shows the focus value in large letters, with a bar to the best value, and the reason when a picture is dark. When you leave the page, the strobe stops. The app keeps the board and its measured sizes, also for the calibration window (#630).
 - The tee zones have a page in the page Setup in place of the window "Setup preview". To show the page does not stop the strobe: only its buttons do, and they tell it before the click. The page can get light from the watch flashes, tells what "Save tee zones" does to the strobe, shows when the zones are saved, and has the button "The zones are correct" for the zones of the last session. When you leave with zones that are not saved, it asks "Save", "Discard" or "Stay". A Save without a ball on the tee keeps the ball size of each camera whose zone did not change. The menu entry is "Tee zones..." (#623).

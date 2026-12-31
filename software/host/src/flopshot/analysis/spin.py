@@ -113,6 +113,9 @@ from flopshot.storage.model import MARKED_BALL_TYPES
 #: spin values change a little.
 SPIN_VERSION = "1.2.0"
 
+#: Two circles whose centres are nearer than this part of the radius are the same ball image.
+SAME_IMAGE_RADII = 0.3
+
 #: The reasons of an image without an orientation (step 1 of the module text).
 IMAGE_REASONS = (
     "saturated",
@@ -290,9 +293,16 @@ def image_check(
             if _circle_in_box(obs, box):
                 return "club"
         for other in frame.balls:
-            if other is obs or (other.x == obs.x and other.y == obs.y and other.r == obs.r):
+            if other is obs:
                 continue
-            if math.hypot(other.x - obs.x, other.y - obs.y) < obs.r + other.r + mg:
+            gap = math.hypot(other.x - obs.x, other.y - obs.y)
+            if gap < SAME_IMAGE_RADII * obs.r:
+                # The circle of the detector for this image: the circle of ``obs`` is that of the
+                # flight fit (issue #627), thus the two are not equal.
+                if other.merged:
+                    return "touches"
+                continue
+            if gap < obs.r + other.r + mg:
                 return "touches"
     return None
 

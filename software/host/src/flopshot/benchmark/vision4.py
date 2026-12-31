@@ -124,9 +124,9 @@ CI_MEASURED_MIN = 44
 #: The check of the ``full`` part, rule 3 (issue #231). Only for a file with the reasons of the
 #: associate step (``REASONS_COLUMN``): a file of an analysis before 0.19.0, for example the
 #: committed report. The flight fit (issue #627) has no rival flash numbers. In
-#: each cell of the sets of full swings at one of these distances, the count of the flashes at
-#: rest (``Shot.count_cause``) is the cause of a failed shot in ``COUNT_CAUSE_MAX_PER_100`` of 100 shots or fewer. Issue #231
-#: names the distance 0.5 m only.
+#: each cell of the sets of full swings at one of these distances, the count of the flashes at rest
+#: (``Shot.count_cause``) is the cause of a failed shot in ``COUNT_CAUSE_MAX_PER_100`` of 100 shots
+#: or fewer. Issue #231 names the distance 0.5 m only.
 COUNT_CAUSE_DISTANCES_M: tuple[float, ...] = (0.5,)
 COUNT_CAUSE_MAX_PER_100 = 2
 #: The check of the ``full`` part, rule 4 (issue #241): in each cell of the sets of full swings

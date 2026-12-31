@@ -38,7 +38,6 @@ import numpy as np
 import pytest
 
 from flopshot.analysis import club as club_step
-from flopshot.analysis.associate import record_flashes
 from flopshot.analysis.calibration import applicable_session_calibration, ball_radius_range_px
 from flopshot.analysis.detect import ClassicDetector, DetectContext, clublight
 from flopshot.analysis.detect import club as club_module
@@ -51,6 +50,7 @@ from flopshot.analysis.detect.club import (
     find_clubs,
 )
 from flopshot.analysis.detect.regions import find_regions
+from flopshot.analysis.flashes import record_flashes
 from flopshot.analysis.pipeline import record_input
 from flopshot.analysis.settings import AnalysisSettings
 from flopshot.analysis.types import IMAGE_WIDTH_PX, Association, BallImage, ClubImage
@@ -271,8 +271,6 @@ def not_selected(c, ball, size: tuple[int, int]) -> bool:
         moving={},
         pairs=(),
         club={cam: (ClubImage(c, None, None),)},
-        rejected=(),
-        ambiguous=False,
     )
     for a in np.linspace(0.0, 2.0 * math.pi, 16, endpoint=False):
         u = np.array([math.cos(a), math.sin(a)])

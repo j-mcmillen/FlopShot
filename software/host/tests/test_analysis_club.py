@@ -8,10 +8,10 @@ of the benchmark for the club speed.
 2. The Monte Carlo check of the reported uncertainty (2000 trials).
 3. The oracle: rendered full-size records of the set ``club-cover`` (profiles ``study`` and
    ``study-7`` at 0.6 m). The detector of the test gives the truth club points of every flash
-   in place of its own club observations; the rest of the pipeline is the real one, with the
-   synthetic calibration. This is the best case that a club head detector can reach. These
-   tests need the full size (the ci size cannot show the club head); the render takes about
-   2 s for each record.
+   in place of its own club observations, and the ball step of the test gives the true ball; the
+   rest of the pipeline is the real one, with the synthetic calibration. This is the best case
+   that a club head detector can reach. These tests need the full size (the ci size cannot show
+   the club head); the render takes about 2 s for each record.
 4. ``benchmark.compare``: a shot without ``objects.club`` in ``truth.json`` is not in M for the
    club speed.
 5. The radar call of ``record_input`` (integration, contract section 5 B test 3): an oracle
@@ -36,13 +36,14 @@ import radar_signal as gen
 
 import flopshot.analysis.pipeline as pipeline
 from flopshot.analysis import ANALYSIS_VERSION, SETTINGS_VERSION, analyse_record, record_input
-from flopshot.analysis.associate import record_flashes
 from flopshot.analysis.calibration import CameraCalibration, CameraModel, SessionCalibration
 from flopshot.analysis.club import club, club_differences, epipolar_limit_px
 from flopshot.analysis.default_lens import DEFAULT_LENS
 from flopshot.analysis.detect import ClassicDetector, DetectContext
-from flopshot.analysis.fit import NOMINAL_R_UNIT_FIXTURE
+from flopshot.analysis.flashes import record_flashes
+from flopshot.analysis.flight import FlightResult
 from flopshot.analysis.geometry import to_pixels
+from flopshot.analysis.lenses import NOMINAL_R_UNIT_FIXTURE
 from flopshot.analysis.quality import quality, shot_value, with_club
 from flopshot.analysis.result import to_json
 from flopshot.analysis.settings import AnalysisSettings
@@ -54,6 +55,7 @@ from flopshot.analysis.types import (
     BallFit,
     BallImage,
     BallObservation,
+    BallPositions,
     ClubImage,
     ClubObservation,
     ClubResult,
@@ -192,8 +194,6 @@ def _association(
         moving=moving,
         pairs=(),
         club=clubs,
-        rejected=(),
-        ambiguous=False,
     )
 
 
@@ -245,7 +245,7 @@ def _run(
 
 
 def _quality(res, *, nominal_lens=False, scale_known=True, radar=None, launch="measured"):
-    q = quality(None, None, None, None)
+    q = quality(None, None, None)
     values = dict(q.values)
     values["ball_speed_mps"] = shot_value("ball_speed_mps", 61.0, 0.2, "stereo")
     q = replace(q, values=values, launch_status=launch)
@@ -810,6 +810,65 @@ class _TruthImages(ClassicDetector):
         )
 
 
+def true_flight(truth: dict[str, Any], calibration: CameraCalibration) -> FlightResult:
+    """The result of the flight fit for a perfect fit. In the pictures of ``club-cover`` the club
+    head covers parts of the ball images, thus the real fit gives most of these shots no speed:
+    the tests of the club step must not depend on it."""
+    flashes = truth["flashes"]
+    launch = float(truth["times"]["launch_us"])
+    size = calibration.cameras["a"]
+
+    def image(f: dict[str, Any], cam: str) -> BallImage:
+        c = f["cameras"][cam]
+        obs = BallObservation(
+            cam, 0, c["x"], c["y"], c["r"], 0.9, 0.25, 0.25, 60.0, 0.0, 360.0, False
+        )
+        still = bool(f["at_rest"])
+        return BallImage(obs, still, None if still else f["flash"], None if still else f["t_us"])
+
+    rest = [f for f in flashes if f["at_rest"]]
+    # The ball leaves the club after ``launch_us``: no image of the contact phase.
+    free = [f for f in flashes if not f["at_rest"] and f["t_us"] > launch + 600.0]
+    moving = {
+        cam: tuple(
+            image(f, cam)
+            for f in free
+            if f["cameras"][cam]["r"]
+            <= f["cameras"][cam]["x"]
+            <= size.width_px - f["cameras"][cam]["r"]
+        )
+        for cam in ("a", "b")
+    }
+    place = np.asarray(rest[0]["p_unit_m"], dtype=float)
+    first = np.asarray(free[0]["p_unit_m"], dtype=float)
+    second = np.asarray(free[1]["p_unit_m"], dtype=float)
+    v = (second - first) / ((free[1]["t_us"] - free[0]["t_us"]) * 1e-6)
+    cov = np.eye(3) * 1e-6
+    fit = replace(
+        _fit(), t0_us=launch, launch_us=launch, launch_sigma_us=5.0, p_unit_m=place, v_unit_mps=v,
+        ball_speed_mps=float(truth["shot"]["ball_speed_mps"]), ball_speed_sigma_mps=0.05,
+        n_positions=len(free), method="stereo", model="straight",
+    )  # fmt: skip
+    at_rest = BallAtRest(place, cov, None, "measured", "stereo", {"a": None, "b": None}, len(rest))
+    association = Association(
+        tuple(Flash(0, f["flash"], f["start_us"], f["t_us"], f["width_us"]) for f in flashes),
+        {cam: image(rest[0], cam) for cam in ("a", "b")},
+        len(rest),
+        moving,
+        (),
+        {"a": (), "b": ()},
+    )
+    return FlightResult(association, BallPositions((), at_rest, "stereo", None), fit)
+
+
+def analyse_with_truth(inp, truth: dict[str, Any]) -> AnalysisResult:
+    """``analyse_record`` with the true ball and the true club points."""
+    with pytest.MonkeyPatch.context() as patch:
+        given = true_flight(truth, inp.camera_calibration)
+        patch.setattr(pipeline, "fit_flight", lambda *_a, **_k: given)
+        return analyse_record(inp, _TruthImages(truth))
+
+
 def oracle_results(root: Path, profiles, distances, count: int = 2):
     """Render the club-cover records and analyse them with the truth club points."""
     provider = SyntheticCalibrationProvider()
@@ -827,7 +886,7 @@ def oracle_results(root: Path, profiles, distances, count: int = 2):
             truth = json.loads((ref.path / "truth.json").read_text(encoding="utf-8"))
             record = read_shot(ref.path, load_images=True)
             inp = record_input(session, ref.path, record, provider)
-            res = analyse_record(inp, _TruthImages(truth))
+            res = analyse_with_truth(inp, truth)
             out.append((job.profile, job.distance_m, ref.path, res, truth))
     return out
 
@@ -875,18 +934,12 @@ def test_the_oracle_result_is_a_valid_analysis_object(oracle) -> None:
         assert obj["shot"]["club_speed_mps"]["method"] == "stereo"
         assert obj["analysis_version"] == ANALYSIS_VERSION
         assert obj["settings_version"] == SETTINGS_VERSION
-        # The impact time comes from the launch time of the fit. A result with an ambiguous
-        # flash spacing has no launch time (issue #415), thus no impact time.
+        # The impact time comes from the launch time of the fit.
         impact_us = obj["times"]["impact_us"]
-        assert (impact_us is None) == (obj["times"]["launch_us"] is None)
-        assert (obj["times"]["launch_us"] is None) == ("spacing" in res.ambiguous_reasons)
-        # The sound delay comes from the distance of the session calibration (issue #335). Without
-        # an impact time there is no microphone difference.
-        if impact_us is None:
-            assert obj["times"]["mic_difference_us"] is None
-        else:
-            mic_impact_us = record.controller_record["mic_us"] - distance / 343.0 * 1e6
-            assert obj["times"]["mic_difference_us"] == pytest.approx(impact_us - mic_impact_us)
+        assert impact_us is not None and obj["times"]["launch_us"] is not None
+        # The sound delay comes from the distance of the session calibration (issue #335).
+        mic_impact_us = record.controller_record["mic_us"] - distance / 343.0 * 1e6
+        assert obj["times"]["mic_difference_us"] == pytest.approx(impact_us - mic_impact_us)
 
 
 def _physical_radar(record, truth: dict[str, Any], distance_m: float) -> RadarInfo:
@@ -948,7 +1001,7 @@ def test_radar_data_of_a_record_give_the_radar_values_and_the_comparison(oracle)
     assert radar is not None
     assert radar.club_speed_mps == pytest.approx(cs, rel=0.06)
     assert radar.ball_speed_mps == pytest.approx(bs, rel=0.02)
-    res = analyse_record(inp, _TruthImages(truth))
+    res = analyse_with_truth(inp, truth)
     assert res.club is not None and res.club.method == "stereo", (profile, path)
     obj = to_json(
         res,
@@ -1134,8 +1187,6 @@ def planned_inputs(p: Planned, clubs: dict[str, list[ClubObservation]]):
         moving=moving,
         pairs=(),
         club={c: tuple(ClubImage(o, None, None) for o in clubs.get(c, [])) for c in ("a", "b")},
-        rejected=(),
-        ambiguous=False,
     )
     ball = BallAtRest(
         p_unit_m=np.asarray(p.truth.p0_unit_m, dtype=np.float64),

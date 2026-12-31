@@ -88,9 +88,18 @@ def bounce(fit: BallFit, states: str = "aaaa", **changes: Any) -> BallFit:
 
 def no_fit(fit: BallFit, reason: str, status: str = "none") -> BallFit:
     gone = dict.fromkeys(
-        ("t0_us", "p_unit_m", "v_unit_mps", "v_unit_cov", "ball_speed_mps", "ball_speed_sigma_mps"),
+        (
+            "model",
+            "t0_us",
+            "p_unit_m",
+            "v_unit_mps",
+            "v_unit_cov",
+            "ball_speed_mps",
+            "ball_speed_sigma_mps",
+        ),
         None,
     )
+    gone |= {"image_checks": ()}
     return replace(fit, status=status, reason=reason, launch_us=None, launch_sigma_us=None, **gone)
 
 
@@ -98,7 +107,7 @@ def result_of(shot, fit: BallFit, spin: SpinResult | None = MODEL) -> AnalysisRe
     """The last steps of ``analyse_record`` (quality to the result) for this fit."""
     assoc, pos, _, angles, _, _, session = shot
     angles = angles if fit.ok else None
-    q = ql.with_spin(ql.quality(assoc, pos, fit, angles), spin if fit.ok else None)
+    q = ql.with_spin(ql.quality(pos, fit, angles), spin if fit.ok else None)
     flags = _flags(shot, fit=fit, angles=angles)
     q = ql.with_flags(q, flags, ql.examined_flags(assoc, fit))
     return AnalysisResult(
@@ -135,11 +144,11 @@ def statuses(result: AnalysisResult) -> dict[str, str]:
 # ---------------------------------------------------------------- the status and the flags
 
 
-def test_the_old_fit_does_not_change(shot) -> None:  # noqa: F811
+def test_a_result_without_a_fit_has_no_path(shot) -> None:  # noqa: F811
+    """Only a result whose ball step did not run is without the field ``ball_path``."""
     res = result_of(shot, shot[2])
-    assert res.quality.examined == ql.FLAG_NAMES and res.quality.flags == ()
-    assert "ball_path" not in json_of(res)
-    assert ql.bad_images(replace(shot[2], image_checks=checks("aoa"))) == (0, 0)
+    assert json_of(res)["ball_path"]["reason"] is None
+    assert "ball_path" not in json_of(replace(res, fit=None))
 
 
 def test_a_straight_path_with_good_images_is_measured(shot) -> None:  # noqa: F811
@@ -205,14 +214,13 @@ def test_a_measured_spin_after_a_bounce_is_estimated(shot) -> None:  # noqa: F81
     assert (after[SR], after[SA]) == ("estimated", "estimated")
 
 
-def test_the_checks_of_the_launch_do_not_apply_after_a_bounce(shot) -> None:  # noqa: F811
-    """The path after a bounce misses the ball at rest, and the radar can see the ball before it."""
-    wrong = replace(shot[2].checks, path_misses_rest=True, radar_contradiction=True)
+def test_the_radar_check_does_not_apply_after_a_bounce(shot) -> None:  # noqa: F811
+    """The radar can see the ball before the bounce."""
+    wrong = replace(shot[2].checks, radar_contradiction=True)
     names = [f.name for f in _flags(shot, fit=bounce(shot[2], checks=wrong))]
     assert names == [ql.BALL_BOUNCED]
-    assert ql.PATH_MISSES_REST not in ql.examined_flags(None, bounce(shot[2], checks=wrong))
     names = [f.name for f in _flags(shot, fit=replace(straight(shot[2]), checks=wrong))]
-    assert names == ["radar_disagrees", ql.PATH_MISSES_REST]
+    assert names == ["radar_disagrees"]
 
 
 def test_one_camera_is_estimated(shot) -> None:  # noqa: F811
@@ -226,7 +234,7 @@ def test_the_club_cover_after_a_bounce_starts_at_the_bounce(shot) -> None:  # no
     from test_analysis_quality_flags import S
 
     from flopshot.analysis.geometry import ball_circles
-    from flopshot.analysis.position import camera_lenses
+    from flopshot.analysis.lenses import camera_lenses
     from flopshot.analysis.types import ClubObservation, Flash, FrameDetections
 
     _, _, fit, _, flashes, cal, session = shot
@@ -251,7 +259,7 @@ def _fields(flash: Any) -> dict[str, Any]:
 
 def test_each_reason_has_its_texts() -> None:
     assert set(sd.NO_PATH_TEXTS) == set(get_args(FitReason))
-    assert set(ql.FLIGHT_REASON_TEXT) <= set(get_args(FitReason))
+    assert set(ql.FLIGHT_REASON_TEXT) == set(get_args(FitReason))
     assert (sd.BALL_BOUNCED, sd.IMAGES_DISAGREE) == (ql.BALL_BOUNCED, ql.IMAGES_DISAGREE)
     assert sv.FLAG_BOUNCED == ql.BALL_BOUNCED
 
@@ -263,15 +271,12 @@ def test_a_fit_without_a_value_tells_the_reason(shot, reason: str, status: str) 
     assert set(statuses(res).values()) == {"none"}
     obj = json_of(res)
     assert obj["result"] == "failed" and obj["error"].startswith(NO_VALUE_ERROR)
-    new = reason in ql.FLIGHT_REASON_TEXT
-    assert ("ball_path" in obj) is new
-    if new:
-        text = ql.FLIGHT_REASON_TEXT[reason]
-        assert obj["error"].count(text) == 1  # not one time for each camera
-        assert all(text in obj["cameras"][c]["text"] for c in ("a", "b"))
-        assert obj["ball_path"]["reason"] == reason and obj["ball_path"]["model"] is None
-        if status == "rejected":
-            assert _named(_flags(shot, fit=res.fit), "fit_rejected").text == text
+    text = ql.FLIGHT_REASON_TEXT[reason]
+    assert obj["error"].count(text) == 1  # not one time for each camera
+    assert all(text in obj["cameras"][c]["text"] for c in ("a", "b"))
+    assert obj["ball_path"]["reason"] == reason and obj["ball_path"]["model"] is None
+    if status == "rejected":
+        assert _named(_flags(shot, fit=res.fit), "fit_rejected").text == text
 
 
 # ---------------------------------------------------------------- analysis.json

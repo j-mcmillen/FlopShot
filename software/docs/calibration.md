@@ -493,7 +493,7 @@ The command `flopshot-calibrate capture` uses a continuous 850 nm lamp and does 
 | --- | --- |
 | 1 | The limits of section 6.1 and the default board of section 3.1 are first values. Decision for the owner. |
 | 2 | The real detection error is not measured. The first two real runs had an RMS reprojection error of 0.54 px to 0.69 px, but the two pictures of a pose did not have the same flashes at that time (issue #541). If the detection error is more than approximately 0.2 px, the guidance must ask for more than 20 pairs. Measure it with the first real calibration (the RMS reprojection error). |
-| 3 | The rule for `rms_px` in the position step of the analysis ([vision design](vision-design.md), open item 7) stays open. |
+| 3 | The rule for `rms_px` in the ball fit of the analysis ([vision design](vision-design.md), open item 7) stays open. |
 | 4 | A lens that the 5-coefficient model does not fit needs a change of the analysis (a model with more coefficients). The warning `edge_error` does not find such a lens reliably (section 2.1): the first real calibration must examine the errors over the image. |
 | 8 | The tolerance of the mechanical baseline (2 %, section 6.3) is an estimate: the optical centre is not measured. The printed bar of revision 2 gave 245.2 mm to 245.4 mm in three calibrations, not 250 mm (issue #541). Decision for the owner. A smaller scale error must be found by the scale check of the fixture (task V3-T4). |
 | 9 | The limits of the bend (0.5 and 5 times the budget, section 6.4) and the quadratic model of the bend are not tested on a real board. Decision for the owner. |

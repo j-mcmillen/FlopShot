@@ -18,14 +18,13 @@ from flopshot.analysis.quality import (
     FLAG_NAMES,
     IMAGES_DISAGREE,
     NOT_EXPOSED_FLAG,
-    PATH_MISSES_REST,
 )
 from flopshot.analysis.result import failed_json
 from flopshot.storage.model import AppInfo
 from flopshot.storage.reader import FormatError
 from flopshot.triage import model as m
 from flopshot.triage.conditions import evaluate
-from flopshot.triage.records import FLAG_RULES, triage_session
+from flopshot.triage.records import FLAG_RULES, OLD_FLAGS, triage_session
 
 pytestmark = pytest.mark.light
 
@@ -866,7 +865,7 @@ def test_two_faults_give_the_earlier_step(session):
 
 
 def test_the_table_has_each_flag_of_the_analysis():
-    added = {NOT_EXPOSED_FLAG, PATH_MISSES_REST, BALL_BOUNCED, IMAGES_DISAGREE}
+    added = {NOT_EXPOSED_FLAG, BALL_BOUNCED, IMAGES_DISAGREE, *OLD_FLAGS}
     assert set(FLAG_RULES) == {*FLAG_NAMES, *added}
 
 

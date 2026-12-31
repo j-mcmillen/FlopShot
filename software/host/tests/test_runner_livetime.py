@@ -293,6 +293,23 @@ def test_the_speed_of_the_analysis_result_has_the_priority_over_the_truth() -> N
     assert all(s.event_ns is not None and s.result == "ok" for s in probe.shots.values())
 
 
+def test_the_speed_after_a_bounce_is_not_the_speed_of_the_shot() -> None:
+    """Issue #627: the bounce takes speed, thus a full wedge would go into the slow group."""
+    from flopshot.core import outputs as out
+
+    probe = lt.Probe("full-wedges-0.50m-study", "full-wedges", 0.5)
+    shot = _shot(1, club="LW", speed=30.0, total_ms=None)
+    shot.ball_speed_mps = shot.speed_from = None
+    probe.shots[1] = shot
+    values = {"ball_speed_mps": {"value": 12.0, "status": "estimated", "method": "stereo"}}
+    event = out.AnalysisWritten(
+        0, 1, True, "partial", "analysis.json", values, None, 500, "x", flags=("ball_bounced",)
+    )
+    probe(event)
+    assert (shot.ball_speed_mps, shot.speed_from) == (30.0, "truth")
+    assert lt.group_of(shot) == "full-wedges"
+
+
 def test_the_module_has_the_port_of_opengolfsim_only_as_the_refused_port() -> None:
     source = Path(lt.__file__).read_text(encoding="utf-8")
     code = source.split('"""', 2)[2]  # without the module text

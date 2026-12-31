@@ -1541,7 +1541,7 @@ Fields of `ball_at_rest` (the ball before the impact):
 | `cameras` | object | `a` and `b`: the circle of the ball image in image coordinates, `{"x": ..., "y": ..., "r": ...}` (pixels), or `null` if the camera does not show the ball at rest |
 
 The comparison with the tee watcher, the reference data of issue #138 and the benchmark use `ball_at_rest`.
-Fields of `ball_path` (issue #627). The object is optional: it is in the file only if the flight fit gave a path or told one of its reasons. A reader accepts a file without it. No value of `shot` depends on it: it tells how good the path is.
+Fields of `ball_path` (issue #627). The object is optional: it is in the file each time that the flight fit ran, with a path or with the reason why there is none. A reader accepts a file without it. No value of `shot` depends on it: it tells how good the path is.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -1604,21 +1604,19 @@ The names of the quality flags are in the table below, in the sequence of the vi
 | `calibration_scale_warning` | `ball_speed_mps`, `club_speed_mps` |
 | `radar_disagrees` | The key that disagrees: `ball_speed_mps` or `club_speed_mps` |
 | `level_not_confirmed` | `vla_deg`, `hla_deg`, `spin_axis_deg` |
-| `radius_contradiction` | `ball_speed_mps`, `vla_deg`, `hla_deg` |
-| `launch_outside_window` | `ball_speed_mps` |
 | `mic_disagrees` | `ball_speed_mps` |
 | `calibration_scale_not_known` | `ball_speed_mps`, `club_speed_mps` |
 | `club_not_found` | `club_speed_mps` |
 | `spin_few_flashes` | `spin_rate_rpm`, `spin_axis_deg` |
-| `path_misses_rest` | `ball_speed_mps`, `vla_deg`, `hla_deg`, `spin_rate_rpm`, `spin_axis_deg`, and `club_speed_mps` if the images gave a club speed |
 | `flash_not_exposed` | `ball_speed_mps`, `vla_deg`, `hla_deg` |
 | `ball_bounced` | `ball_speed_mps`, `vla_deg`, `hla_deg`, `spin_rate_rpm`, `spin_axis_deg` |
 | `ball_images_disagree` | `ball_speed_mps`, `vla_deg`, `hla_deg` |
 
-The five names from `radius_contradiction` to `club_not_found` are additions of task V4-T5 (issue #87). `spin_few_flashes` is an addition of issue #307 (`analysis_version` 0.10.0): an older analysis did not examine it. `flash_not_exposed` is an addition of issue #515 (`analysis_version` 0.15.0): a ball flash is in no saved frame of a camera in stream mode (`flashes_outside`, section 5.7), or its frame is missing or not usable. It changes no status and no confidence. It is in `examined` only for a record with a stream window whose `frame_delay_source` is `"light"` in one camera or in the two cameras. The `text` of the flag and `cameras.<x>.text` have the flash numbers. `path_misses_rest` is an addition of issue #562 (`analysis_version` 0.18.0): the path of the ball images does not pass the place of the ball at rest, thus it is not the launch (for example, it is the path after the ball touched the mat). The ball values and the spin have the status `none`; `value` is the distance in mm. It is in `examined` only for a record with a stream window whose fit has a launch time. An analysis before `analysis_version` 0.4.0 examined no flag: `examined` and `flags` are empty.
+The three names from `mic_disagrees` to `club_not_found` are additions of task V4-T5 (issue #87). `spin_few_flashes` is an addition of issue #307 (`analysis_version` 0.10.0): an older analysis did not examine it. `flash_not_exposed` is an addition of issue #515 (`analysis_version` 0.15.0): a ball flash is in no saved frame of a camera in stream mode (`flashes_outside`, section 5.7), or its frame is missing or not usable. It changes no status and no confidence. It is in `examined` only for a record with a stream window whose `frame_delay_source` is `"light"` in one camera or in the two cameras. The `text` of the flag and `cameras.<x>.text` have the flash numbers. **Old names.** Issue #627 (`analysis_version` 0.19.0) removed `radius_contradiction` and `launch_outside_window` (from 0.4.0) and `path_misses_rest` (from 0.18.0): the flight fit rejects such a path itself. A file of an older analysis can have them; a reader accepts them. An analysis before `analysis_version` 0.4.0 examined no flag: `examined` and `flags` are empty.
 
 **`ball_bounced` and `ball_images_disagree`** (issue #627). Only a result of the flight fit examines them. With `ball_bounced` the ball values and a measured spin are those of the flight after the bounce, `"estimated"` at best; the spin model gives no value, and `comparison.radar_ball_difference` is `null`. The vision design gives the rules (section 8.8).
-**`few_ball_images` with no ball speed** (issue #415). When a result comes from two ball images only, their flash numbers alone give the time between them. If another time is possible, or if the radar contradicts the ball speed of the two images, `ball_speed_mps`, `spin_rate_rpm` and `spin_axis_deg` have the status `"none"`, and `times.launch_us` and `times.impact_us` are `null`. `vla_deg` and `hla_deg` keep their values, thus `result` is `"partial"`. `club_speed_mps` keeps its value and its method, with the status `"estimated"` at best. The `text` of the flag gives the range of the possible ball speeds, or it tells that no possible time agrees with the radar. The file has no field for the reasons of an ambiguous result: `ambiguous_reasons` is in the memory only (vision design, sections 8.8 and 12.2). An older analysis gave such a ball speed the status `"estimated"`.
+
+**Two ball images only** (issue #415). Their flash numbers alone give the time between them. Since `analysis_version` 0.19.0: if another time is possible, there are no ball values (`fit_rejected`, the reason `few_images` in `ball_path`). If the time is certain but the radar contradicts the ball speed, `ball_speed_mps`, `spin_rate_rpm` and `spin_axis_deg` have the status `"none"`, `times.launch_us` and `times.impact_us` are `null`, `vla_deg` and `hla_deg` keep their values, and `result` is `"partial"`. Analysis 0.11.0 to 0.18.1 kept the launch angles also in the first case, with the flag `few_ball_images`. An older analysis gave such a ball speed the status `"estimated"`.
 
 An author that needs a new flag adds its rule to the vision design and its name and keys to this table.
 

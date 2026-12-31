@@ -20,7 +20,6 @@ from flopshot.analysis import cli as analyse_cli
 from flopshot.analysis import default_lens
 from flopshot.analysis import geometry as ageo
 from flopshot.analysis import pipeline as pipeline_module
-from flopshot.analysis.associate import _models
 from flopshot.analysis.calibration import (
     CameraCalibration,
     CameraModel,
@@ -30,8 +29,8 @@ from flopshot.analysis.calibration import (
 from flopshot.analysis.default_lens import DEFAULT_LENS, default_camera_model
 from flopshot.analysis.detect.classic import ClassicDetector
 from flopshot.analysis.detect.interface import DetectContext
+from flopshot.analysis.lenses import Lenses, camera_lenses
 from flopshot.analysis.pipeline import analyse_record, record_input
-from flopshot.analysis.position import camera_lenses
 from flopshot.analysis.types import FrameDetections
 from flopshot.storage import names
 from flopshot.storage.lock import LOCK_FILE
@@ -123,19 +122,21 @@ def _calibration(width_px: int, height_px: int) -> CameraCalibration:
 def test_a_camera_calibration_wins_over_the_default_lens() -> None:
     cal = _calibration(1280, 800)
     sizes = {"a": (1280, 800), "b": (1280, 800)}
-    models, calibrated = _models(cal, sizes)
-    assert calibrated and models["a"] is cal.cameras["a"] and models["b"] is cal.cameras["b"]
+    found = Lenses(cal, None, sizes)
+    models = found.models
+    assert not found.nominal and models["a"] is cal.cameras["a"] and models["b"] is cal.cameras["b"]
     lenses = camera_lenses(cal, None, sizes)
     assert lenses["a"][0] is cal.cameras["a"] and lenses["b"][0] is cal.cameras["b"]
 
 
 def test_without_a_calibration_each_camera_gets_its_default_lens() -> None:
     sizes = {"a": (1280, 800), "b": (640, 400)}
-    models, calibrated = _models(None, sizes)
-    assert not calibrated
+    found = Lenses(None, None, sizes)
+    models = found.models
+    assert found.nominal
     assert models["a"] is DEFAULT_LENS["a"]
     assert _same(models["b"], scaled_lens(MEASURED_CAMERA_B, 640, 400))
-    # The position step: the default lens of camera A; camera B has no pose (one camera).
+    # The default lens of camera A; camera B has no pose (one camera).
     lenses = camera_lenses(None, None, sizes)
     assert set(lenses) == {"a"} and lenses["a"][0] is DEFAULT_LENS["a"]
 
@@ -144,8 +145,9 @@ def test_a_calibration_of_another_image_size_gives_the_scaled_default_lens() -> 
     """Section 11.4: the calibration of 1280 x 800 does not apply to frames of 640 x 400."""
     cal = _calibration(1280, 800)
     sizes = {"a": (640, 400), "b": (640, 400)}
-    models, calibrated = _models(cal, sizes)
-    assert not calibrated
+    found = Lenses(cal, None, sizes)
+    models = found.models
+    assert found.nominal
     for cam in ("a", "b"):
         assert _same(models[cam], scaled_lens(_MEASURED[cam], 640, 400))
     lenses = camera_lenses(cal, None, sizes)
@@ -204,82 +206,55 @@ def _analyse(folder: Path, provider: object = None) -> list[tuple[dict, object]]
     return out
 
 
-def _check_one_camera_estimated(truth: dict, res) -> float:
-    """The checks of issue #230 on one result. Gives the ratio error of the ball speed."""
-    values = res.quality.values
-    speed = values["ball_speed_mps"]
-    assert speed.status == "estimated" and speed.value is not None
-    # A one-camera result: camera A, the radius method, no stereo pair, no calibration id.
-    assert res.calibration_id is None
-    assert res.cameras_used == ("a",)
-    assert res.positions.nominal_lens and res.positions.method == "radius"
-    assert res.positions.radius_camera == "a"
-    assert all(p.method == "radius" for p in res.positions.moving)
+def _check_no_ball_values(res) -> None:
+    """Issue #627: the flight fit needs the pose of the two cameras. Without a camera calibration
+    that applies, there are no ball values, and the result tells why."""
+    assert res.calibration_id is None and res.positions.nominal_lens
+    assert (res.fit.status, res.fit.reason) == ("none", "no_calibration")
+    assert res.cameras_used == () and res.positions.moving == ()
+    for key in ("ball_speed_mps", "vla_deg", "hla_deg"):
+        value = res.quality.values[key]
+        assert value.status == "none" and value.value is None, key
     flags = {f.name for f in res.quality.flags}
-    assert {"no_camera_calibration", "one_camera"} <= flags
-    # Never "measured" without a camera calibration; the HLA of one camera has no value.
-    assert all(v.status != "measured" for v in values.values())
-    assert values["hla_deg"].status == "none"
-    assert values["vla_deg"].status == "estimated"
-    assert abs(values["vla_deg"].value - truth["vla_deg"]) < 1.5
-    return speed.value / truth["ball_speed_mps"] - 1.0
+    assert "no_camera_calibration" in flags and "ball_not_found" not in flags
+    assert "not calibrated" in res.camera_text["a"]
 
 
-def test_the_ball_speed_is_near_the_truth_without_a_calibration_full_size(
-    full_size_session: Path,
-) -> None:
-    """Images of the measured lens, 1280 x 800, no camera calibration: each of the 4 shots has
-    a ball speed near the truth, with the status ``estimated``."""
-    results = _analyse(full_size_session)
-    assert len(results) == 4
-    errors = [_check_one_camera_estimated(truth, res) for truth, res in results]
-    print("\nball speed error, 1280 x 800:", ", ".join(f"{e * 100:+.3f} %" for e in errors))
-    assert max(abs(e) for e in errors) < _SPEED_LIMIT
-
-
-def test_the_ball_speed_is_near_the_truth_without_a_calibration_half_size(
-    half_size_session: Path,
-) -> None:
-    """The same at 640 x 400: the default lens is scaled to the size of the frames."""
-    results = _analyse(half_size_session)
-    assert len(results) == 3
-    errors = [_check_one_camera_estimated(truth, res) for truth, res in results]
-    print("\nball speed error, 640 x 400:", ", ".join(f"{e * 100:+.3f} %" for e in errors))
-    assert max(abs(e) for e in errors) < _SPEED_LIMIT
+@pytest.mark.parametrize("size", ["full_size_session", "half_size_session"])
+def test_no_ball_values_without_a_calibration(size: str, request: pytest.FixtureRequest) -> None:
+    results = _analyse(request.getfixturevalue(size))
+    assert len(results) >= 3
+    for _truth, res in results:
+        _check_no_ball_values(res)
 
 
 def test_a_calibration_of_another_size_gives_the_result_of_no_calibration(
     half_size_session: Path,
 ) -> None:
     """Frames of 640 x 400 with a camera calibration of 1280 x 800: the calibration does not
-    apply, and the analysis uses the scaled default lens (the same values as without a
-    calibration)."""
-    without = _analyse(half_size_session)
-    other_size = _analyse(half_size_session, _FixedCalibration(_calibration(1280, 800)))
-    for (truth, ref), (_t, res) in zip(without, other_size, strict=True):
-        _check_one_camera_estimated(truth, res)
-        for key in ("ball_speed_mps", "vla_deg"):
-            assert res.quality.values[key].value == ref.quality.values[key].value
+    apply."""
+    for _truth, res in _analyse(half_size_session, _FixedCalibration(_calibration(1280, 800))):
+        _check_no_ball_values(res)
 
 
 def test_a_given_calibration_wins_over_the_default_lens_in_the_analysis(
-    half_size_session: Path,
+    full_size_session: Path,
 ) -> None:
     """With the camera calibration of the session (and no session calibration) the analysis
     uses the calibration: two cameras, the calibration id, no flag ``no_camera_calibration``.
     A WRONG calibration of the frame size is used too (the default lens does not replace it):
     the ball speed is then wrong (a shot can have no value)."""
-    good = _analyse(half_size_session, SyntheticCalibrationProvider(with_session_calibration=False))
+    good = _analyse(full_size_session, SyntheticCalibrationProvider(with_session_calibration=False))
     for truth, res in good:
         assert res.calibration_id is not None and res.cameras_used == ("a", "b")
         assert not res.positions.nominal_lens
         assert "no_camera_calibration" not in {f.name for f in res.quality.flags}
         speed = res.quality.values["ball_speed_mps"]
         assert abs(speed.value / truth["ball_speed_mps"] - 1.0) < _SPEED_LIMIT
-    wrong_lens = ageo.nominal_camera_model(640, 400)
+    wrong_lens = ageo.nominal_camera_model(1280, 800)
     wrong = CameraCalibration("wrong-lens", {"a": wrong_lens, "b": wrong_lens})
     errors = []
-    for truth, res in _analyse(half_size_session, _FixedCalibration(wrong)):
+    for truth, res in _analyse(full_size_session, _FixedCalibration(wrong)):
         assert res.calibration_id == "wrong-lens"
         assert "no_camera_calibration" not in {f.name for f in res.quality.flags}
         speed = res.quality.values["ball_speed_mps"].value
@@ -375,26 +350,13 @@ class _SessionOnly:
 
 
 @pytest.mark.parametrize("other_size", [False, True], ids=["no-camera-cal", "other-size"])
-def test_a_session_calibration_without_a_camera_calibration_gives_an_estimated_hla(
+def test_a_session_calibration_without_a_camera_calibration_gives_no_ball_values(
     half_size_session: Path, other_size: bool
 ) -> None:
-    """Section 11.4: with a session calibration and no camera calibration that applies (none,
-    or one of another image size), the horizontal launch angle has a value with the status
-    ``estimated``; no value is ``measured``; one camera, no stereo pair."""
+    """Section 11.4: also with a session calibration."""
     provider = _SessionOnly(_calibration(1280, 800) if other_size else None)
     results = _analyse(half_size_session, provider)
     assert len(results) == 3
-    for truth, res in results:
-        values = res.quality.values
-        assert res.calibration_id is None and res.session_calibration_id is not None
-        assert {"no_camera_calibration", "one_camera"} <= {f.name for f in res.quality.flags}
-        assert all(v.status != "measured" for v in values.values())
-        assert res.cameras_used == ("a",) and res.positions.method == "radius"
-        assert res.association.pairs == ()
-        assert all(p.method == "radius" for p in res.positions.moving)
-        hla = values["hla_deg"]
-        assert hla.status == "estimated" and hla.value is not None
-        assert abs(hla.value - truth["hla_deg"]) < 1.0
-        speed = values["ball_speed_mps"]
-        assert speed.status == "estimated"
-        assert abs(speed.value / truth["ball_speed_mps"] - 1.0) < _SPEED_LIMIT
+    for _truth, res in results:
+        assert res.session_calibration_id is not None
+        _check_no_ball_values(res)

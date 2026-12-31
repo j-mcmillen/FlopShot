@@ -3,7 +3,7 @@ record format, sections 12.1 and 12.2).
 
 "Complete when" of the issue: the command writes an ``analysis.json`` for each record of a
 synthetic session. The session of these tests: 3 full swings written by ``flopshot.synth`` with
-small images (scale 0.25, 320 x 200). Each test works on a copy. The tests that only read the
+small images (scale 0.5, 640 x 400). Each test works on a copy. The tests that only read the
 result of one run of the command share that run (``analysed``).
 """
 
@@ -47,7 +47,7 @@ HOST = Path(__file__).resolve().parents[1]
 def made(tmp_path_factory: pytest.TempPathFactory) -> Path:
     root = tmp_path_factory.mktemp("analyse-made")
     session = write_session(
-        full_swing_session(seed=31, shots=SHOTS, scale=0.25, distance_m=0.6, name="replay"), root
+        full_swing_session(seed=31, shots=SHOTS, scale=0.5, distance_m=0.6, name="replay"), root
     )
     return session.folder
 
@@ -564,21 +564,21 @@ def test_the_command_reports_the_microphone_with_the_sound_delay_of_the_session_
 ) -> None:
     """Issue #335: the club step gets ``mic_us`` minus the sound delay of the distance of the
     session calibration (0.6 m), for the reported difference. With ``--calibration none`` it gets
-    no impact time. The associate step never gets one (the setting ``mic_hint`` is off)."""
+    no impact time. The flight fit never gets one (the setting ``mic_hint`` is off)."""
     seen: list[float | None] = []
     evidence: list[float | None] = []
-    real, real_associate = pipeline_module.club, pipeline_module.associate
+    real, real_fit = pipeline_module.club, pipeline_module.fit_flight
 
     def spy(*args: Any, **kwargs: Any) -> Any:
         seen.append(kwargs["mic_impact_us"])
         return real(*args, **kwargs)
 
-    def associate(*args: Any, **kwargs: Any) -> Any:
+    def fit_flight(*args: Any, **kwargs: Any) -> Any:
         evidence.append(kwargs["impact_us"])
-        return real_associate(*args, **kwargs)
+        return real_fit(*args, **kwargs)
 
     monkeypatch.setattr(pipeline_module, "club", spy)
-    monkeypatch.setattr(pipeline_module, "associate", associate)
+    monkeypatch.setattr(pipeline_module, "fit_flight", fit_flight)
     assert _run(session, "--records", "1") == cli.EXIT_OK
     shot = json.loads((_records(session)[0] / names.SHOT_JSON).read_text(encoding="utf-8"))
     mic_us = shot["controller_record"]["mic_us"]

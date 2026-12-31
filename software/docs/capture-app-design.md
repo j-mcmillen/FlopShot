@@ -1133,7 +1133,7 @@ When the tee watcher found the ball still on the tee after the shot, the app set
 
 | State | What the warning tells |
 | --- | --- |
-| `nominal` | No camera calibration applies: the analysis uses the default lens of another unit and one camera, and the shot data is estimated. If no session calibration applies (the usual case), there is no horizontal launch angle. In the rare case that a session calibration applies (`session_calibration_id` is not `null`: the analysis itself refused the camera calibration), the horizontal launch angle is estimated too, and the warning tells this. |
+| `nominal` | No camera calibration applies: there is no ball speed and no launch angle (since analysis 0.19.0, issue #627: the ball path needs the calibration of the two cameras). The club speed can have an estimated value from one camera with the default lens of another unit. |
 | `no_session` | The camera calibration is good, but no session calibration applies: the shot data has no horizontal launch angle. |
 | `full` with the reason code `session_calibration_old_camera` | The shots still use the session calibration with the old camera calibration, because the app did not solve it again for the new one (section 16.1). The shot data has a horizontal launch angle. The first line names the state. The second line tells what the user must do: a new session calibration, or first the correction of the new camera calibration when that one cannot be used. |
 
