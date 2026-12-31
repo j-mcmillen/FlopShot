@@ -437,7 +437,12 @@ ARM_TIME_TEXT = (
     "After Apply, the arm time starts with this value at the next key or button, or at the next "
     "arm (key R)."
 )
-ROTATION_TEXT = "It operates at the start of the next session."
+#: The rotation: ``SetCameraRotation`` during a session, else the preference store.
+ROTATION_NOW_TEXT = "It operates at once."
+ROTATION_NEXT_TEXT = "It operates at the start of the next session."
+ROTATION_ARMED_TEXT = (
+    "Not possible while the strobe is armed. Push Stop, wait 2 seconds, then push Apply."
+)
 OUTPUT_ON_TEXT = "It operates at once, for the next shot that the app sends."
 OUTPUT_OFF_TEXT = "The app keeps it. It operates when the output is on (Connect)."
 REFERENCE_TEXT = "It operates from the next entry. The stored values do not change."
@@ -464,6 +469,19 @@ def controller_when(applies: Applies, state: SettingsState) -> When:
 
 def camera_when(state: SettingsState, connected: bool) -> When:
     return _session(state) or When(CAMERA_NOW_TEXT if connected else CAMERA_LATER_TEXT)
+
+
+def rotation_when(state: SettingsState, connected: bool) -> When:
+    """The app refuses a rotation while a flash is possible: the frames of one record never have
+    two rotations (``core/rotation.py``). That module has more reasons, for example a shot in work:
+    they show after Apply."""
+    if not state.running:
+        return When(ROTATION_NEXT_TEXT)
+    if state.unconfirmed:
+        return When(UNCONFIRMED_TEXT, blocked=True)
+    if state.armed:
+        return When(ROTATION_ARMED_TEXT, blocked=True)
+    return When(ROTATION_NOW_TEXT if connected else CAMERA_LATER_TEXT)
 
 
 def arm_time_when(state: SettingsState) -> When:

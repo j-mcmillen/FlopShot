@@ -6,7 +6,8 @@ Each part keeps its changes until the user pushes Apply of the page (``ui/settin
   (controller-link 7.3). Apply sends one ``ChangeSetting`` for each changed value, in the order of
   the controller.
 - ``CameraBox``: the controls of one camera (``SetCameraControls`` with the changed controls) and
-  its rotation (the preference store, for the next session).
+  its rotation (``SetCameraRotation`` during a session; the preference store keeps it for the next
+  one). The step page "Camera pictures" shows the same object: one value, one Apply rule.
 - ``ArmTime``: ``SetArmTime``, and the preference store.
 - ``OffsetLearningBox``: ``SetOffsetLearning``, the preference store and the learned distance.
 - ``TeeWatchBox``: ``SetTeeWatch`` through ``tee_settings.apply_options``.
@@ -27,10 +28,11 @@ from __future__ import annotations
 import logging
 import math
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
+from dataclasses import replace
 from typing import Any, Protocol
 
-from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QDoubleSpinBox,
@@ -48,7 +50,6 @@ from flopshot.cameras.opencv_layer import SETTABLE_CONTROLS
 from flopshot.cameras.rotation import (
     ROTATIONS,
     load_rotation,
-    rotations_differ_text,
     save_rotation,
 )
 from flopshot.core import commands as cmd
@@ -70,6 +71,7 @@ from flopshot.ui.preferences import (
     save_learn_offset,
 )
 from flopshot.ui.reference_settings import ReferenceSettingsForm
+from flopshot.ui.rotation_notes import rotations_differ
 from flopshot.ui.setting_editors import (
     RANGE_NOT_KNOWN,
     MoreBox,
@@ -113,6 +115,9 @@ NOT_READ_BACK_TEXT = "The settings were not read after the change. Push Read aga
 NO_ANSWER_START = "no answer to 'set'"
 NO_ANSWER_NOT_READ_TEXT = f"The controller did not answer. {NOT_READ_BACK_TEXT}"
 OTHER_VALUE_TEXT = "Not changed. The controller did not answer, and it has another value."
+#: The core did not answer ``SetCameraRotation`` in this time (s): the choice operates again. An
+#: answer that comes later still counts.
+ROTATION_LIMIT_S = 5.0
 GIVE_UP_TEXT = "There was no answer in the time limit. Push Read again."
 GIVE_UP_ARM_TIME_TEXT = "There was no answer in the time limit. Push Apply again."
 
@@ -131,12 +136,15 @@ CAMERA_INFO_FIELDS: tuple[tuple[str, str], ...] = (
     ("rotation", "Rotation of the open camera"),
     ("stream_focus", "Focus flag of the stream mode"),
 )
+ROTATION_INFO = "Default 0 degrees"
 NO_STORE_TEXT = "No preference store: the rotation cannot be changed here."
 ROTATION_HELP = (
     "Turn the frames of this camera by 180 degrees if the camera is mounted upside down. "
-    "The preview, the records and the analysis get the turned frames. Set the tee zones "
-    "again after a change."
+    "The pictures, the records and the analysis get the turned frames."
 )
+#: The parts of a ``CameraBox`` that the step page "Camera pictures" shows and applies.
+ROTATION, EXPOSURE = "rotation", "exposure"
+STEP_VALUES = frozenset({ROTATION, EXPOSURE})
 # The controls in this order first. Exposure and gain are always shown.
 FIRST_CONTROLS: tuple[str, ...] = ("exposure", "gain")
 # A control without a known range.
@@ -171,6 +179,10 @@ class Page(Protocol):
         ...
 
     def report(self, level: str, text: str) -> None: ...
+
+    def rotation_effects(self, camera: str, now: int, new: int) -> str:
+        """What the change of a rotation makes necessary again, or an empty text."""
+        ...
 
 
 def gone_text(value: str) -> str:
@@ -518,8 +530,8 @@ class CameraBox(QGroupBox):
             MIN_EXPOSURE_UNKNOWN_TEXT, name=f"camera_{camera}_min_exposure"
         )
         self.status = text_label(name=f"camera_{camera}_status")
-        # The rotation of the frames (cameras/rotation.py): a stored setting of the app. It
-        # applies when the cameras open (the next session start), not to an open camera.
+        # The rotation of the frames (cameras/rotation.py). During a session: the rotation of the
+        # open camera, and a change goes to the core. The store has the value for the next start.
         self.rotation = QComboBox()
         self.rotation.setObjectName(f"camera_{camera}_rotation")
         for value in ROTATIONS:
@@ -528,11 +540,21 @@ class CameraBox(QGroupBox):
         self.rotation.setCurrentIndex(ROTATIONS.index(load_rotation(page.store, camera)))
         self.rotation.setEnabled(page.store is not None)
         self.stored_rotation = int(self.rotation.currentData())
+        #: The rotation that the camera of this session uses, or None (no session, not known).
+        self.open_rotation: int | None = None
+        #: The rotation of the last Apply that the core did not answer yet.
+        #: Until the answer or ``ROTATION_LIMIT_S`` the choice is locked: the answer would replace
+        #: an edit of that time.
+        self.sent_rotation: int | None = None
+        self.rotation_limit = QTimer(self)
+        self.rotation_limit.setSingleShot(True)
+        self.rotation_limit.setInterval(round(ROTATION_LIMIT_S * 1000))
+        self.rotation_limit.timeout.connect(self._give_up_rotation)
         self.rotation.currentIndexChanged.connect(self._rotation_edited)
         self.rotation_row = SettingRow(
             "Rotation",
             [self.rotation],
-            info="Default 0 degrees" if page.store is not None else NO_STORE_TEXT,
+            info=ROTATION_INFO if page.store is not None else NO_STORE_TEXT,
             help_text=ROTATION_HELP,
         )
         self.controls = QVBoxLayout()
@@ -585,6 +607,7 @@ class CameraBox(QGroupBox):
             settings = {}
         else:
             self.status.setText("" if settings else "The camera settings are not known.")
+        self._take_rotation(settings.get("rotation"))
         self._has_camera_settings = bool(settings)
         self._exposure_unit = settings.get("exposure_unit")
         ranges = settings.get("ranges") if isinstance(settings.get("ranges"), Mapping) else {}
@@ -644,6 +667,53 @@ class CameraBox(QGroupBox):
             label.setText(_info_text(settings.get(key)))
         self.show_state()
 
+    def rotation_in_use(self) -> int:
+        """The value that a change starts from: the rotation of the open camera, else the stored
+        one."""
+        return self.stored_rotation if self.open_rotation is None else self.open_rotation
+
+    def _take_rotation(self, value: object) -> None:
+        """The rotation that the camera reports, or None. An edit of the user stays."""
+        running = self.page.state.running
+        known = running and isinstance(value, int) and value in ROTATIONS
+        self._set_rotations(value if known else None, load_rotation(self.page.store, self.camera))  # type: ignore[arg-type]
+
+    def _set_rotations(self, in_use: int | None, stored: int) -> None:
+        edited = self.selected_rotation() != self.rotation_in_use()
+        self.open_rotation, self.stored_rotation = in_use, stored
+        if not edited:
+            self._select_rotation(self.rotation_in_use())
+
+    def _select_rotation(self, value: int) -> None:
+        self.rotation.blockSignals(True)
+        self.rotation.setCurrentIndex(ROTATIONS.index(value))
+        self.rotation.blockSignals(False)
+
+    def on_rotation_changed(self, event: Any) -> None:
+        """The answer of the core to ``SetCameraRotation``. An answer after the time limit of the
+        page counts too: the camera turned."""
+        rotation = event.rotation
+        waited = self.sent_rotation == rotation
+        if waited:
+            self.sent_rotation = None
+        if event.ok and rotation in ROTATIONS:
+            self._set_rotations(rotation, self.stored_rotation)
+            self._store_rotation(rotation)
+        elif not event.ok and self.selected_rotation() == rotation != self.rotation_in_use():
+            self.rotation_row.set_problem(f"Not changed. {event.reason}")
+        self.show_state()
+
+    def _store_rotation(self, rotation: int) -> bool:
+        try:
+            save_rotation(self.page.store, self.camera, rotation)
+        except Exception as exc:
+            log.exception("the rotation was not stored")
+            self.rotation_row.set_problem(f"The rotation was not stored: {exc}")
+            return False
+        self.stored_rotation = rotation
+        self.rotation_row.set_problem("")
+        return True
+
     def _add(self, name: str) -> QDoubleSpinBox:
         spin = QDoubleSpinBox()
         spin.setObjectName(f"camera_{self.camera}_{name}")
@@ -674,18 +744,25 @@ class CameraBox(QGroupBox):
         self.show_state()
 
     def waiting(self) -> int:
-        return len(self.sent_values)
+        return len(self.sent_values) + (self.sent_rotation is not None)
 
     def give_up(self) -> None:
         sent, self.sent_values = self.sent_values, {}
         for name in sent:
             self.no_answer.add(name)
             self.rows[name].set_problem(GIVE_UP_TEXT)
+        self._give_up_rotation()
+
+    def _give_up_rotation(self) -> None:
+        if self.sent_rotation is not None:
+            self.sent_rotation = None
+            self.rotation_row.set_problem(GIVE_UP_ARM_TIME_TEXT)
         self.show_state()
 
     def session_ended(self) -> None:
         self.kept_values.clear()  # the core kept them only for the session
         self.sent_values.clear()
+        self.sent_rotation = None
         self.refresh()
 
     def set_controller_settings(self, values: Mapping[str, object] | None) -> None:
@@ -773,6 +850,16 @@ class CameraBox(QGroupBox):
     def _when(self) -> When:
         return cat.camera_when(self.page.state, self.connected)
 
+    def _rotation_when(self) -> When:
+        when = cat.rotation_when(self.page.state, self.connected)
+        now, new = self.rotation_in_use(), self.selected_rotation()
+        effects = self.page.rotation_effects(self.camera, now, new)
+        return replace(when, text=f"{when.text} {effects}".rstrip())
+
+    def _rotation_changed(self) -> bool:
+        new = self.selected_rotation()
+        return new != self.rotation_in_use() and new != self.sent_rotation
+
     def _old_text(self, name: str) -> str:
         if name in self.not_read:
             return "not read"
@@ -789,7 +876,8 @@ class CameraBox(QGroupBox):
             f"back, enter {value} and push Apply."
         )
 
-    def changes(self) -> list[Change]:
+    def changes(self, only: Collection[str] | None = None) -> list[Change]:
+        """``only``: the names of the controls (and ``ROTATION``) that count, or None: all."""
         before = f"Camera {self.camera.upper()}: "
         out = [
             Change(
@@ -800,26 +888,23 @@ class CameraBox(QGroupBox):
                 self._when(),
             )
             for name, value in self.controls_to_send().items()
+            if only is None or name in only
         ]
-        new = self.selected_rotation()
-        if new != self.stored_rotation:
-            old = f"{self.stored_rotation} degrees"
-            when = When(cat.ROTATION_TEXT)
-            out.append(Change(SectionKey.CAMERAS, f"{before}rotation", old, f"{new} degrees", when))
+        if self._rotation_changed() and (only is None or ROTATION in only):
+            old, new = f"{self.rotation_in_use()} degrees", f"{self.selected_rotation()} degrees"
+            when = self._rotation_when()
+            out.append(Change(SectionKey.CAMERAS, f"{before}rotation", old, new, when))
         return out
 
-    def apply(self) -> bool:
-        rotation = self.selected_rotation()
-        if rotation != self.stored_rotation:
-            try:
-                save_rotation(self.page.store, self.camera, rotation)
-            except Exception as exc:
-                log.exception("the rotation was not stored")
-                self.rotation_row.set_problem(f"The rotation was not stored: {exc}")
-            else:
-                self.stored_rotation = rotation
-                self.rotation_row.set_problem("")
-        controls = self.controls_to_send()
+    def apply(self, only: Collection[str] | None = None) -> bool:
+        if (only is None or ROTATION in only) and not self._apply_rotation():
+            self.show_state()
+            return False
+        controls = {
+            name: value
+            for name, value in self.controls_to_send().items()
+            if only is None or name in only
+        }
         if controls and not self._when().blocked:
             if not self.page.send(cmd.SetCameraControls(camera=self.camera, controls=controls)):  # type: ignore[arg-type]
                 self.show_state()
@@ -831,18 +916,39 @@ class CameraBox(QGroupBox):
         self.show_state()
         return True
 
-    def discard(self) -> None:
-        self.no_answer.clear()
+    def _apply_rotation(self) -> bool:
+        """During a session the core turns the camera, and its answer stores the value. Without a
+        session the value is only stored. False: the session is gone."""
+        if not self._rotation_changed() or self._rotation_when().blocked:
+            return True
+        rotation = self.selected_rotation()
+        if not self.page.state.running:
+            self._store_rotation(rotation)
+            return True
+        if not self.page.send(cmd.SetCameraRotation(self.camera, rotation)):  # type: ignore[arg-type]
+            return False
+        self.sent_rotation = rotation
+        self.rotation_limit.start()
+        self.rotation_row.set_problem("")
+        return True
+
+    def discard(self, only: Collection[str] | None = None) -> None:
         for name in self.controls_to_send():
+            if only is not None and name not in only:
+                continue
             spin = self.editors[name]
             spin.blockSignals(True)
             spin.setValue(self.baselines.get(name, 0.0))
             spin.blockSignals(False)
-        if "exposure" not in self.sent_values:
+        rows = {**self.rows, ROTATION: self.rotation_row}
+        for name in rows if only is None else only & rows.keys():
+            rows[name].set_problem("")
+            self.no_answer.discard(name)
+        if EXPOSURE not in self.sent_values:
             self._exposure_user_edited = False
-        for row in (*self.rows.values(), self.rotation_row):
-            row.set_problem("")
-        self.rotation.setCurrentIndex(ROTATIONS.index(self.stored_rotation))
+        if self._rotation_changed():
+            sent = self.sent_rotation
+            self._select_rotation(self.rotation_in_use() if sent is None else sent)
         self._apply_exposure_limit()
         self.show_state()
 
@@ -868,10 +974,25 @@ class CameraBox(QGroupBox):
                     f"= {format_us(exposure_us_from_log2(value))}" if log2 else ""
                 )
                 row.unit_label.setVisible(log2)
-        old, new = self.stored_rotation, self.selected_rotation()
-        note = change_note(f"{old} degrees", When(cat.ROTATION_TEXT)) if old != new else ""
-        self.rotation_row.set_change(old != new, note)
+        self._show_rotation_row()
         self.changed.emit()
+
+    def _show_rotation_row(self) -> None:
+        row, used = self.rotation_row, self.rotation_in_use()
+        waits = self.sent_rotation is not None
+        if not waits:
+            self.rotation_limit.stop()
+        self.rotation.setEnabled(self.page.store is not None and not waits)
+        if self._rotation_changed():
+            when = self._rotation_when()
+            row.set_change(True, change_note(f"{used} degrees", when), blocked=when.blocked)
+        elif waits:
+            row.set_change(True, WAITS_TEXT)
+        else:  # for example after a change of the unit profile during the session
+            other = used != self.stored_rotation
+            row.set_change(
+                False, f"The next session starts with {self.stored_rotation} degrees." * other
+            )
 
 
 def control_names(settings: Mapping[str, object]) -> list[str]:
@@ -918,7 +1039,8 @@ class CamerasBox(QWidget):
 
     def _on_change(self) -> None:
         a, b = (box.selected_rotation() for box in self.boxes.values())
-        self.rotation_warning.setText("" if a == b else rotations_differ_text(a, b))
+        pending = any(b.selected_rotation() != b.rotation_in_use() for b in self.boxes.values())
+        self.rotation_warning.setText(rotations_differ(a, b, pending))
         self.rotation_warning.setVisible(a != b)
         self.changed.emit()
 
@@ -930,15 +1052,15 @@ class CamerasBox(QWidget):
         for box in self.boxes.values():
             box.refresh()
 
-    def changes(self) -> list[Change]:
-        return [change for box in self.boxes.values() for change in box.changes()]
+    def changes(self, only: Collection[str] | None = None) -> list[Change]:
+        return [change for box in self.boxes.values() for change in box.changes(only)]
 
-    def apply(self) -> bool:
-        return all([box.apply() for box in self.boxes.values()])
+    def apply(self, only: Collection[str] | None = None) -> bool:
+        return all([box.apply(only) for box in self.boxes.values()])
 
-    def discard(self) -> None:
+    def discard(self, only: Collection[str] | None = None) -> None:
         for box in self.boxes.values():
-            box.discard()
+            box.discard(only)
 
     def show_state(self) -> None:
         for box in self.boxes.values():

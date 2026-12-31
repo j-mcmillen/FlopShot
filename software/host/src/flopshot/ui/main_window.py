@@ -77,6 +77,8 @@ from flopshot.ui import (
 )
 from flopshot.ui.bridge import AppProxy
 from flopshot.ui.calibration_warning import CalibrationWarningBar, calibration_warning
+from flopshot.ui.camera_step import CameraStepPage
+from flopshot.ui.connection_step import ConnectionInputs, ConnectionStepPage
 from flopshot.ui.fault_window import FaultWindow
 from flopshot.ui.firmware_panel import FirmwareUpdateControl
 from flopshot.ui.fit import ElidedButton
@@ -95,6 +97,7 @@ from flopshot.ui.hit_state import (
     first_failed_check,
     follow_tee,
     hit_state,
+    page_words,
     shows_blocked,
 )
 from flopshot.ui.keys import VIEW_ACTIONS, Action, ActionMapper, KeyAction, action_for_key
@@ -120,8 +123,10 @@ from flopshot.ui.session_dialog import SessionDialog, params_of
 from flopshot.ui.session_end import SAME_TEXT, SAME_TIP, SessionEndBar, counts_sentence
 from flopshot.ui.settings_catalog import SectionKey
 from flopshot.ui.settings_page import SettingsPage
+from flopshot.ui.setup_light import LightInputs, SetupLight, light_view
 from flopshot.ui.setup_page import SetupPage
 from flopshot.ui.setup_steps import (
+    TITLES,
     OutputView,
     SetupInputs,
     StepKey,
@@ -147,6 +152,7 @@ from flopshot.ui.status import (
     is_arm_not_sent,
     is_unconfirmed,
 )
+from flopshot.ui.step_page import StepPage
 from flopshot.ui.stop_path import StopRoute, send_stop, stop_route
 from flopshot.ui.tee_panel import TeePanel
 from flopshot.ui.tee_settings import (
@@ -182,6 +188,7 @@ ZONE_MESSAGE = re.compile(r"tee zone of camera ([AB])\b|^Camera ([AB]) does not 
 
 NO_SESSION_TEXT = "No session. Start a session first (menu Session)."
 END_TEXT = "End the session? The app sends stop to the controller."
+LIGHT_BLOCKED_TEXT = "the light for the pictures was on, thus no shot."
 ENDING_TEXT = "The session ends: only Esc (Stop) operates now."
 
 #: The minimum height of the buttons (px).
@@ -231,10 +238,11 @@ def is_text_field(widget: QObject | None) -> bool:
     return isinstance(widget, QComboBox) and widget.isEditable()
 
 
-def field_key_text(letter: str) -> str:
-    """The message for key R or M while a control of the page Settings has the focus."""
+def field_key_text(letter: str, page: str = "Settings") -> str:
+    """The message for key R or M while a control of the page Settings or of a step page has the
+    focus."""
     text = (
-        f"Key {letter} did not operate: a field of the page Settings has the focus. Click beside "
+        f"Key {letter} did not operate: a field of the page {page} has the focus. Click beside "
         f"the field, then push {letter} again. (Esc also leaves the field, but it sends Stop.)"
     )
     return f"{text} The button Ready always operates." if letter == "R" else text
@@ -441,7 +449,10 @@ class MainWindow(QMainWindow):
         #: they are the same on each page.
         self.pages = QStackedWidget()
         self.pages.addWidget(self.play_page)
-        self.pages.addWidget(self.setup_page)
+        #: The list of the steps, and the pages of single steps (issue #613), in one place.
+        self.setup_stack = QStackedWidget()
+        self.setup_stack.addWidget(self.setup_page)
+        self.pages.addWidget(self.setup_stack)
         self.settings_page = SettingsPage(
             self.proxy,
             self.store,
@@ -451,6 +462,17 @@ class MainWindow(QMainWindow):
             keep_reference=self.keep_reference_settings,
         )
         self.pages.addWidget(self.settings_page)
+        self.connection_page = ConnectionStepPage(self.proxy)
+        self.setup_light = SetupLight(
+            self.proxy, lambda: preview_window.find_preview(self) is not None, self
+        )
+        self.camera_page = CameraStepPage(self.proxy, self.settings_page, self.setup_light)
+        self.step_pages: dict[StepKey, StepPage] = {
+            StepKey.CONNECTION: self.connection_page,
+            StepKey.PICTURES: self.camera_page,
+        }
+        for step_page in self.step_pages.values():
+            self.setup_stack.addWidget(step_page)
         layout.addWidget(self.top_bar)
         layout.addWidget(self.tab_bar)
         layout.addWidget(self.calibration_warning_bar)
@@ -525,7 +547,7 @@ class MainWindow(QMainWindow):
         self.calibration_action.triggered.connect(lambda: self.open_calibration())
         tools.addAction(self.settings_action)
         self.profile_action = QAction("Unit profile...", self)
-        self.profile_action.triggered.connect(self.profiles.show_window)
+        self.profile_action.triggered.connect(self.open_profiles)
         tools.addAction(self.profile_action)
         tools.addAction(self.preview_action)
         tools.addAction(self.browser_action)
@@ -625,13 +647,17 @@ class MainWindow(QMainWindow):
         )
         self.tab_bar.page_requested.connect(lambda page: self.show_page(Page(page)))
         self.setup_page.action_requested.connect(self.on_setup_action)
+        for step_page in self.step_pages.values():
+            step_page.action_requested.connect(self.on_setup_action)
+            step_page.back_requested.connect(lambda: self.show_page(Page.SETUP))
         self.settings_page.reported.connect(
             lambda level, text: self.messages.add(level, "settings", text)
         )
         self.settings_page.question_asked.connect(lambda: self._switch_page(Page.SETTINGS))
         self.settings_page.counted.connect(self.tab_bar.show_changes)
-        self.settings_page.profiles_requested.connect(self.profiles.show_window)
+        self.settings_page.profiles_requested.connect(self.open_profiles)
         self.opengolfsim.changed.connect(self.update_setup)
+        self.setup_light.changed.connect(self.update_hit_state)
         self.top_bar.reconnect.connect(self.reconnect)
         self.top_bar.calibration_clicked.connect(lambda: self.open_calibration())
         self.top_bar.banner.action_requested.connect(self.on_banner_action)
@@ -662,12 +688,30 @@ class MainWindow(QMainWindow):
 
         def go() -> None:
             self._switch_page(page)
+            self._show_step_page(None)  # the tab Setup always shows the list of the steps
             if then is not None:
                 then()
 
         leaves = self.page is Page.SETTINGS and page is not Page.SETTINGS
         if not leaves or self.settings_page.leave(f"go to the page {PAGE_TITLES[page]}", go):
             go()
+
+    @property
+    def step_page(self) -> StepKey | None:
+        """The step whose page is in the place of the list of the page Setup, or None: the list."""
+        shown = self.setup_stack.currentWidget()
+        return next((key for key, page in self.step_pages.items() if page is shown), None)
+
+    def show_step(self, key: StepKey) -> None:
+        """The page of one step (issue #613), inside the page Setup. It sends nothing."""
+        self.show_page(Page.SETUP, lambda: self._show_step_page(key))
+
+    def _show_step_page(self, key: StepKey | None) -> None:
+        if key is not self.step_page:
+            page = self.setup_page if key is None else self.step_pages[key]
+            self.setup_stack.setCurrentWidget(page)
+            self.centralWidget().setFocus()  # no hidden field keeps the keys
+            self.update_setup()
 
     def _switch_page(self, page: Page) -> None:
         """The focus goes to the window: the keys operate, and no hidden field takes them."""
@@ -714,12 +758,53 @@ class MainWindow(QMainWindow):
                     output.capture_mode,
                 ),
                 bar.arm,
+                self.camera_page.changes() if shows else 0,
+                getattr(self.setup_light.event, "state", "") == "on",
             )
         )
         self.setup_page.show_steps(steps)
         self.setup_page.pictures.set_tee(bar.tee, can_be_armed(bar.arm))
+        if self.step_page is StepKey.CONNECTION:
+            self._update_connection()
+        elif self.step_page is StepKey.PICTURES:
+            self._update_camera_page()
         mark = setup_mark(proxy.state, steps)
         self.tab_bar.show_mark(mark.text, mark.colour, mark.tooltip)
+
+    def _update_connection(self) -> None:
+        bar, page = self.top_bar, self.connection_page
+        info = getattr(self.proxy.session, "info", None)
+        devices = getattr(info, "cameras", None) or {}
+        page.show_state(
+            ConnectionInputs(
+                self.proxy.state,
+                bar.link_status,
+                bar.cameras,
+                devices,
+                page.errors,
+                can_be_armed(bar.arm),
+            )
+        )
+
+    def _update_camera_page(self) -> None:
+        bar, link, light = self.top_bar, self.top_bar.link_status, self.setup_light
+        unconfirmed = bar.arm is not None and is_unconfirmed(bar.arm)
+        self.camera_page.pictures.set_tee(bar.tee, can_be_armed(bar.arm))
+        self.camera_page.pictures.set_live(light.on)
+        self.camera_page.show_light(
+            light_view(
+                LightInputs(
+                    self.proxy.state,
+                    link is not None and link.connected and link.ready,
+                    self.firmware.busy,
+                    light.window_open(),
+                    light.held,
+                    light.event,
+                    can_be_armed(bar.arm) and not unconfirmed,
+                    unconfirmed,
+                )
+            )
+        )
 
     def on_setup_action(self, _key: StepKey, action: str) -> None:
         """The button of a step: the same functions as the menus and the page Settings. None of
@@ -732,8 +817,10 @@ class MainWindow(QMainWindow):
             return
         does: dict[str, Callable[[], Any]] = {
             "start_session": self.start_session_dialog,
+            "connection": lambda: self.show_step(StepKey.CONNECTION),
             "controller": lambda: self.open_settings(SectionKey.TRIGGER),
             "cameras": lambda: self.open_settings(SectionKey.CAMERAS),
+            "pictures": lambda: self.show_step(StepKey.PICTURES),
             "camera_calibration": lambda: self.open_calibration("Camera calibration"),
             "session_calibration": lambda: self.open_calibration("Session calibration"),
             "tee_zones": self.open_preview,
@@ -777,8 +864,11 @@ class MainWindow(QMainWindow):
 
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802 (Qt name)
         kind = event.type()
+        if kind == QEvent.Type.Show and self._is_other_window(obj):
+            self.setup_light.release()  # the user looks at that window now, not at the pictures
+            return False
         if kind == QEvent.Type.MouseButtonRelease and isinstance(obj, QWidget):
-            if self.settings_page.control_of(obj) is not None:
+            if self.control_of(obj) is not None:
                 self._leave_timer.start(0)  # after the control had its click
             return False
         if kind != QEvent.Type.KeyPress or not isinstance(obj, QWidget):
@@ -790,7 +880,7 @@ class MainWindow(QMainWindow):
             self._no_automatic_open()
             self.settings_page.stay()  # the question of the page: the changes stay
             focus = QApplication.focusWidget()
-            in_field = is_text_field(focus) or self.settings_page.control_of(focus) is not None
+            in_field = is_text_field(focus) or self.control_of(focus) is not None
             if in_field and focus is not None and focus.window() is self:
                 focus.clearFocus()
                 self.centralWidget().setFocus()
@@ -798,7 +888,7 @@ class MainWindow(QMainWindow):
         if route is StopRoute.DIALOG:
             self.send_stop()  # the dialog gets the key too (for example to close)
             self._no_automatic_open()
-            if self.settings_page.control_of(obj) is not None:
+            if self.control_of(obj) is not None:
                 self._leave_timer.start(0)  # an open list of the page: it closes now
             return False
         if route is StopRoute.OTHER:
@@ -807,12 +897,11 @@ class MainWindow(QMainWindow):
         if key_action is None:
             return False
         focus = QApplication.focusWidget()
-        page = self.settings_page
-        in_page = page.control_of(obj) is not None
-        if in_page or (obj.window() is self and page.control_of(focus) is not None):
-            # Safety: while a control of the page Settings has the focus, only Esc operates (design
-            # 11). The rule is the place of the control, not its kind: a letter that selects an
-            # entry of a choice must not arm.
+        in_page = self.control_of(obj) is not None
+        if in_page or (obj.window() is self and self.control_of(focus) is not None):
+            # Safety: while a control of the page Settings or of a step page has the focus, only Esc
+            # operates (design 11). The rule is the place of the control, not its kind: a letter
+            # that selects an entry of a choice must not arm.
             popup = QApplication.activePopupWidget()
             first = focus if popup is None else popup.focusWidget() or popup
             if obj is first and not event.isAutoRepeat():  # not again at each parent
@@ -832,23 +921,43 @@ class MainWindow(QMainWindow):
         self.do_action(key_action)
         return True
 
+    def _is_other_window(self, obj: QObject) -> bool:
+        """A window or a dialog of the app that is not this one. A menu, the list of a choice and a
+        tooltip are none."""
+        kinds = (Qt.WindowType.Window, Qt.WindowType.Dialog, Qt.WindowType.Sheet)
+        return (
+            isinstance(obj, QWidget)
+            and obj is not self
+            and obj.isWindow()
+            and obj.windowType() in kinds
+        )
+
+    def control_of(self, widget: QWidget | None) -> QWidget | None:
+        """``widget`` if it is a control of the page Settings or of a step page, else None."""
+        for page in (self.settings_page, *self.step_pages.values()):
+            if (control := page.control_of(widget)) is not None:
+                return control
+        return None
+
     def _tell_field_has_the_key(self, action: Action) -> None:
         """The user possibly wanted to arm or to record a missed shot: tell why it did not occur.
         The same message does not come again while it is the newest one."""
         letter = {Action.READY: "R", Action.MISSED: "M"}.get(action)
         if letter is not None:
-            text = field_key_text(letter)
+            step = self.step_page if self.page is Page.SETUP else None
+            text = field_key_text(letter, "Settings" if step is None else TITLES[step])
             if not self.messages.line.text().endswith(text):
                 self.messages.add("warning", "", text)
 
     def _leave_control(self) -> None:
-        """After a click on a control of the page Settings: a choice, a check box or a button needs
-        no focus any more, thus the keys (R) operate again. Each other control keeps it."""
+        """After a click on a control of the page Settings or of a step page: a choice, a check box
+        or a button needs no focus any more, thus the keys (R) operate again. Each other control
+        keeps it."""
         if QApplication.activePopupWidget() is not None:  # the list of the choice is open
             self._leave_timer.start(20)
             return
         focus = QApplication.focusWidget()
-        control = self.settings_page.control_of(focus)
+        control = self.control_of(focus)
         if isinstance(control, QAbstractButton | QAbstractSlider) or (
             isinstance(control, QComboBox) and not control.isEditable()
         ):
@@ -1354,6 +1463,7 @@ class MainWindow(QMainWindow):
         self._end_shown = self.labels_place.currentWidget() is self.end_bar
         self.labels_place.setCurrentWidget(self.labels_bar)
         self.clear_records()  # before the first event of the new session
+        self.connection_page.clear_errors()
         self.session_box.set_name(params.name)
         verb = "starts" if params.continue_folder is None else "continues"
         self.messages.add("info", "", f"The session '{params.name}' {verb}. Wait.")
@@ -1362,6 +1472,7 @@ class MainWindow(QMainWindow):
 
     def confirm(self, text: str) -> bool:
         """A yes/no question. Tests replace this method."""
+        self.setup_light.release()  # also for a question that the system itself draws
         answer = QMessageBox.question(self, "FlopShot", text)
         return answer == QMessageBox.StandardButton.Yes
 
@@ -1402,6 +1513,7 @@ class MainWindow(QMainWindow):
         if self._firmware_refuses():
             return False
         self.send_stop()  # disarm at once; the end of the session also sends stop last
+        self.setup_light.release()
         ok = self.proxy.end_session()
         if ok:
             self.messages.add("info", "", "The session ends. Wait: the records are written.")
@@ -1536,6 +1648,7 @@ class MainWindow(QMainWindow):
         self.shots_in_work.clear()
         self.last_result = self.blocked_hit = self.missed_press_ns = self._last_push_ns = None
         self.tee_problem = ""
+        self.setup_light.session_gone()
         self.zone_texts.clear()
         self.tee_waits_for_arm = False
 
@@ -1598,6 +1711,7 @@ class MainWindow(QMainWindow):
         self.open_settings(SectionKey.OPENGOLFSIM)
 
     def open_browser(self) -> None:
+        self.setup_light.release()  # an open browser comes to the front without a new window
         root = self.data_root if self.data_root is not None else default_data_root()
         try:
             browser_window.open_browser(self, self.proxy, root)
@@ -1609,6 +1723,7 @@ class MainWindow(QMainWindow):
         if self.proxy.state != "running":
             self.messages.add("info", "", "The setup preview needs a running session.")
             return
+        self.setup_light.release()  # before the window opens the same preview of the core
         if preview_window.open_preview(self, self.proxy) is None:
             self.messages.add("info", "", "No session: the setup preview did not open.")
 
@@ -1616,6 +1731,7 @@ class MainWindow(QMainWindow):
         # The calibration store of the data root of the app (review F9 of #202).
         from flopshot.calibration.store import calibration_root_for
 
+        self.setup_light.release()  # the calibration uses the cameras itself
         calibration_window.open_calibration(
             self,
             self.proxy,
@@ -1629,6 +1745,7 @@ class MainWindow(QMainWindow):
     def open_log_folder(self) -> None:
         if self.log_dir is None:
             return
+        self.setup_light.release()  # the window of another program covers the page
         try:
             self.log_dir.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
@@ -1637,7 +1754,12 @@ class MainWindow(QMainWindow):
         if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.log_dir))):
             self.messages.add("warning", "app", f"Open this folder yourself: {self.log_dir}")
 
+    def open_profiles(self) -> None:
+        self.setup_light.release()  # as for the shot browser
+        self.profiles.show_window()
+
     def open_problem_report(self) -> None:
+        self.setup_light.release()  # as for the shot browser
         root = self.data_root if self.data_root is not None else default_data_root()
         folder = getattr(self.proxy.session, "folder", None)
         try:
@@ -1738,6 +1860,8 @@ class MainWindow(QMainWindow):
                 self.last_result,
                 self.blocked_hit,
                 self.tee_problem,
+                self.setup_light.event,
+                self.setup_light.held,
             )
         )
         gate_open = self.tee_panel.state_text == GATE_OPEN_TEXT  # also while a result shows
@@ -1804,6 +1928,13 @@ class MainWindow(QMainWindow):
         if not shows_blocked(event):
             if event.reason == "after_shot" and event.source != "manual":
                 text = f"{hit.heard} directly after a shot, and not recorded: {hit.why}."
+                self.messages.add("info", "tee", text)
+            return
+        if self.setup_light.was_there(event.since_ns, event.t_ns):
+            # As for a calibration: a person is at the unit. No row and no blocked hit: the
+            # page tells "no shot". The triggers can come each second: the same line comes one time.
+            text = f"{hit.heard}: {LIGHT_BLOCKED_TEXT}"
+            if not self.messages.line.text().endswith(text):
                 self.messages.add("info", "tee", text)
             return
         row = BlockedRow(
@@ -1926,13 +2057,16 @@ class MainWindow(QMainWindow):
             self.messages.add("warning", "app", f"The tee settings were not stored: {exc}")
 
     def on_message(self, message: Any) -> None:
-        self.messages.add(message.level, message.source, message.text)
+        text = message.text
+        if message.source == "arm":  # a refused arm or extension: who has the cameras
+            text = page_words(text, self.setup_light.held)
+        self.messages.add(message.level, message.source, text)
         zone = ZONE_MESSAGE.search(message.text) if message.source == "tee" else None
         if zone is not None:
             self.zone_texts[(zone[1] or zone[2]).lower()] = message.text
             self.update_setup()
         if is_arm_not_sent(message):
-            self.top_bar.set_arm_not_sent(message.text)
+            self.top_bar.set_arm_not_sent(text)
             self.update_hit_state()
 
     def on_controller_restarted(self, event: Any) -> None:

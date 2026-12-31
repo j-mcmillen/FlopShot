@@ -1061,7 +1061,7 @@ def test_apply_stores_the_rotation(parent: QWidget, proxy: FakeProxy, tmp_path: 
     combo.setCurrentIndex(1)
     assert load_rotations(store_at(tmp_path)) == {"a": 0, "b": 0}
     note = page.cameras.boxes["a"].rotation_row.note_label.text()
-    assert "next session" in note and cat.ROTATION_TEXT in note
+    assert "next session" in note and cat.ROTATION_NEXT_TEXT in note
     page.bar.apply_button.click()
     assert load_rotations(store_at(tmp_path)) == {"a": 180, "b": 0}
     assert page.changes() == [] and proxy.commands == []
@@ -1081,7 +1081,8 @@ def test_the_cameras_tab_warns_when_the_rotations_of_a_and_b_differ(
     combo = page.findChild(QComboBox, "camera_a_rotation")
     assert combo is not None
     combo.setCurrentIndex(1)
-    assert "Camera A turns its frames by 180 degrees and camera B by 0 degrees" in warning.text()
+    text = "After Apply, camera A turns its frames by 180 degrees and camera B by 0 degrees"
+    assert text in warning.text()
     assert not warning.isHidden()
     other = page.findChild(QComboBox, "camera_b_rotation")
     assert other is not None

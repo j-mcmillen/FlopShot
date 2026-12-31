@@ -1608,6 +1608,124 @@ def new_settings_page_scene(stage: Stage) -> None:
         app.stop()
 
 
+@scene("new-connection-cameras", BUILD_OUTPUT / "part-6")
+def new_connection_cameras_scene(stage: Stage) -> None:
+    """The steps Connection and Camera pictures as pages (issue #613)."""
+    import numpy as np
+    from test_calibration_calframes_e2e import SHUTTERS
+    from test_calibration_integration import _write_test_fixture
+
+    from flopshot.calibration.store import save_camera_calibration
+    from flopshot.core import commands as cmd
+    from flopshot.runner.simulate import make_sim_setup
+    from flopshot.synth.calibration import synthetic_camera_calibration
+    from flopshot.synth.camcal import exact_result
+    from flopshot.ui.setup_steps import StepKey
+
+    def both(app: App, name: str, text: str) -> None:
+        """The large screen, then the small one."""
+        app.grab(name, text)
+        app.window.resize(*SMALL_SCREEN)
+        stage.pump(0.4)
+        app.grab(f"{name}-1366x768", f"{text}, small screen")
+        app.window.resize(*SCREEN)
+        stage.pump(0.4)
+
+    def light(app: App, state: str) -> None:
+        stage.wait(
+            lambda: getattr(app.window.setup_light.event, "state", "") == state, f"light {state}"
+        )
+        stage.pump(0.3)
+
+    # No tee zone and no calibration, trigger mode, as at the first start.
+    with App(stage, "steps-first", setup=make_sim_setup(seed=11, tee_scene=True)) as app:
+        window = app.window
+        window.show_step(StepKey.CONNECTION)
+        stage.pump(0.3)
+        app.grab("01-connection-no-session", "The step Connection, no session")
+        app.start()
+        stage.pump(0.3)
+        both(app, "02-connection", "The controller and the cameras are connected")
+        app.sim.layers["b"].unplug()
+        cards = window.connection_page.cards
+        stage.wait(lambda: cards["b"].connect_button.isVisible(), "the lost camera")
+        stage.pump(0.3)
+        both(app, "03-camera-lost", "Camera B is not connected")
+        app.sim.layers["b"].plug()
+        stage.wait(lambda: not cards["b"].connect_button.isVisible(), "camera B")
+        app.sim.server.close()
+        stage.wait(lambda: cards["controller"].connect_button.isVisible(), "the lost controller")
+        stage.pump(0.3)
+        both(app, "04-controller-lost", "The controller is not connected")
+
+    with App(stage, "steps-light", setup=make_sim_setup(seed=11, tee_scene=True)) as app:
+        window = app.window
+        page = window.camera_page
+        app.start()
+        window.show_step(StepKey.PICTURES)
+        stage.pump(0.5)
+        both(app, "05-no-picture", "Camera pictures before the light: what the button does")
+        page.ask_button.click()
+        light(app, "waiting")
+        app.grab("06-light-push-r", "The light is prepared: the user pushes R")
+        app.arm()
+        light(app, "on")
+        views = page.pictures.views.values()
+        stage.wait(lambda: all(v.shows_picture for v in views), "the pictures")
+        both(app, "07-light-on", "The strobe flashes only for the pictures")
+        page.values["a"].rotation.setCurrentIndex(1)
+        page.values["a"].exposure.setValue(page.values["a"].exposure.value() + 1)
+        stage.pump(0.3)
+        both(app, "08-rotation-armed", "While the strobe is armed: the rotation is not possible")
+        app.key(_escape())
+        stage.wait(lambda: not app.ctl.armed, "the stop")
+        light(app, "off")
+        page.bar.apply_button.click()
+        problem = page.values["a"].rotation_row.problem_label
+        stage.wait(lambda: "Not changed" in problem.text(), "the refusal")
+        stage.pump(0.3)
+        app.grab("09-refused", "Directly after the stop: the app refuses the rotation")
+
+    # A tee zone and the two calibrations: the warning before a change of the rotation.
+    scene_, ball_zones, images = fixture_source(stage)
+    setup = make_sim_setup(seed=13, stream=SHUTTERS, calibration_images=images, proto=9)
+    root = stage.folder("steps-data")
+    store = root / "calibrations"
+    camera = synthetic_camera_calibration(scene_.rig, calibration_id="cam-demo")
+    save_camera_calibration(exact_result(camera), store, active=True)
+    _write_test_fixture(store)
+    with App(stage, "steps-rotation", setup=setup, data_root=root) as app:
+        window = app.window
+        app.start()
+        app.watch_the_tee(ball_zones)
+        for c, item in setup.stream_scenes.items():
+            item.watch = (images[c] * 0.7).astype(np.uint8)
+        app.proxy.command(
+            cmd.RunSessionCalibration(frames_a=(images["a"],), frames_b=(images["b"],))
+        )
+        stage.wait(
+            lambda: window.top_bar.cal_status.session_calibration_id is not None, "the result"
+        )
+        app.proxy.command(cmd.SetSessionCalibrationState(False))
+        app.wait_can_arm()
+        window.show_step(StepKey.PICTURES)
+        page = window.camera_page
+        page.values["a"].rotation.setCurrentIndex(1)
+        stage.pump(0.4)
+        both(app, "10-rotation-warning", "What the new rotation makes necessary again")
+        page.bar.apply_button.click()
+        box = page.values["a"].box
+        stage.wait(lambda: box.rotation_in_use() == 180, "the rotation")
+        stage.pump(0.4)
+        app.grab("11-rotation-changed", "Camera A is turned: the two rotations differ")
+
+
+def _escape() -> Any:
+    from PySide6.QtCore import Qt
+
+    return Qt.Key.Key_Escape
+
+
 # ------------------------------------------------------------------------ the program
 
 

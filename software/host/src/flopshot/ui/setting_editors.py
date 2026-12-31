@@ -360,7 +360,7 @@ class SettingRow(QFrame):
     ) -> None:
         super().__init__(parent)
         self.setObjectName("settingRow")
-        self.changed = False
+        self.changed = self.blocked = False
         self.code = code
         self.name_label = text_label(title)
         set_bold(self.name_label, True)
@@ -413,7 +413,7 @@ class SettingRow(QFrame):
 
     def set_change(self, changed: bool, note: str = "", *, blocked: bool = False) -> None:
         """``changed``: the value is not applied. ``note``: one line below the setting."""
-        self.changed = changed
+        self.changed, self.blocked = changed, blocked
         self.note_label.setText(note)
         self.note_label.setVisible(bool(note))
         set_css(self.note_label, f"color: {style.WARNING if blocked else '#9dc0ff'};")
