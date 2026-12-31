@@ -4699,18 +4699,34 @@ static void test_flash_select(void)
 {
     const radar_flash_row_t *t = radar_flash_table;
     for (int k = 0; k < RADAR_FLASH_ROWS; k++) {
-        CHECK(k == 0 || (t[k].below_mps > t[k - 1].below_mps && t[k].ball_period_us < t[k - 1].ball_period_us &&
-                         t[k].club_period_us < t[k - 1].club_period_us));
+        /* 0.15.1: two rows can have the same period. A faster club never has a longer one. */
+        CHECK(k == 0 || (t[k].below_mps > t[k - 1].below_mps && t[k].ball_period_us <= t[k - 1].ball_period_us &&
+                         t[k].club_period_us <= t[k - 1].club_period_us));
+        /* The range of docs/safety.md section 2.4: 8 ball flashes or fewer, 1500 us or more apart. */
+        CHECK(t[k].ball_count <= 8 && t[k].ball_period_us >= 1500);
         /* Each row obeys the limits at the largest width and with 16 club flashes. */
         CHECK(strobe_check_sequence(t[k].ball_count, STROBE_WIDTH_MAX_US, t[k].ball_period_us) == NULL);
         CHECK(strobe_check_sequence(STROBE_COUNT_MAX, STROBE_WIDTH_MAX_US, t[k].club_period_us) == NULL);
         CHECK(t[k].ball_count * t[k].ball_period_us <= STROBE_SEQUENCE_MAX_US &&
               STROBE_COUNT_MAX * t[k].club_period_us <= STROBE_SEQUENCE_MAX_US);
     }
-    CHECK(radar_flash_select(0.1f, 20, 16, 20) == &t[0] && radar_flash_select(11.99f, 20, 16, 20) == &t[0]);
-    CHECK(radar_flash_select(12.0f, 20, 16, 20) == &t[1] && radar_flash_select(24.99f, 20, 16, 20) == &t[1]);
-    CHECK(radar_flash_select(25.0f, 20, 16, 20) == &t[2] && radar_flash_select(60.0f, 20, 16, 20) == &t[2]);
-    CHECK(t[2].ball_count == 8 && t[2].ball_period_us == 1750);
+    /* The decision of the owner (issue #643) at each side of each limit. The club periods do not become longer. */
+    static const struct { float mps; uint32_t count, ball_us, club_us; } want[] = {
+        { 0.1f, 8, 8500, 5000 }, { 5.99f, 8, 8500, 5000 }, { 6.0f, 7, 4400, 5000 }, { 9.99f, 7, 4400, 5000 },
+        { 10.0f, 8, 2800, 3500 }, { 14.99f, 8, 2800, 3500 }, { 15.0f, 8, 2000, 3500 }, { 24.99f, 8, 2000, 3500 },
+        { 25.0f, 8, 2000, 1750 }, { 60.0f, 8, 2000, 1750 },
+    };
+    for (size_t k = 0; k < sizeof(want) / sizeof(want[0]); k++) {
+        const radar_flash_row_t *row = radar_flash_select(want[k].mps, 20, 16, 20);
+        CHECK(row != NULL && row->ball_count == want[k].count && row->ball_period_us == want[k].ball_us &&
+              row->club_period_us == want[k].club_us);
+    }
+    for (int v = 1; v <= 600; v++) {
+        const float mps = (float)v / 10.0f;
+        const radar_flash_row_t *row = radar_flash_select(mps, 20, 16, 20);
+        /* The club periods of 0.13.0 to 0.15.0. */
+        CHECK(row != NULL && row->club_period_us <= (mps < 12.0f ? 5000u : mps < 25.0f ? 3500u : 1750u));
+    }
     /* No value: the caller uses its settings. */
     const float bad[] = { 0.0f, -5.0f, 60.1f, NAN, INFINITY };
     for (size_t k = 0; k < sizeof(bad) / sizeof(bad[0]); k++) {
@@ -4720,9 +4736,9 @@ static void test_flash_select(void)
     CHECK(radar_flash_select(20.0f, 20, 17, 20) == NULL && radar_flash_select(20.0f, 20, 16, 41) == NULL);
     CHECK(radar_flash_select(20.0f, 20, 1, 0) == NULL);
     /* No club flashes (club_flash_count 0): the row, for each club width. The ball flashes and the speed count. */
-    CHECK(radar_flash_select(5.0f, 20, 0, 20) == &t[0] && radar_flash_select(20.0f, 20, 0, 20) == &t[1] &&
-          radar_flash_select(40.0f, 20, 0, 20) == &t[2]);
-    CHECK(radar_flash_select(20.0f, 20, 0, 0) == &t[1] && radar_flash_select(20.0f, 20, 0, 41) == &t[1]);
+    CHECK(radar_flash_select(5.0f, 20, 0, 20) == &t[0] && radar_flash_select(20.0f, 20, 0, 20) == &t[3] &&
+          radar_flash_select(40.0f, 20, 0, 20) == &t[4]);
+    CHECK(radar_flash_select(20.0f, 20, 0, 0) == &t[3] && radar_flash_select(20.0f, 20, 0, 41) == &t[3]);
     CHECK(radar_flash_select(20.0f, 41, 0, 20) == NULL && radar_flash_select(60.1f, 20, 0, 20) == NULL);
 }
 
@@ -4758,7 +4774,7 @@ static void test_club_auto_plan(void)
     CHECK(club_ball_us(&p, T + 20010) == T + 20010 && p.ball_count == 8 && p.ball_period_us == 1750);
     CHECK(club_next(&p, T + 20010, true, true, T + 20000, &until) == CLUB_STOP);
 
-    /* 12.7 m/s: the impact at 7 + 676 / 12.7 = 60.23 ms; 21.6 m/s at the impact: 7 x 4400 us, club flashes 3500 us. */
+    /* 12.7 m/s: the impact at 7 + 676 / 12.7 = 60.23 ms; 21.6 m/s at the impact: 8 x 2000 us, club flashes 3500 us. */
     old_defaults(&s);
     s.club_auto = 1;
     s.club_flash_count = 4;
@@ -4768,7 +4784,7 @@ static void test_club_auto_plan(void)
     const int64_t P = p.impact_us;
     CHECK(P >= T + 60227 && P <= T + 60229);
     CHECK(!p.speed_wait && p.speed_mps == 12.7f && p.predict && p.predict_us == P);
-    CHECK(p.period_us == 3500 && p.ball_count == 7 && p.ball_period_us == 4400);
+    CHECK(p.period_us == 3500 && p.ball_count == 8 && p.ball_period_us == 2000);
     CHECK(p.first_us == P - 4 * 3500);
     for (int k = 0; k < 4; k++) {
         CHECK(club_next(&p, P - 14000 + 3500 * k - 1, false, false, INT64_MIN, &until) == CLUB_WAIT);
@@ -4794,11 +4810,15 @@ static void test_club_auto_plan(void)
     s.flash_count = 3;
     club_begin(&p, &s, T, T + 40);
     club_speed(&p, &s, 12.7f, K);
-    CHECK(p.ball_count == 3 && p.ball_period_us == 4400);
+    CHECK(p.ball_count == 3 && p.ball_period_us == 2000);
     s.flash_count = 16;
     club_begin(&p, &s, T, T + 40);
     club_speed(&p, &s, 12.7f, K);
-    CHECK(p.ball_count == 7);
+    CHECK(p.ball_count == 8);
+    /* 5.5 m/s: 9.35 m/s at the impact. This row has 7 ball flashes, thus fewer than flash_count. */
+    club_begin(&p, &s, T, T + 40);
+    club_speed(&p, &s, 5.5f, K);
+    CHECK(p.ball_count == 7 && p.ball_period_us == 4400 && p.period_us == 5000);
 
     /* No speed (0, not a number) or no predicted time (more than 29.4 m/s): the settings. */
     old_defaults(&s);
@@ -4822,7 +4842,7 @@ static void test_club_auto_plan(void)
     s.ball_predict_us = 0;
     club_begin(&p, &s, T, T + 40);
     club_speed(&p, &s, 12.7f, K);
-    CHECK(!p.predict && p.impact_us == P && p.ball_period_us == 4400);
+    CHECK(!p.predict && p.impact_us == P && p.ball_period_us == 2000);
     CHECK(club_next(&p, T + 100000, false, true, T + 99990, &until) == CLUB_BALL);
     /* An impact after mic_wait_ms: no predicted start. */
     s.ball_predict_us = 62000;
@@ -4933,7 +4953,7 @@ static void test_impact_margin(void)
     CHECK(club_next(&p, P + 5010, false, true, P + 5000, &until) == CLUB_BALL);
     CHECK(club_next(&p, B + 10, false, true, B, &until) == CLUB_BALL);
     CHECK(club_next(&p, B + 10, false, true, B + 1, &until) == CLUB_PREDICTED);
-    CHECK(p.ball_count == 7 && p.ball_period_us == 4400);
+    CHECK(p.ball_count == 8 && p.ball_period_us == 2000);
 
     /* The start with the margin at the end of the wait, and 1 ms later than it: then there is no predicted start, and
      * the club flashes still end before the predicted impact. */
@@ -5070,12 +5090,12 @@ static void test_curve_plan(void)
     CHECK(!club_edge_early(&p, T + 20000));
     CHECK(club_next(&p, T + 20010, false, true, T + 20000, &until) == CLUB_BALL && p.ball_period_us == 1750);
 
-    /* 12.5 m/s and 50 mm: the impact 4 ms after the pass. 21.25 m/s at the impact: 7 x 4400 us, club flashes 3500 us. */
+    /* 12.5 m/s and 50 mm: the impact 4 ms after the pass. 21.25 m/s at the impact: 8 x 2000 us, club flashes 3500 us. */
     club_begin(&p, &s, T, T + 40);
     club_curve(&p, &s, T + 60000, 12.5f, T + 40000);
     const int64_t P = T + 64000;
     CHECK(!p.speed_wait && p.impact_us == P && p.predict && p.predict_us == P && p.speed_mps == 12.5f);
-    CHECK(p.period_us == 3500 && p.ball_count == 7 && p.ball_period_us == 4400);
+    CHECK(p.period_us == 3500 && p.ball_count == 8 && p.ball_period_us == 2000);
     for (int k = 4; k >= 1; k--) {
         CHECK(club_next(&p, P - 3500 * k - 1, false, false, INT64_MIN, &until) == CLUB_WAIT && until == P - 3500 * k);
         CHECK(club_next(&p, P - 3500 * k + 60, false, false, INT64_MIN, &until) == CLUB_FLASH);   /* a late task */
@@ -5285,7 +5305,7 @@ static void test_curve_shot(void)
         }
     }
 
-    /* A very fast swing: 18 m/s (period 1750 us, 2.8 ms from the pass to the impact). */
+    /* A very fast swing: 18 m/s (club period 1750 us, 2.8 ms from the pass to the impact). */
     {
         const curve_est_t few[] = { { 25000, 27000, 18.0f } }, none[] = { { 25000, 23000, 18.0f } };
         r = CURVE_SHOT(&s, few, NO_EDGE, INT64_MAX);
@@ -5319,7 +5339,7 @@ static void test_curve_shot(void)
         const curve_est_t small[] = { { 40000, 60000, 12.5f }, { 53600, 60600, 12.5f } };
         r = CURVE_SHOT(&s, small, NO_EDGE, INT64_MAX);
         CHECK(r.club == 4 && r.club_us[1] == 53500 && r.club_us[2] == 57600 && r.club_us[3] == 61100 && r.ball == 64600);
-        /* Another row of the table: the period changes from 3500 us to 1750 us. */
+        /* Another row of the table: the club period changes from 3500 us to 1750 us. */
         const curve_est_t faster[] = { { 40000, 60000, 12.5f }, { 52500, 56000, 16.0f } };
         r = CURVE_SHOT(&s, faster, NO_EDGE, INT64_MAX);
         CHECK(r.club == 4 && r.ball == 59125 && r.club_us[1] == 59125 - 3 * 1750 && r.club_us[3] == 59125 - 1750);
@@ -5515,7 +5535,7 @@ static void test_curve_record(void)
     r = CURVE_SHOT(&s, est, NO_EDGE, INT64_MAX);
     CHECK(r.act == CLUB_PREDICTED && r.ball == 64000 && r.rec_one);
     CHECK(r.rec.club_pass_us == CURVE_T + 60000 && r.rec.club_speed_mps == 12.5f && r.rec.impact_pred_us == CURVE_T + 64000);
-    CHECK(r.rec.auto_count == 7 && r.rec.auto_period_us == 4400);
+    CHECK(r.rec.auto_count == 8 && r.rec.auto_period_us == 2000);
     /* The microphone edge starts the ball flashes: the same estimate. */
     const int64_t edges[] = { 62000 };
     r = CURVE_SHOT(&s, est, edges, INT64_MAX);

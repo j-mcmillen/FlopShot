@@ -565,7 +565,7 @@ def _changed(file: str, old: str, new: str) -> FirmwareSource:
          "CLUB_AUTO_WAIT_MS"),
         ("radar_speed.h", "RADAR_CLUB_RATIO   1.7f", "RADAR_CLUB_RATIO   1.6f",
          "RADAR_CLUB_RATIO"),
-        ("radar_speed.c", "{ 25.0f, 7, 4400, 3500 }", "{ 25.0f, 7, 4300, 3500 }", "flash table"),
+        ("radar_speed.c", "{ 25.0f, 8, 2000, 3500 }", "{ 25.0f, 8, 1900, 3500 }", "flash table"),
         ("radar_speed.c", "p->b = 676.0f;", "p->b = 700.0f;", "impact time"),
         ("club_logic.h", "No microphone edge came", "No edge came", "CLUB_TEXT_NO_EDGE"),
         ("shot.c", '? "not known"', '? "none"', "exposure of 'shot'"),

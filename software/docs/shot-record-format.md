@@ -334,6 +334,8 @@ Rules:
       | 7, 4400 us apart | -6 | 1.0 / 0.8 / 0.6 / 0.5 | 497 (0) / 496 (0) / 282 (0) / 97 (3) | 497 (0) / 496 (0) / 282 (0) / 95 (1) |
       | 7, 4400 us apart | -7 | 1.0 / 0.8 / 0.6 / 0.5 | 488 (1) / 487 (1) / 297 (0) / 70 (5) | 488 (1) / 486 (1) / 296 (0) / 67 (2) |
 
+      From firmware 0.15.1 (issue #643), most shots of `club_auto` have ball flashes 2000 us apart, and no longer 4400 us. The simulation does not have this period: expect results near those of 1750 us.
+
       In the wrong results with 4400 us at 1.0 and 0.8, the border of an exposure cut a flash that is alone in its frame. The frame was too dark to see, and the list tells that the flash is in no exposure. With 5 club flashes and 8 ball flashes, all 1750 us apart, 3 of 819 sure results of 3200 shots were wrong (without the comparison: 94 of 928). A wrong result stays possible, more frequently if the light of the club flashes differs much from the light of the ball flashes. In 64 camera records of the bench (30 December 2026) all 20 with 4400 us keep the source `"light"`; of 44 with 1750 us, 30 keep it, 8 are `"assumed"` and 6 have no lists.
     - The analysis uses the same rule for a stored record with `source` `"none"` whose frames have `frame_time_utc`.
 - **The number of the missing frames** without shutter edges (`shutter.source` `"none"` or `"flashes"`) is an estimate. A time of two periods between two frames counts as a lost frame, but it is not always one (see above). A frame that is only late is not counted: its delay is not in the frames after it. A lost frame makes all the later frames one period later. The limits:

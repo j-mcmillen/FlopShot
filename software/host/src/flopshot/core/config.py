@@ -21,8 +21,10 @@ TRIGGER_WINDOW_MS: tuple[float, float] = (-20.0, 1000.0)
 #: the radar did not start: from the trigger. ``flopshot.core.stream`` uses the two values.
 #: The core takes stream frames from the ring of the camera service when the shot record
 #: arrives (the ring keeps them 4 s, or 2.18 s for 1 MB frames at 120 fps).
-#: The end was 150 ms until issue #625. The 8 ball flashes of a slow chip take 59.5 ms, and the
-#: last one came up to 199.7 ms after the detection (a calculation with 49 recorded swings).
+#: The end was 150 ms until issue #625. Then the 8 ball flashes of a slow chip took 59.5 ms, and
+#: the last one came up to 199.7 ms after the detection (a calculation with 49 recorded swings).
+#: From firmware 0.15.1 (issue #643) no speed of the radar curve gives this row (the longest row in
+#: use is 26.4 ms), but an older firmware still does.
 STREAM_BEFORE_MS = 50.0
 STREAM_AFTER_MS = 220.0
 #: Stream mode: the longest time from the opening of the shutter to the frame on the computer.

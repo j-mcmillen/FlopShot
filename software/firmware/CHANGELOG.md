@@ -4,7 +4,13 @@ This file gives the versions of the controller firmware (`FW_VERSION` in `main/m
 
 Each pull request that changes the behaviour of the firmware adds a line here. A change of `FW_VERSION` or of the protocol version also changes [the compatibility table](../docs/compatibility.md).
 
-## [0.15.0] - not in `main` yet
+## [0.15.1] - not in `main` yet
+
+- Protocol version 11, no change. No setting, no default and no record changes. The strobe rules and the shot logic do not change.
+- **The table of the flash periods changes (`club_auto` 1 and 2), a decision of the owner (#643).** By 1.7 x the radar speed: below 6 m/s 8 ball flashes 8500 us apart; 6 m/s to 10 m/s 7, 4400 us apart; 10 m/s to 15 m/s 8, 2800 us apart; 15 m/s or more 8, 2000 us apart. Before: below 12 m/s 8500 us, 12 m/s to 25 m/s 4400 us, 25 m/s or more 1750 us. The values are an estimate, not a result of a study.
+- The club flashes are 3500 us apart from 10 m/s (before: from 12 m/s). The other periods of the club flashes do not change.
+
+## [0.15.0] - 2026-12-31
 
 - Protocol version 11. The records and the commands are those of version 10.
 - `set impact_offset_mm` is also permitted while the strobe is armed, when no shot is in progress. The value applies from the next shot. A shot uses one copy of the settings. From the trigger of a shot to its last record, the firmware refuses the command. The arm logic and the strobe rules do not change (#625).

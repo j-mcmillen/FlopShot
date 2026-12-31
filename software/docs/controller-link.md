@@ -1326,9 +1326,13 @@ The rules of section 13.1 apply, with these changes:
 
 | 1.7 x radar speed | Radar speed | Ball flashes | Period of the club flashes |
 | --- | --- | --- | --- |
-| less than 12 m/s | less than 7.1 m/s | 8, 8500 us apart | 5000 us |
-| 12 m/s to less than 25 m/s | 7.1 m/s to less than 14.7 m/s | 7, 4400 us apart | 3500 us |
-| 25 m/s or more | 14.7 m/s or more | 8, 1750 us apart | 1750 us |
+| less than 6 m/s | less than 3.5 m/s | 8, 8500 us apart | 5000 us |
+| 6 m/s to less than 10 m/s | 3.5 m/s to less than 5.9 m/s | 7, 4400 us apart | 5000 us |
+| 10 m/s to less than 15 m/s | 5.9 m/s to less than 8.8 m/s | 8, 2800 us apart | 3500 us |
+| 15 m/s to less than 25 m/s | 8.8 m/s to less than 14.7 m/s | 8, 2000 us apart | 3500 us |
+| 25 m/s or more | 14.7 m/s or more | 8, 2000 us apart | 1750 us |
+
+   This is the table of firmware 0.15.1, a decision of the owner (issue #643). The periods of the ball flashes are an estimate with a ball speed of 1.4 x the club speed, not a result of a study. The radar gives no speed below 5.24 m/s here (3.68 m/s with `club_auto` 2, section 16.2), thus no shot gets the first row at this time. Firmware 0.13.0 to 0.15.0 had 3 rows: less than 12 m/s 8 flashes 8500 us apart (club 5000 us), 12 m/s to less than 25 m/s 7 flashes 4400 us apart (club 3500 us), 25 m/s or more 8 flashes 1750 us apart (club 1750 us). The protocol version does not tell which table a controller has: `fw` in `hello` tells it, and `flash` in the `shot` record gives the count and the period of the shot.
 
 5. `flash_count` is the largest number of ball flashes: the table can give fewer, never more. `club_flash_count` is the largest number of club flashes, and `flash_width_us` is the width of all flashes. If a row does not obey the rules R3 and R4 with these settings, step 9 applies.
 6. The last club flash is planned one period before the predicted time: the first one comes `club_flash_count` periods before it. If that time is in the past, the club flashes start immediately, and only the flashes before the predicted time come. `impact_margin_us` does not change this schedule: no club flash comes at or after the predicted time of the impact, also if the ball flashes start later.
@@ -1363,10 +1367,10 @@ The `shot` record has two new fields after `ball_start`:
 
 - `club_auto` ran on a board for 13 chip shots on 29 December 2026 (issue #546, `impact_margin_us` 0, radar speed 8.8 m/s to 13.8 m/s). The prediction started the ball flashes in 9 shots and the microphone edge in 4. In the 12 shots with an edge, the edge came 2.3 ms before to 30.2 ms after the predicted time (median 5.4 ms after it), with no clear relation to the speed. It is not proved that each edge is the impact. No full swing was measured. The time at which the speed is known on the controller is not measured.
 - The factor 1.7, the table and the model of the impact time are first values. The model comes from 19 short swings of one person (radar test bench, section 10.2).
-- **With `impact_margin_us` 0, the predicted start frequently comes before the microphone edge.** This occurs in 12 of the 19 recorded hits (radar test bench, section 10.2; calculated, not run). With the row 7 x 4400 us, those 12 shots would have 1 to 3 ball flashes before the edge. The fast row (8 x 1750 us, 12.25 ms long) is more sensitive: with the largest error of the 19 hits (10.7 ms too early), 7 of the 8 flashes would come before the edge. No fast swing was measured.
+- **With `impact_margin_us` 0, the predicted start frequently comes before the microphone edge.** This occurs in 12 of the 19 recorded hits (radar test bench, section 10.2; calculated, not run). With the row 7 x 4400 us of firmware 0.13.0 to 0.15.0, those 12 shots would have 1 to 3 ball flashes before the edge. The fast row of these versions (8 x 1750 us, 12.25 ms long) is more sensitive: with the largest error of the 19 hits (10.7 ms too early), 7 of the 8 flashes would come before the edge. No fast swing was measured.
 - **The value of `impact_margin_us` is a decision of the owner after bench tests.** With 11000, no predicted start of the 19 hits comes before the edge. With 5000, 5 of them do. Each millisecond of the margin also moves the ball flashes 1 ms later in a shot with no edge.
 - **A step at 29.4 m/s on the radar.** Immediately below this speed the predicted time is 30 ms after the detection. At or above it there is no predicted time, and the settings apply: with no edge, the ball flashes start at `ball_predict_us`. With its default (62 ms), this is approximately 32 ms later. The club flashes of the settings can then come after the impact. With a microphone edge, the edge starts the ball flashes in the two cases.
-- The period of 8500 us needs 59.5 ms for 8 flashes. The app calculates its exposure rule from the settings (`flash_delay_us` + (`flash_count` - 1) x `flash_period_us` + `flash_width_us`). It does not know the values of the table.
+- The period of 8500 us needs 59.5 ms for 8 flashes, and the row of 4400 us needs 26.4 ms for 7. The app calculates its exposure rule from the settings (`flash_delay_us` + (`flash_count` - 1) x `flash_period_us` + `flash_width_us`). It does not know the values of the table.
 - The simulated controller does not measure a speed. Its attribute `club_speed_mps` gives it (12.7 m/s, or `None` for no value), and it is known 31 ms after the detection.
 - The simulated controller has `fw` `"0.13.0-sim"` and `proto` 9. A test can select an older protocol version (2 to 8): it then has the `fw` text of that version, for example `"0.12.0-sim"` for version 8, and only the functions of that version. For version 7 it is `"0.11.0-sim"`, and for version 4 `"0.6.1-sim"`.
 
@@ -1448,7 +1452,7 @@ The `shot` record has two new optional fields after `impact_pred_us`. An optiona
 
 Version 11 keeps everything of version 10. The changes are:
 
-- `hello`: `fw` `"0.15.0"`, `proto` `11`.
+- `hello`: `fw` `"0.15.0"`, `proto` `11`. Firmware 0.15.1 also has version 11: it changes only the table of section 14.2 (issue #643).
 - `set impact_offset_mm` is also permitted while the strobe is armed (section 16.1).
 - Five defaults change (section 16.5).
 - With `club_auto` 2: slower swings, a longer wait for the first estimate, and a different limit of the warning (section 16.2). A microphone edge in the margin starts the ball flashes with no delay (section 16.3).
@@ -1486,7 +1490,7 @@ The start of the ball flashes freezes the estimate, also for a start by an edge 
 
 - An app that knows versions up to 10 refuses a controller with version 11 ([the compatibility table](compatibility.md)).
 - An app that knows version 11 accepts the older versions.
-- The simulated controller has `fw` `"0.15.0-sim"` and `proto` 11. With `proto` 10 it refuses `set impact_offset_mm` while the strobe is armed. It has the numbers of section 16.2 also with `proto` 10.
+- The simulated controller has `fw` `"0.15.1-sim"` and `proto` 11. It has the table of 0.15.1 (section 14.2) with each protocol version from 9. With `proto` 10 it refuses `set impact_offset_mm` while the strobe is armed. It has the numbers of section 16.2 also with `proto` 10.
 
 ### 16.5 New defaults
 

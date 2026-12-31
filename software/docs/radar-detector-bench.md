@@ -304,11 +304,13 @@ The table of the flash periods is for the speed of the club **at the impact**:
 
 | Club speed at the impact | Ball flashes | Club period |
 | --- | --- | --- |
-| Below 12 m/s | 8, 8500 us apart | 5000 us |
-| 12 m/s to 25 m/s | 7, 4400 us apart | 3500 us |
-| 25 m/s to 60 m/s | 8, 1750 us apart (today) | 1750 us |
+| Below 6 m/s | 8, 8500 us apart | 5000 us |
+| 6 m/s to 10 m/s | 7, 4400 us apart | 5000 us |
+| 10 m/s to 15 m/s | 8, 2800 us apart | 3500 us |
+| 15 m/s to 25 m/s | 8, 2000 us apart | 3500 us |
+| 25 m/s to 60 m/s | 8, 2000 us apart | 1750 us |
 
-The ball columns are `opt1-t3x4` of the [flash pattern study](vision-flash-pattern-study.md) (synthetic images). No study gives the club periods: the bench of 27 December 2026 used 3500 us, and with this table the club moves 88 mm or less between two flashes up to 50 m/s. With no speed, or with a count or a width that does not obey the strobe limits, the function gives no row: the caller uses its settings, never the slowest row. With a club flash count of 0 (no club flashes) the function does not check the club flashes and gives the row for the ball flashes.
+This is the table of firmware 0.15.1. The ball columns are a decision of the owner (issue #643), an estimate with a ball speed of 1.4 x the club speed. Firmware 0.13.0 to 0.15.0 had `opt1-t3x4` of the [flash pattern study](vision-flash-pattern-study.md) (synthetic images): below 12 m/s 8 x 8500 us, 12 m/s to 25 m/s 7 x 4400 us, 25 m/s or more 8 x 1750 us. The bench results of this document are from before 0.15.1. No study gives the club periods: the bench of 27 December 2026 used 3500 us, and with this table the club moves 88 mm or less between two flashes up to 50 m/s. With no speed, or with a count or a width that does not obey the strobe limits, the function gives no row: the caller uses its settings, never the slowest row. With a club flash count of 0 (no club flashes) the function does not check the club flashes and gives the row for the ball flashes.
 
 **The exposure.** The row 8 x 8500 us has 59.5 ms between its first and its last flash. It needs a camera exposure of 2^-4 s, 4 times the ambient light of today (2^-6 s). The app sets the exposure before the shot, thus the longest row that the firmware can select sets the exposure for each shot.
 

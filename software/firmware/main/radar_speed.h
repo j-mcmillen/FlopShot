@@ -99,12 +99,12 @@ typedef struct {
     uint32_t club_period_us;
 } radar_flash_row_t;
 
-#define RADAR_FLASH_ROWS 3
+#define RADAR_FLASH_ROWS 5
 extern const radar_flash_row_t radar_flash_table[RADAR_FLASH_ROWS];
 
 /*
- * The row for a club speed. club_mps is the speed of the CLUB AT THE IMPACT, as in the study of the table
- * (software/docs/vision-flash-pattern-study.md, opt1-t3x4), not the value of radar_speed_get().
+ * The row for a club speed. club_mps is the speed of the CLUB AT THE IMPACT, as in the flash pattern study
+ * (software/docs/vision-flash-pattern-study.md), not the value of radar_speed_get().
  * NULL: no value. This is the result for a speed that is 0 or less, above the last limit or not a number, and
  * also if the ball flashes or the club flashes would not obey the limits of strobe_check_sequence() and
  * count x period <= 500 ms. The caller then uses its settings, never the slowest row.

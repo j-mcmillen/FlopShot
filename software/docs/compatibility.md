@@ -10,7 +10,7 @@ The newest app version is the first row. A row gives the values of the repositor
 
 | App | Firmware | Protocol | Protocols that the app accepts | Shot record format | Analysis result format | Image label format | Data set export format |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 0.1.0 (not released yet) | 0.15.0 | 11 | 2 to 11 | 3 | 1 | 1 | 2 |
+| 0.1.0 (not released yet) | 0.15.1 | 11 | 2 to 11 | 3 | 1 | 1 | 2 |
 
 | Column | Source in the code |
 | --- | --- |
@@ -40,7 +40,7 @@ The app examines the protocol version in the `hello` record of the controller. I
 | 0.12.0 | 8 | It accepts the controller. The controller does not have `club_auto` and `impact_margin_us`: they need protocol version 9. |
 | 0.13.0 | 9 | It accepts the controller. The controller does not have the radar curve (`club_auto` 2), `impact_offset_mm` and `mic_early_us`: they need protocol version 10. |
 | 0.14.0 | 10 | It accepts the controller. The controller takes `impact_offset_mm` only while the strobe is not armed: to change it between two shots of an arm needs protocol version 11. |
-| 0.15.0 | 11 | It accepts the controller. |
+| 0.15.0, 0.15.1 | 11 | It accepts the controller. |
 | A later firmware | 12 or more | The app refuses the connection (issue #429). It tells the user to update the app, or to load a firmware that the app knows. It closes the port and does not open it again until the user tells it to connect again. The firmware update still operates, but it does not accept a protocol version that it does not know as a good result. The tool `flopshot-link-check` also talks to this firmware. |
 
 [The controller link](controller-link.md) gives the records and the commands of each protocol version.
