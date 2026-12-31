@@ -35,7 +35,6 @@ from typing import Any
 
 from flopshot.benchmark.compare import RecordOutcome, ShotRow, stats
 from flopshot.benchmark.interface import (
-    ambiguous_reasons,
     cameras_used,
     flag_names,
     two_cameras,
@@ -122,9 +121,11 @@ PARTS: dict[str, Part] = {
 #: shots are fixed, and no difference between platforms was measured (vision-design.md section
 #: 12.5.2). Increase it when the analysis gives more ``measured`` values.
 CI_MEASURED_MIN = 44
-#: The check of the ``full`` part, rule 3 (issue #231): in each cell of the sets of full swings
-#: at one of these distances, the count of the flashes at rest (``Shot.count_cause``) is the
-#: cause of a failed shot in ``COUNT_CAUSE_MAX_PER_100`` of 100 shots or fewer. Issue #231
+#: The check of the ``full`` part, rule 3 (issue #231). Only for a file with the reasons of the
+#: associate step (``REASONS_COLUMN``): a file of an analysis before 0.19.0, for example the
+#: committed report. The flight fit (issue #627) has no rival flash numbers. In
+#: each cell of the sets of full swings at one of these distances, the count of the flashes at
+#: rest (``Shot.count_cause``) is the cause of a failed shot in ``COUNT_CAUSE_MAX_PER_100`` of 100 shots or fewer. Issue #231
 #: names the distance 0.5 m only.
 COUNT_CAUSE_DISTANCES_M: tuple[float, ...] = (0.5,)
 COUNT_CAUSE_MAX_PER_100 = 2
@@ -134,15 +135,16 @@ COUNT_CAUSE_MAX_PER_100 = 2
 #: ``IMAGE_CAUSE_MAX_PER_100`` of 100 shots or fewer. Issue #241 names the distance 0.7 m.
 IMAGE_CAUSE_DISTANCES_M: tuple[float, ...] = (0.7,)
 IMAGE_CAUSE_MAX_PER_100 = 2
+#: Only in a file of an analysis before 0.19.0 (issue #627).
 RADIUS_CONTRADICTION = "radius_contradiction"
-#: The name of the cause and of the reasons of the associate step that the count uses
-#: (vision-design.md sections 8.2 and 8.8).
+#: The name of the cause, and the reasons of the associate step of an analysis before 0.19.0.
 FEW_BALL_IMAGES = "few_ball_images"
 RIVAL = "rival"
 UNUSED_ON_PATH = "unused-on-path"
 LAUNCH_AT_FLASH = "launch-at-flash"
 #: The column of ``shots.csv`` with the reasons of the associate step (added for issue #231) and,
-#: since analysis 0.11.0, the reason ``spacing`` of the fit (issue #415).
+#: from analysis 0.11.0, the reason ``spacing`` of the fit (issue #415). A run with the analysis
+#: 0.19.0 or later does not write it.
 REASONS_COLUMN = "ambiguous_reasons"
 #: The column of ``shots.csv`` with the time of the analysis of the shot (added for issue #416).
 TIME_COLUMN = "analysis_ms"
@@ -206,11 +208,9 @@ class Shot:
     causes: str
     analysis_error: str
     values: Mapping[str, Value] = field(default_factory=dict)
-    #: The reasons why the flash numbers or the flash spacing can be wrong
-    #: (``AnalysisResult.ambiguous_reasons``): the reasons of the associate step (vision-design.md
-    #: section 8.2 step 5), then ``spacing`` of the fit (section 8.8, issue #415), with a
-    #: space between them; "" if there is none. ``None``: not known (a file ``shots.csv`` of
-    #: before issue #231 has no column ``ambiguous_reasons``).
+    #: The reasons of an analysis before 0.19.0 why the flash numbers or the flash spacing can be
+    #: wrong, with a space between them; "" if there is none. ``None``: the file has no column
+    #: ``ambiguous_reasons`` (a run with the flight fit, or a file of before issue #231).
     reasons: str | None = None
     #: The time of the analysis of the shot (``BenchmarkRun.durations_ms``), in milliseconds.
     #: ``None``: not known (a file ``shots.csv`` of before issue #416 has no column
@@ -449,10 +449,6 @@ def shot_of(
         causes="" if result is None else cause_names(result),
         analysis_error=outcome.error or "",
         values=values,
-        # A shot with an analysis error has no result: "" (no reason), not None (not known).
-        # ``shots.csv`` has no form for "not known" in one row of a file that has the column,
-        # and such a shot has no causes, thus it is in no class of ``Shot.reason_class``.
-        reasons="" if result is None else " ".join(ambiguous_reasons(result)),
         analysis_ms=analysis_ms,
     )
 
@@ -1048,6 +1044,12 @@ def few_ball_rows(shots: Sequence[Shot]) -> list[tuple[str, float, int, int, int
     return out
 
 
+def has_reasons(shots: Iterable[Shot]) -> bool:
+    """The shots are from a file with the reasons of the associate step (an analysis before
+    0.19.0)."""
+    return any(s.reasons is not None for s in shots)
+
+
 @dataclass(frozen=True, slots=True)
 class CountCauseRow:
     """One cell (set, profile, distance) of the table "the flash count is a cause" (issue
@@ -1230,8 +1232,7 @@ def check(shots: Sequence[Shot], part: str) -> list[CheckLine]:
     the count of the flashes at rest is the cause of a failed shot (``Shot.count_cause``) in
     2 of 100 shots or fewer (``CountCauseRow.allowed``, from the shots that the cell has: the
     same number as in the table of the report; rule 0 checks that a cell has all its shots).
-    A cell with a shot whose reasons are not known (a file of before
-    issue #231) does not pass rule 3: the rule cannot be checked.
+    Only for a file with the column ``ambiguous_reasons`` (``has_reasons``).
 
     Rule 4 (the "Complete when" of issue #241), in each milestone set at each profile and at
     0.7 m (``IMAGE_CAUSE_DISTANCES_M``): ``radius_contradiction`` and ``few_ball_images``
@@ -1305,9 +1306,10 @@ def check(shots: Sequence[Shot], part: str) -> list[CheckLine]:
                         f"(reading (a) {r.inside_a if r is not None else 0})",
                     )
                 )
+    counted = COUNT_CAUSE_DISTANCES_M if has_reasons(shots) else ()
     count_rows = {(r.profile, _mm(r.distance_m), r.set_name): r for r in count_cause_rows(full)}
     for profile in PROFILES:
-        for d in COUNT_CAUSE_DISTANCES_M:
+        for d in counted:
             for name in MILESTONE_SETS:
                 c = count_rows.get((profile, _mm(d), name))
                 if c is None:
@@ -1460,6 +1462,30 @@ def _count_cause_table(shots: Sequence[Shot]) -> str:
             for r in rows
         ],
     )
+
+
+def _count_cause_lines(shots: Sequence[Shot]) -> list[str]:
+    """The part of section 6 for the flash count as a cause (issue #231)."""
+    return [
+        "The flash count as a cause (issue #231). The shots of the two cameras that are not "
+        "inside by reading (b) and have the cause `few_ball_images`, by their reasons "
+        f"(the column `{REASONS_COLUMN}` of `shots.csv`: the reasons of the associate step, "
+        "vision-design.md section 8.2 step 5, and the reason `spacing` of the fit, section 8.8, "
+        "issue #415). Each shot is in one column, the first that applies: "
+        "`unused-on-path` (a detection on the path that no flash explains: a cause of the "
+        "detector, issue #100; also together with other reasons); `launch-at-flash` (also "
+        "together with `rival`; the rule of the rival assignments does not apply, the shot "
+        'stays `estimated`); "`rival` only" (the flash count is a cause: rival flash '
+        'numberings are the only reason); "other" (also `rival` together with `spacing`). '
+        "The rule of issue #231 (rule 3 of the "
+        f'check): the column "`rival` only" is {COUNT_CAUSE_MAX_PER_100} of 100 shots or '
+        "fewer in each row at "
+        + " and ".join(_d(d) for d in COUNT_CAUSE_DISTANCES_M)
+        + ". The rows of the other distances are not in the rule.",
+        "",
+        _count_cause_table(shots),
+        "",
+    ]
 
 
 def _group(name: str) -> str:
@@ -1833,8 +1859,7 @@ def markdown(shots: Sequence[Shot], meta: Mapping[str, Any], *, data_folder: str
         f"{sum(r.verdict_a == 'pass' for r in goal)} of {len(goal)}). Shots with a `measured` "
         f"value outside its limit: {outside}. `measured` ball speeds with |error / uncertainty| "
         f"above {SPEED_Z_LIMIT:g}: {z_above} of {z_n}. "
-        + _count_cause_result(shots)
-        + " "
+        + (_count_cause_result(shots) + " " if has_reasons(shots) else "")
         + _image_cause_result(shots),
         "",
     ]
@@ -1938,24 +1963,7 @@ def markdown(shots: Sequence[Shot], meta: Mapping[str, Any], *, data_folder: str
             [(f"`{p}`", _d(d), a, b, c) for p, d, a, b, c in few_ball_rows(shots)],
         ),
         "",
-        "The flash count as a cause (issue #231). The shots of the two cameras that are not "
-        "inside by reading (b) and have the cause `few_ball_images`, by their reasons "
-        f"(the column `{REASONS_COLUMN}` of `shots.csv`: the reasons of the associate step, "
-        "vision-design.md section 8.2 step 5, and the reason `spacing` of the fit, section 8.8, "
-        "issue #415). Each shot is in one column, the first that applies: "
-        "`unused-on-path` (a detection on the path that no flash explains: a cause of the "
-        "detector, issue #100; also together with other reasons); `launch-at-flash` (also "
-        "together with `rival`; the rule of the rival assignments does not apply, the shot "
-        'stays `estimated`); "`rival` only" (the flash count is a cause: rival flash '
-        'numberings are the only reason); "other" (also `rival` together with `spacing`). '
-        "The rule of issue #231 (rule 3 of the "
-        f'check): the column "`rival` only" is {COUNT_CAUSE_MAX_PER_100} of 100 shots or '
-        "fewer in each row at "
-        + " and ".join(_d(d) for d in COUNT_CAUSE_DISTANCES_M)
-        + ". The rows of the other distances are not in the rule.",
-        "",
-        _count_cause_table(shots),
-        "",
+        *(_count_cause_lines(shots) if has_reasons(shots) else ()),
         "The causes `radius_contradiction` and `few_ball_images` (issue #241). The shots of "
         "the two cameras that are not inside by reading (b) and have one of these causes for "
         "the ball speed, the VLA or the HLA. The rule of issue #241 (rule 4 of the check): the "

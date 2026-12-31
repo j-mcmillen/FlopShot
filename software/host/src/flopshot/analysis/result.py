@@ -270,15 +270,14 @@ def _round(v: Any, digits: int) -> float | None:
 
 
 def ball_path(fit: Any) -> dict[str, Any] | None:
-    """``ball_path`` (section 12.6) from the ``BallFit`` of the flight fit (issue #627). ``None``
-    for the other fits: without a path (``model``) and without a reason of the flight fit. The
-    object then does not have the field.
+    """``ball_path`` (section 12.6) from the ``BallFit`` (issue #627). ``None`` without a fit: the
+    ball step did not run. The object then does not have the field.
 
     A ball image without a finite place is left out."""
+    if fit is None:
+        return None
     model = getattr(fit, "model", None)
     reason = getattr(fit, "reason", None)
-    if model is None and reason not in FLIGHT_REASON_TEXT:
-        return None
     images = []
     for c in getattr(fit, "image_checks", ()):
         x, y, r = _round(c.x, 2), _round(c.y, 2), _round(c.r, 2)

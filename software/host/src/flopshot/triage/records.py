@@ -113,11 +113,8 @@ Flag                             Step          Severity
                                                one camera, section 11.4); or a camera shows no
                                                ball (an earlier step has the cause)
 ``fit_rejected``                 fit           fail
-``path_misses_rest``             fit           fail (the path is not the launch: a bounce)
 ``ball_bounced``                 fit           fail (the values are those after the bounce)
 ``ball_images_disagree``         fit           fail
-``radius_contradiction``         fit           fail
-``launch_outside_window``        fit           fail
 ``mic_disagrees``                fit           fail
 ``radar_disagrees``              fit           fail for the ball speed, warning for the club speed
 ``club_not_found``               fit           warning
@@ -132,6 +129,10 @@ Flag                             Step          Severity
 ``level_not_confirmed``          calibration   warning
 another name                     fit           warning
 ===============================  ============  ==================================================
+
+An analysis before 0.19.0 (issue #627) could also give ``path_misses_rest``,
+``radius_contradiction`` and ``launch_outside_window``. The page reads its files: the three are in
+``OLD_FLAGS`` and are a fail of the step "fit".
 
 The fit passes when the ball speed and the VLA are measured, and also when they are only
 estimated because of a flag of another step: that step then has the fail. A value that no flag
@@ -198,6 +199,12 @@ _VALUE_NAMES = {_BS: "ball speed", _VLA: "vertical launch angle"}
 _ALL = frozenset({_BS, _VLA, _HLA})
 _NONE: frozenset[str] = frozenset()
 
+#: The flags that only a file of an analysis before 0.19.0 has.
+OLD_FLAGS: Mapping[str, tuple[str, frozenset[str]]] = {
+    "path_misses_rest": (m.FIT, _ALL),
+    "radius_contradiction": (m.FIT, _ALL),
+    "launch_outside_window": (m.FIT, frozenset({_BS})),
+}
 #: Each flag: its step, and the values of the ball that cannot be "measured" with the flag
 #: (vision-design.md section 10.1, column "Best status").
 FLAG_RULES: Mapping[str, tuple[str, frozenset[str]]] = {
@@ -209,7 +216,6 @@ FLAG_RULES: Mapping[str, tuple[str, frozenset[str]]] = {
     "saturated": (m.EXPOSURE, _NONE),
     "flash_not_exposed": (m.EXPOSURE, _NONE),
     "fit_rejected": (m.FIT, _ALL),
-    "path_misses_rest": (m.FIT, _ALL),
     "ball_bounced": (m.FIT, _ALL),
     "ball_images_disagree": (m.FIT, _ALL),
     "no_session_calibration": (m.CALIBRATION, frozenset({_VLA, _HLA})),
@@ -218,12 +224,11 @@ FLAG_RULES: Mapping[str, tuple[str, frozenset[str]]] = {
     "calibration_scale_warning": (m.CALIBRATION, frozenset({_BS})),
     "radar_disagrees": (m.FIT, frozenset({_BS})),
     "level_not_confirmed": (m.CALIBRATION, _NONE),
-    "radius_contradiction": (m.FIT, _ALL),
-    "launch_outside_window": (m.FIT, frozenset({_BS})),
     "mic_disagrees": (m.FIT, frozenset({_BS})),
     "calibration_scale_not_known": (m.CALIBRATION, frozenset({_BS})),
     "club_not_found": (m.FIT, _NONE),
     "spin_few_flashes": (m.FIT, _NONE),
+    **OLD_FLAGS,
 }
 #: The flags that can be for the ball or only for the club speed: their ``keys`` tell it.
 _FLAGS_BY_KEY = frozenset({"one_camera", "radar_disagrees", "calibration_scale_not_known"})

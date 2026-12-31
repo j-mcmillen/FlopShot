@@ -170,9 +170,6 @@ class Result:
     fit: Any = None
     club: Any = None
     camera_text: Mapping[str, str] = field(default_factory=dict)
-    #: ``AnalysisResult.ambiguous_reasons``: the reasons of the associate step, then the reason
-    #: ``spacing`` of the fit if its flash spacing is ambiguous (issue #415).
-    ambiguous_reasons: tuple[str, ...] = ()
 
 
 # ---------------------------------------------------------------- the input
@@ -411,29 +408,6 @@ def flag_names(result: Any) -> tuple[str, ...]:
     return tuple(str(getattr(f, "name", "")) for f in flags)
 
 
-def ambiguous_reasons(result: Any) -> tuple[str, ...]:
-    """Why the flash numbers or the flash spacing of the result can be wrong
-    (``AnalysisResult.ambiguous_reasons``): the reasons of the associate step (vision-design.md
-    section 8.2 step 5: ``rival``, ``unused-on-path``, ``launch-at-flash`` and others), then
-    ``spacing`` of the fit (section 8.8, issue #415). Empty if they are certain, or if the
-    result does not give the reasons.
-
-    The value must be a tuple, a list, a set or a frozenset of texts (the names of a set are
-    sorted). Each other value (for example one text, a number, bytes, a dictionary, or a
-    sequence with an item that is not a text) gives ``()``: the function does not raise and
-    does not invent names. The names go into one CSV field with a space between them, thus a
-    name has no white space: white space in a name is replaced by ``_``, and an empty name is
-    dropped."""
-    reasons = getattr(result, "ambiguous_reasons", None)
-    if not isinstance(reasons, tuple | list | set | frozenset):
-        return ()
-    if not all(isinstance(r, str) for r in reasons):
-        return ()
-    names = ("_".join(r.split()) for r in reasons)
-    kept = [n for n in names if n]
-    return tuple(sorted(kept) if isinstance(reasons, set | frozenset) else kept)
-
-
 def cameras_used(result: Any) -> tuple[str, ...]:
     """The cameras that gave the ball positions (vision-design.md section 8.9)."""
     direct = getattr(result, "cameras_used", None)
@@ -550,7 +524,6 @@ __all__ = [
     "centre_reports",
     "empty_analysis",
     "empty_values",
-    "ambiguous_reasons",
     "flag_names",
     "record_input",
     "resolve_analysis",

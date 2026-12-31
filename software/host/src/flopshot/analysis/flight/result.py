@@ -291,8 +291,6 @@ def _association(
         moving=moving,
         pairs=pairs,
         club={c: () for c in CAMERAS},
-        rejected=(),
-        ambiguous=False,
     )
 
 
@@ -316,11 +314,9 @@ def nothing(ctx: Context | None, pictures: Pictures, reason: FitReason, rest: Re
         images, at_rest = _rest(ctx, rest, still, seen, None)
     empty: dict[Camera, tuple[BallImage, ...]] = {c: () for c in CAMERAS}
     association = Association(
-        pictures.ball_flashes, images, None, empty, (), {c: () for c in CAMERAS}, (), False
+        pictures.ball_flashes, images, None, empty, (), {c: () for c in CAMERAS}
     )
-    positions = BallPositions(
-        (), at_rest, "none", None, nominal_lens=ctx is None, too_few_positions=True
-    )
+    positions = BallPositions((), at_rest, "none", None, nominal_lens=ctx is None)
     fit = BallFit(
         None, None, None, None, None, None, None, None, 0, (), None, False, "none", reason
     )
@@ -328,7 +324,9 @@ def nothing(ctx: Context | None, pictures: Pictures, reason: FitReason, rest: Re
 
 
 def _launch(c: Candidate, ctx: Context) -> tuple[float | None, float | None]:
-    """The time of the impact of the club (s) and its uncertainty."""
+    """The time of the impact of the club (s) and its uncertainty. ``None``: not known, also if the
+    images agree with launch times that are one or more flashes apart and the time of the impact
+    does not select one of them. The club step must not take a club image after the impact."""
     path, s = c.path, ctx.settings
     assert path.cov is not None
     if c.rest is None:
@@ -337,10 +335,9 @@ def _launch(c: Candidate, ctx: Context) -> tuple[float | None, float | None]:
         more = max(1.0, path.chi2 / path.dof) * s.flight_sigma_factor**2
         # The images can agree with more than one launch time (one picture with all the flashes).
         # The time of the impact, if it is known, selected one of them.
-        other = 0.0
-        if ctx.impact_s is None:
-            other = max((abs(d) for d in launch_shifts(ctx.shot.scene, c)), default=0.0)
-        return path.t0, math.hypot(math.sqrt(max(float(path.cov[6, 6]) * more, 0.0)), other)
+        if ctx.impact_s is None and launch_shifts(ctx.shot.scene, c):
+            return None, None
+        return path.t0, math.sqrt(max(float(path.cov[6, 6]) * more, 0.0))
     if not math.isfinite(c.begin):
         return None, None
     # Before the bounce the ball had a larger horizontal speed: a bounce takes a part of it.
@@ -417,7 +414,6 @@ def build(c: Candidate, reason: FitReason | None, ctx: Context) -> FlightResult:
         at_rest=rest_ball,
         method=method if places else "none",
         radius_camera=one,
-        too_few_positions=len(places) < 2,
     )
 
     # The velocity at the start of the free flight, and its uncertainty.
@@ -448,7 +444,6 @@ def build(c: Candidate, reason: FitReason | None, ctx: Context) -> FlightResult:
             if path.straight and c.rest is not None
             else None
         ),
-        path_misses_rest=False if path.straight and c.rest is not None else None,
         flashes_before_launch=before,
         flashes_skipped=(
             None

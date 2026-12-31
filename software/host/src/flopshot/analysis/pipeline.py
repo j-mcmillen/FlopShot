@@ -884,7 +884,7 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         settings=settings,
         heads=heads,
     )
-    q = quality(association, positions, ball_fit, angles)
+    q = quality(positions, ball_fit, angles)
     model = _model_spin(inp, q, ball_fit)
     measurement = None
     if marked:

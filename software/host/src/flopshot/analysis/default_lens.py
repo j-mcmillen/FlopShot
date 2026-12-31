@@ -1,8 +1,8 @@
 """The default lens: the lens that the analysis uses for a camera without a camera calibration
 (vision-design.md section 11.4; issue #230, decision of the owner of 13 December 2026).
 
-``default_camera_model`` is the ONE place that gives this lens. The associate step, the
-position step (thus also the club step) and the detect step of the pipeline take it from here.
+``default_camera_model`` is the ONE place that gives this lens. The club step
+and the detect step of the pipeline take it from here. The flight fit needs a camera calibration.
 
 The values are the MEASURED lens values of one unit, the unit of the owner. They are not the
 values of the design (``geometry.nominal_camera_model``: 1333.3 px, the centre of the image, no

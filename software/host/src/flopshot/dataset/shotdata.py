@@ -52,11 +52,8 @@ BOUNCED_REASON = "the ball bounced on the mat"
 """Why a result after a bounce has no spin and no smash factor."""
 
 NO_PATH_TEXTS: Mapping[str, str] = {
-    "few_positions": "too few ball pictures",
-    "singular": "too few ball pictures",
     "speed": "the ball speed was not possible",
     "direction": "the ball direction was not possible",
-    "chi2": "the ball pictures do not fit one path",
     "no_calibration": "the cameras are not calibrated",
     "no_path": "no ball path fits the pictures",
     "few_images": "too few clear ball pictures",

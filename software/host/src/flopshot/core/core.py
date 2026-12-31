@@ -2064,7 +2064,7 @@ class Core:
             )
             self.message("info", "analysis", text)
             self._live_open.discard(number)
-            self.offset.on_analysis(number, summary.launch_us)
+            self.offset.on_analysis(number, summary.launch_us, bounced=summary.bounced)
             self._to_output(number, value.record_dir)
         else:
             self._live_not_written(

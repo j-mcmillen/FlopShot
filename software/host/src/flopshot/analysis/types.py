@@ -1,17 +1,11 @@
 """The common data types of the analysis (vision-design.md sections 6 to 8).
 
-Task V4-T1 (issue #83) makes this module with the types that the detect step needs: the
-constants of section 6.2, ``Circle`` (section 6.4) and the output types of the detector
-(section 7.2). Task V4-T2 (issue #84) adds ``Flash`` (section 6.3), ``AnalysisInput`` (section
-6.4), ``RadarValues`` (section 8.6, a field of the input) and the output types of the associate
-step (section 8.2). Task V4-T3 (issue #85) adds the output types of the position step
-(section 8.3): ``BallPosition``, ``BallAtRest``, ``BallPositions`` and ``PositionFailure``.
-Task V4-T4 (issue #86) adds the output of the fit (``BallFit``, ``FitResidual``, ``FitChecks``,
-section 8.4), of the reference step (``LaunchAngles``, section 8.5), the value types of the
-quality step (``ShotValue``, ``QualityFlag``, ``Quality``, section 8.8) and ``AnalysisResult``
-(section 12.2). Task V4-T8 (issue #150) adds ``SpinResult`` (section 8.7). Task V6-T2 (issue
-#95) adds the output of the club step (``ClubMethod``, ``ClubReason``, ``ClubPosition``,
-``ClubResult``, section 8.6).
+The parts: the constants of section 6.2, ``Circle``, ``AnalysisInput`` and ``RadarValues``
+(section 6.4), the output of the detector (section 7.2), ``Flash`` (section 6.3), the output of the
+flight fit (sections 8.2 to 8.4: ``Association``, ``BallPositions``, ``BallFit``), of the reference
+step (``LaunchAngles``, section 8.5), of the club step (``ClubResult``, section 8.6), of the spin
+step (``SpinResult``, section 8.7) and of the quality step (``Quality``, section 8.8), and
+``AnalysisResult`` (section 12.2).
 
 Conventions (section 6.1): each type is a frozen data class with slots. The image coordinates
 are pixels: ``x`` to the right, ``y`` down, (0, 0) at the centre of the top-left pixel
@@ -167,10 +161,10 @@ class FrameDetections:
     background_level: float
     detector: str
     detector_version: str
-    #: The boxes that can hide a ball image, for the associate step (section 8.2 step 5). The
-    #: first detector gives the boxes of the regions without a ball by the rule of detector
-    #: 1.2.0 (``classic.occluder``), independent of its club observations. ``None``: the
-    #: detector gives none, and the associate step uses ``clubs``.
+    #: The boxes that can hide a ball image. No step uses them since the flight fit (issue
+    #: #627). The first detector gives the boxes of the regions without a ball by the rule of
+    #: detector 1.2.0 (``classic.occluder``), independent of its club observations. ``None``: the
+    #: detector gives none.
     occluders: tuple[ClubObservation, ...] | None = None
 
 
@@ -180,7 +174,7 @@ class FrameDetections:
 @dataclass(frozen=True, slots=True)
 class Flash:
     """One flash of a frame (section 6.3). One camera trigger gives the same flashes to the two
-    cameras. ``flopshot.analysis.associate.record_flashes`` makes them from a shot record."""
+    cameras. ``flopshot.analysis.flashes.record_flashes`` makes them from a shot record."""
 
     #: The frame (camera trigger) of the flash.
     frame: int
@@ -198,7 +192,7 @@ class Flash:
 @dataclass(frozen=True, slots=True)
 class RadarValues:
     """The club speed and the ball speed from the side radar (section 8.6; task V6-T3 gives the
-    method). The associate step uses the ball speed as a hint (section 8.2 step 5)."""
+    method). The ball speed is a check of the fit (section 8.4)."""
 
     club_speed_mps: float | None = None
     club_speed_sigma_mps: float | None = None
@@ -244,7 +238,7 @@ def _first_settings() -> AnalysisSettings:
     return AnalysisSettings()
 
 
-# --- The output of the associate step (section 8.2) ---------------------------------------------
+# --- The images of the ball and of the club (section 8.2) ------------------------------------
 
 
 @dataclass(frozen=True, slots=True)
@@ -287,17 +281,10 @@ class ClubImage:
     t_us: float | None
 
 
-#: Issue #415: the ambiguity reason of a result whose fit has an ambiguous flash spacing
-#: (``FitChecks.spacing_ambiguous``). It is a reason of ``AnalysisResult.ambiguous_reasons``,
-#: not of ``Association.reasons``: the fit finds it, not the associate step.
-#: The text does not start with the word "flash": the scan of the arm command texts
-#: (``tests/test_core_safety.py``) reads a text that starts with that word as a console command.
-FLASH_SPACING_REASON = "spacing"
-
-
 @dataclass(frozen=True, slots=True, eq=False)
 class Association:
-    """The output of the associate step (section 8.2).
+    """The ball images and the club images of a shot with their flashes (section 8.2). The flight
+    fit gives the images of the ball.
 
     The benchmark reads ``at_rest`` and ``moving`` (``flopshot.benchmark.interface``).
     """
@@ -306,48 +293,14 @@ class Association:
     flashes: tuple[Flash, ...]
     #: The ball before the impact in each camera (``None``: not found).
     at_rest: Mapping[Camera, BallImage | None]
-    #: The approximate number of flashes before the impact (``k`` in section 5). ``None`` if
-    #: not known.
+    #: The number of flashes before the impact (``k`` in section 5). ``None`` if not known.
     flashes_at_rest: int | None
     #: The images of the ball that moves, in the sequence of the flashes, for each camera.
     moving: Mapping[Camera, tuple[BallImage, ...]]
-    #: The flashes with an image in the two cameras that pass the epipolar check.
+    #: The flashes with an image in the two cameras.
     pairs: tuple[StereoPair, ...]
     #: The club head images of each camera.
     club: Mapping[Camera, tuple[ClubImage, ...]]
-    #: The ball observations that the step did not use (the review queue can show them).
-    rejected: tuple[BallObservation, ...]
-    #: True if two assignments of the flash numbers were almost equally good (step 5), or if
-    #: the evidence does not fix the flash numbers (``reasons``).
-    ambiguous: bool
-    #: Why ``ambiguous`` is set: short codes (``rival``, ``no-line``, ``no-launch``,
-    #: ``launch-at-flash``, ``unused-on-path``, ``search-limit``, ``hint-conflict``). Empty if
-    #: not ambiguous.
-    reasons: tuple[str, ...] = ()
-    #: The range ``(lo, hi)`` of the number of flashes before the impact that the evidence
-    #: permits (``lo <= flashes_at_rest <= hi``). ``lo == hi`` if the count is exact; a wider
-    #: range if the brightness ratio is not near an integer, if the ball at rest is saturated
-    #: (no upper limit: ``hi`` is the largest possible count), or if the two cameras do not
-    #: agree. ``None`` if ``flashes_at_rest`` is ``None``.
-    flashes_at_rest_range: tuple[int, int] | None = None
-    #: The rival assignments of the reason ``rival`` (step 5, issue #231): for each, the
-    #: association with the flash numbers of the rival (the other frames as selected). Their
-    #: ``flashes_at_rest`` is ``None`` and they have no rivals. The quality step fits them
-    #: (section 8.8). Empty if there is no rival, or if there are more than
-    #: ``rival_check_max`` (then ``rivals_complete`` is ``False``).
-    rivals: tuple[Association, ...] = ()
-    #: ``False`` if step 5 found more rivals than ``rival_check_max``: ``rivals`` is then not
-    #: complete (it is empty).
-    rivals_complete: bool = True
-    #: Issue #415. True if ``flashes_at_rest`` and ``flashes_at_rest_range`` come from evidence
-    #: that does not use the flash numbers of the moving images: the brightness of a ball at
-    #: rest that is not merged with a moving image (section 8.2 step 6). False if the count
-    #: comes from the flash numbers of the moving images, from the launch time of the selected
-    #: assignment or from a hint window, or if there is no count. The fit uses a count that is
-    #: not independent for the launch window as before, but not as evidence against another
-    #: flash spacing (``FitChecks.spacing_alternatives``). The default is for an association
-    #: that a test makes by hand; ``associate`` always sets the field.
-    flashes_at_rest_independent: bool = True
     #: Issue #515. For each camera of a stream window whose flash lists the analysis uses
     #: (``frames.image_flashes``): the numbers of the ball flashes of the shot that are in no
     #: saved frame of the camera (``frames.flashes_without_frame``), or in a frame that is missing
@@ -357,51 +310,16 @@ class Association:
     not_exposed: Mapping[Camera, tuple[int, ...]] = field(default_factory=dict)
 
 
-# --- The output of the position step (section 8.3) ----------------------------------------------
+# --- The positions of the ball (section 8.3) ----------------------------------------------
 
 #: The method of a ball position (section 8.3): two cameras, or one camera with the depth from
 #: the radius of the ball image. These are also the values of ``method`` in ``analysis.json``.
 PositionMethod = Literal["stereo", "radius"]
 
-#: Why the position step gives no position for a ball image or a pair (section 8.3, cases that
-#: fail). ``non_finite``: a value of the observation is not a finite number, the radius is not
-#: positive, or an uncertainty is negative. ``parallel``: the two lines of sight are almost
-#: parallel (the depth is not defined). ``behind_camera``: the lines of sight meet behind a
-#: camera, or the position is not in front of a camera. ``reprojection``: the reprojection
-#: chi-square of a stereo position is more than ``AnalysisSettings.reprojection_chi2_max``, or
-#: its RMS reprojection error is more than ``AnalysisSettings.reprojection_max_px``.
-#: ``no_pose``: an image of camera B without a usable position of camera B in the unit frame
-#: (no camera calibration for the two cameras, or a pose that is not valid). Added by the
-#: review of task V4-T3: ``no_lens``: the camera has no usable lens (an image size that is not
-#: positive, and no calibration of the camera). ``outside_image``: the circle cannot be a ball
-#: image of the camera (its centre is outside the image by more than its radius, or its radius
-#: is more than half the image height). ``large_sigma``: the reported uncertainty is more than
-#: the radius of the circle (the image tells nothing about the position). ``out_of_range``:
-#: the position is not between ``position_distance_min_m`` and ``position_distance_max_m``
-#: from camera A. ``no_flash``: a moving image without a flash number or a time. ``duplicate``:
-#: a second image or pair of a flash that already has a position (section 8.3 step 5).
-PositionFailureReason = Literal[
-    "non_finite",
-    "parallel",
-    "behind_camera",
-    "reprojection",
-    "no_pose",
-    "no_lens",
-    "outside_image",
-    "large_sigma",
-    "out_of_range",
-    "no_flash",
-    "duplicate",
-]
-
 
 @dataclass(frozen=True, slots=True, eq=False)
 class BallPosition:
-    """The centre of the ball at one flash (section 8.3).
-
-    The fields after ``reprojection_px`` are additions of task V4-T3: the residuals that the
-    quality step reads, and the images that the position uses.
-    """
+    """The centre of the ball at one flash (section 8.3)."""
 
     #: The flash number (section 6.3).
     flash: int | None
@@ -422,40 +340,11 @@ class BallPosition:
     frame: int = 0
     #: The ball images of the position, for each camera that it uses.
     images: Mapping[Camera, BallImage] = field(default_factory=dict)
-    #: The sum of the squared normalised centre residuals (x and y of each camera, divided by
-    #: the uncertainty of section 8.3 step 4). A chi-square with 1 degree of freedom for a
-    #: stereo position. ``None`` for the method ``"radius"``.
-    reprojection_chi2: float | None = None
-    #: The radius of each image less the radius that the position gives (px). The stereo
-    #: position does not use the radius, thus this is a free check of the consistency of the
-    #: radius with the distance. Empty for the method ``"radius"`` (zero by construction).
-    radius_residual_px: Mapping[Camera, float] = field(default_factory=dict)
-    #: The sum over the cameras of (``radius_residual_px`` / uncertainty of the radius)^2.
-    #: ``None`` for the method ``"radius"``.
-    radius_chi2: float | None = None
-    #: True if ``radius_chi2`` is more than ``AnalysisSettings.radius_chi2_max``: the radii of
-    #: the two images contradict the distance of the stereo position (for example a wrong pair
-    #: with a small reprojection error, or a saturated ball image). A marker for the quality
-    #: step; the step keeps the position. Always false for the method ``"radius"``. Added by the
-    #: review of task V4-T3.
-    radius_contradiction: bool = False
 
     @property
     def uncertainty_m(self) -> float:
         """The square root of the largest eigenvalue of ``p_unit_cov`` (m)."""
         return _largest_sigma(self.p_unit_cov)
-
-
-@dataclass(frozen=True, slots=True)
-class PositionFailure:
-    """A ball image or a pair without a position (section 8.3, cases that fail)."""
-
-    frame: int
-    #: The flash number. ``None`` for the ball at rest.
-    flash: int | None
-    #: The cameras of the images: ``("a", "b")`` for a pair.
-    cameras: tuple[Camera, ...]
-    reason: PositionFailureReason
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -480,13 +369,10 @@ class BallAtRest:
     method: PositionMethod | None
     #: The ball circle in each camera (px), ``None`` if the camera does not show it.
     circles: Mapping[Camera, Circle | None]
-    #: From the associate step. Not in the file.
+    #: ``Association.flashes_at_rest``. Not in the file.
     flashes_at_rest: int | None
-    #: The residuals of the position (as ``BallPosition``; additions of task V4-T3).
+    #: The RMS reprojection error of a stereo position (px), as ``BallPosition``.
     reprojection_px: float | None = None
-    radius_residual_px: Mapping[Camera, float] = field(default_factory=dict)
-    #: As ``BallPosition.radius_contradiction`` (added by the review of task V4-T3).
-    radius_contradiction: bool = False
 
     @property
     def uncertainty_m(self) -> float | None:
@@ -497,10 +383,10 @@ class BallAtRest:
 
 @dataclass(frozen=True, slots=True, eq=False)
 class BallPositions:
-    """The output of the position step (section 8.3)."""
+    """The positions of the ball (section 8.3), from the flight fit."""
 
     #: One position for each flash of the moving ball, in the sequence of the times. One
-    #: method only (step 5).
+    #: method only.
     moving: tuple[BallPosition, ...]
     #: The ball before the impact.
     at_rest: BallAtRest | None
@@ -508,27 +394,10 @@ class BallPositions:
     method: Literal["stereo", "radius", "none"]
     #: The camera of the radius method, else ``None``.
     radius_camera: Camera | None
-    #: The positions that ``moving`` does not contain (addition of task V4-T3): the radius
-    #: positions of the ball images without a stereo position, and with the method
-    #: ``"radius"`` the radius positions of the other camera and a single stereo position. The
-    #: fit does not use them; the quality step and the debug view can.
-    unused: tuple[BallPosition, ...] = ()
-    #: The ball images and pairs without a position, with the reason (addition of task V4-T3).
-    failures: tuple[PositionFailure, ...] = ()
     #: True if the camera calibration does not apply to the two cameras (no camera
-    #: calibration, or a calibration of another image size for one camera, section 11.4).
-    #: Then only camera A gives positions: with its calibrated lens if the calibration has the
-    #: image size of camera A (as the associate step), else with the default lens
-    #: (``default_lens``; the name of the field is from the time of the nominal lens).
+    #: calibration, or a calibration of another image size for one camera, section 11.4). The club
+    #: step then uses the default lens (``default_lens``).
     nominal_lens: bool = False
-    #: True if ``moving`` has fewer than 2 positions: the fit cannot give a velocity from it.
-    #: The step keeps a single radius position in ``moving`` (method ``"radius"``); it is
-    #: also true for the method ``"none"`` (added by the review of task V4-T3).
-    too_few_positions: bool = False
-    #: ``Association.ambiguous`` and ``Association.reasons`` of the associate step, carried
-    #: here so that the later steps cannot lose them (added by the review of task V4-T3).
-    ambiguous: bool = False
-    ambiguous_reasons: tuple[str, ...] = ()
 
 
 # --- The output of the fit (section 8.4) --------------------------------------------------------
@@ -536,26 +405,19 @@ class BallPositions:
 #: The state of a fit (an addition of task V4-T4). ``"ok"``: a velocity that passed the checks
 #: of section 8.4. ``"rejected"``: a velocity that the checks of section 8.4 (cases that fail)
 #: reject; the values stay in the type for the debug view, the quality step gives no value.
-#: ``"none"``: no velocity (fewer than 2 usable positions, or a singular fit).
+#: ``"none"``: no velocity (``no_calibration`` or ``no_path``).
 FitStatus = Literal["ok", "rejected", "none"]
 
-#: Why a fit is ``"rejected"`` or ``"none"``. ``few_positions``: fewer than 2 usable positions.
-#: ``singular``: the normal matrix of the fit cannot be inverted (for example two positions at
-#: the same time). ``speed``: the speed is outside ``fit_speed_min_mps`` to
-#: ``fit_speed_max_mps``. ``direction``: the horizontal angle from the target line is more than
-#: ``fit_side_max_deg``. ``chi2``: ``chi2_per_dof`` stays more than ``fit_chi2_per_dof_max``
-#: after the removal of one outlier.
-#: The flight fit (issue #627) adds: ``no_calibration``: the fit needs a camera calibration of the
-#: two cameras. ``no_path``: no path of a ball agrees with the pictures. ``few_images``: a path was
-#: found, but fewer than 2 free ball images can be measured. ``left_view``: the ball left the view
-#: of the cameras before it gave sufficient images. ``image_mismatch``: too many ball images do not
-#: agree with the path.
+#: Why there are no ball values (section 8.4). ``speed``: the speed is outside
+#: ``fit_speed_min_mps`` to ``fit_speed_max_mps``. ``direction``: the horizontal angle from the
+#: target line is more than ``fit_side_max_deg``. ``no_calibration``: the fit needs a camera
+#: calibration. ``no_path``: no path of a ball agrees with the pictures. ``few_images``: a path was
+#: found, but there are too few clear ball images to select it or to measure its speed.
+#: ``left_view``: the ball left the view of the cameras before it gave sufficient images.
+#: ``image_mismatch``: too many ball images do not agree with the path.
 FitReason = Literal[
-    "few_positions",
-    "singular",
     "speed",
     "direction",
-    "chi2",
     "no_calibration",
     "no_path",
     "few_images",
@@ -610,59 +472,19 @@ class FitResidual:
 
 @dataclass(frozen=True, slots=True)
 class FitChecks:
-    """Evidence of the fit that does not come from the residual (an addition of task V4-T4).
-    The first quality step uses the contradictions (``launch_outside_window``,
-    ``mic_contradiction``, ``radar_contradiction``, ``radius_contradictions``,
-    ``rest_radius_contradiction``) for the best status; task V4-T5 makes flags of them.
-    ``None``: not known.
+    """Evidence that does not come from the residuals of the images. ``None``: not known. The
+    flight fit gives the first fields; ``flopshot.analysis.checks`` gives those of the microphone
+    and of the radar. The quality step uses ``mic_contradiction`` and ``radar_contradiction``."""
 
-    What each check can find (section 8.4, "What the checks can find"): the geometry checks
-    (``rest_miss_m``, the radius checks) do not depend on the time. Thus they cannot find a
-    wrong flash number. Only the flash timing (``launch_window_z``), the microphone and the radar
-    are evidence of the time and the speed.
-    """
-
-    #: The distance from the centre of the ball at rest to the fitted path at ``launch_us`` (m).
-    #: The path of a correct fit passes the ball at rest. A wrong flash number does not change
-    #: the path in space, only its time scale: thus this distance does not find it.
+    #: The distance from the centre of the ball at rest to the start of a straight path (m).
+    #: ``None`` after a bounce or without a ball at rest.
     rest_miss_m: float | None = None
-    #: The same distance normalised with its covariance (the fit and the ball at rest), in the
-    #: plane perpendicular to the path: a chi-square with 2 degrees of freedom.
-    rest_miss_chi2: float | None = None
-    #: Issue #562, only for a record with a stream window: True if the ball at rest is not on the
-    #: fitted path (``rest_miss_max_m`` and ``rest_miss_chi2_max`` of the settings). The path is
-    #: then not the launch, for example after the ball touched the mat, or the ball at rest is a
-    #: different object. ``None``: not examined (trigger mode, or no launch time).
-    path_misses_rest: bool | None = None
-    #: The number of flashes of the frame before ``launch_us``. The associate step gives the
-    #: number of flashes at rest from the brightness (``BallAtRest.flashes_at_rest``): they must
-    #: agree.
+    #: The number of the flashes before ``launch_us``.
     flashes_before_launch: int | None = None
-    #: The number of flashes between ``launch_us`` and the first position of the fit. More than
-    #: 0: a ball image of the shot is missing, or a flash number is wrong.
+    #: The number of flashes between ``launch_us`` and the first position of the fit.
     flashes_skipped: int | None = None
-    #: The time from ``launch_us`` to the first position of the fit (us). It must be more than
-    #: 0 and, if ``flashes_skipped`` is 0, less than the interval between two flashes.
+    #: The time from ``launch_us`` to the first position of the fit (us).
     launch_lead_us: float | None = None
-    #: ``launch_lead_us`` / ``launch_sigma_us`` (added by the review of task V4-T4).
-    launch_lead_z: float | None = None
-    #: The interval from the flash before the first position to the first position (us), in
-    #: the frame of the first position (added by the review of task V4-T4).
-    flash_period_us: float | None = None
-    #: The window of the launch time from the flash timing (controller us; added by the review
-    #: of task V4-T4). The ball at rest was seen at ``flashes_at_rest`` flashes: the launch is
-    #: after the last of them (``lo``) and before the next flash and before the first position
-    #: (``hi``). With ``Association.flashes_at_rest_range`` ``(k_lo, k_hi)`` the window is the
-    #: union over the counts of the range: from the flash ``k_lo`` to the flash ``k_hi + 1``.
-    #: Without a range and with a saturated ball at rest (``flashes_at_rest`` is a lower limit),
-    #: ``hi`` is the first position only. ``None``: no limit on that side.
-    launch_window_lo_us: float | None = None
-    launch_window_hi_us: float | None = None
-    #: The distance of ``launch_us`` outside the window divided by ``launch_sigma_us`` (0 inside
-    #: the window).
-    launch_window_z: float | None = None
-    #: True if ``launch_window_z`` is more than ``AnalysisSettings.launch_window_z_max``.
-    launch_outside_window: bool | None = None
     #: ``launch_us`` less the launch time from the microphone (the impact time plus
     #: ``contact_half_us``), in us.
     mic_launch_difference_us: float | None = None
@@ -681,59 +503,6 @@ class FitChecks:
     #: ``radar_ball_difference`` more than ``radar_difference_min`` and ``radar_ball_z`` more
     #: than ``radar_sigma_factor`` in size (added by the review of task V4-T4).
     radar_contradiction: bool | None = None
-    #: The number of positions of the fit with ``radius_contradiction``, and the marker of the
-    #: ball at rest (added by the review of task V4-T4). The fit keeps these positions; the
-    #: quality step limits the values to ``estimated``.
-    radius_contradictions: int = 0
-    rest_radius_contradiction: bool = False
-    #: Issue #415, the other flash spacings of a fit of 2 positions (section 8.4). Two positions
-    #: give the path, but the time between them comes only from their flash numbers. The fit
-    #: examines each other pair of flashes ``(a, b)``, ``a < b``, of the frame of the two
-    #: positions: it fits the same two positions with the times of the flashes ``a`` and ``b``.
-    #: A pair is physically possible if all of these are true:
-    #:
-    #: 1. Its ball speed is in ``fit_speed_min_mps`` to ``fit_speed_max_mps``.
-    #: 2. With a ball at rest: its launch time is not after the flash ``a``. If the count of
-    #:    the flashes at rest is independent of the flash numbers (the argument
-    #:    ``rest_count_independent`` of ``fit``, from
-    #:    ``Association.flashes_at_rest_independent``), its launch time is also in the launch
-    #:    window of the count (the rule of ``launch_outside_window``).
-    #: 2b. With a ball at rest, and no flashes of an earlier frame: its launch time is not before
-    #:    the first flash of the frame (the camera saw the ball at rest in the light of a flash
-    #:    of the frame), with the tolerance of ``launch_outside_window``. This applies also if
-    #:    the count is not independent. It is not an entry of ``spacing_evidence``. An
-    #:    independent count of 0 contradicts this rule: it is then not used.
-    #: 3. With an impact time from the microphone and a ball at rest: its launch time does not
-    #:    contradict the microphone (the rule of ``mic_contradiction``).
-    #: 4. With a radar ball speed and its uncertainty: its ball speed does not contradict the
-    #:    radar (the rule of ``radar_contradiction``).
-    #:
-    #: ``spacing_alternatives``: the number of the other pairs that are physically possible and
-    #: whose ball speed is different from the ball speed of the fit by more than
-    #: ``AnalysisSettings.spacing_speed_tolerance`` (a relative value). A pair with the same
-    #: time between its flashes gives the same ball speed: it does not count. ``None``: not
-    #: examined (the fit is rejected, it does not have exactly 2 positions, the 2 positions are
-    #: not in one frame, or fewer than 2 flashes of the frame are known).
-    spacing_alternatives: int | None = None
-    #: The smallest and the largest ball speed (m/s) of the fit and of the pairs that
-    #: ``spacing_alternatives`` counts. ``None`` if not examined.
-    spacing_speed_min_mps: float | None = None
-    spacing_speed_max_mps: float | None = None
-    #: The independent evidence of the time scale that the examination had, in this sequence:
-    #: ``"flash_lists"`` (stream mode, issue #562: a pair agrees with the flash list of the frame
-    #: of each image; rule 2 then does not use the count), ``"rest_count"`` (rule 2, an
-    #: independent count), ``"microphone"`` (rule 3) and ``"radar"`` (rule 4). Empty: no evidence,
-    #: or not examined.
-    spacing_evidence: tuple[str, ...] = ()
-    #: True if ``spacing_alternatives`` is more than 0, or if ``radar_contradiction`` of the
-    #: selected fit is True (also with ``spacing_alternatives`` 0: the radar and the other rules
-    #: then exclude each other pair too). The flash spacing of the 2 positions is ambiguous, and the
-    #: ball speed and the launch time can be wrong by a whole factor. A contradiction of the
-    #: microphone (``mic_contradiction``) or of the launch window (``launch_outside_window``) alone
-    #: does not make it True. False if examined and none of the two applies. ``None`` if not
-    #: examined. The quality step gives the ball speed the status ``none`` and the result gets the
-    #: ambiguity reason ``FLASH_SPACING_REASON`` (section 10.1, the flag ``few_ball_images``).
-    spacing_ambiguous: bool | None = None
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -1028,26 +797,6 @@ class Quality:
     launch_status: ValueStatus = "none"
 
 
-@dataclass(frozen=True, slots=True)
-class RivalCheck:
-    """The check of the rival assignments of the flash numbers (section 8.8, issue #231): the
-    values of each rival against the selected values. In the memory only."""
-
-    #: The number of rival assignments that the step fitted.
-    rivals: int
-    #: The number of rivals whose fit has the status ``"rejected"`` (the positions do not fit
-    #: one path, or the speed or the direction is not possible): not a possible assignment. A
-    #: rival without a velocity (status ``"none"``) is not rejected: it makes ``agree`` false.
-    rejected: int
-    #: For BS, VLA and HLA: the largest difference (the unit of the key) between the selected
-    #: value and the value of a rival that is not rejected. 0 if all rivals are rejected.
-    differences: Mapping[str, float]
-    #: True if each difference is ``rival_agreement_part`` of the measured limit or less: the
-    #: values do not depend on the flash numbers. False also if a rival gives no value of a key
-    #: that the selected fit gives.
-    agree: bool
-
-
 # --- The result of the analysis (section 12.2) --------------------------------------------------
 
 
@@ -1086,13 +835,6 @@ class AnalysisResult:
     cameras_used: tuple[Camera, ...] = ()
     #: A note for each camera (``cameras.<x>.text`` of ``analysis.json``).
     camera_text: Mapping[Camera, str] = field(default_factory=dict)
-    #: ``Association.ambiguous`` and its reasons, carried to the result: the flash numbers of the
-    #: positions are not certain (section 8.2). The quality step (task V4-T5) sets the flag.
-    ambiguous: bool = False
-    ambiguous_reasons: tuple[str, ...] = ()
-    #: The check of the rival assignments (section 8.8, issue #231), or ``None`` if the
-    #: association has no rival. In the memory only.
-    rival_check: RivalCheck | None = None
     #: Problems of the input that the analysis found and worked around (added by the review of
     #: task V4-T4), for example ``camera_calibration_not_valid`` (a lens value that is not a
     #: finite positive number: the analysis uses no camera calibration) or ``no_record``.

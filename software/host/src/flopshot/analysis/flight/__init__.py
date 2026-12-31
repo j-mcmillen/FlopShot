@@ -105,7 +105,7 @@ def fit_flight(
     - ``impact_us``: the time of the impact from the microphone (controller us), or ``None``. It
       does not change the speed or the direction. In a picture with all the flashes, the ball
       images can agree with launch times one or more flashes apart: it selects one of them.
-      Without it ``launch_sigma_us`` contains their distance.
+      Without it ``launch_us`` is then ``None``.
     """
     return solve_shot(
         pictures,

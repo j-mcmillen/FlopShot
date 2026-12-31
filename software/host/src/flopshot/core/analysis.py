@@ -240,6 +240,8 @@ class LiveSummary:
     flags: tuple[str, ...] = ()
     path_reason: str | None = None
     remarks: tuple[str, ...] = ()
+    #: True if the values are those after a bounce on the mat (the flag ``ball_bounced``).
+    bounced: bool = False
 
     def text(self) -> str:
         """One line for the user: the result word, then each value with its status."""
@@ -491,7 +493,7 @@ def summary_of(obj: Mapping[str, Any]) -> LiveSummary:
     launch = times.get("launch_us") if isinstance(times, Mapping) else None
     if obj.get("result") == "failed" or isinstance(launch, bool):
         launch = None
-    from flopshot.dataset.shotdata import shot_data_from_result
+    from flopshot.dataset.shotdata import BALL_BOUNCED, shot_data_from_result
 
     data = shot_data_from_result(obj)
     return LiveSummary(
@@ -507,6 +509,7 @@ def summary_of(obj: Mapping[str, Any]) -> LiveSummary:
         flags=data.flags,
         path_reason=data.path_reason,
         remarks=data.remarks,
+        bounced=BALL_BOUNCED in data.flags,
     )
 
 

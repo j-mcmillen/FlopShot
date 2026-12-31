@@ -55,9 +55,8 @@ The other rules apply to the set ``spin-placed`` of the profile ``measured``, ea
 
 The true flash of an image (issue #305; decision of the owner of 25 December 2026: rule 4
 compares with the flash that the image really shows; the limits of rule 4 did not change). The
-associate step can give all the images of a shot a flash number that is wrong by one
-(vision-design.md section 8.2 step 5, reason ``rival``; issue #494). The orientation of the
-image is then right, but its error against the flash number given is the turn of the ball in
+analysis can give all the images of a shot a flash number that is wrong by one (issue #494). The
+orientation of the image is then right, but its error against the flash number given is the turn of the ball in
 one flash time.
 
 - ``true_flash`` finds the flash by the geometry only, never by the orientation (a selection by
@@ -345,7 +344,7 @@ class Shot:
 class Image:
     """One moving ball image of a marked ball (one row of ``images.csv``): the reason why it
     gives no orientation (empty: used), and the angle between its orientation and the truth.
-    ``flash`` is the flash number that the associate step gave; ``error_deg`` is the error
+    ``flash`` is the flash number that the analysis gave; ``error_deg`` is the error
     against the truth of that flash."""
 
     set: str
@@ -1085,7 +1084,7 @@ def _shifted_section(shots: Sequence[Shot], against: str) -> list[str]:
     rule."""
     lines = [
         "**The shots with shifted flash numbers** (reported, not a rule; issue #494). A shot is "
-        "shifted when the flash number that the associate step gave to one or more of its moving "
+        "shifted when the flash number that the analysis gave to one or more of its moving "
         "ball images is not the true flash of the image (each image of the spin measurement in "
         "the two cameras, also an image without an orientation; an image without a true flash "
         "does not count). Not known: the shots without an image with a true flash (for example "
@@ -1291,7 +1290,7 @@ def markdown(
         "",
         "The true flash of rule 4 (issue #305): the owner decided on 25 December 2026 that the "
         "benchmark compares the orientation of an image with the truth of the flash that the "
-        "image really shows, not of the flash number that the associate step gave. The limits "
+        "image really shows, not of the flash number that the analysis gave. The limits "
         "of rule 4 did not change. The true flash is the flash whose true circle in the same "
         "camera is nearest to the circle of the image; the orientation has no part in this "
         "selection. It cannot be found when the distance of the two centres is more than "
