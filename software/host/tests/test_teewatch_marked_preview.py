@@ -1,7 +1,7 @@
 """Tee watcher: a ball with dark marks in the tee zone preview of the setup preview (issue #135).
 
 The preview gives stream frames (``lit`` None) to the detector (``ui.tee_zone.PreviewDetector``)
-and measures the reference radius of the ball from its views (``preview_window``: the median
+and measures the reference radius of the ball from its views (``ui/tee_step.py``: the median
 of the recent radii). A marked ball gives the same state, the same position and the same
 radius as the plain ball. Qt is imported (``ui.tee_zone``), no window is made.
 """

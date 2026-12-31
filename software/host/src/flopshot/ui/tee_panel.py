@@ -125,7 +125,7 @@ SMALL_DETAILS: dict[str, str] = {
     WATCH_FLASH_DETAIL: "The watch frames have watch flashes.",
     WATCH_DARK_DETAIL: WATCH_DARK_DETAIL,
     PLACED_DETAIL: "The ball gate is not open.",
-    OFF_DETAIL: "Set the tee zones in the setup preview.",
+    OFF_DETAIL: "Set the tee zones on the page Tee zones.",
     GATE_OPEN_DETAIL: "",
     PLACED_NO_GATE_DETAIL: "",
 }
@@ -313,7 +313,7 @@ def detail_text(view: TeeIndicator, other: str = "", held: bool = False) -> str:
     last = [text for detail, text in known if detail not in FIRST_DETAILS]
     # Between them: the reason of the core, and the time that the ball is still.
     rest = [reason_text(line, view.text) for line in lines if line not in SMALL_DETAILS]
-    if any("setup preview" in line for line in rest):
+    if any("page Tee zones" in line for line in rest):
         last = []  # the reason of the core tells the same
     return " ".join(t for t in (must, other, *first, *rest, *last) if t)
 

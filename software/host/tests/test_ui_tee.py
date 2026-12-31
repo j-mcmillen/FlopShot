@@ -106,7 +106,7 @@ def test_the_off_state_gives_the_reason_of_the_core() -> None:
     reason = "The controller firmware is older than 0.5.0"
     view = ts.tee_indicator(fake.tee_event(enabled=False, reason=reason))
     assert view.text == ts.OFF_TEXT and view.detail.startswith(reason)
-    assert "setup preview" in ts.tee_indicator(None).detail
+    assert "page Tee zones" in ts.tee_indicator(None).detail
 
 
 def test_place_ball_shows_the_hint_of_the_detector() -> None:

@@ -383,6 +383,7 @@ class App:
         from PySide6.QtCore import QEvent
         from PySide6.QtWidgets import QApplication, QDialog
 
+        self.window.tee_page.discard()  # else the close asks about zones that are not saved
         for dialog in self.window.findChildren(QDialog):
             with contextlib.suppress(RuntimeError):
                 dialog.close()
@@ -546,7 +547,8 @@ def main_faults_scene(stage: Stage) -> None:
     """FAIL, missed shot, reasons that block the arm, the fault window, the lost link."""
     from PySide6.QtCore import Qt
 
-    from flopshot.ui.preview_window import find_preview
+    from flopshot.ui.page_frame import Page
+    from flopshot.ui.setup_steps import StepKey
 
     with App(stage, "faults") as app:
         app.start()
@@ -583,12 +585,13 @@ def main_faults_scene(stage: Stage) -> None:
         app.window.reconnect("b")
         app.wait_can_arm()
 
-        app.window.preview_action.trigger()
+        app.window.show_step(StepKey.TEE_ZONES)
+        app.window.tee_page.look_button.click()
         stage.wait(lambda: not app.proxy.arm_state.can_arm, "the block of the arm")
         app.key(Qt.Key.Key_R)
         stage.pump(0.4)
-        app.grab("38-main-cannot-arm", "Main window, the setup preview is open, key R refused")
-        find_preview(app.window).close()
+        app.grab("38-main-cannot-arm", "The page Tee zones has the cameras: key R is refused")
+        app.window.show_page(Page.PLAY)
         app.wait_can_arm()
 
         app.arm()
@@ -721,30 +724,6 @@ def settings_scene(stage: Stage) -> None:
         app.window.open_settings(SectionKey.BENCH)
         app.grab("58-settings-strobe", "Page Settings, the first power of the strobe")
         stage.modal_grab("59-bench-arm-question", page.bench.bench_button.click, "Bench question")
-
-
-@scene("preview")
-def preview_scene(stage: Stage) -> None:
-    """The setup preview with the synthetic tee scene: the tee zones."""
-    from flopshot.runner.simulate import TEE_BALL, make_sim_setup
-    from flopshot.teewatch.types import TeeZone
-    from flopshot.ui.preview_window import find_preview
-
-    setup = make_sim_setup(seed=11, tee_scene=True)
-    with App(stage, "preview", setup=setup) as app:
-        app.start()
-        app.window.preview_action.trigger()
-        window = find_preview(app.window)
-        stage.wait(lambda: all(f.image is not None for f in window.feeds.values()), "the images")
-        stage.pump(1.0)
-        stage.grab("60-preview", window, "Setup preview, no tee zones")
-        for c in ("a", "b"):
-            window.views[c]._set_drawn_zone(TeeZone(*TEE_BALL[c], 60.0))
-        stage.pump(2.0)
-        stage.grab("61-preview-zones-drawn", window, "Setup preview, zones drawn, not saved")
-        window.save_zones_button.click()
-        stage.pump(0.5)
-        stage.grab("62-preview-zones-saved", window, "Setup preview, zones saved")
 
 
 @scene("profiles")
@@ -1152,7 +1131,8 @@ def new_top_bar_scene(stage: Stage) -> None:
     from flopshot.runner.simulate import TEE_BALL, make_sim_setup
     from flopshot.teewatch.types import TeeZone
     from flopshot.ui.hit_state import HitKind
-    from flopshot.ui.preview_window import find_preview
+    from flopshot.ui.page_frame import Page
+    from flopshot.ui.setup_steps import StepKey
 
     def kind(app: App, wanted: HitKind) -> None:
         stage.wait(lambda: app.window.top_bar.banner.state.kind is wanted, f"the state {wanted}")
@@ -1165,10 +1145,13 @@ def new_top_bar_scene(stage: Stage) -> None:
         app.arm()
         app.grab("03-armed-not-watched", "Armed, tee watcher off")
         app.stop()
-        app.window.preview_action.trigger()
+        app.window.show_step(StepKey.TEE_ZONES)
+        app.window.tee_page.look_button.click()
         stage.wait(lambda: not app.proxy.arm_state.can_arm, "the block of the arm")
-        app.grab("04-setup-preview-open", "The setup preview is open: the app cannot arm")
-        find_preview(app.window).close()
+        app.grab(
+            "04-page-has-the-cameras", "The page Tee zones has the cameras: the app cannot arm"
+        )
+        app.window.show_page(Page.PLAY)
         app.wait_can_arm()
         for tee in setup.scenes.values():
             tee.remove()
@@ -1426,7 +1409,7 @@ def new_setup_page_scene(stage: Stage) -> None:
         app.start()
         wait_for(app, StepKey.TEE_ZONES, StepState.TO_DO)
         both(app, "02-steps-to-do", "The first session: four necessary steps to do")
-        app.window.on_banner_action("tee_zones")
+        app.window.on_banner_action("calibration")
         stage.pump(0.3)
         app.grab("03-step-marked", "After the button of the hit state: the step is marked")
         app.window.show_page(Page.PLAY)
@@ -1718,6 +1701,113 @@ def new_connection_cameras_scene(stage: Stage) -> None:
         stage.wait(lambda: box.rotation_in_use() == 180, "the rotation")
         stage.pump(0.4)
         app.grab("11-rotation-changed", "Camera A is turned: the two rotations differ")
+
+
+@scene("new-tee-zones", BUILD_OUTPUT / "part-7")
+def new_tee_zones_scene(stage: Stage) -> None:
+    """The step Tee zones as a page (issue #623). The pictures are from the synthetic tee scene."""
+    from flopshot.core import commands as cmd
+    from flopshot.runner.simulate import TEE_BALL, make_sim_setup
+    from flopshot.teewatch.types import TeeWatchConfig, TeeZone
+    from flopshot.ui.page_frame import Page
+    from flopshot.ui.setup_steps import StepKey
+
+    def both(app: App, name: str, text: str) -> None:
+        """The large screen, then the small one."""
+        app.grab(name, text)
+        app.window.resize(*SMALL_SCREEN)
+        stage.pump(0.5)
+        app.grab(f"{name}-1366x768", f"{text}, small screen")
+        app.window.resize(*SCREEN)
+        stage.pump(0.4)
+
+    def light_on(app: App) -> None:
+        page = app.window.tee_page
+        page.ask_button.click()
+        stage.wait(
+            lambda: getattr(app.window.setup_light.event, "state", "") == "waiting",
+            "the light waits",
+        )
+        app.arm()
+        stage.wait(lambda: app.window.setup_light.on, "the light")
+        stage.wait(lambda: all(v.shows_picture for v in page.views.values()), "the pictures")
+
+    def balls(app: App) -> None:
+        views = app.window.tee_page.views.values()
+        stage.wait(
+            lambda: all(v.tee_view is not None and v.tee_view.ball is not None for v in views),
+            "the balls",
+        )
+        stage.pump(1.0)
+
+    # The first start: no zone. The light, the zones, the question, Save.
+    with App(stage, "tee-first", setup=make_sim_setup(seed=11, tee_scene=True)) as app:
+        window, page = app.window, app.window.tee_page
+        window.show_step(StepKey.TEE_ZONES)
+        app.grab("01-no-session", "The step Tee zones, no session")
+        app.start()
+        stage.pump(0.5)
+        both(app, "02-no-zone-no-light", "No zone and no light: the page sent nothing")
+        page.ask_button.click()
+        stage.wait(
+            lambda: getattr(app.window.setup_light.event, "state", "") == "waiting",
+            "the light waits",
+        )
+        stage.pump(0.3)
+        app.grab("03-light-push-r", "The light is prepared: the user pushes R")
+        app.arm()
+        stage.wait(lambda: window.setup_light.on, "the light")
+        stage.wait(lambda: all(v.shows_picture for v in page.views.values()), "the pictures")
+        for camera, view in page.views.items():
+            view.zone_drawn(camera, TeeZone(*TEE_BALL[camera], 60.0))
+        balls(app)
+        both(app, "04-zones-not-saved", "The light is on, the zones are drawn, not saved")
+        page.save_button.click()
+        stage.wait(lambda: page.zones_saved, "the answer of the core")
+        balls(app)
+        both(app, "05-light-on-saved", "The light is on, the zones are saved, the balls are found")
+        page.zone_rows["a"].spins["r"].setValue(75.0)
+        window.show_page(Page.PLAY)
+        stage.wait(lambda: not app.ctl.armed, "the light ends")
+        stage.pump(0.5)
+        both(app, "06-question", "To leave with a zone that is not saved: the light ended at once")
+        page.stay()
+        app.wait_can_arm()
+        send = app.proxy.command
+        app.proxy.command = lambda command: True  # type: ignore[method-assign]
+        page.save_button.click()
+        stage.wait(lambda: bool(page._problem), "the time limit of the answer")
+        app.proxy.command = send  # type: ignore[method-assign]
+        both(app, "07-save-no-answer", "Save without an answer (made for the picture)")
+        page.discard()
+        app.arm()
+        page.zone_rows["b"].spins["r"].setValue(70.0)
+        stage.pump(0.5)
+        both(app, "08-armed", "The strobe is armed: what Save does to this arm")
+
+    # The next session: the core gets the kept zones (issue #555).
+    zones = {c: TeeZone(*TEE_BALL[c], 60.0) for c in ("a", "b")}
+    sizes = {c: (1280, 800) for c in ("a", "b")}
+    kept = cmd.SetTeeWatch(
+        True, TeeWatchConfig(zones=zones, rotations={"a": 0, "b": 0}, image_sizes=sizes)
+    )
+    with App(stage, "tee-kept", setup=make_sim_setup(seed=11, tee_scene=True)) as app:
+        make = app.proxy._factory
+        app.proxy._factory = lambda params, listeners: make(  # type: ignore[method-assign]
+            replace(params, tee_watch=kept), listeners
+        )
+        app.start()
+        window, page = app.window, app.window.tee_page
+        window.show_step(StepKey.TEE_ZONES)
+        stage.pump(0.5)
+        both(app, "09-kept-no-light", "Zones of the last session: a picture is necessary")
+        light_on(app)
+        balls(app)
+        both(app, "10-kept-to-check", "Zones of the last session: the user checks the circles")
+        page.correct_button.click()
+        stage.wait(lambda: page.zones_saved, "the answer of the core")
+        balls(app)
+        app.grab("11-kept-checked", "After the button: The zones are correct")
 
 
 def _escape() -> Any:

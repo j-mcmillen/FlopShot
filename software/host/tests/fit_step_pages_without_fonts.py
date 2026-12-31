@@ -11,6 +11,7 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from test_ui_camera_step import assert_the_step_pages_fit  # noqa: E402
+from test_ui_tee_step import assert_the_tee_page_is_complete  # noqa: E402
 from ui_rig import UiRig, font_boxes  # noqa: E402
 
 
@@ -22,6 +23,11 @@ def main(folder: Path) -> int:
     with UiRig(folder) as rig:
         assert_the_step_pages_fit(rig)
         rig.window.settings_page.discard()
+    second = folder / "tee"
+    second.mkdir()
+    with UiRig(second) as rig:
+        assert_the_tee_page_is_complete(rig)
+        rig.window.tee_page.discard()
     return 0
 
 

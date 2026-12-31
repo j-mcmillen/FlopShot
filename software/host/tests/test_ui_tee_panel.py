@@ -25,6 +25,7 @@ from flopshot.teewatch.types import BallSpot, TeeStatus, TeeView, TeeWatchConfig
 from flopshot.ui import fake, style, tee_panel
 from flopshot.ui import tee_status as ts
 from flopshot.ui.main_window import MainWindow
+from flopshot.ui.page_names import page_names
 from flopshot.ui.tee_panel import (
     EMPTY_COLOUR,
     MOVES_COLOUR,
@@ -460,13 +461,13 @@ def test_the_small_line_tells_the_important_details_first() -> None:
     stale = small(fake.tee_event("stale", gate="open"))
     assert stale == f"The ball gate is open: a trigger starts a shot. {flashes}"
     off = small(fake.tee_event(enabled=False, reason="A set was refused", watch=False))
-    assert off == "A set was refused. Set the tee zones in the setup preview."
+    assert off == "A set was refused. Set the tee zones on the page Tee zones."
     zone = "No tee zone: set a zone in the setup preview."
-    assert small(fake.tee_event(enabled=False, reason=zone, watch=False)) == zone
+    assert small(fake.tee_event(enabled=False, reason=zone, watch=False)) == page_names(zone)
     fault = small(fake.tee_event("dark", flash_ok=False, reason="Watch flash not seen"))
     assert fault.startswith("The app sent stop. Look at the arm state.")
     off = small(fake.tee_event(enabled=False, reason="The tee watcher is off.", watch=False))
-    assert off == "The app does not watch the tee. Set the tee zones in the setup preview."
+    assert off == "The app does not watch the tee. Set the tee zones on the page Tee zones."
 
 
 def core_texts() -> list[str]:
@@ -489,14 +490,15 @@ def test_no_reason_of_the_core_gives_the_words_off_or_safe() -> None:
     reasons += [refused, "It is safe", f"{tee_fw.OLD_FIRMWARE}. The tee watcher is off."]
     word = re.compile(r"\b(off|safe)\b", re.IGNORECASE)
     for reason in reasons:
+        shown = page_names(reason)  # the name of the page, not of the old window
         for more in ({"enabled": False}, {}, {"flash_ok": False}, {"gate": "open"}):
             event = fake.tee_event("no_ball", reason=reason, **more)  # type: ignore[arg-type]
             for armed in (False, True):
                 indicator = ts.tee_indicator(event, armed)
                 text = detail_text(indicator)
                 assert not word.search(text), (reason, text)
-                assert reason in indicator.detail  # the tooltip has all of it
-                whole = " ".join(reason.lower().split())
+                assert shown in indicator.detail  # the tooltip has all of it
+                whole = " ".join(shown.lower().split())
                 if not word.search(reason) and reason[-1] == "." and whole not in text.lower():
                     # The line can put "The app did not arm." first, and nothing goes away.
                     assert "The app did not arm." in reason, (reason, text)

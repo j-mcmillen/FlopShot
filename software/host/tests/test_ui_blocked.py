@@ -61,6 +61,7 @@ PROBLEM = (
     "Watch flash not seen. The app stopped the strobe. Check the cameras, the zones and the "
     "strobe. Push R to arm again."
 )
+PAGE_OPEN = "The page with the pictures is open. Leave"
 
 
 def blocked(reason: str = "no_ball", source: Any = None, age_s: float = 1.0) -> BlockedHit:
@@ -198,7 +199,7 @@ def test_the_states_that_come_before_a_blocked_trigger(
     [
         # The arm ended: a ball on the tee is not sufficient. The second line gives the next step.
         ({"arm": IDLE}, hs.ARM_TEXT),
-        ({"arm": cannot_arm("The setup preview is open.")}, "The setup preview is open. Close"),
+        ({"arm": cannot_arm("The setup preview is open.")}, PAGE_OPEN),
         ({"arm": IDLE, "calibration": NO_CAL, "live_calibration": None}, "There is no camera"),
         ({"arm": dataclasses.replace(ARMED, arm_end_ns=NOW)}, "Put a ball on the tee and"),
         ({"result": dataclasses.replace(RESULT, t_ns=NOW - 9 * S)}, "Put a ball on the tee and"),
@@ -257,7 +258,7 @@ def test_the_problem_shows_until_the_next_arm() -> None:
     assert short.action == "No watch frames (camera B). Push R to arm again."
     blocked_arm = cannot_arm("The setup preview is open.")
     state = hit_state(inputs(arm=blocked_arm, tee_problem=PROBLEM))
-    assert state.action == PROBLEM and state.detail.startswith("The setup preview is open.")
+    assert state.action == PROBLEM and state.detail.startswith(PAGE_OPEN)
 
 
 @pytest.mark.parametrize(

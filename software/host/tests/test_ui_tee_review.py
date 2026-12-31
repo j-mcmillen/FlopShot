@@ -13,38 +13,37 @@ from typing import Any
 import pytest
 from dataset_rig import add_shot, labels_json, make_session, write_json
 from tee_scenes import IN_ZONE, scene
-from test_ui_tee_windows import FakeDetector, frame, open_settings, tee_box, tee_commands
-from ui_rig import UiRig, process_events, qapp
+from test_ui_tee_windows import (
+    FakeDetector,
+    answer,
+    frame,
+    open_page,
+    open_settings,
+    tee_box,
+    tee_commands,
+    tick,
+)
+from ui_rig import UiRig, qapp
 
 from flopshot.core import commands as cmd
 from flopshot.dataset.index import DataIndex
 from flopshot.storage import labels as lab
 from flopshot.storage.model import Labels
 from flopshot.teewatch import TeeWatchConfig, TeeWatcher, TeeZone
-from flopshot.ui import fake, preview_window
+from flopshot.ui import fake, live_view
 from flopshot.ui import tee_settings as tee
 from flopshot.ui import tee_status as ts
 from flopshot.ui.browser_detail import FALSE_TRIGGER_AUTO_TEXT, Detail, DetailPanel
 from flopshot.ui.browser_window import with_labels
+from flopshot.ui.tee_step import TeeStepPage
 
 pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
 
 @pytest.fixture(autouse=True)
 def decode_in_workers(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The tests run on the path of the product: the decode workers of the preview (issue
-    #367, review B3 of #384). ``tick`` reads the frames and takes the results of the workers."""
-    monkeypatch.setattr(preview_window, "DECODE_IN_WORKER", True)
-
-
-def tick(window: preview_window.PreviewWindow) -> None:
-    """One read of the frames, as the timer does. With the decode workers: wait until each
-    worker has done its frame, then one more read at the same clock takes the results."""
-    window.update_frames()
-    if window.workers:
-        for worker in window.workers.values():
-            assert worker.wait_idle(10.0)
-        window.update_frames()
+    """The tests run on the path of the product: the decode workers (issue #367)."""
+    monkeypatch.setattr(live_view, "DECODE_IN_WORKER", True)
 
 
 ZONE = TeeZone(640.0, 420.0, 40.0)
@@ -55,6 +54,7 @@ NO_SHOT_TEXT = "a trigger does not start a shot"
 def rig(tmp_path: Path) -> Iterator[UiRig]:
     with UiRig(tmp_path) as r:
         yield r
+        r.window.tee_page.discard()
 
 
 class _Store:
@@ -157,28 +157,19 @@ def test_the_page_settings_refuses_on_with_remembered_zones(rig: UiRig) -> None:
     assert rig.proxy.remembered_tee_watch.config.zones == zones
 
 
-# ---------------------------------------------------------------- M2/m3: the setup preview
+# ---------------------------------------------------------------- M2/m3: the page "Tee zones"
 
 
-def _new_frames(rig: UiRig, window: preview_window.PreviewWindow, seq: int) -> None:
+def _new_frames(rig: UiRig, page: TeeStepPage, seq: int) -> None:
     for c in "ab":
-        window.feeds[c].sequence = None  # type: ignore[index]
-        rig.fake_app.frames[c] = frame(c, seq)
-    tick(window)
+        rig.fake_app.frames[c] = frame(c, seq, rig.proxy.now_ns())
+    tick(page)
 
 
-def _preview(
-    rig: UiRig, monkeypatch: pytest.MonkeyPatch, detector: Any
-) -> preview_window.PreviewWindow:
-    monkeypatch.setattr(preview_window, "make_detector", lambda: detector)
-    rig.fake_app.frames = {"a": frame("a", 1), "b": frame("b", 1)}
-    window = preview_window.open_preview(rig.window, rig.proxy)
-    assert window is not None
-    window.timer.stop()
-    window.detector.interval_s = 0.0
-    process_events()
-    tick(window)
-    return window
+def _page(rig: UiRig, detector: Any) -> TeeStepPage:
+    page = open_page(rig, detector)
+    page.detector.interval_s = 0.0
+    return page
 
 
 def test_save_sends_the_measured_ball_radius_and_the_image_size(
@@ -186,38 +177,39 @@ def test_save_sends_the_measured_ball_radius_and_the_image_size(
 ) -> None:
     app = rig.start()
     detector = FakeDetector()  # a still ball of radius 20 px in the zone of each camera
-    window = _preview(rig, monkeypatch, detector)
+    window = _page(rig, detector)
     for c in "ab":
         window.zone_rows[c].spins["cx"].setValue(600.0)  # type: ignore[index]
     assert detector.config is not None
-    assert detector.config.ball_r_ref_px == {}  # the preview measures with the global range
+    assert detector.config.ball_r_ref_px == {}  # the page measures with the global range
     for seq in range(2, 6):
         _new_frames(rig, window, seq)
-    window.save_zones_button.click()
+    window.save_button.click()
     sent = tee_commands(app)[-1]
     assert sent.config.ball_r_ref_px == {"a": 20.0, "b": 20.0}
     assert sent.config.image_sizes == {"a": (1280, 800), "b": (1280, 800)}
-    assert preview_window.MEASURE_TEXT not in window.tee_label.text()
-    window.close()
+    answer(rig)
+    assert "ball size" not in window.tee_label.text()
 
 
 def test_save_without_a_ball_saves_the_zone_without_a_reference(
     rig: UiRig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     app = rig.start()
-    window = _preview(rig, monkeypatch, None)  # no detector: no ball measured
+    window = _page(rig, None)  # no detector: no ball measured
     window.zone_rows["a"].spins["cx"].setValue(600.0)
-    window.save_zones_button.click()
+    window.save_button.click()
     sent = tee_commands(app)[-1]
     assert sent.enabled and "a" in sent.config.zones
     assert sent.config.ball_r_ref_px == {}
     assert sent.config.image_sizes == {"a": (1280, 800)}
-    assert "Put a ball on the tee to measure it" in window.tee_label.text()
-    assert "camera A" in window.tee_label.text()
-    window.close()
+    answer(rig)
+    text = window.tee_label.text()
+    assert "No ball measured for camera A: the zone is saved without a ball size." in text
+    assert "Put a ball on the tee, then push Save tee zones again." in text
 
 
-def test_the_preview_warns_on_another_image_size_and_clamps_the_zone(
+def test_the_page_warns_on_another_image_size_and_clamps_the_zone(
     rig: UiRig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     zone = TeeZone(1900.0, 1100.0, 60.0)  # a 1920 x 1200 setup
@@ -225,14 +217,13 @@ def test_the_preview_warns_on_another_image_size_and_clamps_the_zone(
         True, TeeWatchConfig(zones={"a": zone}, image_sizes={"a": (1920, 1200)})
     )
     rig.start()
-    window = _preview(rig, monkeypatch, None)
+    window = _page(rig, None)
     text = window.tee_label.text()
     assert "Camera A gives 1280 x 800 images, but its tee zone is for 1920 x 1200" in text
     shown = window.views["a"].zone
     assert shown is not None and (shown.cx, shown.cy) == (1279.0, 799.0)
     assert window.zone_rows["a"].zone() == shown  # the numbers show the clamped zone
     assert not window.views["a"].zone_saved
-    window.close()
 
 
 def test_save_sends_the_rotation_of_each_camera_with_a_zone(
@@ -242,15 +233,14 @@ def test_save_sends_the_rotation_of_each_camera_with_a_zone(
     app = rig.start()
     turns = {"a": 180, "b": 0}
     monkeypatch.setattr(rig.proxy, "camera_settings", lambda c: {"rotation": turns[c]})
-    window = _preview(rig, monkeypatch, None)
+    window = _page(rig, None)
     window.zone_rows["a"].spins["cx"].setValue(600.0)
-    window.save_zones_button.click()
+    window.save_button.click()
     sent = tee_commands(app)[-1]
     assert sent.config.rotations == {"a": 180}  # camera B has no zone
-    window.close()
 
 
-def test_the_preview_tells_to_set_a_zone_of_another_rotation_again(
+def test_the_page_tells_to_set_a_zone_of_another_rotation_again(
     rig: UiRig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Review F6: a remembered zone that was saved with rotation 0, the camera now turns its
@@ -260,25 +250,23 @@ def test_the_preview_tells_to_set_a_zone_of_another_rotation_again(
     )
     monkeypatch.setattr(rig.proxy, "camera_settings", lambda c: {"rotation": 180})
     rig.start()
-    window = _preview(rig, monkeypatch, None)
+    window = _page(rig, None)
     text = window.tee_label.text()
     assert "The tee zone of camera A was saved with the rotation 0 degrees" in text
     assert "now turns its frames by 180 degrees" in text and "Set the zone again" in text
-    window.close()
 
 
 def test_a_typed_zone_outside_the_image_is_written_back_clamped(
     rig: UiRig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     rig.start()
-    window = _preview(rig, monkeypatch, None)
+    window = _page(rig, None)
     row = window.zone_rows["a"]
     row.set_limits(4000, 4000)  # a stale limit: the spin box takes a value out of the image
     row.spins["r"].setValue(3000.0)
     assert window.views["a"].zone is not None
     assert window.views["a"].zone.r == 1280.0
     assert row.zone() == window.views["a"].zone
-    window.close()
 
 
 # ---------------------------------------------------------------- m5: settings of the core

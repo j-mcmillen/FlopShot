@@ -44,7 +44,7 @@ from flopshot.runner.play import played_params
 from flopshot.runner.simulate import TEE_BALL, SimSetup, make_sim_setup
 from flopshot.sim.play import SessionPlayer, load_source
 from flopshot.teewatch.types import BallSpot, TeeStatus, TeeView, TeeWatchConfig, TeeZone
-from flopshot.ui import calibration_window, preview_window, setup_page
+from flopshot.ui import calibration_window, setup_page
 from flopshot.ui import setup_pictures as sp
 from flopshot.ui import setup_steps as ss
 from flopshot.ui.page_frame import Page
@@ -72,9 +72,8 @@ def rig(tmp_path: Path) -> Iterator[UiRig]:
     with UiRig(tmp_path) as r:
         r.window.show_page(Page.SETUP)
         yield r
-        for kind in (preview_window.PreviewWindow, calibration_window.CalibrationWindow):
-            for window in r.window.findChildren(kind):
-                window.close()
+        for window in r.window.findChildren(calibration_window.CalibrationWindow):
+            window.close()
 
 
 def all_done(rig: UiRig) -> None:
@@ -214,16 +213,13 @@ def test_the_button_of_a_lost_device_connects_it_again(rig: UiRig, device: str) 
     assert from_row == list(rig.fake_app.commands) and len(from_row) == 2  # UserActivity, Reconnect
 
 
-def test_only_the_button_of_the_zones_opens_the_preview(
-    rig: UiRig, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    opened: list[Any] = []
-    monkeypatch.setattr(preview_window, "open_preview", lambda *a: opened.append(a))
+def test_the_button_of_the_zones_shows_their_page_and_sends_nothing(rig: UiRig) -> None:
     rig.start()
     all_done(rig)
-    assert opened == []
+    rig.clear_sent()
     push(rig, StepKey.TEE_ZONES)
-    assert opened == [(rig.window, rig.proxy)]
+    assert rig.window.page is Page.SETUP and rig.window.step_page is StepKey.TEE_ZONES
+    assert rig.window.tee_page.isVisible() and rig.sent() == []
     no_forbidden_command(rig)
 
 
@@ -241,9 +237,8 @@ def commands_of(rig: UiRig, act: Any) -> list[Any]:
     process_events()
     sent = list(rig.fake_app.commands)
     rig.window.show_page(Page.SETUP)
-    for kind in (preview_window.PreviewWindow, calibration_window.CalibrationWindow):
-        for window in rig.window.findChildren(kind):
-            window.close()
+    for window in rig.window.findChildren(calibration_window.CalibrationWindow):
+        window.close()
     process_events()
     return sent
 
@@ -264,12 +259,12 @@ def test_each_button_sends_what_its_kind_sends(rig: UiRig, monkeypatch: pytest.M
     # The page Settings reads the settings of the controller when it shows for the first time.
     first = [type(c).__name__ for c in commands_of(rig, window.open_settings)]
     assert first == ["ReadSettings"]
-    assert of_row(StepKey.CONNECTION) == of_row(StepKey.PICTURES) == []  # only another view
+    for key in (StepKey.CONNECTION, StepKey.PICTURES, StepKey.TEE_ZONES):
+        assert of_row(key) == []  # only another view
     menus = {
         StepKey.FOCUS: window.calibration_action,
         StepKey.CAMERA_CALIBRATION: window.calibration_action,
         StepKey.SESSION_CALIBRATION: window.calibration_action,
-        StepKey.TEE_ZONES: window.preview_action,
     }
     for key, action in menus.items():
         sent = [type(c).__name__ for c in of_row(key)]

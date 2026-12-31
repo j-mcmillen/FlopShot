@@ -99,6 +99,7 @@ from flopshot.core.health import FAILED_ACTION, PART_TEXTS
 from flopshot.dataset.shotdata import MEASURED, ShotData, ShotValue
 from flopshot.ui import style
 from flopshot.ui.fault_window import POWER_OFF_TEXT
+from flopshot.ui.page_names import page_names
 from flopshot.ui.shot_entry import LIVE_OFF_TEXT, MISSED_TEXT
 from flopshot.ui.status import calibration_text, can_be_armed, is_unconfirmed, seconds_left
 from flopshot.ui.tee_status import (
@@ -187,8 +188,6 @@ LIGHT_ON_DETAIL = "Push Stop (Esc) to end it. To hit, leave this page, then push
 LIGHT_COMES_TEXT = "The light is not on yet. Wait."
 LIGHT_COMES_DETAIL = "Do not go to the unit before it is on."
 PREVIEW_REASON = "The setup preview is open."
-LIGHT_PAGE_TEXT = "Ask for the light again, or leave Camera pictures."
-LIGHT_PAGE_REASON = f"The page Camera pictures is open. {LIGHT_PAGE_TEXT}"
 DOUBT_TEXT = "The controller did not confirm the arm state. Keep away from the emitters."
 DOUBT_DETAIL = "Push Stop (Esc) to send stop again."
 STOP_SENT_TEXT = "The app sent stop. Wait until the controller confirms it."
@@ -212,7 +211,8 @@ CANNOT_ARM_ACTIONS: tuple[tuple[str, str], ...] = (
     ("The controller port is released", "Wait until the firmware update is complete."),
     ("The controller is not connected.", "Examine the USB cable and the power supply."),
     ("The controller has protocol version 1.", "Use the page Settings, section Firmware."),
-    ("The setup preview is open.", "Close the setup preview."),
+    # A step page has the pictures (``LightPage``) or gave them back a moment ago.
+    ("The setup preview is open.", "Leave that page."),
     ("The free disk space is less than 2 GB.", "Make free space on the disk."),
 )
 #: The parts of the controller without which a hit gives no shot or no good record (the module text
@@ -363,8 +363,26 @@ class HitInputs:
     tee_problem: str = ""
     #: The last ``WatchLightEvent``: with the state "on", this arm is only light for the setup.
     light: Any | None = None
-    #: The step page "Camera pictures" has the setup preview of the core open (issue #613).
-    light_page: bool = False
+    #: The step page that has the setup preview of the core open (issues #613 and #623).
+    light_page: LightPage | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class LightPage:
+    """The step page that has the setup preview of the core open. ``looking``: for other light, it
+    did not ask for the flashes (``SetupLight.looking``)."""
+
+    title: str
+    looking: bool = False
+
+    @property
+    def way_out(self) -> str:
+        first = "End the pictures" if self.looking else "Ask for the light again"
+        return f"{first}, or leave {self.title}."
+
+    @property
+    def reason(self) -> str:
+        return f"The page {self.title} is open. {self.way_out}"
 
 
 def shows_blocked(event: Any) -> bool:
@@ -373,8 +391,9 @@ def shows_blocked(event: Any) -> bool:
 
 
 def sentence(text: str) -> str:
-    """``text`` in one line, with a capital letter at the start and a full stop."""
-    text = " ".join(text.split())
+    """``text`` in one line, with a capital letter at the start and a full stop. A text of the core
+    gets the name of the page (``page_names``)."""
+    text = " ".join(page_names(text).split())
     if not text:
         return ""
     text = text[0].upper() + text[1:]
@@ -590,16 +609,17 @@ def _light_waits(i: HitInputs) -> bool:
     return _light_state(i) == "waiting"
 
 
-def page_words(text: str, light_page: bool, words: str = LIGHT_PAGE_REASON) -> str:
-    """A text of the core about the arm. The core names the setup preview: for the step page "Camera
-    pictures" (``light_page``), which uses the same command, the text names the page and the way
-    out. While the window of the setup preview is open, the page never has the light."""
-    return text.replace(PREVIEW_REASON, words) if light_page else text
+def page_words(text: str, page: LightPage | None, short: bool = False) -> str:
+    """A text of the core about the arm. The core names the setup preview: for a step page, which
+    uses the same command, the text names the page and the way out. ``short``: only the way out."""
+    if page is None:
+        return text
+    return text.replace(PREVIEW_REASON, page.way_out if short else page.reason)
 
 
 def _reason(i: HitInputs) -> str:
     """``ArmState.reason``, short: the banner has little space."""
-    return page_words(getattr(i.arm, "reason", ""), i.light_page, LIGHT_PAGE_TEXT)
+    return page_words(getattr(i.arm, "reason", ""), i.light_page, short=True)
 
 
 def _light_state(i: HitInputs) -> str:
@@ -741,7 +761,7 @@ def _not_ready(i: HitInputs) -> HitState:
     if tee.text == SEVERAL_TEXT:
         return state(f"{sentence(tee.hint)} Leave one ball.")
     if tee.text == DARK_TEXT:
-        return state(sentence(tee.hint), "Look at the tee zone in the setup preview.", "tee_zones")
+        return state(sentence(tee.hint), "Look at the tee zone on the page Tee zones.", "tee_zones")
     if tee.text == PLACED_TEXT:
         return state("The ball is on the tee. Wait until the ball gate is open.")
     if tee.text == STILL_TEXT:

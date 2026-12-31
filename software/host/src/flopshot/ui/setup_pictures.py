@@ -2,14 +2,14 @@
 
 It shows the newest frame of each camera that ``AppProxy.latest_frame`` gives, with the circle of
 the tee zone. Safety: it only reads. It sends no command, thus it never stops the strobe, never
-blocks the arm and never changes the mode of a camera. (The setup preview is another window: it
-sends ``SetPreview``, which does all of that.)
+blocks the arm and never changes the mode of a camera. (The light of the step pages does all of
+that: ``ui/setup_light.py``.)
 
 Thus a picture is not always possible, and the part tells it:
 
 - Trigger mode: the camera gives a frame only with a flash of a shot or with a watch frame, and
   the tee watcher and the shot take these frames out of the ring at once. Thus this part has a
-  picture only by accident. It tells this and it names the setup preview.
+  picture only by accident. It tells this and it names the steps with the light.
 - Stream mode: the camera gives frames all the time. With the 850 nm filters, a frame without a
   flash is black. While the strobe is armed, some of the frames have a watch flash. The part keeps
   the last picture with light for ``HOLD_S``, then it tells "no light".
@@ -48,7 +48,7 @@ from flopshot.cameras.jpeg import Reduce
 from flopshot.teewatch.types import TeeView, TeeZone
 from flopshot.ui import style
 from flopshot.ui.fit import ElidedLabel, wrap_words
-from flopshot.ui.preview_window import decode_payload
+from flopshot.ui.live_view import decode_payload
 from flopshot.ui.shot_panel import pixel_font
 from flopshot.ui.tee_panel import ball_views
 from flopshot.ui.tee_status import tee_indicator
@@ -86,8 +86,8 @@ GATE_OPEN_TEXT = (
     "shows until the gate opens again."
 )
 TRIGGER_TEXT = (
-    "Drawing, no picture: in trigger mode this page gets no pictures. The setup preview (step 5) "
-    "shows them."
+    "Drawing, no picture: in trigger mode this page gets no pictures. The pages of the steps "
+    "2 and 5 show them, with their light."
 )
 NO_FRAME_TEXT = "No picture came from the camera in the last seconds."
 DARK_NOW_TEXT = "The picture is dark: make the exposure time longer."
