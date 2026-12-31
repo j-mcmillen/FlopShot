@@ -17,6 +17,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import Enum, auto
 
+from flopshot.core.offset_learning import ARMED_PROTO
+from flopshot.core.offset_learning import SETTING as OFFSET_NAME
 from flopshot.sim.settings import SPEC_BY_NAME
 
 
@@ -265,8 +267,9 @@ CONTROLLER_TEXTS: dict[str, SettingText] = {
     "ball_predict_us": SettingText(
         "Club: ball flashes without a microphone",
         "From the radar detection to the ball flashes of a shot with club flashes, if the "
-        "microphone gave no signal. 0: off. It has no effect if it is later than "
-        '"Longest wait for the microphone" (with the default values, it is later).',
+        "microphone gave no signal. With the club speed or the radar curve, it operates only if "
+        "the radar gives no value. 0: off, also for the predicted impact. It has no effect if it "
+        'is later than "Longest wait for the microphone".',
         _F,
         Applies.NEXT_ARM,
     ),
@@ -292,7 +295,7 @@ CONTROLLER_TEXTS: dict[str, SettingText] = {
         "to the ball, in the scale of the radar speed. It is approximately 50 mm at the normal "
         "place of the unit. The app can learn it. Your value starts the learning again.",
         _F,
-        Applies.NEXT_ARM,
+        Applies.NEXT_SHOT,  # an older controller: controller_applies()
     ),
     "mic_early_us": SettingText(
         "Club: ignore a sound before the impact",
@@ -410,6 +413,8 @@ class SettingsState:
     #: The app does not know if the strobe is armed (no confirmed state).
     unconfirmed: bool = False
     firmware_busy: bool = False
+    #: The protocol version of the controller. None: not known.
+    proto: int | None = None
     output_on: bool = False
 
 
@@ -450,6 +455,15 @@ REFERENCE_TEXT = "It operates from the next entry. The stored values do not chan
 
 def _session(state: SettingsState) -> When | None:
     return None if state.running else When(NO_SESSION_TEXT, blocked=True)
+
+
+def controller_applies(name: str, state: SettingsState) -> Applies:
+    """When the connected controller uses a change of ``name``. The catalogue has the rule of the
+    newest firmware. Before protocol 11 (firmware 0.15.0), or with a version that is not known,
+    ``impact_offset_mm`` changes only while the strobe is not armed (controller link 16.1)."""
+    if name == OFFSET_NAME and (state.proto or 0) < ARMED_PROTO:
+        return Applies.NEXT_ARM
+    return controller_text(name).applies
 
 
 def controller_when(applies: Applies, state: SettingsState) -> When:

@@ -66,7 +66,7 @@ def test_the_c_code_does_the_method_of_its_text(replayer: Replayer, kind: str, s
     given = {"club_speed_mps": 40.0} if kind == "swing" else {}
     _, samples = make_case(kind, seed, **given)
     c = run(replayer, samples)
-    value, freq, found = independent_v1(samples, 6.0, 3, 8, 53)  # 1500 Hz to 9937.5 Hz
+    value, freq, found = independent_v1(samples, 6.0, 3, 6, 53)  # 1125 Hz to 9937.5 Hz
     np.testing.assert_allclose(c.value, value, rtol=2e-3)
     assert np.mean(c.freq_hz == freq) > 0.99  # two bins can have almost the same power
     assert list(c.detection_blocks) == found

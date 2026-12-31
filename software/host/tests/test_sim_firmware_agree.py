@@ -108,6 +108,7 @@ STRING_DEFINES = {
     "WATCH_SETTING_REFUSAL": cfg.WATCH_IDLE_ONLY.removeprefix("Refused: "),
     "RADAR_SETTING_REFUSAL": cfg.RADAR_IDLE_ONLY.removeprefix("Refused: "),
     "CLUB_SETTING_REFUSAL": cfg.CLUB_IDLE_ONLY.removeprefix("Refused: "),
+    "OFFSET_SETTING_REFUSAL": cfg.OFFSET_IN_SHOT.removeprefix("Refused: "),
     "CLUB_TEXT_NO_EDGE": records.CLUB_NO_EDGE,
     "CLUB_TEXT_MIC_OFF": records.CLUB_MIC_OFF,
     "CLUB_TEXT_SHORT_WAIT": cfg.CLUB_SHORT_WAIT,
@@ -554,7 +555,7 @@ def _changed(file: str, old: str, new: str) -> FirmwareSource:
          "setting radar_direction"),
         ("settings_logic.c", '"radar_direction", "radar_track_hz",', '"radar_direction",',
          "radar detector settings"),
-        ("settings_logic.c", ".club_flash_count = 0,", ".club_flash_count = 8,",
+        ("settings_logic.c", ".club_flash_count = 4,", ".club_flash_count = 8,",
          "setting club_flash_count"),
         ("settings_logic.c", '"club_delay_us", "ball_predict_us",', '"club_delay_us",',
          "club flash settings"),
@@ -976,7 +977,7 @@ def test_shot_shows_the_last_shot_record() -> None:
         "Flashes              2 x 12 us, period 1750 us, delay 200 us, camera_sync strobe",
         f"  flash  1            {f1} us ({f1 - cam:+d} us)",
         f"  flash  2            {f2} us ({f2 - cam:+d} us)",
-        "Club flashes         0 of 0, period 5000 us, delay 30000 us",
+        "Club flashes         0 of 4, period 5000 us, delay 30000 us",
         "Bank voltage before  14.98 V",
         "Flashes in exposure  yes",
         "Shutter time-out     no",
@@ -1045,6 +1046,23 @@ def test_the_trigger_names_of_the_simulator() -> None:
         names.append(rig.ctl._shot.trigger)
     texts = FirmwareSource(TEXTS).names_of_switch("link_fmt.c", "const char *shot_trigger_name")
     assert [*names, "none"] == list(texts.values())
+
+
+def test_the_states_with_a_shot_in_progress() -> None:
+    """``shot_is_active`` (issue #625): the controller refuses ``set impact_offset_mm`` in each
+    state from the trigger to the last record. The host tests of the firmware do not run shot.c,
+    so this test reads its text."""
+    text = FirmwareSource(TEXTS).texts["shot.c"]
+    enum = re.search(r"typedef enum \{([^}]*)\} sq_t;", text)
+    body = re.search(r"bool shot_is_active\(void\)\s*\{(.*?)\n\}", text, re.S)
+    assert enum is not None and body is not None
+    states = set(re.findall(r"SQ_\w+", enum[1]))
+    rule = re.search(r"bool active = \((.*?)\);", body[1])
+    assert rule is not None and "return active;" in body[1]
+    quiet = [re.fullmatch(r"s_state != (SQ_\w+)", part) for part in rule[1].split(" && ")]
+    active = states - {m[1] for m in quiet if m is not None}
+    assert None not in quiet
+    assert active == {f"SQ_{n}" for n in ("TRIGGERED", "WAIT_SHUTTER", "FLASH", "COLLECT", "SEND")}
 
 
 def test_the_state_names_of_a_shot() -> None:

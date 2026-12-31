@@ -265,7 +265,7 @@ There are two cases for each camera. The two cameras of one record can be differ
 
 `format_version` of `shot.json` is 2 if one camera or the two cameras have a stream window (3 if a frame has a `file_rotation` that is not 0, section 5.4), else 1. The other files of the record and `session.json` stay at version 1.
 
-**The window.** From 50 ms before the radar detection (`controller_record.radar_us`) to 150 ms after it (decision of the owner, issue #512). For a shot that the radar did not start: from the trigger (`controller_record.trigger_us`). The constants are `STREAM_BEFORE_MS` and `STREAM_AFTER_MS` in `flopshot/core/config.py`.
+**The window.** From 50 ms before the radar detection (`controller_record.radar_us`) to 220 ms after it (decision of the owner, issue #625; it replaces the 150 ms of issue #512). A record from before this change has the window of 150 ms: read `window.from_us` and `window.to_us`, not a constant. The 8 ball flashes of a slow chip take 59.5 ms. In a calculation with 49 recorded swings, the last flash came up to 199.7 ms after the detection. The latest predicted start with the default settings is 178.6 ms, thus a last flash up to approximately 238 ms is possible: such a flash is not in the window. For a shot that the radar did not start: from the trigger (`controller_record.trigger_us`). The constants are `STREAM_BEFORE_MS` and `STREAM_AFTER_MS` in `flopshot/core/config.py`.
 
 Fields of `cameras.<x>.stream`:
 
@@ -339,7 +339,7 @@ Rules:
 - **The number of the missing frames** without shutter edges (`shutter.source` `"none"` or `"flashes"`) is an estimate. A time of two periods between two frames counts as a lost frame, but it is not always one (see above). A frame that is only late is not counted: its delay is not in the frames after it. A lost frame makes all the later frames one period later. The limits:
     - In simulations with the correct period, the number was correct without lost frames, also with frames that were 20 ms late. With lost frames, the error was 1 frame or less in 99 % of the windows or more.
     - With `"session"`, the period is correct only if the app got almost all the frames of the camera for 0.8 s (96 frames) one time or more since the session started or the camera settings changed. If the app was too slow all the time, the period is too long, and `frames_missing` is too small (0 is possible). Compare `frames_missing_period_us` with the known period of the camera (approximately 8.1 ms to 8.3 ms for the U20CAM-9281M in stream mode).
-    - An error of 1 % in the period changes the number by approximately 0.25 in a window of 200 ms.
+    - An error of 1 % in the period changes the number by approximately 0.3 in a window of 270 ms.
 - **Lit frames.** The app calculates a slow baseline from the levels of the dark frames, thus the light of the room can change slowly in the window. A frame is lit if it is above the baseline by more than 0.2 grey levels, more than 4 times the noise of the dark frames, and more than 4 % of the brightest frame.
 - **What the light confirms.** `frame_delay_source` tells how the app found which frame belongs to which exposure:
     - `"light"`: the lit frames and the exposures with flashes make the same pattern. This confirms the delay of the window as a whole. It does not confirm each frame: the app accepts frames that disagree, up to half of the number of the lit frames. `light` gives their number. A sum of 0 is not a proof for each frame. If the computer got a frame very late, or if frames are lost, a dark frame can have the times of an adjacent exposure, and the light cannot show it (in a simulation with late and lost frames: 1 % to 5 % of the shots). A lit frame can also have the flashes of an adjacent lit exposure with a sum of 0, but this is rare (the same simulation: 0.3 % of the shots or less).
@@ -1282,13 +1282,13 @@ Estimates. Nobody measured them, except the stream window.
 | One image (PNG, 1280 x 800, mostly dark) | 0.2 MB to 1 MB |
 | Radar data of one shot (150 ms) | 0.06 MB |
 | One shot record | 0.5 MB to 2 MB |
-| One shot record with a stream window (section 5.7), JPEG files of the camera reader: approximately 25 frames for each camera | 1 MB to 2.5 MB |
-| The same with PNG files (DirectShow) | 3 MB to 16 MB (measured, see below) |
+| One shot record with a stream window (section 5.7), JPEG files of the camera reader: approximately 33 frames for each camera | 1.3 MB to 3.2 MB (calculated, see below) |
+| The same with PNG files (DirectShow) | 4 MB to 21 MB (calculated from a measurement, see below) |
 | One missed-shot record | Approximately 8 MB (radar data and `link.txt`) |
 | One calibration record (section 6.5) | 0.2 MB to 1 MB for each image: two images for each calibration frame. The app takes 8 calibration frames. |
 | 10 000 shots | 5 GB to 20 GB |
 
-The JPEG file of a dark frame of the bench cameras has approximately 21 kB, and that of a lit frame up to 50 kB (30 December 2026). The value for the PNG files is a measurement of 27 December 2026 with two cameras of 25 frames (1280 x 800), the lit frames from the bench test and synthetic dark frames: 3 MB with dark frames without noise, 16 MB with noise of 0.8 grey levels. Nobody measured it with real dark frames. The frames use the same PNG compression as the other images (level 1, lossless). 10 000 such shots need 30 GB to 160 GB, and 10 GB to 25 GB with JPEG files.
+The JPEG file of a dark frame of the bench cameras has approximately 21 kB, and that of a lit frame up to 50 kB (30 December 2026). The value for the PNG files is a measurement of 27 December 2026 with two cameras of 25 frames (1280 x 800), the lit frames from the bench test and synthetic dark frames: 3 MB with dark frames without noise, 16 MB with noise of 0.8 grey levels. Nobody measured it with real dark frames. The window had 200 ms then. The table has these values for the 33 frames of the window of 270 ms (issue #625). The JPEG records of the bench with 25 frames for each camera had approximately 1.9 MB (58 records, 30 December 2026); with 33 frames, approximately 2.3 MB. The frames use the same PNG compression as the other images (level 1, lossless). 10 000 such shots need 40 GB to 210 GB, and 13 GB to 32 GB with JPEG files.
 
 The app warns when the free space is less than 10 GB. It does not arm the strobe when the free space is less than 2 GB, and it disarms after the current record if the free space goes below 2 GB while the strobe is armed.
 

@@ -19,6 +19,8 @@
  * radar_run.c, club_logic.c, shot.c.
  * 0.14.0 adds club_auto 2: the prediction of the impact from the radar curve, and the window for early microphone edges
  * (issue #546): radar_curve.c, club_logic.c, shot.c, mic.c. On hardware, only its step time was measured. The CPU clock is 240 MHz.
+ * 0.15.0 improves the trigger (issue #625): the microphone corrects the start in impact_margin_us, slow chips, and
+ * impact_offset_mm changes between two shots of an arm. It did not run on hardware.
  * It never starts Wi-Fi or Bluetooth (the radar module is approximately 10 mm from the antenna).
  * Rule R15 of version 0.10.0 ran on a rev N board on 27 December 2026 (README.md, section "Status").
  */
@@ -53,7 +55,7 @@
 #include "cmdreq.h"
 
 #define FW_NAME    "FlopShot firmware"
-#define FW_VERSION "0.14.0"
+#define FW_VERSION "0.15.0"
 
 /* 0.9.0: the parts whose start failed (link_part_bit()). app_main() writes it before it starts the console; after
  * that, only the console task reads it (cmd_info()). */

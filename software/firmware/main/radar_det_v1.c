@@ -215,7 +215,7 @@ static void v1_step(radar_det_state_t *s, const int32_t *q, const int32_t *i, si
 
 static const radar_det_extra_t s_extra[] = {
     [V1_MIN_HZ] = { "min_hz", "Hz", "low limit of the band: 161 Hz is 1 m/s along the line of sight",
-                    1500.0f, 200.0f, 5000.0f },
+                    1050.0f, 200.0f, 5000.0f },
     [V1_MAX_HZ] = { "max_hz", "Hz", "high limit of the band", 10000.0f, 1000.0f, 23800.0f },
     [V1_DIR_RATIO] = { "dir_ratio", "", "the approaching band must have more than this x the receding power",
                        2.0f, 0.0f, 100.0f },

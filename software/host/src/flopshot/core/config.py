@@ -16,13 +16,15 @@ from flopshot.core.analysis import LIVE_CLOSE_WAIT_S
 #: Design section 7: from 20 ms before to 1000 ms after the trigger. First values: milestone 5
 #: and the camera probe (time from the trigger to the frame on the computer) tune them.
 TRIGGER_WINDOW_MS: tuple[float, float] = (-20.0, 1000.0)
-#: Stream mode (issue #512, decision of the owner): the app saves each frame whose exposure is
+#: Stream mode (issue #512, decisions of the owner): the app saves each frame whose exposure is
 #: in this window, lit or dark. In ms from the radar detection (``radar_us``); for a shot that
 #: the radar did not start: from the trigger. ``flopshot.core.stream`` uses the two values.
 #: The core takes stream frames from the ring of the camera service when the shot record
 #: arrives (the ring keeps them 4 s, or 2.18 s for 1 MB frames at 120 fps).
+#: The end was 150 ms until issue #625. The 8 ball flashes of a slow chip take 59.5 ms, and the
+#: last one came up to 199.7 ms after the detection (a calculation with 49 recorded swings).
 STREAM_BEFORE_MS = 50.0
-STREAM_AFTER_MS = 150.0
+STREAM_AFTER_MS = 220.0
 #: Stream mode: the longest time from the opening of the shutter to the frame on the computer.
 #: The core waits this time after the window. First value: a bench test must measure it.
 STREAM_DELAY_MAX_MS = 100.0

@@ -159,7 +159,7 @@ def test_a_restart_in_a_continued_session_sends_the_present_values(
 
     n = len(ctl.lines_received)
     sim_setup.server.restart()
-    events.wait(out.Message, pred=lambda e: "mic_wait_ms: 50 -> 60 (session value)" in e.text)
+    events.wait(out.Message, pred=lambda e: "mic_wait_ms: 200 -> 60 (session value)" in e.text)
     assert sorted(sets()) == ["set flash_count 6", "set mic_wait_ms 60"]
     assert (ctl.settings["flash_count"], ctl.settings["lockout_ms"]) == (6, 500)
     # The comparison with the earlier part is one time, at the start.

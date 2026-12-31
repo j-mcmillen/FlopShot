@@ -342,7 +342,10 @@ def test_stop_during_shot_two_orders(
     s = make_sim_setup(seed=13, stop_shot_before_ack=stop_shot_before_ack)
     ctl = s.server.controller
     ctl.settings["lockout_ms"] = 100
+    # The times of the phases are for ball flashes at the trigger, with no prediction.
+    ctl.settings.update(club_auto=0, impact_margin_us=0, mic_wait_ms=50)
     try:
+        ctl.settings["club_flash_count"] = 0  # also a default until 0.14.0
         app, events = start_app(tmp_path, s)
         try:
             app.command(cmd.ChangeSetting("radar_post_ms", 800))

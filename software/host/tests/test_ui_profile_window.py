@@ -375,7 +375,7 @@ def test_the_defaults_of_the_firmware(rig: UiRig, questions: list[str]) -> None:
     window = shown(rig)
     assert window is not None
     window.defaults_button.click()
-    values = {**cfg.default_settings(), "mic_blank_after_us": 1500, "flash_count": 5}
+    values = {**cfg.default_settings(4), "mic_blank_after_us": 1500, "flash_count": 5}
     del values["mic_blank"]
     rig.emit(out.ControllerSettings(0, values, RANGES, ""))
     assert "Defaults of firmware 0.6.0" in window.summary.text()
@@ -1010,7 +1010,7 @@ def test_a_learned_distance_does_not_open_the_window(
 
 
 def test_another_difference_still_opens_the_window(rig: UiRig) -> None:
-    store_profile(rig, impact_offset_mm=50, club_auto=2)
+    store_profile(rig, impact_offset_mm=50, club_auto=1)
     start(rig, settings(impact_offset_mm=65))
     window = shown(rig)
     assert window is not None

@@ -80,6 +80,12 @@ class _Scale:
         return level
 
 
+def display_gain(image: np.ndarray) -> float:
+    """The gain that gives the bright parts of the picture ``VIEW_LEVEL``."""
+    top = float(np.percentile(image[::4, ::4], 99.5))
+    return min(VIEW_GAIN_MAX, max(1.0, VIEW_LEVEL / max(top, 1.0)))
+
+
 class FocusMeter:
     """The focus of one camera (module text)."""
 
@@ -100,10 +106,9 @@ class FocusMeter:
             self._source = source
             scale.trend, scale.unchanged = "same", 0
         value = scale.add(raw)
-        top = float(np.percentile(image[::4, ::4], 99.5))
-        gain = min(VIEW_GAIN_MAX, max(1.0, VIEW_LEVEL / max(top, 1.0)))
-        view = board_view(cv2.convertScaleAbs(image, alpha=gain), det if det.count else None)
+        bright = cv2.convertScaleAbs(image, alpha=display_gain(image))
+        view = board_view(bright, det if det.count else None)
         return FocusReading(source, value, scale.best, scale.trend, view)
 
 
-__all__ = ["FocusMeter", "FocusReading"]
+__all__ = ["FocusMeter", "FocusReading", "display_gain"]

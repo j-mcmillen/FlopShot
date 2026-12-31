@@ -200,8 +200,9 @@ class ImpactOffsetStatus:
     (firmware 0.14.0 or later, ``club_auto`` 2, detector v1); if not, ``text`` tells why.
     ``present_mm``: the value in the controller, or None. ``learned_mm``: the learned value, or None
     with too few shots. ``shots``: the number of the good shots of this setup. ``start_mm``: the
-    value before the learning. ``waiting_mm``: a value that the app sends when the strobe is not
-    armed, before the next arm. ``text``: one line for the user."""
+    value before the learning. ``waiting_mm``: a value that the app sends between two shots
+    (protocol 10: when the strobe is not armed, before the next arm). ``text``: one line for the
+    user."""
 
     t_ns: int
     enabled: bool
@@ -757,6 +758,25 @@ class BoardCaptureEvent:
     calibration_id: str | None = None
     status: str | None = None
     result: Any = None
+    #: For each camera a ``CameraState`` (calibration/guidance.py) of the good pictures: the cells
+    #: of the image, the tilts and the distances that are done (issue #558). Empty without a
+    #: capture.
+    coverage: Mapping[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class BoardLiveEvent:
+    """The live view of the calibration board during the cycle of the pictures (issue #558), at most
+    5 times each second. ``cameras``: a ``BoardSight`` (calibration/board_live.py) for each camera
+    with a newer lit picture. No examination of a picture starts during the two bursts of a pose and
+    while the app examines them, but the result of one that started before can come then.
+
+    One more event tells one time that a camera gives no lit pictures any more (``no_picture``). It
+    has no picture, and it can come at any time of the cycle, also during the bursts. No event comes
+    after the end or a pause of the cycle."""
+
+    t_ns: int
+    cameras: Mapping[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -865,6 +885,7 @@ CoreEvent = (
     | OpenGolfSimStatus
     | CalibrationStatusEvent
     | BoardCaptureEvent
+    | BoardLiveEvent
     | FocusEvent
     | ModeChanged
     | ReferenceSettingsChanged

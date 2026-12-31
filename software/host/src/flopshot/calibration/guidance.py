@@ -104,7 +104,8 @@ def rough_pose(
 
 @dataclass(frozen=True, slots=True)
 class CameraState:
-    """The state of the pictures of one camera."""
+    """The state of the pictures of one camera. ``BoardCaptureEvent.coverage`` gives it to a window
+    (issue #558)."""
 
     views: int
     coverage_fraction: float
@@ -114,6 +115,17 @@ class CameraState:
     max_tilt_x_deg: float
     max_tilt_y_deg: float
     distance_range_m: tuple[float, float] | None
+    #: The number of the found corners in each cell of the image: rows from the top, in each row
+    #: the cells from the left (``CalibrationSettings.grid``). 0: no good picture shows it.
+    cells: tuple[tuple[int, ...], ...] = ()
+    #: The conditions of ``guidance`` that this camera has: the number of the pictures, the coverage
+    #: with the four corners of the image, the tilt up or down (with the number of the tilted
+    #: pictures), and the tilt to the side. The distances are only an advice.
+    views_done: bool = False
+    coverage_done: bool = False
+    tilt_x_done: bool = False
+    tilt_y_done: bool = False
+    distances_done: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -190,9 +202,10 @@ def guidance(
             size = (dets[0].width_px, dets[0].height_px)
             cover = coverage_grid(dets, size, s.grid)
             fraction = float(np.count_nonzero(cover)) / cover.size
-            corners = min(cover[0, 0], cover[0, -1], cover[-1, 0], cover[-1, -1]) > 0
+            corners = bool(min(cover[0, 0], cover[0, -1], cover[-1, 0], cover[-1, -1]) > 0)
             empty = tuple(empty_regions(cover))
         else:
+            cover = np.zeros((s.grid[1], s.grid[0]), dtype=np.int64)
             fraction, corners, empty = 0.0, False, ("top left", "top right", "bottom left")
         poses = [rough_pose(d, board, guide.nominal_focal_px) for d in dets]
         poses = [p for p in poses if p is not None]
@@ -201,21 +214,36 @@ def guidance(
         ty = max((abs(p.tilt_y_deg) for p in poses), default=0.0)
         dists = [p.distance_m for p in poses]
         drange = (min(dists), max(dists)) if dists else None
-        states[cam] = CameraState(len(dets), fraction, corners, empty, tilted, tx, ty, drange)
-        if fraction < s.min_coverage or not corners:
+        state = states[cam] = CameraState(
+            len(dets),
+            fraction,
+            corners,
+            empty,
+            tilted,
+            tx,
+            ty,
+            drange,
+            cells=tuple(tuple(int(n) for n in row) for row in cover),
+            views_done=len(dets) >= s.min_views,
+            coverage_done=fraction >= s.min_coverage and corners,
+            tilt_x_done=tilted >= s.min_tilted_views and tx >= s.min_axis_tilt_deg,
+            tilt_y_done=ty >= s.min_axis_tilt_deg,
+            distances_done=drange is not None and drange[1] - drange[0] >= s.min_distance_range_m,
+        )
+        if not state.coverage_done:
             where = ", ".join(empty[:3]) if empty else "corners"
             missing.append(f"camera {c}: show the board in the {where} of the image")
-        if tilted < s.min_tilted_views or tx < s.min_axis_tilt_deg:
+        if not state.tilt_x_done:
             missing.append(
                 f"camera {c}: tilt the board up or down by {s.tilt_deg:.0f} degrees or more"
             )
-        elif ty < s.min_axis_tilt_deg:
+        elif not state.tilt_y_done:
             missing.append(
                 f"camera {c}: turn the board to the side by {s.tilt_deg:.0f} degrees or more"
             )
-        if len(dets) < s.min_views:
+        if not state.views_done:
             missing.append(f"camera {c}: {_more(s.min_views - len(dets))}")
-        if drange is not None and drange[1] - drange[0] < s.min_distance_range_m:
+        if drange is not None and not state.distances_done:
             advice.append(
                 f"camera {c}: the board is at {drange[0]:.2f} m to {drange[1]:.2f} m only: "
                 "show it nearer and farther too"

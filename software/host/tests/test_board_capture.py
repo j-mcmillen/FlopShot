@@ -983,6 +983,9 @@ def test_the_app_takes_only_some_bad_pictures_out(
     assert solved.stored is None and "outlier" in {r.code for r in solved.result.refusals()}
     assert len(capture.dropped) == DROP_MAX and capture.start_again
     assert len(capture.pictures) == 20 - DROP_MAX
+    # The state of the coverage is that of the pictures that stay.
+    assert capture.guidance.pairs == 20 - DROP_MAX
+    assert {s.views for s in capture.guidance.cameras.values()} == {20 - DROP_MAX}
 
 
 def test_new_sizes_of_the_board_change_the_result(
