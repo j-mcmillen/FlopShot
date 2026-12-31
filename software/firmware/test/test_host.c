@@ -5132,9 +5132,11 @@ static curve_shot_t curve_shot(const settings_t *s, const curve_est_t *est, size
     int64_t starts[STROBE_SHOT_WINDOW_MAX], now = T + 60, listen = 0, last_end = INT64_MIN / 2, until;
     uint32_t n_starts = 0;
     size_t e = 0, m = 0;
+    bool passed = false;      /* 0.15.0: a predicted impact passed */
     club_plan_t p;
     club_begin(&p, s, T, T + 60);
     for (int step = 0; step < 100000; step++) {
+        passed = passed || (p.impact_us != INT64_MIN && now >= p.impact_us);
         for (; e < n_est && T + est[e].at <= now; e++) {
             club_curve(&p, s, T + est[e].pass, est[e].mps, now);
         }
@@ -5166,7 +5168,8 @@ static curve_shot_t curve_shot(const settings_t *s, const curve_est_t *est, size
         }
         if (r.act != CLUB_FLASH) break;
         CHECK(now - last_end >= STROBE_GAP_MIN_US);
-        CHECK(p.impact_us == INT64_MIN || now < p.impact_us);     /* no club flash at or after the predicted impact */
+        /* No club flash at or after the predicted impact. 0.15.0: also not after one that a later estimate replaced. */
+        CHECK(!passed && (p.impact_us == INT64_MIN || now < p.impact_us));
         CHECK(strobe_check_shot_flash(1, 1000, now, starts, n_starts) == NULL);
         n_starts = strobe_shot_record(starts, n_starts, 1, 1000, now + 5);
         club_flash_given(&p, now + 5);
@@ -5352,6 +5355,55 @@ static void test_curve_shot(void)
     }
 }
 
+/* 0.15.0, issue #625: with impact_margin_us, the microphone corrects the start of the ball flashes. */
+static void test_curve_margin(void)
+{
+    settings_t s;
+    curve_shot_t r;
+    curve_settings(&s);
+    s.impact_margin_us = 5000;
+    const curve_est_t est[] = { { 40000, 60000, 12.5f } };        /* the impact at 64 ms, the predicted start at 69 ms */
+    /* Each edge from 7 ms before the prediction to 5 ms after it starts the ball flashes. The wait after a club flash (R3)
+     * is the only delay, and there is no club flash after 60.5 ms. */
+    for (int64_t t = 57000; t <= 69000; t += 50) {
+        const int64_t edges[] = { t };
+        r = CURVE_SHOT(&s, est, edges, INT64_MAX);
+        CHECK(r.act == CLUB_BALL && r.early == 0 && r.edge == t && r.ball >= t && r.ball - t <= 440);
+        CHECK(t < 61000 || (r.ball == t && r.club == 4 && r.club_us[3] == 60500));
+        CHECK(r.rec.impact_pred_us == CURVE_T + 64000 && r.rec_one);      /* the record has the prediction, not the edge */
+    }
+    /* Out of the window: the predicted start. */
+    const int64_t outside[] = { 56999, 69001 };
+    for (size_t k = 0; k < 2; k++) {
+        const int64_t one[] = { outside[k] };
+        r = CURVE_SHOT(&s, est, one, INT64_MAX);
+        CHECK(r.act == CLUB_PREDICTED && r.ball == 69000 && r.early == (k == 0 ? 1u : 0u) && r.club == 4);
+    }
+    /* An estimate in the margin: it moves the predicted start, and it goes into the record. No club flash comes, although
+     * the new plan has a time for one (66.5 ms): the edge at 66.6 ms starts the ball flashes with no delay. */
+    s.club_flash_count = 8;
+    const curve_est_t later[] = { { 58000, 60000, 12.5f }, { 65000, 66000, 12.5f } };
+    const int64_t edges[] = { 66600 };
+    r = CURVE_SHOT(&s, later, edges, INT64_MAX);
+    CHECK(r.act == CLUB_BALL && r.ball == 66600 && r.club == 1 && r.club_us[0] == 60500);
+    CHECK(r.rec.impact_pred_us == CURVE_T + 70000 && r.rec.club_pass_us == CURVE_T + 66000 && r.rec_one);
+    r = CURVE_SHOT(&s, later, NO_EDGE, INT64_MAX);
+    CHECK(r.act == CLUB_PREDICTED && r.ball == 75000 && r.club == 1);
+    /* An estimate that moves the predicted start into the past starts the ball flashes at once. The estimates after the
+     * start (by the edge or by the prediction) change neither the start nor the record. */
+    const curve_est_t back[] = { { 40000, 60000, 12.5f }, { 66000, 55000, 12.5f }, { 71000, 63000, 12.5f } };
+    r = CURVE_SHOT(&s, back, NO_EDGE, INT64_MAX);
+    CHECK(r.act == CLUB_PREDICTED && r.ball == 66000 && r.rec.club_pass_us == CURVE_T + 55000 && r.rec_one);
+    const curve_est_t frozen[] = { { 40000, 60000, 12.5f }, { 67000, 63000, 12.5f } };
+    const int64_t at[] = { 66000 };
+    r = CURVE_SHOT(&s, frozen, at, INT64_MAX);
+    CHECK(r.act == CLUB_BALL && r.ball == 66000 && r.rec.club_pass_us == CURVE_T + 60000 && r.rec_one);
+    /* The microphone is off: the predicted start is the prediction plus the margin. */
+    s.mic_enable = 0;
+    r = CURVE_SHOT(&s, est, NO_EDGE, INT64_MAX);
+    CHECK(r.act == CLUB_PREDICTED && r.ball == 69000);
+}
+
 /* Random estimates that move, random edges, a late task: curve_shot() examines R3 and R15 and the limits of each shot.
  * Here: the ball flashes start at the first edge in the window or at the prediction in use, never later. */
 static void test_curve_model(void)
@@ -5364,6 +5416,7 @@ static void test_curve_model(void)
         s.club_flash_count = (uint32_t)RND(17);
         s.flash_width_us = 1 + (uint32_t)RND(40);
         s.flash_count = 16;
+        s.impact_margin_us = (uint32_t)(k % 3) * 2500;      /* 0.15.0 */
         curve_est_t est[60];
         const int64_t first = 5000 + RND(80000);
         int64_t pass = first - 5000 + RND(60000);
@@ -5727,6 +5780,7 @@ int main(int argc, char **argv)
     test_curve_plan();
     test_curve_off();
     test_curve_shot();
+    test_curve_margin();
     test_curve_model();
     test_curve_record();
     test_curve_temporary();

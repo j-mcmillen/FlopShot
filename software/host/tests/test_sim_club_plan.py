@@ -38,7 +38,7 @@ def random_shot(rng: random.Random) -> ShotRun:
         mic_enable=rng.choice((0, 1, 1, 1)),
         mic_wait_ms=rng.choice((50, 80, 110, 150, 250)),
         ball_predict_us=rng.choice((0, 40_000, 62_000, 120_000)),
-        impact_margin_us=rng.choice((0, 0, 1500, 10_000)),
+        impact_margin_us=rng.choice((0, 1500, 5000, 10_000)),
         impact_offset_mm=rng.randint(0, 200),
         mic_early_us=rng.choice((0, 2000, 7000, 20_000)),
     )
@@ -150,7 +150,11 @@ def test_the_random_shots_have_the_important_cases(pairs: list[tuple[ShotRun, st
     """Without these cases, the comparison above would prove too little."""
     curve = [(r, fw.split()) for r, fw, _ in pairs if r.settings["club_auto"] == 2]
     no_mic = [x for r, x in curve if not r.settings["mic_enable"]]
+    margin = [(r, x) for r, x in curve if r.settings["impact_margin_us"] and x[6] != "-"]
     counts = {
+        "an edge in the margin after the predicted impact": sum(
+            x[0] == "1" and int(x[1]) > int(x[6]) for _, x in margin
+        ),
         "a start by the microphone with an estimate": sum(
             x[0] == "1" and x[5] != "-" for _, x in curve
         ),
