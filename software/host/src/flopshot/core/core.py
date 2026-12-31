@@ -656,6 +656,7 @@ class Core:
         finally:
             if not self.ended:
                 self.light.poll()
+                self.board.wait_step()
 
     def _input(self, item: object) -> None:
         if isinstance(item, LineReceived):
@@ -746,6 +747,7 @@ class Core:
             self.calibration.poll()
             self.board.poll()
             self.light.poll()
+            self.board.wait_step()
             self._preview_mode_after_record()
             self.controls.on_tick()
             self._check_stale(now)
@@ -2391,6 +2393,8 @@ class Core:
             self.calibration.reload_camera_calibration(c.calibration_id)
         elif isinstance(c, cmd.StartBoardCapture):
             self.board.start(c)
+        elif isinstance(c, cmd.ArmAndStartBoardCapture):
+            self.board.arm_and_start(c.start)
         elif isinstance(c, cmd.EndBoardCapture):
             self.board.end(c)
         elif isinstance(c, cmd.SetFocusStep):

@@ -510,7 +510,11 @@ class ArmManager:
 
     @property
     def auto_end_ns(self) -> int | None:
+        """When the automatic extensions stop. None for an arm that a calibration step started: it
+        has no automatic extension (``_step_arm``, issue #633), only its arm time."""
         if self.controller != "armed" or not self.owned or self.last_user_ns is None:
+            return None
+        if self._step_arm:
             return None
         return self.last_user_ns + self.auto_limit_s() * S_NS
 
