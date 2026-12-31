@@ -70,11 +70,11 @@
  * A microphone edge in this time starts the ball flashes. */
 #define CLUB_CURVE_WAIT_US   100000
 /* 0.14.0: the latest pass time after the detection and the lowest speed of the curve fit (radar-impact-prediction.md
- * section 2). mic_wait_ms must hold the latest impact: 140 ms + impact_offset_mm / (6.44 m/s) + impact_margin_us. The speed
- * comes from the constants of the fit. If it changes, change the text and the documents also. */
+ * section 2). mic_wait_ms must hold the latest impact: 140 ms + impact_offset_mm / (6.44 m/s) + impact_margin_us. */
 #define CLUB_CURVE_PASS_MAX_MS  140
-#define CLUB_CURVE_CMPS_MIN     RC_EST_MIN_CMPS      /* cm/s */
-_Static_assert(CLUB_CURVE_CMPS_MIN == 644, "CLUB_TEXT_CURVE_WAIT tells 6.44 m/s");
+#define CLUB_CURVE_CMPS_MIN     644      /* cm/s. The assertion compares it with the constants of the fit */
+_Static_assert(CLUB_CURVE_CMPS_MIN == RC_EST_MIN_CMPS,
+               "the lowest speed of the fit changed: change this number, CLUB_TEXT_CURVE_WAIT and the documents");
 #define CLUB_TEXT_CURVE_WAIT "Warning: mic_wait_ms is less than 140 ms plus impact_offset_mm / 6.44 plus impact_margin_us. With club_auto 2, the impact of a slow swing or the predicted start can come later than mic_wait_ms, and the shot then has no ball flash."
 /* 0.14.0: after a microphone edge that came too early, the microphone listens again after this time (first value). One
  * sound gives many edges: without it, each of them counts. The 20 ms of MIC_HOLDOFF_US would hide the impact. */

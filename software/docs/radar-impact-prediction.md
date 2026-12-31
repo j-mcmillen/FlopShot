@@ -61,7 +61,7 @@ bool radar_club_curve(int64_t *pass_us, float *speed_mps, uint32_t *seq);
 - Club flashes: the last one is one period before the predicted impact. With too little time, FEWER club flashes come, as many as fit; the ball flashes always have priority.
 - With no estimate until the end of the wait, the settings of 0.12.0 apply.
 - An early estimate can be wrong. If its predicted start is after `mic_wait_ms`, the shot does not end before the end of `mic_wait_ms`, also with no microphone: a later estimate can still give a start in time.
-- The warning for a short `mic_wait_ms` uses the lowest speed of the fit, 6.44 m/s. The code calculates it from the constants of the fit.
+- The warning for a short `mic_wait_ms` uses the lowest speed of the fit, 6.44 m/s. The compiler compares this number with the constants of the fit.
 - New setting `mic_early_us`: 0 to 50000, default 7000. With `club_auto` 2 and a prediction, a microphone edge earlier than predicted impact - `mic_early_us` does not start the ball flashes. It is ignored for the start, kept in the record, and THE NEXT edge can still start them. `impact_margin_us` keeps its meaning: the latest start if no accepted edge came.
 - No change of the rules R1 to R15 of the strobe module, of the arm logic, or of the SAFE logic.
 
