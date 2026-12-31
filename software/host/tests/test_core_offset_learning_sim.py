@@ -213,12 +213,12 @@ def wait_warnings(events: Events) -> list[str]:
     return [e.text for e in events.of(out.Message) if e.level == "warning" and "Warning:" in e.text]
 
 
-@pytest.mark.parametrize(("firmware", "flashes"), [("0.12.0", 0), ("0.15.0", 7)])
+@pytest.mark.parametrize(("firmware", "flashes"), [("0.12.0", 0), ("0.15.1", 8)])
 def test_the_user_sees_that_an_old_profile_gives_no_ball_flash(
     tmp_path: Path, arm_sim_setup: SimSetup, firmware: str, flashes: int
 ) -> None:
     """The defaults of 0.12.0 have ``mic_wait_ms`` 50 and no ``club_auto``. A good profile gives
-    7 flashes (the row of the flash table for this speed) and no warning."""
+    8 flashes (the row of the flash table for this speed) and no warning."""
     s, ctl = arm_sim_setup, arm_sim_setup.server.controller
     ctl.club_pass_after_us = PASS_US
     ctl.settings.update(CURVE)
