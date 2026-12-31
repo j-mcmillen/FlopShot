@@ -49,7 +49,7 @@ from flopshot.ui.board_live_view import (
     sight_title,
     user_side,
 )
-from flopshot.ui.board_mode import STILL
+from flopshot.ui.board_mode import STILL, TIME
 from flopshot.ui.fit import ElidedLabel
 from flopshot.ui.page_names import page_names
 from flopshot.ui.setting_editors import set_css, text_label
@@ -92,9 +92,10 @@ WORD_PX, TEXT_PX, POSE_PX, SMALL_PX = (50, 96), (18, 32), (22, 40), (14, 20)
 STEPS = ((True, 3), (False, 3), (False, 2), (False, 1))
 #: (px) A lower picture tells nothing: then the texts have its place.
 PICTURE_MIN, PICTURE_LEAST = 90, 40
-#: The mode "still": the box on the picture tells what to do, thus the picture is more important
-#: than the line of the details and a long list. A lower picture than this (px) makes them shorter.
-LIVE_PICTURE_MIN = 300
+#: While the pictures are live, they are more important than the line of the details and a long
+#: list: a lower picture than this (px) makes these shorter. In the mode "still" the box on the
+#: picture tells what to do; by the time, the list does it.
+LIVE_PICTURE_MIN = {STILL: 300, TIME: 200}
 #: The count in the word (s) in the mode "still", while the clock does not come soon.
 LONG_COUNT_S = 10
 #: The height of a picture of a camera, as a part of its width.
@@ -488,7 +489,9 @@ class PoseDisplay(QWidget):
             left = self._room - self._texts_height(width)
             full = round((width - PANEL_GAP) / 2 * PICTURE_SHAPE)
             height = min(left, full)
-            wanted = min(full, LIVE_PICTURE_MIN) if self._is_still else PICTURE_MIN
+            wanted = PICTURE_MIN
+            if self.phase in CYCLE and self._event is not None:
+                wanted = min(full, LIVE_PICTURE_MIN[self._event.trigger])
             if left >= wanted or not self._counts:
                 break
         for panel in self.panels.values():

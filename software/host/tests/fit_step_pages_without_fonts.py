@@ -10,6 +10,9 @@ from pathlib import Path
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from test_ui_board_live_view import (  # noqa: E402
+    assert_the_live_view_shows_without_a_scroll,
+)
 from test_ui_calibration_step import (  # noqa: E402
     assert_the_calibration_page_is_complete,
     assert_the_results_show_without_a_scroll,
@@ -47,6 +50,7 @@ def main(folder: Path) -> int:
         rig.window.calibration_page.values.commit()
         assert_the_calibration_page_is_complete(rig)
         assert_the_results_show_without_a_scroll(rig)
+        assert_the_live_view_shows_without_a_scroll(rig, usual_letters=False)
     return 0
 
 
