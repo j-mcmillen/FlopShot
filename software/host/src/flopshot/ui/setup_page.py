@@ -37,7 +37,15 @@ from flopshot.ui.fit import (
 from flopshot.ui.hit_state import Symbol
 from flopshot.ui.session_box import SessionBox
 from flopshot.ui.setup_pictures import CameraPictures
-from flopshot.ui.setup_steps import BUTTON_TEXTS, Step, StepKey, StepState, first_open_step
+from flopshot.ui.setup_steps import (
+    BUTTON_TEXTS,
+    DETAILS,
+    DETAILS_TIP,
+    Step,
+    StepKey,
+    StepState,
+    first_open_step,
+)
 from flopshot.ui.top_bar import SMALL_WIDTH, draw_symbol, scaled
 
 #: The width of the list, in parts of 100. The pictures have the rest.
@@ -71,6 +79,10 @@ COLOURS = {
 }
 #: The border of the row that the hit state selected.
 MARK_COLOUR = "#4f8cf0"
+LINK_CSS = (
+    "QPushButton { background: transparent; color: #9dc0ff; border: none; padding: 0px 4px; "
+    "text-decoration: underline; } QPushButton:hover { color: #ffffff; }"
+)
 NEXT_TEXT = "When all necessary steps are done: push R, put a ball on the tee, wait for TEE READY."
 
 
@@ -185,11 +197,19 @@ class StepRow(QFrame):
         self.button = ElidedButton("")
         self.button.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # Space never pushes a button
         self.button.clicked.connect(self._on_button)
+        #: The second button, as a small link: the page of the step while the button does more.
+        self.details_button = ElidedButton(DETAILS, min_text=DETAILS)
+        self.details_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.details_button.setToolTip(DETAILS_TIP)
+        self.details_button.setStyleSheet(LINK_CSS)
+        self.details_button.clicked.connect(self._on_details)
+        self.details_button.hide()
         head = PriorityRow()
         head.setContentsMargins(0, 0, 0, 0)
         head.setSpacing(10)
         head.add(self.title_label)
         head.add(self.state_label)
+        head.add(self.details_button)
         head.add(QWidget(), priority=9, stretch=1)
         texts = QVBoxLayout()
         texts.setContentsMargins(0, 0, 0, 0)
@@ -212,8 +232,15 @@ class StepRow(QFrame):
         if self.step is not None and self.step.action:
             self.pushed.emit(self.key, self.step.action)
 
+    def _on_details(self) -> None:
+        if self.step is not None and self.step.details:
+            self.pushed.emit(self.key, self.step.details)
+
     def set_window_width(self, width: int) -> None:
         title, text = scaled(TITLE_PX, width), scaled(TEXT_PX, width)
+        _set_px(self.details_button, text, False)
+        # Not higher than the title: each row keeps its height.
+        self.details_button.setMaximumHeight(self.title_label.fontMetrics().height())
         _set_px(self.number_label, title, True)
         self.number_label.setFixedWidth(title + 4)
         _set_px(self.title_label, title, True)
@@ -244,6 +271,7 @@ class StepRow(QFrame):
         self.button.setText(step.button)
         self.button.setToolTip(step.tip)
         self.button.setVisible(bool(step.button))
+        self.details_button.setVisible(bool(step.details))
         self.button.setStyleSheet(
             style.button_css(style.MISSED, style.BACKGROUND, 3)
             if is_next
