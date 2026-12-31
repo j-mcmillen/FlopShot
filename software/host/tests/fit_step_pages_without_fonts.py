@@ -16,6 +16,7 @@ from test_ui_calibration_step import (  # noqa: E402
 )
 from test_ui_camera_step import assert_the_step_pages_fit  # noqa: E402
 from test_ui_focus_step import assert_the_focus_page_is_complete  # noqa: E402
+from test_ui_session_step import assert_the_session_page_fits  # noqa: E402
 from test_ui_tee_step import assert_the_tee_page_is_complete  # noqa: E402
 from ui_rig import UiRig, font_boxes  # noqa: E402
 
@@ -47,6 +48,8 @@ def main(folder: Path) -> int:
         rig.window.calibration_page.values.commit()
         assert_the_calibration_page_is_complete(rig)
         assert_the_results_show_without_a_scroll(rig)
+    with UiRig(folder / "session") as rig:
+        assert_the_session_page_fits(rig)
     return 0
 
 
