@@ -40,6 +40,7 @@ from PySide6.QtGui import QColor, QHideEvent, QPainter, QPaintEvent, QPolygonF, 
 from PySide6.QtWidgets import QBoxLayout, QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
 
 from flopshot.core import commands as cmd
+from flopshot.core.watch_light import POSSIBLY_ON as STOP_DOUBT
 from flopshot.ui import style
 from flopshot.ui.board_capture import CYCLE, SAFETY_TEXT, TRENDS, PictureLabel
 from flopshot.ui.board_settings import WHERE_TEXT, KeptBoard
@@ -242,7 +243,8 @@ def focus_view(i: FocusInputs) -> FocusView:
         return FocusView(word, GREY, ENDS_TEXT, conditions, AGAIN_BUTTON)
     if i.ended:
         # Another part of the app can have an arm (the tee watcher): then it is not "off".
-        text = page_names(i.ended)
+        # The doubt of the event is over here: else the word above is "possibly on".
+        text = page_names(i.ended.replace(STOP_DOUBT, "").strip())
         next_step = "" if not i.connected else STILL_ARMED_TEXT if i.armed else R_TEXT
         word = "armed" if i.armed else "off"
         return FocusView(word, GREY, f"{text} {next_step}".strip(), conditions, AGAIN_BUTTON, ready)
@@ -679,7 +681,7 @@ class FocusStepPage(StepPage):
         self.done_button.setVisible(view.held or self.step.can_be_set)
         self.done_button.setEnabled(self.step.can_be_set)
         self.end_button.setVisible(view.held)
-        self.reset_button.setEnabled(bool(self.step.best))
+        self.reset_button.setEnabled(bool(self.step.run.values))
         now = self.proxy.now_ns()
         for camera, panel in self.panels.items():
             shown = self.step.run.values.get(camera) if view.lit else None

@@ -471,6 +471,12 @@ def test_the_word_is_never_off_while_the_strobe_possibly_flashes(state: str, end
     assert armed_.word != "off"
 
 
+def test_the_confirmed_end_has_no_doubt_in_its_text() -> None:
+    ended = f"The app sent 'stop' (user). {fs.STOP_DOUBT}"
+    text = fs.focus_view(replace(BASE, ended=ended)).text
+    assert text == f"The app sent 'stop' (user). {fs.R_TEXT}"
+
+
 def test_an_arm_that_goes_on_after_the_step(rig: UiRig) -> None:
     """The arm of the tee watcher from before the step goes on: a trigger can start a shot."""
     view = fs.focus_view(replace(BASE, armed=True, ended=core_light.ARM_GOES_ON))
@@ -744,7 +750,6 @@ def test_the_real_click_while_the_strobe_is_armed(real: EndToEnd) -> None:
     page.start_button.click()
     rig.wait(lambda: rig.sent().count("stop") > stops, what="the stop of the old arm")
     rig.wait(lambda: word(page) in ("on", "refused"), what="the light, or the reason")
-    print("RESULT", word(page), page.state_label.text())
     if word(page) == "refused":
         rig.wait(lambda: not rig.ctl.armed and page.start_button.isEnabled(), what="off")
         rig.settle(1.1)
