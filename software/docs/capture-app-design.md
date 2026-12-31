@@ -123,7 +123,7 @@ The real cameras (status 30 December 2026). There are two camera layers: the Med
   | `mf` | The reader. An error if the library is not there. | DirectShow |
   | `dshow` | DirectShow | DirectShow |
 
-  The selection is the option `--camera-backend` (`flopshot`, `flopshot-app`, `flopshot-record`), else the key `cameras/backend` of the preference store. The app reads the store at the start of a session. If a camera does not open with the reader, the app does not change to DirectShow: the user must see the fault. `flopshot-calibrate capture` always uses DirectShow (YUY2, no JPEG losses). The pictures of the calibration window come from the session, thus from the reader.
+  The selection is the option `--camera-backend` (`flopshot`, `flopshot-app`, `flopshot-record`), else the key `cameras/backend` of the preference store. The app reads the store at the start of a session. If a camera does not open with the reader, the app does not change to DirectShow: the user must see the fault. `flopshot-calibrate capture` always uses DirectShow (YUY2, no JPEG losses). The pictures of the page `Camera calibration` come from the session, thus from the reader.
 - Correction: the text "CAP_MSMF gives no frames from the 0C45:636D cameras" (11 December 2026) was wrong. The error -1072873821 (0xC00D3EA3) means that another program had the camera.
 - DirectShow converts each frame to BGR; the OpenCV layer makes 8-bit grey from it and records the conversion in `pixels` (shot record format, section 5.4). For MJPG, DirectShow does not expand the levels 16..235: its levels are those of the OpenCV decoder minus about 1 (measured on 30 December 2026).
 - Empty frames. A DirectShow read of a 0C45:636D camera that gets no frame waits about 1 s (measured 999.3 ms to 1001.2 ms on 11 December 2026; a real frame takes 8 ms to 100 ms) and then gives a frame. In the 1280 x 800 modes this frame has all pixels 0. The layer (and the probe) count a frame as empty only when all pixels are 0 and the read took 0.8 s or more (`EMPTY_READ_MIN_S`, `probe/reader.py`). An empty frame is a failed read that waited (normal in trigger mode). A dark real frame (all pixels 0, a fast read) is a frame: it is used, also in trigger mode, and it does not count to a disconnect. In stream mode 5 failed reads in a row are a disconnect. Limit: in the 640 x 480 and 640 x 400 modes the read after 1 s gives the old image data (not all 0). The rule does not find such a frame: the layer uses it as a frame. The modes that the app uses (1280 x 800) are not affected.
@@ -765,7 +765,7 @@ The health check (with watch flashes):
 
 ## 10. Screens
 
-The app has a main window and these other windows: the start-session window, the unit profile window, the fault window, the shot browser and the calibration window. All windows show the events of the core. They send commands only to the core (section 9.1). They never send a link command.
+The app has a main window and these other windows: the start-session window, the unit profile window, the fault window, the shot browser and the window of the session calibration. All windows show the events of the core. They send commands only to the core (section 9.1). They never send a link command.
 
 ### 10.1 Main window
 
