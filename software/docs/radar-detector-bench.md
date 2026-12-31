@@ -304,11 +304,25 @@ The table of the flash periods is for the speed of the club **at the impact**:
 
 | Club speed at the impact | Ball flashes | Club period |
 | --- | --- | --- |
-| Below 12 m/s | 8, 8500 us apart | 5000 us |
-| 12 m/s to 25 m/s | 7, 4400 us apart | 3500 us |
-| 25 m/s to 60 m/s | 8, 1750 us apart (today) | 1750 us |
+| Below 8 m/s | 8, 8500 us apart | 5000 us |
+| 8 m/s to 10 m/s | 7, 4400 us apart | 5000 us |
+| 10 m/s to 25 m/s | 8, 3500 us apart | 3500 us |
+| 25 m/s to 60 m/s | 8, 2000 us apart | 1750 us |
 
-The ball columns are `opt1-t3x4` of the [flash pattern study](vision-flash-pattern-study.md) (synthetic images). No study gives the club periods: the bench of 27 December 2026 used 3500 us, and with this table the club moves 88 mm or less between two flashes up to 50 m/s. With no speed, or with a count or a width that does not obey the strobe limits, the function gives no row: the caller uses its settings, never the slowest row. With a club flash count of 0 (no club flashes) the function does not check the club flashes and gives the row for the ball flashes.
+This is the table of firmware 0.15.1. The ball columns are a decision of the owner (issue #643); the reason is below. Firmware 0.13.0 to 0.15.0 had `opt1-t3x4` of the [flash pattern study](vision-flash-pattern-study.md) (synthetic images): below 12 m/s 8 x 8500 us, 12 m/s to 25 m/s 7 x 4400 us, 25 m/s or more 8 x 1750 us. The bench results of this document are from before 0.15.1. No study gives the club periods: the bench of 27 December 2026 used 3500 us, and with this table the club moves 88 mm or less between two flashes up to 50 m/s. With no speed, or with a count or a width that does not obey the strobe limits, the function gives no row: the caller uses its settings, never the slowest row. With a club flash count of 0 (no club flashes) the function does not check the club flashes and gives the row for the ball flashes.
+
+**The reason for 3500 us (31 December 2026, issue #643).** An agent made synthetic shots and gave each one to the new flight fit (issue #627) with different periods. "Good" is an error of 3 % of the speed, 1 degree of the VLA and 2 degrees of the HLA or less:
+
+| Period | Shots with a bounce on the mat: good | Of these shots: a speed below 70 % of the true speed | Shots without a bounce: good |
+| --- | --- | --- | --- |
+| 2000 us | 7 of 46 | 5 | 221 of 234 |
+| 2800 us | 31 of 46 | 2 | 231 of 234 |
+| 3500 us | 44 of 46 | 0 | 233 of 234 |
+| 4400 us (7 flashes) | 44 of 46 | 0 | 231 of 234 |
+
+- At 2000 us, few images of a slow ball remain after its bounce. The overlap of the images of a ball without a bounce is not a large problem for the new fit.
+- **The limits.** These are synthetic shots with a simple model of the bounce. No real record has 3500 us. A bench session must compare chips with a bounce at 2000, 3500 and 4400 us ([bench test checklist](../../docs/bench-test-checklist.md)). In the last row (25 m/s or more, 2000 us), a ball that bounces keeps this risk.
+- **The rows that real shots get.** A calculation with the C code of 0.15.1 (the radar curve, `radar_min_hz` 1050, `impact_offset_mm` 50, `impact_margin_us` 5000) on 53 recorded shots of 30 December 2026: 46 get 3500 us, 4 get 4400 us, 2 get 2000 us and 1 gets 8500 us. Thus these shots say almost nothing about the row of 8500 us.
 
 **The exposure.** The row 8 x 8500 us has 59.5 ms between its first and its last flash. It needs a camera exposure of 2^-4 s, 4 times the ambient light of today (2^-6 s). The app sets the exposure before the shot, thus the longest row that the firmware can select sets the exposure for each shot.
 
@@ -394,7 +408,7 @@ The numbers of the last two parts come from the review of pull request #508. The
 - **The start.** The caller must start a measurement only at the first detection of a swing and must ignore the later detections until the shot ends (10.1). The code of `radar_speed.c` cannot know this: it is a task of the caller. In firmware 0.13.0 the reader task does it (`radar_measure_start()` in `radar_run.c`): only the detection that starts a shot starts a measurement.
 - One person, one club, one position of the radar, one very slow swing (7.7 m/s) and no full swing. The other speeds are 9.3 m/s to 14.4 m/s. Out of this range the time model is an extrapolation.
 - **The value is not the club speed at the impact.** In the recordings the radar speed increases to 10 m/s to 15 m/s (in `neg_7` only to 8.4 m/s or less, measured by the review) and then decreases before the impact, although the bench measured balls of up to 25 m/s to 29 m/s (rough values, #286). A probable cause is the angle between the path of the club and the line of sight of the radar. This was not measured. Thus the radar speed must not go directly into the table of 10.1: it would select a step that is too slow. A relation between the two speeds is necessary first.
-- **The relation of firmware 0.13.0 is a rough first value: club speed at the impact = 1.7 x radar speed** (`RADAR_CLUB_RATIO`). It comes from rough numbers, not from a measurement: 13 m/s on the radar for the normal swings, balls of 25 m/s to 29 m/s, and a ball speed of 1.2 to 1.3 times the club speed (an assumption for a wedge). This gives 19 m/s to 24 m/s for the club, or 1.5 to 1.9 times the radar speed. With 1.7, the 19 hits of 10.2 (7.7 m/s to 14.4 m/s) all select the middle row of the table. The limits of the rows are then 7.1 m/s and 14.7 m/s on the radar, so the hit with 14.4 m/s is near a limit. Only the table uses the factor. The time to the impact uses the radar speed, because the model of 10.1 was made with it.
+- **The relation of firmware 0.13.0 is a rough first value: club speed at the impact = 1.7 x radar speed** (`RADAR_CLUB_RATIO`). It comes from rough numbers, not from a measurement: 13 m/s on the radar for the normal swings, balls of 25 m/s to 29 m/s, and a ball speed of 1.2 to 1.3 times the club speed (an assumption for a wedge). This gives 19 m/s to 24 m/s for the club, or 1.5 to 1.9 times the radar speed. With 1.7, the 19 hits of 10.2 (7.7 m/s to 14.4 m/s) are 13.1 m/s to 24.5 m/s at the impact. They all select the row of 3500 us of firmware 0.15.1 (the row of 4400 us with 0.13.0 to 0.15.0). The limits of the rows of 0.15.1 are 4.7 m/s, 5.9 m/s and 14.7 m/s on the radar (0.13.0 to 0.15.0: 7.1 m/s and 14.7 m/s), so the hit with 14.4 m/s is near a limit. Only the table uses the factor. The time to the impact uses the radar speed, because the model of 10.1 was made with it.
 - **Fast swings.** The model gives no valid time above 29.4 m/s on the radar (less than 30 ms). The firmware then uses the settings. The impact of such a swing can come before the speed is known.
 - The noise floor and the detection of v1 must come from the same blocks. Since firmware 0.11.0, `radar_v1_power()` gives `P` of the last block of v1. Since firmware 0.13.0, `radar_v1_floor()` gives `F`.
 - A flash in the window blanks its blocks. Thus the first club flash must come 30 ms or more after the detection, or the value has fewer blocks. In the recordings the first flash was after the window for the detection of the first column.

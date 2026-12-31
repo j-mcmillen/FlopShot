@@ -363,6 +363,8 @@ def test_the_defaults_of_firmware_0_11_0(version: str) -> None:
     added = {"impact_offset_mm": 50, "mic_early_us": 7000}
     assert dict(curve.controller) == {**auto.controller, **added}
     last = pr.defaults_profile(version.replace("0.11.0", "0.15.0"))  # controller link 16.5
+    table = pr.defaults_profile(version.replace("0.11.0", "0.15.1"))  # only the flash table (#643)
+    assert dict(table.controller) == dict(last.controller)
     changed = {
         "club_auto": 2,
         "impact_margin_us": 5000,
