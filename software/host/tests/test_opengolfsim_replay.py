@@ -72,16 +72,12 @@ def _sent(server: SimOpenGolfSim) -> list[dict[str, Any]]:
 def written(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """The synthetic session without analysis results."""
     root = tmp_path_factory.mktemp("ogs-written")
-    # The statuses that these tests expect come from the pattern of 3 flashes (1 + 2, 1500 us).
     spec = full_swing_session(
         seed=31,
         shots=SHOTS,
-        scale=0.25,
+        scale=0.5,
         distance_m=0.6,
         name="ogs",
-        flashes_before=1,
-        flashes_after=2,
-        flash_period_us=1500,
     )
     return write_session(spec, root).folder
 
@@ -94,6 +90,18 @@ def analysed(written: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
     shutil.copytree(written, target)
     summary = analysis_cli.run_replay(target, created_utc=UTC)
     assert summary.count(analysis_cli.WRITTEN) == SHOTS
+    # The tests examine the send, not the analysis. They need a vertical launch angle that is only
+    # estimated and one record without a horizontal launch angle.
+    for record in _records(target):
+        path = record / "analysis.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["shot"]["vla_deg"]["status"] = "estimated"
+        data["result"] = "partial"
+        if record.name.startswith("0003"):
+            data["shot"]["hla_deg"].update(
+                value=None, status="none", uncertainty=None, confidence=None, method=None
+            )
+        path.write_text(json.dumps(data), encoding="utf-8")
     return target
 
 
@@ -414,8 +422,13 @@ def test_a_manual_trigger_is_never_sent_and_does_not_change_the_exit_status(
 def test_the_capture_checks_are_not_a_gate_for_a_recorded_result(
     session: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Record 1 of this session fails the check "ball seen in both cameras" of the capture
-    (small images). The analysis found the ball: the record goes, with a note."""
+    """Record 1 fails the check "ball seen in both cameras" of the capture. The analysis found
+    the ball: the record goes, with a note."""
+    path = _record(session, 1) / names.SHOT_JSON
+    shot = json.loads(path.read_text(encoding="utf-8"))
+    (check,) = (c for c in shot["checks"]["results"] if c["name"] == "ball_seen_b")
+    check["pass"] = False
+    path.write_text(json.dumps(shot), encoding="utf-8")
     with fake_opengolfsim() as server:
         assert _run(session, *SEND_ALL, "--records", "1", port=server.port) == 0
     out = capsys.readouterr().out

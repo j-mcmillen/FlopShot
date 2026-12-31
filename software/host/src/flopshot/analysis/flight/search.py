@@ -15,7 +15,7 @@ Two types of paths:
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -161,6 +161,33 @@ class Scene:
         return total
 
     # ------------------------------------------------------------ the ball at rest
+
+    def rest_on(self, at: Callable[[float], np.ndarray], first: float) -> tuple[float, Rest] | None:
+        """The ball at rest on the line of a path, and the time when the path is there (s). Only
+        for one picture with all the flashes: there the first image of the moving ball can touch
+        the ball at rest, and the search then pairs the wrong places of the two cameras. ``at``:
+        the place of the path at a time. ``first``: the time of its first image."""
+        frames = {c: {f for e in self.events.get(c, ()) for f in e.frames} for c in self.views}
+        times = sorted({e.t for c in self.views for e in self.events.get(c, ())})
+        if len(times) < 2 or any(len(f) != 1 for f in frames.values()):
+            return None
+        s = self.settings
+        ts = np.linspace(first - float(np.median(np.diff(times))), first, 121)
+        p = np.array([at(float(t)) for t in ts])
+        looks = []
+        for cam, view in self.views.items():
+            (frame,) = frames[cam]
+            if (cam, frame) not in self.maps:
+                return None
+            looks.append(np.nan_to_num(self.maps[cam, frame].look(view.project(p), view.radius(p))))
+        score = np.min(looks, axis=0)
+        # The hindmost good place, then the best place beside it: the others are in flight.
+        good = np.nonzero(score >= max(s.flight_rest_score_min, score.max() - s.flight_rest_behind))
+        if not len(good[0]):
+            return None
+        near = np.nonzero(np.linalg.norm(p - p[good[0][0]], axis=1) < 0.012)[0]
+        k = near[np.argmax(score[near])]
+        return float(ts[k]), Rest(p[k], tuple(self.views), float(score[k]))
 
     def rests(self, extra: Mapping[str, np.ndarray] | None = None) -> list[Rest]:
         """The best places of a ball at rest. ``extra``: more places (n, 4) for each camera (the

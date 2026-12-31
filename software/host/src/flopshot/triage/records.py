@@ -903,10 +903,12 @@ class _ShotJudge(_Judge):
 
     def _explained(self, key: str, status: str) -> bool:
         """Another step has the reason why this value is not measured."""
-        if status == "none":
-            return "ball_not_found" in self.flags or not any(self.ball.values())
         a = self.analysis
         assert a is not None
+        if status == "none":
+            if self._no_values_without_calibration():
+                return True
+            return "ball_not_found" in self.flags or not any(self.ball.values())
         if a.calibration_id is None or (key == _VLA and a.session_calibration_id is None):
             return True
         if len(a.cameras_used) == 1:  # the radius method: never above "estimated"
@@ -915,6 +917,11 @@ class _ShotJudge(_Judge):
             key in limits and name not in _FLAGS_NONE and self.flag_for_ball(name)
             for name, (_, limits) in FLAG_RULES.items()
         )
+
+    def _no_values_without_calibration(self) -> bool:
+        """The analysis gave no ball path because there is no camera calibration: this is a
+        fault of the calibration, not of the fit."""
+        return _text(_map(self.data.get("ball_path")).get("reason")) == "no_calibration"
 
     def _open_keys(self) -> list[str]:
         """The values that are not measured and that no flag and no other step explains."""
@@ -968,7 +975,9 @@ class _ShotJudge(_Judge):
                 "uncertainty is possibly above the limit."
             )
             self.add(m.FIT, _FAIL, f"value:{key}", text, "analysis", facts.uncertainty)
-        if "none" in status.values() and not open_keys:
+        if self._no_values_without_calibration():
+            self.not_known((m.FIT,), "The fit needs a camera calibration.")
+        elif "none" in status.values() and not open_keys:
             self.not_known((m.FIT,), "There are no ball images that the fit can use.")
         elif any(s != "measured" for s in status.values()):
             text = "The fit gave the values. They are only estimated because of another step."

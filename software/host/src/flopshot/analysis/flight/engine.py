@@ -259,9 +259,11 @@ def _refine(
     prior_of: PriorOf,
     known: Sequence[Candidate],
     after: float = -math.inf,
+    again: bool = False,
 ) -> Candidate | None:
     """The fit from one start. ``known``: the results until now; the fit stops if it gives one of
-    them again. ``after``: the ball bounces after this time (s)."""
+    them again. ``after``: the ball bounces after this time (s). ``again``: the second fit with
+    another ball at rest (``Scene.rest_on``)."""
     scene, s = shot.scene, shot.settings
     path = found.path
     rest_seen: list[Seen] = []
@@ -327,7 +329,13 @@ def _refine(
     if found.rest is not None and -math.inf < left < scene.first_time():
         return None  # a flash showed the ball at rest: the launch (or the bounce) is after it
     if path.straight and np.linalg.norm(path.start - path.rest) > s.flight_rest_miss_max_m:
-        return None  # the path does not come from the ball at rest
+        # The path does not come from the ball at rest: that place can be wrong.
+        place = None if again else scene.rest_on(path.at, min(x.t or 0.0 for x in seen))
+        if place is None:
+            return None
+        t0, rest = place
+        start = replace(path, t0=t0, start=rest.p, rest=rest.p)
+        return _refine(shot, Found(start, rest, found.score), prior_of, known, after, True)
     if abs(path.down_px) > s.flight_down_max_px:
         return None  # the images of the two cameras are not from the same flashes
     begin = max(_begin(scene, path, sink), after)

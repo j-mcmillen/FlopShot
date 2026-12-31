@@ -124,6 +124,13 @@ def test_replay_base_case_uses_two_cameras_and_the_stored_calibration(
         assert results[n]["shot"]["hla_deg"]["status"] != "none"
 
 
+def _assert_no_ball_values(result: dict) -> None:
+    """The path of the ball needs the calibration of the two cameras (issue #627)."""
+    assert result["result"] == "failed" and "not calibrated" in result["error"]
+    assert result["cameras_used"] == []
+    assert result["shot"]["ball_speed_mps"]["status"] == "none"
+
+
 def test_live_base_case_is_equal_to_the_replay(base: Played, tmp_path: Path) -> None:
     _assert_equal(base, replay(base, tmp_path / "real", "real"), [1, 2])
     for n in (1, 2):
@@ -134,12 +141,12 @@ def test_live_base_case_is_equal_to_the_replay(base: Played, tmp_path: Path) -> 
 def test_live_with_the_calibration_none_is_nominal(
     source: Path, make_root: MakeRoot, tmp_path: Path
 ) -> None:
-    """The choice "none" does not use the stored files that apply: one camera."""
+    """The choice "none" does not use the stored files that apply: no ball values."""
     data_root = make_root("none")
     make_store(data_root, camera_result(source))
     played = play(source, data_root, [Calibrate(), Shot()], calibration="none")
     assert played.live[1]["calibration_id"] is None
-    assert played.live[1]["cameras_used"] == ["a"]
+    _assert_no_ball_values(played.live[1])
     _assert_equal(played, replay(played, tmp_path / "none", "none"), [1])
     _assert_mode(played, 1, live_module.MODE_NOMINAL, live_module.REASON_CALIBRATION_OFF)
 
@@ -270,8 +277,7 @@ def test_live_is_nominal_when_the_camera_calibration_cannot_be_used(
 ) -> None:
     played: Played = request.getfixturevalue(name)
     _assert_equal(played, replay(played, tmp_path / "none", "none"), [1])
-    assert played.live[1]["result"] != "failed"
-    assert played.live[1]["cameras_used"] == ["a"]
+    _assert_no_ball_values(played.live[1])
     _assert_mode(played, 1, live_module.MODE_NOMINAL, reason)
     status = _last_status(played)
     assert (status.mode, status.reason_code) == (live_module.MODE_NOMINAL, reason)
