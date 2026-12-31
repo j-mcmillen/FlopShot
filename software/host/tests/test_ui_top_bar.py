@@ -543,14 +543,14 @@ def test_the_reason_why_it_cannot_arm_shows_one_time(rig: UiRig) -> None:
 def test_the_buttons_of_the_banner_show_the_step_and_send_nothing_dangerous(
     rig: UiRig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """No Ready, Stop, BenchArm or ManualTrigger from the banner, in each state. The buttons for
-    the calibration and the tee zones mark the step on the page Setup (issue #593)."""
+    """No Ready, Stop, BenchArm or ManualTrigger from the banner, in each state. The button for
+    the calibration marks the step on the page Setup (issue #593), and the button for the tee zones
+    shows the page of its step (issue #623)."""
     opened: list[str] = []
     window = rig.window
     resize_to(window, (1920, 1040))  # the buttons hide in a narrow window
     monkeypatch.setattr(window, "start_session_dialog", lambda: opened.append("session"))
     monkeypatch.setattr(window, "open_calibration", lambda tab: opened.append(tab))
-    monkeypatch.setattr(window, "open_preview", lambda: opened.append("preview"))
     banner = window.top_bar.banner
 
     def click() -> None:
@@ -586,12 +586,12 @@ def test_the_buttons_of_the_banner_show_the_step_and_send_nothing_dangerous(
     click()
     assert window.page is Page.PLAY  # no button in this state
     rig.emit(armed(now))
-    marked_step(StepKey.TEE_ZONES)
-    assert opened[3:] == ["preview"]
+    click()
+    assert window.step_page is StepKey.TEE_ZONES and window.tee_page.isVisible()
     window.show_page(Page.PLAY)
     rig.emit(fake.tee_event("placed", gate="open"))
     click()
-    assert len(opened) == 4 and window.page is Page.PLAY
+    assert len(opened) == 3 and window.page is Page.PLAY
     assert rig.sent() == []
 
 

@@ -31,6 +31,7 @@ from flopshot.ui.history import HISTORY_LENGTH
 from flopshot.ui.keys import Action
 from flopshot.ui.main_window import RECORDS_IN_MEMORY, MainWindow
 from flopshot.ui.page_frame import Page
+from flopshot.ui.setup_steps import StepKey
 from flopshot.ui.shot_panel import pixel_font
 
 pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
@@ -254,8 +255,9 @@ def test_arm_states_and_the_reason_why_it_cannot_arm(rig: UiRig) -> None:
     row = rig.window.top_bar
     rig.emit(arm(now, "idle", can_arm=False, reason="the setup preview is open"))
     assert row.arm_label.text() == "NOT ARMED"
-    assert "Cannot arm: the setup preview is open" in row.arm_label.toolTip()
-    assert rig.window.session_box.reason_label.text() == "Cannot arm: the setup preview is open"
+    text = "Cannot arm: the page with the pictures is open"  # the core names an old window
+    assert text in row.arm_label.toolTip()
+    assert rig.window.session_box.reason_label.text() == text
     rig.emit(arm(now, "bench", arm_end_ns=now + 60 * S))
     assert row.arm_label.text() == "ARMED (bench test) 60 s"
     assert rig.window.session_box.reason_label.text() == ""
@@ -753,41 +755,28 @@ def test_start_with_sets_the_lists_and_saves_the_preferences(rig: UiRig) -> None
 # ---------------------------------------------------------------- other windows
 
 
-def test_settings_and_preview_open_with_the_proxy(
-    rig: UiRig, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from flopshot.ui import preview_window
-
-    calls: list[tuple[object, object]] = []
-    monkeypatch.setattr(preview_window, "open_preview", lambda p, x: calls.append((p, x)) or p)
-    rig.start()
-    rig.window.settings_action.trigger()
-    assert rig.window.page is Page.SETTINGS and rig.window.settings_page.proxy is rig.proxy
-    rig.window.preview_action.trigger()
-    assert calls == [(rig.window, rig.proxy)]
-
-
-def test_preview_only_while_a_session_runs(rig: UiRig) -> None:
-    """Review P-1 (inverted): the preview opened without a session and never blocked the
-    arm of the next session."""
-    from flopshot.ui import preview_window
-
+def test_the_menu_shows_the_page_settings_and_the_page_of_the_tee_zones(rig: UiRig) -> None:
     window = rig.window
-    assert not window.preview_action.isEnabled()
-    window.open_preview()  # the menu entry is disabled; a direct call opens nothing
-    assert preview_window.find_preview(window) is None
-    assert "running session" in window.messages.line.text()
+    rig.start()
+    window.settings_action.trigger()
+    assert window.page is Page.SETTINGS and window.settings_page.proxy is rig.proxy
+    rig.clear_sent()
+    window.tee_zones_action.trigger()
+    assert window.page is Page.SETUP and window.step_page is StepKey.TEE_ZONES
+    assert window.tee_page.isVisible() and rig.sent() == []
+
+
+def test_the_page_of_the_tee_zones_without_a_session_changes_and_sends_nothing(rig: UiRig) -> None:
+    window = rig.window
+    window.tee_zones_action.trigger()
+    page = window.tee_page
+    assert page.isVisible() and "Start a session first." in page.bar.head_label.text()
+    for button in (page.ask_button, page.look_button, page.save_button, page.discard_button):
+        assert not (button.isVisible() and button.isEnabled())
+    assert not page.zone_rows["a"].isEnabled()
     app = rig.start()
-    assert window.preview_action.isEnabled()
-    window.preview_action.trigger()
-    preview = preview_window.find_preview(window)
-    assert preview is not None and app.command_names() == ["SetPreview"]
-    assert window.end_session()
-    assert not window.preview_action.isEnabled()
-    rig.proxy.wait_worker(5)
-    rig.drain()
-    assert preview.finished_preview  # closed at the end of the app (app_ended)
-    assert preview_window.find_preview(window) is None
+    process_events()
+    assert page.zone_rows["a"].isEnabled() and "SetPreview" not in app.command_names()
 
 
 # ---------------------------------------------------------------- review fixes

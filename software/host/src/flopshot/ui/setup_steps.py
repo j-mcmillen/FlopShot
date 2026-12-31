@@ -116,8 +116,8 @@ MOVED_TEXT = "UNIT MOVED after the session calibration: do it again."
 NO_ZONES_TEXT = "No tee zone: the app cannot see if a ball is on the tee."
 KEPT_TEXT = "Kept from the last session: check the circle in the pictures."
 EARLIER_ZONES_TEXT = (
-    "The tee zones of an earlier session are not in use. Check them in the setup preview and save "
-    "them."
+    "The tee zones of an earlier session are not in use. Check the circles on the page "
+    "of this step."
 )
 WATCHER_OFF_TEXT = "Off: the app cannot see if a ball is on the tee."
 ZONES_FIRST_TEXT = "Set a tee zone first."
@@ -492,7 +492,7 @@ def _tee_zones(i: SetupInputs) -> Step:
         text,
         CHANGE_ZONES if state is StepState.DONE else SET_ZONES,
         "tee_zones",
-        "Open the setup preview. While it is open, it stops the strobe, and the app cannot arm.",
+        "Show the pictures of the cameras with the tee zones, and change the zones",
         "done, check it" if kept else "",
     )
 
