@@ -50,6 +50,12 @@ esp_err_t mic_init(void);
 void mic_set_notify(TaskHandle_t task, uint32_t bit);
 /* Forgets the last trigger edge and listens for the next event as a trigger. */
 void mic_enable(void);
+/*
+ * 0.14.0 (issue #546): forgets the trigger edge and listens for the next event again after holdoff_us from now, in place of
+ * the rest of the hold-off of MIC_HOLDOFF_US. The edges in that time are ignored. For an edge that came too early in a
+ * shot: the impact can come less than 20 ms after it. Call it only from the sequencer task, after the notification.
+ */
+void mic_listen_again(uint32_t holdoff_us);
 /* Stops listening for a trigger. The events continue. */
 void mic_disable(void);
 /* Time of the trigger event since mic_enable(), INT64_MIN if none. */

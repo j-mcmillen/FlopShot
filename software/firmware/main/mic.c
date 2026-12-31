@@ -161,6 +161,37 @@ void mic_enable(void)
     }
 }
 
+void mic_listen_again(uint32_t holdoff_us)
+{
+    /* The handler starts the timer after the notification, possibly on the other core: wait for it (some us). */
+    bool due = true;
+    while (due) {
+        portENTER_CRITICAL(&s_mux);
+        due = s_timer_due;
+        if (!due) {
+            s_edge_us = INT64_MIN;
+            s_enabled = true;
+        }
+        portEXIT_CRITICAL(&s_mux);
+    }
+    if (s_rearm == NULL) {
+        return;
+    }
+    if (esp_timer_stop(s_rearm) == ESP_OK) {
+        if (esp_timer_start_once(s_rearm, holdoff_us) != ESP_OK) {
+            irq_on();   /* no timer: listen now rather than never */
+        }
+        return;
+    }
+    /* The hold-off had ended (its callback turns the interrupt on), or its timer did not start: as mic_enable(). */
+    portENTER_CRITICAL(&s_mux);
+    bool off = !s_irq_on && !s_timer_due;
+    portEXIT_CRITICAL(&s_mux);
+    if (off && !esp_timer_is_active(s_rearm)) {
+        irq_on();
+    }
+}
+
 void mic_disable(void)
 {
     portENTER_CRITICAL(&s_mux);

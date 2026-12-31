@@ -99,6 +99,7 @@ SHOT_TIME_KEYS = (
     "bank_t_us",
     "mic_blank_us",
     "impact_pred_us",
+    "club_pass_us",
 )
 #: Lists of times of the ``shot`` record.
 SHOT_TIME_LISTS = ("flash_us", "camera_trigger_us", "club_flash_us")
@@ -131,6 +132,7 @@ SHOT_KEYS = frozenset(
         "club_flash_error",
         "ball_start",
         "club_speed_mps",
+        "mic_early_ignored",
     }
 )
 SHUTTER_KEYS = frozenset({"open_us", "close_us", "edges", "edge_us", "edge_level"})
@@ -614,6 +616,9 @@ class SessionPlayer:
                             r.setdefault(key, None)
                         else:
                             r.pop(key, None)
+                    if proto < 10:  # the optional fields of protocol 10
+                        r.pop("club_pass_us", None)
+                        r.pop("mic_early_ignored", None)
                 records.append(r)
             shot = PlayedShot(shot_id, src, offset, tuple(records))
             self._next += 1

@@ -156,7 +156,10 @@ def _assert_old_pair(world: World, sc_id: str, part: str) -> None:
 def test_the_session_calibration_is_solved_again_and_the_record_is_not_written_again(
     world: World,
 ) -> None:
+    restarts: list[int] = []
+    world.rig.core.offset.new_session_calibration = lambda: restarts.append(1)  # type: ignore[method-assign]
     old_id = world.calibrated()
+    assert restarts == [1]  # issue #546: the learned distance belongs to the setup
     old = world.manager.session_calibration
     gate, active = world.rig.core.tee_may_open(), world.manager.session_cal_active
     sent = list(world.rig.link.commands)
@@ -181,6 +184,7 @@ def test_the_session_calibration_is_solved_again_and_the_record_is_not_written_a
     # The gate, the state and the controller: no change.
     assert (world.rig.core.tee_may_open(), world.manager.session_cal_active) == (gate, active)
     assert list(world.rig.link.commands) == sent
+    assert restarts == [1]  # the setup is the same: the app does not learn again
     # The files: a new result with its number, and the record of the frames.
     folder = world.rig.session.folder / "calibrations"
     result = json.loads((folder / f"{new.session_calibration_id}.json").read_text("utf-8"))

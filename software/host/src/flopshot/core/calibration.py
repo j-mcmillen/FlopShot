@@ -2199,6 +2199,8 @@ class CalibrationManager:
                     ),
                 )
             else:
+                if again is None:
+                    self.core.offset.new_session_calibration()
                 # A repeated solve has the frames of the solve before it: a movement that was
                 # found stays found.
                 self.movement_status = MovementStatus(

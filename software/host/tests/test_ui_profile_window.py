@@ -27,6 +27,7 @@ from flopshot.runner.simulate import SimSetup, make_sim_setup
 from flopshot.sim import settings as cfg
 from flopshot.ui import profile_window as pw
 from flopshot.ui import profiles as pr
+from flopshot.ui.preferences import save_learn_offset
 from flopshot.ui.profiles import UnitProfile
 
 pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
@@ -986,3 +987,31 @@ def test_the_window_does_not_compare_a_setting_of_the_app(rig: UiRig) -> None:
         rig.emit(dataclasses.replace(answer_read(rig, camera_sync="delay"), app_settings=own))
         assert pr.load_profile(rig.store, name).controller.get("camera_sync") == value
     assert text not in window.summary.text()
+
+
+@pytest.mark.parametrize("learn", [True, False])
+def test_a_learned_distance_does_not_open_the_window(
+    rig: UiRig, questions: list[str], learn: bool
+) -> None:
+    """Issue #546: the controller keeps a learned distance after the end of a session."""
+    save_learn_offset(rig.store, learn)
+    store_profile(rig, impact_offset_mm=50)
+    start(rig, settings(impact_offset_mm=65))
+    assert (shown(rig) is None) is learn
+    text = "The app learns impact_offset_mm: the present value is 65, and the profile has 50."
+    assert any(text in m for m in rig.window.messages.entries()) is learn
+    # The user can still apply the value of the profile.
+    rig.window.profile_action.trigger()
+    window = shown(rig)
+    assert window is not None
+    assert [r[:3] for r in rows(window)["STROBE"]] == [("impact_offset_mm", "65", "50")]
+    window.apply_button.click()
+    assert commands(rig, cmd.ApplySettings)[-1].values == {"impact_offset_mm": 50}
+
+
+def test_another_difference_still_opens_the_window(rig: UiRig) -> None:
+    store_profile(rig, impact_offset_mm=50, club_auto=2)
+    start(rig, settings(impact_offset_mm=65))
+    window = shown(rig)
+    assert window is not None
+    assert [r[0] for r in rows(window)["STROBE"]] == ["club_auto", "impact_offset_mm"]

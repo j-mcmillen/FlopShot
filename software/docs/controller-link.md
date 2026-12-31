@@ -1,6 +1,6 @@
-# FlopShot controller link, protocol versions 1, 2, 3, 4, 5, 6, 7, 8 and 9
+# FlopShot controller link, protocol versions 1, 2, 3, 4, 5, 6, 7, 8, 9 and 10
 
-Applies to: controller firmware 0.3.0 (protocol version 1, sections 2 to 6), controller firmware 0.4.0 (protocol version 2, sections 2 to 7), controller firmware 0.5.0 (protocol version 3, sections 2 to 8), controller firmware 0.6.0 and 0.6.1 (protocol version 4, sections 2 to 9; section 9.5 gives the changes of 0.6.1), controller firmware 0.7.0 (protocol version 5, sections 2 to 10), controller firmware 0.8.0 (protocol version 6, sections 2 to 11) and controller firmware 0.9.0, 0.10.0 and 0.11.0 (protocol version 7, sections 2 to 12; 0.10.0 changes no record and no command; section 12.4 gives the changes of 0.11.0) and controller firmware 0.12.0 (protocol version 8, sections 2 to 13) and controller firmware 0.13.0 (protocol version 9, sections 2 to 14).
+Applies to: controller firmware 0.3.0 (protocol version 1, sections 2 to 6), controller firmware 0.4.0 (protocol version 2, sections 2 to 7), controller firmware 0.5.0 (protocol version 3, sections 2 to 8), controller firmware 0.6.0 and 0.6.1 (protocol version 4, sections 2 to 9; section 9.5 gives the changes of 0.6.1), controller firmware 0.7.0 (protocol version 5, sections 2 to 10), controller firmware 0.8.0 (protocol version 6, sections 2 to 11) and controller firmware 0.9.0, 0.10.0 and 0.11.0 (protocol version 7, sections 2 to 12; 0.10.0 changes no record and no command; section 12.4 gives the changes of 0.11.0) and controller firmware 0.12.0 (protocol version 8, sections 2 to 13) and controller firmware 0.13.0 (protocol version 9, sections 2 to 14) and controller firmware 0.14.0 (protocol version 10, sections 2 to 15).
 
 ## 1. About this document
 
@@ -10,7 +10,7 @@ An STE checker tool did not examine the text.
 
 **The link check ran on hardware on 12 December 2026**, with firmware 0.6.0 (protocol 4) on the controller board alone (no timing and strobe board), on Windows: the `hello` record, 50 `clock` requests, `get`, a dump of 10 s and a `stop` during the dump were correct ([firmware README](../firmware/README.md), section "First run on hardware"). Later, firmware 0.13.0 (protocol 9) ran with the app on a timing and strobe board of revision N: watch flashes and calibration frames on 28 December 2026, and 13 real shots with club flashes on 29 December 2026 (issues #527, #528 and #546). There is no recorded test on hardware of the `fault` record, the `dump_gated` record and the microphone blank of section 9. The firmware build has no errors and no warnings.
 
-Sections 2 to 6 give version 1, which firmware 0.3.0 has. Section 7 gives the changes of version 2, which firmware 0.4.0 has. Version 2 keeps all records of version 1. Other documents refer to the sections 7.1 to 7.8, so the text of version 2 stays in section 7. Section 8 gives the changes of version 3, which firmware 0.5.0 has. Version 3 keeps all records, fields and commands of version 2. Section 9 gives the changes of version 4, which firmware 0.6.0 and 0.6.1 have. Version 4 keeps all records, fields and commands of version 3. Section 10 gives the change of version 5, which firmware 0.7.0 has. Version 5 keeps all records, fields and commands of version 4 and adds one form of the command `ready`. Section 11 gives the changes of version 6, which firmware 0.8.0 has. Version 6 keeps all records, fields and commands of version 5. Section 12 gives the change of version 7, which firmware 0.9.0, 0.10.0 and 0.11.0 have. Version 7 keeps all records, fields and commands of version 6. Section 13 gives the changes of version 8, which firmware 0.12.0 has. Version 8 keeps all records, fields and commands of version 7. Section 14 gives the changes of version 9, which firmware 0.13.0 has. Version 9 keeps all records, fields and commands of version 8.
+Sections 2 to 6 give version 1, which firmware 0.3.0 has. Section 7 gives the changes of version 2, which firmware 0.4.0 has. Version 2 keeps all records of version 1. Other documents refer to the sections 7.1 to 7.8, so the text of version 2 stays in section 7. Section 8 gives the changes of version 3, which firmware 0.5.0 has. Version 3 keeps all records, fields and commands of version 2. Section 9 gives the changes of version 4, which firmware 0.6.0 and 0.6.1 have. Version 4 keeps all records, fields and commands of version 3. Section 10 gives the change of version 5, which firmware 0.7.0 has. Version 5 keeps all records, fields and commands of version 4 and adds one form of the command `ready`. Section 11 gives the changes of version 6, which firmware 0.8.0 has. Version 6 keeps all records, fields and commands of version 5. Section 12 gives the change of version 7, which firmware 0.9.0, 0.10.0 and 0.11.0 have. Version 7 keeps all records, fields and commands of version 6. Section 13 gives the changes of version 8, which firmware 0.12.0 has. Version 8 keeps all records, fields and commands of version 7. Section 14 gives the changes of version 9, which firmware 0.13.0 has. Version 9 keeps all records, fields and commands of version 8. Section 15 gives the changes of version 10, which firmware 0.14.0 has. Version 10 keeps all records, fields and commands of version 9.
 
 ## 2. Connection
 
@@ -1369,3 +1369,75 @@ The `shot` record has two new fields after `ball_start`:
 - The period of 8500 us needs 59.5 ms for 8 flashes. The app calculates its exposure rule from the settings (`flash_delay_us` + (`flash_count` - 1) x `flash_period_us` + `flash_width_us`). It does not know the values of the table.
 - The simulated controller does not measure a speed. Its attribute `club_speed_mps` gives it (12.7 m/s, or `None` for no value), and it is known 31 ms after the detection.
 - The simulated controller has `fw` `"0.13.0-sim"` and `proto` 9. A test can select an older protocol version (2 to 8): it then has the `fw` text of that version, for example `"0.12.0-sim"` for version 8, and only the functions of that version. For version 7 it is `"0.11.0-sim"`, and for version 4 `"0.6.1-sim"`.
+
+## 15. Protocol version 10
+
+**Status: implemented in firmware 0.14.0. No shot has used it on hardware.** It ran on a rev N board on 30 December 2026 only for a measurement of the step time ([the test bench](radar-detector-bench.md), section 11.4): no swing and no ball. Issue #546 is the source. [The design](radar-impact-prediction.md) gives the method. The host tests of the pure functions pass.
+
+The radar data make a curve while the club moves past the radar. The firmware fits this curve during the shot and calculates the time of the pass. From it, it predicts the impact, again with each new estimate. Version 10 keeps everything of version 9. The changes are:
+
+- `hello`: `fw` `"0.14.0"`, `proto` `10`.
+- A new value 2 of `club_auto`, and two settings, `impact_offset_mm` and `mic_early_us` (section 15.1). With `club_auto` 0 or 1, a shot and its record are the same as in version 9.
+- Two optional fields at the end of the `shot` record (section 15.3).
+
+No command is new. The strobe rules do not change.
+
+### 15.1 The settings
+
+| Name | Default | Range | Unit | Function |
+| --- | --- | --- | --- | --- |
+| `club_auto` | 0 | 0 to 2 | - | 0 and 1: section 14.1. 2: in a shot that the radar started with detector v1 (`radar_detector` 1), the radar curve gives the times of the flashes. |
+| `impact_offset_mm` | 50 | 0 to 400 | mm | With `club_auto` 2: the distance from the pass at the radar to the impact, in the speed scale of the radar. |
+| `mic_early_us` | 7000 | 0 to 50000 | us | With `club_auto` 2: a microphone edge that comes more than this time before the predicted impact starts nothing. |
+
+- The settings change only in IDLE, with the same refusal and the same wait as the club flash settings (section 13.1). They apply from the next arm.
+- `impact_margin_us` operates with `club_auto` 2 as with 1.
+- With `club_auto` 0 or 1, or with `radar_detector` 0, `impact_offset_mm` and `mic_early_us` have no effect.
+- With `club_auto` 2 and detector v1, the settings of section 14.1 and `impact_offset_mm` give this warning if `mic_wait_ms` is less than 140 ms plus `impact_offset_mm` / 6.44 ms plus `impact_margin_us`: `Warning: mic_wait_ms is less than 140 ms plus impact_offset_mm / 6.44 plus impact_margin_us. With club_auto 2, the impact of a slow swing or the predicted start can come later than mic_wait_ms, and the shot then has no ball flash.` With the defaults, the limit is 147.8 ms. The number 6.44 is the lowest speed of a valid curve (6.44 m/s: 0.92 x the lowest reference speed of 7 m/s). This text replaces the text of section 14.1. If the condition is not true, the condition of section 13.1 applies.
+
+### 15.2 The sequence of the shot
+
+The rules of section 13.1 apply, with these changes:
+
+1. After the detection, the radar task fits the curve again with each part of the radar data. An estimate has the pass time and the speed. **No club flash and no predicted start come before the first estimate.** The estimate can be known only 8 ms to 16 ms before the impact.
+2. The predicted time of the impact is the pass time plus `impact_offset_mm` x 1000 / speed (m/s) us: 4.2 ms after the pass with 50 mm and 12 m/s.
+3. The table of section 14.2 gives the periods and the count of the ball flashes, with the speed of the estimate. `flash_count` and `club_flash_count` are the largest numbers. The speed of an estimate is always 6.44 m/s to 17.48 m/s (the reference speeds of the fit), so the table always has a row. **A swing that is faster than approximately 17 m/s on the radar** gives an estimate with the highest speed and a pass time that is late: the ball flashes can come some milliseconds too late. The record does not mark it. The recorded swings go only up to 15.3 m/s, and full swings are not tested.
+4. The club flashes come at whole periods before the predicted impact, the last one a period before it. If the time is short, fewer club flashes come. No club flash comes at or after the predicted impact.
+5. **Each new estimate replaces the one before it until the ball flashes start.** The club flashes that remain move with it, and the period and the count can change. The firmware leaves out a time that is less than half a period after the last club flash.
+6. The predicted start of the ball flashes is the predicted impact plus `impact_margin_us`. `ball_predict_us` 0 switches it off, and a start later than `mic_wait_ms` does not come, as in section 14.2, step 8. If a new estimate moves this start into the past, the ball flashes start at once (400 us or more after a club flash, rule R3). If the start of an estimate is later than `mic_wait_ms`, the shot does not end before the end of `mic_wait_ms`, also with `mic_enable` 0: a later estimate can still give a start in time.
+7. **An early microphone edge** comes more than `mic_early_us` before the predicted impact in use at that time. It does not start the ball flashes. The firmware counts it, and the microphone listens again 2 ms later. The next edge that is not early starts the ball flashes. Without the rule, one sound before the impact would use the only edge of the shot. The firmware does not examine an ignored edge again: if a later estimate moves the prediction earlier, so that the edge would not be early any more, it still starts nothing. The next edge or the predicted start then starts the ball flashes. This did not occur in the replay of the 40 recorded shots.
+8. **A microphone edge before the first estimate** starts the ball flashes immediately, with `flash_count` and `flash_period_us`, as in version 9.
+9. **No estimate.** The wait ends 100 ms after the detection. The settings then give all the times, but not before the end of the wait: a `ball_predict_us` of less than 100 ms starts the ball flashes at this time, if it is not later than `mic_wait_ms`. If an estimate comes later, it replaces the settings.
+10. `stop` stops the flashes at once, as before.
+11. **The start of the ball flashes freezes the estimate**, at the predicted time and with a microphone edge. Later estimates have no effect on the shot and on its record.
+
+The strobe module examines its rules for each flash as before (R1 to R7 and R15).
+
+### 15.3 Records
+
+The `shot` record has two new optional fields after `impact_pred_us`. An optional field with no value is not in the record.
+
+| Field | Unit | Meaning |
+| --- | --- | --- |
+| `club_pass_us` | us | The time of the pass at the radar, a time of the controller as `radar_us`. It is from the estimate that the ball flashes used or, if the shot had no ball flashes, from the last estimate. Not in the record: `club_auto` 0 or 1, or no estimate before the start of the ball flashes. |
+| `mic_early_ignored` | - | The number of the early microphone edges that started nothing. It is in the record, also with the value 0, if `club_pass_us` is in the record. |
+
+- `club_pass_us`, `club_speed_mps` and `impact_pred_us` are of the same estimate: `impact_pred_us` is `club_pass_us` + `impact_offset_mm` x 1000 / speed. The speed in the record has two decimals, so a calculation from the record can be different by some microseconds.
+- The reason for the frozen estimate: the app learns `impact_offset_mm` from `club_pass_us`, `club_speed_mps` and a reference time. The estimates after the pass are later (0.2 ms to 1.9 ms, the mean of each recorded session). A distance from them would be too small, and the next predicted start too early.
+- The reference time of the app is the launch time of the image analysis. Only without it, the app uses the microphone time ([the design](radar-impact-prediction.md), section 5).
+- If the ball flashes started before the first estimate, `club_speed_mps` and `impact_pred_us` are `null`, and `club_pass_us` is not in the record.
+- `mic_us` is the first edge that was not early. If all the edges were early, it is the first early edge: `mic_early_ignored` is then 1 or more, and `ball_start` is not `"mic"`.
+- `flash` has the count and the period that the firmware used.
+- Worst lines with the line end (host test): `shot` 4689 characters, `dump` 4197, `ack` of `get` 2391.
+
+### 15.4 Old firmware and old apps
+
+- An app that knows versions up to 9 refuses a controller with version 10 ([the compatibility table](compatibility.md)).
+- An app that knows version 10 accepts the older versions.
+
+### 15.5 Items that are open
+
+- No shot with a swing used `club_auto` 2 on hardware. The offset of 50 mm, the 7 ms, the wait of 100 ms and the 2 ms before the microphone listens again are first values.
+- An early edge in the 2 ms after another early edge is not counted.
+- The app cannot change `impact_offset_mm` while the strobe is armed. A learned value applies from the next arm.
+- The clocks: the CPU has 240 MHz from this version (before: 160 MHz). The RMT (the strobe pulses), the capture timers of the shutter signals, the I2S of the radar and the system timer do not use the CPU clock.

@@ -86,6 +86,8 @@ from flopshot.core.health import failed_text, reset_text
 from flopshot.core.jobs import JobDone, JobRunner, Jobs
 from flopshot.core.labelling import FAILED, OPEN, WRITING, Change, LabelBook
 from flopshot.core.missed import OpenDump
+from flopshot.core.offset_learning import SETTING as OFFSET_SETTING
+from flopshot.core.offset_learning import TAG_OFFSET, OffsetManager
 from flopshot.core.ogs_device import DeviceTracker
 from flopshot.core.referencing import OUTPUT_OFF_TEXT, ReferenceManager
 from flopshot.core.rotation import CameraRotations
@@ -321,10 +323,12 @@ class Core:
         earlier: EarlierRecords | None = None,
         tee_watch: cmd.SetTeeWatch | None = None,
         arm_time_s: int | None = None,
+        learn_offset: bool = True,
     ) -> None:
         """``earlier``: the part of a continued session that is on the disk (issue #428).
         ``tee_watch`` and ``arm_time_s``: the kept settings of the unit (issue #555). The values
-        in session.json have priority over them."""
+        in session.json have priority over them. ``learn_offset``: the switch of the learning of
+        ``impact_offset_mm`` (issue #546)."""
         self.session = session
         self.clock = clock
         self.config = config or CoreConfig()
@@ -432,6 +436,8 @@ class Core:
             # Owner rule: stop always goes at once (its own runner, review N10 and N11).
             stop_jobs=stop_jobs or JobRunner(self.put, "core-stop-jobs"),
         )
+        #: The learning of the distance from the radar to the impact (issue #546).
+        self.offset = OffsetManager(self, learn_offset)
         #: The watch flashes as light for the setup (issue #557). Before the tee watcher, which
         #: asks it for ``requested``.
         self.light = WatchLight(self)
@@ -736,6 +742,7 @@ class Core:
             self.controls.on_tick()
             self._check_stale(now)
             self._release_held()
+            self.offset.poll()
         except Exception as exc:
             log.exception("core: error in the timer tick")
             self.error("core", f"error in the timer tick: {type(exc).__name__}: {exc}")
@@ -993,6 +1000,7 @@ class Core:
             if isinstance(r, dict) and r.get("pass") is not True and r.get("required")
         )
         self._deliver(record)  # design 16: the writer first
+        self.offset.on_shot(record, analysis=self.analysis is not None)
         self.calibration.on_shot_record(record)
         self.emit(
             out.RecordCompleted(
@@ -1164,10 +1172,25 @@ class Core:
         self.board.on_lit_watch_images(lit_images)
 
     def tee_arm_prep(self) -> ArmPrep | None:
-        return self.tee.arm_prep_fn()
+        """The settings before an arm from IDLE: those of the tee watcher, then the learned
+        distance that waits (issue #546)."""
+        tee = self.tee.arm_prep_fn()
+        offset = None if tee is None else self.offset.before_arm()
+        if tee is None or offset is None:
+            return tee
+        lock = self.tee.firmware_lock
+
+        def prep(link: SafeLink) -> object:
+            result = tee(link)
+            with lock:
+                offset(link)
+            return result
+
+        return prep
 
     def tee_arm_prepared(self, prep: object) -> None:
         self.tee.on_arm_prep(prep)
+        self.offset.on_arm_prepared()
 
     def tee_forget_gate(self) -> None:
         self.tee.forget_gate()
@@ -1542,6 +1565,8 @@ class Core:
             self._on_setting_changed(done)
         elif tag == "settings_apply":
             self._on_settings_applied(done)
+        elif tag == TAG_OFFSET:
+            self._on_offset_applied(done)
         elif tag == "dump":
             self.dumps.on_request_done(done.result, done.error)
         elif tag == "get_initial":
@@ -1591,6 +1616,7 @@ class Core:
             self.session_settings.pop(CAMERA_SYNC, None)
         if self.controller_settings is None:
             self.controller_settings = dict(settings)
+        self.offset.first_settings(settings)
         self._compare_earlier_settings(settings)
         self._trigger_camera_sync(settings)
 
@@ -1916,6 +1942,7 @@ class Core:
             self.message("error", "storage", text)
         if self.analysis is not None and result.kind == names.SHOT and not result.ok:
             self._live_open.discard(result.number or -1)  # no record: no analysis
+            self.offset.on_analysis(result.number or -1, None)
         if (
             self.analysis is not None
             and result.ok
@@ -1981,6 +2008,7 @@ class Core:
             self._live_checks_at[number] = self._live_checks
             return
         self._live_open.discard(number)
+        self.offset.on_analysis(number, None)
         # The user interface must know that no result comes for this record (issue #91).
         self.emit(
             out.AnalysisWritten(
@@ -2021,6 +2049,7 @@ class Core:
             )
             self.message("info", "analysis", text)
             self._live_open.discard(number)
+            self.offset.on_analysis(number, summary.launch_us)
             self._to_output(number, value.record_dir)
         else:
             self._live_not_written(
@@ -2097,6 +2126,7 @@ class Core:
         )
         self.warn("analysis", text)
         self._live_open.discard(number)
+        self.offset.on_analysis(number, None)
         self._live_checks_at.pop(number, None)
         self._to_output(number, names.record_path(self.session.folder, number, names.SHOT))
 
@@ -2303,6 +2333,8 @@ class Core:
         elif isinstance(c, cmd.SetArmTime):
             if self.arm.set_arm_time(c.seconds):
                 self._write_arm_time()
+        elif isinstance(c, cmd.SetOffsetLearning):
+            self.offset.set_enabled(bool(c.enabled))
         elif isinstance(c, cmd.SetPreview):
             self._set_preview(bool(c.open))
         elif isinstance(c, cmd.SetWatchLight):
@@ -2702,7 +2734,7 @@ class Core:
         self.arm.publish()  # auto_limit_s can change auto_end_ns
         self.controls.check_exposures()
 
-    def _not_idle_text(self) -> str:
+    def not_idle_text(self) -> str:
         """Why the strobe is possibly armed (empty: it is not armed, and no arm command waits).
         The same conditions as for the tee watcher settings in IDLE (core/tee.py). Only reads:
         the job of ``ApplySettings`` also calls it, from its thread."""
@@ -2721,7 +2753,7 @@ class Core:
             reason = RELEASED_SETTINGS_TEXT
         elif link is None or not self.link_ready:
             reason = "The controller is not connected."
-        elif text := self._not_idle_text():
+        elif text := self.not_idle_text():
             reason = text
         if reason or link is None:
             self._emit_applied(reason, _not_sent(values, reason))
@@ -2736,7 +2768,7 @@ class Core:
         def cancel() -> str:
             if self.ending:
                 return "The session ends."
-            return APPLY_RESTART_TEXT if self.boot != boot else self._not_idle_text()
+            return APPLY_RESTART_TEXT if self.boot != boot else self.not_idle_text()
 
         lock = self.tee.firmware_lock
         self._link_jobs.submit(
@@ -2753,8 +2785,17 @@ class Core:
             reason = f"The settings were not changed: {done.error}"
             self._emit_applied(reason, held + _not_sent(done.data.get("values") or {}, reason))
             return
-        result: ApplyResult = done.result
-        if done.data.get("boot") != self.boot:
+        result = self._take_applied(done.result, done.data.get("boot"))
+        self._emit_applied(result.stopped, held + result.outcomes, result.known)
+        self.arm.publish()  # auto_limit_s can change auto_end_ns
+        self.controls.check_exposures()
+
+    def _take_applied(
+        self, result: ApplyResult, boot: object, *, learned: bool = False
+    ) -> ApplyResult:
+        """The values of the controller after a job of ``apply_settings``. ``learned``: the app
+        changed the value, not the user."""
+        if boot != self.boot:
             # The link gives the restart before the answers that come after it. Thus the core
             # knows here each restart before the last answer, also one that ``cancel`` missed.
             result = _after_restart(result)
@@ -2764,14 +2805,38 @@ class Core:
         for outcome in result.outcomes:
             old, new = result.before.get(outcome.name), result.after.get(outcome.name)
             if outcome.state == "set" and old != new and outcome.name not in self.app_settings:
-                self._session_setting(outcome.name, new, old)
+                self._session_setting(outcome.name, new, old, learned=learned)
+            elif outcome.state == "set" and outcome.name == OFFSET_SETTING and not learned:
+                self.offset.user_value(new)  # the user wants the value that the app learned
         if result.get_reply is None:
             self.warn("controller", f"the settings were not read after 'set': {result.get_error}")
         else:
             self._emit_reply(result.get_reply, "")
-        self._emit_applied(result.stopped, held + result.outcomes, result.known)
-        self.arm.publish()  # auto_limit_s can change auto_end_ns
-        self.controls.check_exposures()
+        return result
+
+    def submit_settings(self, tag: str, values: dict[str, Any], cancel: Callable[[], str]) -> bool:
+        """For the learned distance: a job of ``apply_settings``. False: no link."""
+        link = self._link
+        if link is None:
+            return False
+        lock = self.tee.firmware_lock
+        self._link_jobs.submit(
+            tag, lambda: apply_settings(link, values, cancel, lock), boot=self.boot
+        )
+        return True
+
+    def _on_offset_applied(self, done: JobDone) -> None:
+        if done.error is not None or not isinstance(done.result, ApplyResult):
+            self.offset.on_done(None, str(done.error))
+            return
+        result = self._take_applied(done.result, done.data.get("boot"), learned=True)
+        self.offset.on_done(result.outcomes[0], result.stopped)
+
+    def setting_learned(self, name: str, new: object, old: object) -> None:
+        """The arm job sent a learned value, and the controller took it."""
+        self.controller_values({name: new})
+        self._session_setting(name, new, old, learned=True)
+        self._link_job("settings_read", "get")  # the windows show it
 
     def _emit_applied(
         self, text: str, outcomes: tuple[out.SettingOutcome, ...], values_known: bool = True
@@ -2779,8 +2844,12 @@ class Core:
         ok = not text and all(o.state == "set" for o in outcomes)
         self.emit(out.SettingsApplied(self.clock.now_ns(), ok, text, outcomes, values_known))
 
-    def _session_setting(self, name: str, new: object, old: object) -> None:
+    def _session_setting(
+        self, name: str, new: object, old: object, *, learned: bool = False
+    ) -> None:
         """A controller setting of the session changed: design 7.2 step 4 restores it."""
+        if name == OFFSET_SETTING and not learned:
+            self.offset.user_value(new)
         if self.session_settings is None:
             self.session_settings = dict(self.controller_settings or {})
         self.session_settings[name] = new

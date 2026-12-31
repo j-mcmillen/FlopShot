@@ -57,7 +57,14 @@ from flopshot.ui.connection import (
 )
 from flopshot.ui.main_window import MainWindow
 from flopshot.ui.opengolfsim_played import PlayedQuestion
-from flopshot.ui.preferences import ARM_TIME_KEY, Preferences, load_arm_time, settings_store
+from flopshot.ui.preferences import (
+    ARM_TIME_KEY,
+    LEARN_OFFSET_KEY,
+    Preferences,
+    load_arm_time,
+    load_learn_offset,
+    settings_store,
+)
 from flopshot.ui.qtlog import install_qt_message_handler
 from flopshot.ui.style import apply_dark_style
 from flopshot.ui.tee_settings import STORE_KEY, load_remembered
@@ -231,21 +238,25 @@ def make_factory(options: AppOptions, store: Any = None) -> tuple[AppFactory, Ca
 
 
 def with_kept_settings(params: SessionParams, store: Any) -> SessionParams:
-    """``params`` with the kept settings of the unit (issue #555): the tee watcher settings and
-    the arm time that the user set last. The core examines and applies them; they do not arm.
-    The factory calls this in the UI thread (``AppProxy.start_session``), as the other uses of
-    the store."""
+    """``params`` with the kept settings of the unit (issue #555): the tee watcher settings, the
+    arm time and the switch of the learned distance that the user set last. The core examines and
+    applies them; they do not arm. The factory calls this in the UI thread
+    (``AppProxy.start_session``), as the other uses of the store."""
     return dataclasses.replace(
-        params, tee_watch=load_remembered(store), arm_time_s=load_arm_time(store)
+        params,
+        tee_watch=load_remembered(store),
+        arm_time_s=load_arm_time(store),
+        learn_offset=load_learn_offset(store),
     )
 
 
 class SimStore:
     """The preference store of a simulated or played session (issue #555). The tee watcher
-    settings and the arm time have their own keys (``sim/...``): the next session of the real
-    unit starts with the values of the real unit. All other values are common."""
+    settings, the arm time and the switch of the learned distance have their own keys
+    (``sim/...``): the next session of the real unit starts with the values of the real unit. All
+    other values are common."""
 
-    OWN_KEYS = frozenset({STORE_KEY, ARM_TIME_KEY})
+    OWN_KEYS = frozenset({STORE_KEY, ARM_TIME_KEY, LEARN_OFFSET_KEY})
 
     def __init__(self, store: Any) -> None:
         self._store = store

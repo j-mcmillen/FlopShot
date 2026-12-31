@@ -42,10 +42,12 @@ from PySide6.QtWidgets import (
 )
 
 from flopshot.core import commands as cmd
+from flopshot.core.offset_learning import SETTING as LEARNED
 from flopshot.core.outputs import AppSetting
 from flopshot.core.settings_rules import SettingValue, as_setting, same_value
 from flopshot.ui import profiles as pr
 from flopshot.ui.bench_arm import run_confirm_box
+from flopshot.ui.preferences import load_learn_offset
 from flopshot.ui.style import LEVEL_COLOURS
 
 #: The time for the answer of 'get' before a save, and for the cameras to take their controls.
@@ -349,7 +351,9 @@ class ProfileControl(QObject):
         if "controller" in now:
             groups |= {pr.STROBE_GROUP, pr.CONTROLLER_GROUP}
         found = self.differences(profile)
-        if any(d.group in groups for d in found):
+        # The app learns this distance (issue #546): a learned value does not open the window.
+        learned = [d for d in found if d.name == LEARNED and load_learn_offset(self.store)]
+        if any(d.group in groups for d in found if d not in learned):
             self.report.emit(
                 "warning",
                 f"{_count(len(found))} between the unit profile '{profile.name}' and the present "
@@ -359,7 +363,12 @@ class ProfileControl(QObject):
             self.show_window(by_user=False)
         elif "controller" in now:
             text = f"The controller has the values of the unit profile '{profile.name}'."
-            self.report.emit("info", " ".join([text, *self.app_setting_texts()]))
+            texts = [
+                f"The app learns {d.name}: the present value is {d.present}, and the profile has "
+                f"{d.wanted}."
+                for d in learned
+            ]
+            self.report.emit("info", " ".join([text, *texts, *self.app_setting_texts()]))
 
     # ----- save -------------------------------------------------------------------------------
 

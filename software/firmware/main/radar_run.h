@@ -12,6 +12,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "radar_curve.h"
 #include "radar_detector.h"
 #include "radar_speed.h"
 #include "settings.h"
@@ -21,6 +22,8 @@ typedef struct {
     uint32_t detector;
     radar_det_params_t p;
     bool speed;                    /* 0.13.0: club_auto 1 with detector v1: measure the club speed after a detection. A
+                                      change does not start the detector again. */
+    bool curve;                    /* 0.14.0: club_auto 2 with detector v1: the curve fit (radar_curve.h). As speed, a
                                       change does not start the detector again. */
 } radar_run_cfg_t;
 
@@ -40,6 +43,16 @@ typedef struct {
     radar_speed_params_t p;
     radar_speed_t s;
 } radar_measure_t;
+
+/*
+ * 0.14.0 (issue #546): the curve fit with the blocks of the reader task. The reader task owns it. With 'curve' false it
+ * does no work. With 'curve' true it gets EACH block, also before a detection and also the blocks that are blanked for the
+ * detector, so that a detection starts the comparison with the last 30 ms.
+ */
+typedef struct {
+    bool fed;                      /* the block before this one came here */
+    radar_curve_t c;
+} radar_predict_t;
 
 /* The time of the steps. The blanked blocks are not in it: a detector does almost no work for them. */
 typedef struct {
@@ -76,6 +89,19 @@ bool radar_measure_start(radar_measure_t *m, const radar_run_cfg_t *c);
  */
 bool radar_measure_block(radar_measure_t *m, const radar_run_t *r, bool started, uint32_t lost, bool blanked,
                          float *mps);
+
+/* Slow (some milliseconds): one time, before the reader task starts. */
+void radar_predict_init(radar_predict_t *p);
+/*
+ * Each block, before radar_predict_start(). started: radar_run_prepare() started the detector before this block: the
+ * samples and the comparison start again. lost: the blocks that the reader task did not get immediately before this one.
+ * flash_us: the starts of the flashes from the start of the block before to the end of this block (radar_curve_block()).
+ * Return: true if there is a new estimate.
+ */
+bool radar_predict_block(radar_predict_t *p, const radar_run_cfg_t *c, bool started, uint32_t lost, const int32_t *q,
+                         const int32_t *i, const int32_t *flash_us, size_t n_flash, radar_curve_est_t *est);
+/* The last block completed the detection that starts a shot. No effect with 'curve' false. */
+void radar_predict_start(radar_predict_t *p, const radar_run_cfg_t *c);
 
 void radar_step_time_add(radar_step_time_t *t, int64_t us);
 /* The mean time of one step in microseconds, rounded; 0 if there was no step. */

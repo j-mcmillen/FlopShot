@@ -191,6 +191,29 @@ class ControllerSettings:
     app_settings: dict[str, AppSetting] = field(default_factory=dict)
 
 
+@dataclass(frozen=True, slots=True)
+class ImpactOffsetStatus:
+    """The learning of the distance from the radar to the impact (``impact_offset_mm``, issue #546,
+    core/offset_learning.py). It comes when a field other than ``t_ns`` changes.
+
+    ``enabled``: the switch (``SetOffsetLearning``). ``in_use``: the controller uses the distance
+    (firmware 0.14.0 or later, ``club_auto`` 2, detector v1); if not, ``text`` tells why.
+    ``present_mm``: the value in the controller, or None. ``learned_mm``: the learned value, or None
+    with too few shots. ``shots``: the number of the good shots of this setup. ``start_mm``: the
+    value before the learning. ``waiting_mm``: a value that the app sends when the strobe is not
+    armed, before the next arm. ``text``: one line for the user."""
+
+    t_ns: int
+    enabled: bool
+    in_use: bool
+    present_mm: int | None
+    learned_mm: int | None
+    shots: int
+    start_mm: int | None
+    waiting_mm: int | None
+    text: str
+
+
 #: "set": the controller has the value. "refused": the controller did not take it. "not_sent":
 #: the app did not send it. "not_known": the app does not know which value the controller has (no
 #: answer to ``set`` and to the last ``get``: the controller possibly took the value; or the
@@ -834,6 +857,7 @@ CoreEvent = (
     | TeeWatchProblem
     | ControllerSettings
     | SettingsApplied
+    | ImpactOffsetStatus
     | SessionCountsEvent
     | TeeEvent
     | TriggerBlocked

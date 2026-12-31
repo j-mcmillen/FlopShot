@@ -49,14 +49,20 @@ from __future__ import annotations
 import copy
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import numpy as np
 
 from flopshot.link.protocol import decode_s24le_b64, encode_s24le_b64
 from flopshot.sim.radar import BLOCK, FS, SyntheticRadar, sample_index, sample_us
-from flopshot.sim.settings import CLUB_GAP_US, club_applies, club_auto_applies, club_predicts
+from flopshot.sim.settings import (
+    CLUB_GAP_US,
+    club_applies,
+    club_auto_applies,
+    club_curve_applies,
+    club_predicts,
+)
 from flopshot.sim.stream import StreamShutters
 
 CHUNK = 450  # radar samples for each record (section 4.4)
@@ -96,6 +102,12 @@ CLUB_MIC_OFF = (
 #: the detector).
 CLUB_SPEED_WAIT_US = 40_000
 SPEED_KNOWN_US = 31_000
+#: Protocol 10 (``club_auto`` 2). club_logic.h ``CLUB_CURVE_WAIT_US``: the longest wait for the
+#: first estimate of the radar curve, and ``CLUB_EARLY_HOLDOFF_US``: after an early edge, the
+#: microphone listens again after this time. In the simulator, the first estimate is known at
+#: ``SPEED_KNOWN_US``, if a test does not give other estimates (``ShotRun.club_estimates``).
+CLUB_CURVE_WAIT_US = 100_000
+CLUB_EARLY_HOLDOFF_US = 2000
 #: radar_speed.c ``radar_impact_defaults``: a_ms, b, min_mps, max_mps, min_ms, max_ms.
 IMPACT = (7.0, 676.0, 4.0, 60.0, 30.0, 180.0)
 #: radar_speed.h ``RADAR_CLUB_RATIO``: the speed for the table / the speed of the radar.
@@ -169,12 +181,35 @@ def has_club_phase(head: Mapping[str, Any]) -> bool:
     )
 
 
+def start_edge_us(head: Mapping[str, Any]) -> int | None:
+    """``mic_us``, if this edge can start the ball flashes. Protocol 10: an edge that came too early
+    (``mic_early_us``) stays in the record but starts nothing."""
+    mic = head.get("mic_us")
+    if mic is None:
+        return None
+    impact = head.get("impact_pred_us")
+    if head.get("mic_early_ignored") and impact is not None:
+        if head.get("ball_start") is not None:
+            return int(mic) if head["ball_start"] == "mic" else None
+        early = mic < int(impact) - int(head["settings"]["mic_early_us"])
+        return None if early else int(mic)
+    return int(mic)
+
+
 def predicted_us(head: Mapping[str, Any]) -> int | None:
     """The predicted time, if the ball flashes started then: no microphone edge came until it
     (a later edge is in ``mic_us``). Else None."""
     if not has_club_phase(head):
         return None
     s, trigger = head["settings"], int(head["trigger_us"])
+    flashes = head.get("flash_us")
+    if club_curve_applies(s) and flashes and head.get("ball_start") is not None:
+        # An estimate can move the start into the past: only the first flash tells the start.
+        if head["ball_start"] == "mic":
+            return None
+        club_end = max((int(t) + _width(head) for t in head["club_flash_us"]), default=None)
+        first = int(flashes[0])
+        return first if club_end is None or first > club_end + CLUB_GAP_US else club_end
     deadline = trigger + int(s["mic_wait_ms"]) * 1000
     impact = head.get("impact_pred_us")
     if impact is None and club_predicts(s):
@@ -186,21 +221,24 @@ def predicted_us(head: Mapping[str, Any]) -> int | None:
     else:
         return None
     if club_auto_applies(s):  # no predicted start before the end of the wait for the speed
-        at = max(at, min(trigger + SPEED_KNOWN_US, deadline + 1))
-    mic = head.get("mic_us")
+        no_curve = impact is None and club_curve_applies(s)
+        wait = CLUB_CURVE_WAIT_US if no_curve else SPEED_KNOWN_US
+        at = max(at, min(trigger + wait, deadline + 1))
+    mic = start_edge_us(head)
     return at if mic is None or mic > at else None
 
 
 def club_end_us(head: Mapping[str, Any]) -> int:
     """The end of the club flashes: the microphone edge, the predicted time, the end of
-    ``mic_wait_ms``, or with ``mic_enable`` 0 the last club flash."""
+    ``mic_wait_ms``, or with ``mic_enable`` 0 the last club flash. Protocol 10: with the radar
+    curve, a later estimate can give a predicted start until the end of ``mic_wait_ms``."""
     s = head["settings"]
     predicted = predicted_us(head)
     if predicted is not None:
         return predicted
-    if head.get("mic_us") is not None:
-        return int(head["mic_us"])
-    if s.get("mic_enable"):
+    if (edge := start_edge_us(head)) is not None:
+        return edge
+    if s.get("mic_enable") or (club_curve_applies(s) and s["ball_predict_us"]):
         return int(head["trigger_us"]) + int(s["mic_wait_ms"]) * 1000
     club = head["club_flash_us"]
     return int(club[-1]) + _width(head) if club else int(head["camera_us"])
@@ -357,7 +395,9 @@ def apply_halt(records: Sequence[Mapping[str, Any]], halt: Halt) -> list[dict[st
         head["club_flash_error"] = None if stopped else CAUSES[halt.cause]
     flags["shutter_timeout"] = fate.shutter_timeout
     known_us = int(head["trigger_us"]) + SPEED_KNOWN_US
-    if "club_speed_mps" in head and halt.stop_us is not None and halt.stop_us < known_us:
+    curve = club_curve_applies(head["settings"])  # shot_records() drops the later estimates
+    known = halt.stop_us is None or halt.stop_us >= known_us
+    if "club_speed_mps" in head and not curve and not known:
         head["club_speed_mps"] = head["impact_pred_us"] = None
         for key in ("count", "period_us"):
             head["flash"][key] = int(head["settings"][f"flash_{key}"])
@@ -438,6 +478,15 @@ def _cut_radar(out: list[dict[str, Any]], avail: int) -> None:
     out[:] = keep + dets + ([end] if end is not None else [])
 
 
+@dataclass(frozen=True, slots=True)
+class Estimate:
+    """Protocol 10: an estimate of the radar curve. The times are after the radar detection."""
+
+    known_us: int  # the controller has the estimate at this time
+    pass_us: int
+    speed_mps: float
+
+
 @dataclass
 class ShotRun:
     """A shot from the trigger to the records."""
@@ -460,8 +509,15 @@ class ShotRun:
     flash_refused: str | None = None
     #: Rule R15: the number of club flashes before the first refusal, None: no refusal.
     club_budget: int | None = None
-    #: Protocol 9, ``club_auto`` 1: the club speed that the radar measures, None: no value.
+    #: Protocol 9, ``club_auto`` 1 or 2: the club speed that the radar measures, None: no value.
     club_speed_mps: float | None = None
+    #: Protocol 10, ``club_auto`` 2: the pass time after the trigger (None: no estimate), and the
+    #: microphone edges before ``mic_us`` (controller us).
+    club_pass_after_us: int | None = None
+    early_edges_us: tuple[int, ...] = ()
+    #: Protocol 10: the estimates of the curve in place of the one that ``club_speed_mps`` and
+    #: ``club_pass_after_us`` give, None: that one, known at ``SPEED_KNOWN_US``.
+    club_estimates: tuple[Estimate, ...] | None = None
     #: Cameras in stream mode (``flopshot.sim.stream``). None: one exposure for the trigger.
     stream: StreamShutters | None = None
 
@@ -469,6 +525,14 @@ class ShotRun:
     def has_club(self) -> bool:
         """Protocol 8: the shot waits for the microphone edge (``club_applies``)."""
         return self.proto >= 8 and self.trigger == "radar" and club_applies(self.settings)
+
+    def estimates(self) -> list[Estimate]:
+        """The estimates of the curve, in the order in which the controller gets them."""
+        if self.club_estimates is not None:
+            return sorted(self.club_estimates, key=lambda e: e.known_us)
+        if self.club_pass_after_us is None or self.club_speed_mps is None:
+            return []
+        return [Estimate(SPEED_KNOWN_US, self.club_pass_after_us, self.club_speed_mps)]
 
 
 def shot_flashes_in_window(starts: Sequence[int], now_us: int) -> int:
@@ -534,15 +598,22 @@ class FlashPlan:
     period_us: int = 0
     club_speed_mps: float | None = None
     impact_us: int | None = None
+    pass_us: int | None = None  # protocol 10
+    mic_us: int | None = None  # the microphone edge of the record
+    mic_early: int = 0  # the edges that came too early
 
 
 @dataclass(slots=True)
 class _Auto:
-    """Protocol 9: what the club speed gives to a shot (``club_speed`` in club_logic.c)."""
+    """What the club speed (``club_speed`` in club_logic.c, protocol 9) or the estimate in use of
+    the radar curve (``club_curve``, protocol 10) gives to a shot."""
 
     speed_mps: float | None = None
     impact_us: int | None = None
     row: tuple[float, int, int, int] | None = None
+    pass_us: int | None = None  # protocol 10: ``club_auto`` 2
+    mic_us: int | None = None
+    mic_early: int = 0
 
 
 def impact_time_us(mps: float) -> int | None:
@@ -550,21 +621,135 @@ def impact_time_us(mps: float) -> int | None:
     a_ms, b, min_mps, max_mps, min_ms, max_ms = IMPACT
     if not min_mps <= mps <= max_mps:
         return None
-    ms = a_ms + b / mps
-    return int(ms * 1000 + 0.5) if min_ms <= ms <= max_ms else None
+    # The firmware calculates with 32-bit numbers.
+    ms = np.float32(a_ms) + np.float32(b) / np.float32(mps)
+    return int(ms * np.float32(1000) + np.float32(0.5)) if min_ms <= ms <= max_ms else None
+
+
+def _flash_row(mps: float) -> tuple[float, int, int, int] | None:
+    """``radar_flash_select``. The limits of the settings permit each row (test_host.c examines
+    them), so the row needs no check here."""
+    return next((r for r in FLASH_TABLE if 0 < CLUB_RATIO * mps < r[0]), None)
 
 
 def _auto_values(run: ShotRun) -> _Auto:
-    """The speed, the predicted impact and the row of the table. The limits of the settings
-    permit each row (test_host.c examines them), so the row needs no check here."""
+    """Protocol 9: the speed, the predicted impact and the row of the table."""
     mps = run.club_speed_mps
     if mps is None or not mps > 0:
         return _Auto()
-    impact = impact_time_us(mps)
-    row = next((r for r in FLASH_TABLE if CLUB_RATIO * mps < r[0]), None)
+    impact, row = impact_time_us(mps), _flash_row(mps)
     if impact is None or row is None:
         return _Auto(mps)
     return _Auto(mps, run.trigger_us + impact, row)
+
+
+def _curve_values(run: ShotRun, estimate: Estimate) -> _Auto | None:
+    """``club_curve`` for one estimate. None: the estimate changes nothing."""
+    mps, row = estimate.speed_mps, _flash_row(estimate.speed_mps)
+    if row is None:
+        return None
+    # The firmware calculates with 32-bit numbers.
+    way_us = np.float32(int(run.settings["impact_offset_mm"]) * 1000) / np.float32(mps)
+    passed = run.trigger_us + estimate.pass_us
+    return _Auto(mps, passed + int(way_us + np.float32(0.5)), row, passed)
+
+
+def _curve_flash_us(
+    impact_us: int, period: int, left: int, now: int, earliest: int, last: int | None, width: int
+) -> int | None:
+    """``curve_flash_us``: the next club flash, whole periods before the predicted impact. ``left``:
+    the flashes that remain. ``last``: the start of the last one. None: no more."""
+    start = max(now - period // 4, earliest)
+    if last is not None:
+        start = max(start, last + width + CLUB_GAP_US, last + period // 2)
+    times = (impact_us - k * period for k in range(left, 0, -1))
+    return next((t for t in times if t >= start), None)
+
+
+def _curve_plan(
+    run: ShotRun, earliest: int
+) -> tuple[tuple[int, ...], int | None, str | None, _Auto]:
+    """``_club_plan`` for ``club_auto`` 2: the loop of ``club_flashes`` (shot.c) with the decisions
+    of club_logic.c. The task of the model is never late. The start of the ball flashes freezes the
+    estimate: later estimates change nothing."""
+    s = run.settings
+    width, count = int(s["flash_width_us"]), int(s["club_flash_count"])
+    mic, margin = bool(s["mic_enable"]), int(s["impact_margin_us"])
+    deadline = run.trigger_us + int(s["mic_wait_ms"]) * 1000
+    wait_end = run.trigger_us + CLUB_CURVE_WAIT_US
+    edges = sorted(t for t in (*run.early_edges_us, run.mic_us) if t is not None) if mic else []
+    estimates = run.estimates()
+    predicted = run.trigger_us + int(s["ball_predict_us"]) if club_predicts(s) else None
+    first = max(run.trigger_us + int(s["club_delay_us"]), earliest)
+    auto, waiting, now = _Auto(), True, earliest
+    club: list[int] = []
+    early_us: list[int] = []  # the edges that came too early
+    start: str | None = None
+    while True:
+        while estimates and run.trigger_us + estimates[0].known_us <= now:
+            values = _curve_values(run, estimates.pop(0))
+            if values is not None:
+                auto, waiting = values, False
+        impact = auto.impact_us
+        if impact is not None:
+            at = impact + margin
+            predicted = at if s["ball_predict_us"] and at <= deadline else None
+        edge = edges[0] if edges and edges[0] <= now else None
+        if edge is not None and impact is not None and edge < impact - int(s["mic_early_us"]):
+            early_us.append(edge)
+            edges = [t for t in edges if t >= now + CLUB_EARLY_HOLDOFF_US]
+            continue
+        if waiting and edge is None and now >= wait_end:  # no estimate: the settings
+            waiting, first = False, max(first, now)
+        # club_next()
+        if edge is not None and edge <= (deadline if predicted is None or waiting else predicted):
+            start = "mic"
+            break
+        if waiting and now <= deadline:
+            until = min(wait_end, deadline + 1)
+        elif predicted is not None and now >= predicted:
+            start = "predicted"
+            break
+        elif now > deadline:
+            break
+        else:
+            flash: int | None = None
+            if len(club) < count and (run.club_budget is None or len(club) < run.club_budget):
+                last = club[-1] if club else None
+                if impact is not None and auto.row is not None:
+                    left = count - len(club)
+                    period = auto.row[3]
+                    flash = _curve_flash_us(impact, period, left, now, earliest, last, width)
+                else:
+                    flash = first + len(club) * int(s["club_flash_period_us"])
+                    if last is not None:
+                        flash = max(flash, last + width + CLUB_GAP_US)
+            ends = [t for t in (predicted, impact, deadline + 1) if t is not None]
+            if flash is not None and flash < min(ends):
+                if now >= flash:
+                    club.append(now)
+                    now += width
+                    continue
+                until = flash
+            elif predicted is not None:
+                until = predicted
+            elif not mic and not s["ball_predict_us"]:
+                break  # no edge and no predicted start can come
+            else:
+                until = deadline + 1
+        coming = [t for t in edges if t > now][:1]
+        coming += [run.trigger_us + e.known_us for e in estimates[:1]]
+        now = min([until, *coming])
+    auto.mic_early = len(early_us)
+    if start == "predicted":  # COLLECT: a later edge of this shot
+        edge = next((t for t in edges if t <= deadline), None)
+    auto.mic_us = edge if start is not None and edge is not None else next(iter(early_us), None)
+    if start is None:
+        return tuple(club), None, None, auto
+    ball = max(now, earliest)
+    if club:
+        ball = max(ball, club[-1] + width + CLUB_GAP_US)
+    return tuple(club), ball, start, auto
 
 
 def _club_plan(
@@ -573,6 +758,8 @@ def _club_plan(
     """The club flashes, the start of the ball flashes or None, what starts them, and the values
     of the club speed (``club_logic.c``). ``earliest``: no flash before this time."""
     s = run.settings
+    if club_curve_applies(s):
+        return _curve_plan(run, earliest)
     width, period = int(s["flash_width_us"]), int(s["club_flash_period_us"])
     count = int(s["club_flash_count"])
     deadline = run.trigger_us + int(s["mic_wait_ms"]) * 1000
@@ -634,11 +821,14 @@ def plan_flashes(run: ShotRun, *, cameras: bool) -> FlashPlan:
         first_flash = camera_us + int(s["camera_delay_us"])
     club: tuple[int, ...] = ()
     ball_start: str | None = None
+    mic_us = run.mic_us
     auto = _Auto()
     if run.has_club and first_flash is not None:
         # camera_delay_us has no effect (shot.c club_flashes()).
         earliest = first_flash if s["camera_sync"] == "strobe" else camera_us
         club, first_flash, ball_start, auto = _club_plan(run, earliest)
+        if club_curve_applies(s) and s["mic_enable"]:
+            mic_us = auto.mic_us
         if auto.row is not None:  # flash_count is the largest number
             count, period = min(count, auto.row[1]), auto.row[2]
         if first_flash is None:
@@ -661,6 +851,9 @@ def plan_flashes(run: ShotRun, *, cameras: bool) -> FlashPlan:
         period,
         auto.speed_mps,
         auto.impact_us,
+        auto.pass_us,
+        mic_us,
+        auto.mic_early,
     )
 
 
@@ -679,6 +872,9 @@ def shot_records(
     records. ``aborted`` true without ``run.halt``: a ``stop`` at ``now_us``."""
     if aborted and run.halt is None:
         run.halt = add_halt(None, "stop", int(now_us))
+    if run.halt is not None and run.halt.stop_us is not None:
+        stop = run.halt.stop_us - run.trigger_us  # no estimate counts after a stop
+        run = replace(run, club_estimates=tuple(e for e in run.estimates() if e.known_us <= stop))
     out = _full_records(run, radar, cameras=cameras, ignored_triggers=ignored_triggers)
     return out if run.halt is None else apply_halt(out, run.halt)
 
@@ -730,7 +926,7 @@ def _head(
         "trigger": run.trigger,
         "trigger_us": run.trigger_us,
         "radar_us": run.radar_us,
-        "mic_us": run.mic_us,
+        "mic_us": plan.mic_us,
         "camera_us": camera_us,
         "shutter_a": sh_a,
         "shutter_b": sh_b,
@@ -753,7 +949,7 @@ def _head(
             "shutter_timeout": plan.shutter_timeout,
             "shutter_a_seen": sh_a["open_us"] is not None,
             "shutter_b_seen": sh_b["open_us"] is not None,
-            "mic_seen": run.mic_us is not None,
+            "mic_seen": plan.mic_us is not None,
             "aborted": False,
             "radar_ok": n > 0,
         },
@@ -787,6 +983,9 @@ def _head(
         mps = plan.club_speed_mps
         record["club_speed_mps"] = None if mps is None else round(mps, 2)
         record["impact_pred_us"] = plan.impact_us
+    if run.proto >= 10 and plan.pass_us is not None:  # optional: absent with no value
+        record["club_pass_us"] = plan.pass_us
+        record["mic_early_ignored"] = plan.mic_early
     return record, first_idx, n, b0, n_det
 
 

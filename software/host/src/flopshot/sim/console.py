@@ -84,6 +84,7 @@ SHOT_FORMATS = {
     "one_club": "  club flash %2u       %d us (%+d us)",
     "club_error": "Club flash refused: %s",
     "club_speed": "Club speed (radar)   %.2f m/s",
+    "mic_early": "Early mic edges      %u ignored",
     "bank": "Bank voltage before  %d.%02d V",
     "no_bank": "Bank voltage before  not measured",
     "exposure": "Flashes in exposure  %s",
@@ -105,6 +106,7 @@ TIME_LABELS = {
     "open_us": "  open",
     "close_us": "  close",
     "impact_pred_us": "Predicted impact",
+    "club_pass_us": "Club pass at radar",
 }
 #: shot.c ``exposure_text`` with ``camera_sync`` ``delay`` (firmware 0.12.0).
 EXPOSURE_NOT_KNOWN = "not known"
@@ -303,6 +305,10 @@ def shot_lines(state: str, ignored: int, record: Mapping[str, Any] | None) -> li
         lines.append(f["club_speed"] % record["club_speed_mps"])
     if record.get("impact_pred_us") is not None:
         lines.append(time("impact_pred_us", record["impact_pred_us"]))
+    if record.get("club_pass_us") is not None:  # firmware 0.14.0: with club_auto 2
+        lines.append(time("club_pass_us", record["club_pass_us"]))
+    if record.get("mic_early_ignored"):
+        lines.append(f["mic_early"] % record["mic_early_ignored"])
     mv = record.get("bank_mv")
     lines.append(f["no_bank"] if mv is None else f["bank"] % (mv // 1000, mv % 1000 // 10))
     known = (record.get("flags") or {}).get("flashes_in_exposure", False) is not None
