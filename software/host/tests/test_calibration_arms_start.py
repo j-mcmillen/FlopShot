@@ -34,8 +34,13 @@ def pictures_now(**fields: Any) -> cmd.ArmAndStartBoardCapture:
     return cmd.ArmAndStartBoardCapture(cmd.StartBoardCapture(**{**START, **fields}))
 
 
-def starts(rig: PauseRig) -> list[out.BoardCaptureEvent]:  # noqa: F811
-    return rig.events.of(out.BoardCaptureEvent, lambda e: e.phase == "start")
+def starts(rig: PauseRig) -> set[int | None]:  # noqa: F811
+    """The starts of the pictures: a refused second start sends the event of the first one again."""
+    return {e.phase_end_ns for e in rig.events.of(out.BoardCaptureEvent, _started)}
+
+
+def _started(e: out.BoardCaptureEvent) -> bool:
+    return e.phase == "start"
 
 
 def refused(rig: PauseRig) -> list[out.BoardCaptureEvent]:  # noqa: F811
@@ -81,7 +86,7 @@ def test_one_command_arms_and_takes_the_pictures(rig: PauseRig) -> None:  # noqa
 def test_nothing_starts_before_the_light(rig: PauseRig) -> None:  # noqa: F811
     """The arm job waits for the lock of the settings: no picture and no flash until the light."""
     with rig.core.settings_lock:
-        rig.do(pictures_now())
+        rig.do(pictures_now(**SLOW))
         rig.handled()
         assert rig.last.start == "waiting" and rig.core.board.holds_gate
         assert rig.core.board.phase == "off" and rig.arms == flashes(rig) == 0
@@ -147,29 +152,31 @@ def _no_link(rig: PauseRig) -> None:  # noqa: F811
     rig.wait(lambda: rig.core.link_ready, "the link")
 
 
-CANCELS: dict[str, Callable[[PauseRig], None]] = {
-    "stop": lambda r: r.do(cmd.Stop()),
-    "end": lambda r: r.do(cmd.EndBoardCapture(False)),
-    "calculate": lambda r: r.do(cmd.EndBoardCapture(True)),
-    "light": lambda r: r.do(cmd.SetWatchLight("calibration", False)),
-    "preview": lambda r: r.do(cmd.SetPreview(True)),
-    "camera": _unplug,
-    "link": _no_link,
+#: The cancel, and a part of its text: not the text of the time limit.
+CANCELS: dict[str, tuple[Callable[[PauseRig], None], str]] = {
+    "stop": (lambda r: r.do(cmd.Stop()), "sent 'stop' (user)"),
+    "end": (lambda r: r.do(cmd.EndBoardCapture(False)), "ended before the light"),
+    "calculate": (lambda r: r.do(cmd.EndBoardCapture(True)), "ended before the light"),
+    "light": (lambda r: r.do(cmd.SetWatchLight("calibration", False)), "does not need it"),
+    "preview": (lambda r: r.do(cmd.SetPreview(True)), "setup preview"),
+    "camera": (_unplug, "Camera B is not connected"),
+    "link": (_no_link, "link to the controller is lost"),
 }
 
 
 @pytest.mark.parametrize("cancel", CANCELS)
 def test_a_cancel_before_the_light(rig: PauseRig, cancel: str) -> None:  # noqa: F811
+    do, text = CANCELS[cancel]
     with rig.core.settings_lock:
         rig.do(pictures_now())
         rig.handled()
         assert rig.last.start == "waiting"
-        CANCELS[cancel](rig)
+        do(rig)
         rig.wait(lambda: refused(rig), "the answer")
         assert not rig.core.board.in_use
     rig.off()
     assert rig.arms == flashes(rig) == 0 and not starts(rig)
-    assert len(refused(rig)) == 1 and "not started" in refused(rig)[0].text
+    assert len(refused(rig)) == 1 and text in refused(rig)[0].text
 
 
 def test_the_end_of_the_focus_step_before_the_light(rig: PauseRig) -> None:  # noqa: F811
@@ -179,6 +186,7 @@ def test_the_end_of_the_focus_step_before_the_light(rig: PauseRig) -> None:  # n
         rig.wait(lambda: refused(rig), "the answer")
     rig.off()
     assert rig.arms == 0 and not starts(rig) and rig.core.board.phase == "off"
+    assert "focus step ended" in refused(rig)[0].text
 
 
 def test_the_end_of_the_session_before_the_light(rig: PauseRig) -> None:  # noqa: F811
