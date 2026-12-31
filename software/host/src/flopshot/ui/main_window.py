@@ -474,7 +474,7 @@ class MainWindow(QMainWindow):
         self.focus_step = FocusStep(self.proxy, self)
         self.focus_page = FocusStepPage(self.proxy, self.focus_step, self.store)
         self.board_step = BoardStep(self.proxy, self.focus_step, self)
-        self.focus_step.taken = lambda: self.board_step.has_focus
+        self.focus_step.taken = lambda: self.board_step.asked
         self.calibration_page = CalibrationStepPage(
             self.proxy, self.board_step, self.store, self.calibration_root
         )

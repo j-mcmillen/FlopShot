@@ -570,7 +570,8 @@ class FocusStep(QObject):
         self.changed.emit()
 
     def _on_board(self, event: Any) -> None:
-        if self.phase in BUSY_PHASES and event.phase not in BUSY_PHASES:
+        ended = self.phase in BUSY_PHASES and event.phase not in BUSY_PHASES
+        if ended or event.start == "refused":
             self._arm_step = False  # the arm was for the pictures
         self.phase = event.phase
         if self.state == "starting" and event.phase in BUSY_PHASES:

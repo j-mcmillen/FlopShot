@@ -1,14 +1,12 @@
-"""Issue #614: which files of the app can use ``ArmForCalibration``. SAFETY: this command arms the
-strobe while a person is possibly at the unit. Only a click on a button whose text tells that it
-arms can send it: no window that opens, no timer and no script of the app.
+"""Issues #614 and #638: which files of the app can use ``ArmForCalibration`` and
+``ArmAndStartBoardCapture``. SAFETY: these commands arm the strobe while a person is possibly at the
+unit. Only a click on a button whose text tells that it arms can send them: no window that opens, no
+timer and no script of the app.
 
 Each part of issue #542 with such a button adds its file to ``BUTTONS``, on purpose. Part 8 (issue
-#630) added ``ui/focus_step.py``: the button "Start the focus step: this arms the strobe". Part 9
-(issue #637) added ``ui/calibration_step.py``: the button "Start the pictures: this arms the
-strobe". Part 11 adds its own. Add nothing else.
-
-``ArmAndStartBoardCapture`` (issue #638) arms in the same way, for the pictures of the board. Only
-the core has it now: the part with its button adds the file and the scan of its one click."""
+#630) added ``ui/focus_step.py``: the button "Start the focus step: this arms the strobe", with the
+first command. Part 9 (issue #637) added ``ui/calibration_step.py``: the button "Start the pictures:
+this arms the strobe", with the second one (issue #638). Part 11 adds its own. Add nothing else."""
 
 from __future__ import annotations
 
@@ -26,9 +24,8 @@ NAME = "ArmForCalibration"
 START = "ArmAndStartBoardCapture"
 #: The definition of the command, and the core that handles it.
 CORE = {"core/commands.py", "core/core.py"}
-#: The files with a button that arms, and the function that the click calls. None of ``runner/``.
-BUTTONS = {"ui/focus_step.py": "start", "ui/calibration_step.py": "start"}
-PLACES = CORE | set(BUTTONS)
+#: The files with a button that arms, and the command of its click. None of ``runner/``.
+BUTTONS = {"ui/focus_step.py": NAME, "ui/calibration_step.py": START}
 
 
 def uses(text: str, wanted: str = NAME) -> bool:
@@ -45,38 +42,31 @@ def uses(text: str, wanted: str = NAME) -> bool:
     return False
 
 
-def test_only_the_permitted_files_use_the_command() -> None:
+@pytest.mark.parametrize("name", [NAME, START])
+def test_only_the_permitted_files_use_the_command(name: str) -> None:
     files = sorted(SOURCES.rglob("*.py"))
     assert len(files) > 100
     found = {
         str(path.relative_to(SOURCES).as_posix())
         for path in files
-        if uses(path.read_text(encoding="utf-8"))
+        if uses(path.read_text(encoding="utf-8"), name)
     }
-    assert found == PLACES, (
-        f"{sorted(found ^ PLACES)}: only a button whose text tells that it arms the strobe can "
-        "send ArmForCalibration. Read the text of this file before you change the list."
+    places = CORE | {path for path, command in BUTTONS.items() if command == name}
+    assert found == places, (
+        f"{sorted(found ^ places)}: only a button whose text tells that it arms the strobe can "
+        f"send {name}. Read the text of this file before you change the list."
     )
 
 
 def test_only_the_permitted_files_start_the_pictures() -> None:
-    """``StartBoardCapture`` starts the calibration flashes: the second half of the click."""
+    """``StartBoardCapture`` starts the calibration flashes. A page has it only as the values of
+    the command that arms (``other_ways``)."""
     found = {
         path.relative_to(SOURCES).as_posix()
         for path in sorted(SOURCES.rglob("*.py"))
         if uses(path.read_text(encoding="utf-8"), PICTURES)
     }
     assert found == PICTURE_PLACES, sorted(found ^ PICTURE_PLACES)
-
-
-def test_only_the_core_has_the_command_that_starts_the_pictures() -> None:
-    files = sorted(SOURCES.rglob("*.py"))
-    found = {
-        path.relative_to(SOURCES).as_posix()
-        for path in files
-        if uses(path.read_text(encoding="utf-8"), START)
-    }
-    assert found == CORE, "a button that arms: read the text of this file before you add it"
 
 
 @pytest.mark.parametrize("name", [NAME, START])
@@ -100,10 +90,11 @@ UI = SOURCES / "ui"
 
 @dataclass(frozen=True)
 class Arming:
-    """A page with a button that arms. ``call``: the one call of ``<step>.start``. The other two:
-    the names of its two objects in the main window."""
+    """A page with a button that arms, with ``command``. ``call``: the one call of
+    ``<step>.start``. The other two: the names of its two objects in the main window."""
 
     path: str
+    command: str
     step: str
     page: str
     call: str
@@ -116,6 +107,7 @@ BOARD = "ui/calibration_step.py"
 PAGES = (
     Arming(
         FOCUS,
+        NAME,
         "FocusStep",
         "FocusStepPage",
         "self.step.start(self.kept.board)",
@@ -124,6 +116,7 @@ PAGES = (
     ),
     Arming(
         BOARD,
+        START,
         "BoardStep",
         "CalibrationStepPage",
         "self.step.start(values)",
@@ -152,7 +145,7 @@ STEP_USES = {
     "session_gone",
     "connect",
     "taken",
-    "has_focus",
+    "asked",
     "phase",
 }
 PAGE_USES = {"show_state", "inputs", "folder"}
@@ -160,18 +153,25 @@ PAGE_USES = {"show_state", "inputs", "folder"}
 #: and ``focus``): it ends that step, and it never starts it.
 OTHER_USES = {"busy", "loose", "end"}
 #: No code gets a part of the path by its name.
-WORDS = {"_start", "start_button", "animateClick", "_pictures", "_on_light", "board_step"} | {
+WORDS = {"_start", "start_button", "animateClick", "_on_light", "board_step"} | {
     word for p in PAGES for word in (p.page_name, p.step, p.page)
 }
-#: The start of the pictures. It arms nothing, but it is the second half of the click: one place
-#: makes the command, and only the event of the light calls it.
+#: The start of the pictures. In ``ui/`` it is only the argument of the command that arms: the core
+#: starts the pictures when the light is on, and no page does it (issue #638).
 PICTURES = "StartBoardCapture"
 PICTURE_PLACES = CORE | {"core/board_capture.py", BOARD}
-#: The slot of the event of the light: the only caller of the function that makes the command. The
-#: event comes only from the queue of the core (``ui/bridge.py``).
+#: The slot of the event of the light. The event comes only from the queue of the core
+#: (``ui/bridge.py``).
 LIGHT_SLOT = "events.watch_light.connect(self._on_light)"
 #: Each use of that event in ``ui/``. The second one is of the setup light, which never arms.
 LIGHT_READERS = (LIGHT_SLOT, "proxy.events.watch_light.connect(self._on_event)")
+#: All that the page "Camera calibration" does with an event of the light: it shows it.
+LIGHT_BODY = ["self.light = event", "self.changed.emit()"]
+#: The functions of that page that give a command to the core, one item for each place. "start" is
+#: the click, and the others never arm. No slot of an event is here, and only these call
+#: ``release``: a way out, the Stop of the user, a fault, and a camera lost during the pictures.
+SENDERS = ["calculate", "calculate", "end", "release", "release", "start", "start"]
+RELEASERS = ["_on_camera", "end", "fault", "leave", "user_stop"]
 
 
 def sources() -> dict[str, str]:
@@ -219,10 +219,33 @@ def tree(text: str) -> Tree:
     return Tree(text)
 
 
+def light_and_commands(t: Tree) -> list[str]:
+    """The page "Camera calibration": its slot of the light only shows it, and each command has its
+    place."""
+    found: list[str] = []
+    for node in ast.walk(t.tree):
+        if isinstance(node, ast.FunctionDef) and node.name == "_on_light":
+            body = [ast.unparse(n) for n in node.body[ast.get_docstring(node) is not None :]]
+            if body != LIGHT_BODY:
+                found.append(f"the slot of the light: {body}")
+        if isinstance(node, ast.Constant) and node.value in ("command", "release", "send_stop"):
+            found.append(f"line {node.lineno}: {node.value!r}")
+    sends: list[ast.AST] = [*t.attributes("command")]
+    sends += [n for n in ast.walk(t.tree) if isinstance(n, ast.Name) and n.id == "send_stop"]
+    for name, nodes, want in (
+        ("the commands", sends, SENDERS),
+        ("the ends", t.attributes("release"), RELEASERS),
+    ):
+        got = sorted(t.place(n) for n in nodes)
+        if got != [f"BoardStep.{place}" for place in want]:
+            found.append(f"{name}: {got}")
+    return found
+
+
 def other_ways(files: dict[str, str]) -> list[str]:
     """Each use of a part of the path that is not the one click."""
     found: list[str] = []
-    commands, calls, slots, takes, lights, events = [], [], [], [], [], []
+    commands, calls, slots, events = [], [], [], []
     here = {p.path: p for p in PAGES}
     steps = {p.step_name for p in PAGES}
     for path, text in files.items():
@@ -232,15 +255,23 @@ def other_ways(files: dict[str, str]) -> list[str]:
         def bad(node: ast.AST, t: Tree = t, path: str = path) -> None:
             found.append(f"{path}:{getattr(node, 'lineno', 0)} {t.place(node)}: {t.around(node)}")
 
-        for name, places in ((NAME, commands), (PICTURES, takes)):
+        for name in (NAME, START):
             for node in t.attributes(name):
-                places.append((path, t.place(node)))
+                commands.append((path, t.place(node), name))
                 if not (isinstance(up := t.up[node], ast.Call) and up.func is node):
                     bad(node)
-        # Each other form of the two names: an import, a name, a text for ``getattr``.
+        for node in t.attributes(PICTURES):
+            call = t.up[node]
+            arm = t.up[call]
+            its = isinstance(call, ast.Call) and call.func is node
+            if not (its and isinstance(arm, ast.Call) and arm.args == [call]) or (
+                getattr(arm.func, "attr", "") != START
+            ):
+                bad(node)
+        # Each other form of the names: an import, a name, a text for ``getattr``.
         for node in ast.walk(t.tree):
             names = [getattr(node, field, None) for field in ("id", "name", "asname", "value")]
-            if any(isinstance(n, str) and n in (NAME, PICTURES) for n in names):
+            if any(isinstance(n, str) and n in (NAME, START, PICTURES) for n in names):
                 bad(node)
         for node in t.attributes("_on_light"):
             if t.around(t.up[node]) == LIGHT_SLOT:
@@ -250,13 +281,10 @@ def other_ways(files: dict[str, str]) -> list[str]:
         for node in t.attributes("watch_light"):
             if t.around(node) not in LIGHT_READERS:
                 bad(node)
-        for node in t.attributes("_pictures"):
-            if t.around(node) == "self._pictures()":
-                lights.append((path, t.place(node)))
-            else:
-                bad(node)
         for node in t.attributes("start"):
             owner = ast.unparse(node.value)
+            if owner == "event" and isinstance(t.up[node], ast.Compare | ast.IfExp):
+                continue  # ``BoardCaptureEvent.start`` is a word, and no function
             if mine and t.around(node) == mine.call:
                 calls.append((path, t.place(node)))
             elif owner.split(".")[-1] in steps | {"step", "focus"} or (
@@ -306,6 +334,7 @@ def other_ways(files: dict[str, str]) -> list[str]:
                     if not (shows or reports or gives or used):
                         bad(node)
         if path == BOARD:
+            found.extend(f"{path}: {text}" for text in light_and_commands(t))
             for node in ast.walk(t.tree):
                 name = getattr(node, "attr", None) or getattr(node, "id", None)
                 if name != "focus" or isinstance(getattr(node, "ctx", None), ast.Store):
@@ -323,11 +352,9 @@ def other_ways(files: dict[str, str]) -> list[str]:
             if isinstance(node, ast.Constant) and node.value in WORDS:
                 bad(node)
     for name, got, want in (
-        ("the commands", commands, [(p.path, f"{p.step}.start") for p in PAGES]),
+        ("the commands", commands, [(p.path, f"{p.step}.start", p.command) for p in PAGES]),
         ("the calls of start", calls, [(p.path, f"{p.page}._start") for p in PAGES]),
         ("the slots of the buttons", slots, [(p.path, f"{p.page}.__init__") for p in PAGES]),
-        ("the start of the pictures", takes, [(BOARD, "BoardStep._pictures")]),
-        ("the call for the pictures", lights, [(BOARD, "BoardStep._on_light")]),
         ("the event of the light", events, [(p.path, f"{p.step}.__init__") for p in PAGES]),
     ):
         if sorted(got) != sorted(want):
@@ -338,7 +365,7 @@ def other_ways(files: dict[str, str]) -> list[str]:
 def test_only_the_function_of_the_click_makes_the_command() -> None:
     """The command has one place, its function has one caller, and that one is the slot of one
     button. Nothing else in ``ui/`` uses them, and nothing pushes the button."""
-    assert {p.path: "start" for p in PAGES} == BUTTONS, "this scan must examine each such button"
+    assert {p.path: p.command for p in PAGES} == BUTTONS, "this scan must examine each such button"
     assert other_ways(sources()) == []
 
 
@@ -348,6 +375,7 @@ IN_PAGE = "        self.kept = KeptBoard(store)\n"
 IN_WINDOW = "        self.profiles.show_window()\n"
 IN_BOARD = "        self._released = self.calculate_sent = self._keeps = False\n"
 IN_BOARD_EVENT = '        self.calculate_sent = False\n        if event.phase != "calculating":\n'
+IN_LIGHT = "        self.light = event\n"
 FILES, IN_FILES = "ui/calibration_files.py", "        self.list.clear()\n"
 COMMANDS = "flopshot.core.commands"
 IN_BOARD_PAGE = "        self.values.changed.connect(step.changed)\n"
@@ -384,9 +412,30 @@ IN_BOARD_PAGE = "        self.values.changed.connect(step.changed)\n"
         (BOARD, IN_BOARD, "        self.focus.start(None)\n"),
         (BOARD, IN_BOARD, "        other = self.focus.start\n"),
         (BOARD, IN_BOARD, "        go(self.focus)\n"),
-        (BOARD, IN_BOARD, "        self._pictures()\n"),
-        (BOARD, IN_BOARD, TIMER.format("self._pictures")),
         (BOARD, IN_BOARD, "        self.proxy.command(cmd.StartBoardCapture())\n"),
+        # The command of this page (issue #638): a second place, another file, each other form.
+        (BOARD, IN_BOARD, "        self.proxy.command(cmd.ArmAndStartBoardCapture())\n"),
+        (BOARD, IN_BOARD, "        make = cmd.ArmAndStartBoardCapture\n"),
+        (BOARD, IN_BOARD, TIMER.format("lambda: self._again(cmd.ArmAndStartBoardCapture())")),
+        (BOARD, IN_BOARD, "        make = getattr(cmd, 'ArmAndStartBoardCapture')\n"),
+        (BOARD, IN_BOARD, f"        from {COMMANDS} import ArmAndStartBoardCapture\n"),
+        (BOARD, IN_BOARD, "        x = cmd.ArmAndStartBoardCapture(cmd.StartBoardCapture())\n"),
+        (FILES, IN_FILES, "        self.proxy.command(cmd.ArmAndStartBoardCapture())\n"),
+        (FILES, IN_FILES, "        getattr(cmd, 'ArmAndStartBoardCapture')()\n"),
+        (FILES, IN_FILES, f"        from {COMMANDS} import ArmAndStartBoardCapture as Later\n"),
+        ("ui/main_window.py", IN_WINDOW, "        x = cmd.ArmAndStartBoardCapture()\n"),
+        (FOCUS, IN_STEP, "        self.proxy.command(cmd.ArmAndStartBoardCapture())\n"),
+        # A command after an event of the light, or of another event.
+        (BOARD, IN_LIGHT, "        self.leave()\n"),
+        (BOARD, IN_LIGHT, "        self.proxy.command(cmd.UserActivity())\n"),
+        (BOARD, IN_LIGHT, "        if event.state == 'on':\n            self._later(event)\n"),
+        (BOARD, IN_LIGHT, "        self.light, later = event, self._later()\n"),
+        (BOARD, IN_BOARD_EVENT, "        self.release()\n"),
+        (BOARD, IN_BOARD_EVENT, "        event.start(None)\n"),
+        (BOARD, IN_BOARD_EVENT, "        self.changed.connect(event.start)\n"),
+        (BOARD, IN_BOARD_EVENT, "        self.proxy.command(cmd.UserActivity())\n"),
+        (BOARD, IN_BOARD_EVENT, "        send_stop(self.proxy)\n"),
+        (BOARD, IN_BOARD_EVENT, "        getattr(self.proxy, 'command')(None)\n"),
         # A second start of the pictures. The first five: the review of #640.
         (BOARD, IN_BOARD_EVENT, "        self._on_light(self.light)\n"),
         (BOARD, IN_BOARD_EVENT, TIMER.format("lambda: self._on_light(self.light)")),
@@ -447,5 +496,6 @@ def test_the_scan_finds_each_form() -> None:
         "make = cmd.ArmForCalibration",
     ):
         assert uses(text), text
-        assert uses(text.replace(NAME, PICTURES), PICTURES), text
+        for name in (PICTURES, START):
+            assert uses(text.replace(NAME, name), name), text
     assert not uses('"""The text tells ``ArmForCalibration``."""\n# ArmForCalibration\n')
