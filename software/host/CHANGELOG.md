@@ -29,7 +29,7 @@ Rules:
 - The app accepts protocol version 9 (firmware 0.13.0). The settings window and the unit profiles have the settings `club_auto` (the club speed gives the times of the flashes) and `impact_margin_us` (the time from the predicted impact to the predicted ball flashes). The owner recorded the first real chip shots with it on 29 December 2026 (#286).
 - The triage report tells "not known" for the exposure when the controller did not know the exposures (#504).
 - The check `flashes_in_exposure` does not fail when the controller does not know the exposures (`camera_sync delay`, firmware 0.12.0) (#504).
-- In stream mode, a shot record has all the frames of each camera from 50 ms before the radar detection to 150 ms after it, with the shutter time and the flashes of each frame. Before, it had one frame, which could be dark. Such a `shot.json` has format version 2; an older app cannot read it (#512).
+- In stream mode, a shot record has all the frames of each camera from 50 ms before the radar detection to 220 ms after it, with the shutter time and the flashes of each frame. Before, it had one frame, which could be dark. Such a `shot.json` has format version 2; an older app cannot read it (#512, #625).
 
 - The calibration window takes the pictures for the camera calibration with the flashes of the strobe, and calculates. A large display tells when to hold the board still and when to move it. A continuous infrared lamp is not necessary. An optional step before it helps to set the focus of the lenses. This needs firmware 0.8.0 and the stream mode (#528).
 - `events.jsonl` has a line `trigger_blocked` when the controller blocked a trigger because the ball gate was closed, with the reason (for example no ball on the tee) (#559).
