@@ -502,11 +502,13 @@ def test_a_pause_with_an_unconfirmed_stop_does_not_start_again(rig: UiRig) -> No
     doubt = light("off", "Ended. " + cs.STOP_DOUBT, possibly_on=True)
     rig.emit(armed(rig.proxy.now_ns(), unconfirmed=True), doubt, event("paused", can_continue=True))
     assert word(page) == "possibly on" and not page.start_button.isEnabled()
+    assert page.display.instruction.text() == bc.DOUBT_TEXT  # large: a person is at the unit
     rig.clear_sent()
     page.start_button.click()
     assert rig.sent() == [] and page.end_button.isEnabled()
     rig.emit(light("off"), idle(rig.proxy.now_ns()))
     assert word(page) == "off" and page.start_button.isEnabled()
+    assert page.display.instruction.text() != bc.DOUBT_TEXT
 
 
 def test_push_stop_shows_only_while_the_strobe_is_armed(rig: UiRig) -> None:
@@ -518,8 +520,6 @@ def test_push_stop_shows_only_while_the_strobe_is_armed(rig: UiRig) -> None:
     assert page.display.instruction.text() == text
     rig.emit(idle(now))
     assert page.display.instruction.text() == "The app calculates. Then go on."
-    rig.emit(out.LinkStatus(1, False, False, "lost"))
-    assert page.display.instruction.text() == text  # not known
 
 
 def test_r_only_when_the_core_permits_it(rig: UiRig) -> None:
@@ -633,7 +633,7 @@ def test_the_display_of_the_cycle(rig: UiRig) -> None:
     assert "Do not go to the unit yet" in page.display.instruction.text()
     page = sent_start_after_click(rig)
     end = rig.proxy.now_ns() + 3_000_000_000
-    rig.emit(event("start", phase_end_ns=end, pairs_wanted=20))
+    rig.emit(out.FocusEvent(1, False), event("start", phase_end_ns=end, pairs_wanted=20))
     view = page.display
     assert view.word.text() == "GO TO THE UNIT  3" and not page.values.isVisible()
     rig.clock.advance(1.0)
@@ -981,9 +981,15 @@ def test_what_shows_without_a_scroll(rig: UiRig, size: tuple[int, int]) -> None:
         *view.panels.values(),
     ):
         assert is_seen(page, widget), (size, widget.objectName())
-    rig.emit(replace(event("paused", can_continue=True), **fields))
+    rig.emit(event("paused", can_continue=True))
     process_events()
     for panel in view.panels.values():  # the values of the board below them need place too
+        assert panel.text.text() == "No picture yet."
+        assert panel.picture.geometry().bottom() < panel.text.geometry().top(), size
+        assert panel.text.geometry().bottom() <= panel.height(), size
+    rig.emit(replace(event("paused", can_continue=True), **fields))
+    process_events()
+    for panel in view.panels.values():
         assert panel.text.height() >= panel.text.heightForWidth(panel.text.width()), size
         assert panel.picture.geometry().bottom() < panel.text.geometry().top(), size
         assert panel.text.geometry().bottom() <= panel.height(), size

@@ -654,7 +654,8 @@ class CalibrationStepPage(StepPage):
         taking = step.state in ("arming", "starting") or i.phase in CYCLE | {"calculating"}
         self.intro_label.setVisible(quiet)
         dark = i.connected and not i.armed and not i.unconfirmed
-        self.display.show_state(step.last, i.phase, step.state, dark)
+        light = "doubt" if view.word == POSSIBLY_ON_WORD else "dark" if dark else ""
+        self.display.show_state(step.last, i.phase, step.state, light)
         self.result_card.show_event(None if taking else step.solved)
         self.values.setVisible(not taking)
         self.values.keep_file(i.phase in ("paused", "failed"))

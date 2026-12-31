@@ -932,9 +932,7 @@ def session_calibration_scene(stage: Stage) -> None:
         app.window.calibration_action.trigger()
         window = app.window.findChild(CalibrationWindow)
         stage.pump(0.3)
-        stage.grab(
-            "120-session-calibration", window, "Calibration, tab Session calibration, opened"
-        )
+        stage.grab("120-session-calibration", window, "Session calibration, opened")
         window.run_sess_btn.click()
         stage.pump(0.5)
         stage.grab("121-session-calibration-refused", window, "Run without a camera calibration")
@@ -1826,7 +1824,7 @@ def new_camera_calibration_scene(stage: Stage) -> None:
         stage.pump(0.4)
 
     renderer = FastBoardRenderer(calibration_rig())
-    pictures = [images for _, images in renderer.pictures(board_poses(14, seed=3), seed=1)]
+    pictures = [images for _, images in renderer.pictures(board_poses(18, seed=3), seed=1)]
     setup = make_sim_setup(seed=13, stream=SHUTTERS, calibration_images=pictures[0], proto=9)
     scenes = setup.stream_scenes
     for c, item in scenes.items():
@@ -1874,7 +1872,7 @@ def new_camera_calibration_scene(stage: Stage) -> None:
         server._on_line = hold
         page.start_button.click()
         stage.wait(lambda: bool(held), "the arm command")
-        stage.pump(0.2)
+        stage.pump(0.05)  # the core waits only 0.5 s for the answer
         app.grab("04-waiting", "After the click: the light is not on yet")
         server._on_line = real
         for line in held:
@@ -1921,8 +1919,12 @@ def new_camera_calibration_scene(stage: Stage) -> None:
         stage.wait(page.start_button.isEnabled, "the button")
         done = events[-1].poses
         page.start_button.click()
-        for k, images in enumerate(pictures[3:], start=done + 1):
-            pose(k, images)
+        for images in pictures[3:]:
+            for _ in range(4):  # a slow computer can lose the pictures of a pose
+                done += 1
+                pose(done, images)
+                if events[-1].pose_good:
+                    break
         page.calculate_button.click()
         stage.wait(lambda: events[-1].phase == "calculating", "the calculation")
         stage.pump(0.05)

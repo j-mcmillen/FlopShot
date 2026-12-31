@@ -78,6 +78,8 @@ LIGHT_ENDED = "the light of the strobe ended."
 #: The count in the text of a pause is that of the pause. The last pose can still get its result
 #: after it: only the count below the text is correct then.
 KEEPS = re.compile(r"The app keeps the \d+ good pictures\.")
+#: The word of the page is "possibly on". A person is possibly at the unit and reads only this.
+DOUBT_TEXT = "Keep away from the emitters: the strobe possibly still flashes."
 KEEPS_TEXT = "The app keeps the good pictures."
 TRENDS = {
     "better": ("BETTER", style.OK),
@@ -157,6 +159,19 @@ def number_lines(result: Any) -> list[str]:
     return lines
 
 
+class _PosePicture(PictureLabel):
+    """The picture of a pose. Its smallest height is its wanted height: the scroll area of the page
+    gives a part with long texts only the wanted height, and the text was on the picture."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setMinimumSize(120, 100)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
+
+    def sizeHint(self) -> QSize:  # noqa: N802 (Qt name)
+        return self.minimumSize()
+
+
 class CameraPanel(QWidget):
     """One camera: the picture of the last pose, and its result."""
 
@@ -164,8 +179,7 @@ class CameraPanel(QWidget):
         super().__init__()
         self.camera = camera
         self.title = ElidedLabel(f"Camera {camera.upper()}")
-        self.picture = PictureLabel()
-        self.picture.setMinimumSize(120, 100)
+        self.picture = _PosePicture()
         self.text = text_label(name=f"pose_{camera}")
         self.text.setAlignment(Qt.AlignmentFlag.AlignTop)
         layout = QVBoxLayout(self)
@@ -251,9 +265,9 @@ class PoseDisplay(QWidget):
         self._timer.timeout.connect(self._show_word)
         self.hide()
 
-    def show_state(self, event: Any, phase: str, state: str, dark: bool = False) -> None:
-        """``event``: the last ``BoardCaptureEvent``. ``state``: ``BoardStep.state``. ``dark``: the
-        controller told that the strobe is not armed."""
+    def show_state(self, event: Any, phase: str, state: str, light: str = "") -> None:
+        """``event``: the last ``BoardCaptureEvent``. ``state``: ``BoardStep.state``. ``light``:
+        "dark" (the controller told that the strobe is not armed), "doubt", or ""."""
         before, self.phase = self.phase, phase
         waits = WAIT_WORDS.get(state, "")
         self.setVisible(bool(waits) and state != "ending" or phase != "off")
@@ -271,7 +285,9 @@ class PoseDisplay(QWidget):
         for panel in self.panels.values():
             panel.setVisible(phase not in ("done", "failed") or bool(waits))
         text = waits or self._instruction(event)
-        if dark:  # the end of the pictures ended the arm of the step
+        if light == "doubt":
+            text = DOUBT_TEXT
+        elif light == "dark":  # the end of the pictures ended the arm of the step
             text = text.replace(f"{STOP_TEXT} ", "").removesuffix(f" {STOP_TEXT}")
         self.instruction.setText(text)
         if self._end_ns is not None and self.isVisible():
