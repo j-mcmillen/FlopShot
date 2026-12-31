@@ -780,7 +780,9 @@ def test_the_impact_of_the_tool_is_the_impact_of_the_file(run: Run) -> None:
     two reads of the end makes a difference (the full-size runs of the review: 2.4 ms at
     most), and the median of the shots ignores one such pause."""
     rows = [r for r in run.report["shots"] if r["file_created_minus_impact_utc_ms"] is not None]
-    assert len(rows) == 4
+    # The fast driver shots have no impact time since analysis 0.19.0: one picture has all the
+    # flashes, and a launch one flash period later gives the same images.
+    assert [r["set"] for r in rows] == ["full-wedges", "full-wedges"]
     signed = [r["file_created_minus_impact_utc_ms"] - r["calculation_end_at_ms"] for r in rows]
     assert abs(lt.percentile(signed, 50)) < 25.0, signed
 

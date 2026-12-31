@@ -87,7 +87,8 @@ def test_a_mode_without_the_full_calibration_warns_only_with_the_output_on(
     warning = calibration_warning(live(mode, MISMATCH), True, allow_estimated)
     assert warning is not None
     assert warning.headline == HEADLINES[mode]
-    assert "no horizontal launch angle" in warning.headline
+    no_angle = "no launch angles" if mode == MODE_NOMINAL else "no horizontal launch angle"
+    assert no_angle in warning.headline
     assert warning.reason == MISMATCH
     switch = ESTIMATED_ON_TEXT if allow_estimated else ESTIMATED_OFF_TEXT
     assert warning.detail.split("\n") == [HEADLINES[mode], MISMATCH, HLA_AS_ZERO_TEXT, switch]
