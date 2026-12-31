@@ -285,13 +285,14 @@ class ShotData:
 
     @property
     def remarks(self) -> tuple[str, ...]:
-        """What the user must know about the ball values, in short words."""
+        """What the user must know about the ball values, in short words. A failed result gives
+        its reason in ``error``."""
         out = []
         if self.bounced:
             out.append(BOUNCE_REMARK)
         if IMAGES_DISAGREE in self.flags:
             out.append(DISAGREE_REMARK)
-        if self.no_path_text:
+        if self.no_path_text and not self.error:
             out.append(f"no ball speed: {self.no_path_text}")
         return tuple(out)
 
