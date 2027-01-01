@@ -21,7 +21,7 @@ first burst of the pose, when no burst was possible. The rules:
 - The brightest lit frame of the window, with its brighter lit neighbour (the sequence numbers),
   is the burst if it has ``burst_min`` times the light of the watch flash, or more. One watch flash
   has 1 time that light. Two frames with a watch flash, which are neighbours only when all the
-  frames between them were lost, have 2 times.
+  frames between them were lost, have 2 times if the board does not move.
 - The limit depends on the level of the watch frame (issue #616). The grey levels of the camera are
   not proportional to the light: a bright picture gets less for each flash. With a watch frame of
   30 to 45 grey levels (the board is near the cameras), a complete burst had only 2.45 to 2.66 times
@@ -29,6 +29,13 @@ first burst of the pose, when no burst was possible. The rules:
   ``BRIGHT_FROM``, and it goes down to ``BURST_MIN_BRIGHT`` at the level ``BRIGHT_FULL``. It is not
   the small value at each level: in a dark picture, two of the four flashes have more light than
   that.
+- The level is the mean of the complete frame. A near board in only a part of the image has bright
+  pixels but a small mean level, and gets the limit ``BURST_MIN``: a good burst can be refused
+  (only simulated, not measured).
+- Two faults stay possible when frames were lost without a sign from the reader. Two frames with a
+  watch flash pass if the board moved nearer and each one has half of the limit or more (1.1 times
+  the light of the watch frame at ``BRIGHT_FULL``, 1.3 times at ``BRIGHT_FROM``). A part of a burst
+  passes if its sum with the frame of a watch flash has the limit.
 - The sequence number counts the frames that arrived, not the lost ones. Thus a frame of a watch
   flash can also be the neighbour of a burst. A frame that has the light of all the flashes
   (``BURST_FULL``) gets no neighbour.
@@ -37,14 +44,16 @@ first burst of the pose, when no burst was possible. The rules:
 - Without a frame of a watch flash the app cannot tell the difference, and there is no picture.
 - The light of the two bursts of a pose must agree (``LIGHT_AGREES``).
 - The log file has one line with the levels and the ratio for each burst that is refused because of
-  its light. The text of a pause tells the probable causes and what to do (``NO_BURST_HELP``).
+  its light. Two kinds of line are different: that of ``LIGHT_AGREES`` has only the levels of the
+  two pictures, and that of a camera with only frames from before the first flash has no number.
+  The text of a pause tells the probable causes and what to do (``NO_BURST_HELP``).
 
 **The light of the room** is assumed to be much less than that of a watch flash (0.0 grey levels
 with the filters of the unit). It makes the ratio smaller, and it counts two times in the sum of two
-frames. It never makes a picture of a watch flash: the ratio of such frames stays 2 or less. With a
-room light of 1.3 times a watch flash or more (approximately 2 times with the limit
-``BURST_MIN_BRIGHT``), a burst in one frame does not have the necessary ratio any more, and the pose
-is refused.
+frames. It does not make a picture of a watch flash if the board does not move: the ratio of such
+frames stays 2 or less. With a room light of 1.3 times a watch flash or more (approximately 2 times
+with the limit ``BURST_MIN_BRIGHT``), a burst in one frame does not have the necessary ratio any
+more, and the pose is refused.
 
 **Movement.** The app compares the board of the two bursts in each camera. The median movement is
 information in the text of the pose and in ``capture.json``. It does not refuse the pose: the light
@@ -106,9 +115,9 @@ NO_LIGHT = "no picture with the light of the flashes"
 NO_BURST = "no picture with the complete light of the burst"
 #: Only the text of a pause has it.
 NO_BURST_HELP = (
-    "Probable causes: lost camera frames (busy computer), a board that moved nearer or away, or "
-    "much room light. Close other programs, hold the board still and use less room light, then "
-    "push 'Continue with these pictures'."
+    "Probable causes: lost camera frames (busy computer), a board that moved away, a board that is "
+    "very near the cameras, or much room light. Close other programs, hold the board still and a "
+    "little farther away, and use less room light, then push 'Continue with these pictures'."
 )
 NO_WATCH = (
     "no picture of a watch flash before the burst, thus the app cannot tell which picture has the "
