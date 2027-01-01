@@ -11,9 +11,12 @@ from __future__ import annotations
 import dataclasses
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from flopshot.calibration.store import save_camera_calibration
+
+if TYPE_CHECKING:
+    from flopshot.calibration.solve import CalibrationSettings
 
 #: The file name of the result in the picture folder (the identifier is in the name, so a
 #: second calculation does not replace the first file).
@@ -54,6 +57,7 @@ def solve_picture_folder(
     jackknife: bool = True,
     calibration_root: Path | None = None,
     rotation: Mapping[str, int] | None = None,
+    settings: CalibrationSettings | None = None,
 ) -> FolderSolve:
     """The camera calibration of a folder of pictures, as ``flopshot-calibrate solve FOLDER
     --store`` (a plain function for a worker thread: no Qt).
@@ -62,14 +66,15 @@ def solve_picture_folder(
     of the tool; ``square_mm`` and ``marker_mm`` (when > 0) replace its sizes (the measured
     sizes of the printed board). The rotation of each camera (0 or 180): ``rotation``, else
     ``capture.json``; a folder without the rotation in ``capture.json`` needs ``rotation``
-    (ValueError: never a silent 0). Writes ``camera_calibration_<calibration_id>.json`` into
+    (ValueError: never a silent 0). ``settings``: the limits and the expected distance between
+    the cameras, else the default values. Writes ``camera_calibration_<calibration_id>.json`` into
     the folder, and keeps a result that is not refused in the store as the active camera
     calibration. Raises ValueError for a folder that is not valid.
     """
     from flopshot.calibration.board import DEFAULT_BOARD, BoardSpec, read_board
     from flopshot.calibration.capture import capture_devices, read_capture_info, read_folder
     from flopshot.calibration.result import Optics, write_calibration
-    from flopshot.calibration.solve import calibrate_images
+    from flopshot.calibration.solve import DEFAULT_SETTINGS, calibrate_images
     from flopshot.cameras.rotation import check_rotation
 
     folder = Path(folder)
@@ -114,6 +119,7 @@ def solve_picture_folder(
         capture=capture,
         devices=capture_devices(info),
         jackknife=jackknife,
+        settings=DEFAULT_SETTINGS if settings is None else settings,
     )
     result = result.with_identifier()
     file = write_calibration(

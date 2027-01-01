@@ -235,6 +235,23 @@ def test_a_wrong_square_size_is_found_by_the_baseline_only(pictures, main_result
     assert not r.refused and r.baseline_check is None
 
 
+@pytest.mark.parametrize(("unit_m", "wrong_m"), [(0.25, 0.35), (0.35, 0.25)])
+def test_the_expected_camera_spacing_is_that_of_the_unit(unit_m: float, wrong_m: float) -> None:
+    """Issue #658: a unit with 350 mm between the cameras."""
+    pics = truth_pictures(calibration_rig(baseline_m=unit_m), board_poses(24))
+    good = CalibrationSettings(mechanical_baseline_m=unit_m)
+    r = calibrate(pics, DEFAULT_BOARD, jackknife=False, settings=good)
+    assert not r.refused and "baseline" not in {x.code for x in r.reasons}
+    assert r.stereo.baseline_m == pytest.approx(unit_m, abs=0.0005)
+    wrong = CalibrationSettings(mechanical_baseline_m=wrong_m)
+    r = calibrate(pics, DEFAULT_BOARD, jackknife=False, settings=wrong)
+    assert codes(r) == {"baseline"}
+    assert f"expected value is {wrong_m * 1000:.1f} mm" in r.refusals()[0].text
+    # A wrong board is still found with the value of the unit.
+    r = calibrate(pics, DEFAULT_BOARD.scaled(1.03), jackknife=False, settings=good)
+    assert codes(r) == {"baseline"}
+
+
 def test_pairs_that_are_not_taken_at_the_same_time_are_refused(rig, pictures) -> None:
     moved = [
         dataclasses.replace(p, distance_m=p.distance_m + 0.004, tilt_y_deg=p.tilt_y_deg + 0.5)

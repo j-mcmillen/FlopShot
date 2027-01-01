@@ -28,9 +28,10 @@ from a kept picture. The test is that of the guidance, with this larger limit. I
 lens and only the camera of the target: if the board moved in one camera, the pose is new.
 
 **The other camera.** A pose needs the two cameras. The boxes are at places that the other camera
-sees too, with the nominal arrangement (``BASELINE_M``, ``CROSSING_M``). The boxes and the tilts to
-the side use that camera B sees the scene from the right of camera A, with pictures that are
-upright (the core gives them in this way, also with the rotation 180).
+sees too, with the expected distance between the cameras (issue #658) and the nominal place where
+their axes cross (``CROSSING_M``). The boxes and the tilts to the side use that camera B sees the
+scene from the right of camera A, with pictures that are upright (the core gives them in this way,
+also with the rotation 180).
 
 **Left and right** are those of the picture. A person who holds the board in front of the unit and
 looks at the unit has them the other way round.
@@ -57,15 +58,14 @@ from flopshot.calibration.guidance import (
     same_pose,
 )
 from flopshot.calibration.result import CAMERAS
-from flopshot.calibration.solve import DEFAULT_SETTINGS, Picture, empty_regions
+from flopshot.calibration.solve import DEFAULT_BASELINE_M, DEFAULT_SETTINGS, Picture, empty_regions
 
 TargetKind = Literal["coverage", "tilt", "distance", "more"]
 #: The edge of the board, in the picture, that is farther away from the unit than the others.
 TargetTilt = Literal["any", "top_away", "bottom_away", "left_away", "right_away"]
 Size = tuple[int, int]
 
-#: The nominal arrangement of the cameras: their distance, and where their axes cross.
-BASELINE_M = 0.25
+#: The nominal place where the axes of the cameras cross, in front of the unit.
 CROSSING_M = 0.60
 #: The size of a picture before the first one.
 DEFAULT_SIZE: Size = (1280, 800)
@@ -227,10 +227,10 @@ def _box(
     return x0, y0, x1, y1
 
 
-def _middle(camera: str, size: Size, distance_m: float) -> tuple[float, float]:
+def _middle(camera: str, size: Size, distance_m: float, spacing_m: float) -> tuple[float, float]:
     """The place in the picture of a board in the middle between the cameras."""
-    turn = math.atan(BASELINE_M / 2 / CROSSING_M)
-    x = NOMINAL_FOCAL_PX * math.tan(math.atan(BASELINE_M / 2 / distance_m) - turn)
+    turn = math.atan(spacing_m / 2 / CROSSING_M)
+    x = NOMINAL_FOCAL_PX * math.tan(math.atan(spacing_m / 2 / distance_m) - turn)
     return (size[0] - 1) / 2 + (x if camera == "a" else -x), (size[1] - 1) / 2
 
 
@@ -327,10 +327,12 @@ def targets(
     board: BoardSpec,
     sizes: Mapping[str, Size] | None = None,
     pictures: Sequence[Picture] = (),
+    spacing_m: float = DEFAULT_BASELINE_M,
 ) -> list[BoardTarget]:
     """The targets that help the guidance now, the best one first (module text). Empty when the
     guidance is content. The numbers are all 0: ``next_target`` gives them. ``pictures``: the kept
-    ones, those of ``guide``. A target at the place of one of them is not in the list."""
+    ones, those of ``guide``. A target at the place of one of them is not in the list.
+    ``spacing_m``: the expected distance between the cameras."""
     if guide.enough:
         return []
     s = DEFAULT_SETTINGS
@@ -363,7 +365,7 @@ def targets(
         if box is not None:
             is_free = free(box, DEFAULT_GUIDANCE.duplicate_px)
         else:
-            x, y = _middle(camera, size, distance_m)
+            x, y = _middle(camera, size, distance_m, spacing_m)
             boxes = []
             for n in range(len(PLACES)):
                 dx, dy = PLACES[(first + n) % len(PLACES)]

@@ -17,6 +17,7 @@ The only command here is ``ReloadCameraCalibration``.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +36,7 @@ from PySide6.QtWidgets import (
 
 from flopshot.calibration.folder import FolderSolve, folder_rotations, solve_picture_folder
 from flopshot.calibration.result import Optics
+from flopshot.calibration.solve import DEFAULT_SETTINGS
 from flopshot.calibration.store import (
     active_camera_calibration_id,
     load_calibration_result,
@@ -45,7 +47,7 @@ from flopshot.core import commands as cmd
 from flopshot.ui import style
 from flopshot.ui.board_settings import BoardValues
 from flopshot.ui.browser_jobs import JobRunner
-from flopshot.ui.calibration_values import OPTICS_TEXT, ValuesCard
+from flopshot.ui.calibration_values import OPTICS_TEXT, SpacingOffer, ValuesCard
 from flopshot.ui.setting_editors import prepare_editor, set_css, text_label
 from flopshot.ui.step_page import Card, push_button
 
@@ -54,6 +56,7 @@ CAMERA_LANE = "files"
 FOLDER_CHECK_DELAY_MS = 400
 ID_ROLE = int(Qt.ItemDataRole.UserRole)
 LIST_PX, REPORT_PX = 96, 180
+RUN_BUTTON = "Calculate and keep"
 ERROR = style.LEVEL_COLOURS["error"]
 
 
@@ -206,8 +209,9 @@ class FolderCard(Card):
         self.values = values
         self.jobs: JobRunner | None = None  # only while a calculation runs
         self.note = text_label(
-            "For pictures that the app took before. It uses the optics and the uncertainty of the "
-            "values above, and the board of the folder until you change a value of the board."
+            "For pictures that the app took before. It uses the camera spacing, the optics and the "
+            "uncertainty of the values above, and the board of the folder until you change a "
+            "value of the board."
         )
         self.folder_edit = QLineEdit()
         self.folder_edit.setPlaceholderText("folder in calibrations/board-pictures")
@@ -234,9 +238,10 @@ class FolderCard(Card):
         self.source_label = text_label(name="folder_source")
         self.confirm_check = QCheckBox("The rotation was the same when the pictures were taken")
         self.confirm_check.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        self.run_button = push_button("Calculate and keep", "It does not use the strobe")
+        self.run_button = push_button(RUN_BUTTON, "It does not use the strobe")
         self.run_button.clicked.connect(self.run)
         self.result_label = text_label(name="folder_result")
+        self.offer = SpacingOffer(values)
         self.report = QPlainTextEdit()
         self.report.setReadOnly(True)
         self.report.setPlaceholderText("The report of the last calculation")
@@ -249,6 +254,7 @@ class FolderCard(Card):
         self.rows.addWidget(self.confirm_check)
         self.rows.addWidget(self.run_button)
         self.rows.addWidget(self.result_label)
+        self.rows.addWidget(self.offer)
         self.rows.addWidget(self.report)
 
         #: The rotation of capture.json of the folder, or None.
@@ -292,6 +298,7 @@ class FolderCard(Card):
 
         folder = Path(text.strip()) if text.strip() else None
         self.folder_rotation = None
+        self.offer.show_result(None)  # it is of the folder before
         if folder is not None and folder.is_dir():
             try:
                 self.folder_rotation = folder_rotations(read_capture_info(folder))
@@ -378,6 +385,7 @@ class FolderCard(Card):
                 "Check the rotation of each camera and confirm it: " + self.source_label.text()
             )
             return
+        self.values.complete()
         # The kept board is only for the strobe: the folder has its own one.
         board = BoardValues() if self.values.is_kept else self.values.board_values()
         kwargs: dict[str, Any] = {
@@ -388,10 +396,12 @@ class FolderCard(Card):
             "jackknife": self.values.uncertainty_check.isChecked(),
             "calibration_root": self.root(),
             "rotation": self.rotations(),
+            "settings": replace(DEFAULT_SETTINGS, mechanical_baseline_m=self.values.spacing_m()),
         }
         self.jobs = JobRunner(self)
         self.run_button.setEnabled(False)
         self._tell("Calculating...")
+        self.offer.show_result(None)
         self.report.setPlainText("")
         self.jobs.submit(
             CAMERA_LANE, lambda: solve_picture_folder(folder, **kwargs), self._done, self._failed
@@ -410,6 +420,7 @@ class FolderCard(Card):
         self._job_ended()
         result = done.result
         self.report.setPlainText(report_text(result) + f"\nfile: {done.file}")
+        self.offer.show_result(result, RUN_BUTTON)
         if done.stored is None:
             reasons = "; ".join(r.text for r in result.refusals())
             self._tell(
@@ -434,6 +445,7 @@ class FolderCard(Card):
 
         self.report.setPlainText(report_text(event.result) + f"\nfolder: {event.folder}")
         self._tell("The report below is of the last pictures of this page.")
+        self.offer.show_result(None)  # the card of that result has its own one
 
     def close_jobs(self) -> None:
         """The app ends: the result of a calculation that runs is lost in the window."""
