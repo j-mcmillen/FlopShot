@@ -19,9 +19,16 @@ flash in the same scene: the core takes the brightest frame that came in the hal
 first burst of the pose, when no burst was possible. The rules:
 
 - The brightest lit frame of the window, with its brighter lit neighbour (the sequence numbers),
-  is the burst if it has ``BURST_MIN`` times the light of the watch flash, or more. One watch flash
+  is the burst if it has ``burst_min`` times the light of the watch flash, or more. One watch flash
   has 1 time that light. Two frames with a watch flash, which are neighbours only when all the
   frames between them were lost, have 2 times.
+- The limit depends on the level of the watch frame (issue #616). The grey levels of the camera are
+  not proportional to the light: a bright picture gets less for each flash. With a watch frame of
+  30 to 45 grey levels (the board is near the cameras), a complete burst had only 2.45 to 2.66 times
+  its light, and a half of a burst 1.61 to 1.66 times. Thus the limit is ``BURST_MIN`` to the level
+  ``BRIGHT_FROM``, and it goes down to ``BURST_MIN_BRIGHT`` at the level ``BRIGHT_FULL``. It is not
+  the small value at each level: in a dark picture, two of the four flashes have more light than
+  that.
 - The sequence number counts the frames that arrived, not the lost ones. Thus a frame of a watch
   flash can also be the neighbour of a burst. A frame that has the light of all the flashes
   (``BURST_FULL``) gets no neighbour.
@@ -33,8 +40,9 @@ first burst of the pose, when no burst was possible. The rules:
 **The light of the room** is assumed to be much less than that of a watch flash (0.0 grey levels
 with the filters of the unit). It makes the ratio smaller, and it counts two times in the sum of two
 frames. It never makes a picture of a watch flash: the ratio of such frames stays 2 or less. With a
-room light of 1.3 times a watch flash or more, a burst in one frame does not have the ratio
-``BURST_MIN`` any more, and the pose is refused.
+room light of 1.3 times a watch flash or more (approximately 2 times with the limit
+``BURST_MIN_BRIGHT``), a burst in one frame does not have the necessary ratio any more, and the pose
+is refused.
 
 **Movement.** The app compares the board of the two bursts in each camera. The median movement is
 information in the text of the pose and in ``capture.json``. It does not refuse the pose: the light
@@ -109,6 +117,13 @@ BURSTS = 2
 #: flash (module text). Measured: 4.5 to 5.1 for a complete burst, 3.4 to 4.1 for three flashes.
 BURST_MIN = 2.6
 BURST_FULL = 4.3
+#: The limit for a bright picture (``burst_min``). Two frames with a watch flash have 2.0 at each
+#: level. Measured for a complete burst at ``BRIGHT_FULL`` or more: 2.45 to 2.66 (6 bursts).
+BURST_MIN_BRIGHT = 2.2
+#: The mean grey level of the watch frame where the limit starts to go down, and where it has its
+#: smallest value.
+BRIGHT_FROM = 20.0
+BRIGHT_FULL = 30.0
 #: The light of the two bursts of a pose in one camera: the smaller one is this part of the larger
 #: one, or more.
 LIGHT_AGREES = 0.5
@@ -204,7 +219,7 @@ class BurstPicture:
     def light(self) -> float:
         """The mean grey level. The light of the room is in it, two times in a sum of two frames
         (module text)."""
-        return float(self.image[::LIGHT_STEP, ::LIGHT_STEP].mean())
+        return _level(self.image)
 
 
 def watch_flashes(image: np.ndarray, watch: np.ndarray) -> float:
@@ -216,6 +231,17 @@ def watch_flashes(image: np.ndarray, watch: np.ndarray) -> float:
     if not open_.any():
         open_[:] = True
     return float(light[open_].mean() / max(unit[open_].mean(), 0.01))
+
+
+def burst_min(watch_level: float) -> float:
+    """The smallest light of a complete burst, in units of the light of a watch flash, for a watch
+    frame with this mean grey level (module text)."""
+    return float(np.interp(watch_level, (BRIGHT_FROM, BRIGHT_FULL), (BURST_MIN, BURST_MIN_BRIGHT)))
+
+
+def _level(image: np.ndarray) -> float:
+    """The mean grey level. The light of the room is in it."""
+    return float(image[::LIGHT_STEP, ::LIGHT_STEP].mean())
 
 
 def _neighbours(a: Any, b: Any) -> bool:
@@ -244,10 +270,11 @@ def _examine(burst: Burst, camera: str) -> tuple[BurstPicture | None, str]:
             other = next((f for f in frames[1:] if _neighbours(f, main)), None)
         if other is not None:
             image = cv2.add(image, frame_image(other))
-        if watch_flashes(image, watch) < BURST_MIN:
+        limit = burst_min(_level(watch))
+        if watch_flashes(image, watch) < limit:
             return None, NO_BURST
         for frame in frames[1:]:  # for example a very late frame of the burst before this one
-            if frame is not other and watch_flashes(frame_image(frame), watch) >= BURST_MIN:
+            if frame is not other and watch_flashes(frame_image(frame), watch) >= limit:
                 return None, TWO_BURSTS
     except ValueError:  # a JPEG frame that is not complete
         return None, NOT_READ
@@ -481,6 +508,7 @@ __all__ = [
     "FlashCapture",
     "PoseResult",
     "board_view",
+    "burst_min",
     "burst_picture",
     "movement_px",
     "watch_flashes",
