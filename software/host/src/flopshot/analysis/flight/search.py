@@ -148,6 +148,11 @@ class Scene:
                     continue
                 d = (e.t - t0[index])[:, None]
                 p = start[index] + v[index] * d + 0.5 * self.gravity * d * d
+                # With one path alone, NumPy can use another product function, and the last bit of
+                # ``xy`` can be another one than in a product with all the paths (before issue
+                # #418). ``ScoreMap.look`` rounds to the nearest element: the score changes only
+                # if the place is exactly on the border between two elements. (The limits of
+                # ``away`` below are the same case.)
                 xy = view.project(p)
                 r = self.size(view, p)
                 q = self.look(cam, e, xy, r)

@@ -373,7 +373,8 @@ def _refine(
         for cam, view in scene.views.items():
             mine = np.array([i for i, x in enumerate(seen) if x.camera == cam], dtype=np.intp)
             xy[mine] = shown(view, path.at(np.array(times)[mine]), path.down_px, each=True)
-        change = float(np.hypot(*(xy - before).T).max())
+        # A place that is not in front of the camera (NaN) does not count.
+        change = float(np.fmax.reduce(np.hypot(*(xy - before).T), initial=0.0))
         miss = np.hypot(*(xy - [x.xy for x in seen]).T)
         agree = list(zip(times, (miss <= s.flight_agree_px).tolist(), strict=True))
         after = _first(scene, path, agree, after)
