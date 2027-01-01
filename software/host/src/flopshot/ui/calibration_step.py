@@ -51,8 +51,8 @@ SAFETY. This page can arm the strobe while a person goes to the unit. The rules:
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -64,11 +64,11 @@ from flopshot.core import commands as cmd
 from flopshot.core.board_capture import OTHER_STILL_S
 from flopshot.core.watch_light import POSSIBLY_ON as STOP_DOUBT
 from flopshot.ui import style
-from flopshot.ui.board_capture import CYCLE, SAFETY_TEXT, PoseDisplay, ResultCard
+from flopshot.ui.board_capture import CYCLE, SAFETY_TEXT, PoseDisplay, ResultCard, TextRuler
 from flopshot.ui.board_mode import CONTINUE_TEXTS, STILL, TIME, PoseTimeRow
 from flopshot.ui.calibration_files import FolderCard, StoredCard
 from flopshot.ui.calibration_values import CaptureValues, SpacingOffer, ValuesCard
-from flopshot.ui.fit import ElidedButton
+from flopshot.ui.fit import LOOK_CHANGES, ElidedButton
 from flopshot.ui.focus_step import (
     AMBER,
     CORE_AGAIN,
@@ -751,6 +751,7 @@ class CalibrationStepPage(StepPage):
         self.card.rows.addWidget(self.conditions_label)
         self.card.rows.addWidget(self.focus_button)
         self.card.rows.addStretch(1)
+        self._ruler = TextRuler(self)
         self.display = PoseDisplay(proxy)
         proxy.events.board_live.connect(self.display.show_live)  # it only shows (issue #665)
         self.result_card = ResultCard()
@@ -788,6 +789,10 @@ class CalibrationStepPage(StepPage):
         self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
         self._told = False  # the message of the way out is there
         self._seen: Any = None  # the last event that the page showed
+        #: What the widgets show now (``_reads``), and the texts of the display in the last
+        #: ``_arrange``. None: not known.
+        self._shown: tuple[Any, ...] | None = None
+        self._arranged: tuple[Any, ...] | None = None
 
     # ------------------------------------------------------------------ the buttons
 
@@ -837,8 +842,37 @@ class CalibrationStepPage(StepPage):
             **state,
         )
 
+    def _reads(self, i: BoardInputs, view: BoardView) -> tuple[Any, ...]:
+        """All that ``show_state`` uses. Each value that it reads must be here: with the same values
+        it does nothing. The time of the arm changes each second, and only ``view`` uses it."""
+        step = self.step
+        return (
+            view,
+            replace(i, seconds=None),
+            # Each event is a new one: ``==`` compares the events themselves, not their arrays.
+            step.last,
+            step.solved,
+            step.pose_time,
+            step.calculate_sent,
+            self.values.mode.trigger,
+            self.isVisible(),  # the clock of the display runs only on a page that shows
+        )
+
     def show_state(self, i: BoardInputs) -> None:
-        step, view = self.step, board_view(i)
+        """Each event of the tee watcher and each tick of the window comes here, some times each
+        second during the pictures. The threads of the cameras wait while this code runs, thus it
+        changes the widgets and their places only after a change (issue #675)."""
+        view = board_view(i)
+        reads = self._reads(i, view)
+        if reads != self._shown:
+            self._show(i, view)
+            self._shown = reads
+            self._arrange()
+        elif self.display.texts() != self._arranged:  # a live text of the display
+            self._arrange()
+
+    def _show(self, i: BoardInputs, view: BoardView) -> None:
+        step = self.step
         self.card.show_word(view.word, view.colour)
         self.state_label.setText(view.text)
         set_css(self.state_label, "color: #ffb0ab; font-weight: bold;" if view.problem else "")
@@ -884,7 +918,6 @@ class CalibrationStepPage(StepPage):
         self.stored.setVisible(quiet)
         self.folder.setVisible(quiet)
         self._show_result()
-        self._arrange()
 
     def _show_result(self) -> None:
         """A new result goes into the report, and the list of the calibrations is read again."""
@@ -901,6 +934,7 @@ class CalibrationStepPage(StepPage):
     def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 (Qt name)
         """It reads the list of the calibrations. It sends nothing."""
         super().showEvent(event)
+        self._shown = None
         if not event.spontaneous():
             self._told = False
             self.stored.refresh()
@@ -919,7 +953,7 @@ class CalibrationStepPage(StepPage):
 
     def set_window_width(self, width: int) -> None:
         super().set_window_width(width)
-        self._card_key = None
+        self._card_key = self._shown = None
         self._display_width = 0  # the line above gave its labels the size of the page text
         self._arrange_later()
         self.result_card.set_window_width(width)
@@ -957,8 +991,8 @@ class CalibrationStepPage(StepPage):
         widest = max(row, *(button(text) for text in texts), 0)
         return widest + margins.left() + margins.right()
 
-    def _card_height(self, width: int) -> int:
-        """The height of the card with this width, to the end of its buttons."""
+    def _card_heights(self, widths: Sequence[int]) -> list[int]:
+        """The height of the card with each of these widths, to the end of its buttons."""
         margins, space = self.card.rows.contentsMargins(), self.card.rows.spacing()
         labels = (
             self.state_label,
@@ -968,12 +1002,16 @@ class CalibrationStepPage(StepPage):
             self.safety_label,
             self.mode_label,
         )
-        inner = width - margins.left() - margins.right()
-        parts = [self.card.head.sizeHint().height()]
-        parts += [label.heightForWidth(inner) for label in labels if not label.isHidden()]
-        parts += [0 if i.isEmpty() else i.sizeHint().height() for i in self._button_rows()]
-        shown = [p for p in parts if p > 0]
-        return margins.top() + sum(shown) + space * len(shown)
+        lines = [self.card.head.sizeHint().height()]  # no width changes these
+        lines += [0 if i.isEmpty() else i.sizeHint().height() for i in self._button_rows()]
+        texts = [label for label in labels if not label.isHidden()]
+        heights = []
+        for width in widths:
+            inner = width - margins.left() - margins.right()
+            parts = [*lines, *(self._ruler.height_of(label, inner) for label in texts)]
+            shown = [p for p in parts if p > 0]
+            heights.append(margins.top() + sum(shown) + space * len(shown))
+        return heights
 
     def _button_rows(self) -> list[Any]:
         rows = self.card.rows
@@ -1010,16 +1048,15 @@ class CalibrationStepPage(StepPage):
         for smaller, part in SMALLER:
             self._set_letters(smaller)
             self.display.set_letters(self._display_width, part)
-            widths = [
-                w
-                for w in range(least, max(least, whole - other) + 1, CARD_STEP_PX)
-                if self.display.least_height(whole - w) <= room
-            ]
-            fits = [w for w in widths if self._card_height(w) <= room]
+            every = range(least, max(least, whole - other) + 1, CARD_STEP_PX)
+            needs = self.display.least_heights([whole - w for w in every])
+            widths = [w for w, height in zip(every, needs, strict=True) if height <= room]
+            heights = dict(zip(widths, self._card_heights(widths), strict=True))
+            fits = [w for w in widths if heights[w] <= room]
             if fits:
                 best = fits[0]
                 break
-            best = min(widths, key=self._card_height, default=least)
+            best = min(widths, key=heights.__getitem__, default=least)
         self._card_key, self._card_width = key, best
         return best
 
@@ -1059,6 +1096,13 @@ class CalibrationStepPage(StepPage):
         if content is not None:
             content.activate()
         self.display.set_room(room)
+        self._arranged = self.display.texts()
+
+    def event(self, event: QEvent) -> bool:
+        if event.type() in LOOK_CHANGES:  # the texts can get another size
+            self._card_key = self._shown = None
+            self._arrange_later()
+        return super().event(event)
 
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802 (Qt name)
         if event.type() == QEvent.Type.Resize and obj is self.scroll.viewport():

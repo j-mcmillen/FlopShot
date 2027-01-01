@@ -724,6 +724,9 @@ class FocusStepPage(StepPage):
         self.proxy = proxy
         self.step = step
         self.kept = KeptBoard(store)
+        #: What the widgets show now: see ``show_state``.
+        self._shown: tuple[Any, ...] | None = None
+        self._readings: list[Any] = [None, None]
         self.card = Card(CARD_TITLE)
         self.state_label = text_label(name="focus_text")
         self.keep_label = text_label(colour=AMBER, name="focus_keep")
@@ -798,7 +801,24 @@ class FocusStepPage(StepPage):
         )
 
     def show_state(self, i: FocusInputs, connected: Mapping[str, bool]) -> None:
-        view = focus_view(i)
+        """It changes the widgets only after a change, as ``CalibrationStepPage.show_state`` (issue
+        #675)."""
+        view, step, now = focus_view(i), self.step, self.proxy.now_ns()
+        shown = {c: step.run.values.get(c) if view.lit else None for c in self.panels}
+        shown = {
+            c: None if one is None or now - one.t_ns > FRESH_NS else one for c, one in shown.items()
+        }
+        reasons = {
+            c: picture_reason(c, i, connected.get(c, False), step.run.text) for c in self.panels
+        }
+        # A reading has an array: the object itself is compared, never with ``==``.
+        readings = [None if one is None else one.reading for one in shown.values()]
+        best = [None if one is None else one.best for one in shown.values()]
+        reads = (view, i.loose, step.can_be_set, bool(step.run.values), best, reasons)
+        same = all(a is b for a, b in zip(readings, self._readings, strict=True))
+        if same and reads == self._shown:
+            return
+        self._shown, self._readings = reads, readings
         self.card.show_word(view.word, view.colour)
         self.state_label.setText(view.text)
         set_css(self.state_label, "color: #ffb0ab; font-weight: bold;" if view.problem else "")
@@ -821,13 +841,8 @@ class FocusStepPage(StepPage):
         self.done_button.setEnabled(self.step.can_be_set)
         self.end_button.setVisible(view.held or i.loose)
         self.reset_button.setEnabled(bool(self.step.run.values))
-        now = self.proxy.now_ns()
         for camera, panel in self.panels.items():
-            shown = self.step.run.values.get(camera) if view.lit else None
-            if shown is not None and now - shown.t_ns > FRESH_NS:
-                shown = None
-            reason = picture_reason(camera, i, connected.get(camera, False), self.step.run.text)
-            panel.show_value(shown, reason)
+            panel.show_value(shown[camera], reasons[camera])
 
     # ------------------------------------------------------------------ the end and the size
 

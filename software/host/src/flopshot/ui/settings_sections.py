@@ -1556,7 +1556,9 @@ class TeeWatchBox(QWidget):
         proxy = self.page.proxy
         if (*tee.base_tee_watch(proxy), tee.unused_zones_text(proxy)) != self._loaded:
             self.load()  # the core reports other settings of the session (review m5)
-        else:
+        elif self.values() != self.present:
+            # The rows tell when their change operates. Without a change there is nothing to tell,
+            # and these events come up to 10 times each second (issue #675).
             self.show_state()
 
     def session_ended(self) -> None:

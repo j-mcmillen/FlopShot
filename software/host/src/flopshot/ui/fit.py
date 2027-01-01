@@ -38,6 +38,8 @@ ELLIPSIS = "…"
 #: The events of a window that goes to another screen, or of a new scale of its screen: a text can
 #: get another width.
 SCREEN_CHANGES = (QEvent.Type.ScreenChangeInternal, QEvent.Type.DevicePixelRatioChange)
+#: Also of another font or style.
+LOOK_CHANGES = (*SCREEN_CHANGES, QEvent.Type.FontChange, QEvent.Type.StyleChange)
 #: ``QFontMetrics.elidedText`` measures with fractions of a pixel: it can need 1 px more.
 ELIDE_SLACK = 2
 #: A long text to measure the space around the text of a button (without the style minimum).

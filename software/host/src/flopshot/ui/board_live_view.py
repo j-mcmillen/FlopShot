@@ -187,7 +187,7 @@ def draw_picture(view: np.ndarray | None, marks: Marks, width: int, height: int)
         if view is not None:
             # Two times faster than the smooth ``QImage.scaled`` (measured: 0.4 ms and 0.9 ms).
             small = cv2.resize(view, (w, h), interpolation=cv2.INTER_LINEAR)
-            data = np.ascontiguousarray(small[:, ::-1])  # the mirror
+            data = cv2.flip(small, 1)  # the mirror; the other threads run during the two calls
             image = QImage(data.data, w, h, data.strides[0], QImage.Format.Format_BGR888)
             painter.drawImage(0, 0, image)  # its pixels are those of ``data``
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
