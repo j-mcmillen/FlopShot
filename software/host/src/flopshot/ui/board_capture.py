@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QProgressBar,
+    QScrollArea,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
@@ -502,6 +503,13 @@ class PoseDisplay(QWidget):
         for layout in layouts:  # at once: no picture is on a text until the next pass
             if layout is not None:
                 layout.activate()
+        # Qt keeps the last height of each widget in the layout above it. When the page activates
+        # its layout before the event of an inner one, Qt does not clear that height, and the page
+        # was then one line higher than its texts.
+        widget: QWidget | None = self
+        while widget is not None and not isinstance(widget, QScrollArea):
+            widget.updateGeometry()
+            widget = widget.parentWidget()
 
     def _texts_height(self, width: int) -> int:
         """The height of all of the display without the pictures."""
