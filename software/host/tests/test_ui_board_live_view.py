@@ -681,6 +681,7 @@ def test_the_page_tells_that_a_still_board_outside_the_box_starts_the_flashes() 
     assert board_capture.OTHER_STILL_S == 3.0
     assert "outside the box, when the board is still for 3 s" in bm.MODE_TEXTS["still"]
     assert "or for 3 s at another place" in cs.ON_STILL_TEXT
+    assert "or for 3 s outside it" in bm.CONTINUE_TEXTS["still"]
 
 
 @pytest.mark.parametrize("phase", ["paused", "failed"])

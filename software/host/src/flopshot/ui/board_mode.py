@@ -40,8 +40,8 @@ MODE_TEXTS = {
 #: Beside the button "Continue": the values are possibly below the edge of the window then.
 CONTINUE_TEXTS = {
     STILL: (
-        'Mode (field "Take each picture"): when the board is in the box and still, WITHOUT A '
-        "COUNTDOWN."
+        'Mode (field "Take each picture"): when the board is in the box and still, or for '
+        f"{OTHER_STILL_S:.0f} s outside it, WITHOUT A COUNTDOWN."
     ),
     TIME: (
         f'Mode (field "Take each picture"): by the time, {HOLD_S:g} s of HOLD STILL before the '
