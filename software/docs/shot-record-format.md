@@ -1242,7 +1242,7 @@ Fields:
 | `baseline_check` | object or `null` | `mechanical_m`, `calibrated_m`, `difference_mm`, `relative` |
 | `pictures` | list | One object for each picture of each camera: `name`, `camera`, `corners`, `rejected` (`null`, a code of the detection, `"excluded"` or `"copy"`: a picture with the same view as an earlier picture is not used), `rms_px`, `distance_m`, `tilt_deg`, `tilt_x_deg`, `tilt_y_deg`, `sharpness` |
 | `settings` | object | The limits and options of the calculation |
-| `capture` | object | Information on the pictures, for example `camera_mode` and `camera_settings`. `board_shape`: the measured bend of the board (`bend_mm`, `bend_sigma_mm`, `sag_x_mm`, `sag_y_mm`, `twist_mm`, and the effect of the bend on the shot values `effect_speed_pct`, `effect_vla_deg`, `effect_hla_deg`; [calibration](calibration.md), section 6.4). |
+| `capture` | object | Information on the pictures, for example `camera_mode` and `camera_settings`. `board_shape`: the measured bend of the board (`bend_mm`, `bend_sigma_mm`, `sag_x_mm`, `sag_y_mm`, `twist_mm`, and the effect of the bend on the shot values `effect_speed_pct`, `effect_vla_deg`, `effect_hla_deg`; since issue #679 also `print_rms_mm`, `print_max_mm`, `print_max_row`, `print_max_col` and `corner_offsets_mm`; [calibration](calibration.md), sections 6.2 and 6.4). `wrong_corners` (issue #679): `count`, `corners` and `pictures` ([calibration](calibration.md), section 2.2). |
 
 `active.json` of the calibration store: one JSON object with one field, `calibration_id` (text): the identifier of the active camera calibration, never a path. The file of that identifier must be in the store. A reader refuses a value that is not an identifier (the form above, nothing more).
 

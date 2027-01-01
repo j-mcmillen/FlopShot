@@ -21,14 +21,12 @@ import pytest
 
 from flopshot.calibration import solve
 from flopshot.calibration.board import DEFAULT_BOARD
-from flopshot.calibration.solve import CalibrationSettings, Picture, calibrate
+from flopshot.calibration.solve import CalibrationSettings, calibrate
 from flopshot.synth.camcal import board_poses, calibration_rig, truth_pictures
 
 #: The calibrations of the Monte Carlo test, and those of them with a jackknife.
 TRIALS = 60
 WITH_SIGMA = 12
-
-SIZES = {"a": (1280, 800), "b": (1280, 800)}
 
 
 def _turn(deg: float) -> np.ndarray:
@@ -43,37 +41,19 @@ def _jackknife_of_a_mean(
     """``_jackknife`` with a calibration that is only the mean of one number for each picture:
     the turn of camera B (degrees) and the effects are that mean. The position of camera B (mm)
     is 1, 2 and 3 times the mean in x, y and z, thus the baseline is ``sqrt(14)`` times it."""
-    names = [f"pair_{k:04d}" for k in range(len(values))]
-    value_of = dict(zip(names, values, strict=True))
-    detection = {n: SimpleNamespace(name=n, accepted=True) for n in names}
-    pictures: Any = [Picture(n, {"a": detection[n], "b": detection[n]}) for n in names]
-    lens: Any = SimpleNamespace(k=np.eye(3), dist=np.zeros(5))
+    value_of = {f"pair_{k:04d}": float(v) for k, v in enumerate(values)}
 
-    def result(mean: float) -> dict[str, np.ndarray]:
+    def without(group: set[str]) -> Any:
+        mean = float(np.mean([v for n, v in value_of.items() if n not in group]))
         t = mean / 1000.0 * np.array([1.0, 2.0, 3.0])
-        return {"R_unit_cam_b": _turn(mean), "t_unit_cam_b": t}
-
-    def stereo_of(_pts: Any, pairs: Any, *_a: Any) -> dict[str, np.ndarray]:
-        return result(float(np.mean([value_of[p.name] for p in pairs])))
+        return SimpleNamespace(R_unit_cam_b=_turn(mean), t_unit_cam_b=t)
 
     def effects_of(full: Any, other: Any) -> Any:
         d = 1000.0 * float(other.t_unit_cam_b[0] - full.t_unit_cam_b[0])
         return SimpleNamespace(speed_pct=d, vla_deg=-2.0 * d, hla_deg=3.0 * d)
 
-    monkeypatch.setattr(solve, "_calibrate_lens", lambda *_a: lens)
-    monkeypatch.setattr(solve, "_stereo", stereo_of)
     monkeypatch.setattr(solve, "effects", effects_of)
-    return solve._jackknife(
-        DEFAULT_BOARD,
-        pictures,
-        set(),
-        {c: list(detection.values()) for c in "ab"},
-        SIZES,
-        CalibrationSettings(board_shape="flat", jackknife_groups=groups),
-        {"a": lens, "b": lens},
-        SimpleNamespace(**result(float(np.mean(values)))),  # type: ignore[arg-type]
-        np.zeros(3),
-    )
+    return solve._jackknife(list(value_of), groups, without(set()), without)
 
 
 @pytest.mark.parametrize(("count", "groups"), [(20, 20), (10, 10), (20, 10), (40, 10)])

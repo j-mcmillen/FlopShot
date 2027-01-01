@@ -191,15 +191,15 @@ def test_u3_the_normal_case_still_takes_pairs(scene) -> None:
 
 
 def test_u2_enough_comes_only_from_a_calculation_that_accepts(rig) -> None:
-    """24 poses all at 0.78 m pass the count rules; the calculation refuses them (uncertain).
-    The guidance does not say enough. The plan of poses at 0.36 m to 0.78 m: enough, and the
-    calculation accepts it."""
-    far = [dataclasses.replace(p, distance_m=0.78) for p in board_poses(24, seed=1)]
-    pics = truth_pictures(rig, far, seed=11)
+    """24 pictures with a large detection error (0.6 px) pass the count rules; the calculation
+    refuses them. The guidance does not say enough. The same poses with the usual error: enough,
+    and the calculation accepts them. (Before issue #679 the example was 24 poses at 0.78 m: the
+    common solution accepts them, and its error against the truth is less than 0.05 %.)"""
+    pics = truth_pictures(rig, board_poses(24, seed=1), noise_px=0.6, seed=11)
     g = guidance(pics, DEFAULT_BOARD)
     assert g.ready and not g.enough
     assert g.trial_result is not None and g.trial_result.refused
-    assert "uncertain" in {r.code for r in g.trial_result.refusals()}
+    assert "high_error" in {r.code for r in g.trial_result.refusals()}
     assert any("refuses these pictures" in m for m in g.missing)
     assert calibrate(pics, DEFAULT_BOARD).refused
 

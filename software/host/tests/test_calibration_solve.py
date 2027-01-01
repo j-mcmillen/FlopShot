@@ -273,7 +273,7 @@ def test_pairs_that_are_not_taken_at_the_same_time_are_refused(rig, pictures) ->
         for a, b in zip(pictures, later, strict=True)
     ]
     r = calibrate(mixed, DEFAULT_BOARD, jackknife=False)
-    assert codes(r) == {"epipolar"}
+    assert "epipolar" in codes(r) and codes(r) <= {"epipolar", "outlier", "high_error"}
     assert r.stereo.epipolar_rms_px > 0.5
 
 

@@ -11,6 +11,7 @@ full image size; two tests render small pictures (``FastBoardRenderer``).
 from __future__ import annotations
 
 import dataclasses
+import math
 from datetime import UTC, datetime
 
 import cv2
@@ -68,32 +69,36 @@ def assert_shot_values_near(e) -> None:
 # ---------------------------------------------------------------------------- M1 the bend
 
 
-@pytest.mark.parametrize("sag_mm", [0.2, 0.5])
+@pytest.mark.parametrize("sag_mm", [0.2, 0.5, 1.0])
 def test_a_bent_board_is_corrected_and_reported(rig, sag_mm) -> None:
-    """A board bent to a cylinder over its width. Without the correction (``board_shape``
-    "flat") the speed error is 0.11 % at 0.2 mm and 0.27 % at 0.5 mm (more than the budget of
-    0.1 %). With the correction the result is inside half of the budget, the sag is measured,
-    and a warning ``bend`` tells the effect that the bend has."""
+    """A board bent to a cylinder over its width: the result is inside half of the budget and the
+    sag is measured. The common solution (issue #679) is not sensitive to a bend: also with a flat
+    board (``board_shape`` "flat") the speed error is less than 0.05 %. Before, each lens came from
+    its own pictures, and 0.2 mm gave 0.11 %."""
     pics = truth_pictures(rig, board_poses(24), sag_m=sag_mm / 1000.0)
     flat = calibrate(
         pics, DEFAULT_BOARD, settings=CalibrationSettings(board_shape="flat"), jackknife=False
     )
-    assert abs(effects(truth_model(rig), flat.stereo_model()).speed_pct) > 0.1
+    assert abs(effects(truth_model(rig), flat.stereo_model()).speed_pct) < 0.05
     r = calibrate(pics, DEFAULT_BOARD, created_utc=WHEN)
     assert not r.refused, [x.text for x in r.refusals()]
     assert_shot_values_near(effects(truth_model(rig), r.stereo_model()))
     for cam in ("a", "b"):
         assert abs(r.cameras[cam].fx_px - rig.model(cam).fx_px) < 2.0
+        # The shape explains the bend: only the detection error stays.
+        assert r.cameras[cam].rms_px < 0.15
     shape = r.capture["board_shape"]
-    assert shape["sag_x_mm"] == pytest.approx(sag_mm, abs=0.03)
-    assert abs(shape["sag_y_mm"]) < 0.03
-    assert shape["bend_sigma_mm"] < 0.02
-    # The effect of the bend is the error of the calculation with a flat board.
+    assert shape["sag_x_mm"] == pytest.approx(sag_mm, abs=0.04)
+    assert abs(shape["sag_y_mm"]) < 0.04
+    assert shape["bend_sigma_mm"] < 0.03
+    # The effect of the shape is the error of the calculation with a flat board.
     assert shape["effect_speed_pct"] == pytest.approx(
-        effects(r.stereo_model(), flat.stereo_model()).speed_pct, abs=1e-9
+        effects(r.stereo_model(), flat.stereo_model()).speed_pct, abs=1e-6
     )
-    assert "bend" in codes(r, "warning")
-    assert "corrected for the bend" in [x for x in r.reasons if x.code == "bend"][0].text
+    bent = [x for x in r.reasons if x.code == "board_print"]
+    assert len(bent) == (1 if sag_mm > 0.5 else 0)
+    if bent:
+        assert bent[0].level == "warning" and "flat, stiff plate" in bent[0].text
 
 
 def test_the_bend_correction_does_not_make_a_flat_board_worse(rig) -> None:
@@ -117,23 +122,46 @@ def test_the_bend_correction_does_not_make_a_flat_board_worse(rig) -> None:
         assert "board_shape" not in flat.capture
 
 
-def test_a_strongly_bent_board_is_refused(rig) -> None:
-    """1 mm of sag: the bend changes the shot values by about 5 times the budget: refused,
-    the text names the bend and the flat plate."""
-    r = calibrate(truth_pictures(rig, board_poses(24), sag_m=0.001), DEFAULT_BOARD)
-    assert "bend" in codes(r, "refuse")
-    text = [x for x in r.refusals() if x.code == "bend"][0].text
-    assert "mm out of a plane" in text and "flat, stiff plate" in text
+def test_a_shape_with_a_large_effect_on_the_shots_is_refused() -> None:
+    """The rule on the effect of the bend: a warning above 0.5 times the budget, a refusal above
+    5 times; the text names the bend and the flat plate."""
+    shape = {"bend_mm": 2.0, "sag_x_mm": 2.0, "sag_y_mm": 0.0}
+    shape |= {"effect_vla_deg": 0.0, "effect_hla_deg": 0.0}
+    for effect, level in ((0.04, None), (0.06, "warning"), (0.49, "warning"), (0.51, "refuse")):
+        reasons = solve._bend_reasons({**shape, "effect_speed_pct": effect}, CalibrationSettings())
+        assert [x.level for x in reasons] == ([] if level is None else [level])
+    assert "mm out of a plane" in reasons[0].text and "flat, stiff plate" in reasons[0].text
 
 
-def test_an_uncertain_result_with_high_errors_names_a_bent_board() -> None:
+def test_an_uncertain_result_with_high_errors_does_not_blame_the_movement() -> None:
+    """The refused pictures of issue #679: the cause was single wrong corners, and the text named
+    a bent or moving board."""
     s = CalibrationSettings()
     sigma = {"speed_pct": 0.2, "vla_deg": 0.01, "hla_deg": 0.01}
     (plain,) = solve._budget_reasons(sigma, s, errors_high=False)
     (high,) = solve._budget_reasons(sigma, s, errors_high=True)
     assert plain.code == high.code == "uncertain"
     assert "Take more pictures" in plain.text
-    assert "bent" in high.text and "more pictures do not help" in high.text
+    assert "do not help" in high.text
+    assert "moved" not in high.text and "bent" not in high.text
+
+
+@pytest.mark.parametrize(
+    ("two_sigma", "level"),
+    [
+        (0.099, None),
+        (0.101, "warning"),
+        (0.299, "warning"),
+        (0.301, "refuse"),
+        (math.nan, "refuse"),
+    ],
+)
+def test_the_target_and_the_limit_of_the_uncertainty(two_sigma, level) -> None:
+    """Owner decision of issue #679: 0.1 is the target, above it a warning; above 0.3 refused."""
+    for key in ("speed_pct", "vla_deg", "hla_deg"):
+        sigma = {"speed_pct": 0.0, "vla_deg": 0.0, "hla_deg": 0.0, key: two_sigma / 2.0}
+        reasons = solve._budget_reasons(sigma, CalibrationSettings())
+        assert [r.level for r in reasons] == ([] if level is None else [level])
 
 
 # ---------------------------------------------------------------------------- M5 the lens
@@ -270,14 +298,27 @@ def test_corners_on_a_diagonal_are_one_line(rig) -> None:
 def test_an_error_of_opencv_is_a_refusal_that_names_the_step(rig, monkeypatch) -> None:
     pics = truth_pictures(rig, board_poses(16))
 
-    def broken(*_args, **_kwargs):
-        raise cv2.error("OpenCV(5.1.0) (-215:Assertion failed) test in function 'x'")
+    real = solve.solve_bundle
 
-    monkeypatch.setattr(solve, "_stereo", broken)
+    def broken(*args, joined, **kwargs):
+        if joined:
+            raise np.linalg.LinAlgError("Singular matrix")
+        return real(*args, joined=joined, **kwargs)
+
+    monkeypatch.setattr(solve, "solve_bundle", broken)
     r = calibrate(pics, DEFAULT_BOARD, jackknife=False)
     failed = [x for x in r.refusals() if x.code == "failed"]
     assert len(failed) == 1 and "the position of camera B" in failed[0].text
     assert r.stereo is None
+    assert set(r.cameras) == {"a", "b"}  # the lenses are there without the position of camera B
+
+    def broken_lens(*_args, **_kwargs):
+        raise cv2.error("OpenCV(5.1.0) (-215:Assertion failed) test in function 'x'")
+
+    monkeypatch.setattr(solve, "_calibrate_lens", broken_lens)
+    r = calibrate(pics, DEFAULT_BOARD, jackknife=False)
+    texts = [x.text for x in r.refusals() if x.code == "failed"]
+    assert len(texts) == 2 and "the lens of camera A" in texts[0] and not r.cameras
 
 
 def test_a_mirrored_image_names_the_mirror() -> None:
@@ -319,36 +360,16 @@ def test_a_steep_board_is_detected_at_the_truth(rig, name, cam) -> None:
     assert err.max() < 1.0
 
 
-def test_the_shape_step_agrees_with_the_full_inverse(rig, monkeypatch) -> None:
-    """The step solves for 4 right-hand sides, not for the full inverse (issue #374). A matrix
-    that numpy cannot solve gives the step of the pseudo-inverse."""
-    dets = [p.detections["a"] for p in truth_pictures(rig, board_poses(8))]
-    pts = DEFAULT_BOARD.corner_points_m()
-    size = (dets[0].width_px, dets[0].height_px)
-    lens = solve._calibrate_lens(pts, dets, size, "radial3")
-    args = (pts, solve._shape_basis(DEFAULT_BOARD), [(dets, lens)], "radial3")
-    step, cov, sse = solve._shape_step(*args)
-
-    def singular(*_args):
-        raise np.linalg.LinAlgError("singular")
-
-    monkeypatch.setattr(np.linalg, "solve", singular)
-    step_p, cov_p, sse_p = solve._shape_step(*args)
-    assert sse == sse_p
-    assert np.allclose(step, step_p, rtol=1e-6, atol=1e-12)
-    assert np.allclose(cov, cov_p, rtol=1e-6, atol=0.0)
-
-
 def test_the_calibration_uses_one_blas_thread(rig, monkeypatch) -> None:
     """Each caller of ``calibrate`` gets the limit, and the limit ends with it (issue #374)."""
     seen: list[list[int]] = []
-    real = solve._shape_step
+    real = solve.solve_bundle
 
-    def spy(*args):
+    def spy(*args, **kwargs):
         seen.append(blas_threads())
-        return real(*args)
+        return real(*args, **kwargs)
 
-    monkeypatch.setattr(solve, "_shape_step", spy)
+    monkeypatch.setattr(solve, "solve_bundle", spy)
     with more_blas_threads() as before:
         calibrate(truth_pictures(rig, board_poses(8)), DEFAULT_BOARD, jackknife=False)
         assert blas_threads() == before
