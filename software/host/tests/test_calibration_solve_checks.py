@@ -30,6 +30,7 @@ from flopshot.synth.camcal import (
     board_poses,
     calibration_rig,
     corner_truth,
+    printed_corner_points,
     truth_pictures,
 )
 
@@ -131,6 +132,93 @@ def test_a_shape_with_a_large_effect_on_the_shots_is_refused() -> None:
         reasons = solve._bend_reasons({**shape, "effect_speed_pct": effect}, CalibrationSettings())
         assert [x.level for x in reasons] == ([] if level is None else [level])
     assert "mm out of a plane" in reasons[0].text and "flat, stiff plate" in reasons[0].text
+
+
+def shrunk(rig, scale, *, turned=False, pairs=24, seed=1, noise_px=0.15, **kwargs):
+    """A flat board with another scale along its rows and along its columns. ``turned``: turned by
+    90 degrees in one half of the pictures."""
+    poses = board_poses(pairs, seed=seed)
+    if turned:
+        poses = [
+            dataclasses.replace(p, roll_deg=p.roll_deg + 90.0 * (k // 2 % 2))
+            for k, p in enumerate(poses)
+        ]
+    points = printed_corner_points(scale=scale)
+    pics = truth_pictures(rig, poses, noise_px=noise_px, seed=seed + 50, points_m=points)
+    return calibrate(pics, kwargs.pop("board", DEFAULT_BOARD), jackknife=False, **kwargs)
+
+
+@pytest.mark.parametrize(
+    ("scale", "turned", "level"),
+    [
+        ((0.997, 1.0), False, "warning"),
+        ((0.997, 1.0), True, "warning"),
+        ((0.995, 1.0), False, "refuse"),
+        ((0.99, 1.0), False, "refuse"),
+        ((0.99, 1.0), True, "refuse"),
+        ((1.0, 0.99), False, "refuse"),
+    ],
+)
+def test_a_board_that_is_small_in_one_direction(rig, scale, turned, level) -> None:
+    """Finding 1 of the review of pull request 682: the speed error was 0.24 % to 0.82 %, and the
+    result was accepted with the text that the board is bent and that the result is corrected."""
+    r = shrunk(rig, scale, turned=turned)
+    (reason,) = [x for x in r.reasons if x.code == "board_scale_direction"]
+    assert reason.level == level
+    assert r.status == ("refused" if level == "refuse" else "warning")
+    direction = r.capture["board_shape"]["direction_pct"]
+    # The fx / fy of the truth lenses are 0.9988 and 0.9993, not 1.
+    assert direction == pytest.approx(100 * (scale[0] / scale[1] - 1), abs=0.12)
+    assert ("shorter along the rows" in reason.text) is (direction < 0)
+    assert "the ball speed can be wrong" in reason.text
+    assert "along the rows and along the columns" in reason.text
+    # No other reason gives a false cause or tells that the result is correct.
+    assert "bend" not in codes(r)
+    for x in r.reasons:
+        assert "is corrected for" not in x.text and "flatter" not in x.text
+
+
+def test_the_mean_square_size_and_turned_pictures_correct_the_speed(rig) -> None:
+    """The remedy that the warning tells."""
+    before = shrunk(rig, (0.997, 1.0))
+    after = shrunk(rig, (0.997, 1.0), turned=True, board=DEFAULT_BOARD.scaled(0.9985))
+    assert abs(effects(truth_model(rig), before.stereo_model()).speed_pct) > 0.2
+    assert_shot_values_near(effects(truth_model(rig), after.stereo_model()))
+
+
+@pytest.mark.parametrize("pairs", [12, 20, 34])
+def test_a_correct_board_has_no_reason_about_its_directions(rig, pairs) -> None:
+    for seed in range(1, 11):
+        r = shrunk(rig, (1.0, 1.0), pairs=pairs, seed=seed, noise_px=0.2)
+        assert not {"board_scale_direction", "board_places", "bend"} & codes(r), seed
+        assert abs(r.capture["board_shape"]["direction_pct"]) < 0.12
+
+
+def test_the_limits_of_the_difference_between_the_directions() -> None:
+    s = CalibrationSettings()
+    for value, level in (
+        (math.nan, None),
+        (0.149, None),
+        (-0.151, "warning"),
+        (0.399, "warning"),
+        (-0.401, "refuse"),
+    ):
+        reasons = solve._direction_reasons(value, s)
+        assert [x.level for x in reasons] == ([] if level is None else [level])
+
+
+def test_the_reason_of_the_shape_tells_its_cause() -> None:
+    """The effect of the shape comes from the bend or from the places of the corners."""
+    shape = {"bend_mm": 0.02, "sag_x_mm": 0.0, "sag_y_mm": 0.0, "print_rms_mm": 0.2}
+    shape |= {"effect_speed_pct": 0.2, "effect_vla_deg": 0.0, "effect_hla_deg": 0.0}
+    s = CalibrationSettings()
+    (bend,) = solve._bend_reasons(shape, s, 0.2)
+    (places,) = solve._bend_reasons(shape, s, 0.9)
+    assert bend.code == "bend" and "corrected for the bend" in bend.text
+    assert places.code == "board_places" and "the board is bent" not in places.text
+    assert "flatter" not in places.text and "measure the square size" in places.text
+    (open_error,) = solve._bend_reasons(shape, s, 0.9, corrected=False)
+    assert "corrected" not in open_error.text
 
 
 def test_an_uncertain_result_with_high_errors_does_not_blame_the_movement() -> None:

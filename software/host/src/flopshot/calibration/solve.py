@@ -53,7 +53,7 @@ import numpy as np
 
 from flopshot.blasthreads import one_blas_thread
 from flopshot.calibration.board import BoardSpec
-from flopshot.calibration.budget import StereoModel, effects
+from flopshot.calibration.budget import ShotEffect, StereoModel, effects
 from flopshot.calibration.bundle import (
     BoardShape,
     Solution,
@@ -168,6 +168,12 @@ class CalibrationSettings:
     print_max_mm: float = 0.3
     print_rms_mm: float = 0.15
     flat_max_mm: float = 0.5
+    #: The difference between the scale of the board along its rows and along its columns (percent,
+    #: ``_scale_direction``): a warning above the first value, a refusal above the second. The
+    #: picture shows the difference, but not which of the two is wrong: the speed error is up to
+    #: approximately 0.8 times the difference, thus 0.32 % at the second value.
+    direction_warning_pct: float = 0.15
+    direction_limit_pct: float = 0.4
     #: A picture is a copy of an earlier picture when the median distance of the common corners is
     #: less than this (px): ``guidance.same_pose``, the value of ``GuidanceSettings.duplicate_px``.
     duplicate_px: float = 25.0
@@ -348,6 +354,26 @@ def _print_numbers(spec: BoardSpec, shape: BoardShape) -> dict[str, Any]:
             for (x, y), h in zip(shape.offsets, z, strict=True)
         ],
     }
+
+
+def _scale_direction(spec: BoardSpec, sol: Solution) -> float:
+    """The scale of the board along its rows divided by the scale along its columns, minus 1
+    (percent; negative: the squares are too short along the rows). NaN without the two lenses.
+
+    The pixels of the cameras are square, thus fx and fy are equal. When the board is upright in the
+    pictures, a large part of the difference goes into ``fx / fy`` of the two cameras; when it is
+    turned by 90 degrees in some of them, all of it goes into the places of the corners. The sum of
+    the two parts is almost the same in the two cases. The part of the lenses is the smaller of the
+    two values, and 0 when they have different signs: the board is the same for the cameras."""
+    if set(sol.lenses) != set(CAMERAS):
+        return math.nan
+    a, b = (float(sol.lenses[c][0] / sol.lenses[c][1]) - 1.0 for c in CAMERAS)
+    lens = min(a, b, key=abs) if a * b > 0 else 0.0
+    good = sol.shape.anchor
+    pts, move = spec.corner_points_m()[good, :2], sol.shape.offsets[good]
+    pts = pts - pts.mean(axis=0)
+    along = (pts * move).sum(axis=0) / (pts * pts).sum(axis=0)
+    return 100.0 * (lens + float(along[0] - along[1]))
 
 
 def _pair_names(pairs: Sequence[Picture], min_common: int) -> list[str]:
@@ -752,8 +778,14 @@ def calibrate(
 
     # The shape of the board: its numbers, and its effect on the shot values (the calibration
     # with a flat board against the corrected calibration).
+    direction = math.nan if sol is None else _scale_direction(board, sol)
+    direction_reasons = _direction_reasons(direction, settings)
+    reasons.extend(direction_reasons)
     if settings.board_shape != "flat" and sol is not None:
         shape: dict[str, Any] = dict(_bend(board, sol.shape.bend, sol.bend_cov))
+        if math.isfinite(direction):
+            shape["direction_pct"] = direction
+        places: float | None = None
         if settings.board_shape == "corners":
             shape.update(_print_numbers(board, sol.shape))
         if stereo is not None:
@@ -770,9 +802,15 @@ def calibrate(
                         "effect_hla_deg": effect.hla_deg,
                     }
                 )
+                if (
+                    settings.board_shape == "corners"
+                    and _times_budget(effect, settings) > settings.bend_warning
+                ):
+                    places = _places_part(board, views, first, settings, sol, flat)
         capture_out["board_shape"] = shape
-        reasons.extend(_bend_reasons(shape, settings))
-        reasons.extend(_print_reasons(shape, settings))
+        corrected = not direction_reasons
+        reasons.extend(_bend_reasons(shape, settings, places, corrected))
+        reasons.extend(_print_reasons(shape, settings, corrected))
 
     # Step 3: the uncertainty (jackknife) and the effect on the shot values.
     budget_sigma: dict[str, float] | None = None
@@ -1192,57 +1230,131 @@ def _orientation_reasons(st: StereoResult) -> list[Reason]:
     return out
 
 
-def _bend_reasons(shape: Mapping[str, float], s: CalibrationSettings) -> list[Reason]:
-    """The limits of the bend (``CalibrationSettings.bend_warning`` and ``bend_limit``)."""
-    checks = (
-        ("effect_speed_pct", s.budget_speed_pct),
-        ("effect_vla_deg", s.budget_vla_deg),
-        ("effect_hla_deg", s.budget_hla_deg),
-    )
-    parts = [abs(float(shape[k])) / b for k, b in checks if k in shape and b > 0]
-    if not parts or not all(math.isfinite(p) for p in parts):
+def _direction_reasons(direction_pct: float, s: CalibrationSettings) -> list[Reason]:
+    """The limits of the difference between the two directions of the board
+    (``CalibrationSettings.direction_warning_pct`` and ``direction_limit_pct``)."""
+    size = abs(direction_pct)
+    if not size > s.direction_warning_pct:  # also NaN
         return []
-    ratio = max(parts)
+    refuse = size > s.direction_limit_pct
     text = (
-        f"the board is bent: its corners are {shape['bend_mm']:.2f} mm out of a plane (sag "
-        f"{shape['sag_x_mm']:+.2f} mm along the rows, {shape['sag_y_mm']:+.2f} mm along the "
-        f"columns). A calculation with a flat board would change the ball speed by "
-        f"{shape['effect_speed_pct']:+.3f} %, the VLA by {shape['effect_vla_deg']:+.3f} degrees "
-        f"and the HLA by {shape['effect_hla_deg']:+.3f} degrees ({ratio:.1f} times the budget)"
+        f"the squares of the board are {size:.2f} % {'shorter' if direction_pct < 0 else 'longer'} "
+        "along the rows than along the columns. The calculation cannot tell which of the two is "
+        f"wrong: the ball speed can be wrong by up to approximately {0.8 * size:.1f} %. Measure "
+        "the squares along the rows and along the columns, over many squares. "
     )
+    if refuse:
+        text += (
+            f"More than {s.direction_limit_pct:g} % is not permitted: print the board again with "
+            "the scale of each direction corrected"
+        )
+    else:
+        text += (
+            "Enter the mean of the two as the square size, and turn the board by 90 degrees in "
+            "some of the pictures; or print the board again with the scale of each direction "
+            "corrected"
+        )
+    return [Reason("refuse" if refuse else "warning", "board_scale_direction", text)]
+
+
+def _times_budget(effect: ShotEffect, s: CalibrationSettings) -> float:
+    """The largest of the three effects, as a part of its budget."""
+    parts = (
+        (effect.speed_pct, s.budget_speed_pct),
+        (effect.vla_deg, s.budget_vla_deg),
+        (effect.hla_deg, s.budget_hla_deg),
+    )
+    return max((abs(e) / b for e, b in parts if b > 0), default=0.0)
+
+
+def _places_part(
+    board: BoardSpec,
+    views: Sequence[View],
+    first: Mapping[str, _Lens],
+    s: CalibrationSettings,
+    sol: Solution,
+    flat: Solution,
+) -> float | None:
+    """The part (0 to 1) of the effect of the shape that comes from the places of the corners in
+    the plane of the board, and not from the bend: a calculation with the bend only divides the
+    effect. None when this calculation fails."""
+    try:
+        bent = _solution_model(_joint(board, views, first, s, "quadratic", True))
+    except (cv2.error, np.linalg.LinAlgError):
+        return None
+    places = _times_budget(effects(_solution_model(sol), bent), s)
+    bend = _times_budget(effects(bent, _solution_model(flat)), s)
+    return places / (places + bend) if places + bend > 0 else None
+
+
+def _bend_reasons(
+    shape: Mapping[str, float],
+    s: CalibrationSettings,
+    places: float | None = None,
+    corrected: bool = True,
+) -> list[Reason]:
+    """The limits of the effect of the shape (``CalibrationSettings.bend_warning`` and
+    ``bend_limit``). ``places``: ``_places_part``; above one half the cause is not the bend, and the
+    code is ``board_places``. ``corrected`` False: the board has a scale error that the calculation
+    does not correct (``_direction_reasons``), and the text does not tell that it is corrected."""
+    if not all(k in shape for k in ("effect_speed_pct", "effect_vla_deg", "effect_hla_deg")):
+        return []
+    effect = ShotEffect(
+        shape["effect_speed_pct"], shape["effect_vla_deg"], shape["effect_hla_deg"], 0.0
+    )
+    ratio = _times_budget(effect, s)
+    if not math.isfinite(ratio) or not ratio > s.bend_warning:
+        return []
+    change = (
+        f"would change the ball speed by {effect.speed_pct:+.3f} %, the VLA by "
+        f"{effect.vla_deg:+.3f} degrees and the HLA by {effect.hla_deg:+.3f} degrees "
+        f"({ratio:.1f} times the budget)"
+    )
+    if places is not None and places > 0.5:
+        code = "board_places"
+        text = (
+            f"the corners of the board are not at the places of the board numbers "
+            f"({shape['print_rms_mm']:.2f} mm RMS in the plane of the board). A calculation with "
+            f"the board numbers {change}; {places * 100:.0f} % of this comes from these places and "
+            "not from a bend"
+        )
+        name = "the places of the corners"
+        advice = (
+            "Examine the print, and measure the square size along the rows and along the columns"
+        )
+    else:
+        code = "bend"
+        text = (
+            f"the board is bent: its corners are {shape['bend_mm']:.2f} mm out of a plane (sag "
+            f"{shape['sag_x_mm']:+.2f} mm along the rows, {shape['sag_y_mm']:+.2f} mm along the "
+            f"columns). A calculation with a flat board {change}"
+        )
+        name = "the bend"
+        advice = "Make the board flatter (glue it to a flat, stiff plate)"
     if ratio > s.bend_limit:
-        return [
-            Reason(
-                "refuse",
-                "bend",
-                text + f". The tool corrects a smooth bend only; more than {s.bend_limit:g} "
-                "times the budget is not safe. Glue the board to a flat, stiff plate and take "
-                "the pictures again",
-            )
-        ]
-    if ratio > s.bend_warning:
-        return [
-            Reason(
-                "warning",
-                "bend",
-                text + ". The result is corrected for the bend. Make the board flatter (glue it "
-                "to a flat, stiff plate)",
-            )
-        ]
-    return []
+        text += (
+            f". The tool corrects a small, smooth error only; more than {s.bend_limit:g} times the "
+            f"budget is not safe. {advice}, and take the pictures again"
+        )
+        return [Reason("refuse", code, text)]
+    if corrected:
+        text += f". The result is corrected for {name}"
+    return [Reason("warning", code, f"{text}. {advice}")]
 
 
-def _print_reasons(shape: Mapping[str, Any], s: CalibrationSettings) -> list[Reason]:
+def _print_reasons(
+    shape: Mapping[str, Any], s: CalibrationSettings, corrected: bool = True
+) -> list[Reason]:
     """The places of the corners against the board numbers (``print_max_mm``, ``print_rms_mm``,
-    ``flat_max_mm``)."""
+    ``flat_max_mm``). ``corrected``: see ``_bend_reasons``."""
     if "print_max_mm" not in shape:
         return []
     fault = shape["print_max_mm"] > s.print_max_mm
     bent = shape["bend_mm"] > s.flat_max_mm
     if not fault and not bent and shape["print_rms_mm"] <= s.print_rms_mm:
         return []
-    advice = ""
-    if fault:
+    advice = ". The result is corrected for this" if corrected else ""
+    if fault and corrected:
         advice += ". Look for a fault of the print at that corner"
     if bent:
         advice += ". Glue the board to a flat, stiff plate"
@@ -1254,7 +1366,7 @@ def _print_reasons(shape: Mapping[str, Any], s: CalibrationSettings) -> list[Rea
             f"{shape['print_max_row']}, column {shape['print_max_col']} (from the top left of the "
             f"board) is {shape['print_max_mm']:.2f} mm from its place, the other corners "
             f"{shape['print_rms_mm']:.2f} mm (RMS), and the board is {shape['bend_mm']:.2f} mm out "
-            f"of a plane. The result is corrected for this{advice}",
+            f"of a plane{advice}",
         )
     ]
 
