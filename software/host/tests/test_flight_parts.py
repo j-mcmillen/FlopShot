@@ -112,10 +112,31 @@ def test_images_measured_together_give_the_same_values_as_alone(views: dict[str,
         (alone,) = measure([look], SETTINGS, reach_px=9.0)
         assert (c is None) == (alone is None)
         if c is not None and alone is not None:
-            assert c.move == pytest.approx(alone.move, rel=1e-11, abs=1e-11)
-            assert c.cov == pytest.approx(alone.cov, rel=1e-11, abs=1e-11)
+            # Equal also in the last bit.
+            assert np.array_equal(c.move, alone.move)
+            assert np.array_equal(c.cov, alone.cov)
             one, other = ((v.grow, v.grow_sigma, v.seen, v.rms) for v in (c, alone))
-            assert tuple(one) == pytest.approx(tuple(other), rel=1e-11, abs=1e-11)
+            assert one == other
+
+
+def test_a_place_that_is_not_a_number_does_not_stop_the_round(views: dict[str, View]) -> None:
+    """Such a ball image has no measurement, with and without a lamp, and the other images of the
+    round have the same values as without it."""
+    lit = replace(views["a"], lamp=np.array([0.1, -0.1, 0.0]))
+    for view in (views["a"], lit):
+        soft = blurred(ball_picture(view, P))
+        good = Look(soft, view, P + np.array([0.003, -0.002, 0.0]))
+        bad = [
+            replace(good, p_unit=np.array([np.nan, 0.03, 0.7])),
+            replace(good, p_unit=np.full(3, np.nan)),
+            replace(good, down_px=float("nan")),
+        ]
+        (alone,) = measure([good], SETTINGS, reach_px=9.0)
+        got = measure([bad[0], good, *bad[1:]], SETTINGS, reach_px=9.0)
+        assert alone is not None and got[1] is not None
+        assert np.array_equal(got[1].move, alone.move)
+        assert [c is None for c in got] == [True, False, True, True]
+        assert measure(bad, SETTINGS, reach_px=9.0) == [None] * 3
 
 
 def test_the_peaks_are_the_places_that_nothing_beside_them_exceeds(views: dict[str, View]) -> None:

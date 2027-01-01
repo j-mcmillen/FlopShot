@@ -18,6 +18,7 @@ change each other.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import lru_cache
@@ -168,7 +169,7 @@ def measure(
     if not looks:
         return out
     n = len(looks)
-    outline = np.empty((n, OUTLINE_POINTS, 2))
+    visible = np.zeros(n, dtype=bool)
     expected = np.empty((n, OUTLINE_POINTS, 2))
     normals = np.empty((n, OUTLINE_POINTS, 2))
     for view in {id(x.view): x.view for x in looks}.values():
@@ -178,16 +179,22 @@ def measure(
         down[:, 1] = [looks[i].down_px for i in mine]
         edge, ratio = view.lit_outline(p)
         edge = edge + down[:, None, :]
-        normal = edge - (view.project_each(p) + down)[:, None, :]
+        centre = view.project_each(p) + down
+        # Before ``edge_offsets``, which cannot use NaN: a ball image without a place has no
+        # measurement, and the other ones of the round are measured.
+        fine = np.all(np.isfinite(edge), axis=(1, 2)) & np.all(np.isfinite(centre), axis=1)
+        mine, p, edge, centre = mine[fine], p[fine], edge[fine], centre[fine]
+        visible[mine] = True
+        normal = edge - centre[:, None, :]
         normal /= np.linalg.norm(normal, axis=2, keepdims=True)
-        outline[mine], normals[mine], expected[mine] = edge, normal, edge
+        normals[mine], expected[mine] = normal, edge
         if ratio is not None:
             # The steepest decrease of the light is not at the outline (``shade``): on each line,
             # the distance of an edge counts from the place where the edge of this ball is.
-            offset = edge_offsets(ratio, view.radius(p)[:, None])
+            offset = edge_offsets(ratio[fine], view.radius(p)[:, None])
             expected[mine] = edge + offset[..., None] * normal
     # ``index``: the number in ``looks`` of each ball image that remains.
-    index = np.nonzero(np.all(np.isfinite(outline) & np.isfinite(normals), axis=(1, 2)))[0]
+    index = np.nonzero(visible)[0]
     if not len(index):
         return out
     normals = normals[index]
@@ -234,11 +241,9 @@ def measure(
         z[part], miss[part] = ends[rows, k], away[rows, k]
     good = miss < near_px
     count = np.count_nonzero(good, axis=1)
-    ok = (
-        (count >= max(least, 1))
-        & (np.hypot(z[:, 0], z[:, 1]) <= reach_px + 1.0)
-        & (np.abs(z[:, 2] - grow) <= limit)
-    )
+    # ``math.hypot``: the last bit of ``np.hypot`` is frequently another one.
+    far = np.array([math.hypot(x, y) for x, y in z[:, :2].tolist()])
+    ok = (count >= max(least, 1)) & (far <= reach_px + 1.0) & (np.abs(z[:, 2] - grow) <= limit)
     rms = np.zeros(len(index))
     info = np.tile(np.eye(3), (len(index), 1, 1))
     for i in np.nonzero(ok)[0]:
@@ -247,7 +252,9 @@ def measure(
         # The edges of adjacent lines are not independent: one shade or one mark moves some of them.
         noise = max(rms[i], settings.flight_edge_sigma_px) ** 2 * settings.flight_edge_correlation
         info[i] = lines.T @ lines / noise
-    info[:, 2, 2] += 1.0 / sigma**2
+    # One value after the other: for some values, the square of a Python number (``pow``) and the
+    # square of an array (a product) differ in the last bit.
+    info[:, 2, 2] += [1.0 / q**2 for q in sigma.tolist()]
     cov = np.linalg.inv(info + 1e-9 * np.eye(3))
     widest = np.sqrt(np.linalg.eigvalsh(cov[:, :2, :2])[:, -1])
     ok &= ~(widest > settings.flight_centre_sigma_max_px)
@@ -323,7 +330,8 @@ def _fitted(
     stop."""
     prior = np.zeros((len(z), 1, 3, 3))
     prior[..., 0, 0] = prior[..., 1, 1] = 1e-3
-    prior[:, 0, 2, 2] = (_SCALE_PX / sigma) ** 2
+    # One value after the other, as in ``measure``: the square of an array has other last bits.
+    prior[:, 0, 2, 2] = [(_SCALE_PX / q) ** 2 for q in sigma.tolist()]
     run = np.arange(len(z))  # the ball images whose fit did not stop
     for k in range(_ITERATIONS):
         scale = _SCALE_PX * (2.0 if k < 2 else 1.0)
