@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from core_rig import S, make_hello, reply
 from test_calibration_calframes import CALFRAMES, SYNC_BACK, CalRig, queue_command
-from test_calibration_calframes_gate import placed
+from test_calibration_calframes_gate import still_ball
 from test_core_safety import is_arm_command
 
 from flopshot.core import commands as cmd
@@ -166,8 +166,9 @@ def test_the_session_calibration_sends_no_arm_and_opens_no_gate(t: CalRig) -> No
     t.run()
     t.frames(t.start())
     t.end()
-    placed(t)  # a still ball: only the lock stops 'ball present'
-    assert t.core.tee.may_open() == ""
+    # A still ball. The state holds the gate, and the detector does not run then (issue #675).
+    still_ball(t)
+    assert t.core.tee.gate == "closed"
     assert [c for c in t.sent()[n:] if is_arm_command(c)] == [CALFRAMES]
 
 
