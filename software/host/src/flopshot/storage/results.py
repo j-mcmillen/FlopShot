@@ -50,6 +50,7 @@ from pathlib import Path
 from typing import Any
 
 from flopshot.storage import names
+from flopshot.storage.fields import FLASH_KEY
 from flopshot.storage.fileio import fsync_dir, json_text, write_bytes_durable
 
 FORMAT_ANALYSIS = "flopshot-analysis"
@@ -85,6 +86,10 @@ METHODS = ("stereo", "radius", "ball_depth", "pattern", "model", "radar")
 name uses the status only: the check accepts any text."""
 RESULTS = ("ok", "partial", "failed")
 """The values of ``result`` (section 12.3)."""
+PATH_STATUSES = ("ok", "rejected", "none")
+PATH_MODELS = ("straight", "bounce")
+IMAGE_CHECK_STATES = ("agrees", "off", "not_measured")
+"""The values of ``status``, ``model`` and ``image_checks[].state`` of ``ball_path`` (12.6)."""
 LEVEL_REFERENCES = ("mat", "spirit_level_adjusted")
 """The values of ``level_reference`` that are not ``null`` (section 12.3)."""
 NOT_NEGATIVE_KEYS = ("ball_speed_mps", "club_speed_mps", "spin_rate_rpm")
@@ -449,6 +454,43 @@ def _check_ball_at_rest(c: _Checker, data: Mapping[str, Any]) -> None:
                 c.number(circle, key, f"{where}cameras.{cam}.")
 
 
+def _check_ball_path(c: _Checker, data: Mapping[str, Any]) -> None:
+    """The optional object ``ball_path`` (section 12.6, issue #627). A file without it is valid."""
+    if "ball_path" not in data:
+        return
+    path = c.obj(data["ball_path"], "ball_path")
+    if path is None:
+        return
+    where = "ball_path."
+    c.one_of(path, "status", where, PATH_STATUSES)
+    c.text(path, "reason", where, null=True)
+    c.one_of(path, "model", where, (*PATH_MODELS, None))
+    c.number(path, "bounce_us", where, null=True)
+    if path.get("bounce_us") is not None and path.get("model") != "bounce":
+        c.bad(f"{where}bounce_us", 'must be null when the model is not "bounce"')
+    if not c.has(path, "image_checks", where):
+        return
+    if not isinstance(path["image_checks"], list):
+        c.bad(f"{where}image_checks", "must be a list")
+        return
+    for i, item in enumerate(path["image_checks"]):
+        one = c.obj(item, f"{where}image_checks[{i}]")
+        if one is None:
+            continue
+        at = f"{where}image_checks[{i}]."
+        c.one_of(one, "camera", at, _CAMERAS)
+        if c.has(one, "frame", at) and not (_is_int(one["frame"]) and one["frame"] >= 0):
+            c.bad(f"{at}frame", "must be a whole number, 0 or more")
+        if c.has(one, FLASH_KEY, at) and not (one[FLASH_KEY] is None or _is_int(one[FLASH_KEY])):
+            c.bad(f"{at}{FLASH_KEY}", "must be a whole number or null")
+        for key in ("t_us", "x", "y"):
+            c.number(one, key, at)
+        c.number(one, "r", at, low=0.0)
+        c.one_of(one, "state", at, IMAGE_CHECK_STATES)
+        c.number(one, "distance_px", at, null=True, low=0.0)
+        c.one_of(one, "used", at, (True, False))
+
+
 def _check_quality(c: _Checker, data: Mapping[str, Any]) -> None:
     q = c.obj(data.get("quality"), "quality") if c.has(data, "quality", "") else None
     if q is None:
@@ -539,6 +581,7 @@ def check_analysis_object(data: Any) -> list[str]:
     _check_cameras(c, obj)
     _check_times(c, obj)
     _check_ball_at_rest(c, obj)
+    _check_ball_path(c, obj)
 
     statuses: dict[str, str] = {}
     shot = c.obj(obj.get("shot"), "shot") if c.has(obj, "shot", "") else None

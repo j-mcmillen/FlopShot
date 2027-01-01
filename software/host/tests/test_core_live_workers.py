@@ -50,7 +50,9 @@ LIMIT_S = 60.0
 
 @pytest.fixture(scope="module")
 def sources(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
-    """Small sessions: two shots of a plain ball, and the shots of a marked ball."""
+    """Small sessions: two shots of a plain ball, and the shots of a marked ball.
+
+    The images are 320 x 200 px: a ball speed is only estimated there (``partial``)."""
     out = tmp_path_factory.mktemp("sets")
     found = {}
     for name in ("full-driver", "spin-placed"):
@@ -261,8 +263,8 @@ def test_a_worker_that_does_not_start_loses_no_result(
         return made[-1]
 
     with _live(session, make_workers=make) as rig:
-        assert rig.shot(1)["result"] == "ok"
-        assert rig.shot(2)["result"] == "ok"
+        assert rig.shot(1)["result"] in ("ok", "partial")
+        assert rig.shot(2)["result"] in ("ok", "partial")
     assert len(made) == 1 and rig.analysis.workers_lost == 1  # no new pair: the limit is 0
     (message,) = rig.messages()
     assert reason in message.text
@@ -328,7 +330,7 @@ def test_an_error_in_the_app_during_the_warm_up_does_not_change_the_shots(
         raise MemoryError("no memory in the test")
 
     with _live(session) as rig:
-        assert rig.shot(1)["result"] == "ok"
+        assert rig.shot(1)["result"] in ("ok", "partial")
         workers = rig.analysis._workers
         assert workers is not None
         with monkeypatch.context() as patch:
@@ -338,7 +340,7 @@ def test_an_error_in_the_app_during_the_warm_up_does_not_change_the_shots(
         # The answer that nobody read is not the answer of a second call.
         with pytest.raises(WorkerLost):
             workers.warm_up()
-        assert rig.shot(2)["result"] == "ok"
+        assert rig.shot(2)["result"] in ("ok", "partial")
         assert rig.analysis.workers_lost == 0 and len(rig.answers) == 2
         # An error with a shot ends the pair at once.
         with pytest.raises(WorkerLost, match="MemoryError"):
@@ -395,7 +397,7 @@ def test_the_number_of_new_workers_has_a_limit(session: Path) -> None:
     _NoStart.made = 0
     with _live(session, make_workers=_NoStart) as rig:
         for _ in range(live.WORKER_RESTARTS + 3):
-            assert rig.shot(1)["result"] == "ok"
+            assert rig.shot(1)["result"] in ("ok", "partial")
             rig.clear()
     assert _NoStart.made == live.WORKER_RESTARTS + 1 == rig.analysis.workers_lost
     assert len(rig.messages()) == 1
@@ -783,4 +785,4 @@ def test_a_session_of_the_runner_uses_the_workers(
     assert pair is not None and _ended(pair._processes)
     assert analysis.workers_lost == 0 and analysis.workers_cpu_s > 0
     results = [json.loads(p.read_text(encoding="utf-8")) for p in tmp_path.rglob("analysis.json")]
-    assert [r["result"] for r in results] == ["ok", "ok"]
+    assert [r["result"] in ("ok", "partial") for r in results] == [True, True]

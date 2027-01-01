@@ -41,8 +41,8 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from flopshot.analysis.associate import record_flashes
 from flopshot.analysis.detect.interface import Detector
+from flopshot.analysis.flashes import record_flashes
 from flopshot.analysis.frames import frame_flash_counts
 from flopshot.analysis.pipeline import detect_frames, record_input
 from flopshot.analysis.types import FrameDetections

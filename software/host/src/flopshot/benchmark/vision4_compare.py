@@ -11,7 +11,8 @@ fault. This command compares two reports shot by shot, thus it finds a change fo
 
 It reads only ``shots.csv`` and ``run.json`` of the two data folders: no session, no image and no
 ``truth.json``. A file of before issue #416 has no ``analysis_ms``, no ``computer`` and no
-``ambiguous_reasons``: what is not there is "not known", and "not known" is not a fault.
+``ambiguous_reasons`` (a run with the analysis 0.19.0 or later also does not have the last one):
+what is not there is "not known", and "not known" is not a fault.
 
 Which shots are compared:
 

@@ -35,7 +35,6 @@ from flopshot.benchmark.interface import (
     QualityFlag,
     Result,
     ShotValue,
-    ambiguous_reasons,
 )
 from flopshot.benchmark.vision4 import (
     ALL_FULL,
@@ -140,12 +139,12 @@ def test_the_two_readings_and_the_one_camera_rule() -> None:
 
 
 def test_the_cause_names_an_uncertainty_above_the_measured_limit() -> None:
-    # HLA uncertainty 0.3 degrees: more than the measured limit 0.25 degrees (section 10.2).
-    s = _shot(status="estimated", sigma=0.3)
-    # The speed limit is 0.5 % of the value: 0.3 m/s of 55 m/s is 0.55 %.
+    # HLA uncertainty 0.7 degrees: more than the measured limit 0.6 degrees (section 10.2).
+    s = _shot(status="estimated", sigma=0.7)
+    # The speed limit is 0.5 % of the value: 0.7 m/s of 55 m/s is 1.3 %.
     assert s.sigma_names() == "sigma_speed sigma_VLA sigma_HLA"
     assert s.cause() == "estimated: sigma_speed sigma_VLA sigma_HLA"
-    assert _shot(status="estimated", sigma=0.26, speed=60.0).sigma_names() == "sigma_VLA sigma_HLA"
+    assert _shot(status="estimated", sigma=0.26, speed=60.0).sigma_names() == "sigma_VLA"
     assert _shot(status="estimated", sigma=0.01).cause() == "estimated, no cause given"
 
 
@@ -637,7 +636,7 @@ def test_the_table_and_the_check_of_the_image_causes_of_the_full_run() -> None:
     assert not any("radius_contradiction" in x.text for x in check(_ci_shots(), "ci"))
 
 
-def test_a_file_without_the_reasons_can_be_read_and_does_not_pass_the_rule() -> None:
+def test_a_file_without_the_reasons_can_be_read_and_has_no_rule_for_them() -> None:
     cell = ("study", 0.5, "full-irons")
     shots = _with_reasons(cell, ["rival unused-on-path"])
     text = shots_csv(shots)
@@ -658,16 +657,10 @@ def test_a_file_without_the_reasons_can_be_read_and_does_not_pass_the_rule() -> 
     row = next(r for r in count_cause_rows(back) if (r.profile, r.distance_m, r.set_name) == cell)
     assert (row.few_ball_images, row.not_known, row.rival) == (1, 1, 0)
     lines = check(back, "full")
-    bad = [x for x in lines if not x.ok]
-    assert len(bad) == 1 and bad[0].rule == "3" and "study 0.50 m full-irons" in bad[0].text
-    assert "the file has no column ambiguous_reasons" in bad[0].text
+    # The flight fit gives no such reasons (issue #627): the rule is only for a file with them.
+    assert all(x.ok for x in lines) and not any(x.rule == "3" for x in lines)
     report = markdown(back, {"part": "full"}, data_folder="data")
-    assert "The data table has no column `ambiguous_reasons`" in report
-    assert "| `study` | 0.5 m | `full-irons` | 100 | 1 | 0 | 0 | 0 | 0 | 1 | not known |" in report
-    assert (
-        'The flash count as a cause (issue #231, section 6): 11 of 12 rows at 0.5 m obey "2 of '
-        '100 or fewer"; rows with reasons that are not known: 1.'
-    ) in report
+    assert "The flash count as a cause" not in report
 
 
 def test_a_file_with_the_column_and_a_short_row_is_refused() -> None:
@@ -993,7 +986,6 @@ def test_shot_of_takes_the_rows_of_compare() -> None:
         detector="x",
         detector_version="1",
         positions=BallPositions(method="stereo"),
-        ambiguous_reasons=("rival", "unused-on-path"),
     )
     o = RecordOutcome("full-irons-study", "sess", "id", 3, "7i", 0.7, truth, result)
     s = shot_of(o, compare_record(o), profile="study", set_name="full-irons", seed=11)
@@ -1010,61 +1002,18 @@ def test_shot_of_takes_the_rows_of_compare() -> None:
     assert s.value("vla_deg").status == "estimated"
     assert s.value("hla_deg") == Value(-2.0, None, None, "none", None)
     assert s.inside_a("ball_speed_mps") and not s.inside_a("hla_deg")
-    # Issue #231: the reasons of the associate step come from the result.
-    assert s.reasons == "rival unused-on-path"
-    assert (
-        shot_of(
-            replace(o, result=replace(result, ambiguous_reasons=())),
-            compare_record(o),
-            profile="study",
-            set_name="full-irons",
-            seed=11,
-        ).reasons
-        == ""
-    )
+    # Issue #627: the analysis has no reasons of the associate step any more.
+    assert s.reasons is None
 
 
-def test_shot_of_gives_no_reason_for_a_shot_with_an_analysis_error() -> None:
-    # Review of pull request #264, F5: a shot without a result has "" (no reason), not None
-    # (not known): the file has no form for "not known" in one row, and the shot is in no
-    # class of the count. With None, a file of such shots only would lose the column.
+def test_shot_of_a_shot_with_an_analysis_error() -> None:
     truth = {"shot": {"ball_speed_mps": 50.0, "vla_deg": 10.0, "hla_deg": -2.0}}
     o = RecordOutcome("full-irons-study", "sess", "id", 3, "7i", 0.5, truth, None, "boom")
     s = shot_of(o, compare_record(o), profile="study", set_name="full-irons", seed=11)
-    assert s.analysis_error == "boom" and s.reasons == "" and s.reason_class() == ""
+    assert s.analysis_error == "boom" and s.reasons is None
     text = shots_csv([s])
-    assert text.splitlines()[0].endswith(",inside_b,ambiguous_reasons")
+    assert text.splitlines()[0].endswith(",inside_b")
     assert read_shots_csv(text) == [s]
-
-
-def test_the_reasons_of_a_result_of_an_odd_form() -> None:
-    # Review of pull request #264, F4 and F5: only a tuple, a list, a set or a frozenset of
-    # texts gives names.
-    def of(value: object) -> tuple[str, ...]:
-        return ambiguous_reasons(SimpleNamespace(ambiguous_reasons=value))
-
-    assert of(("rival", "unused-on-path")) == ("rival", "unused-on-path")
-    assert of(["rival"]) == ("rival",)
-    assert of({"rival", "no-line"}) == ("no-line", "rival")
-    assert of(frozenset({"rival"})) == ("rival",)
-    assert of(()) == () and ambiguous_reasons(None) == () and ambiguous_reasons(object()) == ()
-    # One text is not a sequence of names: not ("r", "i", "v", "a", "l").
-    assert of("rival") == ()
-    for odd in (7, 1.5, b"rival", {"rival": 1}, (None, 1), ("rival", 1), lambda: ("rival",)):
-        assert of(odd) == (), odd
-    # A name with white space cannot become two names in the CSV field; an empty name is
-    # dropped.
-    assert of(("rival", "no line", " a\tb ", "", "  ")) == ("rival", "no_line", "a_b")
-    truth = {"shot": {"ball_speed_mps": 50.0, "vla_deg": 10.0, "hla_deg": -2.0}}
-    result = SimpleNamespace(ambiguous_reasons=("rival", "launch at flash"))
-    o = RecordOutcome("full-irons-study", "sess", "id", 3, "7i", 0.5, truth, result)
-    s = shot_of(o, compare_record(o), profile="study", set_name="full-irons", seed=11)
-    assert s.reasons == "rival launch_at_flash" and read_shots_csv(shots_csv([s])) == [s]
-    # A value of an odd form does not stop the job of the session.
-    o = replace(o, result=SimpleNamespace(ambiguous_reasons=7))
-    assert (
-        shot_of(o, compare_record(o), profile="study", set_name="full-irons", seed=11).reasons == ""
-    )
 
 
 # ---------------------------------------------------------------- the command
@@ -1103,10 +1052,10 @@ def test_the_command_runs_writes_the_tables_and_makes_the_report_again(tmp_path:
         (0.5, "full-driver", 1),
         (0.7, "full-driver", 1),
     ]
-    # Issue #231: the real analysis gives the reasons of the associate step (no reason: "").
+    # Issue #627: the analysis has no reasons of the associate step: no such column.
     header = (data / "shots.csv").read_text(encoding="utf-8").splitlines()[0]
-    assert header.endswith(",inside_b,ambiguous_reasons,analysis_ms")
-    assert all(s.reasons is not None for s in shots)
+    assert header.endswith(",inside_b,analysis_ms")
+    assert all(s.reasons is None for s in shots)
     # Issue #416: the time of the analysis of each shot, and the computer of the run.
     assert all(s.analysis_ms is not None and s.analysis_ms > 0 for s in shots)
     meta = json.loads((data / "run.json").read_text(encoding="utf-8"))

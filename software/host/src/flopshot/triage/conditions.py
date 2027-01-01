@@ -87,9 +87,10 @@ The lines
   result: not known.
 - 4.2: "these shots" are the recorded shots with a ball speed of any status: the flags of a
   disagreement change the ball speed to "estimated" (vision design section 10.1), thus with
-  only the shots of 4.1 the line could not fail. Bad: the flag ``mic_disagrees`` or
-  ``launch_outside_window``, or a club detection that is not before the impact. Good: the
-  two flags were examined, ``mic_difference_us`` exists and the detection is before the impact.
+  only the shots of 4.1 the line could not fail. Bad: the flag ``mic_disagrees`` (or
+  ``launch_outside_window``, in a file of an analysis before 0.19.0), or a club detection that is
+  not before the impact. Good: the flag ``mic_disagrees`` was examined, ``mic_difference_us``
+  exists and the detection is before the impact.
 - 4.3 and 4.4: the size of ``radar_club_difference`` / ``radar_ball_difference`` is 0.10 or
   less (section 12.7).
 - 4.5: always ``NOT_KNOWN``: a person examines it.
@@ -183,6 +184,7 @@ RECORD_DELAY_S = SHOT_END_TIMEOUT_S + FRAME_WAIT_S
 SYNTHETIC_TEXT = "Synthetic session: this is not a result of real shots."
 BALL_KEYS = ("ball_speed_mps", "vla_deg", "hla_deg")
 CLUB_KEY = "club_speed_mps"
+#: ``launch_outside_window``: only in a file of an analysis before 0.19.0 (issue #627).
 TIME_FLAGS = ("mic_disagrees", "launch_outside_window")
 CAMERAS = ("a", "b")
 
@@ -857,7 +859,7 @@ def _times_ok(r: RecordTriage) -> Judgement:
         return False
     # The analysis can examine the flag ``mic_disagrees`` without a microphone time: then the
     # flag does not apply, but the times were not compared.
-    compared = a.mic_difference_us is not None and all(f in a.examined for f in TIME_FLAGS)
+    compared = a.mic_difference_us is not None and TIME_FLAGS[0] in a.examined
     return True if compared and detection else None
 
 

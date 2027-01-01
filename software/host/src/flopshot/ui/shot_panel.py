@@ -40,6 +40,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from flopshot.dataset.shotdata import (
+    BOUNCED_REASON,
     ESTIMATED,
     LOW_CONFIDENCE_TEXT,
     MEASURED,
@@ -214,12 +215,13 @@ def value_content(name: str, value: ShotValue, reason: str = "") -> TileContent:
 
 
 def smash_content(data: ShotData) -> TileContent:
-    """Ball speed / club speed. Only two measured speeds give a number (owner decision D5)."""
+    """Ball speed / club speed. Only two measured speeds give a number (owner decision D5). A ball
+    speed after a bounce on the mat gives none (issue #627): it is not the speed at the club."""
     name = "SMASH FACTOR"
     ball, club = data.value("ball_speed_mps"), data.value("club_speed_mps")
     measured = ball.status == MEASURED and club.status == MEASURED
-    if not measured or not ball.value or not club.value or club.value <= 0:
-        mark = not_available(SMASH_REASON)
+    if data.bounced or not measured or not ball.value or not club.value or club.value <= 0:
+        mark = not_available(BOUNCED_REASON if data.bounced else SMASH_REASON)
         return TileContent(name, mark=mark, tip=f"Smash factor: {mark}")
     low = ball.low_confidence or club.low_confidence
     mark = f"{SMASH_MARK}, {LOW_CONFIDENCE_TEXT}" if low else SMASH_MARK

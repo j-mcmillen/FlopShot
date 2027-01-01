@@ -15,6 +15,7 @@ from typing import Any
 
 import numpy as np
 
+from flopshot.analysis.result import ball_path
 from flopshot.benchmark.interface import CAMERAS, cameras_used, result_versions, value_of
 from flopshot.benchmark.targets import SHOT_KEYS
 from flopshot.link.clock import format_utc_us
@@ -229,6 +230,7 @@ def analysis_object(
             "level_reference": getattr(result, "level_reference", None),
             "pointing_sigma_deg": _num(getattr(result, "pointing_sigma_deg", None)),
         }
+    path = ball_path(getattr(result, "fit", None))
     if word != "failed":
         error = None
     elif not error:
@@ -253,6 +255,7 @@ def analysis_object(
         "cameras": _cameras(result),
         "times": _times(result, record, duration_ms),
         "ball_at_rest": _ball_at_rest(result),
+        **({} if path is None else {"ball_path": path}),
         "shot": _shot(result),
         "radar": _radar(radar),
         "comparison": {

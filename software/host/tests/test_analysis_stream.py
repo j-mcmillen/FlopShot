@@ -15,8 +15,8 @@ from stream_split import split_record
 
 from flopshot.analysis import analyse_record, record_input
 from flopshot.analysis import frames as fr
-from flopshot.analysis.associate import record_flashes
 from flopshot.analysis.detect import ClassicDetector, classic
+from flopshot.analysis.flashes import record_flashes
 from flopshot.analysis.result import to_json
 from flopshot.storage.model import AppInfo, ShotRecord
 from flopshot.storage.reader import read_session, read_shot
@@ -266,10 +266,12 @@ def test_a_shot_with_dim_images_gives_the_ball_values(
     for key, limit in (("ball_speed_mps", 0.5), ("vla_deg", 1.0), ("hla_deg", 2.5)):
         value = out.quality.values[key].value
         assert value is not None and abs(value - truth["shot"][key]) < limit, key
-    # Without step 14 there is no ball image at all.
+    # Without step 14 the detector gives no ball image at all. The flight fit does not need one.
     monkeypatch.setattr(classic, "with_dim_balls", lambda image, context, found: found)
     without = analyse_record(dim)
-    assert without.quality.values["ball_speed_mps"].value is None
+    assert without.quality.values["ball_speed_mps"].value == pytest.approx(
+        out.quality.values["ball_speed_mps"].value, rel=0.005
+    )
 
 
 # ---------------------------------------------------------------- the marked ball

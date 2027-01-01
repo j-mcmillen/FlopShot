@@ -7,8 +7,10 @@ The sets: ``difficult-glare``, ``difficult-round``, ``difficult-out``, ``club-co
 ``truth.json``; the analysis does not read it. The club speed counts only for a shot with the
 object ``club`` in its truth (as the benchmark, vision-design.md section 12.5).
 
-The size runs in the test suite by default: the size ``ci`` (320 x 200), the profile ``study``,
-0.5 m and 0.7 m. The environment changes it, for the measurement on the larger size:
+The default case of the test suite: the profile ``study``, 0.5 m and 0.7 m, 1 shot for each. The
+sets that show the condition (``GOOD_MIN``) have the size ``full``: the limits of the flight fit in
+pixels (issue #627) are for that size. The other sets have the size ``ci`` (320 x 200), because
+their render is slow. The environment changes the case, then with one size for all the sets:
 
 - ``FLOPSHOT_DIFFICULT_SIZE``: ``ci`` or ``full``.
 - ``FLOPSHOT_DIFFICULT_COUNT``: the number of shots of each session (default: the count of
@@ -85,13 +87,11 @@ DISTANCES = [float(d) for d in os.environ.get("FLOPSHOT_DIFFICULT_DISTANCES", "0
 #: The error of a value with a good confidence must be at most this number of targets.
 TARGETS_MAX = 3.0
 #: The sets on which the test shows the condition: the smallest number of good values in the
-#: default case (``ci``, ``study``, 0.5 m and 0.7 m, 1 shot for each case). The measured number
-#: (13 December 2026, analysis 0.4.0) is MEASURED_GOOD; the minimum is half of it, rounded down:
-#: a change of the detector or of a factor can change some values, but a set that loses half of
-#: its good values no longer shows the condition and must be examined again. In another case
-#: (the environment) the minimum is 1 for each of these sets.
-MEASURED_GOOD = {"difficult-glare": 6, "difficult-round": 6, "difficult-out": 6}
-GOOD_MIN = {name: n // 2 for name, n in MEASURED_GOOD.items()}
+#: default case. Measured on 31 December 2026 with the flight fit: 6 of 8 values for each set (the
+#: two others are the spin and the club). On the size ``ci`` ``difficult-round`` has no good value:
+#: one ball image is then more than ``flight_agree_px`` from the path. In another case (the
+#: environment) the minimum is 1 for each of these sets.
+GOOD_MIN = {"difficult-glare": 5, "difficult-round": 5, "difficult-out": 5}
 DEFAULT_CASE = (
     SIZE == "ci"
     and PROFILES == ["study"]
@@ -123,7 +123,15 @@ def folder_of_the_sessions(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 @pytest.fixture(scope="module")
 def values(folder_of_the_sessions: Path) -> list[dict]:
-    todo = jobs(sets=SETS, profiles=PROFILES, distances=DISTANCES, size=SIZE, count=COUNT)
+    sizes = [(SETS, SIZE, COUNT)]
+    if DEFAULT_CASE:
+        others = [name for name in SETS if name not in GOOD_MIN]
+        sizes = [(list(GOOD_MIN), "full", 1), (others, SIZE, COUNT)]
+    todo = [
+        job
+        for sets, size, count in sizes
+        for job in jobs(sets=sets, profiles=PROFILES, distances=DISTANCES, size=size, count=count)
+    ]
     return _values(todo, folder_of_the_sessions)
 
 

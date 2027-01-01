@@ -12,11 +12,10 @@ Vision 4 builds this package. At this time it contains:
 - ``settings``: ``AnalysisSettings``, the thresholds of the analysis (section 12.1). Task V4-T2.
 - ``geometry``: the projection of camera points, the image of a sphere and the epipolar check.
 - ``detect``: the detector interface and the first detector (section 7). Task V4-T1.
-- ``associate``: step 2, the flash numbers, the ball at rest and the stereo pairs (section
-  8.2). Task V4-T2.
-- ``position``: step 3, the position of the ball at each flash and of the ball at rest, with
-  a covariance (section 8.3). Task V4-T3 (issue #85).
-- ``fit``: step 4, the velocity and the launch time (section 8.4). Task V4-T4.
+- ``flight``: steps 2 to 4, one path of the ball to all the pictures of the shot: the flash
+  numbers, the positions, the velocity and the launch time (sections 8.2 to 8.4). Issue #627.
+- ``flashes``, ``lenses``: the flashes of a record and the lenses of the two cameras.
+- ``checks``: the comparison of the fit with the microphone and the radar (section 8.4).
 - ``reference``: step 5, the launch angles (section 8.5). Task V4-T4.
 - ``quality``: step 8, first version: the values and their status (sections 8.8, 10.2 to
   10.4). Task V4-T4; task V4-T5 adds the flags.

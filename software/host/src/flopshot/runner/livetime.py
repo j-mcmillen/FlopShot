@@ -69,8 +69,9 @@ is a wedge (``WEDGE_CLUBS``) and the ball speed is below ``SLOW_MARGIN`` (1.05) 
 speed at which two ball images of consecutive flashes touch: the ball diameter divided by the
 flash interval of the record (24.4 m/s with 1750 us; with the margin 25.6 m/s). The margin:
 the path of the ball is not parallel to the image, and the blur joins ball images that almost
-touch. The ball speed is that of the analysis result if it has one, else that of the truth of
-the synthetic shot. The analysis result does not tell if the overlap fit ran. The detector
+touch. The ball speed is that of the analysis result if it has one (not the speed after a
+bounce on the mat), else that of the truth of the synthetic shot. The analysis result does not
+tell if the overlap fit ran. The detector
 fits such ball images with the overlap fit (vision design, section 7.3, step 12), which takes
 more time. The owner accepted this time for now (issue #253): the group is in the report, but
 it does not count for the target.
@@ -471,6 +472,7 @@ class Probe:
 
     def __call__(self, event: object) -> None:
         from flopshot.core import outputs as out
+        from flopshot.dataset.shotdata import BALL_BOUNCED
 
         now = time.perf_counter_ns()
         if isinstance(event, out.ShotStarted):
@@ -496,6 +498,8 @@ class Probe:
                     shot.error = event.text
                 shot.duration_ms = event.duration_ms
                 speed = event.shot.get("ball_speed_mps") if event.ok else None
+                if BALL_BOUNCED in event.flags:
+                    speed = None  # the speed after the bounce, not that of the shot
                 if isinstance(speed, Mapping) and speed.get("status") != "none":
                     value = speed.get("value")
                     if isinstance(value, int | float) and not isinstance(value, bool):

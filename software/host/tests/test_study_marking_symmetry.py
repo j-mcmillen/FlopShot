@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from flopshot.analysis import orientation as ori
-from flopshot.analysis.associate import impact_from_microphone
+from flopshot.analysis.flashes import impact_from_microphone
 from flopshot.analysis.settings import AnalysisSettings
 from flopshot.analysis.types import AnalysisInput
 from flopshot.storage.model import AppInfo, ControllerInfo, Labels, ShotRecord
@@ -157,8 +157,9 @@ def test_the_comparison_finds_a_shifted_flash_number(shift: int) -> None:
 
 def test_the_known_case_is_a_shifted_flash_number(tmp_path: Path) -> None:
     """The case of the review of pull request #303 (``full-irons``): the error of 67 to 69
-    degrees is the turn of the ball in one flash time. The associate step gives each image the
-    number of the flash before the true one; against its true flash each orientation is right."""
+    degrees is the turn of the ball in one flash time. One picture with all the flashes does
+    not show the flash numbers: each image can get the number of the flash before or after the true
+    one. Against its true flash each orientation is right."""
     argv = ["known", "--size", "test", "--out", str(tmp_path / "out")]
     assert cli.main([*argv, "--render", str(tmp_path / "render")], say=lambda t: None) == 0
     with (tmp_path / "out" / "known_images.csv").open(encoding="utf-8") as f:
@@ -171,14 +172,14 @@ def test_the_known_case_is_a_shifted_flash_number(tmp_path: Path) -> None:
     assert all(float(r["err_true_deg"]) < 5.0 for r in rows)
     for r in rows:
         shift = int(r["flash_given"]) - int(r["flash_true"])
-        # 0 when a later associate step gives the true number.
-        assert shift in (-1, 0)
+        assert shift in (-1, 0, 1)
         assert float(r["err_given_deg"]) == pytest.approx(abs(shift) * turn, abs=5.0)
         # The impact time of the microphone removes the shift.
         assert float(r["err_mic_deg"]) < 5.0
-    # The launch time has the error of the flash numbers; the ball speed has not.
+    # The flash numbers are not certain: the flight fit gives no launch time then (issue #627). The
+    # ball speed does not depend on them.
     shifted = any(r["flash_given"] != r["flash_true"] for r in rows)
-    assert float(shot["launch_err_us"]) == pytest.approx(-1750.0 * shifted, abs=50.0)
+    assert shot["launch_err_us"] == "" if shifted else abs(float(shot["launch_err_us"])) < 50.0
     assert float(shot["mic_launch_err_us"]) == pytest.approx(0.0, abs=50.0)
     assert abs(float(shot["ball_speed_err_mps"])) < 0.1
     # The part ``delay`` on the same record: the exact sound delay gives the right numbers.
@@ -251,7 +252,6 @@ def test_the_delay_table_counts_the_shifted_shots() -> None:
             "true_delay_us": 2915.0,
             "error_us": error,
             "result": result,
-            "ambiguous": "" if result == "ok" else "hint-conflict",
             "flash_shift": shift,
             "launch_err_us": 0.0,
             "orient_err_a_deg": a,

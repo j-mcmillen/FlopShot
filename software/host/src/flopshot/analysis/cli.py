@@ -235,7 +235,7 @@ def select_calibration(choice: str, session: SessionData) -> CalibrationChoice:
             CALIBRATION_NONE,
             None,
             "Calibration: none. No camera calibration and no session calibration: the "
-            "analysis uses the default lens and one camera (vision design, section 11.4).",
+            "analysis gives no ball values (vision design, section 11.4).",
         )
     if not synthetic:
         raise ReplayError(
@@ -600,7 +600,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="auto: synthetic for a synthetic session, else real when calibrated, else none; "
         "real: host camera and session calibrations; synthetic: the perfect "
         "calibration of a synthetic session from truth.json (rig and geometry only); none: "
-        "no calibration, the default lens (the measured lens of one unit) and one camera (auto)",
+        "no calibration, thus no ball values (auto)",
     )
     p.add_argument(
         "--force",

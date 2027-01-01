@@ -6,7 +6,7 @@ task V4-T4, issue #86).
   provider and ``analyse_record``. Only the test reads ``truth.json`` to judge the result.
 - The benchmark with the real analysis: the interface of ``flopshot.benchmark.interface``, the
   result files of the benchmark, the two-camera rule.
-- The carried evidence: an ambiguous association, a missing ball at rest, one camera.
+- The carried evidence: the club images, a fit without a launch time, one camera.
 - Damaged and hostile record content: a defined failure result, never an exception.
 """
 
@@ -45,11 +45,12 @@ from flopshot.synth.sets.build import jobs, write_job
 from flopshot.synth.truth import read_truth
 
 #: (profile, set, distance, size, count): the cases where the detector of task V4-T1 finds the
-#: ball today (study 0.7 m, default 0.5 m), small and full size.
+#: ball today (study 0.7 m, default 0.5 m). Full size: the limits of the flight fit in pixels are
+#: for it, and at 320 x 200 px the fit rejects good shots (issue #627).
 SETS = [
-    ("study", "full-driver", 0.7, "ci", 2),
-    ("study", "full-wedges", 0.7, "ci", 2),
-    ("default", "full-irons", 0.5, "ci", 2),
+    ("study", "full-driver", 0.7, "full", 2),
+    ("study", "full-wedges", 0.7, "full", 2),
+    ("default", "full-irons", 0.5, "full", 2),
     ("study", "full-irons", 0.7, "full", 2),
 ]
 
@@ -77,6 +78,12 @@ def results(made: list[Path]) -> list[tuple[Path, object, AnalysisResult, dict]]
             inp = record_input(session, ref.path, record, provider)
             out.append((ref.path, inp, analyse_record(inp), read_truth(ref.path)))
     return out
+
+
+def _with_launch(results):
+    """The first shot with a certain launch time. A fast shot has none if one picture has all the
+    flashes: launch times one flash period apart are possible then (issue #627)."""
+    return next(row for row in results if row[2].fit.launch_us is not None)
 
 
 def _err(key: str, value: float, truth: float) -> float:
@@ -191,21 +198,11 @@ def test_the_benchmark_runs_the_real_analysis_and_writes_its_result_files(sessio
 # ---------------------------------------------------------------- carried evidence
 
 
-def test_the_associate_step_gets_the_occluder_boxes_and_the_club_images_of_the_floor(
-    results, monkeypatch
-):
-    # Integration of Vision 6 (review J4): the boxes that can hide a ball image are the boxes
-    # of detector 1.2.0 (FrameDetections.occluders), independent of the club observations;
-    # the club images of the association are the club observations of club_confidence_min or
-    # more. With the club boxes of detector 1.3.0 the associate step gave other ball values
-    # (the legs of the player; wrong values on club frames). The result keeps all detections.
+def test_the_club_images_have_the_confidence_floor(results):
+    # Integration of Vision 6 (review J4): the club images of the association are the club
+    # observations of club_confidence_min or more. The result keeps all detections, and the club
+    # observations do not change the ball values.
     _, inp, first, _ = results[0]
-    seen: list = []
-    real = pipeline.associate
-
-    def spy(detections, *args, **kwargs):
-        seen.append(detections)
-        return real(detections, *args, **kwargs)
 
     class WithClubs(pipeline.ClassicDetector):
         def detect(self, image, context):
@@ -216,20 +213,12 @@ def test_the_associate_step_gets_the_occluder_boxes_and_the_club_images_of_the_f
             )
             return replace(d, clubs=clubs)
 
-    monkeypatch.setattr(pipeline, "associate", spy)
     res = analyse_record(inp, WithClubs())
-    assert len(seen) == 1
-    detections = {(d.camera, d.frame): d for d in res.detections}
-    for d in seen[0]:
-        if d.status == "ok":
-            own = detections[(d.camera, d.frame)]
-            assert own.occluders is not None and d.clubs == own.occluders
     floor = AnalysisSettings().club_confidence_min
     images = [i.obs.confidence for imgs in res.association.club.values() for i in imgs]
     assert images and all(c >= floor for c in images) and set(images) == {0.3, 0.6}
     kept = [c.confidence for d in res.detections if d.status == "ok" for c in d.clubs]
     assert kept and set(kept) == {0.1, 0.25, 0.3, 0.6}
-    # The club observations do not change the ball values.
     for k in ("ball_speed_mps", "vla_deg", "hla_deg"):
         assert res.quality.values[k] == first.quality.values[k]
 
@@ -237,7 +226,7 @@ def test_the_associate_step_gets_the_occluder_boxes_and_the_club_images_of_the_f
 def test_a_moved_session_without_a_club_keeps_its_measured_values(tmp_path: Path) -> None:
     # Review of the integration, J2: moved-plain, study, 0.5 m, session 03-turn, record 2. With
     # step 11 in every frame (detector 1.4.0 as first built), the ball at rest of camera B was
-    # found as a merged observation, the association became ambiguous, and the ball speed and
+    # found as a merged observation, and the ball speed and
     # the VLA went from measured to estimated. Detector 1.2.0 gives measured values and "ok".
     (job,) = [
         j
@@ -252,70 +241,19 @@ def test_a_moved_session_without_a_club_keeps_its_measured_values(tmp_path: Path
     assert res.quality.result == "ok"
     assert res.quality.values["ball_speed_mps"].status == "measured"
     assert res.quality.values["vla_deg"].status == "measured"
-    assert not res.ambiguous
 
 
-def test_an_ambiguous_association_is_carried_to_the_result(results, monkeypatch):
-    _, inp, _, _ = results[0]
-    real = pipeline.associate
-
-    def ambiguous(*args, **kwargs):
-        return replace(real(*args, **kwargs), ambiguous=True, reasons=("rival", "no-launch"))
-
-    monkeypatch.setattr(pipeline, "associate", ambiguous)
-    res = analyse_record(inp)
-    assert res.ambiguous and res.ambiguous_reasons == ("rival", "no-launch")
-    assert res.association.ambiguous
-    for k in ("ball_speed_mps", "vla_deg", "hla_deg"):
-        assert res.quality.values[k].status == "estimated"
-    assert res.quality.result == "partial"
-
-
-def test_the_new_reason_hint_conflict_is_carried_to_the_result(results, monkeypatch):
-    _, inp, _, _ = results[0]
-    real = pipeline.associate
-
-    def conflict(*args, **kwargs):
-        return replace(real(*args, **kwargs), ambiguous=True, reasons=("hint-conflict",))
-
-    monkeypatch.setattr(pipeline, "associate", conflict)
-    res = analyse_record(inp)
-    assert res.ambiguous_reasons == ("hint-conflict",)
-    assert res.positions.ambiguous_reasons == ("hint-conflict",)
-    assert res.quality.result == "partial"
-
-
-def test_the_fit_uses_the_range_of_the_count_of_the_association(results, monkeypatch):
-    """The launch window of the fit is the union over ``Association.flashes_at_rest_range``."""
-    _, inp, _, _ = results[0]
-    real = pipeline.associate
-    seen = {}
-
-    def widened(*args, **kwargs):
-        a = real(*args, **kwargs)
-        seen["count"] = a.flashes_at_rest
-        return replace(a, flashes_at_rest_range=(0, a.flashes_at_rest))
-
-    monkeypatch.setattr(pipeline, "associate", widened)
-    res = analyse_record(inp)
-    times = sorted(f.t_us for f in res.association.flashes if f.frame == res.fit.residuals[0].frame)
-    assert seen["count"] >= 1
-    # The count 0 is in the range: the window has no lower limit.
-    assert res.fit.checks.launch_window_lo_us is None
-    assert res.fit.checks.launch_window_hi_us == min(
-        times[seen["count"]], res.fit.residuals[0].t_us
-    )
-
-
-def test_a_missing_ball_at_rest_gives_values_without_a_launch_time(results, monkeypatch):
-    _, inp, first, truth = results[0]
+def test_a_fit_without_a_launch_time_keeps_its_ball_values(results, monkeypatch):
+    _, inp, first, truth = _with_launch(results)
     assert first.fit.launch_us is not None
-    real = pipeline.associate
+    real = pipeline.fit_flight
 
-    def no_rest(*args, **kwargs):
-        return replace(real(*args, **kwargs), at_rest={"a": None, "b": None})
+    def no_launch(*args, **kwargs):
+        found = real(*args, **kwargs)
+        fit = replace(found.fit, launch_us=None, launch_sigma_us=None)
+        return replace(found, fit=fit, positions=replace(found.positions, at_rest=None))
 
-    monkeypatch.setattr(pipeline, "associate", no_rest)
+    monkeypatch.setattr(pipeline, "fit_flight", no_launch)
     res = analyse_record(inp)
     assert res.ball_at_rest is None or res.ball_at_rest.status == "none"
     assert res.fit.ok and res.fit.launch_us is None and res.fit.launch_sigma_us is None
@@ -550,6 +488,9 @@ def test_without_a_session_calibration_the_hla_is_none_and_the_vla_is_honest(res
         assert res.angles.orientation_source == "nominal"
         assert res.quality.values["hla_deg"].status == "none"
         vla = res.quality.values["vla_deg"]
+        if not res.fit.ok:
+            assert vla.status == "none", path
+            continue
         assert vla.status == "estimated", path
         assert abs(vla.value - truth["shot"]["vla_deg"]) < 3.0 * vla.uncertainty
     assert checked >= 6
@@ -656,7 +597,7 @@ def test_record_input_gives_no_sound_delay_without_a_session_calibration(results
 
 def test_the_sound_delay_of_record_input_gives_the_launch_time_check(results, made, monkeypatch):
     """Issue #335, the setting ``mic_hint``: with a microphone at the distance of the session
-    calibration, the impact time reaches the associate step, and the launch time of the fit agrees
+    calibration, the impact time reaches the flight fit, and the launch time of the fit agrees
     with it. Without a session calibration, no step gets an impact time."""
     path, inp, _, truth = results[0]
     session = read_session(made[0])
@@ -666,20 +607,19 @@ def test_the_sound_delay_of_record_input_gives_the_launch_time_check(results, ma
         inp.record, controller_record={**inp.record.controller_record, "mic_us": mic_us}
     )
     seen = []
-    real = pipeline.associate
+    real = pipeline.fit_flight
 
     def spy(*args, **kwargs):
         seen.append(kwargs["impact_us"])
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(pipeline, "associate", spy)
+    monkeypatch.setattr(pipeline, "fit_flight", spy)
     cal = RecordCalibration(inp.camera_calibration, inp.session_calibration)
     hint = AnalysisSettings(mic_hint=True)
     res = analyse_record(record_input(session, path, record, _FixedProvider(cal), settings=hint))
     assert seen == [pytest.approx(impact, abs=0.01)]
     c = res.fit.checks
     assert abs(c.mic_launch_difference_us) < 100.0 and c.mic_contradiction is False
-    assert "hint-conflict" not in res.association.reasons
     failed = replace(cal, session_calibration=replace(inp.session_calibration, status="fail"))
     provider = _FixedProvider(failed)
     res = analyse_record(record_input(session, path, record, provider, settings=hint))
@@ -699,7 +639,7 @@ def test_by_default_the_microphone_only_gives_the_reported_difference(results, l
     sound delay, also with a wrong microphone time. Only the club step reports the difference,
     with the delay of the session calibration. With the setting, the wrong time changes the
     result."""
-    _, inp, _, _ = results[0]
+    _, inp, _, _ = _with_launch(results)
     rec = dict(inp.record.controller_record)
     rec["mic_us"] += late_us
     inp = replace(inp, record=replace(inp.record, controller_record=rec))
@@ -713,7 +653,7 @@ def test_by_default_the_microphone_only_gives_the_reported_difference(results, l
     assert off.club.mic_impact_us == pytest.approx(rec["mic_us"] - delay_us)
     assert off.club.mic_difference_us == pytest.approx(off.club.impact_us - off.club.mic_impact_us)
     on = analyse_record(replace(inp, settings=AnalysisSettings(mic_hint=True)))
-    assert on.fit.checks.mic_launch_z is not None or on.association.reasons
+    assert on.fit.checks.mic_launch_z is not None
     assert _steps(on) != _steps(nothing)
 
 

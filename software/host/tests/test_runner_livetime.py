@@ -293,6 +293,23 @@ def test_the_speed_of_the_analysis_result_has_the_priority_over_the_truth() -> N
     assert all(s.event_ns is not None and s.result == "ok" for s in probe.shots.values())
 
 
+def test_the_speed_after_a_bounce_is_not_the_speed_of_the_shot() -> None:
+    """Issue #627: the bounce takes speed, thus a full wedge would go into the slow group."""
+    from flopshot.core import outputs as out
+
+    probe = lt.Probe("full-wedges-0.50m-study", "full-wedges", 0.5)
+    shot = _shot(1, club="LW", speed=30.0, total_ms=None)
+    shot.ball_speed_mps = shot.speed_from = None
+    probe.shots[1] = shot
+    values = {"ball_speed_mps": {"value": 12.0, "status": "estimated", "method": "stereo"}}
+    event = out.AnalysisWritten(
+        0, 1, True, "partial", "analysis.json", values, None, 500, "x", flags=("ball_bounced",)
+    )
+    probe(event)
+    assert (shot.ball_speed_mps, shot.speed_from) == (30.0, "truth")
+    assert lt.group_of(shot) == "full-wedges"
+
+
 def test_the_module_has_the_port_of_opengolfsim_only_as_the_refused_port() -> None:
     source = Path(lt.__file__).read_text(encoding="utf-8")
     code = source.split('"""', 2)[2]  # without the module text
@@ -763,7 +780,9 @@ def test_the_impact_of_the_tool_is_the_impact_of_the_file(run: Run) -> None:
     two reads of the end makes a difference (the full-size runs of the review: 2.4 ms at
     most), and the median of the shots ignores one such pause."""
     rows = [r for r in run.report["shots"] if r["file_created_minus_impact_utc_ms"] is not None]
-    assert len(rows) == 4
+    # The fast driver shots have no impact time since analysis 0.19.0: one picture has all the
+    # flashes, and a launch one flash period later gives the same images.
+    assert [r["set"] for r in rows] == ["full-wedges", "full-wedges"]
     signed = [r["file_created_minus_impact_utc_ms"] - r["calculation_end_at_ms"] for r in rows]
     assert abs(lt.percentile(signed, 50)) < 25.0, signed
 

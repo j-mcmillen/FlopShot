@@ -1360,6 +1360,7 @@ These limits use the unit that Windows Explorer shows as GB: 1 GB = 1024 x 1024 
 | 1 | 2026-12 | Dropped watch frames (issue #585). New event type `watch_frames_dropped` (section 6.2). Clarification: some watch frames can be in `orphans` (section 6.4). A reader that does not know the type ignores the event. No change of `format_version` (section 10). |
 | 3 | 2026-12 | The frames of the camera reader (issue #603). A camera in stream mode gives its JPEG data without change, also with a rotation of 180: the new optional field `file_rotation` of a frame tells the turn that a reader does (section 5.4). `format_version` of `shot.json` is 3 only if a frame has a `file_rotation` that is not 0, and that of `calibration.json` is then 2: an old reader would show the picture upside down. Without such a frame the versions are as before. A reader of version 3 reads the versions 1 and 2, and a file without the field has no turn to do. |
 | 2 | 2026-12 | The times and the flash lists of the camera reader (issue #603). New optional fields `frame_time_utc` and `frame_time_source` of a frame (sections 5.4 and 6.5); `frame_utc` stays the time of arrival. New value `"frame_clock"` of `shutter.source`, `frame_delay_source` and `frames_missing_period_source`, and new values `"border_flash"` and `"frame_times"` of `shutter.reason` (section 5.7). `level` of a JPEG frame comes from a picture of 1/8 of the size. No change of `format_version` (section 10): an old reader uses the flash lists of the frames as before. |
+| 1 | 2026-12 | The flight fit of the ball (issue #627). Only `analysis.json`: the new optional object `ball_path` and the new flags `ball_bounced` and `ball_images_disagree` (section 12.6). With `ball_bounced`, `radar_ball_difference` is `null` (section 12.7). No change of `format_version` (section 10): a file without `ball_path` stays valid. |
 
 ## 12. Analysis result (`analysis.json`)
 
@@ -1455,6 +1456,7 @@ One function has this rule: `flopshot.storage.results.best_result`. The index, t
 | `cameras` | object | `a` and `b`: what the analysis found in each camera (section 12.6) |
 | `times` | object | The times that the analysis used and calculated (section 12.6) |
 | `ball_at_rest` | object | The ball before the impact (section 12.6) |
+| `ball_path` | object | Optional (issue #627): the path of the flight fit and its ball images, or why it gave no path (section 12.6). A file of an earlier analysis does not have it. |
 | `shot` | object | The shot data: one value object for each shot data key (sections 12.4 and 12.5) |
 | `radar` | object | The values from the side radar, apart from the values from the images (section 12.7) |
 | `comparison` | object | The differences between the images and the radar (section 12.7) |
@@ -1511,7 +1513,7 @@ The keys of `shot` are the shot data keys. Each key has a value object (section 
 
 | Key | Unit | Meaning | Sign |
 | --- | --- | --- | --- |
-| `ball_speed_mps` | m/s | Speed of the ball immediately after the impact | 0 or more |
+| `ball_speed_mps` | m/s | Speed of the ball immediately after the impact. With the flag `ball_bounced`: immediately after the bounce on the mat; this applies also to the two launch angles and to the spin (section 12.6). | 0 or more |
 | `vla_deg` | degrees | Vertical launch angle, in the target frame | Positive up |
 | `hla_deg` | degrees | Horizontal launch angle, in the target frame | Positive when the ball goes to the right of the target line, seen from behind the ball |
 | `club_speed_mps` | m/s | Speed of the club head immediately before the impact, from the images | 0 or more |
@@ -1544,7 +1546,7 @@ Fields of `times`:
 | `mic_difference_us` | number | `impact_us` minus the microphone time of the impact (`mic_us` of the controller record minus the sound delay), in microseconds. `null` if one of these times is not known. Since `analysis_version` 0.13.0 the sound delay comes from the session calibration. A comparison only: with the default settings (`settings_version` 0.11.0) the microphone changes no other value of the result ([vision design](vision-design.md), section 8.4). |
 | `duration_ms` | number | The time that the analysis took to calculate the result, in milliseconds. `null` if not known. Task V5-T4 uses it for the time target. |
 
-The analysis result has no flash number at this time. A later field with a flash number uses the numbering of the image label file (section 5.9): the index in the list `flash_us` of the frame in `shot.json`, from 0.
+The flash number of `ball_path.image_checks` (below) uses the numbering of the image label file (section 5.9): the index in the list `flash_us` of the frame in `shot.json`, from 0.
 
 Fields of `ball_at_rest` (the ball before the impact):
 
@@ -1558,6 +1560,28 @@ Fields of `ball_at_rest` (the ball before the impact):
 | `cameras` | object | `a` and `b`: the circle of the ball image in image coordinates, `{"x": ..., "y": ..., "r": ...}` (pixels), or `null` if the camera does not show the ball at rest |
 
 The comparison with the tee watcher, the reference data of issue #138 and the benchmark use `ball_at_rest`.
+Fields of `ball_path` (issue #627). The object is optional: it is in the file each time that the flight fit ran, with a path or with the reason why there is none. A reader accepts a file without it. No value of `shot` depends on it: it tells how good the path is.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `status` | text | `"ok"`, `"rejected"` or `"none"`: the status of the fit |
+| `reason` | text | Why the fit gave no path, or `null`: `"no_calibration"`, `"no_path"`, `"few_images"`, `"left_view"`, `"image_mismatch"`, or a reason of the earlier fit (vision design, section 8.4). A reader that does not know the word ignores it. |
+| `model` | text | `"straight"`: the ball flew from the tee. `"bounce"`: the ball touched the mat, and the path is the flight after it. `null` without a path. |
+| `bounce_us` | number | The time of the bounce, in controller time. `null` if the model is not `"bounce"`. |
+| `image_checks` | list | One object for each ball image that the path predicts (below). Empty without a path. |
+
+Fields of each object in `ball_path.image_checks`:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `camera` | text | `"a"` or `"b"` |
+| `frame` | number | The number of the saved frame that shows this image |
+| `flash` | number | The flash number, or `null` |
+| `t_us` | number | The time of the image, in controller time |
+| `x`, `y`, `r` | number | The circle of the ball that the path predicts, in image coordinates (pixels) |
+| `state` | text | `"agrees"`, `"off"` (the picture shows the ball at another place) or `"not_measured"` (the edge of the ball cannot be measured in the picture) |
+| `distance_px` | number | The distance between the predicted edge and the edge in the picture, in pixels. `null` if not measured. |
+| `used` | `true` or `false` | `true` if the image has a part in the calculation of the path |
 
 Fields of `quality`:
 
@@ -1597,20 +1621,21 @@ The names of the quality flags are in the table below, in the sequence of the vi
 | `unit_moved` | `vla_deg`, `hla_deg`, `spin_axis_deg` |
 | `movement_not_known` | `vla_deg`, `hla_deg`, `spin_axis_deg` |
 | `calibration_scale_warning` | `ball_speed_mps`, `club_speed_mps` |
-| `radar_disagrees` | The key that disagrees: `ball_speed_mps` or `club_speed_mps` |
+| `radar_disagrees` | The key that disagrees: `ball_speed_mps` or `club_speed_mps`. For a ball speed from only two ball positions also `spin_rate_rpm` and `spin_axis_deg`, and `club_speed_mps` if there is a club speed (see below) |
 | `level_not_confirmed` | `vla_deg`, `hla_deg`, `spin_axis_deg` |
-| `radius_contradiction` | `ball_speed_mps`, `vla_deg`, `hla_deg` |
-| `launch_outside_window` | `ball_speed_mps` |
 | `mic_disagrees` | `ball_speed_mps` |
 | `calibration_scale_not_known` | `ball_speed_mps`, `club_speed_mps` |
 | `club_not_found` | `club_speed_mps` |
 | `spin_few_flashes` | `spin_rate_rpm`, `spin_axis_deg` |
-| `path_misses_rest` | `ball_speed_mps`, `vla_deg`, `hla_deg`, `spin_rate_rpm`, `spin_axis_deg`, and `club_speed_mps` if the images gave a club speed |
 | `flash_not_exposed` | `ball_speed_mps`, `vla_deg`, `hla_deg` |
+| `ball_bounced` | `ball_speed_mps`, `vla_deg`, `hla_deg`, `spin_rate_rpm`, `spin_axis_deg` |
+| `ball_images_disagree` | `ball_speed_mps`, `vla_deg`, `hla_deg` |
 
-The five names from `radius_contradiction` to `club_not_found` are additions of task V4-T5 (issue #87). `spin_few_flashes` is an addition of issue #307 (`analysis_version` 0.10.0): an older analysis did not examine it. `flash_not_exposed` is an addition of issue #515 (`analysis_version` 0.15.0): a ball flash is in no saved frame of a camera in stream mode (`flashes_outside`, section 5.7), or its frame is missing or not usable. It changes no status and no confidence. It is in `examined` only for a record with a stream window whose `frame_delay_source` is `"light"` in one camera or in the two cameras. The `text` of the flag and `cameras.<x>.text` have the flash numbers. `path_misses_rest` is an addition of issue #562 (`analysis_version` 0.18.0): the path of the ball images does not pass the place of the ball at rest, thus it is not the launch (for example, it is the path after the ball touched the mat). The ball values and the spin have the status `none`; `value` is the distance in mm. It is in `examined` only for a record with a stream window whose fit has a launch time. An analysis before `analysis_version` 0.4.0 examined no flag: `examined` and `flags` are empty.
+The three names from `mic_disagrees` to `club_not_found` are additions of task V4-T5 (issue #87). `spin_few_flashes` is an addition of issue #307 (`analysis_version` 0.10.0): an older analysis did not examine it. `flash_not_exposed` is an addition of issue #515 (`analysis_version` 0.15.0): a ball flash is in no saved frame of a camera in stream mode (`flashes_outside`, section 5.7), or its frame is missing or not usable. It changes no status and no confidence. It is in `examined` only for a record with a stream window whose `frame_delay_source` is `"light"` in one camera or in the two cameras. The `text` of the flag and `cameras.<x>.text` have the flash numbers. **Old names.** Issue #627 (`analysis_version` 0.19.0) removed `radius_contradiction` and `launch_outside_window` (from 0.4.0) and `path_misses_rest` (from 0.18.0): the flight fit rejects such a path itself. A file of an older analysis can have them; a reader accepts them. An analysis before `analysis_version` 0.4.0 examined no flag: `examined` and `flags` are empty.
 
-**`few_ball_images` with no ball speed** (issue #415). When a result comes from two ball images only, their flash numbers alone give the time between them. If another time is possible, or if the radar contradicts the ball speed of the two images, `ball_speed_mps`, `spin_rate_rpm` and `spin_axis_deg` have the status `"none"`, and `times.launch_us` and `times.impact_us` are `null`. `vla_deg` and `hla_deg` keep their values, thus `result` is `"partial"`. `club_speed_mps` keeps its value and its method, with the status `"estimated"` at best. The `text` of the flag gives the range of the possible ball speeds, or it tells that no possible time agrees with the radar. The file has no field for the reasons of an ambiguous result: `ambiguous_reasons` is in the memory only (vision design, sections 8.8 and 12.2). An older analysis gave such a ball speed the status `"estimated"`.
+**`ball_bounced` and `ball_images_disagree`** (issue #627). Only a result of the flight fit examines them. With `ball_bounced` the ball values and a measured spin are those of the flight after the bounce, `"estimated"` at best; the spin model gives no value, and `comparison.radar_ball_difference` is `null`. The vision design gives the rules (section 8.8).
+
+**Two ball images only** (issue #415). Their flash numbers alone give the time between them. Since `analysis_version` 0.19.0: if another time is possible, there are no ball values (`fit_rejected`, the reason `few_images` in `ball_path`). If the time is certain but the radar contradicts the ball speed, `ball_speed_mps`, `spin_rate_rpm` and `spin_axis_deg` have the status `"none"`, `club_speed_mps` is `"estimated"` at best, `times.launch_us` and `times.impact_us` are `null`, `vla_deg` and `hla_deg` keep their values, and `result` is `"partial"`. Analysis 0.11.0 to 0.18.1 kept the launch angles also in the first case, with the flag `few_ball_images`. An older analysis gave such a ball speed the status `"estimated"`.
 
 An author that needs a new flag adds its rule to the vision design and its name and keys to this table.
 
@@ -1629,7 +1654,7 @@ Fields of `comparison`:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `radar_ball_difference` | number | (`shot.ball_speed_mps` minus `radar.ball_speed_mps`) divided by `radar.ball_speed_mps`. `null` if one of the two values has the status `"none"`. |
+| `radar_ball_difference` | number | (`shot.ball_speed_mps` minus `radar.ball_speed_mps`) divided by `radar.ball_speed_mps`. `null` if one of the two values has the status `"none"`, and with the flag `ball_bounced` (issue #627). |
 | `radar_club_difference` | number | The same calculation for the club speed |
 
 The values are ratios: 0.02 is 2 percent. The flag `radar_disagrees` uses them (vision design).
@@ -1769,7 +1794,7 @@ The example session has this file: [records/0001_shot/analysis.json](examples/sh
 
 The field `_example` is only in the example. Notes on the values:
 
-- `hla_deg` has an uncertainty of 0.62 degrees. This is more than the limit for a measured value (0.25 degrees), thus the status is `"estimated"`.
+- `hla_deg` has an uncertainty of 0.62 degrees. This is more than the limit for a measured value (0.6 degrees), thus the status is `"estimated"`.
 - The fixture was on the mat as it is (`level_reference` `"mat"`), thus the flag `level_not_confirmed` applies. The frames show no background, thus the flag `movement_not_known` applies. Each flag multiplies the confidence of `vla_deg`, `hla_deg` and `spin_axis_deg` by 0.95 (first value). They do not change the status.
 - The spin rate is from the spin model. Its uncertainty is 30 % of the value (`MODEL_SIGMA_RATIO`, vision design section 8.7.2), thus its confidence is 0.72: a spin rate from the model never has a good confidence (vision design, section 10.4). The spin axis has no value.
 - `times.mic_difference_us` is `null`: this invented result has no sound delay from the ball to the microphone. Since analysis version 0.13.0, the session calibration gives the sound delay (vision design, section 6.4).

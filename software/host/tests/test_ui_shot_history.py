@@ -4,6 +4,7 @@ the send state, the record that the window shows, the click, and the focus. Offs
 from __future__ import annotations
 
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -100,6 +101,14 @@ def test_a_row_with_values(rig: UiRig) -> None:
     assert "Horizontal launch angle: 1.6° L, estimated" in direction.toolTip()
     rig.emit(written(42, shot(spin_rate_rpm=value(None, "none")), "partial"))
     assert table.row_texts()[0][-2:] == ("-", "partial")
+
+
+def test_a_row_after_a_bounce_on_the_mat(rig: UiRig) -> None:
+    table = rig.window.history
+    shot_record(rig, 42)
+    rig.emit(replace(written(42, result="partial"), flags=("ball_bounced",)))
+    assert table.row_texts()[0][-1] == "partial, after a bounce on the mat"
+    assert "after a bounce on the mat" in table.item(0, 4).toolTip()
 
 
 def test_the_signs_of_an_estimated_value_and_of_a_low_confidence(rig: UiRig) -> None:

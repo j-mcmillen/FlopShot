@@ -3,8 +3,7 @@
 
 Each flag of section 10.1 (and each flag that task V4-T5 adds) is tested set and not set, with
 its best status, its factor of the confidence, its keys and its ``value``. The shot is a perfect
-shot of the synthetic rig (``associate_rig``: the truth circles with 0.25 px of noise, the
-position step, the fit and the reference step); each test changes one input.
+shot of the synthetic truth (``perfect_shot``); each test changes one input.
 
 The test of the condition of issue #87 on the difficult sets is in
 ``test_analysis_quality_difficult.py``.
@@ -13,27 +12,21 @@ The test of the condition of issue #87 on the difficult sets is in
 from __future__ import annotations
 
 import math
-from dataclasses import asdict, replace
+from dataclasses import replace
 
-import associate_rig as rig
-import numpy as np
 import pytest
-from test_analysis_position import _association
+from perfect_shot import perfect_shot
 
 from flopshot.analysis import analyse_record, pipeline, record_input
 from flopshot.analysis.calibration import MovementStatus
-from flopshot.analysis.fit import fit
 from flopshot.analysis.geometry import ball_circles
-from flopshot.analysis.position import camera_lenses, position
+from flopshot.analysis.lenses import camera_lenses
 from flopshot.analysis.quality import (
     FLAG_NAMES,
-    LAUNCH_KEY,
     LIMITS,
-    SPACING_CAUSE,
+    RADAR_DISAGREES,
     FlagResult,
-    ambiguity_reasons,
     club_overlap_flashes,
-    count_independent,
     flags_of,
     quality,
     shot_value,
@@ -41,28 +34,20 @@ from flopshot.analysis.quality import (
     with_flags,
     with_spin,
 )
-from flopshot.analysis.reference import reference
-from flopshot.analysis.result import to_json
 from flopshot.analysis.settings import AnalysisSettings
 from flopshot.analysis.types import (
-    FLASH_SPACING_REASON,
     SHOT_KEYS,
     ClubObservation,
     ClubResult,
     FitChecks,
     FrameDetections,
     RadarValues,
-    RivalCheck,
     SpinResult,
 )
-from flopshot.output.shotvalues import REFUSE_STATUS, ValueRules, decide_shot
-from flopshot.storage.model import AppInfo
 from flopshot.storage.reader import read_session, read_shot
-from flopshot.storage.results import check_analysis_object
 from flopshot.synth.calibration import SyntheticCalibrationProvider
 from flopshot.synth.cli import full_swing_session
 from flopshot.synth.session import write_session
-from flopshot.synth.sets import profiles
 
 BS, VLA, HLA, CS, SR, SA = SHOT_KEYS
 S = AnalysisSettings()
@@ -73,25 +58,9 @@ NOT_MOVED = MovementStatus("not_moved")
 def shot():
     """(association, positions, fit, angles, flashes, cal, session) of one perfect shot: the
     study profile at 0.7 m, 60 m/s, VLA 12 degrees, HLA 3 degrees."""
-    prof = profiles.PROFILES["study"]
-    t, flashes, cal, session = rig.truth(
-        rig.Shot("study", 0.7, 60.0, 12.0, 3.0, 700.0, prof.before)
-    )
-    assoc = _association(t, cal, rng=np.random.default_rng(1), noise=0.25)
-    assoc = replace(assoc, flashes=flashes)
-    pos = position(assoc, cal, session)
-    pos = replace(pos, at_rest=replace(pos.at_rest, flashes_at_rest=prof.before))
-    f = fit(
-        pos,
-        session.R_unit_fixture[:, 2],
-        R_unit_fixture=session.R_unit_fixture,
-        flashes=flashes,
-        scale_sigma_ratio=0.0,
-    )
-    assert f.ok and f.method == "stereo" and f.n_positions >= 3
-    # A calibration whose level was set with the spirit level: no flag of the calibration.
-    session = replace(session, level_reference="spirit_level_adjusted", reasons=())
-    return assoc, pos, f, reference(f, session), flashes, cal, session
+    p = perfect_shot()
+    assert p.fit.ok and p.fit.method == "stereo" and p.fit.n_positions >= 3
+    return p.association, p.positions, p.fit, p.angles, p.flashes, p.cal, p.session
 
 
 def _flags(shot, **changes):
@@ -122,7 +91,7 @@ def _q0(shot, *, f=None, pos=None):
     assoc, p, fit_, angles, _, _, session = shot
     fit_ = fit_ if f is None else f
     p = p if pos is None else pos
-    q = quality(assoc, p, fit_, angles if fit_.ok else None)
+    q = quality(p, fit_, angles if fit_.ok else None)
     return with_spin(q, SpinResult(spin_rate_rpm=3000.0, spin_rate_sigma_rpm=300.0, method="model"))
 
 
@@ -254,42 +223,9 @@ def test_one_camera_makes_a_measured_ball_value_estimated(shot, key):
     # The value and the uncertainty do not change.
     assert (v.value, v.uncertainty, v.method) == (v0.value, v0.uncertainty, v0.method)
     # The cause of the first quality step gives the same best status.
-    q1 = quality(shot[0], shot[1], replace(f, method="radius", radius_camera="a"), shot[3])
+    q1 = quality(shot[1], replace(f, method="radius", radius_camera="a"), shot[3])
     assert q1.values[key].status == "estimated"
     assert any(c.name == "one_camera" and key in c.keys for c in q1.causes)
-
-
-def test_a_one_camera_shot_below_the_measured_limits_has_no_measured_ball_value(shot):
-    # A constructed one-camera shot: the association of the clean shot without the images of
-    # camera B, then the real position and fit steps (the radius method). Its VLA uncertainty is
-    # below the measured limit: before the second correction of pull request #227 the VLA was
-    # "measured" (the fault of the benchmark of #235: study-7, 0.7 m, full-wedges, record 63).
-    assoc, _, _, _, flashes, cal, session = shot
-    one = replace(assoc, moving={"a": assoc.moving["a"], "b": ()}, pairs=())
-    pos = position(one, cal, session)
-    # A known scale uncertainty (0): thus no other rule limits the ball speed either.
-    f = fit(
-        pos,
-        session.R_unit_fixture[:, 2],
-        R_unit_fixture=session.R_unit_fixture,
-        flashes=flashes,
-        scale_sigma_ratio=0.0,
-    )
-    assert f.ok and f.method == "radius" and f.radius_camera == "a"
-    angles = reference(f, session)
-    q = quality(one, pos, f, angles)
-    flags = _flags(shot, association=one, positions=pos, fit=f, angles=angles)
-    q = with_flags(q, flags)
-    names = {x.name for x in flags}
-    assert "one_camera" in names
-    for key in (BS, VLA, HLA):
-        v = q.values[key]
-        assert v.status == "estimated", (key, v)
-    # The VLA is below its measured limit, and only one_camera limits it.
-    vla = q.values[VLA]
-    assert vla.uncertainty < LIMITS[VLA].bounds(vla.value)[0]
-    assert [x.name for x in flags if VLA in x.limits] == ["one_camera"]
-    assert q.result == "partial"
 
 
 def test_no_camera_calibration(shot):
@@ -304,7 +240,7 @@ def test_no_camera_calibration(shot):
     assert _named(_flags(shot), "no_camera_calibration") is None
 
 
-def test_few_ball_images_by_the_number_of_positions_and_by_ambiguous(shot):
+def test_few_ball_images_by_the_number_of_positions(shot):
     f = shot[2]
     two = replace(f, n_positions=2)
     flag = _named(_flags(shot, fit=two), "few_ball_images")
@@ -317,76 +253,14 @@ def test_few_ball_images_by_the_number_of_positions_and_by_ambiguous(shot):
     )
     three = replace(f, n_positions=3)
     assert _named(_flags(shot, fit=three), "few_ball_images") is None
-    amb = replace(shot[0], ambiguous=True)
-    flag = _named(_flags(shot, association=amb), "few_ball_images")
-    assert flag is not None and flag.value == f.n_positions
-    assert flag.limits == dict.fromkeys((BS, VLA, HLA), "estimated")
-    flag = _named(_flags(shot, positions=replace(shot[1], ambiguous=True)), "few_ball_images")
-    assert flag is not None
     assert _named(_flags(shot), "few_ball_images") is None
 
 
 # ---------------------------------------------------------------- the flash spacing (issue #415)
 
 
-def _spacing(f, ambiguous: bool | None = True):
-    """The fit ``f`` with 2 positions and the examination of the other flash spacings (section
-    8.4): the ball speeds of the case of issue #415 (34.4 m/s, numbered as 86.1 m/s)."""
-    checks = replace(
-        f.checks,
-        spacing_alternatives=None if ambiguous is None else 3 * ambiguous,
-        spacing_speed_min_mps=None if ambiguous is None else 34.42,
-        spacing_speed_max_mps=None if ambiguous is None else 86.06,
-        spacing_ambiguous=ambiguous,
-    )
-    return replace(f, n_positions=2, checks=checks)
-
-
 #: A club speed that is ``measured`` without a limit.
 _CLUB = ClubResult(club_speed_mps=40.0, club_speed_sigma_mps=0.2, method="stereo")
-
-
-def test_an_ambiguous_flash_spacing_gives_no_ball_speed_and_no_launch_time(shot):
-    assoc, pos, f, angles = shot[:4]
-    clean = quality(assoc, pos, replace(f, n_positions=2), angles)
-    q = quality(assoc, pos, _spacing(f), angles)
-    cause, club = [c for c in q.causes if c.name == SPACING_CAUSE]
-    assert cause.best == "none" and set(cause.keys) == {BS, LAUNCH_KEY, SR, SA}
-    assert club.best == "estimated" and club.keys == (CS,)
-    assert "34.4 m/s to 86.1 m/s" in cause.text and club.text == cause.text
-    assert q.values[BS].status == "none" and q.values[BS].value is None
-    assert q.launch_status == "none" and clean.launch_status == "measured"
-    # The places of the positions give the direction: VLA and HLA keep their status.
-    for k in (VLA, HLA):
-        assert q.values[k] == clean.values[k] and q.values[k].status == "measured"
-    assert q.result == "partial"
-
-
-def test_few_ball_images_with_an_ambiguous_flash_spacing(shot):
-    f = _spacing(shot[2])
-    flag = _named(_flags(shot, fit=f), "few_ball_images")
-    assert flag is not None and flag.value == 2
-    assert flag.limits == dict.fromkeys((BS, SR, SA), "none")
-    assert flag.factors == dict.fromkeys((BS, VLA, HLA, SR, SA), 0.9)
-    assert "34.4 m/s to 86.1 m/s" in flag.text
-    # The flag gives the same limit as the cause, also for a quality without the cause.
-    q = _q(shot, (flag,))
-    assert q.values[BS].status == q.values[SR].status == "none"
-    assert q.values[VLA].status == q.values[HLA].status == "measured"
-    assert q.values[VLA].confidence == pytest.approx(0.9)
-    # With an ambiguous association the limit of VLA and HLA stays as before.
-    amb = replace(shot[0], ambiguous=True, reasons=("no-line",))
-    flag = _named(_flags(shot, fit=f, association=amb), "few_ball_images")
-    assert flag.limits == {BS: "none", VLA: "estimated", HLA: "estimated", SR: "none", SA: "none"}
-    assert "34.4 m/s to 86.1 m/s" in flag.text
-    # The club speed only when the club step gave one: it keeps its value.
-    flag = _named(_flags(shot, fit=f, club=_CLUB), "few_ball_images")
-    assert flag.limits[CS] == "estimated" and CS in flag.flag().keys
-    assert CS not in _named(_flags(shot, fit=f, club=ClubResult()), "few_ball_images").limits
-    # Without the range of the speeds the text has no number.
-    no_range = replace(f, checks=FitChecks(spacing_ambiguous=True))
-    text = _named(_flags(shot, fit=no_range), "few_ball_images").text
-    assert "None" not in text and not any(c.isdigit() for c in text)
 
 
 def _radar_only(f):
@@ -404,96 +278,6 @@ def _radar_only(f):
         spacing_ambiguous=True,
     )
     return replace(f, n_positions=2, checks=checks)
-
-
-def test_a_ball_speed_that_contradicts_the_radar_with_no_other_flash_spacing(shot):
-    assoc, pos, f, angles = shot[:4]
-    g = _radar_only(f)
-    q = quality(assoc, pos, g, angles)
-    assert {c.name for c in q.causes} >= {SPACING_CAUSE, "radar_disagrees"}
-    flags = _flags(shot, fit=g)
-    few, radar = _named(flags, "few_ball_images"), _named(flags, "radar_disagrees")
-    assert few.limits[BS] == "none"
-    assert "53.6 m/s" in few.text and "contradicts the radar" in few.text
-    assert " to " not in few.text and "are possible" not in few.text
-    assert next(c for c in q.causes if c.name == SPACING_CAUSE).text == few.text
-    # The two flags apply: the lower limit decides, and the radar flag stays as information.
-    assert radar.limits == {BS: "estimated"} and radar.value == pytest.approx(1.34)
-    out = with_flags(q, flags)
-    assert out.values[BS].status == "none" and out.values[BS].value is None
-    assert out.values[BS].confidence is None and out.launch_status == "none"
-    assert out.values[VLA].status == out.values[HLA].status == "measured"
-    assert ambiguity_reasons(assoc, g) == (FLASH_SPACING_REASON,)
-
-
-@pytest.mark.parametrize("ambiguous", [None, False])
-def test_a_flash_spacing_that_is_not_ambiguous_changes_nothing(shot, ambiguous):
-    assoc, pos, f, angles = shot[:4]
-    two, examined = replace(f, n_positions=2), _spacing(f, ambiguous)
-    spin = SpinResult(spin_rate_rpm=3000.0, spin_rate_sigma_rpm=300.0, method="model")
-    for a in (assoc, replace(assoc, ambiguous=True, reasons=("rival",))):
-        out = []
-        for g in (two, examined):
-            flags = _flags(shot, fit=g, association=a, club=_CLUB, spin=spin)
-            q = with_spin(quality(a, pos, g, angles), spin)
-            q = with_club(q, _CLUB, nominal_lens=False, scale_known=True, settings=S)
-            out.append((flags, asdict(with_flags(q, flags)), ambiguity_reasons(a, g)))
-        assert out[0] == out[1]
-        assert out[0][2] == tuple(a.reasons)
-
-
-def test_the_check_of_the_rivals_does_not_clear_an_ambiguous_flash_spacing(shot):
-    # Issue #231: the values of the rivals agree, thus ``rival`` does not limit the values. The
-    # rivals are the assignments of the associate step, not the other flash spacings.
-    assoc, pos, f, angles = shot[:4]
-    amb = replace(assoc, ambiguous=True, reasons=("rival",), rivals=(assoc,))
-    agree = RivalCheck(1, 0, {BS: 0.0, VLA: 0.0, HLA: 0.0}, True)
-    assert count_independent(amb, pos, agree)
-    before = quality(amb, pos, replace(f, n_positions=2), angles, agree)
-    assert before.values[BS].status == "measured"
-    g = _spacing(f)
-    q = quality(amb, pos, g, angles, agree)
-    assert q.values[BS].status == "none" and q.launch_status == "none"
-    assert q.values[VLA].status == q.values[HLA].status == "measured"
-    flag = _named(_flags(shot, fit=g, association=amb, rival_check=agree), "few_ball_images")
-    assert flag.limits[BS] == "none" and VLA not in flag.limits
-    assert "34.4 m/s to 86.1 m/s" in flag.text
-
-
-def test_no_spin_and_an_estimated_club_speed_with_an_ambiguous_flash_spacing(shot):
-    assoc, pos, f, angles = shot[:4]
-    q = quality(assoc, pos, _spacing(f), angles)
-    for spin in (
-        SpinResult(spin_rate_rpm=3000.0, spin_rate_sigma_rpm=300.0, method="model"),
-        _pattern(),
-    ):
-        out = with_spin(q, spin)
-        assert out.values[SR].status == out.values[SA].status == "none"
-    clean = with_club(
-        quality(assoc, pos, f, angles), _CLUB, nominal_lens=False, scale_known=True, settings=S
-    )
-    assert clean.values[CS].status == "measured"
-    # The club speed keeps its value and its method (the club images give it).
-    out = with_club(q, _CLUB, nominal_lens=False, scale_known=True, settings=S)
-    flagged = with_flags(out, _flags(shot, fit=_spacing(f), club=_CLUB))
-    for v in (out.values[CS], flagged.values[CS]):
-        assert v.status == "estimated" and v.method == "stereo"
-        assert v.value == clean.values[CS].value and v.uncertainty == clean.values[CS].uncertainty
-    # A club step without a value stays ``none``.
-    out = with_club(q, ClubResult(), nominal_lens=False, scale_known=True, settings=S)
-    assert out.values[CS].status == "none"
-
-
-def test_the_ambiguity_reasons_of_the_result(shot):
-    assoc, _, f, *_ = shot
-    amb = replace(assoc, ambiguous=True, reasons=("rival", "no-line"))
-    g = _spacing(f)
-    assert ambiguity_reasons(assoc, f) == ()
-    assert ambiguity_reasons(amb, f) == ambiguity_reasons(amb, None) == ("rival", "no-line")
-    assert ambiguity_reasons(assoc, g) == ambiguity_reasons(None, g) == (FLASH_SPACING_REASON,)
-    assert ambiguity_reasons(amb, g) == ("rival", "no-line", FLASH_SPACING_REASON)
-    twice = replace(amb, reasons=(FLASH_SPACING_REASON,))
-    assert ambiguity_reasons(twice, g) == (FLASH_SPACING_REASON,)
 
 
 def _detection(cam, frame, boxes, confidence=0.9):
@@ -525,7 +309,7 @@ def test_club_overlap_from_the_projected_ball(shot):
     assert club_overlap_flashes(f, flashes, low, lenses, S) == 0
     other = [_detection("a", first.frame + 1, [half])]
     assert club_overlap_flashes(f, flashes, other, lenses, S) == 0
-    rejected = replace(f, status="rejected", reason="chi2")
+    rejected = replace(f, status="rejected", reason="image_mismatch")
     hit = [_detection("a", first.frame, [half])]
     assert club_overlap_flashes(rejected, flashes, hit, lenses, S) == 0
     # A box that covers all the images of the shot in the two cameras: each flash counts once.
@@ -622,10 +406,10 @@ def test_saturated_does_not_limit_a_measured_spin(shot):
     assert flag.factors == dict.fromkeys((BS, VLA, HLA), 0.9)
     assert flag.flag().keys == (BS, VLA, HLA)
     assert _named(flags, "spin_few_flashes") is None
-    q = with_flags(with_spin(quality(assoc, sat, f, angles), measured), flags)
+    q = with_flags(with_spin(quality(sat, f, angles), measured), flags)
     assert q.values[SR].status == "measured" and q.values[SA].status == "measured"
     assert q.values[SR].method == "pattern"
-    plain = with_flags(with_spin(quality(assoc, sat, f, angles), measured), ())
+    plain = with_flags(with_spin(quality(sat, f, angles), measured), ())
     for k in (BS, VLA, HLA):
         assert q.values[k].confidence == pytest.approx(0.9 * plain.values[k].confidence)
     # The spin model (and no spin): the flag limits the spin rate and the spin axis.
@@ -650,12 +434,12 @@ def test_spin_few_flashes(shot):
     assert flag.limits == {SR: "estimated", SA: "estimated"} and flag.factors == {}
     assert flag.flag().keys == (SR, SA)
     assert "2 flashes" in flag.text
-    q = with_flags(with_spin(quality(assoc, pos, f, angles), two), (flag,))
+    q = with_flags(with_spin(quality(pos, f, angles), two), (flag,))
     assert q.values[SR].status == "estimated" and q.values[SA].status == "estimated"
     assert q.values[BS].status == "measured"
     # 3 flashes: no flag; the spin stays "measured".
     assert _named(_flags(shot, spin=_pattern(3)), "spin_few_flashes") is None
-    q = with_flags(with_spin(quality(assoc, pos, f, angles), _pattern(3)), _flags(shot))
+    q = with_flags(with_spin(quality(pos, f, angles), _pattern(3)), _flags(shot))
     assert q.values[SR].status == "measured" and q.values[SA].status == "measured"
     # The number of flashes is not known: the flag applies.
     flag = _named(_flags(shot, spin=_pattern(None)), "spin_few_flashes")
@@ -672,7 +456,7 @@ def test_spin_few_flashes(shot):
 
 def test_fit_rejected(shot):
     f = shot[2]
-    rejected = replace(f, status="rejected", reason="chi2", chi2_per_dof=12.5)
+    rejected = replace(f, status="rejected", reason="image_mismatch", chi2_per_dof=12.5)
     flags = _flags(shot, fit=rejected)
     flag = _named(flags, "fit_rejected")
     assert flag is not None and flag.value == pytest.approx(12.5)
@@ -681,7 +465,7 @@ def test_fit_rejected(shot):
     assert all(q.values[k].status == "none" for k in (BS, VLA, HLA, SR, SA))
     speed = replace(f, status="rejected", reason="speed", chi2_per_dof=None)
     assert _named(_flags(shot, fit=speed), "fit_rejected").value is None
-    none = replace(f, status="none", reason="few_positions")
+    none = replace(f, status="none", reason="no_path")
     assert _named(_flags(shot, fit=none), "fit_rejected") is None
     assert _named(_flags(shot), "fit_rejected") is None
 
@@ -780,18 +564,6 @@ def test_level_not_confirmed(shot):
 def test_the_flags_of_the_checks_of_the_fit(shot):
     f = shot[2]
     cases = {
-        "radius_contradiction": (
-            FitChecks(radius_contradictions=2, rest_radius_contradiction=True),
-            3,
-            dict.fromkeys((BS, VLA, HLA), "estimated"),
-            dict.fromkeys((BS, VLA, HLA), 0.5),
-        ),
-        "launch_outside_window": (
-            FitChecks(launch_outside_window=True, launch_window_z=12.0),
-            12.0,
-            {BS: "estimated"},
-            {BS: 0.5},
-        ),
         "mic_disagrees": (
             FitChecks(mic_contradiction=True, mic_launch_z=-5.5),
             -5.5,
@@ -806,10 +578,8 @@ def test_the_flags_of_the_checks_of_the_fit(shot):
         assert flag.limits == limits and flag.factors == factors, name
         assert [x.name for x in flags] == [name]
         # The same checks on a rejected fit give no flag: the values are "none".
-        rejected = replace(f, checks=checks, status="rejected", reason="chi2")
+        rejected = replace(f, checks=checks, status="rejected", reason="image_mismatch")
         assert _named(_flags(shot, fit=rejected), name) is None
-    rest_only = replace(f, checks=FitChecks(rest_radius_contradiction=True))
-    assert _named(_flags(shot, fit=rest_only), "radius_contradiction").value == 1
     for name in cases:
         assert _named(_flags(shot), name) is None
 
@@ -842,7 +612,7 @@ def test_club_not_found_only_with_a_club_observation(shot):
 
 def test_the_flags_come_in_the_sequence_of_the_table_and_each_is_examined(shot):
     f = shot[2]
-    checks = FitChecks(radius_contradictions=1, launch_outside_window=True, mic_contradiction=True)
+    checks = FitChecks(mic_contradiction=True)
     flags = _flags(
         shot,
         fit=replace(f, checks=checks, n_positions=2, method="radius", radius_camera="a"),
@@ -853,16 +623,22 @@ def test_the_flags_come_in_the_sequence_of_the_table_and_each_is_examined(shot):
     )
     names = [x.name for x in flags]
     assert names == [n for n in FLAG_NAMES if n in names]
-    assert len(names) == 10
+    assert len(names) == 8
     q = _q(shot, flags)
     assert set(names) <= set(q.examined)
     for flag in q.flags:
         assert flag.keys and set(flag.keys) <= set(SHOT_KEYS) and flag.text
-    # Each value keeps a confidence in 0 to 1 and its status is not better than "estimated".
-    for k in (BS, VLA, HLA):
+    # Each value is "estimated" at best, and its confidence is the product of the factors.
+    few, overlap, lens = 0.9, 0.9, 0.5
+    want = {
+        BS: 0.8 * lens * few * overlap * 0.7 * 0.5,  # one_camera, the scale, the microphone
+        VLA: 0.8 * lens * few * overlap * 0.95 * 0.95,  # the movement and the level
+        HLA: lens * few * overlap * 0.95 * 0.95,
+    }
+    for k, confidence in want.items():
         v = q.values[k]
-        assert v.status == "estimated" and 0.0 < v.confidence < 0.2, (k, v)
-        assert math.isfinite(v.confidence)
+        assert v.status == "estimated", k
+        assert v.confidence == pytest.approx(confidence), k
 
 
 def test_with_club_and_the_flags_agree(shot):
@@ -896,7 +672,7 @@ def small(tmp_path_factory: pytest.TempPathFactory):
 def test_the_pipeline_writes_the_flags_and_the_confidence(small):
     _, res = small
     q = res.quality
-    assert q.examined == FLAG_NAMES
+    assert q.examined == (*FLAG_NAMES, "ball_bounced", "ball_images_disagree")
     names = [f.name for f in q.flags]
     # The synthetic calibration: a session calibration on the mat, the movement check not run.
     assert "movement_not_known" in names and "level_not_confirmed" in names
@@ -911,83 +687,119 @@ def test_the_pipeline_writes_the_flags_and_the_confidence(small):
         assert 0.0 < v.confidence <= factor + 1e-12, k
 
 
-def test_the_pipeline_sends_no_shot_with_an_ambiguous_flash_spacing(small, monkeypatch):
-    # Issue #415: the real sequence of the pipeline (quality, spin model, club, flags). Only the
-    # examination of the fit is replaced.
-    inp, before = small
-    assert before.quality.values[BS].status != "none" and before.quality.values[SR].status != "none"
-    real_fit = pipeline.fit
-    monkeypatch.setattr(pipeline, "fit", lambda *a, **kw: _spacing(real_fit(*a, **kw)))
-    res = analyse_record(inp)
-    q = res.quality
-    assert {k for k in SHOT_KEYS if q.values[k].status != "none"} == {VLA, HLA}
-    assert q.values[VLA].status == before.quality.values[VLA].status
-    assert res.spin is None or res.spin.spin_rate_rpm is None  # the model did not run
-    assert res.club.impact_us is None
-
-    def decide(result):
-        obj = to_json(
-            result,
-            run=1,
-            origin="live",
-            record_number=1,
-            session_id="test",
-            created_utc="2026-12-24T12:00:00.000Z",
-            app=AppInfo("0.1.0", None),
-        )
-        assert check_analysis_object(obj) == []
-        # ``spin_if_none`` "zero": only the ball speed can refuse this shot.
-        return obj, decide_shot(obj, ValueRules(allow_estimated=True, spin_if_none="zero"))
-
-    assert decide(before)[1].result is not None
-    obj, decision = decide(res)
-    assert decision.result is None and decision.refusal == REFUSE_STATUS
-    assert decision.key == BS and decision.status == "none"
-    assert obj["times"]["launch_us"] is None
-
-
 def test_a_microphone_time_that_is_possibly_late_is_not_evidence(small, monkeypatch):
     # Open item 8 (vision-design.md section 14): mic_blank_us before mic_us.
     inp, _ = small
-    seen: dict[str, list] = {"associate": [], "fit": [], "club": []}
-    real_associate, real_fit, real_club = pipeline.associate, pipeline.fit, pipeline.club
-
-    def associate(*args, **kwargs):
-        seen["associate"].append(kwargs.get("impact_us"))
-        return real_associate(*args, **kwargs)
+    seen: dict[str, list] = {"fit": [], "checks": [], "club": []}
+    real_fit, real_checks, real_club = pipeline.fit_flight, pipeline.with_checks, pipeline.club
 
     def fit_spy(*args, **kwargs):
-        seen["fit"].append(kwargs.get("mic_impact_us"))
+        seen["fit"].append(kwargs["impact_us"])
         return real_fit(*args, **kwargs)
+
+    def checks_spy(fit, mic_us, *args):
+        seen["checks"].append(mic_us)
+        return real_checks(fit, mic_us, *args)
 
     def club_spy(*args, **kwargs):
         seen["club"].append(kwargs.get("mic_impact_us"))
         return real_club(*args, **kwargs)
 
-    monkeypatch.setattr(pipeline, "associate", associate)
-    monkeypatch.setattr(pipeline, "fit", fit_spy)
+    monkeypatch.setattr(pipeline, "fit_flight", fit_spy)
+    monkeypatch.setattr(pipeline, "with_checks", checks_spy)
     monkeypatch.setattr(pipeline, "club", club_spy)
     rec = dict(inp.record.controller_record or {})
     mic = 1_000_000.0
     # The setting ``mic_hint`` off (the default): only the club step gets the time.
     record = replace(inp.record, controller_record={**rec, "mic_us": mic, "mic_blank_us": None})
     analyse_record(replace(inp, record=record, sound_delay_us=2915.0))
-    assert seen["associate"] == [None] and set(seen["fit"]) == {None}
-    assert seen["club"] == [mic - 2915.0]
+    assert seen == {"fit": [None], "checks": [None], "club": [mic - 2915.0]}
     hint = replace(inp.settings, mic_hint=True)
     for blank, late in ((mic - 500.0, True), (mic + 500.0, False), (None, False)):
         record = replace(
             inp.record, controller_record={**rec, "mic_us": mic, "mic_blank_us": blank}
         )
         assert pipeline.mic_possibly_late(record) is late
-        first_fit = len(seen["fit"])
         analyse_record(replace(inp, record=record, sound_delay_us=2915.0, settings=hint))
         expected = None if late else mic - 2915.0
-        assert seen["associate"][-1] == expected
-        # The first fit of a record is the fit of the selected assignment. The fits of the
-        # rival assignments (issue #231) come after it and get no microphone time.
-        assert seen["fit"][first_fit] == expected
+        assert seen["fit"][-1] == expected and seen["checks"][-1] == expected
         assert seen["club"][-1] == mic - 2915.0
     assert pipeline.mic_possibly_late(None) is False
     bad = replace(inp.record, controller_record={"mic_us": "x", "mic_blank_us": 1})
     assert pipeline.mic_possibly_late(bad) is False
+
+
+# ---------------------------------------------------------------- the radar and two positions
+
+
+def _radar(f, contradiction, *, n=2, **changes):
+    checks = replace(
+        f.checks, radar_contradiction=contradiction, radar_ball_difference=1.34, radar_ball_z=12.0
+    )
+    return replace(f, n_positions=n, checks=checks, **changes)
+
+
+def _with_radar(shot, g):
+    """The quality with the spin model, a club speed and the flags for the fit ``g``."""
+    _, pos, _, angles, _, _, _ = shot
+    spin = SpinResult(spin_rate_rpm=3000.0, spin_rate_sigma_rpm=300.0, method="model")
+    club = ClubResult(club_speed_mps=40.0, club_speed_sigma_mps=0.1, method="stereo")
+    q = with_spin(quality(pos, g, angles), spin)
+    q = with_club(q, club, nominal_lens=False, scale_known=True, settings=S)
+    flags = _flags(shot, fit=g, club=club, spin=spin)
+    return with_flags(q, flags), flags
+
+
+def test_a_ball_speed_from_two_positions_that_contradicts_the_radar_is_none(shot):
+    """Issue #415: the radar tells that the time between the two images is wrong."""
+    q, flags = _with_radar(shot, _radar(shot[2], True))
+    cause = next(c for c in q.causes if c.name == RADAR_DISAGREES)
+    assert cause.best == "none" and cause.text == _named(flags, RADAR_DISAGREES).text
+    for key in (BS, SR, SA):
+        assert q.values[key].status == "none" and q.values[key].value is None, key
+    assert q.launch_status == "none" and q.values[CS].status == "estimated"
+    # The places of the positions give the angles.
+    assert q.values[VLA].status != "none" and q.values[HLA].status != "none"
+    flag = _named(flags, RADAR_DISAGREES)
+    assert flag.limits == {BS: "none", SR: "none", SA: "none", CS: "estimated"}
+    assert flag.value == pytest.approx(1.34)
+
+
+@pytest.mark.parametrize("contradiction", [None, False])
+def test_a_radar_that_agrees_or_has_no_value_keeps_the_speed_of_two_positions(shot, contradiction):
+    q, flags = _with_radar(shot, _radar(shot[2], contradiction))
+    assert q.values[BS].status != "none" and q.values[SR].status != "none"
+    assert _named(flags, RADAR_DISAGREES) is None
+
+
+def test_a_radar_that_contradicts_three_positions_gives_an_estimated_speed(shot):
+    q, flags = _with_radar(shot, _radar(shot[2], True, n=3))
+    assert q.values[BS].status == "estimated" and q.values[SR].status != "none"
+    assert _named(flags, RADAR_DISAGREES).limits == {BS: "estimated"}
+
+
+def test_the_radar_does_not_remove_the_speed_after_a_bounce(shot):
+    f = shot[2]
+    g = _radar(f, True, model="bounce", bounce_us=f.launch_us + 2000.0)
+    q, _ = _with_radar(shot, g)
+    assert q.values[BS].status == "estimated"
+
+
+def test_the_status_limits_and_the_confidence_of_the_uncertainty():
+    lim = LIMITS[VLA]
+    assert shot_value(VLA, 10.0, lim.measured, "stereo").status == "measured"
+    v = shot_value(VLA, 10.0, (lim.measured + lim.estimated) / 2, "stereo")
+    assert v.status == "estimated" and v.confidence == pytest.approx(0.75)
+    v = shot_value(VLA, 10.0, lim.estimated, "stereo")
+    assert v.status == "estimated" and v.confidence == pytest.approx(0.5)
+    assert shot_value(VLA, 10.0, lim.estimated * 1.01, "stereo").status == "none"
+    # The ball speed limits are relative: 0.5 % and 3 %.
+    assert shot_value(BS, 60.0, 0.30, "stereo").status == "measured"
+    assert shot_value(BS, 60.0, 0.31, "stereo").status == "estimated"
+    assert shot_value(BS, 60.0, 1.81, "stereo").status == "none"
+    for bad in (float("nan"), float("inf"), -1.0, None):
+        assert shot_value(VLA, 10.0, bad, "stereo").status == "none"
+    for bad in (float("nan"), float("inf"), None):
+        assert shot_value(VLA, bad, 0.1, "stereo").status == "none"
+    assert shot_value(HLA, -1.0, 0.1, "stereo").status == "measured"
+    assert shot_value(VLA, 10.0, 0.1, "stereo", best="none").status == "none"
