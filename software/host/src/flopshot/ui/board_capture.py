@@ -64,7 +64,6 @@ CYCLE = frozenset({"start", "still", "picture", "move", "wait"})
 #: The words before the first phase of the core: ``BoardStep.state``.
 WAIT_WORDS = {
     "arming": "Do not go to the unit yet. The app waits for the light.",
-    "starting": "The light is on. The pictures start.",
     "ending": "The step ends.",
 }
 REFUSED_TEXT = "The camera calibration is REFUSED and not used. The list below has the reasons."
