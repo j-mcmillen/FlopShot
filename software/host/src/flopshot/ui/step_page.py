@@ -17,7 +17,7 @@ from PySide6.QtWidgets import QFrame, QLabel, QScrollArea, QVBoxLayout, QWidget
 
 from flopshot.ui import style
 from flopshot.ui.fit import ElidedButton, ElidedLabel, PriorityRow
-from flopshot.ui.setting_editors import text_label
+from flopshot.ui.setting_editors import set_css, text_label
 from flopshot.ui.setup_steps import TITLES, StepKey, StepState
 from flopshot.ui.top_bar import scaled
 
@@ -27,10 +27,16 @@ BACK_TEXT = "Back to Setup"
 
 
 def set_px(widget: QWidget, pixels: int, bold: bool) -> None:
+    """The letters of a widget. Nothing for the letters that it has from here already: Qt calculates
+    the style and the layout again each time. ``font().bold()`` cannot tell it, because it is also
+    true from a style sheet."""
     font = widget.font()
+    if getattr(widget, "_px", None) == (pixels, bold) and font.pixelSize() == pixels:
+        return
     font.setPixelSize(pixels)
     font.setBold(bold)
     widget.setFont(font)
+    widget._px = (pixels, bold)  # type: ignore[attr-defined]
 
 
 def control_in(page: QWidget, widget: QWidget | None) -> QWidget | None:
@@ -75,7 +81,7 @@ class Card(QFrame):
     def show_word(self, word: str, colour: str) -> None:
         """The text tells the state: the colour does not do it alone."""
         self.word_label.setText(word)
-        self.word_label.setStyleSheet(f"color: {colour};")
+        set_css(self.word_label, f"color: {colour};")
 
     def set_window_width(self, width: int) -> None:
         set_px(self.title_label, scaled(CARD_PX, width), True)

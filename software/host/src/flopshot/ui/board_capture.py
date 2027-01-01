@@ -19,11 +19,12 @@ from __future__ import annotations
 
 import dataclasses
 import math
+from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
-from PySide6.QtCore import QSize, Qt, QTimer
-from PySide6.QtGui import QFontMetricsF, QImage, QPixmap, QResizeEvent
+from PySide6.QtCore import QEvent, QSize, Qt, QTimer
+from PySide6.QtGui import QFontMetricsF, QImage, QPixmap, QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
@@ -52,7 +53,7 @@ from flopshot.ui.board_live_view import (
     user_side,
 )
 from flopshot.ui.board_mode import STILL, TIME
-from flopshot.ui.fit import ElidedLabel
+from flopshot.ui.fit import SCREEN_CHANGES, ElidedLabel
 from flopshot.ui.page_names import page_names
 from flopshot.ui.setting_editors import set_css, text_label
 from flopshot.ui.step_page import Card, set_px
@@ -195,6 +196,41 @@ def number_lines(result: Any) -> list[str]:
     return lines
 
 
+class TextRuler(QLabel):
+    """Measures the height of a wrapped text with the letters of a label. It never shows. The same
+    measurement comes many times for one layout, thus the results stay (issue #675): their key is
+    all that the height depends on. The label itself does not change: its minimum height would count
+    in its own result, and each change asks Qt for a new layout of the page."""
+
+    KEPT = 2000
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setWordWrap(True)
+        self.hide()
+        self._heights: dict[tuple[str, str, int], int] = {}
+
+    def height_of(self, label: QLabel, width: int, text: str | None = None) -> int:
+        """``text`` None: that of the label."""
+        text = label.text() if text is None else text
+        font = label.font()
+        key = (font.key(), text, width)
+        height = self._heights.get(key)
+        if height is None:
+            if len(self._heights) >= self.KEPT:
+                self._heights.clear()
+            self.setFont(font)
+            self.setText(text)
+            height = self._heights[key] = max(0, self.heightForWidth(width))
+        return height
+
+    def event(self, event: QEvent) -> bool:
+        if event.type() in SCREEN_CHANGES:  # a text can get another height
+            self._heights.clear()
+        return super().event(event)
+
+
 class _PosePicture(PictureLabel):
     """A live picture, or that of a pose, with its marks. ``PoseDisplay`` gives its height."""
 
@@ -205,13 +241,28 @@ class _PosePicture(PictureLabel):
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self._view: np.ndarray | None = None
         self._marks = Marks()
+        self._drawn: tuple[Any, ...] | None = None  # what the pixmap shows
 
     def show_marks(self, view: np.ndarray | None, marks: Marks) -> None:
         self._view, self._marks = view, marks
         self._scale()
 
+    def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 (Qt name)
+        super().showEvent(event)
+        self._scale()
+
     def _scale(self) -> None:
-        pixmap = draw_picture(self._view, self._marks, self.width(), self.height())
+        """Draw it, one time for each picture, its marks and its size, and not while it is
+        hidden."""
+        if not self.isVisible():
+            return
+        marks = self._marks
+        drawn = (self._view, marks.sight, marks.target, marks.cells, marks.sight_target)
+        drawn = (*drawn, self.width(), self.height())
+        if self._drawn is not None and _same(drawn, self._drawn):
+            return
+        self._drawn = drawn
+        pixmap = draw_picture(self._view, marks, self.width(), self.height())
         if pixmap is None:
             self.clear()
         else:
@@ -219,6 +270,13 @@ class _PosePicture(PictureLabel):
 
     def sizeHint(self) -> QSize:  # noqa: N802 (Qt name)
         return self.minimumSize()
+
+
+def _same(now: tuple[Any, ...], before: tuple[Any, ...]) -> bool:
+    """The same pictures and events (never ``==``: they contain arrays), and equal numbers."""
+    return all(
+        a is b or (isinstance(a, int | tuple) and a == b) for a, b in zip(now, before, strict=True)
+    )
 
 
 class CameraPanel(QWidget):
@@ -231,6 +289,7 @@ class CameraPanel(QWidget):
         self.picture = _PosePicture()
         self.text = text_label(name=f"pose_{camera}")
         self.text.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self._ruler = TextRuler(self)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(3)
@@ -291,16 +350,13 @@ class CameraPanel(QWidget):
 
     def _keep_text_height(self) -> None:
         """The place of the complete text: a layout in a scroll area takes it from the picture."""
-        self.text.setMinimumHeight(0)  # a QLabel adds its minimum to the result below
-        self.text.setMinimumHeight(max(0, self.text.heightForWidth(self.width())))
+        self.text.setMinimumHeight(self._ruler.height_of(self.text, self.width()))
 
-    def texts_height(self, width: int) -> int:
-        """The height without the picture."""
+    def texts_height(self, width: int, title: int) -> int:
+        """The height without the picture. ``title``: the height of the title."""
         layout = self.layout()
         assert layout is not None
-        self.text.setMinimumHeight(0)
-        text = self.text.heightForWidth(width)
-        return self.title.sizeHint().height() + max(0, text) + 2 * layout.spacing()
+        return title + self._ruler.height_of(self.text, width) + 2 * layout.spacing()
 
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 (Qt name)
         super().resizeEvent(event)
@@ -334,6 +390,7 @@ class PoseDisplay(QWidget):
         self._longest = ""  # its height stays while the live texts change
         self._letters = (0, 1.0)  # the width of ``set_window_width`` and its part
         self._part = 0.0  # the part of ``_fit``; 0: no letters are set
+        self._fitted: tuple[Any, ...] | None = None  # what the last ``_fit`` used
 
         def centred(name: str) -> QLabel:
             label = text_label(name=name)
@@ -343,9 +400,7 @@ class PoseDisplay(QWidget):
         self.word = ElidedLabel()
         self.word.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.instruction = centred("board_instruction")
-        self._ruler = text_label()  # never shows: the height of a text with the same letters
-        self._ruler.setParent(self)
-        self._ruler.hide()
+        self._ruler = TextRuler(self)
         self.pose = centred("board_pose")
         self.count = ElidedLabel(min_text="20 of 20")
         self.count.setObjectName("board_count")
@@ -486,18 +541,30 @@ class PoseDisplay(QWidget):
         shown = tuple((label.text(), label.isHidden()) for label in labels)
         return (*shown, self._counts, None if self._event is None else self._event.missing)
 
-    def least_height(self, width: int) -> int:
-        """The height that this display needs with this width: without the pictures and the line of
-        the details, with the short list."""
+    def least_heights(self, widths: Sequence[int]) -> list[int]:
+        """The height that this display needs with each of these widths: without the pictures and
+        the line of the details, with the short list. It changes no widget."""
         if not self._counts:
-            return 0  # no result that must show
-        details, missing = self.details.isHidden(), self.missing.text()
-        self.details.setVisible(False)
-        self._show_missing(STEPS[-1][1])
-        height = self._texts_height(width)
-        self.missing.setText(missing)
-        self.details.setVisible(not details)
-        return height
+            return [0] * len(widths)  # no result that must show
+        lines = self._line_heights()
+        return [self._texts_height(width, False, STEPS[-1][1], lines) for width in widths]
+
+    def _fit_inputs(self) -> tuple[Any, ...]:
+        """All that ``_fit`` uses."""
+        event = self._event
+        return (
+            self.width(),
+            self._room,
+            self._letters,
+            self._part,
+            self.phase in CYCLE,
+            None if event is None else event.trigger,
+            self._is_still,
+            self._longest,
+            self.details.text(),
+            tuple(panel.isHidden() for panel in self.panels.values()),
+            self.texts(),
+        )
 
     def _fit(self) -> None:
         """The texts first, then the pictures: a person at the unit sees each result and the list
@@ -506,7 +573,11 @@ class PoseDisplay(QWidget):
         ``LIVE_PICTURE_LEAST``: the letters get smaller before this.
 
         Never call this in a layout pass of Qt (``resizeEvent``): Qt can lose a height that changes
-        in it, and a picture was then on the text below it. ``_resized`` calls it after the pass."""
+        in it, and a picture was then on the text below it. ``_resized`` calls it after the pass.
+
+        With the same inputs as the last time, the heights are there already."""
+        if self._fitted is not None and self._fit_inputs() == self._fitted:
+            return
         width = self.width()
         height = PICTURE_MIN
         live = self.phase in CYCLE and self._event is not None
@@ -515,9 +586,7 @@ class PoseDisplay(QWidget):
             plans += [(part, STEPS[-1]) for part in LETTER_PARTS[1:]]
         for part, (details, lines) in plans:
             self._set_part(part)
-            self.details.setVisible(self._counts and details)
-            self._show_missing(lines)
-            left = self._room - self._texts_height(width)
+            left = self._room - self._texts_height(width, details, lines, self._line_heights())
             full = round((width - PANEL_GAP) / 2 * PICTURE_SHAPE)
             height = min(left, full)
             wanted = PICTURE_MIN
@@ -527,6 +596,9 @@ class PoseDisplay(QWidget):
                 wanted = min(full, wanted)
             if left >= wanted or not self._counts:
                 break
+        self.details.setVisible(self._counts and details)
+        self._show_missing(lines)
+        self._instruction_height(width)
         for panel in self.panels.values():
             panel.picture.setVisible(height >= PICTURE_LEAST)
             panel.picture.setFixedHeight(max(height, PICTURE_LEAST))
@@ -542,6 +614,7 @@ class PoseDisplay(QWidget):
         while widget is not None and not isinstance(widget, QScrollArea):
             widget.updateGeometry()
             widget = widget.parentWidget()
+        self._fitted = self._fit_inputs()
 
     @staticmethod
     def _long_change(target: Any) -> str:
@@ -551,37 +624,56 @@ class PoseDisplay(QWidget):
         tilt = [] if target.tilt == "any" else ["tilt_right_away"]  # the longest one
         return user_side(change_text(["down", "right", "farther", *tilt]))
 
-    def _texts_height(self, width: int) -> int:
-        """The height of all of the display without the pictures."""
+    def _line_heights(self) -> tuple[int, int, int]:
+        """Of the word, the count and the titles of the pictures: no width changes them."""
+        return (
+            self.word.sizeHint().height(),
+            self.count.sizeHint().height(),
+            max(panel.title.sizeHint().height() for panel in self.panels.values()),
+        )
+
+    def _texts_height(
+        self, width: int, details: bool, lines: int, heights: tuple[int, int, int]
+    ) -> int:
+        """The height of all of the display without the pictures, with this step of ``STEPS``.
+        ``heights``: ``_line_heights``. It changes no widget."""
         layout = self.layout()
         assert layout is not None
-        parts = [self.word.sizeHint().height()]
-        parts.append(self._instruction_height(width))
-        for label in (self.pose, self.details, self.missing):
-            if not label.isHidden():
-                parts.append(max(0, label.heightForWidth(width)))
+        word, count, title = heights
+        parts = [word]
+        parts.append(self._needed_height(width))
+        if not self.pose.isHidden():
+            parts.append(self._ruler.height_of(self.pose, width))
+        if self._counts and details:
+            parts.append(self._ruler.height_of(self.details, width))
+        missing = self._missing_text(lines) if self._counts else ""
+        if missing:
+            parts.append(self._ruler.height_of(self.missing, width, missing))
         if not self.count.isHidden():
-            parts.append(max(self.count.sizeHint().height(), self.progress.height()))
+            parts.append(max(count, self.progress.height()))
         panels = [p for p in self.panels.values() if not p.isHidden()]
         if panels:
-            parts.append(max(p.texts_height((width - PANEL_GAP) // 2) for p in panels))
+            parts.append(max(p.texts_height((width - PANEL_GAP) // 2, title) for p in panels))
         return sum(parts) + layout.spacing() * (len(parts) - 1)
 
     def _instruction_height(self, width: int) -> int:
         """While the live texts change some times each second, the height is that of the longest
         one, and of two lines or more: the pictures below must not move."""
+        needed = self._needed_height(width)
+        self.instruction.setMinimumHeight(needed)
+        return needed
+
+    def _needed_height(self, width: int) -> int:
+        """``_instruction_height``, without a change of a widget."""
         label = self.instruction
-        label.setMinimumHeight(0)  # a QLabel adds its minimum to the result below
-        needed = max(0, label.heightForWidth(width))
+        needed = self._ruler.height_of(label, width)
         if self._is_still:
             line = math.ceil(QFontMetricsF(label.font()).lineSpacing())  # as a QLabel does it
-            self._ruler.setFont(label.font())
-            self._ruler.setText(self._longest)
-            before = self._ruler.heightForWidth(width) if self._longest else 0
+            longest = self._longest
+            before = self._ruler.height_of(label, width, longest) if longest else 0
             if needed >= before:
                 self._longest = label.text()
             needed = max(before, needed, 2 * line)
-        label.setMinimumHeight(needed)
         return needed
 
     @property
@@ -590,13 +682,24 @@ class PoseDisplay(QWidget):
         busy = self.phase in CYCLE and not self._waits and self._event is not None
         return busy and self._event.trigger == STILL
 
-    def _show_missing(self, wanted: int) -> None:
+    def _missing_text(self, wanted: int) -> str:
+        """The list "Still missing" with this number of lines, or "": nothing is missing."""
         missing = () if self._event is None else self._event.missing
         lines = missing[:wanted]
         more = len(missing) - len(lines)
         text = "\n".join(f"- {user_side(m)}" for m in lines)
-        self.missing.setText(f"Still missing:\n{text}" + (f" (and {more} more)" if more else ""))
-        self.missing.setVisible(self._counts and bool(lines))
+        return f"Still missing:\n{text}" + (f" (and {more} more)" if more else "") if lines else ""
+
+    def _show_missing(self, wanted: int) -> None:
+        text = self._missing_text(wanted)
+        self.missing.setText(text)
+        self.missing.setVisible(self._counts and bool(text))
+
+    def event(self, event: QEvent) -> bool:
+        if event.type() in SCREEN_CHANGES:  # the texts can get another height
+            self._fitted = None
+            self._resized.start()
+        return super().event(event)
 
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 (Qt name)
         super().resizeEvent(event)
