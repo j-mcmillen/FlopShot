@@ -410,3 +410,20 @@ def test_each_state_of_the_session_calibration_changes_its_page(rig: UiRig) -> N
         forget(page)
         page.show_state(replace(start, **{name: value}))
         assert now == look(page, places=False), name
+
+
+def test_a_tee_event_shows_the_tee_settings_only_with_a_change(
+    rig: UiRig, monkeypatch: Any
+) -> None:
+    """The hidden page Settings gets each tee event too."""
+    shown(rig)
+    box = rig.window.settings_page.tee_box
+    rig.emit(tee("moving", t_ns=rig.proxy.now_ns()))
+    calls: Counter[str] = Counter()
+    spy(monkeypatch, calls, type(box), "show_state")
+    rig.emit(tee("still", t_ns=rig.proxy.now_ns()))
+    assert not calls
+    box.still.setValue(box.still.value() + 0.5)  # the user changes a value
+    calls.clear()
+    rig.emit(tee("moving", t_ns=rig.proxy.now_ns()))
+    assert calls["show_state"] == 1
