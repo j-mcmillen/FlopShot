@@ -66,7 +66,7 @@ from flopshot.ui import style
 from flopshot.ui.board_capture import CYCLE, SAFETY_TEXT, PoseDisplay, ResultCard
 from flopshot.ui.board_mode import STILL, TIME, PoseTimeRow
 from flopshot.ui.calibration_files import FolderCard, StoredCard
-from flopshot.ui.calibration_values import CaptureValues, ValuesCard
+from flopshot.ui.calibration_values import CaptureValues, SpacingOffer, ValuesCard
 from flopshot.ui.fit import ElidedButton
 from flopshot.ui.focus_step import (
     AMBER,
@@ -80,7 +80,6 @@ from flopshot.ui.focus_step import (
     LOST_TEXT,
     NO_R_TEXT,
     NO_SESSION_TEXT,
-    R_TEXT,
     RED,
     STILL_ARMED_NO_R_TEXT,
     TEE_BEFORE_TEXT,
@@ -265,7 +264,7 @@ def _r_text(i: BoardInputs) -> str:
         parts = (STILL_ARMED_NO_R_TEXT, "" if i.can_arm else NO_R_TEXT, PAUSE_GATE_TEXT)
         return " ".join(text for text in parts[: 3 if paused else 2] if text)
     if i.phase in KEPT_PHASES:
-        return NO_R_TEXT if not i.can_arm else PAUSE_R_TEXT if paused else R_TEXT
+        return NO_R_TEXT if not i.can_arm else PAUSE_R_TEXT if paused else r_text(i)
     return r_text(i)
 
 
@@ -468,6 +467,7 @@ class BoardStep(QObject):
                     uncertainty=values.uncertainty,
                     resume=resume,
                     trigger=values.trigger,  # type: ignore[arg-type]
+                    camera_spacing_m=values.camera_spacing_m,
                 )
             )
         )
@@ -475,8 +475,8 @@ class BoardStep(QObject):
             self.state, self.asked = "arming", True
         self.changed.emit()
 
-    def calculate(self, board: Any) -> None:
-        """ "Calculate now": with the sizes of the board of now."""
+    def calculate(self, board: Any, camera_spacing_m: float | None = None) -> None:
+        """ "Calculate now": with the sizes of the board and the camera spacing of now."""
         if self.state != "idle" or self.phase in ("off", "done", "calculating"):
             return
         if self.calculate_sent:
@@ -484,7 +484,7 @@ class BoardStep(QObject):
         self.refused = ""
         self.calculate_sent = True
         self.proxy.command(cmd.UserActivity())
-        self.proxy.command(cmd.EndBoardCapture(True, board))
+        self.proxy.command(cmd.EndBoardCapture(True, board, camera_spacing_m))
         self.changed.emit()
 
     def set_pose_time(self, seconds: float) -> None:
@@ -698,7 +698,8 @@ class CalibrationStepPage(StepPage):
         self.start_button = push_button(START_BUTTON)
         self.start_button.clicked.connect(self._start)
         self.calculate_button = push_button(
-            CALCULATE_BUTTON, "Calculate with the pictures until now and the sizes of the board"
+            CALCULATE_BUTTON,
+            "Calculate with the pictures until now, the sizes of the board and the spacing",
         )
         self.calculate_button.clicked.connect(self._calculate)
         self.end_button = push_button(NO_RESULT_BUTTON)
@@ -730,6 +731,8 @@ class CalibrationStepPage(StepPage):
         proxy.events.board_live.connect(self.display.show_live)  # it only shows (issue #665)
         self.result_card = ResultCard()
         self.values = ValuesCard(store)
+        self.offer = SpacingOffer(self.values)
+        self.result_card.add_offer(self.offer)
         self.stored = StoredCard(proxy, calibration_root)
         self.folder = FolderCard(proxy, store, calibration_root, self.values)
         self.folder.kept.connect(self.stored.refresh)
@@ -774,7 +777,7 @@ class CalibrationStepPage(StepPage):
         """The calculation uses the optics of the start of the pictures, not those of the fields."""
         board = self.values.take_board()
         if board is not None:
-            self.step.calculate(board)
+            self.step.calculate(board, self.values.spacing_m())
 
     def _pose_time(self, seconds: float) -> None:
         self.step.set_pose_time(seconds)
@@ -788,11 +791,14 @@ class CalibrationStepPage(StepPage):
         focus = step.focus
         kept = self.values.kept
         kept.look()
+        board_text = kept.text
+        if kept.board is not None:
+            board_text += f" Expected camera spacing: {self.values.spacing_mm():.1f} mm."
         doubt = step.waits_for_stop or step.refused_arm
         state = {**state, "unconfirmed": state["unconfirmed"] or doubt}
         return BoardInputs(
             board_ok=kept.board is not None,
-            board_text=kept.text,
+            board_text=board_text,
             state=step.state,
             light=step.light,
             refused=step.refused,
@@ -843,7 +849,10 @@ class CalibrationStepPage(StepPage):
         dark = i.connected and not i.armed and not i.unconfirmed
         light = "doubt" if view.word == POSSIBLY_ON_WORD else "dark" if dark else ""
         self.display.show_state(step.last, i.phase, step.state, light)
-        self.result_card.show_event(None if taking else step.solved)
+        solved = None if taking else step.solved
+        self.result_card.show_event(solved)
+        again = CALCULATE_BUTTON if view.calculate else ""
+        self.offer.show_result(None if solved is None else solved.result, again)
         self.values.setVisible(not taking)
         self.values.keep_file(i.phase in KEPT_PHASES)
         self.stored.setVisible(quiet)

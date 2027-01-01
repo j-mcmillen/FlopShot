@@ -20,7 +20,7 @@ from test_core_safety import is_arm_command
 
 from flopshot.calibration.board import DEFAULT_BOARD
 from flopshot.calibration.board_live import board_sight
-from flopshot.calibration.board_target import STILL_NS
+from flopshot.calibration.board_target import STILL_NS, targets
 from flopshot.calibration.detect import detect_board
 from flopshot.cameras.service import CameraEvent
 from flopshot.core import board_capture
@@ -148,6 +148,28 @@ def test_the_target_follows_the_pictures(t: AutoRig) -> None:
 
 
 # ====================================================================== the automatic picture
+
+
+def test_the_target_uses_the_camera_spacing(t: AutoRig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Issue #658: the targets get the value of the start, and that of "Continue"."""
+    given: list[float] = []
+
+    def seen(*args: Any) -> Any:
+        given.append(args[4])
+        return targets(*args)
+
+    monkeypatch.setattr(board_capture, "targets", seen)
+    t.still(camera_spacing_m=0.35)
+    assert given and set(given) == {0.35}
+    t.core.handle(cmd.Stop())
+    t.rig.run_jobs()
+    t.disarm()
+    t.wait(0.05)
+    assert t.board.phase == "paused"
+    given.clear()
+    t.arm()
+    t.still(resume=True, camera_spacing_m=0.25)
+    assert given and set(given) == {0.25}
 
 
 def test_a_still_board_in_the_target_gives_one_pose(t: AutoRig) -> None:

@@ -40,6 +40,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 HOST_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HOST_DIR / "tests"))
@@ -911,77 +912,6 @@ def calibration_warning_scene(stage: Stage) -> None:
         stage.wait(lambda: control.connected and bar.isVisible(), "the warning bar")
         stage.pump(0.3)
         app.grab("73-main-calibration-warning", "Main window, OpenGolfSim on, no calibration (bar)")
-
-
-@scene("session-calibration")
-def session_calibration_scene(stage: Stage) -> None:
-    """The session calibration with the synthetic pictures of the ball fixture."""
-    import numpy as np
-    from test_calibration_calframes_e2e import SHUTTERS
-    from test_calibration_integration import _write_test_fixture
-
-    from flopshot.calibration.store import save_camera_calibration
-    from flopshot.core import commands as cmd
-    from flopshot.runner.simulate import make_sim_setup
-    from flopshot.synth.calibration import synthetic_camera_calibration
-    from flopshot.synth.camcal import exact_result
-    from flopshot.ui.calibration_window import CalibrationWindow
-
-    with App(stage, "session-none") as app:
-        app.start()
-        app.window.calibration_action.trigger()
-        window = app.window.findChild(CalibrationWindow)
-        stage.pump(0.3)
-        stage.grab("120-session-calibration", window, "Session calibration, opened")
-        window.run_sess_btn.click()
-        stage.pump(0.5)
-        stage.grab("121-session-calibration-refused", window, "Run without a camera calibration")
-
-    scene_, zones, images = fixture_source(stage)
-    setup = make_sim_setup(seed=13, stream=SHUTTERS, calibration_images=images, proto=9)
-    root = stage.folder("session-data")
-    store = root / "calibrations"
-    camera = synthetic_camera_calibration(scene_.rig, calibration_id="cam-demo")
-    save_camera_calibration(exact_result(camera), store, active=True)
-    _write_test_fixture(store)
-    with App(stage, "session", setup=setup, data_root=root) as app:
-        app.start()
-        app.watch_the_tee(zones)
-        for c, item in setup.stream_scenes.items():
-            item.watch = (images[c] * 0.7).astype(np.uint8)
-        app.window.calibration_action.trigger()
-        window = app.window.findChild(CalibrationWindow)
-        stage.pump(0.3)
-        stage.grab("122-session-calibration-idle", window, "Camera calibration and fixture present")
-        window.run_sess_btn.click()
-        stage.pump(0.6)
-        stage.grab("123-session-calibration-not-armed", window, "Run with the strobe not armed")
-        app.arm()
-        window.activateWindow()
-        stage.pump(1.0)
-        window.run_sess_btn.click()
-        stage.wait(lambda: window._frames_running, "the calibration frames")
-        stage.pump(0.5)
-        stage.grab("124-session-calibration-frames", window, "The calibration frames run")
-        stage.wait(lambda: window.sess_status_label.text() in ("ok", "warning", "fail"), "result")
-        stage.pump(0.3)
-        state = window.sess_status_label.text()
-        stage.grab("125-session-calibration-result", window, f"Session calibration, result {state}")
-        app.grab("126-main-calibration-state", "Main window in the session calibration state")
-        stage.modal_grab(
-            "127-leave-calibration-question", window.unlock_gate_btn.click, "Leave the state"
-        )
-        # The cameras give no light: the reason of a failure.
-        window.proxy.command(cmd.SetSessionCalibrationState(False))
-        for item in setup.stream_scenes.values():
-            item.LIGHT = 0
-            item.calibration = np.zeros_like(item.calibration)
-        stage.pump(1.0)
-        window.run_sess_btn.click()
-        stage.wait(lambda: window._frames_running, "the calibration frames")
-        stage.wait(lambda: not window._frames_running, "the end of the frames")
-        stage.pump(1.0)
-        stage.grab("128-session-calibration-failed", window, "Session calibration without light")
 
 
 @scene("end-of-session")
@@ -1956,7 +1886,10 @@ def new_camera_calibration_scene(stage: Stage) -> None:
 @scene("new-live-view", BUILD_OUTPUT / "part-10")
 def new_live_view_scene(stage: Stage) -> None:
     """The live view and the target box of the step Camera calibration (issue #665). A synthetic
-    board goes where the target of the core tells it, as a user who obeys the page."""
+    board goes where the target of the core tells it, as a user who obeys the page.
+
+    The usual 6 s between two automatic pictures are a multiple of the period of the test cameras:
+    a burst that the closed shutter cuts is then cut each time. 1 s is not."""
     import dataclasses
 
     import numpy as np
@@ -1964,9 +1897,9 @@ def new_live_view_scene(stage: Stage) -> None:
     from test_calibration_calframes_e2e import SHUTTERS
 
     from flopshot.calibration.board import DEFAULT_BOARD, write_board
+    from flopshot.core import board_capture
     from flopshot.runner.simulate import make_sim_setup
     from flopshot.synth.camcal import FastBoardRenderer, board_poses, calibration_rig
-    from flopshot.ui.board_capture import CYCLE
     from flopshot.ui.setup_steps import StepKey
 
     def both(app: App, name: str, text: str, state: Any = None) -> None:
@@ -1996,7 +1929,10 @@ def new_live_view_scene(stage: Stage) -> None:
 
     folder = stage.folder("live-view-board")
     write_board(DEFAULT_BOARD, folder)
-    with App(stage, "live-view", setup=setup) as app:
+    with (
+        mock.patch.object(board_capture, "AUTO_MIN_S", 1.0),
+        App(stage, "live-view", setup=setup) as app,
+    ):
         window = app.window
         page, step = window.calibration_page, window.board_step
         display, values = page.display, page.values
@@ -2028,19 +1964,6 @@ def new_live_view_scene(stage: Stage) -> None:
                 pose, u=0.5 + 0.1 * (pose.u - 0.5), v=0.5 + 0.1 * (pose.v - 0.5), tilt_y_deg=8.0
             )
 
-        def obey(count: int) -> None:
-            """The user obeys the page for some poses."""
-            for _ in range(count):
-                stage.wait(lambda: step.last.target is not None, "a target", 40.0)
-                goal, before = step.last.target, step.last.poses
-                show(images_of(user_pose(goal)))
-                stage.wait(lambda n=before: step.last.poses > n, "a pose", 60.0)
-                stage.wait(
-                    lambda g=goal: step.last.target not in (None, g) or step.phase not in CYCLE,
-                    "the next target",
-                    60.0,
-                )
-
         def wander(goal: Any, k: int) -> None:
             """The board moves a little, thus it is not still for the other place (3 s)."""
             pose = away(goal)
@@ -2065,7 +1988,7 @@ def new_live_view_scene(stage: Stage) -> None:
             for size, end in ((SCREEN, ""), (SMALL_SCREEN, "-1366x768")):
                 window.resize(*size)
                 stage.wait(lambda: step.last.target is not None, "a target", 40.0)
-                goal, before = step.last.target, step.last.poses
+                goal, before = step.last.target, step.last.pairs
                 show(images_of(user_pose(goal)))
                 stage.wait(
                     lambda g=goal: (
@@ -2075,7 +1998,7 @@ def new_live_view_scene(stage: Stage) -> None:
                     40.0,
                 )
                 app.grab(f"{name}{end}", text)
-                stage.wait(lambda n=before: step.last.poses > n, "the pose", 60.0)
+                stage.wait(lambda n=before: step.last.pairs > n, "the pose", 60.0)
             window.resize(*SCREEN)
 
         in_the_box("06-hold-still-in-the-box", "The board is in the box and still")
@@ -2098,6 +2021,183 @@ def new_live_view_scene(stage: Stage) -> None:
         )
         page.end_button.click()
         stage.wait(lambda: step.phase == "off" and not app.ctl.armed, "the end")
+
+
+@scene("new-session-calibration", BUILD_OUTPUT / "part-11")
+def new_session_calibration_scene(stage: Stage) -> None:
+    """The step Session calibration as a page (issue #655), with the synthetic pictures of the ball
+    fixture."""
+    import numpy as np
+    from test_calibration_calframes_e2e import SHUTTERS
+    from test_calibration_integration import _write_test_fixture
+
+    from flopshot.calibration.store import default_fixture_file, save_camera_calibration
+    from flopshot.runner.simulate import make_sim_setup
+    from flopshot.synth.calibration import synthetic_camera_calibration
+    from flopshot.synth.camcal import exact_result
+    from flopshot.synth.objects.watch import WatchSettings
+    from flopshot.synth.replay import watch_images
+    from flopshot.ui.page_frame import Page
+    from flopshot.ui.setup_steps import StepKey
+
+    def both(app: App, name: str, text: str) -> None:
+        """The large screen, then the small one."""
+        app.grab(name, text)
+        app.window.resize(*SMALL_SCREEN)
+        stage.pump(0.4)
+        app.grab(f"{name}-1366x768", f"{text}, small screen")
+        app.window.resize(*SCREEN)
+        stage.pump(0.4)
+
+    with App(stage, "session-none") as app:
+        app.window.show_step(StepKey.SESSION_CALIBRATION)
+        both(app, "01-no-session", "The step Session calibration, no session")
+        app.start()
+        stage.pump(0.5)
+        both(app, "02-something-missing", "No camera calibration and no fixture file")
+
+    scene_, zones, images = fixture_source(stage)
+    setup = make_sim_setup(seed=13, stream=SHUTTERS, calibration_images=images, proto=9)
+    cameras = setup.stream_scenes
+    root = stage.folder("session-data")
+    store = root / "calibrations"
+    camera = synthetic_camera_calibration(scene_.rig, calibration_id="cam-demo")
+    save_camera_calibration(exact_result(camera), store, active=True)
+    _write_test_fixture(store)
+    with App(stage, "session", setup=setup, data_root=root) as app:
+        window = app.window
+        page, step = window.session_page, window.session_step
+        page.confirm = lambda _text: True
+        app.start()
+        app.watch_the_tee(zones)
+        for c, item in cameras.items():
+            item.watch = (images[c] * 0.7).astype(np.uint8)
+        window.show_step(StepKey.SESSION_CALIBRATION)
+
+        def again() -> None:
+            app.wait_can_arm()
+            stage.wait(page.start_button.isEnabled, "the button")
+            page.start_button.click()
+
+        app.wait_can_arm()
+        stage.wait(page.start_button.isEnabled, "the button")
+        both(app, "03-before-the-start", "Before the click: the warnings and the button that arms")
+
+        # The light waits: the controller does not answer the arm command yet.
+        server, real = setup.server, setup.server._on_line
+        held: list[str] = []
+
+        def hold(line: str) -> None:
+            if line.split(" ", 1)[-1].startswith("ready"):
+                held.append(line)
+            else:
+                real(line)
+
+        server._on_line = hold
+        page.start_button.click()
+        stage.wait(lambda: bool(held), "the arm command")
+        stage.pump(0.05)  # the core waits only 0.5 s for the answer
+        app.grab("04-waiting", "After the click: the light is not on yet")
+        server._on_line = real
+        for line in held:
+            real(line)
+        stage.wait(lambda: step.state == "running", "the calibration frames")
+        stage.pump(0.2)
+        both(app, "05-frames", "The strobe gives the calibration frames")
+        stage.wait(lambda: step.solving, "the end of the frames")
+        app.grab("06-calculating", "The strobe goes off, and the app calculates")
+        stage.wait(lambda: step.has_new and step.state == "idle", "the result")
+        stage.pump(0.4)
+        both(app, "07-result", f"The result: {step.status.status}")
+        bar = page.scroll.verticalScrollBar()
+        for size, end in ((SCREEN, ""), (SMALL_SCREEN, "-1366x768")):
+            window.resize(*size)
+            stage.pump(0.4)
+            bar.setValue(bar.maximum())
+            stage.pump(0.2)
+            app.grab(f"08-lower-part{end}", "The lower part: the fixture file and the mat")
+            bar.setValue(0)
+        window.resize(*SCREEN)
+        del page.confirm
+        stage.modal_grab("09-leave-question", page.leave_button.click, "The question")
+        page.confirm = lambda _text: True
+        window.show_page(Page.PLAY)
+        stage.pump(0.3)
+        both(app, "10-play-remove-the-fixture", "The page Play while the state is active")
+
+        # The user removed the fixture and arms with R: the app never saw it in the watch flashes.
+        empty = watch_images(scene_, "absent", watch=WatchSettings(watch_flash_width_us=40))[True]
+        for c, item in cameras.items():
+            item.watch = empty[c]
+        app.arm()
+        window.show_step(StepKey.SESSION_CALIBRATION)
+        note = page.steps_card.note_label
+        stage.wait(lambda: "did not see" in note.text(), "the text of the core")
+        both(app, "11-fixture-not-seen", "Armed with R: the state does not end by itself")
+        app.key(_escape())
+        stage.wait(lambda: not app.ctl.armed, "the stop")
+        app.wait_can_arm()
+        page.leave_button.click()
+        stage.wait(lambda: not step.active, "the end of the state")
+        stage.pump(0.3)
+        both(app, "12-state-ended", "The calibration state ended")
+
+        # A movement of the unit: the event of the core, with the result of before.
+        good = step.status
+        window.proxy.queue.put(replace(good, movement="moved", text="Unit moved."))
+        stage.wait(lambda: step.status.movement == "moved", "the movement")
+        stage.pump(0.3)
+        both(app, "17-unit-moved", "The unit moved after the calibration: the result is not valid")
+        window.proxy.queue.put(good)
+        stage.wait(lambda: step.status is good, "the usual state")
+
+        # Camera A does not see the last ball of the fixture at the right.
+        usual = {c: item.calibration for c, item in cameras.items()}
+        cut = usual["a"].copy()
+        columns = np.flatnonzero(cut.max(axis=0) > 100)
+        gaps = np.flatnonzero(np.diff(columns) > 1)
+        cut[:, columns[gaps[-1] + 1 if len(gaps) else len(columns) * 3 // 4] :] = 0
+        cameras["a"].calibration = np.maximum(cut, 6)  # as much light as the app needs
+        again()
+        stage.wait(lambda: step.has_new and step.state == "idle", "the failed result")
+        stage.pump(0.4)
+        both(app, "13-failed", f"A failed result: {', '.join(step.status.reasons)}")
+
+        # Without the fixture file. The controller permits 16 calibration frames in each 60 s.
+        stage.pump(61.0)
+        cameras["a"].calibration = usual["a"]
+        default_fixture_file(store).unlink()
+        page.refresh_fixture()
+        stage.pump(0.2)
+        again()
+        stage.wait(lambda: step.has_new and step.state == "idle", "the failed result")
+        stage.pump(0.4)
+        both(app, "14-no-fixture-file", "Without a fixture file")
+        _write_test_fixture(store)
+        page.refresh_fixture()
+
+        # The cameras give no light: the core has no result.
+        light = {c: item.LIGHT for c, item in cameras.items()}
+        for item in cameras.values():
+            item.LIGHT, item.calibration = 0, np.zeros_like(item.calibration)
+        again()
+        stage.wait(lambda: step.failed and step.state == "idle", "the end without a result")
+        stage.pump(0.4)
+        both(app, "15-not-done", "The pictures have no light: no new result")
+        for c, item in cameras.items():
+            item.LIGHT, item.calibration = light[c], usual[c]
+
+        # A lost link while the strobe is armed: never "off".
+        stage.pump(61.0)
+        again()
+        stage.wait(lambda: step.state == "running", "the calibration frames")
+        server._on_line = lambda _line: None
+        app.key(_escape())
+        stage.pump(3.5)
+        both(app, "16-possibly-on", "Stop without an answer of the controller: possibly on")
+        server._on_line = real
+        app.key(_escape())
+        stage.wait(lambda: not app.ctl.armed, "the second stop")
 
 
 def _escape() -> Any:

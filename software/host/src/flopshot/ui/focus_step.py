@@ -125,6 +125,17 @@ BOARD_BUSY_TEXT = "The pictures of the board are in work. End them on the page C
 BOARD_ARMED_TEXT = "The pictures of the board are in work and use the strobe. It is armed."
 GATE_CLOSED_TEXT = "The ball gate is closed: no shot."
 BOARD_END_TEXT = "End the pictures on the page Camera calibration."
+#: The page "Session calibration" (issue #655) uses the strobe, or its end is not confirmed.
+SESSION_BUSY_TEXT = "The session calibration is in work or ends. Wait, or end it on its page."
+#: The state "session calibration" of the core holds the ball gate: R never arms for a shot.
+ARMED_LOCKED_TEXT = (
+    "The strobe is armed. Push Stop (Esc) before you go to the unit. The ball gate is locked for "
+    "the calibration fixture: no shot."
+)
+R_LOCKED_TEXT = (
+    "R arms the strobe, but the ball gate stays locked for the calibration fixture until the "
+    "calibration state ends: no shot."
+)
 BOARD_REASON = "The pictures of the board are in work. See the page Camera calibration."
 #: The core tells to end "the focus step and the pictures": this page did it.
 CORE_NO_WAY = "To go on without it, end the focus step and the pictures of the board."
@@ -195,6 +206,8 @@ class FocusInputs:
     no_arm: str = ""  # the reason of the core, if not
     tee_arm: bool = False  # ``goes_on``
     gate_closed: bool = False  # a record of the controller showed it for this arm
+    session_busy: bool = False  # ``SessionStep.busy``: it has the strobe
+    session_active: bool = False  # the state "session calibration" of the core
 
 
 def goes_on(arm: Any, tee: Any) -> bool:
@@ -229,12 +242,13 @@ def base_conditions(i: FocusInputs, where: str = WHERE_TEXT) -> tuple[tuple[bool
     cameras = running and not i.camera_problem
     board = i.board_ok and not i.board_busy
     board_text = f"Board {i.board_text}" if i.board_ok else f"{i.board_text} {where}"
-    return (
+    found = (
         (running, "The session is on." if running else NO_SESSION_TEXT),
         (link, "The controller is connected." if link else link_text),
         (cameras, "The two cameras are connected." if cameras else i.camera_problem or "Cameras."),
         (board, BOARD_BUSY_TEXT if i.board_busy else board_text),
     )
+    return (*found, (False, SESSION_BUSY_TEXT)) if i.session_busy else found
 
 
 def possibly_on(i: FocusInputs, held: bool) -> bool:
@@ -255,6 +269,8 @@ def r_text(i: FocusInputs) -> str:
     """What R does after the end of the step. Nothing while the link is lost."""
     if not i.connected:
         return ""
+    if i.session_active and (i.armed or i.can_arm):
+        return ARMED_LOCKED_TEXT if i.armed else R_LOCKED_TEXT
     if i.can_arm:
         return STILL_ARMED_TEXT if i.armed else R_TEXT
     text = f"{NO_R_TEXT} {page_names(i.no_arm)}".strip()

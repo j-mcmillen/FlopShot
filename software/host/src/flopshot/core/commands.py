@@ -395,6 +395,9 @@ class StartBoardCapture:
     #: Continue after a pause or a refused result, with the pictures until now. New sizes of
     #: ``board`` are for these pictures too; another board is refused.
     resume: bool = False
+    #: The expected distance between the cameras (m), for the trial calculation of the guidance and
+    #: for the final calculation (issue #658). None: 0.25 m; with ``resume``: no change.
+    camera_spacing_m: float | None = None
     #: What starts the picture of a pose (issue #558). "time": the clock, with ``pose_s``. "still":
     #: the app takes it when the board is in the target (``BoardCaptureEvent.target``) and still;
     #: ``pose_s`` is then only for the time after a fault of the live view. ``resume`` uses the
@@ -441,6 +444,9 @@ class EndBoardCapture:
     #: The board as measured now, for the calculation with the pictures until now. None: no change.
     #: Refused if it is another board (``BoardSpec.same_layout``).
     board: BoardSpec | None = None
+    #: The expected distance between the cameras (m) of now, for this calculation and for the
+    #: pictures that follow it. None: no change.
+    camera_spacing_m: float | None = None
 
 
 @dataclass(frozen=True, slots=True)

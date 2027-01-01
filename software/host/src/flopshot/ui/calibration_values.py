@@ -1,9 +1,14 @@
-"""The values of the page "Camera calibration": the board with its measured sizes, the mode of the
-pictures, the time of a pose, and the optics (issues #630, #637 and #665).
+"""The values of the page "Camera calibration": the board with its measured sizes, the expected
+camera spacing, the mode of the pictures, the time of a pose, and the optics (issues #630, #637,
+#658 and #665).
 
-The app keeps the board (``ui/board_settings.py``); the page "Focus of the lenses" uses it too.
-Another file is another board: its measured sizes start at "as the file" again. The other values
-apply until the app ends. Nothing here sends a command.
+The app keeps the board and the camera spacing (``ui/board_settings.py``); the page "Focus of the
+lenses" uses the board too. Another file is another board: its measured sizes start at "as the file"
+again, and the camera spacing stays. The other values apply until the app ends. Nothing here sends a
+command.
+
+``SpacingOffer`` shows the camera spacing that a calibration measured, with a button that puts it
+into the field. The app never does this by itself: a wrong size of the board gives the same sign.
 """
 
 from __future__ import annotations
@@ -22,6 +27,7 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLineEdit,
+    QVBoxLayout,
     QWidget,
 )
 
@@ -29,7 +35,17 @@ from flopshot.calibration.board import BoardSpec
 from flopshot.core.board_capture import POSE_MAX_S, POSE_MIN_S
 from flopshot.ui import style
 from flopshot.ui.board_mode import STILL, ModeChoice
-from flopshot.ui.board_settings import BoardValues, KeptBoard, load_board_values, save_board_values
+from flopshot.ui.board_settings import (
+    SPACING_MAX_MM,
+    SPACING_MIN_MM,
+    SPACING_MM,
+    BoardValues,
+    KeptBoard,
+    load_board_values,
+    load_spacing_mm,
+    save_board_values,
+    save_spacing_mm,
+)
 from flopshot.ui.setting_editors import prepare_editor, set_css, text_label
 from flopshot.ui.step_page import Card, push_button
 
@@ -40,7 +56,21 @@ BOARD_TIP = (
     "hardware/calibration-target/board.json"
 )
 SIZE_TIP = "Measure the printed board. The scale of each ball speed comes from this size."
+SPACING_TIP = (
+    f"The distance between the two cameras of your unit: {SPACING_MM:.0f} mm, or 350 mm for "
+    "enclosure version 2. The app refuses a calibration that differs from it by more than 2 %."
+)
 AS_FILE = "as the file"
+#: ``SpacingOffer``.
+MEASURED_TEXT = (
+    "This calibration measured {measured:.1f} mm between the cameras. The field Camera spacing has "
+    "{expected:.1f} mm."
+)
+CHECK_BOARD_TEXT = (
+    "Use the measured value only if the sizes of the board are correct: a wrong size gives the "
+    "same difference, and wrong ball speeds."
+)
+TAKEN_TEXT = "The field Camera spacing has the measured value now: {measured:.1f} mm."
 OPTICS = (
     ("Provisional (no IR filters or focus not locked)", "provisional"),
     ("Final (IR filters installed, focus locked)", "final"),
@@ -65,6 +95,7 @@ class CaptureValues:
     pose_s: float = POSE_MIN_S
     uncertainty: bool = True
     trigger: str = STILL
+    camera_spacing_m: float = SPACING_MM / 1000.0
 
 
 def board_folder() -> str:
@@ -72,6 +103,17 @@ def board_folder() -> str:
     parents = Path(__file__).resolve().parents
     folder = parents[5] / "hardware" / "calibration-target" if len(parents) > 5 else None
     return str(folder) if folder is not None and folder.is_dir() else ""
+
+
+def measured_spacing_mm(result: Any) -> float | None:
+    """The camera spacing that a calibration measured, as the field shows it. None: it has none, or
+    the calibration is refused for another reason, thus its numbers are not reliable."""
+    if result is None or result.stereo is None:
+        return None
+    if any(reason.code != "baseline" for reason in result.refusals()):
+        return None
+    spacing = round(result.stereo.baseline_m * 1000.0, 1)
+    return spacing if SPACING_MIN_MM <= spacing <= SPACING_MAX_MM else None
 
 
 class ValuesCard(Card):
@@ -93,6 +135,9 @@ class ValuesCard(Card):
         self.marker_spin = self._spin(0.0, 200.0, 3, values.marker_mm, SIZE_TIP)
         for spin in (self.square_spin, self.marker_spin):
             spin.setSpecialValueText(AS_FILE)
+        self.spacing_spin = self._spin(
+            SPACING_MIN_MM, SPACING_MAX_MM, 1, load_spacing_mm(store), SPACING_TIP
+        )
         tip = (
             "By the time: the time from one pose to the next one, 8 s to 30 s. The other mode uses "
             "it only after a fault of the live view."
@@ -127,6 +172,7 @@ class ValuesCard(Card):
         self.board_edit.editingFinished.connect(self.commit)
         for spin in (self.square_spin, self.marker_spin):
             spin.valueChanged.connect(self._size_changed)
+        self.spacing_spin.valueChanged.connect(lambda *_: self.commit())
         self.optics_combo.currentIndexChanged.connect(self._other_changed)
         for check in (self.filters_check, self.focus_check):
             check.toggled.connect(self._other_changed)
@@ -141,6 +187,7 @@ class ValuesCard(Card):
             ("Board", file_row),
             ("Measured square (mm)", self.square_spin),
             ("Measured marker (mm)", self.marker_spin),
+            ("Camera spacing (mm)", self.spacing_spin),
             ("Take each picture", self.mode),
             ("Time for each pose (s)", self.pose_spin),
             ("Optics", self.optics_combo),
@@ -201,9 +248,10 @@ class ValuesCard(Card):
         problem = ""
         try:
             save_board_values(self.store, self.board_values())
+            save_spacing_mm(self.store, self.spacing_mm())
         except Exception as exc:  # the calibration continues
             log.exception("the board values")
-            problem = f"The app did not keep the board: {exc}"
+            problem = f"The app did not keep the values: {exc}"
         self.message.setText(problem)
         self.message.setVisible(bool(problem))
         self.changed.emit()
@@ -213,9 +261,17 @@ class ValuesCard(Card):
             self.board_edit.text().strip(), self.square_spin.value(), self.marker_spin.value()
         )
 
+    def spacing_mm(self) -> float:
+        """The expected distance between the cameras."""
+        return round(self.spacing_spin.value(), 1)
+
+    def spacing_m(self) -> float:
+        return self.spacing_mm() / 1000.0
+
     def keep_file(self, keep: bool) -> None:
-        """While the core has pictures of this board, only the sizes can change: the core refuses a
-        board with another layout, and the window of "Browse..." would end the step."""
+        """While the core has pictures of this board, only the sizes and the camera spacing can
+        change: the core refuses a board with another layout, and the window of "Browse..." would
+        end the step."""
         self.board_edit.setEnabled(not keep)
         self.browse_button.setEnabled(not keep)
         self.how_label.setVisible(not keep)
@@ -245,8 +301,14 @@ class ValuesCard(Card):
 
     # ------------------------------------------------------------------ the click
 
+    def complete(self) -> None:
+        """Before a click uses the camera spacing: a number that is not complete gets the last value
+        that was, thus the field shows the value that the click uses."""
+        self.spacing_spin.interpretText()
+
     def take_board(self) -> BoardSpec | None:
         """The board with its sizes for a click, or None: it is not valid."""
+        self.complete()
         self.commit()
         self.kept.look()
         return self.kept.board
@@ -265,4 +327,61 @@ class ValuesCard(Card):
             float(self.pose_spin.value()),
             self.uncertainty_check.isChecked(),
             self.mode.trigger,
+            self.spacing_m(),
         )
+
+
+class SpacingOffer(QWidget):
+    """The camera spacing that a calibration measured, and the button that uses it (module text).
+    It shows only while the field has another value, or to tell what is next after a refusal.
+
+    The measured value is for the board of its calculation. After a change of the board or of its
+    sizes it is wrong, and the offer does not show."""
+
+    def __init__(self, values: ValuesCard) -> None:
+        super().__init__()
+        self.values = values
+        self._result: Any = None
+        self._again = ""
+        self._last: Any = None  # the last result that is not None, and the board of the page then
+        self._board = values.board_values()
+        self.text = text_label(name="spacing_offer")
+        self.button = push_button("Use the measured spacing", "It changes the field Camera spacing")
+        self.button.clicked.connect(self._use)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(5)
+        layout.addWidget(self.text)
+        layout.addWidget(self.button)
+        values.changed.connect(self._show)
+        self._show()
+
+    def show_result(self, result: Any, again: str = "") -> None:
+        """``result``: a ``CalibrationResult``, or None. ``again``: the button that calculates with
+        the same pictures, or "": there is none."""
+        self._result, self._again = result, again
+        if result is not None and result is not self._last:
+            self._last, self._board = result, self.values.board_values()
+        self._show()
+
+    def _show(self) -> None:
+        measured, expected = measured_spacing_mm(self._result), self.values.spacing_mm()
+        if self.values.board_values() != self._board:
+            measured = None
+        refused = measured is not None and self._result.refused
+        other = measured is not None and measured != expected
+        text = ""
+        if other:
+            text = MEASURED_TEXT.format(measured=measured, expected=expected)
+            text += f" {CHECK_BOARD_TEXT}"
+            self.button.setText(f"Use {measured:.1f} mm")
+        elif refused and self._again:
+            text = f'{TAKEN_TEXT.format(measured=measured)} Push "{self._again}".'
+        self.text.setText(text)
+        self.button.setVisible(other)
+        self.setVisible(bool(text))
+
+    def _use(self) -> None:
+        measured = measured_spacing_mm(self._result)
+        if measured is not None:
+            self.values.spacing_spin.setValue(measured)

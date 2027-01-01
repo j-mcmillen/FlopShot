@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import replace
 
 import numpy as np
@@ -26,6 +27,7 @@ from flopshot.calibration.board_target import (
 from flopshot.calibration.detect import detect_board
 from flopshot.calibration.guidance import (
     DEFAULT_GUIDANCE,
+    NOMINAL_FOCAL_PX,
     Guidance,
     check_picture,
     guidance,
@@ -185,6 +187,25 @@ def test_a_live_picture_in_the_target_counts_for_the_guidance(renderer: FastBoar
         assert state.tilted == (target.tilt != "any") or target.tilt == "any"
         assert state.distance_range_m is not None and sight.distance_m is not None
         assert sight.distance_m == pytest.approx(state.distance_range_m[0], rel=0.02)
+
+
+@pytest.mark.parametrize(("spacing_m", "right"), [(0.25, True), (0.35, True), (0.25, False)])
+def test_the_middle_uses_the_camera_spacing(spacing_m: float, right: bool) -> None:
+    """Issue #658: a board in the box of one camera is in the middle of a unit with this distance
+    between its cameras. With the value of the other unit it is not."""
+    given = spacing_m if right else 0.35
+    middle, axis = (1280 - 1) / 2, math.atan(spacing_m / 2 / 0.60)
+    kept = targets(guide_of([]), DEFAULT_BOARD, spacing_m=given)
+    found = [t for t in kept if t.kind == "tilt"]
+    assert {t.camera for t in found} == {"a", "b"}
+    for camera in ("a", "b"):
+        target = next(t for t in found if t.camera == camera)
+        sign = 1.0 if camera == "a" else -1.0
+        # The first place: the point in the middle, in front of the unit.
+        true = middle + sign * NOMINAL_FOCAL_PX * math.tan(
+            math.atan(spacing_m / 2 / target.distance_m) - axis
+        )
+        assert (abs(target.centre_px[0] - true) < 1.0) == right
 
 
 def sight_at(
