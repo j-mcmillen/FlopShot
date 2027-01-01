@@ -23,6 +23,7 @@ from flopshot.analysis.geometry import ball_circles
 from flopshot.analysis.lenses import camera_lenses
 from flopshot.analysis.quality import (
     FLAG_NAMES,
+    LIMITS,
     RADAR_DISAGREES,
     FlagResult,
     club_overlap_flashes,
@@ -782,3 +783,23 @@ def test_the_radar_does_not_remove_the_speed_after_a_bounce(shot):
     g = _radar(f, True, model="bounce", bounce_us=f.launch_us + 2000.0)
     q, _ = _with_radar(shot, g)
     assert q.values[BS].status == "estimated"
+
+
+def test_the_status_limits_and_the_confidence_of_the_uncertainty():
+    lim = LIMITS[VLA]
+    assert shot_value(VLA, 10.0, lim.measured, "stereo").status == "measured"
+    v = shot_value(VLA, 10.0, (lim.measured + lim.estimated) / 2, "stereo")
+    assert v.status == "estimated" and v.confidence == pytest.approx(0.75)
+    v = shot_value(VLA, 10.0, lim.estimated, "stereo")
+    assert v.status == "estimated" and v.confidence == pytest.approx(0.5)
+    assert shot_value(VLA, 10.0, lim.estimated * 1.01, "stereo").status == "none"
+    # The ball speed limits are relative: 0.5 % and 3 %.
+    assert shot_value(BS, 60.0, 0.30, "stereo").status == "measured"
+    assert shot_value(BS, 60.0, 0.31, "stereo").status == "estimated"
+    assert shot_value(BS, 60.0, 1.81, "stereo").status == "none"
+    for bad in (float("nan"), float("inf"), -1.0, None):
+        assert shot_value(VLA, 10.0, bad, "stereo").status == "none"
+    for bad in (float("nan"), float("inf"), None):
+        assert shot_value(VLA, bad, 0.1, "stereo").status == "none"
+    assert shot_value(HLA, -1.0, 0.1, "stereo").status == "measured"
+    assert shot_value(VLA, 10.0, 0.1, "stereo", best="none").status == "none"
