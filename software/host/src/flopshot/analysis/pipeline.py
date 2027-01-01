@@ -191,7 +191,7 @@ log = logging.getLogger(__name__)
 #: position and fit. A ball that touches the mat gives the values of the flight after the bounce.
 #: Without a camera calibration there are no ball values.
 #: 0.20.0: radar step 2.0.0 (section 8.10, issue #627): a correct club speed, no ball speed.
-#: The club speed of the shot is a fusion of the images and the radar (section 8.6.3).
+#: The club speed of the shot is a fusion of the images and the radar (section 8.6.2).
 ANALYSIS_VERSION = "0.20.0"
 
 #: The most worker threads for parallel frame detection (issue #253; owner limit <= 4).
@@ -501,7 +501,7 @@ def _with_club_images(
     settings: AnalysisSettings,
     flash_frames: Mapping[Camera, Mapping[int, tuple[int, ...]]],
 ) -> Association:
-    """The association with its club images (section 8.6.2) made from the club
+    """The association with its club images (section 8.6.1) made from the club
     observations of the detector with a confidence of ``club_confidence_min`` or more (the
     club step uses no other; section 7.3.2 step 6), in the sequence of the frames, camera
     A then camera B."""

@@ -9,6 +9,7 @@ Rules:
 - The heading of a version has a fixed form, because a program reads it: `## [X.Y.Z] - YYYY-MM-DD`. The newest version is the first one. A version that is not released has the text `not released yet` in place of the date.
 - [The README](README.md), section "How to make a release", tells what to do with this file at a release.
 
+- The club speed of a shot comes from the pictures and the radar together, each with a weight from its uncertainty. If only one of them has a speed, the app shows that one. If they disagree, the speed is marked as estimated. On 87 real records 65 have a club speed, before 35 (#627).
 - The analysis gives a correct club speed from the radar for most real swings. Before, it gave one for 2 of 87 real records, and its ball speed was frequently wrong. The radar gives no ball speed now (#627).
 ## [Unreleased]
 

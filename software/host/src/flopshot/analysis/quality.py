@@ -435,7 +435,7 @@ def with_club(
     radar: RadarValues | None = None,
 ) -> Quality:
     """``q`` with the club speed of the shot: the fusion of the images (``club``) and of ``radar``
-    (``clubfusion.fuse_club``, section 8.6.3).
+    (``clubfusion.fuse_club``, section 8.6.2).
 
     The causes that limit the club speed (``StatusCause`` with the key ``club_speed_mps``):
 
@@ -498,6 +498,8 @@ def with_club(
     values["club_speed_mps"] = shot_value(
         "club_speed_mps", fusion.speed_mps, fusion.sigma_mps, fusion.method, best, limit
     )
+    if fusion.rule == "disagree":  # the confidence at the estimated limit of section 10.4
+        values["club_speed_mps"] = replace(values["club_speed_mps"], confidence=0.5)
     return replace(q, values=values, causes=(*q.causes, *causes), result=result_word(values))
 
 

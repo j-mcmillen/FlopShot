@@ -1,4 +1,4 @@
-"""The club speed of the shot from the images and the radar (vision-design.md section 8.6.3).
+"""The club speed of the shot from the images and the radar (vision-design.md section 8.6.2).
 Owner decision, issue #627.
 
 The images and the radar each give a speed with a standard uncertainty. ``fuse_club`` gives one

@@ -60,6 +60,7 @@ Each assumption has a number (A1, A2, ...). Section 15 lists them.
 | - | 29 December 2026 | Issue #562, the corrections after the review of pull request #570, without a new revision number: detector 1.13.0 (section 7.3, step 14: the limit of the noise at the end, the uncertainty of a hidden ball), the light of the club flashes on the ball at rest (section 8.2), the launch before the last frame of the ball at rest and `FitChecks.path_misses_rest` (section 8.4), the flag `path_misses_rest` (section 10.1); analysis version 0.18.0, settings version 0.12.0. A record with one frame for each camera trigger gives the same values as before. |
 | - | 30 December 2026 | Issue #587, without a new revision number: detector 1.13.1, less time for the dim ball images of a stream window (section 7.3, step 14, "The time"); analysis version 0.18.1. The balls are those of 1.13.0. |
 | - | 31 December 2026 | Issue #627, without a new revision number: the flight fit replaces the steps associate, position and fit for the ball, without another method if it gives no result (sections 4.1, 8.2, 8.3, 8.4, 8.8, 10.1, 11.4 and 12.1). New: the flight after a bounce, the comparison of each ball image with the path, the reasons in words. Removed: the reasons of an ambiguous association, the check of the rival assignments, the fields and causes `spacing_*`, the flags `radius_contradiction`, `launch_outside_window` and `path_misses_rest`, and the ball values without a camera calibration. Analysis version 0.19.0, settings version 0.14.0. |
+| - | 31 December 2026 | Issue #627 (the radar), without a new revision number: radar step 2.0.0 (section 8.10), a correct club speed and no ball speed; the club speed of the shot is the fusion of the images and the radar (new section 8.6.2; sections 8.6, 10.1, 10.2 and 12.7). Analysis version 0.20.0, settings version 0.15.0. |
 
 Two reviewers examine this document.
 
@@ -1360,7 +1361,7 @@ Method (tasks V6-T1 and V6-T2; `flopshot.analysis.club`, the values are in `Anal
    A slower swing needs less: approximately 0.7 px for 25 m/s at 0.7 m. With 3 px the club speed is never `measured`.
 7. `impact_us` = `launch_us` − `T · e / (1 + e)` (section 8.4 step 5, assumption A9). `T` depends on the speed of the face along its normal (the Hertz law: 449 µs for a driver at 45 m/s, 480 µs for a pitching wedge at 37 m/s), and `e` on the club. Half the contact time (225 µs) is correct only for `e` = 1. Task V6-T2 selected a constant: `impact_before_launch_us` = 195 µs with the standard uncertainty `impact_before_launch_sigma_us` = 17 µs. The club head model (`flopshot.synth.objects.club`) gives 164 µs to 231 µs, mean 195.0 µs, standard deviation 14.4 µs over the 100 planned shots of the set `club-cover`, and 161 µs to 239 µs, mean 199.1 µs, standard deviation 16.9 µs over the set `two-images`. A model of each shot is not selected: the speed of the face along its normal and `e` are not known before the club speed. `impact_sigma_us` = hypot(`launch_sigma_us`, 17 µs). The check `mic_launch_difference_us` (section 8.4) uses the same value: `contact_half_us` changed from 225 µs to 195 µs with this step (settings 0.6.0). The change did not change a ball value of the 150 records of the `ci` sets (section 14, item 14).
 8. The microphone: `mic_impact_us` is `mic_us` minus the sound delay (`flashes.impact_from_microphone`), `mic_difference_us` = `impact_us` − `mic_impact_us`. The radar: `radar_club_difference` and `radar_ball_difference` as in the table, each only when the two speeds exist. After the quality step, `club_differences` applies the null rules of `analysis.json` ([shot record format](shot-record-format.md), section 12.7): `radar_club_difference` is `None` if the club speed has the status `none`, `radar_ball_difference` if the ball speed has the status `none`; `impact_us` and `mic_difference_us` are `None` if the launch time has the status `none`. The comparison report (task V6-T4) uses them.
-9. Status (`quality.with_club`, section 10.1): `estimated` at best for `"ball_depth"` (`one_camera`), without a camera calibration (`no_camera_calibration`), without the scale uncertainty of the calibration (`calibration_scale_not_known`), and when the radar club speed disagrees (`radar_disagrees`). Then the limits of section 10.2 (1.5 % and 6 %). The radar club speed is in `radar.club_speed_mps` of `analysis.json` only; it never gives `shot.club_speed_mps`.
+9. Status (`quality.with_club`, section 10.1): `estimated` at best for `"ball_depth"` (`one_camera`), without a camera calibration (`no_camera_calibration`), without the scale uncertainty of the calibration (`calibration_scale_not_known`), and when the radar club speed disagrees (`radar_disagrees`). Then the limits of section 10.2. `shot.club_speed_mps` is the fusion of this speed and the speed of the radar (section 8.6.2).
 
 The microphone time and firmware 0.6.0 (controller protocol version 4, issue #162). During the flashes of a shot, the firmware ignores the microphone only near each flash: from 20 µs before the planned start of each flash to the planned start plus 200 µs plus the flash width plus `mic_blank_after_us` ([controller link](controller-link.md), sections 9.1 and 9.2). A sound edge in these intervals is not `mic_us`. The firmware records the first such edge in `mic_blank_us` of the controller record (section 9.3 of the controller link). If `mic_blank_us` is not `null` and `mic_us` is later, the impact sound possibly started in a blanked interval: the impact time from the microphone is then possibly late. If `mic_blank_us` is not `null` and the shot has no `mic_us`, the sound possibly came only during the flashes. The check `impact_time` of the capture app tells it ([shot record format](shot-record-format.md), section 11). Task V4-T5 adds the rule of open item 8 of section 14 (`pipeline.mic_possibly_late`): if `mic_blank_us` and `mic_us` are numbers and `mic_us` is later, the fit and its checks get no microphone time (thus no `mic_contradiction` and no flag `mic_disagrees` from it). The club step keeps the microphone time for `mic_difference_us`: that value is a comparison, not evidence of a value. `record_input` gives the sound delay only with a session calibration (section 6.4): without one there is no microphone time, thus the rule then has no effect. The rule also has no effect with the setting `mic_hint` off (the default, section 8.4): the fit then never gets the microphone time.
 
@@ -1414,6 +1415,44 @@ Limits:
 - One lit frame cannot be compared: no head.
 - A frame relation that is not confirmed gives no head (`lit_frames`).
 - On the real shots the speeds of the two cameras, each alone, differ by 13 % to 32 %. The main cause is the turn of the cameras: with a turn of 11.4 degrees in the calculation, the two agree to 1 % to 5 %. Camera A reads 8 % to 22 % too much without it. The depth of the part is a smaller cause. No true value of the club speed exists for these shots. With the detector of analysis version 0.15.0, no ball at rest was found in these shots, and the complete analysis gave no club speed (`no_ball_at_rest`).
+
+#### 8.6.2 The club speed of the shot: the fusion of the images and the radar (issue #627)
+
+Owner decision of 31 December 2026: each source has a confidence, and the two are merged with it. The module is `flopshot.analysis.clubfusion` (`fuse_club`). The confidence of a source is its standard uncertainty: `club_speed_sigma_mps` of the images (step 6) and of the radar (section 8.10). `d` is the difference of the two speeds, `z` is `d` divided by the combined uncertainty (the root of the sum of the squares).
+
+| Rule | When | Club speed | Uncertainty | Method |
+| --- | --- | --- | --- | --- |
+| `merged` | The two sources have a speed and agree | The mean with the weights 1 / σ² | 1 / √(Σ 1 / σ²), multiplied by \|`z`\| if that is more than 1 | `fusion` |
+| `images` | Only the images have a speed | The speed of the images | That of the images | `stereo` or `ball_depth` |
+| `radar` | Only the radar has a speed | The speed of the radar | That of the radar | `radar` |
+| `disagree` | \|`z`\| is more than `club_fusion_z_max` (2.0), and \|`d`\| is more than `radar_difference_min` (5 %) of the radar speed | No mean: the speed of the source with the smaller relative uncertainty | The larger of its own uncertainty and \|`d`\| / 2 | That of the source |
+| `none` | No source has a speed | None | None | None |
+
+The status (`quality.with_club`):
+
+- `merged`: the limits of the images stay (one camera, no camera calibration, scale not known: `estimated` at best).
+- `radar`: `estimated` at best (the cause `club_speed_from_radar`). A failure of the club step then does not remove the speed. The flag `club_not_found` stays and tells it in its text.
+- `disagree`: `estimated` at best, the flag `radar_disagrees`, and the confidence 0.35 (0.5 × the factor 0.7 of the flag). No uncertainty limit removes this value: the large uncertainty tells the disagreement.
+- If the radar has a part in the speed, the limit of an `estimated` value is 10 % and not 6 %: the uncertainty of the radar alone is 6 % or more.
+
+Consequences:
+
+- A shot without a ball speed but with a radar club speed has the result `partial`, before `failed`. A practice swing that the analysis examines can have a club speed from the radar.
+- The uncertainty of the images is usually 1.5 % to 3 % with two cameras. Thus the images usually have 75 % to 97 % of the weight, and the radar mostly confirms them. With one camera (7 % to 8 %) the radar has 50 % to 80 %. A club speed of one camera alone is above the limit of 6 % on most records: the fusion gives a value there.
+- The uncertainty of the images does not contain the known error of the club point (the limits after step 9). A wrong speed from the images with a small uncertainty thus stays in the rule `disagree`.
+- The two inputs are in `club_speed_sources` of `analysis.json` ([shot record format](shot-record-format.md), section 12.7). `comparison.radar_club_difference` and the comparison report (section 12.7) compare the two inputs, not the fusion.
+
+**Result on 87 real records** (the complete analysis; the adjustment records are those of section 8.10; the method and the limits were fixed in a commit before the one run on the other records):
+
+| Group | Records | Club speed from the images alone | Club speed of the shot, with the fusion | `merged` | `images` | `radar` | `disagree` | `none` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Adjustment (3 sessions) | 38 | 15 | 29 | 18 | 2 | 10 | 0 | 8 |
+| Kept apart (3 sessions) | 49 | 20 | 36 | 26 | 6 | 4 | 1 | 12 |
+
+- In each group one record of the rule `images` has no club speed (the uncertainty is above 6 %).
+- The one record with the rule `disagree`: 14.1 m/s from the images (stated uncertainty 0.4 m/s), 20.6 m/s from the radar (1.3 m/s). The result is 14.1 m/s ± 3.2 m/s. The line-of-sight speed of the firmware (13.0 m/s, usually 1/1.55 of the club speed) supports the radar: the speed of the images is probably wrong, and the rule kept it. The rule did not change after this.
+- All the club speeds of the 87 records are `estimated`: the calibration does not give the uncertainty of its scale, or the uncertainty is above 1.5 %.
+- There is no reference launch monitor for these records. The numbers tell how well two sources agree, not how correct the fusion is.
 
 ### 8.7 Step 7: spin
 
@@ -1722,6 +1761,16 @@ The arc is necessary. With a straight line in its place, the radar speed is 11 %
 - A check for false values: the same records with a hint at 11 other times (−400 ms to +160 ms from the real one, where the window is in the data) gave a speed in 3 of 297 cases.
 - One slow chip (8.0 m/s from the images) is rejected: its radial speed is below the 3.7 m/s limit for most of the time. This is a safe failure.
 - Run time: median 35 ms, largest 80 ms for a record (the development computer, other work at the same time).
+
+**Records that were kept apart.** The method and all limits were fixed in a commit. Then the step ran one time on the other 49 records (29 December 2026 09:21; 30 December 2026 18:03, with the unit 0.1 m farther away, and 19:57). The numbers are those of the complete analysis:
+
+| Group | Records with a radar club speed | Version 1 | Radar / images, all the pairs: median, standard deviation, more than 10 % different | The same, only the pairs with an uncertainty of the images of 6 % or less | Radar / firmware speed: median, standard deviation |
+| --- | --- | --- | --- | --- | --- |
+| Adjustment | 28 of 38 | 1 | 0.967, 0.069, 3 of 18 | 1.004, 0.056, 0 of 14 | 1.549, 0.106 |
+| Kept apart | 31 of 49 | 1 | 1.015, 0.135, 9 of 27 | 1.040, 0.130, 3 of 15 | 1.583, 0.133 |
+
+- 6 of the 9 large differences of the kept-apart group are speeds from one camera with an uncertainty of 7 % or more. One is the record with the rule `disagree` of section 8.6.2 (+46 %). Without it, the standard deviation of the 14 other pairs is 0.070 and the median 1.031.
+- The differences divided by the combined uncertainties have a root mean square of 0.94 (adjustment) and 1.37 (kept apart; 1.03 without the one record). Thus the uncertainty of 6 % is realistic.
 
 **Synthetic records.** The test generator (`tests/radar_signal.py`) makes the signal from the position of moving points and does not use the model. Its club has a radius of 1.5 m to 1.9 m, a plane of 45° to 62°, 25 m/s to 50 m/s, and loses speed at the impact. 100 cases for each row:
 
@@ -2189,7 +2238,7 @@ Implementation (task V4-T5): `quality.flags_of` gives the flags that apply (`Fla
 | `unit_moved` | The movement status of the record is `"moved"` (section 6.7). | VLA, HLA, SA: `estimated` | VLA, HLA, SA: 0.5 | `null` |
 | `movement_not_known` | A session calibration applies, and the movement status of the record is `"not_known"` or `"not_run"` (or the input has no movement status: then the `value` is `null`). The owner accepts this risk (vision plan, section 7). | No limit | VLA, HLA, SA: 0.95 | The movement status |
 | `calibration_scale_warning` | The `reasons` of the session calibration that applies contain `scale_corrected`, `scale_check_weak` or `fixture_not_measured` (section 6.6). | BS, CS: `estimated` | BS, CS: 0.7 | The first of these reasons |
-| `radar_disagrees` | The radar has a value, and `radar_ball_difference` or `radar_club_difference` (section 8.6) is more than 5 % and more than 3 times the combined uncertainty. | The value that disagrees (BS or CS): `estimated`. BS, SR and SA of a fit of 2 positions: `none`, and CS `estimated` (issue #415). Not after a bounce | That value: 0.7 | The larger difference (a ratio, with its sign) |
+| `radar_disagrees` | The radar has a value, and `radar_ball_difference` or `radar_club_difference` (section 8.6) is more than 5 % and more than 3 times (ball speed) or 2 times (club speed, section 8.6.2) the combined uncertainty. | The value that disagrees (BS or CS): `estimated`. BS, SR and SA of a fit of 2 positions: `none`, and CS `estimated` (issue #415). Not after a bounce | That value: 0.7 | The larger difference (a ratio, with its sign) |
 | `level_not_confirmed` | A session calibration applies, and its `level_reference` is not `"spirit_level_adjusted"` (it is `"mat"` or `null`). A warning only (owner decision). | No limit: the value stays `measured` | VLA, HLA, SA: 0.95 | `level_reference` |
 | `mic_disagrees` | New (task V4-T5). `FitChecks.mic_contradiction` (section 8.4): the launch time disagrees with the microphone. Only with a fit that is `"ok"`. Only with the setting `mic_hint`, which is off by default (section 8.4): with it off, the flag cannot occur, although `quality.examined` lists it. Thus line 4.2 of the triage report then does not examine the microphone (issue #498). | BS: `estimated` | BS: 0.5 | `mic_launch_z` |
 | `calibration_scale_not_known` | New (task V4-T5). The fit has no scale uncertainty of the calibration (`BallFit.scale_sigma_ratio` is `None`: no session calibration, or the radius method; section 8.4 step 8), or the club speed has none (the club points are not stereo, or no session calibration applies). | BS (a fit that is `"ok"`), CS (a club value): `estimated` | The same keys: 0.8 | `null` |
@@ -2207,7 +2256,7 @@ The checks of issue #87 and their flags: the number of ball images: `ball_not_fo
 
 The causes of tasks V4-T4 and V6-T2 (`Quality.causes`, section 8.8) stay in the memory. Each cause has a flag of the same name, except the causes of a failed club step (`few_club_images`, `club_<reason>`), whose flag is `club_not_found`. The flags give the same best status as the causes, thus the file tells each limit of a status.
 
-The club speed (task V6-T2; before the flags of task V4-T5). `quality.with_club` gives these `StatusCause` entries with the key CS (section 8.8). They use the names of the flags above, with a rule for the club step: `one_camera` (the method `"ball_depth"`, CS `estimated`), `no_camera_calibration` (the nominal lens, CS `estimated`), `calibration_scale_not_known` (the calibration does not give `scale_error_ratio_sigma`, CS `estimated`; as for BS), `radar_disagrees` (the rule of the table with `radar_club_difference` and the radar club uncertainty, CS `estimated`). A failure of the club step gives CS `none` with a cause only if the frame has a club observation (section 8.6, cases that fail): `few_club_images` (fewer than 2 club images before the impact in each camera), else `club_<reason>` with the reason of `ClubResult` (`club_ambiguous`, `club_epipolar`, `club_no_lens`, `club_non_finite` and the others). **These names are new names for the owner to accept: no flag of the table has them.** (Task V4-T5 gives them the flag `club_not_found`.) The row `ball_not_found` gives CS `estimated`: the club step does not use that rule, because it needs the ball at rest, not the moving ball images (section 8.6, step 1); the flag applies it. The limits of section 10.2 do not change.
+The club speed (task V6-T2; before the flags of task V4-T5). `quality.with_club` gives these `StatusCause` entries with the key CS (section 8.8). They use the names of the flags above, with a rule for the club step: `one_camera` (the method `"ball_depth"`, CS `estimated`), `no_camera_calibration` (the nominal lens, CS `estimated`), `calibration_scale_not_known` (the calibration does not give `scale_error_ratio_sigma`, CS `estimated`; as for BS), `radar_disagrees` (the rule `disagree` of section 8.6.2, CS `estimated`), `club_speed_from_radar` (only the radar has a speed, CS `estimated`; a cause without a flag). A failure of the club step gives CS `none` (`estimated` if the radar has a speed) with a cause only if the frame has a club observation (section 8.6, cases that fail): `few_club_images` (fewer than 2 club images before the impact in each camera), else `club_<reason>` with the reason of `ClubResult` (`club_ambiguous`, `club_epipolar`, `club_no_lens`, `club_non_finite` and the others). **These names are new names for the owner to accept: no flag of the table has them.** (Task V4-T5 gives them the flag `club_not_found`.) The row `ball_not_found` gives CS `estimated`: the club step does not use that rule, because it needs the ball at rest, not the moving ball images (section 8.6, step 1); the flag applies it. The limits of section 10.2 do not change.
 
 ### 10.2 Limits of the uncertainty
 
@@ -2220,7 +2269,7 @@ Each value has two limits of the standard uncertainty (first values). The target
 | `ball_speed_mps` | 0.5 % of the value | 3 % |
 | `vla_deg` | 0.25° | 5° |
 | `hla_deg` | 0.6° | 5° |
-| `club_speed_mps` | 1.5 % | 6 % |
+| `club_speed_mps` | 1.5 % | 6 %; 10 % if the radar has a part in it (section 8.6.2) |
 | `spin_rate_rpm` | 5 % | 50 % (a spin from the model has a large uncertainty) |
 | `spin_axis_deg` | 1.5° | 10° |
 
@@ -2371,6 +2420,7 @@ There are no ball values since analysis 0.19.0 (issue #627): the flight fit need
             spacing.py     the time between the only two images (issue #415)
             result.py      the decision, the uncertainty, the data types
         lenses.py          the lens and the pose of each camera, the designed orientation of the unit
+        clubfusion.py      the club speed of the shot from the images and the radar (section 8.6.2)
         checks.py          the checks with the microphone and the radar (section 8.4)
         geometry.py        lens model, undistortion, the sphere correction, triangulation, epipolar distance
         default_lens.py    the default lens without a camera calibration (section 11.4)
@@ -2583,7 +2633,7 @@ Rules:
 
 - **Files only.** The report reads `session.json`, `shot.json` of each shot record and the best analysis result of each shot record (shot record format, section 12.2, `flopshot.storage.results.best_result`). It calls no analysis step and does not read `truth.json`. The module does not import the analysis package itself; the process loads it all the same, through `flopshot.dataset` and `core.checks` (`core.ballfind` imports `analysis.detect`). It examines the result with `check_analysis_object`; a result that does not agree with the format is not used, and the next file of section 12.2 of the shot record format counts. A file of a later `format_version` is not read; the note of the record tells it. The note of a file that cannot be read has the file name and the type of the error only: the text of the error can contain the path of a user folder.
 - **No write into a session.** The report takes no session lock and writes nothing into a session folder: the hashes of the synthetic shot sets depend on the files of the sessions. The default report folder is `./comparison`. A report folder in a session folder is refused.
-- **The values.** The speeds come from `shot` and `radar` of the result, the differences from `comparison` (shot record format, section 12.7). The report does not calculate a difference of the speeds again: a difference that the analysis did not give (a status `"none"`) stays empty.
+- **The values.** The speeds come from `shot` and `radar` of the result (the club speed of the images from `club_speed_sources`, because `shot` has the fusion, section 8.6.2), the differences from `comparison` (shot record format, section 12.7). The report does not calculate a difference of the speeds again: a difference that the analysis did not give (a status `"none"`) stays empty.
 - **The times.** `mic_us` and `radar_us` come from the controller record of `shot.json`. The report calculates only these values:
   - `sound_delay_us` = `--mic-distance-m` / 343 m/s (default 1.0 m, the app constant `MIC_DISTANCE_M`);
   - `mic_impact_us` = `mic_us` - `sound_delay_us`;

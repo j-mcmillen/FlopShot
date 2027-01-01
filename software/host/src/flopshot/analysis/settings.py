@@ -36,7 +36,7 @@ from dataclasses import dataclass
 #: the values ``flight_*`` of the flight fit (section 8.2, issue #627). 0.14.0: the values of the
 #: associate step, of the position step and of the old fit are removed: the flight fit replaces
 #: these steps. The values that stay did not change. 0.15.0: ``club_fusion_z_max`` is new (section
-#: 8.6.3, issue #627).
+#: 8.6.2, issue #627).
 SETTINGS_VERSION = "0.15.0"
 
 
@@ -95,7 +95,7 @@ class AnalysisSettings:
     #: 10.1): a difference of more than this part of the radar speed, and more than
     #: ``radar_sigma_factor`` combined standard uncertainties.
     radar_difference_min: float = 0.05
-    #: The club speed of the images and of the radar disagree (section 8.6.3): a difference of more
+    #: The club speed of the images and of the radar disagree (section 8.6.2): a difference of more
     #: than ``radar_difference_min`` and of more than this number of combined standard
     #: uncertainties. Two correct values are less than this apart in 95 of 100 shots.
     club_fusion_z_max: float = 2.0

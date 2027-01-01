@@ -1,4 +1,4 @@
-"""The club speed of the shot from the images and the radar (vision-design.md section 8.6.3)."""
+"""The club speed of the shot from the images and the radar (vision-design.md section 8.6.2)."""
 
 from __future__ import annotations
 
@@ -23,6 +23,7 @@ def _club(speed=None, sigma=None, method="stereo", reason=None):
         method="none" if speed is None else method,
         reason=reason,
         text="text of the club step",
+        club_images={"a": 1, "b": 0},
         images_before={"a": 1, "b": 0},
         images_used={},
         n_rejected={},
@@ -36,7 +37,7 @@ def _radar(speed=None, sigma=None):
 
 def _quality():
     values = {k: shot_value(k, None, None, None) for k in SHOT_KEYS}
-    return Quality(result_word(values), (), (), values)
+    return Quality(result=result_word(values), flags=(), examined=(), values=values)
 
 
 def _value(club, radar, **changes):
@@ -111,6 +112,7 @@ def test_the_status_of_the_club_speed() -> None:
     # A disagreement: estimated, and the large uncertainty does not remove the value.
     v, q = _value(_club(20.0, 0.25), _radar(30.0, 1.8))
     assert (v.status, v.value, v.uncertainty) == ("estimated", 20.0, pytest.approx(5.0))
+    assert v.confidence == 0.5
     assert "radar_disagrees" in {c.name for c in q.causes}
     # The limits of the images stay for a mean.
     v, _ = _value(_club(20.0, 0.25), _radar(20.5, 1.2), scale_known=False)

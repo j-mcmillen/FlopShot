@@ -847,7 +847,7 @@ class AnalysisResult:
     spin_measurement: SpinMeasurement | None = None
     #: The radar values that the analysis used (section 8.10). ``None``: no usable radar data.
     radar: RadarValues | None = None
-    #: The two sources of the club speed of the shot and the rule that joined them (section 8.6.3).
+    #: The two sources of the club speed of the shot and the rule that joined them (section 8.6.2).
     club_fusion: ClubFusion | None = None
 
 

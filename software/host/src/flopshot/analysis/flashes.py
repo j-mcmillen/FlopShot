@@ -1,5 +1,5 @@
 """The flashes of a shot record, the impact time of the microphone and the flash numbers of the club
-images (vision-design.md sections 6.3, 6.4 and 8.6.2).
+images (vision-design.md sections 6.3, 6.4 and 8.6.1).
 
 Many steps use these functions: the flight fit, the club step, the radar, the labelling and the
 triage. They were a part of the associate step before the flight fit replaced it (issue #627).
@@ -209,7 +209,7 @@ def club_images(
     flashes: Sequence[Flash],
     flash_frames: Mapping[int, Collection[int]] | None = None,
 ) -> tuple[ClubImage, ...]:
-    """The club images of one camera with their flashes (section 8.6.2). With ``flash_frames``
+    """The club images of one camera with their flashes (section 8.6.1). With ``flash_frames``
     (the flash numbers of each saved frame, issue #515), each saved frame alone with its own
     flashes."""
     if flash_frames is None:

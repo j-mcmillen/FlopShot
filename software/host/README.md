@@ -1257,7 +1257,7 @@ Files in the report folder (the CSV files are UTF-8 with a byte order mark, as t
 | --- | --- |
 | `session`, `record` | The session folder name and the record number |
 | `analysis_file`, `analysis_version`, `result` | The best analysis result. Empty if the record has none that can be read. |
-| `club_speed_mps`, `club_speed_sigma_mps`, `club_speed_status`, `club_speed_method` | `shot.club_speed_mps` of the result: the value, the uncertainty, the status, the method |
+| `club_speed_mps`, `club_speed_sigma_mps`, `club_speed_status`, `club_speed_method` | The club speed of the images: the value, the uncertainty, the status, the method. From `club_speed_sources.images` of the result if it has that object, else from `shot.club_speed_mps`. The status is that of `shot.club_speed_mps`. |
 | `radar_club_speed_mps`, `radar_club_speed_status` | `radar.club_speed_mps` |
 | `radar_club_difference` | `comparison.radar_club_difference`: (images - radar) / radar |
 | `ball_speed_mps`, `ball_speed_status`, `radar_ball_speed_mps`, `radar_ball_speed_status`, `radar_ball_difference` | The same for the ball speed |
