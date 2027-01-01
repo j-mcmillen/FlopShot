@@ -158,13 +158,11 @@ def _subpix(gray: np.ndarray, pts: np.ndarray, half: int) -> np.ndarray:
 
 
 def _sharpness(gray: np.ndarray, pts: np.ndarray, half: int) -> float:
-    """See the module text: median of (largest slope / contrast) in a window at each corner."""
+    """See the module text: median of (largest slope / contrast) in a window at each corner. The
+    slopes are calculated only there, with one pixel more around the window: the same values as
+    from the complete picture (issue #675)."""
     if pts.shape[0] == 0:
         return math.nan
-    g = gray.astype(np.float32)
-    gx = cv2.Sobel(g, cv2.CV_32F, 1, 0, ksize=3) / 8.0
-    gy = cv2.Sobel(g, cv2.CV_32F, 0, 1, ksize=3) / 8.0
-    mag = np.hypot(gx, gy)
     h, w = gray.shape
     r = max(2, half)
     values = []
@@ -174,20 +172,30 @@ def _sharpness(gray: np.ndarray, pts: np.ndarray, half: int) -> float:
         y0, y1 = max(0, yi - r), min(h, yi + r + 1)
         if x1 - x0 < 3 or y1 - y0 < 3:
             continue
-        patch = g[y0:y1, x0:x1]
+        xa, ya = max(0, x0 - 1), max(0, y0 - 1)
+        near = gray[ya : min(h, y1 + 1), xa : min(w, x1 + 1)].astype(np.float32)
+        inner = (slice(y0 - ya, y1 - ya), slice(x0 - xa, x1 - xa))
+        patch = near[inner]
         contrast = float(patch.max() - patch.min())
         if contrast < 10.0:
             continue
-        values.append(float(mag[y0:y1, x0:x1].max()) / contrast)
+        gx = cv2.Sobel(near, cv2.CV_32F, 1, 0, ksize=3)[inner] / 8.0
+        gy = cv2.Sobel(near, cv2.CV_32F, 0, 1, ksize=3)[inner] / 8.0
+        values.append(float(np.hypot(gx, gy).max()) / contrast)
     return float(np.median(values)) if values else math.nan
 
 
 def _saturated(gray: np.ndarray, pts: np.ndarray) -> float:
     if pts.shape[0] < 3:
         return 0.0
-    hull = cv2.convexHull(pts.astype(np.float32))
+    hull = np.rint(cv2.convexHull(pts.astype(np.float32))).astype(np.int32)
+    (x0, y0), (x1, y1) = hull.min(axis=(0, 1)), hull.max(axis=(0, 1))
+    h, w = gray.shape
+    if x0 >= 0 and y0 >= 0 and x1 < w and y1 < h:
+        # Only the part of the picture with the corners (issue #675).
+        gray, hull = gray[y0 : y1 + 1, x0 : x1 + 1], hull - np.array([x0, y0], dtype=np.int32)
     mask = np.zeros(gray.shape, dtype=np.uint8)
-    cv2.fillConvexPoly(mask, np.rint(hull).astype(np.int32), 1)
+    cv2.fillConvexPoly(mask, hull, 1)
     area = int(mask.sum())
     if area == 0:
         return 0.0
