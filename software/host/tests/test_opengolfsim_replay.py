@@ -900,3 +900,23 @@ def test_the_help_says_that_each_run_sends_each_shot_again() -> None:
     text = " ".join(session_send.build_parser().format_help().split())
     assert "each run sends each selected shot again" in text
     assert "the right value is not measured on OpenGolfSim yet" in text
+
+
+@pytest.mark.parametrize("form", ["flag", "null-id"])
+def test_no_option_sends_a_result_without_a_camera_calibration(
+    session: Path, capsys: pytest.CaptureFixture[str], form: str
+) -> None:
+    """Owner decision of 31 December 2026 (issue #627): also an old file with values."""
+    path = _record(session, 1) / "analysis.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if form == "flag":
+        flag = {"name": "no_camera_calibration", "keys": ["ball_speed_mps"], "value": None}
+        data["quality"]["flags"].append({**flag, "text": "No camera calibration."})
+    else:
+        data["calibration_id"] = None
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with fake_opengolfsim() as server:
+        options = (*SEND_ALL, "--spin-if-none", "2500", "--records", "1")
+        assert _run(session, *options, port=server.port) == session_send.EXIT_NOT_SENT
+        assert server.messages == [] and server.connections == 0
+    assert "the result has no camera calibration" in capsys.readouterr().out

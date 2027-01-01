@@ -170,6 +170,8 @@ CALIBRATION_ARM_TEXT = (
 STALE_OPEN_TEXT = "The ball gate is open: a trigger starts a shot."
 GATE_UNKNOWN_TEXT = "The app does not know the state of the ball gate. Wait."
 NO_CALIBRATION_ACTION = "Push R to hit without it."
+#: Without a camera calibration (issue #627).
+NO_BALL_VALUES_ACTION = "Push R to hit without it: the shot gives no ball values."
 KEEP_AWAY_TEXT = "Keep away from the emitters until the end of the arm time."
 TRIES_AGAIN_TEXT = "The app tries to connect again."
 CONNECT_TEXT = "Push Connect to try again."
@@ -235,6 +237,8 @@ CHECK_ACTIONS: dict[str, str] = {
     "radar_data": "Examine the USB cable of the controller. Hit again.",
 }
 NO_RESULT_ACTION = "Look at the images and the checks. Hit again."
+#: After a shot without a camera calibration: the reason already tells to calibrate the cameras.
+CALIBRATE_ACTION = "Do the step Camera calibration on the page Setup. Then hit again."
 NO_RADAR_DATA_TEXT = "Key M does not get the radar data of this hit any more."
 LIVE_OFF_ACTION = "This session only records the shots."
 
@@ -462,7 +466,8 @@ def missing_calibration(calibration: Any | None, live: Any | None) -> tuple[str,
     if waits_for_camera(calibration):
         # The first line: the next one is about the optics of the calibration.
         text = calibration_text(replace(calibration, session_cal_active=False))[2]  # type: ignore[type-var]
-        return text.partition("\n")[0], MARK_NOMINAL if mode == MODE_NOMINAL else MARK_NO_HLA
+        # Until then the app does not use the calibration: no ball values.
+        return text.partition("\n")[0], MARK_NO_HLA if mode == MODE_NO_SESSION else MARK_NOMINAL
     if mode == MODE_NOMINAL:
         problem = getattr(calibration, "camera_problem", "")
         what = (
@@ -476,9 +481,9 @@ def missing_calibration(calibration: Any | None, live: Any | None) -> tuple[str,
     if calibration is None:
         return "", ""
     if getattr(calibration, "camera_problem", ""):
-        return "The camera calibration cannot be used.", MARK_NO_HLA
+        return "The camera calibration cannot be used.", MARK_NOMINAL
     if not getattr(calibration, "camera_calibration_id", None):
-        return "There is no camera calibration.", MARK_NO_HLA
+        return "There is no camera calibration.", MARK_NOMINAL
     if not calibration.session_calibration_id or calibration.status == "fail":
         return _no_session_calibration(calibration), MARK_NO_HLA
     return "", ""
@@ -605,6 +610,8 @@ def _result(i: HitInputs, after: HitState) -> HitState | None:
     if result.failed_check is not None:
         check, reason = result.failed_check
         what = CHECK_ACTIONS.get(check, NO_RESULT_ACTION)
+    elif result.data.path_reason == "no_calibration":
+        what = CALIBRATE_ACTION
     elif reason == LIVE_OFF_TEXT:  # a good capture: no alarm
         what, colour, symbol = LIVE_OFF_ACTION, style.NEUTRAL, "flag"
     text = " ".join(reason.split()).rstrip(".")
@@ -681,7 +688,7 @@ def _blocked(i: HitInputs, after: HitState) -> HitState | None:
 def _not_calibrated(i: HitInputs) -> HitState | None:
     if can_be_armed(i.arm):
         return None
-    missing, _ = missing_calibration(i.calibration, i.live_calibration)
+    missing, mark = missing_calibration(i.calibration, i.live_calibration)
     if not missing:
         return None
     if getattr(i.calibration, "session_cal_active", False):
@@ -691,7 +698,7 @@ def _not_calibrated(i: HitInputs) -> HitState | None:
     elif _light_waits(i):
         detail = _light_waits_text(i)
     else:
-        detail = NO_CALIBRATION_ACTION
+        detail = NO_BALL_VALUES_ACTION if mark == MARK_NOMINAL else NO_CALIBRATION_ACTION
     waits = waits_for_camera(i.calibration)
     return HitState(
         HitKind.NOT_CALIBRATED,

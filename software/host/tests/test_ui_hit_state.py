@@ -471,7 +471,7 @@ def test_the_first_required_check_that_failed() -> None:
         (None, None, "", ""),
         (CAL, None, "", ""),
         (NO_CAL, "synthetic", "", ""),
-        (NO_CAL, None, "There is no camera calibration.", hs.MARK_NO_HLA),
+        (NO_CAL, None, "There is no camera calibration.", hs.MARK_NOMINAL),
         (NO_CAL, "nominal", "There is no camera calibration.", hs.MARK_NOMINAL),
         (CAL, "no_session", "There is no session calibration.", hs.MARK_NO_HLA),
         (replace(CAL, status="fail"), None, "The session calibration failed.", hs.MARK_NO_HLA),
@@ -485,7 +485,7 @@ def test_the_first_required_check_that_failed() -> None:
             replace(CAL, camera_problem="rotation"),
             None,
             "The camera calibration cannot be used.",
-            hs.MARK_NO_HLA,
+            hs.MARK_NOMINAL,
         ),
         (
             replace(CAL, movement="moved"),
@@ -520,6 +520,9 @@ def test_the_app_waits_for_the_second_camera() -> None:
         state = hit_state(inputs(calibration=waits, live_calibration=live, arm=IDLE))
         assert state.kind is HitKind.NOT_CALIBRATED and state.button is None
         assert state.action == f"{text} Connect the second camera."
+        # Until then the app does not use the calibration: no ball values.
+        armed = hit_state(inputs(calibration=waits, live_calibration=live))
+        assert armed.mark == (hs.MARK_NO_HLA if mode == "no_session" else hs.MARK_NOMINAL)
         assert "There is no session calibration" not in state.text
 
 
@@ -540,7 +543,13 @@ def test_a_session_calibration_with_an_old_camera_calibration_has_a_mark() -> No
 
 def test_not_calibrated_offers_the_key_r_only_when_it_arms() -> None:
     changes: dict[str, Any] = {"calibration": NO_CAL, "live_calibration": None}
-    assert hit_state(inputs(arm=IDLE, **changes)).detail == "Push R to hit without it."
+    no_values = "Push R to hit without it: the shot gives no ball values."
+    assert hit_state(inputs(arm=IDLE, **changes)).detail == no_values
+    nominal = {**changes, "live_calibration": out.LiveCalibrationStatus(0, "nominal")}
+    assert hit_state(inputs(arm=IDLE, **nominal)).detail == no_values
+    # Without the session calibration only, the shot has its ball speed.
+    session = {"calibration": CAL, "live_calibration": out.LiveCalibrationStatus(0, "no_session")}
+    assert hit_state(inputs(arm=IDLE, **session)).detail == "Push R to hit without it."
     blocked = hit_state(inputs(arm=cannot_arm("The setup preview is open."), **changes))
     assert blocked.detail == "The page with the pictures is open. Leave that page."
     fixture = replace(NO_CAL, session_cal_active=True)

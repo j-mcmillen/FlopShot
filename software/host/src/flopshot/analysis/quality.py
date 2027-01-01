@@ -23,13 +23,21 @@ The rules of task V4-T4 that limit a value to ``estimated`` (each is a ``StatusC
 
 - ``one_camera``: the method ``radius`` (one camera) for BS, VLA and HLA (sections 5 and 9.5;
   owner decision of 12 December 2026, section 10.3).
-- ``no_camera_calibration``: the default lens (``BallPositions.nominal_lens``, section 11.4)
-  for BS, VLA and HLA.
+- ``no_camera_calibration``: a camera without a calibration for the size of its images
+  (``BallPositions.nominal_lens``, section 11.4) for BS, VLA and HLA. Without a calibration of the
+  two cameras there are no ball values at all.
 - ``no_session_calibration``: the nominal orientation (section 11.3) for VLA and HLA.
 - Added by the review of task V4-T4, the contradictions of the independent checks of the path
   (``FitChecks``, section 8.4): ``mic_disagrees`` (the microphone) and ``radar_disagrees`` (the
   radar ball speed) for BS and the launch time; ``calibration_scale_not_known``
   (``BallFit.scale_sigma_ratio`` is ``None``) for BS.
+
+One rule gives the status ``none`` (issue #415): ``radar_disagrees`` for a path with only 2
+positions (``_radar_removes_speed``). The time between two images has the smallest evidence: a
+wrong flash spacing gives a speed that is wrong by a whole factor, and the uncertainty does not
+show it. BS, the launch time, the spin rate and the spin axis get no value, and the club speed is
+``estimated`` at best (the launch time selects the club images). VLA and HLA come from the places
+of the positions: no limit.
 
 Two causes come from the path of the ball (issue #627). Each has a flag of the same name:
 
@@ -85,6 +93,13 @@ LAUNCH_KEY = "launch_us"
 
 _BALL = ("ball_speed_mps", "vla_deg", "hla_deg")
 _TIME = ("ball_speed_mps", LAUNCH_KEY)
+#: The name of the cause and of the flag of a speed that disagrees with the radar, and the keys that
+#: get no value when the path has only 2 positions (issue #415).
+RADAR_DISAGREES = "radar_disagrees"
+_RADAR_NONE_KEYS = (*_TIME, "spin_rate_rpm", "spin_axis_deg")
+_RADAR_TWO_TEXT = (
+    "The ball speed from only two ball positions disagrees with the radar: there is no ball speed."
+)
 
 #: The flight fit (issue #627): the names of the two causes and of their flags.
 BALL_BOUNCED = "ball_bounced"
@@ -97,7 +112,7 @@ BOUNCE_TEXT = (
 FLIGHT_REASON_TEXT: Mapping[FitReason, str] = {
     "speed": "The speed of the ball path is not possible.",
     "direction": "The direction of the ball path is not possible.",
-    "no_calibration": "The cameras are not calibrated: no ball path can be calculated.",
+    "no_calibration": "The cameras are not calibrated: no ball path. Calibrate the cameras.",
     "no_path": "No ball path agrees with the pictures.",
     "few_images": "There are too few clear pictures of the ball after the impact.",
     "left_view": "The ball left the pictures too early.",
@@ -108,6 +123,18 @@ FLIGHT_REASON_TEXT: Mapping[FitReason, str] = {
 def _bounced(fit: BallFit | None) -> bool:
     """True if the values of the fit are those of the flight after a bounce (issue #627)."""
     return fit is not None and fit.ok and fit.model == "bounce"
+
+
+def _radar_removes_speed(fit: BallFit | None) -> bool:
+    """True if the radar contradicts the ball speed of a path with only 2 positions (issue #415).
+    Not after a bounce: the radar can measure the ball before it."""
+    return (
+        fit is not None
+        and fit.ok
+        and not _bounced(fit)
+        and fit.n_positions <= 2
+        and fit.checks.radar_contradiction is True
+    )
 
 
 def bad_images(fit: BallFit | None) -> tuple[int, int]:
@@ -186,8 +213,11 @@ def causes_of(
         add(IMAGES_DISAGREE, (*_BALL, LAUNCH_KEY), _images_text(fit, off, hidden))
     if c.mic_contradiction:
         add("mic_disagrees", _TIME, "The launch time disagrees with the microphone.")
-    if c.radar_contradiction and not _bounced(fit):
-        add("radar_disagrees", _TIME, "The ball speed disagrees with the radar.")
+    if _radar_removes_speed(fit):
+        out.append(StatusCause(RADAR_DISAGREES, _RADAR_NONE_KEYS, "none", _RADAR_TWO_TEXT))
+        add(RADAR_DISAGREES, ("club_speed_mps",), _RADAR_TWO_TEXT)
+    elif c.radar_contradiction and not _bounced(fit):
+        add(RADAR_DISAGREES, _TIME, "The ball speed disagrees with the radar.")
     if fit.scale_sigma_ratio is None:
         add(
             "calibration_scale_not_known",
@@ -336,6 +366,10 @@ def with_spin(q: Quality, spin: SpinResult | None) -> Quality:
     With the cause ``ball_bounced`` (issue #627) the spin of the model has the status ``none``: the
     table of the model is for the ball speed at the club, not for the speed after a bounce. A
     measured spin is that of the flight after the bounce, ``estimated`` at best.
+
+    With a cause that gives the spin the best status ``none`` (``radar_disagrees`` with 2 positions,
+    issue #415) there is no spin: the model uses the ball speed, and a measured spin uses the time
+    between the flashes.
     """
     if spin is None or spin.method not in ("model", "pattern"):
         return q
@@ -348,6 +382,8 @@ def with_spin(q: Quality, spin: SpinResult | None) -> Quality:
         rate_best = axis_best = "estimated"
     if bounced:
         rate_best = axis_best = "estimated"
+    if any("spin_rate_rpm" in c.keys and c.best == "none" for c in q.causes):
+        rate_best = axis_best = "none"
     values = dict(q.values)
     values["spin_rate_rpm"] = shot_value(
         "spin_rate_rpm", spin.spin_rate_rpm, spin.spin_rate_sigma_rpm, spin.method, rate_best
@@ -423,6 +459,9 @@ def with_club(
       ``club_epipolar``, ``club_no_lens``, ``club_non_finite``). The text is
       ``ClubResult.text``.
 
+    A cause of ``quality`` with the key ``club_speed_mps`` (``radar_disagrees`` of a path with 2
+    positions, issue #415) also limits it.
+
     Then the status of section 10.3 with the limits of section 10.2 (``LIMITS``).
     """
     if club is None:
@@ -450,7 +489,7 @@ def with_club(
         add(club_cause_name(club.reason), "none", club.text)
     rank = {"none": 0, "estimated": 1, "measured": 2}
     best: ValueStatus = "measured"
-    for cause in causes:
+    for cause in (*(c for c in q.causes if "club_speed_mps" in c.keys), *causes):
         if rank[cause.best] < rank[best]:
             best = cause.best
     method = club.method if club.method != "none" else None
@@ -681,14 +720,16 @@ def flags_of(
             )
         )
 
-    # no_camera_calibration
+    # no_camera_calibration. Without a calibration of the two cameras there are no ball values and
+    # no club speed. The limits are for a calibration of one camera only.
     if positions is not None and positions.nominal_lens:
         keys = (BS, VLA, HLA, CS)
         out.append(
             FlagResult(
                 "no_camera_calibration",
                 None,
-                "No camera calibration applies: the analysis uses the default lens.",
+                "No camera calibration applies: the shot has no ball values. "
+                "Calibrate the cameras.",
                 _limits(keys, "estimated"),
                 _factors(keys, 0.5),
             )
@@ -820,12 +861,20 @@ def flags_of(
             differences.append((speed - r_speed) / r_speed)
     if radar_keys:
         keys = tuple(radar_keys)
+        radar_limits = _limits(keys, "estimated")
+        text = "The radar speed disagrees with the speed from the images."
+        if _radar_removes_speed(fit):
+            # Issue #415: the limits of the cause. The club speed only if the club step gave one.
+            text = _RADAR_TWO_TEXT
+            radar_limits.update(_limits((BS, SR, SA), "none"))
+            if club_method != "none":
+                radar_limits[CS] = "estimated"
         out.append(
             FlagResult(
-                "radar_disagrees",
+                RADAR_DISAGREES,
                 max(differences, key=abs) if differences else None,
-                "The radar speed disagrees with the speed from the images.",
-                _limits(keys, "estimated"),
+                text,
+                radar_limits,
                 _factors(keys, 0.7),
             )
         )
@@ -1039,6 +1088,7 @@ __all__ = [
     "FlagResult",
     "LAUNCH_KEY",
     "LIMITS",
+    "RADAR_DISAGREES",
     "Limit",
     "causes_of",
     "club_overlap_flashes",

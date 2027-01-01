@@ -33,9 +33,10 @@ Rules (owner decisions of 11 December 2026):
   names none, its file is not in the store or is damaged, or it is for another rotation or
   image size), that shot uses no calibration at all, and ``calibration_id`` is ``null``. It has
   no ball speed and no launch angle (vision design section 11.4): the path of the ball needs the
-  calibration of the two cameras. The club speed can have an estimated value. Without
-  a value the result is ``"failed"`` with this reason. ``flopshot-analyse`` stops the analysis
-  of a record with a calibration that does not agree with the frames or is damaged.
+  calibration of the two cameras. It has no club speed: the club step needs the ball at rest of
+  that path. The result is ``"failed"`` with this reason, and nothing goes to OpenGolfSim (owner
+  decision of 31 December 2026). ``flopshot-analyse`` stops the analysis of a record with a
+  calibration that does not agree with the frames or is damaged.
 - **The user knows it.** Each analysed record tells its calibration (``LiveCalibration`` in
   ``LiveWrite``). A message tells each change of the mode or of the reason. The core can ask for
   the calibration of the next shot (``check_calibration``). The core gives what the files do not
@@ -184,8 +185,8 @@ CALIBRATION_TEXT_MAX = 180
 
 #: The effect of the nominal calibration on the shot data (the messages).
 _NOMINAL_EFFECT = (
-    "The path of the ball needs the calibration of the two cameras: the shots have no ball speed "
-    "and no launch angles"
+    "The shots have no ball speed and no launch angles, and no shot goes to OpenGolfSim. "
+    "Calibrate the cameras"
 )
 _NO_HLA = "there is no horizontal launch angle"
 

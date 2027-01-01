@@ -151,7 +151,8 @@ _REASON_PREFIX = {
 #: The capture checks that tell if a camera saw the ball in flight (``practice_swing_reason``).
 BALL_SEEN_CHECKS = ("ball_seen_a", "ball_seen_b")
 #: The quality flags of a result that does not show a moved ball with certainty.
-NO_MOVED_BALL_FLAGS = ("one_camera", "few_ball_images")
+#: ``ball_images_disagree`` (issue #627): some ball images do not agree with the ball path.
+NO_MOVED_BALL_FLAGS = ("one_camera", "few_ball_images", "ball_images_disagree")
 
 MessageLevel = Literal["info", "warning", "error"]
 #: ``RecordSend.earlier``.

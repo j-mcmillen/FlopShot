@@ -30,6 +30,7 @@ from flopshot.ui.calibration_warning import (
     ESTIMATED_ON_TEXT,
     HEADLINES,
     HLA_AS_ZERO_TEXT,
+    NOTHING_SENT_TEXT,
     OLD_CAMERA_HEADLINE,
     calibration_warning,
 )
@@ -87,17 +88,26 @@ def test_a_mode_without_the_full_calibration_warns_only_with_the_output_on(
     warning = calibration_warning(live(mode, MISMATCH), True, allow_estimated)
     assert warning is not None
     assert warning.headline == HEADLINES[mode]
-    no_angle = "no launch angles" if mode == MODE_NOMINAL else "no horizontal launch angle"
-    assert no_angle in warning.headline
     assert warning.reason == MISMATCH
     switch = ESTIMATED_ON_TEXT if allow_estimated else ESTIMATED_OFF_TEXT
-    assert warning.detail.split("\n") == [HEADLINES[mode], MISMATCH, HLA_AS_ZERO_TEXT, switch]
+    rules = [NOTHING_SENT_TEXT] if mode == MODE_NOMINAL else [HLA_AS_ZERO_TEXT, switch]
+    assert warning.detail.split("\n") == [HEADLINES[mode], MISMATCH, *rules]
 
 
-@pytest.mark.parametrize("mode", WARNING_MODES)
-def test_the_two_lines_do_not_tell_that_the_shot_is_sent(mode: str) -> None:
+def test_without_a_camera_calibration_the_warning_tells_that_no_shot_goes() -> None:
+    """Owner decision of 31 December 2026 (issue #627): no ball values, and nothing is sent. The
+    warning does not tell the rules of the estimated values and of the launch angle 0."""
+    for allow_estimated in (False, True):
+        warning = calibration_warning(live(MODE_NOMINAL, MISMATCH), True, allow_estimated)
+        assert warning is not None
+        assert "No shot goes to OpenGolfSim. Calibrate the cameras." in warning.headline
+        for text in ("estimated", "as 0"):
+            assert text not in warning.detail
+
+
+def test_the_two_lines_do_not_tell_that_the_shot_is_sent() -> None:
     """The output can refuse the shot (the switch "Send estimated values" is off)."""
-    warning = calibration_warning(live(mode, MISMATCH), True, False)
+    warning = calibration_warning(live(MODE_NO_SESSION, MISMATCH), True, False)
     assert warning is not None
     assert "sent" not in warning.headline
     assert "does not send a shot with an estimated ball speed" in warning.detail
@@ -112,7 +122,8 @@ def test_the_other_modes_do_not_warn(output_on: bool) -> None:
 
 def test_the_two_states_have_their_own_text() -> None:
     assert HEADLINES[MODE_NOMINAL] != HEADLINES[MODE_NO_SESSION]
-    assert "no ball speed" in HEADLINES[MODE_NOMINAL]
+    assert "NO CAMERA CALIBRATION" in HEADLINES[MODE_NOMINAL]
+    assert "no horizontal launch angle" in HEADLINES[MODE_NO_SESSION]
     assert "NO SESSION CALIBRATION" in HEADLINES[MODE_NO_SESSION]
 
 
@@ -122,7 +133,7 @@ def test_nominal_with_a_session_calibration_has_no_launch_angles() -> None:
     status = replace(live(MODE_NOMINAL, MISMATCH), session_calibration_id="sc-20261225-1")
     warning = calibration_warning(status, True, True)
     assert warning is not None and warning.headline == HEADLINES[MODE_NOMINAL]
-    lines = [warning.headline, MISMATCH, HLA_AS_ZERO_TEXT, ESTIMATED_ON_TEXT]
+    lines = [warning.headline, MISMATCH, NOTHING_SENT_TEXT]
     assert warning.detail.split("\n") == lines
 
 
@@ -171,13 +182,13 @@ def test_the_window_warns_of_the_old_camera_calibration(rig: UiRig) -> None:
 
 def test_the_tooltip_follows_the_switch_of_the_output(rig: UiRig) -> None:
     rig.start()
-    rig.emit(ogs(True), live(MODE_NOMINAL, MISMATCH))
+    rig.emit(ogs(True), live(MODE_NO_SESSION, MISMATCH))
     bar, control = rig.window.calibration_warning_bar, rig.window.opengolfsim
     assert control.settings.allow_estimated and ESTIMATED_ON_TEXT in bar.toolTip()
     control.set_options(replace(control.settings, allow_estimated=False))
     assert ESTIMATED_OFF_TEXT in bar.toolTip() and ESTIMATED_ON_TEXT not in bar.toolTip()
     assert ESTIMATED_OFF_TEXT in bar.headline_label.tooltip_text()
-    assert shown(rig) == HEADLINES[MODE_NOMINAL]  # the two lines stay
+    assert shown(rig) == HEADLINES[MODE_NO_SESSION]  # the two lines stay
     control.set_options(replace(control.settings, allow_estimated=True))
     assert ESTIMATED_ON_TEXT in bar.toolTip()
 

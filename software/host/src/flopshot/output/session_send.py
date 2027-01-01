@@ -47,7 +47,9 @@ It never sends:
   triggers (shot record format, section 4). A manual trigger (in each letter case), a record
   without a trigger and an unknown trigger word are never sent. This is stricter than the live
   output, which refuses only ``"manual"``;
-- a result with ``result`` ``"failed"`` or with an ``origin`` that is not known.
+- a result with ``result`` ``"failed"`` or with an ``origin`` that is not known;
+- a result without a camera calibration (the flag ``no_camera_calibration``, or ``calibration_id``
+  is ``null``), for example a file of an analysis before 0.19.0. No option sends it.
 
 The rule of the values. By default it sends a record only if the ball speed and the VLA are
 ``"measured"``, the HLA is ``"measured"``, and the spin rate has a value (``"measured"`` or
@@ -56,7 +58,9 @@ The rule of the values. By default it sends a record only if the ball speed and 
 see opengolfsim-output.md section 4.1). ``--allow-estimated`` also sends an ``"estimated"``
 ball speed, VLA and HLA, and a result ``"partial"``. ``--missing-hla-as-zero`` sends a record
 without HLA (status ``"none"``) with HLA 0. ``--spin-if-none RPM`` sends that spin rate (0 to
-``MAX_SPIN_IF_NONE_RPM``) for a record without spin rate. A spin axis with the status
+``MAX_SPIN_IF_NONE_RPM``) for a record without spin rate. A shot after a bounce on the mat (the
+flag ``ball_bounced``) always goes with the spin rate 0 and the spin axis 0, also with
+``--spin-if-none`` and also if the result has a spin. A spin axis with the status
 ``"none"`` is sent as 0 (pure back spin): that is the rule of the spin model (section 12.5).
 A spin axis with another status that is not known is not sent. A value out of the plausible
 range of the OpenGolfSim output (``flopshot.output.shotvalues``: ball speed more than 0 and at
@@ -113,6 +117,7 @@ from flopshot.output.sendlog import (
 )
 from flopshot.output.shotvalues import (
     DEFAULT_SPIN_RPM,
+    FLAG_BOUNCED,
     HLA_IF_NONE_REFUSE,
     HLA_IF_NONE_ZERO,
     MAX_SPIN_RPM,
@@ -128,6 +133,7 @@ from flopshot.output.shotvalues import (
     ShotDecision,
     ShotResult,
     ValueRules,
+    ball_flags,
     decide_shot,
 )
 from flopshot.storage import names
@@ -372,8 +378,8 @@ def value_rules(rules: SendRules) -> ValueRules:
     (``flopshot.output.shotvalues``) for this command: strict by default. The known origins;
     an estimated spin rate of each method (the spin rate needs a value, its status is no gate
     here); the HLA ``"none"`` only with ``--missing-hla-as-zero``; the spin rate ``"none"``
-    only with ``--spin-if-none``, also after a bounce on the mat; the plausible ranges of the
-    live output."""
+    only with ``--spin-if-none`` (not after a bounce on the mat: the spin is then always 0); the
+    plausible ranges of the live output."""
     return ValueRules(
         allow_estimated=rules.allow_estimated,
         origins=ORIGINS,
@@ -386,7 +392,6 @@ def value_rules(rules: SendRules) -> ValueRules:
         ),
         any_estimated_spin=True,
         check_ranges=True,
-        bounce_without_spin=False,
     )
 
 
@@ -429,6 +434,8 @@ def describe(data: Mapping[str, Any], shot: OpenGolfSimShot, rules: SendRules) -
     hla_text = "none: sent as 0" if hla == STATUS_NONE else hla
     spin_text = "none: the value of --spin-if-none" if spin == STATUS_NONE else spin
     axis_text = "none: sent as 0, pure back spin" if axis == STATUS_NONE else axis
+    if FLAG_BOUNCED in ball_flags(data):
+        spin_text = axis_text = "after a bounce: always sent as 0"
     return (
         f"ball speed {mps:.2f} m/s = {shot.ball_speed_mph:.1f} mph "
         f"({status.get('ball_speed_mps')}), "
