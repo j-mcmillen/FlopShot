@@ -1,8 +1,10 @@
 """The default lens: the lens that the analysis uses for a camera without a camera calibration
 (vision-design.md section 11.4; issue #230, decision of the owner of 13 December 2026).
 
-``default_camera_model`` is the ONE place that gives this lens. The club step
-and the detect step of the pipeline take it from here. The flight fit needs a camera calibration.
+``default_camera_model`` is the ONE place that gives this lens. The detect step uses it for the size
+of the ball images, and ``lenses.Lenses`` uses it for a camera without a calibration. The flight fit
+needs a camera calibration. Without one the shot has no ball values and no club speed (the club step
+needs the ball at rest of the flight fit), and it does not go to OpenGolfSim (issue #627).
 
 The values are the MEASURED lens values of one unit, the unit of the owner. They are not the
 values of the design (``geometry.nominal_camera_model``: 1333.3 px, the centre of the image, no
@@ -19,18 +21,16 @@ are in issue #219, comment "The full values of the stereo calibration with the 8
 a test makes sure that the two copies are equal (the analysis does not import the synthetic
 generator).
 
-Limits (the result tells them with the flag ``no_camera_calibration`` and the status
-``estimated``):
+Limits (the result has the flag ``no_camera_calibration``):
 
-- LENS ONLY. The measured position of camera B is not here and is not used: without a camera
-  calibration the analysis uses one camera (the radius method), as before.
+- LENS ONLY. The measured position of camera B is not here and is not used.
 - Camera A is the camera with the USB serial SN0001 in the measurement, camera B is the other
   camera. The values are for the upright image (the frames turned 180 degrees, as the capture
   layer gives them), 1280 x 800, image coordinates and lens distortion of OpenCV.
 - Another unit has another lens sample and another focus. The same unit has other values after
   a change of the focus (the image centre moved 7 px to 10 px with a new focus). The error of
-  the default lens on such a unit is not known, and the reported uncertainty does not contain
-  it. Only a camera calibration of the unit gives a measured result.
+  the default lens on such a unit is not known. Only a camera calibration of the unit gives ball
+  values.
 """
 
 from __future__ import annotations

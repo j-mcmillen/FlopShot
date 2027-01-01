@@ -367,28 +367,32 @@ def test_the_radar_difference_is_null_after_a_bounce(shot) -> None:  # noqa: F81
 
 
 @pytest.mark.parametrize(
-    ("policy", "spin", "note"),
+    "rules",
     [
-        (sv.SPIN_IF_NONE_REFUSE, 0.0, sv.NOTE_SPIN_BOUNCE),
-        (sv.SPIN_IF_NONE_ZERO, 0.0, sv.NOTE_SPIN_ZERO),
-        (sv.SPIN_IF_NONE_DEFAULT, 3000.0, "no spin rate: sent the default 3000 rpm"),
+        *(sv.ValueRules(spin_if_none=policy) for policy in sv.SPIN_IF_NONE_POLICIES),
+        value_rules(SendRules(allow_estimated=True)),
+        value_rules(SendRules(allow_estimated=True, spin_if_none_rpm=2500.0)),
     ],
+    ids=["refuse", "default", "zero", "command", "command-spin"],
 )
-def test_opengolfsim_gets_a_shot_after_a_bounce(shot, policy: str, spin: float, note: str) -> None:  # noqa: F811
+@pytest.mark.parametrize("status", ["none", "estimated", "measured"])
+def test_opengolfsim_gets_a_shot_after_a_bounce(shot, rules: sv.ValueRules, status: str) -> None:  # noqa: F811
+    """Owner decision of 31 December 2026: always the spin 0 after a bounce, also if the result
+    has a spin."""
     obj = json_of(result_of(shot, bounce(shot[2])))
-    d = sv.decide_shot(obj, sv.ValueRules(spin_if_none=policy))
-    assert d.sent and d.result.spin_rate_rpm == spin
+    if status != "none":
+        for key, value in ((SR, 4000.0), (SA, -12.0)):
+            obj["shot"][key].update(value=value, status=status, method="pattern")
+    d = sv.decide_shot(obj, rules)
+    assert d.sent and (d.result.spin_rate_rpm, d.result.spin_axis_deg) == (0.0, 0.0)
     assert d.result.ball_speed_mps == obj["shot"][BS]["value"]
-    assert d.notes == (sv.NOTE_BOUNCE, note)
+    assert d.notes == (sv.NOTE_BOUNCE, sv.NOTE_SPIN_BOUNCE) and d.debug_notes == ()
 
 
 def test_opengolfsim_keeps_its_rules_for_a_bounce(shot) -> None:  # noqa: F811
     obj = json_of(result_of(shot, bounce(shot[2])))
     d = sv.decide_shot(obj, sv.ValueRules(allow_estimated=False))
     assert not d.sent and d.reason == "the ball speed is estimated"
-    # The command for a recorded session sends no spin of 0 without its option.
-    d = sv.decide_shot(obj, value_rules(SendRules(allow_estimated=True)))
-    assert d.refusal == sv.REFUSE_SPIN_NONE
     # A straight shot without a spin rate is refused as before.
     obj = json_of(result_of(shot, straight(shot[2]), None))
     assert sv.decide_shot(obj).refusal == sv.REFUSE_SPIN_NONE

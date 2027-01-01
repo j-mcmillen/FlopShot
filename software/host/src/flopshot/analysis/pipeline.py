@@ -266,8 +266,8 @@ def record_input(
     """The input of one recorded record (vision-design.md sections 6.4 and 12.5).
 
     ``calibration``: the provider of the calibration values. ``None``: no camera calibration,
-    no session calibration and the movement status ``"not_run"`` (the analysis then uses the
-    default lens and one camera, section 11.4).
+    no session calibration and the movement status ``"not_run"`` (the analysis then gives no ball
+    values and no club speed, section 11.4).
 
     The radar values come from the radar samples of the record (``radar_input``, section 8.10,
     task V6-T3): ``None`` if the record has no usable radar data (status not ``"ok"``, missing
@@ -851,7 +851,8 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         impact_us=evidence,
         settings=settings,
     )
-    # The club step uses the default lens if the calibration is not for the two cameras.
+    # A camera without a calibration for its image size has the default lens. Without a calibration
+    # there is no ball at rest, thus the club step gives no speed.
     nominal_lens = Lenses(camera_cal, session_cal, sizes).nominal
     positions = replace(flight.positions, nominal_lens=nominal_lens)
     ball_fit = with_checks(flight.fit, evidence, radar, settings)

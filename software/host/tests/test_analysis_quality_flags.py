@@ -23,6 +23,7 @@ from flopshot.analysis.geometry import ball_circles
 from flopshot.analysis.lenses import camera_lenses
 from flopshot.analysis.quality import (
     FLAG_NAMES,
+    RADAR_DISAGREES,
     FlagResult,
     club_overlap_flashes,
     flags_of,
@@ -725,3 +726,59 @@ def test_a_microphone_time_that_is_possibly_late_is_not_evidence(small, monkeypa
     assert pipeline.mic_possibly_late(None) is False
     bad = replace(inp.record, controller_record={"mic_us": "x", "mic_blank_us": 1})
     assert pipeline.mic_possibly_late(bad) is False
+
+
+# ---------------------------------------------------------------- the radar and two positions
+
+
+def _radar(f, contradiction, *, n=2, **changes):
+    checks = replace(
+        f.checks, radar_contradiction=contradiction, radar_ball_difference=1.34, radar_ball_z=12.0
+    )
+    return replace(f, n_positions=n, checks=checks, **changes)
+
+
+def _with_radar(shot, g):
+    """The quality with the spin model, a club speed and the flags for the fit ``g``."""
+    _, pos, _, angles, _, _, _ = shot
+    spin = SpinResult(spin_rate_rpm=3000.0, spin_rate_sigma_rpm=300.0, method="model")
+    club = ClubResult(club_speed_mps=40.0, club_speed_sigma_mps=0.1, method="stereo")
+    q = with_spin(quality(pos, g, angles), spin)
+    q = with_club(q, club, nominal_lens=False, scale_known=True, settings=S)
+    flags = _flags(shot, fit=g, club=club, spin=spin)
+    return with_flags(q, flags), flags
+
+
+def test_a_ball_speed_from_two_positions_that_contradicts_the_radar_is_none(shot):
+    """Issue #415: the radar tells that the time between the two images is wrong."""
+    q, flags = _with_radar(shot, _radar(shot[2], True))
+    cause = next(c for c in q.causes if c.name == RADAR_DISAGREES)
+    assert cause.best == "none" and cause.text == _named(flags, RADAR_DISAGREES).text
+    for key in (BS, SR, SA):
+        assert q.values[key].status == "none" and q.values[key].value is None, key
+    assert q.launch_status == "none" and q.values[CS].status == "estimated"
+    # The places of the positions give the angles.
+    assert q.values[VLA].status != "none" and q.values[HLA].status != "none"
+    flag = _named(flags, RADAR_DISAGREES)
+    assert flag.limits == {BS: "none", SR: "none", SA: "none", CS: "estimated"}
+    assert flag.value == pytest.approx(1.34)
+
+
+@pytest.mark.parametrize("contradiction", [None, False])
+def test_a_radar_that_agrees_or_has_no_value_keeps_the_speed_of_two_positions(shot, contradiction):
+    q, flags = _with_radar(shot, _radar(shot[2], contradiction))
+    assert q.values[BS].status != "none" and q.values[SR].status != "none"
+    assert _named(flags, RADAR_DISAGREES) is None
+
+
+def test_a_radar_that_contradicts_three_positions_gives_an_estimated_speed(shot):
+    q, flags = _with_radar(shot, _radar(shot[2], True, n=3))
+    assert q.values[BS].status == "estimated" and q.values[SR].status != "none"
+    assert _named(flags, RADAR_DISAGREES).limits == {BS: "estimated"}
+
+
+def test_the_radar_does_not_remove_the_speed_after_a_bounce(shot):
+    f = shot[2]
+    g = _radar(f, True, model="bounce", bounce_us=f.launch_us + 2000.0)
+    q, _ = _with_radar(shot, g)
+    assert q.values[BS].status == "estimated"
