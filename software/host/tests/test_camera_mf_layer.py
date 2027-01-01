@@ -27,6 +27,7 @@ from flopshot.cameras.jpeg import JpegImage, decode_grey
 from flopshot.cameras.mf_layer import FIRST_FRAME_S, MfCameraLayer, MfConfig
 from flopshot.cameras.opencv_layer import OpenCvCameraLayer, OpenCvConfig
 from flopshot.cameras.service import (
+    LOSS_REPORT_S,
     STOP_LIMIT_S,
     CameraEvent,
     CameraService,
@@ -168,7 +169,7 @@ def test_a_slow_consumer_loses_frames_and_the_layer_counts_them() -> None:
     layer, camera = make()
     layer.open()
     frames(layer, 200)
-    camera.clock.advance(300e6)  # the queue keeps 64 frames: no loss
+    camera.clock.advance(300e6)  # the simulated queue has 64 frames (the real one 256): no loss
     frames(layer, 100)
     assert layer.lost == 0
     camera.clock.advance(1e9)
@@ -739,10 +740,21 @@ def test_the_log_tells_which_lost_frames_the_app_read_too_late(
     run(200)
     camera.lose = set(range(camera.sources[0].number + 5, camera.sources[0].number + 8))
     run(50)
-    camera.clock.advance(1e9)  # the queue has 64 frames
+    camera.clock.advance(1e9)  # the simulated queue has 64 frames (the real one 256)
     with caplog.at_level(logging.WARNING, logger="flopshot.cameras.service"):
         run(200)
     dropped = camera.sources[0].stats().dropped
     lost = [i for i in items if isinstance(i, CameraEvent) and i.detail.get("what") == "frames"]
     assert sum(i.detail["frames_lost"] for i in lost) == dropped + 3
-    assert f"{dropped} of them because the app read" in caplog.text
+    assert lost[-1].detail["frames_lost"] == layer.lost == dropped + 3 and layer.late == dropped
+    told = "{0} frames lost, {1} of them because the app read the frames too late"
+    total = "since its open: {0} frames lost, {1} read too late"
+    assert f"{told}; {total}".format(layer.lost, dropped) in caplog.text
+
+    # The next loss is not of the app: the message tells the new loss and the two totals.
+    caplog.clear()
+    camera.lose = set(range(camera.sources[0].number + 5, camera.sources[0].number + 7))
+    with caplog.at_level(logging.WARNING, logger="flopshot.cameras.service"):
+        run(round(LOSS_REPORT_S * 130))
+    assert "camera a: 2 frames lost, 0 of them because the app read" in caplog.text
+    assert total.format(dropped + 5, dropped) in caplog.text

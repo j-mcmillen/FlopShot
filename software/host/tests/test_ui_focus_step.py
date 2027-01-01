@@ -950,6 +950,8 @@ def r_arms(rig: EndToEnd) -> None:
 
 def test_the_real_step(real: EndToEnd) -> None:
     rig = real
+    # The start of the session ends with this line: no later line of it is in the count.
+    rig.wait(lambda: "set camera_sync delay" in rig.sent(), what="the last line of the start")
     before = len(rig.sent())
     rig.window.show_step(StepKey.FOCUS)
     rig.settle(0.4)

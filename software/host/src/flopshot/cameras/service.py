@@ -227,6 +227,7 @@ class CameraService:
         self._loss_new = 0
         self._loss_since_ns = 0
         self._loss_reported_ns: int | None = None
+        self._late_told = 0  # the frames read too late that the log told, since the open
         self._clock_reported = False  # wrong sample times, since the last open
         self._state_ns = 0  # the last time of `_refresh_frame_state`
         # Trigger-mode guard: the times of the recent trigger-mode frames.
@@ -380,6 +381,7 @@ class CameraService:
         wanted = self.wanted_mode
         try:
             self.layer.open()
+            self._late_told = 0  # the layer counts from its open
             mode_result = self.layer.set_mode(wanted)
             controls_result = self._open_controls()
             settings = self.layer.settings()
@@ -469,10 +471,14 @@ class CameraService:
         new, self._loss_new, self._loss_reported_ns = self._loss_new, 0, now
         late = getattr(self.layer, "late", None)
         if late is not None:  # to find the cause: this process, or Windows and the USB
+            # The layer counts a late frame some frames before its loss comes here: the next
+            # report then tells the rest.
+            new_late = min(new, max(0, late - self._late_told))
+            self._late_told += new_late
             log.warning(
-                "camera %s: %d frames lost; since its open %d of them because the app read the "
-                "frames too late",
-                *(self.camera, new, late),
+                "camera %s: %d frames lost, %d of them because the app read the frames too late; "
+                "since its open: %d frames lost, %d read too late",
+                *(self.camera, new, new_late, self.layer.lost, late),  # type: ignore[attr-defined]
             )
         frames = "1 frame was" if new == 1 else f"{new} frames were"
         self._emit(
