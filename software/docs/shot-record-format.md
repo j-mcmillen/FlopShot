@@ -1361,6 +1361,7 @@ These limits use the unit that Windows Explorer shows as GB: 1 GB = 1024 x 1024 
 | 3 | 2026-12 | The frames of the camera reader (issue #603). A camera in stream mode gives its JPEG data without change, also with a rotation of 180: the new optional field `file_rotation` of a frame tells the turn that a reader does (section 5.4). `format_version` of `shot.json` is 3 only if a frame has a `file_rotation` that is not 0, and that of `calibration.json` is then 2: an old reader would show the picture upside down. Without such a frame the versions are as before. A reader of version 3 reads the versions 1 and 2, and a file without the field has no turn to do. |
 | 2 | 2026-12 | The times and the flash lists of the camera reader (issue #603). New optional fields `frame_time_utc` and `frame_time_source` of a frame (sections 5.4 and 6.5); `frame_utc` stays the time of arrival. New value `"frame_clock"` of `shutter.source`, `frame_delay_source` and `frames_missing_period_source`, and new values `"border_flash"` and `"frame_times"` of `shutter.reason` (section 5.7). `level` of a JPEG frame comes from a picture of 1/8 of the size. No change of `format_version` (section 10): an old reader uses the flash lists of the frames as before. |
 | 1 | 2026-12 | The flight fit of the ball (issue #627). Only `analysis.json`: the new optional object `ball_path` and the new flags `ball_bounced` and `ball_images_disagree` (section 12.6). With `ball_bounced`, `radar_ball_difference` is `null` (section 12.7). No change of `format_version` (section 10): a file without `ball_path` stays valid. |
+| 1 | 2026-12 | The club speed from the images and the radar (issue #627). Only `analysis.json`: the new optional object `club_speed_sources` and the new value `"fusion"` of `method`; `shot.club_speed_mps` can have the methods `"fusion"` and `"radar"` (sections 12.4, 12.5 and 12.7). `radar_club_difference` compares the two inputs. No change of `format_version` (section 10). |
 
 ## 12. Analysis result (`analysis.json`)
 
@@ -1460,6 +1461,7 @@ One function has this rule: `flopshot.storage.results.best_result`. The index, t
 | `shot` | object | The shot data: one value object for each shot data key (sections 12.4 and 12.5) |
 | `radar` | object | The values from the side radar, apart from the values from the images (section 12.7) |
 | `comparison` | object | The differences between the images and the radar (section 12.7) |
+| `club_speed_sources` | object | Optional (issue #627): the speeds of the images and of the radar that gave `shot.club_speed_mps`, and the rule (section 12.7). A file of an earlier analysis does not have it. |
 | `quality` | object | The quality flags (section 12.6) |
 
 Values of `result`:
@@ -1503,7 +1505,8 @@ The names of `method` (one list for the file and for the vision design):
 | `"ball_depth"` | From the images of one camera. The club is at the distance of the ball before the impact. | `club_speed_mps` |
 | `"pattern"` | From the pattern of a marked ball (Vision 8) | `spin_rate_rpm`, `spin_axis_deg` |
 | `"model"` | From other values and a model, not from a measurement. The spin model of task V4-T8 gives the spin rate from the club of the labels, the ball speed and the vertical launch angle. A value from a model is always `"estimated"`. | `spin_rate_rpm` |
-| `"radar"` | From the side radar data, with the correction for the direction of the radar (task V6-T3) | `radar.club_speed_mps`, `radar.ball_speed_mps` |
+| `"radar"` | From the side radar data, with the correction for the direction of the radar | `radar.club_speed_mps`, `radar.ball_speed_mps`; `club_speed_mps` if only the radar gave a speed or if the radar is the better source of two that disagree |
+| `"fusion"` | The mean of the images and the radar, each with a weight from its uncertainty (issue #627, section 12.7) | `club_speed_mps` |
 
 A reader that does not know a value of `method` uses the status only.
 
@@ -1516,7 +1519,7 @@ The keys of `shot` are the shot data keys. Each key has a value object (section 
 | `ball_speed_mps` | m/s | Speed of the ball immediately after the impact. With the flag `ball_bounced`: immediately after the bounce on the mat; this applies also to the two launch angles and to the spin (section 12.6). | 0 or more |
 | `vla_deg` | degrees | Vertical launch angle, in the target frame | Positive up |
 | `hla_deg` | degrees | Horizontal launch angle, in the target frame | Positive when the ball goes to the right of the target line, seen from behind the ball |
-| `club_speed_mps` | m/s | Speed of the club head immediately before the impact, from the images | 0 or more |
+| `club_speed_mps` | m/s | Speed of the club head immediately before the impact. Since `analysis_version` 0.20.0 from the images and the radar (`method` and section 12.7 tell the sources); before, from the images only | 0 or more |
 | `spin_rate_rpm` | RPM (revolutions per minute) | The part of the spin vector that is perpendicular to the direction of the ball: the back spin and the side spin, without the spin about the direction of the ball. This is the spin speed that OpenGolfSim takes. | 0 or more |
 | `spin_axis_deg` | degrees | The direction of that part of the spin vector. 0 is pure back spin. | Positive when the ball curves to the left (a hook for a right-handed player), as OpenGolfSim |
 
@@ -1641,23 +1644,34 @@ An author that needs a new flag adds its rule to the vision design and its name 
 
 ### 12.7 Radar values and comparison
 
-The object `radar` contains the values that the analysis calculated from the side radar data of the record (`radar.npy`). The comparison of the images with the radar (task V6-T4) uses them. They are apart from the values of `shot`: a radar value never replaces an image value in `shot`.
+The object `radar` contains the values that the analysis calculated from the side radar data of the record (`radar.npy`). The comparison of the images with the radar (task V6-T4) uses them. They are apart from the values of `shot`. Since `analysis_version` 0.20.0 the radar club speed is also one of the two inputs of `shot.club_speed_mps` (see `club_speed_sources` below). The radar ball speed never goes into `shot`.
 
 | Key | Unit | Meaning |
 | --- | --- | --- |
 | `club_speed_mps` | m/s | Speed of the club head immediately before the impact, from the radar |
-| `ball_speed_mps` | m/s | Speed of the ball after the impact, from the radar |
+| `ball_speed_mps` | m/s | Speed of the ball after the impact, from the radar. Since `analysis_version` 0.20.0 always `"none"` ([vision design](vision-design.md), section 8.10) |
 
-Each key has a value object (section 12.4), with the method `"radar"`. The radar looks across the ball. Thus a radar value needs a correction for the direction of the radar. Task V6-T3 gives the method ([vision design](vision-design.md), section 8.10: the fit of the pass-by of a moving point gives the full speed). A radar value has the status `"measured"` (a value that passed the gates of section 8.10) or `"none"`, and its confidence is `null`. The toy radar signal of the simulated controller gives no value: the synthetic sets have the status `"none"` for both.
+Each key has a value object (section 12.4), with the method `"radar"`. The radar looks across the ball. Thus a radar value needs a correction for the direction of the radar. Task V6-T3 gives the method ([vision design](vision-design.md), section 8.10). A radar value has the status `"measured"` (a value that passed the gates of section 8.10) or `"none"`, and its confidence is `null`. The toy radar signal of the simulated controller gives no value: the synthetic sets have the status `"none"` for both.
 
 Fields of `comparison`:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `radar_ball_difference` | number | (`shot.ball_speed_mps` minus `radar.ball_speed_mps`) divided by `radar.ball_speed_mps`. `null` if one of the two values has the status `"none"`, and with the flag `ball_bounced` (issue #627). |
-| `radar_club_difference` | number | The same calculation for the club speed |
+| `radar_club_difference` | number | The club speed of the images minus `radar.club_speed_mps`, divided by `radar.club_speed_mps`. `null` if one of the two sources has no speed, or if `shot.club_speed_mps` has the status `"none"`. With `club_speed_sources`, the speed of the images is there and not in `shot`. |
 
 The values are ratios: 0.02 is 2 percent. The flag `radar_disagrees` uses them (vision design).
+
+Fields of `club_speed_sources` (issue #627; the [vision design](vision-design.md), section 8.6.2, gives the rules):
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `rule` | text | `"merged"` (the mean of the two), `"images"` or `"radar"` (only this source has a speed), `"disagree"` (no mean: the speed of the better source), `"none"` |
+| `images`, `radar` | object | The source: `value` and `uncertainty` (m/s, one standard deviation), `weight` (0 to 1, its part in the club speed of the shot), `method`. `null` if the source has no speed. |
+| `difference` | number | The images minus the radar, divided by the radar. `null` if a source has no speed. |
+| `z` | number | The same difference in combined standard uncertainties. `null` if a source has no speed. |
+
+The object gives the sources before the limits of the status. Thus `shot.club_speed_mps` can have the status `"none"` while a source has a speed with a large uncertainty.
 
 ### 12.8 Result from one camera only
 

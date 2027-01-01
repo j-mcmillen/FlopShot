@@ -218,6 +218,17 @@ def _value_object(data: Mapping[str, Any], section: str, key: str) -> Mapping[st
     return obj if isinstance(obj, Mapping) else {}
 
 
+def _image_club(data: Mapping[str, Any]) -> Mapping[str, Any]:
+    """The club speed of the images. ``shot.club_speed_mps`` is a fusion with the radar since
+    analysis 0.20.0: its input is in ``club_speed_sources`` (shot record format, section 12.7).
+    The status stays that of the shot; ``none`` without a speed from the images."""
+    club = _value_object(data, "shot", "club_speed_mps")
+    if not isinstance(data.get("club_speed_sources"), Mapping) or club.get("status") == "none":
+        return club
+    images = _value_object(data, "club_speed_sources", "images")
+    return {**images, "status": club.get("status") if images else "none"}
+
+
 def _text(v: Any) -> str:
     return v if isinstance(v, str) else ""
 
@@ -299,7 +310,7 @@ def shot_row(session: str, ref: RecordRef, *, distances: MicDistances) -> ShotRo
     mic_difference = None
     if chosen is not None:
         data = chosen.data or {}
-        club = _value_object(data, "shot", "club_speed_mps")
+        club = _image_club(data)
         ball = _value_object(data, "shot", "ball_speed_mps")
         radar_club = _value_object(data, "radar", "club_speed_mps")
         radar_ball = _value_object(data, "radar", "ball_speed_mps")

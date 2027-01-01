@@ -87,6 +87,7 @@ TOP_FIELDS = [
     "shot",
     "radar",
     "comparison",
+    "club_speed_sources",
     "quality",
 ]
 
@@ -253,7 +254,7 @@ def test_radar_comparison_and_quality_without_their_steps(analysed) -> None:
 def test_a_radar_value_of_the_input_is_measured_without_confidence(analysed) -> None:
     record, result, _inp = analysed
     radar = RadarValues(ball_speed_mps=50.0, ball_speed_sigma_mps=0.9)
-    obj = _obj(record, result, radar=radar)
+    obj = _obj(record, replace(result, radar=radar))
     assert obj["radar"]["ball_speed_mps"] == {
         "value": 50.0,
         "uncertainty": 0.9,
@@ -377,8 +378,9 @@ def test_the_failed_object_after_an_exception_agrees_with_the_format() -> None:
         duration_ms=5,
     )
     assert check_analysis_object(obj) == []
-    # The ball step did not run: there is no "ball_path".
-    assert list(obj) == [name for name in TOP_FIELDS if name != "ball_path"]
+    # The steps did not run: there is no "ball_path" and no "club_speed_sources".
+    missing = ("ball_path", "club_speed_sources")
+    assert list(obj) == [name for name in TOP_FIELDS if name not in missing]
     assert obj["result"] == "failed" and obj["error"] == "RuntimeError: boom"
     assert obj["run"] == 2 and obj["record"] == 7
     assert obj["analysis_version"] == ANALYSIS_VERSION

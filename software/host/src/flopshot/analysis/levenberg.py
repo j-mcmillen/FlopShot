@@ -1,5 +1,5 @@
-"""One loop of the method of Levenberg-Marquardt, for the least-squares fits of the detector, of
-the radar and of the fixture solver (issue #375, item 27 of issue #346).
+"""One loop of the method of Levenberg-Marquardt, for the least-squares fits of the detector
+and of the fixture solver (issue #375, item 27 of issue #346).
 
 ``minimise`` has only the loop: the damping, the accept rule and the stop rules. The caller gives
 the problem as three functions:

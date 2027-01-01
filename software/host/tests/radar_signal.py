@@ -86,7 +86,7 @@ def radar_signal(
     noise_sigma: float = 900.0,
     flash_starts_us: Sequence[float] = (),
     artefact_counts: float = 2e6,
-    artefact_us: float = 1000.0,
+    artefact_us: float = 250.0,
     artefact_hz: float = 0.0,
     seed: int = 0,
     wavelength_m: float = WAVELENGTH_M,
@@ -234,11 +234,9 @@ def radar_placement(distance_m: float) -> np.ndarray:
     """The radar position (fixture frame) for the study placement at ``distance_m``.
 
     The unit placement is ``flopshot.synth.arrangement.place`` (baseline 0.25 m, cameras
-    0.10 m above the mat). The radar antenna is assumed 0.036 m from the centre of the baseline
-    toward the target (the radar pins in hardware/enclosure/make_enclosure.py are 30.7 mm to
-    40.8 mm left of the centre, seen from the front; camera B, the camera toward the target, is
-    on the left), in the plane of the camera centres, 0.06 m above the mat (the pins are 80 mm
-    above the ground of the enclosure, the cameras 130 mm; the cameras are 0.10 m above the mat).
+    0.10 m above the mat). The radar antenna is 0.0358 m from the centre of the baseline toward
+    camera A (away from the target) and 0.069 m below the cameras, in the plane of the camera
+    centres: the unit of 2026 (vision-design.md section 8.10).
     """
     from flopshot.synth.arrangement import Arrangement, place
 
@@ -247,7 +245,7 @@ def radar_placement(distance_m: float) -> np.ndarray:
     x_c = p.view_centre_x_m
     x_a = x_c - 0.125
     y = -math.sqrt(distance_m**2 - x_a**2 - 0.10**2)
-    return np.array([x_c + 0.036, y, 0.06])
+    return np.array([x_c - 0.0358, y, 0.10 - 0.069])
 
 
 @dataclass(frozen=True, slots=True)

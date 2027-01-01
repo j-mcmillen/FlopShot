@@ -100,9 +100,9 @@ def test_the_provider_satisfies_the_interface_and_gives_the_calibrations(results
     _, inp, _, _ = results[0]
     assert inp.camera_calibration is not None and inp.session_calibration is not None
     assert inp.movement.movement == "not_run"
-    # The toy radar signal of the simulated controller gives no value (section 8.10): a
-    # RadarValues with every value None, not None.
-    assert inp.radar == RadarValues()
+    # ``analyse_record`` calculates the radar values. The toy radar signal of the simulated
+    # controller gives no value (section 8.10): a RadarValues with every value None, not None.
+    assert inp.radar is None and results[0][2].radar == RadarValues()
     assert inp.sound_delay_us == pytest.approx(0.7 / SPEED_OF_SOUND_M_S * 1e6)
     # The synthetic sessions have no settings.tee_watch (no tee zones).
     assert inp.tee_zones == {}

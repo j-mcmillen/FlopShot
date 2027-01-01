@@ -1082,7 +1082,6 @@ class LiveAnalysis:
                 created_utc=when,
                 app=app,
                 clock=record.clock,
-                radar=inp.radar,
                 duration_ms=duration_ms,
             )
 

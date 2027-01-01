@@ -463,7 +463,6 @@ def _analyse_one(
                     created_utc=when,
                     app=app,
                     clock=rec.clock,
-                    radar=inp.radar,
                     duration_ms=duration_ms,
                 )
 

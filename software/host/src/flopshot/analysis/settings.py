@@ -35,8 +35,9 @@ from dataclasses import dataclass
 #: ``rest_miss_chi2_max`` (section 8.4), only for a stream window (issue #562). 0.13.0:
 #: the values ``flight_*`` of the flight fit (section 8.2, issue #627). 0.14.0: the values of the
 #: associate step, of the position step and of the old fit are removed: the flight fit replaces
-#: these steps. The values that stay did not change.
-SETTINGS_VERSION = "0.14.0"
+#: these steps. The values that stay did not change. 0.15.0: ``club_fusion_z_max`` is new (section
+#: 8.6.2, issue #627).
+SETTINGS_VERSION = "0.15.0"
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,6 +95,10 @@ class AnalysisSettings:
     #: 10.1): a difference of more than this part of the radar speed, and more than
     #: ``radar_sigma_factor`` combined standard uncertainties.
     radar_difference_min: float = 0.05
+    #: The club speed of the images and of the radar disagree (section 8.6.2): a difference of more
+    #: than ``radar_difference_min`` and of more than this number of combined standard
+    #: uncertainties. Two correct values are less than this apart in 95 of 100 shots.
+    club_fusion_z_max: float = 2.0
     #: The air drag of assumption A10 (section 8.4 step 7): ``k = rho Cd A / (2 m)`` (1/m) with
     #: rho = 1.204 kg/m^3, Cd = 0.30, the radius 21.335 mm and the mass 45.93 g of the ball (the
     #: values of the drag model of ``flopshot.synth.flight``). The fit does not correct the

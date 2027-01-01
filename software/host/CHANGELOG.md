@@ -55,6 +55,7 @@ Rules:
 
 ### Changed
 
+- The club speed of a shot comes from the pictures and the radar together, each with a weight from its uncertainty. If only one of them has a speed, the app shows that one. If they disagree, the app shows the better one as estimated with a large uncertainty, or no speed if the better one is not good enough alone. More real shots have a club speed than before (#627).
 - The check "radar detection before the impact" of each new record, `flopshot-compare` and `flopshot-triage` take the distance to the microphone from the session calibration, as the analysis. Before, they always used 1.0 m, and the sound delay was 0.8 ms to 1.5 ms too long. Without a session calibration they still use 1.0 m, and they tell that this is the default and not a measured distance. `comparison_shots.csv` has the new column `mic_distance_source`. `flopshot-triage` tells when the check of an older record used another distance than the page (#498).
 - The app calculates the ball speed and the launch angles with a new fit: one path for the pictures of all the flashes and the two cameras. It replaces the old steps at once. On the 57 real hits of 30 December 2026 it gives many more shots with a ball speed (#627).
 - The app can show a shot that bounced on the mat: the ball speed and the launch angles after the bounce, marked as estimated, with the note "after a bounce on the mat". Such a shot has no smash factor and no spin from the club, and OpenGolfSim always gets it with the spin 0, for each setting of the spin and also from `flopshot-opengolfsim-send` (#627).
@@ -114,6 +115,7 @@ Rules:
 
 ### Fixed
 
+- The analysis gives a correct club speed from the radar for most real shots. Before, it gave one for 2 of 87 real records, and its ball speed was frequently wrong. The radar gives no ball speed now. A swing without the sound of an impact (for example a practice swing) gets no club speed from the radar (#627).
 - A result of OpenGolfSim that arrives together with the answer to the shot shows at once. Before, it came only with the next message of OpenGolfSim, or not at all when the connection ended before that (#601).
 - The errors of the storage in `events.jsonl` (a file that cannot be written, a rename that Windows refused) have the name of the file or of the folder, not the full path with the name of the user (#483).
 - The texts of the app, also in the log file and in the message list, name the pages in place of the windows that do not exist any more (the calibration window, the settings window, the setup preview). Some reasons why R does not arm keep the old name in the log file. The text of a pause of the camera calibration has no old count of the pictures, and it is also true when there are no good pictures. When the light of the step ended, or you pushed Stop, the text does not tell to push Ready: it tells to look at the arm state before you go to the unit. Some other reasons of a pause still tell to push R or Ready, for example "The strobe is not armed. Arm the strobe (Ready key) with the tee watch on." (#639, #628).

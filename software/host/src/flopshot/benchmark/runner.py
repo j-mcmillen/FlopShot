@@ -376,7 +376,7 @@ def _write_result(
             record=record,
             created_utc=when,
             app=app,
-            radar=getattr(extra.inp, "radar", None),
+            radar=getattr(outcome.result, "radar", None),
             duration_ms=extra.duration_ms,
             error=error,
             versions=analysis.versions,

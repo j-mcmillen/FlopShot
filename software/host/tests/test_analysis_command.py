@@ -27,14 +27,11 @@ from radar_signal import acceptance_case
 
 from flopshot.analysis import cli
 from flopshot.analysis import pipeline as pipeline_module
-from flopshot.analysis.pipeline import record_input
 from flopshot.analysis.result import current_versions
 from flopshot.analysis.types import SHOT_KEYS
 from flopshot.storage import names
 from flopshot.storage.lock import LOCK_FILE, SessionLock
-from flopshot.storage.reader import read_session, read_shot
 from flopshot.storage.results import analysis_files, check_analysis_object, read_analysis_file
-from flopshot.synth.calibration import SyntheticCalibrationProvider
 from flopshot.synth.cli import full_swing_session
 from flopshot.synth.session import write_session
 
@@ -422,17 +419,16 @@ def test_a_zero_byte_png_loses_only_that_camera(
     assert data["cameras"]["b"]["frames"] == []
 
 
-def _write_physical_radar(folder: Path, *, ball_speed_factor: float) -> None:
+def _write_physical_radar(folder: Path) -> None:
     """Give the record a physical radar signal (``radar_signal.py``). The synthetic session has
-    only a simple signal, which gives no radar speed. The ball of the signal has the true speed
-    of the record x ``ball_speed_factor``. Only this test helper reads ``truth.json``."""
+    only a simple signal, which gives no radar speed. Only this test helper reads ``truth.json``."""
     truth = json.loads((folder / names.TRUTH_JSON).read_text(encoding="utf-8"))
     case = acceptance_case(
         "study",
         0.6,
         4,
         artefacts=False,
-        club_speed_mps=truth["shot"]["club_speed_mps"] * ball_speed_factor,
+        club_speed_mps=truth["shot"]["club_speed_mps"],
         smash=truth["shot"]["ball_speed_mps"] / truth["shot"]["club_speed_mps"],
     )
     np.save(folder / names.RADAR_NPY, case.samples.astype("<i4"))
@@ -440,6 +436,9 @@ def _write_physical_radar(folder: Path, *, ball_speed_factor: float) -> None:
     data = json.loads(path.read_text(encoding="utf-8"))
     first_us = round(case.first_us + truth["times"]["launch_us"] - case.impact_us)
     data["radar"].update(first_us=first_us, n=len(case.samples), fs=int(case.fs))
+    # The sign of the test generator.
+    settings = data["controller_record"].get("settings") or {}
+    data["controller_record"]["settings"] = {**settings, "radar_direction": 1}
     path.write_text(json.dumps(data), encoding="utf-8")
 
 
@@ -457,44 +456,34 @@ def _reader_warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
     return [r.getMessage() for r in caplog.records if r.name == "flopshot.storage.reader"]
 
 
-def test_a_missing_radar_npy_loses_only_the_radar_values(session: Path) -> None:
-    # Issue #244, item 5: the result was "failed" (the record could not be read).
-    folder = _records(session)[0]
-    _write_physical_radar(folder, ball_speed_factor=1.0)
-    whole = _analyse_first(session)
-    assert {value["status"] for value in whole["radar"].values()} == {"measured"}
-    assert whole["comparison"]["radar_ball_difference"] < 0.02
-    (folder / names.RADAR_NPY).unlink()
-    record = read_shot(folder)
-    inp = record_input(read_session(session), folder, record, SyntheticCalibrationProvider())
-    assert inp.radar is None
-    data = _analyse_first(session)
-    assert data["result"] == whole["result"] and data["result"] in ("ok", "partial")
-    assert data["shot"] == whole["shot"]
-    assert data["shot"]["ball_speed_mps"]["value"] is not None
-    assert {value["status"] for value in data["radar"].values()} == {"none"}
-    assert data["comparison"] == {"radar_ball_difference": None, "radar_club_difference": None}
-
-
-def test_known_limit_only_the_log_tells_that_a_radar_that_disagrees_is_lost(
+def test_a_missing_radar_npy_loses_only_the_radar_values(
     session: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A known limit (issue #244), not a wanted behaviour. A radar that disagrees with the images
-    makes the ball speed ``estimated``. When ``radar.npy`` is missing, this check cannot run, and
-    the ball speed looks better than it is. ``analysis.json`` does not tell that the file is lost:
-    only the warning of the reader in the log tells it."""
+    """Issue #244, item 5: the result was "failed" (the record could not be read). A known limit:
+    ``analysis.json`` does not tell that the file is lost, only the warning of the reader in the log
+    does. This record has no club speed from the images, thus its club speed is lost too."""
     folder = _records(session)[0]
-    _write_physical_radar(folder, ball_speed_factor=0.8)
+    _write_physical_radar(folder)
     whole = _analyse_first(session)
-    assert "radar_disagrees" in [flag["name"] for flag in whole["quality"]["flags"]]
-    assert whole["shot"]["ball_speed_mps"]["status"] == "estimated"
+    truth = json.loads((folder / names.TRUTH_JSON).read_text(encoding="utf-8"))
+    radar = whole["radar"]["club_speed_mps"]
+    assert radar["status"] == "measured"
+    assert radar["value"] == pytest.approx(truth["shot"]["club_speed_mps"], rel=0.07)
+    assert whole["radar"]["ball_speed_mps"]["status"] == "none"
+    club = whole["shot"]["club_speed_mps"]
+    assert (club["status"], club["method"], club["value"]) == ("estimated", "radar", radar["value"])
+    assert whole["club_speed_sources"]["rule"] == "radar"
     assert _reader_warnings(caplog) == []
     (folder / names.RADAR_NPY).unlink()
     data = _analyse_first(session)
-    assert "radar_disagrees" not in [flag["name"] for flag in data["quality"]["flags"]]
-    speed = data["shot"]["ball_speed_mps"]
-    assert speed["confidence"] > whole["shot"]["ball_speed_mps"]["confidence"]
-    assert speed["value"] == whole["shot"]["ball_speed_mps"]["value"]
+    assert data["result"] == whole["result"] and data["result"] in ("ok", "partial")
+    assert data["shot"]["club_speed_mps"]["status"] == "none"
+    assert data["club_speed_sources"]["rule"] == "none"
+    for key in ("ball_speed_mps", "vla_deg", "hla_deg"):
+        assert data["shot"][key] == whole["shot"][key]
+    assert data["shot"]["ball_speed_mps"]["value"] is not None
+    assert {value["status"] for value in data["radar"].values()} == {"none"}
+    assert data["comparison"] == {"radar_ball_difference": None, "radar_club_difference": None}
     assert data["error"] is None
     assert _reader_warnings(caplog) == ["0001_shot: the file radar.npy is missing; ignored"]
 

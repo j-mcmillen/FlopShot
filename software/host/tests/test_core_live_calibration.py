@@ -157,7 +157,6 @@ class World:
             created_utc=record.created_utc,
             app=APP,
             clock=record.clock,
-            radar=inp.radar,
             duration_ms=1,
         )
 
