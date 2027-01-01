@@ -31,7 +31,13 @@ from test_ui_top_bar import armed, idle
 from ui_rig import UiRig, font_boxes, process_events
 
 from flopshot.calibration.board import DEFAULT_BOARD, write_board
-from flopshot.calibration.flash_pictures import START_AGAIN, CameraPose
+from flopshot.calibration.flash_pictures import (
+    NO_BURST,
+    NO_BURST_HELP,
+    NO_WATCH,
+    START_AGAIN,
+    CameraPose,
+)
 from flopshot.calibration.folder import FolderSolve
 from flopshot.calibration.result import Reason
 from flopshot.core import board_capture as core_board
@@ -1637,7 +1643,7 @@ LONG_POSE = {
         "a": CameraPose(
             True, 60, "board found, 60 corners, moved 12.0 px between the bursts", VIEW
         ),
-        "b": CameraPose(False, 0, "no picture with the complete light of the burst", VIEW),
+        "b": CameraPose(False, 0, NO_BURST, VIEW),
     },
     "pairs_wanted": 20,
     "missing": (
@@ -1652,7 +1658,9 @@ LONG_TEXTS = {
     **dict.fromkeys(("start", "still", "picture", "wait"), "Hold the board still in the box."),
     "move": "Move the board. Next: camera A: show the board in the top right, bottom left, "
     "bottom right of the image.",
-    "paused": f"Camera calibration paused: {PAUSE_TEXT} {PAUSE_KEEPS}",
+    # The longest text of ``BoardCaptureManager._failed``: a different reason for each camera.
+    "paused": "Camera calibration paused: no picture from 5 poses with the strobe: "
+    f"camera A: {NO_BURST}; camera B: {NO_WATCH}. {NO_BURST_HELP} {PAUSE_KEEPS}",
 }
 
 
