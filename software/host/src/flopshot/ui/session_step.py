@@ -60,6 +60,8 @@ from flopshot.calibration.store import (
     save_fixture_definition,
 )
 from flopshot.core import commands as cmd
+from flopshot.core.arm import CAL_FRAMES_PROTO
+from flopshot.core.calibration import NOT_SEEN_TEXT
 from flopshot.core.watch_light import POSSIBLY_ON as STOP_DOUBT
 from flopshot.ui import style
 from flopshot.ui.board_capture import CYCLE
@@ -97,6 +99,7 @@ from flopshot.ui.session_results import (
     level_text,
     metrics_text,
     movement_text,
+    result_problem,
     status_words,
 )
 from flopshot.ui.setting_editors import prepare_editor, set_css, text_label
@@ -157,16 +160,31 @@ SOLVING_TEXT = (
     "The pictures are complete, and the app calculates the result. Wait. When you leave this page, "
     "the calculation goes on."
 )
+#: The strobe is off, but the core did not tell the end of the pictures: after the last flash it
+#: waits for the last pictures, and a Stop in this time does not cancel the calculation.
+LAST_PICTURES_TEXT = (
+    "The strobe gives no more flashes for the pictures. The app examines if the pictures are "
+    "complete. Wait."
+)
 RESULT_TEXT = "The result is there: see it at the right."
+MOVED_RESULT_TEXT = (
+    "The unit moved after the session calibration: its result does not apply any more. Do the "
+    "session calibration again."
+)
+CAMERA_RESULT_TEXT = (
+    "The camera calibration is missing or has a problem: do not trust the result at the right. See "
+    "the list below."
+)
 OLD_RESULT_TEXT = "The result at the right is from before."
 ENDED_TEXT = "The session calibration ended before its pictures were complete: no new result."
 USER_STOP_TEXT = "You pushed Stop before the pictures were complete: the app gives no new result."
 CAMERA_TEXT = "Camera {name} is not connected: the session calibration ended, with no new result."
 FAULT_TEXT = "A fault of the controller ended the session calibration: no new result."
 NO_ANSWER_TEXT = "The core did not confirm the start of the pictures: the app ended the step."
+#: At this time the page does not know if the pictures were complete: the core tells it later.
 LEFT_TEXT = (
-    "The session calibration ended without a new result: its page does not show any more. The ball "
-    "gate stays locked for the fixture."
+    "The pictures of the session calibration ended: its page does not show any more. A new result "
+    "comes only if the pictures were complete. The ball gate stays locked for the fixture."
 )
 LOOSE_TEXT = (
     "The controller did not confirm the end of the session calibration. The strobe possibly "
@@ -180,6 +198,11 @@ BOARD_BUSY_TEXT = (
 TRIGGER_TEXT = (
     "The cameras are in the trigger mode. Start the app without '--camera-mode trigger': this step "
     "needs the stream mode (the default)."
+)
+FIRMWARE_OK_TEXT = "Controller firmware {fw}."
+OLD_FIRMWARE_TEXT = (
+    "Controller firmware {fw}: this step needs 0.8.0 or later. Write the newer firmware to the "
+    "controller."
 )
 NO_CAMERA_CALIBRATION_TEXT = "Do the camera calibration first (step 4)."
 CAMERA_WAITS_TEXT = "The app waits for the second camera before it uses {name}."
@@ -199,17 +222,25 @@ FIXTURE_STEP_TEXT = (
     "0.70 m from the unit. Point the fixture along the target line. Look at its spirit level. "
     "Point the fixture before you arm the strobe. Then go to the computer. Push the start button."
 )
+#: The step 1 while the camera calibration has a problem: the start button does not operate.
+CAMERA_STEP_TEXT = (
+    "Do not use the fixture now. Correct the problem of the camera calibration first: see the list "
+    "at the left. Then do the session calibration again."
+)
 CORRECT_TITLE = "Correct the problem, or remove the fixture"
 LATE_STEP_TEXT = "Keep away from the unit until the app confirms that the strobe is off."
 PICTURES_STEP_TEXT = "The app does this step. Stay at the computer until the strobe is off."
 SOLVE_STEP_TEXT = "The app calculates the result. Leave the fixture on the mat until you see it."
 #: After a result. The app sees the fixture only in the watch flashes of a usual arm: after the
 #: pictures of this page the strobe is off, thus the state does not end by itself (core).
+STATE_ENDS_TEXT = (
+    "The state ends by itself only if the app saw the fixture in the watch flashes of an arm with "
+    "R before you removed it."
+)
 REMOVE_STEP_TEXT = (
     "Push Stop (Esc) if the strobe is armed. Move, point or remove the fixture only when the "
-    'strobe is not armed. Remove the fixture. Then push "Leave calibration state...". The state '
-    "ends by itself only if the app saw the fixture in the watch flashes of an arm with R before "
-    "you removed it."
+    'strobe is not armed. Remove the fixture. Then push "Leave calibration state...". '
+    f"{STATE_ENDS_TEXT}"
 )
 FAILED_STEP_TEXT = (
     "Correct the problem that the result tells. Push Stop (Esc) before you go to the fixture. "
@@ -220,9 +251,9 @@ FREE_STEP_TEXT = "The calibration state is not active: the tee watcher has the b
 
 HAND_TITLE = "Calibration state"
 HAND_TEXT = (
-    "Active: the ball gate is locked for the fixture on the mat. REMOVE THE FIXTURE BEFORE you "
-    "leave this state by hand. Else the tee watcher takes a ball of the fixture for a golf "
-    "ball: when the strobe is armed, it opens the ball gate, and a trigger starts a shot."
+    "The ball gate is locked. REMOVE THE FIXTURE BEFORE you leave this state. Else the tee watcher "
+    "takes a ball of the fixture for a golf ball: with an armed strobe, it opens the gate, and a "
+    "trigger starts a shot."
 )
 LEAVE_QUESTION = (
     "Is the calibration fixture off the mat?\n\n"
@@ -268,6 +299,7 @@ class SessionInputs(FocusInputs):
     """What the main window knows, and the state of ``SessionStep`` (``state``)."""
 
     status: Any | None = None  # the last ``CalibrationStatusEvent``
+    pictures: bool = False  # the core did not tell yet that the pictures ended
     solving: bool = False
     failed: str = ""  # the core ended the pictures or the calculation without a result
     has_new: bool = False  # the click that was last gave the result of ``status``
@@ -275,6 +307,12 @@ class SessionInputs(FocusInputs):
     others: str = ""  # "", "busy" or "board": another calibration step
     fixture_problem: str = ""
     no_fixture: bool = False
+    hello: Mapping[str, Any] | None = None  # the ``hello`` record of the last ``LinkStatus``
+
+    @property
+    def problem(self) -> str:
+        """Why the result is not a good one (``session_results.result_problem``)."""
+        return result_problem(self.status) if self.has_result else ""
 
     @property
     def active(self) -> bool:
@@ -308,6 +346,15 @@ class SessionView:
     by_hand: bool = False  # the end of the calibration state by hand is possible
 
 
+def firmware_condition(hello: Mapping[str, Any] | None) -> tuple[bool, str]:
+    """The rule of the core (``ArmManager.has_calibration_frames``): a version that is not known is
+    too old. The core decides again after the click."""
+    proto = (hello or {}).get("proto")
+    good = isinstance(proto, int) and proto >= CAL_FRAMES_PROTO
+    fw = (hello or {}).get("fw") or "not known"
+    return good, (FIRMWARE_OK_TEXT if good else OLD_FIRMWARE_TEXT).format(fw=fw)
+
+
 def conditions(i: SessionInputs) -> tuple[tuple[bool, str], ...]:
     running = i.session == "running"
     status = i.status
@@ -329,6 +376,8 @@ def conditions(i: SessionInputs) -> tuple[tuple[bool, str], ...]:
     else:
         camera = True, f"Camera calibration {name}, optics {optics or '-'}."
     found = [*base_conditions(i)[:3]]
+    if found[1][0]:  # the controller is connected: its ``hello`` record is there
+        found.append(firmware_condition(i.hello))
     if running:
         found.append(camera)
     if i.trigger:
@@ -347,18 +396,25 @@ def user_steps(i: SessionInputs) -> tuple[StepLine, ...]:
     texts = ("", "", "", "")
     now: int | None = 0
     again = bool(i.refused or i.failed or i.ended) and not i.has_new
-    if i.state in ("arming", "starting", "running", "ending", "late"):
-        late = i.state == "late"
+    if i.loose or i.state in ("arming", "starting", "running", "ending", "late"):
+        late = i.loose or i.state == "late"
         now, texts = 1, ("", LATE_STEP_TEXT if late else PICTURES_STEP_TEXT, "", "")
         if i.solving:
             now, texts = 2, ("", "", SOLVE_STEP_TEXT, "")
     elif i.solving:
         now, texts = 2, ("", "", SOLVE_STEP_TEXT, "")
+    elif i.pictures:
+        now, texts = 1, ("", PICTURES_STEP_TEXT, "", "")
+    elif i.has_result and i.problem in ("moved", "camera"):
+        # Nothing of the old result counts as done: the user starts from the first step.
+        texts = (CAMERA_STEP_TEXT if i.problem == "camera" else FIXTURE_STEP_TEXT, "", "", "")
     elif i.has_result and i.active and not again:
-        fail = getattr(i.status, "status", "") not in ("ok", "warning")
+        fail = bool(i.problem)
         now, texts = 3, ("", "", "", FAILED_STEP_TEXT if fail else REMOVE_STEP_TEXT)
+        if getattr(i.status, "text", "") == NOT_SEEN_TEXT:  # the note tells it
+            texts = (*texts[:3], texts[3].replace(STATE_ENDS_TEXT, "").strip())
         titles = (*titles[:3], CORRECT_TITLE if fail else REMOVE_TITLE)
-    elif i.has_result and not again and i.session == "running":
+    elif i.has_result and not again and not i.problem and i.session == "running":
         now, texts = None, ("", "", "", FREE_STEP_TEXT)
     else:
         texts = (FIXTURE_STEP_TEXT, "", "", "")
@@ -385,7 +441,7 @@ def session_view(i: SessionInputs) -> SessionView:
     waits = i.state in ("arming", "starting", "running")
     again = i.has_result or i.refused or i.failed or i.ended
     start = AGAIN_BUTTON if again else START_BUTTON
-    free = i.state == "idle" and not i.loose and not i.solving
+    free = i.state == "idle" and not i.loose and not i.solving and not i.pictures
     # No new start before the controller confirmed the state of the strobe.
     enabled = ready and free and not i.unconfirmed
     by_hand = i.active and free and i.session == "running"
@@ -417,9 +473,10 @@ def session_view(i: SessionInputs) -> SessionView:
         return SessionView(
             "wait", GREY, _after(text), lists, steps, problem=bool(i.failed or i.refused)
         )
-    if i.solving:
+    if i.solving or i.pictures:
         # The strobe can still be armed here: by the tee watcher, or by the user with R.
-        text = _join(SOLVING_TEXT, ARMED_LOCKED_TEXT if i.armed else "")
+        text = SOLVING_TEXT if i.solving else LAST_PICTURES_TEXT
+        text = _join(text, ARMED_LOCKED_TEXT if i.armed else "")
         return SessionView(word, GREY, text, lists, steps)
     old = OLD_RESULT_TEXT if i.has_result and not i.has_new else ""
     if i.refused or i.failed:
@@ -440,14 +497,16 @@ def session_view(i: SessionInputs) -> SessionView:
     elif i.has_result:
         now = "" if i.active or not i.armed else ARMED_NOW_TEXT
         missing = "" if ready else "To do it again, see what is missing below."
-        text = _join(RESULT_TEXT, now, r_text(i), missing)
+        told = {"moved": MOVED_RESULT_TEXT, "camera": CAMERA_RESULT_TEXT}
+        text = _join(told.get(i.problem, RESULT_TEXT), now, r_text(i), missing)
     elif not ready:
         text = "Something is missing: see the list below."
         text = _join(ARMED_NOW_TEXT, text) if i.armed else text
     else:
         now = ARMED_NOW_TEXT if i.armed else ""
         text = _join(now, TEE_BEFORE_TEXT if i.tee_arm else BEFORE_TEXT)
-    return SessionView(word, GREY, text, lists, steps, start, enabled, by_hand=by_hand)
+    bad = i.has_result and not i.ended and i.problem in ("moved", "camera")
+    return SessionView(word, GREY, text, lists, steps, start, enabled, problem=bad, by_hand=by_hand)
 
 
 # ---------------------------------------------------------------- the step
@@ -472,10 +531,13 @@ class SessionStep(QObject):
         self.refused = ""
         self.ended = ""
         self.failed = ""
+        #: The core has pictures in work (``frames_running`` of its last event), also after a
+        #: confirmed Stop: it can still give a result.
+        self.pictures = False
         self.solving = False
         self.has_new = False
         self.level = "mat"
-        self._id_before: str | None = None  # the result of before the pictures
+        self._id_before: str | None = None  # the result of before the calculation
         self._active_seen = False  # the core told after the click that the state is active
         self._lit = False  # the core accepted the light: its state was not "off"
         #: The core did not tell yet that the light of the click ended, or that it refused it.
@@ -535,7 +597,7 @@ class SessionStep(QObject):
 
     def start(self, level: str) -> None:
         """SAFETY: the click on the button that arms, and nothing else, calls this."""
-        if self.busy or self.solving or self.others:
+        if self.busy or self.pictures or self.solving or self.others:
             return
         self.level = level
         self.refused = self.ended = self.failed = ""
@@ -582,7 +644,7 @@ class SessionStep(QObject):
     @property
     def can_leave_state(self) -> bool:
         """Only without pictures in work: those end with Stop."""
-        return self.active and not self.busy and not self.solving
+        return self.active and not (self.busy or self.pictures or self.solving)
 
     def leave_state(self) -> None:
         """The user confirmed that the fixture is off the mat (the question of the page)."""
@@ -666,6 +728,7 @@ class SessionStep(QObject):
         self.status, self._arm = self.proxy.calibration_status, self.proxy.arm_state
         self.refused = self.ended = self.failed = ""
         self.solving = self.has_new = self._lit = self._active_seen = False
+        self.pictures = bool(getattr(self.status, "frames_running", False))
         self._id_before = None
         self.changed.emit()
 
@@ -678,17 +741,23 @@ class SessionStep(QObject):
         text = event.text
         if self.state == "arming" and event.session_cal_active:
             self._active_seen = True
+        had, self.pictures = self.pictures, event.frames_running
         if event.frames_running:
-            if self.state in ("idle", "starting"):  # idle: another part of the app started them
+            # idle: another part of the app started them. Not after a confirmed end of this page:
+            # the core only repeats its state while it waits for the last pictures.
+            if self.state == "starting" or (self.state == "idle" and not had):
                 self._timer.stop()
-                self.state, self._id_before = "running", event.session_calibration_id
+                self.state = "running"
                 self.ended = self.refused = self.failed = ""
                 self.has_new = False
-        elif self.state in ("running", "ending", "late") and text.startswith(SOLVES):
+        elif had and text.startswith(SOLVES):
+            # The pictures were complete. A Stop after the last one does not cancel the calculation,
+            # and its confirmation can come before this event: the state is then "idle".
             if self.state == "running":
                 self._core_ends()
-            if not self.solving:  # also when a Stop came after the last picture
-                self.solving, self.ended = True, ""
+            self.solving, self._id_before = True, event.session_calibration_id
+            self.ended = self.refused = self.failed = ""
+            self.has_new = False
         elif self.state == "running":
             self.failed = text or ENDED_TEXT
             self._core_ends()
@@ -813,8 +882,6 @@ class ResultCard(Card):
         assert event is not None
         word, meaning, colour = status_words(event)
         moved = event.movement == "moved"
-        if moved and event.status != "fail":
-            colour = RED
         self.show_word(f"{word} (from before)" if old else word, colour)
         self.meaning_label.setText(meaning)
         codes = [code_text(str(code)) for code in event.reasons]
@@ -876,7 +943,7 @@ class SessionStepPage(StepPage):
         lines = QVBoxLayout(right)
         lines.setContentsMargins(0, 0, 0, 0)
         lines.setSpacing(8)
-        for card in (self.steps_card, self.result_card, self.hand_card, self.values_card):
+        for card in (self.steps_card, self.hand_card, self.result_card, self.values_card):
             lines.addWidget(card)
         lines.addStretch(1)
         self._wide = True
@@ -898,10 +965,14 @@ class SessionStepPage(StepPage):
     def _build_hand_card(self) -> None:
         self.hand_card = Card(HAND_TITLE)
         self.hand_label = text_label(HAND_TEXT, style.WARNING, name="session_hand")
-        self.leave_button = push_button(LEAVE_BUTTON, "It asks first if the fixture is off the mat")
+        # Always the complete text: in a narrow card the title gets smaller, not this button.
+        tip = "It asks first if the fixture is off the mat"
+        self.leave_button = push_button(LEAVE_BUTTON, tip, min_text=LEAVE_BUTTON)
         self.leave_button.clicked.connect(self._leave_state)
+        # In the line of the title: the steps tell the user to push it, and it must show without a
+        # scroll also with the longest texts.
+        self.hand_card.head.add(self.leave_button)
         self.hand_card.rows.addWidget(self.hand_label)
-        self.hand_card.rows.addWidget(self.leave_button, 0, Qt.AlignmentFlag.AlignRight)
 
     def _build_values_card(self) -> None:
         self.values_card = Card("Fixture and mat")
@@ -1022,19 +1093,23 @@ class SessionStepPage(StepPage):
             failed=step.failed,
             loose=step.loose,
             status=step.status,
+            pictures=step.pictures and step.state == "idle",
             solving=step.solving,
             has_new=step.has_new,
             trigger=trigger,
             others=step.others,
             fixture_problem=self.fixture_problem,
             no_fixture=self.no_fixture,
+            hello=getattr(self.proxy.link_status, "hello", None),
             **state,
         )
 
-    def _note(self, i: SessionInputs) -> str:
+    def _note(self, i: SessionInputs, by_hand: bool) -> str:
         """The last text of the core, if the page does not tell it in another place."""
         text = getattr(i.status, "text", "")
         told = (i.refused, i.failed, i.ended, getattr(i.status, "camera_problem", ""))
+        if text == NOT_SEEN_TEXT and not by_hand:
+            return ""  # it tells to push a button that does not show now
         if not text or text in told or text.startswith((*KNOWN_TEXTS, "Session calibration #")):
             return ""
         return page_names(text)
@@ -1058,9 +1133,9 @@ class SessionStepPage(StepPage):
         self.start_button.setToolTip(view.start)
         self.caution_label.setVisible(bool(view.start))
         self.end_button.setVisible(view.end)
-        taking = self.step.busy or i.solving
+        taking = self.step.busy or i.pictures or i.solving
         self.intro_label.setVisible(not taking and not i.has_result)
-        self.steps_card.show_steps(view.steps, self._note(i))
+        self.steps_card.show_steps(view.steps, self._note(i, view.by_hand))
         self.result_card.show_result(None if taking else i.status, not i.has_new)
         self.hand_card.setVisible(view.by_hand)
         self.values_card.setVisible(not taking)
@@ -1097,7 +1172,7 @@ class SessionStepPage(StepPage):
         self._arrange_later()
 
     def _set_letters(self, smaller: int) -> None:
-        for card in (self.card, self.steps_card, self.result_card):
+        for card in (self.card, self.steps_card, self.hand_card, self.result_card):
             for label in card.findChildren(QLabel):
                 if label is not card.title_label:
                     pixels = scaled(TEXT_PX, self._width) - smaller
@@ -1116,9 +1191,9 @@ class SessionStepPage(StepPage):
         return margins.top() + sum(parts) + space * len(parts)
 
     def _right_height(self, width: int) -> int:
-        """The height of the steps and of the result with this width."""
+        """The height of the steps, the end of the state by hand and the result with this width."""
         height = 0
-        for card in (self.steps_card, self.result_card):
+        for card in (self.steps_card, self.hand_card, self.result_card):
             if card.isHidden():
                 continue
             margins, space = card.rows.contentsMargins(), card.rows.spacing()
@@ -1133,13 +1208,15 @@ class SessionStepPage(StepPage):
         return height
 
     def _fit(self, least: int, whole: int, room: int) -> int:
-        """The width of the card at the left with which the warnings, the buttons, the steps and the
-        result show without a scroll, for each size of the letters of the system."""
-        cards = (self.card, self.steps_card, self.result_card)
+        """The width of the card at the left with which the warnings, the buttons, the steps, the
+        end of the state by hand and the result show without a scroll, for each size of the letters
+        of the system."""
+        cards = (self.card, self.steps_card, self.hand_card, self.result_card)
         labels = [w for card in cards for w in card.findChildren(QLabel)]
         key = (
             (least, whole, room, self._width),
             tuple((w.text(), w.isHidden()) for w in labels),
+            self.hand_card.isHidden(),
             tuple(b.isHidden() for b in self.card.findChildren(ElidedButton)),
         )
         if key == self._fit_key:

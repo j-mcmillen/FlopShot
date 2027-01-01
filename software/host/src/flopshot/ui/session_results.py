@@ -2,7 +2,9 @@
 
 The fixture solver gives a status and a list of codes (``docs/calibration-fixture-spec.md``,
 sections 14.3 and 14.4). ``CODES`` has for each code what it means and what to do. A code or a
-status that is not in this file shows as it is, with the word "not known": never as a good result.
+status that is not in this file shows as it is, and the page tells not to trust the result: never as
+a good result. The same applies to a good result that does not apply any more (``result_problem``):
+the unit moved, or the camera calibration has a problem.
 """
 
 from __future__ import annotations
@@ -99,6 +101,7 @@ CODES: dict[str, tuple[str, str]] = {
         f"Examine that no ball moved in the fixture and that the file is of this fixture. {AGAIN}",
     ),
 }
+BAD = "#ff6a63"  # red
 UNKNOWN_CODE = "The app gives a code that this page does not know. Do not trust the result."
 
 #: Status of the solver -> (the word, its meaning, the colour).
@@ -109,10 +112,26 @@ STATUS: dict[str, tuple[str, str, str]] = {
         "The app uses this result. Read the warning.",
         "#f0a03c",
     ),
-    "fail": ("failed", "The app does not use this result.", "#ff6a63"),
+    "fail": ("failed", "The app does not use this result.", BAD),
 }
 UNKNOWN_RESULT = "A reason below does not agree with this result. Do not trust the result."
 UNKNOWN_STATUS = "This page does not know this status. Do not trust the result."
+#: The result was good, but it does not apply any more: the problem -> (the word, its meaning).
+PROBLEMS = {
+    "moved": (
+        "not valid: the unit moved",
+        "The unit moved after this session calibration: the result does not apply any more. Do the "
+        "session calibration again.",
+    ),
+    "camera": (
+        "camera calibration problem",
+        "The camera calibration is missing or has a problem. Do not trust the result.",
+    ),
+    "movement": (
+        "movement not known",
+        "This page does not know the result of the movement check. Do not trust the result.",
+    ),
+}
 #: The codes of a result that the app uses. Each other code makes the result a failed one.
 WARNED = frozenset(
     {
@@ -151,19 +170,33 @@ def code_meaning(code: str) -> str:
     return CODES[code][0] if code in CODES else ""
 
 
+def result_problem(event: Any) -> str:
+    """Why the result of an event is not a good one, or "": "result" (it failed, or this page does
+    not know it), or a key of ``PROBLEMS``."""
+    codes = {str(code) for code in event.reasons}
+    if str(event.status) not in ("ok", "warning") or not codes <= WARNED:
+        return "result"
+    if event.movement == "moved":
+        return "moved"
+    if event.camera_problem or not event.camera_calibration_id:
+        return "camera"
+    return "" if event.movement in MOVEMENT else "movement"
+
+
 def status_words(event: Any) -> tuple[str, str, str]:
-    """(word, meaning, colour) of the result of an event. "ok" is good only without a code."""
+    """(word, meaning, colour) of the result of an event. "ok" is good only without a code, and only
+    while the result applies."""
     status = str(event.status)
     if status not in STATUS:
         return status, UNKNOWN_STATUS, style.WARNING
-    word, meaning, colour = STATUS[status]
-    codes = [str(c) for c in event.reasons]
-    unknown = status != "fail" and any(c not in WARNED for c in codes)
-    if unknown:
-        return f"{status}, with a problem", UNKNOWN_RESULT, "#ff6a63"
-    if status == "ok" and codes:
+    problem = result_problem(event)
+    if problem in PROBLEMS:
+        return *PROBLEMS[problem], BAD
+    if problem and status != "fail":
+        return f"{status}, with a problem", UNKNOWN_RESULT, BAD
+    if status == "ok" and event.reasons:
         return STATUS["warning"]
-    return word, meaning, colour
+    return STATUS[status]
 
 
 def level_text(value: str | None) -> str:
