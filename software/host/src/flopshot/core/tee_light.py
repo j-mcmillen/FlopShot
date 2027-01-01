@@ -67,9 +67,7 @@ def lit_frame(
     return None
 
 
-def window_level(frames: Sequence[Frame], start_ns: int, lit: int | None) -> float | None:
-    """The mean level of the lit frame of a window (``lit_frame``), or of its brightest frame when
-    no frame is lit: the search then measured the frames already (the cache of ``mean_level``)."""
-    chosen = [f for f in frames if light_from(f, start_ns)] if lit is None else [frames[lit]]
-    levels = [v for f in chosen if (v := mean_level(f.payload)) is not None]
-    return max(levels, default=None)
+def brightest_level(frames: Sequence[Frame], start_ns: int) -> float | None:
+    """The mean level of the brightest frame of a window without a lit frame (issue #680)."""
+    levels = [mean_level(f.payload) for f in frames if light_from(f, start_ns)]
+    return max((v for v in levels if v is not None), default=None)

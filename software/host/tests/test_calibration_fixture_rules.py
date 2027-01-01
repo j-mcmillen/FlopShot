@@ -98,7 +98,6 @@ def test_the_factor_makes_a_small_print_agree_with_the_cameras() -> None:
     cc = synthetic_camera_calibration(p.rig)
     without = solve_fixture(*frames, cc, _printed())
     with_factor = solve_fixture(*frames, cc, small)
-    print(without.calibration, without.ball_residual_max_m, with_factor.ball_residual_max_m)
     assert without.calibration.scale_error_ratio == pytest.approx(-0.0035, abs=0.001)
     assert abs(with_factor.calibration.scale_error_ratio) < 0.001
     assert with_factor.ball_residual_max_m < without.ball_residual_max_m - 0.0001

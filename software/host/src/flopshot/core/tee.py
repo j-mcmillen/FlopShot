@@ -128,7 +128,7 @@ from flopshot.core.tee_fw import (
     apply_firmware_settings,
     firmware_plan,
 )
-from flopshot.core.tee_light import lit_frame, window_level
+from flopshot.core.tee_light import brightest_level, lit_frame
 from flopshot.core.tee_lost import LOST_TEXT, LostStarts
 from flopshot.core.tee_phase import (
     best_shift,
@@ -2327,7 +2327,12 @@ class TeeManager:
         the lit frame, then the lit frame. Without a lit frame: the last dark frame."""
         k = self._lit_index(it)
         windows.append((it.camera, it.start_ns, k is not None))
-        level = window_level(it.window, it.start_ns, k)
+        # The search measured these frames already: the levels come from the cache.
+        level = (
+            brightest_level(it.window, it.start_ns)
+            if k is None
+            else mean_level(it.window[k].payload)
+        )
         if level is not None:
             levels.append((it.camera, it.start_ns, level, k is not None))
         if k is None:
