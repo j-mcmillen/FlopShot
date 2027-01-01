@@ -288,6 +288,20 @@ def test_the_distance_is_an_input_of_the_speed():
     assert 0.02 < far / near - 1.0 < 0.05
 
 
+def test_a_distance_that_is_not_measured_makes_the_uncertainty_larger():
+    # The default geometry is an assumption: one more part in quadrature, and the same speed.
+    assert not DEFAULT_GEOMETRY.measured
+    samples = _present_unit(20.0, 20.0)
+    known, default = (
+        radar_speed(samples, 48000.0, IMPACT - 60_000.0, [], IMPACT, g, approach_sign=1)
+        for g in (dataclasses.replace(DEFAULT_GEOMETRY, measured=True), DEFAULT_GEOMETRY)
+    )
+    assert default.speed_mps == known.speed_mps
+    part = RadarSettings().default_distance_sigma_fraction * known.speed_mps
+    assert part > 0.0
+    assert default.speed_sigma_mps == pytest.approx(math.hypot(known.speed_sigma_mps, part))
+
+
 # ---------------------------------------------------------------- the blanking
 
 
@@ -373,13 +387,14 @@ def test_the_place_of_the_radar_comes_from_the_design_of_the_unit():
     ball = [0.125, 0.109, 0.65]
     g = radar_geometry(ball, _calibration(0.25))
     assert (g.along_m, g.across_m, g.up_m) == pytest.approx((0.0358, 0.65, -0.040))
+    assert g.measured
     # The enclosure version 2: 0.35 m between the cameras, the radar level with the lenses.
     g = radar_geometry([0.175, 0.109, 0.65], _calibration(0.35))
     assert (g.along_m, g.across_m, g.up_m) == pytest.approx((0.120, 0.65, -0.109))
 
 
 def test_without_a_ball_or_a_calibration_the_geometry_is_the_default():
-    assert radar_geometry(None, _calibration(0.25)) == DEFAULT_GEOMETRY
+    assert radar_geometry(None, _calibration(0.25)) == DEFAULT_GEOMETRY  # measured is False
     assert radar_geometry([0.1, 0.1, 0.6], None) == DEFAULT_GEOMETRY
     assert radar_geometry([0.1, 0.1, 9.0], _calibration(0.25)) == DEFAULT_GEOMETRY
     assert radar_geometry([0.1, math.nan, 0.6], _calibration(0.25)) == DEFAULT_GEOMETRY

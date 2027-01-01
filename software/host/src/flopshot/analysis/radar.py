@@ -23,7 +23,8 @@ The method (section 8.10):
    continuous trace. A weaker trace at two times the speed (a second reflection) loses.
 6. A least-squares fit of ``V`` and ``t0`` with the peaks on that line.
 7. The checks: see ``RejectReason``. ``sigma``: the fit, and ``speed_sigma_fraction`` x ``V``. That
-   fraction comes from the comparison with the club speed of the images on real shots.
+   fraction comes from the comparison with the club speed of the images on real shots. Without a
+   position of the ball from the images, the uncertainty has one more part for the distance.
 
 **There is no ball speed from the radar** (decision of the owner, issue #627): the ball values of
 ``RadarValues`` are always ``None``.
@@ -94,6 +95,9 @@ class RadarGeometry:
     along_m: float
     across_m: float
     up_m: float
+    #: ``False``: the place is an assumption and not a position from the images. The uncertainty of
+    #: the speed then gets the part ``RadarSettings.default_distance_sigma_fraction``.
+    measured: bool = True
 
     @property
     def distance_m(self) -> float:
@@ -119,7 +123,7 @@ UNIT_LAYOUTS = (UnitLayout(0.25, 0.0358, 0.069), UnitLayout(0.35, 0.120, 0.0))
 
 #: Without a position of the ball from the images: 0.65 m in front of the middle of the unit of
 #: 2026, with the centre of the ball 0.021 m above the ground (the radar is at 0.061 m).
-DEFAULT_GEOMETRY = RadarGeometry(0.0358, 0.65, -0.040)
+DEFAULT_GEOMETRY = RadarGeometry(0.0358, 0.65, -0.040, measured=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -171,6 +175,11 @@ class RadarSettings:
     #: The standard uncertainty of the method as a part of the speed: the scatter against the club
     #: speed of the images on real shots (section 8.10).
     speed_sigma_fraction: float = 0.06
+    #: One more part, only without a position of the ball from the images (``DEFAULT_GEOMETRY``):
+    #: the standard deviation (2.7 %, rounded up) of the speed with the default geometry divided by the
+    #: speed with the geometry from the images, on 26 records of the three adjustment sessions of
+    #: section 8.10. The ball was 0.66 m to 0.71 m from the radar there.
+    default_distance_sigma_fraction: float = 0.03
 
 
 @dataclass(frozen=True, slots=True)
@@ -368,9 +377,9 @@ def _club_track(p: _Peaks, hint_us: float, g: RadarGeometry, s: RadarSettings) -
         return replace(out, reason="ambiguous")
     if abs(t0) >= s.t0_window_us * 1e-6:
         return replace(out, reason="t0")
-    return replace(
-        out, speed_mps=v, speed_sigma_mps=math.hypot(sigma_fit, s.speed_sigma_fraction * v)
-    )
+    distance = 0.0 if g.measured else s.default_distance_sigma_fraction
+    sigma = math.hypot(sigma_fit, s.speed_sigma_fraction * v, distance * v)
+    return replace(out, speed_mps=v, speed_sigma_mps=sigma)
 
 
 # ---------------------------------------------------------------- the public functions
@@ -480,9 +489,7 @@ def _record_blanks(record: ShotRecord) -> list[tuple[float, float]]:
     return out
 
 
-def impact_hint_us(
-    rec: Mapping[str, object], geometry: RadarGeometry
-) -> tuple[float | None, bool]:
+def impact_hint_us(rec: Mapping[str, object], geometry: RadarGeometry) -> tuple[float | None, bool]:
     """The approximate time of the impact, and ``True`` if it is exact enough for a speed.
 
     ``mic_us`` less the time of the sound from the ball to the unit: exact. Else ``impact_pred_us``
