@@ -52,7 +52,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-RADAR_VERSION = "2.0.0"
+RADAR_VERSION = "2.1.0"
 
 #: Speed of light (m/s).
 SPEED_OF_LIGHT_MPS = 299_792_458.0
@@ -66,6 +66,8 @@ FULL_SCALE = float(2**23)
 FALLBACK_WIDTH_US = 50.0
 
 #: Why there is no speed. ``no_data``: no samples, or no peak. ``no_hint``: no time of the impact.
+#: ``hint_not_exact``: the time of the impact is only the prediction of the firmware, whose error is
+#: larger than ``t0_window_us`` on many records.
 #: ``few_points``: too few windows with a peak on the line, in total or before the pass.
 #: ``weak``: the trace is weak or has too many holes. ``ambiguous``: a line with a different speed
 #: is almost as strong. ``t0``: the pass is at the end of the searched times. ``speed_range``: the
@@ -73,6 +75,7 @@ FALLBACK_WIDTH_US = 50.0
 RejectReason = Literal[
     "no_data",
     "no_hint",
+    "hint_not_exact",
     "few_points",
     "weak",
     "ambiguous",
@@ -477,14 +480,19 @@ def _record_blanks(record: ShotRecord) -> list[tuple[float, float]]:
     return out
 
 
-def impact_hint_us(rec: Mapping[str, object], geometry: RadarGeometry) -> float | None:
-    """The approximate time of the impact: ``mic_us`` less the time of the sound from the ball to
-    the unit, else ``impact_pred_us`` of the firmware (a practice swing has no sound). ``mic_us`` is
-    not used if ``mic_blank_us`` is before it (the time is possibly late, section 8.6)."""
+def impact_hint_us(
+    rec: Mapping[str, object], geometry: RadarGeometry
+) -> tuple[float | None, bool]:
+    """The approximate time of the impact, and ``True`` if it is exact enough for a speed.
+
+    ``mic_us`` less the time of the sound from the ball to the unit: exact. Else ``impact_pred_us``
+    of the firmware (a practice swing has no sound): not exact, its error is up to 28 ms (section
+    8.10). ``mic_us`` is not used if ``mic_blank_us`` is before it (the time is possibly late,
+    section 8.6)."""
     mic, blank = _finite(rec.get("mic_us")), _finite(rec.get("mic_blank_us"))
     if mic is not None and (blank is None or blank >= mic):
-        return mic - geometry.distance_m / SPEED_OF_SOUND_MPS * 1e6
-    return _finite(rec.get("impact_pred_us"))
+        return mic - geometry.distance_m / SPEED_OF_SOUND_MPS * 1e6, True
+    return _finite(rec.get("impact_pred_us")), False
 
 
 def record_track(
@@ -494,7 +502,10 @@ def record_track(
 ) -> RadarTrack | None:
     """The club track of a record. ``None`` if the radar status of the record is not ``"ok"``
     (``"incomplete"`` included: the lost rows are 0 and the times are possibly wrong), if
-    ``missing`` is not 0, or if the samples, ``fs`` or ``first_us`` are missing."""
+    ``missing`` is not 0, or if the samples, ``fs`` or ``first_us`` are missing.
+
+    If the time of the impact is only the prediction of the firmware, the track has its details, but
+    no speed (``hint_not_exact``)."""
     radar = record.radar
     if radar is None or radar.status != "ok" or radar.samples is None:
         return None
@@ -504,16 +515,20 @@ def record_track(
     rec = record.controller_record if isinstance(record.controller_record, Mapping) else {}
     given = rec.get("settings")
     direction = _finite(given.get("radar_direction")) if isinstance(given, Mapping) else None
-    return radar_speed(
+    hint, exact = impact_hint_us(rec, geometry)
+    track = radar_speed(
         radar.samples,
         fs,
         first_us,
         _record_blanks(record),
-        impact_hint_us(rec, geometry),
+        hint,
         geometry,
         settings,
         approach_sign=1 if direction is not None and direction > 0.0 else -1,
     )
+    if exact or track.reason in ("no_data", "no_hint"):
+        return track
+    return replace(track, speed_mps=None, speed_sigma_mps=None, reason="hint_not_exact")
 
 
 def radar_input(

@@ -509,27 +509,42 @@ def test_radar_input_never_raises_on_bad_data():
 
 def test_the_hint_is_the_microphone_and_else_the_prediction_of_the_firmware():
     g = RadarGeometry(0.0, 0.686, 0.0)  # 2000 us of sound
-    assert impact_hint_us({"mic_us": 10_000, "impact_pred_us": 9_000}, g) == pytest.approx(8000.0)
-    assert impact_hint_us({"mic_us": None, "impact_pred_us": 9_000}, g) == 9000.0
+    hint, exact = impact_hint_us({"mic_us": 10_000, "impact_pred_us": 9_000}, g)
+    assert hint == pytest.approx(8000.0) and exact
+    assert impact_hint_us({"mic_us": None, "impact_pred_us": 9_000}, g) == (9000.0, False)
     # Firmware 0.6.0 ignored an edge near a flash before mic_us: mic_us is possibly late.
     late = {"mic_us": 10_000, "mic_blank_us": 7_000}
-    assert impact_hint_us(late, g) is None
-    assert impact_hint_us({**late, "impact_pred_us": 9_000}, g) == 9000.0
-    assert impact_hint_us({}, g) is None
+    assert impact_hint_us(late, g) == (None, False)
+    assert impact_hint_us({**late, "impact_pred_us": 9_000}, g) == (9000.0, False)
+    assert impact_hint_us({}, g) == (None, False)
 
 
-def test_a_swing_without_a_sound_uses_the_prediction_of_the_firmware():
+@pytest.mark.parametrize("error_us", [2000.0, 28_000.0])
+def test_the_prediction_of_the_firmware_gives_no_speed(error_us):
+    """The prediction is up to 28 ms from the impact (section 8.10). Nothing in the record tells how
+    large the error is, thus a small error gives no speed either."""
     c = gen.acceptance_case("study", 0.6, 4, ball=False)
     rec = _record(c, mic=False)
     assert record_track(rec, _geometry(0.6)).reason == "no_hint"
-    rec.controller_record["impact_pred_us"] = c.impact_us + 2000.0
+    rec.controller_record["impact_pred_us"] = c.impact_us + error_us
+    track = record_track(rec, _geometry(0.6))
+    assert track.reason == "hint_not_exact"
+    assert track.speed_mps is None and track.speed_sigma_mps is None
+    assert track.raw_speed_mps is not None  # the details stay
+    assert radar_input(rec, _geometry(0.6)) == RadarValues()
+    # With the sound, the same record gives the speed.
+    rec.controller_record["mic_us"] = c.hint_us + SOUND_DELAY_US
     speed = record_track(rec, _geometry(0.6)).speed_mps
     assert speed == pytest.approx(c.club_speed_mps, rel=0.07)
+    # No samples stays no_data.
+    rec.radar.samples = np.zeros((7200, 2))
+    rec.controller_record["mic_us"] = None
+    assert record_track(rec, _geometry(0.6)).reason == "no_data"
 
 
 def test_the_version_and_the_defaults_of_the_documents():
     s = RadarSettings()
-    assert RADAR_VERSION == "2.0.0"
+    assert RADAR_VERSION == "2.1.0"
     # 24.125 GHz (the middle of the band of the K-LC2); 48 kHz (controller link, section 4.4).
     assert s.wavelength_m == pytest.approx(0.012427, abs=1e-6)
     assert s.window_samples == 96 and s.blank_after_flash_us == 300.0
