@@ -488,8 +488,8 @@ class BoardStep(QObject):
         self.changed.emit()
 
     def set_pose_time(self, seconds: float) -> None:
-        """A click on "less" or "more". It never arms, starts or flashes: the core uses the new time
-        from the next pose."""
+        """A click on "less" or "more". It never arms and never starts the pictures. It can change
+        the end of the phase "move" of now; the core keeps 3 s or more before the next flashes."""
         if self.pose_time is None:
             return
         if self.proxy.command(cmd.SetBoardPoseTime(seconds)) is not False:

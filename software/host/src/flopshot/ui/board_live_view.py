@@ -153,6 +153,8 @@ def draw_picture(view: np.ndarray | None, marks: Marks, width: int, height: int)
     ``view`` None: only the marks on black. None: there is nothing to draw."""
     if (view is None and marks.empty) or width < 8 or height < 8:
         return None
+    import cv2  # the entry point has set the OpenCV environment before
+
     full_w, full_h = marks.size if view is None else (view.shape[1], view.shape[0])
     scale = min(width / full_w, height / full_h)
     w, h = max(1, round(full_w * scale)), max(1, round(full_h * scale))
@@ -161,21 +163,11 @@ def draw_picture(view: np.ndarray | None, marks: Marks, width: int, height: int)
     painter = QPainter(pixmap)
     try:
         if view is not None:
-            data = np.ascontiguousarray(view)
-            image = QImage(
-                data.data, full_w, full_h, data.strides[0], QImage.Format.Format_BGR888
-            )  # its pixels are those of ``data``, which stays until the end of this function
-            small = image.scaled(
-                w,
-                h,
-                Qt.AspectRatioMode.IgnoreAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
-            )
-            painter.save()
-            painter.translate(w, 0)
-            painter.scale(-1, 1)
-            painter.drawImage(0, 0, small)
-            painter.restore()
+            # Two times faster than the smooth ``QImage.scaled`` (measured: 0.4 ms and 0.9 ms).
+            small = cv2.resize(view, (w, h), interpolation=cv2.INTER_LINEAR)
+            data = np.ascontiguousarray(small[:, ::-1])  # the mirror
+            image = QImage(data.data, w, h, data.strides[0], QImage.Format.Format_BGR888)
+            painter.drawImage(0, 0, image)  # its pixels are those of ``data``
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         _Marker(painter, marks, w, h).draw()
     finally:

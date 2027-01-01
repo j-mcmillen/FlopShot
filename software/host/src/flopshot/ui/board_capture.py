@@ -24,7 +24,7 @@ from typing import Any
 
 import numpy as np
 from PySide6.QtCore import QSize, Qt, QTimer
-from PySide6.QtGui import QImage, QPixmap, QResizeEvent
+from PySide6.QtGui import QFontMetricsF, QImage, QPixmap, QResizeEvent
 from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
@@ -526,7 +526,8 @@ class PoseDisplay(QWidget):
         label.setMinimumHeight(0)  # a QLabel adds its minimum to the result below
         needed = max(0, label.heightForWidth(width))
         if self._is_still:
-            self._lines = max(self._lines, needed, 2 * label.fontMetrics().lineSpacing())
+            line = math.ceil(QFontMetricsF(label.font()).lineSpacing())  # as a QLabel does it
+            self._lines = max(self._lines, needed, 2 * line)
             needed = self._lines
         label.setMinimumHeight(needed)
         return needed

@@ -270,6 +270,13 @@ def test_the_words_of_the_automatic_picture(rig: UiRig) -> None:
     assert view.word.text() == "WAIT" and view.instruction.text() == WAIT_TEXT
 
 
+def test_the_list_of_what_is_missing_has_the_side_of_the_user(rig: UiRig) -> None:
+    page = moving(rig, missing=("camera A: show the board in the top left of the image",))
+    assert page.display.missing.text() == (
+        "Still missing:\n- camera A: show the board in the top right of the image"
+    )
+
+
 def test_the_clock_and_the_other_phases_keep_their_words(rig: UiRig) -> None:
     page = moving(rig)
     view = page.display
@@ -511,6 +518,19 @@ def test_the_live_view_shows_with_larger_letters(rig: UiRig, monkeypatch: Any) -
     assert_the_live_view_shows_without_a_scroll(rig, usual_letters=False)
 
 
+def test_one_line_has_the_height_of_two(rig: UiRig) -> None:
+    """Else the pictures move by 1 or 2 pixels with the first long text."""
+    display = moving(rig).display
+    for size in range(14, 42):
+        display.instruction.setStyleSheet(f"font-size: {size}px; font-weight: 700;")
+        heights = []
+        for text in ("one", "one\ntwo"):
+            display._lines = 0
+            display.instruction.setText(text)
+            heights.append(display._instruction_height(600))
+        assert heights[0] == heights[1], (size, heights)
+
+
 @pytest.mark.parametrize("letters", [1.0, 1.1])
 def test_the_mode_shows_before_the_start(rig: UiRig, letters: float, monkeypatch: Any) -> None:
     """Not with letters 1 em wide: then the page has one column, and the values are below the
@@ -537,7 +557,7 @@ def test_an_update_of_the_two_pictures_takes_less_than_15_ms(rig: UiRig) -> None
     views = [rng.integers(0, 255, (400, 640, 3), dtype=np.uint8) for _ in range(2)]
     corners = rng.uniform((500, 320), (780, 480), (60, 2))
     times = []
-    for k in range(12):
+    for k in range(40):  # the best of 20 for each picture: other programs use the computer
         one = sight(view=views[k % 2], corners_px=corners, ids=np.arange(60), in_target=False)
         now = live(rig, "target", "Move the board up.", a=one, b=one)
         start = time.perf_counter()
