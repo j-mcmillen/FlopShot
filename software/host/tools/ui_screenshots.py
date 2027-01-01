@@ -1973,7 +1973,7 @@ def new_session_calibration_scene(stage: Stage) -> None:
             stage.pump(0.4)
             bar.setValue(bar.maximum())
             stage.pump(0.2)
-            app.grab(f"08-lower-part{end}", "The lower part: the end of the state by hand")
+            app.grab(f"08-lower-part{end}", "The lower part: the fixture file and the mat")
             bar.setValue(0)
         window.resize(*SCREEN)
         del page.confirm
