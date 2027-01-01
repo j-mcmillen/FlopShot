@@ -3,7 +3,7 @@ and 12.1).
 
 Task V4-T1 (issue #83) makes this module with the lens model that the detector needs: the
 distortion of OpenCV (k1, k2, p1, p2, k3) and its inverse, and the unit rays of image points.
-Task V4-T2 (issue #84) adds what the associate step needs (section 8.2):
+The images of a ball:
 
 - ``sphere_from_circles``: the line of sight to the centre of a ball and the half-angle of its
   cone, from the circle of the ball image (the sphere correction of section 8.3 step 1). It
@@ -11,17 +11,15 @@ Task V4-T2 (issue #84) adds what the associate step needs (section 8.2):
 - ``sphere_circles``: the circle of the image of a ball at a known position, with the
   definition of the synthetic truth (``flopshot.synth.projection``).
 - ``epipolar_distance_px``: the distance of a ball centre in camera B from the epipolar line of
-  a ball centre in camera A (section 8.2 step 7).
+  a ball centre in camera A.
 - ``down_cam``: the nominal direction of gravity in a camera frame.
 
-Task V4-T3 (issue #85) adds what the position step needs (section 8.3):
+The position of a ball:
 
 - ``ball_circles``: the circles of the images of balls at known positions in the unit frame,
   NaN for a ball that is not in front of the camera.
 - ``triangulate_circles``: the stereo position of a ball from its circles in the two cameras,
-  with its covariance and its residuals (section 8.3 steps 2 and 4).
-- ``radius_points``: the position of a ball from its circle in one camera and the known ball
-  radius, with its covariance (section 8.3 steps 3 and 4).
+  with its covariance and its residuals.
 
 Image coordinates: (0, 0) is the centre of the top-left pixel, x to the right, y down
 (vision-frames.md section 4.1). Normalised coordinates: ``(X / Z, Y / Z)`` in the camera frame.
@@ -320,8 +318,8 @@ def down_cam(calibration: CameraCalibration | None, camera: Camera) -> np.ndarra
 
     Nominal orientation (vision-frames.md section 12): camera A is upright, thus down is its +Y
     axis. Camera B: the same direction, turned into camera frame B with ``R_unit_cam_b``. The
-    level of the session calibration is not an input of the associate step: the step uses this
-    nominal direction. A tilt of a few degrees changes the gravity term by less than 0.2 px.
+    level of the session calibration is not an input: this is the nominal direction. A tilt of a
+    few degrees changes the gravity term by less than 0.2 px.
     """
     return camera_pose(calibration, camera).T @ np.array([0.0, 1.0, 0.0])
 
@@ -577,65 +575,3 @@ def triangulate_circles(
     p[failed] = np.nan
     cov[failed] = np.nan
     return StereoSolution(p, cov, res_px, chi2, rad, reason)
-
-
-@dataclass(frozen=True, slots=True, eq=False)
-class RadiusSolution:
-    """The result of ``radius_points`` for n circles of one camera."""
-
-    #: The centres of the balls in the unit frame (n, 3) (m). NaN where ``reason`` is set.
-    p_unit_m: np.ndarray
-    #: Their covariances (n, 3, 3) (m^2).
-    p_unit_cov: np.ndarray
-    #: ``""`` for a position, else ``non_finite`` or ``behind_camera`` (n,).
-    reason: np.ndarray
-
-
-def radius_points(
-    model: CameraModel, pose: Pose, circles: np.ndarray, sigma_px: np.ndarray
-) -> RadiusSolution:
-    """The positions of balls from their circles in one camera and the known ball radius
-    (vision-design.md section 8.3 steps 1, 3 and 4).
-
-    ``circles`` (n, 3): ``x``, ``y``, ``r`` (px). ``sigma_px`` (n, 3): the standard uncertainty
-    of ``x``, ``y`` and ``r``. The distance from the optical centre to the centre of the ball is
-    ``BALL_RADIUS_M / sin(alpha)`` along the line of sight (``sphere_from_circles``). The
-    covariance is ``J · diag(sigma^2) · J^T`` with the derivatives ``J`` of the position for
-    ``x``, ``y`` and ``r`` (numerical, central differences of 0.01 px).
-    """
-    c = np.atleast_2d(np.asarray(circles, dtype=np.float64)).reshape(-1, 3)
-    n = c.shape[0]
-    sig = np.broadcast_to(np.asarray(sigma_px, dtype=np.float64), (n, 3))
-    reason = np.full(n, "", dtype=object)
-    ok = _valid_circles(c, sig)
-    reason[~ok] = "non_finite"
-    p = np.full((n, 3), np.nan)
-    cov = np.full((n, 3, 3), np.nan)
-    if n == 0 or not np.any(ok):
-        return RadiusSolution(p, cov, reason)
-    r_uc, t_uc = (np.asarray(v, dtype=np.float64) for v in pose)
-    safe = _safe_circles(model, c, ok)
-
-    def points(cc: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        with np.errstate(invalid="ignore", divide="ignore"):
-            d, alpha = sphere_from_circles(model, cc[:, 0], cc[:, 1], cc[:, 2])
-            dist = BALL_RADIUS_M / np.sin(alpha)
-        p_cam = d * dist[:, None]
-        return p_cam @ r_uc.T + t_uc, p_cam[:, 2]
-
-    p_all, z = points(safe)
-    steps = np.concatenate([np.eye(3), -np.eye(3)]) * _DIFF_STEP_PX
-    shifted = (safe[None, :, :] + steps[:, None, :]).reshape(-1, 3)
-    q, _ = points(shifted)
-    q = q.reshape(6, n, 3)
-    jac = np.transpose((q[:3] - q[3:]) / (2.0 * _DIFF_STEP_PX), (1, 2, 0))  # (n, 3 pos, 3 in)
-    cov_all = np.einsum("nij,nj,nkj->nik", jac, sig * sig, jac)
-    with np.errstate(invalid="ignore"):
-        front = z > BALL_RADIUS_M
-    finite = np.all(np.isfinite(p_all), axis=1) & np.all(np.isfinite(cov_all), axis=(1, 2))
-    reason[ok & ~finite] = "non_finite"
-    reason[ok & finite & ~front] = "behind_camera"
-    good = reason == ""
-    p[good] = p_all[good]
-    cov[good] = cov_all[good]
-    return RadiusSolution(p, cov, reason)

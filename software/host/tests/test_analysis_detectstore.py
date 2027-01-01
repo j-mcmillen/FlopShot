@@ -314,14 +314,15 @@ def test_the_key_has_the_hashes_that_are_in_the_library(
 
 #: Modules of the later steps: a change of them must keep the stored detections.
 LATER = (
-    "associate",
-    "fit",
+    "flashes",
+    "checks",
+    "flight.engine",
     "quality",
     "settings",
     "pipeline",
     "spin",
     "club",
-    "position",
+    "lenses",
     "result",
 )
 
@@ -383,10 +384,10 @@ def test_the_search_for_the_imports() -> None:
     def found(text: str, name: str = "flopshot.analysis.detect.x", package: bool = False) -> set:
         return detectstore._imports(text, name, package)
 
-    assert found("def f():\n    from flopshot.analysis.fit import a") == {"flopshot.analysis.fit"}
-    assert found("import flopshot.analysis.fit as f") == {"flopshot.analysis.fit"}
-    assert found("from ..fit import a") == {"flopshot.analysis.fit"}
-    assert found("from .. import fit") == {"flopshot.analysis.fit"}
+    assert found("def f():\n    from flopshot.analysis.club import a") == {"flopshot.analysis.club"}
+    assert found("import flopshot.analysis.club as f") == {"flopshot.analysis.club"}
+    assert found("from ..club import a") == {"flopshot.analysis.club"}
+    assert found("from .. import club") == {"flopshot.analysis.club"}
     assert found("from . import classic", "flopshot.analysis.detect", True) == {
         "flopshot.analysis.detect.classic"
     }
@@ -397,10 +398,10 @@ def test_the_search_for_the_imports() -> None:
     known = "import cv2, numpy.linalg as l, os.path\nfrom concurrent import futures\nimport numpy"
     assert found(known) == set()
     for text in (
-        "import flopshot.analysis.fit",
+        "import flopshot.analysis.club",
         "import importlib",
         "from importlib import resources",
-        "__import__('flopshot.analysis.fit')",
+        "__import__('flopshot.analysis.club')",
         "def f():\n    exec('x')",
         "import scipy",
         "def f():\n    import scipy.linalg",
@@ -445,7 +446,7 @@ def test_an_edit_of_a_checkout_changes_the_state_only_for_the_detector(tmp_path:
         ignore=shutil.ignore_patterns("__pycache__", "_flopshot_native*"),
     )
     here = detectstore._LoadedCode().digest
-    for name in ("associate", "fit", "settings"):
+    for name in ("flight/engine", "club", "settings"):
         path = copy / "analysis" / f"{name}.py"
         path.write_bytes(path.read_bytes() + b"\nNEW_CONSTANT = 1\n")
     regions = copy / "analysis" / "detect" / "regions.py"

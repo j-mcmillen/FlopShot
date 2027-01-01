@@ -2,7 +2,7 @@
 
 This is a reference implementation of vision-design.md sections 8.3 (steps 1, 2 and 4), 8.4
 (steps 1 and 2) and 8.5 (steps 2 and 3) for the camera geometry study. It is not the analysis
-(Vision 4 writes ``flopshot.analysis.position`` and ``fit``). The cameras of the arrangements
+(``flopshot.analysis.flight``). The cameras of the arrangements
 of the study have no lens distortion (the nominal lens of vision-design.md section 6.5). For a
 rig with lens distortion (the measured unit, ``flopshot.synth.study.unit``) the projection, its
 Jacobian and the correction of the sphere image include the distortion of each camera.

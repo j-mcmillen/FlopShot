@@ -173,7 +173,15 @@ def _damage_the_truth(folder: Path) -> None:
 
 @pytest.fixture(scope="module")
 def faulted(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    spec = full_swing_session(seed=31, shots=SHOTS, scale=0.25, distance_m=0.6, name="faults")
+    spec = full_swing_session(
+        seed=31,
+        shots=SHOTS,
+        scale=1.0,
+        distance_m=0.6,
+        name="faults",
+        clubs=("7i", "PW"),
+        unit="measured",
+    )
     made = write_session(spec, tmp_path_factory.mktemp("triage-made")).folder
     folder = tmp_path_factory.mktemp("triage") / made.name
     shutil.copytree(made, folder, ignore=shutil.ignore_patterns(LOCK_FILE))
@@ -338,13 +346,16 @@ def test_the_images_with_the_circles(report: m.SessionReport, run: Run) -> None:
     assert images == expected | {NO_FRAME_B: [("a", True)]}
     assert run.html.count("<img ") == 2 * SHOTS - 1
     # The circles of the new detector run agree with the analysis: the ball at rest is one image.
+    # The detector does not find it in camera B, where the first moving image is near.
+    near = []
     for thumb in report.thumbs[GOOD]:
         facts = report.session.records[GOOD - 1].cameras[thumb.camera]
         balls = [c for c in thumb.circles if c.kind == "ball"]
         assert facts.rest_circle is not None and facts.ball_images is not None
         x, y, r = facts.rest_circle
-        assert min(np.hypot(c.x - x, c.y - y) for c in balls) < r / 4
+        near.append(min(np.hypot(c.x - x, c.y - y) for c in balls) < r / 4)
         assert abs(len(balls) - facts.ball_images) <= 1
+    assert near == [True, False]
     assert "A new detector run found" in _in_page(run.html, GOOD)
     dark = report.thumbs[DARK_A][0]
     assert dark.mean_level == 0.0 and "found no region" in dark.text

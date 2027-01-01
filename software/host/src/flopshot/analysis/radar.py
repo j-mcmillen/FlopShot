@@ -62,7 +62,7 @@ from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 
-from flopshot.analysis.associate import record_flashes
+from flopshot.analysis.flashes import record_flashes
 from flopshot.analysis.levenberg import Normal, Rules, Step, minimise
 from flopshot.analysis.settings import AnalysisSettings
 from flopshot.analysis.types import RadarValues

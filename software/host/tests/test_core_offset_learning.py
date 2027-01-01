@@ -374,6 +374,23 @@ def test_the_result_of_the_writer_gives_the_launch_time(
     rig.core.analysis = None
 
 
+def test_a_shot_with_a_bounce_does_not_count(tmp_path: Path) -> None:
+    """Issue #627: after a bounce, the launch time of the images is an estimate from the path after
+    the bounce. The distance must not learn from it, and also not from the microphone."""
+    rig = make_rig(tmp_path)
+    rig.core.analysis = object()  # type: ignore[assignment]
+    shot(rig, 1)
+    shape = {"result": "partial", "times": {"launch_us": 1_012_000.0}}
+    summary = summary_of(shape | {"quality": {"flags": [{"name": "ball_bounced"}]}})
+    assert summary.bounced and not summary_of(shape).bounced
+    value = LiveWrite(1, tmp_path, 1, tmp_path / "analysis.json", summary)
+    rig.core._on_analysis_written(
+        WriteResult("task", None, True, None, None, 0.0, name=task_name(1), value=value)
+    )
+    assert rig.core.offset.learning.shots == 0
+    rig.core.analysis = None
+
+
 def test_a_record_that_was_not_written_uses_the_microphone(tmp_path: Path) -> None:
     rig = make_rig(tmp_path)
     rig.core.analysis = object()  # type: ignore[assignment]

@@ -741,7 +741,7 @@ def test_the_reported_uncertainty_of_a_refined_circle_agrees_with_the_error() ->
 # ------------------------------------------------- the ball at rest and the merged ball images
 
 #: Shots of the ``ci`` size of the sets ``full-driver`` and ``full-wedges`` (the shots of
-#: ``test_analysis_associate_synth``, with its seeds). driver-60: the first moving image is
+#: the associate step before analysis 0.19.0, with its seeds). driver-60: the first moving image is
 #: 16 px to 27 px from the ball at rest (one region). wedge-28: in the default profile the ball
 #: at rest and the two moving images are a chain of images that overlap (one region).
 CI_SHOTS = {"driver-60": ("full-driver", 1, 1017), "wedge-28": ("full-wedges", 1, 1034)}

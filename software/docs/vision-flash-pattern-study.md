@@ -8,6 +8,8 @@ This document compares three flash patterns for slow shots (chips from 5 m/s to 
 
 **ALL NUMBERS IN THIS DOCUMENT ARE CALCULATIONS ON SYNTHETIC IMAGES. THEY ARE NOT MEASUREMENTS.** No board was available. No person measured a real ball, a real radar signal or a real camera for this study.
 
+**The analysis changed after this report** (issue #627, analysis 0.19.0): one flight fit replaced the steps associate, position and fit. The numbers of this report, and the names of steps, settings, flags and reasons that are not there any more, are the record of the analysis of that time.
+
 The text obeys the writing rules of ASD-STE100, Simplified Technical English. An STE checker tool did not examine the text. [The glossary](../../docs/glossary.md) gives the technical names.
 
 Files of the study:

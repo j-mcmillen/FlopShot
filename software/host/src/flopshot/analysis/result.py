@@ -25,6 +25,8 @@ Rules of the encoding that this module applies:
   of ``BallPositions.moving`` less the flashes of ``BallFit.removed``).
 - ``times.launch_us``: ``BallFit.launch_us``, ``null`` if ``Quality.launch_status`` is
   ``"none"``.
+- ``ball_path`` (issue #627): the path of the flight fit and its ball images, or why it gave no
+  path. The object has the field only for a result of the flight fit (``ball_path``).
 - ``cameras.<x>.frames``: the frames of camera x with an image (detection status not
   ``"no_image"``). ``ball_images`` and ``club_images``: the observations of the detector in
   these frames.
@@ -38,6 +40,7 @@ from typing import Any
 
 import numpy as np
 
+from flopshot.analysis.quality import FLIGHT_REASON_TEXT
 from flopshot.analysis.settings import SETTINGS_VERSION
 from flopshot.analysis.types import CAMERAS, SHOT_KEYS, AnalysisResult
 from flopshot.link.clock import format_utc_us
@@ -261,6 +264,49 @@ def _ball_at_rest(result: AnalysisResult | None) -> dict[str, Any]:
     }
 
 
+def _round(v: Any, digits: int) -> float | None:
+    f = _num(v)
+    return None if f is None else round(f, digits)
+
+
+def ball_path(fit: Any) -> dict[str, Any] | None:
+    """``ball_path`` (section 12.6) from the ``BallFit`` (issue #627). ``None`` without a fit: the
+    ball step did not run. The object then does not have the field.
+
+    A ball image without a finite place is left out."""
+    if fit is None:
+        return None
+    model = getattr(fit, "model", None)
+    reason = getattr(fit, "reason", None)
+    images = []
+    for c in getattr(fit, "image_checks", ()):
+        x, y, r = _round(c.x, 2), _round(c.y, 2), _round(c.r, 2)
+        t_us = _round(c.t_us, 1)
+        if x is None or y is None or r is None or t_us is None:
+            continue
+        images.append(
+            {
+                "camera": str(c.camera),
+                "frame": int(c.frame),
+                FLASH_KEY: _int(c.flash),
+                "t_us": t_us,
+                "x": x,
+                "y": y,
+                "r": r,
+                "state": str(c.state),
+                "distance_px": _round(c.distance_px, 2),
+                "used": bool(c.used),
+            }
+        )
+    return {
+        "status": str(fit.status),
+        "reason": None if reason is None else str(reason),
+        "model": None if model is None else str(model),
+        "bounce_us": _round(fit.bounce_us, 1) if model == "bounce" else None,
+        "image_checks": images,
+    }
+
+
 def _flag_value(value: Any) -> Any:
     if value is None or isinstance(value, str):
         return value
@@ -285,11 +331,18 @@ def _quality(result: AnalysisResult | None) -> dict[str, Any]:
     return {"examined": [str(n) for n in (getattr(q, "examined", None) or ())], "flags": flags}
 
 
-def _no_value_error(cameras: Mapping[str, Mapping[str, Any]]) -> str:
-    notes = [
-        f"{_CAMERA_NAMES[cam]}: {cameras[cam]['text']}" for cam in CAMERAS if cameras[cam]["text"]
-    ]
-    return " ".join([NO_VALUE_ERROR, *notes])
+def _no_value_error(cameras: Mapping[str, Mapping[str, Any]], reason: Any = None) -> str:
+    """``error`` of a result without a value: the reason of the flight fit (issue #627) one time,
+    then the notes of the cameras without it."""
+    why = FLIGHT_REASON_TEXT.get(reason, "")
+    notes = []
+    for cam in CAMERAS:
+        text = cameras[cam]["text"]
+        if why:
+            text = text.replace(why, "").strip(" ;")
+        if text:
+            notes.append(f"{_CAMERA_NAMES[cam]}: {text}")
+    return " ".join([NO_VALUE_ERROR, *([why] if why else []), *notes])
 
 
 def _head(
@@ -382,6 +435,7 @@ def to_json(
     cameras = _cameras(result)
     word = result_word(shot)
     level = result.level_reference
+    path = ball_path(result.fit)
     return {
         **head,
         "calibration_id": None if result.calibration_id is None else str(result.calibration_id),
@@ -391,11 +445,16 @@ def to_json(
         "level_reference": None if level is None else str(level),
         "pointing_sigma_deg": _num(result.pointing_sigma_deg),
         "result": word,
-        "error": _no_value_error(cameras) if word == RESULT_FAILED else None,
+        "error": (
+            _no_value_error(cameras, getattr(result.fit, "reason", None))
+            if word == RESULT_FAILED
+            else None
+        ),
         "cameras_used": [c for c in CAMERAS if c in tuple(result.cameras_used or ())],
         "cameras": cameras,
         "times": _times(result, clock, duration_ms),
         "ball_at_rest": _ball_at_rest(result),
+        **({} if path is None else {"ball_path": path}),
         "shot": shot,
         "radar": _radar(radar),
         "comparison": {
@@ -454,6 +513,7 @@ def failed_json(
 
 __all__ = [
     "NO_VALUE_ERROR",
+    "ball_path",
     "RESULT_FAILED",
     "RESULT_OK",
     "RESULT_PARTIAL",

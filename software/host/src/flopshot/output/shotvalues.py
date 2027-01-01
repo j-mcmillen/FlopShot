@@ -15,7 +15,9 @@ The rule (each step refuses the shot or goes to the next one):
 1. The file is a ``flopshot-analysis`` result of ``format_version`` 1 with a known origin
    (the live output: ``"live"`` only).
 2. ``result`` is ``"ok"``, or ``"partial"`` when estimated values are allowed. ``"failed"`` is
-   never sent.
+   never sent. A result without a camera calibration (``no_camera_calibration``) is never sent
+   (owner decision of 31 December 2026, issue #627): no option changes this. Such a result with
+   values comes from an analysis before 0.19.0.
 3. Ball speed and VLA: ``"measured"``, or ``"estimated"`` when estimated values are allowed.
 4. HLA: ``"measured"``, or ``"estimated"`` when allowed. ``"none"``: ``HLA_IF_NONE_ZERO`` sends
    0 with the note ``NOTE_HLA_ZERO``; ``HLA_IF_NONE_REFUSE`` refuses.
@@ -28,6 +30,9 @@ The rule (each step refuses the shot or goes to the next one):
    sent only when estimated values are allowed. This exception trusts the ``method`` field of
    the file: the rule does not examine where the spin rate came from. ``"none"``: the spin
    policy (``SPIN_IF_NONE_REFUSE``, ``SPIN_IF_NONE_DEFAULT``, ``SPIN_IF_NONE_ZERO``).
+   After a bounce on the mat (the flag ``ball_bounced``, issue #627) steps 5 and 6 do not apply:
+   the spin rate and the spin axis are always sent as 0 with the note ``NOTE_SPIN_BOUNCE``, for
+   each spin policy and also if the result has a spin (owner decision of 31 December 2026).
 6. Spin axis: ``"measured"`` or ``"estimated"``. An ``"estimated"`` spin axis is sent in both
    positions of the ``allow_estimated`` switch (the switch does not apply to the spin axis).
    ``"none"`` is sent as 0 (pure back spin, the rule of the spin model, section 12.5). The note
@@ -106,6 +111,13 @@ NOTE_HLA_ZERO = "direction not measured: sent as 0"
 NOTE_SPIN_MODEL = "spin rate from the spin model (model, estimated)"
 NOTE_SPIN_PATTERN = "spin rate measured from the marked ball (pattern, estimated)"
 NOTE_SPIN_ZERO = "no spin rate: sent as 0"
+FLAG_BOUNCED = "ball_bounced"
+NOTE_BOUNCE = "the ball bounced on the mat: the values after the bounce"
+NOTE_SPIN_BOUNCE = "after a bounce the spin is always sent as 0"
+FLAG_NO_CAMERA_CALIBRATION = "no_camera_calibration"
+REASON_NO_CAMERA_CALIBRATION = (
+    "the result has no camera calibration: calibrate the cameras for the next shots"
+)
 NOTE_AXIS_ZERO = "spin axis not measured: sent as 0 (pure back spin)"
 REASON_NO_SPIN_LIVE = "no spin: select a club"
 
@@ -115,6 +127,8 @@ REFUSE_FORMAT = "format"
 REFUSE_ORIGIN = "origin"
 REFUSE_FAILED = "failed"
 REFUSE_RESULT = "result"
+REFUSE_NO_CALIBRATION = "no camera calibration"
+"""The result has no camera calibration (``no_camera_calibration``): no option sends it."""
 REFUSE_NO_SHOT = "no shot data"
 REFUSE_STATUS = "status"
 """A value has a status that the options do not send (``ShotDecision.key``, ``.status``)."""
@@ -136,6 +150,7 @@ SENT_KEYS = (
 _NAMES = {key: name for key, name, _ in SENT_KEYS}
 #: The shot data keys that come from the ball positions (``ball_flags``).
 _BALL_KEYS = ("ball_speed_mps", "vla_deg", "hla_deg")
+_SPIN_KEYS = ("spin_rate_rpm", "spin_axis_deg")
 
 
 def check_real(value: object, name: str, *, non_negative: bool = False) -> float:
@@ -194,7 +209,8 @@ class ValueRules:
     ``origins``: the origins that are sent (None: each origin). ``any_estimated_spin``: an
     estimated spin rate of each method is sent also when estimated values are not allowed
     (``flopshot-opengolfsim-send``); False: only the spin of the spin model and the spin
-    measured from a marked ball (methods ``"model"`` and ``"pattern"``, issue #308)."""
+    measured from a marked ball (methods ``"model"`` and ``"pattern"``, issue #308). No option
+    applies to a result without a camera calibration or to the spin after a bounce on the mat."""
 
     allow_estimated: bool = True
     origins: tuple[str, ...] | None = (ORIGIN_LIVE,)
@@ -273,6 +289,20 @@ def ball_flags(data: Mapping[str, Any]) -> tuple[str, ...]:
     return tuple(names)
 
 
+def no_camera_calibration(data: Mapping[str, Any]) -> bool:
+    """True if the analysis had no camera calibration: the flag ``no_camera_calibration`` with any
+    keys, or ``calibration_id`` is ``null`` (shot record format, section 12.3). The second rule is
+    for the files of an analysis before the flags (0.4.0)."""
+    if "calibration_id" in data and data["calibration_id"] is None:
+        return True
+    quality = data.get("quality")
+    flags = quality.get("flags") if isinstance(quality, Mapping) else None
+    return any(
+        isinstance(flag, Mapping) and flag.get("name") == FLAG_NO_CAMERA_CALIBRATION
+        for flag in (flags if isinstance(flags, list) else ())
+    )
+
+
 def _good_number(raw: Any, *, non_negative: bool) -> bool:
     if not isinstance(raw, numbers.Real) or isinstance(raw, bool):
         return False
@@ -336,6 +366,8 @@ def decide_shot(
         )
     if state not in ("ok", "partial"):
         return _refused(REFUSE_RESULT, f"the result is {state!r}, not ok or partial")
+    if no_camera_calibration(data):
+        return _refused(REFUSE_NO_CALIBRATION, REASON_NO_CAMERA_CALIBRATION)
     shot = data.get("shot")
     if not isinstance(shot, Mapping):
         return _refused(REFUSE_NO_SHOT, "the result has no shot data")
@@ -357,9 +389,12 @@ def decide_shot(
     elif hla not in image_ok:
         return _refused(REFUSE_STATUS, f"the HLA is {hla}", key="hla_deg", status=hla)
 
+    bounced = FLAG_BOUNCED in ball_flags(data)
     _, spin, spin_method = _entry(shot, "spin_rate_rpm")
     spin_value: float | None = None
-    if spin == STATUS_NONE:
+    if bounced:
+        notes += [NOTE_BOUNCE, NOTE_SPIN_BOUNCE]
+    elif spin == STATUS_NONE:
         if rules.spin_if_none == SPIN_IF_NONE_REFUSE:
             return _refused(
                 REFUSE_SPIN_NONE, "the spin rate is none", key="spin_rate_rpm", status=spin
@@ -391,7 +426,9 @@ def decide_shot(
         return _refused(REFUSE_STATUS, f"the spin rate is {spin}", key="spin_rate_rpm", status=spin)
 
     _, axis, _ = _entry(shot, "spin_axis_deg")
-    if axis == STATUS_NONE:
+    if bounced:
+        pass  # sent as 0, as the spin rate (``NOTE_SPIN_BOUNCE``)
+    elif axis == STATUS_NONE:
         debug_notes.append(NOTE_AXIS_ZERO)
     elif axis not in (STATUS_MEASURED, STATUS_ESTIMATED):
         return _refused(
@@ -404,7 +441,7 @@ def decide_shot(
     values: dict[str, float] = {}
     for key, name, non_negative in SENT_KEYS:
         raw, status, _ = _entry(shot, key)
-        if status == STATUS_NONE:
+        if status == STATUS_NONE or (bounced and key in _SPIN_KEYS):
             continue
         if not _good_number(raw, non_negative=non_negative):
             return _refused(

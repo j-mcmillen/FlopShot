@@ -37,7 +37,7 @@ from flopshot.analysis.detect.regions import (
     find_regions,
     moment_ratio,
 )
-from flopshot.analysis.fit import nominal_r_unit_fixture
+from flopshot.analysis.lenses import nominal_r_unit_fixture
 from flopshot.analysis.levenberg import Normal, Rules, Step, minimise
 from flopshot.analysis.types import BALL_RADIUS_M, BallObservation
 from flopshot.calibration.marked_ball import fit_marked_balls

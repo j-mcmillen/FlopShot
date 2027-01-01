@@ -824,6 +824,9 @@ def test_a_swing_without_a_moved_ball_is_not_sent_and_told(tmp_path: Path, path:
             "warning",
             _swing_text(2, "few_ball_images"),
         )
+        # Issue #627: a path that does not agree with its ball images is no moved ball either.
+        disagree = _flagged("ball_images_disagree")
+        assert told(disagree, 7, **no_ball) == ("warning", _swing_text(7, "ball_images_disagree"))
         # A refusal of the rule of the values keeps its reason.
         no_speed = _flagged("one_camera", ball_speed_mps=(None, "none"))
         assert told(no_speed, 3, **no_ball)[1] == (
@@ -835,7 +838,7 @@ def test_a_swing_without_a_moved_ball_is_not_sent_and_told(tmp_path: Path, path:
         # One camera saw the ball in flight: sent.
         level, text = told(both, 4, ball_b=False)
         assert level == "info" and "record 4: sent" in text
-        # The two checks fail, but the result has none of the two flags: sent with the note.
+        # The two checks fail, but the result has none of the flags: sent with the note.
         level, text = told(_flagged("club_overlap"), 5, **no_ball)
         assert level == "info" and "record 5: sent" in text
         assert text.endswith("; capture check failed: ball_seen_a, ball_seen_b.")
@@ -1929,3 +1932,36 @@ def test_runner_cli_help_tells_that_the_live_output_sends_the_live_analysis_resu
     assert "It sends the live analysis result of each shot (analysis.json, origin live)" in text
     # The help text can break the option name at its hyphens: compare without spaces.
     assert "With--no-live-analysisnothingissent" in text.replace(" ", "")
+
+
+# ---------------------------------------------------------------- no camera calibration
+
+
+def _no_camera_calibration(form: str) -> dict[str, Any]:
+    """A result with values, as an analysis before 0.19.0 wrote it without a camera calibration."""
+    data = _analysis()
+    if form == "flag":
+        data["quality"]["flags"] = [
+            {"name": "no_camera_calibration", "keys": ["ball_speed_mps"], "value": None, "text": ""}
+        ]
+    else:  # a file without the flags
+        data["calibration_id"] = None
+        data["quality"]["flags"] = []
+    return data
+
+
+@pytest.mark.parametrize("form", ["flag", "null-id"])
+def test_no_option_sends_a_result_without_a_camera_calibration(form: str) -> None:
+    """Owner decision of 31 December 2026 (issue #627)."""
+    data = _no_camera_calibration(form)
+    assert decide_shot(_analysis(), LIVE).sent
+    for estimated in (False, True):
+        for hla in (shotvalues.HLA_IF_NONE_ZERO, shotvalues.HLA_IF_NONE_REFUSE):
+            for spin in shotvalues.SPIN_IF_NONE_POLICIES:
+                config = OpenGolfSimConfig(
+                    allow_estimated=estimated, hla_if_none=hla, spin_if_none=spin
+                )
+                decision = decide_shot(data, config.value_rules())
+                assert not decision.sent and decision.result is None
+                assert decision.refusal == shotvalues.REFUSE_NO_CALIBRATION
+                assert decision.reason == shotvalues.REASON_NO_CAMERA_CALIBRATION

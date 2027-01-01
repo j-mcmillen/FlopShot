@@ -113,9 +113,8 @@ Flag                             Step          Severity
                                                one camera, section 11.4); or a camera shows no
                                                ball (an earlier step has the cause)
 ``fit_rejected``                 fit           fail
-``path_misses_rest``             fit           fail (the path is not the launch: a bounce)
-``radius_contradiction``         fit           fail
-``launch_outside_window``        fit           fail
+``ball_bounced``                 fit           fail (the values are those after the bounce)
+``ball_images_disagree``         fit           fail
 ``mic_disagrees``                fit           fail
 ``radar_disagrees``              fit           fail for the ball speed, warning for the club speed
 ``club_not_found``               fit           warning
@@ -130,6 +129,10 @@ Flag                             Step          Severity
 ``level_not_confirmed``          calibration   warning
 another name                     fit           warning
 ===============================  ============  ==================================================
+
+An analysis before 0.19.0 (issue #627) could also give ``path_misses_rest``,
+``radius_contradiction`` and ``launch_outside_window``. The page reads its files: the three are in
+``OLD_FLAGS`` and are a fail of the step "fit".
 
 The fit passes when the ball speed and the VLA are measured, and also when they are only
 estimated because of a flag of another step: that step then has the fail. A value that no flag
@@ -156,6 +159,7 @@ from flopshot.core.checks import check_detection_before_impact, exposure_not_exa
 from flopshot.core.config import MIC_DISTANCE_M
 from flopshot.core.counts import SessionCounter
 from flopshot.dataset.comparison import _best, shot_row, sound_delay_us
+from flopshot.dataset.shotdata import NO_PATH_TEXTS
 from flopshot.output.integration import (
     OpenGolfSimConfig,
     is_eligible_record,
@@ -195,6 +199,12 @@ _VALUE_NAMES = {_BS: "ball speed", _VLA: "vertical launch angle"}
 _ALL = frozenset({_BS, _VLA, _HLA})
 _NONE: frozenset[str] = frozenset()
 
+#: The flags that only a file of an analysis before 0.19.0 has.
+OLD_FLAGS: Mapping[str, tuple[str, frozenset[str]]] = {
+    "path_misses_rest": (m.FIT, _ALL),
+    "radius_contradiction": (m.FIT, _ALL),
+    "launch_outside_window": (m.FIT, frozenset({_BS})),
+}
 #: Each flag: its step, and the values of the ball that cannot be "measured" with the flag
 #: (vision-design.md section 10.1, column "Best status").
 FLAG_RULES: Mapping[str, tuple[str, frozenset[str]]] = {
@@ -206,19 +216,19 @@ FLAG_RULES: Mapping[str, tuple[str, frozenset[str]]] = {
     "saturated": (m.EXPOSURE, _NONE),
     "flash_not_exposed": (m.EXPOSURE, _NONE),
     "fit_rejected": (m.FIT, _ALL),
-    "path_misses_rest": (m.FIT, _ALL),
+    "ball_bounced": (m.FIT, _ALL),
+    "ball_images_disagree": (m.FIT, _ALL),
     "no_session_calibration": (m.CALIBRATION, frozenset({_VLA, _HLA})),
     "unit_moved": (m.CALIBRATION, frozenset({_VLA, _HLA})),
     "movement_not_known": (m.CALIBRATION, _NONE),
     "calibration_scale_warning": (m.CALIBRATION, frozenset({_BS})),
     "radar_disagrees": (m.FIT, frozenset({_BS})),
     "level_not_confirmed": (m.CALIBRATION, _NONE),
-    "radius_contradiction": (m.FIT, _ALL),
-    "launch_outside_window": (m.FIT, frozenset({_BS})),
     "mic_disagrees": (m.FIT, frozenset({_BS})),
     "calibration_scale_not_known": (m.CALIBRATION, frozenset({_BS})),
     "club_not_found": (m.FIT, _NONE),
     "spin_few_flashes": (m.FIT, _NONE),
+    **OLD_FLAGS,
 }
 #: The flags that can be for the ball or only for the club speed: their ``keys`` tell it.
 _FLAGS_BY_KEY = frozenset({"one_camera", "radar_disagrees", "calibration_scale_not_known"})
@@ -437,7 +447,8 @@ def _is_attempt(record: ShotRecord | MissedRecord) -> bool:
 
 
 def _numbers_text(flag: Mapping[str, Any]) -> bool:
-    """The flag ``few_ball_images`` is about flash numbers that are not certain
+    """The flag ``few_ball_images`` is about flash numbers that are not certain: only a result of an
+    analysis before 0.19.0
     (``quality.flags_of``: its other text is "The fit uses n ball positions")."""
     return "not certain" in _text(flag.get("text"))
 
@@ -598,8 +609,9 @@ class _ShotJudge(_Judge):
         if not self.no_camera_calibration():
             return steps, first, causes
         text = (
-            "No camera calibration applies: the analysis used the default lens. This is a "
-            "possible cause of the failure of this step."
+            "No camera calibration applies: the analysis gives no ball values then (before "
+            "analysis 0.19.0 it used the default lens). This is a possible cause of the failure "
+            "of this step."
         )
         self.add(first, _WARNING, f"default_lens:{first}", text, "analysis")
         steps, first, causes = super().result()
@@ -609,8 +621,8 @@ class _ShotJudge(_Judge):
     # -------------------------------------------------- helpers
 
     def no_camera_calibration(self) -> bool:
-        """The analysis gave a result with the default lens. An analysis that stopped does not
-        tell it: its identifiers are always null."""
+        """The analysis gave a result without a camera calibration. An analysis that stopped does
+        not tell it: its identifiers are always null."""
         a = self.analysis
         if a is None or self.stopped:
             return False
@@ -891,10 +903,12 @@ class _ShotJudge(_Judge):
 
     def _explained(self, key: str, status: str) -> bool:
         """Another step has the reason why this value is not measured."""
-        if status == "none":
-            return "ball_not_found" in self.flags or not any(self.ball.values())
         a = self.analysis
         assert a is not None
+        if status == "none":
+            if self._no_values_without_calibration():
+                return True
+            return "ball_not_found" in self.flags or not any(self.ball.values())
         if a.calibration_id is None or (key == _VLA and a.session_calibration_id is None):
             return True
         if len(a.cameras_used) == 1:  # the radius method: never above "estimated"
@@ -903,6 +917,11 @@ class _ShotJudge(_Judge):
             key in limits and name not in _FLAGS_NONE and self.flag_for_ball(name)
             for name, (_, limits) in FLAG_RULES.items()
         )
+
+    def _no_values_without_calibration(self) -> bool:
+        """The analysis gave no ball path because there is no camera calibration: this is a
+        fault of the calibration, not of the fit."""
+        return _text(_map(self.data.get("ball_path")).get("reason")) == "no_calibration"
 
     def _open_keys(self) -> list[str]:
         """The values that are not measured and that no flag and no other step explains."""
@@ -948,14 +967,17 @@ class _ShotJudge(_Judge):
             self.add(m.FIT, _FAIL, "flag:few_ball_images", text, "analysis", n)
         for key in open_keys:
             facts = a.shot.get(key, m.ValueFacts())
+            why = NO_PATH_TEXTS.get(_text(_map(self.data.get("ball_path")).get("reason")), "")
             text = (
-                f"The {_VALUE_NAMES[key]} has no value."
+                f"The {_VALUE_NAMES[key]} has no value{': ' if why else ''}{why}."
                 if facts.status == "none"
                 else f"The {_VALUE_NAMES[key]} is only {facts.status}, not measured: its "
                 "uncertainty is possibly above the limit."
             )
             self.add(m.FIT, _FAIL, f"value:{key}", text, "analysis", facts.uncertainty)
-        if "none" in status.values() and not open_keys:
+        if self._no_values_without_calibration():
+            self.not_known((m.FIT,), "The fit needs a camera calibration.")
+        elif "none" in status.values() and not open_keys:
             self.not_known((m.FIT,), "There are no ball images that the fit can use.")
         elif any(s != "measured" for s in status.values()):
             text = "The fit gave the values. They are only estimated because of another step."

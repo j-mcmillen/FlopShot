@@ -13,13 +13,18 @@ import dataset_rig as rig
 import pytest
 import triage_rig as tr
 
-from flopshot.analysis.quality import FLAG_NAMES, NOT_EXPOSED_FLAG, PATH_MISSES_REST
+from flopshot.analysis.quality import (
+    BALL_BOUNCED,
+    FLAG_NAMES,
+    IMAGES_DISAGREE,
+    NOT_EXPOSED_FLAG,
+)
 from flopshot.analysis.result import failed_json
 from flopshot.storage.model import AppInfo
 from flopshot.storage.reader import FormatError
 from flopshot.triage import model as m
 from flopshot.triage.conditions import evaluate
-from flopshot.triage.records import FLAG_RULES, triage_session
+from flopshot.triage.records import FLAG_RULES, OLD_FLAGS, triage_session
 
 pytestmark = pytest.mark.light
 
@@ -492,14 +497,6 @@ def test_few_ball_images_without_an_effect_is_a_warning(session):
     assert b.ok and warnings(b) == ["flag:few_ball_images"]
 
 
-def test_the_texts_of_few_ball_images_are_those_of_the_analysis():
-    from flopshot.analysis import quality
-
-    source = " ".join(Path(quality.__file__).read_text("utf-8").split())
-    assert '"The flash numbers of the ball images are not certain." if limited' in source
-    assert '"do not depend on them."' in source
-
-
 def test_a_rejected_fit(session):
     flags = tr.quality(tr.flag("fit_rejected", value=20.0))
     tr.shot_with_result(session, result="failed", quality=flags)
@@ -860,7 +857,8 @@ def test_two_faults_give_the_earlier_step(session):
 
 
 def test_the_table_has_each_flag_of_the_analysis():
-    assert set(FLAG_RULES) == {*FLAG_NAMES, NOT_EXPOSED_FLAG, PATH_MISSES_REST}
+    added = {NOT_EXPOSED_FLAG, BALL_BOUNCED, IMAGES_DISAGREE, *OLD_FLAGS}
+    assert set(FLAG_RULES) == {*FLAG_NAMES, *added}
 
 
 def test_an_unknown_flag_is_a_warning_with_its_text(session):

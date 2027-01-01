@@ -3,14 +3,21 @@ without the full calibration (issue #411).
 
 The core gives the calibration of the live analysis (``LiveCalibrationStatus``) and the state
 of the OpenGolfSim output (``OpenGolfSimStatus.enabled``). The warning shows while the output
-is on and the mode is "nominal" (no camera calibration is used) or "no_session" (a camera
+is on and the mode is "nominal" (no camera calibration applies) or "no_session" (a camera
 calibration, but no session calibration). It also shows for the mode "full" when the session
 calibration still uses an old camera calibration (``REASON_SESSION_CALIBRATION_OLD_CAMERA``).
 
-The warning only informs: the state of the calibration does not block a shot. The rules of the
-output decide what is sent (opengolfsim-output.md, section 4.1): a missing horizontal launch
-angle goes as 0, and an estimated value goes only with the switch "Send estimated values". Thus
-the two lines tell the effect on the values, and the tooltip tells the rule of the output.
+The two states are different (opengolfsim-output.md, section 4.1):
+
+- "nominal": the shots have no ball values, and no shot goes to OpenGolfSim (owner decision of 31
+  December 2026, issue #627). The first line tells it, and what to do.
+- "no_session", and "full" with the old camera calibration: the state does not block a shot. The
+  rules of the output decide what is sent: a missing horizontal launch angle goes as 0, and an
+  estimated value goes only with the switch "Send estimated values". Thus the two lines tell the
+  effect on the values, and the tooltip tells the rule of the output.
+
+While the output is off, the bar does not show: the hit state (ui/hit_state.py) then tells that the
+shots have no ball values. The bar would tell the same thing a second time.
 
 ``calibration_warning`` decides and makes the texts, without a widget. ``CalibrationWarningBar``
 shows them; without a warning it is hidden and takes no space in the window.
@@ -35,21 +42,11 @@ from flopshot.ui.fit import ElidedLabel
 #: The first line for each mode that has a warning. The effect on the shot data comes before
 #: the details: a narrow window shows only the start of the line.
 HEADLINES: dict[str, str] = {
-    MODE_NOMINAL: (
-        "CAMERA CALIBRATION NOT USED: shot data estimated, no horizontal launch angle "
-        "(default lens of another unit, one camera)"
-    ),
+    MODE_NOMINAL: "NO CAMERA CALIBRATION: No shot goes to OpenGolfSim. Calibrate the cameras.",
     MODE_NO_SESSION: (
         "NO SESSION CALIBRATION: no horizontal launch angle (the camera calibration is used)"
     ),
 }
-#: The first line for "nominal" when a session calibration applies: the horizontal launch angle
-#: has a value (the same distinction as ``_effect`` in core/analysis.py).
-NOMINAL_WITH_SESSION_HEADLINE = (
-    "CAMERA CALIBRATION NOT USED: shot data estimated, also the horizontal launch angle "
-    "(default lens of another unit, one camera)"
-)
-
 #: The reason code of a session calibration that still uses the old camera calibration, because
 #: the app could not solve it again for the new one (owner decision of 25 December 2026).
 SESSION_CALIBRATION_OLD_CAMERA = REASON_SESSION_CALIBRATION_OLD_CAMERA
@@ -59,6 +56,10 @@ SESSION_CALIBRATION_OLD_CAMERA = REASON_SESSION_CALIBRATION_OLD_CAMERA
 OLD_CAMERA_HEADLINE = "SESSION CALIBRATION USES THE OLD CAMERA CALIBRATION"
 
 #: The rules of the OpenGolfSim output, for the tooltip.
+NOTHING_SENT_TEXT = (
+    "Without a camera calibration a shot has no ball speed and no launch angles. No setting of the "
+    "OpenGolfSim output sends such a shot."
+)
 HLA_AS_ZERO_TEXT = "The OpenGolfSim output sends a missing horizontal launch angle as 0."
 ESTIMATED_ON_TEXT = (
     'The switch "Send estimated values" is on: the OpenGolfSim output also sends estimated values.'
@@ -86,16 +87,12 @@ def _headline(status: LiveCalibrationStatus) -> str | None:
     camera calibration)."""
     if status.mode == MODE_FULL and status.reason_code == SESSION_CALIBRATION_OLD_CAMERA:
         return OLD_CAMERA_HEADLINE
-    if status.mode == MODE_NOMINAL and status.session_calibration_id is not None:
-        return NOMINAL_WITH_SESSION_HEADLINE
     return HEADLINES.get(status.mode)
 
 
 def _has_hla(status: LiveCalibrationStatus) -> bool:
     """True if a session calibration applies: the analysis can give a horizontal launch angle."""
-    return status.mode == MODE_FULL or (
-        status.mode == MODE_NOMINAL and status.session_calibration_id is not None
-    )
+    return status.mode == MODE_FULL
 
 
 def calibration_warning(
@@ -109,8 +106,11 @@ def calibration_warning(
     headline = _headline(status)
     if headline is None:
         return None
-    rules = [] if _has_hla(status) else [HLA_AS_ZERO_TEXT]
-    rules.append(ESTIMATED_ON_TEXT if allow_estimated else ESTIMATED_OFF_TEXT)
+    if status.mode == MODE_NOMINAL:
+        rules = [NOTHING_SENT_TEXT]
+    else:
+        rules = [] if _has_hla(status) else [HLA_AS_ZERO_TEXT]
+        rules.append(ESTIMATED_ON_TEXT if allow_estimated else ESTIMATED_OFF_TEXT)
     return CalibrationWarning(headline, " ".join(status.text.split()), "\n".join(rules))
 
 

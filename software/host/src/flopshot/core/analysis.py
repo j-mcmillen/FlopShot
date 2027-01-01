@@ -31,11 +31,12 @@ Rules (owner decisions of 11 December 2026):
   for each shot: a calibration that is made during the session applies to the next shot.
 - **The nominal calibration.** When no camera calibration can be used for a shot (the session
   names none, its file is not in the store or is damaged, or it is for another rotation or
-  image size), that shot uses no calibration at all: the default lens (the measured lens of one
-  unit, not of this unit) and one camera (vision design section 11.4). The values are then
-  "estimated", there is no horizontal launch angle, and ``calibration_id`` is ``null``. This is
-  not a failed result (``flopshot-analyse`` gives a failed result for a calibration that does
-  not agree with the frames or is damaged).
+  image size), that shot uses no calibration at all, and ``calibration_id`` is ``null``. It has
+  no ball speed and no launch angle (vision design section 11.4): the path of the ball needs the
+  calibration of the two cameras. It has no club speed: the club step needs the ball at rest of
+  that path. The result is ``"failed"`` with this reason, and nothing goes to OpenGolfSim (owner
+  decision of 31 December 2026). ``flopshot-analyse`` stops the analysis of a record with a
+  calibration that does not agree with the frames or is damaged.
 - **The user knows it.** Each analysed record tells its calibration (``LiveCalibration`` in
   ``LiveWrite``). A message tells each change of the mode or of the reason. The core can ask for
   the calibration of the next shot (``check_calibration``). The core gives what the files do not
@@ -162,7 +163,7 @@ CALIBRATION_REAL = "real"
 MODE_SYNTHETIC = "synthetic"  # the synthetic calibration of a played session
 MODE_FULL = "full"  # a camera calibration and a session calibration apply
 MODE_NO_SESSION = "no_session"  # a camera calibration applies, no session calibration
-MODE_NOMINAL = "nominal"  # no camera calibration: the default lens and one camera
+MODE_NOMINAL = "nominal"  # no camera calibration: no ball values
 
 #: The values of ``LiveCalibration.reason_code``. Empty for the mode "synthetic", and for "full"
 #: but for ``REASON_SESSION_CALIBRATION_OLD_CAMERA``.
@@ -184,8 +185,8 @@ CALIBRATION_TEXT_MAX = 180
 
 #: The effect of the nominal calibration on the shot data (the messages).
 _NOMINAL_EFFECT = (
-    "The analysis uses the nominal calibration with the lens values of one measured unit, not "
-    "of this unit, and one camera: the shot data is estimated"
+    "The shots have no ball speed and no launch angles, and no shot goes to OpenGolfSim. "
+    "Calibrate the cameras"
 )
 _NO_HLA = "there is no horizontal launch angle"
 
@@ -193,7 +194,7 @@ _NO_HLA = "there is no horizontal launch angle"
 _MESSAGE_START = "Live analysis: "
 
 #: The text of the message for a shot of a session without a camera calibration.
-NOMINAL_TEXT = f"{_MESSAGE_START}No camera calibration. {_NOMINAL_EFFECT}, and {_NO_HLA}."
+NOMINAL_TEXT = f"{_MESSAGE_START}No camera calibration. {_NOMINAL_EFFECT}."
 
 #: The message for the user when the worker processes are lost for the first time.
 WORKERS_LOST_TEXT = (
@@ -225,7 +226,8 @@ class LiveSummary:
     ``result``: ``"ok"``, ``"partial"`` or ``"failed"``. ``shot``: the ``shot`` object of the
     file (each key: ``value``, ``status``, ``method``). ``error``: the reason of a failed
     result. ``duration_ms``: the time of the calculation. ``calibration_id``: ``None`` for the
-    nominal calibration. ``cameras_used``: the ``cameras_used`` of the file, or None.
+    nominal calibration. ``cameras_used``: the ``cameras_used`` of the file, or None. ``flags``,
+    ``path_reason``, ``remarks``: as ``flopshot.dataset.shotdata.ShotData``.
     """
 
     result: str
@@ -236,6 +238,11 @@ class LiveSummary:
     cameras_used: tuple[str, ...] | None = None
     #: The launch time of a result that did not fail (controller us, ``times.launch_us``), or None.
     launch_us: float | None = None
+    flags: tuple[str, ...] = ()
+    path_reason: str | None = None
+    remarks: tuple[str, ...] = ()
+    #: True if the values are those after a bounce on the mat (the flag ``ball_bounced``).
+    bounced: bool = False
 
     def text(self) -> str:
         """One line for the user: the result word, then each value with its status."""
@@ -252,7 +259,7 @@ class LiveSummary:
             mark = "" if status == "measured" else f" ({status})"
             parts.append(f"{label} {value:.{digits}f}{unit}{mark}")
         values = ", ".join(parts) if parts else "no values"
-        return f"{self.result}: {values}"
+        return "; ".join((f"{self.result}: {values}", *self.remarks))
 
 
 _TEXT_KEYS = (
@@ -326,9 +333,7 @@ def _effect(live: LiveCalibration) -> str:
         return f"The direction of the aim is not known: {_NO_HLA}."
     if live.mode == MODE_FULL:
         return f"The shots use the camera calibration {live.calibration_id}."
-    if live.session_calibration_id is not None:
-        return f"{_NOMINAL_EFFECT}."
-    return f"{_NOMINAL_EFFECT}, and {_NO_HLA}."
+    return f"{_NOMINAL_EFFECT}."
 
 
 def _of_values(cal: RecordCalibration) -> LiveCalibration:
@@ -487,6 +492,9 @@ def summary_of(obj: Mapping[str, Any]) -> LiveSummary:
     launch = times.get("launch_us") if isinstance(times, Mapping) else None
     if obj.get("result") == "failed" or isinstance(launch, bool):
         launch = None
+    from flopshot.dataset.shotdata import BALL_BOUNCED, shot_data_from_result
+
+    data = shot_data_from_result(obj)
     return LiveSummary(
         result=str(obj.get("result")),
         shot=dict(shot) if isinstance(shot, Mapping) else {},
@@ -497,6 +505,10 @@ def summary_of(obj: Mapping[str, Any]) -> LiveSummary:
         ),
         cameras_used=tuple(str(c) for c in used) if isinstance(used, (list, tuple)) else None,
         launch_us=float(launch) if isinstance(launch, (int, float)) else None,
+        flags=data.flags,
+        path_reason=data.path_reason,
+        remarks=data.remarks,
+        bounced=BALL_BOUNCED in data.flags,
     )
 
 

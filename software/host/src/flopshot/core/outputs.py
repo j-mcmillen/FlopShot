@@ -366,7 +366,9 @@ class AnalysisWritten:
     ``method``). ``calibration_id``: None for the nominal calibration. ``duration_ms``: the
     time of the calculation. ``text``: one line for the user. ``cameras_used``: the
     ``cameras_used`` of the file (one name: a result from one camera), None when no file was
-    written or when the file does not give it.
+    written or when the file does not give it. ``flags``: the names of the quality flags that
+    apply. ``path_reason``: ``ball_path.reason`` of the file, why there are no ball values (issue
+    #627), or None.
     """
 
     t_ns: int
@@ -379,6 +381,8 @@ class AnalysisWritten:
     duration_ms: int | None
     text: str
     cameras_used: tuple[str, ...] | None = None
+    flags: tuple[str, ...] = ()
+    path_reason: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -391,8 +395,8 @@ class LiveCalibrationStatus:
 
     ``mode``: ``"synthetic"``, ``"full"`` (a camera calibration and a session calibration
     apply), ``"no_session"`` (a camera calibration, but no session calibration: no horizontal
-    launch angle), ``"nominal"`` (no camera calibration: the default lens and one camera, the
-    shot data is estimated) or ``"unknown"`` (the analysis thread did not answer yet).
+    launch angle), ``"nominal"`` (no camera calibration: no ball speed and no launch
+    angles) or ``"unknown"`` (the analysis thread did not answer yet).
     ``reason_code``, ``text``: as ``LiveCalibration``. With ``"full"`` they are empty, or
     ``"session_calibration_old_camera"``: the session calibration was made with another camera
     calibration than the active one, and the user must do it again. ``number``: the shot record

@@ -87,9 +87,8 @@ import numpy as np
 
 from flopshot.analysis.calibration import CameraCalibration, CameraModel, SessionCalibration
 from flopshot.analysis.clubframes import ClubHead, HeadFlash, Part
-from flopshot.analysis.fit import nominal_r_unit_fixture
 from flopshot.analysis.geometry import Pose, epipolar_distance_px, rays_cam
-from flopshot.analysis.position import _Lenses
+from flopshot.analysis.lenses import Lenses, nominal_r_unit_fixture
 from flopshot.analysis.settings import AnalysisSettings
 from flopshot.analysis.types import (
     CAMERAS,
@@ -579,7 +578,7 @@ class _Model:
         self,
         method: ClubMethod,
         cams: tuple[Camera, ...],
-        lenses: _Lenses,
+        lenses: Lenses,
         flashes: Sequence[int],
         xy: Mapping[Camera, Mapping[int, tuple[float, float]]],
         plane: _Plane | None,
@@ -671,7 +670,7 @@ def _other_speed(
     model: _Model,
     parts: Mapping[Part, Mapping[Camera, Mapping[int, tuple[float, float]]]],
     part: Part,
-    lenses: _Lenses,
+    lenses: Lenses,
     times_s: Sequence[float],
     settings: AnalysisSettings,
 ) -> float | None:
@@ -739,7 +738,7 @@ def epipolar_limit_px(settings: AnalysisSettings) -> float:
 
 
 def _sizes(
-    lenses: _Lenses, image_sizes: Mapping[Camera, tuple[int, int]] | None
+    lenses: Lenses, image_sizes: Mapping[Camera, tuple[int, int]] | None
 ) -> dict[Camera, tuple[int, int]]:
     out: dict[Camera, tuple[int, int]] = {}
     for cam in CAMERAS:
@@ -799,7 +798,7 @@ def club(
     frame = _rest_frame(association)
     if frame is None:
         return fail("no_ball_at_rest")
-    lenses = _Lenses(camera_calibration, session_calibration, image_sizes)
+    lenses = Lenses(camera_calibration, session_calibration, image_sizes)
     sizes = _sizes(lenses, image_sizes)
     before: Sequence[Flash | HeadFlash]
     # The points of a camera for the stereo positions and for the positions of one camera.
@@ -1018,20 +1017,23 @@ def club_differences(
     12.7): ``radar_club_difference`` is ``None`` if the club speed has the status ``none``,
     ``radar_ball_difference`` if the ball speed has the status ``none``; ``impact_us`` and
     ``mic_difference_us`` are ``None`` if the launch time has the status ``none``. A radar
-    value that is ``None`` gives ``None`` (the radar status ``none``)."""
+    value that is ``None`` gives ``None`` (the radar status ``none``). After a bounce on the mat
+    (``BallFit.model``, issue #627) ``radar_ball_difference`` is ``None``: the radar can measure the
+    ball before the bounce, the fit measures it after the bounce."""
     values = q.values
     club_none = values["club_speed_mps"].status == "none"
     ball_none = values["ball_speed_mps"].status == "none"
     radar_club = _num(getattr(radar, "club_speed_mps", None))
     radar_ball = _num(getattr(radar, "ball_speed_mps", None))
     launch_none = q.launch_status == "none"
+    bounced = fit is not None and fit.model == "bounce"
     return replace(
         club,
         radar_club_difference=None
         if club_none or radar_club is None
         else club.radar_club_difference,
         radar_ball_difference=None
-        if ball_none or radar_ball is None
+        if ball_none or radar_ball is None or bounced
         else club.radar_ball_difference,
         impact_us=None if launch_none else club.impact_us,
         impact_sigma_us=None if launch_none else club.impact_sigma_us,

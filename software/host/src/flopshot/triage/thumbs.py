@@ -43,9 +43,9 @@ from typing import Any
 import cv2
 import numpy as np
 
-from flopshot.analysis.associate import record_flashes
 from flopshot.analysis.detect import ClassicDetector
 from flopshot.analysis.detect.regions import background_level, bright_threshold
+from flopshot.analysis.flashes import record_flashes
 from flopshot.analysis.frames import frame_flash_counts
 from flopshot.analysis.pipeline import detect_frames
 from flopshot.analysis.types import AnalysisInput
