@@ -134,6 +134,8 @@ from flopshot.calibration.flash_pictures import (
     BURST_COUNT,
     BURST_PERIOD_US,
     BURSTS,
+    NO_BURST,
+    NO_BURST_HELP,
     OTHER_LAYOUT,
     START_AGAIN,
     Burst,
@@ -1104,6 +1106,8 @@ class BoardCaptureManager:
         self._failures += 1
         if self._failures < FAILURES_MAX:
             return False
+        if NO_BURST in why:
+            why += f". {NO_BURST_HELP}"
         self._pause(f"no picture from {FAILURES_MAX} poses with the strobe: {why}")
         return True
 

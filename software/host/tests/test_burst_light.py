@@ -150,8 +150,3 @@ def test_the_log_has_one_line_for_each_refused_burst(
     caplog.clear()
     capture.offer([burst_of(40.0, (1, 2.5))])
     assert not caplog.messages
-
-
-def test_the_text_tells_the_causes_and_the_action() -> None:
-    for part in ("lost camera frames", "moved nearer or away", "room light", "Hold the board"):
-        assert part in NO_BURST

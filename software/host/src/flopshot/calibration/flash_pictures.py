@@ -37,7 +37,7 @@ first burst of the pose, when no burst was possible. The rules:
 - Without a frame of a watch flash the app cannot tell the difference, and there is no picture.
 - The light of the two bursts of a pose must agree (``LIGHT_AGREES``).
 - The log file has one line with the levels and the ratio for each burst that is refused because of
-  its light.
+  its light. The text of a pause tells the probable causes and what to do (``NO_BURST_HELP``).
 
 **The light of the room** is assumed to be much less than that of a watch flash (0.0 grey levels
 with the filters of the unit). It makes the ratio smaller, and it counts two times in the sum of two
@@ -102,10 +102,13 @@ FLASH_REASONS = {
     "blurred": "not sharp: hold the board still (or the focus is not correct)",
 }
 NO_LIGHT = "no picture with the light of the flashes"
-NO_BURST = (
-    "no picture with the complete light of the burst. Probable causes: lost camera frames (busy "
-    "computer), a board that moved nearer or away, or much room light. Hold the board still, close "
-    "other programs and use less room light."
+#: Short: it is below the picture of a camera, and a long text makes the picture smaller.
+NO_BURST = "no picture with the complete light of the burst"
+#: Only the text of a pause has it.
+NO_BURST_HELP = (
+    "Probable causes: lost camera frames (busy computer), a board that moved nearer or away, or "
+    "much room light. Close other programs, hold the board still and use less room light, then "
+    "push 'Continue with these pictures'."
 )
 NO_WATCH = (
     "no picture of a watch flash before the burst, thus the app cannot tell which picture has the "

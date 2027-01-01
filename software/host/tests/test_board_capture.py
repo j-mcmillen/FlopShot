@@ -26,6 +26,7 @@ from flopshot.calibration.detect import detect_board
 from flopshot.calibration.flash_pictures import (
     DROP_MAX,
     NO_BURST,
+    NO_BURST_HELP,
     NO_WATCH,
     OTHER_LAYOUT,
     START_AGAIN,
@@ -1032,9 +1033,7 @@ def test_the_measured_frames_of_a_loaded_computer(capture: FlashCapture, which: 
                     assert found.light == pytest.approx(light, abs=0.01)
         result = capture.offer(bursts)
         complete.append(result.complete)
-        # Only ``NO_BURST`` names a lost frame, as a probable cause: the app does not know it.
-        texts = " ".join(p.text for p in result.cameras.values())
-        assert "lost" not in texts.replace(NO_BURST, "")
+        assert "lost" not in " ".join(p.text for p in result.cameras.values())
     assert used == 21 and len(MEASURED) * 4 == 32
     assert complete == [True, False, False, True, True, True, False, True]
 
@@ -1230,7 +1229,8 @@ def test_frames_without_the_burst_also_pause(t: BoardRig, pictures: list[Images]
         assert t.pose(pictures[0], watch={"a": 10, "b": 11}, lost="b").phase == "move"
     event = t.pose(pictures[0], watch={"a": 10, "b": 11}, lost="b")
     assert event.phase == "paused" and f"no picture from {FAILURES_MAX} poses" in event.text
-    assert f"camera B: {NO_BURST}" in event.text and "camera A" not in event.text
+    assert f"camera B: {NO_BURST}. {NO_BURST_HELP} {PAUSE_KEEPS}" in event.text
+    assert "camera A" not in event.text
 
 
 def test_a_burst_does_not_get_the_times_of_the_one_before_it(
