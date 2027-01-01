@@ -285,7 +285,6 @@ STATES: dict[str, tuple[Callable[[UiRig], object], list[Any]]] = {
 def test_each_way_out_ends_the_step_one_time(
     rig: UiRig, way: str, state: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("flopshot.ui.calibration_window.open_calibration", lambda *a, **k: None)
     monkeypatch.setattr("PySide6.QtGui.QDesktopServices.openUrl", lambda *_a: True)
     rig.window.log_dir = rig.data_root / "log"
     make, wanted = STATES[state]
@@ -574,7 +573,6 @@ def test_a_way_out_in_a_pause_keeps_the_pictures(
     rig: UiRig, way: str, state: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The strobe is off after it. When the page shows again, only the click continues."""
-    monkeypatch.setattr("flopshot.ui.calibration_window.open_calibration", lambda *a, **k: None)
     monkeypatch.setattr("PySide6.QtGui.QDesktopServices.openUrl", lambda *_a: True)
     rig.window.log_dir = rig.data_root / "log"
     if state in ("idle", "armed"):
@@ -1322,26 +1320,21 @@ def test_a_picture_folder_offers_its_measured_camera_spacing(rig: UiRig, tmp_pat
     assert not page.folder.offer.isVisible()
 
 
-def test_the_mark_of_the_top_bar_shows_what_is_missing(
-    rig: UiRig, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The mark opened the calibration window with its three tabs before."""
-    opened: list[str] = []
-    monkeypatch.setattr(rig.window, "open_calibration", lambda: opened.append("window"))
+def test_the_mark_of_the_top_bar_shows_what_is_missing(rig: UiRig) -> None:
     rig.start()
     rig.clear_sent()
     mark = rig.window.top_bar.calibration_clicked
     rig.emit(out.CalibrationStatusEvent(1, None, False, None, None))
     mark.emit()
-    assert rig.window.step_page is StepKey.CAMERA_CALIBRATION and opened == []
+    assert rig.window.step_page is StepKey.CAMERA_CALIBRATION
     rig.window.show_page(Page.PLAY)
     rig.emit(replace(CAL, camera_problem="It is for another rotation."))
     mark.emit()
-    assert rig.window.step_page is StepKey.CAMERA_CALIBRATION and opened == []
+    assert rig.window.step_page is StepKey.CAMERA_CALIBRATION
     rig.window.show_page(Page.PLAY)
     rig.emit(CAL)
     mark.emit()
-    assert opened == ["window"] and rig.window.page is Page.PLAY and rig.sent() == []
+    assert rig.window.step_page is StepKey.SESSION_CALIBRATION and rig.sent() == []
 
 
 # ---------------------------------------------------------------- the layout

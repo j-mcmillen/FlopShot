@@ -45,7 +45,6 @@ from flopshot.ui import focus_step as fs
 from flopshot.ui import hit_state as hs
 from flopshot.ui import status
 from flopshot.ui.board_settings import BoardValues, save_board_values
-from flopshot.ui.calibration_window import CalibrationWindow
 from flopshot.ui.fake import tee_event
 from flopshot.ui.fit import ElidedButton
 from flopshot.ui.hit_state import HitKind
@@ -170,7 +169,6 @@ def test_the_button_and_the_complete_warning_are_there_before_the_click(rig: UiR
 def test_each_way_out_ends_the_step_one_time(
     rig: UiRig, way: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("flopshot.ui.calibration_window.open_calibration", lambda *a, **k: None)
     monkeypatch.setattr("PySide6.QtGui.QDesktopServices.openUrl", lambda *_a: True)
     rig.window.log_dir = rig.data_root / "log"
     page = started(rig)
@@ -1141,10 +1139,10 @@ def test_the_real_core_answers_the_end_late(
     r_arms(rig)
 
 
-def test_the_real_calibration_window_comes_to_the_front(real: EndToEnd) -> None:
+def test_a_real_window_of_the_app_comes_to_the_front(real: EndToEnd) -> None:
     rig = real
-    rig.window.open_calibration()
-    window = rig.window.findChildren(CalibrationWindow)[0]
+    rig.window.browser_action.trigger()
+    (window,) = windows(rig)
     rig.window.activateWindow()  # as the click of the user does
     process_events()
     page = start_real(rig)

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import ast
-import dataclasses
 import json
 from pathlib import Path
 from typing import Any
@@ -508,14 +507,14 @@ def test_the_calibration_record_has_the_link_lines_and_the_result_fields(
         assert all(b["n_frames"] == 3 for b in data["balls"])
 
 
-def test_a_shot_record_has_the_calibration_id_and_the_window_shows_the_aim(
+def test_a_shot_record_has_the_calibration_id_and_the_values_show_the_aim(
     tmp_path: Path,
 ) -> None:
     """Review F12 of #202: calibration_id in each record (issue #76) when the session is
-    linked; the window shows the aim and level values, not only the sigmas."""
+    linked; the page shows the aim and level values, not only the sigmas."""
     from flopshot.cameras.service import CameraEvent
     from flopshot.core import outputs as out
-    from flopshot.ui.calibration_window import metrics_text
+    from flopshot.ui.session_results import metrics_text
 
     rig, p, fix_fr = _calibrated_rig(tmp_path)
     for c in ("a", "b"):
@@ -621,167 +620,6 @@ def test_the_presence_check_does_not_run_all_the_time(
     assert len(checks) == 7
 
 
-@pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
-def test_the_leave_button_asks_for_a_confirmation(tmp_path: Path) -> None:
-    """Review F5 (a) of #202: the button ends the state only after the user confirms that the
-    fixture is off the mat."""
-    from ui_rig import UiRig
-
-    from flopshot.ui.calibration_window import CalibrationWindow
-
-    rig = UiRig(tmp_path / "ui")
-    rig.start()
-    win = CalibrationWindow(rig.proxy, calibration_root=tmp_path / "store")
-    asked: list[str] = []
-    win.confirm_leave = lambda text: asked.append(text) or False  # type: ignore[method-assign]
-    rig.clear_sent()
-    assert win.leave_calibration_state() is False
-    assert "SetSessionCalibrationState" not in rig.sent()
-    assert "off the mat" in asked[0]
-    win.confirm_leave = lambda text: True  # type: ignore[method-assign]
-    assert win.leave_calibration_state() is True
-    assert rig.sent().count("SetSessionCalibrationState") == 1
-    win.close()
-    rig.close()
-
-
-@pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
-def test_the_window_tells_what_the_state_waits_for(tmp_path: Path) -> None:
-    """Review F6 of #202: the session tab tells what ends the state and how to leave it."""
-    from ui_rig import UiRig
-
-    from flopshot.core.outputs import CalibrationStatusEvent
-    from flopshot.ui.calibration_window import CalibrationWindow
-
-    rig = UiRig(tmp_path / "ui")
-    win = CalibrationWindow(rig.proxy, calibration_root=tmp_path / "store")
-    win.on_calibration_status(
-        CalibrationStatusEvent(
-            t_ns=1,
-            camera_calibration_id=None,
-            session_cal_active=True,
-            session_calibration_id=None,
-            status=None,
-        )
-    )
-    text = win.sess_gate_label.text()
-    assert "push Stop (Esc), remove the fixture, then arm the strobe again (R)" in text
-    assert "Without watch flashes, push 'Leave calibration state'" in text
-    assert "10 lit watch frames" in text and "2 s" in text
-    # Review of pull request 529: the state does not end by itself then.
-    assert "possibly did not see the fixture in the watch flashes before" in text
-    win.close()
-    rig.close()
-
-
-@pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
-def test_the_window_shows_the_instructions(tmp_path: Path) -> None:
-    """Issue #79: the calibration frames and their safety text (docs/safety.md section 2.5)."""
-    from ui_rig import UiRig
-
-    from flopshot.ui.calibration_window import CALIBRATION_FRAMES_TEXT, CalibrationWindow
-
-    rig = UiRig(tmp_path / "ui")
-    win = CalibrationWindow(rig.proxy, calibration_root=tmp_path / "store")
-    assert win.session_notice.wordWrap()
-    assert win.session_notice.text() == CALIBRATION_FRAMES_TEXT
-    win.close()
-    rig.close()
-
-    for part in (
-        "Switch the tee watch on and arm the strobe there (Ready key in the main window).",
-        "Push 'Run session calibration'. The controller gives ",
-        "8 calibration frames with calibration flashes (approximately 2 s)",
-        # The sentences of docs/safety.md section 2.5.
-        "The calibration flashes do not change the distances: 100 mm or more between the "
-        "emitters and the eyes of persons and animals, and 77 mm for the failure condition "
-        "(section 2.1). ",
-        "Point the fixture before you arm the strobe. Then go to the computer. Do not put your "
-        "head between the unit and the fixture. ",
-        "Move, point or remove the fixture only when the strobe is not armed.",
-    ):
-        assert part in CALIBRATION_FRAMES_TEXT
-    # Issue #527: only the stream mode, and no old firmware.
-    assert "must be in the stream mode (the default)" in CALIBRATION_FRAMES_TEXT
-    assert "does not operate in the trigger mode" in CALIBRATION_FRAMES_TEXT
-    assert "firmware 0.8.0 or later" in CALIBRATION_FRAMES_TEXT
-    assert "#" not in CALIBRATION_FRAMES_TEXT
-
-
-#: The sentences of the window that are in docs/safety.md, section 2.5, word for word (finding
-#: S1 of pull request #471). The first one is in the CAUTION, which has capital letters. This
-#: list is a copy: the test does not read the document, because a file out of software/host
-#: that a test reads needs an entry in tests/tiers.py and in the workflow. If section 2.5 of
-#: the document changes, change the window text and this list also.
-CAUTION_SENTENCE = "Keep children and animals away from the unit during the session calibration."
-SAFETY_SENTENCES = (
-    "The calibration flashes do not change the distances: 100 mm or more between the emitters "
-    "and the eyes of persons and animals, and 77 mm for the failure condition (section 2.1).",
-    "Point the fixture before you arm the strobe.",
-    "Then go to the computer.",
-    "Do not put your head between the unit and the fixture.",
-    "During the calibration frames, the lamp IR ON (D8) blinks approximately 4 times per second.",
-    "A continuous light still shows a fault (section 2.1).",
-    "Disconnect the USB-C power supply immediately.",
-)
-#: The safety sentence of the app (it is not in docs/safety.md).
-APP_SENTENCE = "Keep hands and eyes clear of the strobe emitters."
-
-
-def test_the_window_has_each_safety_sentence_of_the_safety_document() -> None:
-    """Finding S1 of #471: the safety step has the sentence about children and animals, the
-    sentences of docs/safety.md section 2.5 (the copy above), and no other sentence."""
-    from flopshot.ui.calibration_window import CALIBRATION_FRAMES_TEXT
-
-    step = next(ln for ln in CALIBRATION_FRAMES_TEXT.splitlines() if ln.startswith("5. "))
-    want = " ".join((CAUTION_SENTENCE, APP_SENTENCE, *SAFETY_SENTENCES))
-    assert step == f"5. Safety (docs/safety.md, section 2.5): {want}"
-
-
-def test_the_instructions_have_the_safe_sequence() -> None:
-    """Finding S3 of #471: the strobe is not armed while a person is at the fixture. The
-    fixture, the camera mode, the arm at the computer, the button, the safety, Stop."""
-    from flopshot.ui.calibration_window import CALIBRATION_FRAMES_TEXT
-
-    first, *steps = CALIBRATION_FRAMES_TEXT.splitlines()
-    assert first == "Read all the steps before you start."
-    assert [ln[:3] for ln in steps] == [f"{n}. " for n in range(1, 7)]
-    assert steps[0].startswith(
-        "1. The strobe must not be armed while you put, point or move the fixture. If the "
-        "strobe is armed, push Stop (Esc) first. Put the 4-ball calibration fixture"
-    )
-    assert "--camera-mode trigger" in steps[1]
-    assert steps[2].startswith("3. Go to the computer. Switch the tee watch on and arm")
-    assert steps[3].startswith("4. Push 'Run session calibration'.")
-    assert steps[4].startswith("5. Safety (docs/safety.md")
-    assert steps[5] == (
-        "6. Push Stop (Esc) before you go to the fixture. Move, point or remove the fixture "
-        "only when the strobe is not armed."
-    )
-
-
-@pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
-def test_the_window_shows_the_fixture_file_and_selects_one(tmp_path: Path) -> None:
-    from ui_rig import UiRig
-
-    from flopshot.ui.calibration_window import CalibrationWindow
-
-    rig = UiRig(tmp_path / "ui")
-    store_root = tmp_path / "store"
-    win = CalibrationWindow(rig.proxy, calibration_root=store_root)
-    assert "no_fixture_definition" in win.fixture_label.text()
-    src = tmp_path / "design.json"
-    src.write_text(
-        json.dumps(dict(DEFAULT_FIXTURE_DEFINITION, measured_positions_m=None, measurement=None)),
-        encoding="utf-8",
-    )
-    assert win.select_fixture_file(src)
-    assert "fixture_not_measured" in win.fixture_label.text()
-    assert (store_root / "fixture.json").read_bytes() == src.read_bytes()
-    win.close()
-    rig.close()
-
-
 def _block_default_store(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """The store of the default data root (in the user home) cannot be used: each call is in
     the list that this function gives (review F9 of #202)."""
@@ -833,7 +671,7 @@ def test_guard_a_core_test_never_reads_the_store_of_the_user_home(
     store of the temporary data root. A call of the default store fails this test."""
     from ui_rig import UiRig
 
-    from flopshot.ui.calibration_window import CalibrationWindow
+    from flopshot.ui.setup_steps import StepKey
 
     calls = _block_default_store(monkeypatch)
     p = place(Arrangement(0.25, "toed"), 0.60)
@@ -853,18 +691,15 @@ def test_guard_a_core_test_never_reads_the_store_of_the_user_home(
     assert calls == []
     assert rig.core.calibration.calibration_root == tmp_path / "rig" / "calibrations"
     ui = UiRig(tmp_path / "ui")
-    win = CalibrationWindow(ui.proxy, calibration_root=tmp_path / "ui_store")
-    win.close()
+    ui.start()
+    ui.window.show_step(StepKey.SESSION_CALIBRATION)  # it reads the fixture file
     ui.close()
     assert calls == []
 
 
 @pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
-def test_ui_calibration_window_and_status_badge(tmp_path: Path) -> None:
-    from ui_rig import UiRig
-
+def test_the_status_badge_shows_a_movement() -> None:
     from flopshot.core.outputs import CalibrationStatusEvent
-    from flopshot.ui.calibration_window import CalibrationWindow
     from flopshot.ui.status import calibration_text
     from flopshot.ui.top_bar import TopBar
 
@@ -882,19 +717,6 @@ def test_ui_calibration_window_and_status_badge(tmp_path: Path) -> None:
     txt_mv, _, _ = calibration_text(mv_evt)
     assert "MOVED" in txt_mv
 
-    rig = UiRig(tmp_path)
     row = TopBar()
     row.set_calibration(mv_evt)
     assert "MOVED" in row.cal_button.text()
-
-    win = CalibrationWindow(rig.proxy, calibration_root=tmp_path / "empty_cals")
-    win.on_calibration_status(mv_evt)
-    assert win.sess_movement_label.text() == "moved"
-    # The session tab shows the state of the camera calibration (review I2, I4 of #201).
-    win.on_calibration_status(dataclasses.replace(mv_evt, camera_optics="provisional"))
-    assert "cam-1, optics provisional: the analysis uses it" in win.sess_camera_label.text()
-    problem = "The active camera calibration cannot be read: the file was changed"
-    win.on_calibration_status(dataclasses.replace(mv_evt, camera_problem=problem))
-    assert win.sess_camera_label.text() == problem
-    win.close()
-    rig.close()
