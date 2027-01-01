@@ -12,7 +12,13 @@ from __future__ import annotations
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QComboBox, QHBoxLayout, QVBoxLayout, QWidget
 
-from flopshot.core.board_capture import AUTO_WAIT_S, POSE_MAX_S, POSE_MIN_S
+from flopshot.core.board_capture import (
+    AUTO_WAIT_S,
+    HOLD_S,
+    OTHER_STILL_S,
+    POSE_MAX_S,
+    POSE_MIN_S,
+)
 from flopshot.ui.fit import ElidedLabel
 from flopshot.ui.setting_editors import prepare_editor, text_label
 from flopshot.ui.step_page import push_button
@@ -22,13 +28,24 @@ STILL, TIME = "still", "time"
 MODES = (("When the board is in the box and still", STILL), ("By the time", TIME))
 MODE_TEXTS = {
     STILL: (
-        "The live picture shows a box. Put the board there and hold it still: the app takes the "
-        "picture WITHOUT A COUNTDOWN. If the board is not in the box after "
-        f"{AUTO_WAIT_S:.0f} s, the clock takes one."
+        "Put the board in the box on the live picture and hold it still: the app takes the picture "
+        f"WITHOUT A COUNTDOWN. Also outside the box, when the board is still for "
+        f"{OTHER_STILL_S:.0f} s. After {AUTO_WAIT_S:.0f} s, the clock takes one."
     ),
     TIME: (
         "The app takes a picture each time that the time for a pose ended, also if the board is "
         "not at a good place. You can change the time during the pictures."
+    ),
+}
+#: Beside the button "Continue": the values are possibly below the edge of the window then.
+CONTINUE_TEXTS = {
+    STILL: (
+        'Mode (field "Take each picture"): when the board is in the box and still, WITHOUT A '
+        "COUNTDOWN."
+    ),
+    TIME: (
+        f'Mode (field "Take each picture"): by the time, {HOLD_S:g} s of HOLD STILL before the '
+        "flashes."
     ),
 }
 STEP_S = 1.0

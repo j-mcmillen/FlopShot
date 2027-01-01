@@ -344,7 +344,7 @@ Do this step one time, or when a picture is not sharp. A new focus makes each ea
 2. Set "Optics" to "Final", and select "IR filters installed" and "Focus locked", if this is correct. Keep "Take each picture" at "When the board is in the box and still". With "By the time", the app takes a picture after a fixed time.
 3. Read the warning on the page. Make sure that no person has the eyes nearer than 100 mm to the emitters. Then push "Start the pictures: this arms the strobe". You do not push R, and a tee zone is not necessary. When the display shows GO TO THE UNIT, take the calibration target at its edges and go to the unit. You have 10 s.
 4. Obey the large word on the display. Do not push a key. The live pictures are as a mirror: when you move the calibration target to your right, it goes to the right on the screen.
-   - MOVE TO THE BOX: move the calibration target into the blue box on the picture, and hold it at the same size and tilt as the box. The text below the word tells the direction.
+   - MOVE TO THE BOX: move the calibration target into the blue box on the picture, and hold it at the same size and tilt as the box. The text below the word tells the direction. The strobe also flashes if the calibration target is still for 3 s at another place.
    - HOLD STILL: do not move the calibration target. The strobe gives two short groups of flashes, without a countdown.
    - MOVE: go to the next position. If the board is not in the box after 20 s, the app takes a picture by the clock.
    - The display also shows GOOD or NOT USED, the count, the areas of each picture that are done (green), and what is missing.

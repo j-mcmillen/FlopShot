@@ -61,10 +61,11 @@ from PySide6.QtGui import QHideEvent, QResizeEvent, QShowEvent
 from PySide6.QtWidgets import QBoxLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from flopshot.core import commands as cmd
+from flopshot.core.board_capture import OTHER_STILL_S
 from flopshot.core.watch_light import POSSIBLY_ON as STOP_DOUBT
 from flopshot.ui import style
 from flopshot.ui.board_capture import CYCLE, SAFETY_TEXT, PoseDisplay, ResultCard
-from flopshot.ui.board_mode import STILL, TIME, PoseTimeRow
+from flopshot.ui.board_mode import CONTINUE_TEXTS, STILL, TIME, PoseTimeRow
 from flopshot.ui.calibration_files import FolderCard, StoredCard
 from flopshot.ui.calibration_values import CaptureValues, SpacingOffer, ValuesCard
 from flopshot.ui.fit import ElidedButton
@@ -138,7 +139,10 @@ ON_TEXT = (
     "keeps the pictures. When you leave this page, the app ends the step."
 )
 #: In the mode "still" (docs/safety.md, section 2.5, "The automatic picture").
-ON_STILL_TEXT = "The calibration flashes come without a countdown when the board is still."
+ON_STILL_TEXT = (
+    "The calibration flashes come without a countdown when the board is still: in the box, or for "
+    f"{OTHER_STILL_S:.0f} s at another place."
+)
 STARTS_TEXT = "The app starts the step. Wait."
 ENDS_TEXT = "The step ends. Wait."
 ENDED_TEXT = "The camera calibration step ended."
@@ -191,6 +195,8 @@ LEFT_KEPT_TEXT = (
 BUSY_PHASES = CYCLE | {"paused", "calculating"}
 #: The core keeps pictures, and it can go on with them.
 KEPT_PHASES = frozenset({"paused", "failed"})
+#: (ns) The core answers a click on "-" or "+" in this time.
+POSE_ANSWER_NS = 1_000_000_000
 PX = (16, 26)
 LEFT_PART, RIGHT_PART = 34, 66
 WIDE_PX = 900
@@ -388,8 +394,10 @@ class BoardStep(QObject):
         #: showed that the core has it).
         self._stop_answer = ""
         self.calculate_sent = False
-        #: The time of a pose that the last click asked for, until the next event of the core.
-        self._pose_asked: float | None = None
+        #: The times of a pose that the clicks asked for, without an answer of the core, and the
+        #: time of the last click (app clock).
+        self._pose_asked: list[float] = []
+        self._pose_asked_ns = 0
         self._timer = QTimer(self)  # it sends nothing: it only makes the state "late"
         self._timer.setSingleShot(True)
         self._timer.setInterval(END_ANSWER_MS)
@@ -439,7 +447,7 @@ class BoardStep(QObject):
         event = self.last
         if self.state != "idle" or self.phase not in CYCLE or event.trigger != TIME:
             return None
-        return self._pose_asked if self._pose_asked is not None else event.pose_s
+        return self._pose_asked[-1] if self._pose_asked else event.pose_s
 
     # ------------------------------------------------------------------ the buttons
 
@@ -493,8 +501,20 @@ class BoardStep(QObject):
         if self.pose_time is None:
             return
         if self.proxy.command(cmd.SetBoardPoseTime(seconds)) is not False:
-            self._pose_asked = seconds
+            self._pose_asked.append(seconds)
+            self._pose_asked_ns = self.proxy.now_ns()
         self.changed.emit()
+
+    def _not_answered(self, event: Any) -> list[float]:
+        """The clicks for the time of a pose that ``event`` does not answer: the core answers them
+        one after the other. Its event for another reason comes between them with the value of
+        before. Another value is that of the core: it has the last word."""
+        asked, last = self._pose_asked, self.last
+        if event.pose_s in asked:
+            return asked[asked.index(event.pose_s) + 1 :]
+        waits = self.proxy.now_ns() - self._pose_asked_ns < POSE_ANSWER_NS
+        same = last is not None and last.pose_s == event.pose_s and event.phase in CYCLE
+        return asked if waits and same else []
 
     def end(self) -> None:
         """The end button. Also again, after an end without an answer."""
@@ -603,7 +623,8 @@ class BoardStep(QObject):
         self.asked = self._board_waits = False
         self._released = self.calculate_sent = self._keeps = False
         self._stop_answer, self._arm = "", None
-        self.last = self.solved = self.light = self._pose_asked = None
+        self.last = self.solved = self.light = None
+        self._pose_asked = []
         self.refused = self.ended = ""
         self.changed.emit()
 
@@ -637,7 +658,8 @@ class BoardStep(QObject):
     def _on_board(self, event: Any) -> None:
         not_taken = self._not_taken(event)
         before = self.phase
-        self.last, self.phase, self._pose_asked = event, event.phase, None
+        self._pose_asked = self._not_answered(event)
+        self.last, self.phase = event, event.phase
         self.calculate_sent = False
         if event.phase != "calculating":
             self._released = False
@@ -695,6 +717,7 @@ class CalibrationStepPage(StepPage):
         self.caution_label = text_label(CAUTION_TEXT, style.WARNING, name="calibration_caution")
         self.eyes_label = text_label(EYES_TEXT, style.WARNING)
         self.safety_label = text_label(SAFETY_TEXT, style.WARNING)
+        self.mode_label = text_label(name="calibration_mode")
         self.start_button = push_button(START_BUTTON)
         self.start_button.clicked.connect(self._start)
         self.calculate_button = push_button(
@@ -712,6 +735,7 @@ class CalibrationStepPage(StepPage):
             self.caution_label,
             self.eyes_label,
             self.safety_label,
+            self.mode_label,
             self.start_button,
         ):
             self.card.rows.addWidget(widget)
@@ -832,6 +856,8 @@ class CalibrationStepPage(StepPage):
         self.start_button.setEnabled(view.start_enabled)
         self.start_button.setToolTip(view.start)
         self.caution_label.setVisible(bool(view.start))
+        self.mode_label.setText(CONTINUE_TEXTS[self.values.mode.trigger])
+        self.mode_label.setVisible(bool(view.start) and i.phase in KEPT_PHASES)
         self.calculate_button.setVisible(view.calculate)
         self.calculate_button.setEnabled(not step.calculate_sent and i.board_ok)
         self.end_button.setText(view.end)
@@ -940,6 +966,7 @@ class CalibrationStepPage(StepPage):
             self.caution_label,
             self.eyes_label,
             self.safety_label,
+            self.mode_label,
         )
         inner = width - margins.left() - margins.right()
         parts = [self.card.head.sizeHint().height()]
@@ -950,7 +977,7 @@ class CalibrationStepPage(StepPage):
 
     def _button_rows(self) -> list[Any]:
         rows = self.card.rows
-        first = rows.indexOf(self.safety_label) + 1
+        first = rows.indexOf(self.mode_label) + 1
         return [rows.itemAt(first + n) for n in range(3)]
 
     def _set_letters(self, smaller: int) -> None:
@@ -982,7 +1009,7 @@ class CalibrationStepPage(StepPage):
         best = least
         for smaller, part in SMALLER:
             self._set_letters(smaller)
-            self.display.set_window_width(self._display_width, part)
+            self.display.set_letters(self._display_width, part)
             widths = [
                 w
                 for w in range(least, max(least, whole - other) + 1, CARD_STEP_PX)

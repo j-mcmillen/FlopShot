@@ -9,9 +9,11 @@ nothing here decides if a pose is good, and nothing here sends a command.
 **Left and right.** The core tells left and right of the picture. The cameras look at the user, thus
 the right side of the picture is at the left of a person who looks at the unit (camera A is on the
 right, seen from the front). The page shows each picture as a mirror, with the marks, and
-``user_side`` exchanges the two words in the texts of the core. Then the left side of the picture is
-the left side of the user. No text is in the pictures of the core, thus nothing in them is reversed
-except the printed board.
+``user_side`` exchanges the two words in the texts of the core that are about the place of the board
+in the picture. Then the left side of the picture is the left side of the user. It knows these texts
+by their forms (issue #668: codes from the core), and each other text stays as the core gives it:
+"camera B is on the left side of camera A" must not change. No text is in the pictures of the core,
+thus nothing in them is reversed except the printed board.
 """
 
 from __future__ import annotations
@@ -55,16 +57,34 @@ BOX, FOUND, GRID, DONE = "#3fd0e0", "#4cd27a", "#8a8f98", "#2fb35a"
 
 # ---------------------------------------------------------------- the words
 
+#: After an area of the picture, in a text that also shows without the pictures beside it.
+MIRROR_NOTE = " (as in the mirror pictures)"
 _SIDES = {"left": "right", "right": "left"}
 _SIDE = re.compile(r"\b(left|right)\b")
 _OF_PICTURE = re.compile(r"\b(at|to) the (left|right) of the picture\b")
+_AREA = "(?:(?:top|bottom)(?: left| right)?|left|right|centre)"
+_STEP = (
+    "(?:up|down|to the (?:left|right) of the picture|nearer to the unit|farther away from the unit)"
+)
+#: ``guidance``, ``targets`` and ``calibrate``: the areas without corners.
+_AREAS = re.compile(rf"\bshow the board in the {_AREA}(?:, {_AREA})* of the (?:image|picture)\b")
+#: ``change_text`` and the tilt of ``BoardTarget.text``.
+_MOVES = re.compile(rf"\b[Mm]ove the board {_STEP}(?: and {_STEP})*")
+_EDGE = re.compile(r"\bits edge at the (?:left|right) of the picture farther away\b")
 
 
-def user_side(text: str) -> str:
-    """An instruction of the core with the left and the right of the user (module text). Only for
-    the instructions about the place of the board: other texts can have these words too."""
-    text = _SIDE.sub(lambda m: _SIDES[m[1]], text)
-    return _OF_PICTURE.sub(r"\1 your \2", text)
+def user_side(text: str, note: str = "") -> str:
+    """A text of the core with the left and the right of the user, only where it tells the place of
+    the board in the picture (module text). ``note``: after the areas with another side."""
+
+    def turned(found: re.Match[str]) -> str:
+        return _OF_PICTURE.sub(r"\1 your \2", _SIDE.sub(lambda m: _SIDES[m[1]], found[0]))
+
+    def area(found: re.Match[str]) -> str:
+        new = turned(found)
+        return new if new == found[0] else new + note
+
+    return _EDGE.sub(turned, _MOVES.sub(turned, _AREAS.sub(area, text)))
 
 
 def live_word(live: Any, change: Sequence[str]) -> tuple[str, str] | None:
@@ -110,11 +130,13 @@ def areas_text(coverage: Mapping[str, Any]) -> str:
 @dataclass(frozen=True, slots=True, eq=False)
 class Marks:
     """What to draw on a picture. ``cells``: those of ``CameraState``. ``target``: only for its own
-    camera. ``sight``: the found board of this picture, with ``in_target`` for this target."""
+    camera. ``sight``: the found board of this picture, with ``in_target`` for the target with the
+    number ``sight_target``: after a change of the target it is that of before."""
 
     cells: tuple[tuple[int, ...], ...] = ()
     target: BoardTarget | None = None
     sight: Any = None
+    sight_target: int | None = None
 
     @property
     def empty(self) -> bool:
@@ -193,6 +215,7 @@ class _Marker:
         target, sight = self.marks.target, self.marks.sight
         found = sight is not None and sight.found
         inside = target is not None and found and sight.in_target is True
+        inside = inside and self.marks.sight_target == target.number
         if target is not None:
             self._box(target, inside, not found)
         if found:
@@ -293,6 +316,7 @@ class _Marker:
 
 __all__ = [
     "LIVE_OLD_NS",
+    "MIRROR_NOTE",
     "MIRROR_TEXT",
     "Marks",
     "areas_text",
