@@ -79,7 +79,7 @@ def _text(dark: CameraId, part: float) -> str:
 
 
 def light_warning(levels_a: Sequence[float], levels_b: Sequence[float]) -> str | None:
-    """The warning when one camera has less than ``DARK_RATIO`` of the light of the other one, else None.
+    """The warning when one camera has less than ``DARK_RATIO`` of the light of the other, else None.
 
     The mean levels (0 to 255) of the frames of the two cameras for the same flashes, in the same
     sequence. The median of the ratios counts, from ``PAIRS_MIN`` pairs on. A pair with two dark
