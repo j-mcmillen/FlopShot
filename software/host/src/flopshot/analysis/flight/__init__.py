@@ -41,6 +41,7 @@ from flopshot.analysis.flight.result import (
 )
 from flopshot.analysis.flight.score import score_map
 from flopshot.analysis.flight.search import Event, Rest, Scene
+from flopshot.analysis.flight.shade import lamp_position
 from flopshot.analysis.lenses import nominal_r_unit_fixture
 from flopshot.analysis.settings import AnalysisSettings
 from flopshot.analysis.types import BALL_RADIUS_M, BallObservation
@@ -53,10 +54,17 @@ MAP_THREADS = 4
 
 
 def _views(
-    pictures: Pictures, camera: CameraCalibration, session: SessionCalibration | None
+    pictures: Pictures,
+    camera: CameraCalibration,
+    session: SessionCalibration | None,
+    settings: AnalysisSettings,
 ) -> dict[str, View]:
     """The cameras that have a lens for the size of their pictures, and flashes."""
     out: dict[str, View] = {}
+    t_b = np.asarray(camera.t_unit_cam_b if session is None else session.t_unit_cam_b)
+    lamp = camera.strobe_unit_m
+    if lamp is None:
+        lamp = lamp_position(t_b, settings)
     for name in CAMERAS:
         shapes = {im.shape[::-1] for (c, _), im in pictures.images.items() if c == name}
         model = camera.cameras.get(name)
@@ -66,17 +74,16 @@ def _views(
             log.warning("camera %s: the calibration is for another image size: not used", name)
             continue
         if name == "a":
-            out[name] = View(name, model, np.eye(3), np.zeros(3))
+            out[name] = View(name, model, np.eye(3), np.zeros(3), lamp)
         else:
-            t = camera.t_unit_cam_b if session is None else session.t_unit_cam_b
-            out[name] = View(name, model, np.asarray(camera.R_unit_cam_b), np.asarray(t))
+            out[name] = View(name, model, np.asarray(camera.R_unit_cam_b), t_b, lamp)
     return out
 
 
 def _radii(views: dict[str, View], settings: AnalysisSettings) -> tuple[float, float]:
     """The radii of the ball images that are possible (px)."""
     focal = [v.model.fx_px for v in views.values()]
-    part = 1.0 + settings.flight_grow
+    part = 1.0 + settings.flight_grow_search
     small = min(focal) * BALL_RADIUS_M / settings.flight_distance_max_m * part
     large = max(focal) * BALL_RADIUS_M / settings.flight_distance_min_m * part
     return small, large
@@ -172,7 +179,7 @@ def solve_shot(
     lit = pictures.with_light(s.flight_no_light_dn)
     pictures = lit if lit.images else pictures
     session = session_calibration
-    views = _views(pictures, camera_calibration, session)
+    views = _views(pictures, camera_calibration, session, s)
     if not views:
         return Solution(nothing(None, pictures, "no_calibration" if pictures.images else "no_path"))
     if session is not None:

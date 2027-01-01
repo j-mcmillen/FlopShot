@@ -21,6 +21,7 @@ import cv2
 import numpy as np
 
 from flopshot.analysis.flight.optics import OUTLINE_POINTS, View
+from flopshot.analysis.flight.shade import edge_offsets
 from flopshot.analysis.settings import AnalysisSettings
 
 #: The largest number of edges on one line.
@@ -59,14 +60,14 @@ def blurred(image: np.ndarray) -> np.ndarray:
 
 
 def _edges(
-    soft: np.ndarray, outline: np.ndarray, normals: np.ndarray, reach: float, noise: float
+    soft: np.ndarray, expected: np.ndarray, normals: np.ndarray, reach: float, noise: float
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """The edges of each line: their distance from the outline (px, NaN: no edge) and their
-    strength (grey levels for each px), both (lines, ``_EDGES``), and the lines that are fully in
-    the picture."""
+    """The edges of each line: their distance from the expected place (px, NaN: no edge) and
+    their strength (grey levels for each px), both (lines, ``_EDGES``), and the lines that are fully
+    in the picture."""
     h, w = soft.shape
     offsets = np.arange(-reach - 2.0 * _STEP, reach + 2.0 * _STEP + 1e-9, _STEP)
-    at = outline[:, None, :] + offsets[None, :, None] * normals[:, None, :]
+    at = expected[:, None, :] + offsets[None, :, None] * normals[:, None, :]
     inside = np.all((at >= 1.0) & (at <= np.array([w - 2.0, h - 2.0])), axis=(1, 2))
     lines = cv2.remap(
         soft,
@@ -80,7 +81,7 @@ def _edges(
     top = (mid >= fall[:, :-2]) & (mid > fall[:, 2:]) & (mid > noise) & inside[:, None]
     strength = np.where(top, mid, 0.0)
     order = np.argsort(-strength, axis=1, kind="stable")[:, :_EDGES]
-    rows = np.arange(len(outline))[:, None]
+    rows = np.arange(len(expected))[:, None]
     best = strength[rows, order]
     left, right = fall[rows, order], fall[rows, order + 2]
     bend = left - 2.0 * best + right
@@ -108,16 +109,22 @@ def measure(
     ``grow_sigma_px``: the expected difference of the radius from the predicted one, and how
     certain it is."""
     down = np.array([0.0, down_px])
-    outline = view.outline(p_unit)[0] + down
+    outline, ratio = view.lit_outline(p_unit)
+    outline = outline + down
     centre = view.project(p_unit) + down
     if not (np.all(np.isfinite(outline)) and np.all(np.isfinite(centre))):
         return None
     normals = outline - centre
     normals /= np.linalg.norm(normals, axis=1, keepdims=True)
     limit = 2.5 * grow_sigma_px
+    # The steepest decrease of the light is not at the outline (``shade``): on each line, the
+    # distance of an edge counts from the place where the edge of a ball at ``p_unit`` is.
+    expected = outline
+    if ratio is not None:
+        expected = outline + edge_offsets(ratio, float(view.radius(p_unit)))[:, None] * normals
     place, strength, inside = _edges(
         soft,
-        outline,
+        expected,
         normals,
         reach_px + abs(grow_px) + limit,
         settings.flight_edge_min_dn,

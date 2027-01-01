@@ -93,7 +93,7 @@ class Scene:
 
     def size(self, view: View, p: np.ndarray) -> np.ndarray:
         """The usual radius of the edge of a ball image (px)."""
-        return view.radius(p) * (1.0 + self.settings.flight_grow)
+        return view.radius(p) * (1.0 + self.settings.flight_grow_search)
 
     def look(self, cam: str, event: Event, xy: np.ndarray, r: np.ndarray) -> np.ndarray:
         """The best score near the places in the pictures of the event. NaN: not in the map."""

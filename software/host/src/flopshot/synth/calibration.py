@@ -33,6 +33,7 @@ from flopshot.storage.reader import SessionData
 from flopshot.synth.camera import CAMERAS, StereoRig
 from flopshot.synth.camera import CameraModel as SynthCameraModel
 from flopshot.synth.geometry import SessionGeometry
+from flopshot.synth.scene import Strobe
 from flopshot.synth.truth import geometry_from_json, read_truth, rig_from_json
 
 #: The identifiers of a synthetic calibration.
@@ -56,15 +57,20 @@ def _lens(model: SynthCameraModel) -> CameraModel:
 
 
 def synthetic_camera_calibration(
-    rig: StereoRig, calibration_id: str = SYNTHETIC_CALIBRATION_ID
+    rig: StereoRig,
+    calibration_id: str = SYNTHETIC_CALIBRATION_ID,
+    strobe: Strobe | None = None,
 ) -> CameraCalibration:
-    """The camera calibration of section 6.5 from the rig of the synthetic model (exact)."""
+    """The camera calibration of section 6.5 from the rig of the synthetic model (exact).
+    ``strobe``: the lamp of the rendered scenes, ``None``: the default (``synth.scene.Strobe``), as
+    in all the shot sets."""
     return CameraCalibration(
         calibration_id=calibration_id,
         cameras={c: _lens(rig.model(c)) for c in CAMERAS},
         R_unit_cam_b=rig.R_unit_cam_b,
         t_unit_cam_b=rig.t_unit_cam_b,
         rms_px={c: 0.0 for c in CAMERAS},
+        strobe_unit_m=(strobe or Strobe()).position_unit_m,
     )
 
 

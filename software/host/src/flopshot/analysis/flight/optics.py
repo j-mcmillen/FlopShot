@@ -40,6 +40,9 @@ class View:
     model: CameraModel
     r: np.ndarray
     t: np.ndarray
+    #: The position of the lamp of the strobe (unit frame, m). ``None``: ``measure`` does not
+    #: correct the edges for the direction of the light.
+    lamp: np.ndarray | None = None
 
     @property
     def size(self) -> tuple[int, int]:
@@ -72,7 +75,10 @@ class View:
 
     def outline(self, p_unit: np.ndarray) -> np.ndarray:
         """The outline (n, ``OUTLINE_POINTS``, 2) of balls at ``p_unit`` (n, 3)."""
-        p = np.atleast_2d(np.asarray(p_unit, dtype=np.float64))
+        return self.project(self._limb(np.atleast_2d(np.asarray(p_unit, dtype=np.float64))))
+
+    def _limb(self, p: np.ndarray) -> np.ndarray:
+        """The points (n, ``OUTLINE_POINTS``, 3) of the balls at ``p`` (n, 3) on the outline."""
         v = p - self.t
         d = np.linalg.norm(v, axis=1, keepdims=True)
         z = v / d
@@ -84,7 +90,21 @@ class View:
         a /= np.linalg.norm(a, axis=1, keepdims=True)
         b = np.cross(z, a)
         ring = _COS[None, :, None] * a[:, None, :] + _SIN[None, :, None] * b[:, None, :]
-        return self.project(centre[:, None, :] + rad[:, None, :] * ring)
+        return centre[:, None, :] + rad[:, None, :] * ring
+
+    def lit_outline(self, p_unit: np.ndarray) -> tuple[np.ndarray, np.ndarray | None]:
+        """``outline`` of one ball (``OUTLINE_POINTS``, 2), and for each point the light on it as a
+        part of the light toward the camera (``shade.edge_offsets``). ``None``: no lamp."""
+        p = np.asarray(p_unit, dtype=np.float64)
+        limb = self._limb(p[None])[0]
+        outline = self.project(limb)
+        if self.lamp is None:
+            return outline, None
+        light = self.lamp - limb
+        sight = self.t - limb
+        sight /= np.linalg.norm(sight, axis=1, keepdims=True)
+        across = ((limb - p) * light).sum(axis=1) / BALL_RADIUS_M
+        return outline, across / np.maximum((sight * light).sum(axis=1), 1e-9)
 
     def circles(self, p_unit: np.ndarray) -> np.ndarray:
         """The circles (n, 3: x, y, r) of ``geometry.sphere_circles``."""

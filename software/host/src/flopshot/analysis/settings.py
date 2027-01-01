@@ -245,9 +245,16 @@ class AnalysisSettings:
     flight_bounce_side_m: float = 0.010
     flight_bounce_sink_m: float = 0.008
     flight_bounce_height_m: float = 0.012
-    #: The mean relative difference between the measured and the real radius of a ball image: the
-    #: edge of a ball is dark, thus the measured radius is too small.
-    flight_grow: float = -0.09
+    #: The position of the lamp: the centre of the emitters from the centre of the baseline (m),
+    #: toward camera A, down, and behind the optical centres (hardware/enclosure/README.md, "The
+    #: strobe position"). ``CameraCalibration.strobe_unit_m`` replaces it (synthetic sessions).
+    flight_lamp_m: tuple[float, float, float] = (0.0001, 0.0, 0.0082)
+    #: The mean relative difference between the measured and the real radius of a ball image, after
+    #: the correction for the light of the lamp (``flight.shade``).
+    flight_grow: float = -0.05
+    #: The same without that correction, for the search: the edge of a ball is dark, thus the ring
+    #: of the largest change of the grey level is smaller than the ball.
+    flight_grow_search: float = -0.09
     #: The number of starts of each model that the fit examines.
     flight_fits_max: int = 5
     #: The choice between a straight path and a bounce. A straight path with a mean squared residual
