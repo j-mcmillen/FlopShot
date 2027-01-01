@@ -104,6 +104,20 @@ class FakeTeeWatcher:
             cam.last = view
             return view
 
+    def light(self, camera: CameraId, t: float, image: np.ndarray, lit: bool | None) -> bool | None:
+        with self.lock:
+            self.calls.append(("light", camera, t, lit))
+            cam, zone = self.cams[camera], self.config.zones.get(camera)
+            if zone is None:
+                return None
+            yy, xx = np.ogrid[0 : image.shape[0], 0 : image.shape[1]]
+            mean = float(image[(xx - zone.cx) ** 2 + (yy - zone.cy) ** 2 <= zone.r**2].mean())
+            if lit is False:
+                cam.unlit_mean = mean
+            if not lit or cam.unlit_mean is None:
+                return None
+            return mean - cam.unlit_mean >= self.config.flash_min_delta
+
     def status(self, t: float) -> TeeStatus:
         with self.lock:
             zones = [c for c in ("a", "b") if c in self.config.zones]

@@ -437,6 +437,35 @@ class TeeWatcher:
             log.exception("Tee watcher: error for a frame of camera %r", camera)
             return TeeView(camera, t, "dark", None, 0.0, None)
 
+    def light(self, camera: CameraId, t: float, image: Any, lit: bool | None) -> bool | None:
+        """Only ``flash_seen`` of the view that ``feed`` gives for a watch frame (issue #675): no
+        search for the ball, and no effect on the status. Call ``reset`` before the next ``feed``.
+        Never raises."""
+        try:
+            return self._watch_light(camera, t, image, lit)
+        except Exception:
+            log.exception("Tee watcher: error for the light of a frame of camera %r", camera)
+            return None
+
+    def _watch_light(self, camera: CameraId, t: float, image: Any, lit: bool | None) -> bool | None:
+        cam = self._cams.get(camera)
+        if cam is None or lit is None or not finite(t):
+            return None
+        t = float(t)
+        img = decode_image(getattr(image, "payload", image))
+        if img is None or (cam.size is not None and (img.shape[1], img.shape[0]) != cam.size):
+            return None
+        region = self._region(cam, img.shape)
+        if region is None:
+            return None
+        roi = img[region.y0 : region.y1, region.x0 : region.x1]
+        if not lit:
+            self._unlit(cam, t, roi, region)
+            return None
+        if cam.ref_shape != region.shape or not 0.0 <= t - cam.ref_t <= REF_MAX_AGE_S:
+            return None
+        return self._flash_seen(cam, t, roi, region)
+
     def _feed(self, camera: CameraId, t: float, image: Any, lit: bool | None) -> TeeView:
         cam = self._cams.get(camera)
         if cam is None:
