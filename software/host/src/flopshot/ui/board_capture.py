@@ -214,6 +214,8 @@ class TextRuler(QLabel):
     def height_of(self, label: QLabel, width: int, text: str | None = None) -> int:
         """``text`` None: that of the label."""
         text = label.text() if text is None else text
+        if not text:  # a label that never had a text has no height, and another empty one has one
+            return max(0, label.heightForWidth(width))
         font = label.font()
         key = (font.key(), text, width)
         height = self._heights.get(key)
