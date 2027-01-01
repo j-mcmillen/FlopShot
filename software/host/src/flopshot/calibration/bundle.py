@@ -210,6 +210,9 @@ class _Problem:
                 "ids": np.concatenate([self.views[i].ids for i in idx]),
                 "px": np.concatenate([self.views[i].px for i in idx]),
                 "body": np.repeat(self.view_body[idx], counts),
+                # The views one after the other: the first corner and the body of each.
+                "first": np.concatenate([[0], np.cumsum(counts)[:-1]]).astype(np.int64),
+                "bodies": self.view_body[idx],
             }
         self.size = 24 + 3 + self.plane_basis.shape[2]
         free = np.ones(self.size, dtype=bool)
@@ -286,19 +289,22 @@ class _Problem:
             flat = jc.reshape(-1, 24)
             common += flat.T @ flat
             g_common += flat.T @ e.ravel()
-            np.add.at(corner, ids, np.einsum("nij,nik->njk", jk, jk))
-            np.add.at(g_corner, ids, np.einsum("nij,ni->nj", jk, e))
-            np.add.at(pose, body, np.einsum("nij,nik->njk", jp, jp))
-            np.add.at(g_pose, body, np.einsum("nij,ni->nj", jp, e))
-            ck = np.zeros((n_corners, 24, 3))
-            np.add.at(ck, ids, np.einsum("nij,nik->njk", jc, jk))
-            common_corner += ck.transpose(1, 0, 2)
-            cp = np.zeros((bodies, 24, 6))
-            np.add.at(cp, body, np.einsum("nij,nik->njk", jc, jp))
-            common_pose += cp.transpose(1, 0, 2)
-            kp = np.zeros((n_corners, bodies, 3, 6))
-            np.add.at(kp, (ids, body), np.einsum("nij,nik->njk", jk, jp))
-            corner_pose += kp.transpose(0, 2, 1, 3)
+            jct, jpt, jkt = (j.transpose(0, 2, 1) for j in (jc, jp, jk))
+            err = e[:, :, None]
+            # A body is one time in the views of a camera, and a corner one time in a view.
+            first, of = c["first"], c["bodies"]
+            pose[of] += np.add.reduceat(jpt @ jp, first)
+            g_pose[of] += np.add.reduceat((jpt @ err)[:, :, 0], first)
+            common_pose[:, of] += np.add.reduceat(jct @ jp, first).transpose(1, 0, 2)
+            corner_pose[ids, :, body] += jkt @ jp
+            # The sum over the views for each corner: x, y, z against the corner, the common
+            # unknowns and the error.
+            each = np.zeros((n_corners, bodies, 3, 28))
+            each[ids, body] = np.concatenate([jkt @ jk, jkt @ jc, jkt @ err], axis=2)
+            total = each.sum(axis=1)
+            corner += total[:, :, :3]
+            common_corner += total[:, :, 3:27].transpose(2, 0, 1)
+            g_corner += total[:, :, 27]
         # From the corners (x, y, z of each) to the shape coefficients.
         m = self.plane_basis.shape[2]
         basis = np.zeros((n_corners, 3, 3 + m))

@@ -6,7 +6,7 @@ This document describes the camera calibration tool of task V3-T1 (issue #75): t
 
 Owner decisions of 11 December 2026 for this task:
 
-1. **Optics.** The infrared filters are now fitted (the first measurement of the two cameras with the 850 nm filters and the focus set: 12 December 2026, issue #219; [vision design](vision-design.md), the row of `FOCAL_NOMINAL_PX`). A final camera calibration is thus possible. The tool was made and tested with synthetic pictures. The first use with the real cameras and the strobe was on 29 December 2026 (issue #541): the tool refused the two runs. After that, the app got the short bursts of section 5.5. No accepted calibration with these bursts is recorded. Each result records the state of the optics: `"final"` (filters installed, focus locked) or `"provisional"`. A provisional calibration must be done again with the final optics.
+1. **Optics.** The infrared filters are now fitted (the first measurement of the two cameras with the 850 nm filters and the focus set: 12 December 2026, issue #219; [vision design](vision-design.md), the row of `FOCAL_NOMINAL_PX`). A final camera calibration is thus possible. The tool was made and tested with synthetic pictures. The first use with the real cameras and the strobe was on 29 December 2026 (issue #541): the tool refused the two runs. After that, the app got the short bursts of section 5.5. The tool also refused the pictures of 1 January 2027; the calculation of issue #679 accepts them with a warning (section 2.2). Each result records the state of the optics: `"final"` (filters installed, focus locked) or `"provisional"`. A provisional calibration must be done again with the final optics.
 2. **Target.** A ChArUco board that the owner makes with a 3D printer. The board is a parameter.
 3. **Scope.** The tool only. No window, no change of `session.json`.
 
@@ -15,8 +15,8 @@ Owner decisions of 11 December 2026 for this task:
 1. **Pictures.** The user holds the board in front of the two cameras. The cameras run free in stream mode (section 5). The app gives the light with the calibration flashes of the strobe, two short flash sequences for each position of the board (section 5.5, issues #528 and #541). A picture can also have only one camera.
 2. **Detection.** OpenCV finds the markers and the inner corners of the board (`cv2.aruco.CharucoDetector`). The tool refines each corner with `cv2.cornerSubPix`, measures the sharpness and the saturation, and rejects a bad picture (section 5.1). The window of `cornerSubPix` does not reach the markers of the board: on a steep board far from the camera a larger window moved corners by up to 1.7 px.
 3. **Order and copies.** The calculation sorts the pictures by their names: the order of the input does not change the result or its identifier. A picture that shows the same pose of the board as an earlier picture is a copy (the rule of `check_picture`, section 4.3). The calculation does not use a copy and names it in the warning `copies`. Copies (for example frames of a video) would make the uncertainty of step 6 too small.
-4. **Lens of each camera and shape of the board.** `cv2.calibrateCameraExtended` with all the accepted pictures of the camera. The model is a pinhole with the radial and tangential distortion of OpenCV (section 2.1). The scale comes only from the board numbers. The board can be bent (section 6.4): the calculation estimates one shape of the board for the two cameras and corrects the corner positions of the board for it.
-5. **Camera B.** `cv2.stereoCalibrateExtended` from the pairs, with the two lenses of step 4 fixed. The corners of a pair are matched by their identifiers: a part of the board is sufficient. The result is `R_unit_cam_b` and `t_unit_cam_b` in the unit frame (the frame of camera A, [vision frames](vision-frames.md), section 5.2).
+4. **First values.** `cv2.calibrateCamera` with all the accepted pictures of each camera and a flat board.
+5. **The common solution** (`flopshot.calibration.bundle`, issue #679). One least-squares calculation has all the unknown values at the same time: the two lenses, the position of camera B, the pose of the board in each picture and the shape of the board (section 6.4). The model of the lens is a pinhole with the radial and tangential distortion of OpenCV (section 2.1). The scale comes only from the board numbers. A pair has one pose of the board for the two cameras: a part of the board is sufficient. The result is `R_unit_cam_b` and `t_unit_cam_b` in the unit frame (the frame of camera A, [vision frames](vision-frames.md), section 5.2). Single wrong corners have almost no effect (section 2.2).
 6. **Quality numbers** (section 6.2) and an uncertainty from a grouped jackknife: the calculation is done again 10 times, each time without one tenth of the pictures (and with the shape of the board estimated again). The spread gives the standard deviations of the position of camera B and of the effect on the shot values (section 7).
 7. **Status.** `"refused"` if a refusal rule applies, `"warning"` if only warnings apply, else `"ok"`. Each reason tells the problem in plain words, and the picture if one picture is the cause. The analysis does not use a refused result. An error of OpenCV in a step is the refusal `failed`, which names the step (not a crash of the tool).
 
@@ -39,6 +39,27 @@ Why not a model with more coefficients:
 The synthetic truth lens of the tests has a barrel distortion of `k1 = -0.30` (approximately 8 % at the corners of the image), and `k2`, `k3`, `p1` and `p2` that are not zero (section 9). With the default model the error at the edge of the image is the same as at the centre (0.137 px and 0.136 px): the model fits. A truth lens outside the model, an equidistant fisheye (`r = f θ`) at the real field of view of 55°, also gives the same error at the edge and at the centre, and the shot values stay inside half of the budget (test `test_a_lens_outside_the_model_gives_the_shot_values`).
 
 The warning `edge_error` (the error at the edge more than 2 times the error at the centre, and more than 0.3 px) is a weak check. With equidistant lenses of 81°, 105° and 133° field of view (much wider than the real lens) the ratio was only 0.98, 1.08 and 1.43, and the RMS at the edge 0.14 px to 0.24 px: the 5 coefficients spread the error of the model over the full image. Thus the warning did not fire in any case of the review. A lower factor would also fire for good fits (a ratio up to 1.15 occurs with the default lens). The rule stays; the tool does not rely on it. A lens that the model does not fit shows mostly as a large reprojection error, a large epipolar error, or a false bend of the board (section 6.4). For a real lens that is much wider than 55°, the analysis needs a model with more coefficients (open item, section 12).
+
+### 2.2 Why one common solution, and the wrong corners
+
+Until issue #679 the tool calculated each lens from the pictures of its camera, and then the position of camera B with these two lenses fixed (`cv2.stereoCalibrate`). Single wrong corners had the full weight. The tool refused the first real calibration with good pictures (1 January 2027, 34 pairs in the hand). The trial with these pictures:
+
+| Method | Reprojection RMS A / B (px) | Epipolar RMS (px) | Baseline (mm) | 2 standard deviations: speed / VLA / HLA |
+| --- | --- | --- | --- | --- |
+| Before: the lenses first, then camera B | 0.56 / 0.50 | 0.83 | 244.3 | 0.297 % / 0.187° / 0.228° |
+| Common solution, each corner with the full weight | 0.59 / 0.53 | 0.42 | 245.0 | 0.061 % / 0.044° / 0.054° |
+| Common solution, robust weight, a smooth bend | 0.62 / 0.54 | 0.42 | 245.1 | 0.017 % / 0.034° / 0.023° |
+| The same and the place of each corner (the tool now); the errors without the wrong corners | 0.22 / 0.23 | 0.24 | 245.1 | 0.024 % / 0.025° / 0.013° |
+
+What the pictures show:
+
+- **Single corners were wrong, not the pictures.** 68 of 2486 corners (2.7 %) had an error of more than 0.8 px, up to 5 px. The causes: a fault of the print at the first corner of the board, the glitter of the strobe light on the print, and covered squares. The median error of all the corners is 0.15 px.
+- **The movement of the board was not the cause**, and a bend for each picture did not help: the error of pictures that the calculation did not use changed from 0.310 px to 0.307 px only.
+- **The errors are constant in pixels, not in mm on the board**, after the wrong corners are out: 0.20 px at 0.4 m and 0.23 px at 0.9 m (0.05 mm and 0.16 mm). Thus the limits of section 6.1 stay in pixels.
+- **The check with pictures that the calculation did not use** (5 parts, each part left out one time; the same correct corners for each method): epipolar 0.83 px before, 0.24 px now.
+- `cv2.calibrateCameraRO` (the board points as unknowns) needs the same corners in each picture: only 4 of 34 pictures of camera A and 3 of 34 of camera B had all the 48 corners. It cannot be used.
+
+**The weight.** Each corner has the weight `1 / (1 + (e / 0.4 px)²)` (`e`: its error). After the calculation, a corner is **wrong** when its error is more than 0.8 px and more than 4 times the usual error (the median of all the errors gives the usual error). The quality numbers of section 6.2 do not contain the wrong corners; `capture.wrong_corners` counts them. When most of the corners have a large error (for example pairs that were not taken at the same time), the usual error is large too, no corner is wrong, and the limits refuse the result.
 
 ## 3. The board
 
@@ -124,7 +145,7 @@ The pictures must have:
 
 - `guidance(pictures, board)` gives `ready`, `enough`, the state of each camera (pictures, coverage, tilted pictures, distance range) and the list `missing` of instructions, the most important first.
   - `ready`: the rules of the calculation for the number of pictures and pairs, the coverage and the tilt do not refuse the pictures. This is necessary, not sufficient: the result can still be refused, for example by its uncertainty (section 6.1).
-  - `enough`: ready, 20 pairs, and a trial calculation with the uncertainty (`calibrate` with the jackknife, approximately 2 s for 20 pairs) does not refuse the pictures. Its result is `trial_result`. If the trial calculation refuses, `missing` tells its reasons and asks for pictures at other distances and tilts. Example (review finding U2 of pull request #201): 24 pairs, all at 0.78 m, pass the rules of `ready`, and the calculation refuses them (2 standard deviations of the speed 0.13 % to 0.19 %); the guidance does not say enough.
+  - `enough`: ready, 20 pairs, and a trial calculation with the uncertainty (`calibrate` with the jackknife, approximately 2 s to 5 s for 20 to 34 pairs) does not refuse the pictures. Its result is `trial_result`. If the trial calculation refuses, `missing` tells its reasons and asks for pictures at other distances and tilts. Example: 24 pairs with a detection error of 0.6 px pass the rules of `ready`, and the calculation refuses them; the guidance does not say enough.
   - The instructions count the pictures in words ("1 more picture", "8 more pictures").
 - `check_picture(picture, previous, board)` tells if a new picture is useful: accepted by the detection, not a copy of an earlier picture, and the number of new cells of the coverage grid.
   - **The rule of a copy** (`same_pose`). A camera can compare two pictures if they have 80 % or more of the corners of the smaller one in common. The board did not move in this camera if the median distance of the common corners is less than 25 px. The picture is a copy if one camera or more can compare the two pictures, and the board did not move in each of these cameras. Thus a board that did not move is a copy also when one camera finds fewer corners, or does not find the board (the light of the flashes can be weak).
@@ -265,22 +286,26 @@ The vision design gives no limit for the camera calibration (open item 7 of the 
 
 | Rule | Limit | Result | Reason for the value |
 | --- | --- | --- | --- |
-| Effect of the uncertainty on the shots (section 7) | 2 standard deviations: speed 0.1 %, VLA 0.1°, HLA 0.1° | refused | The measured limits are 0.5 % (speed), 0.25° (VLA) and 0.6° (HLA) (one standard deviation). The calibration is a bias of all the shots; 0.1 % and 0.1° are small parts of these limits, and the same value as the detector bias limit of AC2 (0.1 %). |
+| Effect of the uncertainty on the shots (section 7) | 2 standard deviations. Target: speed 0.1 %, VLA 0.1°, HLA 0.1°. Limit: 0.3 %, 0.3°, 0.3° (owner decision, issue #679) | warning above the target (the result is stored and used), refused above the limit | The measured limits are 0.5 % (speed), 0.25° (VLA) and 0.6° (HLA) (one standard deviation). The calibration is a bias of all the shots; 0.1 % and 0.1° are small parts of these limits, and the same value as the detector bias limit of AC2 (0.1 %). |
 | Pictures of each camera | 12 or more | refused | Fewer pictures give an uncertain distortion. |
 | Pairs | 8 or more, with 8 common corners or more | refused | The position of camera B. |
-| Coverage | 70 % or more of the cells of a grid of 8 x 5 over the image, and each corner cell | refused | The distortion is largest at the corners; the ball path crosses the full width of the image. |
+| Coverage | 70 % or more of the required cells of a grid of 8 x 5 over the image, and each corner cell that is required. Without a camera height all the cells are required; else see below the table | refused | The distortion is largest at the corners; the ball path crosses the full width of the image. |
 | Tilt | 3 pictures with a tilt of 20° or more; a tilt of 15° or more about each axis | refused | Without tilt the focal length is not known. |
-| Reprojection error of a camera (RMS) | warning above 0.3 px, refused above 0.5 px | warning / refused | The detection gives 0.14 px RMS (0.1 px in x and in y). 0.5 px means a wrong model, a bent board or wrong detections. |
+| Reprojection error of a camera (RMS) | warning above 0.3 px, refused above 0.5 px | warning / refused | The detection gives 0.14 px RMS (0.1 px in x and in y). 0.5 px means a wrong model or wrong detections. The wrong corners (section 2.2) are not in this number. |
+| Wrong corners of a camera (section 2.2) | warning above 5 % of its corners, refused above 15 % | warning / refused | The real pictures of 1 January 2027 had 2.7 %. First values. |
+| Print of the board (section 6.4) | one corner more than 0.3 mm from its place, the other corners more than 0.15 mm (RMS), or more than 0.5 mm out of a plane | warning (`board_print`), the result is corrected | The real board: 1.0 mm (a fault of the print), 0.05 mm and 0.09 mm. First values. |
 | Bend of the board (section 6.4) | the change of the shot values by the bend: warning above 0.5 times the budget, refused above 5 times the budget | warning / refused | The budget of this table (0.1 %, 0.1°). The tool corrects a smooth bend; the refusal limit keeps the part that the correction cannot model small. |
 | Orientation | camera B turned by more than 90° about its optical axis relative to camera A, or camera B on the -x side of camera A | refused | The analysis expects upright images and camera B toward the target ([vision frames](vision-frames.md), sections 4.4 and 14). A camera image turned by 180° or mirrored, or cameras A and B exchanged. |
 | Copies | a picture with the same pose of the board as an earlier picture | warning, the copy is not used | Section 2, step 3. |
 | An error of OpenCV in a step | - | refused (`failed`), the step is named | For example corners that do not give a pose. |
-| Epipolar error of the pairs (RMS) | warning above 0.3 px, refused above 0.5 px | warning / refused | Pairs with a moving board or wrong pairs. |
-| One picture | RMS more than 3 times the median of the pictures and more than 0.3 px | refused, the picture is named | A picture with a moving or bent board. Remove it (`--exclude`) and calculate again. |
+| Epipolar error of the pairs (RMS) | warning above 0.3 px, refused above 0.5 px | warning / refused | Pairs that were not taken at the same time, or wrong detections. The text tells which one: the tool also calculates with separate poses for each camera. If the median error is then less than 0.67 times as large, each camera alone agrees with the board, and the text names a movement between the two pictures. Else it does not. |
+| One picture | more than one third of its corners are wrong, or RMS more than 3 times the median of the pictures and more than 0.3 px | refused, the picture is named | A glare or a hand over a large part of the board, or a pair that was not taken at the same time. Remove it (`--exclude`) and calculate again. |
 | Edge against centre | RMS at the edge more than 2 times the RMS at the centre and more than 0.3 px | warning | The lens model does not fit (section 2.1). |
 | Baseline against the expected value (250 mm, or the camera spacing that the user gives) | warning above 1 %, refused above 2 % | warning / refused | A wrong square size of the board. The refusal limit is the tolerance of the camera bar (section 6.3). |
 | Distance range | less than 0.25 m for a camera | warning | All the boards at 0.6 m from the camera that they face give 0.18 m (the other camera sees them nearer or farther); the plan of section 4.1 gives 0.4 m. |
 | Optics | provisional | warning | Owner decision 1. |
+
+**The cells that a board can reach** (`flopshot.calibration.reach`, issue #679). The cameras look level, near the mat. The lowest corners of a board that stands on the mat are 31 mm above the mat (one square and the white border). Near the unit these corners are still above the bottom of the image. With the setting `camera_height_m` (the height of the cameras above the mat; `--camera-height-mm`), a cell is not required when its top row is below `principal row + focal length * (camera height - 0.031 m) / 0.4 m`. 0.4 m is the smallest distance at which the guidance asks for a board. The rule uses the solved lens. Example, the unit of 1 January 2027: 1362 px, principal row 364, height 0.094 m: the limit is row 578, and the bottom row of cells (from row 640) is not required. `coverage_fraction` is the part of the required cells that have corners. The distortion is not measured in the cells without corners. A ball there has a larger error than `budget_sigma` tells.
 
 The proposed limits of the error against the truth for the synthetic tests (section 9) come from the same budget.
 
@@ -288,14 +313,15 @@ The proposed limits of the error against the truth for the synthetic tests (sect
 
 The result file has these numbers (section 8):
 
-- **Reprojection error** (`rms_px`, `max_px` of each camera): the distance between a detected corner and the corner that the calibration projects. Also near the centre and near the edge of the image (`rms_inner_px`, `rms_outer_px`: the edge is more than 60 % of the half diagonal from the centre), and for each picture (`pictures`).
-- **Epipolar error** (`epipolar_rms_px`, `epipolar_max_px`): the distance of a corner of camera B from the line that its corner in camera A gives, in pixels of the image without distortion. It tests the position of camera B. The analysis makes pairs of ball images with a limit of 2 px ([vision design](vision-design.md), section 8, step 7).
-- **Coverage** (`coverage`, `coverage_fraction`): the number of corners in each cell of the grid of 8 x 5.
+- **Reprojection error** (`rms_px`, `max_px` of each camera): the distance between a detected corner and the corner that the calibration projects, without the wrong corners (section 2.2). Also near the centre and near the edge of the image (`rms_inner_px`, `rms_outer_px`: the edge is more than 60 % of the half diagonal from the centre), and for each picture (`pictures`).
+- **Epipolar error** (`epipolar_rms_px`, `epipolar_max_px`): the distance of a corner of camera B from the line that its corner in camera A gives, in pixels of the image without distortion. Without the wrong corners. It tests the position of camera B. The analysis makes pairs of ball images with a limit of 2 px ([vision design](vision-design.md), section 8, step 7).
+- **Coverage** (`coverage`, `coverage_fraction`): the number of corners in each cell of the grid of 8 x 5, and the part of the required cells that have corners (section 6.1).
 - **Distance and tilt** of the board in each picture.
 - **Standard deviations** of the solver (`sigma` of each camera: fx, fy, cx, cy and the distortion), and of the jackknife (`sigma` of `stereo`: the baseline, the position and the rotation of camera B).
 - **Effect on the shots** (`budget_sigma`, section 7).
 - **Baseline check** (`baseline_check`): the calibrated baseline against the expected value.
-- **Shape of the board** (`capture.board_shape`, section 6.4): `bend_mm` (the corners out of their best plane, highest minus lowest) and `bend_sigma_mm`, `sag_x_mm` and `sag_y_mm` (the centre line of the squares relative to the two edges, along the rows and along the columns; positive is away from the cameras), `twist_mm`, and `effect_speed_pct`, `effect_vla_deg`, `effect_hla_deg`: the change of the shot values by the bend (a calculation with a flat board against the corrected calculation).
+- **Shape of the board** (`capture.board_shape`, section 6.4): `bend_mm` (the corners out of their best plane, highest minus lowest) and `bend_sigma_mm`, `sag_x_mm` and `sag_y_mm` (the centre line of the squares relative to the two edges, along the rows and along the columns; positive is away from the cameras), `twist_mm`, and `effect_speed_pct`, `effect_vla_deg`, `effect_hla_deg`: the change of the shot values by the shape (a calculation with a flat board against the corrected calculation). `print_rms_mm`, `print_max_mm`, `print_max_row`, `print_max_col`: the corners in the plane of the board against the board numbers (the RMS without the corners that have a fault, the largest distance, and the row and the column of this corner from the top left). `corner_offsets_mm`: x, y and z of each corner (mm), in the order of the identifiers.
+- **Wrong corners** (`capture.wrong_corners`, section 2.2): `count`, `corners` (all the corners) and `pictures` (the number for each picture and camera).
 - **Pictures not used**: `rejected` of a picture is a code of the detection (section 5.1), `"excluded"` (`--exclude`) or `"copy"` (section 2, step 3).
 
 ### 6.3 The scale and a wrong square size
@@ -315,32 +341,27 @@ Thus a refusal at 2 % does not refuse a correct board on a bar inside its tolera
 
 **A scale error smaller than 2 % is not found by this tool, and it is not in `budget_sigma` (section 7).** A scale error goes fully into the ball speed: 1 % of scale is 1 % of speed, 10 times the budget of 0.1 %. The scale check of the fixture solver ([calibration fixture specification](calibration-fixture-spec.md), section 14; task V3-T4) must find it in each session. Measure the board (section 3.2).
 
-### 6.4 The bend of the board
+### 6.4 The shape of the board
 
-A bent board moves the corners out of the plane that the board numbers give. The calculation then puts the error into the lens: with a cylindrical sag of 0.2 mm over the 198 mm of the squares the focal length was 6.5 px too large and the speed 0.114 % too small, with a reprojection error of only 0.142 px (the review of pull request #201). Measured without a correction (24 pairs, noise 0.1 px):
+A real board is not exactly as its numbers: it is bent, and a print has small errors of the places of its corners. The common solution (section 2, step 5) has the shape of the board as unknowns. One shape for the two cameras and all the pictures: it is one board. The setting `board_shape`:
 
-| Sag | Speed error | VLA error | HLA error |
-| --- | --- | --- | --- |
-| 0.05 mm | -0.037 % | | |
-| 0.1 mm | -0.063 % | | |
-| 0.2 mm | -0.114 % to -0.132 % | -0.02° | +0.06° |
-| 0.5 mm | -0.265 % to -0.273 % | -0.05° | +0.16° |
-| 1 mm | -0.49 % | | |
+- `"corners"` (default): the bend and the place of each corner in the plane of the board.
+- `"quadratic"`: the bend only.
+- `"flat"`: the board numbers as they are.
 
-Thus the tool estimates the shape of the board. The model: each corner gets a height `z = c1 u² + c2 v² + c3 u v` over the board plane (`u` and `v` go from -1 to 1 over the squares; a constant and a tilt are a pose of the board, not a bend). The calculation does Gauss-Newton steps of `c1`, `c2`, `c3` with all the lens values and the board poses of the two cameras free, and calculates the lenses again with OpenCV after each step. One shape for the two cameras: it is one board. The method works with partial views. (The release-object method of OpenCV, `cv2.calibrateCameraRO`, also estimates the board points, but it needs the same corners in each picture.) The setting `board_shape` is `"quadratic"` (default) or `"flat"` (no shape, the board numbers as they are).
+**The bend.** Each corner gets a height `z = c1 u² + c2 v² + c3 u v` over the board plane (`u` and `v` go from -1 to 1 over the squares; a constant and a tilt are a pose of the board, not a bend).
 
-With the correction (test `test_a_bent_board_is_corrected_and_reported`, 2 noise seeds):
+**The places in the plane.** Each corner gets an offset in x and in y, with a prior of 0.1 mm for a square of 24 mm (`1/240` of the square side). The offsets together contain no movement, no turn and no common scale: the scale comes only from the board numbers (section 6.3). A corner with an offset of more than 0.3 mm for a square of 24 mm has a fault of the print and does not count for this rule. Without this exception, the fault of 1 mm of the real board changed the scale by 0.07 %.
 
-| Sag | Measured sag | Speed error | VLA error | HLA error |
-| --- | --- | --- | --- | --- |
-| 0 (flat) | 0.007 mm, 0.008 mm | -0.009 %, -0.019 % (without the shape model: -0.009 %, -0.025 %) | -0.001°, -0.005° | +0.003°, -0.008° |
-| 0.2 mm | 0.209 mm, 0.205 mm | -0.009 %, -0.025 % | -0.002°, -0.010° | -0.004°, -0.010° |
-| 0.5 mm | 0.509 mm, 0.500 mm | -0.006 %, -0.016 % | +0.001°, +0.001° | +0.005°, +0.004° |
-| 1 mm | | +0.011 %, -0.035 % | | (refused) |
+The real board of 1 January 2027: the first corner (row 1, column 1) is 1.0 mm from its place (a fault of the print), the other corners 0.05 mm (RMS), and the board is 0.09 mm out of a plane. The two halves of the pictures gave the same offsets in the plane (correlation 0.91 in x and 0.97 in y).
 
-The quality numbers of the bend are in `capture.board_shape` (section 6.2). The limits use the effect of the bend on the shot values (`effect_speed_pct` and the angles), as a part of the budget of section 6.1: above 0.5 times the budget a warning (approximately 0.1 mm of sag on the default board), above 5 times the budget a refusal (approximately 1 mm). The correction models a smooth bend only. A real board can have another shape (a corner that is lifted, a wave). The refusal limit assumes that the model takes 80 % or more of the real bend: then the part that stays is less than the budget. This is not measured on a real board (decision for the owner).
+**The effect of the bend is small now.** A pair fixes the lenses better than the pictures of one camera. Synthetic boards (24 pairs, noise 0.1 px): with the board numbers as they are (`"flat"`) the speed error stays less than 0.05 % for a sag of 0.2 mm, 0.5 mm and 1 mm. Before issue #679 it was 0.11 %, 0.27 % and 0.49 %. With the shape the errors are less than 0.05 % and 0.05°, and the measured sag is correct to 0.04 mm (test `test_a_bent_board_is_corrected_and_reported`).
 
-**The rule for the board stays**: make it flat to 0.1 mm or better (glue it to a flat, stiff plate). A refused `uncertain` result with a high reprojection or epipolar error names a bent or moving board: more pictures do not help then.
+**The rules.** The warning `board_print` tells how far the board is from its numbers (section 6.1). The rule `bend` uses the effect of the shape on the shot values (`effect_speed_pct` and the angles): a warning above 0.5 times the budget, a refusal above 5 times.
+
+**A board that is smaller than its numbers** in the two directions changes only the scale (section 6.3): no calculation finds it from the pictures. Different shrinkage along the rows and along the columns is a part of the shape, and the result is corrected for it.
+
+**The rule for the board stays**: make it flat to 0.1 mm or better (glue it to a flat, stiff plate), and examine the print for faults at the corners of the squares.
 
 ## 7. Effect on the shot values
 
@@ -359,7 +380,7 @@ The result gives the largest error of the speed (percent), of the VLA and of the
 **What `budget_sigma` does not contain.** It is the random part of the calibration: the spread of the result over the pictures. It does not contain a bias that is the same in all the pictures:
 
 - **The scale** (section 6.3): a wrong square size of less than 2 % is not refused and goes fully into the speed. The scale check of the fixture (task V3-T4) must find it.
-- **The shape of the board** (section 6.4): the part of a real bend that the quadratic model does not take.
+- **The shape of the board** (section 6.4): the part of a real bend that the quadratic model does not take, and the mean scale of the board.
 - **A bias of the lens model**: a real lens that the 5 coefficients do not fit (section 2.1).
 - **A bias of the detection** that is the same in all the pictures (for example the corners of a real print at 850 nm).
 
@@ -392,32 +413,34 @@ Main synthetic session (24 pairs, default board, corner noise 0.1 px, test `test
 
 | Parameter | Truth | Recovered | Error | Limit of the test |
 | --- | --- | --- | --- | --- |
-| A fx (px) | 1340.00 | 1340.18 | +0.18 | 2.0 |
-| A fy (px) | 1341.60 | 1341.71 | +0.11 | 2.0 |
-| A cx (px) | 646.30 | 646.43 | +0.13 | 2.5 |
-| A cy (px) | 394.10 | 393.07 | -1.03 | 2.5 |
-| A k1 | -0.30000 | -0.30020 | -0.00020 | |
-| A k3 | -0.02000 | -0.02293 | -0.00293 | |
-| B fx (px) | 1327.50 | 1327.31 | -0.19 | 2.0 |
-| B cx (px) | 633.20 | 632.64 | -0.56 | 2.5 |
-| B cy (px) | 405.70 | 405.80 | +0.10 | 2.5 |
-| Baseline (mm) | 250.000 | 250.003 | +0.003 | 0.3 |
-| Toe of B (°) | -23.537 | -23.568 | -0.032 | rotation 0.25 |
-| Pitch of B (°) | 0.300 | 0.254 | -0.046 | rotation 0.25 |
-| Roll of B (°) | -0.200 | -0.184 | +0.016 | rotation 0.25 |
-| Speed of the nominal shot (%) | | | -0.009 | 0.05 |
-| VLA (°) | | | -0.001 | 0.05 |
-| HLA (°) | | | +0.003 | 0.05 |
+| A fx (px) | 1340.00 | 1340.05 | +0.05 | 2.0 |
+| A fy (px) | 1341.60 | 1341.66 | +0.06 | 2.0 |
+| A cx (px) | 646.30 | 646.09 | -0.21 | 2.5 |
+| A cy (px) | 394.10 | 394.19 | +0.09 | 2.5 |
+| A k1 | -0.30000 | -0.30067 | -0.00067 |  |
+| A k3 | -0.02000 | -0.02824 | -0.00824 |  |
+| B fx (px) | 1327.50 | 1327.40 | -0.10 | 2.0 |
+| B cx (px) | 633.20 | 633.18 | -0.02 | 2.5 |
+| B cy (px) | 405.70 | 405.56 | -0.14 | 2.5 |
+| Baseline (mm) | 250.000 | 249.994 | -0.006 | 0.3 |
+| Toe of B (°) | -23.537 | -23.529 | +0.008 | rotation 0.25 |
+| Pitch of B (°) | 0.300 | 0.310 | +0.010 | rotation 0.25 |
+| Roll of B (°) | -0.200 | -0.202 | -0.002 | rotation 0.25 |
+| Speed of the nominal shot (%) | | | +0.001 | 0.05 |
+| VLA (°) | | | -0.000 | 0.05 |
+| HLA (°) | | | +0.002 | 0.05 |
 
-RMS reprojection error 0.137 px (A) and 0.138 px (B); epipolar RMS 0.153 px; 2 standard deviations of the effect: speed 0.037 %, VLA 0.033°, HLA 0.058°; measured bend 0.013 mm (the board is flat). The tests also check that each error of fx, cx and cy is less than 4 standard deviations of the solver.
+RMS reprojection error 0.137 px (A) and 0.137 px (B); epipolar RMS 0.150 px; 2 standard deviations of the effect: speed 0.012 %, VLA 0.004°, HLA 0.009°; measured bend 0.012 mm (the board is flat). The tests also check that each error of fx, cx and cy is less than 4 standard deviations of the solver.
 
 The limits of the tests: the shot values at half of the budget of section 6.1; the lens values at approximately 2 to 3 standard deviations of the solver with 24 pairs (the errors of cx and cy have a small effect on the shot values, because the fixture removes a turn). A second board (8 x 6 squares of 25 mm, `DICT_5X5_100`, legacy) passes the same limits of the shot values and of camera B; its smaller number of corners gives an error of cx of up to 3.6 px.
 
 Other tests: the default model fits the lens (section 2.1); the refusals (too few pictures, the centre only, no tilt, one bad picture that is named, a wrong square size, pairs not taken at the same time, no pairs); the rotation 180; the file and its identifier; the guidance; the capture with test cameras; the command.
 
-Tests of the review of pull request #201 (`test_calibration_solve_checks.py`): a bent board of 0.2 mm and 0.5 mm is corrected inside half of the budget, a flat board is not made worse by the correction, 1 mm is refused (section 6.4); the equidistant lens (section 2.1); the reverse order of the pictures gives the same identifier; 12 pairs, each 3 times, give the uncertainty of the 12 pairs once (the copies are named and not used); 20 copies of one picture are refused without a false baseline reason; the edge of the image; all boards at one distance; corners on a diagonal (rejected `one_line`); an error of OpenCV (the refusal `failed`); a mirrored picture (`no_corners`); turned images (`orientation`); three steep boards of the plan `board_poses(60, seed=5)` (32° to 48° of tilt at 0.6 m to 0.9 m: corner error 0.37 px to 0.53 px RMS before the correction of the corner window, less than 0.25 px now).
+Tests of the review of pull request #201 (`test_calibration_solve_checks.py`): a bent board of 0.2 mm, 0.5 mm and 1 mm is corrected inside half of the budget, a flat board is not made worse by the correction (section 6.4); the equidistant lens (section 2.1); the reverse order of the pictures gives the same identifier; 12 pairs, each 3 times, give the uncertainty of the 12 pairs once (the copies are named and not used); 20 copies of one picture are refused without a false baseline reason; the edge of the image; all boards at one distance; corners on a diagonal (rejected `one_line`); an error of OpenCV (the refusal `failed`); a mirrored picture (`no_corners`); turned images (`orientation`); three steep boards of the plan `board_poses(60, seed=5)` (32° to 48° of tilt at 0.6 m to 0.9 m: corner error 0.37 px to 0.53 px RMS before the correction of the corner window, less than 0.25 px now).
 
-With the plan of 60 pairs of the review (`board_poses(60, seed=5)`, `FastBoardRenderer`, full size) the outliers went from three pictures (0.38 px to 0.58 px against a median of 0.10 px) to one (`pair_0049`, camera B: one corner 2.25 px from the truth, the picture RMS 0.40 px against the truth). The remaining outlier is a real detection error, thus the outlier rule stays. The recommended tilt (20° to 45°, section 4.1) stays.
+Tests of issue #679 (`test_calibration_bundle.py`): one wrong corner of 4 px in each picture does not change the result; many wrong corners give a warning, then a refusal; a board with a bend, a different shrinkage in x and y and a fault of 1 mm gives the correct cameras; an equal shrinkage changes only the scale; a flat board gives the same result with each shape; the text of the epipolar rule; the cells that a board can reach.
+
+With the plan of 60 pairs of the review (`board_poses(60, seed=5)`, `FastBoardRenderer`, full size) the outliers went from three pictures (0.38 px to 0.58 px against a median of 0.10 px) to one (`pair_0049`, camera B: one corner 2.25 px from the truth, the picture RMS 0.40 px against the truth). The remaining outlier was a real detection error of one corner; since issue #679 such a corner has almost no weight. The recommended tilt (20° to 45°, section 4.1) stays.
 
 ## 10. The command
 
@@ -434,7 +457,7 @@ Board options: `--board FILE` (`board.json`), `--cols N`, `--rows N`, `--square-
 
 Optics options: `--optics provisional|final`, `--filters-installed`, `--focus-locked`, `--optics-note TEXT`. `--optics final` needs `--filters-installed` and `--focus-locked`; else the command stops with an error. The default is provisional.
 
-Calculation options: `--distortion-model radial3|radial2`, `--baseline-mm 250` (0: no check), `--exclude NAME` (repeat; a name that is not a picture of the folder is an error), `--no-uncertainty`, `--out FILE|FOLDER`, `--store`, `--store-root FOLDER`, `--no-activate`.
+Calculation options: `--distortion-model radial3|radial2`, `--baseline-mm 250` (0: no check), `--camera-height-mm MM` (the height of the cameras above the mat, section 6.1; default: not known, all the cells are required), `--exclude NAME` (repeat; a name that is not a picture of the folder is an error), `--no-uncertainty`, `--out FILE|FOLDER`, `--store`, `--store-root FOLDER`, `--no-activate`.
 
 `--max-pictures`, `--seconds`, `--no-frame-seconds` and `--px-per-mm` must be more than 0 (`--px-per-mm` 1 to 20).
 
@@ -512,11 +535,11 @@ The command `flopshot-calibrate capture` uses a continuous 850 nm lamp and does 
 | No. | Item |
 | --- | --- |
 | 1 | The limits of section 6.1 and the default board of section 3.1 are first values. Decision for the owner. |
-| 2 | The real detection error is not measured. The first two real runs had an RMS reprojection error of 0.54 px to 0.69 px, but the two pictures of a pose did not have the same flashes at that time (issue #541). If the detection error is more than approximately 0.2 px, the guidance must ask for more than 20 pairs. Measure it with the first real calibration (the RMS reprojection error). |
+| 2 | Measured on 1 January 2027 (issue #679): the median error of a corner is 0.15 px, the RMS without the wrong corners 0.22 px to 0.23 px. 20 pairs gave 2 standard deviations of 0.04 % and 0.03°: the guidance does not need more pairs. |
 | 3 | The rule for `rms_px` in the ball fit of the analysis ([vision design](vision-design.md), open item 7) stays open. |
 | 4 | A lens that the 5-coefficient model does not fit needs a change of the analysis (a model with more coefficients). The warning `edge_error` does not find such a lens reliably (section 2.1): the first real calibration must examine the errors over the image. |
 | 8 | The tolerance of the mechanical baseline (2 %, section 6.3) is an estimate: the optical centre is not measured. The printed bar of revision 2 gave 245.2 mm to 245.4 mm in three calibrations, not 250 mm (issue #541). Decision for the owner. A smaller scale error must be found by the scale check of the fixture (task V3-T4). |
-| 9 | The limits of the bend (0.5 and 5 times the budget, section 6.4) and the quadratic model of the bend are not tested on a real board. Decision for the owner. |
+| 9 | The limits of the bend, of the print and of the wrong corners (section 6.1) are first values from one real board. Decision for the owner. |
 | 5 | The contrast of the board materials at 850 nm in the light of the strobe (issue #134). Also not measured: the brightness of the board at 0.35 m (too bright or not) and the movement of a board in the hand (section 5.5). |
 | 13 | The command `flopshot-calibrate capture` is not a part of the procedure now (issue #528), but its code stays. Remove it or keep it: decision for the owner. |
 | 6 | Decided (owner, 13 December 2026): the store of section 10.1 is in the data root of the app (`<data root>\calibrations`). Each shot and missed-shot record has `calibration_id` when the session is linked (task V3-T2, issue #76). Still open: `flopshot-calibrate --store` uses the store of the default data root, not the data root setting of the app (section 10.1); the command can read the setting of the app later, or keep the option `--store-root`. |

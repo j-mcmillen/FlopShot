@@ -162,10 +162,12 @@ class CalibrationSettings:
     #: smooth bend only.
     bend_warning: float = 0.5
     bend_limit: float = 5.0
-    #: A warning when one corner of the board is more than the first value (mm) from its place, or
-    #: the RMS of the other corners is more than the second value (mm). The result is corrected.
+    #: A warning when one corner of the board is more than the first value (mm) from its place in
+    #: the plane of the board, the RMS of the other corners is more than the second value (mm), or
+    #: the board is more than the third value (mm) out of a plane. The result is corrected.
     print_max_mm: float = 0.3
     print_rms_mm: float = 0.15
+    flat_max_mm: float = 0.5
     #: A picture is a copy of an earlier picture when the median distance of the common corners is
     #: less than this (px): ``guidance.same_pose``, the value of ``GuidanceSettings.duplicate_px``.
     duplicate_px: float = 25.0
@@ -1231,11 +1233,19 @@ def _bend_reasons(shape: Mapping[str, float], s: CalibrationSettings) -> list[Re
 
 
 def _print_reasons(shape: Mapping[str, Any], s: CalibrationSettings) -> list[Reason]:
-    """The places of the corners against the board numbers (``print_max_mm``, ``print_rms_mm``)."""
+    """The places of the corners against the board numbers (``print_max_mm``, ``print_rms_mm``,
+    ``flat_max_mm``)."""
     if "print_max_mm" not in shape:
         return []
-    if shape["print_max_mm"] <= s.print_max_mm and shape["print_rms_mm"] <= s.print_rms_mm:
+    fault = shape["print_max_mm"] > s.print_max_mm
+    bent = shape["bend_mm"] > s.flat_max_mm
+    if not fault and not bent and shape["print_rms_mm"] <= s.print_rms_mm:
         return []
+    advice = ""
+    if fault:
+        advice += ". Look for a fault of the print at that corner"
+    if bent:
+        advice += ". Glue the board to a flat, stiff plate"
     return [
         Reason(
             "warning",
@@ -1244,7 +1254,7 @@ def _print_reasons(shape: Mapping[str, Any], s: CalibrationSettings) -> list[Rea
             f"{shape['print_max_row']}, column {shape['print_max_col']} (from the top left of the "
             f"board) is {shape['print_max_mm']:.2f} mm from its place, the other corners "
             f"{shape['print_rms_mm']:.2f} mm (RMS), and the board is {shape['bend_mm']:.2f} mm out "
-            "of a plane. The result is corrected for this. Look for a fault of the print there",
+            f"of a plane. The result is corrected for this{advice}",
         )
     ]
 
