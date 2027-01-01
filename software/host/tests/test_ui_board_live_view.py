@@ -49,6 +49,7 @@ from flopshot.calibration.board_live import BoardSight, board_sight, no_picture
 from flopshot.calibration.flash_pictures import CameraPose
 from flopshot.calibration.guidance import CameraState, guidance
 from flopshot.calibration.result import Reason
+from flopshot.core import board_capture
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core.board_capture import WAIT_TEXT
@@ -615,7 +616,12 @@ def test_the_real_pictures_when_the_board_is_in_the_box(
     renderer: FastBoardRenderer,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """One click. The user follows the box two times, and the page sends nothing more."""
+    """One click. The user follows the box two times, and the page sends nothing more.
+
+    The usual 6 s between two poses are 400 periods of the test cameras: a burst that the closed
+    shutter cuts (``CUT`` in ``test_ui_calibration_step.py``) is then cut each time. 1 s is not a
+    multiple of the period. The tests of the core do the same."""
+    monkeypatch.setattr(board_capture, "AUTO_MIN_S", 1.0)
     rig = real
     commands = spied(rig, monkeypatch)
     rig.window.calibration_page.values.mode.combo.setCurrentIndex(0)
@@ -626,9 +632,9 @@ def test_the_real_pictures_when_the_board_is_in_the_box(
     assert view.panels["a"].title.text().startswith("Camera A: 0.")
     for _ in range(2):
         rig.wait(lambda: page.step.last.target is not None, 40.0, "a target")
-        goal, poses = page.step.last.target, page.step.last.poses
+        goal, pairs = page.step.last.target, page.step.last.pairs
         show_board(rig, pictures(renderer, user_pose(goal)))
-        rig.wait(lambda n=poses: page.step.last.poses > n, 40.0, "the picture")
+        rig.wait(lambda n=pairs: page.step.last.pairs > n, 40.0, "the good picture")
         rig.wait(lambda g=goal: page.step.last.target not in (None, g), 40.0, "the next target")
     assert page.step.last.pose_by == "target" and arms(commands) == 1 and starts(commands) == []
     assert any(n for row in page.step.last.coverage["a"].cells for n in row)
@@ -643,8 +649,9 @@ def test_the_real_time_of_a_pose(real: Any, monkeypatch: pytest.MonkeyPatch) -> 
     rig.wait(page.pose_row.isVisible, what="the row")
     arms_before = len(rig.arm_lines())
     page.pose_row.more_button.click()
-    rig.wait(lambda: page.step.last.pose_s == 9.0, what="the answer of the core")
-    assert page.step.last.trigger == "time" and page.pose_row.label.text().endswith("9 s")
+    page.pose_row.more_button.click()  # 9 s is a multiple of the period of the test cameras
+    rig.wait(lambda: page.step.last.pose_s == 10.0, what="the answer of the core")
+    assert page.step.last.trigger == "time" and page.pose_row.label.text().endswith("10 s")
     assert len(rig.arm_lines()) == arms_before and arms(commands) == 1
     good_pose(rig, page)
     assert view_is_live(page)
