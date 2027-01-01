@@ -336,9 +336,8 @@ class SessionCalibrationCheck:
 
 
 def _local_time(session_folder: Path, session_calibration_id: str) -> str:
-    """The local time of a session calibration, with the date if it is not today. The text of
-    the file, not ``SessionCalibration.created_utc``: after a read from the disk that value is
-    correct only for a comparison with the other values of the store."""
+    """The local time of a session calibration, with the date if it is not today (from the text
+    of its file)."""
     payload = load_session_calibration_payload(session_folder, session_calibration_id) or {}
     try:
         local = datetime.fromisoformat(str(payload.get("created_utc"))).astimezone()
