@@ -25,6 +25,8 @@ from flopshot.calibration.capture import PictureFolder, capture_info, read_captu
 from flopshot.calibration.detect import detect_board
 from flopshot.calibration.flash_pictures import (
     DROP_MAX,
+    LOST_FRAME,
+    LOST_FRAME_HELP,
     NO_BURST,
     NO_BURST_HELP,
     NO_WATCH,
@@ -1193,6 +1195,27 @@ def test_the_frame_of_a_watch_flash_is_never_a_picture(t: BoardRig, pictures: li
     assert event.cameras["b"].text == NO_BURST and event.pictures == 1
     event = t.pose(pictures[1], watch={"a": 10, "b": 11}, lost="ab")
     assert event.pose_good is False and "(camera A and B)" in event.pose_text
+
+
+def test_the_reader_tells_the_lost_frame_of_a_burst(
+    t: BoardRig, pictures: list[Images], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #679: the text of the camera tells it, and so does the help of a pause."""
+    push, last = t.rig.frames.push, {"a": 0, "b": 0}
+
+    def with_loss(frame: Frame) -> list[Frame]:
+        before, last[frame.camera] = last[frame.camera], frame.t_ns
+        gap = round((frame.t_ns - before) / 1e9 / STREAM_S) - 1 if before else 0
+        return push(replace(frame, lost_before=gap if gap == 1 else 0))
+
+    monkeypatch.setattr(t.rig.frames, "push", with_loss)
+    t.begin()
+    event = t.pose(pictures[0], watch={"a": 10, "b": 11}, lost="b")
+    assert event.pose_good is False and event.cameras["b"].text == LOST_FRAME
+    assert event.cameras["a"].ok  # no lost frame
+    for _ in range(FAILURES_MAX - 1):
+        event = t.pose(pictures[0], watch={"a": 10, "b": 11}, lost="b")
+    assert f"camera B: {LOST_FRAME}. {LOST_FRAME_HELP} {PAUSE_KEEPS}" in event.text
 
 
 def test_the_board_moves_between_the_bursts(t: BoardRig, pictures: list[Images]) -> None:

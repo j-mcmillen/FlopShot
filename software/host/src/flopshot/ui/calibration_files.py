@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
 )
 
 from flopshot.calibration.folder import FolderSolve, folder_rotations, solve_picture_folder
+from flopshot.calibration.guidance import with_camera_height
 from flopshot.calibration.result import Optics
 from flopshot.calibration.solve import DEFAULT_SETTINGS
 from flopshot.calibration.store import (
@@ -396,7 +397,10 @@ class FolderCard(Card):
             "jackknife": self.values.uncertainty_check.isChecked(),
             "calibration_root": self.root(),
             "rotation": self.rotations(),
-            "settings": replace(DEFAULT_SETTINGS, mechanical_baseline_m=self.values.spacing_m()),
+            "settings": with_camera_height(
+                replace(DEFAULT_SETTINGS, mechanical_baseline_m=self.values.spacing_m()),
+                self.values.height_m() or None,
+            ),
         }
         self.jobs = JobRunner(self)
         self.run_button.setEnabled(False)

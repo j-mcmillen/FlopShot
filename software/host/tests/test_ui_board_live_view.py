@@ -402,6 +402,22 @@ def test_the_areas_with_corners_are_at_the_side_of_the_user(rig: UiRig) -> None:
     assert lv.draw_picture(None, lv.Marks(), 640, 400) is None
 
 
+def test_the_areas_below_the_mat_are_not_asked_for(rig: UiRig) -> None:
+    """Issue #679: they get no lines, and they are not in the number of the areas."""
+    needed = ((True,) * 8,) * 4 + ((False,) * 8,)
+    state = replace(coverage(((1,) * 8,) * 2 + ((0,) * 8,) * 3)["a"], required=needed)
+    assert "16 of 32" in lv.areas_text({"a": state})
+    assert "16 of 40" in lv.areas_text({"a": replace(state, required=())})
+    page = moving(rig, coverage={"a": state, "b": state})
+    assert page.display.panels["a"].picture._marks.needed == needed
+    view, empty = np.zeros((400, 640, 3), dtype=np.uint8), ((0,) * 8,) * 5
+    before, after = (
+        pixels_of(lv.draw_picture(view, lv.Marks(empty, needed=n), 640, 400)) for n in ((), needed)
+    )
+    assert np.array_equal(before[:318], after[:318])
+    assert before[325:].any() and not after[325:].any()
+
+
 def test_the_box_has_the_tilt_of_the_core() -> None:
     """The same corners as the model of the core, which looks for a free place with it."""
     board = DEFAULT_BOARD

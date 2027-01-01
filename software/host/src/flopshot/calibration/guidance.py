@@ -13,6 +13,11 @@ and the calibration window of task V3-T2 (issue #76) both use them.
 - ``check_picture(picture, previous, board)`` tells if a new picture is useful: accepted by the
   detection, not a copy of an earlier picture, what it adds.
 
+**The mat** (issue #679). A board cannot go below the mat, thus it cannot get the lowest cells of
+the image. With the height of the cameras above the mat (``GuidanceSettings.camera_height_m``,
+entered by the user), the rule of the coverage counts only the cells of ``required_cells``, and its
+corners are those of this part of the image. Without the height all the cells count.
+
 The tilt and the distance of the board come from a rough pose (``rough_pose``): the nominal
 focal length of the design, the principal point at the image centre and no distortion. The
 values are approximate (some degrees, some percent); they are only for the guidance. The
@@ -23,7 +28,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields, replace
 from typing import Any
 
 import cv2
@@ -41,8 +46,15 @@ from flopshot.calibration.solve import (
     empty_regions,
 )
 
+try:
+    from flopshot.calibration.reach import required_cells
+except ImportError:  # the module is a part of the same package (issue #679)
+    from flopshot.calibration._reach import required_cells
+
 #: The nominal focal length of the design (4 mm lens, 3 micrometre pixels), for the rough pose.
 NOMINAL_FOCAL_PX = 1333.3
+#: The size of a picture before the first one.
+NOMINAL_SIZE = (1280, 800)
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,6 +72,8 @@ class GuidanceSettings:
     #: Before "enough": a trial calculation with the uncertainty (``calibrate`` with the
     #: jackknife, about 2 s for 20 pairs). "enough" only when it does not refuse the pictures.
     trial_calculation: bool = True
+    #: The height of the cameras above the mat (m), as the user entered it. None: not known.
+    camera_height_m: float | None = None
 
 
 DEFAULT_GUIDANCE = GuidanceSettings()
@@ -126,6 +140,8 @@ class CameraState:
     tilt_x_done: bool = False
     tilt_y_done: bool = False
     distances_done: bool = False
+    #: The cells that the coverage needs, in the form of ``cells`` (module text). Empty: all.
+    required: tuple[tuple[bool, ...], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -189,6 +205,36 @@ def _pairs(pictures: Sequence[Picture], min_common: int) -> int:
     return n
 
 
+def with_camera_height(
+    settings: CalibrationSettings, camera_height_m: float | None
+) -> CalibrationSettings:
+    """``settings`` with the height of the cameras above the mat (m), if the calculation has this
+    field already (issue #679)."""
+    if "camera_height_m" not in {f.name for f in fields(settings)}:
+        return settings
+    change: dict[str, Any] = {"camera_height_m": camera_height_m}
+    return replace(settings, **change)
+
+
+def cells_needed(
+    size: tuple[int, int], grid: tuple[int, int], guide: GuidanceSettings
+) -> np.ndarray:
+    """``required_cells`` with the nominal lens: the guidance is before the calculation."""
+    return required_cells(
+        size,
+        grid,
+        focal_px=guide.nominal_focal_px,
+        principal_row=(size[1] - 1) / 2,
+        camera_height_m=guide.camera_height_m,
+    )
+
+
+def corner_cells(needed: np.ndarray) -> set[tuple[int, int]]:
+    """The corners of the part of the image that the coverage needs (row, column)."""
+    rows, cols = np.flatnonzero(needed.any(axis=1)), np.flatnonzero(needed.any(axis=0))
+    return {(int(r), int(c)) for r in (rows[0], rows[-1]) for c in (cols[0], cols[-1])}
+
+
 def guidance(
     pictures: Sequence[Picture],
     board: BoardSpec,
@@ -197,22 +243,19 @@ def guidance(
     guide: GuidanceSettings = DEFAULT_GUIDANCE,
 ) -> Guidance:
     """What is missing and when the pictures are enough (module text)."""
-    s = settings
+    s = with_camera_height(settings, guide.camera_height_m)  # one height, also for the trial
     missing: list[str] = []
     advice: list[str] = []
     states: dict[str, CameraState] = {}
     for cam in CAMERAS:
         dets = _accepted(pictures, cam)
         c = cam.upper()
-        if dets:
-            size = (dets[0].width_px, dets[0].height_px)
-            cover = coverage_grid(dets, size, s.grid)
-            fraction = float(np.count_nonzero(cover)) / cover.size
-            corners = bool(min(cover[0, 0], cover[0, -1], cover[-1, 0], cover[-1, -1]) > 0)
-            empty = tuple(empty_regions(cover))
-        else:
-            cover = np.zeros((s.grid[1], s.grid[0]), dtype=np.int64)
-            fraction, corners, empty = 0.0, False, ("top left", "top right", "bottom left")
+        size = (dets[0].width_px, dets[0].height_px) if dets else NOMINAL_SIZE
+        needed = cells_needed(size, s.grid, guide)
+        cover = coverage_grid(dets, size, s.grid)
+        fraction = float(np.count_nonzero(cover[needed] > 0)) / np.count_nonzero(needed)
+        corners = all(cover[cell] > 0 for cell in corner_cells(needed))
+        empty = tuple(empty_regions(np.where(needed, cover, 1)))
         poses = [rough_pose(d, board, guide.nominal_focal_px) for d in dets]
         poses = [p for p in poses if p is not None]
         tilted = sum(1 for p in poses if p.tilt_deg >= s.tilt_deg)
@@ -230,6 +273,7 @@ def guidance(
             ty,
             drange,
             cells=tuple(tuple(int(n) for n in row) for row in cover),
+            required=tuple(tuple(bool(n) for n in row) for row in needed),
             views_done=len(dets) >= s.min_views,
             coverage_done=fraction >= s.min_coverage and corners,
             tilt_x_done=tilted >= s.min_tilted_views and tx >= s.min_axis_tilt_deg,
@@ -385,13 +429,17 @@ def check_picture(
 __all__ = [
     "DEFAULT_GUIDANCE",
     "NOMINAL_FOCAL_PX",
+    "NOMINAL_SIZE",
     "CameraState",
     "Guidance",
     "GuidanceSettings",
     "PictureCheck",
     "RoughPose",
+    "cells_needed",
     "check_picture",
+    "corner_cells",
     "guidance",
     "rough_pose",
     "same_pose",
+    "with_camera_height",
 ]
