@@ -4,9 +4,11 @@
         [--calibrations FOLDER] [--repeat 1]
 
 The analysis runs in the two worker processes of the live analysis (``flopshot.core.liveworker``),
-one record after the other, after one record as a warm-up. Thus the times are those of a played
-ball without the other stages of the app. ``--repeat``: each record gives the smallest time of this
-number of runs. It only reads the sessions. Close the other programs first."""
+one record after the other, after one record as a warm-up. Thus the times are those of a real
+shot without the other stages of the app. The flight fit and the detect step run at the same time:
+``detect`` is the time that the shot waits for the detector after the flight fit. ``--repeat``:
+each record gives the smallest time of this number of runs. It only reads the sessions. Close the
+other programs first."""
 
 from __future__ import annotations
 
@@ -33,14 +35,22 @@ def timed(calculate: Callable[[], Any]) -> tuple[Any, dict[str, float]]:
     from flopshot.analysis import pipeline
 
     times = dict.fromkeys(NAMES, 0.0)
+    running: list[str] = []
+    beside = [0.0]  # the time of the flight fit in the detect step
 
     def measured(function: Callable[..., Any], step: str) -> Callable[..., Any]:
         def call(*args: Any, **kwargs: Any) -> Any:
+            inside = "detect" in running
+            running.append(step)
             begin = time.perf_counter()
             try:
                 return function(*args, **kwargs)
             finally:
-                times[step] += time.perf_counter() - begin
+                spent = time.perf_counter() - begin
+                running.pop()
+                times[step] += spent
+                if inside:
+                    beside[0] += spent
 
         return call
 
@@ -54,6 +64,7 @@ def timed(calculate: Callable[[], Any]) -> tuple[Any, dict[str, float]]:
     finally:
         for name, function in real.items():
             setattr(pipeline, name, function)
+    times["detect"] -= beside[0]
     times["rest"] = times["all"] - sum(times[n] for n in NAMES[:4])
     return result.quality.result, times
 

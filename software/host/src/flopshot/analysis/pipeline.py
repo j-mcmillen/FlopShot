@@ -55,7 +55,7 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
@@ -85,7 +85,7 @@ from flopshot.analysis.flashes import (
     impact_from_microphone,
     record_flashes,
 )
-from flopshot.analysis.flight import Pictures, fit_flight, record_pictures
+from flopshot.analysis.flight import FlightResult, Pictures, fit_flight, record_pictures
 from flopshot.analysis.frames import (
     SHOT_FRAME,
     ball_record,
@@ -353,10 +353,13 @@ def detect_frames(
     camera_calibration: CameraCalibration | None,
     session_calibration: SessionCalibration | None,
     images: dict[tuple[Camera, int], np.ndarray] | None = None,
+    beside: Callable[[], None] | None = None,
 ) -> tuple[list[FrameDetections], dict[Camera, tuple[int, int]], dict[Camera, str]]:
     """Step 1: the detections of each frame, the image size of each camera and a note for each
     camera without a usable frame. ``images``: if given, it gets the image of each frame that
-    the detector got, by camera and frame (for the spin step of a marked ball).
+    the detector got, by camera and frame (for the spin step of a marked ball). ``beside``: work
+    that needs these images and not the detections. A detector with ``detect_all`` calls it while
+    another process detects; for a different detector nobody calls it.
 
     ``flash_count``: the number of flashes, by frame number, or by ``(camera, frame)`` for a
     camera with a stream window (``frame_flash_counts``): there the two cameras differ."""
@@ -400,7 +403,7 @@ def detect_frames(
     # ``detect_all`` divides the frames itself (``flopshot.core.liveworker``, two processes).
     detect_all = getattr(detector, "detect_all", None)
     if detect_all is not None:
-        found = detect_all([(image, ctx) for _, image, ctx in work])
+        found = detect_all([(image, ctx) for _, image, ctx in work], beside)
         for (idx, _, _), one in zip(work, found, strict=True):
             detections[idx] = one
     elif type(detector) is ClassicDetector and len(work) >= 2:
@@ -813,11 +816,41 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         ball_only, stream_notes = ball_record(record)
         inp = replace(inp, record=ball_only)
     marked = isinstance(inp.labels, Labels) and is_marked(inp.labels.ball)
+    impact = impact_from_microphone(record, inp.sound_delay_us) if record is not None else None
+    # The microphone time is evidence only with the setting ``mic_hint`` (off by default, issue
+    # #335), and not if it is possibly late (open item 8, task V4-T5). Else the flight fit
+    # and its check do not get it. The club step always gets it for the comparison
+    # ``mic_difference_us``.
+    evidence = impact if settings.mic_hint and not mic_possibly_late(record) else None
+    scale_sigma = _scale_sigma(session_cal)
     # The images for the flight fit and for the spin step of a marked ball.
     frame_images: dict[tuple[Camera, int], np.ndarray] = {}
+    flights: list[FlightResult] = []
+
+    def fit_the_flight() -> None:
+        pictures = (
+            record_pictures(record, inp.record_dir, frame_images)
+            if record is not None
+            else Pictures({}, {c: () for c in CAMERAS})
+        )
+        flights.append(
+            fit_flight(
+                pictures,
+                camera_cal,
+                session_cal,
+                scale_sigma_ratio=scale_sigma,
+                impact_us=evidence,
+                settings=settings,
+            )
+        )
+
+    # The flight fit does not use the detections: the live workers do the two at the same time.
     detections, sizes, notes = detect_frames(
-        inp, detector, counts, camera_cal, session_cal, frame_images
+        inp, detector, counts, camera_cal, session_cal, frame_images, fit_the_flight
     )
+    if not flights:
+        fit_the_flight()
+    (flight,) = flights
     notes.update(stream_notes)
     heads: dict[Camera, tuple[ClubHead, ...]] = {}
     if record is not None and is_stream(record):
@@ -831,26 +864,6 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
     )
 
     radar = _radar(inp)
-    impact = impact_from_microphone(record, inp.sound_delay_us) if record is not None else None
-    # The microphone time is evidence only with the setting ``mic_hint`` (off by default, issue
-    # #335), and not if it is possibly late (open item 8, task V4-T5). Else the flight fit
-    # and its check do not get it. The club step always gets it for the comparison
-    # ``mic_difference_us``.
-    evidence = impact if settings.mic_hint and not mic_possibly_late(record) else None
-    scale_sigma = _scale_sigma(session_cal)
-    pictures = (
-        record_pictures(record, inp.record_dir, frame_images)
-        if record is not None
-        else Pictures({}, {c: () for c in CAMERAS})
-    )
-    flight = fit_flight(
-        pictures,
-        camera_cal,
-        session_cal,
-        scale_sigma_ratio=scale_sigma,
-        impact_us=evidence,
-        settings=settings,
-    )
     # A camera without a calibration for its image size has the default lens. Without a calibration
     # there is no ball at rest, thus the club step gives no speed.
     nominal_lens = Lenses(camera_cal, session_cal, sizes).nominal

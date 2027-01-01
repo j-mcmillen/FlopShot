@@ -78,11 +78,14 @@ class Scene:
     settings: AnalysisSettings
     #: The expected rest position and how far from it the ball can be (m), or ``None``.
     tee: np.ndarray | None = None
+    #: The peaks of ``maps``. Those that are not given are calculated.
     peaks: dict[tuple[str, int], np.ndarray] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         s = self.settings
         for key, m in self.maps.items():
+            if key in self.peaks:
+                continue
             self.peaks[key] = m.peaks(s.flight_peak_min, s.flight_peaks_max)
 
     def first_time(self) -> float:
