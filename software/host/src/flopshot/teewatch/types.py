@@ -140,6 +140,10 @@ class TeeWatcherLike(Protocol):
 
     def feed(self, camera: CameraId, t: float, image: np.ndarray, lit: bool | None) -> TeeView: ...
 
+    def light(self, camera: CameraId, t: float, image: np.ndarray, lit: bool | None) -> bool | None:
+        """Only ``flash_seen`` of ``feed``: no ball, no status (the pictures of a calibration)."""
+        ...
+
     def status(self, t: float) -> TeeStatus: ...
 
     def reset(self) -> None:

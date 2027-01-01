@@ -224,7 +224,8 @@ def test_an_arm_of_the_tee_watcher_goes_on_after_the_release(tmp_path: Path) -> 
     assert t.light.state == "off" and t.light.possibly_on
     assert watch_light.ARM_GOES_ON in t.light.text
     t.do(cmd.SetFocusStep(False))
-    t.watch_frames(1.0)
+    assert t.since(n) == []  # the detector did not run in the step: no status yet (issue #675)
+    t.watch_frames(1.6)
     assert t.since(n) == ["ball present"]
 
 
@@ -234,10 +235,13 @@ def test_an_arm_of_the_tee_watcher_goes_on_after_the_release(tmp_path: Path) -> 
 def _opening(t: LightRig) -> list[Any]:
     """An arm of the tee watcher with 'ball present' on the wire: its answer comes later."""
     t.enable()
-    t.do(cmd.SetFocusStep(True))
+    real = t.core.arm.ball_present
+    t.core.arm.ball_present = lambda: False  # type: ignore[method-assign]
     t.lit(3.0)
     assert "ball present" not in t.sent()
-    t.core.handle(cmd.SetFocusStep(False))
+    t.core.arm.ball_present = real  # type: ignore[method-assign]
+    t.core.tee._present_refused_ns = None
+    t.core.tee._gate_decision()
     results = t.rig.gate_jobs.run()
     assert t.sent()[-1] == "ball present"
     return results
@@ -280,6 +284,7 @@ def test_the_gate_check_while_the_tee_watcher_operates(
     t.lit(0.3)
     t.focus()
     monkeypatch.setattr(BoardCaptureManager, "holds_gate", property(lambda self: False))
+    monkeypatch.setattr(BoardCaptureManager, "pictures_run", property(lambda self: False))
     t.watch_frames(3.0)
     assert t.core.tee.active and t.core.tee.may_open() == ""  # a still ball in the zone
     assert t.core.tee_may_open() == watch_light.GATE_HELD and "ball present" not in t.sent()

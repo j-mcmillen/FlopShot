@@ -38,7 +38,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -72,7 +72,7 @@ from flopshot.ui.calibration_step import (
     REFUSED_WORD,
     BoardStep,
 )
-from flopshot.ui.fit import ElidedButton
+from flopshot.ui.fit import LOOK_CHANGES, ElidedButton
 from flopshot.ui.focus_step import (
     AMBER,
     ARMED_LOCKED_TEXT,
@@ -962,6 +962,8 @@ class SessionStepPage(StepPage):
         # Always there: see ``CalibrationStepPage``.
         self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
         self._told = False  # the message of the way out is there
+        #: What the widgets show now: the view and the inputs. None: not known.
+        self._shown: tuple[Any, ...] | None = None
         self.refresh_fixture()
 
     def _build_hand_card(self) -> None:
@@ -1117,7 +1119,19 @@ class SessionStepPage(StepPage):
         return page_names(text)
 
     def show_state(self, i: SessionInputs) -> None:
+        """It changes the widgets and their places only after a change, as
+        ``CalibrationStepPage.show_state`` (issue #675)."""
         view = session_view(i)
+        # The time of the arm changes each second, and only ``view`` uses it.
+        reads = (view, replace(i, seconds=None))
+        if reads == self._shown:
+            return
+        self._show(i, view)
+        self._shown = reads
+        self._arrange()
+        self._arrange_later()  # Qt tells a new size of the letters to one layout in each round
+
+    def _show(self, i: SessionInputs, view: SessionView) -> None:
         self.card.show_word(view.word, view.colour)
         self.state_label.setText(view.text)
         set_css(self.state_label, "color: #ffb0ab; font-weight: bold;" if view.problem else "")
@@ -1135,20 +1149,21 @@ class SessionStepPage(StepPage):
         self.start_button.setToolTip(view.start)
         self.caution_label.setVisible(bool(view.start))
         self.end_button.setVisible(view.end)
-        taking = self.step.busy or i.pictures or i.solving
+        # ``SessionStep.busy``, from the inputs: all that this reads is in ``reads``.
+        taking = i.state != "idle" or i.loose or i.pictures or i.solving
         self.intro_label.setVisible(not taking and not i.has_result)
         self.steps_card.show_steps(view.steps, self._note(i, view.by_hand))
         self.result_card.show_result(None if taking else i.status, not i.has_new)
         self.hand_card.setVisible(view.by_hand)
         self.values_card.setVisible(not taking)
         self.lock_button.setEnabled(i.session == "running" and not i.active)
-        self._arrange()
 
     # ------------------------------------------------------------------ the end and the size
 
     def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 (Qt name)
         """It reads the fixture file. It sends nothing."""
         super().showEvent(event)
+        self._shown = None
         if not event.spontaneous():
             self._told = False
             self.refresh_fixture()
@@ -1167,7 +1182,7 @@ class SessionStepPage(StepPage):
 
     def set_window_width(self, width: int) -> None:
         super().set_window_width(width)
-        self._fit_key = None
+        self._fit_key = self._shown = None
         for button in self.findChildren(ElidedButton):
             if button is not self.back_button:
                 set_px(button, scaled(TEXT_PX, width), True)
@@ -1285,6 +1300,12 @@ class SessionStepPage(StepPage):
         content = self.content.layout()
         if content is not None:
             content.activate()
+
+    def event(self, event: QEvent) -> bool:
+        if event.type() in LOOK_CHANGES:  # the texts can get another size
+            self._fit_key = self._shown = None
+            self._arrange_later()
+        return super().event(event)
 
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802 (Qt name)
         if event.type() == QEvent.Type.Resize and obj is self.scroll.viewport():

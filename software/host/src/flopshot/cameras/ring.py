@@ -18,9 +18,11 @@ The ring has a lock: the camera thread adds frames, the core thread queries and 
 from __future__ import annotations
 
 import threading
+from bisect import bisect_left, bisect_right
 from collections import deque
+from collections.abc import Sequence
 from dataclasses import dataclass
-from itertools import pairwise
+from itertools import islice, pairwise
 
 from flopshot.cameras.interface import Frame
 
@@ -56,6 +58,10 @@ class _Entry:
     report: bool  # True: tell the core when it leaves without a take (trigger mode)
 
 
+def _time(entry: _Entry) -> int:
+    return entry.frame.t_ns
+
+
 class FrameRing:
     """Recent frames of one camera, oldest first."""
 
@@ -66,6 +72,9 @@ class FrameRing:
         # The end times are in sequence (a removed entry does not change that). Not so for a short
         # time after a change from the trigger mode (5 s) to the stream mode (4 s).
         self._in_sequence = True
+        # The times of the frames are in sequence too, unless a layer gives a frame with an older
+        # time: then a query looks at all the frames, until they are in sequence again.
+        self._times_in_sequence = True
         self._lock = threading.Lock()
         self.dropped = 0  # stream-mode frames that left the ring
         self.expired = 0  # trigger-mode frames that left the ring without a take
@@ -83,6 +92,10 @@ class FrameRing:
         with self._lock:
             if self._entries and entry.until_ns < self._entries[-1].until_ns:
                 self._in_sequence = False
+            if not self._entries:
+                self._times_in_sequence = True
+            elif frame.t_ns < self._entries[-1].frame.t_ns:
+                self._times_in_sequence = False
             self._entries.append(entry)
             self._bytes += frame.nbytes
             # Keep the newest frame also if it alone is larger than the limit.
@@ -140,16 +153,28 @@ class FrameRing:
 
     # ----- core thread ----------------------------------------------------------------------
 
+    def _places(self, t0_ns: int, t1_ns: int) -> Sequence[int]:
+        """The places of the frames with t0_ns <= t_ns <= t1_ns, oldest first. With the lock."""
+        entries = self._entries
+        if self._times_in_sequence:  # no loop over the 480 frames of the ring (issue #675)
+            first = bisect_left(entries, t0_ns, key=_time)
+            return range(first, bisect_right(entries, t1_ns, lo=first, key=_time))
+        times = [e.frame.t_ns for e in entries]
+        self._times_in_sequence = all(a <= b for a, b in pairwise(times))
+        return [i for i, t in enumerate(times) if t0_ns <= t <= t1_ns]
+
     def between(self, t0_ns: int, t1_ns: int) -> list[Frame]:
         """The frames with t0_ns <= t_ns <= t1_ns, oldest first. They stay in the ring."""
         with self._lock:
-            return [e.frame for e in self._entries if t0_ns <= e.frame.t_ns <= t1_ns]
+            places = self._places(t0_ns, t1_ns)
+            if isinstance(places, range):
+                return [e.frame for e in islice(self._entries, places.start, places.stop)]
+            return [self._entries[i].frame for i in places]
 
     def first_between(self, t0_ns: int, t1_ns: int) -> Frame | None:
         with self._lock:
-            for entry in self._entries:
-                if t0_ns <= entry.frame.t_ns <= t1_ns:
-                    return entry.frame
+            for i in self._places(t0_ns, t1_ns):
+                return self._entries[i].frame
         return None
 
     def take(self, sequence: int) -> Frame | None:
@@ -168,11 +193,11 @@ class FrameRing:
     def take_first_between(self, t0_ns: int, t1_ns: int) -> Frame | None:
         """Find and take the first frame of a time window in one step (design 7, step 4)."""
         with self._lock:
-            for i, entry in enumerate(self._entries):
-                if t0_ns <= entry.frame.t_ns <= t1_ns:
-                    del self._entries[i]
-                    self._bytes -= entry.frame.nbytes
-                    return entry.frame
+            for i in self._places(t0_ns, t1_ns):
+                frame = self._entries[i].frame
+                del self._entries[i]
+                self._bytes -= frame.nbytes
+                return frame
         return None
 
     def latest(self) -> Frame | None:

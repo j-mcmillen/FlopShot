@@ -7,7 +7,10 @@ import pytest
 from stamp_sim import Stream, bursts, lines, stream
 
 from flopshot.cameras.frameclock import (
+    CHECK_EARLY_NS,
+    CHECK_EARLY_PART,
     CHECK_FRAMES,
+    CHECK_LATE_NS,
     HOLD_NS,
     FrameClock,
     StampCheck,
@@ -242,3 +245,25 @@ def test_the_check_of_the_stamps() -> None:
     assert check([1.0] * (n - 5) + [-30.0] * 5) == (True, False)
     assert check([-4.0, 4.0] * n) == (False, True)
     assert check([-(10.0**9)] * n) == (False, True)
+
+
+def test_the_counters_of_the_stamp_check_are_a_loop_over_the_last_frames() -> None:
+    """``StampCheck`` counts at each frame (issue #675). The reference is the loop."""
+    rng = np.random.default_rng(675)
+    check = StampCheck()
+    assert not check.good and not check.wrong
+    edges = [-CHECK_EARLY_NS - 1, -CHECK_EARLY_NS, 0, CHECK_LATE_NS, CHECK_LATE_NS + 1, 60_000_000]
+    delays: list[int] = []
+    seen = set()
+    for part in range(60):
+        weights = rng.dirichlet(np.full(len(edges), 0.3))
+        for delay in rng.choice(edges, 100, p=weights).tolist():
+            delays.append(delay)
+            check.add(1000 + part, 1000 + part + delay)
+            last = delays[-CHECK_FRAMES:]
+            early = sum(1 for d in last if d < -CHECK_EARLY_NS)
+            good = early < CHECK_EARLY_PART * len(last) and min(last) <= CHECK_LATE_NS
+            assert check.good == good
+            assert check.wrong == (len(last) == CHECK_FRAMES and not good)
+            seen.add((check.good, check.wrong))
+    assert len(seen) == 3

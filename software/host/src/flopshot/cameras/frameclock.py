@@ -130,20 +130,25 @@ class StampCheck:
     stamps are wrong only if many stamps are after their arrival, or if all of them are old."""
 
     def __init__(self) -> None:
-        self._delays: deque[int] = deque(maxlen=CHECK_FRAMES)
+        self._delays: deque[int] = deque()
+        # Counted at each frame: a loop over all of them for each frame is slow (issue #675).
+        self._early = 0  # with a stamp after the arrival
+        self._in_time = 0  # with a stamp that is not old (also the early ones)
 
     def add(self, stamp_ns: int, arrival_ns: int) -> None:
-        self._delays.append(arrival_ns - stamp_ns)
+        delay = arrival_ns - stamp_ns
+        self._delays.append(delay)
+        self._early += delay < -CHECK_EARLY_NS
+        self._in_time += delay <= CHECK_LATE_NS
+        if len(self._delays) > CHECK_FRAMES:
+            old = self._delays.popleft()
+            self._early -= old < -CHECK_EARLY_NS
+            self._in_time -= old <= CHECK_LATE_NS
 
     @property
     def good(self) -> bool:
         """The frames up to now show that the stamps are correct."""
-        early = sum(1 for d in self._delays if d < -CHECK_EARLY_NS)
-        return (
-            bool(self._delays)
-            and early < CHECK_EARLY_PART * len(self._delays)
-            and min(self._delays) <= CHECK_LATE_NS
-        )
+        return self._in_time > 0 and self._early < CHECK_EARLY_PART * len(self._delays)
 
     @property
     def wrong(self) -> bool:

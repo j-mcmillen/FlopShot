@@ -37,7 +37,7 @@ def test_the_state_stops_ball_present_and_its_end_lets_it_go(
     t.watch_frames(2.0)  # a still ball for more than 1 s: the tee watcher would open the gate
     assert "ball present" not in t.sent()
     assert t.core.tee.may_open() == ""  # the tee rules alone let it go
-    assert t.core.tee_may_open() != ""
+    assert t.core.tee_may_open().startswith("Session calibration is active")
 
     # The fixture is removed: the presence check gives "absent", the state ends, and the
     # tee watcher opens the gate with the next frames.

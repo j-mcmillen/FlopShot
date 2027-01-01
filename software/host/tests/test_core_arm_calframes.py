@@ -168,6 +168,8 @@ def test_the_session_calibration_sends_no_arm_and_opens_no_gate(t: CalRig) -> No
     t.end()
     placed(t)  # a still ball: only the lock stops 'ball present'
     assert t.core.tee.may_open() == ""
+    assert t.core.tee_may_open().startswith("Session calibration is active")
+    assert "ball present" not in t.sent() and t.core.tee.gate == "closed"
     assert [c for c in t.sent()[n:] if is_arm_command(c)] == [CALFRAMES]
 
 

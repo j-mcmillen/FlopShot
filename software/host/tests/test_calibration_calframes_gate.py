@@ -28,9 +28,9 @@ def t(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> CalRig:
     return rig
 
 
-def placed(t: CalRig, seconds: float = 1.5) -> None:
+def still_ball(t: CalRig, seconds: float) -> None:
     """The watch frames start, and the stream frames show a still ball in the light of each watch
-    flash (issue #527), until the tee watcher permits the opening."""
+    flash (issue #527)."""
     lit, *_ = t.scene.image_for(0, 0, "lit")
     dark, *_ = t.scene.image_for(0, 0, "unlit")
     t.state(gate="closed", watch=True)
@@ -41,6 +41,11 @@ def placed(t: CalRig, seconds: float = 1.5) -> None:
             t.push(camera, t.now, np.array(lit if k % 8 == 1 else dark))
         t.wait(STEP_S)
         t.rig.run_jobs()
+
+
+def placed(t: CalRig, seconds: float = 1.5) -> None:
+    """``still_ball`` until the tee watcher permits the opening."""
+    still_ball(t, seconds)
     assert t.core.tee.may_open() == "" and t.core.tee.gate == "closed"
 
 

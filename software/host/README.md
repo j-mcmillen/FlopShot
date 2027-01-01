@@ -69,7 +69,7 @@ For a change of the kernels: the NumPy code is the reference. Change the two tog
 
 ### The compiled reader of the stream cameras
 
-In stream mode the app can read the cameras with its own reader (issue #603): the folder `native/capture` has it in Rust. It uses Media Foundation of Windows, gives the JPEG bytes that the camera sent, and decodes nothing. A callback of Windows puts each frame in a queue of the library, thus a pause of Python loses no frame until the queue is full (64 frames). It is only for Windows, and it is optional: without it the app uses DirectShow. The Python side is `src/flopshot/cameras/capture_lib.py`.
+In stream mode the app can read the cameras with its own reader (issue #603): the folder `native/capture` has it in Rust. It uses Media Foundation of Windows, gives the JPEG bytes that the camera sent, and decodes nothing. A callback of Windows puts each frame in a queue of the library, thus a pause of Python loses no frame until the queue is full (256 frames, 2 s). The thread of the camera takes all the frames that wait in one call: it needs the interpreter lock only one time for them (issue #675). It is only for Windows, and it is optional: without it the app uses DirectShow. The Python side is `src/flopshot/cameras/capture_lib.py`.
 
 - **A release for Windows** (`...-win_amd64.whl`) contains it.
 - **The source code**: the command of the section before builds it together with the kernels, with the same Rust (also the GNU variant). A fault of one of the two builds does not stop the other; the command names it and has the exit code 1. To build only one: `--only capture` or `--only kernels`. Do the command again after each change of `native/capture`.
@@ -79,6 +79,7 @@ In stream mode the app can read the cameras with its own reader (issue #603): th
   This crate has dependencies (the package `windows` of Microsoft for Rust): the first build needs the network. `native/capture/Cargo.lock` has their versions and hashes. The version of `windows` is fixed at 0.58: 0.62 does not build with the GNU variant.
 - **An old library, a second checkout and the store of the user** are as for the kernels: the library has the hash of its sources (with `Cargo.lock`), the app does not use one from other sources, and the store holds a copy for the other checkouts.
 - `flopshot --env` tells if the library is there, and if not, the reason. The environment variable `FLOPSHOT_CAPTURE_LIBRARY=0` switches it off. `FLOPSHOT_BUILD_NATIVE` of `uv build` applies to the two libraries.
+- **Lost frames.** The log of the app tells how many of the lost frames the app read too late (the queue was full). The other ones were lost before the reader: Windows, the USB or the camera. For those, `FLOPSHOT_CAPTURE_MMCSS=1` is a trial: the threads of Windows that bring the frames then have the scheduler class "Capture". No measurement with real cameras shows a result yet.
 - **A check with real cameras** (close the app first). The first command shows the links of the cameras and opens none of them. The second one reads the cameras and shows the frames, the lost frames, the processor time of the process and the time of the stop. It changes no camera setting.
 
       uv run python -m flopshot.cameras.capture_check --list

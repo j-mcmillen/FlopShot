@@ -166,3 +166,29 @@ def test_remove_all_gives_the_trigger_frames() -> None:
     ring.push(frame(1, MS), trigger_mode=True)
     assert [f.sequence for f in ring.remove_all()] == [1]
     assert len(ring) == 0 and ring.nbytes == 0
+
+
+@pytest.mark.parametrize("disorder", [0, 7])
+def test_the_queries_are_those_of_a_loop_over_all_the_frames(disorder: int) -> None:
+    """Also with equal times, with a frame that has an older time, and after a take."""
+    rng = np.random.default_rng(675)
+    ring = FrameRing(RingLimits(stream_keep_s=0.6))
+    t, held = 0, []
+    for i in range(600):
+        t += int(rng.integers(0, 3)) * 4 * MS
+        older = 90 * MS if disorder and i % 97 < disorder else 0
+        made = frame(i, t - older)
+        ring.push(made, trigger_mode=False)
+        held = [f for f in [*held, made] if f.t_ns + 600 * MS >= t]
+        ring.expire(t)
+        t0 = t + int(rng.integers(-170, 10)) * 4 * MS
+        t1 = t0 + int(rng.integers(-2, 60)) * 4 * MS
+        inside = [f.sequence for f in held if t0 <= f.t_ns <= t1]
+        assert [f.sequence for f in ring.between(t0, t1)] == inside
+        first = ring.first_between(t0, t1)
+        assert (None if first is None else first.sequence) == (inside[0] if inside else None)
+        if i % 5 == 0:
+            taken = ring.take_first_between(t0, t1)
+            assert (None if taken is None else taken.sequence) == (inside[0] if inside else None)
+            held = [f for f in held if f is not taken]
+        assert len(ring) == len(held) and ring.nbytes == len(held) * W * H

@@ -23,12 +23,12 @@ use std::time::Duration;
 
 use windows::core::HSTRING;
 
-use queue::Read;
+use queue::{Batch, Read};
 use reader::{Camera, Control, Format, Input, OpenError};
 use table::Table;
 
 /// The version of this interface: `ABI` of `capture_lib.py`.
-pub const ABI: u32 = 1;
+pub const ABI: u32 = 2;
 /// The hash of the sources of this library (`sources_hash` of `flopshot/native_sources.py`).
 /// `build_library.py` gives it to the compiler. It is empty after a `cargo build` without that
 /// script: Python then does not use the library in a checkout.
@@ -73,6 +73,18 @@ pub struct FrameInfo {
     /// The size of the frame, also of one that is too large for the buffer.
     pub bytes: u64,
     pub discontinuity: i32,
+    /// The error of the end of the stream.
+    pub hr: i32,
+}
+
+#[repr(C)]
+pub struct BatchInfo {
+    /// The number of the frames in the buffers.
+    pub count: u64,
+    /// All the frames that the queue dropped, until the last frame of this batch.
+    pub dropped: u64,
+    /// The size of the next frame, if it is too large for the buffer.
+    pub bytes: u64,
     /// The error of the end of the stream.
     pub hr: i32,
 }
@@ -269,6 +281,68 @@ pub unsafe extern "C" fn flopshot_capture_read(
             Read::Closed => READ_CLOSED,
             Read::Ended(hr) => {
                 info.hr = hr;
+                READ_ENDED
+            }
+        })
+    })
+}
+
+/// All the frames that wait in the queue, the oldest first: one of the values `READ_...`. Waits at
+/// most `limit_ms` for the first one, and after a wait also `gather_us` for a second one. `frames`
+/// gets one `FrameInfo` for each frame, and `data` their bytes, one frame directly after the other.
+/// The frames that have no place stay in the queue.
+///
+/// # Safety
+/// `batch` is a place for a `BatchInfo`. `frames` has `most` elements and `data` has `size`
+/// elements that nothing else uses.
+#[no_mangle]
+pub unsafe extern "C" fn flopshot_capture_read_all(
+    handle: i64,
+    limit_ms: u32,
+    gather_us: u32,
+    batch: *mut BatchInfo,
+    frames: *mut FrameInfo,
+    most: usize,
+    data: *mut u8,
+    size: usize,
+) -> i64 {
+    guarded(|| {
+        let batch = unsafe { place(batch)? };
+        if frames.is_null() || !frames.is_aligned() || most == 0 || data.is_null() {
+            return Err(ERROR_ARGUMENT);
+        }
+        let camera = camera(handle)?;
+        let limit = Duration::from_millis(u64::from(limit_ms));
+        let gather = Duration::from_micros(u64::from(gather_us));
+        Ok(match camera.queue().read_all(limit, gather, size, most) {
+            Batch::Frames(list, dropped) => {
+                let mut start = 0; // the bytes of all the frames are `size` at most
+                for (k, frame) in list.iter().enumerate() {
+                    let n = frame.data.len();
+                    unsafe {
+                        std::ptr::copy_nonoverlapping(frame.data.as_ptr(), data.add(start), n);
+                        frames.add(k).write(FrameInfo {
+                            arrival_ns: frame.arrival_ns,
+                            stamp_ns: frame.stamp_ns,
+                            bytes: n as u64,
+                            discontinuity: i32::from(frame.discontinuity),
+                            hr: 0,
+                        });
+                    }
+                    start += n;
+                }
+                batch.count = list.len() as u64;
+                batch.dropped = dropped;
+                READ_FRAME
+            }
+            Batch::TooLarge(bytes) => {
+                batch.bytes = bytes as u64;
+                READ_TOO_LARGE
+            }
+            Batch::Timeout => READ_TIMEOUT,
+            Batch::Closed => READ_CLOSED,
+            Batch::Ended(hr) => {
+                batch.hr = hr;
                 READ_ENDED
             }
         })

@@ -4,7 +4,9 @@ The library reads a camera with an ``IMFSourceReader`` of Media Foundation and g
 that the camera sent. It decodes nothing. A callback of Windows takes the arrival time, asks for
 the next frame, and puts this one in a queue of the library. Thus a pause of Python (its lock, or
 a long calculation) loses no frame until the queue is full: then the oldest frame goes away, and
-``stats`` counts it. ``read`` waits in the library without the lock of Python.
+``stats`` counts it. ``read`` and ``read_all`` wait in the library without the lock of Python.
+``read_all`` gives all the frames that wait. Thus a thread that was late needs the lock only one
+time for all of them, and not one or more times for each (issue #675).
 
 ``open_source`` is a ``SourceFactory`` of ``capture_source.py``. The number of the lost frames, the
 frame times and the silence of a camera are the work of the camera layer: a lost camera can also
@@ -49,20 +51,31 @@ log = logging.getLogger(__name__)
 
 #: ``0``: do not use the library.
 VARIABLE = "FLOPSHOT_CAPTURE_LIBRARY"
+#: ``1``: the scheduler class "Capture" for the threads of Windows that bring the frames, see
+#: ``open_source``. For a trial in the app.
+MMCSS_VARIABLE = "FLOPSHOT_CAPTURE_MMCSS"
 #: The interface that this module knows: ``ABI`` of ``native/capture/src/lib.rs``.
-ABI = 1
+ABI = 2
 #: The name in the folder of the package; ``native/build_library.py`` has the same.
 FILE_NAME = "_flopshot_capture.dll"
 #: The folder of the sources in a checkout. An installed wheel does not have it.
 CRATE = native_sources.CRATE / "capture"
 BUILD_COMMAND = "uv run python native/build_library.py"
 
-#: The size of the queue: about 0.5 s of frames at 120 frames each second.
-QUEUE_FRAMES = 64
+#: The size of the queue: about 2 s of frames at 120 frames each second (5 to 12 MB, only while
+#: Python is late). A frame of the stream mode stays 4 s in the ring (ring.py): a frame that comes
+#: 2 s late is still of use.
+QUEUE_FRAMES = 256
 #: The longest time of ``close``. The release of a camera that sends no frames needs 4.3 s.
 CLOSE_LIMIT_S = 5.0
 #: The buffer of one camera at the start. It becomes larger for a larger frame.
-_BUFFER_BYTES = 1 << 18
+_BUFFER_BYTES = 1 << 20
+#: The most frames of one ``read_all``. Python has its lock during the work on them: 64 frames are
+#: some milliseconds.
+BATCH_FRAMES = 64
+#: Windows frequently gives two frames directly one after the other (blocks of 16 ms, see
+#: frameclock.py). ``read_all`` waits this time after the first one and then takes the two.
+GATHER_US = 1000
 
 #: The results of the functions (``lib.rs``).
 _ERROR_ARGUMENT, _ERROR_HANDLE, _ERROR_WINDOWS = -1, -3, -4
@@ -103,6 +116,15 @@ class _FrameInfo(ctypes.Structure):
     ]
 
 
+class _BatchInfo(ctypes.Structure):
+    _fields_ = [
+        ("count", ctypes.c_uint64),
+        ("dropped", ctypes.c_uint64),
+        ("bytes", ctypes.c_uint64),
+        ("hr", ctypes.c_int32),
+    ]
+
+
 _I32, _U32, _I64, _SIZE, _PTR = (
     ctypes.c_int32,
     ctypes.c_uint32,
@@ -117,6 +139,7 @@ _FUNCTIONS = {
     "flopshot_capture_open": [*_FORMAT, _U32, _PTR],
     "flopshot_capture_open_file": [*_FORMAT, _PTR],
     "flopshot_capture_read": [_I64, _U32, _PTR, _PTR, _SIZE],
+    "flopshot_capture_read_all": [_I64, _U32, _U32, _PTR, _PTR, _SIZE, _PTR, _SIZE],
     "flopshot_capture_stats": [_I64, _PTR],
     "flopshot_capture_control_get": [_I64, _U32, _PTR, _PTR],
     "flopshot_capture_control_set": [_I64, _U32, _I32, _I32, _PTR],
@@ -233,6 +256,10 @@ def _reason(hr: int) -> str:
     return f"{known} (0x{code:08X})" if known else f"error 0x{code:08X} of Windows"
 
 
+def _limit_ms(timeout_s: float) -> int:
+    return min(max(0, math.ceil(timeout_s * 1000)), 0xFFFFFFFF)
+
+
 def _release(library: ctypes.CDLL, handle: int) -> None:
     """The end of a camera: ``close``, or the end of the object or of the process without it."""
     if library.flopshot_capture_close(handle, int(CLOSE_LIMIT_S * 1000)) == 1:
@@ -246,13 +273,14 @@ class LibrarySource:
         self._library = library
         self._handle = handle
         self._buffer = ctypes.create_string_buffer(_BUFFER_BYTES)
-        self._reading = threading.Lock()  # the buffer belongs to one read
+        self._infos = (_FrameInfo * BATCH_FRAMES)()
+        self._reading = threading.Lock()  # the buffers belong to one read
         self._last = SourceStats(0, 0, 0)
         # Also without ``close``, for example at the end of the process: the camera stops.
         self._finish = weakref.finalize(self, _release, library, handle)
 
     def read(self, timeout_s: float) -> Sample | None:
-        limit_ms = min(max(0, math.ceil(timeout_s * 1000)), 0xFFFFFFFF)
+        limit_ms = _limit_ms(timeout_s)
         info = _FrameInfo()
         with self._reading:
             while True:
@@ -266,10 +294,42 @@ class LibrarySource:
             if result == _READ_FRAME:
                 data = ctypes.string_at(self._buffer, info.bytes)
                 return Sample(data, info.arrival_ns, info.stamp_ns, info.discontinuity != 0)
+        self._no_frame(result, info.hr)
+        return None
+
+    def read_all(self, timeout_s: float) -> tuple[list[Sample], int]:
+        limit_ms = _limit_ms(timeout_s)
+        batch = _BatchInfo()
+        with self._reading:
+            while True:
+                result = self._library.flopshot_capture_read_all(
+                    *(self._handle, limit_ms, GATHER_US, ctypes.addressof(batch)),
+                    *(ctypes.addressof(self._infos), BATCH_FRAMES),
+                    *(ctypes.addressof(self._buffer), len(self._buffer)),
+                )
+                if result != _READ_TOO_LARGE:
+                    break
+                self._buffer = ctypes.create_string_buffer(2 * batch.bytes)
+            if result == _READ_FRAME:
+                samples = []
+                start = ctypes.addressof(self._buffer)
+                for info in self._infos[: batch.count]:
+                    size = info.bytes
+                    data = ctypes.string_at(start, size)
+                    start += size
+                    samples.append(
+                        Sample(data, info.arrival_ns, info.stamp_ns, info.discontinuity != 0)
+                    )
+                return samples, batch.dropped
+        self._no_frame(result, batch.hr)
+        return [], 0
+
+    def _no_frame(self, result: int, hr: int) -> None:
+        """A read without a frame: nothing for a timeout and after ``close``, else an error."""
         if result in (_READ_TIMEOUT, _READ_CLOSED, _ERROR_HANDLE):  # a wrong handle: closed
-            return None
+            return
         if result == _READ_ENDED:
-            code = info.hr & 0xFFFFFFFF
+            code = hr & 0xFFFFFFFF
             raise CaptureSourceLost(f"the camera stopped: {_reason(code)}", code)
         raise CaptureSourceError(f"the reader reports the error {result}")
 
@@ -321,14 +381,17 @@ def open_source(
     rate: float,
     *,
     frames: int = QUEUE_FRAMES,
-    mmcss: bool = False,
+    mmcss: bool | None = None,
 ) -> LibrarySource:
     """Open a camera and start its stream: a ``SourceFactory``. The camera must have an MJPG type
     with exactly this size and this rate.
 
     ``mmcss``: the threads of the reader get the class "Capture" of the scheduler of Windows. It is
-    not the default: the loss under load (#603) was measured without it."""
+    not the default: the loss under load (#603) was measured without it. None: the environment
+    variable ``FLOPSHOT_CAPTURE_MMCSS`` decides."""
     library = _library()
+    if mmcss is None:
+        mmcss = os.environ.get(MMCSS_VARIABLE, "").strip() == "1"
     report = _OpenReport()
     handle = library.flopshot_capture_open(
         *(link, _units(link), width, height, rate, frames, int(mmcss), ctypes.addressof(report))

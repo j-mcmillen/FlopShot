@@ -331,6 +331,7 @@ class TeePanel(QWidget):
         self.word_px, self.hint_px, self.small_px = WORD_PX[0], HINT_PX[0], SMALL_PX[0]
         self.has_title = True
         self._side = SKETCH_MIN
+        self._least: tuple[object, int] | None = None  # ``_least_text_width`` and its key
         self.word_lines: list[str] = []
         self.hint_lines: list[str] = []
         self.small_lines: list[str] = []
@@ -391,9 +392,14 @@ class TeePanel(QWidget):
         return max(min(height, room, self.width() * 2 // 5, SKETCH_MAX), SKETCH_MIN)
 
     def _least_text_width(self) -> int:
-        """Each state fits in three lines with the smallest letters."""
-        fm = self._metrics(WORD_MIN_PX, True)
-        return max(lines_width(fm, text, 3) for text in STATE_TEXTS) + 2 * PAD
+        """Each state fits in three lines with the smallest letters. The result stays for the same
+        font and screen: each new state asks for it."""
+        font = pixel_font(self, WORD_MIN_PX, bold=True)
+        key = (font.key(), self.logicalDpiX(), self.devicePixelRatioF())
+        if self._least is None or self._least[0] != key:
+            fm = QFontMetrics(font)
+            self._least = key, max(lines_width(fm, text, 3) for text in STATE_TEXTS) + 2 * PAD
+        return self._least[1]
 
     def _text_rect(self) -> QRect:
         left = PAD + self._sketch_side() + GAP
