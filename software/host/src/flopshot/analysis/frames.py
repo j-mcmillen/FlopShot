@@ -41,7 +41,7 @@ from typing import Any, Literal
 
 import numpy as np
 
-from flopshot.analysis.streamflash import REASON_TEXTS
+from flopshot.analysis.streamflash import BORDER_FLASH, NO_LIGHT, NO_PATTERN, REASON_TEXTS
 from flopshot.analysis.types import (
     CAMERAS,
     BallObservation,
@@ -49,6 +49,7 @@ from flopshot.analysis.types import (
     ClubObservation,
     FrameDetections,
 )
+from flopshot.calibration.camera_light import dark_cause
 from flopshot.cameras.jpeg import decode_grey
 from flopshot.storage.model import (
     CameraRecord,
@@ -77,6 +78,8 @@ AGAINST_LIGHT = (
     "The light does not agree with the flash times of the frames of this camera: "
     "the dark frames are not used."
 )
+#: The reasons for no flash times that a dark camera can cause (issue #680).
+DARK_REASONS = (NO_PATTERN, BORDER_FLASH, NO_LIGHT)
 NO_SHUTTER_TIMES = "The shutter times of this camera are not known: no frame has a flash time."
 
 
@@ -274,6 +277,20 @@ def frame_image(frame: Any, record_dir: Path | None) -> np.ndarray | None:
 # ---------------------------------------------------------------- the ball steps
 
 
+def _dark_camera(record: ShotRecord, camera: Camera) -> str:
+    """The text that names a dark camera as the probable cause of missing flash times (issue
+    #680), or "". The levels of its frames are then too small for the comparison with the
+    flashes."""
+    cam = _camera(record, camera)
+    other = _camera(record, "b" if camera == "a" else "a")
+    if cam is None or cam.stream is None or other is None or other.stream is None:
+        return ""
+    if cam.stream.shutter_reason not in DARK_REASONS:
+        return ""
+    mine, its = ([f.level for f in c.frames if f.level is not None] for c in (cam, other))
+    return dark_cause(mine, its, sum(1 for f in other.frames if f.light), camera)
+
+
 def ball_record(record: ShotRecord) -> tuple[ShotRecord, dict[Camera, str]]:
     """The record with only the frames that the detect step of the ball needs, and a note for
     each camera with a stream window but without such a frame. A record without a stream window
@@ -294,7 +311,9 @@ def ball_record(record: ShotRecord) -> tuple[ShotRecord, dict[Camera, str]]:
             notes[camera] = NO_BALL_FLASH
             if cam.stream.shutter_source == "none":
                 reason = REASON_TEXTS.get(cam.stream.shutter_reason or "", "")
-                notes[camera] = f"{NO_SHUTTER_TIMES} {reason}".rstrip()
+                notes[camera] = " ".join(
+                    t for t in (NO_SHUTTER_TIMES, reason, _dark_camera(record, camera)) if t
+                )
     return replace(record, cameras=cameras), notes
 
 

@@ -18,6 +18,7 @@ from flopshot.analysis.calibration import (
     MovementStatus,
     SessionCalibration,
 )
+from flopshot.calibration.camera_light import LightWatch
 from flopshot.calibration.devices import PORT_OF_OTHER, DeviceWarning
 from flopshot.calibration.fixture_solver import (
     FixtureSolveResult,
@@ -102,6 +103,8 @@ TAG_CAL_SHOT_MOVE = "cal_shot_move"
 MOVEMENT_TASK_PREFIX = "movement.json of record "
 CAL_TAGS = frozenset({TAG_CAL_SOLVE, TAG_CAL_PRESENCE, TAG_CAL_MOVE, TAG_CAL_SHOT_MOVE})
 
+#: After the warning that one camera is much darker than the other one (issue #680).
+LIGHT_EQUAL_TEXT = "The light of the two cameras is equal again."
 #: The presence check of spec section 14.6: 10 frames with strobe light of each camera in the
 #: last 2 seconds (review F6 of #202: the code had 2.5 s).
 PRESENCE_MIN_FRAMES = 10
@@ -578,6 +581,8 @@ class CalibrationManager:
             "a": deque(maxlen=1),
             "b": deque(maxlen=1),
         }
+        #: The light of the two cameras in the same watch flashes (issue #680).
+        self._light_watch = LightWatch()
         # Only lit watch frames that arrive while the current calibration state is active go into
         # the presence check: pre-lock empty frames must not clear a newly locked gate.
         self._presence_watch: dict[CameraId, deque[tuple[int, np.ndarray]]] = {
@@ -1915,6 +1920,19 @@ class CalibrationManager:
         if start is not None and start[0] < since:
             lines.insert(0, start[1])
         return link_lines(lines)
+
+    def on_watch_levels(self, levels: tuple[tuple[CameraId, int, float, bool], ...]) -> None:
+        """One warning when a camera becomes much darker than the other one (issue #680). The
+        camera calibration makes its own check of its pictures."""
+        if self.core.board.holds_gate:
+            return
+        for camera, t_ns, level, lit in levels:
+            text = self._light_watch.add(camera, t_ns, level, lit)
+            if text:
+                self.core.warn("cameras", text)
+            elif text is not None:
+                log.info("cameras: %s", LIGHT_EQUAL_TEXT)
+                self.core.info("cameras", LIGHT_EQUAL_TEXT)
 
     def on_lit_watch_images(self, lit_images: tuple[tuple[CameraId, int, Any], ...]) -> None:
         latest_ns: int | None = None
