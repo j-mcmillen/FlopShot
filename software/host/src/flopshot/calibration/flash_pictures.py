@@ -33,9 +33,11 @@ first burst of the pose, when no burst was possible. The rules:
   flash can also be the neighbour of a burst. A frame that has the light of all the flashes
   (``BURST_FULL``) gets no neighbour.
 - If one of the two frames of a divided burst was lost, the other one can have three flashes. That
-  is a good picture.
+  is a good picture if it has the necessary light (in a bright picture this is not measured).
 - Without a frame of a watch flash the app cannot tell the difference, and there is no picture.
 - The light of the two bursts of a pose must agree (``LIGHT_AGREES``).
+- The log file has one line with the levels and the ratio for each burst that is refused because of
+  its light.
 
 **The light of the room** is assumed to be much less than that of a watch flash (0.0 grey levels
 with the filters of the unit). It makes the ratio smaller, and it counts two times in the sum of two
@@ -68,6 +70,7 @@ is not kept (``check_picture``), the pictures go into the folder with ``capture.
 from __future__ import annotations
 
 import dataclasses
+import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -90,6 +93,8 @@ from flopshot.calibration.result import CAMERAS
 from flopshot.calibration.solve import DEFAULT_SETTINGS, CalibrationSettings, Picture
 from flopshot.cameras.frame_times import light_from
 
+log = logging.getLogger(__name__)
+
 #: The texts of a rejected detection for a person that holds the board in the flashes.
 FLASH_REASONS = {
     "no_board": "board not found",
@@ -98,8 +103,9 @@ FLASH_REASONS = {
 }
 NO_LIGHT = "no picture with the light of the flashes"
 NO_BURST = (
-    "no picture with the complete light of the burst (a picture with only a watch flash, or with a "
-    "part of the burst, is not used)"
+    "no picture with the complete light of the burst. Probable causes: lost camera frames (busy "
+    "computer), a board that moved nearer or away, or much room light. Hold the board still, close "
+    "other programs and use less room light."
 )
 NO_WATCH = (
     "no picture of a watch flash before the burst, thus the app cannot tell which picture has the "
@@ -250,17 +256,19 @@ def _neighbours(a: Any, b: Any) -> bool:
     return second.sequence - first.sequence == 1 and not second.lost_before
 
 
-def _examine(burst: Burst, camera: str) -> tuple[BurstPicture | None, str]:
-    """The picture of ``burst_picture``, or why there is none."""
+def _examine(burst: Burst, camera: str) -> tuple[BurstPicture | None, str, str]:
+    """The picture of ``burst_picture``, or why there is none: the text for the user, and the
+    levels and the ratio for the log file ("" if the light is not the reason)."""
     if burst.flash_ns is None:
-        return None, burst.problems.get(camera) or NO_LIGHT
+        return None, burst.problems.get(camera) or NO_LIGHT, ""
     start = burst.flash_ns[0]
     frames = [f for f in burst.frames.get(camera, ()) if light_from(f, start)]
     if not frames:
         early = bool(burst.frames.get(camera))
-        return None, burst.problems.get(camera) or (NO_BURST if early else NO_LIGHT)
+        why = burst.problems.get(camera) or (NO_BURST if early else NO_LIGHT)
+        return None, why, "each lit frame is from before its first flash" if early else ""
     if burst.watch.get(camera) is None:
-        return None, NO_WATCH
+        return None, NO_WATCH, ""
     main = frames[0]
     try:
         watch, image = frame_image(burst.watch[camera]), frame_image(main)
@@ -270,15 +278,24 @@ def _examine(burst: Burst, camera: str) -> tuple[BurstPicture | None, str]:
             other = next((f for f in frames[1:] if _neighbours(f, main)), None)
         if other is not None:
             image = cv2.add(image, frame_image(other))
-        limit = burst_min(_level(watch))
-        if watch_flashes(image, watch) < limit:
-            return None, NO_BURST
+        level = _level(watch)
+        limit, ratio = burst_min(level), watch_flashes(image, watch)
+        parts = "one frame" if other is None else "the sum of two frames"
+        light = (
+            f"watch frame level {level:.1f}, picture level {_level(image):.1f} ({parts}), "
+            f"ratio {ratio:.2f}, limit {limit:.2f}"
+        )
+        if ratio < limit:
+            return None, NO_BURST, light
         for frame in frames[1:]:  # for example a very late frame of the burst before this one
-            if frame is not other and watch_flashes(frame_image(frame), watch) >= limit:
-                return None, TWO_BURSTS
+            if frame is other:
+                continue
+            second = watch_flashes(frame_image(frame), watch)
+            if second >= limit:
+                return None, TWO_BURSTS, f"{light}, and one more frame with ratio {second:.2f}"
     except ValueError:  # a JPEG frame that is not complete
-        return None, NOT_READ
-    return BurstPicture(image, main.t_ns), ""
+        return None, NOT_READ, ""
+    return BurstPicture(image, main.t_ns), "", ""
 
 
 def burst_picture(burst: Burst, camera: str) -> BurstPicture | None:
@@ -400,14 +417,24 @@ class FlashCapture:
         """The pictures of each burst by camera, with their detections. A picture with much less
         light than the other one of its camera is not there: it is not the complete burst."""
         found: list[dict[str, BurstPicture]] = []
-        for burst in bursts:
-            pictures = {c: burst_picture(burst, c) for c in CAMERAS}
-            found.append({c: p for c, p in pictures.items() if p is not None})
+        for n, burst in enumerate(bursts, 1):
+            pictures: dict[str, BurstPicture] = {}
+            for c in CAMERAS:
+                picture, _, light = _examine(burst, c)
+                if picture is not None:
+                    pictures[c] = picture
+                elif light:
+                    log.info("calibration: camera %s, burst %d refused: %s", c, n, light)
+            found.append(pictures)
         for c in CAMERAS:
             light = [p[c].light if c in p else 0.0 for p in found]
-            for pictures_of, value in zip(found, light, strict=True):
-                if value < LIGHT_AGREES * max(light):
-                    pictures_of.pop(c, None)
+            for n, (pictures_of, value) in enumerate(zip(found, light, strict=True), 1):
+                if value < LIGHT_AGREES * max(light) and pictures_of.pop(c, None):
+                    log.info(
+                        "calibration: camera %s, burst %d refused: picture level %.1f, and %.1f in "
+                        "the other burst of the pose",
+                        *(c, n, value, max(light)),
+                    )
         for pictures_of in found:
             for c, p in pictures_of.items():
                 p.detection = detect_board(p.image, self.board, camera=c, settings=self.detect)

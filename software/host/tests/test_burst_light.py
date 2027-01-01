@@ -4,6 +4,7 @@ directly from the ratios that were measured at the bench."""
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import numpy as np
@@ -14,6 +15,7 @@ from flopshot.calibration.capture import PictureFolder, capture_info
 from flopshot.calibration.flash_pictures import (
     BURST_MIN,
     BURST_MIN_BRIGHT,
+    NO_BURST,
     TWO_BURSTS,
     Burst,
     FlashCapture,
@@ -117,3 +119,39 @@ def test_two_bright_bursts_are_not_used(capture: FlashCapture, level: float) -> 
     result = capture.offer([burst_of(level, (1, 2.5), (9, 2.45))])
     assert not result.complete and result.cameras["a"].text == TWO_BURSTS
     assert used(level, (1, 2.45), (9, 1.0))  # a watch flash is not a second burst
+
+
+def test_the_log_has_one_line_for_each_refused_burst(
+    capture: FlashCapture, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The app examines a refused camera again for the text of the pose: no second line."""
+    caplog.set_level(logging.INFO, logger="flopshot.calibration.flash_pictures")
+    first = burst_of(40.0, (1, 1.66))
+    other = burst_of(12.0, (1, 1.0), (2, 1.0), camera="b")
+    both = Burst({**first.frames, **other.frames}, FLASHES, watch={**first.watch, **other.watch})
+    result = capture.offer([both, burst_of(40.0, (1, 2.5))])
+    assert [p.text for p in result.cameras.values()] == [NO_BURST, NO_BURST]
+    assert caplog.messages == [
+        "calibration: camera a, burst 1 refused: watch frame level 40.0, picture level 66.4 "
+        "(one frame), ratio 1.66, limit 2.20",
+        "calibration: camera b, burst 1 refused: watch frame level 12.0, picture level 24.0 "
+        "(the sum of two frames), ratio 2.00, limit 2.60",
+    ]
+    caplog.clear()
+    capture.offer([burst_of(40.0, (1, 2.5)), burst_of(40.0, (1, 2.5), (9, 2.45))])
+    (line,) = caplog.messages
+    assert "camera a, burst 2 refused" in line and "one more frame with ratio 2.45" in line
+    caplog.clear()
+    capture.offer([burst_of(40.0, (1, 2.5)), burst_of(10.0, (1, 4.0))])
+    (line,) = caplog.messages
+    assert line.endswith(
+        "burst 2 refused: picture level 40.0, and 100.0 in the other burst of the pose"
+    )
+    caplog.clear()
+    capture.offer([burst_of(40.0, (1, 2.5))])
+    assert not caplog.messages
+
+
+def test_the_text_tells_the_causes_and_the_action() -> None:
+    for part in ("lost camera frames", "moved nearer or away", "room light", "Hold the board"):
+        assert part in NO_BURST

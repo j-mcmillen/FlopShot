@@ -31,7 +31,7 @@ from test_ui_top_bar import armed, idle
 from ui_rig import UiRig, font_boxes, process_events
 
 from flopshot.calibration.board import DEFAULT_BOARD, write_board
-from flopshot.calibration.flash_pictures import START_AGAIN, CameraPose
+from flopshot.calibration.flash_pictures import NO_BURST, START_AGAIN, CameraPose
 from flopshot.calibration.folder import FolderSolve
 from flopshot.calibration.result import Reason
 from flopshot.core import board_capture as core_board
@@ -1637,7 +1637,7 @@ LONG_POSE = {
         "a": CameraPose(
             True, 60, "board found, 60 corners, moved 12.0 px between the bursts", VIEW
         ),
-        "b": CameraPose(False, 0, "no picture with the complete light of the burst", VIEW),
+        "b": CameraPose(False, 0, NO_BURST, VIEW),
     },
     "pairs_wanted": 20,
     "missing": (
