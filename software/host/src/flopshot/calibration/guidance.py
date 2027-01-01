@@ -36,6 +36,7 @@ import numpy as np
 
 from flopshot.calibration.board import BoardSpec
 from flopshot.calibration.detect import Detection
+from flopshot.calibration.reach import required_cells
 from flopshot.calibration.result import CAMERAS
 from flopshot.calibration.solve import (
     DEFAULT_SETTINGS,
@@ -45,11 +46,6 @@ from flopshot.calibration.solve import (
     coverage_grid,
     empty_regions,
 )
-
-try:
-    from flopshot.calibration.reach import required_cells
-except ImportError:  # the module is a part of the same package (issue #679)
-    from flopshot.calibration._reach import required_cells
 
 #: The nominal focal length of the design (4 mm lens, 3 micrometre pixels), for the rough pose.
 NOMINAL_FOCAL_PX = 1333.3

@@ -14,7 +14,6 @@ from test_board_capture import BoardRig, Images, paused
 from test_board_target import sight_at
 
 from flopshot.calibration import guidance as guidance_module
-from flopshot.calibration._reach import required_cells
 from flopshot.calibration.board import DEFAULT_BOARD
 from flopshot.calibration.board_target import COVER_BAND_M, LOW_BAND_M, changes, targets
 from flopshot.calibration.guidance import (
@@ -25,6 +24,7 @@ from flopshot.calibration.guidance import (
     guidance,
     with_camera_height,
 )
+from flopshot.calibration.reach import required_cells
 from flopshot.calibration.solve import DEFAULT_SETTINGS, CalibrationSettings, Picture
 from flopshot.core import board_capture as core_capture
 from flopshot.core import commands as cmd

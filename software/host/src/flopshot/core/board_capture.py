@@ -128,6 +128,7 @@ from flopshot.calibration.board_target import (
     next_target,
     targets,
 )
+from flopshot.calibration.camera_light import light_warning
 from flopshot.calibration.capture import PictureFolder, capture_info
 from flopshot.calibration.detect import Detection
 from flopshot.calibration.flash_pictures import (
@@ -161,14 +162,6 @@ from flopshot.core.stream import brightness
 from flopshot.core.watch_light import _CLOSE, BLOCKED
 from flopshot.link.client import LinkError
 from flopshot.link.protocol import Cal, CalFrame
-
-try:
-    from flopshot.calibration.camera_light import light_warning
-except ImportError:  # the module is a part of the same package (issue #680)
-
-    def light_warning(levels_a: Sequence[float], levels_b: Sequence[float]) -> str | None:
-        return None
-
 
 if TYPE_CHECKING:
     from flopshot.core.core import Core

@@ -50,15 +50,16 @@ def test_a_camera_at_40_percent_is_named_with_the_remedy(dark: str) -> None:
     assert "40 %" in text and f"Disconnect camera {dark} and connect it again." in text
 
 
-def test_the_limit_is_half_of_the_light() -> None:
-    assert light_warning(A, [0.49 * v for v in A]) and not light_warning(A, [0.51 * v for v in A])
-    assert light_warning([0.49 * v for v in A], A) and not light_warning([0.51 * v for v in A], A)
+def test_the_limit_is_0_7_of_the_light() -> None:
+    assert light_warning(A, [0.69 * v for v in A]) and not light_warning(A, [0.71 * v for v in A])
+    assert light_warning([0.69 * v for v in A], A) and not light_warning([0.71 * v for v in A], A)
 
 
 def test_the_bench_levels() -> None:
     assert "Camera B" in (light_warning(A, B_DARK) or "")
-    # The board pictures: B had 0.61 of A. This is not below the limit.
-    assert light_warning(A, [0.61 * v for v in A]) is None
+    # The board pictures: B had 0.61 of A. Two good cameras had 0.95 to 1.09.
+    assert "Camera B" in (light_warning(A, [0.61 * v for v in A]) or "")
+    assert light_warning(A, [0.95 * v for v in A]) is None
 
 
 def test_too_few_pairs_give_no_warning() -> None:

@@ -23,10 +23,10 @@ from typing import NamedTuple
 from flopshot.cameras.interface import CameraId
 
 #: A camera is dark when it has less than this part of the light of the other one.
-DARK_RATIO = 0.5
+DARK_RATIO = 0.7
 #: ``LightWatch``: the light is equal again from this part on. The distance from ``DARK_RATIO``
 #: prevents a warning again and again when the light is near the limit.
-EQUAL_RATIO = 0.6
+EQUAL_RATIO = 0.8
 #: A frame is dark below this mean level (grey levels). A pair of two dark frames does not count.
 LEVEL_MIN = 0.5
 #: The rule needs this number of pairs or more.
@@ -79,7 +79,7 @@ def _text(dark: CameraId, part: float) -> str:
 
 
 def light_warning(levels_a: Sequence[float], levels_b: Sequence[float]) -> str | None:
-    """The warning when one camera has less than half of the light of the other one, else None.
+    """The warning when one camera has less than ``DARK_RATIO`` of the light of the other one, else None.
 
     The mean levels (0 to 255) of the frames of the two cameras for the same flashes, in the same
     sequence. The median of the ratios counts, from ``PAIRS_MIN`` pairs on. A pair with two dark
