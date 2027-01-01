@@ -66,6 +66,7 @@ from dataclasses import dataclass, field, replace
 import numpy as np
 
 from flopshot.analysis.calibration import CameraModel, SessionCalibration
+from flopshot.analysis.clubfusion import ClubFusion, fuse_club
 from flopshot.analysis.geometry import Pose, ball_circles
 from flopshot.analysis.settings import AnalysisSettings
 from flopshot.analysis.types import (
@@ -255,15 +256,22 @@ LIMITS: Mapping[str, Limit] = {
 }
 
 
+#: The limits of a club speed that the radar gives or helps to give (section 10.2). The uncertainty
+#: of the radar alone is 6 % or more (section 8.10), thus the limit of the images would remove it.
+CLUB_RADAR_LIMIT = Limit(0.015, 0.10, True)
+
+
 def shot_value(
     key: str,
     value: float | None,
     sigma: float | None,
     method: str | None,
     best: ValueStatus = "measured",
+    limit: Limit | None = None,
 ) -> ShotValue:
     """One value with the status of section 10.3 and the confidence ``c_u`` of section 10.4.
-    ``best``: the best status that the rules permit."""
+    ``best``: the best status that the rules permit. ``limit``: the limits of the uncertainty, if
+    they are not those of ``LIMITS``."""
     if (
         best == "none"
         or value is None
@@ -273,7 +281,7 @@ def shot_value(
         or sigma < 0.0
     ):
         return ShotValue(key)
-    s_m, s_e = LIMITS[key].bounds(value)
+    s_m, s_e = (limit or LIMITS[key]).bounds(value)
     if not sigma <= s_e:
         return ShotValue(key)
     status: ValueStatus = "measured" if best == "measured" and sigma <= s_m else "estimated"
@@ -401,22 +409,9 @@ def _finite(value: object) -> float | None:
     return v if math.isfinite(v) else None
 
 
-def _radar_disagrees(
-    club: ClubResult, radar: RadarValues | None, settings: AnalysisSettings
-) -> bool:
-    """The rule of the flag ``radar_disagrees`` (section 10.1) for the club speed. False
-    without the radar club speed or without one of the two uncertainties."""
-    speed, sigma = _finite(club.club_speed_mps), _finite(club.club_speed_sigma_mps)
-    r_speed = _finite(getattr(radar, "club_speed_mps", None))
-    r_sigma = _finite(getattr(radar, "club_speed_sigma_mps", None))
-    if speed is None or sigma is None or r_speed is None or r_sigma is None or r_speed <= 0.0:
-        return False
-    combined = math.hypot(sigma, r_sigma)
-    if not combined > 0.0:
-        return False
-    difference = (speed - r_speed) / r_speed
-    z = (speed - r_speed) / combined
-    return abs(difference) > settings.radar_difference_min and abs(z) > settings.radar_sigma_factor
+def _without_images(fusion: ClubFusion) -> ValueStatus:
+    """The best status of the club speed when the club step gave no speed: the radar can give it."""
+    return "estimated" if fusion.rule == "radar" else "none"
 
 
 def club_cause_applies(club: ClubResult) -> bool:
@@ -439,7 +434,8 @@ def with_club(
     settings: AnalysisSettings,
     radar: RadarValues | None = None,
 ) -> Quality:
-    """``q`` with the club speed of step 6 (section 8.6; task V6-T2).
+    """``q`` with the club speed of the shot: the fusion of the images (``club``) and of ``radar``
+    (``clubfusion.fuse_club``, section 8.6.3).
 
     The causes that limit the club speed (``StatusCause`` with the key ``club_speed_mps``):
 
@@ -448,24 +444,25 @@ def with_club(
     - ``no_camera_calibration`` (``estimated``): the default lens (section 11.4).
     - ``calibration_scale_not_known`` (``estimated``): the calibration does not give the
       uncertainty of its scale.
-    - ``radar_disagrees`` (``estimated``): the rule of section 10.1 with the radar club speed
-      of ``radar`` (the ``RadarValues`` of the input): a difference of more than
-      ``radar_difference_min`` of the radar speed and more than ``radar_sigma_factor``
-      combined standard uncertainties.
-    - A failure of the club step (``none``), only if the frame has a club observation (a shot
-      without a club gets no cause): ``few_club_images`` (fewer than 2 club images before
-      the impact in each camera; a new name, no flag of section 10.1 has it), else
-      ``club_<reason>`` with the reason of ``ClubResult`` (for example ``club_ambiguous``,
-      ``club_epipolar``, ``club_no_lens``, ``club_non_finite``). The text is
-      ``ClubResult.text``.
+    - ``radar_disagrees`` (``estimated``): the two sources disagree.
+    - ``club_speed_from_radar`` (``estimated``): only the radar has a speed.
+    - A failure of the club step (``none``, or ``estimated`` if the radar has a speed), only if
+      the frame has a club observation (a shot without a club gets no cause):
+      ``few_club_images`` (fewer than 2 club images before the impact in each camera; a new
+      name, no flag of section 10.1 has it), else ``club_<reason>`` with the reason of
+      ``ClubResult`` (for example ``club_ambiguous``, ``club_epipolar``, ``club_no_lens``,
+      ``club_non_finite``). The text is ``ClubResult.text``.
 
     A cause of ``quality`` with the key ``club_speed_mps`` (``radar_disagrees`` of a path with 2
     positions, issue #415) also limits it.
 
-    Then the status of section 10.3 with the limits of section 10.2 (``LIMITS``).
+    Then the status of section 10.3 with the limits of section 10.2 (``LIMITS``, or
+    ``CLUB_RADAR_LIMIT`` if the radar has a part in the speed). A speed with the cause
+    ``radar_disagrees`` has no upper limit: its large uncertainty tells the disagreement.
     """
     if club is None:
         return q
+    fusion = fuse_club(club, radar, settings)
     key = ("club_speed_mps",)
     causes: list[StatusCause] = []
 
@@ -483,19 +480,23 @@ def with_club(
                 "estimated",
                 "The calibration does not give the uncertainty of its scale.",
             )
-        if _radar_disagrees(club, radar, settings):
-            add("radar_disagrees", "estimated", "The club speed disagrees with the radar.")
+    if fusion.rule == "disagree":
+        add("radar_disagrees", "estimated", "The club speed disagrees with the radar.")
+    if fusion.rule == "radar":
+        add("club_speed_from_radar", "estimated", "Only the radar gave the club speed.")
     if club.method == "none" and club.reason is not None and club_cause_applies(club):
-        add(club_cause_name(club.reason), "none", club.text)
+        add(club_cause_name(club.reason), _without_images(fusion), club.text)
     rank = {"none": 0, "estimated": 1, "measured": 2}
     best: ValueStatus = "measured"
     for cause in (*(c for c in q.causes if "club_speed_mps" in c.keys), *causes):
         if rank[cause.best] < rank[best]:
             best = cause.best
-    method = club.method if club.method != "none" else None
+    limit = CLUB_RADAR_LIMIT if fusion.uses_radar else None
+    if fusion.rule == "disagree":
+        limit = Limit(0.015, math.inf, True)
     values = dict(q.values)
     values["club_speed_mps"] = shot_value(
-        "club_speed_mps", club.club_speed_mps, club.club_speed_sigma_mps, method, best
+        "club_speed_mps", fusion.speed_mps, fusion.sigma_mps, fusion.method, best, limit
     )
     return replace(q, values=values, causes=(*q.causes, *causes), result=result_word(values))
 
@@ -676,6 +677,7 @@ def flags_of(
     out: list[FlagResult] = []
     fit_ok = fit is not None and fit.ok
     club_method = club.method if club is not None else "none"
+    fusion = fuse_club(club, radar, settings)
 
     # ball_not_found. Without a calibration the analysis did not look for the ball in flight: the
     # flag ``no_camera_calibration`` and the reason of the fit tell that.
@@ -835,13 +837,15 @@ def flags_of(
             if r in ("scale_corrected", "scale_check_weak", "fixture_not_measured")
         ]
         if warn:
+            # The radar does not use the scale of the images.
+            scaled = (BS,) if fusion.rule == "radar" else (BS, CS)
             out.append(
                 FlagResult(
                     "calibration_scale_warning",
                     str(warn[0]),
                     "The scale of the session calibration is not confirmed.",
-                    _limits((BS, CS), "estimated"),
-                    _factors((BS, CS), 0.7),
+                    _limits(scaled, "estimated"),
+                    _factors(scaled, 0.7),
                 )
             )
 
@@ -853,12 +857,9 @@ def flags_of(
         d = _finite(fit.checks.radar_ball_difference)
         if d is not None:
             differences.append(d)
-    if club is not None and club_method != "none" and _radar_disagrees(club, radar, settings):
+    if fusion.rule == "disagree" and fusion.difference is not None:
         radar_keys.append(CS)
-        r_speed = _finite(getattr(radar, "club_speed_mps", None))
-        speed = _finite(club.club_speed_mps)
-        if r_speed and speed is not None:
-            differences.append((speed - r_speed) / r_speed)
+        differences.append(fusion.difference)
     if radar_keys:
         keys = tuple(radar_keys)
         radar_limits = _limits(keys, "estimated")
@@ -932,8 +933,9 @@ def flags_of(
             FlagResult(
                 "club_not_found",
                 str(club.reason),
-                club.text or "The club step gave no club speed.",
-                {CS: "none"},
+                (club.text or "The club step gave no club speed.")
+                + (" The radar gave the club speed." if fusion.rule == "radar" else ""),
+                {CS: _without_images(fusion)},
             )
         )
 

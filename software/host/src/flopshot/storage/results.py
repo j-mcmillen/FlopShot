@@ -81,7 +81,7 @@ COMPARISON_KEYS = {
 """The keys of ``comparison`` and the key of ``shot`` and ``radar`` that each compares (12.7)."""
 STATUSES = ("measured", "estimated", "none")
 """The value status (section 12.4)."""
-METHODS = ("stereo", "radius", "ball_depth", "pattern", "model", "radar")
+METHODS = ("stereo", "radius", "ball_depth", "pattern", "model", "radar", "fusion")
 """The names of ``method`` that this version knows (section 12.4). A reader that does not know a
 name uses the status only: the check accepts any text."""
 RESULTS = ("ok", "partial", "failed")
@@ -90,6 +90,8 @@ PATH_STATUSES = ("ok", "rejected", "none")
 PATH_MODELS = ("straight", "bounce")
 IMAGE_CHECK_STATES = ("agrees", "off", "not_measured")
 """The values of ``status``, ``model`` and ``image_checks[].state`` of ``ball_path`` (12.6)."""
+CLUB_RULES = ("merged", "images", "radar", "disagree", "none")
+"""The values of ``rule`` of ``club_speed_sources`` (section 12.7)."""
 LEVEL_REFERENCES = ("mat", "spirit_level_adjusted")
 """The values of ``level_reference`` that are not ``null`` (section 12.3)."""
 NOT_NEGATIVE_KEYS = ("ball_speed_mps", "club_speed_mps", "spin_rate_rpm")
@@ -491,6 +493,29 @@ def _check_ball_path(c: _Checker, data: Mapping[str, Any]) -> None:
         c.one_of(one, "used", at, (True, False))
 
 
+def _check_club_sources(c: _Checker, data: Mapping[str, Any]) -> None:
+    """The optional object ``club_speed_sources`` (section 12.7, issue #627). A file without it is
+    valid."""
+    if "club_speed_sources" not in data:
+        return
+    sources = c.obj(data["club_speed_sources"], "club_speed_sources")
+    if sources is None:
+        return
+    where = "club_speed_sources."
+    c.one_of(sources, "rule", where, CLUB_RULES)
+    for key in ("difference", "z"):
+        c.number(sources, key, where, null=True)
+    for key in ("images", "radar"):
+        if not c.has(sources, key, where) or sources[key] is None:
+            continue
+        one = c.obj(sources[key], f"{where}{key}")
+        if one is None:
+            continue
+        for field in ("value", "uncertainty", "weight"):
+            c.number(one, field, f"{where}{key}.", low=0.0)
+        c.text(one, "method", f"{where}{key}.")
+
+
 def _check_quality(c: _Checker, data: Mapping[str, Any]) -> None:
     q = c.obj(data.get("quality"), "quality") if c.has(data, "quality", "") else None
     if q is None:
@@ -582,6 +607,7 @@ def check_analysis_object(data: Any) -> list[str]:
     _check_times(c, obj)
     _check_ball_at_rest(c, obj)
     _check_ball_path(c, obj)
+    _check_club_sources(c, obj)
 
     statuses: dict[str, str] = {}
     shot = c.obj(obj.get("shot"), "shot") if c.has(obj, "shot", "") else None

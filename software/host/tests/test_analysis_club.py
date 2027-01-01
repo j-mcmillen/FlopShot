@@ -1024,7 +1024,11 @@ def test_radar_data_of_a_record_give_the_radar_values_and_the_comparison(oracle)
     assert obj["radar"]["ball_speed_mps"]["status"] == "none"
     comparison = obj["comparison"]
     assert comparison["radar_ball_difference"] is None
-    image_cs = obj["shot"]["club_speed_mps"]["value"]
+    # The comparison is between the two sources; the club speed of the shot is their fusion.
+    sources = obj["club_speed_sources"]
+    assert sources["rule"] == "merged" and obj["shot"]["club_speed_mps"]["method"] == "fusion"
+    image_cs = sources["images"]["value"]
+    assert image_cs == pytest.approx(res.club.club_speed_mps)
     assert comparison["radar_club_difference"] == pytest.approx(
         (image_cs - radar.club_speed_mps) / radar.club_speed_mps
     )

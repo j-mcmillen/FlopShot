@@ -307,6 +307,31 @@ def ball_path(fit: Any) -> dict[str, Any] | None:
     }
 
 
+def club_speed_sources(fusion: Any) -> dict[str, Any] | None:
+    """``club_speed_sources`` (section 12.7) from the ``ClubFusion`` (issue #627). ``None`` without
+    one: the object then does not have the field."""
+    if fusion is None:
+        return None
+
+    def source(s: Any) -> dict[str, Any] | None:
+        if s is None:
+            return None
+        return {
+            "value": _num(s.speed_mps),
+            "uncertainty": _num(s.sigma_mps),
+            "weight": _round(s.weight, 4),
+            "method": str(s.method),
+        }
+
+    return {
+        "rule": str(fusion.rule),
+        "images": source(fusion.images),
+        "radar": source(fusion.radar),
+        "difference": _round(fusion.difference, 4),
+        "z": _round(fusion.z, 2),
+    }
+
+
 def _flag_value(value: Any) -> Any:
     if value is None or isinstance(value, str):
         return value
@@ -434,6 +459,7 @@ def to_json(
     word = result_word(shot)
     level = result.level_reference
     path = ball_path(result.fit)
+    sources = club_speed_sources(getattr(result, "club_fusion", None))
     return {
         **head,
         "calibration_id": None if result.calibration_id is None else str(result.calibration_id),
@@ -459,6 +485,7 @@ def to_json(
             "radar_ball_difference": _num(getattr(result.club, "radar_ball_difference", None)),
             "radar_club_difference": _num(getattr(result.club, "radar_club_difference", None)),
         },
+        **({} if sources is None else {"club_speed_sources": sources}),
         "quality": _quality(result),
     }
 
@@ -512,6 +539,7 @@ def failed_json(
 __all__ = [
     "NO_VALUE_ERROR",
     "ball_path",
+    "club_speed_sources",
     "RESULT_FAILED",
     "RESULT_OK",
     "RESULT_PARTIAL",

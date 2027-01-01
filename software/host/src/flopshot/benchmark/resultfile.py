@@ -15,7 +15,7 @@ from typing import Any
 
 import numpy as np
 
-from flopshot.analysis.result import ball_path
+from flopshot.analysis.result import ball_path, club_speed_sources
 from flopshot.benchmark.interface import CAMERAS, cameras_used, result_versions, value_of
 from flopshot.benchmark.targets import SHOT_KEYS
 from flopshot.link.clock import format_utc_us
@@ -231,6 +231,7 @@ def analysis_object(
             "pointing_sigma_deg": _num(getattr(result, "pointing_sigma_deg", None)),
         }
     path = ball_path(getattr(result, "fit", None))
+    sources = club_speed_sources(getattr(result, "club_fusion", None))
     if word != "failed":
         error = None
     elif not error:
@@ -266,6 +267,7 @@ def analysis_object(
                 getattr(getattr(result, "club", None), "radar_club_difference", None)
             ),
         },
+        **({} if sources is None else {"club_speed_sources": sources}),
         "quality": _quality(result),
     }
 

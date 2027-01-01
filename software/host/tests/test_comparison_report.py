@@ -108,11 +108,19 @@ def _hand_set(record_dir: Path, club: float, radar_club: float, **times: float |
     data = read_analysis_file(record_dir / "analysis.json")
     obj = copy.deepcopy(data)
     obj["shot"]["club_speed_mps"] = {
-        "value": club,
-        "uncertainty": 0.6,
+        "value": 0.7 * club + 0.3 * radar_club,
+        "uncertainty": 0.33,
         "status": "measured",
         "confidence": 0.8,
-        "method": "stereo",
+        "method": "fusion",
+    }
+    # The report compares the two sources, not the fusion.
+    obj["club_speed_sources"] = {
+        "rule": "merged",
+        "images": {"value": club, "uncertainty": 0.6, "weight": 0.7, "method": "stereo"},
+        "radar": {"value": radar_club, "uncertainty": 0.4, "weight": 0.3, "method": "radar"},
+        "difference": (club - radar_club) / radar_club,
+        "z": 0.0,
     }
     obj["radar"]["club_speed_mps"] = {
         "value": radar_club,

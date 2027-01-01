@@ -29,6 +29,7 @@ if TYPE_CHECKING:
         MovementStatus,
         SessionCalibration,
     )
+    from flopshot.analysis.clubfusion import ClubFusion
     from flopshot.analysis.settings import AnalysisSettings
     from flopshot.analysis.spin import SpinMeasurement
     from flopshot.storage.model import Labels, ShotRecord
@@ -748,8 +749,8 @@ class ShotValue:
     status: ValueStatus = "none"
     #: 0 to 1 (section 10.4), ``None`` if the status is ``"none"``.
     confidence: float | None = None
-    #: ``"stereo"``, ``"radius"``, ``"ball_depth"``, ``"pattern"`` or ``"model"``; ``None`` if
-    #: the status is ``"none"``.
+    #: ``"stereo"``, ``"radius"``, ``"ball_depth"``, ``"pattern"``, ``"model"``, ``"radar"`` or
+    #: ``"fusion"``; ``None`` if the status is ``"none"``.
     method: str | None = None
 
 
@@ -846,6 +847,8 @@ class AnalysisResult:
     spin_measurement: SpinMeasurement | None = None
     #: The radar values that the analysis used (section 8.10). ``None``: no usable radar data.
     radar: RadarValues | None = None
+    #: The two sources of the club speed of the shot and the rule that joined them (section 8.6.3).
+    club_fusion: ClubFusion | None = None
 
 
 def _largest_sigma(cov: np.ndarray) -> float:

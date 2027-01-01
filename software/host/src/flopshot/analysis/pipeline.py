@@ -77,6 +77,7 @@ from flopshot.analysis.checks import with_checks
 from flopshot.analysis.club import club, club_differences, club_part_notes
 from flopshot.analysis.clubframes import ClubHead, record_club_heads, with_club_heads
 from flopshot.analysis.clubframes import club_images as club_head_images
+from flopshot.analysis.clubfusion import fuse_club
 from flopshot.analysis.default_lens import default_camera_model
 from flopshot.analysis.detect import ClassicDetector, DetectContext, Detector
 from flopshot.analysis.flashes import (
@@ -190,6 +191,7 @@ log = logging.getLogger(__name__)
 #: position and fit. A ball that touches the mat gives the values of the flight after the bounce.
 #: Without a camera calibration there are no ball values.
 #: 0.20.0: radar step 2.0.0 (section 8.10, issue #627): a correct club speed, no ball speed.
+#: The club speed of the shot is a fusion of the images and the radar (section 8.6.3).
 ANALYSIS_VERSION = "0.20.0"
 
 #: The most worker threads for parallel frame detection (issue #253; owner limit <= 4).
@@ -976,6 +978,7 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         input_problems=tuple(problems),
         spin_measurement=measurement,
         radar=radar,
+        club_fusion=fuse_club(club_result, radar, settings),
     )
 
 
