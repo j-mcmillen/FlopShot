@@ -150,7 +150,7 @@ from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core.calibration import STOPPED_TEXT, BoardFlash, _lower
 from flopshot.core.flash_limit import FlashLimit
-from flopshot.core.frame_pictures import mean_level
+from flopshot.core.frame_pictures import grey_picture, mean_level
 from flopshot.core.jobs import JobDone
 from flopshot.core.stream import brightness
 from flopshot.core.watch_light import _CLOSE, BLOCKED
@@ -323,7 +323,17 @@ def _examine_pose(
     capture: FlashCapture, bursts: Sequence[Burst], before: Mapping[CameraId, Sequence[Frame]]
 ) -> tuple[FlashCapture, PoseResult]:
     """The job of a pose. ``before``: the frames before its first burst."""
-    watch = {c: f for c, frames in before.items() if (f := _watch_frame(frames)) is not None}
+    watch: dict[str, Frame] = {}
+    for c, frames in before.items():
+        frame = _watch_frame(frames)
+        if frame is None:
+            continue
+        # One decode for all the bursts of the pose. A frame without a picture stays as it is: the
+        # examination of the burst tells it.
+        image = grey_picture(frame.payload)
+        if image is not None:
+            frame = dataclasses.replace(frame, payload=image, encoding="png-gray8")
+        watch[c] = frame
     return capture, capture.offer([dataclasses.replace(b, watch=watch) for b in bursts])
 
 

@@ -71,6 +71,14 @@ The parts:
   only as light for the setup. It needs no tee zone. The tee watcher does not operate in it
   (``active`` False): the detector gets no frames, the gate stays closed. The frames with the light
   of a watch flash go to ``Core.on_lit_watch_images``.
+- **No detector while a calibration holds the gate** (issue #675, owner decision of 1 January 2027):
+  the pictures of the board, the focus step and the state "session calibration" keep the ball gate
+  closed, thus the detector does not run then, and there is no status (``_sync_detector``). Only the
+  frames with the light of a watch flash are decoded, for ``Core.on_lit_watch_images``. The health
+  check goes on: in stream mode it needs only the windows, in trigger mode the detector measures
+  only the light (``TeeWatcherLike.light``). The detector still runs for a gate that is open (it
+  can close it) and for a gone check that is not complete. At the release it starts again as at a
+  new arm: a reset, and only a status of a frame after the release can open the gate.
 - **Each arm** starts with a cleared status and a reset detector (the still time too).
 
 The detector runs in its own job thread (``tee_jobs``): the core thread does no image work.
@@ -511,6 +519,7 @@ class TeeManager:
         self._problem_text = FLASH_NOT_SEEN  # the problem while flash_ok is False
         self._epoch = 0  # one more at each end of an arm: older results do not count
         self._status_since_s: float | None = None  # a status for ball present from this time
+        self._detector_off = False  # a calibration holds the gate (``_sync_detector``)
         self._feeds_out = 0
         self._dropped = 0
         self._stream_fed: dict[CameraId, int] = {}
@@ -1394,11 +1403,38 @@ class TeeManager:
         self.gate, self.watch = "closed", True
         self.publish(force=True)
 
+    # ------------------------------------------------------------------ the detector stops
+
+    @property
+    def _calibration_holds(self) -> bool:
+        """The pictures of the board, the focus step or a session calibration hold the gate."""
+        return self.core.calibration.session_cal_active or self.core.board.holds_gate
+
+    def _sync_detector(self) -> None:
+        """Stop the detector while a calibration holds the gate, and start it again after it
+        (module text). Call it before each use of the status or of the detector."""
+        gone = self.gone
+        off = (
+            self._calibration_holds
+            and self.gate != "open"  # the detector can find that the ball left, and close it
+            and (gone is None or gone.submitted)
+        )
+        if off == self._detector_off:
+            return
+        self._detector_off = off
+        self.status = None
+        self._epoch += 1  # the results of the frames from before do not count
+        self._not_placed_since = self._moving_since = None
+        if not off:
+            if self._status_since_s is not None:
+                self._status_since_s = max(self._status_since_s, self.core.now_ns() / 1e9)
+            self._reset_detector()
+
     # ------------------------------------------------------------------ blocked triggers
 
     def _block_reason(self) -> out.BlockReason:
         """Why the gate is closed now (issue #559), in the sequence of ``may_open``."""
-        if self.core.calibration.session_cal_active or self.core.board.holds_gate:
+        if self._calibration_holds:
             return "calibration"
         if not self.active:
             return "no_status" if self._arm_result_due() else "not_watched"
@@ -2070,7 +2106,8 @@ class TeeManager:
     def feed_stream(self) -> None:
         """The newest stream frame of each camera with a zone, at most 20 each second. Not in an arm
         with watch flashes: there the detector gets the frames of the watch flashes."""
-        if self.light_arm_or_job:
+        self._sync_detector()
+        if self._detector_off or self.light_arm_or_job:
             return
         if self.watcher is None or not self.enabled or (self.active and not self.raw_stream):
             return
@@ -2107,6 +2144,7 @@ class TeeManager:
         if self.light_arm_or_job:
             self._feed_light(items)
             return
+        self._sync_detector()
         g = self.gone
         watcher = self.watcher
         if watcher is None or not self.enabled:
@@ -2179,6 +2217,9 @@ class TeeManager:
             self._problem(run, "too_slow", f"{NO_WATCH_FRAMES} (the tee watcher is too slow)")
 
     def _submit_feed(self, watcher: TeeWatcherLike, items: list[_Item], run_id: int | None) -> None:
+        if self._detector_off:
+            self._submit_light(watcher, items, run_id)
+            return
         self._feeds_out += 1
         epoch = self._epoch
         zones = dict(self.config.zones)
@@ -2214,6 +2255,49 @@ class TeeManager:
                 tuple(means),
                 tuple(lit_imgs),
                 tuple(windows),
+            )
+
+        self._submit(TAG_FEED, job)
+
+    def _submit_light(
+        self, watcher: TeeWatcherLike, items: list[_Item], run_id: int | None
+    ) -> None:
+        """``_submit_feed`` while a calibration holds the gate: the frames with the light of a watch
+        flash and the values of the health check. No ball, no status."""
+        run = self._run_ids.get(run_id) if run_id is not None else None
+        if run is None or not run.lit:
+            return  # no light to find
+        self._feeds_out += 1
+        epoch = self._epoch
+        zones = dict(self.config.zones)
+
+        def job() -> FeedResult:
+            views: list[TeeView] = []
+            means: list[tuple[CameraId, int, float | None]] = []
+            lit_imgs: list[tuple[CameraId, int, Any]] = []
+            windows: list[tuple[CameraId, int, bool]] = []
+            for it in items:
+                frame, lit = it.frame, it.lit
+                if it.window:
+                    k = self._lit_index(it)
+                    windows.append((it.camera, it.start_ns, k is not None))
+                    if k is None:
+                        continue
+                    frame, lit = it.window[k], True
+                image = frame_image(frame)
+                if image is None:
+                    continue
+                if not it.window:
+                    # Trigger mode: the light needs the dark frames too (the index test and the
+                    # difference). The view is only for the health check.
+                    t = frame.t_ns / 1e9
+                    seen = watcher.light(it.camera, t, image, lit)
+                    views.append(TeeView(it.camera, t, "dark", None, 0.0, seen))
+                    means.append((it.camera, frame.t_ns, zone_mean(image, zones.get(it.camera))))
+                if lit:
+                    lit_imgs.append((it.camera, frame.t_ns, image))
+            return FeedResult(
+                tuple(views), None, run_id, epoch, tuple(means), tuple(lit_imgs), tuple(windows)
             )
 
         self._submit(TAG_FEED, job)
@@ -2301,6 +2385,7 @@ class TeeManager:
             self.core.warn("tee", f"tee watcher {done.tag}: {done.error}")
 
     def _on_feed(self, result: FeedResult) -> None:
+        self._sync_detector()
         if result.epoch != self._epoch:
             return  # frames of an arm that ended: the status does not count
         if result.status is not None and not self._status_kept():
@@ -2540,6 +2625,7 @@ class TeeManager:
         return ""
 
     def _gate_decision(self) -> None:
+        self._sync_detector()  # a calibration calls this at the release of the gate
         arm = self.core.arm
         now = self.core.now_ns()
         # The rule of the core, not only ``may_open``: while the state "session calibration" holds
@@ -2735,6 +2821,7 @@ class TeeManager:
 
     def on_tick(self, now_ns: int) -> None:
         self.sync_arm()
+        self._sync_detector()
         self._take_late_zones()
         self._check_idle_settings()
         if self.runs:
