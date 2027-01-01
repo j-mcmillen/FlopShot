@@ -243,7 +243,7 @@ def guidance(
     guide: GuidanceSettings = DEFAULT_GUIDANCE,
 ) -> Guidance:
     """What is missing and when the pictures are enough (module text)."""
-    s = settings
+    s = with_camera_height(settings, guide.camera_height_m)  # one height, also for the trial
     missing: list[str] = []
     advice: list[str] = []
     states: dict[str, CameraState] = {}

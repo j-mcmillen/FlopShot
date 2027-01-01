@@ -404,18 +404,18 @@ def test_the_areas_with_corners_are_at_the_side_of_the_user(rig: UiRig) -> None:
 
 def test_the_areas_below_the_mat_are_not_asked_for(rig: UiRig) -> None:
     """Issue #679: they get no lines, and they are not in the number of the areas."""
-    page = moving(rig, coverage=coverage(((0,) * 8,) * 5))
-    lines, _ = drawn(page, "a")
     needed = ((True,) * 8,) * 4 + ((False,) * 8,)
     state = replace(coverage(((1,) * 8,) * 2 + ((0,) * 8,) * 3)["a"], required=needed)
     assert "16 of 32" in lv.areas_text({"a": state})
     assert "16 of 40" in lv.areas_text({"a": replace(state, required=())})
-    empty = replace(coverage(((0,) * 8,) * 5)["a"], required=needed)
-    rig.emit(event("move", coverage={"a": empty, "b": empty}))
-    after, _ = drawn(page, "a")
-    a, b = pixels_of(lines), pixels_of(after)
-    low = a.shape[0] * 9 // 10
-    assert np.array_equal(a[: low // 2], b[: low // 2]) and not np.array_equal(a[low:], b[low:])
+    page = moving(rig, coverage={"a": state, "b": state})
+    assert page.display.panels["a"].picture._marks.needed == needed
+    view, empty = np.zeros((400, 640, 3), dtype=np.uint8), ((0,) * 8,) * 5
+    before, after = (
+        pixels_of(lv.draw_picture(view, lv.Marks(empty, needed=n), 640, 400)) for n in ((), needed)
+    )
+    assert np.array_equal(before[:318], after[:318])
+    assert before[325:].any() and not after[325:].any()
 
 
 def test_the_box_has_the_tilt_of_the_core() -> None:

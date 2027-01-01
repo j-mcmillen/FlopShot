@@ -13,6 +13,7 @@ from board_user import user_pose
 from test_board_capture import BoardRig, Images, paused
 from test_board_target import sight_at
 
+from flopshot.calibration import guidance as guidance_module
 from flopshot.calibration._reach import required_cells
 from flopshot.calibration.board import DEFAULT_BOARD
 from flopshot.calibration.board_target import COVER_BAND_M, LOW_BAND_M, changes, targets
@@ -24,7 +25,7 @@ from flopshot.calibration.guidance import (
     guidance,
     with_camera_height,
 )
-from flopshot.calibration.solve import DEFAULT_SETTINGS, Picture
+from flopshot.calibration.solve import DEFAULT_SETTINGS, CalibrationSettings, Picture
 from flopshot.core import board_capture as core_capture
 from flopshot.core import commands as cmd
 from flopshot.synth.camcal import FastBoardRenderer, board_poses, calibration_rig, truth_pictures
@@ -88,6 +89,22 @@ def test_the_coverage_is_done_without_the_bottom_cells() -> None:
         assert state.coverage_done and state.corners_covered and not state.empty
         assert state.coverage_fraction == 1.0
         assert not without.cameras[camera].coverage_done
+
+
+def test_the_trial_calculation_has_the_height_of_the_guidance(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Else it refuses pictures with the coverage that the guidance asked for, without an end. The
+    setting of the calculation can come later than this test (``with_camera_height``)."""
+    asked: list[float | None] = []
+
+    def spied(settings: CalibrationSettings, height_m: float | None) -> CalibrationSettings:
+        asked.append(height_m)
+        return settings
+
+    monkeypatch.setattr(guidance_module, "with_camera_height", spied)
+    guide_of([])
+    assert asked == [HEIGHT_M]
 
 
 @pytest.mark.parametrize("height_m", [HEIGHT_M, 0.15])
