@@ -15,6 +15,10 @@ Rules (owner decisions of 13 December 2026):
 - The horizontal launch angle and the spin axis show their side with a letter: ``R`` (to the
   right of the target line) or ``L``; for the spin axis ``L`` is a curve to the left (the sign
   of the file is positive to the left, section 12.5).
+
+Issue #627 adds the remarks (``ShotData.remarks``): short words for a golfer that tell that the
+values are those after a bounce on the mat, that some ball images do not agree with the ball path,
+or why the result has no ball values.
 """
 
 from __future__ import annotations
@@ -37,6 +41,26 @@ STATUSES = (MEASURED, ESTIMATED, NONE)
 
 NO_VALUE_TEXT = "-"
 LOW_CONFIDENCE_TEXT = "low confidence"
+
+BALL_BOUNCED = "ball_bounced"
+IMAGES_DISAGREE = "ball_images_disagree"
+"""The two quality flags of the flight fit that the screens tell in words (a test compares them
+with ``flopshot.analysis.quality``)."""
+BOUNCE_REMARK = "after a bounce on the mat"
+DISAGREE_REMARK = "some ball pictures do not fit the path"
+BOUNCED_REASON = "the ball bounced on the mat"
+"""Why a result after a bounce has no spin and no smash factor."""
+
+NO_PATH_TEXTS: Mapping[str, str] = {
+    "speed": "the ball speed was not possible",
+    "direction": "the ball direction was not possible",
+    "no_calibration": "the cameras are not calibrated",
+    "no_path": "no ball path fits the pictures",
+    "few_images": "too few clear ball pictures",
+    "left_view": "the ball left the pictures too early",
+    "image_mismatch": "the ball pictures do not fit the path",
+}
+"""``ball_path.reason`` of a result file (shot record format, section 12.6) in short words."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -210,7 +234,8 @@ class ShotData:
     that can be read. ``values``: one ``ShotValue`` for each key of ``SHOT_KEYS``, always.
     ``cameras_used``: None when the source does not give it. ``flags``: the names of the quality
     flags that apply. ``file``: the name of the result file, or None. ``error``: the reason of
-    a failed result, or why there is no result.
+    a failed result, or why there is no result. ``path_reason``: ``ball_path.reason`` of the
+    file, why the flight fit gave no ball values (a key of ``NO_PATH_TEXTS``), or None.
     """
 
     result: str | None
@@ -222,6 +247,7 @@ class ShotData:
     origin: str | None = None
     analysis_version: str | None = None
     error: str | None = None
+    path_reason: str | None = None
 
     def value(self, key: str) -> ShotValue:
         for v in self.values:
@@ -243,6 +269,31 @@ class ShotData:
         )
 
     @property
+    def bounced(self) -> bool:
+        """The ball values are those of the flight after a bounce on the mat (issue #627)."""
+        return BALL_BOUNCED in self.flags
+
+    @property
+    def no_path_text(self) -> str:
+        """Why there are no ball values, in short words, or ``""``: not known, or there are."""
+        if self.path_reason is None or self.value("ball_speed_mps").has_value:
+            return ""
+        return NO_PATH_TEXTS.get(self.path_reason, "")
+
+    @property
+    def remarks(self) -> tuple[str, ...]:
+        """What the user must know about the ball values, in short words. A failed result gives
+        its reason in ``error``."""
+        out = []
+        if self.bounced:
+            out.append(BOUNCE_REMARK)
+        if IMAGES_DISAGREE in self.flags:
+            out.append(DISAGREE_REMARK)
+        if self.no_path_text and not self.error:
+            out.append(f"no ball speed: {self.no_path_text}")
+        return tuple(out)
+
+    @property
     def headline(self) -> str:
         """One short line about the result, for the screen: ``Shot data: partial, one camera
         (b)``, ``Shot data: failed: <reason>``, ``No shot data``."""
@@ -254,7 +305,7 @@ class ShotData:
         if self.one_camera:
             cams = f" ({', '.join(self.cameras_used)})" if self.cameras_used else ""
             text += f", one camera{cams}"
-        return text
+        return ", ".join((text, *self.remarks))
 
 
 def no_shot_data(error: str | None = None) -> ShotData:
@@ -273,6 +324,7 @@ def shot_data_from_shot(
     origin: str | None = None,
     analysis_version: str | None = None,
     error: str | None = None,
+    path_reason: Any = None,
 ) -> ShotData:
     """The ``ShotData`` of a ``shot`` object (for example of the event ``AnalysisWritten``)."""
     shot = shot if isinstance(shot, Mapping) else {}
@@ -288,6 +340,7 @@ def shot_data_from_shot(
         origin,
         analysis_version,
         error,
+        path_reason if isinstance(path_reason, str) else None,
     )
 
 
@@ -307,6 +360,7 @@ def shot_data_from_result(data: Any, file: str | None = None) -> ShotData:
     error = data.get("error")
     version = data.get("analysis_version")
     origin = data.get("origin")
+    path = data.get("ball_path")  # a file of an analysis before issue #627 does not have it
     return shot_data_from_shot(
         data.get("shot"),
         data.get("result") if isinstance(data.get("result"), str) else None,
@@ -317,4 +371,5 @@ def shot_data_from_result(data: Any, file: str | None = None) -> ShotData:
         origin=origin if isinstance(origin, str) else None,
         analysis_version=version if isinstance(version, str) else None,
         error=error if isinstance(error, str) else None,
+        path_reason=path.get("reason") if isinstance(path, Mapping) else None,
     )

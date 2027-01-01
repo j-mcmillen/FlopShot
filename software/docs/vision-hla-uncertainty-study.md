@@ -6,6 +6,8 @@ The tables are in [`vision-hla-uncertainty-study/`](vision-hla-uncertainty-study
 
 Limit: all numbers come from synthetic shots with a perfect calibration (the benchmark of Vision 4, [vision-benchmark-vision-4.md](vision-benchmark-vision-4.md)). They show how the analysis behaves on these images. They do not show the centre error, the calibration error or the bias on real frames (vision plan, section 7; vision design, open item 6). In this report "real" means real frames only. The error of a value or of a ball centre against the truth of the synthetic images is the "synthetic error" (for the centres: the "synthetic centre error").
 
+**The analysis changed after this report** (issue #627, analysis 0.19.0): one flight fit replaced the steps associate, position and fit. The numbers of this report, and the names of steps, settings, flags and reasons that are not there any more, are the record of the analysis of that time. `collect.py` runs only with the code of that time.
+
 ## 1. Result in short
 
 1. **At 0.7 m, the uncertainty of the HLA is the only cause of the failure of 9 shots of `study` and 43 shots of `study-7`** (the six sets of the "Complete when", 600 shots of each profile). The HLA of these 52 shots has an error of 0.071 degrees or less. No shot fails only because of the uncertainty of the ball speed or of the VLA (table `causes_cells`).

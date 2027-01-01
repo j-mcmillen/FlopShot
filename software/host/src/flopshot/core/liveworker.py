@@ -62,8 +62,9 @@ log = logging.getLogger(__name__)
 #: The longest time from the start of a pair to its first answer (seconds). A new process loads
 #: numpy, OpenCV and the analysis code.
 START_LIMIT_S = 60.0
-#: The longest time of the calculation of one shot (seconds). A usual shot needs less than 1 s,
-#: a marked shot on a slow computer some seconds: only a worker that does not go on needs more.
+#: The longest time of the calculation of one shot (seconds). A shot needs some seconds
+#: (the measured times: capture app design, section 7.1): only a worker that does not go on needs
+#: more.
 WORK_LIMIT_S = 60.0
 #: The longest time of ``stop`` until the workers get no more time to end themselves (seconds).
 STOP_LIMIT_S = 2.0

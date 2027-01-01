@@ -83,6 +83,7 @@ KEEP_SHOTS = 40
 #: status tells it. FIRST VALUE.
 FAR_SHOTS = 5
 SOURCE = "impact"
+BOUNCED_TEXT = "the images show the ball only after a bounce on the mat"
 
 OLD_FIRMWARE_TEXT = "Not available: it needs controller firmware 0.14.0 or later."
 NOT_KNOWN_TEXT = "The settings of the controller are not known yet."
@@ -150,12 +151,15 @@ class OffsetManager:
         if not analysis:
             self.on_analysis(record.number, None)
 
-    def on_analysis(self, number: int, launch_us: float | None) -> None:
-        """The result of the image analysis of a record. None: there is no launch time."""
+    def on_analysis(self, number: int, launch_us: float | None, bounced: bool = False) -> None:
+        """The result of the image analysis of a record. None: there is no launch time.
+
+        ``bounced``: the images show the ball only after a bounce on the mat. Then the ball did not
+        leave as in a usual shot, and the shot is not used, also not with its microphone time."""
         times = self._times.get(number)
         if times is None:  # not usable, or from before a new setup
             return
-        found = shot_distance(times, launch_us)
+        found = Rejected(BOUNCED_TEXT) if bounced else shot_distance(times, launch_us)
         if isinstance(found, Rejected):
             self.learning.remove(number)
             self._far.pop(number, None)

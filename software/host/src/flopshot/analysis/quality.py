@@ -23,33 +23,30 @@ The rules of task V4-T4 that limit a value to ``estimated`` (each is a ``StatusC
 
 - ``one_camera``: the method ``radius`` (one camera) for BS, VLA and HLA (sections 5 and 9.5;
   owner decision of 12 December 2026, section 10.3).
-- ``no_camera_calibration``: the default lens (``BallPositions.nominal_lens``, section 11.4)
-  for BS, VLA and HLA.
+- ``no_camera_calibration``: a camera without a calibration for the size of its images
+  (``BallPositions.nominal_lens``, section 11.4) for BS, VLA and HLA. Without a calibration of the
+  two cameras there are no ball values at all.
 - ``no_session_calibration``: the nominal orientation (section 11.3) for VLA and HLA.
-- ``few_ball_images``: an ambiguous association (``Association.ambiguous`` or
-  ``BallPositions.ambiguous``, section 8.2) for BS, VLA, HLA and the launch time.
-- Added by the review of task V4-T4, the contradictions of the independent checks of the fit
-  (``FitChecks``, section 8.4): ``launch_outside_window`` (the flash timing),
-  ``mic_disagrees`` (the microphone) and ``radar_disagrees`` (the radar ball speed) for BS and
-  the launch time; ``radius_contradiction`` (a position of the fit or the ball at rest with
-  ``radius_contradiction``) for BS, VLA, HLA and the launch time;
-  ``calibration_scale_not_known`` (``BallFit.scale_sigma_ratio`` is ``None``) for BS.
+- Added by the review of task V4-T4, the contradictions of the independent checks of the path
+  (``FitChecks``, section 8.4): ``mic_disagrees`` (the microphone) and ``radar_disagrees`` (the
+  radar ball speed) for BS and the launch time; ``calibration_scale_not_known``
+  (``BallFit.scale_sigma_ratio`` is ``None``) for BS.
 
-One rule gives the status ``none``, with the flag ``few_ball_images`` (issue #415):
+One rule gives the status ``none`` (issue #415): ``radar_disagrees`` for a path with only 2
+positions (``_radar_removes_speed``). The time between two images has the smallest evidence: a
+wrong flash spacing gives a speed that is wrong by a whole factor, and the uncertainty does not
+show it. BS, the launch time, the spin rate and the spin axis get no value, and the club speed is
+``estimated`` at best (the launch time selects the club images). VLA and HLA come from the places
+of the positions: no limit.
 
-- ``spacing_ambiguous``: the fit of 2 positions permits another flash spacing with another ball
-  speed, or the radar contradicts its ball speed (``FitChecks.spacing_ambiguous`` is ``True``,
-  section 8.4): BS, the launch time, the spin rate and the spin axis. The same cause gives the
-  club speed the best status ``estimated``: it comes from the club images, and the launch time
-  only selects them. VLA and HLA come from the places of the positions: no limit.
-  ``ambiguity_reasons`` gives the ambiguity reason of the result.
+Two causes come from the path of the ball (issue #627). Each has a flag of the same name:
 
-A second rule gives the status ``none``, with the flag of the same name (issue #562, only a record
-with a stream window):
-
-- ``path_misses_rest``: the ball at rest is not on the path of the fit
-  (``FitChecks.path_misses_rest``, section 8.4), for example after a bounce on the mat: BS, VLA,
-  HLA, the launch time, the spin rate and the spin axis. The club speed is ``estimated`` at best.
+- ``ball_bounced``: the model ``"bounce"``. The values are those of the flight after the bounce on
+  the mat: BS, VLA, HLA, the launch time and a measured spin are ``estimated`` at best. The spin
+  model gives no value (``with_spin``): its table is for the ball speed at the club. The cause
+  ``radar_disagrees`` of the ball does not apply: the radar can measure the ball before the bounce.
+- ``ball_images_disagree``: a ball image is not on the path, or a ball image that must be visible
+  cannot be measured (``bad_images``): BS, VLA, HLA and the launch time ``estimated``.
 
 ``quality`` gives the club speed, the spin rate and the spin axis the status ``none``.
 ``with_spin`` then adds the spin of step 7: the spin model (task V4-T8, best status
@@ -63,7 +60,7 @@ section 8.6) with its own causes (see ``with_club``).
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 
 import numpy as np
@@ -72,20 +69,19 @@ from flopshot.analysis.calibration import CameraModel, SessionCalibration
 from flopshot.analysis.geometry import Pose, ball_circles
 from flopshot.analysis.settings import AnalysisSettings
 from flopshot.analysis.types import (
-    FLASH_SPACING_REASON,
     SHOT_KEYS,
     Association,
     BallFit,
     BallPositions,
     Camera,
     ClubResult,
+    FitReason,
     Flash,
     FrameDetections,
     LaunchAngles,
     Quality,
     QualityFlag,
     RadarValues,
-    RivalCheck,
     ShotValue,
     SpinResult,
     StatusCause,
@@ -97,59 +93,92 @@ LAUNCH_KEY = "launch_us"
 
 _BALL = ("ball_speed_mps", "vla_deg", "hla_deg")
 _TIME = ("ball_speed_mps", LAUNCH_KEY)
-
-#: The name of the cause of an ambiguous flash spacing (issue #415), and its keys: the values
-#: that get no value, and the value that is ``estimated`` at best.
-SPACING_CAUSE = "spacing_ambiguous"
-_SPACING_KEYS = (*_TIME, "spin_rate_rpm", "spin_axis_deg")
-_SPACING_ESTIMATED_KEYS = ("club_speed_mps",)
-#: The name of the cause and of the flag of a path that does not pass the ball at rest (stream mode,
-#: issue #562), and the values that get no value.
-PATH_MISSES_REST = "path_misses_rest"
-_PATH_KEYS = (*_BALL, LAUNCH_KEY, "spin_rate_rpm", "spin_axis_deg")
-_PATH_TEXT = (
-    "The path of the ball images does not pass the place of the ball at rest: it is not the launch "
-    "(for example, the ball touched the mat first)."
+#: The name of the cause and of the flag of a speed that disagrees with the radar, and the keys that
+#: get no value when the path has only 2 positions (issue #415).
+RADAR_DISAGREES = "radar_disagrees"
+_RADAR_NONE_KEYS = (*_TIME, "spin_rate_rpm", "spin_axis_deg")
+_RADAR_TWO_TEXT = (
+    "The ball speed from only two ball positions disagrees with the radar: there is no ball speed."
 )
 
-
-def _spacing_ambiguous(fit: BallFit | None) -> bool:
-    """True if the flash spacing of the fit is ambiguous (``FitChecks.spacing_ambiguous``,
-    issue #415). ``None`` (not examined) and ``False`` change nothing."""
-    return fit is not None and fit.checks.spacing_ambiguous is True
-
-
-def _spacing_text(fit: BallFit) -> str:
-    """The text of an ambiguous flash spacing, with the range of the possible ball speeds. The
-    range has one speed if no other flash spacing is possible: the cause is then the radar."""
-    text = "The time between the ball images is not certain"
-    lo, hi = _finite(fit.checks.spacing_speed_min_mps), _finite(fit.checks.spacing_speed_max_mps)
-    if lo is None or hi is None:
-        return f"{text}: the ball speed is not known."
-    if lo == hi:
-        return (
-            f"The ball speed of the two ball images ({lo:.1f} m/s) contradicts the radar, and no "
-            "possible flash spacing agrees with the radar."
-        )
-    return f"{text}: ball speeds from {lo:.1f} m/s to {hi:.1f} m/s are possible."
+#: The flight fit (issue #627): the names of the two causes and of their flags.
+BALL_BOUNCED = "ball_bounced"
+IMAGES_DISAGREE = "ball_images_disagree"
+BOUNCE_TEXT = (
+    "The ball touched the mat after the impact. The values are for the flight after the bounce."
+)
+#: Why there are no ball values, in plain words, for each ``FitReason``. The notes of the cameras,
+#: the flag ``fit_rejected`` and ``error`` of the result file use them.
+FLIGHT_REASON_TEXT: Mapping[FitReason, str] = {
+    "speed": "The speed of the ball path is not possible.",
+    "direction": "The direction of the ball path is not possible.",
+    "no_calibration": "The cameras are not calibrated: no ball path. Calibrate the cameras.",
+    "no_path": "No ball path agrees with the pictures.",
+    "few_images": "There are too few clear pictures of the ball after the impact.",
+    "left_view": "The ball left the pictures too early.",
+    "image_mismatch": "Too many ball images do not agree with the ball path.",
+}
 
 
-def ambiguity_reasons(association: Association | None, fit: BallFit | None) -> tuple[str, ...]:
-    """The ambiguity reasons of the result (``AnalysisResult.ambiguous_reasons``): the reasons
-    of the association, then ``FLASH_SPACING_REASON`` if the flash spacing of the fit is
-    ambiguous (issue #415). Each reason one time."""
-    reasons = tuple(association.reasons) if association is not None else ()
-    if _spacing_ambiguous(fit):
-        reasons = (*reasons, FLASH_SPACING_REASON)
-    return tuple(dict.fromkeys(reasons))
+def _bounced(fit: BallFit | None) -> bool:
+    """True if the values of the fit are those of the flight after a bounce (issue #627)."""
+    return fit is not None and fit.ok and fit.model == "bounce"
+
+
+def _radar_removes_speed(fit: BallFit | None) -> bool:
+    """True if the radar contradicts the ball speed of a path with only 2 positions (issue #415).
+    Not after a bounce: the radar can measure the ball before it."""
+    return (
+        fit is not None
+        and fit.ok
+        and not _bounced(fit)
+        and fit.n_positions <= 2
+        and fit.checks.radar_contradiction is True
+    )
+
+
+def bad_images(fit: BallFit | None) -> tuple[int, int]:
+    """(off, hidden): the ball images of the flight fit that do not agree with its path (issue
+    #627, ``BallFit.image_checks``).
+
+    ``off``: the images with the state ``"off"``. ``hidden``: the images with the state
+    ``"not_measured"`` that must show a clear ball. The type does not tell if the ball is clear.
+    The rule, for each camera:
+
+    1. An image between two measured images (``"agrees"`` or ``"off"``) in time counts: the camera
+       saw the ball before it and after it.
+    2. If more images are not measured than measured, all those not measured count: the pictures
+       then do not confirm most of the path.
+
+    The other images do not count: the club can hide the first images, and the last images can be
+    dim."""
+    if fit is None or fit.model is None:
+        return 0, 0
+    off = sum(1 for c in fit.image_checks if c.state == "off")
+    hidden = 0
+    for cam in {c.camera for c in fit.image_checks}:
+        mine = [c for c in fit.image_checks if c.camera == cam]
+        times = [c.t_us for c in mine if c.state != "not_measured"]
+        lost = [c.t_us for c in mine if c.state == "not_measured"]
+        if len(lost) > len(times):
+            hidden += len(lost)
+        elif times:
+            hidden += sum(1 for t in lost if min(times) < t < max(times))
+    return off, hidden
+
+
+def _images_text(fit: BallFit, off: int, hidden: int) -> str:
+    n = len(fit.image_checks)
+    parts = []
+    if off:
+        parts.append(f"{off} of {n} ball images are not on the ball path.")
+    if hidden:
+        parts.append(f"{hidden} of {n} ball images on the ball path cannot be measured.")
+    return " ".join(parts)
 
 
 def causes_of(
-    association: Association | None,
-    positions: BallPositions,
-    fit: BallFit,
-    angles: LaunchAngles | None,
-    rival_check: RivalCheck | None = None,
+    positions: BallPositions, fit: BallFit, angles: LaunchAngles | None
 ) -> tuple[StatusCause, ...]:
     """The rules of the first quality step that apply (see the module text)."""
     out: list[StatusCause] = []
@@ -176,47 +205,19 @@ def causes_of(
             )
         else:
             add("no_session_calibration", ("vla_deg", "hla_deg"), "The nominal orientation.")
-    spacing = _spacing_ambiguous(fit)
-    if spacing:
-        # Issue #415: the ball speed can be wrong by a whole factor. The uncertainty does not
-        # show it, thus the values that use the time scale get the status "none". The check of
-        # the rivals (``count_independent``) does not see the other spacings: it does not clear
-        # this cause.
-        out.append(StatusCause(SPACING_CAUSE, _SPACING_KEYS, "none", _spacing_text(fit)))
-        add(SPACING_CAUSE, _SPACING_ESTIMATED_KEYS, _spacing_text(fit))
-    if (association is not None and association.ambiguous) or positions.ambiguous:
-        if count_independent(association, positions, rival_check):
-            add(
-                "few_ball_images",
-                (LAUNCH_KEY,),
-                "The flash numbers are not certain. The launch angles do not depend on them."
-                if spacing
-                else "The flash numbers are not certain. The values do not depend on them.",
-            )
-        else:
-            add("few_ball_images", (*_BALL, LAUNCH_KEY), "The flash numbers are not certain.")
     c = fit.checks
-    if c.path_misses_rest:
-        # The fit is the movement after a bounce, or the ball at rest is a different object: no
-        # value tells the launch.
-        out.append(StatusCause(PATH_MISSES_REST, _PATH_KEYS, "none", _PATH_TEXT))
-        add(PATH_MISSES_REST, _SPACING_ESTIMATED_KEYS, _PATH_TEXT)
-    if c.launch_outside_window:
-        add(
-            "launch_outside_window",
-            _TIME,
-            "The launch time is outside the window of the flash timing.",
-        )
+    if _bounced(fit):
+        add(BALL_BOUNCED, (*_BALL, LAUNCH_KEY, "spin_rate_rpm", "spin_axis_deg"), BOUNCE_TEXT)
+    off, hidden = bad_images(fit)
+    if off or hidden:
+        add(IMAGES_DISAGREE, (*_BALL, LAUNCH_KEY), _images_text(fit, off, hidden))
     if c.mic_contradiction:
         add("mic_disagrees", _TIME, "The launch time disagrees with the microphone.")
-    if c.radar_contradiction:
-        add("radar_disagrees", _TIME, "The ball speed disagrees with the radar.")
-    if c.radius_contradictions > 0 or c.rest_radius_contradiction:
-        add(
-            "radius_contradiction",
-            (*_BALL, LAUNCH_KEY),
-            "The radius of a ball image contradicts the distance of its position.",
-        )
+    if _radar_removes_speed(fit):
+        out.append(StatusCause(RADAR_DISAGREES, _RADAR_NONE_KEYS, "none", _RADAR_TWO_TEXT))
+        add(RADAR_DISAGREES, ("club_speed_mps",), _RADAR_TWO_TEXT)
+    elif c.radar_contradiction and not _bounced(fit):
+        add(RADAR_DISAGREES, _TIME, "The ball speed disagrees with the radar.")
     if fit.scale_sigma_ratio is None:
         add(
             "calibration_scale_not_known",
@@ -247,7 +248,7 @@ class Limit:
 LIMITS: Mapping[str, Limit] = {
     "ball_speed_mps": Limit(0.005, 0.03, True),
     "vla_deg": Limit(0.25, 5.0, False),
-    "hla_deg": Limit(0.25, 5.0, False),
+    "hla_deg": Limit(0.6, 5.0, False),  # owner decision of 31 December 2026 (issue #627)
     "club_speed_mps": Limit(0.015, 0.06, True),
     "spin_rate_rpm": Limit(0.05, 0.5, True),
     "spin_axis_deg": Limit(1.5, 10.0, False),
@@ -291,123 +292,18 @@ def result_word(values: Mapping[str, ShotValue]) -> str:
     return "failed"
 
 
-def _with_difference(sigma: float | None, difference: float | None) -> float | None:
-    """The uncertainty with the difference to the rival assignments (root sum of squares)."""
-    if sigma is None or difference is None:
-        return sigma
-    return math.hypot(float(sigma), float(difference))
-
-
-def rival_check(
-    fit: BallFit,
-    angles: LaunchAngles | None,
-    rivals: Sequence[tuple[BallFit, LaunchAngles | None]],
-    settings: AnalysisSettings,
-) -> RivalCheck:
-    """The check of the rival assignments of the flash numbers (section 8.8, issue #231).
-
-    ``fit`` and ``angles``: the values of the selected assignment. ``rivals``: the fit and the
-    angles of each rival assignment (``Association.rivals``), made with the same steps. A rival
-    whose fit has the status ``"rejected"`` (``chi2``, ``speed``, ``direction``) is not a
-    possible assignment (``rejected``). A rival without a velocity (the status ``"none"``: fewer
-    than 2 positions) gives no values: the values do not agree. For each other rival
-    and each of BS, VLA and HLA the difference to the selected value. The values agree if each
-    difference is ``rival_agreement_part`` of the measured limit (section 10.2) or less, and
-    each rival that is not rejected gives each value that the selected fit gives.
-    """
-    selected = _ball_values(fit, angles)
-    differences = dict.fromkeys(_BALL, 0.0)
-    rejected = 0
-    agree = bool(rivals) and fit.ok
-    for alt_fit, alt_angles in rivals:
-        if alt_fit.status == "rejected":
-            # A check of the fit rejected the velocity (``chi2``, ``speed``, ``direction``): the
-            # positions of this assignment are not one possible path.
-            rejected += 1
-            continue
-        if not alt_fit.ok:
-            # No velocity (fewer than 2 positions, or the fit is not defined): the values of
-            # this assignment are not known, thus they cannot agree.
-            agree = False
-            continue
-        other = _ball_values(alt_fit, alt_angles)
-        for key, value in selected.items():
-            if value is None:
-                continue
-            o = other.get(key)
-            if o is None:
-                agree = False
-                differences[key] = math.inf
-                continue
-            differences[key] = max(differences[key], abs(o - value))
-    for key, value in selected.items():
-        if value is None:
-            continue
-        s_m, _ = LIMITS[key].bounds(value)
-        if not differences[key] <= settings.rival_agreement_part * s_m:
-            agree = False
-    return RivalCheck(len(rivals), rejected, differences, agree)
-
-
-def _ball_values(fit: BallFit, angles: LaunchAngles | None) -> dict[str, float | None]:
-    def finite(v: object) -> float | None:
-        if v is None or isinstance(v, bool):
-            return None
-        f = float(v)  # type: ignore[arg-type]
-        return f if math.isfinite(f) else None
-
-    return {
-        "ball_speed_mps": finite(fit.ball_speed_mps) if fit.ok else None,
-        "vla_deg": finite(angles.vla_deg) if angles is not None and fit.ok else None,
-        "hla_deg": finite(angles.hla_deg) if angles is not None and fit.ok else None,
-    }
-
-
-def count_independent(
-    association: Association | None,
-    positions: BallPositions | None,
-    rival_check: RivalCheck | None,
-) -> bool:
-    """True if the flash numbers do not limit the status of BS, VLA and HLA (section 8.8,
-    issue #231): the only reason of ``ambiguous`` is ``rival`` (in the association and in the
-    positions), step 5 gave all its rivals (``Association.rivals_complete``), and the values of
-    the rivals agree with the selected values (``RivalCheck.agree``)."""
-    if association is None or rival_check is None or not rival_check.agree:
-        return False
-    if not association.rivals or not association.rivals_complete:
-        return False
-    if tuple(association.reasons) != ("rival",):
-        return False
-    if positions is not None and positions.ambiguous:
-        return tuple(positions.ambiguous_reasons) == ("rival",)
-    return True
-
-
 def quality(
-    association: Association | None,
-    positions: BallPositions | None,
-    fit: BallFit | None,
-    angles: LaunchAngles | None,
-    rival_check: RivalCheck | None = None,
+    positions: BallPositions | None, fit: BallFit | None, angles: LaunchAngles | None
 ) -> Quality:
     """The six values of the shot data, ``result`` (section 8.8), the causes that limit the
-    status and the status of the launch time; first version.
-
-    ``rival_check``: the check of the rival assignments (``rival_check``, issue #231). When
-    ``count_independent`` is true, the uncertainty of BS, VLA and HLA includes the difference
-    to the rivals (root sum of squares)."""
+    status and the status of the launch time; first version."""
     values = {k: ShotValue(k) for k in SHOT_KEYS}
     causes: tuple[StatusCause, ...] = ()
     launch_status: ValueStatus = "none"
     if fit is not None and fit.ok and positions is not None:
         method = fit.method if fit.method != "none" else None
         best: dict[str, ValueStatus] = dict.fromkeys((*_BALL, LAUNCH_KEY), "measured")
-        causes = causes_of(association, positions, fit, angles, rival_check)
-        extra = (
-            dict(rival_check.differences)
-            if rival_check is not None and count_independent(association, positions, rival_check)
-            else {}
-        )
+        causes = causes_of(positions, fit, angles)
         rank = {"none": 0, "estimated": 1, "measured": 2}
         for cause in causes:
             for k in cause.keys:
@@ -422,7 +318,7 @@ def quality(
         values["ball_speed_mps"] = shot_value(
             "ball_speed_mps",
             fit.ball_speed_mps,
-            _with_difference(fit.ball_speed_sigma_mps, extra.get("ball_speed_mps")),
+            fit.ball_speed_sigma_mps,
             method,
             best["ball_speed_mps"],
         )
@@ -430,14 +326,14 @@ def quality(
             values["vla_deg"] = shot_value(
                 "vla_deg",
                 angles.vla_deg,
-                _with_difference(angles.vla_sigma_deg, extra.get("vla_deg")),
+                angles.vla_sigma_deg,
                 method,
                 best["vla_deg"],
             )
             values["hla_deg"] = shot_value(
                 "hla_deg",
                 angles.hla_deg,
-                _with_difference(angles.hla_sigma_deg, extra.get("hla_deg")),
+                angles.hla_sigma_deg,
                 method,
                 best["hla_deg"],
             )
@@ -449,12 +345,6 @@ def quality(
         causes=causes,
         launch_status=launch_status,
     )
-
-
-def _has_spacing_cause(q: Quality) -> bool:
-    """True if ``quality`` gave the cause ``spacing_ambiguous`` (issue #415) or
-    ``path_misses_rest`` (issue #562): the two limit the spin and the club speed equally."""
-    return any(c.name in (SPACING_CAUSE, PATH_MISSES_REST) for c in q.causes)
 
 
 def is_top_spin(spin_axis_deg: float | None) -> bool:
@@ -471,17 +361,28 @@ def with_spin(q: Quality, spin: SpinResult | None) -> Quality:
     axis. A measured spin (``"pattern"``, Vision 8) has the best status ``measured``, except a
     top spin (a spin axis of more than 90 degrees from back spin, section 8.7.1): a full swing
     or a chip does not give it, thus its two values have the best status ``estimated``.
-    ``None`` or ``method`` ``"none"``: no spin values. With the cause ``spacing_ambiguous`` (issue
-    #415) the two values have the status ``none``: the model uses the ball speed, and a
-    measured spin uses the time between the flashes (also for its number of turns).
+    ``None`` or ``method`` ``"none"``: no spin values.
+
+    With the cause ``ball_bounced`` (issue #627) the spin of the model has the status ``none``: the
+    table of the model is for the ball speed at the club, not for the speed after a bounce. A
+    measured spin is that of the flight after the bounce, ``estimated`` at best.
+
+    With a cause that gives the spin the best status ``none`` (``radar_disagrees`` with 2 positions,
+    issue #415) there is no spin: the model uses the ball speed, and a measured spin uses the time
+    between the flashes.
     """
     if spin is None or spin.method not in ("model", "pattern"):
+        return q
+    bounced = any(c.name == BALL_BOUNCED for c in q.causes)
+    if bounced and spin.method == "model":
         return q
     rate_best: ValueStatus = "estimated" if spin.method == "model" else "measured"
     axis_best: ValueStatus = "none" if spin.method == "model" else "measured"
     if spin.method == "pattern" and is_top_spin(spin.spin_axis_deg):
         rate_best = axis_best = "estimated"
-    if _has_spacing_cause(q):
+    if bounced:
+        rate_best = axis_best = "estimated"
+    if any("spin_rate_rpm" in c.keys and c.best == "none" for c in q.causes):
         rate_best = axis_best = "none"
     values = dict(q.values)
     values["spin_rate_rpm"] = shot_value(
@@ -558,9 +459,8 @@ def with_club(
       ``club_epipolar``, ``club_no_lens``, ``club_non_finite``). The text is
       ``ClubResult.text``.
 
-    The cause ``spacing_ambiguous`` of ``quality`` (issue #415) also limits the club speed to
-    ``estimated``: the speed comes from the club images, but the club step selects these images
-    and their flash numbers with the launch time of the fit.
+    A cause of ``quality`` with the key ``club_speed_mps`` (``radar_disagrees`` of a path with 2
+    positions, issue #415) also limits it.
 
     Then the status of section 10.3 with the limits of section 10.2 (``LIMITS``).
     """
@@ -589,11 +489,9 @@ def with_club(
         add(club_cause_name(club.reason), "none", club.text)
     rank = {"none": 0, "estimated": 1, "measured": 2}
     best: ValueStatus = "measured"
-    for cause in causes:
+    for cause in (*(c for c in q.causes if "club_speed_mps" in c.keys), *causes):
         if rank[cause.best] < rank[best]:
             best = cause.best
-    if _has_spacing_cause(q) and best == "measured":
-        best = "estimated"
     method = club.method if club.method != "none" else None
     values = dict(q.values)
     values["club_speed_mps"] = shot_value(
@@ -607,7 +505,7 @@ def with_club(
 BS, VLA, HLA, CS, SR, SA = SHOT_KEYS
 
 #: The names of the flags that this version examines (``Quality.examined``), in the sequence
-#: of the table of section 10.1. The five names from ``radius_contradiction`` to
+#: of the table of section 10.1. The three names from ``mic_disagrees`` to
 #: ``club_not_found`` are additions of task V4-T5 (from the causes of tasks V4-T4 and V6-T2);
 #: ``spin_few_flashes`` is an addition of issue #307.
 FLAG_NAMES: tuple[str, ...] = (
@@ -624,8 +522,6 @@ FLAG_NAMES: tuple[str, ...] = (
     "calibration_scale_warning",
     "radar_disagrees",
     "level_not_confirmed",
-    "radius_contradiction",
-    "launch_outside_window",
     "mic_disagrees",
     "calibration_scale_not_known",
     "club_not_found",
@@ -715,6 +611,8 @@ def club_overlap_flashes(
     if fit.t0_us is None:
         return 0
     start = fit.launch_us if fit.launch_us is not None else fit.t0_us
+    if _bounced(fit):  # the path of the fit starts at the bounce
+        start = max(start, fit.t0_us)
     m = settings.club_overlap_margin_px
     boxes: dict[tuple[Camera, int], list[tuple[float, float, float, float]]] = {}
     for d in detections:
@@ -763,7 +661,6 @@ def flags_of(
     settings: AnalysisSettings,
     club_overlap: int = 0,
     club_scale_known: bool = True,
-    rival_check: RivalCheck | None = None,
     spin: SpinResult | None = None,
 ) -> tuple[FlagResult, ...]:
     """The flags of section 10.1 that apply, in the sequence of ``FLAG_NAMES``.
@@ -772,9 +669,6 @@ def flags_of(
     ``club_overlap``: the number of flashes of ``club_overlap_flashes``.
     ``club_scale_known``: the calibration gives the scale uncertainty of the club points (the
     argument ``scale_known`` of ``with_club``).
-    ``rival_check``: the check of the rival assignments (issue #231): if
-    ``count_independent``, ``few_ball_images`` does not limit the status. An ambiguous flash
-    spacing of the fit (issue #415) limits it in each case.
     ``spin``: the spin of step 7 (``SpinResult``), or ``None`` (no spin step). For a measured
     spin (method ``pattern``) the flag ``saturated`` does not limit the spin rate and the spin
     axis, and the flag ``spin_few_flashes`` examines ``SpinResult.flashes_used`` (issue #307).
@@ -783,11 +677,12 @@ def flags_of(
     fit_ok = fit is not None and fit.ok
     club_method = club.method if club is not None else "none"
 
-    # ball_not_found
+    # ball_not_found. Without a calibration the analysis did not look for the ball in flight: the
+    # flag ``no_camera_calibration`` and the reason of the fit tell that.
     moving = association.moving if association is not None else {}
     counts = [len(v) for v in moving.values()] if isinstance(moving, Mapping) else []
     largest = max(counts, default=0)
-    if largest < 2:
+    if largest < 2 and (fit is None or fit.reason != "no_calibration"):
         out.append(
             FlagResult(
                 "ball_not_found",
@@ -825,49 +720,30 @@ def flags_of(
             )
         )
 
-    # no_camera_calibration
+    # no_camera_calibration. Without a calibration of the two cameras there are no ball values and
+    # no club speed. The limits are for a calibration of one camera only.
     if positions is not None and positions.nominal_lens:
         keys = (BS, VLA, HLA, CS)
         out.append(
             FlagResult(
                 "no_camera_calibration",
                 None,
-                "No camera calibration applies: the analysis uses the default lens.",
+                "No camera calibration applies: the shot has no ball values. "
+                "Calibrate the cameras.",
                 _limits(keys, "estimated"),
                 _factors(keys, 0.5),
             )
         )
 
     # few_ball_images
-    ambiguous = bool(association is not None and association.ambiguous) or bool(
-        positions is not None and positions.ambiguous
-    )
     n_positions = int(fit.n_positions) if fit is not None else 0
-    spacing = _spacing_ambiguous(fit)
-    if (fit_ok and n_positions < settings.flag_positions_min) or ambiguous or spacing:
-        limited = ambiguous and not count_independent(association, positions, rival_check)
-        few_limits = _limits((BS, VLA, HLA), "estimated") if limited else {}
-        if spacing:
-            # Issue #415: the limits of the cause ``spacing_ambiguous``. The club speed only if the
-            # club step gave one (it then used the launch time of the fit).
-            few_limits.update(_limits((BS, SR, SA), "none"))
-            if fit_ok and club_method != "none":
-                few_limits[CS] = "estimated"
+    if fit_ok and n_positions < settings.flag_positions_min:
         out.append(
             FlagResult(
                 "few_ball_images",
                 n_positions,
-                _spacing_text(fit)
-                if spacing and fit is not None
-                else (
-                    "The flash numbers of the ball images are not certain."
-                    if limited
-                    else "The flash numbers of the ball images are not certain. The values "
-                    "do not depend on them."
-                )
-                if ambiguous
-                else f"The fit uses {n_positions} ball positions.",
-                few_limits,
+                f"The fit uses {n_positions} ball positions.",
+                {},
                 _factors((BS, VLA, HLA, SR, SA), 0.9),
             )
         )
@@ -911,7 +787,9 @@ def flags_of(
             FlagResult(
                 "fit_rejected",
                 _finite(fit.chi2_per_dof),
-                "The fit of the ball path was rejected.",
+                "The ball path was rejected."
+                if fit.reason is None
+                else FLIGHT_REASON_TEXT[fit.reason],
                 _limits((BS, VLA, HLA, SR, SA), "none"),
             )
         )
@@ -970,7 +848,7 @@ def flags_of(
     # radar_disagrees
     radar_keys: list[str] = []
     differences: list[float] = []
-    if fit_ok and fit is not None and fit.checks.radar_contradiction:
+    if fit_ok and fit is not None and fit.checks.radar_contradiction and not _bounced(fit):
         radar_keys.append(BS)
         d = _finite(fit.checks.radar_ball_difference)
         if d is not None:
@@ -983,12 +861,20 @@ def flags_of(
             differences.append((speed - r_speed) / r_speed)
     if radar_keys:
         keys = tuple(radar_keys)
+        radar_limits = _limits(keys, "estimated")
+        text = "The radar speed disagrees with the speed from the images."
+        if _radar_removes_speed(fit):
+            # Issue #415: the limits of the cause. The club speed only if the club step gave one.
+            text = _RADAR_TWO_TEXT
+            radar_limits.update(_limits((BS, SR, SA), "none"))
+            if club_method != "none":
+                radar_limits[CS] = "estimated"
         out.append(
             FlagResult(
-                "radar_disagrees",
+                RADAR_DISAGREES,
                 max(differences, key=abs) if differences else None,
-                "The radar speed disagrees with the speed from the images.",
-                _limits(keys, "estimated"),
+                text,
+                radar_limits,
                 _factors(keys, 0.7),
             )
         )
@@ -1010,27 +896,6 @@ def flags_of(
     # The additions of task V4-T5 (the causes of tasks V4-T4 and V6-T2).
     if fit_ok and fit is not None:
         c = fit.checks
-        n_radius = int(c.radius_contradictions) + (1 if c.rest_radius_contradiction else 0)
-        if n_radius > 0:
-            out.append(
-                FlagResult(
-                    "radius_contradiction",
-                    n_radius,
-                    "The radius of a ball image contradicts the distance of its position.",
-                    _limits((BS, VLA, HLA), "estimated"),
-                    _factors((BS, VLA, HLA), 0.5),
-                )
-            )
-        if c.launch_outside_window:
-            out.append(
-                FlagResult(
-                    "launch_outside_window",
-                    _finite(c.launch_window_z),
-                    "The launch time is outside the window of the flash timing.",
-                    _limits((BS,), "estimated"),
-                    _factors((BS,), 0.5),
-                )
-            )
         if c.mic_contradiction:
             out.append(
                 FlagResult(
@@ -1089,38 +954,56 @@ def flags_of(
             )
 
     order = {n: i for i, n in enumerate(FLAG_NAMES)}
-    stream = (_path_flag(fit, club_method != "none"), _not_exposed_flag(association))
-    return (*sorted(out, key=lambda f: order[f.name]), *(f for f in stream if f is not None))
+    others = (
+        _not_exposed_flag(association),
+        _bounce_flag(fit),
+        _images_flag(fit),
+    )
+    return (*sorted(out, key=lambda f: order[f.name]), *(f for f in others if f is not None))
 
 
 _RANK: Mapping[str, int] = {"none": 0, "estimated": 1, "measured": 2}
 
 
 def examined_flags(association: Association | None, fit: BallFit | None = None) -> tuple[str, ...]:
-    """The flags that ``flags_of`` examined: ``FLAG_NAMES``, ``PATH_MISSES_REST`` if the
-    fit examined it (a stream window and a launch time), and ``NOT_EXPOSED_FLAG`` if the flash
-    lists of a camera are known (``not_exposed``)."""
+    """The flags that ``flags_of`` examined: ``FLAG_NAMES``, ``NOT_EXPOSED_FLAG`` if the
+    flash lists of a camera are known (``not_exposed``), and ``BALL_BOUNCED`` and
+    ``IMAGES_DISAGREE`` if there is a path (``BallFit.model``, issue #627)."""
     names = FLAG_NAMES
-    if fit is not None and fit.ok and fit.checks.path_misses_rest is not None:
-        names = (*names, PATH_MISSES_REST)
     if association is not None and association.not_exposed:
         names = (*names, NOT_EXPOSED_FLAG)
+    if fit is not None and fit.ok and fit.model is not None:
+        names = (*names, BALL_BOUNCED, IMAGES_DISAGREE)
     return names
 
 
-def _path_flag(fit: BallFit | None, club: bool) -> FlagResult | None:
-    """The flag of a path that does not pass the ball at rest (issue #562). ``club``: the club step
-    gave a club speed. Its value is the distance in mm."""
-    if fit is None or not fit.ok or not fit.checks.path_misses_rest:
+def _bounce_flag(fit: BallFit | None) -> FlagResult | None:
+    """The flag of a ball that touched the mat (issue #627). Its value is the time from the impact
+    to the bounce in ms. It has no factor: the uncertainty tells how good the values of the flight
+    after the bounce are, and the status tells that they are not the values of the launch."""
+    if fit is None or not _bounced(fit):
         return None
-    limits = _limits((BS, VLA, HLA, SR, SA), "none")
-    if club:
-        limits[CS] = "estimated"
+    bounce, launch = _finite(fit.bounce_us), _finite(fit.launch_us)
     return FlagResult(
-        PATH_MISSES_REST,
-        round(1e3 * (_finite(fit.checks.rest_miss_m) or 0.0), 1),
-        _PATH_TEXT,
-        limits,
+        BALL_BOUNCED,
+        None if bounce is None or launch is None else round((bounce - launch) * 1e-3, 2),
+        BOUNCE_TEXT,
+        _limits((BS, VLA, HLA, SR, SA), "estimated"),
+    )
+
+
+def _images_flag(fit: BallFit | None) -> FlagResult | None:
+    """The flag of the ball images that do not agree with the path of the flight fit (issue
+    #627). Its value is the number of these images. The factor gives the mark "low confidence"."""
+    off, hidden = bad_images(fit)
+    if fit is None or not fit.ok or not (off or hidden):
+        return None
+    return FlagResult(
+        IMAGES_DISAGREE,
+        off + hidden,
+        _images_text(fit, off, hidden),
+        _limits((BS, VLA, HLA), "estimated"),
+        _factors((BS, VLA, HLA), 0.7),
     )
 
 
@@ -1195,24 +1078,25 @@ def with_flags(
 
 
 __all__ = [
+    "BALL_BOUNCED",
+    "BOUNCE_TEXT",
     "FLAG_NAMES",
-    "PATH_MISSES_REST",
-    "SPACING_CAUSE",
+    "FLIGHT_REASON_TEXT",
+    "IMAGES_DISAGREE",
+    "bad_images",
     "GOOD_CONFIDENCE",
     "FlagResult",
     "LAUNCH_KEY",
     "LIMITS",
+    "RADAR_DISAGREES",
     "Limit",
-    "ambiguity_reasons",
     "causes_of",
     "club_overlap_flashes",
-    "count_independent",
     "flags_of",
     "with_flags",
     "examined_flags",
     "quality",
     "result_word",
-    "rival_check",
     "shot_value",
     "club_cause_applies",
     "club_cause_name",

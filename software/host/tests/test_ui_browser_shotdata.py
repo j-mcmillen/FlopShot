@@ -223,12 +223,12 @@ def test_a_note_about_a_result_file_shows_before_the_longest_list_of_flags(
     tmp_path: Path,
 ) -> None:
     """R4: the note tells the user that a newer result exists (shot record format, section
-    12.2). The line is cut at its end, thus the note is first. All 19 flags of section 12.6."""
+    12.2). The line is cut at its end, thus the note is first. All 17 flags of section 12.6."""
     qapp()
     root = tmp_path / "data"
     session = make_session(root, "notes")
     one = add_shot(session, 1)
-    assert len(FLAG_NAMES) == 19
+    assert len(FLAG_NAMES) == 17
     flags = [{"name": n, "keys": [], "value": None, "text": f"Text of {n}."} for n in FLAG_NAMES]
     add_analysis(one, quality={"examined": list(FLAG_NAMES), "flags": flags})
     add_analysis(one, 2, format_version=99)  # a newer program wrote a newer result
@@ -550,12 +550,13 @@ def test_read_again_finds_a_result_of_another_program(tmp_path: Path) -> None:
 
 @pytest.fixture(scope="module")
 def synthetic_root(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """A data root with one synthetic ``ci`` session (set full-driver at 0.6 m, two shots)
+    """A data root with one synthetic session of the full size (set full-driver at 0.6 m, two shots)
     and the real results of the replay tool code (``flopshot-analyse``). In record 2 the image
     of camera B is black, thus its result is from camera A only. A copy of record 1 is record
     3, without a result file."""
     out_dir = tmp_path_factory.mktemp("sets")
-    args = ["sets", str(out_dir), "--size", "ci", "--set", "full-driver", "--distance", "0.6"]
+    args = ["sets", str(out_dir), "--size", "full", "--count", "2"]
+    args += ["--set", "full-driver", "--distance", "0.6"]
     assert synth_main(args) == 0
     (source,) = (out_dir / DEFAULT_PROFILE / "full-driver" / "0.60m").iterdir()
     root = tmp_path_factory.mktemp("data")
@@ -615,13 +616,20 @@ def test_real_results_of_a_synthetic_session_in_the_browser_and_in_the_export(
         one_camera = ", one camera (a)" if number == 2 else ""
         assert panel.headline.text() == f"Shot data: {obj['result']}{one_camera}"
         texts = panel.texts()
+        # One camera alone is not accurate enough for a ball speed (issue #627).
+        assert (obj["shot"]["ball_speed_mps"]["value"] is None) == (number == 2)
         for key in ("ball_speed_mps", "vla_deg", "hla_deg"):
+            if obj["shot"][key]["value"] is None:
+                assert texts[key] == "- | "
+                continue
             number_text, _, marks = texts[key].partition(" | ")
             assert number_text.startswith(shown(key, obj))
             status = obj["shot"][key]["status"]
             low = obj["shot"][key]["confidence"] < 0.8
             assert marks == (f"{status}, low confidence" if low else status)
-        assert texts["spin_rate_rpm"].startswith(f"{obj['shot']['spin_rate_rpm']['value']:.0f} rpm")
+        spin = obj["shot"]["spin_rate_rpm"]["value"]  # the spin model needs the ball speed
+        assert (spin is None) == (number == 2)
+        assert texts["spin_rate_rpm"].startswith("- | " if spin is None else f"{spin:.0f} rpm")
         assert texts["club_speed_mps"] == "- | " and texts["spin_axis_deg"] == "- | "
         names = [f["name"] for f in obj["quality"]["flags"]]
         assert panel.flags.text() == "Flags: " + ", ".join(names)

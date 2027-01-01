@@ -30,7 +30,7 @@ import math
 import numpy as np
 
 from flopshot.analysis.calibration import SessionCalibration
-from flopshot.analysis.fit import NOMINAL_R_UNIT_FIXTURE
+from flopshot.analysis.lenses import NOMINAL_R_UNIT_FIXTURE
 from flopshot.analysis.settings import AnalysisSettings
 from flopshot.analysis.types import BallFit, LaunchAngles
 

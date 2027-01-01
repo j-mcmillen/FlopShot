@@ -331,7 +331,6 @@ def known_table(shots: list[dict[str, Any]]) -> list[str]:
                 f"{int(s['record'])} ({s['club']}, {s['spin_rpm']:.0f} RPM)",
                 f"{s['turn_per_flash_deg']:.1f}",
                 s["flash_shift"],
-                s["rest_range"],
                 s["err_given_max_deg"],
                 s["err_true_max_deg"],
                 s["check_score"],
@@ -346,7 +345,6 @@ def known_table(shots: list[dict[str, Any]]) -> list[str]:
             "Record",
             "Turn of the ball in one flash time (deg)",
             "Flash number given less the true one: images",
-            "Flashes at rest, range",
             "Largest error, flash given (deg)",
             "Largest error, true flash (deg)",
             "Score of the result, all images",
@@ -418,7 +416,7 @@ def delay_table(rows: list[dict[str, Any]]) -> list[str]:
         sel = [r for r in rows if r["error_us"] == e]
         bad = [r for r in sel if _shifted(r["flash_shift"])]
         seen = [r for r in bad if r["orient_err_a_deg"] != "" or r["orient_err_b_deg"] != ""]
-        silent = [r for r in bad if r["result"] == "ok" and r["ambiguous"] == ""]
+        silent = [r for r in bad if r["result"] == "ok"]
         n = Counter(r["result"] for r in sel)
         cells, good = [], True
         for d, c in keys:
@@ -464,7 +462,7 @@ def delay_table(rows: list[dict[str, Any]]) -> list[str]:
                 "Shots `ok`",
                 "Shots `partial`",
                 "Shots with another result",
-                "Shifted, `ok` and no reason",
+                "Shifted and `ok`",
                 "Error of the launch time of the shifted shots (us)",
                 *(f"{d:g} m {c.upper()}" for d, c in keys),
                 "Rule 4",

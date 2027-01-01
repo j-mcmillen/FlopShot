@@ -66,7 +66,7 @@ def analysis(**changes: Any) -> AnalysisFacts:
         "radar_club_difference": -0.03,
         "mic_difference_us": 120.0,
         "duration_ms": 800.0,
-        "examined": ("mic_disagrees", "launch_outside_window"),
+        "examined": ("mic_disagrees",),
         "output_known": True,
     }
     return AnalysisFacts(**(data | changes))

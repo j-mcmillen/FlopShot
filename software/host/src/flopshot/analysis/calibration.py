@@ -96,8 +96,14 @@ class CameraCalibration:
     t_unit_cam_b: np.ndarray = field(default_factory=lambda: np.zeros(3))
     #: The reprojection error of the camera calibration (px).
     rms_px: dict[Camera, float] = field(default_factory=dict)
+    #: The position of the lamp of the strobe (unit frame, m). ``None``: that of the unit
+    #: (``AnalysisSettings.flight_lamp_m``). Only a synthetic calibration gives it: the rendered
+    #: shots have their lamp at another place.
+    strobe_unit_m: np.ndarray | None = None
 
     def __post_init__(self) -> None:
+        if self.strobe_unit_m is not None:
+            object.__setattr__(self, "strobe_unit_m", _vec3(self.strobe_unit_m))
         object.__setattr__(self, "R_unit_cam_b", _mat3(self.R_unit_cam_b))
         object.__setattr__(self, "t_unit_cam_b", _vec3(self.t_unit_cam_b))
 

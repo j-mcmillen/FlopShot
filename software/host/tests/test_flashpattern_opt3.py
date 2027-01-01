@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from test_storage_factory import shot_record
 
-from flopshot.analysis.associate import record_flashes
+from flopshot.analysis.flashes import record_flashes
 from flopshot.synth.study.flashpattern import common as c
 from flopshot.synth.study.flashpattern import opt3
 

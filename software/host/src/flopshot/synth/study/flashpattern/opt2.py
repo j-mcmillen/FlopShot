@@ -25,7 +25,8 @@ How the patterns were designed (calculation, no render; the report tells the num
 - The render of ``GEO8`` showed a fault of the geometric series: the images of the flashes
   k, k + 1, k + 2 have the same ratio of steps as the images of the flashes k + 1, k + 2, k + 3.
   Thus a shift of the flash numbers fits the images exactly, with a speed that is smaller by
-  the ratio of the series. The analysis then finds a rival assignment whose values do not agree
+  the ratio of the series. The analysis of that time (before issue #627) then found a rival
+  assignment whose values do not agree
   (``few_ball_images``, status ``estimated``). With equal intervals a shift gives the same
   speed, thus the rival agrees and the status stays ``measured``.
 - Second search: the ratios of consecutive intervals from 1.0, 1.15, ... 2.0 in each order,

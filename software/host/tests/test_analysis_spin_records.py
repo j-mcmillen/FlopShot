@@ -142,6 +142,24 @@ def more(tmp_path_factory: pytest.TempPathFactory) -> dict[str, tuple[Any, Any, 
     return out
 
 
+def _orientation_errors(res: Any, truth: dict) -> list[float]:
+    """The orientation error of each image of the spin fit (degrees). In one picture with all the
+    flashes the launch time can be possible at more than one flash: then ``launch_us`` is None and
+    the flash numbers of all the images can be wrong by the same count (issue #627). Only then
+    the shift by -1, 0 or +1 with the smallest errors counts."""
+    true = {
+        f["flash"]: np.asarray(f["R_unit_ball"]) for f in truth["objects"]["marked_ball"]["flashes"]
+    }
+    used = [im for im in res.spin_measurement.images if im.R_unit_ball is not None]
+    shifts = (0,) if res.fit.launch_us is not None else (0, -1, 1)
+    lists = [
+        [ori.angle_deg(im.R_unit_ball, true[im.flash + s]) for im in used]
+        for s in shifts
+        if all(im.flash + s in true for im in used)
+    ]
+    return min(lists, key=max)
+
+
 def _wrap(monkeypatch: pytest.MonkeyPatch, change: Any) -> list[Any]:
     """Replaces ``pipeline.measure_spin`` by a call of the real function with the arguments
     changed by ``change(args, kwargs)``; returns the list of its results."""
@@ -200,13 +218,7 @@ def test_the_orientation_error_of_the_images(marked) -> None:
     (``ball-marking-pattern.md`` section 5); the dots are placed with 1.5 degrees of error."""
     errors = []
     for _inp, res, truth in marked:
-        tr = {
-            f["flash"]: np.asarray(f["R_unit_ball"])
-            for f in truth["objects"]["marked_ball"]["flashes"]
-        }
-        for im in res.spin_measurement.images:
-            if im.R_unit_ball is not None:
-                errors.append(ori.angle_deg(im.R_unit_ball, tr[im.flash]))
+        errors += _orientation_errors(res, truth)
     assert len(errors) >= 12
     assert max(errors) < 4.0
     assert float(np.median(errors)) < 2.5
@@ -296,7 +308,7 @@ def test_the_result_file_has_the_method_pattern(marked) -> None:
         app=AppInfo("0.1.0", None),
     )
     shot = obj["shot"]
-    assert obj["analysis_version"] == pipeline.ANALYSIS_VERSION == "0.18.1"
+    assert obj["analysis_version"] == pipeline.ANALYSIS_VERSION == "0.19.0"
     assert shot["spin_rate_rpm"]["method"] == "pattern"
     assert shot["spin_axis_deg"]["method"] == "pattern"
     assert shot["spin_axis_deg"]["status"] in ("measured", "estimated")
@@ -388,19 +400,15 @@ def test_the_uncertainty_of_the_orientation_of_one_image(marked, more) -> None:
     has the same value (not divided by the square root of the number of cameras). The real
     errors (dots moved by 1.5 degrees) agree with it: the median of the angle error divided by
     the uncertainty is near the median of the length of a 3-D Gaussian vector (1.54), and no
-    error is more than 5 uncertainties. A turn common to all images (for example from a
-    flash number that is wrong by one in each image, issue #305) is not in the uncertainty;
-    these shots do not have one."""
+    error is more than 5 uncertainties. A turn common to all images (from a flash
+    number that is wrong by one in each image, issue #305) is not in the uncertainty:
+    ``_orientation_errors`` removes it."""
     st = spin.SpinSettings()
     ratios = []
     for _inp, res, truth in [*marked, *more.values()]:
         m = res.spin_measurement
         if m.spin is None:
             continue
-        tr = {
-            f["flash"]: np.asarray(f["R_unit_ball"])
-            for f in truth["objects"]["marked_ball"]["flashes"]
-        }
         used = [im for im in m.images if im.R_unit_ball is not None]
         sigmas = {im.sigma_deg for im in used}
         assert len(sigmas) == 1
@@ -408,7 +416,7 @@ def test_the_uncertainty_of_the_orientation_of_one_image(marked, more) -> None:
         assert sigma is not None and sigma >= st.orientation_sigma_deg
         assert all(im.sigma_deg is None for im in m.images if im.R_unit_ball is None)
         assert {s for _f, _q, s in m.spin.orientations} == {sigma}
-        ratios += [ori.angle_deg(im.R_unit_ball, tr[im.flash]) / sigma for im in used]
+        ratios += [e / sigma for e in _orientation_errors(res, truth)]
     assert len(ratios) >= 40
     assert 0.6 < float(np.median(ratios)) < 2.5
     assert max(ratios) < 5.0
@@ -436,12 +444,13 @@ def test_a_spin_below_100_rpm_gives_no_axis(more) -> None:
     assert axis.value is None and axis.status == "none"
 
 
-def test_the_reasons_edge_and_touches_through_measure_spin(more) -> None:
-    """The scene of the 60 RPM iron shot has ball images that touch and one that the edge of the
-    frame cuts: these images get the reasons, the spin comes from the others."""
+def test_the_reason_touches_through_measure_spin(more) -> None:
+    """The scene of the 60 RPM iron shot has ball images that touch: these images get the
+    reason, the spin comes from the others. The image that the edge of the frame cuts is not in
+    the spin step: the flight fit does not use it (issue #627)."""
     _inp, res, _truth = more["full-irons"]
     reasons = [im.reason for im in res.spin_measurement.images]
-    assert "edge" in reasons and "touches" in reasons
+    assert "touches" in reasons and "edge" not in reasons
     assert res.spin is not None and res.spin.method == "pattern"
 
 
@@ -553,17 +562,16 @@ def test_a_failed_session_calibration_gives_the_result_without_one(marked) -> No
     # The same calibration with the status ``ok`` applies and changes the three steps.
     assert applied.angles.orientation_source == "session_calibration"
     assert applied.session_calibration_id is not None
-    assert applied.fit.gravity and not without.fit.gravity  # the level of the calibration
     assert abs(applied.angles.hla_deg - without.angles.hla_deg) > 3.0
     assert abs(applied.spin.spin_axis_deg - without.spin.spin_axis_deg) > 3.0
 
 
 def test_a_failed_session_calibration_does_not_change_the_direction_check(marked) -> None:
-    """Issue #309: the direction check of the fit (section 8.4) is the only use of the aim in
-    the fit, and an aim error of some degrees does not change it. With an aim error of 90
-    degrees, the status ``ok`` makes the fit reject the shot and the status ``fail`` does
+    """Issue #309: the directions that the search permits (section 8.2) are the only use of the
+    aim in the fit, and an aim error of some degrees does not change it. With an aim error of 90
+    degrees, with the status ``ok`` the fit finds no path and the status ``fail`` does
     not."""
     without, failed, applied = _with_wrong_calibration(marked[0][0], tilt_deg=0.0, aim_deg=90.0)
     assert without.fit.ok
     assert _differences(without, failed) == []
-    assert applied.fit.status == "rejected" and applied.fit.reason == "direction"
+    assert applied.fit.status == "none" and applied.fit.reason == "no_path"

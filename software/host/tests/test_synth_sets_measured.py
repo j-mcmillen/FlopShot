@@ -35,7 +35,7 @@ from flopshot.synth.measured import (
 from flopshot.synth.session import default_notes
 from flopshot.synth.sets import DISTANCES_M, PROFILES, SETS, jobs, plan_set
 from flopshot.synth.sets import plan as plans
-from flopshot.synth.sets.build import INDEX_FILE, session_spec, set_label
+from flopshot.synth.sets.build import INDEX_FILE, session_spec, set_label, write_job
 from flopshot.synth.sets.manifest import (
     environment,
     load_manifest,
@@ -407,18 +407,37 @@ def test_the_hashes_of_the_measured_sessions_agree_with_the_manifest(
     assert code == 0 and "files: differ" not in text
 
 
-def test_the_analysis_of_the_measured_sessions_gives_the_truth(measured_out: Path) -> None:
+def _errors(values: Any, truth: Any) -> list[float]:
+    """The errors of the speed (a part of 1), the VLA and the HLA (degrees)."""
+    return [
+        abs(values["ball_speed_mps"].value / truth["ball_speed_mps"] - 1.0),
+        *(abs(values[k].value - truth[k]) for k in ("vla_deg", "hla_deg")),
+    ]
+
+
+def test_the_analysis_of_the_measured_sessions_gives_the_truth(tmp_path: Path) -> None:
     """The analysis with the synthetic calibration (the measured lens with its distortion, the
-    exact geometry) on the ``ci`` images: the three values of each shot come from the two
-    cameras and are near the truth. Measured on 13 December 2026 (analysis 0.6.0, 60 shots of
-    the 5 sets of full swings at the three distances, for each profile): the largest errors
-    were 0.022 % / 0.012 degrees / 0.043 degrees (``measured``) and 0.185 % / 0.020 degrees /
-    0.379 degrees (``measured-7``; without one ``estimated`` shot at 0.5 m: 0.024 % / 0.017
-    degrees / 0.032 degrees). The limits here are a part of the targets (1 %, 0.5 degrees)."""
+    exact geometry) on images of the full size: the three values of each shot come from the two
+    cameras and are near the truth. The limits are a part of the targets (1 %, 0.5 degrees).
+    Measured on 31 December 2026, the two profiles at the three distances: the largest errors were
+    0.06 %, 0.01 degrees and 0.04 degrees.
+
+    Before analysis 0.19.0 this test used the ``ci`` images of 320 x 200 px. The limits of the
+    flight fit in pixels are for the full size: on the small images its speed errors were up to
+    1.0 % (issue #627)."""
     provider = SyntheticCalibrationProvider()
-    shots = 0
-    for e in _index(measured_out).values():
-        session = read_session(measured_out / e["folder"])
+    worst = [0.0, 0.0, 0.0]
+    # Each distance with one profile: the render of the full size is slow.
+    todo = [
+        job
+        for profile, distances in (("measured", [0.5, 0.6, 0.7]), ("measured-7", [0.6]))
+        for job in jobs(
+            sets=list(RENDER_SETS), profiles=[profile], size="full", distances=distances, count=1
+        )
+    ]
+    assert len(todo) == 4 * len(RENDER_SETS)
+    for job in todo:
+        session = read_session(write_job(job, tmp_path).folder)
         for ref in session.records:
             truth = read_truth(ref.path)["shot"]
             shot = read_shot(ref.path, load_images=True)
@@ -426,7 +445,7 @@ def test_the_analysis_of_the_measured_sessions_gives_the_truth(measured_out: Pat
             assert cal.camera_calibration.cameras["a"].dist == MEASURED_CAMERA_A.dist
             assert cal.camera_calibration.cameras["b"].dist == MEASURED_CAMERA_B.dist
             res = analyse_record(record_input(session, ref.path, shot, provider))
-            where = (e["name"], ref.number)
+            where = (job.key, ref.number)
             assert res.cameras_used == ("a", "b"), where
             v = res.quality.values
             for key in ("ball_speed_mps", "vla_deg", "hla_deg"):
@@ -434,5 +453,5 @@ def test_the_analysis_of_the_measured_sessions_gives_the_truth(measured_out: Pat
             assert abs(v["ball_speed_mps"].value / truth["ball_speed_mps"] - 1.0) < 0.0025, where
             assert abs(v["vla_deg"].value - truth["vla_deg"]) < 0.1, where
             assert abs(v["hla_deg"].value - truth["hla_deg"]) < 0.25, where
-            shots += 1
-    assert shots == 2 * sum(SETS[s].counts["ci"] for s in RENDER_SETS)
+            worst = [max(w, e) for w, e in zip(worst, _errors(v, truth), strict=True)]
+    print(f"largest errors: {100 * worst[0]:.3f} %, {worst[1]:.3f} and {worst[2]:.3f} degrees")

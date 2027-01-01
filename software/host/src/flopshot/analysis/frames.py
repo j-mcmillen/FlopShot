@@ -18,14 +18,14 @@ This module is the one place that tells the steps which frame to use:
 - ``frame_image(frame, record_dir)``: the pixels of a frame.
 
 How the ball steps use a stream window. The two cameras are not synchronized: ball flash 3 can
-be in frame 9 of camera A and in frame 10 of camera B. The associate step needs one list of
-flashes for the two cameras. Thus ``ball_record`` keeps only the ball frames for the detect
+be in frame 9 of camera A and in frame 10 of camera B. The club step and the spin step need one
+list of flashes for the two cameras. Thus ``ball_record`` keeps only the ball frames for the detect
 step, and ``join_ball_frames`` puts the detections of the ball frames of one camera together,
 as if one exposure had all the ball flashes: its frame number is ``SHOT_FRAME``, and its flash
 numbers are the indexes of ``controller_record.flash_us``. Each observation keeps the number of
 the saved frame that has its image: ``BallObservation.real_frame``.
 
-The associate step also gets the flash lists (``image_flashes``, issue #515): an image can only
+The flight fit also gets the flash lists (``image_flashes``, issue #515): an image can only
 have a flash number of its own frame, and a flash without a frame gives no image. An object that
 does not move keeps its observation of each frame (``BallObservation.other_frames``): the light
 of the ball at rest in a frame comes from the flashes of that frame only.
@@ -301,7 +301,7 @@ def ball_record(record: ShotRecord) -> tuple[ShotRecord, dict[Camera, str]]:
 def join_ball_frames(
     record: ShotRecord, detections: Sequence[FrameDetections]
 ) -> list[FrameDetections]:
-    """The detections for the associate step: one for each camera with a stream window, with the
+    """The joined detections: one for each camera with a stream window, with the
     frame number ``SHOT_FRAME`` and the observations of all its ball frames. The detections of
     the other cameras do not change.
 

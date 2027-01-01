@@ -4,14 +4,14 @@ Five parts:
 
 - **records** (``run_records``): rendered shot records with ``truth.json`` (for example the
   sessions of the benchmark of Vision 8). For each ball image that has an orientation: the
-  flash number that the analysis gave (step 2, associate), the flash that the image really
+  flash number that the analysis gave, the flash that the image really
   shows (the true circle nearest to the observation), and the orientation error against the
   truth of each of the two. An error that is large with the first and small with the second is
   not a wrong orientation: the flash number is wrong, and the error is the rotation of the ball
   between the two flashes. For each shot also the same analysis with the sound delay of the
   microphone (``AnalysisInput.sound_delay_us``, the exact value from the truth) as evidence (the
   setting ``mic_hint``; the first analysis has the default settings, thus it does not use the
-  microphone), because the associate step then knows the impact time; the errors of the other
+  microphone), because the analysis then knows the impact time; the errors of the other
   values (ball speed, launch angles, launch time) with and without it; and the prototype of a
   check of the symmetric orientations (below). ``known_records`` renders the cases of issue
   #305 that are not in the sets of the part ``full``.
@@ -197,8 +197,6 @@ SHOT_COLUMNS = (
     "reason",
     "images",
     "flash_shift",
-    "ambiguous",
-    "rest_range",
     "err_given_max_deg",
     "err_true_max_deg",
     "rate_err_pct",
@@ -214,7 +212,6 @@ SHOT_COLUMNS = (
     "starts_time_s",
     "analysis_time_s",
     "mic_flash_shift",
-    "mic_ambiguous",
     "mic_reason",
     "mic_rate_err_pct",
     "mic_axis_err_deg",
@@ -358,19 +355,29 @@ def run_record(task: tuple[str, int]) -> tuple[list[dict[str, Any]], dict[str, A
     omega = float(np.linalg.norm(truth["launch"]["omega_target_radps"]))
     m = res.spin_measurement
     # The error of each image in the analysis with the sound delay, by its circle.
-    m2, a2 = heard.spin_measurement, heard.association
+    m2 = heard.spin_measurement
     mic_items = spin_images(heard)
     mic_rows = compare_images(truth, mic_items)
-    mic_err = {
-        (str(c), obs.x, obs.y): r["err_given_deg"]
+    mic_err = [
+        (str(c), obs, r["err_given_deg"])
         for (c, _, obs, _), r in zip(mic_items, mic_rows, strict=True)
-    }
+    ]
+
+    def mic_error(cam: str, obs: Any) -> Any:
+        """The error of the same ball image (the circle of the other fit is a little different)."""
+        near = [
+            (math.hypot(o.x - obs.x, o.y - obs.y), k)
+            for k, (c, o, _) in enumerate(mic_err)
+            if c == cam
+        ]
+        dist, k = min(near, default=(math.inf, 0))
+        return mic_err[k][2] if dist < 0.3 * obs.r else ""
+
     pat = load_pattern()
     rows: list[dict[str, Any]] = []
     used: list[tuple[ori.Pixels, np.ndarray]] = []
     used_rows: list[int] = []
     anchor = None
-    a = res.association
     items = spin_images(res)
     compared = compare_images(truth, items)
     for im, (_, _, obs, r), row in zip(() if m is None else m.images, items, compared, strict=True):
@@ -379,7 +386,7 @@ def run_record(task: tuple[str, int]) -> tuple[list[dict[str, Any]], dict[str, A
                 **head,
                 **row,
                 "err_checked_deg": "",
-                "err_mic_deg": mic_err.get((str(im.camera), obs.x, obs.y), ""),
+                "err_mic_deg": mic_error(str(im.camera), obs),
                 "score": "" if im.score is None else sy._r(im.score, 4),
                 "reason": im.reason or "",
             }
@@ -406,10 +413,6 @@ def run_record(task: tuple[str, int]) -> tuple[list[dict[str, Any]], dict[str, A
         "reason": "no_fit" if m is None else (m.reason or ""),
         "images": len(used),
         "flash_shift": shift_text(rows),
-        "ambiguous": " ".join(a.reasons) if a is not None else "",
-        "rest_range": ""
-        if a is None or a.flashes_at_rest_range is None
-        else "{}-{}".format(*a.flashes_at_rest_range),
         "err_given_max_deg": max(
             (r["err_given_deg"] for r in rows if r["err_given_deg"] != ""), default=""
         ),
@@ -421,7 +424,6 @@ def run_record(task: tuple[str, int]) -> tuple[list[dict[str, Any]], dict[str, A
         "flags": " ".join(f.name for f in res.quality.flags),
         "analysis_time_s": sy._r(t_analysis, 3),
         "mic_flash_shift": shift_text(mic_rows),
-        "mic_ambiguous": " ".join(a2.reasons) if a2 is not None else "",
         "mic_reason": "no_fit" if m2 is None else (m2.reason or ""),
         "mic_rate_err_pct": mic_rate_err,
         "mic_axis_err_deg": mic_axis_err,
@@ -495,7 +497,6 @@ DELAY_COLUMNS = (
     "true_delay_us",
     "error_us",
     "result",
-    "ambiguous",
     "flags",
     "flash_shift",
     "launch_err_us",
@@ -579,7 +580,6 @@ def run_delay_one(task: tuple[str, int, tuple[float | None, ...]]) -> list[dict[
                     "true_delay_us": sy._r(delay, 1),
                     "error_us": "none" if error is None else int(error),
                     "result": values["result"],
-                    "ambiguous": "" if a is None else " ".join(a.reasons),
                     "flags": " ".join(f.name for f in res.quality.flags),
                     "flash_shift": shift_text(compared),
                     "launch_err_us": values["launch_err_us"],
@@ -883,8 +883,6 @@ class RenderedShot:
             moving,
             (),
             {"a": (), "b": ()},
-            (),
-            False,
         )
         return spin.measure_spin(
             asc,

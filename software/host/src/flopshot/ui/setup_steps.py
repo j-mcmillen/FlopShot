@@ -109,7 +109,9 @@ FOCUS_DONE_TEXT = (
     "Done in this session. A new focus makes each earlier camera calibration not valid: do step 4 "
     "again."
 )
-NO_CAMERA_CALIBRATION_TEXT = "No camera calibration: the app can only estimate the shot data."
+NO_CAMERA_CALIBRATION_TEXT = (
+    "No camera calibration: the shots have no ball values, and no shot goes to OpenGolfSim."
+)
 SYNTHETIC_TEXT = "The pictures are simulated: no calibration is necessary."
 CAMERA_FIRST_TEXT = "Do the camera calibration first. This step is necessary for each session."
 SESSION_CALIBRATION_TEXT = (
