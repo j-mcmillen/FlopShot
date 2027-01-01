@@ -198,7 +198,8 @@ def test_an_error_of_the_analysis_gives_the_text_of_the_app_process(
         patch.setattr(pipeline, "analyse_record", analyse_record)
         here = rig.shot(1)
         rig.clear()
-    with _live(session) as rig:
+    pair = (main_process, targets.helper_that_fails_in_a_frame)
+    with _live(session, make_workers=lambda: AnalysisWorkers(targets=pair)) as rig:
         there = rig.shot(1, targets.fail)
         # The error of a frame, also of a frame that the helper detects: the first camera.
         frame = rig.shot(2, targets.fail_in_a_frame)

@@ -59,13 +59,17 @@ def fail(calculate: Calculate) -> tuple[Any, Any]:
     raise ValueError("a value of the test")
 
 
-def fail_in_a_frame(calculate: Calculate) -> tuple[Any, Any]:
+def _fail_in_each_frame() -> None:
     from flopshot.analysis.detect import classic
 
     def detect(self: Any, image: Any, context: Any) -> Any:
         raise ValueError(f"frame of camera {context.camera}")
 
     classic.ClassicDetector.detect = detect  # type: ignore[method-assign]
+
+
+def fail_in_a_frame(calculate: Calculate) -> tuple[Any, Any]:
+    _fail_in_each_frame()
     return calculate(), None
 
 
@@ -132,6 +136,13 @@ def helper_that_tells(main: Any, level: int) -> None:
         }
 
     ClassicDetector.detect = detect  # type: ignore[method-assign, assignment]
+    liveworker.helper_process(main, level)
+
+
+def helper_that_fails_in_a_frame(main: Any, level: int) -> None:
+    """With ``fail_in_a_frame`` for the main worker, each frame fails in the two processes: the
+    helper can detect all the frames while the main worker does the flight fit."""
+    _fail_in_each_frame()
     liveworker.helper_process(main, level)
 
 
