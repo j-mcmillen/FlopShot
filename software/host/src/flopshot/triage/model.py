@@ -200,7 +200,9 @@ class Times:
     ``detection_before_impact``); more than 0 when the club detection is before the impact.
     ``camera_trigger_us`` and ``flash_us``: from the controller record. ``mic_distance_m`` and
     ``mic_distance_source``: the distance from the ball to the microphone for the sound delay, and
-    its source (``flopshot.dataset.mic_distance``).
+    its source (``flopshot.dataset.mic_distance``). ``check_lead_us``: the value of the capture
+    check in the record, which has the distance of the recording. ``check_other_distance``: that
+    distance is not ``mic_distance_m`` (the value does not agree with ``mic_impact_us``).
     """
 
     radar_us: int | None = None
@@ -211,6 +213,8 @@ class Times:
     flash_us: tuple[int, ...] = ()
     mic_distance_m: float | None = None
     mic_distance_source: str = ""
+    check_lead_us: float | None = None
+    check_other_distance: bool = False
 
 
 @dataclass(frozen=True, slots=True)

@@ -833,13 +833,22 @@ def _count(n: int, word: str) -> str:
 
 
 def _distance_sentence(rows: Iterable[ShotRow]) -> str:
-    """The distances to the microphone that the rows use, or an empty text without a row."""
-    text = distances_text(
+    """The distances to the microphone that the rows use with their sound delays, or an empty
+    text without a row."""
+    used = [
         MicDistance(r.mic_distance_m, r.mic_distance_source)
         for r in rows
         if r.mic_distance_m is not None
+    ]
+    if not used:
+        return ""
+    delays = dict.fromkeys(
+        f"{sound_delay_us(d.metres):.0f} us for {round(d.metres, 3):g} m" for d in used
     )
-    return f"Distance from the ball to the microphone: {text}. " if text else ""
+    return (
+        f"Distance from the ball to the microphone: {distances_text(used)}. "
+        f"Sound delay: {', '.join(delays)}. "
+    )
 
 
 def report_html(

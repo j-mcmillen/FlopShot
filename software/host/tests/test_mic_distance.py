@@ -4,6 +4,7 @@ only without one, and the text then tells it (issue #498)."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -22,16 +23,20 @@ from flopshot.analysis.calibration import (
 )
 from flopshot.analysis.pipeline import sound_delay_us
 from flopshot.calibration.store import save_session_calibration
+from flopshot.core.checks import check_detection_before_impact
 from flopshot.core.config import MIC_DISTANCE_M
 from flopshot.dataset import comparison
 from flopshot.dataset.mic_distance import MicDistance, MicDistances, distances_text
-from flopshot.storage.reader import read_session
+from flopshot.storage.reader import read_session, read_shot
 from flopshot.triage.cli import build_report
 from flopshot.triage.html import report_html
 from flopshot.triage.records import triage_session
 
 DEFAULT = MicDistance(MIC_DISTANCE_M, "default")
 DEFAULT_TEXT = "1 m, the default of the app, not a measured distance"
+OTHER_NOTE = (
+    "The capture check of 1 record(s) used another distance to the microphone than the page."
+)
 
 
 def calibration(
@@ -149,6 +154,7 @@ def test_the_comparison_uses_the_session_calibration(tmp_path: Path) -> None:
     assert (row.mic_distance_m, row.mic_distance_source) == (1.0, "default")
     page = comparison.report_html([comparison.session_rows(read_session(session))], [])
     assert f"Distance from the ball to the microphone: {DEFAULT_TEXT}. " in page
+    assert "Sound delay: 2915 us for 1 m. " in page
 
     save_session_calibration(session, calibration(0.6))
     rows = comparison.session_rows(read_session(session))
@@ -159,6 +165,10 @@ def test_the_comparison_uses_the_session_calibration(tmp_path: Path) -> None:
     assert row.mic_difference_us == pytest.approx(row.impact_us - row.mic_impact_us)
     page = comparison.report_html([rows], [])
     assert "to the microphone: 0.6 m, from the session calibration. " in page
+    assert "Sound delay: 1749 us for 0.6 m. " in page
+    other = replace(row, mic_distance_m=1.0, mic_distance_source="default")
+    page = comparison.report_html([replace(rows, rows=[row, row, other])], [])
+    assert "Sound delay: 1749 us for 0.6 m, 2915 us for 1 m. " in page
 
 
 def test_the_triage_report_uses_the_session_calibration(tmp_path: Path) -> None:
@@ -177,10 +187,63 @@ def test_the_triage_report_uses_the_session_calibration(tmp_path: Path) -> None:
     assert (times.mic_distance_m, times.mic_distance_source) == (0.6, "session_calibration")
     assert times.mic_us is not None and times.radar_us is not None and analysis is not None
     assert times.mic_impact_us == pytest.approx(times.mic_us - delay_us(0.6))
-    # All the values of the page have the same distance: no note about another distance.
+    # All the values of the page have the same distance; the stored check has another one.
     assert times.detection_lead_us == round(times.mic_us - delay_us(0.6) - times.radar_us)
     assert analysis.impact_us is not None
     assert analysis.mic_difference_us == pytest.approx(analysis.impact_us - times.mic_impact_us)
-    assert not any("another distance" in n for n in data.notes)
+    assert (times.check_lead_us, times.check_other_distance) == (5000, True)
+    assert data.notes == (OTHER_NOTE,)
     page = report_html(build_report([session], images="none"))
+    assert OTHER_NOTE in page
     assert page.count("0.6 m, from the session calibration") == 2 and DEFAULT_TEXT not in page
+
+
+def _set_times(record: Path, heard_us: int, check_m: float) -> None:
+    """The radar detection ``heard_us`` before the microphone time, and the capture check of an
+    app that used the distance ``check_m``."""
+
+    def times(data: dict[str, Any]) -> None:
+        sent = data["controller_record"]
+        sent["radar_us"] = sent["mic_us"] - heard_us
+
+    triage_rig.edit_json(record / "shot.json", times)
+    check = check_detection_before_impact(read_shot(record).controller_record, check_m)
+
+    def stored(data: dict[str, Any]) -> None:
+        for r in data["checks"]["results"]:
+            if r["name"] == "detection_before_impact":
+                r.update({k: check[k] for k in ("pass", "value", "text")})
+
+    triage_rig.edit_json(record / "shot.json", stored)
+
+
+@pytest.mark.parametrize(
+    ("heard_us", "page_text", "check_text"),
+    [(10_000, "8.25 ms before", "7.08 ms before"), (2_400, "0.65 ms before", "0.52 ms after")],
+)
+def test_the_triage_tells_that_an_old_check_used_another_distance(
+    tmp_path: Path, heard_us: int, page_text: str, check_text: str
+) -> None:
+    """A record of an app before issue #498 (always 1.0 m) in a session with a calibration. In
+    the second case the two times are on the two sides of the impact."""
+    session = dataset_rig.make_session(tmp_path)
+    record = triage_rig.good_shot(session)
+    save_session_calibration(session, calibration(0.6))
+    line = (
+        "The capture check used another distance to the microphone than the page: its value is "
+        f"{check_text} the impact."
+    )
+    _set_times(record, heard_us, 1.0)
+    assert triage_session(session).notes == (OTHER_NOTE,)
+    page = report_html(build_report([session], images="none"))
+    assert OTHER_NOTE in page and line in page
+    assert f"Club detection {page_text} the impact." in page
+    # The same with the distance of the command.
+    assert triage_session(session, mic_distance_m=0.7).notes == (OTHER_NOTE,)
+    assert triage_session(session, mic_distance_m=1.0).notes == ()
+
+    # A record of this app has the distance of the page: no note.
+    _set_times(record, heard_us, 0.6)
+    data = triage_session(session)
+    assert data.notes == () and not data.records[0].times.check_other_distance
+    assert "another distance" not in report_html(build_report([session], images="none"))

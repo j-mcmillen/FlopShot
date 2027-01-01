@@ -507,6 +507,12 @@ def _range(times: Sequence[int], zero: float) -> str:
     return " to ".join(ends) or "-"
 
 
+def _lead(lead_us: float) -> str:
+    """For example ``0.65 ms before``."""
+    side = "before" if lead_us > 0 else "after" if lead_us < 0 else "at"
+    return f"{_number(abs(lead_us) / 1000, 2)} ms {side}"
+
+
 def _times_table(record: RecordTriage) -> str:
     t, a = record.times, record.analysis
     reference = _reference(t)
@@ -534,12 +540,15 @@ def _times_table(record: RecordTriage) -> str:
     if len(t.flash_us) > 1:
         extra.append(f"{len(t.flash_us)} flashes: {', '.join(ms(v) for v in t.flash_us)} ms.")
     if t.detection_lead_us is not None:
-        lead = t.detection_lead_us / 1000
-        side = "before" if lead > 0 else "after" if lead < 0 else "at"
-        extra.append(f"Club detection {_number(abs(lead), 2)} ms {side} the impact.")
+        extra.append(f"Club detection {_lead(t.detection_lead_us)} the impact.")
     if t.mic_us is not None and t.mic_distance_m is not None:
         distance = distance_text(t.mic_distance_m, t.mic_distance_source)
         extra.append(f"Distance to the microphone: {distance}.")
+    if t.check_other_distance and t.check_lead_us is not None:
+        extra.append(
+            "The capture check used another distance to the microphone than the page: its value is "
+            f"{_lead(t.check_lead_us)} the impact."
+        )
     if a is not None and a.mic_difference_us is not None:
         extra.append(
             f"Impact from the images minus impact from the microphone: "

@@ -382,13 +382,21 @@ def _analysis(
 def _times(record: ShotRecord, lead_of_check: Any, distances: MicDistances) -> m.Times:
     """``lead_of_check``: the value of the check ``detection_before_impact`` in the record. It
     has the distance of the recording. It counts only if no better distance is known: that of the
-    caller or that of the session calibration (then all the times of the record agree)."""
+    caller or that of the session calibration (then all the times of the record agree, and
+    ``check_other_distance`` tells if the check of the recording does not)."""
     rec = record.controller_record
     if not isinstance(rec, Mapping):
         return m.Times()
     distance = distances.of(record)
-    mic_us = _int(rec.get("mic_us"))
-    lead = _num(lead_of_check) if distance.source == DEFAULT else None
+    radar_us, mic_us = _int(rec.get("radar_us")), _int(rec.get("mic_us"))
+    mic_impact_us = None if mic_us is None else mic_us - sound_delay_us(distance.metres)
+    stored = _num(lead_of_check)
+    other = False
+    if stored is not None and mic_impact_us is not None and radar_us is not None:
+        with contextlib.suppress(OverflowError):
+            # More than 1 us: the check rounds its value to 1 us.
+            other = abs(mic_impact_us - radar_us - stored) > 1.0
+    lead = stored if distance.source == DEFAULT else None
     if lead is None:
         with contextlib.suppress(OverflowError):
             lead = _num(check_detection_before_impact(rec, distance.metres)["value"])
@@ -396,14 +404,16 @@ def _times(record: ShotRecord, lead_of_check: Any, distances: MicDistances) -> m
     if not triggers:  # protocol version 1: one camera trigger
         triggers = _ints([rec.get("camera_us")])
     return m.Times(
-        radar_us=_int(rec.get("radar_us")),
+        radar_us=radar_us,
         mic_us=mic_us,
-        mic_impact_us=None if mic_us is None else mic_us - sound_delay_us(distance.metres),
+        mic_impact_us=mic_impact_us,
         detection_lead_us=lead,
         camera_trigger_us=triggers,
         flash_us=_ints(rec.get("flash_us")),
         mic_distance_m=distance.metres,
         mic_distance_source=distance.source,
+        check_lead_us=stored,
+        check_other_distance=other,
     )
 
 
@@ -1107,14 +1117,6 @@ def triage_record(
 # ---------------------------------------------------------------- the session
 
 
-def _other_distance(record: m.RecordTriage) -> bool:
-    """The check ``detection_before_impact`` used another distance than ``mic_impact_us``."""
-    t = record.times
-    if t.detection_lead_us is None or t.mic_impact_us is None or t.radar_us is None:
-        return False
-    return abs(t.mic_impact_us - t.radar_us - t.detection_lead_us) > 1.0
-
-
 def triage_session(folder: Path, *, mic_distance_m: float | None = None) -> m.SessionTriage:
     """The triage of a session folder (see the module text).
 
@@ -1142,11 +1144,16 @@ def triage_session(folder: Path, *, mic_distance_m: float | None = None) -> m.Se
         notes.append(f"{len(data.partial)} record folder(s) are not complete (.partial).")
     if data.bad_event_lines:
         notes.append(f"{data.bad_event_lines} line(s) of events.jsonl are damaged.")
-    other = sum(_other_distance(r) for r in records if r.times.mic_distance_source == DEFAULT)
-    if other:
+    others = [r.times.mic_distance_source for r in records if r.times.check_other_distance]
+    if unknown := others.count(DEFAULT):
         notes.append(
-            f"{other} record(s) used another distance to the microphone than {MIC_DISTANCE_M:g} m."
-            " Give the distance of the recording to get the correct impact times."
+            f"{unknown} record(s) used another distance to the microphone than {MIC_DISTANCE_M:g}"
+            " m. Give the distance of the recording to get the correct impact times."
+        )
+    if better := len(others) - unknown:
+        notes.append(
+            f"The capture check of {better} record(s) used another distance to the microphone"
+            " than the page."
         )
     info = data.info
     return m.SessionTriage(
