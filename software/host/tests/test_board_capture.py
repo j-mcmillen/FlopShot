@@ -6,9 +6,11 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import re
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import cv2
@@ -32,6 +34,7 @@ from flopshot.calibration.flash_pictures import (
     PoseResult,
     burst_picture,
 )
+from flopshot.calibration.folder import FolderSolve
 from flopshot.calibration.lens_focus import FocusMeter
 from flopshot.calibration.result import Optics
 from flopshot.calibration.store import get_active_calibration_result
@@ -42,9 +45,13 @@ from flopshot.core import outputs as out
 from flopshot.core.board_capture import (
     CAMERAS_CHANGED,
     FAILURES_MAX,
+    LIGHT_BLOCKED,
     NEEDS_STREAM,
+    PAUSE_KEEPS,
+    PAUSE_TEXT,
     PICTURES_DIR,
 )
+from flopshot.core.calibration import STOPPED_TEXT
 from flopshot.link.client import LinkDisconnected, RequestTimeout
 from flopshot.synth.camcal import (
     FastBoardRenderer,
@@ -395,6 +402,147 @@ def paused(t: BoardRig, pictures: list[Images]) -> None:
     t.wait(0.05)
     t.arm()
     assert t.board.phase == "paused"
+
+
+def test_the_text_of_a_pause_agrees_with_a_late_result(
+    t: BoardRig, pictures: list[Images], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #639: the result of the last pose comes after the pause. The text told the count of
+    the pause (1), and the event had the new one (2)."""
+    t.begin(uncertainty=False)
+    t.pose(pictures[0])
+    with monkeypatch.context() as slow:  # the app still examines the second pose
+        slow.setattr(t.rig.calibration_jobs, "run", list)
+        t.pose(pictures[1])
+        t.core.handle(cmd.Stop())
+        t.rig.run_jobs()
+        t.disarm()
+        t.wait(0.05)
+        assert t.last().phase == "paused" and t.last().pictures == 1
+    t.rig.run_jobs()
+    event = t.last()
+    assert event.phase == "paused" and event.pictures == 2
+    told = re.findall(r"(\d+) good pictures", event.text)
+    assert told in ([], ["2"]), event.text
+    assert event.text.endswith(f" {PAUSE_KEEPS}") and PAUSED.endswith(f" {PAUSE_KEEPS}")
+
+
+#: The complete text of a pause that had the reason for R (issue #639). It tells nothing about the
+#: light, and nothing about the strobe that the controller did not confirm.
+PAUSED = (
+    "Camera calibration paused: the pictures stopped. The arm state in the top bar tells if the "
+    "strobe is armed. Look at it before you go to the unit. The app keeps each good picture. "
+    "Continue or end. If there are good pictures, you can also calculate."
+)
+
+
+@pytest.mark.parametrize("count", [0, 1])
+@pytest.mark.parametrize("stop", ["confirmed", "no answer"])
+def test_the_text_of_a_pause_with_stop_during_a_flash(
+    t: BoardRig, pictures: list[Images], count: int, stop: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #639: the text told "the strobe was stopped (Stop)." before the controller confirmed
+    it. The text is the same with and without good pictures."""
+    t.begin(uncertainty=False)
+    for images in pictures[:count]:
+        t.pose(images)
+    t.until("picture")
+    if stop == "no answer":
+        monkeypatch.setattr(t.rig.stop_jobs, "run", list)
+    t.core.handle(cmd.Stop())
+    t.wait(0.05)
+    event = t.last()
+    assert event.phase == "paused" and event.pictures == count and event.text == PAUSED
+    assert PAUSED in t.rig.messages("warning")
+    if stop == "no answer":
+        assert t.core.arm.stop_pending
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        LIGHT_BLOCKED,
+        LIGHT_BLOCKED[0].lower() + LIGHT_BLOCKED[1:],  # from a flash sequence that did not go
+        STOPPED_TEXT,
+    ],
+)
+def test_the_reasons_that_a_pause_does_not_tell(t: BoardRig, reason: str) -> None:
+    t.begin()
+    t.board._pause(reason)
+    assert t.last().text == PAUSED
+
+
+@pytest.mark.parametrize("reason", ["a reason.", "Camera B is not connected."])
+def test_a_pause_keeps_its_other_reasons(t: BoardRig, reason: str) -> None:
+    t.begin()
+    t.board._pause(reason)
+    assert t.last().text == PAUSED.replace(PAUSE_TEXT, reason)
+
+
+#: The arm state before the calculation (issue #639).
+STOP_STATES = ("armed", "idle", "fault", "link lost", "stop not confirmed")
+
+
+def go_to(t: BoardRig, state: str, patch: pytest.MonkeyPatch) -> None:
+    arm = t.core.arm
+    if state == "idle":
+        t.core.handle(cmd.Stop())
+        t.rig.run_jobs()
+        t.disarm()
+    elif state == "fault":  # the arm state is "idle", and the emitters are possibly on
+        t.record("fault", text="DISCONNECT THE USB-C POWER SUPPLY NOW.")
+        t.record("state", state="idle", mode=None, reason="A fault.", fault=True)
+    elif state == "link lost":
+        t.core.handle(LinkDisconnected(t.rig.clock.now_ns(), "COM0", "the cable"))
+    elif state == "stop not confirmed":
+        patch.setattr(t.rig.stop_jobs, "run", list)
+        t.core.handle(cmd.Stop())
+    t.wait(0.05)
+    assert arm.armed is (state in ("armed", "link lost", "stop not confirmed"))
+    assert arm.fault_active is (state == "fault") and t.core.link_ready is (state != "link lost")
+    assert arm.stop_pending is (state == "stop not confirmed")
+
+
+@pytest.mark.parametrize("state", STOP_STATES)
+@pytest.mark.parametrize("end", ["result", "refusal", "start again", "error"])
+def test_the_texts_of_the_calculation_tell_stop_in_each_arm_state(
+    t: BoardRig, pictures: list[Images], state: str, end: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A safety text does not depend on the arm state: that state can be wrong, and after a fault
+    "not armed" does not tell that there is no light."""
+    t.begin(uncertainty=False)
+    t.pose(pictures[0])
+    go_to(t, state, monkeypatch)
+
+    def solve(**_: Any) -> FolderSolve:
+        if end == "error":
+            raise ValueError("a test")
+        refusals = [SimpleNamespace(text="a reason")]
+        result = SimpleNamespace(
+            calibration_id="cal_1", status="ok", refusals=lambda: refusals, rejected=[]
+        )
+        folder = Path("x")
+        return FolderSolve(result, folder, folder if end == "result" else None)
+
+    capture = t.board._capture
+    monkeypatch.setattr(capture, "solve", solve)
+    monkeypatch.setattr(t.cal, "reload_camera_calibration", lambda _: None)
+    if end == "start again":
+        monkeypatch.setattr(capture, "start_again", True)
+    t.core.handle(cmd.EndBoardCapture(True))
+    event = t.last()
+    assert event.phase == "calculating"
+    assert event.text == "The app calculates the camera calibration. Push Stop (Esc)."
+    t.rig.run_jobs()
+    event = t.last()
+    assert event.phase == ("done" if end == "result" else "failed"), event.text
+    after = {
+        "result": " Push Stop (Esc). Then do the session calibration.",
+        "refusal": " Push Stop (Esc). Or continue with more pictures, or start again.",
+        "start again": f" Push Stop (Esc). {START_AGAIN}",
+        "error": "stopped: a test. Push Stop (Esc).",
+    }
+    assert event.text.endswith(after[end])
 
 
 def test_continue_uses_the_new_sizes_of_the_board(t: BoardRig, pictures: list[Images]) -> None:
@@ -1344,7 +1492,10 @@ def test_the_focus_step(t: BoardRig, blurs: Callable[..., tuple[Any, ...]]) -> N
     assert t.rig.of(out.FocusEvent)[-1].cameras["a"].source == "centre"
 
     t.wait(2.5)
-    assert "No light from the watch flashes" in t.rig.of(out.FocusEvent)[-1].text
+    assert t.rig.of(out.FocusEvent)[-1].text == (
+        "No light from the watch flashes. Start the focus step again: this arms the strobe for "
+        "the light."
+    )
     t.core.handle(cmd.SetFocusStep(False))
     assert not t.rig.of(out.FocusEvent)[-1].active and not t.board.holds_gate
     assert t.sent() == sent  # the step sends nothing

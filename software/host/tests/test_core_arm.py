@@ -523,6 +523,16 @@ def test_preview_goes_back_to_the_session_mode(tmp_path: Path) -> None:
     assert rig.frames.mode_requests[-2:] == [("a", "stream"), ("b", "trigger")]
 
 
+def test_the_messages_of_the_setup_pictures(tmp_path: Path) -> None:
+    """Issue #639: the messages name the pictures, not the old window."""
+    rig = Rig(tmp_path, modes={"a": "stream", "b": "stream"})
+    told = []
+    for open_ in (True, False):
+        rig.core.handle(cmd.SetPreview(open_))
+        told.append([m.text for m in rig.of(out.Message) if m.source == "preview"][-1])
+    assert told == ["The pictures of the setup started.", "The pictures of the setup ended."]
+
+
 # ====================================================================== disk
 
 

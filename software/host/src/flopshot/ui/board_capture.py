@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import dataclasses
 import math
-import re
 from typing import Any
 
 import numpy as np
@@ -110,16 +109,8 @@ LONG_COUNT_S = 10
 #: The height of a picture of a camera, as a part of its width.
 PICTURE_SHAPE = 0.625
 PANEL_GAP = 12
-#: The core tells a pause with the reason why R is blocked. The user reads this page from the unit:
-#: the page has the button, and the light ended (Stop, the end of the arm time).
-LIGHT_GONE = re.compile(r"The camera calibration asked for the light.*?Then push Ready \(R\)\.")
-LIGHT_ENDED = "the light of the strobe ended."
-#: The count in the text of a pause is that of the pause. The last pose can still get its result
-#: after it: only the count below the text is correct then.
-KEEPS = re.compile(r"The app keeps the \d+ good pictures\.")
 #: The word of the page is "possibly on". A person is possibly at the unit and reads only this.
 DOUBT_TEXT = "Keep away from the emitters: the strobe possibly still flashes."
-KEEPS_TEXT = "The app keeps the good pictures."
 #: In the phase "start" of the mode "still": a board that is still at the end of the count starts
 #: the first picture at once. The core tells only that the first flashes come soon.
 FIRST_SOON = "The first flash sequence comes soon."
@@ -624,7 +615,7 @@ class PoseDisplay(QWidget):
             if event.trigger == STILL:
                 text = f"{text.replace(FIRST_SOON, '').rstrip()} {FIRST_STILL_TEXT}"
             return f"{text} {MIRROR_TEXT}"
-        return page_names(KEEPS.sub(KEEPS_TEXT, LIGHT_GONE.sub(LIGHT_ENDED, event.text)))
+        return page_names(event.text)
 
     def _show_event(self, event: Any) -> None:
         self.pose.setText(event.pose_text)

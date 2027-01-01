@@ -41,8 +41,8 @@ SECTION_INTROS: dict[SectionKey, str] = {
     SectionKey.SESSION: "The arm time and the folders of the session.",
     SectionKey.TEE: (
         "The tee watcher finds the ball in the tee zone. The controller starts a shot only when "
-        "the ball is in the zone and still for the still time. Set the zones in the setup "
-        "preview. The tee watcher needs controller firmware 0.5.0 or later."
+        "the ball is in the zone and still for the still time. Set the zones on the page Tee "
+        "zones. The tee watcher needs controller firmware 0.5.0 or later."
     ),
     SectionKey.CAMERAS: "The controls and the image format of camera A and camera B.",
     SectionKey.TRIGGER: "What starts a shot: the radar and the microphone.",

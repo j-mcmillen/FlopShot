@@ -170,6 +170,16 @@ def test_too_few_pictures_are_refused(rig) -> None:
         r.camera_calibration()
 
 
+def test_three_pictures_give_no_number_that_cannot_be_calculated(rig) -> None:
+    """Issue #639: the jackknife has no value for 3 pictures. The text told "by nan%"."""
+    r = calibrate(truth_pictures(rig, board_poses(3)), DEFAULT_BOARD)
+    assert r.refused and {"few_pictures", "uncertain"} <= codes(r)
+    texts = [x.text for x in r.refusals() if x.code == "uncertain"]
+    assert not any("nan" in x.text for x in r.reasons), texts
+    for text, what in zip(texts, ("speed", "vertical", "horizontal"), strict=True):
+        assert what in text and "cannot be calculated from these pictures. Take more" in text
+
+
 def test_pictures_at_the_centre_only_are_refused(rig) -> None:
     poses = [dataclasses.replace(p, u=0.5, v=0.5) for p in board_poses(24)]
     r = calibrate(truth_pictures(rig, poses), DEFAULT_BOARD, jackknife=False)

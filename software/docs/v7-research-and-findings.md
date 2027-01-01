@@ -218,7 +218,7 @@ Points not defined yet (design decisions of the firmware task):
 - **The line limits.** A command line has 127 characters or fewer (controller link 7.1): `@999999 set flash_offsets_us ` and 16 values of 6 digits make approximately 135 characters. A line of a record has less than 4000 characters; `settings` is in the `get` ack, in the `shot` record and in the `dump` record, and the worst `dump` line is 3968 characters (controller link 9.5). A list of 8 values adds approximately 60 characters, of 16 values approximately 130: a cap of a list in the `dump` record must then become smaller, as in firmware 0.6.0 and 0.6.1.
 - **The syntax of `set`** for a list, and the command for an empty list.
 - **The JSON type** of the value in `settings`.
-- **The entry in `ranges`** (controller link 7.3). The host reads a list of two numbers, for example `[0,500000]`, as the minimum and the maximum of a number, and the settings window shows a number box.
+- **The entry in `ranges`** (controller link 7.3). The host reads a list of two numbers, for example `[0,500000]`, as the minimum and the maximum of a number, and the page `Settings` shows a number box.
 - **The order of the commands** `set flash_count` and `set flash_offsets_us`: which command the firmware refuses when the count and the list do not agree, and how the user changes both.
 - **The maximum interval.** The firmware refuses a `flash_period_us` of more than 100 000 µs (`STROBE_PERIOD_MAX_US`). The rules must say if this limit applies to each interval of the list.
 - **Option 1** would add settings for the table and the fallback, and fields in the `shot` record for the club speed that the firmware used and the step that it selected. Not defined: the firmware has no speed estimate.

@@ -106,7 +106,7 @@ def test_the_reason_goes_when_the_tee_watcher_is_on(tmp_path: Path) -> None:
     t.do(cmd.SetFocusStep(True))
     assert _state(t).reason == OFF
     t.do(cmd.SetTeeWatch(True, type(t.core.tee.config)()))
-    zone = "No tee zone: set a zone in the setup preview."
+    zone = "No tee zone: set a zone on the page Tee zones."
     assert _state(t).reason == NO_GATE.format(why=zone)
     t.enable()
     assert _state(t).can_arm and _state(t).reason == ""

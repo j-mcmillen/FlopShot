@@ -9,14 +9,18 @@ from typing import Any
 
 import pytest
 
-from flopshot.core import core, health
+from flopshot.cameras.rotation import zone_rotation_text
+from flopshot.core import core, health, watch_light
 from flopshot.core import outputs as out
+from flopshot.core import tee as core_tee
 from flopshot.core.analysis import REASON_SESSION_CALIBRATION_OLD_CAMERA
+from flopshot.core.calibration import NOT_SEEN_TEXT
 from flopshot.dataset.shotdata import no_shot_data, shot_data_from_shot
 from flopshot.ui import fake, style
 from flopshot.ui import hit_state as hs
 from flopshot.ui import tee_status as ts
 from flopshot.ui.hit_state import HitInputs, HitKind, LastResult, ShotInWork, hit_state
+from flopshot.ui.main_window import ZONE_MESSAGE
 from flopshot.ui.page_names import page_names
 from flopshot.ui.shot_entry import LIVE_OFF_TEXT
 from flopshot.ui.status import calibration_text
@@ -742,6 +746,54 @@ def test_without_the_light_the_states_are_those_of_before() -> None:
         for lamp in (None, light("off")):
             shown = hit_state(inputs(tee=tee, light=lamp))
             assert f"{shown.word}: {shown.action}".startswith(WITHOUT_THE_LIGHT[name]), shown
+
+
+def test_page_names_has_only_the_names_that_the_core_still_uses() -> None:
+    """Issue #639: the core names the pages. Only the texts of ``core/arm.py`` and of
+    ``core/watch_light.py`` still name the setup preview."""
+    close = watch_light.BLOCKED.format(
+        name="The setup preview", close=watch_light._CLOSE["preview"]
+    )
+    shown = page_names(close)
+    assert shown.startswith("The page with the pictures asked for the light")
+    assert "or leave that page. Then push Ready (R)." in shown
+    assert (
+        page_names(watch_light._NOT_THERE["preview"]) == "The page with the pictures is not open."
+    )
+    refused = f"No light for {watch_light._NAMES['preview']}: a reason"
+    assert page_names(refused) == "No light for the page with the pictures: a reason"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        core_tee.KEPT_ZONES_TEXT,
+        core_tee.KEPT_CAMERA_UNKNOWN_TEXT,
+        core_tee.KEPT_ZONE_SIZE_TEXT,
+        core_tee.KEPT_ZONE_UNKNOWN_TEXT,
+        zone_rotation_text("a", 0, 180),
+        NOT_SEEN_TEXT,
+    ],
+)
+def test_the_texts_of_the_core_name_the_page(text: str) -> None:
+    """The log file has the text that the page shows."""
+    assert page_names(text) == text
+    assert "page Tee zones" in text or "page Session calibration" in text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        core_tee.KEPT_CAMERA_UNKNOWN_TEXT.format(camera="B"),
+        core_tee.KEPT_ZONE_SIZE_TEXT.format(camera="B", saved="1 x 1", now="2 x 2"),
+        core_tee.KEPT_ZONE_UNKNOWN_TEXT.format(camera="B"),
+        zone_rotation_text("b", 0, 180),
+    ],
+)
+def test_the_page_finds_the_camera_in_a_text_of_the_core_about_its_zone(text: str) -> None:
+    """The main window keeps these texts for the step "Tee zones" of the page Setup."""
+    found = ZONE_MESSAGE.search(text)
+    assert found is not None and (found[1] or found[2]) == "B"
 
 
 def test_the_page_of_the_light_has_its_own_words_for_the_reason_of_the_core() -> None:

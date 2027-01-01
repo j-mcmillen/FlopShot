@@ -148,11 +148,12 @@ from flopshot.cameras.frame_times import light_from
 from flopshot.cameras.interface import CAMERA_IDS, CameraId, Frame
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
-from flopshot.core.calibration import BoardFlash
+from flopshot.core.calibration import STOPPED_TEXT, BoardFlash, _lower
 from flopshot.core.flash_limit import FlashLimit
 from flopshot.core.frame_pictures import mean_level
 from flopshot.core.jobs import JobDone
 from flopshot.core.stream import brightness
+from flopshot.core.watch_light import _CLOSE, BLOCKED
 from flopshot.link.client import LinkError
 from flopshot.link.protocol import Cal, CalFrame
 
@@ -243,8 +244,8 @@ WAIT_TEXT = (
     "The strobe reached its limit of 16 flash sequences in 60 s. The app continues by itself."
 )
 NO_WATCH_LIGHT = (
-    "No light from the watch flashes. The strobe must be armed (Ready key), with the tee watch and "
-    "its watch flashes on."
+    "No light from the watch flashes. Start the focus step again: this arms the strobe for the "
+    "light."
 )
 
 BURST_NOT_USED = (
@@ -277,6 +278,21 @@ NOT_BY_TIME = (
 
 #: The user can still be at the unit when the calculation starts and ends.
 STOP_TEXT = "Push Stop (Esc)."
+
+#: Why R is blocked after the light of this step ended. It is for a user who pushes R. In the text
+#: of a pause, ``PAUSE_TEXT`` is in its place (issue #639).
+LIGHT_BLOCKED = BLOCKED.format(name="The camera calibration", close=_CLOSE["calibration"])
+#: It tells nothing about the light or the strobe: a ``stop`` is possibly not confirmed.
+PAUSE_TEXT = (
+    "the pictures stopped. The arm state in the top bar tells if the strobe is armed. Look at it "
+    "before you go to the unit."
+)
+#: The end of the text of a pause. It is also true without a good picture, and it has no count: the
+#: result of the last pose can come after this text (issue #639).
+PAUSE_KEEPS = (
+    "The app keeps each good picture. Continue or end. If there are good pictures, you can also "
+    "calculate."
+)
 
 _CYCLE = frozenset({"start", "still", "picture", "move", "wait"})
 #: After the cycle: the ball gate stays closed until ``_release``.
@@ -810,11 +826,12 @@ class BoardCaptureManager:
         self.core._calibration_jobs.submit(TAG_BOARD_SOLVE, job)
 
     def _pause(self, reason: str) -> None:
-        capture = self._capture
-        count = 0 if capture is None else len(capture.pictures)
+        # The reason of a flash sequence can start with a small letter.
+        for old in (LIGHT_BLOCKED, _lower(LIGHT_BLOCKED), STOPPED_TEXT):
+            reason = reason.replace(old, PAUSE_TEXT)
         text = f"Camera calibration paused: {reason}"
-        if capture is not None:
-            text += f" The app keeps the {count} good pictures. Continue, or calculate with them."
+        if self._capture is not None:
+            text += f" {PAUSE_KEEPS}"
         if self.phase == "picture":
             self._place = {}  # this pose has no picture: the board can stay where it is
         self.core.warn("calibration", text)
