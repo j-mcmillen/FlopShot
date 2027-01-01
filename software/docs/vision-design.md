@@ -1442,14 +1442,15 @@ Consequences:
 - The uncertainty of the images does not contain the known error of the club point (the limits after step 9). A wrong speed from the images with a small uncertainty thus stays in the rule `disagree`.
 - The two inputs are in `club_speed_sources` of `analysis.json` ([shot record format](shot-record-format.md), section 12.7). `comparison.radar_club_difference` and the comparison report (section 12.7) compare the two inputs, not the fusion.
 
-**Result on 87 real records** (the complete analysis 0.20.0, before the changes of 0.21.0; the adjustment records are those of section 8.10; the method and the limits were fixed in a commit before the one run on the other records):
+**Result on 87 real records** (the complete analysis 0.21.0, measured by the main session of the pull request after the corrections of the review; the adjustment records are those of section 8.10; the method and the limits were fixed in a commit before the one run on the other records):
 
 | Group | Records | Club speed from the images alone | Club speed of the shot, with the fusion | `merged` | `images` | `radar` | `disagree` | `none` |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Adjustment (3 sessions) | 38 | 15 | 29 | 18 | 2 | 10 | 0 | 8 |
-| Kept apart (3 sessions) | 49 | 20 | 36 | 26 | 6 | 4 | 1 | 12 |
+| Adjustment (3 sessions) | 38 | 15 | 27 | 18 | 2 | 8 | 0 | 10 |
+| Kept apart (3 sessions) | 49 | 20 | 35 | 25 | 7 | 4 | 1 | 12 |
 
-- In each group one record of the rule `images` has no club speed (the uncertainty is above 6 %).
+- One record of the rule `images` in the adjustment group and two in the kept-apart group have no club speed (the uncertainty is above 6 %).
+- Analysis 0.20.0 gave a club speed for 3 more records (29 and 36). Their radar speed came from a hint that is the prediction of the firmware; radar step 2.1.0 gives no speed with that hint (section 8.10).
 - The one record with the rule `disagree`: 14.1 m/s from the images (stated uncertainty 0.4 m/s), 20.6 m/s from the radar (1.3 m/s). The result is 14.1 m/s ± 3.2 m/s. The line-of-sight speed of the firmware (13.0 m/s, usually 1/1.55 of the club speed) supports the radar: the speed of the images is probably wrong, and the rule kept it. The rule did not change after this.
 - All the club speeds of the 87 records are `estimated`: the calibration does not give the uncertainty of its scale, or the uncertainty is above 1.5 %.
 - The two sources do not have the same scale on all the speeds. On the 29 pairs with a good speed from the images, the slope of the radar speed against the image speed is 0.76: relative to the images, the radar reads more for a slow swing than for a fast one (section 8.10, "Limits"). The mean of the two contains this difference.
@@ -1746,7 +1747,7 @@ Method:
 
 The arc is necessary. With a straight line in its place, the radar speed is 11 % too high on the adjustment records. The head accelerates toward the centre of the swing, away from the radar: this changes the radial speed in the same way as a smaller distance.
 
-**The version of the numbers.** The tables and the lists of the real records below are from radar step 2.0.0, which also gave a speed with the prediction of the firmware as the hint.
+**The version of the numbers.** The table "Adjustment on real records" and the list below it are from radar step 2.0.0, which also gave a speed with the prediction of the firmware as the hint (3 of the 87 records). The table of the two groups below them is from radar step 2.1.0 (the main session of the pull request measured it after the corrections of the review).
 
 **Adjustment on real records.** The method and its limits were adjusted only on three sessions of 30 December 2026 (09:54, 17:39 and 18:18: 38 records, one player, a 6-iron, slow swings of 14 m/s to 23 m/s). The reference is the club speed from the images (14 records with the two values). It has its own uncertainty of 1.5 % to 3 %. All the values are measured.
 
@@ -1774,11 +1775,11 @@ The arc is necessary. With a straight line in its place, the radar speed is 11 %
 
 | Group | Records with a radar club speed | Version 1 | Radar / images, all the pairs: median, standard deviation, more than 10 % different | The same, only the pairs with an uncertainty of the images of 6 % or less | Radar / firmware speed: median, standard deviation |
 | --- | --- | --- | --- | --- | --- |
-| Adjustment | 28 of 38 | 1 | 0.967, 0.069, 3 of 18 | 1.004, 0.056, 0 of 14 | 1.549, 0.106 |
-| Kept apart | 31 of 49 | 1 | 1.015, 0.135, 9 of 27 | 1.040, 0.130, 3 of 15 | 1.583, 0.133 |
+| Adjustment | 26 of 38 | 1 | 0.967, 0.069, 3 of 18 | 1.004, 0.056, 0 of 14 | 1.558, 0.110 |
+| Kept apart | 30 of 49 | 1 | 1.013, 0.135, 8 of 26 | 1.040, 0.130, 3 of 15 | 1.568, 0.135 |
 
-- 6 of the 9 large differences of the kept-apart group are speeds from one camera with an uncertainty of 7 % or more. One is the record with the rule `disagree` of section 8.6.2 (+46 %). Without it, the standard deviation of the 14 other pairs is 0.070 and the median 1.031.
-- The differences divided by the combined uncertainties have a root mean square of 0.94 (adjustment) and 1.37 (kept apart; 1.03 without the one record). The uncertainty of 6 % agrees with the adjustment records. It is too small for the kept-apart records: the standard deviation there is 0.13. New records must examine it again.
+- 5 of the 8 large differences of the kept-apart group are speeds from one camera with an uncertainty of 7 % or more. One is the record with the rule `disagree` of section 8.6.2 (+46 %). Without it, the standard deviation of the 14 other pairs is 0.069 and the median 1.031.
+- The differences divided by the combined uncertainties have a root mean square of 0.94 (adjustment) and 1.37 (kept apart; 1.02 without the one record). The uncertainty of 6 % agrees with the adjustment records. It is too small for the kept-apart records: the standard deviation there is 0.13. New records must examine it again.
 
 **Synthetic records.** The test generator (`tests/radar_signal.py`) makes the signal from the position of moving points and does not use the model. Its club has a radius of 1.5 m to 1.9 m, a plane of 45° to 62°, 25 m/s to 50 m/s, and loses speed at the impact. 100 cases for each row:
 
