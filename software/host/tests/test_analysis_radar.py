@@ -347,6 +347,23 @@ def test_a_constant_tone_gives_no_speed():
         assert radar_speed(samples, 48000.0, 0.0, [], 60_000.0).speed_mps is None
 
 
+@pytest.mark.parametrize("after", [8.0, 6.4])
+def test_a_slow_club_gives_no_speed(after):
+    """A chip of 8 m/s: its radial speed is below 3.7 m/s for most of the time. Only the limit of
+    the mean level (``score_min_db``) refuses the line: without it the result is 18 m/s."""
+    r = radar_speed(
+        _present_unit(8.0, after),
+        48000.0,
+        IMPACT - 60_000.0,
+        [],
+        IMPACT,
+        DEFAULT_GEOMETRY,
+        approach_sign=1,
+    )
+    assert r.speed_mps is None and r.reason == "weak"
+    assert r.raw_speed_mps > 12.0
+
+
 def test_a_hint_far_from_the_pass_gives_no_speed():
     c = gen.acceptance_case("study", 0.6, 4)
     assert _track(c, 0.6, hint=c.impact_us - 25_000.0).speed_mps is None

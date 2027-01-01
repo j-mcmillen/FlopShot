@@ -457,8 +457,10 @@ def with_club(
     positions, issue #415) also limits it.
 
     Then the status of section 10.3 with the limits of section 10.2 (``LIMITS``, or
-    ``CLUB_RADAR_LIMIT`` if the radar has a part in the speed). A speed with the cause
-    ``radar_disagrees`` has no upper limit: its large uncertainty tells the disagreement.
+    ``CLUB_RADAR_LIMIT`` if the radar has a part in the speed). If the two sources disagree, the
+    source that stays must pass its own limit with its own uncertainty, else there is no club
+    speed. The larger uncertainty of the rule ``disagree`` has no upper limit: it tells the
+    disagreement.
     """
     if club is None:
         return q
@@ -493,12 +495,17 @@ def with_club(
             best = cause.best
     limit = CLUB_RADAR_LIMIT if fusion.uses_radar else None
     if fusion.rule == "disagree":
+        kept = fusion.radar if fusion.uses_radar else fusion.images
+        usual = limit or LIMITS["club_speed_mps"]
+        if kept is None or not kept.sigma_mps <= usual.bounds(kept.speed_mps)[1]:
+            best = "none"  # alone, this source gives no club speed
         limit = Limit(0.015, math.inf, True)
     values = dict(q.values)
     values["club_speed_mps"] = shot_value(
         "club_speed_mps", fusion.speed_mps, fusion.sigma_mps, fusion.method, best, limit
     )
-    if fusion.rule == "disagree":  # the confidence at the estimated limit of section 10.4
+    if fusion.rule == "disagree" and values["club_speed_mps"].status != "none":
+        # The confidence at the estimated limit of section 10.4.
         values["club_speed_mps"] = replace(values["club_speed_mps"], confidence=0.5)
     return replace(q, values=values, causes=(*q.causes, *causes), result=result_word(values))
 

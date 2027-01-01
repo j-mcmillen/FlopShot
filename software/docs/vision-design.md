@@ -60,7 +60,7 @@ Each assumption has a number (A1, A2, ...). Section 15 lists them.
 | - | 29 December 2026 | Issue #562, the corrections after the review of pull request #570, without a new revision number: detector 1.13.0 (section 7.3, step 14: the limit of the noise at the end, the uncertainty of a hidden ball), the light of the club flashes on the ball at rest (section 8.2), the launch before the last frame of the ball at rest and `FitChecks.path_misses_rest` (section 8.4), the flag `path_misses_rest` (section 10.1); analysis version 0.18.0, settings version 0.12.0. A record with one frame for each camera trigger gives the same values as before. |
 | - | 30 December 2026 | Issue #587, without a new revision number: detector 1.13.1, less time for the dim ball images of a stream window (section 7.3, step 14, "The time"); analysis version 0.18.1. The balls are those of 1.13.0. |
 | - | 31 December 2026 | Issue #627, without a new revision number: the flight fit replaces the steps associate, position and fit for the ball, without another method if it gives no result (sections 4.1, 8.2, 8.3, 8.4, 8.8, 10.1, 11.4 and 12.1). New: the flight after a bounce, the comparison of each ball image with the path, the reasons in words. Removed: the reasons of an ambiguous association, the check of the rival assignments, the fields and causes `spacing_*`, the flags `radius_contradiction`, `launch_outside_window` and `path_misses_rest`, and the ball values without a camera calibration. Analysis version 0.19.0, settings version 0.14.0. |
-| - | 31 December 2026 | Issue #627 (the radar), without a new revision number: radar step 2.0.0 (section 8.10), a correct club speed and no ball speed; the club speed of the shot is the fusion of the images and the radar (new section 8.6.2; sections 8.6, 10.1, 10.2 and 12.7). Analysis version 0.20.0, settings version 0.15.0. After the review of the pull request: radar step 2.1.0, no club speed if the time of the impact is only the prediction of the firmware (section 8.10), and a larger uncertainty if the distance of the ball is not measured; analysis version 0.21.0. |
+| - | 31 December 2026 | Issue #627 (the radar), without a new revision number: radar step 2.0.0 (section 8.10), a correct club speed and no ball speed; the club speed of the shot is the fusion of the images and the radar (new section 8.6.2; sections 8.6, 10.1, 10.2 and 12.7). Analysis version 0.20.0, settings version 0.15.0. After the review of the pull request: radar step 2.1.0, no club speed if the time of the impact is only the prediction of the firmware (section 8.10), and a larger uncertainty if the distance of the ball is not measured; of two sources that disagree, the one that stays must pass its own limit (section 8.6.2); analysis version 0.21.0. |
 
 Two reviewers examine this document.
 
@@ -1432,7 +1432,7 @@ The status (`quality.with_club`):
 
 - `merged`: the limits of the images stay (one camera, no camera calibration, scale not known: `estimated` at best).
 - `radar`: `estimated` at best (the cause `club_speed_from_radar`). A failure of the club step then does not remove the speed. The flag `club_not_found` stays and tells it in its text.
-- `disagree`: `estimated` at best, the flag `radar_disagrees`, and the confidence 0.35 (0.5 × the factor 0.7 of the flag). No uncertainty limit removes this value: the large uncertainty tells the disagreement.
+- `disagree`: `estimated` at best, the flag `radar_disagrees`, and the confidence 0.35 or less (0.5 × the factor 0.7 of the flag; another flag can lower it more). The source that stays must pass its own usual limit alone, with its own uncertainty before the increase: 6 % for the images, 10 % for the radar (section 10.2). Else the club speed has the status `none`: a source that gives no value alone does not give one because the other source disagrees with it. Example: 20 ± 1.4 m/s from the images (7 %) and 30 ± 2.22 m/s from the radar give no value. The increased uncertainty has no upper limit: it tells the disagreement.
 - If the radar has a part in the speed, the limit of an `estimated` value is 10 % and not 6 %: the uncertainty of the radar alone is 6 % or more.
 
 Consequences:
@@ -1442,7 +1442,7 @@ Consequences:
 - The uncertainty of the images does not contain the known error of the club point (the limits after step 9). A wrong speed from the images with a small uncertainty thus stays in the rule `disagree`.
 - The two inputs are in `club_speed_sources` of `analysis.json` ([shot record format](shot-record-format.md), section 12.7). `comparison.radar_club_difference` and the comparison report (section 12.7) compare the two inputs, not the fusion.
 
-**Result on 87 real records** (the complete analysis; the adjustment records are those of section 8.10; the method and the limits were fixed in a commit before the one run on the other records):
+**Result on 87 real records** (the complete analysis 0.20.0, before the changes of 0.21.0; the adjustment records are those of section 8.10; the method and the limits were fixed in a commit before the one run on the other records):
 
 | Group | Records | Club speed from the images alone | Club speed of the shot, with the fusion | `merged` | `images` | `radar` | `disagree` | `none` |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -1452,6 +1452,7 @@ Consequences:
 - In each group one record of the rule `images` has no club speed (the uncertainty is above 6 %).
 - The one record with the rule `disagree`: 14.1 m/s from the images (stated uncertainty 0.4 m/s), 20.6 m/s from the radar (1.3 m/s). The result is 14.1 m/s ± 3.2 m/s. The line-of-sight speed of the firmware (13.0 m/s, usually 1/1.55 of the club speed) supports the radar: the speed of the images is probably wrong, and the rule kept it. The rule did not change after this.
 - All the club speeds of the 87 records are `estimated`: the calibration does not give the uncertainty of its scale, or the uncertainty is above 1.5 %.
+- The two sources do not have the same scale on all the speeds. On the 29 pairs with a good speed from the images, the slope of the radar speed against the image speed is 0.76: relative to the images, the radar reads more for a slow swing than for a fast one (section 8.10, "Limits"). The mean of the two contains this difference.
 - There is no reference launch monitor for these records. The numbers tell how well two sources agree, not how correct the fusion is.
 
 ### 8.7 Step 7: spin
@@ -1741,7 +1742,7 @@ Method:
 
 **The part for a distance that is not measured** (radar step 2.1.0). Without a ball at rest from the images or without a camera calibration, the distance is an assumption, and the uncertainty of the fit does not contain its error. The value comes from the three adjustment sessions (below): the 26 records with a microphone time, a ball at rest from the images and a radar club speed with the two geometries. The speed with the default geometry divided by the speed with the geometry from the images has the mean 0.992, the standard deviation 0.027 (rounded up to 3 %), and is between 0.957 and 1.105. The ball was 0.66 m to 0.71 m from the radar in these records, near the assumption of 0.65 m. On all the real records the difference is −13 % to +10 %. Thus 3 % is possibly too small for a ball at another distance.
 
-**The prediction of the firmware gives no speed** (radar step 2.1.0). The prediction is up to 28 ms from the real time of the impact, and the search examines only 6 ms on each side of the hint. On 56 real records that have the two times, the prediction as the hint gave a speed that is more than 10 % different from the speed with the microphone in 12 records. Nothing in the record tells how large the error is, thus the step gives no speed with this hint. `RadarTrack` keeps the speed of the line before the checks (`raw_speed_mps`) and the other details. **Consequence: a practice swing without a sound has no radar club speed.** This stays until a wider search is proved on real records.
+**The prediction of the firmware gives no speed** (radar step 2.1.0). The prediction is up to 28 ms from the real time of the impact, and the search examines only 6 ms on each side of the hint. 64 of the 87 real records have the two times. With the prediction as the hint, 56 of them gave a speed: 12 of these speeds are more than 10 % different from the speed with the microphone, and 3 more are on records where the microphone hint gives no speed. Nothing in the record tells how large the error is, thus the step gives no speed with this hint. `RadarTrack` keeps the speed of the line before the checks (`raw_speed_mps`) and the other details. **Consequence: a practice swing without a sound has no radar club speed.** This stays until a wider search is proved on real records.
 
 The arc is necessary. With a straight line in its place, the radar speed is 11 % too high on the adjustment records. The head accelerates toward the centre of the swing, away from the radar: this changes the radial speed in the same way as a smaller distance.
 
@@ -1764,7 +1765,8 @@ The arc is necessary. With a straight line in its place, the radar speed is 11 %
 | Plane 63° | 29 | 1.020 | 0.051 | 1 of 14 |
 
 - The radar club speed divided by the line-of-sight speed of the firmware (`club_speed_mps` of the controller record) has the median 1.55 and the standard deviation 0.11 (29 records). The firmware study gave 1.53.
-- A check for false values: the same records with a hint at 11 other times (−400 ms to +160 ms from the real one, where the window is in the data) gave a speed in 3 of 297 cases.
+- A check for false values: the same records with a hint at 11 other times gave a speed in 3 of 297 cases. The shifts were −400, −330, −260, −190, −120, −60, −40, +40, +70, +110 and +160 ms from the real hint, where the window is in the data. Most of these times are far from the swing, thus this number is too good for a wrong hint near the swing.
+- **A wrong hint of 40 ms to 70 ms is the main way to a false value.** The reviewer of the pull request measured 12 shifts of the hint from −300 ms to +120 ms on all 87 records: 28 of 788 cases gave a speed. 25 of the 28 are at −70 ms, −50 ms or −40 ms (11 of 74 at −50 ms).
 - One slow chip (8.0 m/s from the images) is rejected: its radial speed is below the 3.7 m/s limit for most of the time. This is a safe failure.
 - Run time: median 35 ms, largest 80 ms for a record (the development computer, other work at the same time).
 
@@ -1776,7 +1778,7 @@ The arc is necessary. With a straight line in its place, the radar speed is 11 %
 | Kept apart | 31 of 49 | 1 | 1.015, 0.135, 9 of 27 | 1.040, 0.130, 3 of 15 | 1.583, 0.133 |
 
 - 6 of the 9 large differences of the kept-apart group are speeds from one camera with an uncertainty of 7 % or more. One is the record with the rule `disagree` of section 8.6.2 (+46 %). Without it, the standard deviation of the 14 other pairs is 0.070 and the median 1.031.
-- The differences divided by the combined uncertainties have a root mean square of 0.94 (adjustment) and 1.37 (kept apart; 1.03 without the one record). Thus the uncertainty of 6 % is realistic.
+- The differences divided by the combined uncertainties have a root mean square of 0.94 (adjustment) and 1.37 (kept apart; 1.03 without the one record). The uncertainty of 6 % agrees with the adjustment records. It is too small for the kept-apart records: the standard deviation there is 0.13. New records must examine it again.
 
 **Synthetic records.** The test generator (`tests/radar_signal.py`) makes the signal from the position of moving points and does not use the model. Its club has a radius of 1.5 m to 1.9 m, a plane of 45° to 62°, 25 m/s to 50 m/s, and loses speed at the impact. 100 cases for each row:
 
@@ -1794,6 +1796,9 @@ A second point with 2.2 times the radial speed, 10 dB and 20 dB weaker, changes 
 Limits:
 
 - The speed is constant in the model. A club that loses 18 % of its speed at the impact gives a speed that is up to 6 % low (synthetic, 20 m/s to 22 m/s, also with the radar position of the enclosure version 2). A club that still becomes faster before the impact also gives a low speed: 7 % to 10 % in the generator of the radar bench, in which the speed increases until the impact.
+- **The slope against the images is not 1.** For the 29 pairs of the 87 records with a good speed from the images (an uncertainty of 6 % or less), the slope of the radar speed against the image speed is 0.76. The 7 slow kept-apart pairs (15.1 m/s or less from the images) have radar / images from 0.98 to 1.46, median 1.09. There is no reference that tells which of the two sources is wrong.
+- **These records do not show that the radar step is more exact than the firmware.** The line-of-sight speed of the firmware × 1.55 has the same scatter against the images (standard deviation 0.10) as the radar step (0.10).
+- **A steady tone can give a false speed.** A reflector that comes nearer at a constant 3.7 m/s to 8.4 m/s (a tone of 600 Hz to 1350 Hz) can give a club speed of 10 m/s to 15 m/s. The reviewer of the pull request measured it: 9 of 121 tones gave a speed.
 - An error of 10 % in the distance changes the speed by 2 % to 5 %.
 - There are no real records of a fast swing, of another club or of another player. In the generator of the radar bench, a club of 50 m/s gives no speed: it is more than 1 m away at the start of the 30 ms.
 - The records of the enclosure version 2 do not exist. Do the comparison with the images again when they exist.
@@ -2275,7 +2280,7 @@ Each value has two limits of the standard uncertainty (first values). The target
 | `ball_speed_mps` | 0.5 % of the value | 3 % |
 | `vla_deg` | 0.25° | 5° |
 | `hla_deg` | 0.6° | 5° |
-| `club_speed_mps` | 1.5 % | 6 %; 10 % if the radar has a part in it (section 8.6.2) |
+| `club_speed_mps` | 1.5 % | 6 %; 10 % if the radar has a part in it. With the rule `disagree`, the limit applies to the uncertainty of the source that stays, before the increase (section 8.6.2) |
 | `spin_rate_rpm` | 5 % | 50 % (a spin from the model has a large uncertainty) |
 | `spin_axis_deg` | 1.5° | 10° |
 

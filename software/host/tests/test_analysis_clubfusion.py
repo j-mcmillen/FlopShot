@@ -74,6 +74,14 @@ def test_speeds_that_disagree_give_no_mean(sign: int) -> None:
     assert f.rule == "disagree" and f.method == "radar" and f.speed_mps == 28.0
 
 
+def test_a_difference_of_2_to_3_uncertainties_is_a_disagreement() -> None:
+    # The limit of z is 2 (club_fusion_z_max), not the 3 of the ball speed.
+    f = fuse_club(_club(20.0, 0.4), _radar(23.3, 1.2), S)
+    assert 2.3 < abs(f.z) < 2.9
+    assert f.rule == "disagree" and f.speed_mps == 20.0
+    assert f.sigma_mps == pytest.approx(1.65)
+
+
 def test_a_small_difference_is_no_disagreement() -> None:
     # 4 % is less than radar_difference_min, also with very small uncertainties.
     f = fuse_club(_club(20.8, 0.01), _radar(20.0, 0.01), S)
@@ -117,6 +125,25 @@ def test_the_status_of_the_club_speed() -> None:
     # The limits of the images stay for a mean.
     v, _ = _value(_club(20.0, 0.25), _radar(20.5, 1.2), scale_known=False)
     assert v.status == "estimated"
+
+
+def test_the_source_that_stays_in_a_disagreement_must_pass_its_own_limit() -> None:
+    # The images: 7 % is above their limit of 6 %. Alone they give no value, and a radar that
+    # disagrees does not make them better.
+    club, radar = _club(20.0, 1.4), _radar(30.0, 2.22)
+    f = fuse_club(club, radar, S)
+    assert f.rule == "disagree" and f.uses_images and not f.uses_radar
+    v, q = _value(club, radar)
+    assert (v.status, v.value, v.uncertainty, v.confidence) == ("none", None, None, None)
+    assert q.result == "failed"
+    assert "radar_disagrees" in {c.name for c in q.causes}
+    # 5 % passes, and the larger uncertainty (25 %) has no upper limit.
+    v, _ = _value(_club(20.0, 1.0), radar)
+    assert (v.status, v.value, v.uncertainty) == ("estimated", 20.0, pytest.approx(5.0))
+    # The radar: its limit is 10 %.
+    v, _ = _value(_club(20.0, 2.0), _radar(30.0, 2.7))
+    assert (v.status, v.value, v.method) == ("estimated", 30.0, "radar")
+    assert _value(_club(20.0, 2.2), _radar(32.0, 3.3))[0].status == "none"
 
 
 def test_the_sources_in_the_file() -> None:

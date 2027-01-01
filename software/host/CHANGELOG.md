@@ -54,7 +54,7 @@ Rules:
 
 ### Changed
 
-- The club speed of a shot comes from the pictures and the radar together, each with a weight from its uncertainty. If only one of them has a speed, the app shows that one. If they disagree, the speed is marked as estimated. More real shots have a club speed than before (#627).
+- The club speed of a shot comes from the pictures and the radar together, each with a weight from its uncertainty. If only one of them has a speed, the app shows that one. If they disagree, the app shows the better one as estimated with a large uncertainty, or no speed if the better one is not good enough alone. More real shots have a club speed than before (#627).
 - The app calculates the ball speed and the launch angles with a new fit: one path for the pictures of all the flashes and the two cameras. It replaces the old steps at once. On the 57 real hits of 30 December 2026 it gives many more shots with a ball speed (#627).
 - The app can show a shot that bounced on the mat: the ball speed and the launch angles after the bounce, marked as estimated, with the note "after a bounce on the mat". Such a shot has no smash factor and no spin from the club, and OpenGolfSim always gets it with the spin 0, for each setting of the spin and also from `flopshot-opengolfsim-send` (#627).
 - A shot without a ball speed tells the reason in short words, for example "the ball left the pictures too early". A shot with ball pictures that do not fit the path is marked (#627).

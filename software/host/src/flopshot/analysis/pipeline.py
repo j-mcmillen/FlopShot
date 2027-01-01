@@ -193,7 +193,8 @@ log = logging.getLogger(__name__)
 #: 0.20.0: radar step 2.0.0 (section 8.10, issue #627): a correct club speed, no ball speed.
 #: The club speed of the shot is a fusion of the images and the radar (section 8.6.2).
 #: 0.21.0: radar step 2.1.0 (issue #627): no speed if the time of the impact is only a prediction,
-#: a larger uncertainty if the distance of the ball is not measured.
+#: a larger uncertainty if the distance of the ball is not measured. Of two sources of the club
+#: speed that disagree, the one that stays must pass its own limit (section 8.6.2).
 ANALYSIS_VERSION = "0.21.0"
 
 #: The most worker threads for parallel frame detection (issue #253; owner limit <= 4).

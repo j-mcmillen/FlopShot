@@ -10,7 +10,8 @@ speed and tells its sources (``ClubFusion.rule``):
 - ``images`` or ``radar``: only this source has a speed.
 - ``disagree``: the difference is too large for the two uncertainties. There is no mean: the speed
   of the source with the smaller relative uncertainty stays, and its uncertainty is half the
-  difference or more. The quality step sets the flag ``radar_disagrees``.
+  difference or more. The quality step sets the flag ``radar_disagrees``,
+  and gives no club speed if the own uncertainty of this source is above its usual limit.
 - ``none``: no source has a speed.
 """
 
