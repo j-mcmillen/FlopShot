@@ -2,8 +2,8 @@
 and 2.5).
 
 It replaced the calibration window. At the left: the state of the strobe, the warnings, the buttons
-and what is necessary. At the right: the four steps of the user with their state, the result with
-the meaning of each code (``ui/session_results.py``), the end of the calibration state by hand, and
+and what is necessary. At the right: the four steps of the user with their state, the end of the
+calibration state by hand, the result with the meaning of each code (``ui/session_results.py``), and
 the fixture file with the level reference.
 
 SAFETY. This page can arm the strobe while a person was at the fixture a moment ago. The rules:
@@ -1272,6 +1272,13 @@ class SessionStepPage(StepPage):
             self._wide = wide
             direction = QBoxLayout.Direction
             self.columns.setDirection(direction.LeftToRight if wide else direction.TopToBottom)
+        # From the inside to the outside. Qt tells a new size of the letters to one layout in each
+        # round of the events, and until then the layouts above it cut the texts.
+        for widget in (self.card, self.steps_card, self.hand_card, self.result_card, self.right):
+            lines = widget.layout()
+            if lines is not None:
+                lines.invalidate()
+            widget.updateGeometry()
         self.columns.update()  # ``setStretch`` does not ask Qt for a new layout
         content = self.content.layout()
         if content is not None:

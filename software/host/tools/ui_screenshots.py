@@ -2000,6 +2000,15 @@ def new_session_calibration_scene(stage: Stage) -> None:
         stage.pump(0.3)
         both(app, "12-state-ended", "The calibration state ended")
 
+        # A movement of the unit: the event of the core, with the result of before.
+        good = step.status
+        window.proxy.queue.put(replace(good, movement="moved", text="Unit moved."))
+        stage.wait(lambda: step.status.movement == "moved", "the movement")
+        stage.pump(0.3)
+        both(app, "17-unit-moved", "The unit moved after the calibration: the result is not valid")
+        window.proxy.queue.put(good)
+        stage.wait(lambda: step.status is good, "the usual state")
+
         # Camera A does not see the last ball of the fixture at the right.
         usual = {c: item.calibration for c, item in cameras.items()}
         cut = usual["a"].copy()
