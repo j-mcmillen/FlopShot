@@ -342,7 +342,7 @@ LEAVES: dict[str, Callable[[UiRig], object]] = {
     "button of the hit state": lambda r: r.window.on_banner_action("calibration"),
     "note": lambda r: r.window.open_note(),
     "minimised": lambda r: r.window.showMinimized(),
-    "calibration window": lambda r: r.window.open_calibration(),
+    "session calibration": lambda r: r.window.calibration_action.trigger(),
     "end of the session": lambda r: r.window.end_session(),
     "shot browser": lambda r: r.window.browser_action.trigger(),
     "problem report": lambda r: r.window.problem_report_action.trigger(),
@@ -357,7 +357,6 @@ LEAVES: dict[str, Callable[[UiRig], object]] = {
 def test_each_way_out_gives_the_light_back_one_time(
     rig: UiRig, way: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("flopshot.ui.calibration_window.open_calibration", lambda *a, **k: None)
     monkeypatch.setattr("PySide6.QtGui.QDesktopServices.openUrl", lambda *_a: True)
     rig.window.log_dir = rig.data_root / "log"
     ask(rig)

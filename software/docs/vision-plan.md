@@ -115,7 +115,7 @@ The sequence:
 
 **WARNING: THE STROBE FLASHES DURING THE SESSION CALIBRATION. THE USER IS NEAR THE UNIT AT THIS TIME. THE TASK V3-T9 MUST GIVE THE EXPOSURE VALUES AND THE SAFE DISTANCE IN THE SAFETY DOCUMENT BEFORE A PERSON USES THE CALIBRATION FLASHES.**
 
-The ball gate stays closed during the session calibration. The tee watcher can give the status "placed" for one ball of the fixture. Thus the core gets a state "session calibration". In this state the arm manager does not send `ball present`. The state stays until the presence check (`flopshot.calibration.presence`) finds no fixture in the images, or until the user pushes "Leave calibration state" in the calibration window.
+The ball gate stays closed during the session calibration. The tee watcher can give the status "placed" for one ball of the fixture. Thus the core gets a state "session calibration". In this state the arm manager does not send `ball present`. The state stays until the presence check (`flopshot.calibration.presence`) finds no fixture in the images, or until the user pushes "Leave calibration state..." on the page `Session calibration`.
 
 ### 4.5 Movement check
 

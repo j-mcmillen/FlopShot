@@ -177,7 +177,7 @@ def test_the_button_goes_away_when_the_radar_data_of_the_hit_are_gone(reason: st
         ({"arm": fake.ArmState(0, True, "bench", "bench")}, HitKind.NOT_READY, hs.BENCH_TEXT),
         ({"arm": None}, HitKind.NOT_READY, hs.NO_ARM_STATE_TEXT),
         ({"arm": IDLE, "after_fault": hs.AFTER_FAULT_TEXT}, HitKind.NOT_READY, "Do the steps"),
-        ({"calibration": FIXTURE}, HitKind.NOT_READY, hs.FIXTURE_TEXT),
+        ({"calibration": FIXTURE}, HitKind.NOT_READY, hs.FIXTURE_ARMED_TEXT),
         ({"tee_problem": PROBLEM, "arm": IDLE}, HitKind.NOT_READY, "Watch flash not seen."),
         (
             {"link_status": dataclasses.replace(LINK, failed=("radar",))},

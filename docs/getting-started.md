@@ -350,18 +350,18 @@ Do this step one time, or when a picture is not sharp. A new focus makes each ea
 
 [Calibration, section 4](../software/docs/calibration.md#4-the-pictures) tells how to hold the calibration target, and [section 5.5](../software/docs/calibration.md#55-the-pictures-with-the-strobe-in-the-app) tells what the app does.
 
-The tool compares the distance between the cameras with 250 mm. It gives a warning above 1 % and refuses above 2 % ([section 6.1](../software/docs/calibration.md#61-limits)). The unit of the owner had 245.4 mm, which is 1.8 % less. Thus a warning is possible with a correct unit. First examine the measured square size if you get this result.
+The tool compares the distance between the cameras with the field "Camera spacing (mm)" of the page (250 mm by default; give 350 mm for enclosure version 2). It gives a warning above 1 % and refuses above 2 % ([section 6.1](../software/docs/calibration.md#61-limits)). The unit of the owner had 245.4 mm, which is 1.8 % less. Thus a warning is possible with a correct unit. First examine the measured square size if you get this result. If it is correct, the button "Use ... mm" of the result puts the measured distance into the field.
 
 **Result:** the status is `ok` or `warning`, not `refused`. The page "Camera calibration" shows the calibration as the active one.\
 **Status:** the page and its button are tested only with the simulated controller (issue #637): **not measured** with the hardware. The owner's cameras were calibrated on 12 December 2026 with a different, rough script on camera bar revision 2 ([enclosure, measured arrangement](../hardware/enclosure/README.md#measured-arrangement)). The owner did the procedure of the app with the strobe two times on 29 December 2026, and the app refused the two results (issue #541). Pull request #549 then changed how the app takes the pictures. This change with a person at the unit, and camera bar revision 3: **not measured**.
 
 ### 8.4 Assemble and measure the calibration fixture
 
-You need the calibration fixture for the session calibration. Install four golf balls and the spirit level ([assembly](../hardware/calibration-fixture/README.md#assembly)). Measure the fixture and make its fixture definition file ([measurement procedure](../hardware/calibration-fixture/README.md#measurement-procedure)). This needs a height gauge, a surface plate, a caliper and a Python command. Then select the file in the calibration window with "Select fixture file...".
+You need the calibration fixture for the session calibration. Install four golf balls and the spirit level ([assembly](../hardware/calibration-fixture/README.md#assembly)). Measure the fixture and make its fixture definition file ([measurement procedure](../hardware/calibration-fixture/README.md#measurement-procedure)). This needs a height gauge, a surface plate, a caliper and a Python command. Then select the file on the page "Session calibration" with "Select fixture file...".
 
 Without a measurement you can select `hardware/calibration-fixture/fixture-definition-design.json`. The app then gives the warning `fixture_not_measured` and does not correct the scale.
 
-**Result:** the tool gives an RMS below approximately 0.06 mm, and the tab "Session calibration" shows your `fixture_id` with "measured positions".\
+**Result:** the tool gives an RMS below approximately 0.06 mm, and the page "Session calibration" shows your `fixture_id` with "measured positions".\
 **Status:** the fixture of the owner has its four golf balls (28 December 2026, issue #527). The measurement of the fixture: **not measured**.
 
 ## 9. Connect OpenGolfSim
@@ -445,15 +445,15 @@ Put a ball on the tee. Push "Set the zones..." on the page `Setup` (key Ctrl+2).
 
 ### 10.6 Do the session calibration
 
-Do the [sequence for the user](../software/docs/calibration-fixture-spec.md#17-sequence-for-the-user) with the calibration fixture in the position of the tee. Select "Calibration..." in the menu "Tools" and use the tab "Session calibration". Before you put the fixture on the mat, push "Lock ball gate (fixture on mat)" ([section 14.6](../software/docs/calibration-fixture-spec.md#146-is-a-fixture-in-the-image)). Move, point or remove the fixture only when the strobe is not armed.
+Do the [sequence for the user](../software/docs/calibration-fixture-spec.md#17-sequence-for-the-user) with the calibration fixture in the position of the tee. Select "Session calibration..." in the menu "Tools": the page "Session calibration" of the page `Setup` shows. Before you put the fixture on the mat, push "Lock ball gate (fixture on mat)" ([section 14.6](../software/docs/calibration-fixture-spec.md#146-is-a-fixture-in-the-image)). Move, point or remove the fixture only when the strobe is not armed.
 
 The session calibration operates only with the cameras in stream mode (the default) and with firmware 0.8.0 or later. If the app runs with `--camera-mode trigger`, close it and start it without this option.
 
-Switch the tee watch on and arm the strobe with R, then push "Run session calibration". The controller gives 8 calibration frames with calibration flashes (approximately 2 s). The app uses the brightest picture of each camera for each of them. Each camera needs 4 good pictures or more; a message tells the numbers when there are fewer than 8.
+Go to the computer and push "Start the calibration: this arms the strobe". **This button arms the strobe, and the flashes start immediately or some seconds after the click.** You do not push R. When the light is on, the pictures start by themselves: the controller gives 8 calibration frames with calibration flashes (approximately 2 s). The app uses the brightest picture of each camera for each of them. Each camera needs 4 good pictures or more; a message tells the numbers when there are fewer than 8.
 
-Push Esc. Remove the fixture and put the tee back. The ball gate stays closed. When you arm again (step 10.7), the watch flashes show the app that the fixture is gone, and the calibration state ends by itself. This is only possible if the app saw the fixture in the watch flashes before: after the result, wait 3 seconds before you push Esc. If the state does not end, push Esc, make sure that the fixture is off the mat, and push "Leave calibration state".
+After the pictures the app stops the strobe and shows the result. Make sure that the top bar tells "NOT ARMED"; else push Esc. Remove the fixture and put the tee back. The ball gate stays closed until the calibration state ends. Push "Leave calibration state..." on the page and answer the question. **Remove the fixture before you do this:** else the app takes a ball of the fixture for a golf ball, and with an armed strobe a trigger starts a shot. The state ends by itself only if the app saw the fixture in the watch flashes of an arm with R before you removed it.
 
-**Result:** the status is `ok` or `warning`, and the distance is between 0.5 m and 0.7 m. After the next arm without the fixture, the calibration state ends in some seconds.\
+**Result:** the status is `ok` or `warning`, and the distance is between 0.5 m and 0.7 m. After you leave the calibration state, the mark of the calibration in the top bar does not show "Calibrating (gate locked)" any more.\
 **Status:** the records of the app of 29 December 2026 have a session calibration (issue #533). The issue does not give its numbers. The automatic end of the calibration state: **not measured**.
 
 ### 10.7 Hit the ball

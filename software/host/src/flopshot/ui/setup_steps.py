@@ -40,6 +40,7 @@ from flopshot.teewatch.types import TeeWatchConfig
 from flopshot.ui import opengolfsim_settings as ogs
 from flopshot.ui import style
 from flopshot.ui.hit_state import sentence, waits_for_camera
+from flopshot.ui.session_results import code_meaning
 from flopshot.ui.tee_settings import (
     NEXT_ARM_TEXT,
     STOPS_TEXT,
@@ -117,7 +118,10 @@ SESSION_CALIBRATION_TEXT = (
     "Necessary for each session and after each movement of the unit: without it there is no "
     "horizontal launch angle."
 )
-FIXTURE_TEXT = "The calibration state is active: the ball gate is locked. Remove the fixture."
+FIXTURE_TEXT = (
+    "The calibration state is active: the ball gate is locked. Remove the fixture when the strobe "
+    "is not armed, then leave the state on the page of this step."
+)
 MOVED_TEXT = "UNIT MOVED after the session calibration: do it again."
 NO_ZONES_TEXT = "No tee zone: the app cannot see if a ball is on the tee."
 KEPT_TEXT = "Kept from the last session: check the circle in the pictures."
@@ -564,7 +568,7 @@ def _session_calibration(i: SetupInputs) -> Step:
             text,
             CALIBRATE_AGAIN if state is StepState.DONE else CALIBRATE,
             "session_calibration",
-            "Open the calibration window for the session calibration",
+            "Show the page of this step",
         )
 
     if text := _no_session(i):
@@ -580,7 +584,7 @@ def _session_calibration(i: SetupInputs) -> Step:
     if cal.movement == "moved":
         return step(StepState.PROBLEM, MOVED_TEXT)
     if cal.status == "fail":
-        why = " ".join(sentence(r) for r in cal.reasons)
+        why = " ".join(code_meaning(r) or sentence(r) for r in cal.reasons)
         return step(StepState.PROBLEM, f"The session calibration failed. {why}".rstrip())
     if not cal.session_calibration_id:
         text = SESSION_CALIBRATION_TEXT
@@ -595,7 +599,7 @@ def _session_calibration(i: SetupInputs) -> Step:
         return step(StepState.TO_DO, why or SESSION_CALIBRATION_TEXT)
     distance = f" {cal.distance_m:.2f} m" if isinstance(cal.distance_m, int | float) else ""
     if cal.status == "warning":
-        why = " ".join(sentence(r) for r in cal.reasons)
+        why = " ".join(code_meaning(r) or sentence(r) for r in cal.reasons)
         return step(StepState.DONE, f"Cal warn{distance}. {why}".rstrip())
     if cal.status == "ok":
         return step(StepState.DONE, f"Cal ok{distance}.")

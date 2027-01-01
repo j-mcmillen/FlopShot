@@ -101,6 +101,7 @@ from flopshot.dataset.shotdata import MEASURED, ShotData, ShotValue
 from flopshot.ui import style
 from flopshot.ui.fault_window import POWER_OFF_TEXT
 from flopshot.ui.page_names import page_names
+from flopshot.ui.session_results import SOLVES
 from flopshot.ui.shot_entry import LIVE_OFF_TEXT, MISSED_TEXT
 from flopshot.ui.status import calibration_text, can_be_armed, is_unconfirmed, seconds_left
 from flopshot.ui.tee_status import (
@@ -161,8 +162,16 @@ MISSED_WORD = "MISSED"
 
 HIT_TEXT = "Hit the ball."
 ARM_TEXT = "Push R to arm the strobe."
-FIXTURE_TEXT = "The fixture is still on the mat. Remove the fixture."
+#: The state "session calibration" (``_fixture``). The core tells that the state is active, not that
+#: the fixture is there.
+FIXTURE_TEXT = "Remove the fixture: it is possibly still on the mat."
+FIXTURE_ARMED_TEXT = "Push Stop (Esc) first. Then remove the fixture from the mat."
 FIXTURE_DETAIL = "The session calibration state is active: the ball gate is locked."
+SESSION_SOLVES_TEXT = "The app calculates the result. Leave the fixture on the mat."
+SESSION_LIGHT_TEXT = "The session calibration uses the strobe. Do not go to the unit."
+SESSION_LIGHT_DETAIL = "Push Stop (Esc) to end it. The ball gate is locked: no shot."
+#: Before the core tells that the light is on, an arm of before can still be there.
+SESSION_WAITS_DETAIL = "Push Stop (Esc) to end it."
 NOT_WATCHED_TEXT = "A trigger starts a shot. The app does not know if a ball is on the tee."
 CALIBRATION_ARM_TEXT = (
     "The strobe is armed by the calibration. The ball gate stays closed: a trigger starts no shot."
@@ -685,6 +694,22 @@ def _blocked(i: HitInputs, after: HitState) -> HitState | None:
     )
 
 
+def _fixture(i: HitInputs) -> tuple[str, str]:
+    """The next action and the detail while the state "session calibration" is active. Nobody goes
+    to the fixture while the strobe is armed, or while the app arms it for the pictures."""
+    light = i.light
+    waits = _light_state(i) != "off" and "session_calibration" in getattr(light, "users", ())
+    if getattr(i.calibration, "frames_running", False) or (
+        getattr(i.arm, "step", None) == "session_calibration" and can_be_armed(i.arm)
+    ):
+        return SESSION_LIGHT_TEXT, SESSION_LIGHT_DETAIL
+    if waits:
+        return SESSION_LIGHT_TEXT, SESSION_WAITS_DETAIL
+    if getattr(i.calibration, "text", "").startswith(SOLVES):
+        return SESSION_SOLVES_TEXT, FIXTURE_DETAIL
+    return FIXTURE_ARMED_TEXT if can_be_armed(i.arm) else FIXTURE_TEXT, FIXTURE_DETAIL
+
+
 def _not_calibrated(i: HitInputs) -> HitState | None:
     if can_be_armed(i.arm):
         return None
@@ -692,7 +717,7 @@ def _not_calibrated(i: HitInputs) -> HitState | None:
     if not missing:
         return None
     if getattr(i.calibration, "session_cal_active", False):
-        detail = FIXTURE_TEXT
+        detail = _fixture(i)[0]
     elif i.not_sent or i.arm is None or not i.arm.can_arm:
         detail = _not_ready(i).action  # R does not arm now, or not before other steps
     elif _light_waits(i):
@@ -748,7 +773,7 @@ def _not_ready(i: HitInputs) -> HitState:
     if arm is None:
         return state(NO_ARM_STATE_TEXT)
     if getattr(i.calibration, "session_cal_active", False):
-        return state(FIXTURE_TEXT, FIXTURE_DETAIL, "calibration")
+        return state(*_fixture(i), "calibration")
     if arm.state == "bench":
         return state(BENCH_TEXT)
     if i.tee_problem:

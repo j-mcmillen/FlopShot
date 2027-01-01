@@ -3,6 +3,7 @@ each NOT READY reason and the sequence of the states."""
 
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import replace
 from typing import Any
 
@@ -206,7 +207,7 @@ def test_a_power_off_fault_shows_the_instruction_first() -> None:
         ({"arm": MAYBE}, hs.DOUBT_TEXT),
         ({"arm": replace(ARMED, unconfirmed=True)}, hs.DOUBT_TEXT),
         ({"arm": replace(ARMED, state="stopped")}, hs.STOP_SENT_TEXT),
-        ({"calibration": FIXTURE}, hs.FIXTURE_TEXT),
+        ({"calibration": FIXTURE}, hs.FIXTURE_ARMED_TEXT),
         ({"calibration": FIXTURE, "arm": IDLE}, hs.FIXTURE_TEXT),
         ({"arm": replace(ARMED, state="bench")}, hs.BENCH_TEXT),
         ({"arm": replace(ARMED, arm_end_ns=NOW)}, hs.TIME_END_TEXT),
@@ -555,6 +556,25 @@ def test_not_calibrated_offers_the_key_r_only_when_it_arms() -> None:
     fixture = replace(NO_CAL, session_cal_active=True)
     state = hit_state(inputs(arm=IDLE, calibration=fixture, live_calibration=None))
     assert state.detail == hs.FIXTURE_TEXT
+
+
+def test_nobody_goes_to_the_fixture_while_the_strobe_is_in_use() -> None:
+    """The text "Remove the fixture" shows only when the strobe is not armed and nothing arms it."""
+    fields = {f.name: getattr(ARMED, f.name) for f in dataclasses.fields(ARMED)}
+    armed_step = out.ArmState(**fields, step="session_calibration")
+    waits = out.WatchLightEvent(1, "waiting", ("session_calibration",), "text")
+    in_use = [
+        {"arm": armed_step},
+        {"arm": ARMED, "calibration": replace(FIXTURE, frames_running=True)},
+        {"arm": IDLE, "light": waits},
+        {"arm": armed_step, "light": replace(waits, state="on")},
+    ]
+    for changes in in_use:
+        state = hit_state(inputs(**{"calibration": FIXTURE} | changes))
+        assert (state.kind, state.action) == (HitKind.NOT_READY, hs.SESSION_LIGHT_TEXT)
+        assert "Remove" not in state.action + state.detail
+    after = hit_state(inputs(calibration=FIXTURE, arm=IDLE, light=replace(waits, state="off")))
+    assert (after.action, after.detail) == (hs.FIXTURE_TEXT, hs.FIXTURE_DETAIL)
 
 
 # ---------------------------------------------------------------- the sequence

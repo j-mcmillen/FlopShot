@@ -44,7 +44,7 @@ from flopshot.runner.play import played_params
 from flopshot.runner.simulate import TEE_BALL, SimSetup, make_sim_setup
 from flopshot.sim.play import SessionPlayer, load_source
 from flopshot.teewatch.types import BallSpot, TeeStatus, TeeView, TeeWatchConfig, TeeZone
-from flopshot.ui import calibration_window, setup_page
+from flopshot.ui import setup_page
 from flopshot.ui import setup_pictures as sp
 from flopshot.ui import setup_steps as ss
 from flopshot.ui.page_frame import Page
@@ -72,8 +72,6 @@ def rig(tmp_path: Path) -> Iterator[UiRig]:
     with UiRig(tmp_path) as r:
         r.window.show_page(Page.SETUP)
         yield r
-        for window in r.window.findChildren(calibration_window.CalibrationWindow):
-            window.close()
 
 
 def all_done(rig: UiRig) -> None:
@@ -150,12 +148,13 @@ def test_the_texts_of_an_old_session_go_with_the_session(rig: UiRig) -> None:
 # ---------------------------------------------------------------- the buttons
 
 
-def test_the_button_of_the_session_calibration_opens_its_window(rig: UiRig) -> None:
+def test_the_button_of_the_session_calibration_shows_its_page(rig: UiRig) -> None:
     rig.start()
     all_done(rig)
+    rig.clear_sent()
     push(rig, StepKey.SESSION_CALIBRATION)
-    (window,) = rig.window.findChildren(calibration_window.CalibrationWindow)
-    assert window.isVisible() and "Session calibration" in window.windowTitle()
+    assert rig.window.step_page is StepKey.SESSION_CALIBRATION
+    assert rig.window.session_page.isVisible() and rig.sent() == []
     no_forbidden_command(rig)
 
 
@@ -166,7 +165,6 @@ def test_the_button_of_the_camera_calibration_shows_its_page(rig: UiRig) -> None
     push(rig, StepKey.CAMERA_CALIBRATION)
     assert rig.window.step_page is StepKey.CAMERA_CALIBRATION
     assert rig.window.calibration_page.isVisible() and rig.sent() == []
-    assert not rig.window.findChildren(calibration_window.CalibrationWindow)
     no_forbidden_command(rig)
 
 
@@ -227,15 +225,12 @@ def test_the_first_button_starts_a_session(rig: UiRig, monkeypatch: pytest.Monke
 
 
 def commands_of(rig: UiRig, act: Any) -> list[Any]:
-    """The commands to the core when the user does ``act``. The windows that it opens close."""
+    """The commands to the core when the user does ``act``."""
     rig.clear_sent()
     act()
     process_events()
     sent = list(rig.fake_app.commands)
     rig.window.show_page(Page.SETUP)
-    for window in rig.window.findChildren(calibration_window.CalibrationWindow):
-        window.close()
-    process_events()
     return sent
 
 
@@ -315,10 +310,9 @@ def test_the_button_of_the_hit_state_marks_the_step_of_its_text(rig: UiRig) -> N
     rig.window.on_banner_action("calibration")
     assert rig.window.setup_page.marked is StepKey.CAMERA_CALIBRATION
     rig.emit(replace(NO_CAL, session_cal_active=True))  # the text is about the fixture
-    rig.window.on_banner_action("calibration")
-    marked = rig.window.setup_page.marked
-    assert marked is StepKey.SESSION_CALIBRATION
-    assert "fixture" in row(rig, marked).text_label.text()
+    assert "fixture" in row(rig, StepKey.SESSION_CALIBRATION).text_label.text()
+    rig.window.on_banner_action("calibration")  # its page tells how to end the state
+    assert rig.window.step_page is StepKey.SESSION_CALIBRATION
 
 
 # ---------------------------------------------------------------- the tee watcher
