@@ -652,7 +652,7 @@ def test_the_batches_have_the_frames_of_the_single_reads(fault: str) -> None:
             camera.clock.advance(pause)
             if fault == "exposure" and k == 80:
                 layer.set_controls({"exposure": -5})
-            # All the frames that wait. None, or an empty list: perhaps a frame waits for its number.
+            # All the frames that wait. No result: perhaps a frame waits for its number.
             source, part = camera.sources[0], True
             source._produce()
             while part or source._queue:
