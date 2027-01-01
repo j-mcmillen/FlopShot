@@ -42,6 +42,7 @@ from flopshot import __version__
 from flopshot.analysis.types import SHOT_KEYS
 from flopshot.core.checks import CHECKS
 from flopshot.dataset.analysis_index import key_title, stat_number
+from flopshot.dataset.mic_distance import MicDistance, distance_text, distances_text
 from flopshot.triage.model import (
     FAIL,
     NOT_KNOWN,
@@ -506,6 +507,12 @@ def _range(times: Sequence[int], zero: float) -> str:
     return " to ".join(ends) or "-"
 
 
+def _lead(lead_us: float) -> str:
+    """For example ``0.65 ms before``."""
+    side = "before" if lead_us > 0 else "after" if lead_us < 0 else "at"
+    return f"{_number(abs(lead_us) / 1000, 2)} ms {side}"
+
+
 def _times_table(record: RecordTriage) -> str:
     t, a = record.times, record.analysis
     reference = _reference(t)
@@ -533,9 +540,15 @@ def _times_table(record: RecordTriage) -> str:
     if len(t.flash_us) > 1:
         extra.append(f"{len(t.flash_us)} flashes: {', '.join(ms(v) for v in t.flash_us)} ms.")
     if t.detection_lead_us is not None:
-        lead = t.detection_lead_us / 1000
-        side = "before" if lead > 0 else "after" if lead < 0 else "at"
-        extra.append(f"Club detection {_number(abs(lead), 2)} ms {side} the impact.")
+        extra.append(f"Club detection {_lead(t.detection_lead_us)} the impact.")
+    if t.mic_us is not None and t.mic_distance_m is not None:
+        distance = distance_text(t.mic_distance_m, t.mic_distance_source)
+        extra.append(f"Distance to the microphone: {distance}.")
+    if t.check_other_distance and t.check_lead_us is not None:
+        extra.append(
+            "The capture check used another distance to the microphone than the page: its value is "
+            f"{_lead(t.check_lead_us)} the impact."
+        )
     if a is not None and a.mic_difference_us is not None:
         extra.append(
             f"Impact from the images minus impact from the microphone: "
@@ -747,6 +760,20 @@ def _session_title(data: SessionTriage) -> str:
     return (data.name or _folder_name(data.folder)) + (" (synthetic)" if data.synthetic else "")
 
 
+def _session_distance(data: SessionTriage) -> str:
+    """The distances to the microphone that the times of the records use."""
+    used = distances_text(
+        MicDistance(r.times.mic_distance_m, r.times.mic_distance_source)
+        for r in data.records
+        if r.times.mic_distance_m is not None
+    )
+    if used:
+        return f"microphone distance {used}"
+    if data.mic_distance_m is None:
+        return "microphone distance not known"
+    return f"microphone distance {data.mic_distance_m:g} m"
+
+
 def _session(s: _Session) -> str:
     data = s.data
     shots = sum(r.kind == "shot" for r in data.records)
@@ -761,11 +788,7 @@ def _session(s: _Session) -> str:
         f"{states[PASS]} with all steps pass",
         f"{states[NOT_KNOWN]} not known",
     ]
-    distance = (
-        "microphone distance not known"
-        if data.mic_distance_m is None
-        else f"microphone distance {data.mic_distance_m:g} m"
-    )
+    distance = _session_distance(data)
     out = [
         f'<section id="{s.anchor}"><h2>{_t(_session_title(data))}</h2>',
         f'<p class="meta">Folder {_t(_folder_name(data.folder))}; id {_t(data.session_id)}; start '

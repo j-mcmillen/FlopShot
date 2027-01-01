@@ -20,7 +20,7 @@ import json
 import logging
 import re
 from collections.abc import Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -67,21 +67,20 @@ MOVEMENT_FILE_NAME = "movement.json"
 #: The identifier of a camera calibration: "cam-" and 16 hexadecimal digits in lower case
 #: (result.py). Used only with ``fullmatch``: no other character, also no line end.
 _CAM_ID_RE = re.compile(r"cam-[0-9a-f]{16}")
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _SC_ID_RE = re.compile(r"^sc-(\d{4}-\d{2}-\d{2})-(\d+)$")
 
 
 def _dt_to_iso(dt: datetime) -> str:
     utc = dt.astimezone(UTC) if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
-    delta = utc - datetime(1970, 1, 1, tzinfo=UTC)
+    delta = utc - _EPOCH
     return format_utc_us((delta.days * 86_400 + delta.seconds) * 1_000_000 + delta.microseconds)
 
 
 def _iso_to_dt(value: Any) -> datetime:
     if isinstance(value, datetime):
         return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
-    text = str(value)
-    ns = parse_utc(text)
-    return datetime.fromtimestamp(ns / 1e9, tz=UTC)
+    return _EPOCH + timedelta(microseconds=parse_utc(str(value)))
 
 
 def calibration_root_for(data_root: Path | None) -> Path:

@@ -73,6 +73,8 @@ class Host(Protocol):
 
     def radar_pre_ms(self) -> int: ...
 
+    def mic_distance_m(self) -> float | None: ...
+
     def known_settings(self) -> Mapping[str, Any] | None: ...
 
     def shot_started(self, number: int, shot_id: int | None) -> None: ...
@@ -273,6 +275,7 @@ class ShotAssembly:
             replace(open_shot, shot=None, radar={}, det={}, end=None, slots=[], stream={}),
         )
         first_error: str | None = None
+        measured_m = host.mic_distance_m()
         for k, attempt in enumerate(attempts):
             try:
                 record, problems = build_shot_record(
@@ -283,7 +286,8 @@ class ShotAssembly:
                     relation=host.relation(open_shot.key[0]),
                     cameras=cameras,
                     created_ns=host.now_ns(),
-                    mic_distance_m=host.config.mic_distance_m,
+                    mic_distance_m=host.config.mic_distance_m if measured_m is None else measured_m,
+                    mic_distance_default=measured_m is None,
                 )
             except Exception as exc:  # MemoryError too: bad numbers in a record
                 log.exception("shot record %s: build failed", open_shot.ctx.number)

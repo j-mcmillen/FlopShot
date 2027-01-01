@@ -2607,7 +2607,7 @@ Rules:
 - **No write into a session.** The report takes no session lock and writes nothing into a session folder: the hashes of the synthetic shot sets depend on the files of the sessions. The default report folder is `./comparison`. A report folder in a session folder is refused.
 - **The values.** The speeds come from `shot` and `radar` of the result, the differences from `comparison` (shot record format, section 12.7). The report does not calculate a difference of the speeds again: a difference that the analysis did not give (a status `"none"`) stays empty.
 - **The times.** `mic_us` and `radar_us` come from the controller record of `shot.json`. The report calculates only these values:
-  - `sound_delay_us` = `--mic-distance-m` / 343 m/s (default 1.0 m, the app constant `MIC_DISTANCE_M`);
+  - `sound_delay_us` = `mic_distance_m` / 343 m/s. `mic_distance_m` is the value of `--mic-distance-m`; without the option, the distance of the session calibration that applies to the record, by the rule of the analysis (section 6.4), and without such a calibration the default of 1.0 m (`MIC_DISTANCE_M`), which is not a measured distance. `mic_distance_source` tells which one (`given`, `session_calibration` or `default`), and the page tells it in words, with the sound delay of each distance (issue #498). A synthetic session has no file with a session calibration, thus it has the default;
   - `mic_impact_us` = `mic_us` - `sound_delay_us`;
   - `mic_difference_us` = `times.mic_difference_us` of the result, or, if it is null, `impact_us` - `mic_impact_us`. When the value of the result is used, the note tells it: the analysis used its own sound delay, thus the value can differ from `impact_us` - `mic_impact_us` of the same row;
   - `radar_lead_us` = `impact_us` - `radar_us` (positive: the radar detection is before the impact). `radar_us` is the end of the last radar block of the detection, in steps of about 5 ms (controller link, section 4.3). Thus `radar_lead_us` is the lead of the trigger before the impact, not a comparison of two impact times. A radar impact time has no field in `analysis.json` (a decision for the owner);
@@ -2619,7 +2619,7 @@ Rules:
 Limits:
 
 - The synthetic sessions give no radar values: the signal of the simulated radar is a constant tone, and the radar step gives no speed for it. Thus the radar part of a report of a synthetic session is empty until the simulator has a physical radar signal.
-- `times.mic_difference_us` is null if no session calibration applies (thus no sound delay), if the record has no `mic_us`, or if the result has no impact time. It is also null in each result before analysis version 0.13.0. If the result has an impact time and the record has `mic_us`, the report then calculates the value from `shot.json` with `--mic-distance-m`.
+- `times.mic_difference_us` is null if no session calibration applies (thus no sound delay), if the record has no `mic_us`, or if the result has no impact time. It is also null in each result before analysis version 0.13.0. If the result has an impact time and the record has `mic_us`, the report then calculates the value from `shot.json` with the `mic_distance_m` of the row.
 - The report is a command only. A view in the capture app is a later decision of the owner.
 
 ## 13. Left-handed players

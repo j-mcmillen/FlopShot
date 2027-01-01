@@ -54,6 +54,7 @@ Rules:
 
 ### Changed
 
+- The check "radar detection before the impact" of each new record, `flopshot-compare` and `flopshot-triage` take the distance to the microphone from the session calibration, as the analysis. Before, they always used 1.0 m, and the sound delay was 0.8 ms to 1.5 ms too long. Without a session calibration they still use 1.0 m, and they tell that this is the default and not a measured distance. `comparison_shots.csv` has the new column `mic_distance_source`. `flopshot-triage` tells when the check of an older record used another distance than the page (#498).
 - The app calculates the ball speed and the launch angles with a new fit: one path for the pictures of all the flashes and the two cameras. It replaces the old steps at once. On the 57 real hits of 30 December 2026 it gives many more shots with a ball speed (#627).
 - The app can show a shot that bounced on the mat: the ball speed and the launch angles after the bounce, marked as estimated, with the note "after a bounce on the mat". Such a shot has no smash factor and no spin from the club, and OpenGolfSim always gets it with the spin 0, for each setting of the spin and also from `flopshot-opengolfsim-send` (#627).
 - A shot without a ball speed tells the reason in short words, for example "the ball left the pictures too early". A shot with ball pictures that do not fit the path is marked (#627).
@@ -112,6 +113,8 @@ Rules:
 
 ### Fixed
 
+- A result of OpenGolfSim that arrives together with the answer to the shot shows at once. Before, it came only with the next message of OpenGolfSim, or not at all when the connection ended before that (#601).
+- The errors of the storage in `events.jsonl` (a file that cannot be written, a rename that Windows refused) have the name of the file or of the folder, not the full path with the name of the user (#483).
 - The app no longer sends settings of the tee watcher that waited to the controller directly after it armed the strobe. The controller refused them, and the app showed a warning (#632).
 - The top bar no longer shows "auto 59 min" in an arm that a calibration step started. Nothing extends this arm automatically: it ends at the end of its arm time (300 s if you did not change the setting) (#633).
 - The strobe no longer stays armed after the end of a calibration step while the pictures of the board pause: the end of the focus step sends `stop` also in a pause. The same applies when "Continue" is refused because the app still examines the last pose. An arm that you made with R goes on as before (#642).
