@@ -251,6 +251,7 @@ def test_the_checks_of_the_app_agree_with_the_record(written: SynthSession) -> N
                 radar_status=r.radar.status,
                 radar_missing=r.radar.missing,
                 mic_distance_m=1.0,
+                mic_distance_default=small_spec().mic_distance_m is None,
                 radar_chunks_expected=r.radar.chunks_expected,
                 radar_chunks_received=r.radar.chunks_received,
             )
