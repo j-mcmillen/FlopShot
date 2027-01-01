@@ -42,6 +42,21 @@ RENAME_FIRST_BUDGET_S = 0.2
 record goes to its "rename pending" list (issue #433). The next shots wait for this time."""
 
 
+def error_cause(exc: BaseException, *, with_name: bool = False) -> str:
+    """The type and the text of an error for a message or an event, without the full paths that
+    ``str(exc)`` of an ``OSError`` has: a path can show a user folder, and a user can share a
+    session folder (issue #483). ``with_name``: add the name of the file or folder (without its
+    path), for a message that does not tell it."""
+    if not isinstance(exc, OSError) or exc.strerror is None:
+        return f"{type(exc).__name__}: {exc}"
+    winerror = getattr(exc, "winerror", None)  # only on Windows
+    code = f"Errno {exc.errno}" if winerror is None else f"WinError {winerror}"
+    text = f"{type(exc).__name__}: [{code}] {exc.strerror}"
+    if with_name and isinstance(exc.filename, str | os.PathLike):
+        text += f": {Path(exc.filename).name}"
+    return text
+
+
 def json_default(obj: object) -> Any:
     """Convert numpy values that the core can give (np.int64, np.float32, arrays)."""
     if isinstance(obj, np.integer):

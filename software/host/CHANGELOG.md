@@ -112,6 +112,7 @@ Rules:
 
 ### Fixed
 
+- The errors of the storage in `events.jsonl` (a file that cannot be written, a rename that Windows refused) have the name of the file or of the folder, not the full path with the name of the user (#483).
 - The app no longer sends settings of the tee watcher that waited to the controller directly after it armed the strobe. The controller refused them, and the app showed a warning (#632).
 - The top bar no longer shows "auto 59 min" in an arm that a calibration step started. Nothing extends this arm automatically: it ends at the end of its arm time (300 s if you did not change the setting) (#633).
 - The strobe no longer stays armed after the end of a calibration step while the pictures of the board pause: the end of the focus step sends `stop` also in a pause. The same applies when "Continue" is refused because the app still examines the last pose. An arm that you made with R goes on as before (#642).
