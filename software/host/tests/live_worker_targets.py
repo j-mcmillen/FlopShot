@@ -12,6 +12,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -71,6 +72,23 @@ def _fail_in_each_frame() -> None:
 def fail_in_a_frame(calculate: Calculate) -> tuple[Any, Any]:
     _fail_in_each_frame()
     return calculate(), None
+
+
+def fail_in_a_frame_of_the_main_worker(calculate: Calculate) -> tuple[Any, Any]:
+    """Only the detector of the main worker fails, and only for this shot. With
+    ``helper_that_waits_for_the_main_worker``, the main worker always gets a frame."""
+    from flopshot.analysis.detect import classic
+
+    def detect(self: Any, image: Any, context: Any) -> Any:
+        Path(os.environ["TEST_MAIN_FRAME_FILE"]).touch()
+        raise ValueError("a frame of the main worker")
+
+    real = classic.ClassicDetector.detect
+    classic.ClassicDetector.detect = detect  # type: ignore[method-assign]
+    try:
+        return calculate(), None
+    finally:
+        classic.ClassicDetector.detect = real  # type: ignore[method-assign]
 
 
 def _no_memory() -> None:
@@ -143,6 +161,24 @@ def helper_that_fails_in_a_frame(main: Any, level: int) -> None:
     """With ``fail_in_a_frame`` for the main worker, each frame fails in the two processes: the
     helper can detect all the frames while the main worker does the flight fit."""
     _fail_in_each_frame()
+    liveworker.helper_process(main, level)
+
+
+def helper_that_waits_for_the_main_worker(main: Any, level: int) -> None:
+    """A correct helper. It keeps its first frame until the main worker has a frame: else it can
+    detect all the frames while the main worker does the flight fit."""
+    from flopshot.analysis.detect import ClassicDetector
+
+    real = ClassicDetector.detect
+    file = Path(os.environ["TEST_MAIN_FRAME_FILE"])
+
+    def detect(self: Any, image: Any, context: Any) -> Any:
+        end = time.monotonic() + 30.0
+        while not file.exists() and time.monotonic() < end:
+            time.sleep(0.005)
+        return real(self, image, context)
+
+    ClassicDetector.detect = detect  # type: ignore[method-assign]
     liveworker.helper_process(main, level)
 
 

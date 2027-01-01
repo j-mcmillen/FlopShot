@@ -210,6 +210,28 @@ def test_an_error_of_the_analysis_gives_the_text_of_the_app_process(
     assert "ValueError: frame of camera a" in frame["error"]
 
 
+def test_an_error_only_in_the_detector_of_the_main_worker(
+    session: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The helper is correct: the shot has the error of the main worker, and the next shot is
+    correct."""
+    with _live(session, workers=False) as rig:
+        here = rig.shot(2)
+        rig.clear()
+    file = tmp_path / "main-has-a-frame"
+    monkeypatch.setenv("TEST_MAIN_FRAME_FILE", str(file))
+    pair = (main_process, targets.helper_that_waits_for_the_main_worker)
+    with _live(session, make_workers=lambda: AnalysisWorkers(targets=pair)) as rig:
+        failed = rig.shot(1, targets.fail_in_a_frame_of_the_main_worker)
+        assert file.exists()
+        good = rig.shot(2)
+        # Only a shot without an error gives an answer: that one is from the same workers.
+        assert rig.analysis.workers_lost == 0 and len(rig.answers) == 1
+    assert failed["result"] == "failed"
+    assert "ValueError: a frame of the main worker" in failed["error"]
+    assert good["result"] in ("ok", "partial") and _same(good, here)
+
+
 # ---------------------------------------------------------------- workers that are lost
 
 
