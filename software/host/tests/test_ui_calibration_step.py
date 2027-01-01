@@ -32,6 +32,7 @@ from ui_rig import UiRig, font_boxes, process_events
 
 from flopshot.calibration.board import DEFAULT_BOARD, write_board
 from flopshot.calibration.flash_pictures import START_AGAIN, CameraPose
+from flopshot.calibration.folder import FolderSolve
 from flopshot.calibration.result import Reason
 from flopshot.core import board_capture as core_board
 from flopshot.core import commands as cmd
@@ -46,7 +47,12 @@ from flopshot.ui import board_capture as bc
 from flopshot.ui import calibration_step as cs
 from flopshot.ui import focus_step as fs
 from flopshot.ui import step_page
-from flopshot.ui.board_settings import BoardValues, load_board_values
+from flopshot.ui.board_settings import (
+    SPACING_KEY,
+    BoardValues,
+    load_board_values,
+    load_spacing_mm,
+)
 from flopshot.ui.calibration_values import OPTICS_TEXT
 from flopshot.ui.fit import ElidedButton
 from flopshot.ui.hit_state import HitKind
@@ -62,7 +68,10 @@ FOCUS_END = cmd.SetFocusStep(False)
 END = cmd.EndBoardCapture(False)
 ARM = [cmd.UserActivity(), cmd.SetFocusStep(True, DEFAULT_BOARD), cmd.ArmForCalibration(cs.STEP)]
 TAKE = cmd.StartBoardCapture(
-    board=DEFAULT_BOARD, optics="provisional", optics_note="no IR filters, focus not locked"
+    board=DEFAULT_BOARD,
+    optics="provisional",
+    optics_note="no IR filters, focus not locked",
+    camera_spacing_m=0.25,
 )
 
 
@@ -1132,6 +1141,126 @@ def test_the_app_keeps_the_board_and_its_sizes(rig: UiRig, board_file: Path) -> 
     assert again.is_kept and again.square_spin.toolTip()
 
 
+def spacing_result(measured_m: float, *reasons: Reason) -> Any:
+    solved = result(*reasons)
+    place = solved.stereo.t_unit_cam_b * (measured_m / solved.stereo.baseline_m)
+    status = "refused" if solved.refusals() else "ok"
+    return replace(solved, status=status, stereo=replace(solved.stereo, t_unit_cam_b=place))
+
+
+WRONG_SPACING = Reason("refuse", "baseline", "the distance between the cameras is 349.6 mm")
+
+
+def test_the_camera_spacing_goes_to_each_calculation(rig: UiRig) -> None:
+    page = shown(rig)
+    assert page.values.spacing_spin.value() == 250.0
+    assert "Expected camera spacing: 250.0 mm" in page.conditions_label.text()
+    page.values.spacing_spin.setValue(350.0)
+    assert "Expected camera spacing: 350.0 mm" in page.conditions_label.text()
+    page.start_button.click()
+    rig.emit(out.FocusEvent(1, True), light("on"))
+    assert rig.fake_app.commands[-1] == replace(TAKE, camera_spacing_m=0.35)
+    rig.emit(out.FocusEvent(1, False), event("start"), event("paused", can_continue=True))
+    page.values.spacing_spin.setValue(349.6)
+    assert page.values.spacing_spin.isEnabled()
+    rig.clear_sent()
+    page.calculate_button.click()
+    assert rig.fake_app.commands[-1] == cmd.EndBoardCapture(True, DEFAULT_BOARD, 0.3496)
+
+
+def test_the_app_keeps_the_camera_spacing(rig: UiRig) -> None:
+    page = shown(rig)
+    page.values.is_kept = True
+    page.values.spacing_spin.setValue(350.0)
+    assert page.values.is_kept  # a folder still uses its own board
+    assert cs.ValuesCard(rig.store).spacing_mm() == 350.0
+    page.values.board_edit.setText("two.json")  # another board, the same unit
+    page.values.commit()
+    assert page.values.spacing_mm() == load_spacing_mm(rig.store) == 350.0
+
+
+@pytest.mark.parametrize("value", ["", "text", "nan", "inf", "0", "-350", "99.9", "35000"])
+def test_a_kept_camera_spacing_that_is_not_valid_gives_the_default(rig: UiRig, value: str) -> None:
+    rig.store.setValue(SPACING_KEY, value)
+    assert load_spacing_mm(rig.store) == load_spacing_mm(None) == 250.0
+
+
+def test_a_camera_spacing_that_is_not_complete(rig: UiRig) -> None:
+    """The field shows the value that the click sends."""
+    values = shown(rig).values
+    values.spacing_spin.lineEdit().setText("35")
+    assert values.take_board() is not None
+    assert values.spacing_spin.text() == "250.0"
+
+
+def test_no_offer_after_a_change_of_the_board(rig: UiRig) -> None:
+    """The measured value is for the sizes of its calculation: with the correct sizes it is
+    wrong (review of #659)."""
+    page = taking(rig, "calculating")
+    solved = spacing_result(0.225, WRONG_SPACING)
+    rig.emit(event("failed", result=solved, status="refused", can_continue=True, folder="x"))
+    assert page.offer.button.isVisible()
+    page.values.square_spin.setValue(20.0)
+    assert not page.offer.isVisible()
+    rig.emit(event("failed", result=solved, status="refused", can_continue=True, folder="x"))
+    assert not page.offer.isVisible()
+    page.values.square_spin.setValue(0.0)
+    assert page.offer.button.isVisible()
+    page.values.square_spin.setValue(20.0)  # the next calculation has the new sizes
+    again = spacing_result(0.2454)
+    rig.emit(event("done", result=again, status="ok", folder="x"))
+    assert page.offer.button.text() == "Use 245.4 mm" and page.offer.button.isVisible()
+
+
+def test_the_measured_camera_spacing_after_a_refusal(rig: UiRig) -> None:
+    page = taking(rig, "calculating")
+    solved = spacing_result(0.34963, WRONG_SPACING)
+    rig.emit(event("failed", result=solved, status="refused", can_continue=True, folder="x"))
+    offer = page.offer
+    assert offer.isVisible() and offer.button.isVisible() and not page.folder.offer.isVisible()
+    assert "349.6 mm" in offer.text.text() and "250.0 mm" in offer.text.text()
+    assert "only if the sizes of the board are correct" in offer.text.text()
+    assert page.values.spacing_mm() == 250.0  # the app changes nothing by itself
+    rig.clear_sent()
+    offer.button.click()
+    assert rig.sent() == [] and load_spacing_mm(rig.store) == 349.6
+    assert not offer.button.isVisible()
+    assert f'Push "{cs.CALCULATE_BUTTON}"' in offer.text.text()
+    page.calculate_button.click()
+    assert rig.fake_app.commands[-1] == cmd.EndBoardCapture(True, DEFAULT_BOARD, 0.3496)
+    rig.emit(event("calculating"))
+    assert not offer.isVisible()
+
+
+def test_the_measured_camera_spacing_after_a_good_result(rig: UiRig) -> None:
+    page = taking(rig, "calculating")
+    rig.emit(event("done", result=spacing_result(0.2454), status="warning", folder="x"))
+    assert page.offer.button.isVisible() and page.offer.button.text() == "Use 245.4 mm"
+    page.offer.button.click()
+    assert page.values.spacing_mm() == 245.4 and not page.offer.isVisible()
+    page.values.spacing_spin.setValue(250.0)
+    assert page.offer.button.isVisible()
+
+
+@pytest.mark.parametrize(
+    "solved",
+    [
+        spacing_result(0.25),
+        spacing_result(0.35, WRONG_SPACING, Reason("refuse", "epipolar", "they do not agree")),
+        spacing_result(0.75, WRONG_SPACING),
+        replace(spacing_result(0.35), stereo=None),
+    ],
+    ids=["equal", "another-refusal", "out-of-range", "no-stereo"],
+)
+def test_no_offer_of_a_camera_spacing(rig: UiRig, solved: Any) -> None:
+    """Also not from pictures that are refused for another reason: the number is not reliable."""
+    page = taking(rig, "calculating")
+    status = "refused" if solved.refused else "ok"
+    phase = "failed" if solved.refused else "done"
+    rig.emit(event(phase, result=solved, status=status, folder="x"))
+    assert page.result_card.isVisible() and not page.offer.isVisible()
+
+
 def test_another_board_does_not_get_the_measured_sizes_of_before(
     rig: UiRig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1171,6 +1300,24 @@ def test_a_picture_folder_does_not_get_the_kept_board(
     page.values.square_spin.setValue(18.1)  # the user changed a value: it is for the folder too
     run()
     assert (seen[1]["board_file"], seen[1]["square_mm"]) == (board_file, 18.1)
+    assert seen[1]["settings"].mechanical_baseline_m == 0.25
+    page.values.spacing_spin.setValue(350.0)
+    page.values.spacing_spin.lineEdit().setText("25")  # not complete
+    run()
+    assert page.values.spacing_spin.text() == "350.0"
+    assert seen[2]["settings"].mechanical_baseline_m == 0.35
+
+
+def test_a_picture_folder_offers_its_measured_camera_spacing(rig: UiRig, tmp_path: Path) -> None:
+    page = shown(rig)
+    solved = spacing_result(0.35, WRONG_SPACING)
+    page.folder._done(FolderSolve(solved, tmp_path / "x.json", None))
+    assert page.folder.offer.button.isVisible() and not page.offer.isVisible()
+    page.folder.offer.button.click()
+    assert page.values.spacing_mm() == 350.0
+    assert 'Push "Calculate and keep"' in page.folder.offer.text.text()
+    page.folder.folder_edit.setText(str(tmp_path / "other"))
+    assert not page.folder.offer.isVisible()
 
 
 def test_the_mark_of_the_top_bar_shows_what_is_missing(rig: UiRig) -> None:

@@ -60,7 +60,7 @@ Do not use countersunk screws. Their heads push the holes of the camera and of t
 10. **Radar board.** Build it as [the build sheet](../docs/external-radar-wiring.md) tells. The pin row is horizontal and above the module, with pin 1 on the left. The sheet also tells how to mark and drill the four holes. Install the module only after the checks of the build sheet.
 11. **Cameras.** Connect the USB cable to the camera first: you cannot reach the plug easily later. Put the cable through the window. Install the camera with four M2 screws. The holes STROBE and FSIN are at the top.
 12. **Cables.** Put the USB cable of each camera down behind the upper rail, and attach it with a cable tie through the two slots of the mount. Connect camera A to J4 and camera B to J5. Attach the radar cable at the radar mount.
-13. **Calibration.** Do [the test plan](../../docs/unit-v2-test-plan.md). **The page "Camera calibration" of the app refuses this unit, because it expects 250 mm between the cameras. The test plan gives the command to use.**
+13. **Calibration.** Do [the test plan](../../docs/unit-v2-test-plan.md). **Set "Camera spacing (mm)" to 350 on the page "Camera calibration" of the app.** With the default of 250 mm, the app refuses this unit.
 
 Do the calibration again each time you loosen a camera, a camera mount or a rail screw.
 
