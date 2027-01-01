@@ -177,7 +177,7 @@ Not verified on Windows: that the request prevents the sleep, that a real sleep 
 
 ### 5.3 The Media Foundation reader and the frame clock (issue #603)
 
-The compiled library reads the camera and keeps up to 256 frames (approximately 2 s) in its own queue. The camera service reads all the frames that wait in one call; if the queue was full, the log tells how many of the lost frames the app "read too late". The layer (`cameras/mf_layer.py`) gives the JPEG bytes without change. It decodes nothing: the turn of 180 degrees is a note on the frame (`JpegImage`), and `decode_grey` in `cameras/jpeg.py` does it.
+The compiled library reads the camera and keeps up to 256 frames (approximately 2 s) in its own queue. The camera service reads all the frames that wait in one call (64 at most, then the next call); if the queue was full, the log tells how many of the lost frames the app "read too late". The layer (`cameras/mf_layer.py`) gives the JPEG bytes without change. It decodes nothing: the turn of 180 degrees is a note on the frame (`JpegImage`), and `decode_grey` in `cameras/jpeg.py` does it.
 
 - **Open.** Windows opens the camera also when another program has it. Thus the camera is open only after its first frame (1.5 s at most). The layer sets the stream flag of Focus before the start and before the release. After the start it examines Focus and the exposure and puts them back: one of the cameras of the owner takes the value of the exposure only at the second set after Auto. An exposure on Auto becomes Manual.
 - **Controls.** The layer uses the DirectShow access also while the camera streams, because it knows all the controls. The access of the library knows four (exposure, Focus, gain, brightness) and is the fallback.
