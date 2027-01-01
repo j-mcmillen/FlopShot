@@ -87,6 +87,10 @@ def output(
     )
     out.start()
     server.wait_connections(1)
+    # The output sends its device status after the connect. The server must have read it before a
+    # test closes the connection: a close with data that is not read is a reset, and on Windows a
+    # reset can remove the data that the output did not read yet.
+    server.wait_device("ready")
     yield out
     out.close(WAIT_S)
 
