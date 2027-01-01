@@ -20,7 +20,7 @@ Rules of the encoding that this module applies:
 - The parts that ``AnalysisResult`` does not have yet are ``null`` or ``"none"``: the club
   step (task V6-T1) gives ``times.impact_us``, ``times.impact_utc``,
   ``times.mic_difference_us``, ``shot.club_speed_mps`` and ``comparison``; the radar values
-  (task V6-T3) come from the input (``RadarValues``), ``None`` at this time.
+  (section 8.10) come from ``AnalysisResult.radar``.
 - ``times.flash_us``: the ``Flash.start_us`` of the positions that the fit used (the positions
   of ``BallPositions.moving`` less the flashes of ``BallFit.removed``).
 - ``times.launch_us``: ``BallFit.launch_us``, ``null`` if ``Quality.launch_status`` is
@@ -141,7 +141,7 @@ def _shot(result: AnalysisResult) -> dict[str, Any]:
 
 
 def _radar(radar: Any) -> dict[str, Any]:
-    """``radar`` from the ``RadarValues`` of the input (section 12.7, vision-design.md section
+    """``radar`` from the ``RadarValues`` of the result (section 12.7, vision-design.md section
     8.9): the status ``"measured"`` or ``"none"``, the confidence ``null``."""
     out: dict[str, Any] = {}
     for key in RADAR_KEYS:
@@ -411,7 +411,6 @@ def to_json(
     created_utc: str,
     app: AppInfo,
     clock: ClockInfo | None = None,
-    radar: Any = None,
     duration_ms: int | None = None,
 ) -> dict[str, Any]:
     """The JSON object of ``analysis.json`` (or ``analysis_<run>.json``) for a result of
@@ -419,8 +418,7 @@ def to_json(
 
     ``record_number``, ``session_id``: of the record (``ShotRecord.number``,
     ``ShotRecord.session_id``). ``clock``: the relation of the clocks of the record (for
-    ``times.impact_utc``). ``radar``: the ``RadarValues`` of the input. ``duration_ms``: the
-    time of the calculation.
+    ``times.impact_utc``). ``duration_ms``: the time of the calculation.
     """
     head = _head(
         run=run,
@@ -456,7 +454,7 @@ def to_json(
         "ball_at_rest": _ball_at_rest(result),
         **({} if path is None else {"ball_path": path}),
         "shot": shot,
-        "radar": _radar(radar),
+        "radar": _radar(getattr(result, "radar", None)),
         "comparison": {
             "radar_ball_difference": _num(getattr(result.club, "radar_ball_difference", None)),
             "radar_club_difference": _num(getattr(result.club, "radar_club_difference", None)),

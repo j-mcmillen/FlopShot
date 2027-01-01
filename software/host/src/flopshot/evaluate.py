@@ -248,7 +248,6 @@ def usual_values(inp: Any, detector: Any) -> dict[str, Any]:
         created_utc="",
         app=_app(),
         clock=inp.record.clock,
-        radar=inp.radar,
     )
     return {k: v for k, v in obj.items() if k not in _NOT_OF_THE_ANALYSIS}
 

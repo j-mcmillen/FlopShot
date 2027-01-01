@@ -303,7 +303,7 @@ The three places of section 4.2 give the same input type.
 | `camera_calibration` | `CameraCalibration` or `None` | Section 6.5 |
 | `session_calibration` | `SessionCalibration` or `None` | Section 6.6 |
 | `movement` | `MovementStatus` | Section 6.7 |
-| `radar` | `RadarValues` or `None` | The club speed and the ball speed from the side radar (task V6-T3), section 8.6 |
+| `radar` | `RadarValues` or `None` | The speeds from the side radar, section 8.6. Usually `None`: `analyse_record` then calculates them from the record with the position of the ball at rest (section 8.10). Another value replaces that calculation. |
 | `sound_delay_us` | float or `None` | The sound delay from the ball to the microphone, in microseconds. `record_input` gives `distance_m` of the session calibration (section 6.6) divided by 343 m/s (`pipeline.sound_delay_us`, issue #335): 1458 µs at 0.5 m to 2041 µs at 0.7 m. `None` if no session calibration applies (section 11.1: for example none, or the status `"fail"`). An approximation: `distance_m` is from camera A to the reference point of the fixture, not from the microphone to the ball. Calculated for the geometry of camera bar revision 3 with board revision N (the microphone 0.08 m from camera A toward camera B, camera A 0.10 m above the mat, the ball at the reference point): the error is approximately 0.07 ms or less when camera A is 0 m to 0.12 m in front of the reference point, and 0.11 ms or less in the full placement range (0.20 m behind to 0.20 m in front). A ball away from the reference point has a larger error: up to 0.26 ms in the set `tee-offset` (up to 0.1 m away). This is less than `impact_sigma_us` (0.3 ms). By default the analysis uses this value only for the reported difference `mic_difference_us` (section 8.6). With the setting `mic_hint`, the microphone time is also evidence, and an error of 1 ms or more can give wrong values (section 8.4, "The microphone hint" and "A wrong time of the microphone"). No measurement on a real unit exists |
 | `tee_zones` | dict of camera to `Circle`, or empty | The tee zones of the tee watcher (`settings.tee_watch.zones` of the session), if the session has them. Only a hint. |
 | `settings` | `AnalysisSettings` | The thresholds of the analysis (first values). The settings have a version. The analysis result records it. |
@@ -1319,7 +1319,7 @@ Cases that fail:
 | Field | Type | Unit | Meaning |
 | --- | --- | --- | --- |
 | `club_speed_mps`, `club_speed_sigma_mps` | float or `None` | m/s | The club speed from the radar, corrected for the direction of the radar |
-| `ball_speed_mps`, `ball_speed_sigma_mps` | float or `None` | m/s | The ball speed from the radar, corrected in the same way |
+| `ball_speed_mps`, `ball_speed_sigma_mps` | float or `None` | m/s | The ball speed from the radar. Always `None` at this time (owner decision, issue #627, section 8.10) |
 
 `ClubResult`:
 
@@ -1666,108 +1666,86 @@ The vision design owns the rules (the status, the flags, the confidence). Sectio
 | `quality.flags` (`name`, `keys`, `value`, `text`), `quality.examined` | `Quality.flags`, `Quality.examined` |
 | `run`, `origin`, `created_utc`, `app`, `record`, `session_id` | The caller and the writer (section 12) |
 
-### 8.10 Radar values (task V6-T3)
+### 8.10 Radar values (tasks V6-T3 and issue #627)
 
-Module `flopshot/analysis/radar.py` (issue #96). `radar_input(record)` gives `AnalysisInput.radar` (section 6.4), a `RadarValues` (section 8.6) or `None`; `pipeline.record_input` calls it (section 12.5). With a physical radar signal of the test generator, the radar ball speed changed no ball value of 150 `ci` records (study and study-7, the radar ball speed exact and ±3 %; integration of Vision 6): the hint of the associate step and the cause `radar_disagrees` did not change a correct result (one cause `radar_disagrees` was added to a record whose ball speed has the status `none`). `radar_speeds(samples, fs, first_us, flashes, impact_hint_us, settings)` does the calculation and also gives the details of each track (`RadarTrack`: the speed, `t0_us`, `distance_m`, the points, the change, the residual, the reason of a rejection, `time_us` (the mean time of the data) and `measured_speed_mps` (the speed at `time_us`)). `RADAR_VERSION` is 1.0.0. `analysis.json` has no field for it. The settings (`RadarSettings`) are not in `settings_version`: `RADAR_VERSION` changes with them.
+Module `flopshot/analysis/radar.py` (issues #96 and #627), `RADAR_VERSION` 2.0.0. It gives the club speed from the samples of the side radar. `analyse_record` calls `radar_input(record, geometry)` after the step that finds the ball at rest, because the step needs the position of the ball. `record_track` gives the same result with its details (`RadarTrack`: the speed, the time of the pass, the points, the score, the reason of a rejection). `analysis.json` has no field for `RADAR_VERSION`. The settings (`RadarSettings`) are not in `settings_version`: `RADAR_VERSION` changes with them, and `ANALYSIS_VERSION` too.
 
-Facts from the documents:
+**Version 1 was not usable on real shots.** On 87 real records of 29 and 30 December 2026 it gave a club speed for 2, and a ball speed for 5, of which 3 or more were wrong (for example 24.5 m/s where the images gave 12.0 m/s). The causes (issue #516): it took the fastest peak, which is frequently a weak second trace at 2.1 to 2.3 times the speed of the club; it fitted the distance, and the data does not separate the distance from the speed; it did not use the sign of the frequency; it removed 1.5 ms after each flash.
+
+**The radar gives no ball speed** (decision of the owner, issue #627). `ball_speed_mps` of `RadarValues` is always `None`. The ball is a weak reflector, frequently behind the club in the signal, and the values of version 1 were wrong too often. The checks that use the radar ball speed (sections 8.4 and 10.1) then do not apply. They stay in the code for a later method.
+
+Facts:
 
 | Item | Value | Source |
 | --- | --- | --- |
 | Module | RFbeam K-LC2, 24 GHz, outputs I and Q, beam 80° (horizontal) × 34° | Hardware specifications, section 3.6 |
-| Wavelength | c / 24.125 GHz = 12.427 mm, the middle of the band 24.000 GHz to 24.250 GHz. The VCO pin has no tuning voltage, so the real value is known to ±0.5 % only. This error goes into each radar speed. | Assumption (the documents give "24 GHz") |
-| Samples | 48 kHz, 24 bits, `radar.npy` column 0 = Q, column 1 = I, the filter delay of the converter already subtracted | Controller link, section 4.4; shot record format, section 5.5 |
-| Amplifier | 16 Hz to 16 kHz. 16 kHz is 99 m/s: all speeds of a shot are in the band. | Hardware specifications, section 3.6 |
-| Radar window | `radar_pre_ms` (50 ms) before the trigger to `radar_post_ms` (100 ms) after it | Firmware settings |
-| Flashes | Ignore the data from the start of each flash to approximately 1.5 ms after the flash | Hardware interface, section 6 |
-| Position | The module is in the top left corner of the board. The radar pins are 30.7 mm to 40.8 mm left of the centre of the enclosure (seen from the front), 80 mm above its base. The antenna points away from the board, toward the ball. | Hardware specifications, section 3.1; `hardware/enclosure/make_enclosure.py` |
+| Wavelength | c / 24.125 GHz = 12.427 mm, the middle of the band 24.000 GHz to 24.250 GHz. The VCO pin has no tuning voltage, so the real value is known to ±0.5 % only. | Assumption (the documents give "24 GHz") |
+| Samples | 48 kHz, 24 bits, `radar.npy` column 0 = Q, column 1 = I | Controller link, section 4.4; shot record format, section 5.5 |
+| Sign | A point that comes nearer has a negative frequency of `Q + jI`. The firmware setting `radar_direction` of the record gives the sign (1: positive; another value: negative). | Measured on the board of revision N (issue #516) |
+| Flashes | They disturb the radar for approximately 0.25 ms | Measured (issue #516) |
+| Place of the radar, unit of 2026 (cameras 0.25 m apart) | 35.8 mm from the middle toward camera A, 69 mm below the cameras | Enclosure |
+| Place of the radar, enclosure version 2 (cameras 0.35 m apart, not built yet) | 120 mm from the middle toward camera A, level with the cameras | [Study of the geometry of the unit](unit-geometry-study.md) |
+
+**The place of the radar needs no setting.** The camera calibration gives the distance between the cameras. `radar_geometry` takes the design of the unit with the nearest distance (`UNIT_LAYOUTS`). Thus a record of the old unit keeps its geometry after a change of the unit. A radar at the other end of the enclosure version 2 (for a left-handed player) is not in the table.
 
 Method:
 
-1. `z = (Q + jI) / 2^23`, minus one DC value for the record: the mean of the usable samples (step 2). The method uses `|f|`: the sign convention of the module is not documented. (The first version subtracted the mean of each 2 ms window. That also removed part of a slow Doppler tone and moved the track points below about 1.2 kHz: +238 Hz at 350 Hz, −56 Hz at 700 Hz. Review of pull request #212, finding C2.)
-2. The samples from `blank_before_flash_us` (20 µs) before the start of each flash to `blank_after_flash_us` (1500 µs) after its end are not used. The flashes are the flashes of the record (section 6.3) and also each time of `flash_us`, `club_flash_us` and `frame_flash_us` of the controller record (a missing frame must not remove a blank; the width is then that of the other flashes, or 50 µs). Samples that are 0 in the two channels (missing data) are not used.
-3. A short-time spectrum: a Hann window of `window_samples` (96, 2 ms), every `hop_samples` (12), zero-padded to `fft_size` (1024). A window with one sample that is not used is dropped.
-4. In each window: the local maxima of the power that are `peak_snr_min_db` (12 dB) or more above the median of the window (the noise floor), at `|f|` of `frequency_min_hz` (300 Hz) or more (the static reflectors and the DC offset are near 0 Hz). Of these peaks, the peaks that are at most `rival_level_db` (25 dB) below the strongest peak of the window are candidates (the side lobes of the Hann window are at −31 dB). The track point is the candidate with the largest `|f|`, refined by a parabola on the log power: the fastest strong reflector. After the impact, the ball is faster than the club (smash factor more than 1). Before the impact, the club head is faster than the hands and the arms.
-5. The hint is the impact time: `mic_us` − `sound_delay_hint_us` (2915 µs: 1.0 m / 343 m/s, `core.config.MIC_DISTANCE_M`). The microphone of the board, also in the synthetic sets, is approximately 0.5 m to 0.7 m from the ball (1.5 ms to 2.0 ms): the hint is then up to 1.5 ms early. This is small against `t0_window_us` (12 ms), the ball track starts in the blanked flashes, and the club track counts back from the start of the blanked flashes (below). The radar step does not use the sound delay of the analysis input (`AnalysisInput.sound_delay_us`, section 6.4); a later task can use it. The setting `mic_hint` (section 8.4) does not change the radar step. The club track has the windows with their centre from T − `club_track_us` (20 ms) to the hint. T is the start of the blanked interval of the impact (the flashes and the 1.5 ms after each of them, joined when no window fits between them) if the hint is in one, else the hint. Thus the club track has the same data with and without a hint (step 6). The ball track has the windows from the hint to hint + `ball_track_us` (40 ms). Of each track, the fit uses the longest run of points in which `|f|` changes by `track_jump_hz` (1000 Hz) or less from one point to the next. One isolated point that jumps away and back is removed first. A jump is a change of the reflector: for example the ball leaves the beam and the club after the impact becomes the fastest strong peak. (The pass-by model changes by less than 450 Hz in one hop at 75 m/s and 0.5 m.)
-6. Without a hint, the split of the two tracks is the middle of the longest interval inside the data in which no window is usable: the flash sequence is around the impact. The club track then has the windows from the start of that interval − `club_track_us` to the split. Without such an interval, the split is the time of the smallest `|f|` near the strongest window. `radar_input` uses the split also when `mic_blank_us` is before `mic_us`: firmware 0.6.0 ignored an edge near a flash, so `mic_us` is possibly late (section 8.6). With the long sequence of the study profiles, the impact sound comes 1.5 ms to 2.1 ms after the impact, during the flashes: this case is usual. Without a hint, the split must be after `radar_us` (the radar detection is before the impact), else `radar_input` gives no values.
-7. The pass-by model. A point that moves on a straight line with the speed `V` passes the radar at the smallest distance `d` at the time `t0`:
+1. `z = (Q ± jI) / 2^23`, minus one DC value for the record: the mean of the usable samples.
+2. The samples from 20 µs before the start of each flash to 300 µs after its end are not used. The flashes are those of the record (section 6.3) and each time of `flash_us`, `club_flash_us` and `frame_flash_us` of the controller record. Samples that are 0 in the two channels (missing data) are not used.
+3. A short-time spectrum with the sign: a Hann window of 96 samples (2 ms), every 12 samples, zero-padded to 1024. A window with one sample that is not used is dropped. The peaks of a window are the local maxima 12 dB or more above the median of the window, 600 Hz (3.7 m/s) or more from 0 (the body and the arms are strong and slow), and not more than 25 dB below the strongest peak (the side lobes of the window are at −31 dB).
+4. The hint of the impact: `mic_us` minus the time of the sound from the ball to the unit. Without `mic_us`, or if it is possibly late (section 8.6), the prediction of the firmware `impact_pred_us` (a practice swing has no sound). Without the two: no value (`no_hint`). The data of the fit is from 30 ms before the hint to 15 ms after it, thus from the two sides of the pass.
+5. The model: a club head that moves with the constant speed `V` on a circle and is at the ball at the time `t0`. The radius is 1.7 m and the plane is 57° from the ground (usual values of an iron, not adjusted to the records). The position of the ball relative to the radar is **given**: from the ball at rest of the images (section 8.3), else 0.65 m in front of the middle of the unit. The radial speed of this point is the line of the model. Only `V` and `t0` are free.
+6. The search: a grid of `V` (6 m/s to 65 m/s, steps of 2 %) and `t0` (within 6 ms of the hint). For each pair, the sum over the windows of the level (dB above the noise floor) of the strongest peak within 1.5 m/s of the line (with a weight that goes down to 0 at 2.25 m/s). A weight for `t0` (standard uncertainty 2.5 ms) is small against the sum. The largest sum is the strongest continuous trace. A weaker trace at two times the speed has a smaller sum.
+7. The fit: least squares of `V` and `t0` with the peaks on the line.
+8. No speed, with a reason: `no_data`, `no_hint`, `few_points` (fewer than 20 windows with a peak on the line, or fewer than 15 before the pass), `weak` (a peak in less than 40 % of the windows in which the model is above 3.7 m/s, or a mean level of less than 18.5 dB with the holes as 0), `ambiguous` (a speed that is different by 25 % or more has more than 0.90 of the sum), `t0` (more than 6 ms from the hint), `speed_range`, `non_finite`.
+9. The uncertainty: the uncertainty of the fit in quadrature with `speed_sigma_fraction` × `V` = 6 % of the speed. This part is not from the fit. It is the scatter against the club speed of the images (below), made a little larger because there are only 14 pairs.
 
-       |f(t)| = (2 / λ) · V² · |t − t0| / √(d² + V² (t − t0)²)
+The arc is necessary. With a straight line in its place, the radar speed is 11 % too high on the adjustment records. The head accelerates toward the centre of the swing, away from the radar: this changes the radial speed in the same way as a smaller distance.
 
-   A grid (V from 1.0 to 2.0 times the largest `λ |f| / 2`, `t0` within `t0_window_us` of the hint, `d` from 0.3 m to 1.3 m) gives the start. A Levenberg-Marquardt fit gives `V`, `t0` and `d`. One round removes the points with a residual of more than `outlier_mad_factor` (4) × 1.4826 × the median absolute residual, and fits again. `V` is the full speed, without the position of the radar: this is the correction for the direction of the radar of issue #96.
+**Adjustment on real records.** The method and its limits were adjusted only on three sessions of 30 December 2026 (09:54, 17:39 and 18:18: 38 records, one player, a 6-iron, slow swings of 14 m/s to 23 m/s). The reference is the club speed from the images (14 records with the two values). It has its own uncertainty of 1.5 % to 3 %. All the values are measured.
 
-   The ball: then a second Levenberg-Marquardt fit with the drag of the flight model of the repo from the hint on (`dv/dt = −k v²`, `k` = `drag_k_per_m` = `AnalysisSettings.drag_k_per_m` = 0.005623 /m): the path length is `ln(1 + k V t) / k` and the speed `V / (1 + k V t)`, with `t` from the hint. Thus the ball `V` is the speed at the hint (approximately the launch: the launch is about 0.45 ms later, which changes the value by less than 0.02 %), and not the mean speed over the track. `RadarTrack.time_us` is the mean time of the track points (approximately 11 ms to 30 ms after the impact) and `measured_speed_mps` the speed of the drag model at that time. Gravity and lift are not in the model (less than 0.2 % of the speed over the track). With `drag_k_per_m` = 0 the value is the mean speed over the track, 1.4 % less than the launch speed in the generator (review finding C4). The club has no drag correction: `measured_speed_mps` = `speed_mps`.
-8. A track gives no speed (`None`) with a reason: `no_data` (no point), `few_points` (fewer than `track_points_min`, 8), `no_change` (the change of `|f|` from the 10th to the 90th percentile, relative to the 90th percentile, is less than `track_change_min`, 0.10: a constant tone), `non_finite`, `distance` (`d` outside 0.25 m to 1.5 m), `t0` (more than `t0_window_us` from the hint), `residual` (RMS more than `residual_max_hz`, 250 Hz). The club after the impact is not a ball: a ball speed (at the launch) less than `ball_club_ratio_min` (1.1) × the radar club speed gives the reason `slower_than_club`, and a ball track on the pass-by line of the club (`t0` within `club_line_t0_us`, 1 ms, `d` within `club_line_distance_m`, 0.05 m, and the speed of the data within `club_line_speed_fraction`, 15 %, of the club) gives the reason `club_line`. The trigger is the radar, thus a practice swing without a ball makes a record: the first version (ratio 1.0) gave its follow-through as a ball speed in 11 of 12 cases (review finding C3). A real ball with a smash factor of less than about 1.12 gives no ball value.
-9. The uncertainty: the covariance of the fit × the variance of the residuals × `window_samples` / `hop_samples` (the windows overlap: the residuals are correlated), combined in quadrature with `speed_floor_fraction` (1 %) × `V`, and for the club with `club_model_fraction` (5 %) × `V`. The 1 % floor is for errors that the generator does not have: the wavelength (±0.5 %) and the drag coefficient. The club term is for the swing (below).
+| Change | Records with a radar club speed | Radar / images: median | Standard deviation | More than 10 % different |
+| --- | --- | --- | --- | --- |
+| The method | 29 of 38 | 1.002 | 0.052 | 0 of 14 |
+| 1.5 ms removed after each flash | 25 | 0.979 | 0.050 | 1 of 12 |
+| 0.8 ms removed after each flash | 26 | 0.984 | 0.052 | 1 of 13 |
+| 0.15 ms removed after each flash | 29 | 1.019 | 0.052 | 0 of 14 |
+| Only the data before the hint | 29 | 0.963 | 0.048 | 2 of 14 |
+| Data to 25 ms after the hint | 29 | 1.002 | 0.042 | 0 of 14 |
+| A straight line | 29 | 1.109 | 0.057 | 7 of 14 |
+| Radius 1.5 m | 29 | 1.009 | 0.050 | 0 of 14 |
+| Radius 2.0 m | 29 | 1.018 | 0.053 | 0 of 14 |
+| Plane 50° | 29 | 0.989 | 0.051 | 1 of 14 |
+| Plane 63° | 29 | 1.020 | 0.051 | 1 of 14 |
 
-**The radar club speed is a sanity check, not a measurement of 3 %** (decision of the main session on review finding C5; the owner can change it). The reasons:
+- The radar club speed divided by the line-of-sight speed of the firmware (`club_speed_mps` of the controller record) has the median 1.55 and the standard deviation 0.11 (29 records). The firmware study gave 1.53.
+- A check for false values: the same records with a hint at 11 other times (−400 ms to +160 ms from the real one, where the window is in the data) gave a speed in 3 of 297 cases.
+- One slow chip (8.0 m/s from the images) is rejected: its radial speed is below the 3.7 m/s limit for most of the time. This is a safe failure.
+- Run time: median 35 ms, largest 80 ms for a record (the development computer, other work at the same time).
 
-- The radar has no club data in the last 2 ms to 3.5 ms before the impact (the blanked flashes), and the fit uses approximately 20 ms of data on one side of `t0`, with three free parameters.
-- The club head moves on an arc, not on a straight line. The radar alone cannot give the arc: for a point on a circle, `r(t)² = A + B cos(ωt + ψ)` gives ω, but `V = ωR` needs the radius and the position of the swing plane relative to the radar.
-- Thus the bias depends on the swing. The reviewer measured, with its own generator: a constant speed on the circle (as the generator of this task) +1.26 %; a head that gains 2 % of its speed in the last 20 ms −2.0 % (RMS 2.7 %); a head that gains 5 % −6.8 % (1 of 130 inside 3 %); a radius of 2.2 m to 2.8 m +2.45 %.
+**Synthetic records.** The test generator (`tests/radar_signal.py`) makes the signal from the position of moving points and does not use the model. Its club has a radius of 1.5 m to 1.9 m, a plane of 45° to 62°, 25 m/s to 50 m/s, and loses speed at the impact. 100 cases for each row:
 
-`club_model_fraction` = 5 % is therefore a value from these swing models, not from real swings. The test of the club z (`test_the_club_uncertainty_with_the_model_term_from_the_generator_covers_the_errors`) is not an independent check of the club uncertainty. The 3 % gate of the build contract for the club is not met and stays not met.
+| Profile | Distance | Found | Median ratio | Standard deviation | Smallest and largest ratio |
+| --- | --- | --- | --- | --- | --- |
+| study | 0.5 m | 100 | 1.008 | 0.008 | 0.990 to 1.027 |
+| study | 0.6 m | 100 | 1.008 | 0.014 | 0.986 to 1.063 |
+| study | 0.7 m | 100 | 1.009 | 0.014 | 0.986 to 1.075 |
+| study-7 | 0.5 m | 100 | 1.009 | 0.010 | 0.989 to 1.044 |
+| study-7 | 0.6 m | 100 | 1.007 | 0.013 | 0.986 to 1.054 |
+| study-7 | 0.7 m | 100 | 1.012 | 0.016 | 0.982 to 1.060 |
 
-`radar_input` gives `None` if the radar status of the record is not `"ok"` (`"incomplete"` included: the lost rows are 0 and the times are possibly wrong), if `missing` is not 0, or if the samples, `fs` or `first_us` are missing. Else it gives a `RadarValues`, in which a rejected value is `None`. It never raises an exception on bad data.
+A second point with 2.2 times the radial speed, 10 dB and 20 dB weaker, changes the result by less than 5 % (the test `test_a_weaker_trace_at_two_times_the_speed_is_not_the_club`). The toy signal of `flopshot.sim.radar` (constant tones) gives no speed, thus the synthetic sets have no radar values.
 
-Changes of the first values of the build contract:
+Limits:
 
-- `wavelength_m`: 0.012427 m (c / 24.125 GHz) instead of 0.01243 m. The difference is 0.03 %.
-- `t0_window_us`: 12 000 µs instead of 3000 µs. In the documented placement the radar is 0.18 m to 0.23 m ahead of the ball along the target line (the assumptions below). A ball at 30 m/s passes the radar 6 ms to 8 ms after the impact. With the generator, `t0` − hint is −0.3 ms to 8.8 ms for the club (1st to 99th percentile 1.0 ms to 8.1 ms) and 2.6 ms to 10.1 ms for the ball. With 3000 µs, the gate rejects almost all tracks. A consequence: a slow ball passes the radar later than 12 ms after the impact, or has too little change of `|f|` after the blanked flashes. With the generator (8 cases each, smash factor 1.25), a ball of 14 m/s, 17 m/s, 19 m/s, 21 m/s, 24 m/s and 28 m/s is found in 1, 3, 7, 8, 8 and 8 of 8 cases at 0.5 m and in 0, 1, 1, 4, 3 and 8 of 8 at 0.7 m (the reasons `t0`, `distance` and `club_line`). Thus chips and other slow shots (less than about 20 m/s at 0.5 m, 28 m/s at 0.7 m) usually give no ball value. This is a safe failure.
-- `ball_club_ratio_min`: 1.1 (the build version had 1.0; review finding C3).
-- `club_model_fraction`: 5 % (the build version had 2 %; review finding C5).
-- New settings: `frequency_min_hz`, `rival_level_db`, `outlier_mad_factor`, `track_jump_hz`, `club_model_fraction`, `ball_club_ratio_min`, `club_line_t0_us`, `club_line_distance_m`, `club_line_speed_fraction`, `drag_k_per_m`; the reasons `slower_than_club` and `club_line`; the fields `time_us` and `measured_speed_mps` of `RadarTrack`.
+- The speed is constant in the model. A club that loses 18 % of its speed at the impact gives a speed that is up to 6 % low (synthetic, 20 m/s to 22 m/s, also with the radar position of the enclosure version 2). A club that still becomes faster before the impact also gives a low speed: 7 % to 10 % in the generator of the radar bench, in which the speed increases until the impact.
+- An error of 10 % in the distance changes the speed by 2 % to 5 %.
+- There are no real records of a fast swing, of another club or of another player. In the generator of the radar bench, a club of 50 m/s gives no speed: it is more than 1 m away at the start of the 30 ms.
+- The records of the enclosure version 2 do not exist. Do the comparison with the images again when they exist.
 
-The synthetic sets. The radar data of `flopshot.sim.radar` is a toy signal: constant tones (6 kHz for the club, 11 kHz for the ball). The method gives no club speed and no ball speed for it, with the reason `no_change`. Thus the synthetic `analysis.json` files do not change, and the benchmark has no radar values for the synthetic sets. A test-only generator (`tests/radar_signal.py`) gives a physical signal for the tests.
+`radar_input` gives `None` if the radar status of the record is not `"ok"` (`"incomplete"` included), if `missing` is not 0, or if the samples, `fs` or `first_us` are missing. Else it gives a `RadarValues`, in which a rejected value is `None`. It never raises an exception on bad data.
 
-The test generator. It is independent of the method: for each moving point it calculates the radial speed `v_r = (p − p_radar) · v / |p − p_radar|` on a grid of 8 points for each sample, and the phase `−4π / λ × ∫ v_r dt` (trapezoids). It does not use the pass-by formula. The geometry values:
-
-| Value | Documented or assumption |
-| --- | --- |
-| The beam is 80° (horizontal) × 34° | Documented (hardware specifications, section 3.6) |
-| The radar pins are 30.7 mm to 40.8 mm from the centre of the enclosure, toward the target, 80 mm above its base; the cameras 130 mm | Documented (`hardware/enclosure/make_enclosure.py`); the reviewer found the same position |
-| The antenna centre is at the x of the pins, in the plane of the camera centres, 0.06 m above the mat | Assumption (the offset from the pins to the antenna centre is not documented) |
-| The axis of the beam is horizontal and perpendicular to the front of the enclosure | Assumption |
-| The beam is a Gaussian with the documented half widths and a side-lobe floor of 0.03 | Assumption (the shape of the pattern) |
-| The unit placement of the study (`flopshot.synth.arrangement.place`, cameras 0.10 m above the mat) | The placement of the synthetic sets |
-
-The found rates depend on these assumptions. The reviewer measured: the found rate of the ball at 0.5 m changes from 71 to 79 of 80 with ±10° of yaw of the beam axis, and the found rate of the club changes with 5 cm of radar position. Measure the position and the direction of the beam on the first board.
-
-Assumptions of the paths and the signal:
-
-- With the placement of the study, the radar is 0.18 m (0.5 m), 0.21 m (0.6 m) and 0.23 m (0.7 m) ahead of the ball, and 0.49 m to 0.68 m to the side of the target line.
-- The amplitude is in proportion to the one-way power gain of the beam and to (0.5 m / r)². 60 000 counts (club) and 90 000 counts (ball) are the amplitudes at 0.5 m on the axis. Noise σ = 900 counts on each channel.
-- The club: a point on a circle of radius 1.5 m to 1.9 m that ends at the back of the ball at the impact. The swing plane is 45° to 62° from the mat, toward the player (+Y, right-handed player). Attack angle −5° to +5°, path −4° to +4°. The speed `V` (25 m/s to 50 m/s) is constant before the impact; after it, `V` − BS × 0.0459 kg / (0.19 kg to 0.21 kg) (the momentum of the ball). The truth is `V`.
-- The ball: smash factor 1.2 to 1.5 (thus 30 m/s to 75 m/s), VLA 8° to 25°, HLA −6° to +6°, from 400 µs to 500 µs after the impact. Gravity and the quadratic drag of the flight model of the repo (`flopshot.synth.flight.DragModel`, `k` = 0.005623 /m; no lift). The truth is the launch speed. (The build version used a drag coefficient of 0.25.)
-- The flashes: the pattern of the synth profile (`flopshot.synth.sets.profiles.pattern`, `study`: 8 flashes 1750 µs apart, `study-7`: 7 flashes 2000 µs apart, 2 before the impact), the first image after the impact 100 µs to (period − 100) µs after it, as the synthetic sets. Each flash start gives an artefact of 2·10⁶ counts on the two channels for 1 ms. The hint is the impact ± 300 µs (uniform).
-
-Results (task V6-T3, after the corrections of the review of pull request #212, 12 December 2026). 100 seeded cases for each profile and distance, with the hint. "Inside" counts the cases with |error| less than 3 % (club) or 2 % (ball) of 100. The ball error is against the launch speed. The bias and the RMS of z are of the found values. The z of the club includes the model term of 5 % (step 9); "z without model" omits it.
-
-| Value | Profile | Distance | Found | Inside | Bias | RMS z | RMS z without model | 95th percentile of \|error\| | Rejections |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Club | study | 0.5 m | 99 | 91 | +0.44 % | 0.34 | 1.57 | 3.10 % | 1 `no_change` |
-| Club | study | 0.6 m | 100 | 71 | +1.48 % | 0.47 | 2.18 | 4.49 % | - |
-| Club | study | 0.7 m | 99 | 74 | +1.58 % | 0.49 | 2.10 | 4.96 % | 1 `no_change` |
-| Club | study-7 | 0.5 m | 98 | 89 | +0.45 % | 0.35 | 1.63 | 3.65 % | 2 `distance` |
-| Club | study-7 | 0.6 m | 100 | 86 | +0.76 % | 0.38 | 1.72 | 3.46 % | - |
-| Club | study-7 | 0.7 m | 100 | 67 | +1.27 % | 0.54 | 2.35 | 5.09 % | - |
-| Ball | study | 0.5 m | 95 | 94 | −0.23 % | 0.35 | - | 0.82 % | 3 `slower_than_club`, 1 `no_change`, 1 `distance` |
-| Ball | study | 0.6 m | 100 | 100 | −0.21 % | 0.33 | - | 0.64 % | - |
-| Ball | study | 0.7 m | 99 | 99 | −0.27 % | 0.37 | - | 0.94 % | 1 `slower_than_club` |
-| Ball | study-7 | 0.5 m | 93 | 93 | −0.21 % | 0.33 | - | 0.80 % | 6 `slower_than_club`, 1 `no_change` |
-| Ball | study-7 | 0.6 m | 97 | 97 | −0.19 % | 0.26 | - | 0.54 % | 3 `slower_than_club` |
-| Ball | study-7 | 0.7 m | 100 | 100 | −0.18 % | 0.28 | - | 0.67 % | - |
-
-Before the corrections (the build version, with the drag of the flight model in the generator), the ball bias was −1.28 % to −1.54 % and the ball was inside 2 % in 92, 99, 92, 93, 95 and 97 cases (the rows of the table in the same sequence); the RMS z of the ball was 1.21 to 1.43 (every value about one sigma low). The club numbers did not change (the club track stays above 1.5 kHz in this geometry); only its z changed with the model term (2 % to 5 %).
-
-- The ball: each found value except 1 of 584 is inside 2 % (RMS error 0.40 %, bias −0.21 %). The acceptance (95 of 100 inside 2 %) is met at 0.6 m and 0.7 m, and not met at 0.5 m (94 and 93): the ball is not found in 5 and 7 cases. The cause is risk R5 of the build contract: the flashes blank the data until 10 ms to 12 ms after the impact; at 0.5 m a fast ball with a high launch has then left the beam, and the club after the impact is the only strong reflector (`slower_than_club`). The RMS z of the ball (0.26 to 0.37) is less than the 0.7 of the contract: the 1 % floor (step 9) is for errors that the generator does not have. The floor is kept: the uncertainty is conservative.
-- The club: the acceptance (95 of 100 inside 3 %) is not met: 67 to 91 of 100. The club is a sanity check (step 9). The straight-line model is exact for a straight path: with a radius of 1000 m (26 m/s to 49 m/s), and with straight lines at 22 m/s, 25 m/s and 30 m/s at 0.5 m, 0.6 m and 0.7 m with `t0` from −2 ms to +8 ms of the impact, the error is less than 1 % (the tests `test_a_club_on_a_straight_line_gives_the_speed_inside_1_percent` and `test_slow_straight_lines_give_the_speed_inside_1_percent`). Measured on these 12 straight lines for each speed: before the correction of step 1, 22 m/s bias +1.71 %, worst +30.4 %; 25 m/s −0.02 %, worst −1.08 %; 30 m/s −0.08 %, worst −1.04 %. After it: 22 m/s −0.02 %, worst −0.30 %; 25 m/s +0.09 %, worst +0.31 %; 30 m/s +0.05 %, worst +0.59 %. On the arc, the fit gives a speed that is too high by +1.0 % on average (RMS error 2.28 %, 596 cases). The arc-curvature bias depends on the speed more than on the radius: +2.66 % (25 m/s to 33 m/s), +1.10 % (33 m/s to 42 m/s), −0.76 % (42 m/s to 50 m/s); +0.49 % (radius 1.50 m to 1.63 m), +1.07 % (1.63 m to 1.77 m), +1.45 % (1.77 m to 1.90 m). The length of the club track changes the bias but not the spread. With a first version in which the club track ended at the hint (thus 2 ms to 4 ms less data than step 5), the bias was +1.84 % (RMS 2.64 %); with that version and 10 ms, 14 ms or 30 ms the bias was +4.7 %, +3.6 % and −0.9 % (30 cases for each profile at 0.5 m and 0.7 m), and at 30 ms the fast swings had −3.1 %. This bias belongs to the swing model of the generator (a constant speed on a circle); the swing models of the review give −6.8 % to +2.5 % (step 9).
-- A swing without a ball (12 cases at 0.6 m, study): with the club speed after the impact equal to 1.0 and 0.97 times the speed before it, the build version gave a ball value in 11 and 1 of 12 cases; the corrected version gives none (`slower_than_club`). A real ball with a smash factor of 1.05 gives no ball value (0 of 12), 1.15 a value in 10 of 12 (2 `slower_than_club`: the radar club speed is about 1 % high), 1.3 in 12 of 12.
-- Without a hint (the split of step 6), 100 cases for each profile and distance: the club numbers are the same as in the table (the same data, step 5). The ball is found in 95, 100, 100, 92, 97 and 100 cases and is inside 2 % in 94, 100, 100, 92, 97 and 100 (bias −0.35 %; the hint is then the middle of the blanked flashes, not the impact, thus the drag model starts a little late).
-- The blanking acts. Without the flash times, the same cases give other numbers (6 of 6 in the test). The method is robust to the step artefact of the generator (`|f|` < 300 Hz is not used, and the longest run of the track removes the points near the flashes). An artefact that rings at 9 kHz gives track points near 9 kHz without the blanking and none with it; with the blanking the speeds are exactly the speeds without the artefact.
-- Run time of a record of 150 ms with the hint: 27.2 ms mean, 26.8 ms median, 37.2 ms at the 95th percentile, 108 ms maximum (600 records; the development PC with the work of other agents running at the same time). Without a hint and without flashes, the method makes the spectrum of the whole record at once: a record of 0.15 s, 1 s and 3 s takes 211 ms, 290 ms and 559 ms, with a peak memory of 36 MB, 237 MB and 552 MB (tracemalloc). The firmware window is 150 ms (maximum 1.5 s, `RADAR_WINDOW_MAX_MS`), thus this is acceptable now; a longer window needs the spectrum in parts.
-
-Open items: the wavelength of the module (measure the frequency, or tune the VCO pin); the position of the radar on the board and the direction of its beam; the flash artefact of the real board (hardware interface, section 6); a shorter blank time after a flash gives more ball data (R5; a longer radar history before the first flash helps only the club); a model of the swing arc (or the club position from the images) for the club speed of the radar; the real sound delay for the hint; the spectrum in parts for long records without a hint; the "Complete when" of issue #96 ("the analysis gives the radar speeds for a record of the simulated controller") needs a physical radar signal in the simulator (build contract D6). `record_input` calls `radar_input` since the integration of Vision 6. On the real shots of 27 December 2026 the radar step gave no accepted speed (issue #516).
+Open items: the wavelength of the module; real records of fast swings and of other clubs, with a reference launch monitor; a model with the loss of speed at the impact; the ball speed of the radar.
 
 ## 9. Error model
 
@@ -2398,7 +2376,7 @@ There are no ball values since analysis 0.19.0 (issue #627): the flight fit need
         default_lens.py    the default lens without a camera calibration (section 11.4)
         reference.py       step 5
         club.py            step 6: club, club_differences (section 8.6, task V6-T2)
-        radar.py           radar_input, radar_speeds: the club speed and the ball speed from the radar samples (section 8.10, task V6-T3)
+        radar.py           radar_input, record_track: the club speed from the radar samples (section 8.10)
         pattern.py         the marking pattern as data (section 8.7.1, step 2)
         patterns/          dot-pattern-a1.json: the copy of the pattern file of the jig (section 8.7.1, step 2)
         orientation.py     the orientation of one image of a marked ball (section 8.7.1, step 3, task V8-T2)
@@ -2406,7 +2384,7 @@ There are no ball values since analysis 0.19.0 (issue #627): the flight fit need
         spinmodel.py       the spin from a model (section 8.7.2, task V4-T8)
         quality.py         step 8 and section 10
         errors.py          the formulas of section 9, for the tests and the camera geometry study
-        levenberg.py       the loop of Levenberg-Marquardt of the fits (shading.py, overlap.py, radar.py, the fixture solver); each fit has its own rules
+        levenberg.py       the loop of Levenberg-Marquardt of the fits (shading.py, overlap.py, the fixture solver); each fit has its own rules
         pipeline.py        the sequence of the steps: analyse_record, record_input
         result.py          AnalysisResult to the JSON object of analysis.json (section 8.9)
         cli.py             the command flopshot-analyse (section 12.4)
@@ -2418,9 +2396,9 @@ The live analysis of the app (section 12.3) is not in this package: it is `flops
 | --- | --- | --- |
 | `types`, `settings`, `calibration` | Data types and the selection of the calibration | Read files of a record |
 | `detect` | One frame in, observations out. `find_regions`, `fit_circle`, `shading.refine_circle` and the edge and circle-search helpers of `classic` are used by the fixture solver. | Know the flash, read files, keep state between calls |
-| `flight`, `flashes`, `lenses`, `checks`, `geometry`, `reference`, `club`, `radar`, `spin`, `spinmodel`, `quality` | One step each. Pure functions: arguments in, return value out. `radar.radar_input` uses the radar samples of the record in the memory; `pipeline.record_input` calls it (the integration of Vision 6), thus `flopshot-analyse`, the benchmark and the live analysis get the radar values. | Do input or output, use a clock |
+| `flight`, `flashes`, `lenses`, `checks`, `geometry`, `reference`, `club`, `radar`, `spin`, `spinmodel`, `quality` | One step each. Pure functions: arguments in, return value out. `radar.radar_input` uses the radar samples of the record in the memory; `analyse_record` calls it (section 8.10), thus `flopshot-analyse`, the benchmark and the live analysis get the radar values. | Do input or output, use a clock |
 | `pipeline` | Calls the steps in sequence. Catches nothing: an exception goes to the caller. | Write files |
-| `result` | Makes the JSON object of the analysis result (`to_json(result, run, origin, ...)`), and a failed result after an exception (`failed_json(error, run, origin, ...)`). The other arguments are keyword arguments of the caller: the record number, the `session_id`, `created_utc`, `app`, the clock relation, the radar values and `duration_ms` (section 8.9). Section 12 of the shot record format gives the file name, the temporary file and the rename. | Write or change any other file of the record |
+| `result` | Makes the JSON object of the analysis result (`to_json(result, run, origin, ...)`), and a failed result after an exception (`failed_json(error, run, origin, ...)`). The other arguments are keyword arguments of the caller: the record number, the `session_id`, `created_utc`, `app`, the clock relation and `duration_ms` (section 8.9). Section 12 of the shot record format gives the file name, the temporary file and the rename. | Write or change any other file of the record |
 | `flopshot.core.analysis` (not in this package) | Live analysis in the app (section 12.3) | Do work in the core thread |
 | `cli` | The command for recorded sessions | - |
 

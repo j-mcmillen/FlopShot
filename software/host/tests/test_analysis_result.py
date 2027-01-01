@@ -253,7 +253,7 @@ def test_radar_comparison_and_quality_without_their_steps(analysed) -> None:
 def test_a_radar_value_of_the_input_is_measured_without_confidence(analysed) -> None:
     record, result, _inp = analysed
     radar = RadarValues(ball_speed_mps=50.0, ball_speed_sigma_mps=0.9)
-    obj = _obj(record, result, radar=radar)
+    obj = _obj(record, replace(result, radar=radar))
     assert obj["radar"]["ball_speed_mps"] == {
         "value": 50.0,
         "uncertainty": 0.9,

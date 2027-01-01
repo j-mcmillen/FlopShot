@@ -71,7 +71,7 @@ def _shot(result: Any) -> dict[str, Any]:
 
 
 def _radar(radar: Any) -> dict[str, Any]:
-    """``radar`` from the ``RadarValues`` of the input (vision-design.md sections 8.6 and
+    """``radar`` from the ``RadarValues`` of the result (vision-design.md sections 8.6 and
     8.9): status ``measured`` or ``none``, confidence null."""
     out: dict[str, Any] = {}
     for key in RADAR_KEYS:

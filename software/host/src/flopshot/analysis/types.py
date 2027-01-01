@@ -191,8 +191,9 @@ class Flash:
 
 @dataclass(frozen=True, slots=True)
 class RadarValues:
-    """The club speed and the ball speed from the side radar (section 8.6; task V6-T3 gives the
-    method). The ball speed is a check of the fit (section 8.4)."""
+    """The club speed and the ball speed from the side radar (section 8.6; section 8.10 gives the
+    method). The radar step gives no ball speed (owner decision, issue #627): the ball values are
+    ``None``, and the check of the fit with them (section 8.4) then does not apply."""
 
     club_speed_mps: float | None = None
     club_speed_sigma_mps: float | None = None
@@ -216,7 +217,8 @@ class AnalysisInput:
     session_calibration: SessionCalibration | None = None
     #: The movement status of the record (section 6.7). Default: ``"not_run"``.
     movement: MovementStatus = field(default_factory=lambda: _movement_not_run())
-    #: The club speed and the ball speed from the side radar (task V6-T3), section 8.6.
+    #: The speeds from the side radar, section 8.6. ``None`` (the usual case): ``analyse_record``
+    #: calculates them from the record (section 8.10). Another value replaces that step.
     radar: RadarValues | None = None
     #: The sound delay from the ball to the microphone (us).
     sound_delay_us: float | None = None
@@ -842,6 +844,8 @@ class AnalysisResult:
     #: orientation of each image, the reasons and the selection of the turns. ``None`` for a
     #: ball that is not marked. In the memory only. An addition of Vision 8.
     spin_measurement: SpinMeasurement | None = None
+    #: The radar values that the analysis used (section 8.10). ``None``: no usable radar data.
+    radar: RadarValues | None = None
 
 
 def _largest_sigma(cov: np.ndarray) -> float:

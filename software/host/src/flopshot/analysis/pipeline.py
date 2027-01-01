@@ -110,7 +110,7 @@ from flopshot.analysis.quality import (
     with_flags,
     with_spin,
 )
-from flopshot.analysis.radar import radar_input
+from flopshot.analysis.radar import radar_geometry, radar_input
 from flopshot.analysis.reference import reference
 from flopshot.analysis.settings import AnalysisSettings
 from flopshot.analysis.spin import SpinMeasurement, is_marked, measure_spin
@@ -122,6 +122,7 @@ from flopshot.analysis.types import (
     AnalysisInput,
     AnalysisResult,
     Association,
+    BallAtRest,
     BallFit,
     BallPositions,
     Camera,
@@ -188,7 +189,8 @@ log = logging.getLogger(__name__)
 #: 0.19.0: the flight fit (issue #627, ``flopshot.analysis.flight``) replaces the steps associate,
 #: position and fit. A ball that touches the mat gives the values of the flight after the bounce.
 #: Without a camera calibration there are no ball values.
-ANALYSIS_VERSION = "0.19.0"
+#: 0.20.0: radar step 2.0.0 (section 8.10, issue #627): a correct club speed, no ball speed.
+ANALYSIS_VERSION = "0.20.0"
 
 #: The most worker threads for parallel frame detection (issue #253; owner limit <= 4).
 _DETECT_WORKERS_MAX = 4
@@ -269,10 +271,8 @@ def record_input(
     no session calibration and the movement status ``"not_run"`` (the analysis then gives no ball
     values and no club speed, section 11.4).
 
-    The radar values come from the radar samples of the record (``radar_input``, section 8.10,
-    task V6-T3): ``None`` if the record has no usable radar data (status not ``"ok"``, missing
-    rows, no samples), else a ``RadarValues`` whose rejected values are ``None``. The toy
-    signal of the simulated controller gives ``RadarValues()`` (all ``None``). The sound delay
+    ``AnalysisInput.radar`` stays ``None``: ``analyse_record`` calculates the radar values (section
+    8.10), because they need the position of the ball at rest. The sound delay
     comes from the distance of the session calibration (``sound_delay_us``, issue #335):
     ``None`` without a session calibration that applies.
     """
@@ -288,7 +288,6 @@ def record_input(
         movement=cal.movement,
         tee_zones=_tee_zones(session, record),
         settings=settings or AnalysisSettings(),
-        radar=radar_input(record),
         sound_delay_us=sound_delay_us(cal.camera_calibration, cal.session_calibration),
     )
 
@@ -523,8 +522,18 @@ def _with_club_images(
     return replace(association, club={c: tuple(club[c]) for c in CAMERAS})
 
 
-def _radar(inp: AnalysisInput) -> RadarValues | None:
-    return inp.radar if isinstance(inp.radar, RadarValues) else None
+def _radar(
+    inp: AnalysisInput, record: ShotRecord | None, at_rest: BallAtRest | None, cal: object
+) -> RadarValues | None:
+    """The radar values of the shot (section 8.10): those of the input if it has them, else from the
+    radar samples of the record and the position of the ball at rest."""
+    if isinstance(inp.radar, RadarValues):
+        return inp.radar
+    if record is None:
+        return None
+    calibration = cal if isinstance(cal, CameraCalibration) else None
+    ball = None if at_rest is None else at_rest.p_unit_m
+    return radar_input(record, radar_geometry(ball, calibration))
 
 
 def _finite_number(value: object, positive: bool = False) -> bool:
@@ -830,7 +839,6 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         {} if record is None else {c: _not_exposed(record, c, v) for c, v in flash_frames.items()}
     )
 
-    radar = _radar(inp)
     impact = impact_from_microphone(record, inp.sound_delay_us) if record is not None else None
     # The microphone time is evidence only with the setting ``mic_hint`` (off by default, issue
     # #335), and not if it is possibly late (open item 8, task V4-T5). Else the flight fit
@@ -855,6 +863,7 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
     # there is no ball at rest, thus the club step gives no speed.
     nominal_lens = Lenses(camera_cal, session_cal, sizes).nominal
     positions = replace(flight.positions, nominal_lens=nominal_lens)
+    radar = _radar(inp, record, positions.at_rest, camera_cal)
     ball_fit = with_checks(flight.fit, evidence, radar, settings)
     association = flight.association
     association = _with_club_images(association, joined, flashes, settings, flash_frames)
@@ -966,6 +975,7 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         ),
         input_problems=tuple(problems),
         spin_measurement=measurement,
+        radar=radar,
     )
 
 
