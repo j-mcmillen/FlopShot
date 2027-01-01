@@ -156,6 +156,7 @@ from flopshot.output.sendstate import MAX_RECORD_SENDS, SendEvent
 from flopshot.storage import labels as lab
 from flopshot.storage import names
 from flopshot.storage.disk import DiskLevel, DiskStatus, UsageFunction, check_free_space
+from flopshot.storage.fileio import error_cause
 from flopshot.storage.model import (
     BALL_TYPES,
     AppInfo,
@@ -984,7 +985,7 @@ class Core:
         try:
             number = self.session.allocate_record(kind)
         except (OSError, RuntimeError) as exc:
-            self.error("storage", f"no record number for a new {kind} record: {exc}")
+            self.error("storage", f"no record number for a new {kind} record: {error_cause(exc)}")
             return None
         c = self.current
         labels = lab.new_labels(c.club, c.ball, c.player, self.utc_text())

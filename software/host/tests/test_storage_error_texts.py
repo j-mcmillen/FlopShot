@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from core_rig import Rig
 from test_storage_factory import gray_image, shot_record
 
 import flopshot.storage.writer as writer_mod
@@ -153,3 +154,33 @@ def test_error_cause(tmp_path: Path) -> None:
     assert named == f"{plain}: no-file.json"
     assert error_cause(ValueError("bad"), with_name=True) == "ValueError: bad"
     assert error_cause(OSError("no code")) == "OSError: no code"
+
+
+@pytest.mark.parametrize("kind", ["record", "calibration"])
+def test_a_record_folder_that_cannot_be_made(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """The errors of the core (``Core.new_context``, ``CalibrationManager._allocate``)."""
+    rig = Rig(tmp_path / "the-user-folder")
+    rig.ready()
+    real = Path.mkdir
+
+    def mkdir(self: Path, *args: Any, **kwargs: Any) -> None:
+        if self.name.endswith(".partial"):
+            raise OSError(28, "No space left on device", str(self))
+        real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", mkdir)
+    cause = "OSError: [Errno 28] No space left on device"
+    if kind == "record":
+        rig.feed(rig.lines(1, 5.0, mic_s=0.01), at_s=10.0)
+        rig.at(20.0)
+        expected = f"no record number for a new shot record: {cause}"
+    else:
+        assert rig.core.calibration._allocate() is None
+        expected = (
+            "Session calibration not started: the calibration record cannot be made in the "
+            f"session folder ({cause}). Look at the disk and the session folder."
+        )
+    rig.writer.flush()
+    assert expected in _errors(rig.core.session)
