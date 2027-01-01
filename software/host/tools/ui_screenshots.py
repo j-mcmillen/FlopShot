@@ -2025,7 +2025,7 @@ def new_live_view_scene(stage: Stage) -> None:
             """Not in the box, and nearer to the middle of the picture."""
             pose = user_pose(goal)
             return dataclasses.replace(
-                pose, x=0.5 + 0.1 * (pose.x - 0.5), y=0.5 + 0.1 * (pose.y - 0.5), tilt_y_deg=8.0
+                pose, u=0.5 + 0.1 * (pose.u - 0.5), v=0.5 + 0.1 * (pose.v - 0.5), tilt_y_deg=8.0
             )
 
         def obey(count: int) -> None:
@@ -2044,7 +2044,7 @@ def new_live_view_scene(stage: Stage) -> None:
         def wander(goal: Any, k: int) -> None:
             """The board moves a little, thus it is not still for the other place (3 s)."""
             pose = away(goal)
-            show(images_of(dataclasses.replace(pose, x=pose.x + 0.05 * (k % 2))))
+            show(images_of(dataclasses.replace(pose, u=pose.u + 0.05 * (k % 2))))
 
         def moving(name: str, text: str) -> None:
             """The board is not in the box."""
@@ -2079,7 +2079,6 @@ def new_live_view_scene(stage: Stage) -> None:
             window.resize(*SCREEN)
 
         in_the_box("06-hold-still-in-the-box", "The board is in the box and still")
-        obey(5)
         moving("07-half-of-the-areas", "After some poses: the areas with corners")
         app.key(_escape())
         stage.wait(lambda: step.phase == "paused", "the pause")
