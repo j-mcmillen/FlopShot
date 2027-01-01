@@ -159,6 +159,7 @@ from flopshot.core.checks import check_detection_before_impact, exposure_not_exa
 from flopshot.core.config import MIC_DISTANCE_M
 from flopshot.core.counts import SessionCounter
 from flopshot.dataset.comparison import _best, shot_row, sound_delay_us
+from flopshot.dataset.mic_distance import DEFAULT, MicDistances
 from flopshot.dataset.shotdata import NO_PATH_TEXTS
 from flopshot.output.integration import (
     OpenGolfSimConfig,
@@ -332,7 +333,7 @@ def _flags(data: Mapping[str, Any]) -> list[Mapping[str, Any]]:
 
 
 def _analysis(
-    session: str, ref: RecordRef, mic_distance_m: float
+    session: str, ref: RecordRef, distances: MicDistances
 ) -> tuple[m.AnalysisFacts | None, Mapping[str, Any], ShotDecision | None, list[str]]:
     """The facts and the JSON object of the best analysis result, the decision of the rule of
     the output, and the notes of the files that do not count."""
@@ -342,7 +343,7 @@ def _analysis(
         return None, {}, None, notes[1:]  # notes[0]: "no analysis result"
     data = best.data
     try:
-        row = shot_row(session, ref, mic_distance_m=mic_distance_m)
+        row = shot_row(session, ref, distances=distances)
     except OverflowError:  # a whole number of the record that a float cannot have
         row = None
         notes = [*notes, "a number of the record is too large: the times were not compared"]
@@ -378,28 +379,31 @@ def _analysis(
     return facts, data, decision, notes
 
 
-def _times(record: ShotRecord, lead_of_check: Any, mic_distance_m: float | None) -> m.Times:
+def _times(record: ShotRecord, lead_of_check: Any, distances: MicDistances) -> m.Times:
     """``lead_of_check``: the value of the check ``detection_before_impact`` in the record. It
-    has the distance of the recording. The caller's distance, if given, replaces it."""
+    has the distance of the recording. It counts only if no better distance is known: that of the
+    caller or that of the session calibration (then all the times of the record agree)."""
     rec = record.controller_record
     if not isinstance(rec, Mapping):
         return m.Times()
-    distance = MIC_DISTANCE_M if mic_distance_m is None else mic_distance_m
+    distance = distances.of(record)
     mic_us = _int(rec.get("mic_us"))
-    lead = _num(lead_of_check) if mic_distance_m is None else None
+    lead = _num(lead_of_check) if distance.source == DEFAULT else None
     if lead is None:
         with contextlib.suppress(OverflowError):
-            lead = _num(check_detection_before_impact(rec, distance)["value"])
+            lead = _num(check_detection_before_impact(rec, distance.metres)["value"])
     triggers = _ints(rec.get("camera_trigger_us"))
     if not triggers:  # protocol version 1: one camera trigger
         triggers = _ints([rec.get("camera_us")])
     return m.Times(
         radar_us=_int(rec.get("radar_us")),
         mic_us=mic_us,
-        mic_impact_us=None if mic_us is None else mic_us - sound_delay_us(distance),
+        mic_impact_us=None if mic_us is None else mic_us - sound_delay_us(distance.metres),
         detection_lead_us=lead,
         camera_trigger_us=triggers,
         flash_us=_ints(rec.get("flash_us")),
+        mic_distance_m=distance.metres,
+        mic_distance_source=distance.source,
     )
 
 
@@ -1027,12 +1031,11 @@ def _triage_missed(ref: RecordRef, record: MissedRecord) -> m.RecordTriage:
 
 
 def _triage_shot(
-    session: str, ref: RecordRef, record: ShotRecord, mic_distance_m: float | None
+    session: str, ref: RecordRef, record: ShotRecord, distances: MicDistances
 ) -> tuple[m.RecordTriage, list[str]]:
-    distance = MIC_DISTANCE_M if mic_distance_m is None else mic_distance_m
     checks, texts, values = _checks(record)
-    times = _times(record, values.get("detection_before_impact"), mic_distance_m)
-    analysis, data, decision, notes = _analysis(session, ref, distance)
+    times = _times(record, values.get("detection_before_impact"), distances)
+    analysis, data, decision, notes = _analysis(session, ref, distances)
     cameras = {cam: _camera(cam, record, times, data) for cam in names.CAMERAS}
     steps, first, causes = _ShotJudge(
         record, ref.path, checks, texts, values, cameras, analysis, data, decision, notes
@@ -1080,16 +1083,18 @@ def _not_readable(ref: RecordRef, error: str) -> m.RecordTriage:
 
 
 def triage_record(
-    session: str, ref: RecordRef, *, mic_distance_m: float | None = None
+    session: str, ref: RecordRef, *, distances: MicDistances | None = None
 ) -> tuple[m.RecordTriage, tuple[str, ...]]:
     """The triage of one record, and its notes for the user. It never raises for the content of
     the record: a record that cannot be read has ``readable`` false. ``session``: the name of
-    the session folder."""
+    the session folder. ``distances``: the distances to the microphone of the session (None: the
+    default)."""
+    distances = distances or MicDistances()
     try:
         if ref.kind == names.MISSED:
             triage, notes = _triage_missed(ref, read_missed(ref.path)), []
         else:
-            triage, notes = _triage_shot(session, ref, read_shot(ref.path), mic_distance_m)
+            triage, notes = _triage_shot(session, ref, read_shot(ref.path), distances)
     except Exception as exc:  # one damaged record must not stop the session
         log.warning("cannot triage the record %s: %s", ref.path.name, type(exc).__name__)
         log.debug("the traceback", exc_info=True)
@@ -1113,10 +1118,11 @@ def _other_distance(record: m.RecordTriage) -> bool:
 def triage_session(folder: Path, *, mic_distance_m: float | None = None) -> m.SessionTriage:
     """The triage of a session folder (see the module text).
 
-    ``mic_distance_m``: the distance from the ball to the microphone. The session does not have
-    it. ``None``: ``core.config.MIC_DISTANCE_M``, the default of the app and of
-    ``flopshot-compare``; ``detection_lead_us`` is then the value of the capture check, which
-    has the distance of the recording.
+    ``mic_distance_m``: the distance from the ball to the microphone for all the records.
+    ``None``: that of the session calibration that applies to each record, as in the analysis
+    (``flopshot.dataset.mic_distance``). A record without one gets
+    ``core.config.MIC_DISTANCE_M``, the default of the app; its ``detection_lead_us`` is then the
+    value of the capture check, which has the distance of the recording.
 
     ``ValueError`` for a bad distance. ``OSError`` or ``FormatError`` if ``session.json``
     cannot be read. A record that cannot be read does not stop the session.
@@ -1125,17 +1131,18 @@ def triage_session(folder: Path, *, mic_distance_m: float | None = None) -> m.Se
         raise ValueError("mic_distance_m must be a finite number of metres, 0 or more")
     folder = Path(folder).resolve()
     data = read_session(folder)
+    distances = MicDistances(data, mic_distance_m)
     records: list[m.RecordTriage] = []
     notes: list[str] = []
     for ref in data.records:
-        record, record_notes = triage_record(folder.name, ref, mic_distance_m=mic_distance_m)
+        record, record_notes = triage_record(folder.name, ref, distances=distances)
         records.append(record)
         notes.extend(record_notes)
     if data.partial:
         notes.append(f"{len(data.partial)} record folder(s) are not complete (.partial).")
     if data.bad_event_lines:
         notes.append(f"{data.bad_event_lines} line(s) of events.jsonl are damaged.")
-    other = sum(_other_distance(r) for r in records) if mic_distance_m is None else 0
+    other = sum(_other_distance(r) for r in records if r.times.mic_distance_source == DEFAULT)
     if other:
         notes.append(
             f"{other} record(s) used another distance to the microphone than {MIC_DISTANCE_M:g} m."

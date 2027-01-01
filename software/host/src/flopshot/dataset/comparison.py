@@ -22,16 +22,21 @@ What it reads (only files on the disk):
   highest ``run``. The command checks it with ``check_analysis_object``: a result that does not
   agree with the format is not used. The next file then counts, and the note tells it.
 
-It calls no analysis step and reads no ``truth.json``. This module does not import the analysis
-package; the process loads it all the same, through ``flopshot.dataset`` and ``core.checks``
-(``core.ballfind`` imports ``analysis.detect``). It calculates only the columns of the rules
+- The session calibrations of the session, for the distance to the microphone
+  (``flopshot.dataset.mic_distance``).
+
+It calls no analysis step and reads no ``truth.json``. It calculates only the columns of the rules
 below. It never writes into a session folder: the default report folder is ``./comparison``,
 and ``--out`` in a session folder is refused (the hashes of the synthetic shot sets depend on
 the files of the session).
 
 Column rules of ``comparison_shots.csv``:
 
-- ``sound_delay_us`` = ``--mic-distance-m`` / the speed of sound (343 m/s), in us.
+- ``mic_distance_m`` and ``mic_distance_source``: the distance from the ball to the microphone and
+  where it comes from (``flopshot.dataset.mic_distance``): ``given`` (``--mic-distance-m``), else
+  ``session_calibration`` (the distance of the session calibration that applies to the record, as
+  in the analysis), else ``default`` (1.0 m, not a measured distance).
+- ``sound_delay_us`` = ``mic_distance_m`` / the speed of sound (343 m/s), in us.
 - ``mic_impact_us`` = ``mic_us`` - ``sound_delay_us``.
 - ``mic_difference_us`` = ``times.mic_difference_us`` of the analysis result. If it is null:
   ``impact_us`` - ``mic_impact_us``, when the two values are known. When the value of the
@@ -76,8 +81,10 @@ from flopshot.core.checks import SPEED_OF_SOUND_M_S
 from flopshot.core.config import MIC_DISTANCE_M
 from flopshot.dataset.analysis_index import result_notes, unusable_note
 from flopshot.dataset.csv_text import TIME_COLUMNS, csv_text, fmt, fmt_time
+from flopshot.dataset.mic_distance import MicDistance, MicDistances, distances_text
 from flopshot.storage import names
 from flopshot.storage.fileio import write_bytes_atomic
+from flopshot.storage.model import ShotRecord
 from flopshot.storage.reader import FormatError, RecordRef, SessionData, read_session, read_shot
 from flopshot.storage.results import (
     ResultFile,
@@ -173,6 +180,7 @@ class ShotRow:
     impact_us: float | None = None
     mic_us: float | None = None
     mic_distance_m: float | None = None
+    mic_distance_source: str = ""
     sound_delay_us: float | None = None
     mic_impact_us: float | None = None
     mic_difference_us: float | None = None
@@ -242,13 +250,15 @@ def _best(record_dir: Path) -> tuple[ResultFile | None, list[str]]:
     return best.file, notes
 
 
-def _shot_times(ref: RecordRef) -> tuple[float | None, float | None, float | None, str]:
-    """``mic_us``, ``radar_us``, the first flash start of ``shot.json``, and a note if the
-    file cannot be read."""
+def _shot_times(
+    ref: RecordRef,
+) -> tuple[ShotRecord | None, float | None, float | None, float | None, str]:
+    """The record of ``shot.json``, its ``mic_us``, its ``radar_us``, its first flash start, and a
+    note if the file cannot be read."""
     try:
         record = read_shot(ref.path)
     except (OSError, FormatError, ValueError) as exc:
-        return None, None, None, f"shot.json cannot be read ({type(exc).__name__})"
+        return None, None, None, None, f"shot.json cannot be read ({type(exc).__name__})"
     rec = record.controller_record if isinstance(record.controller_record, Mapping) else {}
     starts = [
         float(t)
@@ -259,7 +269,7 @@ def _shot_times(ref: RecordRef) -> tuple[float | None, float | None, float | Non
         if _num(t) is not None
     ]
     first = min(starts) if starts else None
-    return _num(rec.get("mic_us")), _num(rec.get("radar_us")), first, ""
+    return record, _num(rec.get("mic_us")), _num(rec.get("radar_us")), first, ""
 
 
 def _club_note(data: Mapping[str, Any]) -> str:
@@ -274,13 +284,15 @@ def _club_note(data: Mapping[str, Any]) -> str:
     return f"{NOTE_CLUB_NONE}: {' '.join(texts)}" if texts else NOTE_CLUB_NONE
 
 
-def shot_row(session: str, ref: RecordRef, *, mic_distance_m: float) -> ShotRow:
-    """The row of one shot record (see the column rules in the module text)."""
+def shot_row(session: str, ref: RecordRef, *, distances: MicDistances) -> ShotRow:
+    """The row of one shot record (see the column rules in the module text). ``distances``: of the
+    session of the record."""
     chosen, notes = _best(ref.path)
-    mic_us, radar_us, first_flash, shot_note = _shot_times(ref)
+    record, mic_us, radar_us, first_flash, shot_note = _shot_times(ref)
     if shot_note:
         notes.append(shot_note)
-    delay = sound_delay_us(mic_distance_m)
+    distance = distances.of(record)
+    delay = sound_delay_us(distance.metres)
     mic_impact = None if mic_us is None else mic_us - delay
     values: dict[str, Any] = {}
     impact = None
@@ -329,7 +341,8 @@ def shot_row(session: str, ref: RecordRef, *, mic_distance_m: float) -> ShotRow:
         record=ref.number,
         **values,
         mic_us=mic_us,
-        mic_distance_m=mic_distance_m,
+        mic_distance_m=distance.metres,
+        mic_distance_source=distance.source,
         sound_delay_us=delay,
         mic_impact_us=mic_impact,
         mic_difference_us=mic_difference,
@@ -375,14 +388,17 @@ def read_sessions(folders: Iterable[Path]) -> list[SessionData]:
     return out
 
 
-def session_rows(data: SessionData, *, mic_distance_m: float) -> SessionRows:
-    """The rows of the shot records of one session, in the sequence of the record number."""
+def session_rows(data: SessionData, *, mic_distance_m: float | None = None) -> SessionRows:
+    """The rows of the shot records of one session, in the sequence of the record number.
+    ``mic_distance_m``: the distance to the microphone for all the records. None: that of the
+    session calibration of each record, else the default (``MicDistances``)."""
+    distances = MicDistances(data, mic_distance_m)
     out = SessionRows(data.folder.name, data.info.synthetic is not None, partial=len(data.partial))
     for ref in sorted(data.records, key=lambda r: r.number):
         if ref.kind != names.SHOT:
             out.missed += 1
             continue
-        out.rows.append(shot_row(data.folder.name, ref, mic_distance_m=mic_distance_m))
+        out.rows.append(shot_row(data.folder.name, ref, distances=distances))
     return out
 
 
@@ -816,11 +832,20 @@ def _count(n: int, word: str) -> str:
     return f"{n} {word}" if n == 1 else f"{n} {word}s"
 
 
+def _distance_sentence(rows: Iterable[ShotRow]) -> str:
+    """The distances to the microphone that the rows use, or an empty text without a row."""
+    text = distances_text(
+        MicDistance(r.mic_distance_m, r.mic_distance_source)
+        for r in rows
+        if r.mic_distance_m is not None
+    )
+    return f"Distance from the ball to the microphone: {text}. " if text else ""
+
+
 def report_html(
     sessions: Sequence[SessionRows],
     summary: Sequence[SummaryRow],
     *,
-    mic_distance_m: float,
     created_utc: str | None = None,
 ) -> str:
     """The HTML page: inline CSS and SVG, no script, no link to another file."""
@@ -864,8 +889,8 @@ def report_html(
         f'<body><main class="viz-root"><h1>{_e(title)}</h1>'
         f'<p class="meta">Made {_e(made)} (UTC) by FlopShot {_e(__version__)}. '
         f"{_count(len(rows), 'shot record')} in {_count(len(sessions), 'session')}, "
-        f"{with_result} with an analysis result, {radar} with a radar value. Microphone "
-        f"distance {mic_distance_m:g} m: sound delay {sound_delay_us(mic_distance_m):.0f} us. "
+        f"{with_result} with an analysis result, {radar} with a radar value. "
+        f"{_e(_distance_sentence(rows))}"
         "The values come from the best analysis result of each record (shot record format, "
         "section 12.2).</p>"
         + "".join(f'<p class="empty">{_e(n)}</p>' for n in notes)
@@ -898,7 +923,6 @@ def write_report(
     sessions: Sequence[SessionRows],
     out: Path,
     *,
-    mic_distance_m: float,
     created_utc: str | None = None,
 ) -> list[Path]:
     """Write the three files into ``out`` (made if necessary). Returns the paths."""
@@ -909,9 +933,7 @@ def write_report(
     files = {
         SHOTS_CSV: shots_csv(rows),
         SUMMARY_CSV: summary_csv(summary),
-        REPORT_HTML: report_html(
-            sessions, summary, mic_distance_m=mic_distance_m, created_utc=created_utc
-        ),
+        REPORT_HTML: report_html(sessions, summary, created_utc=created_utc),
     }
     paths = []
     for name, text in files.items():
@@ -998,9 +1020,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--mic-distance-m",
         type=_distance,
-        default=MIC_DISTANCE_M,
-        help=f"the distance from the ball to the microphone in metres, for the sound delay "
-        f"({MIC_DISTANCE_M:g})",
+        default=None,
+        help="the distance from the ball to the microphone in metres, for the sound delay (that of "
+        f"the session calibration of each record; without one {MIC_DISTANCE_M:g}, not measured)",
     )
     p.add_argument(
         "--utc",
@@ -1041,7 +1063,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return EXIT_SESSION
     rows = [session_rows(s, mic_distance_m=args.mic_distance_m) for s in sessions]
     try:
-        write_report(rows, args.out, mic_distance_m=args.mic_distance_m, created_utc=args.utc)
+        write_report(rows, args.out, created_utc=args.utc)
     except OSError as exc:
         print(f"{PROG}: the report cannot be written: {exc}", file=sys.stderr)
         return EXIT_NO_RESULT

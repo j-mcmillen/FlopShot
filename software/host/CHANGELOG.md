@@ -54,6 +54,7 @@ Rules:
 
 ### Changed
 
+- The check "radar detection before the impact" of each new record, `flopshot-compare` and `flopshot-triage` take the distance to the microphone from the session calibration, as the analysis. Before, they always used 1.0 m, and the sound delay was 0.8 ms to 1.5 ms too long. Without a session calibration they still use 1.0 m, and they tell that this is the default and not a measured distance. `comparison_shots.csv` has the new column `mic_distance_source` (#498).
 - The app calculates the ball speed and the launch angles with a new fit: one path for the pictures of all the flashes and the two cameras. It replaces the old steps at once. On the 57 real hits of 30 December 2026 it gives many more shots with a ball speed (#627).
 - The app can show a shot that bounced on the mat: the ball speed and the launch angles after the bounce, marked as estimated, with the note "after a bounce on the mat". Such a shot has no smash factor and no spin from the club, and OpenGolfSim always gets it with the spin 0, for each setting of the spin and also from `flopshot-opengolfsim-send` (#627).
 - A shot without a ball speed tells the reason in short words, for example "the ball left the pictures too early". A shot with ball pictures that do not fit the path is marked (#627).

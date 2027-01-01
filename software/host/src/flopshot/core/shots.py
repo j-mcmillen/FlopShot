@@ -572,8 +572,10 @@ def build_shot_record(
     cameras: dict[CameraId, CameraContext],
     created_ns: int,
     mic_distance_m: float,
+    mic_distance_default: bool = False,
 ) -> tuple[ShotRecord, list[str]]:
-    """The shot record of a complete ``OpenShot``, with its checks, and the radar problems."""
+    """The shot record of a complete ``OpenShot``, with its checks, and the radar problems.
+    ``mic_distance_m``, ``mic_distance_default``: as in ``ChecksInput``."""
     shot = open_shot.shot
     radar = radar_of(open_shot)
 
@@ -661,6 +663,7 @@ def build_shot_record(
             radar_status=radar.info.status,
             radar_missing=radar.info.missing,
             mic_distance_m=mic_distance_m,
+            mic_distance_default=mic_distance_default,
             radar_chunks_expected=radar.info.chunks_expected,
             radar_chunks_received=radar.info.chunks_received,
         )

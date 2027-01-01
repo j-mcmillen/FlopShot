@@ -40,6 +40,7 @@ from enum import IntEnum
 from pathlib import Path
 from typing import Any, Protocol
 
+from flopshot.analysis.calibration import session_mic_distance_m
 from flopshot.calibration.store import calibration_root_for
 from flopshot.cameras.frame_times import arrival_ns
 from flopshot.cameras.interface import CameraId, CameraMode, Frame
@@ -941,6 +942,13 @@ class Core:
 
     def clock_for_records(self) -> AppClock:
         return self.clock
+
+    def mic_distance_m(self) -> float | None:
+        """The distance from the ball to the microphone of the session calibration that applies to
+        the next record, or None (issue #498)."""
+        # The camera calibration of a record is that of its session calibration
+        # (``RealCalibrationProvider.selection``), thus it is not compared here.
+        return session_mic_distance_m(None, self.calibration.session_calibration)
 
     def utc_text(self, app_ns: int | None = None) -> str:
         return self.clock.utc_text(self.clock.now_ns() if app_ns is None else app_ns)

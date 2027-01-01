@@ -1244,7 +1244,7 @@ The command only reads files: `session.json`, `shot.json` of each shot record, a
 | --- | --- |
 | `<session folder>...` | One or more session folders. Two different folders with the same name are refused. |
 | `--out` | The report folder. Default: `comparison` in the current folder. A folder in a session folder is refused (exit status 2): the files of a session do not change. |
-| `--mic-distance-m` | The distance from the ball to the microphone, in metres (0 or more). Default: 1.0 (the app constant `MIC_DISTANCE_M`). The sound delay is this distance divided by 343 m/s. |
+| `--mic-distance-m` | The distance from the ball to the microphone, in metres (0 or more), for all the records. Without it: the distance of the session calibration that applies to each record (status `ok` or `warning`), and for a record without one the default 1.0 (the app constant `MIC_DISTANCE_M`, not a measured distance). The sound delay is this distance divided by 343 m/s. |
 | `--utc` | A fixed time for the report (ISO 8601, for example `2026-12-21T10:00:00Z`). Two runs on the same files then give the same bytes. Without it, the HTML file has the time of the computer. |
 
 Exit status: 0 when each shot record has an analysis result that can be read, 1 when the files are written but a shot record has no result that can be read (or when the files cannot be written), 2 for a bad argument, 3 when a session folder cannot be read (then no file is written).
@@ -1263,7 +1263,7 @@ Files in the report folder (the CSV files are UTF-8 with a byte order mark, as t
 | `ball_speed_mps`, `ball_speed_status`, `radar_ball_speed_mps`, `radar_ball_speed_status`, `radar_ball_difference` | The same for the ball speed |
 | `launch_us`, `impact_us` | `times.launch_us` and `times.impact_us` of the result (controller us) |
 | `mic_us`, `radar_us` | The microphone time and the radar detection of the controller record (`shot.json`) |
-| `mic_distance_m`, `sound_delay_us` | The distance of `--mic-distance-m` and the sound delay |
+| `mic_distance_m`, `mic_distance_source`, `sound_delay_us` | The distance to the microphone, its source (`given`: `--mic-distance-m`, `session_calibration`, or `default`: not measured) and the sound delay |
 | `mic_impact_us` | `mic_us` - `sound_delay_us` |
 | `mic_difference_us` | `times.mic_difference_us` of the result. If it is null: `impact_us` - `mic_impact_us`. When the value of the result is used, the note tells it: the analysis used its own sound delay. |
 | `radar_lead_us` | `impact_us` - `radar_us`. Positive: the radar detection is before the impact. `radar_us` is the end of the last radar block of the detection (steps of about 5 ms): this is the lead of the trigger before the impact, not a second impact time. The analysis result has no field for an impact time from the radar. |
@@ -1311,7 +1311,7 @@ The command only reads the files of a session. It takes no session lock, writes 
 | --- | --- |
 | `<session folder>...` | One or more session folders. Two different folders with the same name are refused. With more than one, the page also has the conditions for the set. |
 | `--output` | The HTML file. Default: `triage.html` in the current folder; an earlier file is replaced. A file in a session folder, a folder, and a file that is not a regular file (for example a device) are refused (exit status 2). |
-| `--mic-distance-m` | The distance from the ball to the microphone, in metres (0 or more). `--mic-distance` is the same option. Default: 1.0 (the app constant `MIC_DISTANCE_M`), and the time from the detection to the impact is the value of the capture check, which has the distance of the recording. |
+| `--mic-distance-m` | The distance from the ball to the microphone, in metres (0 or more). `--mic-distance` is the same option. Without it: the distance of the session calibration that applies to each record (status `ok` or `warning`). A record without one has the default 1.0 (the app constant `MIC_DISTANCE_M`, not a measured distance), and its time from the detection to the impact is the value of the capture check, which has the distance of the recording. The page tells which distance it uses. |
 | `--no-images` | No small images. This is the fastest report. |
 | `--failed-images-only` | Small images only for the records in which not all the steps pass. Default: each shot record gets its images. |
 | `--no-detect` | Do not start the detector: the images show only the ball at rest of the analysis result. |

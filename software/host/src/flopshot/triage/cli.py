@@ -234,7 +234,8 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="M",
         help="the distance from the ball to the microphone in metres, for the sound delay "
-        f"({MIC_DISTANCE_M:g}; the capture check keeps the distance of the recording)",
+        f"(that of the session calibration of each record; without one {MIC_DISTANCE_M:g}, not "
+        "measured, and the capture check keeps the distance of the recording)",
     )
     images = p.add_mutually_exclusive_group()
     images.add_argument(
