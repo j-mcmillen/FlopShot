@@ -398,6 +398,10 @@ class StartBoardCapture:
     #: The expected distance between the cameras (m), for the trial calculation of the guidance and
     #: for the final calculation (issue #658). None: 0.25 m; with ``resume``: no change.
     camera_spacing_m: float | None = None
+    #: The height of the cameras above the mat (m), for the coverage that the guidance and the
+    #: calculation ask for (issue #679). 0: not known, all the image is necessary. None: not known;
+    #: with ``resume``: no change.
+    camera_height_m: float | None = None
     #: What starts the picture of a pose (issue #558). "time": the clock, with ``pose_s``. "still":
     #: the app takes it when the board is in the target (``BoardCaptureEvent.target``) and still;
     #: ``pose_s`` is then only for the time after a fault of the live view. ``resume`` uses the
@@ -447,6 +451,8 @@ class EndBoardCapture:
     #: The expected distance between the cameras (m) of now, for this calculation and for the
     #: pictures that follow it. None: no change.
     camera_spacing_m: float | None = None
+    #: The height of the cameras above the mat (m) in the same way. 0: not known. None: no change.
+    camera_height_m: float | None = None
 
 
 @dataclass(frozen=True, slots=True)

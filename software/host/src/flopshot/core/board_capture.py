@@ -134,6 +134,8 @@ from flopshot.calibration.flash_pictures import (
     BURST_COUNT,
     BURST_PERIOD_US,
     BURSTS,
+    LOST_FRAME,
+    LOST_FRAME_HELP,
     NO_BURST,
     NO_BURST_HELP,
     OTHER_LAYOUT,
@@ -143,6 +145,7 @@ from flopshot.calibration.flash_pictures import (
     PoseResult,
 )
 from flopshot.calibration.folder import FolderSolve
+from flopshot.calibration.guidance import DEFAULT_GUIDANCE, with_camera_height
 from flopshot.calibration.lens_focus import FocusMeter
 from flopshot.calibration.result import Optics
 from flopshot.calibration.solve import DEFAULT_BASELINE_M, DEFAULT_SETTINGS
@@ -158,6 +161,14 @@ from flopshot.core.stream import brightness
 from flopshot.core.watch_light import _CLOSE, BLOCKED
 from flopshot.link.client import LinkError
 from flopshot.link.protocol import Cal, CalFrame
+
+try:
+    from flopshot.calibration.camera_light import light_warning
+except ImportError:  # the module is a part of the same package (issue #680)
+
+    def light_warning(levels_a: Sequence[float], levels_b: Sequence[float]) -> str | None:
+        return None
+
 
 if TYPE_CHECKING:
     from flopshot.core.core import Core
@@ -190,6 +201,9 @@ POSE_MAX_S = 30.0
 #: The expected distance between the cameras (m) that the core accepts (issue #658).
 SPACING_MIN_M = 0.1
 SPACING_MAX_M = 0.6
+#: The height of the cameras above the mat (m) that the core accepts (issue #679), or 0: not known.
+HEIGHT_MIN_M = 0.04
+HEIGHT_MAX_M = 0.5
 #: "hold still" starts this time before the flash sequence.
 HOLD_S = 1.5
 #: The user has this time or more to move the board, also after a slow examination of the pictures.
@@ -213,6 +227,9 @@ FAILURES_MAX = 5
 #: The frames of the watch flashes for ``Burst.watch`` came in this time before the first burst of
 #: the pose. The user holds the board still for longer (``HOLD_S``), thus they show the same scene.
 WATCH_BEFORE_NS = S_NS // 2
+#: ``Burst.lost``: the next frame after a lost frame of the burst has its time in this time after
+#: the last flash. The next watch flash comes later.
+LOST_AFTER_NS = 50_000_000
 #: Such a frame is this much above the dark frames, or more (grey levels). One watch flash gave 6.
 WATCH_LIGHT_MIN = 1.0
 #: No light from a watch flash for this time: the focus step tells it.
@@ -221,6 +238,11 @@ FOCUS_QUIET_NS = 2 * S_NS
 #: takes 20 ms to 40 ms for the two cameras, and up to 0.2 s with a far board (more than 0.8 m). The
 #: watch flashes give 9 lit frames each second.
 LIVE_PERIOD_NS = S_NS // 5
+#: Two frames of the two cameras show the same watch flash if their times differ by less than this.
+#: The watch flashes come each 105 ms, and the exposures of the two cameras do not start together.
+SAME_FLASH_NS = 40_000_000
+#: The comparison of the light of the cameras (issue #680) uses this many watch flashes: 2 s.
+LIGHT_PAIRS = 20
 #: A camera without a lit frame for this time: the live view tells it one time.
 LIVE_QUIET_NS = 2 * S_NS
 
@@ -434,6 +456,11 @@ class BoardCaptureManager:
         self._live_quiet: set[CameraId] = set()
         self._live_busy = False
         self._live_job_ns = 0
+        #: The mean level of the newest lit frame of each camera with its time, the levels of the
+        #: two cameras for the same watch flashes, and the warning ("": none; None: not yet known).
+        self._level: dict[CameraId, tuple[int, float]] = {}
+        self._level_pairs: list[tuple[float, float]] = []
+        self._light_warning: str | None = None
         #: The number of the cycle, and the last one with a fault of the live view.
         self._live_no = self._live_fault_no = 0
         self._limit = FlashLimit()
@@ -553,6 +580,7 @@ class BoardCaptureManager:
                 pose_s=None if command is None else command.pose_s,
                 target=self._shown_target,
                 pose_by=self._pose_by,
+                light_warning=self._light_warning or "",
             )
         )
 
@@ -602,7 +630,7 @@ class BoardCaptureManager:
             return POSE_TIME.format(POSE_MIN_S, POSE_MAX_S)
         if command.trigger not in ("time", "still"):
             return f"There is no mode {command.trigger!r} for the pictures."
-        return _spacing_reason(command.camera_spacing_m)
+        return _spacing_reason(command.camera_spacing_m) or _height_reason(command.camera_height_m)
 
     def set_pose_time(self, command: cmd.SetBoardPoseTime) -> None:
         """``SetBoardPoseTime``. The bursts of a pose and its "hold still" do not change."""
@@ -706,6 +734,11 @@ class BoardCaptureManager:
             assert self._capture is not None
             if self._capture.use_spacing(spacing):
                 new_sizes += f"{_spacing_text(spacing)} "
+        height = command.camera_height_m
+        if not reason and command.resume and height is not None:
+            assert self._capture is not None
+            if self._capture.use_camera_height(height or None):
+                new_sizes += f"{_height_text(height)} "
         if reason:
             self._not_started(reason)
             return
@@ -777,7 +810,13 @@ class BoardCaptureManager:
             DEFAULT_SETTINGS,
             mechanical_baseline_m=DEFAULT_BASELINE_M if spacing is None else spacing,
         )
-        return FlashCapture(board, PictureFolder(path, info), settings=settings)
+        height = command.camera_height_m or None
+        return FlashCapture(
+            board,
+            PictureFolder(path, info),
+            settings=with_camera_height(settings, height),
+            guide=dataclasses.replace(DEFAULT_GUIDANCE, camera_height_m=height),
+        )
 
     def end(self, command: cmd.EndBoardCapture) -> None:
         """Calculate with the pictures, or end without a calculation (the pictures stay in the
@@ -794,7 +833,8 @@ class BoardCaptureManager:
             self._refuse(OTHER_LAYOUT)
             return
         spacing = command.camera_spacing_m if command.calculate else None
-        if reason := _spacing_reason(spacing):
+        height = command.camera_height_m if command.calculate else None
+        if reason := _spacing_reason(spacing) or _height_reason(height):
             self._refuse(reason)
             return
         self.core.calibration.drop_board_flash()
@@ -804,7 +844,7 @@ class BoardCaptureManager:
                 if self.phase in _CYCLE:
                     self._pause("no good pictures of the board until now.")
                 return
-            self._calculate(board, spacing)
+            self._calculate(board, spacing, height)
         elif self.phase != "off":
             capture = self._capture
             text = "Camera calibration ended without a calculation."
@@ -817,9 +857,14 @@ class BoardCaptureManager:
             self._capture = self._last = self._solved = None
             self._set("off", text)
 
-    def _calculate(self, board: BoardSpec | None = None, spacing_m: float | None = None) -> None:
+    def _calculate(
+        self,
+        board: BoardSpec | None = None,
+        spacing_m: float | None = None,
+        height_m: float | None = None,
+    ) -> None:
         """``board``: its new sizes for the pictures. ``spacing_m``: the new expected distance
-        between the cameras."""
+        between the cameras. ``height_m``: their new height above the mat (0: not known)."""
         capture, command = self._capture, self._command
         assert capture is not None and command is not None
         root = self.core.calibration.calibration_root
@@ -829,6 +874,8 @@ class BoardCaptureManager:
             self.core.info("calibration", _sizes_text(board))
         if spacing_m is not None and spacing_m != capture.settings.mechanical_baseline_m:
             self.core.info("calibration", _spacing_text(spacing_m))
+        if height_m is not None and (height_m or None) != capture.guide.camera_height_m:
+            self.core.info("calibration", _height_text(height_m))
 
         def job() -> FolderSolve:
             # After the pose that is possibly still in work: the same thread.
@@ -836,6 +883,8 @@ class BoardCaptureManager:
                 capture.use_board(board)
             if spacing_m is not None:
                 capture.use_spacing(spacing_m)
+            if height_m is not None:
+                capture.use_camera_height(height_m or None)
             return capture.solve(
                 optics=optics, jackknife=command.uncertainty, calibration_root=root
             )
@@ -1058,7 +1107,12 @@ class BoardCaptureManager:
                 return None
             if relation is not None:
                 times = relation.to_app_ns(rec.flash_us[0]), relation.to_app_ns(rec.flash_us[-1])
-        return Burst(dict(flash.lit), times, dict(flash.problems))
+        lost: dict[str, int] = {}
+        if times is not None:
+            for c in CAMERA_IDS:
+                found = self.core.frames.between(c, times[0], times[1] + LOST_AFTER_NS)
+                lost[c] = sum(f.lost_before for f in found)
+        return Burst(dict(flash.lit), times, dict(flash.problems), lost=lost)
 
     def _flashed(self, flash: BoardFlash) -> None:
         """The end of a flash sequence (``CalibrationManager.board_flash``)."""
@@ -1123,7 +1177,9 @@ class BoardCaptureManager:
         self._failures += 1
         if self._failures < FAILURES_MAX:
             return False
-        if NO_BURST in why:
+        if LOST_FRAME in why:
+            why += f". {LOST_FRAME_HELP}"
+        elif NO_BURST in why:
             why += f". {NO_BURST_HELP}"
         self._pause(f"no picture from {FAILURES_MAX} poses with the strobe: {why}")
         return True
@@ -1288,10 +1344,32 @@ class BoardCaptureManager:
                     self._focus_seen_ns = now
                 else:
                     self._live_images[camera] = (t_ns, image)
+                    self._compare_light(camera, t_ns, image)
                     self._live_last[camera] = (t_ns, now)
                     self._live_quiet.discard(camera)
         if self.focus:
             self._measure_focus()
+
+    def _compare_light(self, camera: CameraId, t_ns: int, image: np.ndarray) -> None:
+        """One time at the start of the pictures: a warning if one camera has much less light than
+        the other one for the same watch flashes. The pictures go on."""
+        if self._light_warning is not None:
+            return
+        self._level[camera] = (t_ns, mean_level(image) or 0.0)
+        if len(self._level) < 2:
+            return
+        (t_a, level_a), (t_b, level_b) = self._level["a"], self._level["b"]
+        if abs(t_a - t_b) >= SAME_FLASH_NS:
+            return
+        self._level.clear()  # one pair for each flash
+        self._level_pairs.append((level_a, level_b))
+        if len(self._level_pairs) < LIGHT_PAIRS:
+            return
+        levels = [list(x) for x in zip(*self._level_pairs, strict=True)]
+        self._light_warning = light_warning(levels[0], levels[1]) or ""
+        if self._light_warning:
+            self.core.warn("calibration", self._light_warning)
+            self._emit()
 
     # ------------------------------------------------------------------ the automatic picture
 
@@ -1326,6 +1404,7 @@ class BoardCaptureManager:
             sizes,
             tuple(capture.pictures),
             capture.settings.mechanical_baseline_m or DEFAULT_BASELINE_M,
+            capture.guide.camera_height_m,
         )
         if tried and old is not None:
             self._tried = [k for k in self._tried if k != old.key] + [old.key]
@@ -1467,6 +1546,9 @@ class BoardCaptureManager:
         self._live_no += 1
         self._live_quiet.clear()
         now = self.core.clock.now_ns()
+        self._level.clear()
+        self._level_pairs.clear()
+        self._light_warning = None
         self._live_last = {c: (None, now) for c in CAMERA_IDS}
         self._target = None
         self._forget_sights(now)
@@ -1585,6 +1667,22 @@ def _spacing_reason(spacing_m: float | None) -> str:
         return ""
     low, high = SPACING_MIN_M * 1000, SPACING_MAX_M * 1000
     return f"The camera spacing must be {low:.0f} mm to {high:.0f} mm."
+
+
+def _height_text(height_m: float) -> str:
+    value = f"{height_m * 1000:.0f} mm" if height_m else "not known"
+    return f"All the pictures use the new height of the cameras above the mat: {value}."
+
+
+def _height_reason(height_m: float | None) -> str:
+    """Why the core does not accept this height of the cameras above the mat (empty: it does)."""
+    if height_m is None or height_m == 0 or HEIGHT_MIN_M <= height_m <= HEIGHT_MAX_M:
+        return ""
+    low, high = HEIGHT_MIN_M * 1000, HEIGHT_MAX_M * 1000
+    return (
+        f"The height of the cameras above the mat must be {low:.0f} mm to {high:.0f} mm, or empty "
+        "(not known)."
+    )
 
 
 _DEFAULT = cmd.StartBoardCapture()

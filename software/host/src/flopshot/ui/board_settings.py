@@ -1,11 +1,12 @@
 """The values of the camera calibration that the app keeps: the board, with its file and its
-measured sizes (issue #630), and the expected camera spacing (issue #658).
+measured sizes (issue #630), the expected camera spacing (issue #658), and the height of the cameras
+above the mat (issue #679).
 
 The user gives these values one time, on the page "Camera calibration". The page "Focus of the
 lenses" only shows them and uses them. They are in the preference store. The numbers
 of the board itself stay in its file (``calibration.board.read_board``): the app reads the file
-again when it changed. The camera spacing is a property of the unit, not of the board: another
-board does not change it.
+again when it changed. The camera spacing and the height are properties of the unit, not of the
+board: another board does not change them.
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from typing import Any
 
 from flopshot.calibration.board import BoardSpec, read_board
 from flopshot.calibration.solve import DEFAULT_BASELINE_M
-from flopshot.core.board_capture import SPACING_MAX_M, SPACING_MIN_M
+from flopshot.core.board_capture import HEIGHT_MAX_M, HEIGHT_MIN_M, SPACING_MAX_M, SPACING_MIN_M
 
 log = logging.getLogger(__name__)
 
@@ -27,10 +28,13 @@ FILE_KEY = "calibration_board/file"
 SQUARE_KEY = "calibration_board/square_mm"
 MARKER_KEY = "calibration_board/marker_mm"
 SPACING_KEY = "camera_calibration/camera_spacing_mm"
+HEIGHT_KEY = "camera_calibration/camera_height_mm"
 
 #: The expected distance between the cameras (mm): the default, and the range of the core.
 SPACING_MM = DEFAULT_BASELINE_M * 1000.0
 SPACING_MIN_MM, SPACING_MAX_MM = SPACING_MIN_M * 1000.0, SPACING_MAX_M * 1000.0
+#: The height of the cameras above the mat (mm): the range of the core. 0: not known.
+HEIGHT_MIN_MM, HEIGHT_MAX_MM = HEIGHT_MIN_M * 1000.0, HEIGHT_MAX_M * 1000.0
 
 NO_BOARD_TEXT = "No board is selected."
 #: Where the user gives the values.
@@ -104,6 +108,28 @@ def save_spacing_mm(store: Any, spacing_mm: float) -> None:
     if store is None or load_spacing_mm(store) == spacing_mm:
         return
     store.setValue(SPACING_KEY, spacing_mm)
+    store.sync()
+
+
+def valid_height_mm(height_mm: float) -> float:
+    """The height if the core accepts it, else 0: not known."""
+    return height_mm if HEIGHT_MIN_MM <= height_mm <= HEIGHT_MAX_MM else 0.0
+
+
+def load_height_mm(store: Any) -> float:
+    """The kept height of the cameras above the mat (mm), or 0: not known."""
+    value = None if store is None else store.value(HEIGHT_KEY)
+    try:
+        return valid_height_mm(float(str(value or 0)))
+    except ValueError:
+        log.warning("the kept height of the cameras is not valid: %r", value)
+        return 0.0
+
+
+def save_height_mm(store: Any, height_mm: float) -> None:
+    if store is None or load_height_mm(store) == height_mm:
+        return
+    store.setValue(HEIGHT_KEY, height_mm)
     store.sync()
 
 

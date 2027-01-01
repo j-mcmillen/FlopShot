@@ -1,6 +1,6 @@
-"""The light that a picture must have to be the burst of a pose (``burst_min``, issue #616): dark
-pictures, and bright pictures of a board near the cameras. The grey levels of the pictures are made
-directly from the ratios that were measured at the bench."""
+"""The light that a picture must have to be the burst of a pose (``burst_light``, issues #616 and
+#679): far boards (dark pictures) and near boards (bright pictures). The pictures are made from a
+number of flashes with the measured grey levels of the camera (``LEVELS``)."""
 
 from __future__ import annotations
 
@@ -14,11 +14,12 @@ from flopshot.calibration.board import DEFAULT_BOARD
 from flopshot.calibration.capture import PictureFolder, capture_info
 from flopshot.calibration.flash_pictures import (
     BURST_MIN,
-    BURST_MIN_BRIGHT,
+    LOST_FRAME,
     NO_BURST,
     TWO_BURSTS,
     Burst,
     FlashCapture,
+    burst_light,
     burst_min,
     burst_picture,
     watch_flashes,
@@ -28,18 +29,19 @@ from flopshot.cameras.interface import Frame
 
 MS = 1_000_000
 FLASHES = (0, 1_350_000)
-#: Issue #616, one calibration at the bench, the bursts that are completely in one frame: the mean
-#: levels of the watch frame, and the smallest and the largest ratio.
-MEASURED = [
-    ((5.0, 10.0), (3.73, 4.61)),
-    ((10.0, 15.0), (3.12, 4.35)),
-    ((15.0, 20.0), (3.40, 3.73)),
-    ((20.0, 30.0), (2.99, 3.32)),
-    ((30.0, 35.0, 45.0), (2.45, 2.66)),
-]
-ROWS = [(level, ratio) for levels, ratios in MEASURED for level in levels for ratio in ratios]
-DARK = (5.0, 12.0, 20.0)
-BRIGHT = (30.0, 35.0, 45.0)
+#: The grey level of a pixel for its light (1: the light that gives 10 grey levels), from the median
+#: levels of the same pixels with one, two and four flashes (bench, 30 December 2026).
+LIGHT = (0.0, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0)
+LEVELS = (0.0, 0.5, 2.5, 10.0, 24.0, 49.0, 84.0, 130.0, 181.0, 220.0)
+
+#: The scenes: the light of one watch flash on the room behind the board and on the white squares,
+#: and the part of the picture that the board has.
+Scene = tuple[float, float, float]
+FAR: list[Scene] = [(0.8, 3.0, 0.3), (1.0, 6.0, 0.4)]
+MIDDLE: list[Scene] = [(1.0, 12.0, 0.4), (1.0, 14.0, 0.6)]
+#: A complete burst has less than 2.2 times the mean level of the watch frame.
+NEAR: list[Scene] = [(1.0, 32.0, 0.3), (1.0, 32.0, 0.35), (1.0, 32.0, 0.5), (1.3, 30.0, 0.9)]
+SCENES = [*FAR, *MIDDLE, *NEAR]
 
 
 @pytest.fixture
@@ -48,12 +50,17 @@ def capture(tmp_path: Path) -> FlashCapture:
     return FlashCapture(DEFAULT_BOARD, PictureFolder(tmp_path / "pictures", info))
 
 
-def of_level(level: float) -> np.ndarray:
-    """A small picture with this mean level, also in each 8th pixel. No pixel is at its limit."""
-    ramp = np.tile(np.repeat(np.linspace(0.5, 1.5, 30), 8), (160, 1)) * level
-    image = np.floor(ramp + np.random.default_rng(1).random(ramp.shape))
-    assert image.max() < 250
-    return image.astype(np.uint8)
+def picture(scene: Scene, flashes: float, shift: int = 0) -> np.ndarray:
+    """The scene with this number of flashes. ``shift``: the board moved to the right (px)."""
+    room, white, part = scene
+    rng = np.random.default_rng(1)
+    light = room * rng.uniform(0.4, 1.6, (160, 240))
+    width = round(240 * part)
+    board = white * rng.uniform(0.8, 1.2, (160, width))
+    row, col = np.mgrid[0:160, 0:width]
+    board[(row // 20 + col // 20) % 2 == 0] /= 8  # the black squares
+    light[:, shift : shift + width] = board[:, : 240 - shift]
+    return np.round(np.interp(light * flashes, LIGHT, LEVELS)).astype(np.uint8)
 
 
 def frame_of(image: np.ndarray, sequence: int, camera: str = "a") -> Frame:
@@ -61,92 +68,137 @@ def frame_of(image: np.ndarray, sequence: int, camera: str = "a") -> Frame:
     return Frame(camera, sequence, (20 + 8 * sequence) * MS, image, "png-gray8", w, h)  # type: ignore[arg-type]
 
 
-def burst_of(level: float, *lit: tuple[int, float], camera: str = "a") -> Burst:
-    """A burst after a watch frame with this level. ``lit``: the sequence number and the ratio of
-    each lit frame, the brightest one first."""
-    frames = [frame_of(of_level(level * ratio), n, camera) for n, ratio in lit]
-    watch = Frame(camera, 0, -90 * MS, of_level(level), "png-gray8", 240, 160)  # type: ignore[arg-type]
-    return Burst({camera: frames}, FLASHES, watch={camera: watch})
+def burst_of(scene: Scene, *lit: tuple[int, float], camera: str = "a", lost: int = 0) -> Burst:
+    """A burst after a watch frame of the scene. ``lit``: the sequence number and the number of the
+    flashes of each lit frame, the brightest one first."""
+    frames = [frame_of(picture(scene, flashes), n, camera) for n, flashes in lit]
+    watch = Frame(camera, 0, -90 * MS, picture(scene, 1), "png-gray8", 240, 160)  # type: ignore[arg-type]
+    return Burst({camera: frames}, FLASHES, watch={camera: watch}, lost={camera: lost})
 
 
-def used(level: float, *lit: tuple[int, float]) -> bool:
-    return burst_picture(burst_of(level, *lit), "a") is not None
+def used(scene: Scene, *lit: tuple[int, float]) -> bool:
+    return burst_picture(burst_of(scene, *lit), "a") is not None
 
 
-def test_the_limit_depends_on_the_level_of_the_watch_frame() -> None:
-    assert [burst_min(level) for level in (0.0, 20.0)] == [BURST_MIN] * 2 == [2.6] * 2
-    assert burst_min(25.0) == pytest.approx(2.4)
-    assert (
-        [burst_min(level) for level in (30.0, 45.0, 255.0)] == [BURST_MIN_BRIGHT] * 3 == [2.2] * 3
-    )
+@pytest.mark.parametrize("scene", SCENES)
+def test_a_complete_burst_is_used(scene: Scene) -> None:
+    light = burst_light(picture(scene, 4), picture(scene, 1))
+    assert light.limit == BURST_MIN and light.ratio > 1.2 * BURST_MIN
+    assert used(scene, (1, 4)) and used(scene, (1, 4), (9, 1))
+    assert used(scene, (1, 3))  # three flashes: the two cameras have light of the same burst
 
 
-@pytest.mark.parametrize(("level", "ratio"), ROWS)
-def test_each_measured_burst_is_used(level: float, ratio: float) -> None:
-    """Before, the app refused the bursts of the last row."""
-    assert watch_flashes(of_level(level * ratio), of_level(level)) == pytest.approx(ratio, rel=0.01)
-    assert used(level, (1, ratio))
-
-
-@pytest.mark.parametrize("level", [*DARK, 25.0, *BRIGHT])
-def test_watch_flashes_are_never_a_burst(level: float) -> None:
-    assert not used(level, (1, 1.0))
-    assert not used(level, (1, 1.0), (2, 1.0))  # neighbours: the frames between them were lost
-    assert not used(level, (1, 1.0), (9, 1.0))
+@pytest.mark.parametrize("scene", NEAR)
+def test_the_mean_level_does_not_tell_the_burst_of_a_near_board(scene: Scene) -> None:
+    """The rule of before refused these bursts: its smallest limit was 2.2."""
+    assert watch_flashes(picture(scene, 4), picture(scene, 1)) < 2.2
 
 
 @pytest.mark.parametrize(
-    ("level", "ratio"),
-    # Dark: two flashes of the largest measured burst (5.1). Bright: the two measured halves.
-    [*((x, 2.55) for x in DARK), *((x, r) for x in BRIGHT for r in (1.61, 1.66))],
+    ("part", "level", "ratio"),
+    # The log of 1 January 2027, camera A: the refused bursts without a lost frame in their time.
+    [(0.35, 45.6, 2.09), (0.35, 45.6, 2.04), (0.35, 45.6, 2.03), (0.5, 58.7, 1.90)],
 )
-def test_a_half_of_a_burst_is_not_used(level: float, ratio: float) -> None:
+def test_the_refused_bursts_of_the_bench_are_used(part: float, level: float, ratio: float) -> None:
+    """A scene with the watch level and with the ratio of the mean levels of the log line."""
+    scene = (1.0, 32.0, part)
+    watch = picture(scene, 1)
+    assert float(watch.mean()) == pytest.approx(level, rel=0.06)
+    assert watch_flashes(picture(scene, 4), watch) == pytest.approx(ratio, rel=0.06)
+    assert used(scene, (1, 4))
+
+
+@pytest.mark.parametrize("scene", SCENES)
+def test_watch_flashes_are_never_a_burst(scene: Scene) -> None:
+    """Also the 6 lines of the log with the ratio 0.99: a watch flash has 0.99 times the light of
+    the watch flash before it."""
+    assert not used(scene, (1, 1)) and not used(scene, (1, 0.99))
+    assert not used(scene, (1, 1), (2, 1))  # neighbours: the frames between them were lost
+    assert not used(scene, (1, 1), (9, 1))
+
+
+@pytest.mark.parametrize("scene", SCENES)
+def test_a_half_of_a_burst_is_not_used(scene: Scene) -> None:
     """The other frame of the burst was lost."""
-    assert not used(level, (1, ratio))
-    assert not used(level, (1, ratio), (9, 1.0))  # and a later watch flash
+    assert not used(scene, (1, 2)) and not used(scene, (1, 2), (9, 1))
 
 
-@pytest.mark.parametrize("level", BRIGHT)
-def test_a_bright_burst_in_two_frames_is_used(level: float) -> None:
-    found = burst_picture(burst_of(level, (1, 1.66), (2, 1.61)), "a")
-    assert found is not None
-    assert found.light == pytest.approx(level * 3.27, rel=0.02)
-    assert not used(level, (1, 1.66), (3, 1.61))  # not neighbours
+@pytest.mark.parametrize("scene", SCENES)
+def test_a_burst_in_two_frames_is_used(scene: Scene) -> None:
+    found = burst_picture(burst_of(scene, (1, 2), (2, 2)), "a")
+    half = picture(scene, 2).astype(int)
+    assert found is not None and np.array_equal(found.image, np.minimum(2 * half, 255))
+    assert not used(scene, (1, 2), (3, 2))  # not neighbours
 
 
-@pytest.mark.parametrize("level", BRIGHT)
-def test_two_bright_bursts_are_not_used(capture: FlashCapture, level: float) -> None:
-    result = capture.offer([burst_of(level, (1, 2.5), (9, 2.45))])
+@pytest.mark.parametrize("scene", SCENES)
+def test_a_board_that_moves_does_not_make_a_burst(scene: Scene) -> None:
+    """White squares come to the places of the black ones: the places of the pixels do not count."""
+    watch = picture(scene, 1)
+    for shift in (7, 20, 24):
+        one, four = (burst_light(picture(scene, n, shift), watch).ratio for n in (1, 4))
+        assert one < 1.3 and four > BURST_MIN
+
+
+def test_a_frame_with_all_the_light_gets_no_neighbour() -> None:
+    """The neighbour is the frame of a watch flash, when the frames between were lost without a
+    sign."""
+    watch, full, less = (np.full((160, 240), n, dtype=np.uint8) for n in (10, 45, 40))
+    for image, light in ((full, 45), (less, 50)):
+        frames = [frame_of(image, 1), frame_of(watch, 2)]
+        found = burst_picture(Burst({"a": frames}, FLASHES, watch={"a": frame_of(watch, 0)}), "a")
+        assert found is not None and found.light == light
+
+
+def test_a_watch_frame_without_pixels_in_the_band() -> None:
+    """The mean levels count, with the limit for the level of the watch frame."""
+    assert [burst_min(level) for level in (0.0, 20.0, 25.0, 30.0, 255.0)] == pytest.approx(
+        [2.6, 2.6, 2.4, 2.2, 2.2]
+    )
+    for level, limit in ((5, 2.6), (60, 2.2)):
+        watch = np.full((160, 240), level, dtype=np.uint8)
+        light = burst_light(np.full((160, 240), 3 * level, dtype=np.uint8), watch)
+        assert (light.ratio, light.limit) == (pytest.approx(3.0), pytest.approx(limit))
+
+
+def test_two_bright_bursts_are_not_used(capture: FlashCapture) -> None:
+    result = capture.offer([burst_of(NEAR[0], (1, 4), (9, 4))])
     assert not result.complete and result.cameras["a"].text == TWO_BURSTS
-    assert used(level, (1, 2.45), (9, 1.0))  # a watch flash is not a second burst
 
 
-def test_the_log_has_one_line_for_each_refused_burst(
+def test_the_log_has_one_line_for_each_burst(
     capture: FlashCapture, caplog: pytest.LogCaptureFixture
 ) -> None:
     """The app examines a refused camera again for the text of the pose: no second line."""
     caplog.set_level(logging.INFO, logger="flopshot.calibration.flash_pictures")
-    first = burst_of(40.0, (1, 1.66))
-    other = burst_of(12.0, (1, 1.0), (2, 1.0), camera="b")
-    both = Burst({**first.frames, **other.frames}, FLASHES, watch={**first.watch, **other.watch})
-    result = capture.offer([both, burst_of(40.0, (1, 2.5))])
-    assert [p.text for p in result.cameras.values()] == [NO_BURST, NO_BURST]
-    assert caplog.messages == [
-        "calibration: camera a, burst 1 refused: watch frame level 40.0, picture level 66.4 "
-        "(one frame), ratio 1.66, limit 2.20",
-        "calibration: camera b, burst 1 refused: watch frame level 12.0, picture level 24.0 "
-        "(the sum of two frames), ratio 2.00, limit 2.60",
-    ]
-    caplog.clear()
-    capture.offer([burst_of(40.0, (1, 2.5)), burst_of(40.0, (1, 2.5), (9, 2.45))])
-    (line,) = caplog.messages
-    assert "camera a, burst 2 refused" in line and "one more frame with ratio 2.45" in line
-    caplog.clear()
-    capture.offer([burst_of(40.0, (1, 2.5)), burst_of(10.0, (1, 4.0))])
-    (line,) = caplog.messages
-    assert line.endswith(
-        "burst 2 refused: picture level 40.0, and 100.0 in the other burst of the pose"
+    near, far = NEAR[0], FAR[0]
+    first = burst_of(near, (1, 2), lost=1)
+    other = burst_of(far, (1, 1), (2, 1), camera="b")
+    both = Burst(
+        {**first.frames, **other.frames},
+        FLASHES,
+        watch={**first.watch, **other.watch},
+        lost=first.lost,
     )
+    result = capture.offer([both, burst_of(near, (1, 4))])
+    assert [p.text for p in result.cameras.values()] == [LOST_FRAME, NO_BURST]
+    a, b, good = caplog.messages
+    assert a.startswith("calibration: camera a, burst 1 refused: watch frame level ")
+    assert "(one frame), ratio 2." in a
+    assert a.endswith("limit 2.60, 1 frame(s) lost in the time of the burst")
+    assert b.startswith("calibration: camera b, burst 1 refused: watch frame level ")
+    assert b.endswith("(the sum of two frames), ratio 2.00, limit 2.60")
+    assert good.startswith("calibration: camera a, burst 2 used: watch frame level ")
     caplog.clear()
-    capture.offer([burst_of(40.0, (1, 2.5))])
-    assert not caplog.messages
+    capture.offer([burst_of(near, (1, 4)), burst_of(near, (1, 4), (9, 4))])
+    line = caplog.messages[-1]
+    assert "camera a, burst 2 refused" in line and "and one more frame with ratio 4." in line
+    caplog.clear()
+    dark = Burst(
+        {"a": [frame_of((picture(near, 4) * 0.4).astype(np.uint8), 1)]},
+        FLASHES,
+        watch={"a": frame_of((picture(near, 1) * 0.4).astype(np.uint8), 0)},
+    )
+    capture.offer([burst_of(near, (1, 4)), dark])
+    assert ", and " in caplog.messages[-1]
+    assert caplog.messages[-1].endswith("in the other burst of the pose")

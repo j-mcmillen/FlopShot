@@ -49,6 +49,7 @@ from flopshot.ui.board_live_view import (
     areas_text,
     draw_picture,
     live_word,
+    needed_cells,
     sight_title,
     user_side,
 )
@@ -260,7 +261,7 @@ class _PosePicture(PictureLabel):
             return
         marks = self._marks
         drawn = (self._view, marks.sight, marks.target, marks.cells, marks.sight_target)
-        drawn = (*drawn, self.width(), self.height())
+        drawn = (*drawn, marks.needed, self.width(), self.height())
         if self._drawn is not None and _same(drawn, self._drawn):
             return
         self._drawn = drawn
@@ -321,7 +322,8 @@ class CameraPanel(QWidget):
     def show_marks(self, coverage: Any, target: Any) -> None:
         """The areas of a ``CameraState``, and the target if it is of this camera."""
         mine = target if target is not None and target.camera == self.camera else None
-        self._marks = Marks(getattr(coverage, "cells", ()), mine)
+        cells = getattr(coverage, "cells", ())
+        self._marks = Marks(cells, mine, needed=needed_cells(coverage) if cells else ())
         self._draw()
 
     def show_sight(self, sight: Any, target: int | None = None) -> None:
@@ -541,7 +543,9 @@ class PoseDisplay(QWidget):
         labels = [self.instruction, self.pose, self.count]
         labels += [panel.text for panel in self.panels.values()]
         shown = tuple((label.text(), label.isHidden()) for label in labels)
-        return (*shown, self._counts, None if self._event is None else self._event.missing)
+        event = self._event
+        missing = None if event is None else (event.missing, event.light_warning)
+        return (*shown, self._counts, missing)
 
     def least_heights(self, widths: Sequence[int]) -> list[int]:
         """The height that this display needs with each of these widths: without the pictures and
@@ -685,12 +689,15 @@ class PoseDisplay(QWidget):
         return busy and self._event.trigger == STILL
 
     def _missing_text(self, wanted: int) -> str:
-        """The list "Still missing" with this number of lines, or "": nothing is missing."""
+        """The list "Still missing" with this number of lines, after the warning about the light of
+        a camera, or "": there is nothing to tell."""
         missing = () if self._event is None else self._event.missing
         lines = missing[:wanted]
         more = len(missing) - len(lines)
         text = "\n".join(f"- {user_side(m)}" for m in lines)
-        return f"Still missing:\n{text}" + (f" (and {more} more)" if more else "") if lines else ""
+        text = f"Still missing:\n{text}" + (f" (and {more} more)" if more else "") if lines else ""
+        warning = "" if self._event is None else self._event.light_warning
+        return "\n".join(t for t in (warning and f"Warning: {warning}", text) if t)
 
     def _show_missing(self, wanted: int) -> None:
         text = self._missing_text(wanted)
