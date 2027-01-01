@@ -35,6 +35,7 @@ from flopshot.core import calibration as core_calibration
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core import watch_light as core_light
+from flopshot.core.arm import CAL_FRAMES_PROTO
 from flopshot.core.calibration import NOT_SEEN_TEXT
 from flopshot.link.transport import TcpTransport
 from flopshot.synth.objects.watch import WatchSettings
@@ -700,6 +701,17 @@ def test_a_confirmed_end_after_the_last_picture_keeps_the_new_result(
         assert text not in text_of(page)
 
 
+def test_no_end_by_hand_with_a_light_in_doubt_during_the_last_pictures(rig: UiRig) -> None:
+    """The word is "possibly on" until the last event of the light, also after the stop."""
+    page = running(rig)
+    rig.window.send_stop()
+    rig.emit(stopping(rig), light("off", "ended", possibly_on=True), idle(rig.proxy.now_ns()))
+    assert rig.window.session_step.state == "idle" and word(page) == "possibly on"
+    assert not page.hand_card.isVisible() and not page.start_button.isVisible()
+    rig.emit(NOT_DONE)
+    assert page.hand_card.isVisible()
+
+
 @pytest.mark.parametrize("way", ENDS)
 def test_an_end_before_the_last_picture_keeps_the_old_result_old(rig: UiRig, way: str) -> None:
     """The other direction: the core ends the pictures without a calculation."""
@@ -1032,6 +1044,7 @@ def test_what_is_missing_blocks_the_start(rig: UiRig, event: Any, text: str) -> 
 
 
 def test_the_list_shows_the_firmware_only_with_a_link(rig: UiRig) -> None:
+    assert ss.FRAMES_PROTO == CAL_FRAMES_PROTO  # the rule of the core
     page = shown(rig)
     assert ss.FIRMWARE_OK_TEXT.format(fw=LINK.hello["fw"]) in page.conditions_label.text()
     rig.emit(replace(LINK, connected=False, ready=False, hello=None))

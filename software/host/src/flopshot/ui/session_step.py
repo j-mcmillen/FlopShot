@@ -60,7 +60,6 @@ from flopshot.calibration.store import (
     save_fixture_definition,
 )
 from flopshot.core import commands as cmd
-from flopshot.core.arm import CAL_FRAMES_PROTO
 from flopshot.core.calibration import NOT_SEEN_TEXT
 from flopshot.core.watch_light import POSSIBLY_ON as STOP_DOUBT
 from flopshot.ui import style
@@ -199,6 +198,9 @@ TRIGGER_TEXT = (
     "The cameras are in the trigger mode. Start the app without '--camera-mode trigger': this step "
     "needs the stream mode (the default)."
 )
+#: The protocol version of firmware 0.8.0. The UI does not import the arm manager of the core
+#: (``core/arm.py``, ``CAL_FRAMES_PROTO``): a test compares the two.
+FRAMES_PROTO = 6
 FIRMWARE_OK_TEXT = "Controller firmware {fw}."
 OLD_FIRMWARE_TEXT = (
     "Controller firmware {fw}: this step needs 0.8.0 or later. Write the newer firmware to the "
@@ -350,7 +352,7 @@ def firmware_condition(hello: Mapping[str, Any] | None) -> tuple[bool, str]:
     """The rule of the core (``ArmManager.has_calibration_frames``): a version that is not known is
     too old. The core decides again after the click."""
     proto = (hello or {}).get("proto")
-    good = isinstance(proto, int) and proto >= CAL_FRAMES_PROTO
+    good = isinstance(proto, int) and proto >= FRAMES_PROTO
     fw = (hello or {}).get("fw") or "not known"
     return good, (FIRMWARE_OK_TEXT if good else OLD_FIRMWARE_TEXT).format(fw=fw)
 
