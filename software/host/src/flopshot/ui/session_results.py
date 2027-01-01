@@ -63,6 +63,10 @@ CODES: dict[str, tuple[str, str]] = {
         "scale of the cameras.",
         "You can use the result. For a better one, measure the fixture and select its file.",
     ),
+    "print_scale": (
+        "The app used the size factor of the print from the fixture file.",
+        "You can use the result. For a better one, measure the fixture and select its file.",
+    ),
     "epipolar_error_high": (
         "The two cameras do not agree: a camera moved after the camera calibration.",
         CAMERA_AGAIN,
@@ -138,6 +142,7 @@ WARNED = frozenset(
         "accuracy_below_target",
         "epipolar_warning",
         "fixture_not_measured",
+        "print_scale",
         "scale_check_weak",
         "scale_corrected",
     }
@@ -157,23 +162,31 @@ MOVEMENT = {
 }
 
 
+def code_name(code: str) -> str:
+    """The code without its value: ``print_scale=0.9965`` is ``print_scale``."""
+    name, equals, _ = code.partition("=")
+    return name if equals and name == "print_scale" else code
+
+
 def code_text(code: str) -> str:
     """What a code means and what to do. The code shows too: the documents and the log have it."""
-    if code not in CODES:
+    name = code_name(code)
+    if name not in CODES:
         return f"{code}: {UNKNOWN_CODE}"
-    meaning, action = CODES[code]
+    meaning, action = CODES[name]
     return f"{meaning} {action} ({code})"
 
 
 def code_meaning(code: str) -> str:
     """The short text for the list of the setup steps, or "" for a code that is not known."""
-    return CODES[code][0] if code in CODES else ""
+    name = code_name(code)
+    return CODES[name][0] if name in CODES else ""
 
 
 def result_problem(event: Any) -> str:
     """Why the result of an event is not a good one, or "": "result" (it failed, or this page does
     not know it), or a key of ``PROBLEMS``."""
-    codes = {str(code) for code in event.reasons}
+    codes = {code_name(str(code)) for code in event.reasons}
     if str(event.status) not in ("ok", "warning") or not codes <= WARNED:
         return "result"
     if event.movement == "moved":

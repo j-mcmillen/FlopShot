@@ -839,6 +839,7 @@ CODES = (
     "mirror",
     "no_fixture_definition",
     "not_upright",
+    "print_scale",
     "saturated",
     "scale_check_weak",
     "scale_corrected",
@@ -856,7 +857,9 @@ def test_each_code_of_the_solver_has_a_text() -> None:
     found = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and ast.unparse(node.func).endswith("_reasons.append"):
-            found |= {ast.literal_eval(a) for a in node.args}
+            found |= {a.value for a in node.args if isinstance(a, ast.Constant)}
+            others = [ast.unparse(a) for a in node.args if not isinstance(a, ast.Constant)]
+            assert all(a.startswith("print_scale_reason(") for a in others), others
         if (
             isinstance(node, ast.Tuple)
             and len(node.elts) == 1
@@ -865,6 +868,10 @@ def test_each_code_of_the_solver_has_a_text() -> None:
             found.add(node.elts[0].value)  # of ``_failed_result``
         if isinstance(node, ast.Return) and isinstance(node.value, ast.Tuple):
             found |= {e.value for e in node.value.elts if isinstance(e, ast.Constant) and e.value}
+        if (  # the code that has a value (``print_scale_reason``)
+            isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == "PRINT_SCALE_REASON"
+        ):
+            found.add(ast.literal_eval(node.value))
     codes = {c for c in found if isinstance(c, str) and "_" in c or c in ("mirror", "saturated")}
     assert codes == set(CODES) == set(sr.CODES)
     for code, (meaning, action) in sr.CODES.items():
@@ -1110,6 +1117,44 @@ def test_the_page_shows_the_fixture_file_and_selects_one(rig: UiRig, tmp_path: P
     page.start_button.click()  # it looks at the file again
     assert rig.fake_app.commands == [] and not page.start_button.isEnabled()
     assert "not valid" in page.conditions_label.text()
+
+
+def test_the_user_enters_the_size_of_the_print(
+    rig: UiRig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #681: the factor goes into the fixture file of the store, and the page tells it."""
+    page = shown(rig)
+    path = default_fixture_file(rig.window.calibration_root())
+    data = json.loads(path.read_text("utf-8"))
+    page.refresh_fixture()
+    assert page.scale_button.isHidden()  # measured positions do not use it
+    before = path.read_bytes()
+    assert not page.enter_print_scale(0.9965) and path.read_bytes() == before
+    assert "measured positions" in page.fixture_label.text()
+    design = tmp_path / "design.json"
+    design.write_text(json.dumps(data | {"measured_positions_m": None, "measurement": None}))
+    assert page.select_fixture_file(design) and not page.scale_button.isHidden()
+    assert "size factor" not in page.fixture_label.text()
+    rig.clear_sent()
+    answers = [(0.9965, False), (0.9965, True)]
+    monkeypatch.setattr(ss.QInputDialog, "getDouble", lambda *_a, **_k: answers.pop(0))
+    page.scale_button.click()  # the user cancels
+    assert path.read_bytes() == design.read_bytes()
+    page.scale_button.click()
+    assert json.loads(path.read_text("utf-8"))["print_scale"] == 0.9965
+    assert "size factor 0.9965" in page.fixture_label.text()
+    assert not page.enter_print_scale(0.9) and "did not keep the size" in page.fixture_label.text()
+    assert rig.fake_app.commands == []
+
+
+def test_the_result_tells_the_size_factor(rig: UiRig) -> None:
+    reasons = ("fixture_not_measured", "print_scale=0.9965")
+    page = with_result(rig, replace(GOOD, status="warning", reasons=reasons))
+    text = page.result_card.codes_label.text()
+    assert sr.CODES["print_scale"][0] in text and "(print_scale=0.9965)" in text
+    assert page.result_card.word_label.text() == sr.STATUS["warning"][0]
+    # Only this code has a value.
+    assert sr.UNKNOWN_CODE in sr.code_text("scale_corrected=1")
 
 
 def test_the_page_reads_the_fixture_file_each_time_it_shows(rig: UiRig) -> None:

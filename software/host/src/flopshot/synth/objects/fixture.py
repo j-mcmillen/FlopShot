@@ -58,6 +58,8 @@ FORMAT_FIXTURE = "flopshot-fixture-definition"
 SEAT_CONTACT_RADIUS_M = 0.0093
 SEAT_OUTER_RADIUS_M = 0.011
 BASE_TOP_M = 0.008
+#: The permitted values of ``print_scale`` (calibration-fixture-spec.md section 13.2).
+PRINT_SCALE_MIN, PRINT_SCALE_MAX = 0.98, 1.02
 #: The firmware limit of one calibration flash (issue #132, vision-plan.md section 4.4).
 CALIBRATION_FLASH_WIDTH_MAX_US = 40
 #: First value of the calibration flash (task V3-T9 selects the pattern).
@@ -112,6 +114,19 @@ def _xyz(value: Any, where: str) -> np.ndarray:
     return a
 
 
+def check_print_scale(value: Any) -> float:
+    """``value`` as the scale factor of the print, or ``ValueError``."""
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int | float)
+        or not PRINT_SCALE_MIN <= value <= PRINT_SCALE_MAX
+    ):
+        raise ValueError(
+            f"print_scale must be a number from {PRINT_SCALE_MIN} to {PRINT_SCALE_MAX}"
+        )
+    return float(value)
+
+
 @dataclass(frozen=True, slots=True, eq=False)
 class FixtureDefinition:
     """The fields of calibration-fixture-spec.md section 13.2 that the image needs."""
@@ -123,6 +138,9 @@ class FixtureDefinition:
     measured_positions_m: Mapping[str, np.ndarray] | None
     ball_diameter_m: Mapping[str, float] | None
     data: Mapping[str, Any] = field(default_factory=dict)
+    #: The size of the printed part / the size of the design (issue #681). It applies only when
+    #: there are no measured positions.
+    print_scale: float = 1.0
 
     @staticmethod
     def from_json(data: Mapping[str, Any]) -> FixtureDefinition:
@@ -154,12 +172,15 @@ class FixtureDefinition:
             measured_positions_m=measured,
             ball_diameter_m=diam,
             data=copy.deepcopy(dict(data)),
+            print_scale=check_print_scale(data.get("print_scale", 1.0)),
         )
 
     def positions_m(self) -> dict[str, np.ndarray]:
-        """The ball centres that the app uses (section 13.2): measured, else design."""
-        src = self.measured_positions_m or self.design_positions_m
-        return {n: src[n].copy() for n in self.ball_names}
+        """The ball centres that the app uses (section 13.2): measured, else design with the
+        scale factor of the print (about the origin of the fixture frame)."""
+        if self.measured_positions_m is not None:
+            return {n: self.measured_positions_m[n].copy() for n in self.ball_names}
+        return {n: self.design_positions_m[n] * self.print_scale for n in self.ball_names}
 
     def radius_m(self, name: str) -> float:
         if self.ball_diameter_m is None:
