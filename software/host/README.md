@@ -1200,6 +1200,12 @@ In a Python script, use `evaluate(find_records([folder]), speed)` of `flopshot.e
 
 Exit status: 0; 1 when a record had an error; 2 for a bad argument; 3 when the evaluation is not possible (no session, no record, a function that cannot be loaded, or a file that cannot be written); 130 after Ctrl+C.
 
+### The time of each step of the analysis
+
+    uv run python tools/analysis_times.py <session folder>... [--records 1,4-8] [--calibrations <folder>] [--repeat 1]
+
+The script analyses the recorded shots one after the other in the two worker processes of the live analysis, and prints the seconds of each step for each shot, then the median, the largest time and the share of each step (issue #418). `detect` is the time that the shot waits for the detector after the flight fit, because the two run at the same time. The script only reads the sessions. Close the other programs first. The [capture app design](../docs/capture-app-design.md), section 7.1, has the measured times.
+
 ### Compare the balls of two versions of the detector
 
     uv run python tools/compare_detector.py <folder>... [--old <revision>] [--calibration auto|real|synthetic|none]

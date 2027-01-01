@@ -96,9 +96,10 @@ class Path:
         return replace(self, t0=t, start=self.at(t), v=self.speed_at(t), cov=cov)
 
 
-def shown(view: View, p_unit: np.ndarray, down_px: float) -> np.ndarray:
-    """The image points of ``p_unit``, with the move of the pictures of camera B."""
-    xy = view.project(p_unit)
+def shown(view: View, p_unit: np.ndarray, down_px: float, *, each: bool = False) -> np.ndarray:
+    """The image points of ``p_unit``, with the move of the pictures of camera B. ``each``: with
+    ``View.project_each``."""
+    xy = view.project_each(p_unit) if each else view.project(p_unit)
     if view.camera == "b":
         xy = xy + np.array([0.0, down_px])
     return xy
@@ -121,57 +122,70 @@ class _Problem:
         self.settings = settings
         self.groups = []
         n = 0
+        fixed = []
+        floor = settings.flight_centre_sigma_px**2 * np.eye(2)
         for cam, view in views.items():
-            for rest in (False, True):
-                mine = [s for s in seen if s.camera == cam and (s.t is None) == rest]
-                if not mine:
-                    continue
-                floor = settings.flight_centre_sigma_px**2
-                roots = np.array(
-                    [np.linalg.cholesky(np.linalg.inv(s.cov + floor * np.eye(2))).T for s in mine]
+            # The images of the moving ball, then those of the ball at rest.
+            flying = [s for s in seen if s.camera == cam and s.t is not None]
+            still = [s for s in seen if s.camera == cam and s.t is None]
+            mine = flying + still
+            if not mine:
+                continue
+            covs = np.array([s.cov for s in mine])
+            self.groups.append(
+                (
+                    view,
+                    len(flying),
+                    np.array([s.t for s in flying], dtype=np.float64),
+                    np.array([s.xy for s in mine]),
+                    np.linalg.cholesky(np.linalg.inv(covs + floor)).transpose(0, 2, 1),
+                    np.array([s.r for s in flying]),
+                    np.array(
+                        [math.hypot(s.r_sigma, settings.flight_radius_sigma_px) for s in flying]
+                    ),
                 )
-                self.groups.append(
-                    (
-                        view,
-                        rest,
-                        np.array([0.0 if s.t is None else s.t for s in mine]),
-                        np.array([s.xy for s in mine]),
-                        roots,
-                        np.array([s.r for s in mine]),
-                        np.array(
-                            [math.hypot(s.r_sigma, settings.flight_radius_sigma_px) for s in mine]
-                        ),
-                    )
-                )
-                n += len(mine)
+            )
+            fixed += [False] * len(flying) + [True] * len(still)
+            n += len(mine)
         self.images = n
         self.have_rest = any(s.t is None for s in seen) or prior.rest is not None
         #: True for each row of the ball at rest: a full weight, because a path that does not
         #: begin at the ball at rest is not a launch.
-        self.fixed = np.concatenate([np.full(len(g[2]), g[1]) for g in self.groups])
+        self.fixed = np.array(fixed)
+        self.rest_root = None
+        if prior.rest_cov is not None:
+            self.rest_root = np.linalg.cholesky(np.linalg.inv(prior.rest_cov)).T
 
-    def residuals(self, x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        """The residuals of the images (K, n, 3: centre and radius) and of the prior (K, m), for
-        K sets of the unknowns ``x`` (K, 12)."""
-        out = []
+    def of_images(self, x: np.ndarray) -> np.ndarray:
+        """The residuals of the images (K, n, 3: centre and radius) for K sets of the unknowns
+        ``x`` (K, 12)."""
+        images = np.empty((len(x), self.images, 3))
         g = self.prior.gravity
-        for view, rest, t, xy, roots, r, r_sigma in self.groups:
-            if rest:
-                p = np.broadcast_to(x[:, None, 7:10], (len(x), len(t), 3))
-            else:
-                d = (t[None, :] - x[:, 6:7])[..., None]
-                start = x[:, :3] + x[:, 7:10] if self.straight else x[:, :3]
-                p = start[:, None, :] + x[:, None, 3:6] * d + 0.5 * g * d * d
-            e = view.project(p) - xy
+        start = x[:, :3] + x[:, 7:10] if self.straight else x[:, :3]
+        first = 0
+        for view, flying, t, xy, roots, r, r_sigma in self.groups:
+            p = np.empty((len(x), len(xy), 3))
+            d = (t[None, :] - x[:, 6:7])[..., None]
+            p[:, :flying] = start[:, None, :] + x[:, None, 3:6] * d + 0.5 * g * d * d
+            p[:, flying:] = x[:, None, 7:10]
+            q = np.empty_like(p)
+            for part in (slice(0, flying), slice(flying, None)):
+                q[:, part] = view.to_cam(p[:, part])
+            e = view.image(q) - xy
             if view.camera == "b":
                 e[..., 1] += x[:, 10:11]
-            c0 = roots[:, 0, 0] * e[..., 0] + roots[:, 0, 1] * e[..., 1]
-            c1 = roots[:, 1, 1] * e[..., 1]
-            size = (view.radius(p) * (1.0 + x[:, 11:12]) - r) / r_sigma
-            if rest:  # the light of some flashes makes it larger: its size is another one
-                size = np.zeros_like(size)
-            out.append(np.stack([c0, c1, size], axis=-1))
-        s = self.settings
+            out = images[:, first : first + len(xy)]
+            first += len(xy)
+            out[..., 0] = roots[:, 0, 0] * e[..., 0] + roots[:, 0, 1] * e[..., 1]
+            out[..., 1] = roots[:, 1, 1] * e[..., 1]
+            out[:, :flying, 2] = (view.radius(p[:, :flying]) * (1.0 + x[:, 11:12]) - r) / r_sigma
+            # The light of some flashes makes the ball at rest larger: its size is another one.
+            out[:, flying:, 2] = 0.0
+        return np.nan_to_num(images, nan=1e3)
+
+    def of_prior(self, x: np.ndarray) -> np.ndarray:
+        """The residuals of the prior (K, m) for K sets of the unknowns ``x`` (K, 12)."""
+        s, g = self.settings, self.prior.gravity
         pr = [
             x[:, 10:11] / s.flight_down_sigma_px,
             (x[:, 11:12] - s.flight_grow) / s.flight_grow_sigma,
@@ -186,19 +200,14 @@ class _Problem:
             n = n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
             off = ((x[:, :3] - x[:, 7:10]) * n).sum(axis=1, keepdims=True)
             pr.append(off / s.flight_bounce_side_m)
-        if self.prior.rest is not None and self.prior.rest_cov is not None:
-            root = np.linalg.cholesky(np.linalg.inv(self.prior.rest_cov)).T
-            pr.append((x[:, 7:10] - self.prior.rest) @ root.T)
+        if self.prior.rest is not None and self.rest_root is not None:
+            pr.append((x[:, 7:10] - self.prior.rest) @ self.rest_root.T)
         if self.prior.across is not None and self.prior.along is not None:
             v = x[:, 3:6]
             ahead = np.abs(v @ self.prior.along) + 1e-6
             angle = np.arctan2(v @ self.prior.across, ahead)
             pr.append(angle[:, None] / self.prior.across_sigma)
-        return np.nan_to_num(np.concatenate(out, axis=1), nan=1e3), np.concatenate(pr, axis=1)
-
-    def both(self, x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        images, prior = self.residuals(x[None])
-        return images[0], prior[0]
+        return np.concatenate(pr, axis=1)
 
 
 def _weights(images: np.ndarray, fixed: np.ndarray) -> np.ndarray:
@@ -241,27 +250,37 @@ def solve(
     x = np.concatenate([start, first.v, [first.t0], first.rest, [first.down_px, first.grow]])
     index = np.nonzero(free)[0]
     turns = np.diag(_STEPS)[index]
-    images, pr = problem.both(x)
+    # The residuals at ``x``, and with one of the unknowns changed for the derivatives.
+    made = problem.of_images(np.concatenate([x[None], x + turns]))
+    images, ims = made[0], made[1:]
+    (pr,) = problem.of_prior(x[None])
     cost = _cost(images, pr, problem.fixed)
     lam = 1e-3
     normal = np.eye(len(index))
     for _ in range(_ITERATIONS):
         w = np.sqrt(_weights(images, problem.fixed))
         base = np.concatenate([(w * images).ravel(), pr])
-        ims, ps = problem.residuals(x + turns)
+        if not len(ims):
+            ims = problem.of_images(x + turns)
+        ps = problem.of_prior(x + turns)
         rows = np.concatenate([(w * ims).reshape(len(index), -1), ps], axis=1)
         jac = ((rows - base) / _STEPS[index, None]).T
         normal = jac.T @ jac
         grad = jac.T @ base
         done = False
-        for _ in range(8):
+        for attempt in range(8):
             try:
                 step = np.linalg.solve(normal + lam * np.diag(np.diag(normal) + 1e-12), -grad)
             except np.linalg.LinAlgError:
                 return None
             y = x.copy()
             y[index] += step
-            im, p = problem.both(y)
+            # Almost always the first step is good: then the derivatives there are the next work,
+            # and one call for the two needs less time than two calls.
+            sets = np.concatenate([y[None], y + turns]) if attempt == 0 else y[None]
+            made = problem.of_images(sets)
+            im, ims = made[0], made[1:]
+            (p,) = problem.of_prior(y[None])
             new = _cost(im, p, problem.fixed)
             if new <= cost:
                 done = cost - new < 1e-6 * (1.0 + cost)
