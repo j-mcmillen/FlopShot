@@ -30,6 +30,19 @@ pub enum Read {
     Ended(i32),
 }
 
+/// The result of `read_all`.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Batch {
+    /// One frame or more, the oldest first, and all the frames that the queue dropped until now.
+    /// The queue drops its oldest frame: thus each of them was before the first frame of the batch.
+    Frames(Vec<Frame>, u64),
+    /// As in `Read`.
+    TooLarge(usize),
+    Timeout,
+    Closed,
+    Ended(i32),
+}
+
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Stats {
     pub received: u64,
@@ -209,6 +222,56 @@ impl Queue {
         }
     }
 
+    /// All the frames that wait, `most` at most and together `size` bytes at most. Waits at most
+    /// `limit` for the first one. After a wait, it waits also for the time `gather`: two frames
+    /// frequently come together, and one call then gives the two.
+    pub fn read_all(&self, limit: Duration, gather: Duration, size: usize, most: usize) -> Batch {
+        let end = Instant::now() + limit;
+        let mut state = self.lock();
+        let mut waited = false;
+        loop {
+            if state.closed {
+                return Batch::Closed;
+            }
+            if !state.frames.is_empty() {
+                if waited && !gather.is_zero() && state.end.is_none() {
+                    waited = false;
+                    drop(state); // a callback can put its frame
+                    std::thread::sleep(gather);
+                    state = self.lock();
+                    continue;
+                }
+                let mut free = size;
+                let mut count = 0;
+                for frame in state.frames.iter().take(most.max(1)) {
+                    let Some(rest) = free.checked_sub(frame.data.len()) else {
+                        break;
+                    };
+                    free = rest;
+                    count += 1;
+                }
+                if count == 0 {
+                    return Batch::TooLarge(state.frames[0].data.len());
+                }
+                let frames = state.frames.drain(..count).collect();
+                return Batch::Frames(frames, state.dropped);
+            }
+            if let Some(hr) = state.end {
+                return Batch::Ended(hr);
+            }
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Batch::Timeout;
+            }
+            waited = true;
+            state = self
+                .changed
+                .wait_timeout(state, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+
     pub fn stats(&self) -> Stats {
         let state = self.lock();
         Stats {
@@ -329,6 +392,62 @@ mod tests {
         assert_eq!(queue.read(NOW, 2), Read::TooLarge(3));
         assert_eq!(queue.stats().queued, 1);
         assert!(matches!(queue.read(NOW, 3), Read::Frame(_)));
+    }
+
+    fn stamps(batch: Batch) -> (Vec<(i64, bool)>, u64) {
+        match batch {
+            Batch::Frames(frames, dropped) => {
+                let of = |f: &Frame| (f.stamp_ns, f.discontinuity);
+                (frames.iter().map(of).collect(), dropped)
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_batch_has_the_frames_of_the_single_reads() {
+        let (single, batch) = (Queue::new(5), Queue::new(5));
+        for queue in [&single, &batch] {
+            for k in 0..8 {
+                queue.begin().finish(frame(k));
+            }
+            queue.begin().finish(end(-7));
+        }
+        let wanted: Vec<_> = (0..5).map(|_| next(&single)).collect();
+        assert_eq!(wanted[0], (3, true));
+        // 3 bytes each: the size permits two frames, then the number permits one.
+        let mut got = Vec::new();
+        for (size, most, count) in [(8, 9, 2), (99, 1, 1), (99, 9, 2)] {
+            let (part, dropped) = stamps(batch.read_all(NOW, NOW, size, most));
+            assert_eq!((part.len(), dropped), (count, 3));
+            got.extend(part);
+        }
+        assert_eq!(got, wanted);
+        assert_eq!(batch.read_all(LONG, LONG, 99, 9), Batch::Ended(-7));
+        batch.close();
+        assert_eq!(batch.read_all(LONG, LONG, 99, 9), Batch::Closed);
+    }
+
+    #[test]
+    fn a_batch_that_waits_gets_a_frame_that_comes_directly_after_the_first() {
+        let queue = Queue::new(9);
+        assert_eq!(queue.read_all(NOW, LONG, 99, 9), Batch::Timeout);
+        thread::scope(|s| {
+            let gather = Duration::from_millis(300);
+            let reader = s.spawn({
+                let queue = &queue;
+                move || queue.read_all(LONG, gather, 99, 9)
+            });
+            thread::sleep(Duration::from_millis(30));
+            queue.begin().finish(frame(1));
+            queue.begin().finish(frame(2));
+            let (got, dropped) = stamps(reader.join().unwrap());
+            assert_eq!((got, dropped), (vec![(1, false), (2, false)], 0));
+        });
+        queue.begin().finish(frame(3));
+        assert_eq!(queue.read_all(NOW, LONG, 2, 9), Batch::TooLarge(3));
+        // Frames that wait already: no wait for more.
+        assert_eq!(stamps(queue.read_all(LONG, LONG, 3, 9)).0, [(3, false)]);
     }
 
     #[test]

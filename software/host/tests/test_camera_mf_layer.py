@@ -15,7 +15,7 @@ from fake_camera import FakeDevice
 from fake_source import PERIOD_NS, SimCamera, SimClock, picture
 
 from flopshot.cameras import opencv_layer
-from flopshot.cameras.capture_lib import CLOSE_LIMIT_S
+from flopshot.cameras.capture_lib import CLOSE_LIMIT_S, QUEUE_FRAMES
 from flopshot.cameras.devices import CameraDevice
 from flopshot.cameras.interface import (
     CameraDisconnected,
@@ -625,3 +625,124 @@ def test_no_word_in_the_log_for_a_normal_session(
         until(lambda: camera.sources[0].number > 500)
         assert service.stop(10)
     assert not caplog.records
+
+
+def numbers_of(f: RawFrame) -> tuple:
+    return (f.t_ns, f.arrival_ns, f.time_source, f.lost_before, hash(f.payload))
+
+
+@pytest.mark.parametrize("fault", ["none", "stamps", "late stamps", "exposure"])
+def test_the_batches_have_the_frames_of_the_single_reads(fault: str) -> None:
+    """Two equal cameras, one read with ``read`` and one with ``read_all``, frame by frame: with
+    lost and damaged frames, pauses of 0 to 1.2 s, and a queue that is full."""
+    rng = np.random.default_rng(675)
+    pauses = rng.choice([3e6, 9e6, 17e6, 60e6, 110e6, 300e6, 1.2e9], 160)
+    lose = {int(n) for n in rng.integers(150, 2500, 60)} | set(range(700, 712))
+    both = []
+    for batch in (False, True):
+        layer, camera = make()
+        camera.lose, camera.damage = lose, {333, 334, 901}
+        if fault == "stamps":
+            camera.stamp_of = lambda s: s + 50_000_000
+        elif fault == "late stamps":
+            camera.stamp_of = lambda s: s - 60_000_000 if s // 10**9 % 3 == 0 else s
+        layer.open()
+        got: list[RawFrame] = []
+        for k, pause in enumerate(pauses):
+            camera.clock.advance(pause)
+            if fault == "exposure" and k == 80:
+                layer.set_controls({"exposure": -5})
+            # All the frames that wait. None, or an empty list: perhaps a frame waits for its number.
+            source, part = camera.sources[0], True
+            source._produce()
+            while part or source._queue:
+                if batch:
+                    frames_of_call = layer.read_all(0.0)
+                else:
+                    raw = layer.read(0.0)
+                    frames_of_call = [] if raw is None else [raw]
+                got += frames_of_call
+                part = bool(frames_of_call)
+        assert camera.sources[0].stats().dropped > 100
+        assert layer.late == camera.sources[0].stats().dropped
+        both.append(([numbers_of(f) for f in got], layer.frame_state()))
+    assert len(both[0][0]) > 1000
+    assert len(both[0][0]) == len(both[1][0])
+    assert [a for a, b in zip(both[0][0], both[1][0], strict=True) if a != b] == []
+    assert both[0][1] == both[1][1]
+
+
+def test_a_reader_that_is_late_loses_no_frame_and_needs_one_call() -> None:
+    layer, camera = make()
+    camera.queue = QUEUE_FRAMES
+    layer.open()
+    frames(layer, 200)
+    source = camera.sources[0]
+    calls = 0
+    original = source.read_all
+
+    def counted(timeout_s: float) -> Any:
+        nonlocal calls
+        calls += 1
+        return original(timeout_s)
+
+    source.read_all = counted  # type: ignore[method-assign]
+    arrivals: list[int] = []
+    for pause in 50 * [100e6] + [1.5e9]:
+        camera.clock.advance(pause)
+        got = layer.read_all(0.1)
+        arrivals += [f.arrival_ns or 0 for f in got]
+        assert len(got) >= 11
+    assert calls == 51
+    wanted = [a for a in source.lines if arrivals[0] <= a <= arrivals[-1]]
+    assert arrivals == wanted and len(arrivals) > 750
+    assert layer.lost == layer.late == source.stats().dropped == 0
+
+
+def test_the_rest_of_the_frames_comes_before_the_error_also_in_a_batch() -> None:
+    layer, camera = make()
+    layer.open()
+    frames(layer, 200)
+    camera.clock.advance(50e6)
+    camera.sources[0]._produce()
+    camera.gone = True
+    assert len(layer.read_all(0.1)) >= 5
+    with pytest.raises(CameraDisconnected, match="gone"):
+        layer.read_all(0.1)
+
+
+def test_a_batch_without_frames_ends_at_the_time_limit() -> None:
+    layer, camera = make()
+    layer.open()
+    frames(layer, 10)
+    camera.silent = True
+    layer.read_all(0.1)
+    start = camera.clock.now
+    assert layer.read_all(0.1) == []
+    assert camera.clock.now - start == 100_000_000
+
+
+def test_the_log_tells_which_lost_frames_the_app_read_too_late(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    layer, camera = make()
+    items: list[Any] = []
+    service = CameraService(
+        "a", layer, items.append, ServiceConfig(mode="stream"), clock=camera.clock
+    )
+    service._wait_and_open()
+
+    def run(count: int) -> None:
+        for _ in range(count):
+            service._read_once()
+
+    run(200)
+    camera.lose = set(range(camera.sources[0].number + 5, camera.sources[0].number + 8))
+    run(50)
+    camera.clock.advance(1e9)  # the queue has 64 frames
+    with caplog.at_level(logging.WARNING, logger="flopshot.cameras.service"):
+        run(200)
+    dropped = camera.sources[0].stats().dropped
+    lost = [i for i in items if isinstance(i, CameraEvent) and i.detail.get("what") == "frames"]
+    assert sum(i.detail["frames_lost"] for i in lost) == dropped + 3
+    assert f"{dropped} of them because the app read" in caplog.text

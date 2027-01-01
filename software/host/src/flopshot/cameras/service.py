@@ -429,8 +429,15 @@ class CameraService:
         self._check_mode(mode_result)
 
     def _read_once(self) -> None:
+        # A layer with ``read_all`` gives all the frames that wait in one call (issue #675).
+        read_all = getattr(self.layer, "read_all", None)
+        raws: list[RawFrame]
         try:
-            raw = self.layer.read(self.config.read_timeout_s)
+            if read_all is not None:
+                raws = read_all(self.config.read_timeout_s)
+            else:
+                raw = self.layer.read(self.config.read_timeout_s)
+                raws = [] if raw is None else [raw]
         except CameraDisconnected as exc:
             self._lost(str(exc))
             return
@@ -443,7 +450,7 @@ class CameraService:
         except Exception as exc:
             self._lost(f"read failed: {type(exc).__name__}: {exc}")
             return
-        if raw is not None:
+        for raw in raws:
             self._deliver(raw)
         self._report_loss()
         self._refresh_frame_state()
@@ -460,6 +467,13 @@ class CameraService:
         ):
             return
         new, self._loss_new, self._loss_reported_ns = self._loss_new, 0, now
+        late = getattr(self.layer, "late", None)
+        if late is not None:  # to find the cause: this process, or Windows and the USB
+            log.warning(
+                "camera %s: %d frames lost; since its open %d of them because the app read the "
+                "frames too late",
+                *(self.camera, new, late),
+            )
         frames = "1 frame was" if new == 1 else f"{new} frames were"
         self._emit(
             "error",

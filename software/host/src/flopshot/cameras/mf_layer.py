@@ -215,6 +215,7 @@ class MfCameraLayer:
         self._drop_near = False
         self._carry = 0  # lost and damaged frames before the next frame that goes out
         self.lost = 0  # since the open, also the damaged frames
+        self.late = 0  # the part of ``lost`` that the queue of the source dropped (a late reader)
         self.damaged = 0
         self.notes: list[str] = []
 
@@ -258,13 +259,13 @@ class MfCameraLayer:
             self._stamps, self._by_arrival = StampCheck(), False
             self._last_arrival_ns = None
             self._ready.clear()
-            self._carry = self.lost = self.damaged = 0
+            self._carry = self.lost = self.late = self.damaged = 0
             self._drop_near = False
             self._source = source
             self._read_values()
             fresh = self._fresh_sample(source, first, others)
             self._dropped = source.stats().dropped
-            self._add(fresh)
+            self._add(fresh, self._dropped)
         except Exception:
             self._source = self._controls = None
             source.close()
@@ -483,20 +484,60 @@ class MfCameraLayer:
             except CaptureSourceError as exc:
                 raise CameraDisconnected(str(exc)) from exc
             if sample is not None:
-                self._add(sample)
+                self._add(sample, source.stats().dropped)
             else:
                 self._ready.extend(self._frames.expire(self._clock()))
             if not self._ready and self._clock() >= end:
                 return None
 
-    def _add(self, sample: Sample) -> None:
-        """Give the sample to the frame clock. A damaged frame has a time, but it does not go
-        out: it counts as lost."""
+    def read_all(self, timeout_s: float) -> list[RawFrame]:
+        """All the frames that are there, the oldest first. Waits for the first one as ``read``,
+        and gives the same frames: ``read`` is the reference. The camera service uses this method:
+        a thread that was late needs the interpreter only one time for all the frames that wait,
+        and not some times for each of them (issue #675)."""
         source = self._require_open()
+        end = self._clock() + round(timeout_s * 1e9)
+        out = self._take_ready()
+        while not out:
+            now = self._clock()
+            until = self._frames.hold_until_ns
+            wait_ns = end - now if until is None else min(end, until) - now
+            try:
+                samples, dropped = source.read_all(max(wait_ns, 0) / 1e9)
+            except CaptureSourceLost as exc:
+                self._ready.extend(self._frames.flush())
+                out = self._take_ready()  # the error comes again at the next read
+                if out:
+                    return out
+                if exc.code == IN_USE_CODE:
+                    raise CameraDisconnected(IN_USE_TEXT) from exc
+                raise CameraDisconnected(str(exc)) from exc
+            except CaptureSourceError as exc:
+                raise CameraDisconnected(str(exc)) from exc
+            for sample in samples:
+                # One after the other: a frame gets the state of the checks at its own time.
+                self._add(sample, dropped)
+                out += self._take_ready()
+            if not samples:
+                self._ready.extend(self._frames.expire(self._clock()))
+                out += self._take_ready()
+            if self._clock() >= end:
+                break
+        return out
+
+    def _take_ready(self) -> list[RawFrame]:
+        out = []
+        while (frame := self._next_ready()) is not None:
+            out.append(frame)
+        return out
+
+    def _add(self, sample: Sample, dropped: int) -> None:
+        """Give the sample to the frame clock. A damaged frame has a time, but it does not go
+        out: it counts as lost. ``dropped``: of the queue of the source, at this time."""
         # The queue of the source marks the first sample after a drop. The number of the dropped
         # samples can increase before or after the read of that sample.
-        dropped = source.stats().dropped
         new_drops, self._dropped = dropped - self._dropped, dropped
+        self.late += new_drops
         drop_before, self._drop_near = self._drop_near, new_drops != 0
         if not _is_complete(sample.data):
             self.damaged += 1

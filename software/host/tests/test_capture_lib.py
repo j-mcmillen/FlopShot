@@ -36,6 +36,7 @@ from flopshot.cameras.capture_source import (
     CaptureSourceError,
     CaptureSourceLost,
     ControlValue,
+    Sample,
     SourceFactory,
     SourceStats,
 )
@@ -117,6 +118,45 @@ def test_a_full_queue_drops_the_oldest_frames(library: ctypes.CDLL, film: Path) 
     assert first is not None and second is not None
     assert first.discontinuity and not second.discontinuity
     assert round(first.stamp_ns * RATE / 1e9) == 192
+    source.close()
+
+
+def test_a_batch_has_the_frames_of_the_single_reads(library: ctypes.CDLL, film: Path) -> None:
+    single, batch = _open(film), _open(film)
+    wanted: list[Sample] = []
+    with pytest.raises(CaptureSourceLost):
+        while (sample := single.read(10.0)) is not None:
+            wanted.append(sample)
+    got: list[Sample] = []
+    calls = 0
+    with pytest.raises(CaptureSourceLost) as end:
+        while True:
+            samples, dropped = batch.read_all(10.0)
+            assert 1 <= len(samples) <= capture_lib.BATCH_FRAMES and dropped == 0
+            got += samples
+            calls += 1
+            time.sleep(0.02)  # a late reader: the frames wait
+    assert end.value.code == 0xC00D3E84
+    assert calls < 200
+    parts = [[(s.data, s.stamp_ns, s.discontinuity) for s in part] for part in (got, wanted)]
+    assert parts[0] == parts[1] and len(got) == 200
+    assert [s.arrival_ns for s in got] == sorted(s.arrival_ns for s in got)
+    single.close()
+    batch.close()
+    assert batch.read_all(5.0)[0] == []
+
+
+def test_a_batch_after_a_full_queue_tells_the_dropped_frames(
+    library: ctypes.CDLL, film: Path
+) -> None:
+    source = _open(film, frames=8)
+    end = time.monotonic() + 20
+    while source.stats().received < 200 and time.monotonic() < end:
+        time.sleep(0.005)
+    samples, dropped = source.read_all(1.0)
+    assert dropped == 192
+    assert [round(s.stamp_ns * RATE / 1e9) for s in samples] == list(range(192, 200))
+    assert [s.discontinuity for s in samples] == [True] + 7 * [False]
     source.close()
 
 
@@ -321,6 +361,36 @@ class FakeLibrary:
         self.reads.pop(0)
         return answer
 
+    def flopshot_capture_read_all(
+        self, handle: int, limit: int, gather: int, batch: int, infos: int, most: int, *data: int
+    ) -> int:
+        self.limits.append(limit)
+        place, size = data
+        answer = self.reads[0]
+        out = capture_lib._BatchInfo.from_address(batch)
+        if isinstance(answer, list):
+            count = 0
+            while answer and count < most and len(answer[0]) <= size:
+                picture = answer.pop(0)
+                ctypes.memmove(place, picture, len(picture))
+                place, size = place + len(picture), size - len(picture)
+                at = infos + count * ctypes.sizeof(capture_lib._FrameInfo)
+                info = capture_lib._FrameInfo.from_address(at)
+                info.bytes, info.arrival_ns, info.stamp_ns = len(picture), 11, 22
+                info.discontinuity = int(count == 0)
+                count += 1
+            if not count:
+                out.bytes = len(answer[0])
+                return 4
+            out.count, out.dropped = count, 3
+            if not answer:
+                self.reads.pop(0)
+            return 1
+        if isinstance(answer, tuple):
+            answer, out.hr = answer
+        self.reads.pop(0)
+        return answer
+
     def flopshot_capture_stats(self, handle: int, out: int) -> int:
         if self.closed:
             return -3
@@ -359,8 +429,16 @@ def test_the_factory_and_the_reads(fake: Callable[..., FakeLibrary]) -> None:
     library = fake(PICTURE, 0, 2, (3, -1072875772), -2)
     factory: SourceFactory = capture_lib.open_source
     source = factory(NO_CAMERA + "\U0001f3cc", 1280, 800, 120.0)
-    # The length is in the units of Windows; the queue has 64 frames, no scheduler class.
-    assert library.opened == (NO_CAMERA + "\U0001f3cc", len(NO_CAMERA) + 2, 1280, 800, 120.0, 64, 0)
+    # The length is in the units of Windows; the queue has 256 frames, no scheduler class.
+    assert library.opened == (
+        NO_CAMERA + "\U0001f3cc",
+        len(NO_CAMERA) + 2,
+        1280,
+        800,
+        120.0,
+        256,
+        0,
+    )
     sample = source.read(0.0101)
     assert sample is not None
     assert (sample.data, sample.arrival_ns, sample.stamp_ns) == (PICTURE, 11, 22)
@@ -381,6 +459,39 @@ def test_a_frame_that_is_larger_than_the_buffer(fake: Callable[..., FakeLibrary]
     first, second = source.read(1.0), source.read(1.0)
     assert first is not None and first.data == large
     assert second is not None and second.data == PICTURE
+
+
+def test_the_batches_of_a_library(fake: Callable[..., FakeLibrary]) -> None:
+    large = b"\xff\xd8" + bytes(1 << 21) + b"\xff\xd9"
+    library = fake([PICTURE, b"\xff\xd8x", large, PICTURE], 0, 2, -3, (3, -1072875772), -2)
+    source = capture_lib.open_source(NO_CAMERA, 1280, 800, 120.0)
+    samples, dropped = source.read_all(0.0101)
+    assert [s.data for s in samples] == [PICTURE, b"\xff\xd8x"] and dropped == 3
+    assert [s.discontinuity for s in samples] == [True, False]
+    assert {(s.arrival_ns, s.stamp_ns) for s in samples} == {(11, 22)}
+    assert [s.data for s in source.read_all(1.0)[0]] == [large, PICTURE]  # a larger buffer
+    for _ in range(3):  # a timeout, a closed camera, a wrong handle
+        assert source.read_all(1.0)[0] == []
+    assert library.limits[0] == 11
+    with pytest.raises(CaptureSourceLost, match="a different program uses the camera"):
+        source.read_all(1.0)
+    with pytest.raises(CaptureSourceError, match="the error -2"):
+        source.read_all(1.0)
+
+
+@pytest.mark.parametrize(("value", "wanted"), [(None, 0), ("0", 0), ("1", 1)])
+def test_the_scheduler_class_is_a_trial(
+    fake: Callable[..., FakeLibrary],
+    monkeypatch: pytest.MonkeyPatch,
+    value: str | None,
+    wanted: int,
+) -> None:
+    monkeypatch.delenv(capture_lib.MMCSS_VARIABLE, raising=False)
+    if value is not None:
+        monkeypatch.setenv(capture_lib.MMCSS_VARIABLE, value)
+    library = fake()
+    capture_lib.open_source(NO_CAMERA, 1280, 800, 120.0)
+    assert library.opened[-1] == wanted
 
 
 def test_the_controls_have_names(fake: Callable[..., FakeLibrary]) -> None:

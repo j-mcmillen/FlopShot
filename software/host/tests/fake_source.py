@@ -174,6 +174,12 @@ class SimSource:
                 return None
             clock.advance(min(self._next()[1], end) - clock.now)
 
+    def read_all(self, timeout_s: float) -> tuple[list[Sample], int]:
+        first = self.read(timeout_s)
+        samples = [] if first is None else [first, *self._queue]
+        self._queue.clear()
+        return samples, self._dropped
+
     def stats(self) -> SourceStats:
         return SourceStats(self._received, self._dropped, len(self._queue))
 
