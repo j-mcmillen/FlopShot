@@ -445,8 +445,12 @@ def test_no_calibration_frames_in_a_light_arm_of_the_preview(tmp_path: Path) -> 
     t = LightRig(tmp_path, proto=9)
     t.preview()
     t.lit()
-    assert "only for the setup light" in t.core.arm.calibration_reason()
-    assert "only for the setup light" in t.core.tee.calibration_frames_reason(True)
+    text = (
+        "The strobe is armed only for the setup light. Push Stop, then start the calibration step "
+        "again."
+    )
+    assert t.core.arm.calibration_reason() == text
+    assert t.core.tee.calibration_frames_reason(True) == text
     assert t.core.arm.calibration_frames(1) and t.arms() == ["ready 300"]
 
 

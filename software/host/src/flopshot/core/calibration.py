@@ -203,6 +203,10 @@ def _angle_deg(v: Any, axis: tuple[float, float, float]) -> float | None:
     return float(np.degrees(np.arccos(c)))
 
 
+#: A ``stop`` is on its way or done. The controller did not confirm it in each condition.
+STOPPED_TEXT = "the strobe was stopped (Stop)."
+
+
 def _lower(text: str) -> str:
     """A reason as a part of a sentence."""
     return text[:1].lower() + text[1:]
@@ -1551,7 +1555,7 @@ class CalibrationManager:
         if not core.link_ready:
             return "the link to the controller was lost."
         if arm.stop_no != run.stop_no or arm.stop_pending:
-            return "the strobe was stopped (Stop)."
+            return STOPPED_TEXT
         if arm.arm_no != run.arm_no or arm.controller != "armed" or not arm.owned:
             text = "" if run.end is None else run.end.reason
             return _lower(text or "the strobe is not armed any more.")

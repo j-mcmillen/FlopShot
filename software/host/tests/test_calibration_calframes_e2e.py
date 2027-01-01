@@ -675,7 +675,12 @@ def test_the_controller_refuses_the_third_command_in_60_s(start: Start) -> None:
     [
         ("no arm", "the strobe is not armed. Arm the strobe (Ready key)", []),
         ("old firmware", "needs the controller firmware 0.8.0 or later", ["ready 300"]),
-        ("no tee watch", "the tee watch does not operate for this arm.", ["ready 300"]),
+        (
+            "no tee watch",
+            "the tee watch does not operate for this arm. Push Stop, then start the calibration "
+            "step again.",
+            ["ready 300"],
+        ),
         ("bench arm", "a bench arm has no calibration frames.", ["ready bench 300"]),
     ],
 )

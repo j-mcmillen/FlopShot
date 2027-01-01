@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (
 )
 
 from flopshot.calibration.flash_pictures import START_AGAIN
-from flopshot.core.board_capture import STOP_IF_TEXT, STOP_TEXT
+from flopshot.core.board_capture import STOP_TEXT
 from flopshot.ui import style
 from flopshot.ui.fit import ElidedLabel
 from flopshot.ui.page_names import page_names
@@ -302,8 +302,7 @@ class PoseDisplay(QWidget):
         if light == "doubt":
             text = DOUBT_TEXT
         elif light == "dark":  # the end of the pictures ended the arm of the step
-            for stop in (STOP_TEXT, STOP_IF_TEXT):
-                text = text.replace(f"{stop} ", "").removesuffix(f" {stop}")
+            text = text.replace(f"{STOP_TEXT} ", "").removesuffix(f" {STOP_TEXT}")
         self.instruction.setText(text)
         if self._end_ns is not None and self.isVisible():
             self._timer.start()

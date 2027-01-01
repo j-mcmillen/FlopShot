@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 from integration_rig import start_app, usual_switch_interval  # noqa: F401
+from test_board_capture import PAUSED
 from test_calibration_arms import CAMERA, FOCUS
 from test_calibration_arms_sim import _on, setup  # noqa: F401
 from test_tee_integration import _config, _wait
@@ -142,12 +143,31 @@ def test_the_text_of_a_pause_does_not_tell_to_push_ready(rig: PauseRig) -> None:
     its reason (``ArmState.reason``)."""
     rig.pause()
     text = rig.last.text
-    assert text == (
-        f"Camera calibration paused: {board_capture.LIGHT_ENDED} The app keeps the good pictures. "
-        "Continue, or calculate with them."
-    )
+    assert rig.last.pictures == 0 and text == PAUSED
     assert text in [m.text for m in rig.events.of(out.Message)]
     assert rig.core.arm.block_reason() == board_capture.LIGHT_BLOCKED
+
+
+def test_the_text_of_a_pause_while_the_strobe_is_armed(rig: PauseRig) -> None:
+    """Issue #639: each ``stop`` is lost, thus the strobe stays armed. The text does not tell that
+    the light ended."""
+    rig.light(FOCUS, CAMERA)
+    rig.do(cmd.StartBoardCapture(**{**START, "start_delay_s": 20.0}))
+    rig.wait(lambda: rig.core.board.phase == "start", "the start of the pictures")
+    handle = rig.sim.handle_line
+
+    def lost(line: str) -> Any:
+        return None if line.split()[-1] == "stop" else handle(line)
+
+    rig.sim.handle_line = lost  # type: ignore[method-assign]
+    try:
+        rig.do(cmd.Stop())
+        rig.wait(lambda: rig.core.board.phase == "paused", "the pause")
+        text = rig.last.text
+        assert rig.sim.armed and rig.core.arm.stop_pending
+        assert text == PAUSED
+    finally:
+        rig.sim.handle_line = handle  # type: ignore[method-assign]
 
 
 def test_the_end_of_the_focus_step_while_its_arm_is_on_its_way(rig: PauseRig) -> None:

@@ -38,7 +38,7 @@ from flopshot.core import board_capture as core_board
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core import watch_light as core_light
-from flopshot.core.board_capture import LIGHT_ENDED, STOP_IF_TEXT, STOP_TEXT
+from flopshot.core.board_capture import PAUSE_KEEPS, PAUSE_TEXT, STOP_TEXT
 from flopshot.link.transport import TcpTransport
 from flopshot.runner.simulate import SimSetup, make_sim_setup
 from flopshot.synth.calibration import synthetic_camera_calibration
@@ -951,7 +951,9 @@ def test_a_pause_with_an_unconfirmed_stop_does_not_start_again(rig: UiRig) -> No
     """The link is good, but the controller did not confirm the stop: found in a screenshot."""
     page = taking(rig, "move")
     doubt = light("off", "Ended. " + cs.STOP_DOUBT, possibly_on=True)
-    rig.emit(armed(rig.proxy.now_ns(), unconfirmed=True), doubt, event("paused", can_continue=True))
+    text = f"Camera calibration paused: {PAUSE_TEXT} {PAUSE_KEEPS}"  # as the core tells it
+    paused = replace(event("paused", can_continue=True), text=text)
+    rig.emit(armed(rig.proxy.now_ns(), unconfirmed=True), doubt, paused)
     assert word(page) == "possibly on" and not page.start_button.isEnabled()
     assert page.display.instruction.text() == bc.DOUBT_TEXT  # large: a person is at the unit
     rig.clear_sent()
@@ -959,15 +961,14 @@ def test_a_pause_with_an_unconfirmed_stop_does_not_start_again(rig: UiRig) -> No
     assert rig.sent() == [] and page.end_button.isEnabled()
     rig.emit(light("off"), idle(rig.proxy.now_ns()))
     assert word(page) == "off" and page.start_button.isEnabled()
-    assert page.display.instruction.text() != bc.DOUBT_TEXT
+    assert page.display.instruction.text() == text
 
 
-@pytest.mark.parametrize("stop", [STOP_TEXT, STOP_IF_TEXT])
-def test_push_stop_shows_only_while_the_strobe_is_armed(rig: UiRig, stop: str) -> None:
+def test_push_stop_shows_only_while_the_strobe_is_armed(rig: UiRig) -> None:
     """The end of the pictures ends the arm of the step: "Push Stop" of the core is then late."""
     page = taking(rig, "move")
     now = rig.proxy.now_ns()
-    text = f"The app calculates. {stop} Then go on."
+    text = f"The app calculates. {STOP_TEXT} Then go on."
     rig.emit(armed(now), replace(event("calculating"), text=text))
     assert page.display.instruction.text() == text
     rig.emit(idle(now))
@@ -1173,10 +1174,9 @@ def test_the_pause_shows_one_count(rig: UiRig) -> None:
     """The result of the last pose can come after the pause. The text of the core has no count
     (``test_board_capture.py``): the page shows only the count of the event."""
     page = shown(rig)
-    text = "Camera calibration paused: a reason. The app keeps the good pictures. Continue, or"
+    text = f"Camera calibration paused: a reason. {PAUSE_KEEPS}"
     rig.emit(event("move"), replace(event("paused", can_continue=True, pictures=3), text=text))
-    shows = page.display.instruction.text()
-    assert "The app keeps the good pictures. Continue, or" in shows
+    assert page.display.instruction.text() == text
     assert "Good pictures: 3." in page.display.details.text()
 
 
@@ -1651,8 +1651,7 @@ LONG_TEXTS = {
     **dict.fromkeys(("start", "still", "picture", "wait"), "Hold the board still in the box."),
     "move": "Move the board. Next: camera A: show the board in the top right, bottom left, "
     "bottom right of the image.",
-    "paused": f"Camera calibration paused: {LIGHT_ENDED} The app keeps the good "
-    "pictures. Continue, or calculate with them.",
+    "paused": f"Camera calibration paused: {PAUSE_TEXT} {PAUSE_KEEPS}",
 }
 
 
@@ -1874,7 +1873,7 @@ def test_the_real_pictures_with_one_click(real: EndToEnd, monkeypatch: pytest.Mo
     rig.key(K.Key_Escape)
     rig.wait(lambda: page.step.phase == "paused" and not rig.ctl.armed, what="the pause")
     rig.settle(1.2)
-    assert readies(rig) == 1 and LIGHT_ENDED in page.display.instruction.text()
+    assert readies(rig) == 1 and PAUSE_TEXT in page.display.instruction.text()
     assert page.start_button.text() == cs.CONTINUE_BUTTON
     rig.wait(page.start_button.isEnabled, what="the button")
     page.start_button.click()

@@ -148,7 +148,7 @@ from flopshot.cameras.frame_times import light_from
 from flopshot.cameras.interface import CAMERA_IDS, CameraId, Frame
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
-from flopshot.core.calibration import BoardFlash
+from flopshot.core.calibration import STOPPED_TEXT, BoardFlash, _lower
 from flopshot.core.flash_limit import FlashLimit
 from flopshot.core.frame_pictures import mean_level
 from flopshot.core.jobs import JobDone
@@ -278,14 +278,21 @@ NOT_BY_TIME = (
 
 #: The user can still be at the unit when the calculation starts and ends.
 STOP_TEXT = "Push Stop (Esc)."
-#: In place of it when the controller confirmed that the strobe is not armed: the user can arm it
-#: again while this text shows (issue #639).
-STOP_IF_TEXT = "Push Stop (Esc) if the strobe is armed."
 
 #: Why R is blocked after the light of this step ended. It is for a user who pushes R. In the text
-#: of a pause, ``LIGHT_ENDED`` is in its place (issue #639).
+#: of a pause, ``PAUSE_TEXT`` is in its place (issue #639).
 LIGHT_BLOCKED = BLOCKED.format(name="The camera calibration", close=_CLOSE["calibration"])
-LIGHT_ENDED = "the light of the watch flashes ended."
+#: It tells nothing about the light or the strobe: a ``stop`` is possibly not confirmed.
+PAUSE_TEXT = (
+    "the pictures stopped. The arm state in the top bar tells if the strobe is armed. Look at it "
+    "before you go to the unit."
+)
+#: The end of the text of a pause. It is also true without a good picture, and it has no count: the
+#: result of the last pose can come after this text (issue #639).
+PAUSE_KEEPS = (
+    "The app keeps each good picture. Continue or end. If there are good pictures, you can also "
+    "calculate."
+)
 
 _CYCLE = frozenset({"start", "still", "picture", "move", "wait"})
 #: After the cycle: the ball gate stays closed until ``_release``.
@@ -815,22 +822,16 @@ class BoardCaptureManager:
             )
 
         self._released, self._arm_seen = False, self._arm_state()
-        stop = self._stop_text()
-        self._set("calculating", f"The app calculates the camera calibration. {stop}")
+        self._set("calculating", f"The app calculates the camera calibration. {STOP_TEXT}")
         self.core._calibration_jobs.submit(TAG_BOARD_SOLVE, job)
 
-    def _stop_text(self) -> str:
-        """``STOP_TEXT``, but not after the controller confirmed that the strobe is not armed."""
-        arm = self.core.arm
-        off = not (arm.armed or arm.unconfirmed or arm.arm_jobs_out)
-        return STOP_IF_TEXT if off and self.core.link_ready else STOP_TEXT
-
     def _pause(self, reason: str) -> None:
-        reason = reason.replace(LIGHT_BLOCKED, LIGHT_ENDED)
+        # The reason of a flash sequence can start with a small letter.
+        for old in (LIGHT_BLOCKED, _lower(LIGHT_BLOCKED), STOPPED_TEXT):
+            reason = reason.replace(old, PAUSE_TEXT)
         text = f"Camera calibration paused: {reason}"
         if self._capture is not None:
-            # Without the count: the result of the last pose can come after this text (issue #639).
-            text += " The app keeps the good pictures. Continue, or calculate with them."
+            text += f" {PAUSE_KEEPS}"
         if self.phase == "picture":
             self._place = {}  # this pose has no picture: the board can stay where it is
         self.core.warn("calibration", text)
@@ -1166,9 +1167,8 @@ class BoardCaptureManager:
             self._emit()
 
     def _on_solved(self, done: JobDone) -> None:
-        stop = self._stop_text()
         if done.error is not None:
-            text = f"The calculation of the camera calibration stopped: {done.error}. {stop}"
+            text = f"The calculation of the camera calibration stopped: {done.error}. {STOP_TEXT}"
             self.core.error("calibration", text)
             self._set("failed", text)
             return
@@ -1180,9 +1180,9 @@ class BoardCaptureManager:
                 r.text for r in result.refusals()
             )
             self.core.warn("calibration", text)
-            after = f"{stop} Continue with more pictures, or start again."
+            after = f"{STOP_TEXT} Or continue with more pictures, or start again."
             if self._capture is not None and self._capture.start_again:
-                after = f"{stop} {START_AGAIN}"
+                after = f"{STOP_TEXT} {START_AGAIN}"
             self._set("failed", f"{text}. {self._unchecked_text()}{after}")
             return
         self.core.calibration.reload_camera_calibration(result.calibration_id)
@@ -1190,7 +1190,7 @@ class BoardCaptureManager:
         not_used = f" Not used because of a large error: {', '.join(bad)}." if bad else ""
         text = (
             f"Camera calibration {result.calibration_id}: {result.status.upper()}. It is the "
-            f"active camera calibration.{not_used} {self._unchecked_text()}{stop} Then do the "
+            f"active camera calibration.{not_used} {self._unchecked_text()}{STOP_TEXT} Then do the "
             "session calibration."
         )
         self.core.info("calibration", text)
