@@ -962,7 +962,7 @@ class SessionStepPage(StepPage):
         # Always there: see ``CalibrationStepPage``.
         self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
         self._told = False  # the message of the way out is there
-        #: What the widgets show now: the inputs, and ``SessionStep.busy``. None: not known.
+        #: What the widgets show now: the view and the inputs. None: not known.
         self._shown: tuple[Any, ...] | None = None
         self.refresh_fixture()
 
@@ -1123,7 +1123,7 @@ class SessionStepPage(StepPage):
         ``CalibrationStepPage.show_state`` (issue #675)."""
         view = session_view(i)
         # The time of the arm changes each second, and only ``view`` uses it.
-        reads = (view, replace(i, seconds=None), self.step.busy)
+        reads = (view, replace(i, seconds=None))
         if reads == self._shown:
             return
         self._show(i, view)
@@ -1149,7 +1149,8 @@ class SessionStepPage(StepPage):
         self.start_button.setToolTip(view.start)
         self.caution_label.setVisible(bool(view.start))
         self.end_button.setVisible(view.end)
-        taking = self.step.busy or i.pictures or i.solving
+        # ``SessionStep.busy``, from the inputs: all that this reads is in ``reads``.
+        taking = i.state != "idle" or i.loose or i.pictures or i.solving
         self.intro_label.setVisible(not taking and not i.has_result)
         self.steps_card.show_steps(view.steps, self._note(i, view.by_hand))
         self.result_card.show_result(None if taking else i.status, not i.has_new)
