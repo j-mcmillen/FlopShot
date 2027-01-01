@@ -43,7 +43,7 @@ from flopshot.link.clock import AppClock, format_utc_us, parse_utc
 from flopshot.link.linklog import LinkLog
 from flopshot.storage import names
 from flopshot.storage.events import EventLog, utc_now
-from flopshot.storage.fileio import fsync_dir, rename_with_retry, write_json_atomic
+from flopshot.storage.fileio import error_cause, fsync_dir, rename_with_retry, write_json_atomic
 from flopshot.storage.lock import SessionInUseError as SessionInUseError
 from flopshot.storage.lock import SessionLock
 from flopshot.storage.model import (
@@ -401,7 +401,7 @@ class Session:
             try:
                 rename_with_retry(item.path, item.final)
             except OSError as exc:
-                text = f"{item.what} stays .partial: {exc}"
+                text = f"{item.what} stays .partial: {error_cause(exc)}"
                 log.warning("%s", text)
                 self._event_error(text)
                 continue

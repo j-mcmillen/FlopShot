@@ -20,6 +20,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from multiprocessing import Pipe
 from pathlib import Path
 from typing import Any
@@ -197,7 +198,8 @@ def test_an_error_of_the_analysis_gives_the_text_of_the_app_process(
         patch.setattr(pipeline, "analyse_record", analyse_record)
         here = rig.shot(1)
         rig.clear()
-    with _live(session) as rig:
+    pair = (main_process, targets.helper_that_fails_in_a_frame)
+    with _live(session, make_workers=lambda: AnalysisWorkers(targets=pair)) as rig:
         there = rig.shot(1, targets.fail)
         # The error of a frame, also of a frame that the helper detects: the first camera.
         frame = rig.shot(2, targets.fail_in_a_frame)
@@ -206,6 +208,28 @@ def test_an_error_of_the_analysis_gives_the_text_of_the_app_process(
     assert there["error"] == here["error"]
     assert "ValueError: a value of the test" in there["error"]
     assert "ValueError: frame of camera a" in frame["error"]
+
+
+def test_an_error_only_in_the_detector_of_the_main_worker(
+    session: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The helper is correct: the shot has the error of the main worker, and the next shot is
+    correct."""
+    with _live(session, workers=False) as rig:
+        here = rig.shot(2)
+        rig.clear()
+    file = tmp_path / "main-has-a-frame"
+    monkeypatch.setenv("TEST_MAIN_FRAME_FILE", str(file))
+    pair = (main_process, targets.helper_that_waits_for_the_main_worker)
+    with _live(session, make_workers=lambda: AnalysisWorkers(targets=pair)) as rig:
+        failed = rig.shot(1, targets.fail_in_a_frame_of_the_main_worker)
+        assert file.exists()
+        good = rig.shot(2)
+        # Only a shot without an error gives an answer: that one is from the same workers.
+        assert rig.analysis.workers_lost == 0 and len(rig.answers) == 1
+    assert failed["result"] == "failed"
+    assert "ValueError: a frame of the main worker" in failed["error"]
+    assert good["result"] in ("ok", "partial") and _same(good, here)
 
 
 # ---------------------------------------------------------------- workers that are lost
@@ -507,6 +531,12 @@ def test_the_switch_of_the_workers(tmp_path: Path, monkeypatch: pytest.MonkeyPat
 # ---------------------------------------------------------------- the work of the two
 
 
+@dataclass(frozen=True)
+class _Flashes:
+    camera: str
+    stream_flashes: int
+
+
 def _shared(
     detector: Any, answer: Callable[[Any], None]
 ) -> tuple[SharedDetector, threading.Thread]:
@@ -550,6 +580,55 @@ def test_the_two_workers_divide_the_frames_and_keep_their_sequence(count: int) -
         assert mine.seen and other.seen
     assert shared.take_cpu_s() == pytest.approx(0.25 * len(other.seen))
     assert shared.take_cpu_s() == 0.0
+
+
+@pytest.mark.parametrize("count", [0, 1, 5])
+def test_the_helper_detects_while_the_main_worker_does_the_other_work(count: int) -> None:
+    """Issue #418: the flight fit does not wait for the detections."""
+    mine, other = targets.SimpleDetector(0.01), targets.SimpleDetector(0.01)
+    shared, _ = _shared(mine, _helper(other))
+    before: list[int] = []
+
+    def beside() -> None:
+        end = time.monotonic() + LIMIT_S
+        while count and not other.seen and time.monotonic() < end:
+            time.sleep(0.005)
+        before.append(len(mine.seen))
+
+    work = _work(count)
+    assert shared.detect_all(work, beside) == [(k, c.camera) for k, (_, c) in enumerate(work)]
+    assert before == [0]
+    assert bool(other.seen) == bool(count)
+    assert sorted([*mine.seen, *other.seen]) == list(range(count))
+
+
+def test_an_error_of_the_other_work_comes_after_those_of_the_frames() -> None:
+    def beside() -> None:
+        raise RuntimeError("the other work")
+
+    for bad, error in (((), "^the other work$"), ((2,), "^frame 2$")):
+        mine, other = targets.SimpleDetector(0.0, bad), targets.SimpleDetector(0.0, bad)
+        shared, _ = _shared(mine, _helper(other))
+        with pytest.raises((RuntimeError, ValueError, AnalysisFailed), match=error):
+            shared.detect_all(_work(4), beside)
+        # No answer of the helper stays in the pipe for the next shot.
+        assert sorted([*mine.seen, *other.seen]) == list(range(4))
+
+
+def test_the_frames_with_the_most_flashes_are_first() -> None:
+    other = targets.SimpleDetector()
+    shared, _ = _shared(targets.SimpleDetector(), _helper(other))
+
+    def until_all_are_detected() -> None:
+        end = time.monotonic() + LIMIT_S
+        while len(other.seen) < 4 and time.monotonic() < end:
+            time.sleep(0.005)
+
+    flashes = (1, 5, 2, 5)
+    work = [(image, _Flashes(c.camera, n)) for (image, c), n in zip(_work(4), flashes, strict=True)]
+    found = shared.detect_all(work, until_all_are_detected)
+    assert found == [(k, c.camera) for k, (_, c) in enumerate(work)]
+    assert other.seen == [1, 3, 2, 0]
 
 
 def test_the_error_of_the_first_frame_is_raised_also_from_the_helper() -> None:

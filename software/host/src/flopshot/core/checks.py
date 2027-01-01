@@ -88,8 +88,10 @@ class ChecksInput:
         (stream mode: see ``stream_a``).
     radar_status: ``radar.status`` of ``shot.json``.
     radar_missing: ``radar.missing`` (samples). ``None``: taken from the controller record.
-    mic_distance_m: session setting, distance from the ball to the microphone, for the sound
-        delay (speed of sound SPEED_OF_SOUND_M_S).
+    mic_distance_m: distance from the ball to the microphone, for the sound delay (speed of sound
+        SPEED_OF_SOUND_M_S).
+    mic_distance_default: the distance is the default of the app, not that of a session
+        calibration. The text of ``detection_before_impact`` then tells it.
     radar_chunks_expected, radar_chunks_received: ``radar.chunks_expected`` and
         ``radar.chunks_received``, for the value and text of ``radar_data``. Optional.
     stream_a, stream_b: ``None``: one frame for each camera trigger. A text: the camera was in
@@ -107,6 +109,7 @@ class ChecksInput:
     radar_chunks_received: int | None = None
     stream_a: str | None = None
     stream_b: str | None = None
+    mic_distance_default: bool = False
 
     def __post_init__(self) -> None:
         d = self.mic_distance_m
@@ -379,10 +382,11 @@ def check_impact_time(record: Mapping[str, Any] | None) -> CheckResult:
 
 
 def check_detection_before_impact(
-    record: Mapping[str, Any] | None, mic_distance_m: float
+    record: Mapping[str, Any] | None, mic_distance_m: float, *, default: bool = False
 ) -> CheckResult:
     """Value: the time from the radar detection to the impact, in microseconds (positive: the
-    detection is before the impact). The impact is ``mic_us`` minus the sound delay."""
+    detection is before the impact). The impact is ``mic_us`` minus the sound delay.
+    ``default``: the distance is not a measured one; the text tells it."""
     name = "detection_before_impact"
     if record is None:
         return _result(name, False, None, f"{RECORD_LOST} The times are not known.")
@@ -396,12 +400,17 @@ def check_detection_before_impact(
         return _result(name, False, None, "No microphone time: the impact time is not known.")
     delay_us = mic_distance_m / SPEED_OF_SOUND_M_S * 1_000_000
     lead_us = round(mic_us - delay_us - radar_us)
+    note = (
+        f" The distance to the microphone is the default ({mic_distance_m:g} m), not measured."
+        if default
+        else ""
+    )
     if lead_us > 0:
-        text = f"The radar detected the shot {lead_us / 1000:.1f} ms before the impact."
+        text = f"The radar detected the shot {lead_us / 1000:.1f} ms before the impact.{note}"
         return _result(name, True, lead_us, text)
     if lead_us == 0:
-        return _result(name, False, 0, "The radar detected the shot at the impact time.")
-    text = f"The radar detected the shot {-lead_us / 1000:.1f} ms after the impact."
+        return _result(name, False, 0, f"The radar detected the shot at the impact time.{note}")
+    text = f"The radar detected the shot {-lead_us / 1000:.1f} ms after the impact.{note}"
     return _result(name, False, lead_us, text)
 
 
@@ -425,7 +434,9 @@ def run_checks(inp: ChecksInput) -> Checks:
         lambda: check_ball_seen("a", inp.frames_a, inp.stream_a is not None),
         lambda: check_ball_seen("b", inp.frames_b, inp.stream_b is not None),
         lambda: check_impact_time(record),
-        lambda: check_detection_before_impact(record, inp.mic_distance_m),
+        lambda: check_detection_before_impact(
+            record, inp.mic_distance_m, default=inp.mic_distance_default
+        ),
     )
     results = [_safe(name, make) for (name, _), make in zip(CHECKS, makers, strict=True)]
     stream = inp.stream_a is not None or inp.stream_b is not None

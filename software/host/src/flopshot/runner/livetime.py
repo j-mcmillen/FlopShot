@@ -2492,7 +2492,8 @@ def compare_markdown(report: Mapping[str, Any]) -> str:
         "",
         "## The parts (median, ms)",
         "",
-        "`detect`: the detector. `spin`: the full spin step; its parts are the pixels of the "
+        "`detect`: the detector, and in the worker processes also the flight fit, which runs "
+        "at the same time. `spin`: the full spin step; its parts are the pixels of the "
         "images (`prepare`, thread pool), the searches of the two anchors (`anchors`, one "
         "thread), the other images (`track`, thread pool) and the last fits (`fits`). `CPU`: "
         "the processor time of the process during the calculation. `App threads`: the part of "

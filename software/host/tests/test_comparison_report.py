@@ -49,6 +49,7 @@ from flopshot.dataset.comparison import (
     SUMMARY_CSV,
     main,
 )
+from flopshot.dataset.mic_distance import MicDistance, MicDistances
 from flopshot.storage.reader import read_session, read_shot
 from flopshot.storage.results import check_analysis_object, read_analysis_file, write_analysis_file
 from flopshot.synth.sets.build import jobs, write_job
@@ -62,8 +63,9 @@ SHOT_COLUMNS = [
     "radar_club_speed_mps", "radar_club_speed_status", "radar_club_difference",
     "ball_speed_mps", "ball_speed_status", "radar_ball_speed_mps", "radar_ball_speed_status",
     "radar_ball_difference",
-    "launch_us", "impact_us", "mic_us", "mic_distance_m", "sound_delay_us", "mic_impact_us",
-    "mic_difference_us", "radar_us", "radar_lead_us", "first_flash_us", "note",
+    "launch_us", "impact_us", "mic_us", "mic_distance_m", "mic_distance_source",
+    "sound_delay_us", "mic_impact_us", "mic_difference_us", "radar_us", "radar_lead_us",
+    "first_flash_us", "note",
 ]  # fmt: skip
 SUMMARY_COLUMNS = [
     "session", "shots", "with_result", "quantity", "n", "n_estimated", "mean", "sd", "median",
@@ -250,7 +252,7 @@ def test_a_session_without_radar_values_gives_empty_cells_and_the_notes(
         # The times of shot.json are there, also without an analysis value.
         assert row["mic_us"] == str(rec["mic_us"])
         assert row["radar_us"] == str(rec["radar_us"])
-        assert row["mic_distance_m"] == "1"
+        assert (row["mic_distance_m"], row["mic_distance_source"]) == ("1", "default")
         assert _close(row["sound_delay_us"], 1e6 / 343.0)
         assert _close(row["mic_impact_us"], rec["mic_us"] - 1e6 / 343.0)
         assert row["first_flash_us"] == str(_first_flash(record_dir))
@@ -363,7 +365,7 @@ def test_the_summary_of_a_speed_difference_uses_only_measured_image_values() -> 
         assert (mic.n, mic.n_estimated, mic.mean) == (2, 0, 15.0)
     text = comparison.summary_csv(summary.values())
     assert text.splitlines()[0].split(",")[4:6] == ["n", "n_estimated"]
-    html_text = comparison.report_html([session], list(summary.values()), mic_distance_m=1.0)
+    html_text = comparison.report_html([session], list(summary.values()))
     assert "Estimated, left out" in html_text
 
 
@@ -444,7 +446,8 @@ def test_the_mic_distance_changes_only_the_values_that_the_report_calculates(
     assert _run(args, folder) == EXIT_OK
     _, (row1, row2) = _read_csv(out / SHOTS_CSV)
     delay = 2e6 / 343.0
-    assert row1["mic_distance_m"] == "2" and _close(row1["sound_delay_us"], delay)
+    assert (row1["mic_distance_m"], row1["mic_distance_source"]) == ("2", "given")
+    assert _close(row1["sound_delay_us"], delay)
     assert _close(row1["mic_difference_us"], delay - 2900.0)
     assert row2["mic_difference_us"] == "123"  # the value of the analysis stays
 
@@ -651,7 +654,9 @@ def test_the_module_has_no_import_of_the_analysis_and_no_truth_text() -> None:
 
 
 def test_the_defaults_are_the_constants_of_the_app() -> None:
-    assert comparison.build_parser().parse_args(["s"]).mic_distance_m == MIC_DISTANCE_M == 1.0
+    assert comparison.build_parser().parse_args(["s"]).mic_distance_m is None
+    assert MicDistances().of(None) == MicDistance(MIC_DISTANCE_M, "default")
+    assert MIC_DISTANCE_M == 1.0
     assert comparison.sound_delay_us(1.0) == pytest.approx(1e6 / SPEED_OF_SOUND_M_S)
     assert comparison.build_parser().parse_args(["s"]).out == Path("comparison")
 

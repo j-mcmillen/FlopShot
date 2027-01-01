@@ -1,5 +1,6 @@
 """The values of the page "Camera calibration": the board with its measured sizes, the expected
-camera spacing, the time of a pose, and the optics (issues #630, #637 and #658).
+camera spacing, the mode of the pictures, the time of a pose, and the optics (issues #630, #637,
+#658 and #665).
 
 The app keeps the board and the camera spacing (``ui/board_settings.py``); the page "Focus of the
 lenses" uses the board too. Another file is another board: its measured sizes start at "as the file"
@@ -33,6 +34,7 @@ from PySide6.QtWidgets import (
 from flopshot.calibration.board import BoardSpec
 from flopshot.core.board_capture import POSE_MAX_S, POSE_MIN_S
 from flopshot.ui import style
+from flopshot.ui.board_mode import STILL, ModeChoice
 from flopshot.ui.board_settings import (
     SPACING_MAX_MM,
     SPACING_MIN_MM,
@@ -92,6 +94,7 @@ class CaptureValues:
     optics_note: str = ""
     pose_s: float = POSE_MIN_S
     uncertainty: bool = True
+    trigger: str = STILL
     camera_spacing_m: float = SPACING_MM / 1000.0
 
 
@@ -135,9 +138,14 @@ class ValuesCard(Card):
         self.spacing_spin = self._spin(
             SPACING_MIN_MM, SPACING_MAX_MM, 1, load_spacing_mm(store), SPACING_TIP
         )
-        tip = "The time from one flash sequence to the next one: 8 s to 30 s"
+        tip = (
+            "By the time: the time from one pose to the next one, 8 s to 30 s. The other mode uses "
+            "it only after a fault of the live view."
+        )
         self.pose_spin = self._spin(POSE_MIN_S, POSE_MAX_S, 1, POSE_MIN_S, tip)
         self.pose_spin.setSingleStep(0.5)
+        self.mode = ModeChoice()
+        self.mode.changed.connect(self.changed)
         self.optics_combo = QComboBox()
         for text, state in OPTICS:
             self.optics_combo.addItem(text, state)
@@ -180,6 +188,7 @@ class ValuesCard(Card):
             ("Measured square (mm)", self.square_spin),
             ("Measured marker (mm)", self.marker_spin),
             ("Camera spacing (mm)", self.spacing_spin),
+            ("Take each picture", self.mode),
             ("Time for each pose (s)", self.pose_spin),
             ("Optics", self.optics_combo),
         )
@@ -317,6 +326,7 @@ class ValuesCard(Card):
             note,
             float(self.pose_spin.value()),
             self.uncertainty_check.isChecked(),
+            self.mode.trigger,
             self.spacing_m(),
         )
 

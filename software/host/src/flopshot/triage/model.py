@@ -198,7 +198,11 @@ class Times:
     it. ``mic_impact_us``: ``mic_us`` minus the sound delay. ``detection_lead_us``: the time of
     the impact minus the time of the club detection (the value of the capture check
     ``detection_before_impact``); more than 0 when the club detection is before the impact.
-    ``camera_trigger_us`` and ``flash_us``: from the controller record.
+    ``camera_trigger_us`` and ``flash_us``: from the controller record. ``mic_distance_m`` and
+    ``mic_distance_source``: the distance from the ball to the microphone for the sound delay, and
+    its source (``flopshot.dataset.mic_distance``). ``check_lead_us``: the value of the capture
+    check in the record, which has the distance of the recording. ``check_other_distance``: that
+    distance is not ``mic_distance_m`` (the value does not agree with ``mic_impact_us``).
     """
 
     radar_us: int | None = None
@@ -207,6 +211,10 @@ class Times:
     detection_lead_us: float | None = None
     camera_trigger_us: tuple[int, ...] = ()
     flash_us: tuple[int, ...] = ()
+    mic_distance_m: float | None = None
+    mic_distance_source: str = ""
+    check_lead_us: float | None = None
+    check_other_distance: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -271,7 +279,9 @@ class SessionTriage:
     """One session. ``records``: by number. ``events``: ``events.jsonl`` as the reader gives it.
 
     ``synthetic``: the session has the synthetic mark in ``session.json``.
-    ``mic_distance_m``: the distance from the ball to the microphone that the times use.
+    ``mic_distance_m``: the distance from the ball to the microphone that the caller gave, else
+    the default of the app, which the records without a session calibration use (``Times`` has the
+    distance of each record).
     ``partial``: the number of ``.partial`` record folders. ``notes``: problems of the read,
     for the user (for example a record that cannot be read).
     """

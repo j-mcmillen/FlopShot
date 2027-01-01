@@ -196,7 +196,8 @@ class SessionSpec:
     - ``mic_distance_m``: the distance from the ball to the microphone. None: calculated for
       each record from the ball at rest to the microphone on the board of the unit
       (``arrangement.microphone_position``). The check ``detection_before_impact`` then uses
-      the default setting of the app (``MIC_DISTANCE_M``), as a session of the app. A number:
+      the default of the app (``MIC_DISTANCE_M``), as a session of the app without a session
+      calibration; but its text does not tell that this is the default (``_Writer``). A number:
       the distance of all the records, and the setting of the check.
     - ``set_name``: the name of the shot set of the session (task V2-T4). It goes into ``set``
       of the synthetic mark (shot record format section 6.1). None: no ``set``.
@@ -858,6 +859,9 @@ class _Writer:
             cameras=cams,  # type: ignore[arg-type]
             created_ns=created_ns,
             mic_distance_m=(MIC_DISTANCE_M if spec.mic_distance_m is None else spec.mic_distance_m),
+            # No ``mic_distance_default``: the text of the check ``detection_before_impact`` must
+            # not change, because the ``files`` hashes of ``synth/sets/manifest.json`` are of the
+            # exact bytes of each ``shot.json`` (issue #498).
         )
         if problems:
             raise AssertionError(f"record {number}: problems in the synthetic data: {problems}")

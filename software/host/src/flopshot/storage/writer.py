@@ -73,6 +73,7 @@ from flopshot.storage import fileio, names
 from flopshot.storage import reference as reference_data
 from flopshot.storage.events import EVENT_TYPES, EventLog
 from flopshot.storage.fileio import (
+    error_cause,
     fsync_dir,
     json_text,
     rename_with_retry,
@@ -589,7 +590,7 @@ class StorageWriter:
             _write_file(partial / main_name, main_data)
             fsync_dir(partial)
         except Exception as exc:
-            return fail(f"{type(exc).__name__}: {exc}")
+            return fail(error_cause(exc, with_name=True))
         # In the thread the next shots wait for this rename: a short time, then the "rename
         # pending" list. Without the thread (``write_now``) nothing tries that list again.
         in_thread = threading.current_thread() is self._thread
@@ -597,7 +598,7 @@ class StorageWriter:
         try:
             rename_with_retry(partial, final, budget_s=budget_s)
         except PermissionError as exc:
-            cause = _cause(exc)
+            cause = error_cause(exc)
             problem(f"the rename to {final.name} was refused ({cause}); the writer tries again")
             with self._renames_lock:
                 self._renames[(target.number, target.kind)] = _PendingRename(
@@ -606,7 +607,7 @@ class StorageWriter:
             self._idle_wait_s = RENAME_IDLE_FIRST_S
             return result(partial, state=WriteState.RENAME_PENDING)
         except OSError as exc:
-            return fail(f"rename: {_cause(exc)}")
+            return fail(f"rename: {error_cause(exc)}")
         self._completed(target)
         return result(final)
 
@@ -807,7 +808,8 @@ class StorageWriter:
             rename_with_retry(tmp, path)
             fsync_dir(orphans)
         except Exception as exc:
-            text = f"orphan frame {frame.camera} {frame.frame_utc}: {type(exc).__name__}: {exc}"
+            cause = error_cause(exc, with_name=True)
+            text = f"orphan frame {frame.camera} {frame.frame_utc}: {cause}"
             self._error(text)
             return WriteResult(
                 ORPHAN, None, False, None, text, time.perf_counter() - t0, camera=frame.camera
@@ -930,7 +932,7 @@ class StorageWriter:
             return
         except OSError as exc:
             try:
-                text = f"{target.prefix}: rename: {_cause(exc)}; the folder stays .partial"
+                text = f"{target.prefix}: rename: {error_cause(exc)}; the folder stays .partial"
                 self._error(text)
                 self._fail_commands(p, "the folder stays .partial")
                 self._deliver(
@@ -961,7 +963,7 @@ class StorageWriter:
         try:
             rewrite_labels(final, p.labels)
         except Exception as exc:
-            text = f"task {name}: {type(exc).__name__}: {exc}"
+            text = f"task {name}: {error_cause(exc, with_name=True)}"
             self._error(text)
             return WriteResult(
                 TASK, number, False, final, text, time.perf_counter() - t0, name=name
@@ -991,7 +993,7 @@ class StorageWriter:
                 try:
                     write_json_atomic(partial / names.LABELS_JSON, p.labels.to_json())
                 except Exception as exc:
-                    self._error(f"{prefix}: labels.json not written: {type(exc).__name__}: {exc}")
+                    self._error(f"{prefix}: labels.json not written: {error_cause(exc)}")
             text = (
                 f"{prefix}: the folder stays {partial.name}; Session.end or the next "
                 "Session.open completes it"
@@ -1009,16 +1011,6 @@ def _json_bytes(obj: object, name: str, problem: Callable[[str], None]) -> bytes
     except (TypeError, ValueError) as exc:
         problem(f"{name}: {exc}; such values are written as text")
         return json_text(obj, lenient=True).encode("utf-8", errors="backslashreplace")
-
-
-def _cause(exc: OSError) -> str:
-    """The type and the text of an error of a rename, without the two paths that ``str(exc)``
-    has: the message names the record folder, and a full path can show a user folder."""
-    if exc.strerror is None:
-        return f"{type(exc).__name__}: {exc}"
-    winerror = getattr(exc, "winerror", None)  # only on Windows
-    code = f"Errno {exc.errno}" if winerror is None else f"WinError {winerror}"
-    return f"{type(exc).__name__}: [{code}] {exc.strerror}"
 
 
 def _run_task(task: _Task) -> WriteResult:

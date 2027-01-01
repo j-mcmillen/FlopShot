@@ -27,6 +27,7 @@ import numpy as np
 
 from flopshot.analysis.calibration import CameraCalibration, SessionCalibration
 from flopshot.analysis.flight.engine import Candidate, PriorOf, Shot, at_impact, fit_paths
+from flopshot.analysis.flight.measure import blurred
 from flopshot.analysis.flight.optics import View
 from flopshot.analysis.flight.path import Prior, Seen, solve
 from flopshot.analysis.flight.pictures import CAMERAS, Pictures, record_pictures
@@ -39,7 +40,7 @@ from flopshot.analysis.flight.result import (
     nothing,
     velocity_cov,
 )
-from flopshot.analysis.flight.score import score_map
+from flopshot.analysis.flight.score import ScoreMap, score_map
 from flopshot.analysis.flight.search import Event, Rest, Scene
 from flopshot.analysis.flight.shade import lamp_position
 from flopshot.analysis.lenses import nominal_r_unit_fixture
@@ -49,8 +50,9 @@ from flopshot.analysis.types import BALL_RADIUS_M, BallObservation
 log = logging.getLogger(__name__)
 
 GRAVITY_MPS2 = 9.81
-#: The threads for the score maps of the pictures.
-MAP_THREADS = 4
+#: The threads for the score maps of the pictures. With the detector of the live analysis, which
+#: runs at the same time in another process, not more than 4.
+MAP_THREADS = 3
 
 
 def _views(
@@ -87,6 +89,14 @@ def _radii(views: dict[str, View], settings: AnalysisSettings) -> tuple[float, f
     small = min(focal) * BALL_RADIUS_M / settings.flight_distance_max_m * part
     large = max(focal) * BALL_RADIUS_M / settings.flight_distance_min_m * part
     return small, large
+
+
+def _prepared(
+    image: np.ndarray, r_min_px: float, r_max_px: float, settings: AnalysisSettings
+) -> tuple[ScoreMap, np.ndarray, np.ndarray]:
+    """What the fit needs of one picture: the score map, its peaks, and ``measure.blurred``."""
+    made = score_map(image, r_min_px, r_max_px)
+    return made, made.peaks(settings.flight_peak_min, settings.flight_peaks_max), blurred(image)
 
 
 def fit_flight(
@@ -203,10 +213,12 @@ def solve_shot(
     keys = [key for key in pictures.images if key[0] in views]
     # OpenCV and NumPy do most of the work without the lock of Python: threads make it faster.
     with ThreadPoolExecutor(MAP_THREADS) as pool:
-        made = pool.map(lambda key: score_map(pictures.images[key], small, large), keys)
-        maps = dict(zip(keys, made, strict=True))
-    scene = Scene(views, maps, events, -GRAVITY_MPS2 * up, r_fix[:, 0], up, s, tee)
-    shot = Shot(scene, pictures.images, s)
+        made = list(pool.map(lambda key: _prepared(pictures.images[key], small, large, s), keys))
+    maps = {key: m for key, (m, _, _) in zip(keys, made, strict=True)}
+    peaks = {key: p for key, (_, p, _) in zip(keys, made, strict=True)}
+    soft = {key: b for key, (_, _, b) in zip(keys, made, strict=True)}
+    scene = Scene(views, maps, events, -GRAVITY_MPS2 * up, r_fix[:, 0], up, s, tee, peaks)
+    shot = Shot(scene, pictures.images, s, soft)
     impact_s = None if impact_us is None else (impact_us - zero) * 1e-6
     ctx = Context(shot, pictures, zero, r_fix, session, scale_sigma_ratio, s, impact_s)
     rests = scene.rests(_places(detections, views))

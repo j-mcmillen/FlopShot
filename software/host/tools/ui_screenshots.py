@@ -40,6 +40,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 HOST_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HOST_DIR / "tests"))
@@ -1775,6 +1776,7 @@ def new_camera_calibration_scene(stage: Stage) -> None:
         values.marker_spin.setValue(13.01)
         values.commit()
         values.pose_spin.setValue(8.0)
+        values.mode.combo.setCurrentIndex(1)  # by the time: this scene was made before part 10
         stage.wait(page.start_button.isEnabled, "the button")
         both(app, "02-before-the-start", "Before the click: the warning and the button that arms")
         bar = page.scroll.verticalScrollBar()
@@ -1879,6 +1881,146 @@ def new_camera_calibration_scene(stage: Stage) -> None:
         setup.server._on_line = real
         app.key(_escape())
         stage.wait(lambda: not app.ctl.armed, "the second stop")
+
+
+@scene("new-live-view", BUILD_OUTPUT / "part-10")
+def new_live_view_scene(stage: Stage) -> None:
+    """The live view and the target box of the step Camera calibration (issue #665). A synthetic
+    board goes where the target of the core tells it, as a user who obeys the page.
+
+    The usual 6 s between two automatic pictures are a multiple of the period of the test cameras:
+    a burst that the closed shutter cuts is then cut each time. 1 s is not."""
+    import dataclasses
+
+    import numpy as np
+    from board_user import user_pose
+    from test_calibration_calframes_e2e import SHUTTERS
+
+    from flopshot.calibration.board import DEFAULT_BOARD, write_board
+    from flopshot.core import board_capture
+    from flopshot.runner.simulate import make_sim_setup
+    from flopshot.synth.camcal import FastBoardRenderer, board_poses, calibration_rig
+    from flopshot.ui.setup_steps import StepKey
+
+    def both(app: App, name: str, text: str, state: Any = None) -> None:
+        """The large screen, then the small one. ``state``: this word must show in each of them."""
+        for size, end, more in ((SCREEN, "", ""), (SMALL_SCREEN, "-1366x768", ", small screen")):
+            app.window.resize(*size)
+            stage.pump(0.4)
+            if state is not None:
+                stage.wait(state, f"the state of {name}{end}", 60.0)
+            app.grab(f"{name}{end}", f"{text}{more}")
+        app.window.resize(*SCREEN)
+        stage.pump(0.2)
+
+    renderer = FastBoardRenderer(calibration_rig())
+
+    def images_of(pose: Any) -> dict[str, Any]:
+        return next(images for _, images in renderer.pictures([pose], seed=1))
+
+    first = images_of(board_poses(1, seed=3)[0])
+    setup = make_sim_setup(seed=13, stream=SHUTTERS, calibration_images=first, proto=9)
+    scenes = setup.stream_scenes
+
+    def show(images: dict[str, Any]) -> None:
+        for c, item in scenes.items():
+            item.watch = (images[c] * 0.3).astype(np.uint8)
+            item.calibration = images[c]
+
+    folder = stage.folder("live-view-board")
+    write_board(DEFAULT_BOARD, folder)
+    with (
+        mock.patch.object(board_capture, "AUTO_MIN_S", 1.0),
+        App(stage, "live-view", setup=setup) as app,
+    ):
+        window = app.window
+        page, step = window.calibration_page, window.board_step
+        display, values = page.display, page.values
+        lives: list[Any] = []
+        app.proxy.events.board_live.connect(lives.append)
+        window.show_step(StepKey.CAMERA_CALIBRATION)
+        app.start()
+        values.board_edit.setText(str(folder / "board.json"))
+        values.commit()
+        stage.wait(page.start_button.isEnabled, "the button")
+        both(app, "01-before-the-start", "Before the click: the board starts each picture")
+        values.mode.combo.setCurrentIndex(1)
+        both(app, "02-mode-by-the-time", "Before the click: the clock starts each picture")
+        values.mode.combo.setCurrentIndex(0)
+
+        def word(text: str) -> bool:
+            return display.word.text().startswith(text) and page.step.last.target is not None
+
+        show({c: np.zeros_like(image) + 20 for c, image in first.items()})  # no board
+        page.start_button.click()
+        stage.wait(lambda: step.phase == "start" and bool(lives), "the live view")
+        both(app, "03-go-to-the-unit", "The pictures start, the live view operates")
+        both(app, "04-waits-for-the-board", "No board: the box", lambda: word("SHOW THE BOARD"))
+
+        def away(goal: Any) -> Any:
+            """Not in the box, and nearer to the middle of the picture."""
+            pose = user_pose(goal)
+            return dataclasses.replace(
+                pose, u=0.5 + 0.1 * (pose.u - 0.5), v=0.5 + 0.1 * (pose.v - 0.5), tilt_y_deg=8.0
+            )
+
+        def wander(goal: Any, k: int) -> None:
+            """The board moves a little, thus it is not still for the other place (3 s)."""
+            pose = away(goal)
+            show(images_of(dataclasses.replace(pose, u=pose.u + 0.05 * (k % 2))))
+
+        def moving(name: str, text: str) -> None:
+            """The board is not in the box."""
+            for size, end in ((SCREEN, ""), (SMALL_SCREEN, "-1366x768")):
+                window.resize(*size)
+                for k in range(40):
+                    if step.last.target is not None:
+                        wander(step.last.target, k)
+                    stage.pump(0.6)
+                    if word("MOVE TO THE BOX") or word("TILT"):
+                        break
+                app.grab(f"{name}{end}", text)
+            window.resize(*SCREEN)
+
+        moving("05-move-to-the-box", "The board is found: the arrow to the box")
+
+        def in_the_box(name: str, text: str) -> None:
+            for size, end in ((SCREEN, ""), (SMALL_SCREEN, "-1366x768")):
+                window.resize(*size)
+                stage.wait(lambda: step.last.target is not None, "a target", 40.0)
+                goal, before = step.last.target, step.last.pairs
+                show(images_of(user_pose(goal)))
+                stage.wait(
+                    lambda g=goal: (
+                        display.panels[g.camera]._sight.in_target is True and word("HOLD STILL")
+                    ),
+                    "hold still",
+                    40.0,
+                )
+                app.grab(f"{name}{end}", text)
+                stage.wait(lambda n=before: step.last.pairs > n, "the pose", 60.0)
+            window.resize(*SCREEN)
+
+        in_the_box("06-hold-still-in-the-box", "The board is in the box and still")
+        moving("07-half-of-the-areas", "After some poses: the areas with corners")
+        app.key(_escape())
+        stage.wait(lambda: step.phase == "paused", "the pause")
+        stage.wait(page.start_button.isEnabled, "the button")
+        both(app, "08-paused", "Stop paused the pictures: the last pose, and the mode again")
+
+        values.mode.combo.setCurrentIndex(1)
+        page.start_button.click()
+        stage.wait(lambda: step.phase == "move", "the pictures by the time", 40.0)
+        page.pose_row.more_button.click()
+        stage.wait(lambda: step.last.pose_s == 9.0, "the time of the core")
+        both(
+            app,
+            "09-by-the-time",
+            "By the time: the time of a pose can change",
+            lambda: display.word.text().startswith("MOVE") and bool(display.panels["a"]._sight),
+        )
+        page.end_button.click()
+        stage.wait(lambda: step.phase == "off" and not app.ctl.armed, "the end")
 
 
 @scene("new-session-calibration", BUILD_OUTPUT / "part-11")

@@ -148,7 +148,7 @@ Missed-shot records: `verdict` `null`, `failed_checks` empty, `real_shot` `false
 | `trigger_us` | number | The trigger time of the shot (`trigger_us` of the controller record), in controller time (microseconds) |
 | `radar_us` | number | The radar detection (`radar_us` of the controller record), or `null` |
 | `impact_us` | number | The microphone time (`mic_us`), if the microphone heard the impact. The sound delay from the ball to the microphone is not removed. |
-| `detection_lead_us` | number | The value of the check `detection_before_impact`: the impact time (with the sound delay removed) minus the radar detection, in microseconds. Positive: the radar detected the shot before the impact. `null` if the check has no value. |
+| `detection_lead_us` | number | The value of the check `detection_before_impact`: the impact time (with the sound delay removed) minus the radar detection, in microseconds. Positive: the radar detected the shot before the impact. `null` if the check has no value. The sound delay uses the distance of the session calibration for a new record (1.0 m if none applies), and always 1.0 m for a record of an app before the change of issue #498. |
 
 For a missed-shot record, `trigger_us`, `radar_us`, `impact_us` and `detection_lead_us` are `null`.
 

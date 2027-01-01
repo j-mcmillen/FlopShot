@@ -312,7 +312,7 @@ The menu "Tools" also has the unit profile:
 
 **The focus of the lenses** (optional). On the page `Setup`, push "Focus..." or use the menu "Tools", "Focus of the lenses...". Give the board and its measured sizes one time on the page `Camera calibration`: the app keeps them, and the page shows them. Read the warning, then push "Start the focus step: this arms the strobe". You do not push R, and a tee zone is not necessary. Go to the unit only when the page tells "on". Turn the lens until the value is at its mark, and lock the lens. "The focus is set" ends the step and stops the strobe. The strobe also stops when you leave the page, when another window opens or comes to the front, and when you push Stop. An arm of the tee watcher that was on before the click goes on after the step: push Stop. If the page tells "possibly on" after the end, keep away from the emitters and push "End the focus step" again, or push Stop. The keys do not make this arm time longer: only R and Ready do.
 
-**The camera calibration.** On the page `Setup`, push "Calibrate..." of the step "Camera calibration", or use the menu "Tools", "Camera calibration...". Select the file of your board, and give its measured sizes. Read the warning, then push "Start the pictures: this arms the strobe". You do not push R, and a tee zone is not necessary. The pictures start by themselves when the light is on: go to the unit when the display shows GO TO THE UNIT. The display tells in large letters when to hold the board still and when to move it, if the last pose is good or why not, the count, and what is missing. "Calculate now" calculates with the pictures until now. After a pause or a refused result, "Continue with these pictures: this arms the strobe" adds pictures. "End" ends the step and stops the strobe that the step armed. The strobe also stops when you leave the page, when another window opens or comes to the front, and when you push Stop. An arm of the tee watcher that was on before the click goes on: push Stop. The page also makes a kept calibration active, and it calculates again from a folder of pictures.
+**The camera calibration.** On the page `Setup`, push "Calibrate..." of the step "Camera calibration", or use the menu "Tools", "Camera calibration...". Select the file of your board, and give its measured sizes. Select with "Take each picture" if the app takes a picture when the board is in the box and still, or by the time. Read the warning, then push "Start the pictures: this arms the strobe". You do not push R, and a tee zone is not necessary. The pictures start by themselves when the light is on: go to the unit when the display shows GO TO THE UNIT. The display tells in large letters when to hold the board still and when to move it, if the last pose is good or why not, the count, and what is missing. The live pictures show the board, the box for the next picture and the areas that are done. They are as a mirror. By the time, the buttons "-" and "+" change the time of a pose. "Calculate now" calculates with the pictures until now. After a pause or a refused result, "Continue with these pictures: this arms the strobe" adds pictures. "End" ends the step and stops the strobe that the step armed. The strobe also stops when you leave the page, when another window opens or comes to the front, and when you push Stop. An arm of the tee watcher that was on before the click goes on: push Stop. The page also makes a kept calibration active, and it calculates again from a folder of pictures.
 
 **The tee zones.** On the page `Setup`, push "Set the zones..." of the step "Tee zones", or use the menu "Tools", "Tee zones...". To show the page changes nothing: the strobe stays as it is.
 
@@ -1200,6 +1200,12 @@ In a Python script, use `evaluate(find_records([folder]), speed)` of `flopshot.e
 
 Exit status: 0; 1 when a record had an error; 2 for a bad argument; 3 when the evaluation is not possible (no session, no record, a function that cannot be loaded, or a file that cannot be written); 130 after Ctrl+C.
 
+### The time of each step of the analysis
+
+    uv run python tools/analysis_times.py <session folder>... [--records 1,4-8] [--calibrations <folder>] [--repeat 1]
+
+The script analyses the recorded shots one after the other in the two worker processes of the live analysis, and prints the seconds of each step for each shot, then the median, the largest time and the share of each step (issue #418). `detect` is the time that the shot waits for the detector after the flight fit, because the two run at the same time. The script only reads the sessions. Close the other programs first. The [capture app design](../docs/capture-app-design.md), section 7.1, has the measured times.
+
 ### Compare the balls of two versions of the detector
 
     uv run python tools/compare_detector.py <folder>... [--old <revision>] [--calibration auto|real|synthetic|none]
@@ -1244,7 +1250,7 @@ The command only reads files: `session.json`, `shot.json` of each shot record, a
 | --- | --- |
 | `<session folder>...` | One or more session folders. Two different folders with the same name are refused. |
 | `--out` | The report folder. Default: `comparison` in the current folder. A folder in a session folder is refused (exit status 2): the files of a session do not change. |
-| `--mic-distance-m` | The distance from the ball to the microphone, in metres (0 or more). Default: 1.0 (the app constant `MIC_DISTANCE_M`). The sound delay is this distance divided by 343 m/s. |
+| `--mic-distance-m` | The distance from the ball to the microphone, in metres (0 or more), for all the records. Without it: the distance of the session calibration that applies to each record (status `ok` or `warning`), and for a record without one the default 1.0 (the app constant `MIC_DISTANCE_M`, not a measured distance). The sound delay is this distance divided by 343 m/s. |
 | `--utc` | A fixed time for the report (ISO 8601, for example `2026-12-21T10:00:00Z`). Two runs on the same files then give the same bytes. Without it, the HTML file has the time of the computer. |
 
 Exit status: 0 when each shot record has an analysis result that can be read, 1 when the files are written but a shot record has no result that can be read (or when the files cannot be written), 2 for a bad argument, 3 when a session folder cannot be read (then no file is written).
@@ -1263,7 +1269,7 @@ Files in the report folder (the CSV files are UTF-8 with a byte order mark, as t
 | `ball_speed_mps`, `ball_speed_status`, `radar_ball_speed_mps`, `radar_ball_speed_status`, `radar_ball_difference` | The same for the ball speed |
 | `launch_us`, `impact_us` | `times.launch_us` and `times.impact_us` of the result (controller us) |
 | `mic_us`, `radar_us` | The microphone time and the radar detection of the controller record (`shot.json`) |
-| `mic_distance_m`, `sound_delay_us` | The distance of `--mic-distance-m` and the sound delay |
+| `mic_distance_m`, `mic_distance_source`, `sound_delay_us` | The distance to the microphone, its source (`given`: `--mic-distance-m`, `session_calibration`, or `default`: not measured) and the sound delay |
 | `mic_impact_us` | `mic_us` - `sound_delay_us` |
 | `mic_difference_us` | `times.mic_difference_us` of the result. If it is null: `impact_us` - `mic_impact_us`. When the value of the result is used, the note tells it: the analysis used its own sound delay. |
 | `radar_lead_us` | `impact_us` - `radar_us`. Positive: the radar detection is before the impact. `radar_us` is the end of the last radar block of the detection (steps of about 5 ms): this is the lead of the trigger before the impact, not a second impact time. The analysis result has no field for an impact time from the radar. |
@@ -1311,7 +1317,7 @@ The command only reads the files of a session. It takes no session lock, writes 
 | --- | --- |
 | `<session folder>...` | One or more session folders. Two different folders with the same name are refused. With more than one, the page also has the conditions for the set. |
 | `--output` | The HTML file. Default: `triage.html` in the current folder; an earlier file is replaced. A file in a session folder, a folder, and a file that is not a regular file (for example a device) are refused (exit status 2). |
-| `--mic-distance-m` | The distance from the ball to the microphone, in metres (0 or more). `--mic-distance` is the same option. Default: 1.0 (the app constant `MIC_DISTANCE_M`), and the time from the detection to the impact is the value of the capture check, which has the distance of the recording. |
+| `--mic-distance-m` | The distance from the ball to the microphone, in metres (0 or more). `--mic-distance` is the same option. Without it: the distance of the session calibration that applies to each record (status `ok` or `warning`). A record without one has the default 1.0 (the app constant `MIC_DISTANCE_M`, not a measured distance), and its time from the detection to the impact is the value of the capture check, which has the distance of the recording. The page tells which distance it uses. |
 | `--no-images` | No small images. This is the fastest report. |
 | `--failed-images-only` | Small images only for the records in which not all the steps pass. Default: each shot record gets its images. |
 | `--no-detect` | Do not start the detector: the images show only the ball at rest of the analysis result. |
