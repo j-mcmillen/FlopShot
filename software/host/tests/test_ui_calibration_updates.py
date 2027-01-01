@@ -36,6 +36,7 @@ from flopshot.ui import calibration_step as cs
 from flopshot.ui import focus_step as fs
 from flopshot.ui import session_step as ss
 from flopshot.ui.board_live_view import Marks
+from flopshot.ui.main_window import Page
 from flopshot.ui.setup_steps import StepKey
 from flopshot.ui.step_page import set_px
 
@@ -280,6 +281,115 @@ def test_the_page_is_never_old_in_a_cycle(rig: UiRig, size: tuple[int, int]) -> 
     assert_not_old(rig, page, "shown again")
 
 
+def left_two_times(rig: UiRig) -> cs.CalibrationStepPage:
+    """The user left the page during the pictures and came back before the core told their end.
+    The next way out changes no input of the page: only the page itself hides."""
+    page = moving(rig)
+    rig.emit(live(rig))
+    rig.window.show_step(StepKey.FOCUS)
+    shown(rig)
+    assert page.step.state == "ending" and page.step.phase == "move" and not page.step.held
+    assert page.display._timer.isActive()
+    return page
+
+
+def test_the_clock_of_the_display_stops_on_a_hidden_page(rig: UiRig) -> None:
+    page = left_two_times(rig)
+    rig.window.show_page(Page.PLAY)
+    rig.window.tick()
+    assert not page.isVisible() and not page.display._timer.isActive()
+    shown(rig)
+    assert page.display._timer.isActive()
+
+
+def test_a_page_that_shows_again_does_not_show_an_old_picture_as_a_new_one(rig: UiRig) -> None:
+    """At once, and not after the next tick of the clock of the display. Without a signal of the
+    step, as for a window that the user made small: then no update comes while the page hides."""
+    page = left_two_times(rig)
+    rig.window.countdown.stop()  # no update while the window is small
+    page.step.blockSignals(True)
+    rig.window.hide()
+    page.step.blockSignals(False)
+    assert not page.isVisible()
+    page.display._timer.stop()  # only the show of the page is in this test
+    title = page.display.panels["a"].title
+    before = title.text()
+    rig.clock.advance(6)
+    rig.window.show()
+    rig.window.tick()
+    assert title.text() != before and "6 s ago" in title.text()
+    assert_not_old(rig, page)
+
+
+def test_the_session_page_makes_a_complete_update_when_it_shows(
+    rig: UiRig, monkeypatch: Any
+) -> None:
+    """Also with the same inputs: its places were possibly calculated while it was hidden."""
+    shown(rig)
+    rig.window.show_step(StepKey.SESSION_CALIBRATION)
+    process_events(4)
+    rig.window.countdown.stop()
+    rig.window.tick()
+    calls: Counter[str] = Counter()
+    spy(monkeypatch, calls, ss.SessionStepPage, "_show")
+    rig.window.tick()
+    assert not calls
+    rig.window.hide()
+    rig.window.tick()
+    rig.window.show()
+    before = calls["_show"]
+    rig.window.tick()
+    rig.window.tick()
+    assert calls["_show"] == before + 1
+
+
+@pytest.mark.parametrize("way", ["step", "play", "window"])
+def test_a_page_that_was_hidden_is_not_old(rig: UiRig, way: str) -> None:
+    """The state changes while the page is hidden."""
+    status = out.CalibrationStatusEvent(1, "cam", False, "s", "ok", text="a long text " * 30)
+    steps = {
+        StepKey.CAMERA_CALIBRATION: event("failed", can_continue=True, result=result()),
+        StepKey.SESSION_CALIBRATION: status,
+    }
+    shown(rig)
+    for key, change in steps.items():
+        rig.window.show_step(key)
+        process_events(4)
+        page = rig.window.step_pages[key]
+        if way == "window":
+            rig.window.hide()
+        elif way == "play":
+            rig.window.show_page(Page.PLAY)
+        else:
+            rig.window.show_step(StepKey.FOCUS)
+        assert not page.isVisible()
+        rig.emit(change)
+        rig.window.tick()
+        rig.window.show()
+        rig.window.show_step(key)
+        assert_not_old(rig, page, key)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"target": replace(target(), tilt="left_away")},  # its longest live text is longer
+        {"pictures": 10**30, "poses": 10**30},  # the line of the details is longer
+    ],
+    ids=["longest", "details"],
+)
+def test_a_longer_text_of_the_display_makes_new_heights(rig: UiRig, change: dict[str, Any]) -> None:
+    """Each other text of the display is the same."""
+    rig.window.resize(1500, 800)
+    page = moving(rig, text="Move.")
+    process_events(4)
+    texts = page.display.texts()
+    values = {"trigger": "still", "target": target(), "coverage": coverage(), "pairs_wanted": 20}
+    rig.emit(event("move", text="Move.", **{**values, **change}))
+    assert page.display.texts() == texts
+    assert_not_old(rig, page)
+
+
 def test_new_letters_of_the_system_make_a_new_layout(rig: UiRig, monkeypatch: Any) -> None:
     page = moving(rig)
     process_events(4)
@@ -328,13 +438,14 @@ def test_a_picture_is_drawn_one_time(rig: UiRig, monkeypatch: pytest.MonkeyPatch
     assert draws(VIEW, marks) == 1
     assert draws(VIEW, replace(marks)) == 0  # other ``Marks`` with the same contents
     other_cells = replace(marks, cells=((1, 1), (1, 0)))
-    for new in (
-        other_cells,
+    assert draws(VIEW, other_cells) == 1
+    for new in (  # each one is different from ``other_cells`` in one field
         replace(other_cells, target=target(2)),
         replace(other_cells, sight=sight()),
         replace(other_cells, sight_target=2),
         replace(other_cells, sight=None),
     ):
+        draws(VIEW, other_cells)
         assert draws(VIEW, new) == 1, new
     assert draws(VIEW.copy(), new) == 1
     assert draws(None, Marks()) == 1 and picture.pixmap().isNull()
