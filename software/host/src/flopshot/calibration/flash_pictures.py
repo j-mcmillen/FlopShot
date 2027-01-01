@@ -19,22 +19,41 @@ flash in the same scene: the core takes the brightest frame that came in the hal
 first burst of the pose, when no burst was possible. The rules:
 
 - The brightest lit frame of the window, with its brighter lit neighbour (the sequence numbers),
-  is the burst if it has ``BURST_MIN`` times the light of the watch flash, or more. One watch flash
+  is the burst if it has ``burst_min`` times the light of the watch flash, or more. One watch flash
   has 1 time that light. Two frames with a watch flash, which are neighbours only when all the
-  frames between them were lost, have 2 times.
+  frames between them were lost, have 2 times if the board does not move.
+- The limit depends on the level of the watch frame (issue #616). The grey levels of the camera are
+  not proportional to the light: a bright picture gets less for each flash. With a watch frame of
+  30 to 45 grey levels (the board is near the cameras), a complete burst had only 2.45 to 2.66 times
+  its light, and a half of a burst 1.61 to 1.66 times. Thus the limit is ``BURST_MIN`` to the level
+  ``BRIGHT_FROM``, and it goes down to ``BURST_MIN_BRIGHT`` at the level ``BRIGHT_FULL``. It is not
+  the small value at each level: in a dark picture, two of the four flashes have more light than
+  that.
+- The level is the mean of the complete frame. A near board in only a part of the image has bright
+  pixels but a small mean level, and gets the limit ``BURST_MIN``: a good burst can be refused
+  (only simulated, not measured).
+- Two faults stay possible when frames were lost without a sign from the reader. Two frames with a
+  watch flash pass if the board moved nearer and each one has half of the limit or more (1.1 times
+  the light of the watch frame at ``BRIGHT_FULL``, 1.3 times at ``BRIGHT_FROM``). A part of a burst
+  passes if its sum with the frame of a watch flash has the limit.
 - The sequence number counts the frames that arrived, not the lost ones. Thus a frame of a watch
   flash can also be the neighbour of a burst. A frame that has the light of all the flashes
   (``BURST_FULL``) gets no neighbour.
 - If one of the two frames of a divided burst was lost, the other one can have three flashes. That
-  is a good picture.
+  is a good picture if it has the necessary light (in a bright picture this is not measured).
 - Without a frame of a watch flash the app cannot tell the difference, and there is no picture.
 - The light of the two bursts of a pose must agree (``LIGHT_AGREES``).
+- The log file has one line with the levels and the ratio for each burst that is refused because of
+  its light. Two kinds of line are different: that of ``LIGHT_AGREES`` has only the levels of the
+  two pictures, and that of a camera with only frames from before the first flash has no number.
+  The text of a pause tells the probable causes and what to do (``NO_BURST_HELP``).
 
 **The light of the room** is assumed to be much less than that of a watch flash (0.0 grey levels
 with the filters of the unit). It makes the ratio smaller, and it counts two times in the sum of two
-frames. It never makes a picture of a watch flash: the ratio of such frames stays 2 or less. With a
-room light of 1.3 times a watch flash or more, a burst in one frame does not have the ratio
-``BURST_MIN`` any more, and the pose is refused.
+frames. It does not make a picture of a watch flash if the board does not move: the ratio of such
+frames stays 2 or less. With a room light of 1.3 times a watch flash or more (approximately 2 times
+with the limit ``BURST_MIN_BRIGHT``), a burst in one frame does not have the necessary ratio any
+more, and the pose is refused.
 
 **Movement.** The app compares the board of the two bursts in each camera. The median movement is
 information in the text of the pose and in ``capture.json``. It does not refuse the pose: the light
@@ -60,6 +79,7 @@ is not kept (``check_picture``), the pictures go into the folder with ``capture.
 from __future__ import annotations
 
 import dataclasses
+import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -82,6 +102,8 @@ from flopshot.calibration.result import CAMERAS
 from flopshot.calibration.solve import DEFAULT_SETTINGS, CalibrationSettings, Picture
 from flopshot.cameras.frame_times import light_from
 
+log = logging.getLogger(__name__)
+
 #: The texts of a rejected detection for a person that holds the board in the flashes.
 FLASH_REASONS = {
     "no_board": "board not found",
@@ -89,9 +111,13 @@ FLASH_REASONS = {
     "blurred": "not sharp: hold the board still (or the focus is not correct)",
 }
 NO_LIGHT = "no picture with the light of the flashes"
-NO_BURST = (
-    "no picture with the complete light of the burst (a picture with only a watch flash, or with a "
-    "part of the burst, is not used)"
+#: Short: it is below the picture of a camera, and a long text makes the picture smaller.
+NO_BURST = "no picture with the complete light of the burst"
+#: Only the text of a pause has it.
+NO_BURST_HELP = (
+    "Probable causes: lost camera frames (busy computer), a board that moved away, a board that is "
+    "very near the cameras, or much room light. Close other programs, hold the board still and a "
+    "little farther away, and use less room light, then push 'Continue with these pictures'."
 )
 NO_WATCH = (
     "no picture of a watch flash before the burst, thus the app cannot tell which picture has the "
@@ -109,6 +135,13 @@ BURSTS = 2
 #: flash (module text). Measured: 4.5 to 5.1 for a complete burst, 3.4 to 4.1 for three flashes.
 BURST_MIN = 2.6
 BURST_FULL = 4.3
+#: The limit for a bright picture (``burst_min``). Two frames with a watch flash have 2.0 at each
+#: level. Measured for a complete burst at ``BRIGHT_FULL`` or more: 2.45 to 2.66 (6 bursts).
+BURST_MIN_BRIGHT = 2.2
+#: The mean grey level of the watch frame where the limit starts to go down, and where it has its
+#: smallest value.
+BRIGHT_FROM = 20.0
+BRIGHT_FULL = 30.0
 #: The light of the two bursts of a pose in one camera: the smaller one is this part of the larger
 #: one, or more.
 LIGHT_AGREES = 0.5
@@ -204,7 +237,7 @@ class BurstPicture:
     def light(self) -> float:
         """The mean grey level. The light of the room is in it, two times in a sum of two frames
         (module text)."""
-        return float(self.image[::LIGHT_STEP, ::LIGHT_STEP].mean())
+        return _level(self.image)
 
 
 def watch_flashes(image: np.ndarray, watch: np.ndarray) -> float:
@@ -218,23 +251,36 @@ def watch_flashes(image: np.ndarray, watch: np.ndarray) -> float:
     return float(light[open_].mean() / max(unit[open_].mean(), 0.01))
 
 
+def burst_min(watch_level: float) -> float:
+    """The smallest light of a complete burst, in units of the light of a watch flash, for a watch
+    frame with this mean grey level (module text)."""
+    return float(np.interp(watch_level, (BRIGHT_FROM, BRIGHT_FULL), (BURST_MIN, BURST_MIN_BRIGHT)))
+
+
+def _level(image: np.ndarray) -> float:
+    """The mean grey level. The light of the room is in it."""
+    return float(image[::LIGHT_STEP, ::LIGHT_STEP].mean())
+
+
 def _neighbours(a: Any, b: Any) -> bool:
     """True if no exposure is between the two frames: the numbers do not show a lost frame."""
     first, second = sorted((a, b), key=lambda f: f.sequence)
     return second.sequence - first.sequence == 1 and not second.lost_before
 
 
-def _examine(burst: Burst, camera: str) -> tuple[BurstPicture | None, str]:
-    """The picture of ``burst_picture``, or why there is none."""
+def _examine(burst: Burst, camera: str) -> tuple[BurstPicture | None, str, str]:
+    """The picture of ``burst_picture``, or why there is none: the text for the user, and the
+    levels and the ratio for the log file ("" if the light is not the reason)."""
     if burst.flash_ns is None:
-        return None, burst.problems.get(camera) or NO_LIGHT
+        return None, burst.problems.get(camera) or NO_LIGHT, ""
     start = burst.flash_ns[0]
     frames = [f for f in burst.frames.get(camera, ()) if light_from(f, start)]
     if not frames:
         early = bool(burst.frames.get(camera))
-        return None, burst.problems.get(camera) or (NO_BURST if early else NO_LIGHT)
+        why = burst.problems.get(camera) or (NO_BURST if early else NO_LIGHT)
+        return None, why, "each lit frame is from before its first flash" if early else ""
     if burst.watch.get(camera) is None:
-        return None, NO_WATCH
+        return None, NO_WATCH, ""
     main = frames[0]
     try:
         watch, image = frame_image(burst.watch[camera]), frame_image(main)
@@ -244,14 +290,24 @@ def _examine(burst: Burst, camera: str) -> tuple[BurstPicture | None, str]:
             other = next((f for f in frames[1:] if _neighbours(f, main)), None)
         if other is not None:
             image = cv2.add(image, frame_image(other))
-        if watch_flashes(image, watch) < BURST_MIN:
-            return None, NO_BURST
+        level = _level(watch)
+        limit, ratio = burst_min(level), watch_flashes(image, watch)
+        parts = "one frame" if other is None else "the sum of two frames"
+        light = (
+            f"watch frame level {level:.1f}, picture level {_level(image):.1f} ({parts}), "
+            f"ratio {ratio:.2f}, limit {limit:.2f}"
+        )
+        if ratio < limit:
+            return None, NO_BURST, light
         for frame in frames[1:]:  # for example a very late frame of the burst before this one
-            if frame is not other and watch_flashes(frame_image(frame), watch) >= BURST_MIN:
-                return None, TWO_BURSTS
+            if frame is other:
+                continue
+            second = watch_flashes(frame_image(frame), watch)
+            if second >= limit:
+                return None, TWO_BURSTS, f"{light}, and one more frame with ratio {second:.2f}"
     except ValueError:  # a JPEG frame that is not complete
-        return None, NOT_READ
-    return BurstPicture(image, main.t_ns), ""
+        return None, NOT_READ, ""
+    return BurstPicture(image, main.t_ns), "", ""
 
 
 def burst_picture(burst: Burst, camera: str) -> BurstPicture | None:
@@ -373,14 +429,24 @@ class FlashCapture:
         """The pictures of each burst by camera, with their detections. A picture with much less
         light than the other one of its camera is not there: it is not the complete burst."""
         found: list[dict[str, BurstPicture]] = []
-        for burst in bursts:
-            pictures = {c: burst_picture(burst, c) for c in CAMERAS}
-            found.append({c: p for c, p in pictures.items() if p is not None})
+        for n, burst in enumerate(bursts, 1):
+            pictures: dict[str, BurstPicture] = {}
+            for c in CAMERAS:
+                picture, _, light = _examine(burst, c)
+                if picture is not None:
+                    pictures[c] = picture
+                elif light:
+                    log.info("calibration: camera %s, burst %d refused: %s", c, n, light)
+            found.append(pictures)
         for c in CAMERAS:
             light = [p[c].light if c in p else 0.0 for p in found]
-            for pictures_of, value in zip(found, light, strict=True):
-                if value < LIGHT_AGREES * max(light):
-                    pictures_of.pop(c, None)
+            for n, (pictures_of, value) in enumerate(zip(found, light, strict=True), 1):
+                if value < LIGHT_AGREES * max(light) and pictures_of.pop(c, None):
+                    log.info(
+                        "calibration: camera %s, burst %d refused: picture level %.1f, and %.1f in "
+                        "the other burst of the pose",
+                        *(c, n, value, max(light)),
+                    )
         for pictures_of in found:
             for c, p in pictures_of.items():
                 p.detection = detect_board(p.image, self.board, camera=c, settings=self.detect)
@@ -481,6 +547,7 @@ __all__ = [
     "FlashCapture",
     "PoseResult",
     "board_view",
+    "burst_min",
     "burst_picture",
     "movement_px",
     "watch_flashes",

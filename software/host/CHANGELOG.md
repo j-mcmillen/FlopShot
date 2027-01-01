@@ -118,6 +118,7 @@ Rules:
 
 ### Fixed
 
+- The camera calibration no longer refuses good pictures of a board that is near the cameras ("no picture with the complete light of the burst"). The limit for the light of the flashes is smaller when the picture is bright. The text of the pause tells the probable causes and what to do, and the log file has the light levels of each refused flash sequence (#616).
 - The analysis gives a correct club speed from the radar for most real shots. Before, it gave one for 2 of 87 real records, and its ball speed was frequently wrong. The radar gives no ball speed now. A swing without the sound of an impact (for example a practice swing) gets no club speed from the radar (#627).
 - A result of OpenGolfSim that arrives together with the answer to the shot shows at once. Before, it came only with the next message of OpenGolfSim, or not at all when the connection ended before that (#601).
 - The errors of the storage in `events.jsonl` (a file that cannot be written, a rename that Windows refused) have the name of the file or of the folder, not the full path with the name of the user (#483).
