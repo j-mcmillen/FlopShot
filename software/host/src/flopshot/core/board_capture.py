@@ -467,6 +467,13 @@ class BoardCaptureManager:
         return self.focus or busy or self._wait is not None
 
     @property
+    def pictures_run(self) -> bool:
+        """The focus step or the cycle runs, or a start waits for the light. Not a pause, the
+        calculation or the result: there the detector of the ball operates again (issue #675), but
+        ``holds_gate`` keeps the gate closed."""
+        return self.focus or self.phase in _CYCLE or self._wait is not None
+
+    @property
     def restore_reason(self) -> str:
         """Why the calibration frames of a session calibration must not go now (empty: they can):
         the controller possibly has the settings of the burst."""

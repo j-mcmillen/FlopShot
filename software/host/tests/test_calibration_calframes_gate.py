@@ -1,8 +1,8 @@
 """The ball gate of the tee watcher and the calibration frames (issue #79, correction 10): while
 the state "session calibration" holds the gate, the tee watcher does not ask for ``ball present``.
 A request in the queue would always be refused at its send, but until then it refuses
-``calframes``. The detector of the ball does not run in that state (issue #675). The rig of
-``test_calibration_calframes.py``: the fake detector sees a still ball after the state."""
+``calframes``. The rig of ``test_calibration_calframes.py``: the fake detector sees a still ball,
+so the rules of the tee watcher alone permit the opening."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ def t(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> CalRig:
     return rig
 
 
-def still_ball(t: CalRig, seconds: float = 1.5) -> None:
+def still_ball(t: CalRig, seconds: float) -> None:
     """The watch frames start, and the stream frames show a still ball in the light of each watch
     flash (issue #527)."""
     lit, *_ = t.scene.image_for(0, 0, "lit")
@@ -43,11 +43,10 @@ def still_ball(t: CalRig, seconds: float = 1.5) -> None:
         t.rig.run_jobs()
 
 
-def no_status(t: CalRig) -> None:
-    """The state holds the gate: the detector does not run, also with a still ball."""
-    still_ball(t)
-    assert t.cal.session_cal_active and t.core.tee.gate == "closed"
-    assert t.core.tee.status is None and not t.rig.core.tee.watcher.feeds()  # type: ignore[union-attr]
+def placed(t: CalRig, seconds: float = 1.5) -> None:
+    """``still_ball`` until the tee watcher permits the opening."""
+    still_ball(t, seconds)
+    assert t.core.tee.may_open() == "" and t.core.tee.gate == "closed"
 
 
 def asked(t: CalRig, monkeypatch: pytest.MonkeyPatch) -> list[bool]:
@@ -66,34 +65,32 @@ def asked(t: CalRig, monkeypatch: pytest.MonkeyPatch) -> list[bool]:
 def test_no_request_while_the_state_holds_the_gate(
     t: CalRig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """After the end of the state the request comes when the ball was still for the complete time,
-    not after the time of a refusal."""
+    """After the end of the state the request comes at once, not after the time of a refusal."""
     calls = asked(t, monkeypatch)
     t.core.handle(cmd.SetSessionCalibrationState(True))
-    no_status(t)
+    placed(t)
     t.core.tee._gate_decision()
     assert calls == [] and t.core.tee._present_refused_ns is None
     assert not t.core.arm.gate_open_out
     t.core.handle(cmd.SetSessionCalibrationState(False))
-    assert calls == [] and not t.core.arm.gate_open_out
-    still_ball(t)
-    assert calls == [False]
+    assert calls == [False] and t.core.arm.gate_open_out
+    t.rig.run_jobs()
     assert t.sent().count("ball present") == 1
 
 
 def test_a_placed_ball_during_a_calibration_gives_no_request(
     t: CalRig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """From the start of the run to the solve job, with a still ball from before the start."""
+    """From the start of the run to the solve job, with the ball "placed" before the start."""
     calls = asked(t, monkeypatch)
     t.core.handle(cmd.SetSessionCalibrationState(True))
-    no_status(t)
+    placed(t)
     t.run()
     assert t.number() == 1
     t.core.tee._gate_decision()
     t.frames(t.start())
     t.end()
-    still_ball(t)
+    placed(t)
     assert t.solves == [ALL] and calls == [] and "ball present" not in t.sent()
 
 
@@ -103,12 +100,10 @@ def test_a_request_from_before_the_state_goes_first(
     """``ball present`` is in the queue when the run starts: ``calframes`` is queued only after
     that job is done (it is refused at its send), and no new request comes."""
     jobs = t.rig.gate_jobs
-    with monkeypatch.context() as patch:
-        patch.setattr(t.core.arm, "ball_present", lambda: False)
-        still_ball(t)
-    assert t.core.tee.may_open() == "" and t.core.tee.gate == "closed"
+    t.core.handle(cmd.SetSessionCalibrationState(True))
+    placed(t)
     calls = asked(t, monkeypatch)
-    t.core.tee._gate_decision()  # the request goes into the queue
+    t.core.handle(cmd.SetSessionCalibrationState(False))  # the request goes into the queue
     assert [tag for tag, *_ in jobs.queued] == [TAG_GATE_OPEN] and calls == [False]
     t.core.handle(RUN)
     for _ in range(3):

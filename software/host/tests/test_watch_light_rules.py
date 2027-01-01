@@ -284,6 +284,7 @@ def test_the_gate_check_while_the_tee_watcher_operates(
     t.lit(0.3)
     t.focus()
     monkeypatch.setattr(BoardCaptureManager, "holds_gate", property(lambda self: False))
+    monkeypatch.setattr(BoardCaptureManager, "pictures_run", property(lambda self: False))
     t.watch_frames(3.0)
     assert t.core.tee.active and t.core.tee.may_open() == ""  # a still ball in the zone
     assert t.core.tee_may_open() == watch_light.GATE_HELD and "ball present" not in t.sent()

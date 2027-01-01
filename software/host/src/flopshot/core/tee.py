@@ -71,14 +71,18 @@ The parts:
   only as light for the setup. It needs no tee zone. The tee watcher does not operate in it
   (``active`` False): the detector gets no frames, the gate stays closed. The frames with the light
   of a watch flash go to ``Core.on_lit_watch_images``.
-- **No detector while a calibration holds the gate** (issue #675, owner decision of 1 January 2027):
-  the pictures of the board, the focus step and the state "session calibration" keep the ball gate
-  closed, thus the detector does not run then, and there is no status (``_sync_detector``). Only the
-  frames with the light of a watch flash are decoded, for ``Core.on_lit_watch_images``. The health
-  check goes on: in stream mode it needs only the windows, in trigger mode the detector measures
-  only the light (``TeeWatcherLike.light``). The detector still runs for a gate that is open (it
-  can close it) and for a gone check that is not complete. At the release it starts again as at a
-  new arm: a reset, and only a status of a frame after the release can open the gate.
+- **No detector while the pictures of a calibration run** (issue #675, owner decision of 1 January
+  2027): the cycle of the pictures of the board, the focus step, and the calibration frames in
+  work (``_pictures_run``). There is no status then (``_sync_detector``). Only the frames with the
+  light of a watch flash are decoded, for ``Core.on_lit_watch_images``. The health check goes on: in
+  stream mode it needs only the windows, in trigger mode the detector measures only the light
+  (``TeeWatcherLike.light``). The detector still runs for a gate that is open (it can close it), for
+  a ``ball present`` on its way (the gate opening keeps the status) and for a gone check that is not
+  complete. When the pictures stop, it starts again as at a new arm: a reset, and only a status of a
+  frame after that can open the gate. This is before the release of the gate in a pause, in the
+  calculation, with the result and in the state "session calibration" without frames: the gate stays
+  closed (``Core.tee_may_open``), and at the release it can open at once. The release itself
+  changes nothing in a detector that runs.
 - **Each arm** starts with a cleared status and a reset detector (the still time too).
 
 The detector runs in its own job thread (``tee_jobs``): the core thread does no image work.
@@ -519,7 +523,7 @@ class TeeManager:
         self._problem_text = FLASH_NOT_SEEN  # the problem while flash_ok is False
         self._epoch = 0  # one more at each end of an arm: older results do not count
         self._status_since_s: float | None = None  # a status for ball present from this time
-        self._detector_off = False  # a calibration holds the gate (``_sync_detector``)
+        self._detector_off = False  # the pictures of a calibration run (``_sync_detector``)
         self._feeds_out = 0
         self._dropped = 0
         self._stream_fed: dict[CameraId, int] = {}
@@ -1406,17 +1410,19 @@ class TeeManager:
     # ------------------------------------------------------------------ the detector stops
 
     @property
-    def _calibration_holds(self) -> bool:
-        """The pictures of the board, the focus step or a session calibration hold the gate."""
-        return self.core.calibration.session_cal_active or self.core.board.holds_gate
+    def _pictures_run(self) -> bool:
+        """The pictures of the board, the focus step or calibration frames run. Not the same as the
+        rules that hold the gate closed (``Core.tee_may_open``): these go on after the pictures."""
+        return self.core.board.pictures_run or self.core.calibration.frames_in_work
 
     def _sync_detector(self) -> None:
-        """Stop the detector while a calibration holds the gate, and start it again after it
-        (module text). Call it before each use of the status or of the detector."""
+        """Stop the detector while the pictures of a calibration run, and start it again when they
+        stop (module text). Call it before each use of the status or of the detector."""
         gone = self.gone
         off = (
-            self._calibration_holds
+            self._pictures_run
             and self.gate != "open"  # the detector can find that the ball left, and close it
+            and not self.core.arm.gate_open_out  # the gate opening keeps the status of now
             and (gone is None or gone.submitted)
         )
         if off == self._detector_off:
@@ -1434,7 +1440,7 @@ class TeeManager:
 
     def _block_reason(self) -> out.BlockReason:
         """Why the gate is closed now (issue #559), in the sequence of ``may_open``."""
-        if self._calibration_holds:
+        if self.core.calibration.session_cal_active or self.core.board.holds_gate:
             return "calibration"
         if not self.active:
             return "no_status" if self._arm_result_due() else "not_watched"
@@ -2262,7 +2268,7 @@ class TeeManager:
     def _submit_light(
         self, watcher: TeeWatcherLike, items: list[_Item], run_id: int | None
     ) -> None:
-        """``_submit_feed`` while a calibration holds the gate: the frames with the light of a watch
+        """``_submit_feed`` while the detector is off: the frames with the light of a watch
         flash and the values of the health check. No ball, no status."""
         run = self._run_ids.get(run_id) if run_id is not None else None
         if run is None or not run.lit:
@@ -2625,7 +2631,7 @@ class TeeManager:
         return ""
 
     def _gate_decision(self) -> None:
-        self._sync_detector()  # a calibration calls this at the release of the gate
+        self._sync_detector()  # a release of the gate can be the end of the pictures too
         arm = self.core.arm
         now = self.core.now_ns()
         # The rule of the core, not only ``may_open``: while the state "session calibration" holds

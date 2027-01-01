@@ -1,7 +1,6 @@
 """The ball gate lock of the state "session calibration" with the tee watcher (review R1-N2
-of pull request #202): the tee rig of ``test_tee_core.py`` sees a still ball, but the
-lock of the core (``Core.tee_may_open``) stops ``ball present``, and the detector of the ball does
-not run in this state (issue #675)."""
+of pull request #202): the tee rig of ``test_tee_core.py`` sees a still ball, so its own
+rules let ``ball present`` go. Only the lock of the core (``Core.tee_may_open``) stops it."""
 
 from __future__ import annotations
 
@@ -37,9 +36,8 @@ def test_the_state_stops_ball_present_and_its_end_lets_it_go(
     t.rig.run_jobs()
     t.watch_frames(2.0)  # a still ball for more than 1 s: the tee watcher would open the gate
     assert "ball present" not in t.sent()
-    # Two rules stop it: the lock of the core, and no status (the detector stops, issue #675).
+    assert t.core.tee.may_open() == ""  # the tee rules alone let it go
     assert t.core.tee_may_open().startswith("Session calibration is active")
-    assert t.core.tee.status is None and t.core.tee.may_open() != ""
 
     # The fixture is removed: the presence check gives "absent", the state ends, and the
     # tee watcher opens the gate with the next frames.
@@ -127,11 +125,10 @@ def test_real_images_moved_fixture_and_tee_watcher_handoff(tmp_path: Path) -> No
     assert t.core.calibration.session_calibration.status != "fail"
     assert t.core.calibration.session_cal_active is True
 
-    # Feed calibrated fixture watch frames: B1 is at the tee, but the gate stays locked and the
-    # detector does not run (issue #675).
+    # Feed calibrated fixture watch frames: tee watcher sees B1 as "placed", but gate stays locked.
     _feed_real_watch_pair(t, fix0, 1.5)
-    assert t.core.tee_may_open().startswith("Session calibration is active")
-    assert t.core.tee.status is None
+    assert t.core.tee.may_open() == ""
+    assert t.core.tee_may_open() != ""
     assert "ball present" not in t.sent()
 
     # Move the calibrated fixture without re-calibrating -> gate stays locked (also across disarm
