@@ -1611,7 +1611,9 @@ def real(
     board_file: Path,
     no_health_limits: None,  # noqa: F811
 ) -> Iterator[EndToEnd]:
-    """Stream mode; the watch flashes and the calibration flashes show the board."""
+    """Stream mode; the watch flashes and the calibration flashes show the board. The clock starts
+    the pictures: a board that nobody moves gives only one automatic picture (the tests of the mode
+    "still" are in ``test_ui_board_live_view.py``)."""
     poses = board_poses(1, seed=3)
     images = [i for _, i in FastBoardRenderer(calibration_rig()).pictures(poses, seed=1)][0]
     sim: SimSetup = make_sim_setup(seed=13, stream=SHUTTERS, calibration_images=images, proto=9)
@@ -1621,6 +1623,7 @@ def real(
     r = EndToEnd(tmp_path, sim)
     try:
         give_board(r.window, board_file)
+        r.window.calibration_page.values.mode.combo.setCurrentIndex(1)
         r.start_from_the_dialog()
         yield r
     finally:
@@ -2080,7 +2083,8 @@ def test_the_real_stop_at_once(real: EndToEnd, monkeypatch: pytest.MonkeyPatch) 
         assert not rig.ctl.armed and page.step.phase == "off"
         assert cs.USER_STOP_TEXT in page.state_label.text()
         assert "push Ready" not in page.state_label.text()
-    assert commands == [*ARM, cmd.Stop()] * 2 and readies(rig) == 0
+    click = [cmd.UserActivity(), cmd.ArmAndStartBoardCapture(replace(TAKE, trigger="time"))]
+    assert commands == [*click, cmd.Stop()] * 2 and readies(rig) == 0
 
 
 def test_the_real_stop_in_the_start_of_the_pictures(real: EndToEnd) -> None:

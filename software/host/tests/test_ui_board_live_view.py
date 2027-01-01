@@ -22,7 +22,6 @@ from test_ui_calibration_step import (  # noqa: F401
     LONG_POSE,
     arms,
     board_file,
-    button_real,
     event,
     good_pose,
     in_phase,
@@ -599,6 +598,7 @@ def test_the_real_pictures_when_the_board_is_in_the_box(
     """One click. The user follows the box two times, and the page sends nothing more."""
     rig = real
     commands = spied(rig, monkeypatch)
+    rig.window.calibration_page.values.mode.combo.setCurrentIndex(0)
     page = start_real(rig)
     assert page.step.last.trigger == "still"
     view = page.display
@@ -619,9 +619,7 @@ def test_the_real_pictures_when_the_board_is_in_the_box(
 def test_the_real_time_of_a_pose(real: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     rig = real
     commands = spied(rig, monkeypatch)
-    page = button_real(rig)
-    page.values.mode.combo.setCurrentIndex(1)
-    start_real(rig)
+    page = start_real(rig)
     rig.wait(page.pose_row.isVisible, what="the row")
     arms_before = len(rig.arm_lines())
     page.pose_row.more_button.click()
