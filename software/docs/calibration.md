@@ -359,7 +359,7 @@ The real board of 1 January 2027: the first corner (row 1, column 1) is 1.0 mm f
 
 **The rules.** The warning `board_print` tells how far the board is from its numbers (section 6.1). The rule `bend` uses the effect of the shape on the shot values (`effect_speed_pct` and the angles): a warning above 0.5 times the budget, a refusal above 5 times.
 
-**A board that is smaller than its numbers** in the two directions changes only the scale (section 6.3): no calculation finds it from the pictures. Different shrinkage along the rows and along the columns is a part of the shape, and the result is corrected for it.
+**A board that is smaller than its numbers** in the two directions changes only the scale (section 6.3): no calculation finds it from the pictures. Different shrinkage along the rows and along the columns is a part of the shape. But when the board is upright in all the pictures, it has almost the same effect as a different ratio of `fx` and `fy`, and the calculation corrects only a part of it. Turn the board by 90° in some of the pictures to correct it completely. The pictures of 1 January 2027 gave `fx` and `fy` equal to 0.05 %: that board has no large difference.
 
 **The rule for the board stays**: make it flat to 0.1 mm or better (glue it to a flat, stiff plate), and examine the print for faults at the corners of the squares.
 

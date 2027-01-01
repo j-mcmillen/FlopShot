@@ -116,8 +116,13 @@ def test_a_bent_shrunk_board_with_a_fault_gives_the_correct_cameras(rig) -> None
     shape tell it. The mean scale comes from the board numbers (see the next test). The board has
     more corners along the rows, thus its mean scale is 0.02 % small: a limit of 0.08 %."""
     pts = printed_corner_points(scale=(0.999, 1.001), sag_m=0.0002, faults={0: (0.0006, 0.0008)})
-    pics = truth_pictures(rig, board_poses(24), points_m=pts)
-    r = calibrate(pics, DEFAULT_BOARD)
+    # Turned by 90 degrees in each second picture: a board that is always upright does not show
+    # the difference between its shrinkage along the rows and the ratio of fx and fy.
+    poses = [
+        dataclasses.replace(p, roll_deg=p.roll_deg + 90.0 * (k // 2 % 2))
+        for k, p in enumerate(board_poses(24))
+    ]
+    r = calibrate(truth_pictures(rig, poses, points_m=pts), DEFAULT_BOARD)
     assert not r.refused, [x.text for x in r.refusals()]
     assert_correct_cameras(r, rig, limit=0.08)
     shape = r.capture["board_shape"]
@@ -129,7 +134,7 @@ def test_a_bent_shrunk_board_with_a_fault_gives_the_correct_cameras(rig) -> None
     # The corners at the left and the right edge show the shrinkage along the rows.
     grid = offsets[:, 0].reshape(DEFAULT_BOARD.rows - 1, DEFAULT_BOARD.cols - 1)
     width = (DEFAULT_BOARD.cols - 2) * DEFAULT_BOARD.square_m * 1000.0
-    assert (grid[1:, -1] - grid[1:, 0]).mean() == pytest.approx(-0.001 * width, abs=0.03)
+    assert (grid[1:, -1] - grid[1:, 0]).mean() == pytest.approx(-0.0008 * width, abs=0.03)
     (reason,) = [x for x in r.reasons if x.code == "board_print"]
     assert reason.level == "warning" and "row 1, column 1" in reason.text
 
