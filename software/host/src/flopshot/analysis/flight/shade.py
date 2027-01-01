@@ -74,15 +74,19 @@ def _table() -> np.ndarray:
     return out
 
 
-def edge_offsets(ratio: np.ndarray, radius_px: float) -> np.ndarray:
+def edge_offsets(ratio: np.ndarray, radius_px: np.ndarray | float) -> np.ndarray:
     """The distance (px) of the steepest place from the outline, for each line: negative inside.
-    ``ratio``: (n . l) / (c . l) at the outline."""
+    ``ratio``: (n . l) / (c . l) at the outline. ``radius_px``: one value, or an array that agrees
+    with ``ratio`` (one value for each ball image: (n, 1) for (n, lines))."""
     table = _table()
     u = (np.clip(ratio, -_RATIO_MAX, _RATIO_MAX) + _RATIO_MAX) * (_RATIOS - 1) / (2.0 * _RATIO_MAX)
-    blur = min(max(EDGE_BLUR_PX / radius_px, _BLUR_MIN), _BLUR_MAX)
+    blur = np.clip(EDGE_BLUR_PX / np.asarray(radius_px, dtype=np.float64), _BLUR_MIN, _BLUR_MAX)
     w = (blur - _BLUR_MIN) * (_BLURS - 1) / (_BLUR_MAX - _BLUR_MIN)
-    j = min(int(w), _BLURS - 2)
-    column = table[:, j] * (1.0 - (w - j)) + table[:, j + 1] * (w - j)
+    j = np.minimum(w.astype(np.intp), _BLURS - 2)
+    right = w - j
+    left = 1.0 - right
     i = np.minimum(u.astype(np.intp), _RATIOS - 2)
     f = u - i
-    return radius_px * (column[i] * (1.0 - f) + column[i + 1] * f)
+    low = table[i, j] * left + table[i, j + 1] * right
+    high = table[i + 1, j] * left + table[i + 1, j + 1] * right
+    return radius_px * (low * (1.0 - f) + high * f)

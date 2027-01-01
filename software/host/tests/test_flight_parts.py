@@ -14,7 +14,7 @@ import pytest
 from stream_split import FlashPictures, split_record
 
 from flopshot.analysis.flight import fit_flight, record_pictures
-from flopshot.analysis.flight.measure import blurred, measure
+from flopshot.analysis.flight.measure import Look, blurred, measure
 from flopshot.analysis.flight.optics import View
 from flopshot.analysis.flight.path import Path, Prior, Seen, shown, solve
 from flopshot.analysis.flight.pictures import possible_frames
@@ -62,7 +62,7 @@ def test_the_centre_of_a_ball_image(views: dict[str, View]) -> None:
     for view in views.values():
         soft = blurred(ball_picture(view, P))
         near = P + np.array([0.006, -0.004, 0.0])
-        got = measure(soft, view, near, SETTINGS, reach_px=14.0)
+        got = measure([Look(soft, view, near)], SETTINGS, reach_px=14.0)[0]
         assert got is not None
         want = view.project(P) - view.project(near)
         assert got.move == pytest.approx(want, abs=0.5)
@@ -75,7 +75,7 @@ def test_a_covered_ball_still_has_a_centre(views: dict[str, View]) -> None:
     image = ball_picture(view, P)
     x, y = view.project(P)
     image[round(y) - 60 : round(y) + 60, round(x) - 80 : round(x) - 5] = 255
-    got = measure(blurred(image), view, P, SETTINGS, reach_px=9.0)
+    got = measure([Look(blurred(image), view, P)], SETTINGS, reach_px=9.0)[0]
     assert got is not None
     assert float(np.hypot(*got.move)) < 1.0
     assert 0.35 < got.seen < 0.8
@@ -84,7 +84,63 @@ def test_a_covered_ball_still_has_a_centre(views: dict[str, View]) -> None:
 def test_an_empty_place_has_no_centre(views: dict[str, View]) -> None:
     view = views["a"]
     empty = blurred(np.zeros((view.size[1], view.size[0]), np.uint8))
-    assert measure(empty, view, P, SETTINGS, reach_px=9.0) is None
+    assert measure([Look(empty, view, P)], SETTINGS, reach_px=9.0) == [None]
+    assert measure([], SETTINGS, reach_px=9.0) == []
+
+
+def noisy_ball(view: View, p: np.ndarray, level: float, seed: int) -> np.ndarray:
+    noise = np.random.default_rng(seed).normal(8.0, 4.0, (view.size[1], view.size[0]))
+    return np.clip(ball_picture(view, p, level) + noise, 0.0, 255.0).astype(np.uint8)
+
+
+def test_images_measured_together_give_the_same_values_as_alone(views: dict[str, View]) -> None:
+    """Issue #418: the images of one round are measured in the same operations. They have other
+    pictures, cameras, sizes and limits, and some of them have no centre."""
+    looks = []
+    for k, view in enumerate([views["a"], views["b"]] * 3):
+        p = P + np.array([0.03 * k - 0.08, 0.004 * k, 0.05 * k])
+        soft = blurred(noisy_ball(view, p, 60.0 + 25.0 * k, k))
+        near = p + np.array([0.003, -0.002, 0.0])
+        looks.append(Look(soft, view, near, 0.7 * (k % 2), 0.4 * k, 1.5 + 0.8 * k))
+        if k == 1:
+            looks.append(replace(looks[-1], soft=np.zeros_like(soft)))  # no edge
+            looks.append(replace(looks[-1], soft=soft, p_unit=p + np.array([5.0, 0.0, 0.0])))
+            looks.append(replace(looks[-1], p_unit=np.array([0.0, 0.0, -1.0])))  # behind it
+    together = measure(looks, SETTINGS, reach_px=9.0)
+    assert [c is None for c in together] == [k in (2, 3, 4) for k in range(len(looks))]
+    for look, c in zip(looks, together, strict=True):
+        (alone,) = measure([look], SETTINGS, reach_px=9.0)
+        assert (c is None) == (alone is None)
+        if c is not None and alone is not None:
+            assert c.move == pytest.approx(alone.move, rel=1e-11, abs=1e-11)
+            assert c.cov == pytest.approx(alone.cov, rel=1e-11, abs=1e-11)
+            one, other = ((v.grow, v.grow_sigma, v.seen, v.rms) for v in (c, alone))
+            assert tuple(one) == pytest.approx(tuple(other), rel=1e-11, abs=1e-11)
+
+
+def test_the_peaks_are_the_places_that_nothing_beside_them_exceeds(views: dict[str, View]) -> None:
+    """``peaks`` compares only the places above the smallest score (issue #418). The reference
+    compares all of them: the largest value of 5 radii x 5 rows x 5 columns."""
+    view = views["a"]
+    r = float(view.radius(P))
+    made = score_map(noisy_ball(view, P, 90.0, 3), 0.6 * r, 1.4 * r)
+    v = made.values
+    wide = np.full(tuple(n + 4 for n in v.shape), -np.inf)
+    wide[2:-2, 2:-2, 2:-2] = v
+    cubes = np.lib.stride_tricks.sliding_window_view(wide, (5, 5, 5))
+    for least in (0.05, 0.3):
+        ks, ys, xs = np.nonzero((v == cubes.max(axis=(3, 4, 5))) & (v >= least))
+        inner = (xs >= 2) & (ys >= 2) & (xs < v.shape[2] - 2) & (ys < v.shape[1] - 2)
+        ks, ys, xs = ks[inner], ys[inner], xs[inner]
+        order = np.argsort(-v[ks, ys, xs], kind="stable")
+        got = made.peaks(least, 10_000)
+        assert len(got) == len(order) > 0
+        assert np.array_equal(got[:, 3], v[ks, ys, xs][order])
+        assert np.array_equal(got[:, 0], xs[order] * 4.0 + 1.5)
+        assert np.array_equal(got[:, 1], ys[order] * 4.0 + 1.5)
+    # ``near``: the largest value of 3 x 3 x 3.
+    small = np.lib.stride_tricks.sliding_window_view(wide[1:-1, 1:-1, 1:-1], (3, 3, 3))
+    assert np.array_equal(made.near, small.max(axis=(3, 4, 5)))
 
 
 def test_the_score_is_largest_at_the_ball(views: dict[str, View]) -> None:

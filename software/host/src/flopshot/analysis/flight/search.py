@@ -135,25 +135,29 @@ class Scene:
             near: dict[int, np.ndarray] = {f: np.zeros(n, dtype=bool) for f in rest_q}
             for e in events:
                 free = e.t > begin + 4e-4
-                d = (e.t - t0)[:, None]
-                p = start + v * d + 0.5 * self.gravity * d * d
-                xy = view.project(p)
-                r = self.size(view, p)
-                q = self.look(cam, e, xy, r)
-                still = np.zeros(n, dtype=bool)
                 if rest_xy is not None:
-                    away = np.hypot(*(xy - rest_xy).T)
-                    # Almost at the ball at rest: the place looks like a ball in each case.
-                    still = away < self.settings.flight_still_part * r
-                total += np.where(
-                    free & ~still & np.isfinite(q), np.maximum(np.nan_to_num(q), 0.0) - zero, 0.0
-                )
-                if rest_xy is not None:
-                    beside = free & (away < 1.3 * r)
                     for f in e.frames:
                         if f in before:
                             before[f] |= ~free
-                            near[f] |= beside
+                # Only the paths that show the ball in flight at this flash.
+                index = np.nonzero(free)[0]
+                if not len(index):
+                    continue
+                d = (e.t - t0[index])[:, None]
+                p = start[index] + v[index] * d + 0.5 * self.gravity * d * d
+                xy = view.project(p)
+                r = self.size(view, p)
+                q = self.look(cam, e, xy, r)
+                seen = np.isfinite(q)
+                if rest_xy is not None:
+                    away = np.hypot(*(xy - rest_xy).T)
+                    # Almost at the ball at rest: the place looks like a ball in each case.
+                    seen &= ~(away < self.settings.flight_still_part * r)
+                    beside = index[away < 1.3 * r]
+                    for f in e.frames:
+                        if f in near:
+                            near[f][beside] = True
+                total[index[seen]] += np.maximum(q[seen], 0.0) - zero
             for f, q in rest_q.items():
                 gone = ~before[f] & ~near[f]
                 total += np.where(before[f], max(q - zero, -0.1), 0.0)

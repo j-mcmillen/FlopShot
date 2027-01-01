@@ -50,7 +50,20 @@ class View:
 
     def project(self, p_unit: np.ndarray) -> np.ndarray:
         """The image points (..., 2) of points (..., 3). NaN for a point that is not in front."""
-        q = (np.asarray(p_unit, dtype=np.float64) - self.t) @ self.r
+        return self.image(self.to_cam(p_unit))
+
+    def project_each(self, p_unit: np.ndarray) -> np.ndarray:
+        """``project`` of each point (n, 3) alone. The last bits of a product of matrices depend on
+        the number of its rows: with this function, a list of points gives the same bits as a loop
+        over them."""
+        return self.image(self.to_cam(np.asarray(p_unit)[:, None, :])[:, 0])
+
+    def to_cam(self, p_unit: np.ndarray) -> np.ndarray:
+        """The points (..., 3) in the camera frame."""
+        return (np.asarray(p_unit, dtype=np.float64) - self.t) @ self.r
+
+    def image(self, q: np.ndarray) -> np.ndarray:
+        """The image points (..., 2) of points (..., 3) of the camera frame."""
         z = np.where(q[..., 2] > _Z_MIN, q[..., 2], np.nan)
         x, y = q[..., 0] / z, q[..., 1] / z
         k1, k2, p1, p2, k3 = self.model.dist
@@ -60,7 +73,10 @@ class View:
         xd = x * f + 2.0 * p1 * x * y + p2 * (r2 + 2.0 * x * x)
         yd = y * f + p1 * (r2 + 2.0 * y * y) + 2.0 * p2 * x * y
         m = self.model
-        return np.stack([m.fx_px * xd + m.cx_px, m.fy_px * yd + m.cy_px], axis=-1)
+        out = np.empty((*xd.shape, 2))
+        out[..., 0] = m.fx_px * xd + m.cx_px
+        out[..., 1] = m.fy_px * yd + m.cy_px
+        return out
 
     def rays(self, xy: np.ndarray) -> np.ndarray:
         """The unit directions (n, 3), in the unit frame, of image points (n, 2)."""
@@ -70,7 +86,8 @@ class View:
 
     def radius(self, p_unit: np.ndarray) -> np.ndarray:
         """The approximate radius (px) of the images of balls at ``p_unit`` (..., 3)."""
-        d = np.linalg.norm(np.asarray(p_unit, dtype=np.float64) - self.t, axis=-1)
+        d = np.asarray(p_unit, dtype=np.float64) - self.t
+        d = np.sqrt((d * d).sum(axis=-1))
         return self.model.fx_px * BALL_RADIUS_M / np.maximum(d, _Z_MIN)
 
     def outline(self, p_unit: np.ndarray) -> np.ndarray:
@@ -93,18 +110,19 @@ class View:
         return centre[:, None, :] + rad[:, None, :] * ring
 
     def lit_outline(self, p_unit: np.ndarray) -> tuple[np.ndarray, np.ndarray | None]:
-        """``outline`` of one ball (``OUTLINE_POINTS``, 2), and for each point the light on it as a
-        part of the light toward the camera (``shade.edge_offsets``). ``None``: no lamp."""
+        """``outline`` of balls at ``p_unit`` (n, 3), and for each point (n, ``OUTLINE_POINTS``)
+        the light on it as a part of the light toward the camera (``shade.edge_offsets``).
+        ``None``: no lamp."""
         p = np.asarray(p_unit, dtype=np.float64)
-        limb = self._limb(p[None])[0]
+        limb = self._limb(p)
         outline = self.project(limb)
         if self.lamp is None:
             return outline, None
         light = self.lamp - limb
         sight = self.t - limb
-        sight /= np.linalg.norm(sight, axis=1, keepdims=True)
-        across = ((limb - p) * light).sum(axis=1) / BALL_RADIUS_M
-        return outline, across / np.maximum((sight * light).sum(axis=1), 1e-9)
+        sight /= np.linalg.norm(sight, axis=-1, keepdims=True)
+        across = ((limb - p[:, None, :]) * light).sum(axis=-1) / BALL_RADIUS_M
+        return outline, across / np.maximum((sight * light).sum(axis=-1), 1e-9)
 
     def circles(self, p_unit: np.ndarray) -> np.ndarray:
         """The circles (n, 3: x, y, r) of ``geometry.sphere_circles``."""
