@@ -1621,7 +1621,7 @@ The names of the quality flags are in the table below, in the sequence of the vi
 | `unit_moved` | `vla_deg`, `hla_deg`, `spin_axis_deg` |
 | `movement_not_known` | `vla_deg`, `hla_deg`, `spin_axis_deg` |
 | `calibration_scale_warning` | `ball_speed_mps`, `club_speed_mps` |
-| `radar_disagrees` | The key that disagrees: `ball_speed_mps` or `club_speed_mps` |
+| `radar_disagrees` | The key that disagrees: `ball_speed_mps` or `club_speed_mps`. For a ball speed from only two ball positions also `spin_rate_rpm` and `spin_axis_deg`, and `club_speed_mps` if there is a club speed (see below) |
 | `level_not_confirmed` | `vla_deg`, `hla_deg`, `spin_axis_deg` |
 | `mic_disagrees` | `ball_speed_mps` |
 | `calibration_scale_not_known` | `ball_speed_mps`, `club_speed_mps` |
@@ -1635,7 +1635,7 @@ The three names from `mic_disagrees` to `club_not_found` are additions of task V
 
 **`ball_bounced` and `ball_images_disagree`** (issue #627). Only a result of the flight fit examines them. With `ball_bounced` the ball values and a measured spin are those of the flight after the bounce, `"estimated"` at best; the spin model gives no value, and `comparison.radar_ball_difference` is `null`. The vision design gives the rules (section 8.8).
 
-**Two ball images only** (issue #415). Their flash numbers alone give the time between them. Since `analysis_version` 0.19.0: if another time is possible, there are no ball values (`fit_rejected`, the reason `few_images` in `ball_path`). If the time is certain but the radar contradicts the ball speed, `ball_speed_mps`, `spin_rate_rpm` and `spin_axis_deg` have the status `"none"`, `times.launch_us` and `times.impact_us` are `null`, `vla_deg` and `hla_deg` keep their values, and `result` is `"partial"`. Analysis 0.11.0 to 0.18.1 kept the launch angles also in the first case, with the flag `few_ball_images`. An older analysis gave such a ball speed the status `"estimated"`.
+**Two ball images only** (issue #415). Their flash numbers alone give the time between them. Since `analysis_version` 0.19.0: if another time is possible, there are no ball values (`fit_rejected`, the reason `few_images` in `ball_path`). If the time is certain but the radar contradicts the ball speed, `ball_speed_mps`, `spin_rate_rpm` and `spin_axis_deg` have the status `"none"`, `club_speed_mps` is `"estimated"` at best, `times.launch_us` and `times.impact_us` are `null`, `vla_deg` and `hla_deg` keep their values, and `result` is `"partial"`. Analysis 0.11.0 to 0.18.1 kept the launch angles also in the first case, with the flag `few_ball_images`. An older analysis gave such a ball speed the status `"estimated"`.
 
 An author that needs a new flag adds its rule to the vision design and its name and keys to this table.
 

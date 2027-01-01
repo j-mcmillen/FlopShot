@@ -35,8 +35,8 @@ Rules (owner decisions of 11 December 2026):
   no ball speed and no launch angle (vision design section 11.4): the path of the ball needs the
   calibration of the two cameras. It has no club speed: the club step needs the ball at rest of
   that path. The result is ``"failed"`` with this reason, and nothing goes to OpenGolfSim (owner
-  decision of 31 December 2026). ``flopshot-analyse`` stops the analysis
-  of a record with a calibration that does not agree with the frames or is damaged.
+  decision of 31 December 2026). ``flopshot-analyse`` stops the analysis of a record with a
+  calibration that does not agree with the frames or is damaged.
 - **The user knows it.** Each analysed record tells its calibration (``LiveCalibration`` in
   ``LiveWrite``). A message tells each change of the mode or of the reason. The core can ask for
   the calibration of the next shot (``check_calibration``). The core gives what the files do not
