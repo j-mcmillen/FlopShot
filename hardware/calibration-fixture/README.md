@@ -168,7 +168,7 @@ After the adhesive is fully cured:
 16. Write the `fixture_id` on the fixture. The safe method is a label or a marker on the bottom face. The cameras do not see the bottom face.
     Do not write it with a marker in the frame on the top face, or on another face that the cameras see. A marker can be bright at 850 nm.
     Use the frame only if you examined the marker with the 850 nm lamp through the filter (task V3-T11, issue #134) and it is dark.
-17. Give the fixture definition file to the app: in the calibration window, push "Select fixture file...". The app checks the file and copies it into its calibration store as `fixture.json` (section 13.1).
+17. Give the fixture definition file to the app: on the page "Session calibration" (menu "Tools"), push "Select fixture file...". The app checks the file and copies it into its calibration store as `fixture.json` (section 13.1).
 
 Measure the fixture again, and give it a new `fixture_id`, after one of these events (section 12.1):
 
@@ -187,7 +187,7 @@ To examine the tool, run `python3 make_fixture_definition.py --self-test`. It ex
 1. Remove the tee. Put the fixture on a flat part of the mat with `B1` at the tee position and the far row away from the unit. The V-notches show the reference point.
 2. Look at the spirit level. Make the mat level if it is necessary.
 3. Point the fixture with the sight line: from behind the fixture, look through the notch of the rear sight. Turn the fixture about `B1` until the blade is in the centre of the notch and the target is immediately above the blade (section 9.1). Release it with care.
-4. Go to the computer. Tell the app if you made the mat level with the spirit level. Switch the tee watch on and arm the strobe (Ready key). Then push "Run session calibration" in the calibration window. The cameras must be in the stream mode (the default), and the controller must have firmware 0.8.0 or later.
+4. Go to the computer. On the page "Session calibration" of the app (menu "Tools", "Session calibration..."), tell the app if you made the mat level with the spirit level ("Level reference"). Then push "Start the calibration: this arms the strobe". You do not push R. The cameras must be in the stream mode (the default), and the controller must have firmware 0.8.0 or later.
 5. Move, point or remove the fixture only when the strobe is not armed.
 
 Put your eye a few millimetres above the sight line (Z = 62 mm). If your eye is at Z = 62 mm exactly, the top of the blade is on the bottom of the notch. Then you cannot see the blade. The render below has the eye 350 mm behind the rear sight and 5.5 mm above the sight line.

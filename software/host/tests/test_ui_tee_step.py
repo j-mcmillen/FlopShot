@@ -225,7 +225,6 @@ def test_a_command_that_does_not_go_gives_the_page_nothing(rig: UiRig, button: s
 def test_each_way_out_gives_the_cameras_back_one_time(
     rig: UiRig, way: str, button: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("flopshot.ui.calibration_window.open_calibration", lambda *a, **k: None)
     monkeypatch.setattr("PySide6.QtGui.QDesktopServices.openUrl", lambda *_a: True)
     rig.window.log_dir = rig.data_root / "log"
     page = shown(rig)
@@ -638,6 +637,7 @@ def test_each_menu_entry_asks_or_keeps_the_page_and_ends_the_light(
         "Settings...",
         "Focus of the lenses...",
         "Camera calibration...",
+        "Session calibration...",
         "OpenGolfSim...",
         "Reference data settings...",
         "Note for the last record (N)",  # the page Play

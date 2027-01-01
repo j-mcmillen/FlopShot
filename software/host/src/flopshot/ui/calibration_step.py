@@ -75,7 +75,6 @@ from flopshot.ui.focus_step import (
     LOST_TEXT,
     NO_R_TEXT,
     NO_SESSION_TEXT,
-    R_TEXT,
     RED,
     STILL_ARMED_NO_R_TEXT,
     TEE_BEFORE_TEXT,
@@ -256,7 +255,7 @@ def _r_text(i: BoardInputs) -> str:
         parts = (STILL_ARMED_NO_R_TEXT, "" if i.can_arm else NO_R_TEXT, PAUSE_GATE_TEXT)
         return " ".join(text for text in parts[: 3 if paused else 2] if text)
     if i.phase in KEPT_PHASES:
-        return NO_R_TEXT if not i.can_arm else PAUSE_R_TEXT if paused else R_TEXT
+        return NO_R_TEXT if not i.can_arm else PAUSE_R_TEXT if paused else r_text(i)
     return r_text(i)
 
 

@@ -364,7 +364,7 @@ def _calibration_badge(cal: Any | None) -> tuple[str, str, str]:
     if getattr(cal, "session_cal_active", False):
         tip = (
             "Session calibration state active: the ball gate is locked until the fixture is "
-            "removed (or until you leave the state in the calibration window)."
+            "removed (or until you leave the state on the page Session calibration)."
         )
         if moved:
             tip += "\nThe unit moved after the last session calibration: calibrate again."

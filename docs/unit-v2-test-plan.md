@@ -38,19 +38,15 @@ Do the steps in this sequence. If a step fails, stop and correct it before the n
 
 ## 5. Camera calibration
 
-**The page "Camera calibration" of the app expects 250 mm between the cameras. It refuses the correct result of this unit (350 mm). Use the command below for the calculation.**
+Use an app version that has the field "Camera spacing (mm)" on the page "Camera calibration" (pull request #659). An older version expects 250 mm between the cameras and refuses the correct result of this unit.
 
 1. Let the unit operate for 15 minutes first, so that its temperature is stable (the time is a judgement).
-2. Make sure that the 850 nm filters are on the two lenses. The command below tells that they are installed. Then set the focus. Do not touch the lenses after that.
-3. Take the pictures of the board on the page "Camera calibration", 20 good poses or more. The page possibly never tells "enough", because its trial calculation also expects 250 mm. Stop the pictures yourself.
-4. Find the folder of the pictures in `calibrations\board-pictures` of the data root of the app. Close the app.
-5. Go to the folder `software/host` and run this command. Give the folder of the pictures and the data root of your app (default: `%USERPROFILE%\FlopShot\data`):
+2. Make sure that the 850 nm filters are on the two lenses. Then set the focus. Do not touch the lenses after that.
+3. On the page "Camera calibration", set "Camera spacing (mm)" to 350. Set "Optics" to "Final (IR filters installed, focus locked)" and set the two check boxes. Make sure that the sizes of the board are the measured sizes.
+4. Take the pictures of the board until the page tells that they are enough. The app then calculates and uses the result. The boxes that show where to hold the board are possibly not in the centre: the app expects that the directions of view cross at 0.60 m, and in this unit they cross at approximately 0.79 m (calculated). This has no effect on the result.
+5. Make sure that this calibration is active, and write down its values.
 
-   ```
-   uv run flopshot-calibrate solve "<folder of the pictures>" --baseline-mm 350 --optics final --filters-installed --focus-locked --store --store-root "<data root>\calibrations"
-   ```
-
-6. Start the app and make sure that this calibration is active.
+If the page refuses the result because of the distance between the cameras, first measure the squares of the board and the distance between the lenses. Do not push "Use ... mm" before that: a wrong size of the squares gives the same difference.
 
 | Value | Pass |
 | --- | --- |
@@ -60,7 +56,7 @@ Do the steps in this sequence. If a step fails, stop and correct it before the n
 | Epipolar error, RMS | 0.3 px or less |
 
 7. Do the session calibration with the fixture. Align the fixture with the tape line.
-8. **Second calibration at the end of the test.** Do steps 3 to 5 again after the shots, but add `--no-activate`. Pass: the baseline changes by 0.5 mm or less, and the rotation of camera B by 0.05° or less. This shows if the frame moves.
+8. **Second calibration at the end of the test.** Do steps 3 to 5 again, but only after the last shot, because the app then uses the new result. The analysis compares the two calibrations. Pass: the baseline changes by 0.5 mm or less, and the rotation of camera B by 0.05° or less. This shows if the frame moves.
 
 ## 6. Radar settings
 
@@ -113,7 +109,7 @@ There is no reference launch monitor in this test. Thus it shows if the unit giv
 
 ## 9. Decision after the test
 
-- **All limits pass:** the arrangement stays. Next: the extension of the radar table, and the setting for the camera distance in the app.
+- **All limits pass:** the arrangement stays. Next: the extension of the radar table.
 - **The calibration changes between the start and the end:** correct the frame before more shots.
 - **The ball leaves the pictures too early on one side:** first examine the position of the ball and the turn of the unit. Then change the turn of a camera in the script and print only that camera mount again.
 - **The radar noise fails:** shorten the cable and examine the shield, as the build sheet tells.
