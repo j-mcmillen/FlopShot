@@ -43,10 +43,14 @@ def spacing_is_certain(
     pictures: Pictures,
     zero_us: float,
     s: AnalysisSettings,
+    flashes: int,
 ) -> bool:
     """False if the path has only two flashes and it is a flight after a bounce, or another pair of
     flashes, with another time between them, can explain the images. ``launches``: the launch
-    times of the path (s) that the images permit."""
+    times of the path (s) that the images permit. ``flashes``: the number of the flashes of the
+    path, also with the images that the edge of a picture cuts (``Candidate.flashes``)."""
+    if flashes > 2:
+        return True
     used = [k for k in c.checks if k.state == "agrees" and k.used]
     times = sorted({k.event.t for k in used})
     if len(times) != 2:

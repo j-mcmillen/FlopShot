@@ -258,7 +258,16 @@ class Scene:
             k = near[np.argmax(score[near])]
             out.append(Rest(p[k], cams[k], float(score[k])))
             if score[k] >= s.flight_rest_sure:
-                return out  # the other places are balls in flight
+                # The other places are balls in flight. But if the first moving image touches the
+                # ball at rest, the hindmost place can be a wrong pair of the two images (camera A
+                # from one, camera B from the other): the good places beside it stay.
+                beside = good[np.linalg.norm(p[good] - p[k], axis=1) < s.flight_rest_beside_m]
+                for i in beside[np.argsort(-score[beside], kind="stable")]:
+                    if len(out) >= s.flight_rests_max:
+                        break
+                    if all(np.linalg.norm(p[i] - o.p) >= 0.012 for o in out):
+                        out.append(Rest(p[i], cams[i], float(score[i])))
+                return sorted(out, key=lambda o: -o.score)
         for i in np.argsort(-np.where(ok, score, -1.0), kind="stable"):
             if not ok[i] or score[i] < s.flight_rest_score_min or len(out) >= s.flight_rests_max:
                 break

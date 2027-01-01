@@ -305,6 +305,9 @@ class AnalysisSettings:
     #: The hindmost place of a ball at rest counts if its score is not lower than the best score
     #: less this.
     flight_rest_behind: float = 0.25
+    #: One picture with all the flashes: the good places nearer to the hindmost place than this (m)
+    #: can also be the ball at rest (about the diameter of a ball).
+    flight_rest_beside_m: float = 0.05
     #: The fit of a straight path stops if fewer than this part of its expected images is measured.
     flight_seen_part: float = 0.5
     #: The same for the first fit of a path (part of the radius).

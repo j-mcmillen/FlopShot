@@ -81,6 +81,19 @@ class Candidate:
     def count(self, state: str) -> int:
         return sum(1 for c in self.checks if c.state == state)
 
+    def flashes(self, views: Mapping[str, View], agree_px: float) -> tuple[float, ...]:
+        """The times of the flashes whose ball images the fit used and that agree with the path.
+        ``checks`` has only the images that are fully in a picture. The fit also uses an image that
+        the edge of the picture cuts, if enough of its outline is visible: it shows the time of its
+        flash as well."""
+        times = {k.event.t for k in self.checks if k.state == "agrees" and k.used}
+        for x in self.seen:
+            if x.t is not None:
+                miss = shown(views[x.camera], self.path.at(x.t), self.path.down_px) - x.xy
+                if float(np.hypot(*miss)) <= agree_px:
+                    times.add(x.t)
+        return tuple(sorted(times))
+
     def cameras(self) -> tuple[str, ...]:
         return tuple(sorted({c.camera for c in self.checks if c.state == "agrees"}))
 
@@ -102,6 +115,21 @@ class Shot:
                 return None
             self.soft[key] = blurred(self.images[key])
         return self.soft[key]
+
+    def level(self, cam: str, xy: np.ndarray, r: float, frames: Sequence[int]) -> float:
+        """The grey level (median) in the middle of a ball image with the radius ``r`` at ``xy``:
+        the largest one of the pictures ``frames``."""
+        r, (x, y) = 0.6 * r, xy
+        found = 0.0
+        for frame in frames:
+            soft = self.picture(cam, frame)
+            if soft is not None:
+                part = soft[
+                    max(0, int(y - r)) : int(y + r) + 1, max(0, int(x - r)) : int(x + r) + 1
+                ]
+                if part.size:
+                    found = max(found, float(np.median(part)))
+        return found
 
     def _centre(
         self, view: View, frame: int, p: np.ndarray, path: Path, reach: float, first: bool = False
@@ -390,19 +418,8 @@ def _dark(shot: Shot, path: Path, checks: Sequence[Check]) -> Iterator[Check]:
     """The checks, with ``dark`` for the images that are not measured."""
 
     def level(c: Check) -> float:
-        view = shot.scene.views[c.camera]
-        r = 0.6 * float(view.radius(path.at(c.event.t)))
-        x, y = c.xy
-        found = 0.0
-        for frame in c.event.frames:
-            soft = shot.picture(c.camera, frame)
-            if soft is not None:
-                part = soft[
-                    max(0, int(y - r)) : int(y + r) + 1, max(0, int(x - r)) : int(x + r) + 1
-                ]
-                if part.size:
-                    found = max(found, float(np.median(part)))
-        return found
+        r = float(shot.scene.views[c.camera].radius(path.at(c.event.t)))
+        return shot.level(c.camera, c.xy, r, c.event.frames)
 
     usual: dict[str, float] = {}
     for cam in shot.scene.views:

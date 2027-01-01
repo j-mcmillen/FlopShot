@@ -109,6 +109,12 @@ def judge(c: Candidate, others: Sequence[Candidate], ctx: Context) -> FitReason 
     speed = float(np.linalg.norm(v))
     if (reason := not_a_hit(c, ctx)) is not None:
         return reason
+    if len(c.flashes(ctx.views, s.flight_agree_px)) <= 2:
+        # Two flashes cannot show that an unusual direction is wrong: a wrong place of the ball at
+        # rest or the club in one image gives such a path.
+        side = ctx.r_unit_fixture.T @ v
+        if math.degrees(abs(math.atan2(side[1], side[0]))) > s.flight_side_deg:
+            return "direction"
     if agree < s.flight_images_min or len({k.event.t for k in c.checks if k.used}) < 2:
         return "left_view" if len(c.checks) <= s.flight_images_min else "few_images"
     if off > max(s.flight_off_max, s.flight_off_part * len(c.checks)):
@@ -370,7 +376,10 @@ def build(c: Candidate, reason: FitReason | None, ctx: Context) -> FlightResult:
         launches = [] if launch is None else [launch]
         if path.straight and c.rest is not None:
             launches = [path.t0, *(path.t0 + d for d in launch_shifts(ctx.shot.scene, c))]
-        if not spacing_is_certain(c, launches, at_rest, moving, ctx.pictures, ctx.zero_us, s):
+        flashes = len(c.flashes(ctx.views, s.flight_agree_px))
+        if not spacing_is_certain(
+            c, launches, at_rest, moving, ctx.pictures, ctx.zero_us, s, flashes
+        ):
             reason = "few_images"
     by_flash: dict[tuple[str, int, int], list[Check]] = {}
     for k in good:
