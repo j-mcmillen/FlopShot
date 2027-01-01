@@ -103,6 +103,8 @@ Rules:
 
 ### Fixed
 
+- The texts of the app, also in the log file and in the message list, name the pages in place of the windows that do not exist any more (the calibration window, the settings window, the setup preview). Some reasons why R does not arm keep the old name in the log file. The text of a pause of the camera calibration is short, has no old count of the pictures, and does not tell to push Ready. After the strobe is off, the result tells "Push Stop (Esc) if the strobe is armed." (#639, #628).
+- With few pictures, the refusal of the camera calibration no longer tells "it can change the ball speed by nan%". It tells that the effect cannot be calculated from these pictures (#639).
 - The app no longer sends settings of the tee watcher that waited to the controller directly after it armed the strobe. The controller refused them, and the app showed a warning (#632).
 - The top bar no longer shows "auto 59 min" in an arm that a calibration step started. Nothing extends this arm automatically: it ends at the end of its arm time (300 s if you did not change the setting) (#633).
 - The strobe no longer stays armed after the end of a calibration step while the pictures of the board pause: the end of the focus step sends `stop` also in a pause. The same applies when "Continue" is refused because the app still examines the last pose. An arm that you made with R goes on as before (#642).
