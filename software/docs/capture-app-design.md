@@ -312,7 +312,7 @@ The controller goes back to READY by itself. The app does not need to do somethi
 | 27 other records of 30 December 2026 (3 sessions), before issue #418 | 1.58 s | 2.75 s | 8 |
 | The same records, after it | 0.93 s | 1.55 s | 0 |
 
-After issue #418, the flight fit has 57 % of the time, the wait for the detector after it 25 %, and the club step 17 %. The shot with 2.52 s has the club head and 5 flashes in one picture of each camera: each of these two pictures needs more than 1 s in the detector. The values of the shots did not change, also not in the last bit. This is the calculation only, without the other stages: the time test did not measure the full time to the shot data again. The capture does not wait for the calculation (section 16.1). These numbers are in this one place; the other documents refer to it.
+After issue #418, the flight fit has 57 % of the time, the wait for the detector after it 25 %, and the club step 17 %. The shot with 2.52 s has the club head and 5 flashes in one picture of each camera: each of these two pictures needs more than 1 s in the detector. The values of these shots did not change, also not in the last bit: the full results of the old and the new calculation were compared for the shots listed here. This is not a proof for each input and each computer. This is the calculation only, without the other stages: the time test did not measure the full time to the shot data again. The capture does not wait for the calculation (section 16.1). These numbers are in this one place; the other documents refer to it.
 
 ### 7.2 Lost records and controller restart
 
