@@ -85,10 +85,11 @@ class Candidate:
         """The times of the flashes whose ball images the fit used and that agree with the path.
         ``checks`` has only the images that are fully in a picture. The fit also uses an image that
         the edge of the picture cuts, if enough of its outline is visible: it shows the time of its
-        flash as well."""
+        flash as well. An image with a check that does not agree never counts."""
         times = {k.event.t for k in self.checks if k.state == "agrees" and k.used}
+        full = {(k.camera, k.event.t) for k in self.checks}
         for x in self.seen:
-            if x.t is not None:
+            if x.t is not None and (x.camera, x.t) not in full:
                 miss = shown(views[x.camera], self.path.at(x.t), self.path.down_px) - x.xy
                 if float(np.hypot(*miss)) <= agree_px:
                     times.add(x.t)
