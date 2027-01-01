@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 
 import flopshot
-from flopshot.analysis import levenberg, radar
+from flopshot.analysis import levenberg
 from flopshot.analysis.detect import overlap, shading
 from flopshot.analysis.levenberg import Minimum, Normal, Rules, Step, minimise
 from flopshot.calibration import fixture_solver
@@ -166,7 +166,7 @@ def test_a_singular_matrix() -> None:
 
 def test_the_callbacks_can_change_their_parameters_in_place() -> None:
     """``linearise`` moves the parameter into a base value (as the turn of the fixture solver);
-    ``trial`` moves it into the permitted range (as the radar fit)."""
+    ``trial`` moves it into the permitted range."""
     base = [0.0]
     target = 5.0
 
@@ -239,18 +239,6 @@ RULES_OF_THE_FITS = {
             "lam_min": 1e-9,
             "accept": "<=",
             "singular": "fail",
-            "no_decrease": "stop",
-        },
-    ),
-    "radar (radar._levenberg)": (
-        radar._RULES,
-        {
-            "iterations": 100,
-            "trials": 12,
-            "lam_start": 1e-3,
-            "lam_min": 1e-12,
-            "accept": "<",
-            "singular": "damp",
             "no_decrease": "stop",
         },
     ),

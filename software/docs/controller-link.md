@@ -1290,7 +1290,7 @@ This is a decision of the build agent. The owner has not confirmed it.
 - The time from the edge to the first ball flash is not measured.
 - The defaults of the period, the delay and the predicted time are first values. The measured times to the edge are 47 ms to 106 ms, so one predicted time is not correct for each swing. The times do not follow the speed of the club. With `club_auto` 1 (version 9, section 14) the firmware calculates them from the speed, but the error can be large (section 14.5).
 - The simulated controller has the club flashes (`fw` `"0.12.0-sim"`). With them, its microphone edge comes 60 ms after the radar detection. A test can change this time, or make a shot with no edge (attribute `club_mic_delay_us` of the simulator).
-- The app ignores the radar data from each club flash to 1.5 ms after it. The club speed needs 2 ms of free data, so club flashes less than approximately 3.5 ms apart leave no data between them. The replay tool of the detectors uses blocks of 5 ms: with club flashes 5 ms apart or less, each block during the club flashes is blanked.
+- The app ignores the radar data from each club flash to 0.3 ms after it (since the radar step 2.0.0, issue #627; 1.5 ms before). The club speed needs 2 ms of free data, so club flashes less than approximately 2.3 ms apart leave no data between them. The replay tool of the detectors uses blocks of 5 ms: with club flashes 5 ms apart or less, each block during the club flashes is blanked.
 
 ## 14. Protocol version 9
 

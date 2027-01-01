@@ -32,9 +32,8 @@ assumptions of this module:
   durations, the lengths and the angles are usual values for golf, not values of a study.
 - **The club head becomes faster until the impact.** 20 ms before the impact it has approximately
   0.88 to 0.94 of its speed at the impact (25 m/s to 55 m/s). ``flopshot.analysis.radar`` uses a
-  straight line with a constant speed. Thus its club speed is approximately 9 % less than
-  ``club_speed_mps`` on this data. On the same path with a constant speed it is approximately 3 %
-  more. The test ``test_the_analysis_finds_the_club_speed`` examines the two.
+  constant speed on an arc. Thus its club speed is 7 % to 10 % less than ``club_speed_mps`` on
+  this data. The test ``test_the_analysis_finds_the_club_speed`` examines the two.
 - All values are independent draws in ``RANGES``, or a value around a centre that depends on the
   club speed (see the text of the range).
 - The board gives a flash only after a detection. Thus a case has no flash and ``blank_us`` is
