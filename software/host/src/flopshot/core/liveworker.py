@@ -9,8 +9,10 @@ detected at the same time.
   shot. It also makes the warm-up of the spin step (``flopshot.analysis.spin.warm_up``) in a
   thread of its own.
 - The **helper** only detects frames. The main worker gives it one frame after the other through
-  a pipe between the two processes, and detects the other frames itself. The two take the next
-  frame when they are ready, thus this also operates for a stream window with many frames.
+  a pipe between the two processes. At the same time the main worker calculates the flight fit,
+  which does not need the detections, and then detects the other frames itself. The two take the
+  next frame when they are ready, the frames with the most flashes first, thus this also operates
+  for a stream window with many frames.
 
 ``AnalysisWorkers`` is the side of the app: one object for one pair of processes. The two
 processes start and end together. When one of them stops, or does not answer in the time limit,
@@ -195,6 +197,11 @@ class _HelperLost(BaseException):
     """The helper does not answer. Not an ``Exception``: it is no error of the analysis."""
 
 
+def _flashes(context: Any) -> int:
+    """The number of the flashes of a frame."""
+    return max(getattr(context, "stream_flashes", 0), getattr(context, "flash_count", 0))
+
+
 class SharedDetector:
     """The detector of the main worker: ``ClassicDetector`` for the work of one shot in two
     processes. ``detect_frames`` of ``flopshot.analysis.pipeline`` calls ``detect_all``."""
@@ -215,20 +222,27 @@ class SharedDetector:
     def detect(self, image: Any, context: Any) -> Any:
         return self._detector.detect(image, context)
 
-    def detect_all(self, work: Sequence[tuple[Any, Any]]) -> list[Any]:
+    def detect_all(
+        self, work: Sequence[tuple[Any, Any]], beside: Callable[[], None] | None = None
+    ) -> list[Any]:
         """The detections of each ``(image, context)``, in the sequence of ``work``. An error of
         a frame is raised after the end of all the frames: that of the first frame with one, as
-        without the helper."""
+        without the helper.
+
+        ``beside``: work of the shot that does not need the detections (the flight fit). The main
+        worker does it first, while the helper detects (issue #418). Its error is raised after
+        those of the frames."""
         out: list[Any] = [None] * len(work)
         errors: dict[int, BaseException] = {}
-        todo = deque(range(len(work)))
+        # A frame with more flashes needs more time: first, or one process waits at the end.
+        todo = deque(sorted(range(len(work)), key=lambda k: -_flashes(work[k][1])))
         lost: list[str] = []
 
         def give_to_helper() -> None:
             try:
                 while True:
                     try:
-                        k = todo.pop()
+                        k = todo.popleft()
                     except IndexError:
                         return
                     self._helper.send(work[k])
@@ -247,9 +261,14 @@ class SharedDetector:
                 lost.append(traceback.format_exc())
 
         thread = None
-        if len(work) > 1:
+        if len(work) > (beside is None):
             thread = threading.Thread(target=give_to_helper, name="helper", daemon=True)
             thread.start()
+        if beside is not None:
+            try:
+                beside()
+            except Exception as exc:
+                errors[len(work)] = exc
         while not lost:
             try:
                 k = todo.popleft()

@@ -73,6 +73,7 @@ from flopshot.ui import (
     firmware_view,
     style,
 )
+from flopshot.ui.board_live_view import MIRROR_NOTE, user_side
 from flopshot.ui.bridge import AppProxy
 from flopshot.ui.calibration_step import BoardStep, CalibrationStepPage
 from flopshot.ui.calibration_warning import CalibrationWarningBar, calibration_warning
@@ -2197,6 +2198,8 @@ class MainWindow(QMainWindow):
         text = message.text
         if message.source == "arm":  # a refused arm or extension: who has the cameras
             text = page_words(text, self.light_page())
+        if message.source == "calibration":  # the same side as the page "Camera calibration"
+            text = user_side(text, MIRROR_NOTE)
         text = page_names(text)
         self.messages.add(message.level, message.source, text)
         zone = ZONE_MESSAGE.search(message.text) if message.source == "tee" else None

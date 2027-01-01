@@ -984,32 +984,42 @@ class OpenGolfSimOutput:
                 raise ValueError("OpenGolfSim acknowledgement is too long")
 
     def _drain_readable(self, sock: socket.socket, recv_buf: bytearray) -> None:
-        """Read the data that waits now (no wait) and give its events. ``_Lost`` if the
-        connection is closed or a line is too long."""
+        """Give the events of the lines in the buffer (``_read_shot_response`` can leave lines
+        after the answer of a shot, issue #601), then read the data that waits now (no wait) and
+        give its events. ``_Lost`` if the connection is closed or a line is too long."""
+        self._take_events(recv_buf)
         while True:
             chunk = self._recv(sock)
             if chunk is None:
                 return
             if not chunk:
+                # A last message without a line end. A part of a message is ignored.
+                with contextlib.suppress(ValueError, ConnectionError):
+                    parsed = _parse_server_line(bytes(recv_buf))
+                    if parsed is not None:
+                        self._emit_event(parsed)
+                recv_buf.clear()
                 raise _Lost("closed by OpenGolfSim")
             recv_buf.extend(chunk)
-            if len(recv_buf) > MAX_RESPONSE_BYTES and b"\n" not in recv_buf:
+            self._take_events(recv_buf)
+
+    def _take_events(self, recv_buf: bytearray) -> None:
+        """Give the event of each complete line of the buffer and remove the line. ``_Lost`` if
+        a line is too long."""
+        while True:
+            line, overflow = _pop_line(recv_buf)
+            if overflow:
                 recv_buf.clear()
                 raise _Lost("response line too long")
-            while True:
-                line, overflow = _pop_line(recv_buf)
-                if overflow:
-                    recv_buf.clear()
-                    raise _Lost("response line too long")
-                if line is None:
-                    break
-                try:
-                    parsed = _parse_server_line(line)
-                except (ValueError, ConnectionError) as exc:
-                    self._status(f"event error: {exc}")
-                    continue
-                if parsed is not None:
-                    self._emit_event(parsed)
+            if line is None:
+                return
+            try:
+                parsed = _parse_server_line(line)
+            except (ValueError, ConnectionError) as exc:
+                self._status(f"event error: {exc}")
+                continue
+            if parsed is not None:
+                self._emit_event(parsed)
 
     @staticmethod
     def _close_socket(sock: socket.socket | None) -> None:

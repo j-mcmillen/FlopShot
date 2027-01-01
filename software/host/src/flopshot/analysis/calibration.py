@@ -232,6 +232,20 @@ def applicable_session_calibration(
     return session_calibration
 
 
+def session_mic_distance_m(
+    camera_calibration: CameraCalibration | None,
+    session_calibration: SessionCalibration | None,
+) -> float | None:
+    """The distance from the ball to the microphone (m): ``distance_m`` of the session calibration
+    that applies (``applicable_session_calibration``), else ``None``. The one rule for the sound
+    delay of the analysis (``pipeline.sound_delay_us``, which tells how good the approximation
+    is), of the capture check ``detection_before_impact``, and of the commands
+    ``flopshot-compare`` and ``flopshot-triage`` (issue #498)."""
+    # No warning here: ``analyse_record`` gives it, one time for each record.
+    applies = applicable_session_calibration(camera_calibration, session_calibration, warn=False)
+    return None if applies is None else applies.distance_m
+
+
 def ball_radius_px(distance_m: float, focal_px: float = FOCAL_NOMINAL_PX) -> float:
     """The radius of the ball image at ``distance_m``: ``f * R / D`` (section 6.2)."""
     return focal_px * BALL_RADIUS_M / distance_m

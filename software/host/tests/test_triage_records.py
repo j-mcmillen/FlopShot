@@ -103,7 +103,10 @@ def test_the_distance_to_the_microphone(session):
     assert any("another distance" in n for n in s.notes)
     s = triage_session(session, mic_distance_m=0.5)
     assert s.records[0].times.detection_lead_us == round(6420 - 0.5e6 / 343)
-    assert s.notes == () and s.mic_distance_m == 0.5
+    assert s.mic_distance_m == 0.5
+    assert s.notes == (  # the stored value has the distance of the recording
+        "The capture check of 1 record(s) used another distance to the microphone than the page.",
+    )
     with pytest.raises(ValueError):
         triage_session(session, mic_distance_m=-1.0)
 

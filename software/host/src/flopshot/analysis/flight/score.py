@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from functools import lru_cache
+from itertools import product
 
 import cv2
 import numpy as np
@@ -25,6 +26,12 @@ _RING_SIGMA = 0.8
 _GRADIENT_HALF = 2.0
 #: A place nearer to the edge of the map than this (elements) has no score.
 _BORDER = 2
+#: The steps (radius, row, column) from a place to those that ``peaks`` compares with it, the
+#: nearest first. Not more than ``_BORDER`` rows and columns: each of them is in the map.
+_BESIDE = sorted(
+    (step for step in product(range(-2, 3), repeat=3) if any(step)),
+    key=lambda step: sum(d * d for d in step),
+)
 
 
 @lru_cache(maxsize=16)
@@ -78,16 +85,21 @@ class ScoreMap:
         """The places with the best scores: (n, 4) with x, y, r (px) and the score."""
         # The largest score of the places and the radii beside it. Two balls that overlap can have
         # one place that is good for a small radius, near the place of one of them.
-        flat = np.stack([cv2.dilate(v, np.ones((5, 5), np.uint8)) for v in self.values])
-        top = flat.copy()
-        for k in (1, 2):
-            top[k:] = np.maximum(top[k:], flat[:-k])
-            top[:-k] = np.maximum(top[:-k], flat[k:])
-        ks, ys, xs = np.nonzero((self.values == top) & (self.values >= score_min))
-        h, w = self.values.shape[1:]
+        n, h, w = self.values.shape
+        flat = self.values.ravel()
+        at = np.flatnonzero(flat >= score_min)  # only a small part of the places
+        ks, ys, xs = np.unravel_index(at, self.values.shape)
         keep = (xs >= _BORDER) & (ys >= _BORDER) & (xs < w - _BORDER) & (ys < h - _BORDER)
-        ks, xs, ys = ks[keep], xs[keep], ys[keep]
-        score = self.values[ks, ys, xs]
+        at, ks = at[keep], ks[keep]
+        score = flat[at]
+        for dk, dy, dx in _BESIDE:
+            # Each comparison removes places, thus the next one has less work.
+            near = at + (dy * w + dx)
+            k = ks + dk
+            there = (k >= 0) & (k < n)
+            keep = ~there | (score >= flat[np.where(there, near + dk * h * w, at)])
+            at, ks, score = at[keep], ks[keep], score[keep]
+        _, ys, xs = np.unravel_index(at, self.values.shape)
         order = np.argsort(-score, kind="stable")[:most]
         ks, xs, ys, score = ks[order], xs[order], ys[order], score[order]
         r = self.r_first + self.r_step * ks
@@ -122,9 +134,8 @@ def score_map(image: np.ndarray, r_min_px: float, r_max_px: float) -> ScoreMap:
             for ring in _ring_spectra(tuple(radii.tolist()), shape)
         ]
     )
-    near = np.stack([cv2.dilate(v, np.ones((3, 3), np.uint8)) for v in values])
-    near = np.maximum(near, np.maximum(np.roll(near, 1, 0), np.roll(near, -1, 0)))
-    if len(radii) > 2:  # the roll joins the first and the last radius: do these again
-        near[0] = cv2.dilate(np.maximum(values[0], values[1]), np.ones((3, 3), np.uint8))
-        near[-1] = cv2.dilate(np.maximum(values[-1], values[-2]), np.ones((3, 3), np.uint8))
+    flat = np.stack([cv2.dilate(v, np.ones((3, 3), np.uint8)) for v in values])
+    near = flat.copy()
+    np.maximum(near[1:], flat[:-1], out=near[1:])
+    np.maximum(near[:-1], flat[1:], out=near[:-1])
     return ScoreMap(values, near, float(lo * SCALE), float(SCALE))

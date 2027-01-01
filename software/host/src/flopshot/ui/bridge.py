@@ -147,6 +147,7 @@ class UiEvents(QObject):
     calibration_status = Signal(object)
     # The camera calibration with the strobe and its focus step (issue #528).
     board_capture = Signal(object)
+    board_live = Signal(object)  # the live view of the board during the pictures (issue #558)
     focus_step = Signal(object)
     watch_light = Signal(object)  # the watch flashes as light for the setup (issue #557)
     # The calibration of the live analysis (issue #411): the warning of the main window.
@@ -195,6 +196,7 @@ SIGNAL_FOR_TYPE: dict[str, str] = {
     "AnalysisWritten": "analysis_written",
     "CalibrationStatusEvent": "calibration_status",
     "BoardCaptureEvent": "board_capture",
+    "BoardLiveEvent": "board_live",
     "FocusEvent": "focus_step",
     "WatchLightEvent": "watch_light",
     "LiveCalibrationStatus": "live_calibration_status",

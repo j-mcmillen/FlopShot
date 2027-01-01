@@ -145,9 +145,9 @@ def rewrite_labels(record_dir: Path, labels: Labels) -> None:
     record_dir = Path(record_dir)
     parsed = names.parse_record_folder(record_dir.name)
     if parsed is None or parsed.partial:
-        raise ValueError(f"not a finished record folder: {record_dir}")
+        raise ValueError(f"not a finished record folder: {record_dir.name}")
     if not record_dir.is_dir():
-        raise FileNotFoundError(record_dir)
+        raise FileNotFoundError(f"no record folder {record_dir.name}")
     write_json_atomic(record_dir / names.LABELS_JSON, labels.to_json())
 
 

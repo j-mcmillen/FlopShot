@@ -206,7 +206,40 @@ LIGHT_BODY = ["self.light = event", "self.changed.emit()"]
 #: The functions of that page that give a command to the core, one item for each place. "start" is
 #: the click, and the others never arm. No slot of an event is here, and only these call
 #: ``release``: a way out, the Stop of the user, a fault, and a camera lost during the pictures.
-SENDERS = ["calculate", "calculate", "end", "release", "release", "start", "start"]
+SENDERS = [
+    "calculate",
+    "calculate",
+    "end",
+    "release",
+    "release",
+    "set_pose_time",
+    "start",
+    "start",
+]
+#: ``SetBoardPoseTime`` (issue #665) never arms. Its path has the same form as that of the arm: the
+#: two buttons of ``PoseTimeRow`` -> the slot ``<page>._pose_time`` -> ``<step>.set_pose_time`` ->
+#: the command. All uses of each name in ``ui/``: (file, place, expression).
+POSE_TIME = "SetBoardPoseTime"
+MODE = "ui/board_mode.py"
+POSE_PATH = {
+    POSE_TIME: [(BOARD, "BoardStep.set_pose_time", "cmd.SetBoardPoseTime(seconds)")],
+    "set_pose_time": [
+        (BOARD, "CalibrationStepPage._pose_time", "self.step.set_pose_time(seconds)")
+    ],
+    "_pose_time": [(BOARD, "CalibrationStepPage.__init__", "self._pose_time")],
+    "asked.connect": [
+        (BOARD, "CalibrationStepPage.__init__", "self.pose_row.asked.connect(self._pose_time)")
+    ],
+    "asked.emit": [(MODE, "PoseTimeRow._ask", "self.asked.emit")],
+    "_ask": [
+        (MODE, "PoseTimeRow.__init__.lambda", "self._ask(-STEP_S)"),
+        (MODE, "PoseTimeRow.__init__.lambda", "self._ask(STEP_S)"),
+    ],
+}
+#: The live view (issue #665): its event goes to the display only, and the files of the display and
+#: of the mode send nothing.
+LIVE_READER = "proxy.events.board_live.connect(self.display.show_live)"
+SILENT = ("ui/board_capture.py", "ui/board_live_view.py", MODE)
 RELEASERS = ["_on_camera", "end", "fault", "leave", "user_stop"]
 
 
@@ -417,6 +450,45 @@ def other_ways(files: dict[str, str]) -> list[str]:
     return found
 
 
+def pose_time_and_live(files: dict[str, str]) -> list[str]:
+    """Each use of the path of ``SetBoardPoseTime`` and of the live view that is not permitted."""
+    found: list[str] = []
+    got: dict[str, list[tuple[str, str, str]]] = {name: [] for name in POSE_PATH}
+    live = []
+    for path, text in files.items():
+        t = tree(text)
+        for node in ast.walk(t.tree):
+            if isinstance(node, ast.Constant) and node.value in POSE_PATH:
+                found.append(f"{path}:{node.lineno}: {node.value!r}")
+            if isinstance(node, ast.Name | ast.alias) and POSE_TIME in (
+                getattr(node, "id", None),
+                getattr(node, "name", None),
+            ):
+                found.append(f"{path}: {ast.unparse(node)}")
+            if not isinstance(node, ast.Attribute):
+                continue
+            if path in SILENT and node.attr in ("command", "send_stop", "submit", "events"):
+                found.append(f"{path}:{node.lineno}: {t.around(node)}")
+            if node.attr == "board_live":
+                live.append((path, t.around(node)))
+            two = f"{getattr(node.value, 'attr', '')}.{node.attr}"
+            mine = path in (BOARD, MODE)  # the main window has another ``_ask``
+            for name in {node.attr, two} & set(POSE_PATH):
+                if mine or name != "_ask":
+                    where = t.around(node) if name != "asked.emit" else ast.unparse(node)
+                    got[name].append((path, t.place(node), where))
+    if live != [(BOARD, LIVE_READER)]:
+        found.append(f"the live view: {live}")
+    for name, want in POSE_PATH.items():
+        if sorted(got[name]) != sorted(want):
+            found.append(f"{name}: {got[name]}")
+    return found
+
+
+def test_the_time_of_a_pose_has_one_way_and_the_live_view_none() -> None:
+    assert pose_time_and_live(sources()) == []
+
+
 def test_only_the_function_of_the_click_makes_the_command() -> None:
     """The command has one place, its function has one caller, and that one is the slot of one
     button. Nothing else in ``ui/`` uses them, and nothing pushes the button."""
@@ -590,6 +662,50 @@ def test_the_scan_finds_each_other_way_to_arm(path: str, after: str, line: str) 
     before = after == IN_BOARD_EVENT  # its last line starts a block
     files[path] = files[path].replace(after, line + after if before else after + line)
     assert other_ways(files)
+
+
+IN_MODE = "        self._seconds = seconds\n"
+IN_DISPLAY = "        self._live = event\n"
+SET_TIME = "        self.proxy.command(cmd.SetBoardPoseTime(9.0))\n"
+
+
+@pytest.mark.parametrize(
+    ("path", "after", "line"),
+    [
+        (BOARD, IN_BOARD, SET_TIME),
+        (BOARD, IN_LIGHT, SET_TIME),
+        (BOARD, IN_BOARD, "        self.set_pose_time(9.0)\n"),
+        (BOARD, IN_BOARD, TIMER.format("lambda: self.set_pose_time(9.0)")),
+        (BOARD, IN_BOARD, "        make = cmd.SetBoardPoseTime\n"),
+        (BOARD, IN_BOARD, "        make = getattr(cmd, 'SetBoardPoseTime')\n"),
+        (BOARD, IN_BOARD, f"        from {COMMANDS} import SetBoardPoseTime\n"),
+        (BOARD, IN_BOARD_PAGE, "        step.changed.connect(self._pose_time)\n"),
+        (
+            BOARD,
+            IN_BOARD_PAGE,
+            "        self.values.pose_spin.valueChanged.connect(self._pose_time)\n",
+        ),
+        (BOARD, IN_BOARD_PAGE, "        self.pose_row.asked.connect(self._start)\n"),
+        (BOARD, IN_BOARD_PAGE, "        proxy.events.board_live.connect(self._start)\n"),
+        (BOARD, IN_BOARD_PAGE, "        proxy.events.board_live.connect(lambda e: step.end())\n"),
+        (FILES, IN_FILES, SET_TIME),
+        (SESSION, IN_SESSION, SET_TIME),
+        (SESSION, IN_SESSION, "        self._board_page.set_pose_time(9.0)\n"),
+        (SESSION, IN_SESSION, "        proxy.events.board_live.connect(self._on_light)\n"),
+        (MODE, IN_MODE, "        self._ask(1.0)\n"),
+        (MODE, IN_MODE, "        self.asked.emit(9.0)\n"),
+        (MODE, IN_MODE, TIMER.format("lambda: self._ask(1.0)")),
+        ("ui/board_capture.py", IN_DISPLAY, SET_TIME),
+        ("ui/board_capture.py", IN_DISPLAY, "        self.proxy.command(None)\n"),
+        ("ui/board_capture.py", IN_DISPLAY, "        self.proxy.events.arm_state.emit(1)\n"),
+    ],
+)
+def test_the_scan_finds_each_other_way_for_the_pose_time(path: str, after: str, line: str) -> None:
+    files = {n: t for n, t in sources().items() if n in {BOARD, *SILENT, path}}
+    assert pose_time_and_live(files) == []
+    assert files[path].count(after) == 1
+    files[path] = files[path].replace(after, after + line)
+    assert pose_time_and_live(files)
 
 
 def test_the_scan_finds_each_form() -> None:

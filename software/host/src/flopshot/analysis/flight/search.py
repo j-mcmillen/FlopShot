@@ -78,11 +78,14 @@ class Scene:
     settings: AnalysisSettings
     #: The expected rest position and how far from it the ball can be (m), or ``None``.
     tee: np.ndarray | None = None
+    #: The peaks of ``maps``. Those that are not given are calculated.
     peaks: dict[tuple[str, int], np.ndarray] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         s = self.settings
         for key, m in self.maps.items():
+            if key in self.peaks:
+                continue
             self.peaks[key] = m.peaks(s.flight_peak_min, s.flight_peaks_max)
 
     def first_time(self) -> float:
@@ -135,25 +138,34 @@ class Scene:
             near: dict[int, np.ndarray] = {f: np.zeros(n, dtype=bool) for f in rest_q}
             for e in events:
                 free = e.t > begin + 4e-4
-                d = (e.t - t0)[:, None]
-                p = start + v * d + 0.5 * self.gravity * d * d
-                xy = view.project(p)
-                r = self.size(view, p)
-                q = self.look(cam, e, xy, r)
-                still = np.zeros(n, dtype=bool)
                 if rest_xy is not None:
-                    away = np.hypot(*(xy - rest_xy).T)
-                    # Almost at the ball at rest: the place looks like a ball in each case.
-                    still = away < self.settings.flight_still_part * r
-                total += np.where(
-                    free & ~still & np.isfinite(q), np.maximum(np.nan_to_num(q), 0.0) - zero, 0.0
-                )
-                if rest_xy is not None:
-                    beside = free & (away < 1.3 * r)
                     for f in e.frames:
                         if f in before:
                             before[f] |= ~free
-                            near[f] |= beside
+                # Only the paths that show the ball in flight at this flash.
+                index = np.nonzero(free)[0]
+                if not len(index):
+                    continue
+                d = (e.t - t0[index])[:, None]
+                p = start[index] + v[index] * d + 0.5 * self.gravity * d * d
+                # With one path alone, NumPy can use another product function, and the last bit of
+                # ``xy`` can be another one than in a product with all the paths (before issue
+                # #418). ``ScoreMap.look`` rounds to the nearest element: the score changes only
+                # if the place is exactly on the border between two elements. (The limits of
+                # ``away`` below are the same case.)
+                xy = view.project(p)
+                r = self.size(view, p)
+                q = self.look(cam, e, xy, r)
+                seen = np.isfinite(q)
+                if rest_xy is not None:
+                    away = np.hypot(*(xy - rest_xy).T)
+                    # Almost at the ball at rest: the place looks like a ball in each case.
+                    seen &= ~(away < self.settings.flight_still_part * r)
+                    beside = index[away < 1.3 * r]
+                    for f in e.frames:
+                        if f in near:
+                            near[f][beside] = True
+                total[index[seen]] += np.maximum(q[seen], 0.0) - zero
             for f, q in rest_q.items():
                 gone = ~before[f] & ~near[f]
                 total += np.where(before[f], max(q - zero, -0.1), 0.0)

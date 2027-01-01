@@ -73,6 +73,7 @@ from flopshot.link.client import Reply
 from flopshot.link.clock import ClockRelation
 from flopshot.link.protocol import Cal, CalFrame, Watch
 from flopshot.storage import names
+from flopshot.storage.fileio import error_cause
 from flopshot.storage.model import (
     CalibrationRecord,
     CameraDevice,
@@ -336,9 +337,8 @@ class SessionCalibrationCheck:
 
 
 def _local_time(session_folder: Path, session_calibration_id: str) -> str:
-    """The local time of a session calibration, with the date if it is not today. The text of
-    the file, not ``SessionCalibration.created_utc``: after a read from the disk that value is
-    correct only for a comparison with the other values of the store."""
+    """The local time of a session calibration, with the date if it is not today (from the text
+    of its file)."""
     payload = load_session_calibration_payload(session_folder, session_calibration_id) or {}
     try:
         local = datetime.fromisoformat(str(payload.get("created_utc"))).astimezone()
@@ -1244,7 +1244,7 @@ class CalibrationManager:
         except Exception as exc:
             text = (
                 "Session calibration not started: the calibration record cannot be made in "
-                f"the session folder ({type(exc).__name__}: {exc}). Look at the disk and the "
+                f"the session folder ({error_cause(exc)}). Look at the disk and the "
                 "session folder."
             )
             self.core.error("calibration", text)

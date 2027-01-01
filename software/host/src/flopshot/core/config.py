@@ -81,11 +81,11 @@ END_GRACE_S = 0.4
 #: The arm time of ``ready`` and of each extension: default 300 s, 10 s to 600 s (a setting).
 ARM_TIME_S = 300
 
-#: Distance from the ball to the microphone, for the sound delay of the check
-#: ``detection_before_impact`` (design section 13). A session setting; first value, milestone 5
-#: measures it (design section 17). The analysis does not use it: its sound delay comes from the
-#: distance of the session calibration (``flopshot.analysis.pipeline.sound_delay_us``,
-#: vision-design.md section 6.4).
+#: The default distance from the ball to the microphone, not a measured distance. The check
+#: ``detection_before_impact`` (design section 13), ``flopshot-compare`` and ``flopshot-triage``
+#: use it only for a record with no session calibration that applies (issue #498); their texts
+#: then tell it. With one, they use its distance, as the analysis
+#: (``flopshot.analysis.calibration.session_mic_distance_m``). The analysis never uses the default.
 MIC_DISTANCE_M = 1.0
 
 
