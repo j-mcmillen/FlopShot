@@ -1032,7 +1032,9 @@ def test_the_measured_frames_of_a_loaded_computer(capture: FlashCapture, which: 
                     assert found.light == pytest.approx(light, abs=0.01)
         result = capture.offer(bursts)
         complete.append(result.complete)
-        assert "lost" not in " ".join(p.text for p in result.cameras.values())
+        # Only ``NO_BURST`` names a lost frame, as a probable cause: the app does not know it.
+        texts = " ".join(p.text for p in result.cameras.values())
+        assert "lost" not in texts.replace(NO_BURST, "")
     assert used == 21 and len(MEASURED) * 4 == 32
     assert complete == [True, False, False, True, True, True, False, True]
 
