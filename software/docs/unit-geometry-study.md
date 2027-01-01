@@ -144,7 +144,7 @@ A guard was designed and checked in this study. It kept 102 mm, but 2 of the 12 
 ## 10. What is not proved
 
 1. The arrangement with real shots, and all the numbers for fast swings.
-2. The app and the baseline of 350 mm. The page "Camera calibration" compares the result with 250 mm (`mechanical_baseline_m`) and refuses a difference of more than 2 %. **The page thus refuses each correct calibration of this unit.** The command `flopshot-calibrate solve --baseline-mm 350` is the solution until the app has a setting. See the test plan.
+2. The calibration of this unit in the app. The page "Camera calibration" has the field "Camera spacing (mm)" (issue #658). Set it to 350: with the default of 250 mm, the page refuses each correct calibration of this unit. The field was not tested with real cameras.
 3. The radar speed factor of 1.53 at the new position.
 4. The noise of the radar signal with a cable of 200 mm.
 5. The position of the optical centre: 21.5 mm in front of the rear face of the camera board. It comes from the calibrations, not from a measurement. The calibration of the new unit measures it again.
