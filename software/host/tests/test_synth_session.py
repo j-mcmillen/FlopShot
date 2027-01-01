@@ -251,12 +251,28 @@ def test_the_checks_of_the_app_agree_with_the_record(written: SynthSession) -> N
                 radar_status=r.radar.status,
                 radar_missing=r.radar.missing,
                 mic_distance_m=1.0,
-                mic_distance_default=small_spec().mic_distance_m is None,
                 radar_chunks_expected=r.radar.chunks_expected,
                 radar_chunks_received=r.radar.chunks_received,
             )
         )
         assert dict(again) == r.checks
+
+
+def test_the_text_of_the_detection_check_does_not_change(written: SynthSession) -> None:
+    """The ``files`` hashes of ``synth/sets/manifest.json`` are of the exact bytes of each
+    ``shot.json``: another text makes them wrong (issue #498). Do not correct the texts here
+    without new hashes in the manifest."""
+    texts = [
+        r["text"]
+        for rec in written.records
+        for r in (read_record(rec.path).checks or {})["results"]
+        if r["name"] == "detection_before_impact"
+    ]
+    assert texts == [
+        "The radar detected the shot 2.2 ms before the impact.",
+        "The radar detected the shot 2.2 ms before the impact.",
+        "The radar detected the shot 3.5 ms before the impact.",
+    ]
 
 
 def test_the_flash_times_are_the_times_of_the_renderer(written: SynthSession) -> None:
