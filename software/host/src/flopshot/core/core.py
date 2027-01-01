@@ -1671,8 +1671,8 @@ class Core:
             self.warn(
                 "controller",
                 "The controller settings are not those of the earlier part of this session: "
-                f"{', '.join(changed)}. The app did not change them. Look at the Controller tab "
-                "of the settings window.",
+                f"{', '.join(changed)}. The app did not change them. Look at them on "
+                "the page Settings.",
             )
 
     def _restore_values(self) -> dict[str, Any]:
@@ -2605,14 +2605,14 @@ class Core:
             self._preview_mode_pending = True
             self.info(
                 "preview",
-                "The setup preview is open. The cameras go to stream mode after the current "
-                "record.",
+                "The pictures of the setup started. The cameras go to stream mode after the "
+                "current record.",
             )
             return
         was_pending, self._preview_mode_pending = self._preview_mode_pending, False
         if open_ or not was_pending:
             self._set_camera_modes("stream" if open_ else None)
-        self.info("preview", "The setup preview is open." if open_ else "The preview closed.")
+        self.info("preview", f"The pictures of the setup {'started' if open_ else 'ended'}.")
 
     def preview_modes(self) -> None:
         """The setup preview asked for the setup light, or its light ended (issue #557). With the

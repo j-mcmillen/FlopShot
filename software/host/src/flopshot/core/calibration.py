@@ -108,8 +108,8 @@ PRESENCE_MIN_FRAMES = 10
 NOT_SEEN_TEXT = (
     "The app finds no fixture in the light of the watch flashes, but it also did not see the "
     "fixture there before in this calibration state. Thus it cannot know if the fixture is gone, "
-    "and the ball gate stays locked. Remove the fixture, then push 'Leave calibration state' in "
-    "the calibration window."
+    "and the ball gate stays locked. Remove the fixture, then push 'Leave calibration state' on "
+    "the page Session calibration."
 )
 PRESENCE_WINDOW_NS = 2_000_000_000
 #: The time between two presence checks. One check examines 20 complete images (0.1 s to 0.5 s of
@@ -693,7 +693,7 @@ class CalibrationManager:
         elif self.camera_result is None:
             self.core.warn(
                 "calibration",
-                "No camera calibration stored. Use Tools -> Calibration to calibrate.",
+                "No camera calibration stored. Do the step Camera calibration on the page Setup.",
             )
         elif self.camera_problem:
             self.core.warn("calibration", self._problem_warning())
@@ -707,9 +707,9 @@ class CalibrationManager:
                 "calibration",
                 "The session calibration state of this session is active (session.json): the "
                 "ball gate stays locked. If the fixture is off the mat, push 'Leave calibration "
-                "state' in the calibration window. If it is on the mat, arm with the watch flashes "
-                "on: when the app saw the fixture and then 10 lit watch frames without it in 2 s, "
-                "the state ends.",
+                "state' on the page Session calibration. If it is on the mat, arm with the watch "
+                "flashes on: when the app saw the fixture and then 10 lit watch frames without it "
+                "in 2 s, the state ends.",
             )
 
     def publish(self, text: str = "") -> None:
@@ -1089,8 +1089,8 @@ class CalibrationManager:
         text = (
             "Session calibration fails: no_fixture_definition. There is no fixture definition "
             f"at {self.fixture_file(command)}. Select the fixture definition file of your "
-            "fixture in the calibration window (calibration-fixture-spec.md section 13), then "
-            "do the session calibration again."
+            "fixture on the page Session calibration (calibration-fixture-spec.md section 13), "
+            "then do the session calibration again."
         )
         self.core.warn("calibration", text)
         self.publish(text)

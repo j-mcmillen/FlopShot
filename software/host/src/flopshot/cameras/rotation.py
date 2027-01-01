@@ -57,7 +57,7 @@ def rotations_differ_text(a: object, b: object) -> str:
     return (
         f"Camera A turns its frames by {a} degrees and camera B by {b} degrees. Both cameras "
         "of the enclosure are usually mounted the same way: check the rotation of each camera "
-        "(settings window, Cameras tab). A change applies at the start of the next session."
+        "on the page Settings, section Cameras."
     )
 
 
@@ -66,7 +66,7 @@ def zone_rotation_text(camera: str, saved: int, now: int) -> str:
     return (
         f"The tee zone of camera {camera.upper()} was saved with the rotation {saved} degrees, "
         f"but the camera now turns its frames by {now} degrees. The zone is not used. Set the "
-        "zone again in the setup preview, then push Save tee zones."
+        "zone again on the page Tee zones, then push Save tee zones."
     )
 
 

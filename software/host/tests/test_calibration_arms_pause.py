@@ -137,6 +137,19 @@ def test_the_end_of_the_focus_step_in_a_pause_ends_its_arm(rig: PauseRig) -> Non
     assert "focus step ended" in rig.events.of(out.WatchLightEvent)[-1].text
 
 
+def test_the_text_of_a_pause_does_not_tell_to_push_ready(rig: PauseRig) -> None:
+    """Issue #639: the reason for R was in the text of the pause. The page reads this text. R keeps
+    its reason (``ArmState.reason``)."""
+    rig.pause()
+    text = rig.last.text
+    assert text == (
+        f"Camera calibration paused: {board_capture.LIGHT_ENDED} The app keeps the good pictures. "
+        "Continue, or calculate with them."
+    )
+    assert text in [m.text for m in rig.events.of(out.Message)]
+    assert rig.core.arm.block_reason() == board_capture.LIGHT_BLOCKED
+
+
 def test_the_end_of_the_focus_step_while_its_arm_is_on_its_way(rig: PauseRig) -> None:
     rig.pause()
     rig.do(FOCUS, CAMERA, NO_FOCUS)

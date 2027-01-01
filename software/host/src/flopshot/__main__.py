@@ -113,19 +113,19 @@ def build_parser() -> argparse.ArgumentParser:
         "--opengolfsim",
         action="store_true",
         help="each new session starts in OpenGolfSim mode (you can change it), with the "
-        "OpenGolfSim output on from the start (without the option: off until Connect in "
-        "the OpenGolfSim tab of the settings window). It sends the live analysis result of "
-        "each shot after the result is on the disk; the tab also sends a test shot",
+        "OpenGolfSim output on from the start (without the option: off until Connect on "
+        "the page Settings, section OpenGolfSim). It sends the live analysis result of each "
+        "shot after the result is on the disk; that section also sends a test shot",
     )
     p.add_argument(
         "--opengolfsim-host",
-        help="--opengolfsim: OpenGolfSim host (default: the value of the OpenGolfSim tab, "
+        help="--opengolfsim: OpenGolfSim host (default: the value on the page Settings, "
         "first 127.0.0.1)",
     )
     p.add_argument(
         "--opengolfsim-port",
         type=int,
-        help="--opengolfsim: OpenGolfSim TCP port (default: the value of the OpenGolfSim tab, "
+        help="--opengolfsim: OpenGolfSim TCP port (default: the value on the page Settings, "
         "first 3111)",
     )
     p.add_argument(

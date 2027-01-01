@@ -14,7 +14,6 @@ addition: the display alone is sufficient (the bench computer has no speaker).
 from __future__ import annotations
 
 import math
-import re
 from typing import Any
 
 import numpy as np
@@ -31,7 +30,7 @@ from PySide6.QtWidgets import (
 )
 
 from flopshot.calibration.flash_pictures import START_AGAIN
-from flopshot.core.board_capture import STOP_TEXT
+from flopshot.core.board_capture import STOP_IF_TEXT, STOP_TEXT
 from flopshot.ui import style
 from flopshot.ui.fit import ElidedLabel
 from flopshot.ui.page_names import page_names
@@ -78,16 +77,8 @@ PICTURE_MIN, PICTURE_LEAST = 90, 40
 #: The height of a picture of a camera, as a part of its width.
 PICTURE_SHAPE = 0.625
 PANEL_GAP = 12
-#: The core tells a pause with the reason why R is blocked. The user reads this page from the unit:
-#: the page has the button, and the light ended (Stop, the end of the arm time).
-LIGHT_GONE = re.compile(r"The camera calibration asked for the light.*?Then push Ready \(R\)\.")
-LIGHT_ENDED = "the light of the strobe ended."
-#: The count in the text of a pause is that of the pause. The last pose can still get its result
-#: after it: only the count below the text is correct then.
-KEEPS = re.compile(r"The app keeps the \d+ good pictures\.")
 #: The word of the page is "possibly on". A person is possibly at the unit and reads only this.
 DOUBT_TEXT = "Keep away from the emitters: the strobe possibly still flashes."
-KEEPS_TEXT = "The app keeps the good pictures."
 TRENDS = {
     "better": ("BETTER", style.OK),
     "worse": ("WORSE", style.LEVEL_COLOURS["error"]),
@@ -311,7 +302,8 @@ class PoseDisplay(QWidget):
         if light == "doubt":
             text = DOUBT_TEXT
         elif light == "dark":  # the end of the pictures ended the arm of the step
-            text = text.replace(f"{STOP_TEXT} ", "").removesuffix(f" {STOP_TEXT}")
+            for stop in (STOP_TEXT, STOP_IF_TEXT):
+                text = text.replace(f"{stop} ", "").removesuffix(f" {stop}")
         self.instruction.setText(text)
         if self._end_ns is not None and self.isVisible():
             self._timer.start()
@@ -405,7 +397,7 @@ class PoseDisplay(QWidget):
         if event.phase == "failed" and event.result is not None:
             again = START_AGAIN in event.missing  # more pictures do not repair it
             return f"{REFUSED_TEXT} {START_AGAIN if again else NEXT_TEXT}"
-        return page_names(KEEPS.sub(KEEPS_TEXT, LIGHT_GONE.sub(LIGHT_ENDED, event.text)))
+        return page_names(event.text)
 
     def _show_event(self, event: Any) -> None:
         self.pose.setText(event.pose_text)

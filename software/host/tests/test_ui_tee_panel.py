@@ -462,7 +462,7 @@ def test_the_small_line_tells_the_important_details_first() -> None:
     assert stale == f"The ball gate is open: a trigger starts a shot. {flashes}"
     off = small(fake.tee_event(enabled=False, reason="A set was refused", watch=False))
     assert off == "A set was refused. Set the tee zones on the page Tee zones."
-    zone = "No tee zone: set a zone in the setup preview."
+    zone = "No tee zone: set a zone on the page Tee zones."
     assert small(fake.tee_event(enabled=False, reason=zone, watch=False)) == page_names(zone)
     fault = small(fake.tee_event("dark", flash_ok=False, reason="Watch flash not seen"))
     assert fault.startswith("The app sent stop. Look at the arm state.")

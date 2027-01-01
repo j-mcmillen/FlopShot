@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import re
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -44,6 +45,8 @@ from flopshot.core.board_capture import (
     FAILURES_MAX,
     NEEDS_STREAM,
     PICTURES_DIR,
+    STOP_IF_TEXT,
+    STOP_TEXT,
 )
 from flopshot.link.client import LinkDisconnected, RequestTimeout
 from flopshot.synth.camcal import (
@@ -395,6 +398,54 @@ def paused(t: BoardRig, pictures: list[Images]) -> None:
     t.wait(0.05)
     t.arm()
     assert t.board.phase == "paused"
+
+
+def test_the_text_of_a_pause_agrees_with_a_late_result(
+    t: BoardRig, pictures: list[Images], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #639: the result of the last pose comes after the pause. The text told the count of
+    the pause (1), and the event had the new one (2)."""
+    t.begin(uncertainty=False)
+    t.pose(pictures[0])
+    with monkeypatch.context() as slow:  # the app still examines the second pose
+        slow.setattr(t.rig.calibration_jobs, "run", list)
+        t.pose(pictures[1])
+        t.core.handle(cmd.Stop())
+        t.rig.run_jobs()
+        t.disarm()
+        t.wait(0.05)
+        assert t.last().phase == "paused" and t.last().pictures == 1
+    t.rig.run_jobs()
+    event = t.last()
+    assert event.phase == "paused" and event.pictures == 2
+    told = re.findall(r"(\d+) good pictures", event.text)
+    assert told in ([], ["2"]), event.text
+    assert "The app keeps the good pictures. Continue, or calculate with them." in event.text
+
+
+@pytest.mark.parametrize("state", ["armed", "off", "stop on its way"])
+def test_the_text_of_the_result_tells_stop_as_the_strobe_is(
+    t: BoardRig, pictures: list[Images], state: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #639: "Push Stop (Esc)." came also after the controller confirmed that the strobe is
+    not armed. It stays while the strobe is possibly armed."""
+    t.begin(uncertainty=False, max_pictures=2)
+    t.pose(pictures[0])
+    if state == "stop on its way":
+        monkeypatch.setattr(t.rig.stop_jobs, "run", list)
+    if state != "armed":
+        t.core.handle(cmd.Stop())
+        t.rig.run_jobs()
+        t.wait(0.05)
+        assert t.core.arm.unconfirmed is (state != "off")
+    t.core.handle(cmd.EndBoardCapture(True))
+    told = [t.last().text]
+    t.rig.run_jobs()
+    told.append(t.last().text)
+    assert t.last().phase == "failed"
+    for text in told:
+        assert (STOP_IF_TEXT if state == "off" else STOP_TEXT) in text
+        assert "strobe is off" not in text
 
 
 def test_continue_uses_the_new_sizes_of_the_board(t: BoardRig, pictures: list[Images]) -> None:

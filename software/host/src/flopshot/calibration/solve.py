@@ -1220,12 +1220,17 @@ def _budget_reasons(
                     "pictures. Make the board flat and stiff, hold it still, and take the "
                     "pictures again"
                 )
+            why = (
+                f"it can change {what} by {value:.3f}{unit} (2 standard deviations; limit "
+                f"{limit:g}{unit})"
+            )
+            if not math.isfinite(value):  # for example too few pictures (issue #639)
+                why = f"its effect on {what} cannot be calculated from these pictures"
             out.append(
                 Reason(
                     "refuse",
                     "uncertain",
-                    f"the calibration is not certain enough: it can change {what} by "
-                    f"{value:.3f}{unit} (2 standard deviations; limit {limit:g}{unit}). " + advice,
+                    f"the calibration is not certain enough: {why}. {advice}",
                 )
             )
     return out

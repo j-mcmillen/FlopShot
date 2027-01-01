@@ -140,7 +140,7 @@ def build_parser() -> argparse.ArgumentParser:
             default=None,
             help=f"real mode: turn the frames of camera {camera.upper()} by 0 or 180 degrees "
             "(180 for a camera that is mounted upside down; default: the rotation that the "
-            "capture app stored on this computer, Cameras tab of the settings window, else 0)",
+            "capture app stored on this computer, page Settings, section Cameras, else 0)",
         )
     p.add_argument("--seconds", type=float, help="end the session after S seconds")
     p.add_argument(

@@ -136,7 +136,7 @@ def test_different_rotations_of_a_and_b_give_a_warning(tmp_path: Path) -> None:
     assert texts == [
         "Camera A turns its frames by 0 degrees and camera B by 180 degrees. Both cameras of "
         "the enclosure are usually mounted the same way: check the rotation of each camera "
-        "(settings window, Cameras tab). A change applies at the start of the next session."
+        "on the page Settings, section Cameras."
     ]
 
 

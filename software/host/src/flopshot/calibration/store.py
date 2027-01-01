@@ -645,8 +645,8 @@ def session_calibration_state_from(
     return True, (
         f"session.json has a value of {SESSION_CAL_STATE_KEY} that is not valid "
         f"({state!r:.80}). The ball gate stays locked (session calibration state) until "
-        "the fixture is not in the image, or until you leave the state in the calibration "
-        "window."
+        "the fixture is not in the image, or until you leave the state on the page "
+        "Session calibration."
     )
 
 

@@ -60,7 +60,7 @@ def tee(
 
 
 MIXED = "The tee watcher needs the cameras with a zone in one mode (all trigger or all stream)."
-NO_ZONE_REASON = "No tee zone: set a zone in the setup preview."
+NO_ZONE_REASON = "No tee zone: set a zone on the page Tee zones."
 NO_ZONE_TEXT = "No tee zone: set a zone on the page Tee zones."  # as the user reads it
 
 

@@ -398,7 +398,7 @@ WatcherFactory = Callable[[], TeeWatcherLike]
 #: The messages of the kept tee zones at the start of a session (issue #555).
 KEPT_ZONES_TEXT = (
     "The app kept the tee zones of the last session. Check the circle in the pictures of the "
-    "setup preview."
+    "page Tee zones."
 )
 KEPT_ZONE_WAITS_TEXT = (
     "The kept tee zone of camera {camera} is not used for this arm: the camera is not connected. "
@@ -407,16 +407,16 @@ KEPT_ZONE_WAITS_TEXT = (
 KEPT_ZONE_NEXT_ARM_TEXT = "The kept tee zone of camera {camera} is used from the next arm."
 KEPT_CAMERA_UNKNOWN_TEXT = (
     "Camera {camera} does not tell its rotation or its image size. Its kept tee zone is not used. "
-    "Examine the zone in the setup preview, then push Save tee zones."
+    "Examine the zone on the page Tee zones, then push Save tee zones."
 )
 KEPT_ZONE_SIZE_TEXT = (
     "The kept tee zone of camera {camera} is for {saved} images, but the camera now gives {now} "
-    "images. The zone is not used. Set the zone again in the setup preview, then push Save tee "
+    "images. The zone is not used. Set the zone again on the page Tee zones, then push Save tee "
     "zones."
 )
 KEPT_ZONE_UNKNOWN_TEXT = (
     "The kept tee zone of camera {camera} has no saved rotation or no saved image size. The zone "
-    "is not used. Examine the zone in the setup preview, then push Save tee zones."
+    "is not used. Examine the zone on the page Tee zones, then push Save tee zones."
 )
 
 
@@ -625,7 +625,7 @@ class TeeManager:
                 f"The kept tee zone of camera {' and '.join(waits)} is not used: the camera is "
                 "not connected."
             )
-        return "No tee zone: set a zone in the setup preview."
+        return "No tee zone: set a zone on the page Tee zones."
 
     @property
     def active(self) -> bool:
@@ -2524,9 +2524,15 @@ class TeeManager:
             of_board = light.has("calibration") and board.in_use
             of_session = light.has("session_calibration") and not board.in_use
             if not (of_board or of_session):
-                return "The strobe is armed only for the setup light. Push Stop, then Ready."
+                return (
+                    "The strobe is armed only for the setup light. Push Stop, then start the "
+                    "calibration step again."
+                )
         elif not self.active:
-            return "The tee watch does not operate for this arm. Switch it on, then push Ready."
+            return (
+                "The tee watch does not operate for this arm. Push Stop, then start the "
+                "calibration step again."
+            )
         if self.gate is None:
             return "The ball gate is not known."
         if closed and (self.gate != "closed" or self._gate_unknown):

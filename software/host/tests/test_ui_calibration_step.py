@@ -38,7 +38,7 @@ from flopshot.core import board_capture as core_board
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core import watch_light as core_light
-from flopshot.core.board_capture import STOP_TEXT
+from flopshot.core.board_capture import LIGHT_ENDED, STOP_IF_TEXT, STOP_TEXT
 from flopshot.link.transport import TcpTransport
 from flopshot.runner.simulate import SimSetup, make_sim_setup
 from flopshot.synth.calibration import synthetic_camera_calibration
@@ -962,11 +962,12 @@ def test_a_pause_with_an_unconfirmed_stop_does_not_start_again(rig: UiRig) -> No
     assert page.display.instruction.text() != bc.DOUBT_TEXT
 
 
-def test_push_stop_shows_only_while_the_strobe_is_armed(rig: UiRig) -> None:
+@pytest.mark.parametrize("stop", [STOP_TEXT, STOP_IF_TEXT])
+def test_push_stop_shows_only_while_the_strobe_is_armed(rig: UiRig, stop: str) -> None:
     """The end of the pictures ends the arm of the step: "Push Stop" of the core is then late."""
     page = taking(rig, "move")
     now = rig.proxy.now_ns()
-    text = f"The app calculates. {STOP_TEXT} Then go on."
+    text = f"The app calculates. {stop} Then go on."
     rig.emit(armed(now), replace(event("calculating"), text=text))
     assert page.display.instruction.text() == text
     rig.emit(idle(now))
@@ -1169,10 +1170,10 @@ def test_a_pause_offers_to_continue_and_to_calculate(rig: UiRig) -> None:
 
 
 def test_the_pause_shows_one_count(rig: UiRig) -> None:
-    """The text of the core has the count at the time of the pause. The result of the last pose
-    can come after it, and then the text and the count below it were not the same."""
+    """The result of the last pose can come after the pause. The text of the core has no count
+    (``test_board_capture.py``): the page shows only the count of the event."""
     page = shown(rig)
-    text = "Camera calibration paused: a reason. The app keeps the 2 good pictures. Continue, or"
+    text = "Camera calibration paused: a reason. The app keeps the good pictures. Continue, or"
     rig.emit(event("move"), replace(event("paused", can_continue=True, pictures=3), text=text))
     shows = page.display.instruction.text()
     assert "The app keeps the good pictures. Continue, or" in shows
@@ -1650,7 +1651,7 @@ LONG_TEXTS = {
     **dict.fromkeys(("start", "still", "picture", "wait"), "Hold the board still in the box."),
     "move": "Move the board. Next: camera A: show the board in the top right, bottom left, "
     "bottom right of the image.",
-    "paused": "Camera calibration paused: the light of the strobe ended. The app keeps the good "
+    "paused": f"Camera calibration paused: {LIGHT_ENDED} The app keeps the good "
     "pictures. Continue, or calculate with them.",
 }
 
@@ -1873,7 +1874,7 @@ def test_the_real_pictures_with_one_click(real: EndToEnd, monkeypatch: pytest.Mo
     rig.key(K.Key_Escape)
     rig.wait(lambda: page.step.phase == "paused" and not rig.ctl.armed, what="the pause")
     rig.settle(1.2)
-    assert readies(rig) == 1 and bc.LIGHT_ENDED in page.display.instruction.text()
+    assert readies(rig) == 1 and LIGHT_ENDED in page.display.instruction.text()
     assert page.start_button.text() == cs.CONTINUE_BUTTON
     rig.wait(page.start_button.isEnabled, what="the button")
     page.start_button.click()
