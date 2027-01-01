@@ -725,7 +725,7 @@ def flags_of(
         )
 
     # no_camera_calibration. Without a calibration of the two cameras there are no ball values and
-    # no club speed. The limits are for a calibration of one camera only.
+    # no club speed from the images. The limit of the club speed is for the speed of the radar.
     if positions is not None and positions.nominal_lens:
         keys = (BS, VLA, HLA, CS)
         out.append(

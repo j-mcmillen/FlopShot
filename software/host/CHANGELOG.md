@@ -9,8 +9,6 @@ Rules:
 - The heading of a version has a fixed form, because a program reads it: `## [X.Y.Z] - YYYY-MM-DD`. The newest version is the first one. A version that is not released has the text `not released yet` in place of the date.
 - [The README](README.md), section "How to make a release", tells what to do with this file at a release.
 
-- The club speed of a shot comes from the pictures and the radar together, each with a weight from its uncertainty. If only one of them has a speed, the app shows that one. If they disagree, the speed is marked as estimated. On 87 real records 65 have a club speed, before 35 (#627).
-- The analysis gives a correct club speed from the radar for most real swings. Before, it gave one for 2 of 87 real records, and its ball speed was frequently wrong. The radar gives no ball speed now (#627).
 ## [Unreleased]
 
 ### Added
@@ -56,6 +54,7 @@ Rules:
 
 ### Changed
 
+- The club speed of a shot comes from the pictures and the radar together, each with a weight from its uncertainty. If only one of them has a speed, the app shows that one. If they disagree, the speed is marked as estimated. More real shots have a club speed than before (#627).
 - The app calculates the ball speed and the launch angles with a new fit: one path for the pictures of all the flashes and the two cameras. It replaces the old steps at once. On the 57 real hits of 30 December 2026 it gives many more shots with a ball speed (#627).
 - The app can show a shot that bounced on the mat: the ball speed and the launch angles after the bounce, marked as estimated, with the note "after a bounce on the mat". Such a shot has no smash factor and no spin from the club, and OpenGolfSim always gets it with the spin 0, for each setting of the spin and also from `flopshot-opengolfsim-send` (#627).
 - A shot without a ball speed tells the reason in short words, for example "the ball left the pictures too early". A shot with ball pictures that do not fit the path is marked (#627).
@@ -114,6 +113,7 @@ Rules:
 
 ### Fixed
 
+- The analysis gives a correct club speed from the radar for most real shots. Before, it gave one for 2 of 87 real records, and its ball speed was frequently wrong. The radar gives no ball speed now. A swing without the sound of an impact (for example a practice swing) gets no club speed from the radar (#627).
 - The app no longer sends settings of the tee watcher that waited to the controller directly after it armed the strobe. The controller refused them, and the app showed a warning (#632).
 - The top bar no longer shows "auto 59 min" in an arm that a calibration step started. Nothing extends this arm automatically: it ends at the end of its arm time (300 s if you did not change the setting) (#633).
 - The strobe no longer stays armed after the end of a calibration step while the pictures of the board pause: the end of the focus step sends `stop` also in a pause. The same applies when "Continue" is refused because the app still examines the last pose. An arm that you made with R goes on as before (#642).

@@ -176,9 +176,9 @@ class RadarSettings:
     #: speed of the images on real shots (section 8.10).
     speed_sigma_fraction: float = 0.06
     #: One more part, only without a position of the ball from the images (``DEFAULT_GEOMETRY``):
-    #: the standard deviation (2.7 %, rounded up) of the speed with the default geometry divided by the
-    #: speed with the geometry from the images, on 26 records of the three adjustment sessions of
-    #: section 8.10. The ball was 0.66 m to 0.71 m from the radar there.
+    #: the standard deviation (2.7 %, rounded up) of the speed with the default geometry divided by
+    #: the speed with the geometry from the images, on 26 records of the three adjustment sessions
+    #: of section 8.10. The ball was 0.66 m to 0.71 m from the radar there.
     default_distance_sigma_fraction: float = 0.03
 
 
