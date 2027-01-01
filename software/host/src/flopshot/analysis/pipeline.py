@@ -846,7 +846,7 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
 
     # The flight fit does not use the detections: the live workers do the two at the same time.
     detections, sizes, notes = detect_frames(
-        inp, detector, counts, camera_cal, session_cal, frame_images, fit_the_flight
+        inp, detector, counts, camera_cal, session_cal, frame_images, beside=fit_the_flight
     )
     if not flights:
         fit_the_flight()

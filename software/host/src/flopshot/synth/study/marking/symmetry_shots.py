@@ -537,10 +537,10 @@ def run_delay_one(task: tuple[str, int, tuple[float | None, ...]]) -> list[dict[
     real = pipeline.detect_frames
     kept: list[Any] = []
 
-    def detect(*a: Any) -> Any:
-        """``detect_frames`` one time (the last argument gets the images of the frames)."""
+    def detect(*a: Any, **k: Any) -> Any:
+        """``detect_frames`` one time (the last position argument gets the images of the frames)."""
         if not kept:
-            kept.extend((real(*a), dict(a[-1])))
+            kept.extend((real(*a, **k), dict(a[-1])))
         a[-1].update(kept[1])
         return kept[0]
 
