@@ -60,6 +60,7 @@ Rules:
 - Without a camera calibration the app gives no ball speed and no launch angle. Before, it gave estimated values from one camera with the lens values of another unit. No shot goes to OpenGolfSim then, also not an old result with `flopshot-opengolfsim-send`, and the warning in the main window tells it. Calibrate the cameras first. Without the session calibration only, the shots still go, with the direction 0 (#627).
 - In trigger mode (one picture with all the flashes), most shots have no launch time now, thus no impact time and no club speed. The stream mode is not affected (#627).
 - The calculation of a shot needs more time than before: the target of less than 2 s is not met at this time. The capture does not wait for it (#627).
+- The horizontal launch angle shows as measured up to an uncertainty of 0.6 degrees, before 0.25 degrees (#627).
 - A ball speed from only two ball positions that the radar contradicts is not shown and not sent (#415, #627).
 - A shot is a practice swing and is not sent also when the ball pictures do not fit the path and no camera saw the ball in flight (#627).
 - While the state "session calibration" is active, the strobe does not arm without the ball gate: R is refused with the reason, and such an arm that is on gets a stop. Set a tee zone and switch the tee watcher on, or leave the state (#614).

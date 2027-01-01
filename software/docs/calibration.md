@@ -249,7 +249,7 @@ The vision design gives no limit for the camera calibration (open item 7 of the 
 
 | Rule | Limit | Result | Reason for the value |
 | --- | --- | --- | --- |
-| Effect of the uncertainty on the shots (section 7) | 2 standard deviations: speed 0.1 %, VLA 0.1°, HLA 0.1° | refused | The measured limits are 0.5 % and 0.25° (one standard deviation). The calibration is a bias of all the shots; 0.1 % and 0.1° are small parts of these limits, and the same value as the detector bias limit of AC2 (0.1 %). |
+| Effect of the uncertainty on the shots (section 7) | 2 standard deviations: speed 0.1 %, VLA 0.1°, HLA 0.1° | refused | The measured limits are 0.5 % (speed), 0.25° (VLA) and 0.6° (HLA) (one standard deviation). The calibration is a bias of all the shots; 0.1 % and 0.1° are small parts of these limits, and the same value as the detector bias limit of AC2 (0.1 %). |
 | Pictures of each camera | 12 or more | refused | Fewer pictures give an uncertain distortion. |
 | Pairs | 8 or more, with 8 common corners or more | refused | The position of camera B. |
 | Coverage | 70 % or more of the cells of a grid of 8 x 5 over the image, and each corner cell | refused | The distortion is largest at the corners; the ball path crosses the full width of the image. |

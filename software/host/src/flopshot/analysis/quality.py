@@ -248,7 +248,7 @@ class Limit:
 LIMITS: Mapping[str, Limit] = {
     "ball_speed_mps": Limit(0.005, 0.03, True),
     "vla_deg": Limit(0.25, 5.0, False),
-    "hla_deg": Limit(0.25, 5.0, False),
+    "hla_deg": Limit(0.6, 5.0, False),  # owner decision of 31 December 2026 (issue #627)
     "club_speed_mps": Limit(0.015, 0.06, True),
     "spin_rate_rpm": Limit(0.05, 0.5, True),
     "spin_axis_deg": Limit(1.5, 10.0, False),

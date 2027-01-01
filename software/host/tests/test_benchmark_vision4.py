@@ -139,12 +139,12 @@ def test_the_two_readings_and_the_one_camera_rule() -> None:
 
 
 def test_the_cause_names_an_uncertainty_above_the_measured_limit() -> None:
-    # HLA uncertainty 0.3 degrees: more than the measured limit 0.25 degrees (section 10.2).
-    s = _shot(status="estimated", sigma=0.3)
-    # The speed limit is 0.5 % of the value: 0.3 m/s of 55 m/s is 0.55 %.
+    # HLA uncertainty 0.7 degrees: more than the measured limit 0.6 degrees (section 10.2).
+    s = _shot(status="estimated", sigma=0.7)
+    # The speed limit is 0.5 % of the value: 0.7 m/s of 55 m/s is 1.3 %.
     assert s.sigma_names() == "sigma_speed sigma_VLA sigma_HLA"
     assert s.cause() == "estimated: sigma_speed sigma_VLA sigma_HLA"
-    assert _shot(status="estimated", sigma=0.26, speed=60.0).sigma_names() == "sigma_VLA sigma_HLA"
+    assert _shot(status="estimated", sigma=0.26, speed=60.0).sigma_names() == "sigma_VLA"
     assert _shot(status="estimated", sigma=0.01).cause() == "estimated, no cause given"
 
 

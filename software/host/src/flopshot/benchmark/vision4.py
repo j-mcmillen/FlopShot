@@ -79,7 +79,7 @@ SET_PROFILES: dict[str, tuple[str, ...]] = {"full-scene": ("measured",)}
 MEASURED_SIGMA: dict[str, tuple[float, bool]] = {
     "ball_speed_mps": (0.005, True),
     "vla_deg": (0.25, False),
-    "hla_deg": (0.25, False),
+    "hla_deg": (0.6, False),
 }
 #: The group of all the milestone sets of one profile and one distance.
 ALL_FULL = "all full swings"
