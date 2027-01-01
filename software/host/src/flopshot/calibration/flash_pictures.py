@@ -304,6 +304,15 @@ class FlashCapture:
         self._state()
         return True
 
+    def use_spacing(self, spacing_m: float) -> bool:
+        """The expected distance between the cameras (m) of now, for the guidance and the
+        calculation of all the pictures. False: no change. Not during ``offer``."""
+        if spacing_m == self.settings.mechanical_baseline_m:
+            return False
+        self.settings = dataclasses.replace(self.settings, mechanical_baseline_m=spacing_m)
+        self._state()
+        return True
+
     def _state(self) -> None:
         """The guidance again after a change of the pictures or of the sizes without a new pose. No
         trial calculation: ``enough`` comes only with the next pose."""
@@ -350,11 +359,11 @@ class FlashCapture:
                 return
 
     def solve(self, **kwargs: Any) -> FolderSolve:
-        """``solve_picture_folder`` of the pictures, without the bad pictures. ``guidance`` then
-        has the state of the pictures that stay."""
+        """``solve_picture_folder`` of the pictures with ``settings``, without the bad pictures.
+        ``guidance`` then has the state of the pictures that stay."""
         self.start_again = False
         while True:
-            solved = solve_picture_folder(self.folder.path, **kwargs)
+            solved = solve_picture_folder(self.folder.path, settings=self.settings, **kwargs)
             if not solved.result.refused or not self._drop_worst(solved.result):
                 return solved
             self._state()

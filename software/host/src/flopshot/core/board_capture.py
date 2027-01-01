@@ -143,7 +143,7 @@ from flopshot.calibration.flash_pictures import (
 from flopshot.calibration.folder import FolderSolve
 from flopshot.calibration.lens_focus import FocusMeter
 from flopshot.calibration.result import Optics
-from flopshot.calibration.solve import DEFAULT_SETTINGS
+from flopshot.calibration.solve import DEFAULT_BASELINE_M, DEFAULT_SETTINGS
 from flopshot.cameras.frame_times import light_from
 from flopshot.cameras.interface import CAMERA_IDS, CameraId, Frame
 from flopshot.core import commands as cmd
@@ -184,6 +184,9 @@ RESTORE_RETRY_S = 5.0
 #: The shortest time of one pose: 16 flash sequences in 60 s are two in 7.5 s.
 POSE_MIN_S = 8.0
 POSE_MAX_S = 30.0
+#: The expected distance between the cameras (m) that the core accepts (issue #658).
+SPACING_MIN_M = 0.1
+SPACING_MAX_M = 0.6
 #: "hold still" starts this time before the flash sequence.
 HOLD_S = 1.5
 #: The user has this time or more to move the board, also after a slow examination of the pictures.
@@ -564,7 +567,7 @@ class BoardCaptureManager:
             return POSE_TIME.format(POSE_MIN_S, POSE_MAX_S)
         if command.trigger not in ("time", "still"):
             return f"There is no mode {command.trigger!r} for the pictures."
-        return ""
+        return _spacing_reason(command.camera_spacing_m)
 
     def set_pose_time(self, command: cmd.SetBoardPoseTime) -> None:
         """``SetBoardPoseTime``. The bursts of a pose and its "hold still" do not change."""
@@ -663,6 +666,11 @@ class BoardCaptureManager:
                     new_sizes = f"{_sizes_text(command.board)} "
             except (OSError, ValueError) as exc:
                 reason = str(exc)
+        spacing = command.camera_spacing_m
+        if not reason and command.resume and spacing is not None:
+            assert self._capture is not None
+            if self._capture.use_spacing(spacing):
+                new_sizes += f"{_spacing_text(spacing)} "
         if reason:
             self._not_started(reason)
             return
@@ -729,7 +737,12 @@ class BoardCaptureManager:
         while path.exists():
             n += 1
             path = base / f"{stamp}-{n}"
-        return FlashCapture(board, PictureFolder(path, info))
+        spacing = command.camera_spacing_m
+        settings = dataclasses.replace(
+            DEFAULT_SETTINGS,
+            mechanical_baseline_m=DEFAULT_BASELINE_M if spacing is None else spacing,
+        )
+        return FlashCapture(board, PictureFolder(path, info), settings=settings)
 
     def end(self, command: cmd.EndBoardCapture) -> None:
         """Calculate with the pictures, or end without a calculation (the pictures stay in the
@@ -745,6 +758,10 @@ class BoardCaptureManager:
         if board is not None and first is not None and not first.same_layout(board):
             self._refuse(OTHER_LAYOUT)
             return
+        spacing = command.camera_spacing_m if command.calculate else None
+        if reason := _spacing_reason(spacing):
+            self._refuse(reason)
+            return
         self.core.calibration.drop_board_flash()
         if command.calculate:
             if self._capture is None or not (self._capture.pictures or self._checking):
@@ -752,7 +769,7 @@ class BoardCaptureManager:
                 if self.phase in _CYCLE:
                     self._pause("no good pictures of the board until now.")
                 return
-            self._calculate(board)
+            self._calculate(board, spacing)
         elif self.phase != "off":
             capture = self._capture
             text = "Camera calibration ended without a calculation."
@@ -765,8 +782,9 @@ class BoardCaptureManager:
             self._capture = self._last = self._solved = None
             self._set("off", text)
 
-    def _calculate(self, board: BoardSpec | None = None) -> None:
-        """``board``: its new sizes for the pictures."""
+    def _calculate(self, board: BoardSpec | None = None, spacing_m: float | None = None) -> None:
+        """``board``: its new sizes for the pictures. ``spacing_m``: the new expected distance
+        between the cameras."""
         capture, command = self._capture, self._command
         assert capture is not None and command is not None
         root = self.core.calibration.calibration_root
@@ -774,11 +792,15 @@ class BoardCaptureManager:
 
         if board is not None and board != capture.board:
             self.core.info("calibration", _sizes_text(board))
+        if spacing_m is not None and spacing_m != capture.settings.mechanical_baseline_m:
+            self.core.info("calibration", _spacing_text(spacing_m))
 
         def job() -> FolderSolve:
             # After the pose that is possibly still in work: the same thread.
             if board is not None:
                 capture.use_board(board)
+            if spacing_m is not None:
+                capture.use_spacing(spacing_m)
             return capture.solve(
                 optics=optics, jackknife=command.uncertainty, calibration_root=root
             )
@@ -1106,8 +1128,12 @@ class BoardCaptureManager:
                 )
                 if self._failed(why):
                     return
+            guide = self._capture.guidance
+            # ``only_spacing``: more pictures do not help. The calculation gives the refusal with
+            # the measured camera spacing, and the light of the step ends (issue #658).
             if self.phase in _CYCLE and (
-                self._capture.guidance.enough
+                guide.enough
+                or guide.only_spacing
                 or len(self._capture.pictures) >= (self._command or _DEFAULT).max_pictures
             ):
                 self.core.calibration.drop_board_flash()
@@ -1256,7 +1282,13 @@ class BoardCaptureManager:
         if capture is None or not self._by_still or capture.start_again:
             return
         sizes = {c: (s.width_px, s.height_px) for c, s in self._sizes.items()}
-        found = targets(capture.guidance, capture.board, sizes, tuple(capture.pictures))
+        found = targets(
+            capture.guidance,
+            capture.board,
+            sizes,
+            tuple(capture.pictures),
+            capture.settings.mechanical_baseline_m or DEFAULT_BASELINE_M,
+        )
         if tried and old is not None:
             self._tried = [k for k in self._tried if k != old.key] + [old.key]
         new = next_target(found, self._target_no + 1, self._tried)
@@ -1503,6 +1535,18 @@ def _sizes_text(board: BoardSpec) -> str:
         f"All the pictures use the new sizes of the board: square {board.square_m * 1000:.3f} mm, "
         f"marker {board.marker_m * 1000:.3f} mm."
     )
+
+
+def _spacing_text(spacing_m: float) -> str:
+    return f"All the pictures use the new expected camera spacing: {spacing_m * 1000:.1f} mm."
+
+
+def _spacing_reason(spacing_m: float | None) -> str:
+    """Why the core does not accept this expected distance between the cameras (empty: it does)."""
+    if spacing_m is None or SPACING_MIN_M <= spacing_m <= SPACING_MAX_M:
+        return ""
+    low, high = SPACING_MIN_M * 1000, SPACING_MAX_M * 1000
+    return f"The camera spacing must be {low:.0f} mm to {high:.0f} mm."
 
 
 _DEFAULT = cmd.StartBoardCapture()
