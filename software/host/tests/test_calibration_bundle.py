@@ -241,7 +241,7 @@ def test_the_region_of_the_coverage_comes_from_the_nominal_lens(rig) -> None:
     assert must == [(0, 0), (0, 7), (3, 0), (3, 7)]
     need, must = coverage_cells((1280, 800), (8, 5), None)
     assert need.all() and must == [(0, 0), (0, 7), (4, 0), (4, 7)]
-    # The default board at 120 mm: nominal limit row 638, solved camera B 643; the row starts at 640.
+    # The default board at 120 mm: nominal limit row 638, solved camera B 643; the row: 640.
     need, _ = coverage_cells((1280, 800), (8, 5), 0.120, DEFAULT_BOARD)
     assert not need[4].any()
     solved = {"focal_px": rig.camera_b.fy_px, "principal_row": rig.camera_b.cy_px}
@@ -254,7 +254,7 @@ def test_the_region_of_the_coverage_comes_from_the_nominal_lens(rig) -> None:
 
 def test_the_margin_of_the_reach_comes_from_the_board(rig) -> None:
     """Finding 4 of the review of pull request 682: the default board has smaller squares than the
-    board of the bench, thus it reaches the bottom row at a height of 105 mm."""
+    board of the bench, thus it reaches the bottom row at a height of 133 mm."""
     assert board_margin_m(DEFAULT_BOARD) == pytest.approx(0.023)
     assert board_margin_m(BoardSpec(square_m=0.024, margin_m=0.007)) == pytest.approx(
         BOARD_MARGIN_M
