@@ -200,7 +200,7 @@ log = logging.getLogger(__name__)
 #: 0.22.0 (issue #683): the flag ``ball_left_picture`` and its note for the ball flashes at which
 #: the path is outside the picture. A frame with light but without a ball image is no longer "not
 #: usable" (``flash_not_exposed``). The values are those of 0.21.0.
-ANALYSIS_VERSION = "0.22.0"
+ANALYSIS_VERSION = "0.23.0"
 
 #: The most worker threads for parallel frame detection (issue #253; owner limit <= 4).
 _DETECT_WORKERS_MAX = 4

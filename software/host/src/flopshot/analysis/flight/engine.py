@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import itertools
 import math
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -44,6 +45,9 @@ _FLIES_CHI2 = 9.0
 #: The first flash was during the contact with the club if it adds more than this to the squared
 #: residuals (four values: two centres; 1 of 100 without a contact is higher than 13).
 _CONTACT_CHI2 = 13.0
+#: A ball image between two images of a path (``unused_between``): the smallest distance of the two
+#: images (m, 1.4 times the diameter of the ball), and the smallest part of its outline.
+_BETWEEN_M, _BETWEEN_SEEN = 0.06, 0.45
 #: A ball image is fully in the picture if its centre is this far from the edge: a part of the
 #: radius, and px.
 FULL_MARGIN = (1.0, 2.0)
@@ -696,6 +700,49 @@ def at_impact(shot: Shot, c: Candidate, prior_of: PriorOf, impact_s: float) -> C
     return new
 
 
+def unused_between(shot: Shot, c: Candidate) -> tuple[float, float] | None:
+    """The times of two flashes of the path, one after the other, with a ball image in the middle
+    between their images that the path does not use; ``None``: there are none (issue #692). The path
+    then takes only each second ball image, and its speed is two times the true speed. Only in
+    stream mode, and only if the images are so far apart that a ball between them is visible."""
+    scene, s, path = shot.scene, shot.settings, c.path
+    if not scene.stream:
+        return None
+    for t, u in itertools.pairwise(sorted(_times(c))):
+        p = 0.5 * (path.at(t) + path.at(u))
+        if np.linalg.norm(path.at(u) - path.at(t)) < _BETWEEN_M:
+            continue
+        seen = 0
+        for cam, view in scene.views.items():
+            events = [e for e in scene.events.get(cam, ()) if e.t in (t, u)]
+            frames = tuple(sorted({f for e in events for f in e.frames}))
+            xy = shown(view, p, path.down_px)
+            if not frames or not bool(view.inside(xy, float(view.radius(p)))):
+                continue
+            x = Expected(view, replace(events[0], frames=frames), p, xy, float(view.radius(p)))
+            (got,) = shot.balls([x], path, s.flight_check_reach_px)
+            if got is not None and got[1].seen >= _BETWEEN_SEEN:
+                seen += float(np.hypot(*got[1].move)) <= s.flight_agree_px
+        if seen == len(scene.views):
+            return t, u
+    return None
+
+
+def _slower(shot: Shot, c: Candidate) -> list[Found]:
+    """The starts with half of the speed of ``c``, if a ball image is between its images."""
+    times = unused_between(shot, c)
+    if times is None:
+        return []
+    t, u = times
+    p, v = c.path.at(t), 0.5 * (c.path.at(u) - c.path.at(t)) / (u - t)
+    out = [Found(replace(c.path, straight=False, t0=t, start=p, v=v), None, c.score)]
+    if c.rest is not None:
+        t0 = t - float(np.linalg.norm(p - c.rest.p) / np.linalg.norm(v))
+        path = replace(c.path, straight=True, t0=t0, start=c.rest.p, rest=c.rest.p, v=v)
+        out.append(Found(path, c.rest, c.score))
+    return out
+
+
 def _near_by(shot: Shot, best: Candidate) -> list[Found]:
     """More starts from a good path. The same images can belong to flashes one place earlier or
     later in the series, and a flight that comes from the ball at rest can be a straight path."""
@@ -742,7 +789,7 @@ def fit_paths(
     if not out:
         return out
     if possible(out[0]):
-        for f in _near_by(shot, out[0]):
+        for f in [*_near_by(shot, out[0]), *_slower(shot, out[0])]:
             if not any(_same(scene, f.path, c.path) for c in out):
                 c = _refine(shot, f, prior_of, out)
                 if c is not None:

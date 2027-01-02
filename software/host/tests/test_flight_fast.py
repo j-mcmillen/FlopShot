@@ -12,7 +12,7 @@ import pytest
 
 from flopshot.analysis import AnalysisInput, AnalysisResult, analyse_record
 from flopshot.analysis.flight import Solution, record_pictures, solve_shot
-from flopshot.analysis.flight.engine import launch_shifts, rest_missing
+from flopshot.analysis.flight.engine import launch_shifts, rest_missing, unused_between
 from flopshot.analysis.flight.pictures import Pictures
 from flopshot.analysis.flight.result import judge
 from flopshot.analysis.reference import angles_of
@@ -185,3 +185,31 @@ def test_a_bounce_needs_images_after_the_bounce() -> None:
     assert judge(c, (), ctx) is None
     last = max(k.event.t for k in c.checks)
     assert judge(replace(c, begin=last), (), ctx) == "few_images"
+
+
+def test_a_path_that_skips_each_second_ball_image_is_not_a_result() -> None:
+    """The ball images 0 and 2 as the images of two flashes, one after the other: the double speed.
+    The ball image between them tells that it is wrong."""
+    solution = solve(REST_4)
+    c, ctx = solution.candidates[0], solution.context
+    assert ctx is not None and c.rest is not None
+    assert unused_between(ctx.shot, c) is None
+    times = sorted({k.event.t for k in c.checks})
+    fast = replace(
+        c.path, t0=times[0] - 0.5 * (times[0] - c.path.t0), v=2.0 * c.path.v, start=c.rest.p
+    )
+    assert np.linalg.norm(fast.at(times[1]) - c.path.at(times[2])) < 0.005
+    kept = tuple(k for k in c.checks if k.event.t in times[:2])
+    wrong = replace(c, path=fast, checks=kept)
+    assert unused_between(ctx.shot, wrong) == (times[0], times[1])
+    assert judge(wrong, (), ctx) == "image_mismatch"
+
+
+def test_a_path_with_few_flashes_must_agree_well() -> None:
+    solution = solve(AWAY_3)
+    c, ctx = solution.candidates[0], solution.context
+    assert ctx is not None
+    assert judge(c, (), ctx) is None
+    limit = ctx.settings.flight_bounce_chi2
+    poor = replace(c, path=replace(c.path, chi2=1.5 * limit * c.path.dof))
+    assert judge(poor, (), ctx) == "image_mismatch"

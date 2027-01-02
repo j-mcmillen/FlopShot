@@ -20,6 +20,7 @@ from flopshot.analysis.flight.engine import (
     launch_shifts,
     not_in_picture,
     quality,
+    unused_between,
     value,
 )
 from flopshot.analysis.flight.optics import View
@@ -126,6 +127,11 @@ def judge(c: Candidate, others: Sequence[Candidate], ctx: Context) -> FitReason 
     if agree < s.flight_images_min or len({k.event.t for k in c.checks if k.used}) < 2:
         return "left_view" if len(c.checks) <= s.flight_images_min else "few_images"
     if off > max(s.flight_off_max, s.flight_off_part * len(c.checks)):
+        return "image_mismatch"
+    few = len(c.flashes(ctx.views, s.flight_agree_px)) <= s.flight_few_flashes
+    if few and ctx.pictures.stream and quality(c) > s.flight_bounce_chi2:
+        return "image_mismatch"  # few images must agree well: a wrong flash can also give a path
+    if unused_between(ctx.shot, c) is not None:
         return "image_mismatch"
     if off + lost > s.flight_lost_part * len(c.checks) or quality(c) > s.flight_chi2_max:
         return "image_mismatch"
