@@ -283,16 +283,14 @@ def test_the_advice_is_that_of_the_active_calibration() -> None:
     texts = dict(bp.BallPictures(core).texts(status(circles(unit, ball)), {}))
     assert list(texts) == list(bp.SHOT_TYPES)
     # The ball on the design mark, 0.10 m against the flight, and the best place.
-    for name, now, step in (
-        ("chip", "A 4, B 4", "A 6, B 5"),
-        ("wedge", "A 5, B 4", "A 6, B 6"),
-        ("iron", "A 3, B 3", "A 4, B 4"),
-        ("driver", "A 2, B 2", "A 3, B 3"),
+    for name, now, step, best in (
+        ("chip", "A 4, B 4", "A 6, B 5", "0.22 m gives A 7, B 7"),
+        ("wedge", "A 5, B 4", "A 6, B 6", "0.19 m gives A 8, B 7"),
+        ("iron", "A 3, B 3", "A 4, B 4", "0.20 m gives A 5, B 5"),
+        ("driver", "A 2, B 2", "A 3, B 3", "0.21 m gives A 4, B 4"),
     ):
-        assert (
-            f": {now} of 8. A move against the flight direction: 0.10 m gives {step}; 0.2"
-            in (texts[name])
-        )
+        gains = f"{now} of 8. A move against the flight direction: 0.10 m gives {step}; {best}."
+        assert gains in texts[name]
 
 
 @pytest.mark.parametrize("height", [0.0, 0.045])  # on the mat, on a tee peg
