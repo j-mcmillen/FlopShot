@@ -185,12 +185,13 @@ def test_the_position_of_the_ball_from_its_circles(scene: view.Scene) -> None:
 def test_the_flash_pattern_of_the_settings() -> None:
     settings = {"flash_count": 8, "flash_period_us": 1750, "club_auto": 2, "radar_detector": 1}
 
-    def period(club: float, fw: str | None = "0.15.1", **changes: Any) -> tuple[int, int]:
+    def period(club: float, fw: str | None = "0.16.0", **changes: Any) -> tuple[int, int]:
         got = bp.flash_pattern({**settings, **changes}, fw, club, 0.686)
         assert got is not None
         return got.count, got.period_us
 
-    assert [period(v) for v in (5, 9, 19, 30)] == [(8, 8500), (7, 4400), (8, 3500), (8, 2000)]
+    assert [period(v) for v in (5, 9, 19, 29)] == [(8, 8500), (7, 4400), (8, 3500), (8, 2000)]
+    assert period(30) == (8, 1500)  # a full swing (issue #690)
     assert period(19, "0.15.0") == (7, 4400) and period(19, None) == (8, 3500)
     assert period(19, flash_count=4) == (4, 3500)
     assert period(19, club_auto=0) == (8, 1750) == period(19, radar_detector=0)

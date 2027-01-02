@@ -60,6 +60,7 @@ def test_the_launch_time_is_the_first_reference_and_the_microphone_the_second() 
         ({"club_speed_mps": 2.0}, "2.0 m/s is not plausible"),
         ({"club_speed_mps": 80.0}, "80.0 m/s is not plausible"),
         ({"club_speed_mps": float("nan")}, "no club speed"),
+        ({"club_speed_mps": 31.28, "club_fast": True}, "faster than the table"),
     ],
 )
 def test_a_record_that_is_not_usable_has_a_reason(fields: dict[str, Any], reason: str) -> None:
@@ -115,7 +116,9 @@ def test_a_microphone_edge_far_from_the_prediction_is_not_a_reference(sign: int)
 def test_a_shot_without_a_reference_or_with_an_impossible_distance_is_rejected() -> None:
     assert isinstance(shot_distance(ShotTimes(0, 10.0, None, 5000), None), Rejected)
     assert isinstance(shot_distance(ShotTimes(0, 10.0, 5000, None), None), Rejected)
-    for launch_us in (-6000, 41_000):  # -60 mm and 410 mm
+    # Firmware 0.16.0: the impact is possibly before the pass (issue #690).
+    assert shot_distance(ShotTimes(0, 10.0), -11_000) == Distance(-110.0, "launch")
+    for launch_us in (-36_000, 41_000):  # -360 mm and 410 mm
         found = shot_distance(ShotTimes(0, 10.0), launch_us)
         assert isinstance(found, Rejected) and "mm is not plausible" in found.reason
 
@@ -154,7 +157,8 @@ def test_a_record_counts_one_time() -> None:
 
 
 def test_the_value_is_in_the_range_and_a_small_change_is_not_sent() -> None:
-    assert learned(0, -40, -40, -40).learned_mm == 0
+    assert learned(None, -40, -40, -40).learned_mm == -40  # firmware 0.16.0 (issue #690)
+    assert learned(None, -340, -340, -340).learned_mm == -300
     learning = learned(50, 50, 50, 50)
     assert [learning.to_send(x) for x in (45, 46, 50, 54, 55)] == [50, None, None, None, 50]
     assert learning.to_send(None) is None and OffsetLearning().to_send(50) is None

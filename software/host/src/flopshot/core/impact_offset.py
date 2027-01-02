@@ -47,8 +47,9 @@ from typing import Any, Literal
 
 from flopshot.sim.settings import CLUB_CURVE_CMPS_MIN
 
-#: The range of the setting ``impact_offset_mm``.
-MIN_MM, MAX_MM = 0, 400
+#: The range of the setting ``impact_offset_mm`` (firmware 0.16.0, issue #690; before: 0 to 400).
+#: Negative: the club hits the ball before it passes the radar.
+MIN_MM, MAX_MM = -300, 400
 #: The median is that of the last ``MAX_SHOTS`` distances. With fewer than ``MIN_SHOTS`` shots, the
 #: value is the start value.
 MAX_SHOTS, MIN_SHOTS = 15, 3
@@ -61,11 +62,12 @@ MIC_LIMIT_US = 7000
 #: Plausible radar speeds of a club (m/s). The smallest one is the lowest speed that the curve fit
 #: of the controller can give (3.68 m/s: 0.92 x the lowest reference speed, 4 m/s): the controller
 #: uses each estimate for the flashes, so the app can learn from each of them. A test compares the
-#: number with the firmware (tests/test_sim_firmware_agree.py). The largest one is a FIRST VALUE.
-MIN_MPS, MAX_MPS = CLUB_CURVE_CMPS_MIN / 100, 30.0
+#: number with the firmware (tests/test_sim_firmware_agree.py). The largest one is above the highest
+#: speed of the fit (31.28 m/s, firmware 0.16.0).
+MIN_MPS, MAX_MPS = CLUB_CURVE_CMPS_MIN / 100, 32.0
 #: Plausible distances of one shot. FIRST VALUES. A single distance has an error of some 10 mm, thus
-#: a shot can be a little below 0. Without these shots the median would be too large.
-MIN_SHOT_MM, MAX_SHOT_MM = -50.0, 400.0
+#: a shot can be a little below the range. Without these shots the median would be too large.
+MIN_SHOT_MM, MAX_SHOT_MM = -350.0, 400.0
 
 Reference = Literal["launch", "mic"]
 
@@ -117,6 +119,8 @@ def shot_times(record: Mapping[str, Any] | None) -> ShotTimes | Rejected:
         return Rejected("the controller gave no pass time or no club speed")
     if not MIN_MPS <= speed <= MAX_MPS:
         return Rejected(f"the club speed {speed:.1f} m/s is not plausible")
+    if record.get("club_fast") is True:  # firmware 0.16.0: the pass time is possibly late
+        return Rejected("the swing was faster than the table of the controller")
     mic, predicted = _number(record.get("mic_us")), _number(record.get("impact_pred_us"))
     # Only early edges came, or a later edge after the predicted start: the record does not tell
     # which one ``mic_us`` is.

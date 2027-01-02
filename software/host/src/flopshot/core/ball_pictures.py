@@ -35,9 +35,16 @@ REFERENCE_SPEED_MPS = 25.0
 REFERENCE_ANGLE_DEG = 12.0
 BALL_TO_CLUB = 1.3
 #: The ball flashes that the controller selects with ``club_auto``: below this club speed (m/s), the
-#: count and the period (us). ``radar_flash_table`` of firmware 0.15.1 (controller link, section
-#: 14.2; issue #643), and that of 0.13.0 to 0.15.0. The controller does not send its table.
-FLASH_TABLE = ((8.0, 8, 8500), (10.0, 7, 4400), (25.0, 8, 3500), (60.0, 8, 2000))
+#: count and the period (us). ``radar_flash_table`` of firmware 0.16.0 (controller link, section
+#: 14.2; issue #690), and that of 0.13.0 to 0.15.0. The controller does not send its table.
+#: Firmware 0.15.1 (issue #643) had no row for a full swing: 2000 us from 25 m/s.
+FLASH_TABLE = (
+    (8.0, 8, 8500),
+    (10.0, 7, 4400),
+    (25.0, 8, 3500),
+    (30.0, 8, 2000),
+    (60.0, 8, 1500),
+)
 OLD_FLASH_TABLE = ((12.0, 8, 8500), (25.0, 7, 4400), (60.0, 8, 1750))
 NEW_TABLE_FROM = (0, 15, 1)
 #: A ball that moved less than this in each image (px) keeps its text: noise of the detector.

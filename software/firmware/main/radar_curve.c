@@ -24,6 +24,8 @@
 _Static_assert(RCT_N_POS == RC_N_POS && RCT_N_NEG == RC_N_NEG && RCT_N_SPEED == RC_N_SPEED && RCT_RANK == RC_RANK,
                "radar_curve.h must have the sizes of the table");
 _Static_assert((int)RCT_SPEED_MIN == RC_SPEED_MIN_MPS, "RC_EST_MIN_CMPS needs the lowest reference speed of the table");
+_Static_assert((int)RCT_SPEED_MAX == RC_SPEED_MAX_MPS, "the highest reference speed of the table changed");
+_Static_assert(RC_SLOW_FIRST + 2 < RC_N_T0 && RC_FAST_LAST + 1 < RC_N_T0, "the pass times of a speed are a part of all");
 _Static_assert(RC_RANK == 10, "distance() has 10 products");
 _Static_assert(RADAR_BLOCK_FRAMES % (2 * RC_DECIM) == 0 && RC_WINDOW == 2 * RC_OUT && RC_TAPS % 2 == 0,
                "the window is two blocks, and a step is half a block");
@@ -80,11 +82,25 @@ static radar_curve_slice_t *next_slice(radar_curve_t *c)
     return &c->hist[c->n_hist++ % RC_HISTORY];
 }
 
+/* The pass times of the reference speed v: from the first one to the one before the end. */
+static inline size_t first_t0(size_t v)
+{
+    const size_t slow = rct_speed[v] > RC_SLOW_MAX_MPS ? 0 : RC_SLOW_FIRST;
+    const float early = ((float)RC_PASS_MIN_MM / rct_speed[v] - RC_T0_MIN_MS) / RC_T0_STEP_MS;
+    const size_t far = early > 0.0f ? (size_t)early + 1 : 0;
+    return far > slow ? far : slow;
+}
+
+static inline size_t end_t0(size_t v)
+{
+    return rct_speed[v] > RC_SLOW_MAX_MPS ? RC_FAST_LAST + 1 : RC_N_T0;
+}
+
 static void forget(radar_curve_t *c, float f)
 {
     c->cost_none *= f;
     for (size_t v = 0; v < RC_N_SPEED; v++) {
-        for (size_t t = 0; t < RC_N_T0; t++) {
+        for (size_t t = first_t0(v), end = end_t0(v); t < end; t++) {
             c->cost[v][t] *= f;
         }
     }
@@ -263,10 +279,11 @@ static void compare(radar_curve_t *c, const radar_curve_slice_t *s, float t_ms, 
     const float outside = weight * RC_OUTSIDE * s->pp;
     const float *a = s->c;
     for (size_t v = 0; v < RC_N_SPEED; v++) {
-        float x = ((RC_T0_MIN_MS - t_ms) * rct_scale[v] - RCT_TAU_MIN) / RCT_TAU_STEP + 0.5f;
+        const size_t first = first_t0(v), end = end_t0(v);
+        float x = ((RC_T0_MIN_MS + RC_T0_STEP_MS * (float)first - t_ms) * rct_scale[v] - RCT_TAU_MIN) / RCT_TAU_STEP + 0.5f;
         const float dx = RC_T0_STEP_MS * rct_scale[v] / RCT_TAU_STEP;
         float *cost = c->cost[v];
-        for (size_t t = 0; t < RC_N_T0; t++, x += dx) {
+        for (size_t t = first; t < end; t++, x += dx) {
             if (!(x >= 0.0f && x < (float)RCT_N_TAU)) {
                 cost[t] += outside;
                 continue;
@@ -289,10 +306,10 @@ static float vertex(float l, float m, float r)
 /* Step 7 */
 static void best(const radar_curve_t *c, radar_curve_est_t *est)
 {
-    size_t bv = 0, bt = 0;
-    float low = c->cost[0][0];
+    size_t bv = 0, bt = first_t0(0);
+    float low = c->cost[bv][bt];
     for (size_t v = 0; v < RC_N_SPEED; v++) {
-        for (size_t t = 0; t < RC_N_T0; t++) {
+        for (size_t t = first_t0(v), end = end_t0(v); t < end; t++) {
             if (c->cost[v][t] < low) {
                 low = c->cost[v][t];
                 bv = v;
@@ -306,16 +323,19 @@ static void best(const radar_curve_t *c, radar_curve_est_t *est)
     }
     est->score = 1.0f - low / c->cost_none;
     /* At the first or the last pass time, the real one is possibly outside the hypotheses. */
-    if (bt == 0 || bt == RC_N_T0 - 1 || !(est->score >= RC_MIN_SCORE)) {
+    if (bt == first_t0(bv) || bt == end_t0(bv) - 1 || !(est->score >= RC_MIN_SCORE)) {
         return;
     }
     const float *row = c->cost[bv];
     est->pass_ms = RC_T0_MIN_MS + RC_T0_STEP_MS * ((float)bt + vertex(row[bt - 1], row[bt], row[bt + 1]));
-    float v = (float)bv;
-    if (bv > 0 && bv < RC_N_SPEED - 1) {
-        v += vertex(c->cost[bv - 1][bt], low, c->cost[bv + 1][bt]);
+    /* The distance between two reference speeds is not always the same: the part of the step on the side of the vertex. A
+     * neighbour that does not have this pass time gives no correction. */
+    float mps = rct_speed[bv];
+    if (bv > 0 && bv < RC_N_SPEED - 1 && bt < end_t0(bv + 1) && bt >= first_t0(bv - 1)) {
+        const float d = vertex(c->cost[bv - 1][bt], low, c->cost[bv + 1][bt]);
+        mps += d * (d < 0.0f ? mps - rct_speed[bv - 1] : rct_speed[bv + 1] - mps);
     }
-    est->speed_mps = RC_SPEED_RATIO * (RCT_SPEED_MIN + RCT_SPEED_STEP * v);
+    est->speed_mps = RC_SPEED_RATIO * mps;
     est->valid = isfinite(est->pass_ms) && isfinite(est->speed_mps);
 }
 

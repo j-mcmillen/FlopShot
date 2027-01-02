@@ -1,6 +1,6 @@
 # FlopShot controller link, protocol versions 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 and 11
 
-Applies to: controller firmware 0.3.0 (protocol version 1, sections 2 to 6), controller firmware 0.4.0 (protocol version 2, sections 2 to 7), controller firmware 0.5.0 (protocol version 3, sections 2 to 8), controller firmware 0.6.0 and 0.6.1 (protocol version 4, sections 2 to 9; section 9.5 gives the changes of 0.6.1), controller firmware 0.7.0 (protocol version 5, sections 2 to 10), controller firmware 0.8.0 (protocol version 6, sections 2 to 11) and controller firmware 0.9.0, 0.10.0 and 0.11.0 (protocol version 7, sections 2 to 12; 0.10.0 changes no record and no command; section 12.4 gives the changes of 0.11.0) and controller firmware 0.12.0 (protocol version 8, sections 2 to 13) and controller firmware 0.13.0 (protocol version 9, sections 2 to 14) and controller firmware 0.14.0 (protocol version 10, sections 2 to 15) and controller firmware 0.15.0 (protocol version 11, sections 2 to 16).
+Applies to: controller firmware 0.3.0 (protocol version 1, sections 2 to 6), controller firmware 0.4.0 (protocol version 2, sections 2 to 7), controller firmware 0.5.0 (protocol version 3, sections 2 to 8), controller firmware 0.6.0 and 0.6.1 (protocol version 4, sections 2 to 9; section 9.5 gives the changes of 0.6.1), controller firmware 0.7.0 (protocol version 5, sections 2 to 10), controller firmware 0.8.0 (protocol version 6, sections 2 to 11) and controller firmware 0.9.0, 0.10.0 and 0.11.0 (protocol version 7, sections 2 to 12; 0.10.0 changes no record and no command; section 12.4 gives the changes of 0.11.0) and controller firmware 0.12.0 (protocol version 8, sections 2 to 13) and controller firmware 0.13.0 (protocol version 9, sections 2 to 14) and controller firmware 0.14.0 (protocol version 10, sections 2 to 15) and controller firmware 0.15.0 and 0.15.1 (protocol version 11, sections 2 to 16) and controller firmware 0.16.0 (protocol version 11, sections 2 to 17).
 
 ## 1. About this document
 
@@ -1322,16 +1322,17 @@ The rules of section 13.1 apply, with these changes:
 1. The measurement uses the radar data from 10 ms to 30 ms after the detection. The speed is known approximately 31 ms after the detection (30 ms and the time of the detector, calculated from the measured step time of 0.6 ms to 1.0 ms). **No club flash comes before it.** A shorter `club_delay_us` or `ball_predict_us` applies only from this time.
 2. **A microphone edge before the speed is known** starts the ball flashes immediately, with `flash_count` and `flash_period_us`. The shot has no club flash, and the two new fields are `null`.
 3. When the speed is known, the firmware calculates the predicted time of the impact: 7 ms + 676 / speed (m/s) ms after the detection ([radar test bench](radar-detector-bench.md), section 10). It is valid from 30 ms to 180 ms.
-4. A table gives the periods. Its input is 1.7 x the speed of the radar, because the club is faster at the impact than the radar speed. **The factor 1.7 is a rough first value, not a measurement** (radar test bench, section 10.4).
+4. A table gives the periods. Its input is 1.53 x the speed of the radar, because the club is faster at the impact than the radar speed. The recorded chips gave this factor, with a standard deviation of 9 %. **Nobody measured it for a full swing, and it is probably not the same there** (radar test bench, sections 10.4 and 11.7). Firmware 0.13.0 to 0.15.1 used 1.7, a rough first value.
 
-| 1.7 x radar speed | Radar speed | Ball flashes | Period of the club flashes |
+| 1.53 x radar speed | Radar speed | Ball flashes | Period of the club flashes |
 | --- | --- | --- | --- |
-| less than 8 m/s | less than 4.7 m/s | 8, 8500 us apart | 5000 us |
-| 8 m/s to less than 10 m/s | 4.7 m/s to less than 5.9 m/s | 7, 4400 us apart | 5000 us |
-| 10 m/s to less than 25 m/s | 5.9 m/s to less than 14.7 m/s | 8, 3500 us apart | 3500 us |
-| 25 m/s or more | 14.7 m/s or more | 8, 2000 us apart | 1750 us |
+| less than 8 m/s | less than 5.2 m/s | 8, 8500 us apart | 5000 us |
+| 8 m/s to less than 10 m/s | 5.2 m/s to less than 6.5 m/s | 7, 4400 us apart | 5000 us |
+| 10 m/s to less than 25 m/s | 6.5 m/s to less than 16.3 m/s | 8, 3500 us apart | 3500 us |
+| 25 m/s to less than 30 m/s | 16.3 m/s to less than 19.6 m/s | 8, 2000 us apart | 1750 us |
+| 30 m/s or more | 19.6 m/s or more | 8, 1500 us apart | 1500 us |
 
-   This is the table of firmware 0.15.1, a decision of the owner (issue #643). The reason for the row of 3500 us is a calculation with synthetic shots, a simple model of the bounce on the mat and the new flight fit: at 2000 us, few images remain after the bounce of a slow ball ([radar test bench](radar-detector-bench.md), section 10.1). No real record has 3500 us: a bench session must check it. The radar gives no speed below 5.24 m/s here, thus no shot gets the first row with `club_auto` 1. With `club_auto` 2 (the default, section 16.2) it gives 3.68 m/s or more, thus a shot of 3.68 m/s to 4.7 m/s on the radar gets the first row. Firmware 0.13.0 to 0.15.0 had 3 rows: less than 12 m/s 8 flashes 8500 us apart (club 5000 us), 12 m/s to less than 25 m/s 7 flashes 4400 us apart (club 3500 us), 25 m/s or more 8 flashes 1750 us apart (club 1750 us). The protocol version does not tell which table a controller has: `fw` in `hello` tells it, and `flash` in the `shot` record gives the count and the period of the shot.
+   This is the table of firmware 0.16.0. The row of 1500 us is for a full swing (issue #690). The other rows are those of firmware 0.15.1, a decision of the owner (issue #643); there the last row started at 25 m/s, and the limits on the radar were 4.7, 5.9 and 14.7 m/s. The reason for the row of 3500 us is a calculation with synthetic shots, a simple model of the bounce on the mat and the new flight fit: at 2000 us, few images remain after the bounce of a slow ball ([radar test bench](radar-detector-bench.md), section 10.1). No real record has 3500 us: a bench session must check it. The radar gives no speed below 5.24 m/s here, thus no shot gets the first row with `club_auto` 1. With `club_auto` 2 (the default, section 16.2) it gives 3.68 m/s or more, thus a shot of 3.68 m/s to 5.2 m/s on the radar gets the first row. Firmware 0.13.0 to 0.15.0 had 3 rows: less than 12 m/s 8 flashes 8500 us apart (club 5000 us), 12 m/s to less than 25 m/s 7 flashes 4400 us apart (club 3500 us), 25 m/s or more 8 flashes 1750 us apart (club 1750 us). The protocol version does not tell which table a controller has: `fw` in `hello` tells it, and `flash` in the `shot` record gives the count and the period of the shot.
 
 5. `flash_count` is the largest number of ball flashes: the table can give fewer, never more. `club_flash_count` is the largest number of club flashes, and `flash_width_us` is the width of all flashes. If a row does not obey the rules R3 and R4 with these settings, step 9 applies.
 6. The last club flash is planned one period before the predicted time: the first one comes `club_flash_count` periods before it. If that time is in the past, the club flashes start immediately, and only the flashes before the predicted time come. `impact_margin_us` does not change this schedule: no club flash comes at or after the predicted time of the impact, also if the ball flashes start later.
@@ -1451,7 +1452,7 @@ The `shot` record has two new optional fields after `impact_pred_us`. An optiona
 
 Version 11 keeps everything of version 10. The changes are:
 
-- `hello`: `fw` `"0.15.0"`, `proto` `11`. Firmware 0.15.1 also has version 11: it changes only the table of section 14.2 (issue #643).
+- `hello`: `fw` `"0.15.0"`, `proto` `11`. Firmware 0.15.1 also has version 11: it changes only the table of section 14.2 (issue #643). Firmware 0.16.0 also has version 11 (section 17).
 - `set impact_offset_mm` is also permitted while the strobe is armed (section 16.1).
 - Five defaults change (section 16.5).
 - With `club_auto` 2: slower swings, a longer wait for the first estimate, and a different limit of the warning (section 16.2). A microphone edge in the margin starts the ball flashes with no delay (section 16.3).
@@ -1489,7 +1490,7 @@ The start of the ball flashes freezes the estimate, also for a start by an edge 
 
 - An app that knows versions up to 10 refuses a controller with version 11 ([the compatibility table](compatibility.md)).
 - An app that knows version 11 accepts the older versions.
-- The simulated controller has `fw` `"0.15.1-sim"` and `proto` 11. It has the table of 0.15.1 (section 14.2) with each protocol version from 9. With `proto` 10 it refuses `set impact_offset_mm` while the strobe is armed. It has the numbers of section 16.2 also with `proto` 10.
+- The simulated controller has `fw` `"0.16.0-sim"` and `proto` 11. It has the functions of section 17 and the table of 0.16.0 (section 14.2) with each protocol version from 9. With `proto` 10 it refuses `set impact_offset_mm` while the strobe is armed. It has the numbers of section 16.2 also with `proto` 10.
 
 ### 16.5 New defaults
 
@@ -1510,3 +1511,40 @@ Five settings have a new default (decisions of the owner of 30 December 2026, is
 - The start of the sequence by the microphone or by `trig` does not change.
 - The controller does not keep its settings: each restart gives the defaults. The app sends no value by itself for these five settings. A user with a unit profile thus gets the new defaults after a restart, and the app shows the differences from the profile. "Apply the differences..." sends the values of the profile, also old values such as `radar_min_hz` 1500 or `club_flash_count` 0. A profile of firmware 0.11.0 or earlier has no `club_flash_count`: the value of the controller stays. To use the new values, save the present values in the profile.
 - The simulated controller has the new defaults with `proto` 11, and the old ones with `proto` 10 and lower.
+
+## 17. Firmware 0.16.0 (protocol version 11)
+
+**Status: implemented. It did not run on hardware, and no full swing was recorded.** Issue #690 is the source. The host tests of the pure functions pass.
+
+The protocol version stays 11. The ranges of the settings come with `get`, and an app ignores a field that it does not know. Thus an app that accepts firmware 0.15.0 also accepts 0.16.0, and the app of 0.16.0 accepts the older firmware. This is also the way back to an older firmware. No default, no strobe rule and no arm rule changes.
+
+### 17.1 A negative `impact_offset_mm`
+
+- The range is -300 to 400 (before: 0 to 400). Negative: the club hits the ball before it passes the radar.
+- The predicted impact is `club_pass_us` + `impact_offset_mm` / `club_speed_mps`, rounded to the nearest microsecond.
+- Firmware 0.15.1 and older refuse a negative value. The app sends a learned negative value only to firmware 0.16.0 or later. Set a value of 0 or more in the unit profile before you go back to an older firmware.
+
+### 17.2 The numbers of the radar curve
+
+| Item | Firmware 0.15.0 and 0.15.1 | Firmware 0.16.0 |
+| --- | --- | --- |
+| Reference speeds | 4 to 19 m/s | 4 to 34 m/s, a model above 16 m/s |
+| Highest speed of an estimate | 17.48 m/s | 31.28 m/s |
+| Earliest pass time after the detection | 25 ms | 9 ms, but 300 mm / reference speed or more |
+
+Section 14.2 has the table of the flash periods.
+
+### 17.3 The microphone edge of a fast swing
+
+Section 15.2 refuses a microphone edge that comes more than `mic_early_us` before the predicted impact. From firmware 0.16.0, the controller does **not** refuse the edge, and the ball flashes start, in these cases:
+
+1. The last estimate came more than 8 ms before the edge. The fit gives an estimate each 5 ms while the curve agrees with the swing. With no new estimate, the prediction is not confirmed.
+2. The estimate has the highest speed of the fit. The swing was possibly faster, and the prediction is then late.
+
+In case 1, if the start is before the window of the prediction, the speed for the table of section 14.2 is the larger one of `club_speed_mps` and 1000 mm / (time from the detection to the start). If this is more than the table has (a start less than 25.5 ms after the detection), the last row of the table applies.
+
+These rules do not prevent a start that is too early: the ball flashes start at the predicted time also if the fit does not confirm the prediction any more ([radar test bench](radar-detector-bench.md), section 11.7).
+
+### 17.4 The field `club_fast`
+
+The `shot` record has `"club_fast":true` after `mic_early_ignored` if the swing was possibly faster than `club_speed_mps`: the estimate is at the end of the table, or the ball flashes started before the window of a prediction that was not confirmed. `club_pass_us`, `club_speed_mps` and `impact_pred_us` are then probably not correct: do not calculate an offset distance from them. **A shot without the field is not always correct:** a full swing that the fit takes for a slow one, with an edge in the window of the prediction, has no mark (radar test bench, section 11.7). In all other cases the field is absent, also if `club_pass_us` is absent.

@@ -18,7 +18,8 @@ Protocol 9 (firmware 0.13.0, issue #286, section 14.1) adds ``club_auto`` and
 ``impact_margin_us`` (``AUTO_SPECS``). Protocol 10 (firmware 0.14.0, issue #546,
 radar-impact-prediction.md) adds the value 2 of ``club_auto``, and ``impact_offset_mm`` and
 ``mic_early_us`` (``CURVE_SPECS``). Protocol 11 (firmware 0.15.0, issue #625) has the same settings:
-``impact_offset_mm`` also changes while the strobe is armed (``OFFSET_IN_SHOT``).
+``impact_offset_mm`` also changes while the strobe is armed (``OFFSET_IN_SHOT``). Firmware 0.16.0
+(issue #690, also protocol 11) permits a negative ``impact_offset_mm``.
 """
 
 from __future__ import annotations
@@ -436,9 +437,10 @@ CURVE_SPECS: tuple[SettingSpec, ...] = (
         "impact_offset_mm",
         50,
         int,
-        (0, 400),
+        (-300, 400),  # firmware 0.16.0 (issue #690); before: 0 to 400
         unit="mm",
-        help="with club_auto 2: from the pass at the radar to the impact, in the radar speed scale",
+        help="with club_auto 2: from the pass at the radar to the impact, in the radar speed "
+        "scale; negative: impact first",
     ),
     SettingSpec(
         "mic_early_us",

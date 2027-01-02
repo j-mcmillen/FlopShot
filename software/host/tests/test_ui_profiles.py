@@ -365,6 +365,8 @@ def test_the_defaults_of_firmware_0_11_0(version: str) -> None:
     last = pr.defaults_profile(version.replace("0.11.0", "0.15.0"))  # controller link 16.5
     table = pr.defaults_profile(version.replace("0.11.0", "0.15.1"))  # only the flash table (#643)
     assert dict(table.controller) == dict(last.controller)
+    fast = pr.defaults_profile(version.replace("0.11.0", "0.16.0"))  # no default changed (#690)
+    assert dict(fast.controller) == dict(last.controller)
     changed = {
         "club_auto": 2,
         "impact_margin_us": 5000,
