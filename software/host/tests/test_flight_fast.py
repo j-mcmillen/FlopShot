@@ -26,6 +26,7 @@ AWAY_2 = FastShot(65.0, 14.0, 2.0, 2000, 1000.0, 2, club_flashes=False, seed=109
 #: Club flashes before the launch light the ball at rest.
 REST_2 = FastShot(65.0, 16.67, 5.47, 1500, 1000.0, 2, distance_m=0.643, seed=17)
 REST_4 = FastShot(70.0, 11.0, -2.0, 1500, 1000.0, 4, seed=14)
+SLOW_4 = FastShot(42.0, 14.0, 1.0, 1500, 1000.0, 4, seed=15)
 #: The first flash comes during the contact with the club.
 CONTACT = FastShot(55.0, 22.5, -3.3, 2000, 0.0, 4, club=True, club_flashes=False, seed=57)
 
@@ -190,17 +191,16 @@ def test_a_bounce_needs_images_after_the_bounce() -> None:
 def test_a_path_that_skips_each_second_ball_image_is_not_a_result() -> None:
     """The ball images 0 and 2 as the images of two flashes, one after the other: the double speed.
     The ball image between them tells that it is wrong."""
-    solution = solve(REST_4)
+    solution = solve(SLOW_4)
     c, ctx = solution.candidates[0], solution.context
     assert ctx is not None and c.rest is not None
     assert unused_between(ctx.shot, c) is None
     times = sorted({k.event.t for k in c.checks})
-    fast = replace(
-        c.path, t0=times[0] - 0.5 * (times[0] - c.path.t0), v=2.0 * c.path.v, start=c.rest.p
-    )
-    assert np.linalg.norm(fast.at(times[1]) - c.path.at(times[2])) < 0.005
+    first, third = c.path.at(times[0]), c.path.at(times[2])
+    v = (third - first) / (times[1] - times[0])
+    fast = replace(c.path, straight=False, t0=times[0], start=first, v=v)
     kept = tuple(k for k in c.checks if k.event.t in times[:2])
-    wrong = replace(c, path=fast, checks=kept)
+    wrong = replace(c, path=fast, rest=None, checks=kept)
     assert unused_between(ctx.shot, wrong) == (times[0], times[1])
     assert judge(wrong, (), ctx) == "image_mismatch"
 
