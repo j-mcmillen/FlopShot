@@ -496,9 +496,9 @@ class FitChecks:
     #: True: the path has two flashes only, and only the dark place between its images tells that
     #: no ball image between them is lost (issue #692). The ball speed is then ``estimated``.
     spacing_from_dark: bool = False
-    #: True: the path has two flashes only, and no picture shows the ball at rest (stream mode, issue
-    #: #692). The first flash can come during the contact with the club, and nothing shows it. The
-    #: ball speed and the HLA are then ``estimated``.
+    #: True: the path has two flashes only, and no picture shows the ball at rest (stream mode,
+    #: issue #692). The first flash can come during the contact with the club, and nothing shows it.
+    #: The ball speed and the HLA are then ``estimated``.
     contact_possible: bool = False
     #: ``launch_us`` less the launch time from the microphone (the impact time plus
     #: ``contact_half_us``), in us.

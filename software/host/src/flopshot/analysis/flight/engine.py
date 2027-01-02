@@ -807,8 +807,8 @@ def fit_paths(
 
 def _with_contact(shot: Shot, c: Candidate, prior_of: PriorOf) -> Candidate:
     """``c`` after the examination of its first flash (issue #692). Only for a flight without a ball
-    at rest in stream mode: there the first flash can come during the contact with the club, when the
-    ball is not on the line of its free flight. The fit without that flash tells it:
+    at rest in stream mode: there the first flash can come during the contact with the club,
+    when the ball is not on the line of its free flight. The fit without that flash tells it:
 
     - the images of that flash add much to the squared residuals: the fit without it is the result;
     - else the difference between the two velocities is ``Candidate.doubt``."""
