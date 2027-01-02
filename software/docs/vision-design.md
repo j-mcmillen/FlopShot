@@ -1521,7 +1521,6 @@ The same records gave the limit, thus the last two lines are not an independent 
 
 The limits 29 mm to 31 mm have the fewest faults, thus the default is 30 mm. The first default was 25 mm. It came from heights for which a line through the last 3 points was possible. The line through the last 2 points changed the heights of `"last_interval"`, and two bad hits at 26 mm and 27 mm are now above 31 mm.
 
-
 ### 8.7 Step 7: spin
 
 | Item | Value |
