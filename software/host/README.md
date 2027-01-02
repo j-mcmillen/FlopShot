@@ -1225,7 +1225,13 @@ It writes nothing into the sessions. It compares the times only if the two versi
 
     uv run python tools/real_ball_images.py <session folder>... [--jobs 4] [--calibrations <folder>] [--list] [--rest] [--json <file>]
 
-The script counts, for the stored shots of stream mode, the ball images that are in the picture, those that are visible and those that the detector finds, for each session and camera (issue #694). For a visible image that the detector does not find, it names the step that loses it. The places of the ball come from the fitted flight path, which does not use the detector, and from a search in the difference of the lit frames; they are an estimate, not a truth. The text at the start of the script gives the limits: the type `search` also has glints and shoes. `--rest` compares the spread of the ball at rest between the frames of a shot with the stated uncertainty. It only reads the sessions and prints only numbers.
+The script counts, for the stored shots of stream mode, the ball images that are in the picture, those that are visible and those that the detector finds, for each session and camera (issue #694). For a visible image that the detector does not find, it names the step that loses it. The places of the ball come from the fitted flight path, which does not use the detector, and from a search in the difference of the lit frames; they are an estimate, not a truth. The text at the start of the script gives the limits: the type `search` also has glints and shoes. `--rest` compares the spread of the ball at rest between the frames of a shot with the stated uncertainty, for all the images and for the images with a radius uncertainty of 1.3 px or more and below it. It only reads the sessions and prints only numbers.
+
+### False ball images of round objects
+
+    uv run python tools/false_ball_objects.py [--count 100] [--seed 99] [--flashes 2] [--jobs 4]
+
+The script makes synthetic pictures of objects that are round but not a ball (an ellipsoid, a shoe with a strap, a box, a leg, cylinders, a soft spot). It prints how many of them give a ball image, with and without the second search of the detector (issue #694). Use it before and after a change of a limit. The rates are not those of a real room.
 
 ### Stored detections
 

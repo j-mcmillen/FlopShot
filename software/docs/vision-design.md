@@ -62,7 +62,7 @@ Each assumption has a number (A1, A2, ...). Section 15 lists them.
 | - | 31 December 2026 | Issue #627, without a new revision number: the flight fit replaces the steps associate, position and fit for the ball, without another method if it gives no result (sections 4.1, 8.2, 8.3, 8.4, 8.8, 10.1, 11.4 and 12.1). New: the flight after a bounce, the comparison of each ball image with the path, the reasons in words. Removed: the reasons of an ambiguous association, the check of the rival assignments, the fields and causes `spacing_*`, the flags `radius_contradiction`, `launch_outside_window` and `path_misses_rest`, and the ball values without a camera calibration. Analysis version 0.19.0, settings version 0.14.0. |
 | - | 31 December 2026 | Issue #627 (the radar), without a new revision number: radar step 2.0.0 (section 8.10), a correct club speed and no ball speed; the club speed of the shot is the fusion of the images and the radar (new section 8.6.2; sections 8.6, 10.1, 10.2 and 12.7). Analysis version 0.20.0, settings version 0.15.0. After the review of the pull request: radar step 2.1.0, no club speed if the time of the impact is only the prediction of the firmware (section 8.10), and a larger uncertainty if the distance of the ball is not measured; of two sources that disagree, the one that stays must pass its own limit (section 8.6.2); analysis version 0.21.0. |
 | - | 2 January 2027 | Issue #683, without a new revision number: the analysis tells the ball flashes at which the ball is outside the picture (the flag `ball_left_picture`, sections 6.3, 8.2, 8.8 and 10.1). A frame with light but without a ball image is no longer "not usable". New section 8.11: the number of the ball pictures before the shots. Analysis version 0.22.0. The values are those of 0.21.0. |
-| - | 2 January 2027 | Issue #694, without a new revision number: detector 1.14.0, the second search for dim ball images of a stream window (section 7.3, step 14, "The second search"), and what the real frames tell about the saturated ball (#318) and about the uncertainty of the ball at rest (#320). The values of the ball do not change: the flight fit does not use the detector. |
+| - | 2 January 2027 | Issue #694, without a new revision number: detector 1.14.0, the second search for dim ball images of a stream window (section 7.3, step 14, "The second search"), and what the real frames tell about the saturated ball (#318) and about the uncertainty of the ball at rest (#320). The values of the ball do not change: the flight fit does not use the detector. `ball_images` and the note of a camera can change: analysis version 0.24.0 (a different change has the number 0.23.0). |
 
 Two reviewers examine this document.
 
@@ -643,7 +643,7 @@ The ball finder of the capture checks (`flopshot.core.ballfind`) uses the backgr
    - `result.py` (`_ball_at_rest`) only reports the circles and the position. `club.py` uses the ball at rest with tolerances in radii (`club_before_margin_radii`, the direction from the ball at rest to the first moving image, the point of the plane).
    - `orientation.py` and `spin.py` do not use the ball at rest: `spin.measure_spin` gets `association.moving` only (the pipeline passes the association, the images, the detections, `R_unit_fixture` and the direction of the ball fit; section 8.7.1, step 3).
 
-   **Real frames (issue #318).** The numbers of the saturated ball could not be checked on the real rig, because no real image is saturated at this exposure (exposure control -6, gain 15, foam balls; sessions of 29 and 30 December 2026 and 1 January 2027). In 597 lit frames no pixel is 255. The 559 ball observations have a `saturated_fraction` of 0.0. The mean level in the circle is 23 (median), 11 (5th percentile) and 65 (95th percentile). The constants of the saturated ball did not change. A check needs real frames with more light or a real golf ball that is brighter.
+   **Real frames (issue #318).** The numbers of the saturated ball could not be checked on the real rig, because no real image is saturated at this exposure (exposure control -6, gain 15, foam balls; sessions of 29 and 30 December 2026 and 1 January 2027). In 761 lit frames (110 shots) no pixel is 255. The largest grey level is 254, thus some pixels are near the limit. The 795 ball observations each have a `saturated_fraction` of 0.0 (`tools/real_ball_images.py` prints these numbers). The mean level in the circle is 23 (median), 11 (5th percentile) and 65 (95th percentile). The constants of the saturated ball did not change. A check needs real frames with more light or a real golf ball that is brighter.
    Measured on the stress set (synthetic frames, "The saturated marked ball at rest"): the largest error of a given circle of the ball at rest is 0.18 px with 1.8.0 (5.54 px with 1.6.1 and 1.7.0), the largest error / uncertainty 1.49. **A larger limit for the circle of step 5 of a saturated ball** (review of pull request #312, finding F2; the decision of the owner: each ball at rest that 1.6.1 found must be found, and if a circle cannot meet 1 px, the limit is made larger and stated, with a correct uncertainty): the circle of step 5 without a refinement of a ball with 0.7 or more of its disc at 255 has the limit `SATURATED_STEP5_LIMIT_FRACTION` (0.04) × `r` (2.3 px at 0.5 m), and its uncertainty has the bias 0.03 × `r` (step 7). The detector does not use this limit; the stress set (`circle_faults`) and the tests check it. Measured: the saturated circles of step 5 of 1.6.1 and 1.7.0 on the 6 stress sets of the measurement "The saturated marked ball at rest" were 0.019 × `r` to 0.035 × `r` wrong; 1.8.0 gives 4 of them (strobe 4 times, 0.5 m, camera A, black ink): 1.56 px to 1.71 px (0.027 × `r` to 0.029 × `r`), error / uncertainty 0.89 to 0.98, radius error −0.72 px to −0.84 px with an uncertainty of 1.75 px. With the strobe 4 times the set also has 5 refined circles of the ball at rest of camera B (0.5 m) 1.05 px to 2.28 px wrong (error / uncertainty up to 6.9); 1.7.0 gives the same 5 circles (1.6.1 4 of them), thus they are not a fault of 1.8.0 and are not corrected (a decision of the owner). The largest error of a given moving image of a marked ball is 0.34 px (error / uncertainty 3.84; the uncertainty of some moving images is too small, not corrected here). The limit is not checked on real frames. Not covered by 1.8.0: the circle of step 5 without a refinement of a ball that is not saturated (fewer than 0.7 of its pixels at 255) is still given; its largest error was 0.05 × `r` to 0.09 × `r` (3 px to 5 px at 0.5 m) on the earlier synthetic frames of the list above, with an uncertainty of approximately 0.02 × `r`. No such circle is in the stress set. How often the detector gives one on the benchmark sessions: the next item (issue #319).
 
    **The circles of step 5 without a refinement on the benchmark sessions (issue #319, detector 1.10.0).** Measured with `tests/bench_detect_step5.py` (one thread of the linear algebra library): each observation of the 6000 frames of Vision 4 `full` and of the 416 frames of Vision 8 `full` against the nearest true ball image (within 0.5 × `r`). z: the RMS of the error divided by the uncertainty, for the centre (each axis) / for the radius; it is 1 for a correct uncertainty. Above 3: the distance or the radius error is more than 3 × its uncertainty.
@@ -859,23 +859,45 @@ The ball finder of the capture checks (`flopshot.core.ballfind`) uses the backgr
    - the noise limit of `like_a_ball`, or 0.072 × the level for a level of 25 or more if 0.85 of the outline agrees;
    - at the end, the object continues outside the circle on 0.21 of the outline or less (`DimBall.beyond`). This refuses a leg.
 
+   The last gate is at the end because an image that touches a ball image also continues outside its circle until the other one is known. Thus (review of pull request #702):
+   - an image that does not pass this gate now uses no flash: the search continues until the number of the images that pass it, with the images that were known before, is the number of the flashes;
+   - a neighbour of an image that is refused at the end gets back its circle from before the common fit;
+   - a refused image in a group of three images or more that touch gets one more fit, with the whole group. The fit before contains only the images that touch the start circle, thus the middle image of a row of three could miss the light of the third one. The group counts only if each new image in it then passes all the gates.
+
    An image of the first search stays. Its circle can change if the common fit with a new neighbour is like a ball.
 
    **Measured on 110 real shots** (29 and 30 December 2026, 1 January 2027; 761 frames; `tools/real_ball_images.py`). The places come from the flight fit, which does not use the detector. They are an estimate, not a truth. "Visible": 0.4 of the disc is 5 grey levels brighter than the other lit frames.
 
+   **The base of the 582 visible images** is only the places of a fitted path. 73 of the 110 records have a fit with the status `ok` (550 images). 12 have a fit that is `rejected`, and their path gives 32 images. 25 have no fit (`none`): the moving ball of these records is not in the base. The tool also lists 130 visible places of the type `search`, which have no fitted path: the detector finds 30 of them (28 with 1.13.1). Many of the others are glints or parts of the room, but some are at the place of the ball near the impact. Thus the found rate of the table is the rate for the easier shots.
+
    | Quantity | 1.13.1 | 1.14.0 |
    | --- | --- | --- |
-   | Visible images of the moving ball found, camera A | 266 of 336 | 299 of 336 |
+   | Visible images of the moving ball found, camera A | 266 of 336 | 300 of 336 |
    | The same, camera B | 201 of 246 | 208 of 246 |
-   | The same, session of 1 January, camera A / B | 54 of 81 / 29 of 40 | 74 of 81 / 33 of 40 |
+   | The same, session of 1 January, camera A / B | 54 of 81 / 29 of 40 | 73 of 81 / 33 of 40 |
    | Frames with the status `dark` | 237 | 224 |
    | Ball at rest found | 175 of 178 | 175 of 178 |
    | New circles with no place of the tool / of these not on a ball (looked at by eye) | - | 4 / 0 |
-   | Distance to the path, median / 90th percentile | 1.8 px / 3.3 px | new images: 1.5 px / 2.8 px |
-   | Objects with a false image, of 120 synthetic ellipsoids / cylinders / club heads / soft spots / cut cylinders | 15 / 1 / 60 / 4 / 9 | the same, and 12 / 0 / 0 / 1 / 16 new ones |
+   | Distance to the path, median / 90th percentile | 1.8 px / 3.3 px | new images: 1.7 px / 2.8 px |
    | Processor time of the detector for a frame, NumPy, mean / 95th percentile | 0.22 s / 0.45 s | 0.31 s / 0.64 s |
 
-   The new false images of the synthetic cut cylinders and ellipsoids are a cost of the second search: a shoe or a leg with such a form can become a ball. The synthetic objects are harder than those of the table of version 1.13.0. The constants were selected with the same 110 shots: a check with new shots is necessary. **Not found:** 75 images. 40 of them are in a row of images less than one radius apart (22 in rows of 5). 6 have a radius below the range. For the other images the club hides more of the ball, or the noise is above the limit.
+   **False images of round objects.** `tools/false_ball_objects.py` makes synthetic objects with a fixed seed (100 of each type, 2 flashes). The objects with a ball image:
+
+   | Object | First search only | With the second search |
+   | --- | --- | --- |
+   | Ellipsoid, axis ratio 1.15 to 1.6 | 22 | 31 |
+   | Shoe with a dark strap | 58 | 72 |
+   | Box with round corners | 4 | 6 |
+   | Leg with a round end | 19 | 19 |
+   | Cylinder | 1 | 2 |
+   | Short cut cylinder | 2 | 2 |
+   | Soft spot | 1 | 1 |
+
+   The new false images are a cost of the second search. **The shoe with a strap is a weak point**, also of the first search: each part of the shoe can look like a ball that is partly hidden. The objects are harder than those of the table of version 1.13.0, and the real frames do not show such false images.
+
+   All the constants of the second search come from the same 110 shots: a check with new shots is necessary. `FAR_SHARE_MIN` is the constant nearest to possible false balls: a change of -20 % gives 4 more images, and 3 of them are not on the flight path.
+
+   **Not found:** 74 images. 40 of them are in a row of images less than one radius apart (22 in rows of 5). 6 have a radius below the range. For the other images the club hides more of the ball, or the noise is above the limit.
 
    **The ball at rest in more than one frame (issue #320).** The ball does not move before the impact. The spread between the frames of a shot (37 camera records, 114 images) against the stated uncertainty:
 
