@@ -22,6 +22,8 @@ from flopshot.analysis.frames import NO_SHUTTER_TIMES, ball_record
 from flopshot.calibration.camera_light import (
     WATCH_PAIRS,
     LightWatch,
+    board_level,
+    board_pair,
     dark_cause,
     light_warning,
 )
@@ -81,6 +83,65 @@ def test_one_strange_pair_does_not_decide() -> None:
     assert light_warning(A, [*B_GOOD[:5], 0.0]) is None
 
 
+# ------------------------------------------------------------------ with a board in the picture
+
+
+def board_scene(part: float, light: float = 1.0, room: float = 3.0) -> np.ndarray:
+    """A board (white 110 grey levels, black 30) in this part of the picture."""
+    image = np.full((800, 1280), room)
+    row, col = np.mgrid[0:800, 0 : round(1280 * part)]
+    image[:, : col.shape[1]] = np.where((row // 40 + col // 16) % 2, 110.0, 30.0)
+    return np.round(image * light).astype(np.uint8)
+
+
+def board_warning(a: np.ndarray, b: np.ndarray, **kwargs: Any) -> str | None:
+    pair = board_pair(board_level(a), board_level(b))
+    assert pair is not None
+    return light_warning([pair[0]] * 20, [pair[1]] * 20, board=True, **kwargs)
+
+
+@pytest.mark.parametrize(("a", "b"), [(0.19, 0.10), (0.44, 0.25), (0.10, 0.19), (0.9, 0.3)])
+def test_the_part_of_the_board_does_not_make_a_dark_camera(a: float, b: float) -> None:
+    """The scenes of the review of pull request 682. The mean levels gave a warning."""
+    one, two = board_scene(a), board_scene(b)
+    assert light_warning([one.mean()] * 20, [two.mean()] * 20)
+    assert board_warning(one, two) is None
+
+
+@pytest.mark.parametrize("light", [0.45, 0.62])
+@pytest.mark.parametrize(("a", "b"), [(0.19, 0.10), (0.25, 0.44), (0.3, 0.3), (0.0, 0.0)])
+def test_a_dark_camera_is_found_with_a_board(light: float, a: float, b: float) -> None:
+    text = board_warning(board_scene(a, room=8.0), board_scene(b, light, room=8.0)) or ""
+    assert text.startswith("Camera B is possibly darker than camera A")
+    assert "isconnect" not in text and "at the next start" in text
+
+
+def test_pairs_that_do_not_tell_the_light() -> None:
+    board, none = board_level(board_scene(0.3)), board_level(board_scene(0.0))
+    assert board_pair(board, none) is None and board_pair(none, board) is None
+    full = board_level(np.minimum(board_scene(0.3) * 2.5, 255).astype(np.uint8))
+    assert board_pair(full, board) is None and board_pair(board, full) is None
+    assert board_pair(none, none) == (3.0, 3.0)
+
+
+# ------------------------------------------------------------------ the settings of the cameras
+
+
+def test_other_settings_are_the_probable_cause() -> None:
+    same: dict[str, Any] = {"exposure": -6, "gain": 15}
+    for other, words in (
+        ({"exposure": -7, "gain": 15}, "exposure -7, the other camera -6"),
+        ({"exposure": -6, "gain": 4}, "gain 4, the other camera 15"),
+    ):
+        text = light_warning(A, B_DARK, settings={"a": same, "b": other}) or ""
+        assert text.startswith("Camera B is much darker") and words in text
+        assert "isconnect" not in text and "Probable cause: camera B has other settings" in text
+        # The dark camera has more light in its settings: they are not the cause.
+        assert "Disconnect" in (light_warning(B_DARK, A, settings={"a": same, "b": other}) or "")
+    for settings in (None, {"a": same, "b": None}, {"a": same, "b": dict(same)}):
+        assert "Disconnect camera B" in (light_warning(A, B_DARK, settings=settings) or "")  # type: ignore[arg-type]
+
+
 # ------------------------------------------------------------------ LightWatch
 
 
@@ -108,6 +169,14 @@ def test_the_watch_tells_it_one_time_and_again_after_a_change() -> None:
     assert feed(watch, 100, 3.3, start=150) == []  # 0.55: near the limit, no change
     assert feed(watch, 100, 6.2, start=250) == [""] and watch.dark is None
     assert len(feed(watch, 100, 2.4, start=350)) == 1
+
+
+def test_the_light_is_equal_again_only_well_above_the_limit() -> None:
+    """Noise near the limit does not repeat the warning."""
+    watch = LightWatch()
+    assert len(feed(watch, 60, 0.6 * 6.0)) == 1
+    assert feed(watch, 100, 0.83 * 6.0, start=60) == [] and watch.dark == "b"
+    assert feed(watch, 100, 0.87 * 6.0, start=160) == [""]
 
 
 def test_a_camera_without_light_in_the_flashes_is_dark() -> None:

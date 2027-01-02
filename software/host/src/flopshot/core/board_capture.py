@@ -128,7 +128,7 @@ from flopshot.calibration.board_target import (
     next_target,
     targets,
 )
-from flopshot.calibration.camera_light import light_warning
+from flopshot.calibration.camera_light import BoardLevel, board_level, board_pair, light_warning
 from flopshot.calibration.capture import PictureFolder, capture_info
 from flopshot.calibration.detect import Detection
 from flopshot.calibration.flash_pictures import (
@@ -451,7 +451,7 @@ class BoardCaptureManager:
         self._live_job_ns = 0
         #: The mean level of the newest lit frame of each camera with its time, the levels of the
         #: two cameras for the same watch flashes, and the warning ("": none; None: not yet known).
-        self._level: dict[CameraId, tuple[int, float]] = {}
+        self._level: dict[CameraId, tuple[int, BoardLevel]] = {}
         self._level_pairs: list[tuple[float, float]] = []
         self._light_warning: str | None = None
         #: The number of the cycle, and the last one with a fault of the live view.
@@ -1345,21 +1345,28 @@ class BoardCaptureManager:
 
     def _compare_light(self, camera: CameraId, t_ns: int, image: np.ndarray) -> None:
         """One time at the start of the pictures: a warning if one camera has much less light than
-        the other one for the same watch flashes. The pictures go on."""
+        the other one for the same watch flashes. The pictures go on. A person holds the board
+        already, and each camera has another part of it: ``board_pair``."""
         if self._light_warning is not None:
             return
-        self._level[camera] = (t_ns, mean_level(image) or 0.0)
+        self._level[camera] = (t_ns, board_level(image))
         if len(self._level) < 2:
             return
         (t_a, level_a), (t_b, level_b) = self._level["a"], self._level["b"]
         if abs(t_a - t_b) >= SAME_FLASH_NS:
             return
         self._level.clear()  # one pair for each flash
-        self._level_pairs.append((level_a, level_b))
+        pair = board_pair(level_a, level_b)
+        if pair is None:
+            return
+        self._level_pairs.append(pair)
         if len(self._level_pairs) < LIGHT_PAIRS:
             return
         levels = [list(x) for x in zip(*self._level_pairs, strict=True)]
-        self._light_warning = light_warning(levels[0], levels[1]) or ""
+        self._light_warning = (
+            light_warning(levels[0], levels[1], settings=self.core._camera_settings, board=True)
+            or ""
+        )
         if self._light_warning:
             self.core.warn("calibration", self._light_warning)
             self._emit()

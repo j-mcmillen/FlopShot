@@ -1927,7 +1927,7 @@ class CalibrationManager:
         if self.core.board.holds_gate:
             return
         for camera, t_ns, level, lit in levels:
-            text = self._light_watch.add(camera, t_ns, level, lit)
+            text = self._light_watch.add(camera, t_ns, level, lit, self.core._camera_settings)
             if text:
                 self.core.warn("cameras", text)
             elif text is not None:

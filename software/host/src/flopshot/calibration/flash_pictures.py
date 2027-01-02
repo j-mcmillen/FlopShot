@@ -65,8 +65,8 @@ The rules:
 - The log file has one line with the levels and the ratio for each burst that is refused because of
   its light, and for each burst that is used. Two kinds of line are different: that of two bursts
   that do not agree has only the levels or the ratios of the two pictures, and that of a camera with
-  only frames from before the first flash has no number. The text of a pause tells the probable causes and
-  what to do (``NO_BURST_HELP``, or ``LOST_FRAME_HELP``).
+  only frames from before the first flash has no number. The text of a pause tells the probable
+  causes and what to do (``NO_BURST_HELP``, or ``LOST_FRAME_HELP``).
 
 **The light of the room** is assumed to be much less than that of a watch flash (0.0 grey levels
 with the filters of the unit). It makes the ratio smaller, and it counts two times in the sum of two

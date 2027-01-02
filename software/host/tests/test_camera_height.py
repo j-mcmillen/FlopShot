@@ -187,13 +187,17 @@ def test_a_height_out_of_the_range_is_refused(t: BoardRig, value: float) -> None
 
 
 def light(t: BoardRig, flashes: int, a: int, b: int) -> None:
+    images = {c: np.full((800, 1280), level, dtype=np.uint8) for c, level in (("a", a), ("b", b))}
+    flash(t, flashes, images)
+
+
+def flash(t: BoardRig, flashes: int, images: dict[str, np.ndarray]) -> None:
     for _ in range(flashes):
         t.wait(0.105)
         now = t.core.now_ns()
         # Camera B has its frame 4 ms later, in its own event.
-        for c, level, late in (("a", a, 0), ("b", b, 4_000_000)):
-            image = np.full((800, 1280), level, dtype=np.uint8)
-            t.core.on_lit_watch_images(((c, now + late, image),))  # type: ignore[arg-type]
+        for c, late in (("a", 0), ("b", 4_000_000)):
+            t.core.on_lit_watch_images(((c, now + late, images[c]),))  # type: ignore[arg-type]
 
 
 def test_a_dark_camera_gives_one_warning_at_the_start(
@@ -201,7 +205,7 @@ def test_a_dark_camera_gives_one_warning_at_the_start(
 ) -> None:
     asked: list[tuple[list[float], list[float]]] = []
 
-    def rule(a: list[float], b: list[float]) -> str | None:
+    def rule(a: list[float], b: list[float], **_: object) -> str | None:
         asked.append((a, b))
         return "Camera B is dark." if sum(b) < 0.5 * sum(a) else None
 
@@ -218,3 +222,24 @@ def test_a_dark_camera_gives_one_warning_at_the_start(
     t.begin(start_delay_s=10.0)
     light(t, core_capture.LIGHT_PAIRS, 20, 18)
     assert len(asked) == 2 and t.last().light_warning == ""
+
+
+def board_picture(part: float, light: float = 1.0) -> np.ndarray:
+    """A bright area in this part of the picture, and 3 grey levels behind it."""
+    image = np.full((800, 1280), 3.0)
+    image[:, : round(1280 * part)] = 100.0
+    return np.round(image * light).astype(np.uint8)
+
+
+def test_the_part_of_the_board_in_the_pictures_gives_no_warning(t: BoardRig) -> None:
+    """The scene of the review of pull request 682: two good cameras."""
+    t.begin(start_delay_s=10.0)
+    flash(t, 22, {"a": board_picture(0.44), "b": board_picture(0.25)})
+    assert t.last().light_warning == ""
+    t.core.handle(cmd.EndBoardCapture())
+    t.begin(start_delay_s=10.0)
+    # Only one camera sees the board: these flashes do not count. Then the two see it.
+    flash(t, 22, {"a": board_picture(0.44), "b": board_picture(0.0, 0.6)})
+    assert t.last().light_warning == ""
+    flash(t, 22, {"a": board_picture(0.44), "b": board_picture(0.25, 0.6)})
+    assert t.last().light_warning.startswith("Camera B is possibly darker than camera A")
