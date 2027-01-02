@@ -220,6 +220,10 @@ class Shot(Record):
     #: the record), or an older protocol.
     club_pass_us: int | None = None
     mic_early_ignored: int | None = None
+    #: Firmware 0.16.0 (issue #690, an optional field of protocol 11): True if the speed of the
+    #: estimate is at the end of the table of the controller. The swing was possibly faster, and the
+    #: pass time possibly earlier. False: not in the record.
+    club_fast: bool = False
 
     @property
     def radar_chunks(self) -> int | None:
@@ -544,6 +548,7 @@ def _make_shot(raw: JsonDict) -> Record:
         impact_pred_us=_int(raw, "impact_pred_us"),
         club_pass_us=_int(raw, "club_pass_us"),
         mic_early_ignored=_int(raw, "mic_early_ignored"),
+        club_fast=raw.get("club_fast") is True,
     )
 
 

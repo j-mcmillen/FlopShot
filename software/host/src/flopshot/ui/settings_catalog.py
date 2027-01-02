@@ -291,9 +291,9 @@ CONTROLLER_TEXTS: dict[str, SettingText] = {
     ),
     "impact_offset_mm": SettingText(
         "Club: distance from the radar to the impact",
-        "Only with the radar curve. The way of the club from the place where it passes the radar "
-        "to the ball, in the scale of the radar speed. It is approximately 50 mm at the normal "
-        "place of the unit. The app can learn it. Your value starts the learning again.",
+        "Only with the radar curve. The way of the club from the radar to the ball, in the scale "
+        "of the radar speed: approximately 50 mm. Negative (firmware 0.16.0): the impact is before "
+        "the radar. The app can learn it. Your value starts the learning again.",
         _F,
         Applies.NEXT_SHOT,  # an older controller: controller_applies()
     ),

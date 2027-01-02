@@ -1,4 +1,5 @@
-"""A synthetic unit with the numbers of the real one of 1 January 2027 (issue #683)."""
+"""Two synthetic units (issue #683): one with the numbers of the real unit of 1 January 2027, and
+enclosure version 2 with its design values (unit-geometry-study.md section 2)."""
 
 from __future__ import annotations
 
@@ -49,3 +50,47 @@ def calibrations() -> tuple[CameraCalibration, SessionCalibration]:
         0.1,
     )
     return camera, session
+
+
+#: The lenses of the unit study (calibration of 29 December 2026).
+LENSES = {
+    "a": CameraModel(
+        1371.90, 1370.10, 646.17, 388.84, (-0.39573, 0.33512, -0.000408, 0.004138, -0.34774)
+    ),
+    "b": CameraModel(
+        1371.08, 1371.04, 659.96, 370.96, (-0.39834, 0.34329, -0.0000701, 0.001849, -0.31780)
+    ),
+}
+
+
+def _looks(turn_deg: float, up_deg: float) -> np.ndarray:
+    """The axes of a camera (columns: right, down, forward). World: X the target line, Y away from
+    the unit, Z up. ``turn_deg``: toward the target."""
+    a, e = np.radians(turn_deg), np.radians(up_deg)
+    forward = np.array([np.sin(a) * np.cos(e), np.cos(a) * np.cos(e), np.sin(e)])
+    right = np.array([np.cos(a), -np.sin(a), 0.0])
+    return np.stack([right, np.cross(forward, right), forward], axis=1)
+
+
+def version_2() -> tuple[CameraCalibration, SessionCalibration, np.ndarray]:
+    """Enclosure version 2: 350 mm between the cameras, A turned 15 degrees toward the target, B 10
+    degrees back, 1 degree up, 120 mm above the mat. Also the centre of the ball on the design mark:
+    in front of the middle, 670 mm from the lenses (unit frame, m)."""
+    a, b = _looks(15.0, 1.0), _looks(-10.0, 1.0)
+    t_b = a.T @ np.array([0.35, 0.0, 0.0])
+    camera = CameraCalibration("cal-v2", dict(LENSES), a.T @ b, t_b)
+    point = a.T @ np.array([0.175, 0.67, -0.12])
+    session = SessionCalibration(
+        "session-v2",
+        "cal-v2",
+        "fixture",
+        datetime(2027, 1, 3, tzinfo=UTC),
+        "ok",
+        a.T,
+        point,
+        t_b,
+        float(np.linalg.norm(point)),
+        0.1,
+        0.1,
+    )
+    return camera, session, a.T @ np.array([0.175, 0.67, -0.12 + 0.0213])

@@ -485,8 +485,8 @@ def test_no_action_arms_stops_or_triggers() -> None:
 
 def test_the_session_calibration_tells_the_number_of_the_ball_pictures() -> None:
     """Issue #683: the text of the core shows after the result, and only after a good one."""
-    text = "Ball pictures for each shot (25 m/s, 12 degrees): A 4, B 3 of 8."
-    event = replace(tee(), ball_pictures=text)
+    text = "Ball pictures (iron, 54 m/s, 17 degrees): A 2, B 1 of 8."
+    event = replace(tee(), ball_pictures=(("chip", "The chip."), ("iron", text)))
     inputs = replace(ALL_DONE, tee=event)
     got = step(StepKey.SESSION_CALIBRATION, inputs)
     assert got.state is DONE and got.text == f"Cal ok 0.60 m. {text}"
@@ -496,4 +496,15 @@ def test_the_session_calibration_tells_the_number_of_the_ball_pictures() -> None
     assert got.state is DONE and got.text == f"Cal warn 0.60 m. {text} The level is not sure."
     moved = replace(inputs, calibration=replace(CAL, movement="moved"))
     assert text not in step(StepKey.SESSION_CALIBRATION, moved).text
-    assert step(StepKey.SESSION_CALIBRATION, replace(ALL_DONE, tee=tee())).text == "Cal ok 0.60 m."
+    bare = step(StepKey.SESSION_CALIBRATION, replace(ALL_DONE, tee=tee()))
+    assert bare.text == "Cal ok 0.60 m." and not bare.details
+    # The second button tells the shot type and selects the next one.
+    assert got.details == ss.NEXT_SHOT and got.details_text == "Shot: iron"
+    chip = step(StepKey.SESSION_CALIBRATION, replace(inputs, shot_type="chip"))
+    assert chip.text == "Cal ok 0.60 m. The chip." and chip.details_text == "Shot: chip"
+
+
+def test_the_shot_types_go_round() -> None:
+    names = ["chip", "wedge", "iron", "driver", "chip"]
+    assert [ss.next_shot_type(n) for n in names[:4]] == names[1:]
+    assert ss.next_shot_type("another") == "iron"

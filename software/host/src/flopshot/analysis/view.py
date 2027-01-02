@@ -33,6 +33,9 @@ MOVE_MAX_M = 0.40
 #: The advice goes this far (m) into the range of moves with the most flashes: a small error of the
 #: user then does not put the ball out of the range.
 MOVE_INTO_M = 0.03
+#: The first step (m) on the way to a better place that is ``FIRST_STEP_FROM_M`` away or more.
+FIRST_STEP_M = 0.10
+FIRST_STEP_FROM_M = 0.15
 #: A shorter move than this (m) gives no advice.
 MOVE_MIN_M = 0.03
 #: The two lines of sight to one ball meet: the largest difference of an image from it (px).
@@ -171,11 +174,39 @@ def better_place(
     )
 
 
+def first_step(
+    scene: Scene,
+    ball: np.ndarray,
+    times_s: Sequence[float],
+    speed_mps: float,
+    angle_deg: float,
+    better: BetterPlace,
+) -> BetterPlace | None:
+    """The place ``FIRST_STEP_M`` from the ball on the way to ``better``. A large move can have a
+    disadvantage that this module does not know (the radar), thus the user sees the gain of a
+    smaller one. None: ``better`` is near, or the step gives no more flashes."""
+    if abs(better.move_m) < FIRST_STEP_FROM_M:
+        return None
+    move = float(np.copysign(FIRST_STEP_M, better.move_m))
+    places = (ball, np.asarray(ball) + move * scene.r_unit_fixture[:, 0])
+    now, then = (
+        {
+            c: int(n[0, 0])
+            for c, n in flash_counts(scene, p, times_s, [speed_mps], [angle_deg]).items()
+        }
+        for p in places
+    )
+    if (min(then.values()), sum(then.values())) <= (min(now.values()), sum(now.values())):
+        return None
+    return BetterPlace(move, then)
+
+
 __all__ = [
     "BetterPlace",
     "Scene",
     "ball_position",
     "better_place",
+    "first_step",
     "flash_counts",
     "flight",
     "in_picture",

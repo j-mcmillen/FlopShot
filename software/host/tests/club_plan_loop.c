@@ -9,7 +9,7 @@
 #include <stdio.h>
 #include "club_logic.h"
 
-#define EDGES_MAX 16
+#define EDGES_MAX 48
 
 static int64_t s_edges[EDGES_MAX];
 static int s_n_edges;
@@ -49,7 +49,7 @@ int main(int argc, char **argv)
         long long est_at[EDGES_MAX], est_pass[EDGES_MAX], edge;
         float est_mps[EDGES_MAX];
         int n_est;
-        if (fscanf(f, "%u %u %u %u %u %u %u %u %u", &s.club_flash_count, &s.club_flash_period_us, &s.club_delay_us,
+        if (fscanf(f, "%u %u %u %u %u %u %d %u %u", &s.club_flash_count, &s.club_flash_period_us, &s.club_delay_us,
                    &s.ball_predict_us, &s.club_auto, &s.impact_margin_us, &s.impact_offset_mm, &s.mic_early_us,
                    &s.radar_detector) != 9) return 3;
         if (fscanf(f, "%lld %lld %f %d", &earliest, &speed_at, &speed, &n_est) != 4 || n_est > EDGES_MAX) return 4;
@@ -112,6 +112,7 @@ int main(int argc, char **argv)
                 r.t_mic_us = edge_us;
                 start = 1;
                 ball = club_ball_start(&p, now);
+                if (p.fast) club_record(&p, &r);
                 run = false;
                 break;
             case CLUB_PREDICTED:
@@ -142,7 +143,7 @@ int main(int argc, char **argv)
         else printf(" -");
         number(r.club_pass_us);
         number(r.impact_pred_us);
-        printf(" %u %u", (unsigned)p.ball_count, (unsigned)p.ball_period_us);
+        printf(" %u %u %d", (unsigned)p.ball_count, (unsigned)p.ball_period_us, r.club_fast);
         for (uint32_t k = 0; k < r.n_club; k++) number(r.club_flash_us[k]);
         printf("\n");
     }

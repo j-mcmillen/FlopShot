@@ -35,6 +35,7 @@ from flopshot.core.analysis import (
     MODE_SYNTHETIC,
     REASON_SESSION_CALIBRATION_OLD_CAMERA,
 )
+from flopshot.core.ball_pictures import SHOT_TYPES
 from flopshot.core.health import failed_text
 from flopshot.teewatch.types import TeeWatchConfig
 from flopshot.ui import opengolfsim_settings as ogs
@@ -138,6 +139,10 @@ CAPTURE_TEXT = (
     "The session is in capture mode: the output stays off. Select OpenGolfSim mode (button "
     "Session, Mode)."
 )
+#: The second button of the step "Session calibration" (issue #683): the next shot type.
+NEXT_SHOT = "next_shot"
+SHOT_TYPE = "iron"
+SHOT_TIP = "The shot for the number of the ball pictures. Click for the next: {}."
 #: All the texts of the buttons: the page makes its buttons wide enough for each of them.
 START, DETAILS, CONNECT_AGAIN = "Start a session...", "Details...", "Connect again"
 ADJUST, FOCUS = "Adjust...", "Focus..."
@@ -204,6 +209,8 @@ class SetupInputs:
     light_on: bool = False
     #: The user told in this session that the focus is set.
     focus_done: bool = False
+    #: The shot type for the number of the ball pictures (a name of ``SHOT_TYPES``).
+    shot_type: str = SHOT_TYPE
 
 
 @dataclass(frozen=True, slots=True)
@@ -215,8 +222,10 @@ class Step:
     action: str = ""
     tip: str = ""  # the tooltip of the button
     word: str = ""  # the word of the state, if it is not the usual one
-    #: The action of the small second button "Details...", or "": no second button.
+    #: The action of the small second button, or "": no second button. Its text and its tooltip.
     details: str = ""
+    details_text: str = DETAILS
+    details_tip: str = DETAILS_TIP
 
     @property
     def title(self) -> str:
@@ -560,8 +569,14 @@ def _tee_watcher(i: SetupInputs) -> Step:
     return step(StepState.DONE, f"On, {lit}, still time {config.still_s:g} s.")
 
 
+def next_shot_type(now: str) -> str:
+    """The shot type after ``now``; after the last one, the first one."""
+    names = list(SHOT_TYPES)
+    return names[(names.index(now) + 1) % len(names)] if now in names else SHOT_TYPE
+
+
 def _session_calibration(i: SetupInputs) -> Step:
-    def step(state: StepState, text: str) -> Step:
+    def step(state: StepState, text: str, shot: str = "") -> Step:
         return Step(
             StepKey.SESSION_CALIBRATION,
             state,
@@ -569,6 +584,9 @@ def _session_calibration(i: SetupInputs) -> Step:
             CALIBRATE_AGAIN if state is StepState.DONE else CALIBRATE,
             "session_calibration",
             "Show the page of this step",
+            details=NEXT_SHOT if shot else "",
+            details_text=f"Shot: {shot}",
+            details_tip=SHOT_TIP.format(", ".join(SHOT_TYPES)),
         )
 
     if text := _no_session(i):
@@ -598,13 +616,15 @@ def _session_calibration(i: SetupInputs) -> Step:
         why = sentence(getattr(live, "text", ""))
         return step(StepState.TO_DO, why or SESSION_CALIBRATION_TEXT)
     distance = f" {cal.distance_m:.2f} m" if isinstance(cal.distance_m, int | float) else ""
-    pictures = f" {text}" if (text := getattr(i.tee, "ball_pictures", "")) else ""  # issue #683
+    texts = dict(getattr(i.tee, "ball_pictures", ()))  # issue #683
+    shot = i.shot_type if i.shot_type in texts else ""
+    pictures = f" {texts[shot]}" if shot else ""
     if cal.status == "warning":
         why = " ".join(code_meaning(r) or sentence(r) for r in cal.reasons)
         # The numbers of the pictures come before the reasons: a small window cuts the end.
-        return step(StepState.DONE, f"Cal warn{distance}.{pictures} {why}".rstrip())
+        return step(StepState.DONE, f"Cal warn{distance}.{pictures} {why}".rstrip(), shot)
     if cal.status == "ok":
-        return step(StepState.DONE, f"Cal ok{distance}.{pictures}")
+        return step(StepState.DONE, f"Cal ok{distance}.{pictures}", shot)
     return step(StepState.NOT_KNOWN, f"The result of {cal.session_calibration_id} is not known.")
 
 

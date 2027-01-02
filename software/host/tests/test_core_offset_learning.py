@@ -3,6 +3,7 @@ count, and when the value goes to the controller."""
 
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -87,6 +88,21 @@ def test_the_value_goes_to_the_controller_after_three_shots(tmp_path: Path) -> N
     rig.at(3.0)
     rig.run_jobs()
     assert len(sent(rig)) == 1  # one time
+
+
+@pytest.mark.parametrize(
+    ("fw", "values"), [("0.15.1", ["0"]), ("0.16.0", ["-15"]), ("0.16.0-sim", ["-15"])]
+)
+def test_only_firmware_0_16_0_gets_a_negative_distance(
+    tmp_path: Path, fw: str, values: list[str]
+) -> None:
+    """The ball is before the radar: the impact comes before the pass (issue #690)."""
+    rig = make_rig(tmp_path)
+    rig.core.hello = dataclasses.replace(rig.core.hello, fw=fw)
+    for number in range(1, 4):  # a start value of 50 mm
+        shot(rig, number, mm=-123.0, impact_pred_us=number * 1_000_000 - 12_000)
+    rig.run_jobs()
+    assert sent(rig)[0].split()[-1] == values[0]
 
 
 def test_a_value_waits_for_the_end_of_an_arm_and_no_stop_goes(tmp_path: Path) -> None:

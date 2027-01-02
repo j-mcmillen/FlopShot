@@ -106,8 +106,8 @@ static const sdesc_t DESC[] = {
     U32(impact_margin_us, 0, 50000, "us", "with club_auto 1: predicted impact to the ball flashes if no microphone edge came"),
     /* 0.14.0, controller-link.md section 15.1 (issue #546). Only in IDLE (settings_check_when). 0.15.0: impact_offset_mm
      * also between two shots (section 16.1). */
-    U32(impact_offset_mm, 0, 400, "mm",
-        "with club_auto 2: from the pass at the radar to the impact, in the radar speed scale"),
+    I32(impact_offset_mm, IMPACT_OFFSET_MIN_MM, IMPACT_OFFSET_MAX_MM, "mm",   /* 0.16.0: also negative (issue #690) */
+        "with club_auto 2: from the pass at the radar to the impact, in the radar speed scale; negative: impact first"),
     U32(mic_early_us, 0, 50000, "us",
         "with club_auto 2: a microphone edge earlier than this before the predicted impact starts nothing"),
 };

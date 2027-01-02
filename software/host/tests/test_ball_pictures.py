@@ -12,7 +12,7 @@ from typing import Any
 import numpy as np
 import pytest
 from test_tee_core import _armed_and_watching
-from view_rig import BALL, calibrations
+from view_rig import BALL, calibrations, version_2
 
 from flopshot.analysis import view
 from flopshot.core import ball_pictures as bp
@@ -185,12 +185,13 @@ def test_the_position_of_the_ball_from_its_circles(scene: view.Scene) -> None:
 def test_the_flash_pattern_of_the_settings() -> None:
     settings = {"flash_count": 8, "flash_period_us": 1750, "club_auto": 2, "radar_detector": 1}
 
-    def period(club: float, fw: str | None = "0.15.1", **changes: Any) -> tuple[int, int]:
+    def period(club: float, fw: str | None = "0.16.0", **changes: Any) -> tuple[int, int]:
         got = bp.flash_pattern({**settings, **changes}, fw, club, 0.686)
         assert got is not None
         return got.count, got.period_us
 
-    assert [period(v) for v in (5, 9, 19, 30)] == [(8, 8500), (7, 4400), (8, 3500), (8, 2000)]
+    assert [period(v) for v in (5, 9, 19, 29)] == [(8, 8500), (7, 4400), (8, 3500), (8, 2000)]
+    assert period(30) == (8, 1500)  # a full swing (issue #690)
     assert period(19, "0.15.0") == (7, 4400) and period(19, None) == (8, 3500)
     assert period(19, flash_count=4) == (4, 3500)
     assert period(19, club_auto=0) == (8, 1750) == period(19, radar_detector=0)
@@ -211,15 +212,23 @@ def test_the_table_is_that_of_the_firmware() -> None:
 
 def test_the_words() -> None:
     now = {"a": 4, "b": 3}
-    start = "Ball pictures for each shot (25 m/s, 12 degrees): A 4, B 3 of 8."
-    assert bp.pictures_text(now, 8, None) == start  # type: ignore[arg-type]
+    chip = bp.SHOT_TYPES["chip"]
+    start = "Ball pictures (chip, 25 m/s, 12 degrees): A 4, B 3 of 8."
+    assert bp.pictures_text(chip, now, 8) == start  # type: ignore[arg-type]
     better = view.BetterPlace(-0.18, {"a": 6, "b": 5})
-    assert bp.pictures_text(now, 8, better) == (  # type: ignore[arg-type]
-        f"{start} Move the ball 0.18 m against the flight direction: A 6, B 5. "
-        "Then set the tee zones again."
+    assert bp.pictures_text(chip, now, 8, [better]) == (  # type: ignore[arg-type]
+        f"{start} A move against the flight direction: 0.18 m gives A 6, B 5. "
+        "After a move, set the tee zones again."
     )
     other = replace(better, move_m=0.1)
-    assert "0.10 m in the flight direction" in bp.pictures_text(now, 8, other)  # type: ignore[arg-type]
+    assert "A move in the flight direction: 0.10 m" in bp.pictures_text(chip, now, 8, [other])  # type: ignore[arg-type]
+    # Two places, and the radar curve: its distance belongs to the place of the ball.
+    step = view.BetterPlace(-0.10, {"a": 5, "b": 4})
+    text = bp.pictures_text(chip, now, 8, [step, better], curve=True)  # type: ignore[arg-type]
+    assert "direction: 0.10 m gives A 5, B 4; 0.18 m gives A 6, B 5. The radar" in text
+    assert "The radar can limit the move. After it, set the tee zones and the distance" in text
+    assert text.endswith("from the radar to the impact again.")
+    assert "radar" not in bp.pictures_text(chip, now, 8, curve=True)  # type: ignore[arg-type]
 
 
 def status(at: dict[Any, tuple[float, float, float]], state: str = "placed") -> TeeStatus:
@@ -244,9 +253,102 @@ def fake_core(**changes: Any) -> Any:
     return core
 
 
+class Chip(bp.BallPictures):
+    """The text of the shot type "chip"."""
+
+    def text(self, now: TeeStatus | None, sizes: Any) -> str:
+        return dict(self.texts(now, sizes)).get("chip", "")
+
+
+def test_each_shot_type_has_its_text(scene: view.Scene) -> None:
+    """The speed, the angle and the flash period are those of the type: a chip has 3500 us, the
+    full swings have 1500 us (the table of firmware 0.16.0)."""
+    texts = bp.BallPictures(fake_core()).texts(status(circles(scene, BALL)), {})
+    assert [name for name, _ in texts] == ["chip", "wedge", "iron", "driver"]
+    for name, text in texts:
+        shot = bp.SHOT_TYPES[name]
+        period = 3500 if name == "chip" else 1500
+        times = [(SOUND_US + k * period) * 1e-6 for k in range(8)]
+        n = view.flash_counts(scene, BALL, times, [shot.speed_mps], [shot.angle_deg])
+        assert f"({name}, {shot.speed_mps:g} m/s, {shot.angle_deg:g} degrees)" in text
+        assert f": A {n['a'][0, 0]}, B {n['b'][0, 0]} of 8." in text
+        assert "against the flight direction" in text
+        assert "the distance from the radar to the impact again" in text  # club_auto 2
+
+
+def test_the_advice_is_that_of_the_active_calibration() -> None:
+    """Enclosure version 2 has another distance between the cameras and other turns: the texts come
+    from its calibrations."""
+    camera, session, ball = version_2()
+    unit = view.scene_of(camera, session)
+    assert unit is not None
+    core = fake_core(camera_calibration=camera, session_calibration=session)
+    texts = dict(bp.BallPictures(core).texts(status(circles(unit, ball)), {}))
+    assert list(texts) == list(bp.SHOT_TYPES)
+    # The ball on the design mark, 0.10 m against the flight, and the best place. The best place of
+    # the wedge is near: it has no first step.
+    for name, now, moves in (
+        ("chip", "A 4, B 4", "0.10 m gives A 6, B 5; 0.22 m gives A 7, B 7"),
+        ("wedge", "A 7, B 6", "0.13 m gives A 8, B 8"),
+        ("iron", "A 4, B 4", "0.10 m gives A 5, B 5; 0.20 m gives A 7, B 6"),
+        ("driver", "A 3, B 2", "0.10 m gives A 4, B 3; 0.21 m gives A 5, B 5"),
+    ):
+        gains = f"{now} of 8. A move against the flight direction: {moves}."
+        assert gains in texts[name]
+
+
+@pytest.mark.parametrize("height", [0.0, 0.045])  # on the mat, on a tee peg
+def test_one_place_of_version_2_is_good_for_all_the_shot_types(height: float) -> None:
+    """net-session.md: 0.10 m against the flight, each type has 3 ball pictures or more in each
+    camera, with the flashes that the controller gives to it. On the design mark, a driver has 2 in
+    camera B."""
+    camera, session, ball = version_2()
+    unit = view.scene_of(camera, session)
+    assert unit is not None
+    here = ball + height * unit.r_unit_fixture[:, 2]
+    moved = here - 0.10 * unit.r_unit_fixture[:, 0]
+    settings = default_settings() | {"club_auto": 2, "radar_detector": 1, "flash_count": 8}
+    for name, shot in bp.SHOT_TYPES.items():
+        club_mps = shot.speed_mps / bp.BALL_TO_CLUB
+        pattern = bp.flash_pattern(settings, "0.16.0", club_mps, session.distance_m)
+        assert pattern is not None and pattern.period_us == (3500 if name == "chip" else 1500)
+        times = pattern.times_s()
+        old, new = (
+            view.flash_counts(unit, p, times, [shot.speed_mps], [shot.angle_deg])
+            for p in (here, moved)
+        )
+        assert all(new[c][0, 0] > old[c][0, 0] and new[c][0, 0] >= 3 for c in "ab"), name
+
+
+def test_the_recommended_place_of_version_2_still_gives_a_move() -> None:
+    """net-session.md, section 3.3: at 0.10 m the text gives one more move, which the radar does not
+    permit. Thus the text names the radar."""
+    camera, session, ball = version_2()
+    unit = view.scene_of(camera, session)
+    assert unit is not None
+    core = fake_core(camera_calibration=camera, session_calibration=session)
+    moved = ball - 0.10 * unit.r_unit_fixture[:, 0]
+    texts = dict(bp.BallPictures(core).texts(status(circles(unit, moved)), {}))
+    for name in ("chip", "iron", "driver"):
+        assert "A move against the flight direction: 0.1" in texts[name]
+        assert "The radar can limit the move." in texts[name]
+
+
+def test_the_first_step_is_only_for_a_large_move_with_a_gain(scene: view.Scene) -> None:
+    times = PATTERN.times_s()
+    far = view.BetterPlace(-0.21, {"a": 6, "b": 5})
+    step = view.first_step(scene, BALL, times, 25.0, 12.0, far)
+    assert step is not None and step.move_m == -0.10
+    assert sum(step.counts.values()) > 4 + 3
+    near = replace(far, move_m=-0.14)
+    assert view.first_step(scene, BALL, times, 25.0, 12.0, near) is None
+    wrong_way = replace(far, move_m=0.21)
+    assert view.first_step(scene, BALL, times, 25.0, 12.0, wrong_way) is None
+
+
 def test_the_text_of_a_ball_at_rest(scene: view.Scene) -> None:
     core = fake_core()
-    texts = bp.BallPictures(core)
+    texts = Chip(core)
     assert texts.text(None, {}) == ""
     here = circles(scene, BALL)
     assert texts.text(status(here, "moving"), {}) == ""
@@ -254,7 +356,7 @@ def test_the_text_of_a_ball_at_rest(scene: view.Scene) -> None:
     assert "A 4, B 3 of 8" in text and "against the flight" in text
     assert texts.text(None, {}) == text  # the ball is hit: the text stays
     moved = circles(scene, BALL - 0.18 * scene.r_unit_fixture[:, 0])
-    assert "Move" not in (good := texts.text(status(moved), {})) and good != text
+    assert "move" not in (good := texts.text(status(moved), {})) and good != text
     # A new session calibration: nothing is known until the next ball.
     core.calibration.session_calibration = replace(
         core.calibration.session_calibration, session_calibration_id="session-2"
@@ -273,13 +375,13 @@ def test_the_text_of_a_ball_at_rest(scene: view.Scene) -> None:
     ],
 )
 def test_no_text_without_the_values(scene: view.Scene, changes: dict[str, Any]) -> None:
-    assert bp.BallPictures(fake_core(**changes)).text(status(circles(scene, BALL)), {}) == ""
+    assert Chip(fake_core(**changes)).text(status(circles(scene, BALL)), {}) == ""
 
 
 def test_no_text_for_another_image_size_or_one_camera(scene: view.Scene) -> None:
     here = circles(scene, BALL)
-    assert bp.BallPictures(fake_core()).text(status(here), {"b": (640, 400)}) == ""
-    assert bp.BallPictures(fake_core()).text(status({"a": here["a"]}), {}) == ""
+    assert Chip(fake_core()).text(status(here), {"b": (640, 400)}) == ""
+    assert Chip(fake_core()).text(status({"a": here["a"]}), {}) == ""
 
 
 @pytest.mark.parametrize("changes", [{"status": "fail"}, {"calibration_id": "cal-2"}])
@@ -287,7 +389,7 @@ def test_no_text_with_a_session_calibration_that_does_not_apply(
     scene: view.Scene, changes: dict[str, Any]
 ) -> None:
     session = replace(calibrations()[1], **changes)
-    texts = bp.BallPictures(fake_core(session_calibration=session))
+    texts = Chip(fake_core(session_calibration=session))
     assert texts.text(status(circles(scene, BALL)), {}) == ""
 
 
@@ -297,7 +399,7 @@ def test_a_small_difference_of_the_circles_is_the_same_ball(
     calls: list[Any] = []
     position = view.ball_position
     monkeypatch.setattr(view, "ball_position", lambda *a: calls.append(a) or position(*a))
-    texts, here = bp.BallPictures(fake_core()), circles(scene, BALL)
+    texts, here = Chip(fake_core()), circles(scene, BALL)
     for shift, count in ((0.0, 1), (1.9, 1), (2.1, 2)):
         texts.text(status({c: (x + shift, y, r) for c, (x, y, r) in here.items()}), {})
         assert len(calls) == count
@@ -307,7 +409,7 @@ def test_a_fault_of_the_text_does_not_reach_the_tee_watcher(
     scene: view.Scene, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """The tee watcher asks at each tick: the log has the same fault one time."""
-    texts, now = bp.BallPictures(fake_core()), status(circles(scene, BALL))
+    texts, now = Chip(fake_core()), status(circles(scene, BALL))
 
     def fault(*_: Any) -> Any:
         raise TypeError("no distance")
@@ -328,15 +430,15 @@ def test_the_tee_event_has_the_text(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     the text. The gate opens as before."""
     seen: list[TeeStatus] = []
 
-    def text(self: Any, now: TeeStatus | None, sizes: Any) -> str:
+    def texts(self: Any, now: TeeStatus | None, sizes: Any) -> bp.Texts:
         if now is not None and now.state == "placed":
             seen.append(now)
-        return "the text" if seen else ""
+        return (("iron", "the text"),) if seen else ()
 
-    monkeypatch.setattr(bp.BallPictures, "text", text)
+    monkeypatch.setattr(bp.BallPictures, "texts", texts)
     t = _armed_and_watching(tmp_path)
-    assert t.tee_events()[-1].ball_pictures == ""
+    assert t.tee_events()[-1].ball_pictures == ()
     t.watch_frames(1.5)
     assert t.core.tee.gate == "open"
-    assert t.tee_events()[-1].ball_pictures == "the text"
+    assert t.tee_events()[-1].ball_pictures == (("iron", "the text"),)
     assert set(seen[0].views) == {"a", "b"}

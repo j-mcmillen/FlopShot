@@ -29,6 +29,11 @@ Method (software/docs/radar-detector-bench.md, section 11):
     The mean of them is the curve.
  5. The curve for each reference speed at the bands of the C code, as RANK numbers for each row: the
     main directions of all rows. The C code multiplies 10 numbers in place of 72.
+ 6. The reference speeds above SLOW_MAX are a MODEL (issue #690): no record is so fast. Each shot is played
+    faster (faster()), so that its speed is the reference speed, and the curve is the mean of these
+    copies, at the bands of the C code. It contains the effect of the window of 10 ms and of the end of
+    the bands at 30.25 m/s on a fast swing. The time scale goes on with the exponent 1: the time of a
+    copy is 1 / speed.
 """
 
 # ruff: noqa: E501 (long lines of text in the output)
@@ -46,7 +51,8 @@ HZ_PER_MPS = 161.0
 WINDOW = 480
 # The grid of the C code. The bands: +/-(BAND_MIN + k x BAND_STEP), N_POS approaching, N_NEG receding.
 BAND_MIN, BAND_STEP, N_POS, N_NEG = 1.75, 0.75, 39, 33
-SPEEDS = np.arange(4.0, 19.1, 1.0)
+SPEEDS = np.array([*range(4, 20), 21, 23, 25.5, 28, 31, 34], float)
+SLOW_MAX = 16.0  # the largest reference speed of the recorded swings; the others are a model (step 6)
 REF_MPS, EXPONENT = 12.0, 1.25
 TAU_MIN, TAU_STEP, N_TAU = -12.0, 2.0, 62
 RANK = 10
@@ -60,6 +66,12 @@ SPEED_MS = (45.0, 9.0)
 #: --min-hz: the records with this time before the trigger (ms), and the detections that count.
 LONG_PRE_MS, DETECTION_MS = 300, 250
 HOST_SRC = Path(__file__).resolve().parents[2] / "host" / "src"
+
+
+def time_scale(mps):
+    """Time before the pass x this = the time of the row."""
+    slow = np.minimum(mps, SLOW_MAX)
+    return (slow / REF_MPS) ** EXPONENT * (mps / slow)
 
 
 def bands():
@@ -140,6 +152,15 @@ def repaired(shot):
     return z
 
 
+def faster(z, factor):
+    """The complex samples with the time divided by the factor, at the same sample rate (ideal
+    low-pass). This is the signal of the same movement at a speed that is the factor higher."""
+    n = int(len(z) // factor)
+    spectrum = np.fft.fft(z[: round(n * factor)])
+    keep = np.concatenate([spectrum[: (n + 1) // 2], spectrum[len(spectrum) - n // 2 :]])
+    return np.fft.ifft(keep) * n / len(spectrum)
+
+
 def powers(z, ends, mps):
     """The power of each band for windows with these ends (samples). A window out of the data: nan."""
     n = np.arange(WINDOW) / FS
@@ -203,9 +224,26 @@ def one_curve(shot, zero):
     return np.array([np.interp(TAU_FINE, scaled, col, **nan) for col in t.T]).T
 
 
+def fast_rows(known, mps):
+    """Step 6: the rows of a reference speed above SLOW_MAX. known: for each shot the samples, the
+    time of the pass from the first sample (ms) and the speed."""
+    tau = np.arange(N_TAU) * TAU_STEP + TAU_MIN
+    stack = []
+    for z, zero, speed in known:
+        factor = mps / speed
+        ends = np.round((zero / factor - tau / time_scale(mps)) * FS / 1000).astype(int)
+        stack.append(slices(faster(z, factor), ends, bands()))
+    stack = np.array(stack)
+    count = (~np.isnan(stack)).sum(axis=0)
+    mean = np.nansum(stack, axis=0) / np.maximum(count, 1)
+    mean[count < MIN_SHOTS] = np.nan
+    return mean
+
+
 def make_table(shots):
     """The arrays of the header, and the number of the shots in it."""
-    curves = [one_curve(s, z) for s in shots if (z := find_zero(s)) is not None]
+    pairs = [(s, z) for s in shots if (z := find_zero(s)) is not None]
+    curves = [one_curve(s, z) for s, z in pairs]
     if len(curves) < MIN_SHOTS:
         raise SystemExit("not enough shots with a pass time")
     stack = np.array(curves)
@@ -214,7 +252,18 @@ def make_table(shots):
     mean[count < MIN_SHOTS] = np.nan
     mean = mean[(np.arange(N_TAU) * TAU_STEP).astype(int)]
     mps = bands()
-    rows = np.array([[np.interp(mps / v, U, row) for row in mean] for v in SPEEDS])
+    known = []
+    for s, zero in pairs:
+        z = repaired(s)
+        known.append((z, zero - s["first_ms"], shot_speed(s, zero, z, np.sort(mps))))
+    rows = np.array(
+        [
+            fast_rows(known, v)
+            if v > SLOW_MAX
+            else [np.interp(mps / v, U, row) for row in mean]
+            for v in SPEEDS
+        ]
+    )
     known = ~np.isnan(rows)
     mid = np.where(known, rows, 0).sum(axis=2) / np.maximum(known.sum(axis=2), 1)
     rows = np.where(known, rows - mid[:, :, None], 0.0)
@@ -244,15 +293,18 @@ def header(shots) -> str:
         f"#define RCT_N_NEG      {N_NEG}        /* receding bands, after the approaching bands */",
         f"#define RCT_N_SPEED    {len(SPEEDS)}        /* reference speeds */",
         f"#define RCT_SPEED_MIN  {num(SPEEDS[0])}      /* m/s */",
-        f"#define RCT_SPEED_STEP {num(SPEEDS[1] - SPEEDS[0])}",
+        f"#define RCT_SPEED_MAX  {num(SPEEDS[-1])}",
         f"#define RCT_N_TAU      {N_TAU}        /* rows: time before the pass at {REF_MPS:g} m/s */",
         f"#define RCT_TAU_MIN    ({num(TAU_MIN)})   /* ms */",
         f"#define RCT_TAU_STEP   {num(TAU_STEP)}",
         f"#define RCT_RANK       {RANK}",
         "",
-        f"/* (reference speed / {REF_MPS:g})^{EXPONENT:g}: time before the pass x this = time of the row. */",
+        f"/* m/s. Above {SLOW_MAX:g} m/s: a model, recorded swings played faster (issue #690). */",
+        f"RCT_ATTR static const float rct_speed[RCT_N_SPEED] = {line(SPEEDS)};",
+        f"/* Time before the pass x this = time of the row: (reference speed / {REF_MPS:g})^{EXPONENT:g} up to {SLOW_MAX:g} m/s, then",
+        " * in proportion to the speed. */",
         f"RCT_ATTR static const float rct_scale[RCT_N_SPEED] = "
-        f"{line((SPEEDS / REF_MPS) ** EXPONENT)};",
+        f"{line(time_scale(SPEEDS))};",
         "/* A slice (mean removed) x this = its RCT_RANK numbers. */",
         "RCT_ATTR static const float rct_basis[RCT_N_POS + RCT_N_NEG][RCT_RANK] = {",
         *(f"    {line(r)}," for r in basis),

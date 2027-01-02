@@ -213,7 +213,7 @@ def wait_warnings(events: Events) -> list[str]:
     return [e.text for e in events.of(out.Message) if e.level == "warning" and "Warning:" in e.text]
 
 
-@pytest.mark.parametrize(("firmware", "flashes"), [("0.12.0", 0), ("0.15.1", 8)])
+@pytest.mark.parametrize(("firmware", "flashes"), [("0.12.0", 0), ("0.16.0", 8)])
 def test_the_user_sees_that_an_old_profile_gives_no_ball_flash(
     tmp_path: Path, arm_sim_setup: SimSetup, firmware: str, flashes: int
 ) -> None:

@@ -55,6 +55,7 @@ from PySide6.QtWidgets import (
 from flopshot import problemreport
 from flopshot.cameras.rotation import load_rotations
 from flopshot.core import commands as cmd
+from flopshot.core.ball_pictures import SHOT_TYPES
 from flopshot.core.referencing import CAPTURE_ONLY_TEXT, NO_RECORD_TEXT
 from flopshot.dataset.reference_entry import range_warning, reading_text
 from flopshot.output.sendstate import RecordSend, RecordSendState
@@ -130,11 +131,14 @@ from flopshot.ui.settings_page import SettingsPage
 from flopshot.ui.setup_light import LightInputs, LightView, SetupLight, light_view
 from flopshot.ui.setup_page import SetupPage
 from flopshot.ui.setup_steps import (
+    NEXT_SHOT,
+    SHOT_TYPE,
     TITLES,
     OutputView,
     SetupInputs,
     StepKey,
     StepState,
+    next_shot_type,
     setup_mark,
     setup_steps,
 )
@@ -273,6 +277,7 @@ class MainWindow(QMainWindow):
         self.proxy = proxy
         self.prefs = prefs or Preferences()
         self.store = store
+        self._shot_type = SHOT_TYPE
         self.data_root = data_root
         self.offer_open_sessions = offer_open_sessions
         #: The folder of the app log (menu Help), or None: this app writes no log file.
@@ -806,6 +811,7 @@ class MainWindow(QMainWindow):
                 self.camera_page.changes() if shows else 0,
                 getattr(self.setup_light.event, "state", "") == "on",
                 self.focus_step.done,
+                self.shot_type(),
             )
         )
         self.setup_page.show_steps(steps)
@@ -948,9 +954,20 @@ class MainWindow(QMainWindow):
             "tee_on": lambda: self.switch_tee_watcher(True),
             "tee_off": lambda: self.switch_tee_watcher(False),
             "output": self.switch_output,
+            NEXT_SHOT: self.next_shot_type,
         }
         does[action]()
         self.update_setup()
+
+    def shot_type(self) -> str:
+        """The shot type for the number of the ball pictures (issue #683). The app keeps it."""
+        kept = str(self.store.value("shot_type") or "") if self.store is not None else ""
+        return kept if kept in SHOT_TYPES else self._shot_type
+
+    def next_shot_type(self) -> None:
+        self._shot_type = next_shot_type(self.shot_type())
+        if self.store is not None:
+            self.store.setValue("shot_type", self._shot_type)
 
     def switch_tee_watcher(self, on: bool) -> None:
         """The switch of the step "Tee watcher": the path of "Tee watcher on" in the page

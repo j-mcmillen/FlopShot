@@ -377,7 +377,7 @@ def test_the_edge_has_priority(
     assert (r["club_speed_mps"] is None) is (r["impact_pred_us"] is None) is (club == 0)
 
 
-@pytest.mark.parametrize("mps", [None, 35.0])
+@pytest.mark.parametrize("mps", [None, 39.3])
 def test_with_no_value_the_settings_give_the_times(mps: float | None) -> None:
     r = auto_shot("club_delay_us 40000", mps=mps)
     assert after_radar(r, "club_flash_us") == [40_000 + 5000 * k for k in range(4)]
@@ -389,13 +389,15 @@ def test_with_no_value_the_settings_give_the_times(mps: float | None) -> None:
 
 @pytest.mark.parametrize(
     ("mps", "pattern", "club_us"),
-    [  # 1.7 x the radar speed: 9.35, 10.2, 17, 24.99, 25.16, 27.2 m/s (issue #643)
+    [  # 1.53 x the radar speed: 8.42, 9.95, 10.1, 15.3, 24.9, 25.1, 29.99, 30.01 m/s (issue #690)
         (5.5, (7, 4400), 5000),
-        (6.0, (8, 3500), 3500),
+        (6.5, (7, 4400), 5000),
+        (6.6, (8, 3500), 3500),
         (10.0, (8, 3500), 3500),
-        (14.7, (8, 3500), 3500),
-        (14.8, (8, 2000), 1750),
-        (16.0, (8, 2000), 1750),
+        (16.3, (8, 3500), 3500),
+        (16.4, (8, 2000), 1750),
+        (19.6, (8, 2000), 1750),
+        (19.62, (8, 1500), 1500),
     ],
 )
 def test_the_rows_of_the_table(mps: float, pattern: tuple[int, int], club_us: int) -> None:
@@ -578,11 +580,11 @@ def test_the_curve_gives_the_times() -> None:
 
 
 @pytest.mark.parametrize(
-    ("mps", "pattern"), [(3.7, (8, 8500)), (4.7, (8, 8500)), (4.8, (7, 4400)), (5.5, (7, 4400))]
+    ("mps", "pattern"), [(3.7, (8, 8500)), (5.2, (8, 8500)), (5.3, (7, 4400)), (5.5, (7, 4400))]
 )
 def test_a_slow_shot_gets_the_first_row(mps: float, pattern: tuple[int, int]) -> None:
     """The first row (issue #643): only ``club_auto`` 2 gives a speed below 5.24 m/s. The limit
-    of 8 m/s at the impact is 4.71 m/s on the radar."""
+    of 8 m/s at the impact is 5.23 m/s on the radar."""
     r = curve_shot(mps=mps)
     assert flash(r) == pattern and r["impact_pred_us"] is not None
     club = r["club_flash_us"]
@@ -703,11 +705,50 @@ def test_a_stop_keeps_the_last_estimate_before_it() -> None:
 
 def test_the_edge_that_was_early_for_an_earlier_estimate_stays_ignored() -> None:
     # 44 ms is 11 ms before the impact of the first estimate, and 2 ms before that of the second.
-    estimates = (records.Estimate(KNOWN, 50_000, 10.0), records.Estimate(45_000, 41_000, 10.0))
+    first = [records.Estimate(t, 50_000, 10.0) for t in (KNOWN, KNOWN + 5000, KNOWN + 10_000)]
+    estimates = (*first, records.Estimate(45_000, 41_000, 10.0))
     r = curve_shot(estimates=estimates, edge_us=44_000)
     assert (r["ball_start"], r["mic_early_ignored"]) == ("predicted", 1)
     assert r["mic_us"] - r["radar_us"] == 44_000 and values(r)[2] == 46_000
     assert records.start_edge_us(r) is None and records.predicted_us(r) == r["flash_us"][0]
+
+
+@pytest.mark.parametrize(("age", "start"), [(8000, "predicted"), (8001, "mic")])
+def test_a_prediction_that_the_fit_does_not_confirm_refuses_no_edge(age: int, start: str) -> None:
+    """Firmware 0.16.0 (issue #690): a fast swing whose first estimate was that of a slow one."""
+    r = curve_shot(estimates=(records.Estimate(KNOWN, 90_000, 10.0),), edge_us=KNOWN + age)
+    assert r["ball_start"] == start
+
+
+@pytest.mark.parametrize(
+    ("edge_us", "pattern"), [(20_000, (8, 1500)), (26_000, (8, 1500)), (60_000, (8, 2000))]
+)
+def test_the_time_to_an_early_start_gives_the_row(edge_us: int, pattern: tuple[int, int]) -> None:
+    """Firmware 0.16.0 (issue #690): also if the time gives a speed above the table (20 ms)."""
+    r = curve_shot(estimates=(records.Estimate(11_000, 120_000, 3.7),), edge_us=edge_us)
+    assert r["ball_start"] == "mic" and r["club_fast"] is True and flash(r) == pattern
+
+
+@pytest.mark.parametrize("mps", [31.26, 31.28])
+def test_an_estimate_at_the_end_of_the_table_refuses_no_edge(mps: float) -> None:
+    """Firmware 0.16.0 (issue #690): the swing is possibly faster, and the prediction late."""
+    r = curve_shot(mps=mps, edge_us=CURVE_IMPACT - 15_000)
+    fast = mps > 31.27
+    assert r["ball_start"] == ("mic" if fast else "predicted") and flash(r) == (8, 1500)
+    assert r.get("club_fast") is (True if fast else None)
+    parsed = parse_line(dumps_record(r))
+    assert isinstance(parsed, Shot) and parsed.club_fast is fast
+    lines = console.shot_lines("READY", 0, r)
+    assert any("too low" in line for line in lines) is fast
+
+
+def test_the_impact_before_the_pass() -> None:
+    """Firmware 0.16.0 (issue #690): a negative distance. The edge of the impact starts."""
+    values = ("impact_offset_mm -110", "impact_margin_us 5000")
+    r = curve_shot(*values, mps=11.0, edge_us=PASS - 10_000 + 1400)
+    assert r["ball_start"] == "mic" and r["impact_pred_us"] == r["club_pass_us"] - 10_000
+    r = curve_shot("impact_offset_mm -110", mps=11.0)
+    assert after_radar(r, "flash_us")[0] == PASS - 10_000
 
 
 def test_the_microphone_listens_again_2_ms_after_an_early_edge() -> None:

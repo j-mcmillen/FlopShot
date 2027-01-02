@@ -40,7 +40,6 @@ from flopshot.ui.setup_pictures import CameraPictures
 from flopshot.ui.setup_steps import (
     BUTTON_TEXTS,
     DETAILS,
-    DETAILS_TIP,
     Step,
     StepKey,
     StepState,
@@ -200,7 +199,6 @@ class StepRow(QFrame):
         #: The second button, as a small link: the page of the step while the button does more.
         self.details_button = ElidedButton(DETAILS, min_text=DETAILS)
         self.details_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.details_button.setToolTip(DETAILS_TIP)
         self.details_button.setStyleSheet(LINK_CSS)
         self.details_button.clicked.connect(self._on_details)
         self.details_button.hide()
@@ -271,6 +269,8 @@ class StepRow(QFrame):
         self.button.setText(step.button)
         self.button.setToolTip(step.tip)
         self.button.setVisible(bool(step.button))
+        self.details_button.setText(step.details_text)
+        self.details_button.setToolTip(step.details_tip)
         self.details_button.setVisible(bool(step.details))
         self.button.setStyleSheet(
             style.button_css(style.MISSED, style.BACKGROUND, 3)

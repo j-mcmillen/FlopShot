@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -72,6 +73,8 @@ SETTING = "impact_offset_mm"
 #: The first protocol version that takes the setting while the strobe is armed (controller link
 #: section 16.1).
 ARMED_PROTO = 11
+#: The first firmware that takes a negative distance (issue #690). The protocol version is the same.
+NEGATIVE_FROM = (0, 16)
 TAG_OFFSET = "offset_apply"
 #: The wait after a ``set`` that the controller did not take.
 RETRY_NS = 30_000_000_000
@@ -253,7 +256,19 @@ class OffsetManager:
         """The value that waits until the controller can take it, or None."""
         if not self.enabled or self.problem:
             return None
-        return self.learning.to_send((self.core.controller_settings or {}).get(SETTING))
+        present = (self.core.controller_settings or {}).get(SETTING)
+        value = self.learning.to_send(present)
+        if value is not None and value < 0 and not self.negative_taken:
+            # The nearest value that the controller takes, or nothing if it has this value.
+            return 0 if isinstance(present, int) and present > 0 else None
+        return value
+
+    @property
+    def negative_taken(self) -> bool:
+        """The controller takes a negative distance (firmware 0.16.0, issue #690)."""
+        hello = self.core.hello
+        found = re.match(r"(\d+)\.(\d+)", (hello.fw if hello is not None else None) or "")
+        return found is not None and (int(found[1]), int(found[2])) >= NEGATIVE_FROM
 
     @property
     def armed_send(self) -> bool:

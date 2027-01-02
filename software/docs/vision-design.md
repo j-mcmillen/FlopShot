@@ -1823,11 +1823,33 @@ This is not a step of the analysis of a record. The module `flopshot.analysis.vi
 - **The path.** The ball starts at its place at rest along the target line, with gravity and without the air drag. `flash_counts` gives, for each camera, speed and launch angle, the number of flashes with the ball completely in the picture (the rule of section 6.3).
 - **The position of the ball.** `ball_position` calculates it from the circles of the tee watcher in the two cameras (`triangulate_circles`). Images that are more than 6 px from one common ball give no position.
 - **A better place.** `better_place` examines the places on the target line through the ball, 0.40 m to each side in steps of 0.01 m. It selects the place with the most flashes for the camera that has fewer, then for the two cameras together. Of the places with this best count, it takes the nearest range and goes 0.03 m into it (the middle of a range that is shorter than 0.06 m): a small error of the user then keeps the count. A move below 0.03 m gives no advice. A place is permitted if the ball and the point 0.08 m before it (the side from which the club comes, assumption S3 of the [camera geometry study](camera-geometry-study.md)) are in the two pictures. Its distance from camera A must be 0.5 m to 0.7 m, or not farther out of this range than the ball is now.
-- **Limit: a flight to the left** (the pictures of a left-handed player). The counts are correct, but there is usually no advice: the distance is from camera A, and the move against such a flight makes it larger. The app supports only right-handed players now.
+- **Limit: a flight to the left** (the pictures of a left-handed player). The counts are correct, but there is usually no advice: the distance is from camera A, and the move against such a flight makes it larger. A change of this rule alone has no use: the session calibration refuses a fixture that points more than 45 degrees from the direction from camera A to camera B (`fixture_direction`, [fixture specification](calibration-fixture-spec.md)). The app supports only right-handed players now.
+- **The place is for the cameras only.** The function does not know the radar. A move of the ball also changes the distance from the pass at the radar to the impact ([impact prediction](radar-impact-prediction.md)).
 
 **Check with the real unit.** The synthetic unit of `tests/view_rig.py` has the numbers of 1 January 2027: focal length 1333 px, baseline 0.245 m, the ball at X = 0.015 m and Z = 0.708 m, flash period 3.5 ms, first flash 2.07 ms after the impact (the travel time of the sound). The turns of the cameras (11.7 and 10.7 degrees) are those of the measured unit of issue #218, and the principal columns put the ball at its measured columns. The real shots had launch angles of approximately 8 to 13 degrees and went 4 to 15 degrees away from the unit (HLA -4 to -15 degrees). With a launch angle of 12 degrees and a flight 10 degrees away from the unit, the ball moves 130 px (A) and 165 px (B) for each flash at 25 m/s; the real records have 113 to 139 px and 151 to 179 px. The function gives 4 flashes in camera A and 3 in camera B for the speeds from 22.7 m/s to 27.0 m/s, as in the real records, and 4 and 2 at 27.3 m/s (the limit of this synthetic unit). Along the target line the ball moves faster across the picture: 4 and 3 up to 23.6 m/s, and one flash less in a camera or in the two cameras above that.
 
 **Check with the real records** (1 January 2027, the real calibrations, and the measured speed and launch angle of each shot). With the measured HLA, the function gives the real number of images in the two cameras for each of 10 direct shots. Along the target line, it gives one image less in 3 of them. The text for the user is for a flight along the target line: a shot away from the unit can give one image more.
+
+**Full swings with enclosure version 2** (calculated on 2 January 2027 from the design values of [the unit study](unit-geometry-study.md), section 2, with the lenses of the camera calibration of 2 January; nobody built or tried this unit). 8 flashes, the first one 2 ms after the launch, flight along the target line. Each cell: camera A / camera B. "Mark": the ball in front of the middle, 670 mm from the lenses. The moves are against the flight direction.
+
+| Shot (speed, launch angle) | Period | Mark | 0.05 m | 0.10 m | 0.15 m | 0.20 m |
+| --- | --- | --- | --- | --- | --- | --- |
+| Driver (70 m/s, 11 degrees) | 2000 us | 2 / 2 | 2 / 2 | 3 / 3 | 3 / 3 | 4 / 3 |
+| | 1500 us | 3 / 2 | 3 / 3 | 4 / 3 | 4 / 4 | 5 / 4 |
+| 7-iron (54 m/s, 17 degrees) | 2000 us | 3 / 3 | 3 / 3 | 4 / 4 | 4 / 4 | 5 / 5 |
+| | 1500 us | 4 / 3 | 4 / 4 | 5 / 5 | 6 / 5 | 6 / 6 |
+| Wedge (40 m/s, 28 degrees) | 2000 us | 5 / 4 | 5 / 5 | 6 / 6 | 7 / 6 | 8 / 7 |
+| | 1500 us | 6 / 5 | 7 / 6 | 8 / 7 | 8 / 8 | 8 / 8 |
+| Chip (25 m/s, 12 degrees) | 3500 us | 4 / 4 | 5 / 4 | 5 / 5 | 6 / 5 | 6 / 6 |
+| | 2000 us | 7 / 6 | 8 / 7 | 8 / 8 | 8 / 8 | 8 / 8 |
+
+- The point 0.08 m before the ball leaves the picture of camera A at a move of 0.24 m to 0.26 m.
+- A ball that is 45 mm higher (a tee peg) has the same counts, except the wedge: 6 / 5 in place of 6 / 6 at 0.10 m with 2000 us.
+- Launch directions of 6 degrees to each side, a turn of a camera that is wrong by 1 degree, a distance between the cameras that is wrong by 5 mm and a tilt that is wrong by 1 degree each change a count by one image at most.
+- The ball is 0.67 m to 0.87 m from the cameras in the pictures. With the design focus (F2.0, 0.58 m), the blur is 0.8 px at 0.70 m and 1.5 px at 0.87 m.
+- **The radar limits the move** ([run sheet of the net session](net-session.md), section 3.3): this calculation does not contain it.
+
+**The unit of 1 January 2027** (enclosure version 1, the real calibrations, first flash 2 ms after the launch, 2000 us, for the chip 3500 us). From the place of the real shots: driver 2 / 1, 7-iron 2 / 2, wedge 4 / 3, chip 4 / 3. With a move of 0.25 m against the flight: 4 / 3, 5 / 4, 7 / 6 and 6 / 6. These numbers do not apply to version 2.
 
 ## 9. Error model
 
