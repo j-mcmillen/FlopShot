@@ -129,8 +129,14 @@ def judge(c: Candidate, others: Sequence[Candidate], ctx: Context) -> FitReason 
         return "image_mismatch"
     if off + lost > s.flight_lost_part * len(c.checks) or quality(c) > s.flight_chi2_max:
         return "image_mismatch"
-    if c.missing():
+    if c.missing() or c.rest_missing:
         return "image_mismatch"
+    if c.rest is not None and not c.path.straight:
+        # The images of a flight after a bounce are after the bounce. Images of the club head can
+        # give a flat "flight" that is at the mat only after most of them (issue #692).
+        after = [k for k in c.checks if k.state == "agrees" and k.event.t > c.begin - 1e-3]
+        if len(after) < s.flight_images_min:
+            return "few_images"
     if _speed_sigma(c.path, v, s) > s.flight_speed_sigma_max * speed:
         return "few_images"
     best = value(c, s)
@@ -353,7 +359,7 @@ def _launch(c: Candidate, ctx: Context) -> tuple[float | None, float | None]:
         # possibly an image in flight, the launch was before it.
         if not c.rest_sure:
             return None, None
-        if ctx.impact_s is None and launch_shifts(ctx.shot.scene, c):
+        if ctx.impact_s is None and launch_shifts(ctx.shot, c):
             return None, None
         return path.t0, math.sqrt(max(float(path.cov[6, 6]) * more, 0.0))
     if not math.isfinite(c.begin):
@@ -387,7 +393,7 @@ def build(c: Candidate, reason: FitReason | None, ctx: Context) -> FlightResult:
     if reason is None:
         launches = [] if launch is None else [launch]
         if path.straight and c.rest is not None:
-            launches = [path.t0, *(path.t0 + d for d in launch_shifts(ctx.shot.scene, c))]
+            launches = [path.t0, *(path.t0 + d for d in launch_shifts(ctx.shot, c))]
         flashes = len(c.flashes(ctx.views, s.flight_agree_px))
         spacing = spacing_evidence(
             c, ctx.shot, launches, at_rest, moving, ctx.pictures, ctx.zero_us, s, flashes

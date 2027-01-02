@@ -25,6 +25,9 @@ from flopshot.analysis.flight.path import Path, shown
 from flopshot.analysis.flight.score import ScoreMap
 from flopshot.analysis.settings import AnalysisSettings
 
+#: A flight without a ball at rest in the pictures: the tangent of the largest angle from the target
+#: line (25 degrees, ``flight_side_deg``) for the starts with the best mean score.
+_SIDE_AWAY = 0.47
 #: Two flashes are farther apart than this (s). The controller permits 421 us or more (controller
 #: link, section 7.7).
 FLASH_GAP_S = 4e-4
@@ -122,10 +125,12 @@ class Scene:
         t0: np.ndarray,
         rest: Rest | None,
         begin: np.ndarray,
+        images: np.ndarray | None = None,
     ) -> np.ndarray:
         """The scores of N paths: ``start`` (N, 3) at ``t0`` (N,) with the velocity ``v`` (N, 3).
         A flash after ``begin`` (N,) shows the ball on the path. With ``rest``, a picture with an
-        earlier flash shows the ball at rest, and a picture without one does not."""
+        earlier flash shows the ball at rest, and a picture without one does not. ``images`` (N,)
+        gets the number of the ball images in flight that each path has in the pictures."""
         n = len(t0)
         zero = self.settings.flight_score_zero
         total = np.zeros(n)
@@ -172,6 +177,8 @@ class Scene:
                         if f in near:
                             near[f][beside] = True
                 total[index[seen]] += np.maximum(q[seen], 0.0) - zero
+                if images is not None:
+                    images[index[seen]] += 1
             for f, q in rest_q.items():
                 gone = ~before[f] & ~near[f]
                 total += np.where(before[f], max(q - zero, -0.1), 0.0)
@@ -496,9 +503,21 @@ class Scene:
                 continue
             # Without the ball at rest in the score: the time of the impact is not known here.
             # An image near the mat can be before the bounce: it does not count.
-            total = self.score(start[ok], v[ok], t0[ok], None, begin[ok] + 1e-3)
-            most = s.flight_starts_away if away and rest is None else s.flight_starts_max
-            for k in _different(total, v[ok], begin[ok], most):
+            images = np.zeros(int(ok.sum()))
+            late = 0.0 if away and rest is None else 1e-3
+            total = self.score(start[ok], v[ok], t0[ok], None, begin[ok] + late, images)
+            best = _different(total, v[ok], begin[ok], s.flight_starts_max)
+            if away and rest is None:
+                # The club head gives slow paths with many images that agree a little: a large sum.
+                # The ball agrees well at each image of its path, also if there are only two.
+                side = np.abs(v[ok] @ np.cross(self.ahead, self.up))
+                straight = side < _SIDE_AWAY * (v[ok] @ self.ahead)
+                for least, most in ((3, s.flight_starts_away), (2, s.flight_starts_max)):
+                    fair = straight & (images >= least)
+                    mean = np.where(fair, total / np.maximum(images, 1.0), -np.inf)
+                    more = _different(mean, v[ok], begin[ok], most)
+                    best.extend(k for k in more if fair[k] and k not in best)
+            for k in best:
                 path = Path(
                     False,
                     float(t0[ok][k]),
@@ -510,6 +529,9 @@ class Scene:
                     g,
                 )
                 out.append(Found(path, rest, float(total[k])))
+        if away:
+            free = [f for f in out if f.rest is None]
+            return [*free, *_in_turn([f for f in out if f.rest is not None])]
         return _in_turn(out)
 
     def _with_one_camera(

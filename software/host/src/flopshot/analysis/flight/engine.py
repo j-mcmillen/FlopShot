@@ -34,8 +34,10 @@ _REACH = (14.0, 9.0, 6.0, 6.0)
 _SAME_PX = 0.5
 #: A ball image this soon after the start of the free flight (s) can still be in contact.
 _CONTACT_S = 3e-4
+#: Two times that differ by less than this (s) are the time of the same flash.
+_SAME_TIME_S = 5e-5
 #: A launch time this near to a flash (s) is possibly the time of that flash (``rest_is_sure``).
-_FIRST_FLASH_S = 3e-4
+_FIRST_FLASH_S = 1e-4
 #: A flight through the image of the "ball at rest" is not correct if that image adds more than
 #: this to the squared residuals.
 _FLIES_CHI2 = 9.0
@@ -95,6 +97,8 @@ class Candidate:
     score: float
     #: False: the ball at rest can be one of the images in flight (issue #692, ``rest_is_sure``).
     rest_sure: bool = True
+    #: The number of the pictures that do not show the ball at rest, but must (``rest_missing``).
+    rest_missing: int = 0
 
     def missing(self) -> int:
         """The number of the flashes whose ball image is in no camera, at dark places."""
@@ -438,7 +442,7 @@ def _refine(
     checks = _examine(shot, path, begin, used, found.rest)
     first = _first(scene, path, [(c.event.t, c.state == "agrees") for c in checks], begin)
     checks = tuple(c for c in checks if c.event.t > first + _CONTACT_S)
-    return Candidate(
+    made = Candidate(
         path,
         max(_begin(scene, path), first),
         found.rest,
@@ -448,20 +452,26 @@ def _refine(
         found.score,
         rest_is_sure(shot, path, begin, found.rest),
     )
+    return replace(made, rest_missing=rest_missing(shot, made, begin))
 
 
 def rest_is_sure(shot: Shot, path: Path, begin: float, rest: Rest | None) -> bool:
     """False if the "ball at rest" of a path can be one of its images in flight (stream mode, issue
-    #692): no picture with only flashes before ``begin`` shows the ball there and, for a straight
-    path, the launch time is the time of a flash. A flight also passes that place at that time."""
+    #692). A ball at rest is in the picture at each flash before ``begin``, a ball in flight is at
+    that place at one flash only. Thus the place is not sure if one flash explains all the pictures
+    that show it, and if, for a straight path, the launch time is the time of a flash: a flight
+    passes the place at such a time."""
     scene = shot.scene
     if rest is None or not scene.stream:
         return True
+    flashes: set[tuple[str, int, int]] | None = None
     for cam, events in scene.events.items():
-        late = {f for e in events if e.t > begin - _FIRST_FLASH_S for f in e.frames}
-        early = {f for e in events for f in e.frames} - late
-        if any(shot.rest_seen.get(rest_key(cam, rest, f)) is not None for f in early):
-            return True
+        for frame in {f for e in events for f in e.frames}:
+            if shot.rest_seen.get(rest_key(cam, rest, frame)) is not None:
+                mine = {e.key for e in events if frame in e.frames and e.t < begin + _FIRST_FLASH_S}
+                flashes = mine if flashes is None else flashes & mine
+    if flashes is not None and not flashes:
+        return True
     if not path.straight:
         return False
     times = np.array([e.t for events in scene.events.values() for e in events])
@@ -525,7 +535,7 @@ def value(c: Candidate, s: AnalysisSettings) -> float:
             total -= 0.8
         else:
             total -= 0.5
-    total -= c.missing()
+    total -= c.missing() + c.rest_missing
     if c.rest is None:
         total -= s.flight_no_rest_cost
     # Images of the two cameras from different flashes can agree with a wrong path, but only with
@@ -603,11 +613,12 @@ def _in_view(scene: Scene, path: Path, begin: float) -> int:
     return out
 
 
-def launch_shifts(scene: Scene, c: Candidate) -> list[float]:
+def launch_shifts(shot: Shot, c: Candidate) -> list[float]:
     """The other launch times (s, relative to that of ``c``) that give the same images: the ball
     is out of the view before the last flash, thus the flash of its first image is not known. The
     speed and the direction are the same for all of them."""
-    gap = _flash_gap(scene)
+    scene = shot.scene
+    gap = _ball_gap(scene) if scene.stream else _flash_gap(scene)
     if gap is None or not c.path.straight:
         return []
     images = _in_view(scene, c.path, c.path.t0)
@@ -616,14 +627,66 @@ def launch_shifts(scene: Scene, c: Candidate) -> list[float]:
         t0 = c.path.t0 + k * gap
         if k == 0 or t0 < scene.first_time():
             continue
+        if scene.stream and not _same_pictures(shot, c, k * gap):
+            continue
         if _in_view(scene, replace(c.path, t0=t0), t0) == images:
             out.append(k * gap)
     return out
 
 
+def _ball_gap(scene: Scene) -> float | None:
+    """The time between two ball flashes (s)."""
+    t = sorted({e.t for events in scene.events.values() for e in events if e.kind == "ball"})
+    return float(np.median(np.diff(t))) if len(t) > 1 else None
+
+
+def _same_pictures(shot: Shot, c: Candidate, shift: float) -> bool:
+    """True if the pictures of a stream window permit the launch time of ``c`` moved by ``shift``:
+    each image has a flash in its picture at the moved time, and the ball at rest is in the
+    pictures in which that launch time needs it, and not in the others."""
+    for k in c.checks:
+        if k.state == "agrees" and not any(
+            abs(e.t - k.event.t - shift) < _SAME_TIME_S and k.frame in e.frames
+            for e in shot.scene.events[k.camera]
+        ):
+            return False
+    if c.rest is None:
+        return True
+    begin = c.path.t0 + shift
+    return not rest_missing(shot, c, begin) and not any(
+        all(e.t > begin for e in events if f in e.frames)
+        for cam, events in shot.scene.events.items()
+        for f in {f for e in events for f in e.frames}
+        if shot.rest_seen.get(rest_key(cam, c.rest, f)) is not None
+    )
+
+
+def rest_missing(shot: Shot, c: Candidate, begin: float) -> int:
+    """The number of the pictures with a flash before ``begin`` (s) that are dark at the place of
+    the ball at rest: the ball was not there, thus the launch was before that flash (issue #692).
+    Only in stream mode."""
+    if c.rest is None or not shot.scene.stream:
+        return 0
+    s, count = shot.settings, 0
+    for cam, view in shot.scene.views.items():
+        levels = [
+            shot.level(cam, k.xy, float(view.radius(c.path.at(k.event.t))), (k.frame,))
+            for k in c.checks
+            if k.camera == cam and k.state == "agrees"
+        ]
+        if not levels:
+            continue
+        xy, r = shown(view, c.rest.p, c.path.down_px), float(view.radius(c.rest.p))
+        sure = [e for e in shot.scene.events.get(cam, ()) if len(e.frames) == 1]
+        for frame in {e.frames[0] for e in sure if e.t < begin - _FIRST_FLASH_S}:
+            level = shot.level(cam, xy, r, (frame,))
+            count += level < s.flight_dark_part * float(np.median(levels))
+    return count
+
+
 def at_impact(shot: Shot, c: Candidate, prior_of: PriorOf, impact_s: float) -> Candidate:
     """``c`` with the launch time nearest to ``impact_s`` of those that give the same images."""
-    shift = min([0.0, *launch_shifts(shot.scene, c)], key=lambda d: abs(c.path.t0 + d - impact_s))
+    shift = min([0.0, *launch_shifts(shot, c)], key=lambda d: abs(c.path.t0 + d - impact_s))
     if shift == 0.0 or c.rest is None:
         return c
     start = Found(replace(c.path, t0=c.path.t0 + shift), c.rest, c.score)
@@ -716,6 +779,12 @@ def _times(c: Candidate) -> set[float]:
     return {k.event.t for k in c.checks if k.state == "agrees"}
 
 
+def _passes(c: Candidate, rest: Rest, s: AnalysisSettings) -> bool:
+    """True if the path is at the place of ``rest`` at the time of one of its images."""
+    away = [float(np.linalg.norm(c.path.at(t) - rest.p)) for t in _times(c)]
+    return min(away, default=math.inf) < s.flight_rest_miss_max_m
+
+
 def _same_flight(a: Candidate, b: Candidate) -> bool:
     """The two paths have the same velocity at the start of the flight ``b``."""
     va, vb = (c.path.speed_at(b.begin if math.isfinite(b.begin) else b.path.t0) for c in (a, b))
@@ -740,20 +809,18 @@ def choose(
         return found
     a, b = straight[0], bounce[0]
     # A flight without a ball at rest that has the images of the straight path and more: the place
-    # of the "ball at rest" is then one of the images in flight. Not if a picture surely shows the
-    # ball at rest of a flight after a bounce.
-    bounced = b.rest is not None and b.rest_sure
+    # of the "ball at rest" is then one of the images in flight. Not if the best flight after a
+    # bounce has a ball at rest that is at no image of that flight.
     flies = [
         c
         for c in bounce
-        if not bounced
-        and c.rest is None
+        if c.rest is None
         and c.count("agrees") > a.count("agrees") + (0 if not a.rest_sure else 2)
         and not c.count("off")
         and (_same_flight(a, c) or len(_times(a)) < 2)
         and c.path.chi2 < a.path.chi2 + _FLIES_CHI2
     ]
-    if flies:
+    if flies and (b.rest is None or _passes(flies[0], b.rest, s)):
         return [flies[0], *(c for c in found if c is not flies[0])]
     va, vb = value(a, s), value(b, s)
     if (
