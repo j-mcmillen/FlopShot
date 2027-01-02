@@ -10,9 +10,16 @@ import numpy as np
 import pytest
 
 from flopshot.calibration import bundle, solve
-from flopshot.calibration.board import DEFAULT_BOARD
+from flopshot.calibration.board import DEFAULT_BOARD, BoardSpec
 from flopshot.calibration.budget import StereoModel, effects
-from flopshot.calibration.reach import MIN_DISTANCE_M, corner_cells, required_cells
+from flopshot.calibration.reach import (
+    BOARD_MARGIN_M,
+    MIN_DISTANCE_M,
+    board_margin_m,
+    corner_cells,
+    coverage_cells,
+    required_cells,
+)
 from flopshot.calibration.solve import CalibrationSettings, Picture, calibrate, empty_regions
 from flopshot.synth.camcal import (
     board_poses,
@@ -225,12 +232,58 @@ def test_the_lower_corners_of_the_reachable_part_are_necessary(rig, lowest_row, 
         assert "bottom" not in reason.text
 
 
+def test_the_region_of_the_coverage_comes_from_the_nominal_lens(rig) -> None:
+    """The guidance knows the region before the pictures, and the calculation uses the same one.
+    With the solved lens of camera B, the calculation asked for the bottom row, and the guidance
+    did not."""
+    need, must = coverage_cells((1280, 800), (8, 5), 0.094)
+    assert need[:4].all() and not need[4].any()
+    assert must == [(0, 0), (0, 7), (3, 0), (3, 7)]
+    need, must = coverage_cells((1280, 800), (8, 5), None)
+    assert need.all() and must == [(0, 0), (0, 7), (4, 0), (4, 7)]
+    # The default board at 94 mm: nominal limit row 636, solved camera B 641; the row starts at 640.
+    need, _ = coverage_cells((1280, 800), (8, 5), 0.094, DEFAULT_BOARD)
+    assert not need[4].any()
+    solved = {"focal_px": rig.camera_b.fy_px, "principal_row": rig.camera_b.cy_px}
+    margin = board_margin_m(DEFAULT_BOARD)
+    other = required_cells(
+        (1280, 800), (8, 5), camera_height_m=0.094, board_margin_m=margin, **solved
+    )
+    assert other[4].all()
+
+
+def test_the_margin_of_the_reach_comes_from_the_board(rig) -> None:
+    """Finding 4 of the review of pull request 682: the default board has smaller squares than the
+    board of the bench, thus it reaches the bottom row at a height of 105 mm."""
+    assert board_margin_m(DEFAULT_BOARD) == pytest.approx(0.023)
+    assert board_margin_m(BoardSpec(square_m=0.024, margin_m=0.007)) == pytest.approx(
+        BOARD_MARGIN_M
+    )
+    lens = {"focal_px": 1362.0, "principal_row": 364.0, "camera_height_m": 0.105}
+    assert not required_cells((1280, 800), (8, 5), **lens)[4].any()
+    margin = board_margin_m(DEFAULT_BOARD)
+    assert required_cells((1280, 800), (8, 5), board_margin_m=margin, **lens)[4].all()
+    # The calculation uses the margin of its board: no corner is in the bottom row.
+    poses = [p for p in board_poses(40) if p.v < 0.6]
+    pics = []
+    for p in truth_pictures(rig, poses):
+        dets = {}
+        for cam, d in p.detections.items():
+            keep = d.corners_px[:, 1] < 638.0
+            if np.count_nonzero(keep) >= 20:
+                dets[cam] = dataclasses.replace(d, ids=d.ids[keep], corners_px=d.corners_px[keep])
+        pics.append(Picture(p.name, dets))
+    high = CalibrationSettings(camera_height_m=0.1)
+    r = calibrate(pics, DEFAULT_BOARD, jackknife=False, settings=high)
+    assert "coverage" in codes(r, "refuse")
+
+
 def test_the_corner_cells_are_those_of_the_required_part() -> None:
     need = np.ones((5, 8), dtype=bool)
-    assert corner_cells(need) == {(0, 0), (0, 7), (4, 0), (4, 7)}
+    assert corner_cells(need) == [(0, 0), (0, 7), (4, 0), (4, 7)]
     need[4] = False
-    assert corner_cells(need) == {(0, 0), (0, 7), (3, 0), (3, 7)}
-    assert corner_cells(np.zeros((5, 8), dtype=bool)) == set()
+    assert corner_cells(need) == [(0, 0), (0, 7), (3, 0), (3, 7)]
+    assert corner_cells(np.zeros((5, 8), dtype=bool)) == []
 
 
 def test_the_coverage_rule_counts_only_the_cells_that_a_board_can_reach(rig) -> None:

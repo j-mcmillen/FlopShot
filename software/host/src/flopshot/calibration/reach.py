@@ -10,11 +10,25 @@ from __future__ import annotations
 
 import numpy as np
 
-#: The distance from the lower edge of the board to its lowest corners (m): one square of 24 mm
-#: and the white border of 7 mm.
+from flopshot.calibration.board import BoardSpec
+
+#: The nominal focal length of the design (4 mm lens, 3 micrometre pixels). The coverage rule uses
+#: the nominal lens, not the solved one: the region is then known before the pictures, and the
+#: guidance and the calculation ask for the same cells.
+NOMINAL_FOCAL_PX = 1333.3
+#: The margin of the board of the bench (m), for a caller without a board: one square of 24 mm and
+#: the white border of 7 mm. ``board_margin_m`` gives the value of a board.
 BOARD_MARGIN_M = 0.031
-#: The smallest distance (m) at which the guidance asks for a board.
+#: The smallest distance (m) of a usual target of the app (``board_target.COVER_BAND_M``). A target
+#: in the lower part of the image permits 0.30 m, but the rule does not ask for a cell that only
+#: such a near board gets.
 MIN_DISTANCE_M = 0.4
+
+
+def board_margin_m(spec: BoardSpec) -> float:
+    """The distance from the lower edge of the board to its lowest corners (m): one square and the
+    white border."""
+    return spec.square_m + spec.margin_m
 
 
 def required_cells(
@@ -33,7 +47,8 @@ def required_cells(
     ``camera_height_m``: the height of the cameras above the mat; None: each cell is required. A
     cell is not required when its top row is below ``principal_row + focal_px * (camera_height_m -
     board_margin_m) / min_distance_m``: the lowest image row that a corner of a board on the mat
-    can have at the distance ``min_distance_m``. The image must be upright and the camera level.
+    can have at the distance ``min_distance_m``. ``board_margin_m``: the function with this name
+    gives it for a board. The image must be upright and the camera level.
     """
     cols, rows = grid
     if camera_height_m is None:
@@ -43,10 +58,31 @@ def required_cells(
     return np.repeat((top <= lowest)[:, None], cols, axis=1)
 
 
-def corner_cells(required: np.ndarray) -> set[tuple[int, int]]:
+def corner_cells(required: np.ndarray) -> list[tuple[int, int]]:
     """The corners (row, column) of the part of the image that the coverage rule asks for: each of
     them must have corners of the board. Without a camera height: the four corners of the image."""
     rows, cols = np.flatnonzero(required.any(axis=1)), np.flatnonzero(required.any(axis=0))
     if rows.size == 0:
-        return set()
-    return {(int(r), int(c)) for r in (rows[0], rows[-1]) for c in (cols[0], cols[-1])}
+        return []
+    return sorted({(int(r), int(c)) for r in (rows[0], rows[-1]) for c in (cols[0], cols[-1])})
+
+
+def coverage_cells(
+    size: tuple[int, int],
+    grid: tuple[int, int],
+    camera_height_m: float | None,
+    board: BoardSpec | None = None,
+) -> tuple[np.ndarray, list[tuple[int, int]]]:
+    """The region of the coverage rule, for the guidance and for the calculation: the required
+    cells (``required_cells`` with the nominal lens, the principal point at the centre of the image
+    and the margin of ``board``; None: the board of the bench), and the cells (row, column) that
+    must each have corners (``corner_cells``)."""
+    required = required_cells(
+        size,
+        grid,
+        focal_px=NOMINAL_FOCAL_PX,
+        principal_row=(size[1] - 1) / 2.0,
+        camera_height_m=camera_height_m,
+        board_margin_m=BOARD_MARGIN_M if board is None else board_margin_m(board),
+    )
+    return required, corner_cells(required)

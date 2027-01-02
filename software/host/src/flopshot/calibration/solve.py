@@ -64,7 +64,7 @@ from flopshot.calibration.bundle import (
 )
 from flopshot.calibration.detect import DEFAULT_DETECT, Detection, DetectSettings, detect_board
 from flopshot.calibration.devices import names_text
-from flopshot.calibration.reach import corner_cells, required_cells
+from flopshot.calibration.reach import coverage_cells
 from flopshot.calibration.result import (
     CAMERAS,
     CalibrationResult,
@@ -113,7 +113,7 @@ class CalibrationSettings:
     grid: tuple[int, int] = (8, 5)
     min_coverage: float = 0.7
     #: The height of the cameras above the mat (m), or None (not known). The coverage rule asks
-    #: only for the cells that a board on the mat can reach (``reach.required_cells``).
+    #: only for the cells that a board on the mat can reach (``reach.coverage_cells``).
     camera_height_m: float | None = None
     #: Tilt of the board: a picture with this tilt or more counts as tilted; the number of
     #: tilted pictures that each camera needs; the tilt that each axis needs at least once.
@@ -476,7 +476,7 @@ _REGIONS = (
 
 def empty_regions(cover: np.ndarray, required: np.ndarray | None = None) -> list[str]:
     """The names of the parts of the image (3 x 3 parts) that have an empty cell, the corner
-    parts first. ``required`` (``reach.required_cells``): only these cells count."""
+    parts first. ``required`` (``reach.coverage_cells``): only these cells count."""
     rows, cols = cover.shape
     found: set[str] = set()
     for iy in range(rows):
@@ -693,13 +693,7 @@ def calibrate(
         res_in = np.concatenate(inner)
         res_out = np.concatenate(outer)
         cover = coverage_grid(dets, size, settings.grid)
-        required = required_cells(
-            size,
-            settings.grid,
-            focal_px=float(lens.k[1, 1]),
-            principal_row=float(lens.k[1, 2]),
-            camera_height_m=settings.camera_height_m,
-        )
+        required, must = coverage_cells(size, settings.grid, settings.camera_height_m, board)
         sigma = {
             name: float(lens.sigma[i]) if i < lens.sigma.size else math.nan
             for i, name in enumerate(_SIGMA_NAMES)
@@ -724,7 +718,7 @@ def calibrate(
             coverage_fraction=float(np.count_nonzero((cover > 0) & required))
             / max(1, int(np.count_nonzero(required))),
         )
-        reasons.extend(_lens_reasons(cam, lens_results[cam], cover, required, settings))
+        reasons.extend(_lens_reasons(cam, lens_results[cam], cover, required, must, settings))
         reasons.extend(_pose_reasons(cam, [quality[(d.name, cam)] for d in dets], settings))
         reasons.extend(
             _outlier_reasons(cam, [quality[(d.name, cam)] for d in dets], bad_part, settings)
@@ -1022,6 +1016,7 @@ def _lens_reasons(
     lens: LensResult,
     cover: np.ndarray,
     required: np.ndarray,
+    must: Sequence[tuple[int, int]],
     s: CalibrationSettings,
 ) -> list[Reason]:
     out: list[Reason] = []
@@ -1046,7 +1041,7 @@ def _lens_reasons(
                 camera=cam,
             )
         )
-    corner_empty = any(cover[cell] == 0 for cell in corner_cells(required))
+    corner_empty = any(cover[cell] == 0 for cell in must)
     missing = empty_regions(cover, required)
     if lens.coverage_fraction < s.min_coverage or corner_empty:
         where = ", ".join(missing) if missing else "the edges"
