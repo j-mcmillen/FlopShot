@@ -2922,7 +2922,7 @@ class TeeManager:
             not (self._gate_unknown or self._gate_old),
             self.kept,
             self.saved_config if self._config_known else None,
-            self._ball_pictures.text(self._status_of_run(), self.config.image_sizes),
+            self._ball_pictures.texts(self._status_of_run(), self.config.image_sizes),
         )
         if key == self._event_key:
             self._event_dirty = False

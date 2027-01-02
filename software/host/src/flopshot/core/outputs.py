@@ -548,10 +548,10 @@ class TeeEvent:
     #: session, or the rotation or the image size does not agree, or the zone waits for the end of
     #: the arm. An edit starts from these settings, thus it does not lose a zone.
     saved_config: TeeWatchConfig | None = None
-    #: How many ball flashes have the last ball at rest in the pictures, and a better place
-    #: (issue #683, ``core/ball_pictures.py``). Empty: not known, for example without a session
-    #: calibration.
-    ball_pictures: str = ""
+    #: For each shot type (its name, a text): how many ball flashes have the ball in the pictures,
+    #: and a better place for the last ball at rest (issue #683, ``core/ball_pictures.py``). Empty:
+    #: not known, for example without a session calibration.
+    ball_pictures: tuple[tuple[str, str], ...] = ()
 
 
 #: Who can ask for the setup light, and its state (``WatchLightEvent``).

@@ -2,8 +2,9 @@
 #683, vision-design.md section 8.11; capture-app-design.md section 7.3).
 
 ``BallPictures`` gives the text for a ball at rest that the tee watcher found in the two cameras. It
-is a text only: it blocks nothing and sends nothing. The numbers are for one reference shot, which
-the text tells. The calculation is in ``flopshot.analysis.view``.
+is a text only: it blocks nothing and sends nothing. There is one text for each shot type
+(``SHOT_TYPES``), and the page Setup shows that of the type that the user selected. The
+calculation is in ``flopshot.analysis.view``.
 """
 
 from __future__ import annotations
@@ -29,10 +30,26 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-#: The reference shot (first values): the ball speed, the launch angle, and the ball speed divided
-#: by the club speed (the club speed selects the row of ``FLASH_TABLE``).
-REFERENCE_SPEED_MPS = 25.0
-REFERENCE_ANGLE_DEG = 12.0
+
+@dataclass(frozen=True, slots=True)
+class ShotType:
+    """A typical shot: the ball speed (m/s) and the launch angle (degrees)."""
+
+    name: str
+    speed_mps: float
+    angle_deg: float
+
+
+#: The shot types that the user can select (first values, from tables of players; the chip is that
+#: of the real shots of 1 January 2027).
+SHOT_TYPES: dict[str, ShotType] = {
+    "chip": ShotType("chip", 25.0, 12.0),
+    "wedge": ShotType("wedge", 40.0, 28.0),
+    "iron": ShotType("iron", 54.0, 17.0),
+    "driver": ShotType("driver", 70.0, 11.0),
+}
+#: The ball speed divided by the club speed (the club speed selects the row of ``FLASH_TABLE``).
+#: The smallest of the types, thus the club speed is not too low.
 BALL_TO_CLUB = 1.3
 #: The ball flashes that the controller selects with ``club_auto``: below this club speed (m/s), the
 #: count and the period (us). ``radar_flash_table`` of firmware 0.15.1 (controller link, section
@@ -40,6 +57,8 @@ BALL_TO_CLUB = 1.3
 FLASH_TABLE = ((8.0, 8, 8500), (10.0, 7, 4400), (25.0, 8, 3500), (60.0, 8, 2000))
 OLD_FLASH_TABLE = ((12.0, 8, 8500), (25.0, 7, 4400), (60.0, 8, 1750))
 NEW_TABLE_FROM = (0, 15, 1)
+#: The name of a shot type and its text, in the sequence of ``SHOT_TYPES``.
+Texts = tuple[tuple[str, str], ...]
 #: A ball that moved less than this in each image (px) keeps its text: noise of the detector.
 SAME_BALL_PX = 2.0
 
@@ -92,36 +111,49 @@ def flash_pattern(
     return FlashPattern(count, period, delay)
 
 
-def pictures_text(now: Mapping[Camera, int], of: int, better: view.BetterPlace | None) -> str:
-    """The line for the user. The numbers come first: a small window cuts the end."""
+def pictures_text(
+    shot: ShotType,
+    now: Mapping[Camera, int],
+    of: int,
+    better: view.BetterPlace | None,
+    curve: bool = False,
+) -> str:
+    """The line for the user. The numbers come first: a small window cuts the end. ``curve``: the
+    controller predicts the impact from the radar curve. Its distance from the radar to the impact
+    (``impact_offset_mm``) belongs to the place of the ball."""
     text = (
-        f"Ball pictures for each shot ({REFERENCE_SPEED_MPS:g} m/s, {REFERENCE_ANGLE_DEG:g} "
-        f"degrees): A {now['a']}, B {now['b']} of {of}."
+        f"Ball pictures ({shot.name}, {shot.speed_mps:g} m/s, {shot.angle_deg:g} degrees): "
+        f"A {now['a']}, B {now['b']} of {of}."
     )
     if better is None:
         return text
     way = "against" if better.move_m < 0 else "in"
     return (
         f"{text} Move the ball {abs(better.move_m):.2f} m {way} the flight direction: "
-        f"A {better.counts['a']}, B {better.counts['b']}. Then set the tee zones again."
+        f"A {better.counts['a']}, B {better.counts['b']}. Then set the tee zones"
+        f"{' and the distance from the radar to the impact' if curve else ''} again."
     )
 
 
+def _curve(settings: Mapping[str, Any]) -> bool:
+    return _whole(settings, "club_auto") == 2 and _whole(settings, "radar_detector") == 1
+
+
 class BallPictures:
-    """The text for the last ball at rest. It stays when the ball is hit, until a calibration or a
+    """The texts for the last ball at rest. It stays when the ball is hit, until a calibration or a
     setting of the flashes changes, or until the tee watcher finds a ball at another place."""
 
     def __init__(self, core: Core) -> None:
         self.core = core
         self._key: tuple[Any, ...] | None = None
         self._ball: np.ndarray | None = None
-        self._text = ""
+        self._texts: Texts = ()
         self._fault: tuple[Any, ...] | None = None  # the last fault in the log
 
-    def text(self, status: TeeStatus | None, sizes: Mapping[Any, tuple[int, int]]) -> str:
-        """The text, or "": not known. ``sizes``: the image size of each tee zone. A fault of this
-        text never stops the tee watcher, and the log gets the same fault only one time: the tee
-        watcher asks many times each second."""
+    def texts(self, status: TeeStatus | None, sizes: Mapping[Any, tuple[int, int]]) -> Texts:
+        """The text of each shot type, or (): not known. ``sizes``: the image size of each tee
+        zone. A fault of this text never stops the tee watcher, and the log gets the same fault only
+        one time: the tee watcher asks many times each second."""
         try:
             return self._update(status, sizes)
         except Exception as error:
@@ -130,9 +162,9 @@ class BallPictures:
             if fault != self._fault:
                 self._fault = fault
                 log.exception("the number of the ball pictures cannot be calculated")
-            return ""
+            return ()
 
-    def _update(self, status: TeeStatus | None, sizes: Mapping[Any, tuple[int, int]]) -> str:
+    def _update(self, status: TeeStatus | None, sizes: Mapping[Any, tuple[int, int]]) -> Texts:
         manager, settings = self.core.calibration, self.core.known_settings()
         camera = manager.camera_calibration
         session = applicable_session_calibration(camera, manager.session_calibration, warn=False)
@@ -143,41 +175,44 @@ class BallPictures:
             or manager.session_cal_active  # the ball is possibly one of the fixture
             or manager.movement_status.movement == "moved"
         ):
-            self._key, self._ball, self._text = None, None, ""
-            return ""
-        hello = self.core.hello
-        pattern = flash_pattern(
-            settings,
-            None if hello is None else hello.fw,
-            REFERENCE_SPEED_MPS / BALL_TO_CLUB,
-            session.distance_m,
-        )
-        key = (camera.calibration_id, session.session_calibration_id, pattern)
+            self._key, self._ball, self._texts = None, None, ()
+            return ()
+        fw = None if self.core.hello is None else self.core.hello.fw
+        patterns = {
+            name: flash_pattern(settings, fw, shot.speed_mps / BALL_TO_CLUB, session.distance_m)
+            for name, shot in SHOT_TYPES.items()
+        }
+        curve = _curve(settings)
+        ids = (camera.calibration_id, session.session_calibration_id)
+        key = (*ids, curve, tuple(patterns.values()))
         if key != self._key:
-            self._key, self._ball, self._text = key, None, ""
+            self._key, self._ball, self._texts = key, None, ()
         circles = None if status is None else _circles(status)
-        if pattern is None or circles is None:
-            return self._text
+        if circles is None:
+            return self._texts
         ball = np.array([circles[c] for c in CAMERAS])
         if self._ball is not None and np.abs(ball - self._ball)[:, :2].max() < SAME_BALL_PX:
-            return self._text
-        self._ball, self._text = ball, ""
+            return self._texts
+        self._ball, self._texts = ball, ()
         scene = view.scene_of(camera, session)
         if scene is None or any(
             sizes.get(c) not in (None, scene.views[c].size) for c in CAMERAS
         ):  # the calibration is for another image size
-            return ""
+            return ()
         place = view.ball_position(scene, circles)
         if place is None:
-            return ""
-        shot = (REFERENCE_SPEED_MPS, REFERENCE_ANGLE_DEG)
-        times = pattern.times_s()
-        counts = view.flash_counts(scene, place, times, shot[:1], shot[1:])
-        now: dict[Camera, int] = {c: int(n[0, 0]) for c, n in counts.items()}
-        self._text = pictures_text(
-            now, pattern.count, view.better_place(scene, place, times, *shot)
-        )
-        return self._text
+            return ()
+        texts = []
+        for name, shot in SHOT_TYPES.items():
+            if (pattern := patterns[name]) is None:
+                continue
+            times, speed, angle = pattern.times_s(), shot.speed_mps, shot.angle_deg
+            counts = view.flash_counts(scene, place, times, [speed], [angle])
+            now: dict[Camera, int] = {c: int(n[0, 0]) for c, n in counts.items()}
+            better = view.better_place(scene, place, times, speed, angle)
+            texts.append((name, pictures_text(shot, now, pattern.count, better, curve)))
+        self._texts = tuple(texts)
+        return self._texts
 
 
 def _circles(status: TeeStatus) -> dict[Camera, tuple[float, float, float]] | None:
@@ -193,4 +228,11 @@ def _circles(status: TeeStatus) -> dict[Camera, tuple[float, float, float]] | No
     return out if all(math.isfinite(v) for c in out.values() for v in c) else None
 
 
-__all__ = ["BallPictures", "FlashPattern", "flash_pattern", "pictures_text"]
+__all__ = [
+    "BallPictures",
+    "FlashPattern",
+    "SHOT_TYPES",
+    "ShotType",
+    "flash_pattern",
+    "pictures_text",
+]

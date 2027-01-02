@@ -148,6 +148,29 @@ def test_the_texts_of_an_old_session_go_with_the_session(rig: UiRig) -> None:
 # ---------------------------------------------------------------- the buttons
 
 
+def test_the_second_button_selects_the_shot_of_the_ball_pictures(rig: UiRig) -> None:
+    """Issue #683: the core gives a text for each shot type. The button shows the next one, and it
+    sends nothing. The app keeps the selection."""
+    rig.start()
+    all_done(rig)
+    shown = row(rig, StepKey.SESSION_CALIBRATION)
+    assert not shown.details_button.isVisible()
+    texts = tuple((name, f"The {name}.") for name in ("chip", "wedge", "iron", "driver"))
+    rig.emit(replace(tee(), ball_pictures=texts))
+    assert shown.details_button.text() == "Shot: iron" and "The iron." in shown.toolTip()
+    before = len(rig.fake_app.commands)
+    for name in ("driver", "chip"):
+        shown.details_button.click()
+        process_events()
+        assert shown.details_button.text() == f"Shot: {name}"
+        assert f"The {name}." in shown.text_label.text()
+        assert rig.window.store.value("shot_type") == name
+    assert len(rig.fake_app.commands) == before
+    assert row(rig, StepKey.CONNECTION).details_button.text() == ss.DETAILS
+    rig.window.store.setValue("shot_type", "another")  # a value of another version
+    assert rig.window.shot_type() in ("chip", "wedge", "iron", "driver")
+
+
 def test_the_button_of_the_session_calibration_shows_its_page(rig: UiRig) -> None:
     rig.start()
     all_done(rig)
