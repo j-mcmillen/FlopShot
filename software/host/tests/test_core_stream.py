@@ -6,6 +6,7 @@ from __future__ import annotations
 import copy
 import json
 import random
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
@@ -694,6 +695,32 @@ def test_a_flash_exactly_on_a_border_is_in_the_exposure(window_us: int) -> None:
                 assert inside[0] is not None and inside[0] == inside[1]
                 assert shutter.exposure_at(opens - 1) is None
                 assert shutter.exposure_at(opens + 31_201) is None
+
+
+def test_a_flash_exactly_on_a_border_of_a_fit_with_fractions() -> None:
+    """Issue #684: the edges are whole numbers, but the openings of the fit are not (for example
+    x.1666...). The middle of a flash is a multiple of 0.5 us, and some borders are too."""
+    rng = random.Random(684)
+    half = Fraction(1, 2)
+    checked = 0
+    for _ in range(100):
+        t0 = rng.randrange(1_000_000, 4_000_000_000)
+        edges = [
+            t0 + i // 2 * 33_000 + i % 2 * 31_200 + rng.randint(-2, 2) for i in range(16)
+        ]  # 8 openings and 8 closings
+        # The same least squares fit, without a rounding error.
+        groups = edges[::2], edges[1::2]
+        slope = sum((k - 7 * half) * t for g in groups for k, t in enumerate(g)) / 84
+        opening, closing = (Fraction(sum(g), 8) - slope * 7 * half for g in groups)
+        shutter = st.shutter_of({"edge_us": edges, "edge_level": [1] * 16})
+        assert shutter is not None
+        for k in range(-20, 40):
+            for border, outside in ((opening + k * slope, -half), (closing + k * slope, half)):
+                if slope.denominator > 2 and (2 * border).denominator == 1:
+                    assert shutter.exposure_at(float(border)) == k
+                    assert shutter.exposure_at(float(border + outside)) is None
+                    checked += 1
+    assert checked > 50
 
 
 def test_a_flash_at_the_edge_of_an_exposure() -> None:
