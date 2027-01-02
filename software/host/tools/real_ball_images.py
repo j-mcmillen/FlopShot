@@ -11,7 +11,8 @@ without a place, and ``--rest`` adds the repeatability of the ball at rest (issu
 
 - ``rest``: the ball at rest of the flight fit, for the flashes before the launch;
 - ``path``: the place that the fitted path predicts for a flash (``BallFit.image_checks``; only
-  images that are fully in the picture). The flight fit does not use the detector;
+  images that are fully in the picture, and only a fit that is ``ok``). The flight fit does not use
+  the detector;
 - ``search``: a disc in the difference between the frame and the other lit frames of the camera
   (``search_places``), for the images without a place of the first two types: a shot without a
   fit, an image before the bounce, an image at the edge of the picture.
@@ -70,6 +71,8 @@ SEARCH_GLINT = 3.0
 SEARCH_RADIUS = 0.85
 #: A detector ball nearer than this part of the radius to a place is the image of that place.
 MATCH_FRACTION = 0.5
+#: ``--rest``: an image with this radius uncertainty or more (px) is mostly one of step 14.
+REST_SPLIT_PX = 1.3
 
 
 @dataclass
@@ -101,6 +104,9 @@ class FrameReport:
     #: The detector balls without a place: x, y, r, level.
     extra: list[tuple[float, float, float, float]] = field(default_factory=list)
     balls: list[dict[str, float]] = field(default_factory=list)
+    #: The largest grey level of the frame, and the number of its pixels of 255.
+    largest: int = 0
+    full_pixels: int = 0
 
 
 class Recorder:
@@ -329,7 +335,9 @@ def _report_frame(
             p.lost = lost_step(image, context, p, found)
     out.extra = [(b.x, b.y, b.r, b.brightness) for b in free]
     keys = ("x", "y", "r", "centre_sigma_px", "r_sigma_px", "brightness", "confidence")
+    keys += ("saturated_fraction",)
     out.balls = [{k: float(getattr(b, k)) for k in keys} for b in found.balls]
+    out.largest, out.full_pixels = int(image.max()), int(np.count_nonzero(image == 255))
     return out
 
 
@@ -378,13 +386,13 @@ def table(reports: Sequence[dict[str, Any]]) -> list[str]:
 def rest_repeat(reports: Sequence[dict[str, Any]]) -> list[str]:
     """The ball at rest in 2 or more frames of one camera: the spread of the centre and of the
     radius against the stated uncertainty (issue #320). Each deviation is from the mean of the
-    record, with the factor ``sqrt(n / (n - 1))`` for the lost degree of freedom."""
+    record, with the factor ``sqrt(n / (n - 1))`` for the lost degree of freedom. One line for all
+    the images, and one line for each side of ``REST_SPLIT_PX``."""
     lines = []
     for cam in "ab":
-        z_c: list[float] = []
-        z_r: list[float] = []
-        d_c: list[float] = []
-        d_r: list[float] = []
+        #: The radius uncertainty of the image, the deviation (px), the deviation / uncertainty.
+        centre: list[tuple[float, float, float]] = []
+        radius: list[tuple[float, float, float]] = []
         groups = 0
         for rep in reports:
             rest = rep["rest"].get(cam)
@@ -401,25 +409,57 @@ def rest_repeat(reports: Sequence[dict[str, Any]]) -> list[str]:
                 continue
             groups += 1
             k = math.sqrt(len(seen) / (len(seen) - 1))
-            for name, sigma, z, d in (
-                ("x", "centre_sigma_px", z_c, d_c),
-                ("y", "centre_sigma_px", z_c, d_c),
-                ("r", "r_sigma_px", z_r, d_r),
+            for name, sigma, rows in (
+                ("x", "centre_sigma_px", centre),
+                ("y", "centre_sigma_px", centre),
+                ("r", "r_sigma_px", radius),
             ):
                 mean = float(np.mean([b[name] for b in seen]))
-                d += [k * (b[name] - mean) for b in seen]
-                z += [k * (b[name] - mean) / b[sigma] for b in seen]
-        for name, z, d in (("centre (each axis)", z_c, d_c), ("radius", z_r, d_r)):
-            if not z:
+                rows += [
+                    (b["r_sigma_px"], k * (b[name] - mean), k * (b[name] - mean) / b[sigma])
+                    for b in seen
+                ]
+        for name, rows in (("centre (each axis)", centre), ("radius", radius)):
+            if not rows:
                 lines.append(f"rest, camera {cam}, {name}: no record with 2 frames or more")
                 continue
-            a = np.abs(z)
-            lines.append(
-                f"rest, camera {cam}, {name}: {groups} records, {len(z)} values, RMS"
-                f" {math.sqrt(np.mean(np.square(d))):.2f} px, RMS / sigma"
-                f" {math.sqrt(np.mean(a * a)):.2f}, above 2 sigma {100 * np.mean(a > 2):.1f} %"
-            )
+            for text, part in (
+                (f"{groups} records", rows),
+                (f"radius sigma {REST_SPLIT_PX} px or more", [q for q in rows if _dim(q)]),
+                (f"radius sigma below {REST_SPLIT_PX} px", [q for q in rows if not _dim(q)]),
+            ):
+                if not part:
+                    continue
+                _, d, z = np.array(part).T
+                lines.append(
+                    f"rest, camera {cam}, {name}: {text}, {len(part)} values, RMS"
+                    f" {math.sqrt(np.mean(d * d)):.2f} px, RMS / sigma"
+                    f" {math.sqrt(np.mean(z * z)):.2f}, above 2 sigma"
+                    f" {100 * np.mean(np.abs(z) > 2):.1f} %"
+                )
     return lines
+
+
+def _dim(row: tuple[float, float, float]) -> bool:
+    return row[0] >= REST_SPLIT_PX
+
+
+def saturation(reports: Sequence[dict[str, Any]]) -> str:
+    """How near the lit frames are to the limit of the pixels (issue #318)."""
+    frames = [f for rep in reports for f in rep["frames"]]
+    balls = [b for f in frames for b in f["balls"]]
+    largest = max((f["largest"] for f in frames), default=0)
+    return (
+        f"{len(frames)} lit frames, largest grey level {largest},"
+        f" pixels of 255: {sum(f['full_pixels'] for f in frames)}; {len(balls)} detector balls,"
+        f" largest saturated_fraction {max((b['saturated_fraction'] for b in balls), default=0.0)}"
+    )
+
+
+def fit_states(reports: Sequence[dict[str, Any]]) -> str:
+    """The records with each status of the flight fit. Only a fit with the status ``ok`` has places
+    of the type ``path``."""
+    return f"status of the flight fit: {dict(Counter(rep['fit'] for rep in reports).most_common())}"
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -443,6 +483,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             reports = list(pool.map(report_record, jobs))
     print(f"detector {ClassicDetector.version}, {len(reports)} records")
     print("\n".join(table(reports)))
+    print(fit_states(reports))
+    print(saturation(reports))
     lost = Counter(
         p["lost"].split(" (")[0]
         for rep in reports

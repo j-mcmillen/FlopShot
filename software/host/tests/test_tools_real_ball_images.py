@@ -56,9 +56,10 @@ def test_the_search_finds_the_disc() -> None:
     assert tool.search_places(np.zeros((400, 600)), 36.0, 62.0, 5) == []
 
 
-def _report(radii: list[float]) -> dict[str, Any]:
+def _report(radii: list[float], sigmas: tuple[float, ...] = (1.0, 1.0)) -> dict[str, Any]:
     balls = [
-        {"x": 100.0, "y": 50.0, "r": r, "centre_sigma_px": 1.0, "r_sigma_px": 1.0} for r in radii
+        {"x": 100.0, "y": 50.0, "r": r, "centre_sigma_px": 1.0, "r_sigma_px": s}
+        for r, s in zip(radii, sigmas, strict=True)
     ]
     place = {"kind": "rest", "visible": True, "found": True}
     frames = [
@@ -73,9 +74,21 @@ def test_the_spread_of_the_ball_at_rest() -> None:
     lines = tool.rest_repeat([_report([40.0, 42.0])])
     assert "1 records, 4 values, RMS 0.00 px" in lines[0]
     # Two values 2 px apart have the standard deviation sqrt(2).
-    assert "2 values, RMS 1.41 px, RMS / sigma 1.41, above 2 sigma 0.0 %" in lines[1]
-    assert "no record" in lines[2]
-    assert "100.0 %" in tool.rest_repeat([_report([40.0, 46.0])])[1]
+    radius = [line for line in lines if "radius:" in line]
+    assert "2 values, RMS 1.41 px, RMS / sigma 1.41, above 2 sigma 0.0 %" in radius[0]
+    assert "no record" in lines[-1]
+    far = tool.rest_repeat([_report([40.0, 46.0])])
+    assert all("100.0 %" in line for line in far if "a, radius:" in line)
+
+
+def test_the_spread_on_each_side_of_the_split() -> None:
+    """The deviations are from the mean of all the images of the record, also in the two parts."""
+    lines = tool.rest_repeat([_report([40.0, 42.0], (1.29, 1.3))])
+    large, small = (next(q for q in lines if "radius:" in q and t in q) for t in ("more", "below"))
+    assert "1.3 px or more, 1 values, RMS 1.41 px, RMS / sigma 1.09" in large
+    assert "below 1.3 px, 1 values, RMS 1.41 px, RMS / sigma 1.10" in small
+    # No line for a side without an image.
+    assert not any("px or more" in q for q in tool.rest_repeat([_report([40.0, 42.0])]))
 
 
 def test_a_session(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -86,6 +99,7 @@ def test_a_session(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert {p: p.stat().st_mtime_ns for p in folder.rglob("*")} == before
     text = capsys.readouterr().out
     assert "1 records" in text and "TOTAL" in text
+    assert "status of the flight fit: {" in text and " lit frames, largest grey level " in text
     (report,) = json.loads(out.read_text("utf-8"))
     assert {f["camera"] for f in report["frames"]} == {"a", "b"}
     assert report["values"]["shot"]["ball_speed_mps"]

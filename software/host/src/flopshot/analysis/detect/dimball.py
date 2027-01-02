@@ -665,8 +665,16 @@ def find_hidden(
     """Part 4, the second search, for a frame with fewer ball images than flashes: ``balls`` and
     the images that the first search does not find. These are a ball that a club head hides in part,
     two images that touch (the fit of one of them alone does not agree, thus the other one was never
-    known), and a ball that flies away (``FAR_RADIUS_FRACTION``)."""
+    known), and a ball that flies away (``FAR_RADIUS_FRACTION``).
+
+    An accepted image that continues outside its circle (``beyond``) stays in the search, because
+    its neighbour is possibly not known yet. It is not in the result and it uses no flash."""
     out = list(balls)
+    first = len(balls)
+    room = max(1, flash_count) - len(known) - first
+    #: For each image of ``out``: its circles, the last one is the one of ``out``, each with the
+    #: other new images (their index) that were in the same fit.
+    circles_of: list[list[tuple[DimBall, frozenset[int]]]] = [[(b, frozenset())] for b in balls]
     places: list[tuple[float, float, float]] = []
     smallest = FAR_RADIUS_FRACTION * r_min
     for c in start_circles(image, r_min, r_max):
@@ -676,17 +684,63 @@ def find_hidden(
         ):
             places.append(c)
 
+    def good() -> list[int]:
+        """The new images that pass the gate ``BEYOND_MAX``, not more than the free flashes."""
+        return [k for k in range(first, len(out)) if out[k].beyond <= BEYOND_MAX][:room]
+
     def result() -> list[DimBall]:
-        # At the end: an image that touches a ball image continues outside it before the other
-        # one is known.
-        return out[: len(balls)] + [b for b in out[len(balls) :] if b.beyond <= BEYOND_MAX]
+        """The images of the first search and the good new ones. A fit with an image that is not in
+        the result does not count for its neighbour: that one gets its circle from before."""
+        kept = good()
+        got = []
+        for k in (*range(first), *kept):
+            usable = [b for b, others in circles_of[k] if others <= set(kept)]
+            if k >= first:
+                usable = [b for b in usable if b.beyond <= BEYOND_MAX]
+            got.append(usable[-1] if usable else out[k])
+        return got
+
+    def store(k: int, ball: DimBall, others: Sequence[int]) -> None:
+        circles_of[k].append((ball, frozenset(i for i in others if i >= first and i != k)))
+        out[k] = ball
+
+    def fit_group(k: int) -> None:
+        """The image ``k`` continues outside its circle. Fit it again with all the images of its
+        group: also with the neighbours of its neighbours, which were not in its fit. The group
+        counts only if each new image in it then passes all the gates."""
+        group = [k]
+        for i in group:
+            group += [
+                j
+                for j, b in enumerate(out)
+                if j not in group and _near((b.x, b.y), (out[i].x, out[i].y), b.r + out[i].r)
+            ]
+        if len(group) < 3:
+            return
+        starts = [(out[i].x, out[i].y, out[i].r) for i in group]
+        old = [q for q in known if any(_near(c, q, c[2] + q[2]) for c in starts)]
+        fit = fit_hidden(image, [*starts, *old], flash_count, camera_model)
+        if fit is None:
+            return
+        new = dict(zip(group, fit, strict=False))
+        for i, start in zip(group, starts, strict=True):
+            if i < first:
+                if not passes(new[i], smallest, r_max):
+                    return
+            elif not passes_hidden(new[i], start, r_min, r_max) or new[i].beyond > BEYOND_MAX:
+                return
+        if len(_overlap([new.get(i, b) for i, b in enumerate(out)])) < len(out):
+            return
+        for i in group:
+            if i >= first or like_a_ball(new[i]):
+                store(i, new[i], group)
 
     tried: set[tuple[int, int]] = set()
     again = True
     while again:
         again = False
         for i, start in enumerate(places):
-            if len(known) + len(out) >= max(1, flash_count):
+            if len(good()) >= room:
                 return result()
             circles = [(b.x, b.y, b.r) for b in out]
             if any(_near(start, k, KNOWN_FRACTION * k[2]) for k in (*circles, *known)):
@@ -708,13 +762,22 @@ def find_hidden(
                 or any(_near((new.x, new.y), k, KNOWN_FRACTION * k[2]) for k in known)
             ):
                 continue
-            after = [*out, new]
-            for k, b in zip(touch, fit[1 : 1 + len(touch)], strict=True):
-                # The common fit is better for the neighbour too, if it is still like a ball.
-                after[k] = b if like_a_ball(b) else after[k]
-            if len(_overlap(after)) == len(after):  # else the new image replaces a known one
-                out = after
-                again = True
+            # The common fit is better for the neighbour too, if it is still like a ball.
+            better = {
+                k: b for k, b in zip(touch, fit[1 : 1 + len(touch)], strict=True) if like_a_ball(b)
+            }
+            after = [*(better.get(k, b) for k, b in enumerate(out)), new]
+            if len(_overlap(after)) < len(after):  # the new image would replace a known one
+                continue
+            group = [*touch, len(out)]
+            out.append(new)
+            circles_of.append([(new, frozenset(k for k in touch if k >= first))])
+            for k, b in better.items():
+                store(k, b, group)
+            again = True
+    for k in range(first, len(out)):
+        if out[k].beyond > BEYOND_MAX and len(good()) < room:
+            fit_group(k)
     return result()
 
 

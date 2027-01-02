@@ -361,7 +361,7 @@ def test_the_second_search_finds_the_images_of_the_real_frames(
     out = match(detect(image, len(balls)).balls, balls, 8.0)
     for (x, y, *_), b in zip(balls, out, strict=True):
         assert math.hypot(b.x - x, b.y - y) < 3.0 * b.centre_sigma_px
-    monkeypatch.setattr(dimball, "find_hidden", lambda *args: list(args[-1]))
+    monkeypatch.setattr(dimball, "find_hidden", first_search_only)
     assert len(detect(image, len(balls)).balls) < len(balls)
 
 
@@ -376,11 +376,98 @@ def test_the_second_search_needs_a_flash_without_an_image(monkeypatch: pytest.Mo
         detect(image, 2)
 
 
-def test_a_leg_is_not_an_image_of_the_second_search() -> None:
+def first_search_only(*args: Any) -> Any:
+    """In place of ``find_hidden``: no second search."""
+    return list(args[-1])
+
+
+@pytest.mark.parametrize("leg", [(1.76, 46.0, 42.0), (3.24, 40.0, 33.0), (4.88, 48.0, 40.0)])
+def test_a_leg_is_not_an_image_of_the_second_search(
+    leg: tuple[float, float, float], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The light of a leg agrees with a sphere on a large part, but the leg continues (``beyond``).
-    Level and width of the legs of the real frames."""
-    for turn, half_width, level in ((0.3, 46.0, 32.0), (1.57, 48.0, 34.0), (2.6, 44.0, 26.0)):
-        assert detect(smooth_object("leg", turn, half_width, level)).balls == ()
+    These legs pass all the other gates: only the gate at the end refuses them."""
+    image = smooth_object("leg", *leg)
+    assert detect(image, 2).balls == ()
+    monkeypatch.setattr(dimball, "BEYOND_MAX", 1.0)
+    assert len(detect(image, 2).balls) == 1
+
+
+@pytest.mark.parametrize("level", [24.0, 30.0])
+def test_a_refused_leg_does_not_use_the_flash_of_a_ball(level: float) -> None:
+    """Finding 2 of the review of pull request #702. The search accepts the leg before the ball that
+    the club half hides, and the gate at the end refuses the leg."""
+    ball = (200.0, 250.0, 44.0, level)
+    leg = smooth_object("leg", 3.24, 40.0, 33.0)
+    image = np.maximum(leg, real_case(ball, hide=(0.55,)))
+    match(detect(image, 1).balls, [ball], 8.0)
+
+
+@pytest.mark.parametrize(
+    ("leg", "ball"),
+    [
+        ((3.24, 40.0, 33.0), (694.0, 445.0, 44.0, 30.0)),
+        ((4.88, 48.0, 40.0), (591.0, 450.0, 44.0, 30.0)),
+    ],
+)
+def test_a_refused_image_does_not_move_its_neighbour(
+    leg: tuple[float, float, float],
+    ball: tuple[float, float, float, float],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Finding 5 of the review of pull request #702: the ball touches the leg."""
+    image = np.maximum(smooth_object("leg", *leg), real_case(ball))
+    out = dimball.find_dim_balls(image, R_MIN, R_MAX, 2, None)
+    with monkeypatch.context() as m:
+        m.setattr(dimball, "BEYOND_MAX", 1.0)
+        both = dimball.find_dim_balls(image, R_MIN, R_MAX, 2, None)
+    monkeypatch.setattr(dimball, "find_hidden", first_search_only)
+    first = dimball.find_dim_balls(image, R_MIN, R_MAX, 2, None)
+    assert len(first) == 1 and out == first
+    # The common fit with the leg gives a different circle.
+    assert len(both) == 2 and both[0].x != first[0].x
+
+
+@pytest.mark.parametrize(
+    "balls",
+    [
+        [(600.0, 420.0, 43.0, 22.0), (646.0, 418.0, 42.0, 30.0), (692.0, 417.0, 41.0, 22.0)],
+        [(600.0, 420.0, 43.0, 30.0), (642.0, 446.0, 42.0, 31.0), (685.0, 472.0, 41.0, 31.0)],
+    ],
+)
+def test_the_middle_image_of_three_gets_a_fit_with_the_two_others(
+    balls: list[tuple[float, float, float, float]],
+) -> None:
+    """Finding 6 of the review of pull request #702. The middle ball continues outside its circle
+    until the fit has its two neighbours, which do not touch each other."""
+    match(detect(real_case(*balls), 3).balls, balls, 4.0)
+
+
+def test_a_disc_without_a_common_light_gets_no_fit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``LIGHT_PART_MIN``: the light of this disc goes from 10 to 120 grey levels."""
+    yy, xx = np.mgrid[: SHAPE[0], : SHAPE[1]].astype(float)
+    ramp = 10.0 + 110.0 * np.clip((xx - 594.0) / 92.0, 0.0, 1.0)
+    image = np.rint(np.where(np.hypot(xx - 640.0, yy - 400.0) < 46.0, ramp, 0.0)).astype(np.uint8)
+    circle = (640.0, 400.0, 46.0)
+    assert dimball.fit_hidden(image, [circle], 2, None) is None
+    assert dimball.fit_hidden(picture((*circle, 25.0)), [circle], 2, None) is not None
+    monkeypatch.setattr(dimball, "LIGHT_PART_MIN", 0.0)
+    assert dimball.fit_hidden(image, [circle], 2, None) is not None
+
+
+@pytest.mark.parametrize(("apart", "number"), [(0.5, 1), (0.7, 2)])
+def test_a_new_image_does_not_replace_a_known_one(
+    apart: float, number: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A brighter fit nearer than ``SAME_FRACTION`` to a ball of the first search is not accepted.
+    The fit is a fixed one: only the rule of the sequence is examined."""
+    new = dataclasses.replace(GOOD, x=GOOD.x + apart * GOOD.r, level=30.0)
+    image = picture((GOOD.x, GOOD.y, GOOD.r, GOOD.level))
+    monkeypatch.setattr(dimball, "start_circles", lambda *args: [(new.x, new.y, new.r)])
+    monkeypatch.setattr(dimball, "fit_hidden", lambda *args: [new, GOOD])
+    monkeypatch.setattr(dimball, "START_CONTRAST_DN", 0.0)
+    out = dimball.find_hidden(image, R_MIN, R_MAX, 2, None, [], [GOOD])
+    assert out == [GOOD, new][:number]
 
 
 @pytest.mark.parametrize(
