@@ -1370,6 +1370,23 @@ def test_the_camera_spacing_goes_to_each_calculation(rig: UiRig) -> None:
     assert rig.fake_app.commands[-1] == cmd.EndBoardCapture(True, DEFAULT_BOARD, 0.3496, 0.0)
 
 
+@pytest.mark.parametrize("value", [1.0, 39.0])
+def test_a_height_that_is_not_permitted_gives_a_message(rig: UiRig, value: float) -> None:
+    """Before, the field showed "not known" after the click, without a word."""
+    page = shown(rig)
+    values = page.values
+    values.height_spin.setValue(value)
+    assert values.message.isVisible()
+    values.complete()
+    assert values.height_spin.text() == "not known" and values.height_m() == 0.0
+    text = values.message.text()
+    assert values.message.isVisible() and f"{value:.0f} mm is not used" in text
+    assert "40 mm to 500 mm" in text
+    values.height_spin.setValue(94.0)
+    values.complete()
+    assert not values.message.isVisible() and values.height_mm() == 94.0
+
+
 def test_the_height_of_the_cameras_goes_to_each_calculation(rig: UiRig) -> None:
     """Issue #679. Empty: not known. The app keeps the value, and another board does not change
     it."""

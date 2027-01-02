@@ -71,6 +71,11 @@ HEIGHT_TIP = (
     "mat. 0: not known, the app asks for all the picture."
 )
 NOT_KNOWN = "not known"
+HEIGHT_TEXT = (
+    "Cameras above the mat: {value:.0f} mm is not used. Permitted: "
+    f'{HEIGHT_MIN_MM:.0f} mm to {HEIGHT_MAX_MM:.0f} mm, or 0 for not known. The app uses "not '
+    'known" now.'
+)
 AS_FILE = "as the file"
 #: ``SpacingOffer``.
 MEASURED_TEXT = (
@@ -174,9 +179,10 @@ class ValuesCard(Card):
         self.uncertainty_check.setChecked(True)
         for check in (self.filters_check, self.focus_check, self.uncertainty_check):
             check.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        #: A problem to store the values.
+        #: A problem to store the values, or a height that is not permitted.
         self.message = text_label(colour=style.LEVEL_COLOURS["error"], name="values_message")
         self.message.hide()
+        self._height_problem = ""  # until the next change of the height
         self.how_label = text_label(HOW_TEXT, name="values_how")
 
         #: The fields have the values of before, and the user did not change them since the start of
@@ -187,8 +193,8 @@ class ValuesCard(Card):
         self.board_edit.editingFinished.connect(self.commit)
         for spin in (self.square_spin, self.marker_spin):
             spin.valueChanged.connect(self._size_changed)
-        for spin in (self.spacing_spin, self.height_spin):
-            spin.valueChanged.connect(lambda *_: self.commit())
+        self.spacing_spin.valueChanged.connect(lambda *_: self.commit())
+        self.height_spin.valueChanged.connect(self._height_changed)
         self.optics_combo.currentIndexChanged.connect(self._other_changed)
         for check in (self.filters_check, self.focus_check):
             check.toggled.connect(self._other_changed)
@@ -270,8 +276,9 @@ class ValuesCard(Card):
         except Exception as exc:  # the calibration continues
             log.exception("the board values")
             problem = f"The app did not keep the values: {exc}"
-        self.message.setText(problem)
-        self.message.setVisible(bool(problem))
+        text = "\n".join(x for x in (problem, self._height_problem) if x)
+        self.message.setText(text)
+        self.message.setVisible(bool(text))
         self.changed.emit()
 
     def board_values(self) -> BoardValues:
@@ -285,6 +292,12 @@ class ValuesCard(Card):
 
     def spacing_m(self) -> float:
         return self.spacing_mm() / 1000.0
+
+    def _height_changed(self, *_: Any) -> None:
+        value = self.height_spin.value()
+        bad = value > 0 and not self.height_mm()
+        self._height_problem = HEIGHT_TEXT.format(value=value) if bad else ""
+        self.commit()
 
     def height_mm(self) -> float:
         """The height of the cameras above the mat. 0: not known, also for a value that is too
@@ -333,8 +346,11 @@ class ValuesCard(Card):
         uses."""
         self.spacing_spin.interpretText()
         self.height_spin.interpretText()
-        if not self.height_mm():
+        if self.height_spin.value() > 0 and not self.height_mm():
+            problem = self._height_problem
             self.height_spin.setValue(0.0)  # it shows what the click uses: not known
+            self._height_problem = problem  # the text that tells why stays
+            self.commit()
 
     def take_board(self) -> BoardSpec | None:
         """The board with its sizes for a click, or None: it is not valid."""
