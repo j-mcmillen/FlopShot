@@ -11,6 +11,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import math
+from collections.abc import Collection
 from dataclasses import dataclass
 
 from PySide6.QtCore import Signal
@@ -93,6 +94,37 @@ def fields_text(fields: tuple[str, ...]) -> str:
     if fields == DEFAULT_FIELDS:
         return ""
     return ALL_FIELDS if fields == FIELD_KEYS else ", ".join(fields)
+
+
+def with_changes(
+    base: ReferenceSettings, new: ReferenceSettings, keys: Collection[str]
+) -> ReferenceSettings:
+    """``base`` with the values of ``new`` for the fields ``keys`` of the form (``FormField.key``).
+    The stored settings get only what the user changed: the settings of a continued session can be
+    old ones."""
+    device = {
+        name: getattr(new.device, name)
+        for key, name in (
+            ("serial", "serial"),
+            ("app", "app_version"),
+            ("firmware", "firmware_version"),
+        )
+        if key in keys
+    }
+    names = (
+        ("ball", "ball"),
+        ("behind", "behind_ball_m"),
+        ("offset", "offset_right_m"),
+        ("fields", "fields"),
+        ("auto_open", "auto_open"),
+    )
+    units = {group: new.units[group] for group in UNIT_TITLES if f"unit_{group}" in keys}
+    return dataclasses.replace(
+        base,
+        device=dataclasses.replace(base.device, **device),
+        units={**base.units, **units},
+        **{name: getattr(new, name) for key, name in names if key in keys},
+    )
 
 
 @dataclass(frozen=True, slots=True)

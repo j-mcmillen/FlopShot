@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from typing import Any
 
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
@@ -252,7 +252,7 @@ class SettingsPage(QWidget):
         opengolfsim: OpenGolfSimControl | None = None,
         firmware: FirmwareUpdateControl | None = None,
         reference: Callable[[], ReferenceSettings] | None = None,
-        keep_reference: Callable[[ReferenceSettings], None] | None = None,
+        keep_reference: Callable[[ReferenceSettings, Collection[str]], None] | None = None,
         clock: Callable[[], int] | None = None,
         parent: QWidget | None = None,
     ) -> None:
@@ -287,7 +287,7 @@ class SettingsPage(QWidget):
         self.tee_box = TeeWatchBox(self)
         self.cameras = CamerasBox(self)
         self.reference = ReferenceValues(
-            self, reference or ReferenceSettings, keep_reference or (lambda _settings: None)
+            self, reference or ReferenceSettings, keep_reference or (lambda _settings, _keys: None)
         )
         self.bench = BenchArmBox(self, clock, self.firmware_busy)
         self.opengolfsim = None if opengolfsim is None else OpenGolfSimBox(opengolfsim, self)

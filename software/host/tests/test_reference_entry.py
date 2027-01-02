@@ -239,4 +239,7 @@ def test_the_valid_part_of_an_entry() -> None:
     kept = part(state, carry="14O", ball_speed="100")
     assert kept.values is not None and kept.refused == {"carry": "14O"}
     assert kept.values["carry"] == carry and kept.values["apex"] == apex
-    assert part(state, carry="").values is None  # all the fields are empty: nothing is saved
+    assert part(state, carry="").values is None
+    # The ball comes while the user corrects a value: an empty field keeps the stored one.
+    corrected = part(state, carry="", ball_speed="100")
+    assert corrected.values is not None and corrected.values["carry"] == carry

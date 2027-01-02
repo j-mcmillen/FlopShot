@@ -88,8 +88,9 @@ FIELDS_CHOSEN_KEY = "reference_fields_chosen"
 
 
 def _new_default_fields(reference: ReferenceSettings) -> ReferenceSettings:
-    """A store of an app before issue #691: "all the fields" was the default and not a choice of
-    the user. It becomes the present default one time."""
+    """A store of an app before issue #691: "all the fields" was the default, and the store cannot
+    tell it from a choice of the user. It becomes the present default one time, and the main window
+    tells it (``Preferences.fields_changed``)."""
     if reference.fields != FIELD_KEYS or reference.ignored.get("fields"):
         return reference
     return replace(reference, fields=DEFAULT_FIELDS)
@@ -114,6 +115,8 @@ class Preferences:
     #: The values come from a new start of a session: "New session with the same values" can use
     #: them. A session that only continued does not give them.
     from_start: bool = False
+    #: ``load`` replaced the old default of the reference fields. Not in the store.
+    fields_changed: bool = field(default=False, compare=False)
 
     @classmethod
     def load(cls, store: QSettings | None) -> Preferences:
@@ -135,7 +138,9 @@ class Preferences:
         if reference:
             prefs.reference = settings_from_text(str(reference))
             if not store.value(FIELDS_CHOSEN_KEY):
-                prefs.reference = _new_default_fields(prefs.reference)
+                old = prefs.reference
+                prefs.reference = _new_default_fields(old)
+                prefs.fields_changed = prefs.reference != old
         mode = str(store.value("mode") or "")
         prefs.mode = mode if mode in MODES else "capture"
         prefs.from_start = str(store.value("from_start") or "") == "1"

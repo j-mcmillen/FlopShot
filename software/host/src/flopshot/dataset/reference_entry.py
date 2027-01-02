@@ -289,15 +289,14 @@ def collect_valid(
     ball: str | None = None,
 ) -> PartResult:
     """The values of the valid texts (issue #691: the panel closes at the next ball). A field
-    with a text that is not a value keeps its stored value. With all the fields empty, or with
-    the values that are stored already, there is nothing to save."""
+    with a text that is not a value, and an empty field, keep the stored value: the ball can come
+    while the user corrects a value. With no other value than the stored ones, there is nothing to
+    save."""
     result = collect(starts, texts, state, settings, ball)
     values = dict(result.values)
-    for key in result.errors:
-        stored = starts[key].stored
-        if stored is not None:
-            values[key] = stored
-    shown = any(key in values for key in starts)
+    for key, start in starts.items():
+        if key not in values and start.stored is not None:
+            values[key] = start.stored
     old = {} if state is None else {k: v for k, v in state.values.items() if k in FIELDS}
     refused = {key: texts.get(key, "").strip() for key in result.errors}
-    return PartResult(values if shown and values != old else None, refused, result.warnings)
+    return PartResult(values if values != old else None, refused, result.warnings)

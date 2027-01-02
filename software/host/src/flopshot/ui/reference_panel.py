@@ -348,6 +348,8 @@ class ReferencePanel(QFrame):
         self.number: int | None = None
         #: The app opened the panel for a new record (``auto_open``), not the user.
         self.asks = False
+        #: The next ball closes the panel: the gate is closed, and the tee watcher operates.
+        self._closes = False
         self._opening = False
         self._was_active = False
         self.fields = ReferenceFields()
@@ -388,7 +390,7 @@ class ReferencePanel(QFrame):
         self.fields.undo_requested.connect(self.undo_requested)
         self.undo_button.clicked.connect(lambda: self.undo_requested.emit())
         self.fields.focus_changed.connect(lambda _on: self._on_focus())
-        self.fields.edited.connect(lambda: self.set_status(""))
+        self.fields.edited.connect(self._on_edited)
         self._show_active()
 
     # ------------------------------------------------------------------ state
@@ -449,6 +451,23 @@ class ReferencePanel(QFrame):
         self.set_status("")
         self.hide()
 
+    def show_closes(self, closes: bool) -> None:
+        """Tell that the next ball closes the panel, only while this is true."""
+        self._closes = closes
+        self._show_closes()
+
+    def _show_closes(self) -> None:
+        """The text has the lowest priority: it shows only in an empty status line."""
+        text, shows = self.status_label.text(), self._closes and self.asks and self.active
+        if shows and not text:
+            self.set_status(CLOSES_TEXT)
+        elif not shows and text == CLOSES_TEXT:
+            self.set_status("")
+
+    def _on_edited(self) -> None:
+        self.set_status("")
+        self._show_closes()
+
     def set_status(self, text: str, level: str = "info") -> None:
         self.status_label.setText(text)
         self.status_label.setToolTip(text)
@@ -487,9 +506,10 @@ class ReferencePanel(QFrame):
         self._was_active = active
         self._show_active()
         marked = [k for k, mark in self.fields.marks.items() if mark]
-        if active and marked and not self.status_label.text():
+        if active and marked and self.status_label.text() in ("", CLOSES_TEXT):
             level = self.fields.marks[marked[0]]
             self.set_status(self.fields.mark_text(marked[0]), level)
+        self._show_closes()
         if was_active and not active:
             self.left.emit()
 

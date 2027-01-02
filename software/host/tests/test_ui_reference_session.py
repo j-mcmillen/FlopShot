@@ -7,6 +7,7 @@ end, the test compares each ``reference.json`` with the values of its shot."""
 
 from __future__ import annotations
 
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -132,6 +133,8 @@ def test_a_session_of_50_shots_with_the_reference_data(session: EndToEnd) -> Non
         rig.wait(lambda n=n: panel.active and panel.number == n, what=f"the panel asks for {n}")
         assert focus() is panel.fields.edits[DEFAULT_FIELDS[0]]
         rig.wait(lambda: not window._gate_open, what="the gate closed at the shot")
+        # The keys rest until 1 s after the close at the last ball.
+        rig.wait(lambda: time.monotonic() > window._keys_rest_until, what="the keys operate")
         sent.clear()
         way, texts = n % 5, texts_of(n)
         if way in (ENTER, NEXT_BALL):
