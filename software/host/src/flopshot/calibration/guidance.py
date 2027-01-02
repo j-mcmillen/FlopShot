@@ -15,8 +15,9 @@ and the calibration window of task V3-T2 (issue #76) both use them.
 
 **The mat** (issue #679). A board cannot go below the mat, thus it cannot get the lowest cells of
 the image. With the height of the cameras above the mat (``GuidanceSettings.camera_height_m``,
-entered by the user), the rule of the coverage counts only the cells of ``required_cells``, and its
-corners are those of this part of the image. Without the height all the cells count.
+entered by the user), the rule of the coverage counts only the cells of ``reach.coverage_cells``,
+and its corners are those of this part of the image. The calculation uses the same function, thus
+the two ask for the same cells. Without the height all the cells count.
 
 The tilt and the distance of the board come from a rough pose (``rough_pose``): the nominal
 focal length of the design, the principal point at the image centre and no distortion. The
@@ -36,7 +37,7 @@ import numpy as np
 
 from flopshot.calibration.board import BoardSpec
 from flopshot.calibration.detect import Detection
-from flopshot.calibration.reach import required_cells
+from flopshot.calibration.reach import NOMINAL_FOCAL_PX, coverage_cells
 from flopshot.calibration.result import CAMERAS
 from flopshot.calibration.solve import (
     DEFAULT_SETTINGS,
@@ -47,8 +48,6 @@ from flopshot.calibration.solve import (
     empty_regions,
 )
 
-#: The nominal focal length of the design (4 mm lens, 3 micrometre pixels), for the rough pose.
-NOMINAL_FOCAL_PX = 1333.3
 #: The size of a picture before the first one.
 NOMINAL_SIZE = (1280, 800)
 
@@ -212,25 +211,6 @@ def with_camera_height(
     return replace(settings, **change)
 
 
-def cells_needed(
-    size: tuple[int, int], grid: tuple[int, int], guide: GuidanceSettings
-) -> np.ndarray:
-    """``required_cells`` with the nominal lens: the guidance is before the calculation."""
-    return required_cells(
-        size,
-        grid,
-        focal_px=guide.nominal_focal_px,
-        principal_row=(size[1] - 1) / 2,
-        camera_height_m=guide.camera_height_m,
-    )
-
-
-def corner_cells(needed: np.ndarray) -> set[tuple[int, int]]:
-    """The corners of the part of the image that the coverage needs (row, column)."""
-    rows, cols = np.flatnonzero(needed.any(axis=1)), np.flatnonzero(needed.any(axis=0))
-    return {(int(r), int(c)) for r in (rows[0], rows[-1]) for c in (cols[0], cols[-1])}
-
-
 def guidance(
     pictures: Sequence[Picture],
     board: BoardSpec,
@@ -247,10 +227,10 @@ def guidance(
         dets = _accepted(pictures, cam)
         c = cam.upper()
         size = (dets[0].width_px, dets[0].height_px) if dets else NOMINAL_SIZE
-        needed = cells_needed(size, s.grid, guide)
+        needed, must = coverage_cells(size, s.grid, guide.camera_height_m, board)
         cover = coverage_grid(dets, size, s.grid)
         fraction = float(np.count_nonzero(cover[needed] > 0)) / np.count_nonzero(needed)
-        corners = all(cover[cell] > 0 for cell in corner_cells(needed))
+        corners = all(cover[cell] > 0 for cell in must)
         empty = tuple(empty_regions(np.where(needed, cover, 1)))
         poses = [rough_pose(d, board, guide.nominal_focal_px) for d in dets]
         poses = [p for p in poses if p is not None]
@@ -431,9 +411,7 @@ __all__ = [
     "GuidanceSettings",
     "PictureCheck",
     "RoughPose",
-    "cells_needed",
     "check_picture",
-    "corner_cells",
     "guidance",
     "rough_pose",
     "same_pose",

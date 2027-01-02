@@ -63,9 +63,9 @@ from flopshot.calibration.guidance import (
     CameraState,
     Guidance,
     check_picture,
-    corner_cells,
     same_pose,
 )
+from flopshot.calibration.reach import BOARD_MARGIN_M, board_margin_m, corner_cells
 from flopshot.calibration.result import CAMERAS
 from flopshot.calibration.solve import DEFAULT_BASELINE_M, DEFAULT_SETTINGS, Picture, empty_regions
 
@@ -85,9 +85,6 @@ COVER_BAND_M = (0.40, 0.80)
 #: The band for cells in the lower part of the picture: from the smallest permitted distance.
 LOW_BAND_M = (0.30, 0.80)
 LOW_PART = 0.55
-#: The lowest corners and the edge of the pattern of a board on the mat are this far above it (m).
-CORNER_ABOVE_MAT_M = 0.031
-EDGE_ABOVE_MAT_M = 0.007
 #: The box can be this much away from its place in each direction, and its cells are still covered.
 COVER_TOLERANCE_PX = 60.0
 #: The distance of the box from the edge of the picture.
@@ -215,6 +212,8 @@ class BoardTarget:
     text: str
     #: The height of the cameras above the mat (m), or None: not known.
     camera_height_m: float | None = None
+    #: The lowest corners of the board on the mat are this far above it (m).
+    corner_above_mat_m: float = BOARD_MARGIN_M
 
     @property
     def key(self) -> tuple[object, ...]:
@@ -246,7 +245,7 @@ def _box(
     camera_height_m: float | None = None,
 ) -> tuple[float, float, float, float]:
     """The pattern at this distance, moved into the picture and above the mat."""
-    mat = _mat_row(size, camera_height_m, EDGE_ABOVE_MAT_M, distance_m)
+    mat = _mat_row(size, camera_height_m, board.margin_m, distance_m)
     half_m = board.size_m[1] / 2
     centre = centre[0], min(centre[1], mat - NOMINAL_FOCAL_PX * half_m / distance_m)
     out = []
@@ -304,7 +303,7 @@ def _coverage(
     counts = np.array(state.cells)
     rows, cols = counts.shape
     needed = np.array(state.required) if state.required else np.ones(counts.shape, dtype=bool)
-    edge = corner_cells(needed)
+    edge = set(corner_cells(needed))
     empty = {(int(r), int(c)) for r, c in np.argwhere((counts == 0) & needed)}
     found = {}
     for row, col in sorted(empty):
@@ -432,6 +431,7 @@ def targets(
                 tilt_min_deg=limit if tilted else 0.0,
                 text=f"Camera {camera.upper()}: {text}.",
                 camera_height_m=camera_height_m,
+                corner_above_mat_m=board_margin_m(board),
             )
         )
 
@@ -445,7 +445,7 @@ def targets(
             for box, cells in _coverage(c, states[c], board, size, camera_height_m):
                 text = f"show the board in the {_region(box, size)} of the picture"
                 low = max(r for r, _ in cells) + 0.5 > LOW_PART * rows
-                mat = _mat_row(size, camera_height_m, EDGE_ABOVE_MAT_M, COVER_M)
+                mat = _mat_row(size, camera_height_m, board.margin_m, COVER_M)
                 if low and box[3] > mat - 1.0:
                     text += f", on the mat, {COVER_M:.2f} m from the unit or nearer"
                 band = LOW_BAND_M if low else COVER_BAND_M
@@ -525,7 +525,7 @@ def changes(target: BoardTarget, sight: BoardSight, grid: tuple[int, int]) -> tu
             mat = _mat_row(
                 (sight.width_px, sight.height_px),
                 target.camera_height_m,
-                CORNER_ABOVE_MAT_M,
+                target.corner_above_mat_m,
                 sight.distance_m or target.distance_m,
             )
             lower = "nearer" if mat < first[1] else "down"

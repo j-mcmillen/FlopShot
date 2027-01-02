@@ -20,12 +20,11 @@ from flopshot.calibration.guidance import (
     DEFAULT_GUIDANCE,
     NOMINAL_FOCAL_PX,
     Guidance,
-    corner_cells,
     guidance,
     with_camera_height,
 )
-from flopshot.calibration.reach import required_cells
-from flopshot.calibration.solve import DEFAULT_SETTINGS, CalibrationSettings, Picture
+from flopshot.calibration.reach import corner_cells, required_cells
+from flopshot.calibration.solve import DEFAULT_SETTINGS, CalibrationSettings, Picture, calibrate
 from flopshot.core import board_capture as core_capture
 from flopshot.core import commands as cmd
 from flopshot.synth.camcal import FastBoardRenderer, board_poses, calibration_rig, truth_pictures
@@ -62,7 +61,7 @@ def test_the_cells_below_the_mat_are_not_required() -> None:
     assert needed.shape == (5, 8) and needed[:4].all() and not needed[4].any()
     assert required_cells(SIZE, GRID, camera_height_m=None, **lens).all()
     assert required_cells(SIZE, GRID, camera_height_m=0.25, **lens).all()
-    assert corner_cells(needed) == {(0, 0), (0, 7), (3, 0), (3, 7)}
+    assert corner_cells(needed) == [(0, 0), (0, 7), (3, 0), (3, 7)]
 
 
 def test_the_guidance_never_asks_for_a_cell_below_the_mat() -> None:
@@ -89,6 +88,51 @@ def test_the_coverage_is_done_without_the_bottom_cells() -> None:
         assert state.coverage_done and state.corners_covered and not state.empty
         assert state.coverage_fraction == 1.0
         assert not without.cameras[camera].coverage_done
+
+
+@pytest.fixture(scope="module")
+def no_bottom() -> list[Picture]:
+    """26 pairs with no corner in the bottom row of cells. The principal point of the lens of camera
+    A is 20 px lower than the centre of the image: the scene of the review of pull request 682."""
+    rig = calibration_rig()
+    rig = replace(rig, camera_a=replace(rig.camera_a, cy_px=420.0))
+    shown = []
+    for p in truth_pictures(rig, board_poses(26, seed=3)):
+        dets = {}
+        for c, d in p.detections.items():
+            keep = d.corners_px[:, 1] < 639.0
+            if np.count_nonzero(keep) >= 20:  # fewer corners can be on one line
+                dets[c] = replace(d, ids=d.ids[keep], corners_px=d.corners_px[keep])
+        shown.append(Picture(p.name, dets))
+    return shown
+
+
+@pytest.mark.parametrize(("height_m", "done"), [(0.094, True), (0.100, False), (0.105, False)])
+def test_the_guidance_and_the_calculation_ask_for_the_same_cells(
+    no_bottom: list[Picture], height_m: float, done: bool
+) -> None:
+    """Else the pictures have no end: the guidance has all its cells, and the calculation refuses
+    the pictures because of other ones."""
+    guide = guide_of(no_bottom, height_m)
+    settings = with_camera_height(DEFAULT_SETTINGS, height_m)
+    result = calibrate(no_bottom, DEFAULT_BOARD, settings=settings, jackknife=False)
+    refused = any(r.code == "coverage" for r in result.refusals())
+    for camera in "ab":
+        assert guide.cameras[camera].coverage_done is done
+    assert refused is not done and guide.enough is done
+    made = targets(guide, DEFAULT_BOARD, camera_height_m=height_m)
+    assert any(row == 4 for x in made for row, _ in x.cells) is not done
+
+
+def test_the_region_depends_on_the_board() -> None:
+    """Large squares: the lowest corners are higher above the mat."""
+    large = replace(DEFAULT_BOARD, square_m=0.030, marker_m=0.022)
+    for board, needed in ((DEFAULT_BOARD, True), (large, False)):
+        guide = replace(DEFAULT_GUIDANCE, camera_height_m=0.100)
+        state = guidance([], board, guide=guide)
+        assert all(state.cameras["a"].required[4]) is needed
+        (x, *_) = targets(state, board, camera_height_m=0.100)
+        assert x.corner_above_mat_m == pytest.approx(board.square_m + board.margin_m)
 
 
 def test_the_trial_calculation_has_the_height_of_the_guidance(
