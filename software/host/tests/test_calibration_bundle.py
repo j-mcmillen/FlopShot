@@ -241,13 +241,13 @@ def test_the_region_of_the_coverage_comes_from_the_nominal_lens(rig) -> None:
     assert must == [(0, 0), (0, 7), (3, 0), (3, 7)]
     need, must = coverage_cells((1280, 800), (8, 5), None)
     assert need.all() and must == [(0, 0), (0, 7), (4, 0), (4, 7)]
-    # The default board at 94 mm: nominal limit row 636, solved camera B 641; the row starts at 640.
-    need, _ = coverage_cells((1280, 800), (8, 5), 0.094, DEFAULT_BOARD)
+    # The default board at 120 mm: nominal limit row 638, solved camera B 643; the row starts at 640.
+    need, _ = coverage_cells((1280, 800), (8, 5), 0.120, DEFAULT_BOARD)
     assert not need[4].any()
     solved = {"focal_px": rig.camera_b.fy_px, "principal_row": rig.camera_b.cy_px}
     margin = board_margin_m(DEFAULT_BOARD)
     other = required_cells(
-        (1280, 800), (8, 5), camera_height_m=0.094, board_margin_m=margin, **solved
+        (1280, 800), (8, 5), camera_height_m=0.120, board_margin_m=margin, **solved
     )
     assert other[4].all()
 
