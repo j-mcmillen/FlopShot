@@ -17,6 +17,7 @@ from flopshot.analysis.quality import (
     BALL_BOUNCED,
     FLAG_NAMES,
     IMAGES_DISAGREE,
+    LEFT_PICTURE_FLAG,
     NOT_EXPOSED_FLAG,
 )
 from flopshot.analysis.result import failed_json
@@ -251,7 +252,7 @@ def test_a_dark_or_a_white_frame_fails_the_exposure(session, level, code):
     assert r.first_failed == m.EXPOSURE and fails(r) == [code, "check:ball_seen_a"]
 
 
-@pytest.mark.parametrize("name", ["saturated", "flash_not_exposed"])
+@pytest.mark.parametrize("name", ["saturated", "flash_not_exposed", "ball_left_picture"])
 def test_a_flag_of_the_exposure_is_a_warning(session, name):
     tr.shot_with_result(session, quality=tr.quality(tr.flag(name, value=0.2)))
     r = one(session)
@@ -860,7 +861,7 @@ def test_two_faults_give_the_earlier_step(session):
 
 
 def test_the_table_has_each_flag_of_the_analysis():
-    added = {NOT_EXPOSED_FLAG, BALL_BOUNCED, IMAGES_DISAGREE, *OLD_FLAGS}
+    added = {NOT_EXPOSED_FLAG, LEFT_PICTURE_FLAG, BALL_BOUNCED, IMAGES_DISAGREE, *OLD_FLAGS}
     assert set(FLAG_RULES) == {*FLAG_NAMES, *added}
 
 

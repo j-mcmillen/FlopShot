@@ -92,17 +92,17 @@ def flash_pattern(
 
 
 def pictures_text(now: Mapping[Camera, int], of: int, better: view.BetterPlace | None) -> str:
-    """The line for the user."""
+    """The line for the user. The numbers come first: a small window cuts the end."""
     text = (
-        f"Ball pictures for each shot: {now['a']} (camera A) and {now['b']} (camera B) of {of} "
-        f"at {REFERENCE_SPEED_MPS:g} m/s, {REFERENCE_ANGLE_DEG:g} degrees."
+        f"Ball pictures for each shot ({REFERENCE_SPEED_MPS:g} m/s, {REFERENCE_ANGLE_DEG:g} "
+        f"degrees): A {now['a']}, B {now['b']} of {of}."
     )
     if better is None:
         return text
     way = "against" if better.move_m < 0 else "in"
     return (
-        f"{text} Move the ball {abs(better.move_m):.2f} m {way} the flight direction for "
-        f"{better.counts['a']} and {better.counts['b']}, then set the tee zones again."
+        f"{text} Move the ball {abs(better.move_m):.2f} m {way} the flight direction: "
+        f"A {better.counts['a']}, B {better.counts['b']}. Then set the tee zones again."
     )
 
 

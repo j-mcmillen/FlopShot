@@ -118,12 +118,12 @@ def test_the_table_is_that_of_the_firmware() -> None:
 
 def test_the_words() -> None:
     now = {"a": 4, "b": 3}
-    start = "Ball pictures for each shot: 4 (camera A) and 3 (camera B) of 8 at 25 m/s, 12 degrees."
+    start = "Ball pictures for each shot (25 m/s, 12 degrees): A 4, B 3 of 8."
     assert bp.pictures_text(now, 8, None) == start  # type: ignore[arg-type]
     better = view.BetterPlace(-0.18, {"a": 6, "b": 5})
     assert bp.pictures_text(now, 8, better) == (  # type: ignore[arg-type]
-        f"{start} Move the ball 0.18 m against the flight direction for 6 and 5, then set the tee "
-        "zones again."
+        f"{start} Move the ball 0.18 m against the flight direction: A 6, B 5. "
+        "Then set the tee zones again."
     )
     other = replace(better, move_m=0.1)
     assert "0.10 m in the flight direction" in bp.pictures_text(now, 8, other)  # type: ignore[arg-type]
@@ -158,7 +158,7 @@ def test_the_text_of_a_ball_at_rest(scene: view.Scene) -> None:
     here = circles(scene, BALL)
     assert texts.text(status(here, "moving"), {}) == ""
     text = texts.text(status(here), {"a": (1280, 800)})
-    assert "4 (camera A) and 3 (camera B) of 8" in text and "against the flight" in text
+    assert "A 4, B 3 of 8" in text and "against the flight" in text
     assert texts.text(None, {}) == text  # the ball is hit: the text stays
     moved = circles(scene, BALL - 0.18 * scene.r_unit_fixture[:, 0])
     assert "Move" not in (good := texts.text(status(moved), {})) and good != text

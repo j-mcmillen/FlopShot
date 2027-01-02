@@ -485,7 +485,7 @@ def test_no_action_arms_stops_or_triggers() -> None:
 
 def test_the_session_calibration_tells_the_number_of_the_ball_pictures() -> None:
     """Issue #683: the text of the core shows after the result, and only after a good one."""
-    text = "Ball pictures for each shot: 4 (camera A) and 3 (camera B) of 8 at 25 m/s, 12 degrees."
+    text = "Ball pictures for each shot (25 m/s, 12 degrees): A 4, B 3 of 8."
     event = replace(tee(), ball_pictures=text)
     inputs = replace(ALL_DONE, tee=event)
     got = step(StepKey.SESSION_CALIBRATION, inputs)
