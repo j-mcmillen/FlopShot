@@ -90,14 +90,14 @@ _SPECS = (
 FIELDS: Mapping[str, FieldSpec] = MappingProxyType({s.key: s for s in _SPECS})
 FIELD_KEYS: tuple[str, ...] = tuple(FIELDS)
 #: The fields that the user types by default: the values of the shot view of the Rapsodo MLM2PRO
-#: (issue #691). The list and its sequence are not confirmed on the device.
+#: (issue #691; the owner decided the list and its sequence). Not confirmed on the device.
 DEFAULT_FIELDS: tuple[str, ...] = (
     "ball_speed",
     "launch_angle",
     "launch_direction",
+    "club_speed",
     "spin_rate",
     "spin_axis",
-    "club_speed",
     "carry",
 )
 _SPIN_FIELDS = ("spin_rate", "spin_axis")

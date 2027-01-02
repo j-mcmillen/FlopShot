@@ -843,3 +843,16 @@ def test_the_event_of_a_change_of_the_mode(tmp_path: Path) -> None:
     assert event in [json.loads(line) for line in lines]
     assert (event["target"], event["name"]) == ("app", "mode")
     assert (event["old"], event["new"]) == ("capture", "opengolfsim")
+
+
+def test_the_default_fields_are_the_list_of_the_owner() -> None:
+    """Issue #691: the seven values of the MLM2PRO, in the sequence of the owner."""
+    assert ReferenceSettings().fields == (
+        "ball_speed",
+        "launch_angle",
+        "launch_direction",
+        "club_speed",
+        "spin_rate",
+        "spin_axis",
+        "carry",
+    )

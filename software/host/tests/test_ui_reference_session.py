@@ -48,8 +48,8 @@ def texts_of(n: int) -> dict[str, str]:
     return dict(
         zip(
             DEFAULT_FIELDS,
-            (str(100 + n), f"{10 + n / 10:.1f}", f"{n / 10:.1f}{side}", str(3000 + n))
-            + (f"{n / 5:.1f} {side}", str(70 + n), str(150 + n)),
+            (str(100 + n), f"{10 + n / 10:.1f}", f"{n / 10:.1f}{side}", str(70 + n))
+            + (str(3000 + n), f"{n / 5:.1f} {side}", str(150 + n)),
             strict=True,
         )
     )
