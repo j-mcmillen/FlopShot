@@ -2,9 +2,16 @@
 
 A ball of 40 m/s to 75 m/s is in the pictures for 2 to 4 flashes only. ``FastShot`` tells one such
 shot: the ball, the time between the flashes, the time from the launch to the first flash and the
-number of the ball images. The number comes from the place of the unit along the target line:
-``place`` moves the unit until the camera with fewer images has that number. ``make`` renders the
-shot and gives a ``ShotRecord`` with a stream window, as the app writes it:
+unit. ``make`` renders the shot and gives a ``ShotRecord`` with a stream window, as the app does.
+
+- ``unit`` ``"v2"``: enclosure version 2 (``unit_v2``, section 2 of
+  software/docs/unit-geometry-study.md), with the ball in front of its middle: the main case. The
+  number of the ball images is a result.
+- ``unit`` ``"v1"``: the measured unit with 250 mm between the cameras: the hard case. ``images`` is
+  the number of the ball images: ``place`` moves the unit along the target line until the camera
+  with fewer images has that number.
+
+The records:
 
 - each camera takes pictures all the time (the exposure is one period of the camera, without a gap),
   and the two cameras are not synchronized: each flash is in the picture that is open at its time;
@@ -23,7 +30,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 
@@ -47,6 +54,7 @@ from flopshot.synth.camera import CAMERAS, Cam, StereoRig
 from flopshot.synth.flash import Flash
 from flopshot.synth.flight import DragModel, ShotSpec
 from flopshot.synth.geometry import SessionGeometry
+from flopshot.synth.measured import measured_rig
 from flopshot.synth.objects.club import ClubOptions, club_shot, make_club
 from flopshot.synth.projection import project_ball
 from flopshot.synth.render import Renderer, camera_rng, expose
@@ -64,6 +72,11 @@ CLUB_PERIOD_US = 2000
 FRAME_US = 8290.0
 #: The width of the range in which the opening of a shutter can be (``StreamInfo``).
 PHASE_WINDOW_US = 200
+#: Enclosure version 2 (software/docs/unit-geometry-study.md section 2): the distance between the
+#: cameras, the turn of camera A toward the target and of camera B back toward the ball, the tilt
+#: up, and the height of the lenses above the mat.
+V2_BASELINE_M, V2_HEIGHT_M = 0.350, 0.120
+V2_TURN_A_DEG, V2_TURN_B_DEG, V2_TILT_DEG = 15.0, 10.0, 1.0
 #: The steps of the place of the unit along the target line (m).
 _PLACES = np.round(np.arange(-0.60, 0.45, 0.01), 2)
 
@@ -77,12 +90,16 @@ class FastShot:
     hla_deg: float
     period_us: int
     first_us: float
-    #: The ball images of the camera with fewer images, completely in the picture.
-    images: int
+    #: ``unit`` ``"v1"``: the ball images of the camera with fewer images, completely in the
+    #: picture. Not used for ``"v2"``.
+    images: int = 0
     distance_m: float = 0.65
     club: bool = False
     club_flashes: bool = True
     seed: int = 0
+    unit: Literal["v1", "v2"] = "v1"
+    #: ``"v2"``: the ball is this far from the middle of the unit, toward the target (m).
+    along_m: float = 0.0
 
     def spec(self) -> ShotSpec:
         club_mps = self.ball_speed_mps / 1.4
@@ -142,9 +159,30 @@ def count_images(shot: FastShot, rig: StereoRig, geometry: SessionGeometry) -> d
     return {c: sum(x) for c, x in _inside(rig, geometry, shot.spec(), times).items()}
 
 
+def unit_v2(distance_m: float = 0.67, along_m: float = 0.0) -> tuple[StereoRig, SessionGeometry]:
+    """Enclosure version 2 with the measured lenses. The ball is ``distance_m`` in front of the line
+    through the two lenses, and ``along_m`` from its middle toward the target. The turns are those
+    of the design: the calibration of the real unit gives the real ones."""
+    up = np.array([0.0, 0.0, 1.0])
+    axes = []
+    for turn in (V2_TURN_A_DEG, -V2_TURN_B_DEG):
+        t, e = math.radians(turn), math.radians(V2_TILT_DEG)
+        z = np.array([math.sin(t) * math.cos(e), math.cos(t) * math.cos(e), math.sin(e)])
+        x = np.cross(z, up)
+        x /= np.linalg.norm(x)
+        axes.append(np.stack([x, np.cross(z, x), z], axis=1))
+    half = 0.5 * V2_BASELINE_M
+    a, b = (np.array([s * half - along_m, -distance_m, V2_HEIGHT_M]) for s in (-1.0, 1.0))
+    lenses = measured_rig()
+    rig = replace(lenses, R_unit_cam_b=axes[0].T @ axes[1], t_unit_cam_b=axes[0].T @ (b - a))
+    return rig, SessionGeometry(axes[0].T, -axes[0].T @ a)
+
+
 def place(shot: FastShot) -> tuple[StereoRig, SessionGeometry] | None:
     """The unit with ``shot.images`` ball images in the camera with fewer, and the smallest number
     in the other camera. ``None``: no place has the ball at rest and that number of images."""
+    if shot.unit == "v2":
+        return unit_v2(shot.distance_m, shot.along_m)
     prof = profiles.PROFILES["measured"]
     spec = shot.spec()
     # The first time is long before the launch: the ball at rest.
@@ -185,7 +223,8 @@ def make(shot: FastShot, *, scale: float = 1.0) -> MadeShot | None:
         return None
     rig, geometry = placed
     if scale != 1.0:
-        rig = profiles.measured_unit(shot.distance_m, scale=scale)[0]
+        small = measured_rig(scale)
+        rig = replace(small, R_unit_cam_b=rig.R_unit_cam_b, t_unit_cam_b=rig.t_unit_cam_b)
     strobe = Strobe(position_unit_m=0.5 * np.asarray(rig.t_unit_cam_b, dtype=np.float64))
     spec = shot.spec()
     extra = (make_club(spec, geometry, ClubOptions(), shot.club_label),) if shot.club else ()
@@ -268,4 +307,4 @@ def make(shot: FastShot, *, scale: float = 1.0) -> MadeShot | None:
     )
 
 
-__all__ = ["FastShot", "MadeShot", "count_images", "make", "place"]
+__all__ = ["FastShot", "MadeShot", "count_images", "make", "place", "unit_v2"]

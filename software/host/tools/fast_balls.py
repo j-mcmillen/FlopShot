@@ -24,6 +24,7 @@ import zlib
 from collections import Counter
 from collections.abc import Sequence
 from concurrent.futures import ProcessPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
@@ -39,6 +40,8 @@ SPEEDS = (40.0, 55.0, 65.0, 75.0)
 PERIODS = (2000, 1500, 1000)
 FIRST = (0.0, 1000.0, 2000.0)
 IMAGES = (2, 3, 4)
+#: The groups of the report: enclosure version 2 gives the number of the images.
+IMAGE_GROUPS = tuple(range(9))
 KEYS = ("ball_speed_mps", "vla_deg", "hla_deg")
 #: An error above this (m/s as a part of the speed, degrees) is a wrong value, whatever its status.
 WRONG = (0.03, 2.0, 3.0)
@@ -92,9 +95,23 @@ def random_plan(seed: int, count: int = 108) -> list[FastShot]:
     ]
 
 
+def on_v2(shots: list[FastShot], seed: int) -> list[FastShot]:
+    """The same shots with enclosure version 2: the ball 0.64 m to 0.70 m from the unit and up to
+    40 mm from its middle. Without the copies that differ only in the number of images."""
+    rng = np.random.default_rng([6922, seed])
+    out = {}
+    for s in shots:
+        key = (s.ball_speed_mps, s.period_us, s.first_us, s.club, s.club_flashes)
+        along, distance = rng.uniform(-0.04, 0.04), rng.uniform(0.64, 0.70)
+        new = replace(s, unit="v2", images=0, along_m=round(float(along), 3))
+        out.setdefault(key, replace(new, distance_m=round(float(distance), 3)))
+    return list(out.values())
+
+
 def name_of(s: FastShot) -> str:
+    unit = "-v2" if s.unit == "v2" else ""
     return (
-        f"{s.seed:05d}-v{s.ball_speed_mps:.0f}-p{s.period_us}-f{s.first_us:.0f}-n{s.images}"
+        f"{s.seed:05d}{unit}-v{s.ball_speed_mps:.0f}-p{s.period_us}-f{s.first_us:.0f}-n{s.images}"
         f"{'-club' if s.club else ''}{'' if s.club_flashes else '-norest'}"
     )
 
@@ -117,7 +134,7 @@ def run(job: tuple[FastShot, str]) -> dict[str, object]:
         "hla": shot.hla_deg,
         "period_us": shot.period_us,
         "first_us": shot.first_us,
-        "images": shot.images,
+        "images": shot.images or (0 if made is None else min(made.count.values())),
         "speed_group": min(SPEEDS, key=lambda v: abs(v - shot.ball_speed_mps)),
         "first_group": min(FIRST, key=lambda v: abs(v - shot.first_us)),
         "club": shot.club,
@@ -226,7 +243,7 @@ def groups(rows: Sequence[dict[str, object]]) -> list[tuple[str, list[dict[str, 
         ("{} m/s", "speed_group", SPEEDS),
         ("period {} us", "period_us", PERIODS),
         ("first flash {} us", "first_group", FIRST),
-        ("{} images", "images", IMAGES),
+        ("{} images", "images", IMAGE_GROUPS),
     ):
         for v in values:
             text = title.format(f"{v:.0f}")
@@ -238,7 +255,7 @@ def groups(rows: Sequence[dict[str, object]]) -> list[tuple[str, list[dict[str, 
         out.append((yes, [r for r in rows if r[key]]))
         out.append((no, [r for r in rows if not r[key]]))
     for seen in (True, False):
-        for n in IMAGES:
+        for n in IMAGE_GROUPS:
             text = f"{n} images, ball at rest {'seen' if seen else 'not seen'}"
             out.append((text, [r for r in rows if r["images"] == n and r["club_flashes"] == seen]))
     return [(name, g) for name, g in out if g]
@@ -249,6 +266,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("work", type=Path)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--random", action="store_true", help="the shots of random_plan")
+    parser.add_argument("--unit", choices=("v1", "v2"), default="v1")
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--every", type=int, default=1)
     parser.add_argument("--only", default="")
@@ -256,9 +274,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--md", action="store_true", help="print the table as Markdown")
     args = parser.parse_args(argv)
     args.work.mkdir(parents=True, exist_ok=True)
-    shots = [
-        s for s in (random_plan if args.random else plan)(args.seed) if args.only in name_of(s)
-    ][:: args.every]
+    shots = (random_plan if args.random else plan)(args.seed)
+    if args.unit == "v2":
+        shots = on_v2(shots, args.seed)
+    shots = [s for s in shots if args.only in name_of(s)][:: args.every]
     with ProcessPoolExecutor(args.jobs) as pool:
         every = list(pool.map(run, [(s, str(args.work)) for s in shots]))
     rows = [r for r in every if r["fit"] != "impossible"]

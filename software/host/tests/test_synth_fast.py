@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from flopshot.synth.fast import FRAME_US, LAUNCH_US, FastShot, count_images, make, place
+from flopshot.synth.fast import FRAME_US, LAUNCH_US, FastShot, count_images, make, place, unit_v2
 
 SHOT = FastShot(65.0, 12.0, 2.0, 2000, 1000.0, 3, seed=5)
 
@@ -62,3 +62,25 @@ def test_the_plan_of_the_benchmark() -> None:
     assert sum(s.club for s in shots) == 108
     row = {"speed": 50.0, "ball_speed_mps_error": 2.0, "vla_deg_error": None, "hla_deg_error": 0.1}
     assert tool.errors(row) == [0.04, None, 0.1] and tool.wrong(row)
+
+
+def test_enclosure_version_2_has_the_geometry_of_the_design() -> None:
+    """software/docs/unit-geometry-study.md, section 2."""
+    rig, geometry = unit_v2(0.67, 0.02)
+    a = geometry.unit_origin_fixture()
+    b = geometry.unit_to_fixture(rig.t_unit_cam_b)
+    assert np.allclose(a, [-0.195, -0.67, 0.12]) and np.allclose(b, [0.155, -0.67, 0.12])
+    axis_a = geometry.dir_to_fixture(np.array([0.0, 0.0, 1.0]))
+    axis_b = geometry.dir_to_fixture(rig.R_unit_cam_b[:, 2])
+    for axis, turn in ((axis_a, 15.0), (axis_b, -10.0)):
+        assert np.degrees(np.arctan2(axis[0], axis[1])) == pytest.approx(turn)
+        assert np.degrees(np.arcsin(axis[2])) == pytest.approx(1.0)
+
+
+def test_a_driver_has_two_or_three_images_with_enclosure_version_2() -> None:
+    counts = [
+        count_images(FastShot(v, 14.0, 0.0, 2000, first, unit="v2"), *unit_v2())
+        for v in (65.0, 75.0)
+        for first in (0.0, 1000.0, 2000.0)
+    ]
+    assert {n for c in counts for n in c.values()} == {2, 3}
