@@ -1290,7 +1290,7 @@ Files in the report folder (the CSV files are UTF-8 with a byte order mark, as t
 
 The comparison of FlopShot with a second launch monitor (issue #144). First type the values of the device (section "Capture mode and the reference data") and analyse the sessions with `flopshot-analyse`. For each shot, the command compares the ball speed, the launch angles, the club speed and the spin of the best analysis result with the reference data. It gives the mean of the differences (bias) and their spread for each session, for each club, for each session and club, and for all. `python -m flopshot.dataset.reference_comparison` is the same command.
 
-The command only reads the sessions. It writes three files into the report folder: `reference_report.html` (open it in a browser: the limits, the tables and the charts), `reference_summary.csv` and `reference_shots.csv`. The default report folder is `reference-comparison` in the current folder. A folder in a session folder is refused.
+The command only reads the sessions. It writes four files into the report folder: `reference_report.html` (open it in a browser: the limits, the constant differences of each session, the tables and the charts), `reference_summary.csv`, `reference_shots.csv` and `reference_offsets.csv` (the aim offset, the level offset and the ball speed factor of each session, with their uncertainty). The default report folder is `reference-comparison` in the current folder. A folder in a session folder is refused.
 
 - The reference values are not true values, and the sign rules of the device are not confirmed on the device. Read the part "Limits" of the page before you use a number.
 - Only a pair of two measured values counts in the statistics.

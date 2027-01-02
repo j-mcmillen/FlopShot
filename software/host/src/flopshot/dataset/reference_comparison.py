@@ -4,7 +4,9 @@
     flopshot-compare-reference SESSION [SESSION ...] [--out DIR] [--utc TEXT]
 
 For each shot record with reference data, the report compares the six shot data keys of the best
-analysis result with the values of ``reference.json``. It writes two CSV files and one HTML page.
+analysis result with the values of ``reference.json``. It writes three CSV files and one HTML
+page. The constant differences of each session (aim, level, speed factor) are in
+``dataset.reference_offsets``.
 
 What it reads (only files on the disk): ``session.json`` and the list of the records, and for each
 record with reference data ``labels.json``, ``reference.json`` and the best analysis result (shot
@@ -75,6 +77,18 @@ from flopshot.dataset.comparison import (
 from flopshot.dataset.csv_text import csv_text
 from flopshot.dataset.reference_entry import value_text
 from flopshot.dataset.reference_index import RecordReference, read_record_reference
+from flopshot.dataset.reference_offsets import (
+    CUT,
+    MIN_SHOTS,
+    OFFSET_COLUMNS,
+    OPPOSITE_TEXT,
+    OffsetRow,
+    line,
+    offsets,
+    quantity_title,
+    session_offsets,
+    value_texts,
+)
 from flopshot.dataset.reference_view import (
     COUNTS,
     ESTIMATED,
@@ -105,6 +119,7 @@ PROG = "flopshot-compare-reference"
 DEFAULT_OUT = Path("reference-comparison")
 SHOTS_CSV = "reference_shots.csv"
 SUMMARY_CSV = "reference_summary.csv"
+OFFSETS_CSV = "reference_offsets.csv"
 REPORT_HTML = "reference_report.html"
 
 NO_CLUB = "(no club)"
@@ -145,6 +160,8 @@ class ReferenceShot:
     pairs: tuple[Pair, ...] = ()
     note: str = ""
     labels_read: bool = True
+    #: The ball values are those of the flight after a bounce on the mat (not in the shots file).
+    bounced: bool = False
 
     @property
     def in_statistics(self) -> bool:
@@ -256,6 +273,7 @@ def reference_shot(
                 result=data.result or "",
                 level_reference=content.get("level_reference") or "",
                 level_not_confirmed=LEVEL_FLAG in data.flags,
+                bounced=data.bounced,
             )
     return ReferenceShot(
         session,
@@ -501,6 +519,10 @@ def shots_csv(shots: Iterable[ReferenceShot]) -> str:
 
 def summary_csv(rows: Iterable[SummaryRow]) -> str:
     return csv_text(SUMMARY_COLUMNS, (astuple(r) for r in rows))
+
+
+def offsets_csv(rows: Iterable[OffsetRow]) -> str:
+    return csv_text(OFFSET_COLUMNS, (astuple(r) for r in rows))
 
 
 # ---------------------------------------------------------------- HTML
@@ -872,6 +894,54 @@ def _sessions_part(sessions: Sequence[ReferenceSession]) -> str:
     )
 
 
+def _offsets_part(rows: Sequence[OffsetRow]) -> str:
+    """The constant differences of each session (``dataset.reference_offsets``)."""
+    head = (
+        "Session",
+        "Quantity",
+        "FlopShot against reference",
+        "Uncertainty (1 sigma)",
+        "Limits of 95 %",
+        "Scatter of one shot",
+        "Shots that count",
+        "of these estimated",
+        "Left out (records)",
+        "Result",
+    )
+    body = []
+    for r in rows:
+        if r.value is None:
+            result = f"no result: fewer than {MIN_SHOTS} shots that agree"
+        else:
+            result = "a difference" if r.differs else "no difference found"
+        if r.opposite:
+            result = OPPOSITE_TEXT
+        body.append(
+            (
+                _e(f"{r.session} (synthetic)" if r.synthetic else r.session),
+                _e(quantity_title(r.quantity)),
+                *(_e(text) or _none() for text in value_texts(r)),
+                f"{r.used} of {r.shots}",
+                str(r.estimated),
+                _e(r.wrong_records.replace(" ", ", ")),
+                _e(result),
+            )
+        )
+    return (
+        "<h2>Constant differences of each session</h2>"
+        '<p class="meta">One number for all the shots of a session: FlopShot minus reference for '
+        "the angles, FlopShot divided by reference for the ball speed. <strong>The reference "
+        "device is not a true value:</strong> a difference can be an error of each of the two "
+        "devices. The aim contains the angle between the aim line of the device and the target "
+        "line of the session calibration, and the level contains the slope of the mat if the "
+        "level is not confirmed. The report changes no value of FlopShot. Estimated FlopShot "
+        "values also count here. A shot with a report, a shot after a bounce and a calculated "
+        f"reference value do not count. A shot that is more than {CUT:g} times the robust scatter "
+        "from the median is left out.</p>"
+        + _table(head, body, ("Quantity", "Left out (records)", "Result"))
+    )
+
+
 def _shot_table(shots: Sequence[ReferenceShot]) -> str:
     keys = (KEY_LABELS[k] for k in KEY_NAMES)
     head = ("Session", "Record", "Club", "Report", "Analysis", *keys, "Note")
@@ -998,6 +1068,7 @@ def report_html(
         + "".join(f'<p class="empty">{_e(n)}</p>' for n in notes)
         + _limits(sessions)
         + _sessions_part(sessions)
+        + _offsets_part(offsets(sessions))
         + _part("Results", rule, real, [r for r in summary if not r.synthetic])
         + _part(
             "Results of the synthetic sessions",
@@ -1007,7 +1078,8 @@ def report_html(
         )
         + "<h2>Records with reference data</h2>"
         + (_shot_table(shots) if shots else '<p class="empty">No record.</p>')
-        + f"<h2>Files</h2><ul><li>{SHOTS_CSV}</li><li>{SUMMARY_CSV}</li><li>{REPORT_HTML}</li></ul>"
+        + f"<h2>Files</h2><ul><li>{SHOTS_CSV}</li><li>{SUMMARY_CSV}</li>"
+        f"<li>{OFFSETS_CSV}</li><li>{REPORT_HTML}</li></ul>"
         "</main></body></html>\n"
     )
 
@@ -1018,13 +1090,14 @@ def report_html(
 def write_report(
     sessions: Sequence[ReferenceSession], out: Path, *, created_utc: str | None = None
 ) -> list[Path]:
-    """Write the three files into ``out`` (made if necessary). Returns the paths."""
+    """Write the four files into ``out`` (made if necessary). Returns the paths."""
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     summary = summarise(sessions)
     files = {
         SHOTS_CSV: shots_csv(r for s in sessions for r in s.rows),
         SUMMARY_CSV: summary_csv(summary),
+        OFFSETS_CSV: offsets_csv(offsets(sessions)),
         REPORT_HTML: report_html(sessions, summary, created_utc=created_utc),
     }
     for name, text in files.items():
@@ -1038,7 +1111,8 @@ def build_parser() -> argparse.ArgumentParser:
         prog=PROG,
         description="Compare the shot data of FlopShot with the reference data of a second launch "
         "monitor (reference.json), for recorded and analysed sessions. It reads only files and "
-        f"writes {SHOTS_CSV}, {SUMMARY_CSV} and {REPORT_HTML}. It writes nothing into a session.",
+        f"writes {SHOTS_CSV}, {SUMMARY_CSV}, {OFFSETS_CSV} and {REPORT_HTML}. It writes nothing "
+        "into a session.",
     )
     p.add_argument("sessions", nargs="+", type=Path, help="one or more session folders")
     p.add_argument(
@@ -1088,6 +1162,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             missing += 1 if r.no_result else 0
             if r.note and (r.no_result or not r.has_data or not r.labels_read):
                 print(f"record {r.record:04d}: {r.note}", flush=True)
+        for row in session_offsets(s) if s.with_values else ():
+            print(line(row), flush=True)
     print(f"Report: {args.out / REPORT_HTML}")
     return EXIT_NO_RESULT if missing else EXIT_OK
 

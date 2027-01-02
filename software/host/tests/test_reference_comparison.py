@@ -38,6 +38,7 @@ from flopshot.dataset.reference_comparison import (
     EXIT_NO_RESULT,
     EXIT_OK,
     EXIT_SESSION,
+    OFFSETS_CSV,
     REPORT_HTML,
     SHOTS_CSV,
     SUMMARY_CSV,
@@ -320,7 +321,7 @@ def test_real_and_synthetic_sessions_are_not_counted_together(
 
 def test_two_runs_with_utc_give_the_same_bytes(session: Path, tmp_path: Path) -> None:
     a, b = run(tmp_path / "a", session), run(tmp_path / "b", session)
-    for name in (SHOTS_CSV, SUMMARY_CSV, REPORT_HTML):
+    for name in (SHOTS_CSV, SUMMARY_CSV, OFFSETS_CSV, REPORT_HTML):
         assert (a / name).read_bytes() == (b / name).read_bytes()
         assert str(tmp_path) not in (a / name).read_text("utf-8")
     assert "Made 2026-12-12T10:00:00Z (UTC)" in (a / REPORT_HTML).read_text("utf-8")
@@ -651,7 +652,7 @@ def test_the_places_of_the_page_have_the_escaped_text() -> None:
         assert f"<title>{name} record 1, {club}: FlopShot" in one
     head, results = raw.split("<h2>Results</h2>")
     assert f"No reference data in {html.escape(HOSTILE['empty session'])}." in head
-    assert head.count(f"<td>{name}</td>") == 2  # the two tables of the sessions
+    assert head.count(f"<td>{name}</td>") == 5  # two tables of the sessions, three offsets
     tables, records = results.split("<h2>Records with reference data</h2>")
     assert tables.count(f"<td>{name}</td>") == 2 * 6  # by session, by session and club
     assert tables.count(f"<td>{club}</td>") == 2 * 6
@@ -828,7 +829,7 @@ def test_the_default_folder_and_the_command_line(
     monkeypatch.chdir(tmp_path)
     assert main([str(session)]) == EXIT_OK
     assert sorted(p.name for p in (tmp_path / "reference-comparison").iterdir()) == sorted(
-        [SHOTS_CSV, SUMMARY_CSV, REPORT_HTML]
+        [SHOTS_CSV, SUMMARY_CSV, OFFSETS_CSV, REPORT_HTML]
     )
     project = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text("utf-8")
     assert f'{report.PROG} = "flopshot.dataset.reference_comparison:main"' in project

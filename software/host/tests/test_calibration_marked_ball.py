@@ -161,9 +161,15 @@ def test_a_saturated_ball_is_accurate(near: _Fixture) -> None:
     _assert_good(near, result)
 
 
+def test_a_fixture_that_is_far_from_the_strobe_is_accurate(near: _Fixture) -> None:
+    """The brightest light has the grey level 151 here (issue #693: 171 in camera B with the real
+    fixture at 0.67 m). Before, the limit was 180 and the result was ``uncertainty_high``."""
+    _assert_good(near, near.solve(gain=0.3))
+
+
 def test_a_dark_picture_does_not_give_a_small_uncertainty(near: _Fixture) -> None:
     """The fit is not accurate in dark pictures: the outline circles and their uncertainty stay."""
-    result = near.solve(gain=0.3)
+    result = near.solve(gain=0.2)
     assert "uncertainty_high" in result.calibration.reasons
     assert result.centre_sigma_px > 0.5
 
@@ -274,8 +280,8 @@ def good_fits(near: _Fixture, balls: Candidates) -> list[MarkedFit]:
         ({"dark_arc_deg": 45.0}, (1,), False),
         ({"curve_rise": 0.03}, (0, 1, 2, 3), True),
         ({"curve_rise": 0.01}, (0, 1, 2, 3), False),
-        ({"bright_dn": 182.0}, (0, 1, 2, 3), True),
-        ({"bright_dn": 178.0}, (0, 1, 2, 3), False),
+        ({"bright_dn": 137.0}, (0, 1, 2, 3), True),
+        ({"bright_dn": 133.0}, (0, 1, 2, 3), False),
     ],
 )
 def test_the_solver_refuses_a_fit_outside_its_limits(
