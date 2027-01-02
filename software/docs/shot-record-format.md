@@ -334,7 +334,7 @@ Rules:
       | 7, 4400 us apart | -6 | 1.0 / 0.8 / 0.6 / 0.5 | 497 (0) / 496 (0) / 282 (0) / 97 (3) | 497 (0) / 496 (0) / 282 (0) / 95 (1) |
       | 7, 4400 us apart | -7 | 1.0 / 0.8 / 0.6 / 0.5 | 488 (1) / 487 (1) / 297 (0) / 70 (5) | 488 (1) / 486 (1) / 296 (0) / 67 (2) |
 
-      From firmware 0.15.1 (issue #643), most shots of `club_auto` have ball flashes 3500 us apart, a very fast club has 2000 us, and only slow shots have 4400 us or 8500 us. The table below gives the same simulation for the new periods (31 December 2026, seeds 0 to 499, the function `make` of `tests/clock_shots.py`). The seeds of the table above are not known. With the new seeds, its numbers change by 23 or less, thus compare the rows inside one table.
+      From firmware 0.15.1 (issue #643), most shots of `club_auto` have ball flashes 3500 us apart, a very fast club has 2000 us (from firmware 0.16.0: 2000 us from 25 m/s club speed, and 1500 us from 30 m/s), and only slow shots have 4400 us or 8500 us. The table below gives the same simulation for the new periods (31 December 2026, seeds 0 to 499, the function `make` of `tests/clock_shots.py`). The seeds of the table above are not known. With the new seeds, its numbers change by 23 or less, thus compare the rows inside one table.
 
       | Flashes | Exposure setting | Light of the last flash | Without: sure (wrong) | With: sure (wrong) |
       | --- | --- | --- | --- | --- |

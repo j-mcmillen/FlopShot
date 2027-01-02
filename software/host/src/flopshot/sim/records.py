@@ -111,15 +111,23 @@ CLUB_EARLY_HOLDOFF_US = 2000
 #: radar_speed.c ``radar_impact_defaults``: a_ms, b, min_mps, max_mps, min_ms, max_ms.
 IMPACT = (7.0, 676.0, 4.0, 60.0, 30.0, 180.0)
 #: radar_speed.h ``RADAR_CLUB_RATIO``: the speed for the table / the speed of the radar.
-CLUB_RATIO = 1.7
+CLUB_RATIO = 1.53
+#: club_logic.h (firmware 0.16.0, issue #690). An estimate with this speed or more (cm/s) is at the
+#: end of the table of the curve fit. A prediction older than ``CLUB_CURVE_STALE_US`` refuses none.
+CLUB_CURVE_FAST_CMPS = 3127
+CLUB_CURVE_STALE_US = 8000
+#: The ball flashes started much before such a prediction: the speed for the table is this distance
+#: / the time from the detection.
+CLUB_FAST_PATH_MM = 1000
 #: radar_speed.c ``radar_flash_table``: below_mps, ball_count, ball_period_us, club_period_us.
-#: Firmware 0.15.1 (issue #643) has these rows. The simulator uses them for each protocol version;
-#: firmware 0.13.0 to 0.15.0 had 3 rows with other limits and periods.
+#: Firmware 0.16.0 (issues #690 and #643) has these rows. The simulator uses them for each protocol
+#: version; older firmware had other rows, limits and periods, and a ratio of 1.7.
 FLASH_TABLE = (
     (8.0, 8, 8500, 5000),
     (10.0, 7, 4400, 5000),
     (25.0, 8, 3500, 3500),
-    (60.0, 8, 2000, 1750),
+    (30.0, 8, 2000, 1750),
+    (60.0, 8, 1500, 1500),
 )
 #: The causes of a halt and the text of ``strobe_flash`` after them.
 CAUSES = {"stop": NOT_ARMED, "disarm": NOT_ARMED, "fault": FAULT_LATCHED, "arm_end": ARM_ENDED}
@@ -539,7 +547,10 @@ class ShotRun:
             return sorted(self.club_estimates, key=lambda e: e.known_us)
         if self.club_pass_after_us is None or self.club_speed_mps is None:
             return []
-        return [Estimate(SPEED_KNOWN_US, self.club_pass_after_us, self.club_speed_mps)]
+        # The fit gives the same estimate each 5 ms, until 10 ms after the pass.
+        passed, mps = self.club_pass_after_us, self.club_speed_mps
+        last = max(SPEED_KNOWN_US, passed + 10_000)
+        return [Estimate(t, passed, mps) for t in range(SPEED_KNOWN_US, last + 1, 5000)]
 
 
 def shot_flashes_in_window(starts: Sequence[int], now_us: int) -> int:
@@ -608,6 +619,7 @@ class FlashPlan:
     pass_us: int | None = None  # protocol 10
     mic_us: int | None = None  # the microphone edge of the record
     mic_early: int = 0  # the edges that came too early
+    fast: bool = False  # firmware 0.16.0: the swing was possibly faster
 
 
 @dataclass(slots=True)
@@ -621,6 +633,7 @@ class _Auto:
     pass_us: int | None = None  # protocol 10: ``club_auto`` 2
     mic_us: int | None = None
     mic_early: int = 0
+    fast: bool = False
 
 
 def impact_time_us(mps: float) -> int | None:
@@ -658,7 +671,9 @@ def _curve_values(run: ShotRun, estimate: Estimate) -> _Auto | None:
     # The firmware calculates with 32-bit numbers.
     way_us = np.float32(int(run.settings["impact_offset_mm"]) * 1000) / np.float32(mps)
     passed = run.trigger_us + estimate.pass_us
-    return _Auto(mps, passed + int(way_us + np.float32(0.5)), row, passed)
+    half = np.float32(-0.5 if way_us < 0 else 0.5)
+    fast = bool(np.float32(mps) >= np.float32(CLUB_CURVE_FAST_CMPS / 100))
+    return _Auto(mps, passed + int(way_us + half), row, passed, fast=fast)
 
 
 def _curve_flash_us(
@@ -692,19 +707,26 @@ def _curve_plan(
     club: list[int] = []
     early_us: list[int] = []  # the edges that came too early
     start: str | None = None
+    came = 0  # the time of the estimate in use
     passed = False  # firmware 0.15.0: a predicted impact is in the past, no more club flashes
     while True:
         over = auto.impact_us is not None and now >= auto.impact_us
         while estimates and run.trigger_us + estimates[0].known_us <= now:
             values = _curve_values(run, estimates.pop(0))
             if values is not None:
-                auto, waiting, passed = values, False, passed or over
+                auto, waiting, passed, came = values, False, passed or over, now
         impact = auto.impact_us
         if impact is not None:
             at = impact + margin
             predicted = at if s["ball_predict_us"] and at <= deadline else None
         edge = edges[0] if edges and edges[0] <= now else None
-        if edge is not None and impact is not None and edge < impact - int(s["mic_early_us"]):
+        window = None if impact is None or auto.fast else impact - int(s["mic_early_us"])
+        if (
+            edge is not None
+            and window is not None
+            and edge < window
+            and edge <= came + CLUB_CURVE_STALE_US
+        ):
             early_us.append(edge)
             edges = [t for t in edges if t >= now + CLUB_EARLY_HOLDOFF_US]
             continue
@@ -760,6 +782,14 @@ def _curve_plan(
     auto.mic_us = edge if start is not None and edge is not None else next(iter(early_us), None)
     if start is None:
         return tuple(club), None, None, auto
+    early = int(s["mic_early_us"])
+    if auto.impact_us is not None and run.trigger_us < now < auto.impact_us - early:
+        # club_ball_start(): the fit did not confirm the prediction, and the club was faster.
+        mps = float(np.float32(CLUB_FAST_PATH_MM * 1000) / np.float32(now - run.trigger_us))
+        # A start soon after the detection gives a speed above the table: then the last row.
+        auto.fast, row = True, _flash_row(mps) or FLASH_TABLE[-1]
+        if row is not None and auto.speed_mps is not None and mps > auto.speed_mps:
+            auto.row = row
     ball = max(now, earliest)
     if club:
         ball = max(ball, club[-1] + width + CLUB_GAP_US)
@@ -868,6 +898,7 @@ def plan_flashes(run: ShotRun, *, cameras: bool) -> FlashPlan:
         auto.pass_us,
         mic_us,
         auto.mic_early,
+        auto.fast,
     )
 
 
@@ -1000,6 +1031,8 @@ def _head(
     if run.proto >= 10 and plan.pass_us is not None:  # optional: absent with no value
         record["club_pass_us"] = plan.pass_us
         record["mic_early_ignored"] = plan.mic_early
+        if plan.fast:  # firmware 0.16.0: optional, only with the value true
+            record["club_fast"] = True
     return record, first_idx, n, b0, n_det
 
 

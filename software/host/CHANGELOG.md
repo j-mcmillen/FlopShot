@@ -13,6 +13,7 @@ Rules:
 
 ### Added
 
+- Firmware 0.16.0: the setting for the distance from the radar to the impact can be negative (-300 mm to 400 mm), the app can learn a negative value, and it does not learn from a shot with the mark `club_fast`. The picture counts of the page Setup use the flash table of 0.16.0 (#690).
 - The page Setup tells how many ball pictures each shot gives at the present place of the ball, for a ball of 25 m/s and 12 degrees, and how far to move the ball for more of them. It shows in the step "Session calibration" when the tee watcher found a ball at rest (#683).
 - The analysis tells when the ball left the picture of a camera: a note such as "The ball left the picture after ball flash 3 (flashes 4 to 7 are outside)" and the quality flag `ball_left_picture`. The values do not change (#683).
 - The camera calibration finds the two lenses and the position of camera B in one common calculation, with the shape of the printed board as unknowns. Single wrong corners (a fault of the print, glitter of the strobe light, a covered square) get a small weight, and their picture stays in use. The result tells how far the board is from its numbers. Pictures of 1 January 2027 that were refused now give a calibration inside the targets (#679).

@@ -39,20 +39,22 @@ def random_shot(rng: random.Random) -> ShotRun:
         mic_wait_ms=rng.choice((50, 80, 110, 150, 200, 250)),
         ball_predict_us=rng.choice((0, 40_000, 62_000, 120_000)),
         impact_margin_us=rng.choice((0, 1500, 5000, 10_000)),
-        impact_offset_mm=rng.randint(0, 200),
+        impact_offset_mm=rng.randint(-300, 200),
         mic_early_us=rng.choice((0, 2000, 7000, 20_000)),
     )
     if not s["club_auto"]:  # else the shot has no club flashes and no wait
         s["club_flash_count"] = max(1, s["club_flash_count"])
-    passed, mps = rng.randint(35_000, 159_000), round(rng.uniform(3.68, 17.48), 2)
+    passed, mps = rng.randint(20_000, 159_000), round(rng.uniform(3.68, 31.28), 2)
     estimates, at = [], rng.randint(10_000, 40_000)
     for _ in range(rng.choice((0, 1, 2, 5, 12))):
         error = rng.gauss(0, 1) * rng.choice((500, 3000, 20_000))
-        estimates.append(Estimate(at, max(25_000, round(passed + error)), mps))
-        mps = round(min(17.48, max(3.68, mps + rng.gauss(0, 1))), 2)
+        estimates.append(Estimate(at, max(10_000, round(passed + error)), mps))
+        mps = round(min(31.28, max(3.68, mps + rng.gauss(0, 1))), 2)
         at += 5000
     if rng.random() < 0.03 and estimates:  # a speed with no row in the table changes nothing
         estimates[-1] = Estimate(estimates[-1].known_us, passed, 40.0)
+    if rng.random() < 0.1 and estimates:  # at the end of the table: no window (firmware 0.16.0)
+        estimates[-1] = Estimate(estimates[-1].known_us, estimates[-1].pass_us, 31.28)
     impact = passed + rng.randint(-3000, 12_000)
     edges = [rng.randint(1000, 160_000) for _ in range(rng.choice((0, 0, 1, 3)))]
     if rng.random() < 0.5:
@@ -105,7 +107,7 @@ def simulated(run: ShotRun) -> str:
         plan.mic_early,
         "-" if mps is None else f"{mps:.3f}",
     ]
-    head += [after(plan.pass_us), after(plan.impact_us), plan.count, plan.period_us]
+    head += [after(plan.pass_us), after(plan.impact_us), plan.count, plan.period_us, int(plan.fast)]
     return " ".join(str(v) for v in [*head, *(after(t) for t in plan.club_us)])
 
 

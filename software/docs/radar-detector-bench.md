@@ -307,9 +307,10 @@ The table of the flash periods is for the speed of the club **at the impact**:
 | Below 8 m/s | 8, 8500 us apart | 5000 us |
 | 8 m/s to 10 m/s | 7, 4400 us apart | 5000 us |
 | 10 m/s to 25 m/s | 8, 3500 us apart | 3500 us |
-| 25 m/s to 60 m/s | 8, 2000 us apart | 1750 us |
+| 25 m/s to 30 m/s | 8, 2000 us apart | 1750 us |
+| 30 m/s to 60 m/s | 8, 1500 us apart | 1500 us |
 
-This is the table of firmware 0.15.1. The ball columns are a decision of the owner (issue #643); the reason is below. Firmware 0.13.0 to 0.15.0 had `opt1-t3x4` of the [flash pattern study](vision-flash-pattern-study.md) (synthetic images): below 12 m/s 8 x 8500 us, 12 m/s to 25 m/s 7 x 4400 us, 25 m/s or more 8 x 1750 us. The bench results of this document are from before 0.15.1. No study gives the club periods: the bench of 27 December 2026 used 3500 us, and with this table the club moves 88 mm or less between two flashes up to 50 m/s. With no speed, or with a count or a width that does not obey the strobe limits, the function gives no row: the caller uses its settings, never the slowest row. With a club flash count of 0 (no club flashes) the function does not check the club flashes and gives the row for the ball flashes.
+This is the table of firmware 0.16.0. The last row is for a full swing (issue #690): a ball of 45 m/s moves 68 mm in 1500 us, and its 8 images are in 0.47 m. 1500 us is the limit of the owner (issue #643). The strobe rules permit it: rule R3 needs 412 us with a width of 12 us, and rule R15 permits 32 flashes in 500 ms. Firmware 0.15.1 had the same rows with 2000 us from 25 m/s. The ball columns are a decision of the owner (issue #643); the reason is below. Firmware 0.13.0 to 0.15.0 had `opt1-t3x4` of the [flash pattern study](vision-flash-pattern-study.md) (synthetic images): below 12 m/s 8 x 8500 us, 12 m/s to 25 m/s 7 x 4400 us, 25 m/s or more 8 x 1750 us. The bench results of this document are from before 0.15.1. No study gives the club periods: the bench of 27 December 2026 used 3500 us, and with this table the club moves 88 mm or less between two flashes up to 50 m/s. With no speed, or with a count or a width that does not obey the strobe limits, the function gives no row: the caller uses its settings, never the slowest row. With a club flash count of 0 (no club flashes) the function does not check the club flashes and gives the row for the ball flashes.
 
 **The reason for 3500 us (31 December 2026, issue #643).** An agent made synthetic shots and gave each one to the new flight fit (issue #627) with different periods. "Good" is an error of 3 % of the speed, 1 degree of the VLA and 2 degrees of the HLA or less:
 
@@ -409,6 +410,7 @@ The numbers of the last two parts come from the review of pull request #508. The
 - One person, one club, one position of the radar, one very slow swing (7.7 m/s) and no full swing. The other speeds are 9.3 m/s to 14.4 m/s. Out of this range the time model is an extrapolation.
 - **The value is not the club speed at the impact.** In the recordings the radar speed increases to 10 m/s to 15 m/s (in `neg_7` only to 8.4 m/s or less, measured by the review) and then decreases before the impact, although the bench measured balls of up to 25 m/s to 29 m/s (rough values, #286). A probable cause is the angle between the path of the club and the line of sight of the radar. This was not measured. Thus the radar speed must not go directly into the table of 10.1: it would select a step that is too slow. A relation between the two speeds is necessary first.
 - **The relation of firmware 0.13.0 is a rough first value: club speed at the impact = 1.7 x radar speed** (`RADAR_CLUB_RATIO`). It comes from rough numbers, not from a measurement: 13 m/s on the radar for the normal swings, balls of 25 m/s to 29 m/s, and a ball speed of 1.2 to 1.3 times the club speed (an assumption for a wedge). This gives 19 m/s to 24 m/s for the club, or 1.5 to 1.9 times the radar speed. With 1.7, the 19 hits of 10.2 (7.7 m/s to 14.4 m/s) are 13.1 m/s to 24.5 m/s at the impact. They all select the row of 3500 us of firmware 0.15.1 (the row of 4400 us with 0.13.0 to 0.15.0). The limits of the rows of 0.15.1 are 4.7 m/s, 5.9 m/s and 14.7 m/s on the radar (0.13.0 to 0.15.0: 7.1 m/s and 14.7 m/s), so the hit with 14.4 m/s is near a limit. Only the table uses the factor. The time to the impact uses the radar speed, because the model of 10.1 was made with it.
+- **The relation of firmware 0.16.0 is 1.53 x radar speed.** The recorded chips gave it, with a standard deviation of 9 % (issue #690). The limits of the rows are 5.2, 6.5, 16.3 and 19.6 m/s on the radar. A chip with a ball of 25 m/s has a club of approximately 20 m/s and 13 m/s on the radar: it is far from the row of 1500 us. **Nobody measured the relation for a full swing, and it is not a constant.** In the model of a reviewer (section 11.7), more of the club speed points at the radar in a full downswing: the ratio is 1.57 for a wedge, 1.46 for an iron and 1.41 for a driver (1.44, 1.37 and 1.27 for the club head alone).
 - **Fast swings.** The model gives no valid time above 29.4 m/s on the radar (less than 30 ms). The firmware then uses the settings. The impact of such a swing can come before the speed is known.
 - The noise floor and the detection of v1 must come from the same blocks. Since firmware 0.11.0, `radar_v1_power()` gives `P` of the last block of v1. Since firmware 0.13.0, `radar_v1_floor()` gives `F`.
 - A flash in the window blanks its blocks. Thus the first club flash must come 30 ms or more after the detection, or the value has fewer blocks. In the recordings the first flash was after the window for the detection of the first column.
@@ -426,6 +428,7 @@ The design is [the prediction of the impact](radar-impact-prediction.md) (issue 
 | `radar_curve_table.py` | Makes `main/radar_curve_table.h`, the mean curve, from session records. It also finds the reference of the pass, the **zero**: the time when the balance of the approaching and the receding power changes its sign, with windows of 10 ms around each time. The zero uses samples after the pass, thus it is not possible in real time. |
 | `radar_curve_replay.py` | Compiles the C code and runs it on the records of a session. It compares the estimates with the zero, with the microphone edge and with firmware 0.13.0. |
 | `radar_curve_replay.c` | The C part of the replay. |
+| `radar_fast_replay.py` | Plays the recorded swings faster (`--factor`), also for another place of the ball (`--place-mm`), and gives the start of the ball flashes with the C code of the detector, of the fit and of the shot plan (section 11.7). |
 
 ```
 python radar_curve_table.py --out ../main/radar_curve_table.h <session> [...]
@@ -590,3 +593,162 @@ The estimate in use at a start by an edge is not the last one: without the edge,
 - **Early estimates of slow chips can be wrong.** 19:57, record 10: the estimate 15 ms after the detection gives a pass at 29 ms in place of approximately 117 ms, and the next one is correct. 19:57, record 6: from 15 to 40 ms after the detection the estimates give a pass at 34 to 43 ms in place of 68 ms. The correct one comes at 45 ms, some milliseconds before the ball flashes would have started. At 16 ms of notice, the largest error of this session is 87.5 ms.
 
 **Time on the controller: an estimate, not a measurement.** The hypotheses are 1088 (before: 754), 1.44 times as many. The work of the first two blocks after a detection goes from approximately 443 000 to 560 000 cycles. Thus the longest step goes from 2.28 ms (measured) to approximately 2.8 ms, and from 2.62 ms to approximately 3.1 ms with a `dump` at the same time: 1.2 times. The limit is 5 ms. The table has approximately 8 KB more and the state 1.3 KB more, in the internal RAM. The use of the stack does not change. Read the real step time with the command `radar` before you use this version.
+
+### 11.7 Fast swings (0.16.0, issue #690)
+
+**NO FULL SWING IS RECORDED. This section is a model.** `radar_fast_replay.py` takes the recorded swings with a microphone edge (47 swings of four sessions of 30 December with sufficient data before the trigger) and divides the time of the I and Q samples by a factor. All speeds are then multiplied by the factor. The C code of the detector, of the fit and of the shot plan operates on the result. The sound of the impact comes 1.4 ms after it. A person who swings harder does not make the same movement, and the ball and the follow-through are also different. Thus these numbers show faults of the software. They do not show the quality for a real full swing.
+
+**This replay cannot show a start that is too early.** It makes the short downswing of a chip still shorter, and the detection moves with it. A real full downswing is longer, and the radar detects it earlier. "A longer downswing" below gives the result of a different model. Also, the evidence is from few independent swings: one evening, one person, one club. `RC_PASS_MIN_MM` (300 mm) was selected with the same records.
+
+For each session, the table of the fit comes only from the other sessions (the numbers of 0.15.1 use its table, which contains the sessions: they are a little too good). The place is the recorded one and `impact_offset_mm` is 45. The median distance in the sessions is 32 mm to 36 mm, and 103 mm in the session 18:03, where the unit was farther away. `impact_margin_us` is 5000 and `mic_early_us` 7000. "Radar" is the median radar speed: x 1.53 it is the club speed (17, 25, 33, 42 and 50 m/s). The detector found 46 of the 47 swings with a factor of 1.0, and all with the others.
+
+| Factor | Radar | 0.15.1: start by the edge / by the prediction | 0.15.1: first flash more than 2 ms after the impact | 0.16.0: edge / prediction | 0.16.0: more than 2 ms |
+| --- | --- | --- | --- | --- | --- |
+| 1.0 | 10.9 m/s | 40 / 6 | 0 | 40 / 6 | 0 |
+| 1.5 | 16.3 m/s | 43 / 4 | 3 | 47 / 0 | 0 |
+| 2.0 | 21.7 m/s | 30 / 17 | 17 | 47 / 0 | 0 |
+| 2.5 | 27.2 m/s | 20 / 27 | 27 | 46 / 1 | 1 |
+| 3.0 | 32.6 m/s | 22 / 25 | 22 | 47 / 0 | 0 |
+
+- **The fault of 0.15.1.** The fit does not know a speed above 17.5 m/s. Its first estimates are those of a slow swing with a pass tens of milliseconds too late. The controller then refused the edge of the impact as too early, and the ball flashes started at the wrong prediction: up to 109 ms after the impact.
+- **With an edge, the first flash of 0.16.0 is 1.4 ms after the impact**: the travel time of the sound in the model.
+- **With no edge, the prediction is not sufficient for a full swing.** The first flash comes 6 ms to 9 ms after the impact (median, with the margin of 5 ms), and for a factor of 2.5 or more up to 117 ms after it. With a factor of 2.5, the first estimate of 27 of the 47 swings has a pass error of more than 10 ms, and 4 swings have no estimate.
+- **The pass time**, RMS error of the estimate in use: factor 1.0 2.7 ms, 1.5 2.2 ms (0.15.1: 5.5 ms), 2.0 14 ms (0.15.1: 38 ms; most of it comes from a few shots). Above a factor of 2.0 the fit is not usable alone.
+- **The period of the ball flashes.** Of the swings with 19.6 m/s or more on the radar, 27 of 30 (factor 2.0), 31 of 40 (2.5) and 26 of 41 (3.0) get 1500 us. In 1, 7 and 9 of them, the edge comes before the first estimate: these get `flash_count` and `flash_period_us` of the settings (default 1750 us). With a factor of 1.0, no swing gets 1500 us or 2000 us. All 47 swings, with an edge:
+
+| Factor | 1500 us | `flash_period_us` of the settings | 2000 us | 3500 us | Swings that are really below 16.3 m/s on the radar (3500 us is then correct) |
+| --- | --- | --- | --- | --- | --- |
+| 2.0 | 27 | 1 | 12 | **7** | 7 |
+| 2.5 | 31 | 7 | 1 | **8** | 6 |
+| 3.0 | 26 | 9 | 7 | **5** | 5 |
+
+  Of these 20 swings with 3500 us, 2 are too fast for this row (factor 2.5: 33.0 m/s and 16.4 m/s on the radar). The others are slow chips that stay slow also when they are played faster. In the model of a longer downswing, the fault is much more frequent (below).
+
+**The place of the ball.** The same swings, but with the impact earlier, as with a ball that is against the flight from its recorded place. `impact_offset_mm` has the correct value for the place. Number of shots with the first flash before the impact / more than 2 ms after it, of 47, with an edge at the impact:
+
+| Distance from the pass to the impact | `mic_early_us` / `impact_margin_us` | 1.0 | 1.5 | 2.0 | 2.5 | 3.0 |
+| --- | --- | --- | --- | --- | --- | --- |
+| +100 mm | 7000 / 5000 | 5 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| +35 mm | 7000 / 5000 | 4 / 0 | 0 / 0 | 0 / 0 | 0 / 1 | 0 / 0 |
+| 0 mm | 7000 / 5000 | 4 / 1 | 1 / 0 | 0 / 1 | 0 / 1 | 0 / 0 |
+| -32 mm | 7000 / 5000 | 6 / 1 | 2 / 1 | 0 / 1 | 0 / 2 | 0 / 0 |
+| -60 mm | 7000 / 5000 | 6 / 1 | 2 / 1 | 0 / 1 | 0 / 2 | 0 / 0 |
+| -110 mm | 7000 / 5000 | 7 / 1 | 2 / 1 | 1 / 1 | 0 / 1 | 0 / 0 |
+| +35 mm | 15000 / 8000 | 1 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| -32 mm | 15000 / 8000 | 1 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| **+35 mm, but the setting is 0** | 15000 / 8000 | 6 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| **-32 mm, but the setting is 0** | 15000 / 8000 | 0 / 0 | 0 / 1 | 0 / 0 | 0 / 0 | 0 / 0 |
+
+- With +35 mm and +45 mm, all 4 starts before the impact with a factor of 1.0 are of the session 18:03 (0.6 ms to 3.7 ms). Its true distance is approximately 70 mm more than that of the other sessions, and the table uses one value for all.
+- **With `mic_early_us` 15000 and `impact_margin_us` 8000, a setting of 0 operates for +35 mm and for -32 mm.** But 0 is not a safe first value: with a true distance of +65 mm, 13 of 46 chips start before the impact. Start with 35 (section 11.8). The price: with no edge, the ball flashes start 3 ms later, and a false sound up to 15 ms before the impact starts them.
+- **A false sound** 20 ms before the impact (in the recorded time; the factor divides it, so it is 10 ms before it with a factor of 2.0): with the correct distance and 7000 / 5000, 4 of 47 starts are before the impact with a factor of 1.0, and 13 of 47 with 2.0. With a setting of 0 and 15000 / 8000, such a sound starts the flashes in 37 to 47 of the 47 swings for a factor of 2.0 or more. This run has another phase of the detector than the tables above.
+
+**A correction of the fit for all swings.** Reference speed x pass time must be 300 mm or more: the recorded swings have 439 mm or more. Without this limit, 2 slow chips (6 m/s) at the place -110 mm get their flashes 84 ms and 98 ms before the impact. One chip (factor 1.3, -110 mm) still has this fault: 70 ms too early. The hypotheses are 1191 (before: 1088).
+
+**The early start of a slow swing also occurs with the usual distances.** A review agent played the same swings with 5 phases of the detector and with more factors. The setting is the true distance. Runs that flash more than 10 ms before the impact, of approximately 235 in each cell (in brackets: the earliest):
+
+| Factor | +35 mm, 7000 / 5000 | +35 mm, 15000 / 8000 | -32 mm, 7000 / 5000 | -32 mm, 15000 / 8000 |
+| --- | --- | --- | --- | --- |
+| 1.0 | 0 | 0 | 0 | 0 |
+| 1.1 | 2 (-53 ms) | 2 (-50 ms) | 3 (-56 ms) | 3 (-53 ms) |
+| 1.2 | 4 (-71 ms) | 4 (-68 ms) | 4 (-75 ms) | 4 (-72 ms) |
+| 1.3 | 0 | 0 | 3 (-65 ms) | 3 (-62 ms) |
+
+- All these runs are of one chip (30 December 17:39, record 4). With the table that does not contain its session, one phase with a factor of 1.0 is 10 ms to 14 ms too early. With a factor of 2.5, another chip is 20 ms to 23 ms too early in one phase.
+- **The cause: an old prediction starts the flashes.** The swing is slow (5 m/s to 6.6 m/s on the radar), and the detection comes 154 ms to 164 ms before the impact. The fit changes to its lowest speed with a pass that is much too early, and then gives no estimate for approximately 50 ms. `club_next()` starts the flashes at the predicted time and does not examine the age of the estimate. Firmware 0.16.0 does not use such a prediction to refuse an edge, but it still uses it to start the flashes.
+- **Firmware 0.15.1 has the same fault**: with a factor of 1.1 and 10 phases, 8 of 470 runs (0.16.0: 4 of 470).
+- The shot is lost. The exposure does not increase: the shot has one sequence of ball flashes, then the lock-out.
+
+**A longer downswing: a model of a reviewer, not a measurement.** A review agent made radar signals from the movement of a club. The radar is 0.67 m from the ball line. The club head, the shaft, the hands, the arms and the chest reflect, and the noise is that of the records. "Full" is a double pendulum with a downswing of 0.26 s at 48 m/s. "Arc" is a rigid movement of 110 degrees. "Chip" is a rigid movement of 60 degrees and the control. 20 swings in each row, with a microphone edge 1.4 ms after each impact, firmware 0.16.0, `impact_offset_mm` 35, `mic_early_us` 15000, `impact_margin_us` 8000:
+
+| Movement and club speed | First flash before the impact | Earliest | The same with a radar signal of +8 dB |
+| --- | --- | --- | --- |
+| Chip movement, 30 / 40 / 48 m/s (control) | 0 / 0 / 0 | - | Not run |
+| Full, wedge, 30 m/s | 7 | -8.0 ms | 18 |
+| Full, iron, 40 m/s | 4 | -17.9 ms | 10 |
+| Full, driver, 48 m/s | 7 | -15.3 ms | 16 |
+| Arc, wedge, 30 m/s | 9 | -15.8 ms | 19 |
+| Arc, iron, 40 m/s | 8 | -16.3 ms | 18 |
+| Arc, driver, 48 m/s | 8 | -21.1 ms | 18 |
+
+- **The mechanism.** A long downswing is above 7 m/s much earlier. The detection comes 61 ms to 94 ms before the impact (medians, 133 ms at most). The fast rows of the table contain only 53 ms before the pass at 23 m/s and 36 ms at 34 m/s. A slow row then wins. A typical last estimate for a driver is 8 m/s with a pass 20 ms too early, and the predicted start comes before the sound.
+- **In this model, 0.16.0 is not better than 0.15.1.** Early starts of 0.15.1 / 0.16.0: full wedge 8 / 7, full iron 2 / 4, full driver 1 / 7, arc iron 8 / 8. 0.15.1 is not late there.
+- 7 to 9 of 20 swings get the row of 3500 us, and `club_fast` marks none of them. At 3500 us, a ball of 71 m/s moves 249 mm between two flashes.
+- **The speed of a driver is beyond the end of the fit, not at it.** A driver of 48 m/s is 34 m/s to 37 m/s in the scale of the fit, and the end is 31.28 m/s. At 30 m/s to 40 m/s on the radar, the detector found each swing, but the fit gives no estimate or a wrong slow one. With no estimate and a good edge, the result is good: the settings give the pattern.
+- **Few or no club flashes.** The median is 0 club flashes before the impact for the iron at 40 m/s and the driver at 45 m/s in the full movement.
+- **The settings change the result.** Of 220 model swings with an edge, the first flash is before the impact in 115 with a margin of 8000, in 57 with 20000 and in 0 with 30000. With `ball_predict_us` 0 it is 0. With `club_auto` 0 also, each swing gets the period of the settings. Section 11.8 uses this.
+- The fault needs the echo of the shaft and of the body. With the club head alone, almost no swing has an estimate, and 0 or 1 of 24 starts are early. Nobody measured the real echo. The model shows a fault that is possible. It does not show how frequently it occurs.
+
+**The recorded chips did not become worse.** The impact in use at the start of the ball flashes minus the microphone edge (`radar_curve_replay.py`, each session not in its own table, `--min-hz 1050`, offset distance 50 mm), mean / RMS / largest in ms:
+
+| Session | 0.15.1, with edge | 0.16.0, with edge | 0.15.1, no edge | 0.16.0, no edge |
+| --- | --- | --- | --- | --- |
+| 30 December 17:39 (13) | +1.0 / 2.3 / 4.8 | +0.8 / 2.1 / 4.9 | +0.7 / 1.9 / 4.6 | +0.5 / 1.5 / 2.2 |
+| 30 December 18:18 (10) | +0.3 / 1.0 / 1.9 | +0.1 / 1.1 / 1.9 | +0.1 / 0.9 / 1.8 | +0.1 / 1.2 / 2.4 |
+| 30 December 19:57 (16) | +0.5 / 2.9 / 5.2 | +0.5 / 3.0 / 5.3 | +0.7 / 3.8 / 12.5 | +0.4 / 2.9 / 7.5 |
+| All six sessions (68) | +0.3 / 4.4 / 14.2 | +0.2 / 4.3 / 14.2 | +0.2 / 4.4 / 14.2 | +0.0 / 4.3 / 14.2 |
+
+"All six sessions" contains the moved unit (18:03) with the wrong distance of 50 mm, and 29 December.
+
+**The limit of the sample rate.** The fit has samples of 12 kHz. 161 Hz is 1 m/s, thus 6 kHz is 37.3 m/s, and the low-pass filter starts to remove the signal at 33 m/s to 34 m/s. The detector uses 48 kHz and `radar_max_hz` 10000 (62 m/s): it found all the fast swings. With the ratio of the chips (1.53), a driver of 47 m/s would have approximately 31 m/s on the radar. The ratio of a full swing is probably smaller, and a driver is then beyond the end of the fit. The microphone is the start.
+
+**Time on the controller: an estimate, not a measurement.** 1191 hypotheses in place of 1088: approximately 3.0 ms for the longest step, 3.3 ms with a `dump`. The limit is 5 ms. Read the real step time with the command `radar`.
+
+### 11.8 Settings for the first session with full swings (0.16.0)
+
+**FIRST VALUES, from the models of section 11.7. No default changes: set them by hand.** After a restart, the controller has its defaults again.
+
+For all shots:
+
+| Setting | Value | Range | Reason |
+| --- | --- | --- | --- |
+| `radar_pre_ms` | 500 | 0 to 500 | The default is 50. The tools need 300 ms or more before the trigger to run the detector again. The first real full swings are the data for the next table |
+| `radar_min_hz` | 1050 | 200 to 5000 | The default. The table of the fit is for it |
+| `mic_wait_ms` | 200 | 0 to 1000 | The default |
+
+The other values depend on the type of the shot:
+
+| Setting (range) | Chips | Full swings | Full swings, fallback |
+| --- | --- | --- | --- |
+| `club_auto` (0 to 2) | 2 | **0** | 2 |
+| `ball_predict_us` (0 to 500000) | 62000 (the default; not 0) | **0** | 62000 (not 0) |
+| `flash_period_us` (412 or more with a width of 12 us) | 1750 (the default) | 1500 | 1500 |
+| `flash_count` (1 to 16) | 8 | 8 | 8 |
+| `mic_early_us` (0 to 50000) | 15000 | No effect | 15000 |
+| `impact_margin_us` (0 to 50000) | 8000 | No effect | 30000 |
+| `impact_offset_mm` (-300 to 400) | 35 at first | No effect | 35, or the value of the chips |
+| The learning of the distance in the app | On or off | Off | Off |
+
+**Full swings: the microphone alone starts the ball flashes.** The price:
+
+- **With no microphone edge in `mic_wait_ms` after the detection, the shot has no ball flash.** Adjust the threshold of the microphone first.
+- **Nothing protects the shot from an early false sound.** The first edge after the radar detection starts the ball flashes, also if it is long before the impact.
+- **The club flashes come at fixed times.** With the default values they are 30, 35, 40 and 45 ms after the detection (`club_delay_us` 30000, `club_flash_period_us` 5000, `club_flash_count` 4). They do not move with the impact, and the edge stops them. In the model of a full downswing the impact is 61 ms to 94 ms after the detection (medians), thus the last club flash is then 15 ms or more before it, and the club is possibly not in the pictures near the ball. An edge immediately after a club flash makes the first ball flash up to 0.42 ms later (rule R3).
+- The record has no club speed, no pass time and no prediction. The radar samples are in the record.
+
+**The fallback is for a microphone that gives no edge.** It is a weak one. The ball flashes start 30 ms after the predicted impact, and a ball of 60 m/s moves 1.8 m in this time. Thus the ball is in the pictures only if the prediction was much too early, or if an edge came. The margin of 30000 prevented each early start in the model, but only with an edge: the edge then starts the flashes before the prediction does. `impact_offset_mm` must be 36 or less with these values, or the controller gives the warning that `mic_wait_ms` is too short (160 ms + distance / 3.68 + margin). The latest predicted starts then do not come.
+
+**The distance `impact_offset_mm`: only from chips.**
+
+- Start with 35, not with 0. With a setting that is 30 mm too small, some starts are before the impact (played chips, factor 1.0, 46 swings):
+
+| Setting | True distance | 7000 / 5000 | 15000 / 8000 |
+| --- | --- | --- | --- |
+| 35 | 35 | 0 | 0 |
+| 35 | 65 | 10 | 4 |
+| -32 | -32 | 3 | 0 |
+| -32 | -2 | 9 | 3 |
+| 0 | 65 | Not run | 13 |
+
+- Thus use 15000 / 8000 for chips also, until the distance is known. The price is in section 11.7: a false sound up to 15 ms before the impact starts the flashes.
+- The distance of one shot, in mm: (`mic_us` - 1400 - `club_pass_us`) / 1000 x `club_speed_mps`. Use the median of **10 chips or more** with `club_auto` 2, with `mic_us` and without `club_fast`. 5 chips give an error of approximately 20 mm.
+- **Never use full swings for it.** The result is not correct for a fast swing (calculated with played chips):
+
+| True distance | Factor 1 | 1.5 | 2 | 3 |
+| --- | --- | --- | --- | --- |
+| +35 mm | 31 | 19 | 24 | -9 |
+| -32 mm | -33 | -48 | -41 | -71 |
+
+- For the same reason, switch the learning off for full swings: "Learn the distance from the shots" in the settings of the app. With `club_auto` 0 the app learns nothing.
+
+Set the values back before you play chips again. The two tables of the distance, the model of the long downswing and the counts of the margin come from a review agent (pull request #697).

@@ -185,12 +185,13 @@ def test_the_position_of_the_ball_from_its_circles(scene: view.Scene) -> None:
 def test_the_flash_pattern_of_the_settings() -> None:
     settings = {"flash_count": 8, "flash_period_us": 1750, "club_auto": 2, "radar_detector": 1}
 
-    def period(club: float, fw: str | None = "0.15.1", **changes: Any) -> tuple[int, int]:
+    def period(club: float, fw: str | None = "0.16.0", **changes: Any) -> tuple[int, int]:
         got = bp.flash_pattern({**settings, **changes}, fw, club, 0.686)
         assert got is not None
         return got.count, got.period_us
 
-    assert [period(v) for v in (5, 9, 19, 30)] == [(8, 8500), (7, 4400), (8, 3500), (8, 2000)]
+    assert [period(v) for v in (5, 9, 19, 29)] == [(8, 8500), (7, 4400), (8, 3500), (8, 2000)]
+    assert period(30) == (8, 1500)  # a full swing (issue #690)
     assert period(19, "0.15.0") == (7, 4400) and period(19, None) == (8, 3500)
     assert period(19, flash_count=4) == (4, 3500)
     assert period(19, club_auto=0) == (8, 1750) == period(19, radar_detector=0)
@@ -261,12 +262,12 @@ class Chip(bp.BallPictures):
 
 def test_each_shot_type_has_its_text(scene: view.Scene) -> None:
     """The speed, the angle and the flash period are those of the type: a chip has 3500 us, the
-    full swings have 2000 us (the table of the firmware)."""
+    full swings have 1500 us (the table of firmware 0.16.0)."""
     texts = bp.BallPictures(fake_core()).texts(status(circles(scene, BALL)), {})
     assert [name for name, _ in texts] == ["chip", "wedge", "iron", "driver"]
     for name, text in texts:
         shot = bp.SHOT_TYPES[name]
-        period = 3500 if name == "chip" else 2000
+        period = 3500 if name == "chip" else 1500
         times = [(SOUND_US + k * period) * 1e-6 for k in range(8)]
         n = view.flash_counts(scene, BALL, times, [shot.speed_mps], [shot.angle_deg])
         assert f"({name}, {shot.speed_mps:g} m/s, {shot.angle_deg:g} degrees)" in text
@@ -284,28 +285,34 @@ def test_the_advice_is_that_of_the_active_calibration() -> None:
     core = fake_core(camera_calibration=camera, session_calibration=session)
     texts = dict(bp.BallPictures(core).texts(status(circles(unit, ball)), {}))
     assert list(texts) == list(bp.SHOT_TYPES)
-    # The ball on the design mark, 0.10 m against the flight, and the best place.
-    for name, now, step, best in (
-        ("chip", "A 4, B 4", "A 6, B 5", "0.22 m gives A 7, B 7"),
-        ("wedge", "A 5, B 4", "A 6, B 6", "0.19 m gives A 8, B 7"),
-        ("iron", "A 3, B 3", "A 4, B 4", "0.20 m gives A 5, B 5"),
-        ("driver", "A 2, B 2", "A 3, B 3", "0.21 m gives A 4, B 4"),
+    # The ball on the design mark, 0.10 m against the flight, and the best place. The best place of
+    # the wedge is near: it has no first step.
+    for name, now, moves in (
+        ("chip", "A 4, B 4", "0.10 m gives A 6, B 5; 0.22 m gives A 7, B 7"),
+        ("wedge", "A 7, B 6", "0.13 m gives A 8, B 8"),
+        ("iron", "A 4, B 4", "0.10 m gives A 5, B 5; 0.20 m gives A 7, B 6"),
+        ("driver", "A 3, B 2", "0.10 m gives A 4, B 3; 0.21 m gives A 5, B 5"),
     ):
-        gains = f"{now} of 8. A move against the flight direction: 0.10 m gives {step}; {best}."
+        gains = f"{now} of 8. A move against the flight direction: {moves}."
         assert gains in texts[name]
 
 
 @pytest.mark.parametrize("height", [0.0, 0.045])  # on the mat, on a tee peg
 def test_one_place_of_version_2_is_good_for_all_the_shot_types(height: float) -> None:
     """net-session.md: 0.10 m against the flight, each type has 3 ball pictures or more in each
-    camera. On the design mark, a driver has 2."""
+    camera, with the flashes that the controller gives to it. On the design mark, a driver has 2 in
+    camera B."""
     camera, session, ball = version_2()
     unit = view.scene_of(camera, session)
     assert unit is not None
     here = ball + height * unit.r_unit_fixture[:, 2]
     moved = here - 0.10 * unit.r_unit_fixture[:, 0]
+    settings = default_settings() | {"club_auto": 2, "radar_detector": 1, "flash_count": 8}
     for name, shot in bp.SHOT_TYPES.items():
-        times = [(2000 + k * (3500 if name == "chip" else 2000)) * 1e-6 for k in range(8)]
+        club_mps = shot.speed_mps / bp.BALL_TO_CLUB
+        pattern = bp.flash_pattern(settings, "0.16.0", club_mps, session.distance_m)
+        assert pattern is not None and pattern.period_us == (3500 if name == "chip" else 1500)
+        times = pattern.times_s()
         old, new = (
             view.flash_counts(unit, p, times, [shot.speed_mps], [shot.angle_deg])
             for p in (here, moved)

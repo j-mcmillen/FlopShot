@@ -384,6 +384,11 @@ def _simulated(cameras: bool) -> list[Json]:
     ask("ball present")
     rig.ctl.inject_shot("radar")
     run(1_500_000)
+    # Firmware 0.16.0: also the mark of an estimate at the end of the table.
+    rig.ctl.club_speed_mps = 31.28
+    ask("ball present")
+    rig.ctl.inject_shot("radar")
+    run(1_500_000)
     ask("stop")
     run(10_000)
     ask("set club_auto 0")

@@ -22,10 +22,12 @@
  *     is log10(power / largest power), limited to -2.5 to 0, with its mean removed.
  *  5. The slice becomes RCT_RANK numbers (rct_basis). The numbers and the sum of the squares of the slice are
  *     sufficient for its squared distance to each row of the model, which the table has in the same form.
- *  6. Hypotheses: pass time (RC_T0_MIN_MS to RC_T0_MAX_MS after the detection, in steps of 2 ms) x reference speed (4 to
- *     19 m/s, steps of 1 m/s). The row of the model is (pass time - time of the step) x (speed / 12)^1.25: a slow
- *     swing is longer. Each step multiplies the cost of each hypothesis by RC_FORGET and adds the squared distance. A
- *     time out of the table costs RC_OUTSIDE x the sum of the squares of the slice.
+ *  6. Hypotheses: pass time (RC_T0_MIN_MS to RC_T0_MAX_MS after the detection, in steps of 2 ms) x reference speed
+ *     (rct_speed: 4 to 34 m/s). The row of the model is (pass time - time of the step) x (speed / 12)^1.25: a slow
+ *     swing is longer. Above 16 m/s the scale goes on in proportion to the speed: NO RECORDED SWING IS THAT FAST, and
+ *     these rows are a model (the recorded swings, played faster). Each step multiplies the cost of each hypothesis by
+ *     RC_FORGET and adds the squared distance. A time out of the table costs RC_OUTSIDE x the sum of the squares of the
+ *     slice.
  *  7. The smallest cost, with a parabola through its neighbours, gives the pass time and the speed.
  *
  * The slices of the last 30 ms are always kept. A detection starts the comparison with 6 of them (each second one, with
@@ -47,10 +49,18 @@
 #define RC_DECIM              4
 #define RC_WINDOW             120         /* samples of 12 kHz */
 #define RC_STEP_MS            2.5f
-#define RC_T0_MIN_MS          25.0f
+#define RC_T0_MIN_MS          9.0f
 #define RC_T0_STEP_MS         2.0f
-#define RC_N_T0               68
+#define RC_N_T0               76
 #define RC_T0_MAX_MS          (RC_T0_MIN_MS + RC_T0_STEP_MS * (RC_N_T0 - 1))    /* 159 ms */
+/* 0.16.0 (issue #690): the pass times of a reference speed are a part of the RC_N_T0. A slow swing has no pass before
+ * 25 ms, and a fast swing none after 99 ms. Reference speed x pass time is RC_PASS_MIN_MM or more: the recorded swings have
+ * 439 mm or more, and without this limit a slow chip got its first estimate 100 ms too early (6 m/s, a pass after 29 ms).
+ * This also keeps the work small: fewer than 1300 hypotheses in place of 22 x 76. */
+#define RC_PASS_MIN_MM        300
+#define RC_SLOW_MAX_MPS       16.5f       /* above it: a fast reference speed */
+#define RC_SLOW_FIRST         8           /* 25 ms */
+#define RC_FAST_LAST          45          /* 99 ms */
 #define RC_FORGET             0.9f
 #define RC_OUTSIDE            1.3f
 #define RC_MIN_STEPS          4           /* no estimate before 10 ms after the detection */
@@ -60,13 +70,14 @@
 #define RC_SPEED_RATIO_PCT    92          /* radar_speed_get() / reference speed, in %: the median of the recorded shots */
 #define RC_SPEED_RATIO        ((float)RC_SPEED_RATIO_PCT / 100.0f)
 #define RC_SPEED_MIN_MPS      4           /* the lowest reference speed, m/s. radar_curve.c compares it with the table */
+#define RC_SPEED_MAX_MPS      34          /* the highest one (0.15.1: 19) */
 /* The lowest speed of a valid estimate, in cm/s (3.68 m/s). club_logic.h uses it for the limit of mic_wait_ms. */
 #define RC_EST_MIN_CMPS       (RC_SPEED_RATIO_PCT * RC_SPEED_MIN_MPS)
 
 /* The sizes of the table. radar_curve.c compares them with radar_curve_table.h. */
 #define RC_N_POS              39
 #define RC_N_NEG              33
-#define RC_N_SPEED            16
+#define RC_N_SPEED            22
 #define RC_RANK               10
 
 #define RC_OUT                (RADAR_BLOCK_FRAMES / RC_DECIM)                   /* 60 samples of 12 kHz in a block */

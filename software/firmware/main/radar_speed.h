@@ -83,13 +83,13 @@ void radar_impact_defaults(radar_impact_params_t *p);
 bool radar_impact_time(const radar_impact_params_t *p, float mps, uint32_t *t_us);
 
 /*
- * 0.13.0: the speed of the club at the impact = this ratio x the value of radar_speed_get(). The flash table needs the
- * speed at the impact, and the speed of the radar is lower (radar-detector-bench.md, section 10.4). ROUGH FIRST VALUE,
- * NOT A MEASUREMENT: the normal swings of the bench had 13 m/s on the radar and balls of 25 to 29 m/s (rough, issue
- * #286). With a ball speed of 1.2 to 1.3 x the club speed, the club had 19 to 24 m/s: 1.5 to 1.9 x the radar speed. The
- * time to the impact does not use the ratio.
+ * The speed of the club at the impact = this ratio x the value of radar_speed_get() or of the radar curve. The flash table
+ * needs the speed at the impact, and the speed of the radar is lower (radar-detector-bench.md, section 10.4). 0.16.0
+ * (issue #690): 1.53, measured with the recorded chips, standard deviation 9 % (software/docs/unit-geometry-study.md).
+ * NOBODY MEASURED IT FOR A FULL SWING. 0.13.0 to 0.15.1: 1.7, a rough first value. The time to the impact does not use the
+ * ratio.
  */
-#define RADAR_CLUB_RATIO   1.7f
+#define RADAR_CLUB_RATIO   1.53f
 
 /* One row of the flash table: for a club speed below below_mps (and not below the row before it). */
 typedef struct {
@@ -99,7 +99,7 @@ typedef struct {
     uint32_t club_period_us;
 } radar_flash_row_t;
 
-#define RADAR_FLASH_ROWS 4
+#define RADAR_FLASH_ROWS 5
 extern const radar_flash_row_t radar_flash_table[RADAR_FLASH_ROWS];
 
 /*

@@ -4,6 +4,17 @@ This file gives the versions of the controller firmware (`FW_VERSION` in `main/m
 
 Each pull request that changes the behaviour of the firmware adds a line here. A change of `FW_VERSION` or of the protocol version also changes [the compatibility table](../docs/compatibility.md).
 
+## [0.16.0] - not in `main` yet
+
+- Protocol version 11, no change. No default changes. The strobe rules, the arm logic and the lock-out do not change. **No full swing was recorded: the part for fast swings is a model** (recorded chips, played faster) (#690).
+- **`impact_offset_mm` can be negative: -300 to 400 (before: 0 to 400).** Negative: the club hits the ball before it passes the radar (#690).
+- The radar curve has 22 reference speeds from 4 m/s to 34 m/s (before: 16, to 19 m/s) and a pass from 9 ms after the detection (before: 25 ms). A hypothesis whose pass is too early for its speed is not possible any more: in one recorded slow chip, it gave a first estimate that was 100 ms too early (#690).
+- **A microphone edge before the window of `mic_early_us` is refused only while the fit confirms the prediction** (the last estimate is 8 ms old or newer) and not with an estimate at the end of the table. Before, a fast swing with a first estimate of a slow swing lost the edge of its impact (#690).
+- New optional field `club_fast` in the `shot` record, only with the value `true`: the swing was possibly faster than `club_speed_mps` (#690).
+- **The table of the flash periods has a row for a full swing: from 30 m/s club speed 8 ball flashes, 1500 us apart.** From 25 m/s to 30 m/s it is 2000 us as before (#690, #643).
+- The club speed for the table is 1.53 x the radar speed (before: 1.7). The rows start at 5.2, 6.5, 16.3 and 19.6 m/s on the radar (#690).
+- A ball start less than 25.5 ms after the detection gets the last row of the flash table (#690).
+
 ## [0.15.1] - not in `main` yet
 
 - Protocol version 11, no change. No setting, no default and no record changes. The strobe rules and the shot logic do not change.
