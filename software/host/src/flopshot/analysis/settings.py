@@ -37,7 +37,8 @@ from dataclasses import dataclass
 #: associate step, of the position step and of the old fit are removed: the flight fit replaces
 #: these steps. The values that stay did not change. 0.15.0: ``club_fusion_z_max`` is new (section
 #: 8.6.2, issue #627). 0.17.0: ``flight_starts_away``, ``flight_fits_away`` and
-#: ``flight_few_flashes`` are new (sections 8.2 and 8.4, issue #692).
+#: ``flight_few_flashes`` are new, and ``flight_tee_reach_m`` is 0.40 m, before 0.20 m (sections 8.2
+#: and 8.4, issue #692).
 SETTINGS_VERSION = "0.17.0"
 
 
@@ -224,8 +225,9 @@ class AnalysisSettings:
     flight_rest_sure: float = 0.7
     flight_rests_max: int = 3
     #: The ball at rest is this near to the place of the session calibration (m): on the mat, and
-    #: in height.
-    flight_tee_reach_m: float = 0.20
+    #: in height. The path of a ball on a tee of 40 mm with a launch of 8 degrees is at the height
+    #: of the mat 0.28 m behind the tee (issue #692).
+    flight_tee_reach_m: float = 0.40
     flight_tee_height_m: float = 0.06
     #: The grid of the launch time: its start before the first flash (s) and its step (s).
     flight_launch_early_s: float = 0.006

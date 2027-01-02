@@ -30,6 +30,20 @@ from flopshot.synth.fast import LAUNCH_US, FastShot, MadeShot, make
 AWAY_3 = FastShot(65.0, 14.0, 2.0, 2000, 1000.0, 3, club_flashes=False, seed=11)
 #: The pictures with its two images have no other flash that permits another time between them.
 AWAY_2 = FastShot(65.0, 14.0, 2.0, 2000, 1000.0, 2, club_flashes=False, seed=111)
+#: A driver: a ball on a tee of 40 mm with a low launch.
+TEED = FastShot(
+    53.6,
+    11.87,
+    -2.49,
+    2000,
+    2306.0,
+    distance_m=0.654,
+    club_flashes=False,
+    seed=754800,
+    unit="v2",
+    along_m=-0.03,
+    tee_m=0.04,
+)
 #: Club flashes before the launch light the ball at rest.
 REST_2 = FastShot(65.0, 16.67, 5.47, 1500, 1000.0, 2, distance_m=0.643, seed=17)
 REST_4 = FastShot(70.0, 11.0, -2.0, 1500, 1000.0, 4, seed=14)
@@ -108,6 +122,12 @@ def test_the_first_ball_in_flight_is_not_the_ball_at_rest(shot: FastShot, flashe
     check(shot, solution, flashes)
     assert solution.result.fit.launch_us is None
     assert solution.result.positions.at_rest is None
+
+
+def test_a_low_launch_from_a_tee_without_a_picture_of_the_ball_at_rest() -> None:
+    """The path is at the height of the mat 0.19 m behind the tee. With a search of 0.20 m
+    (``flight_tee_reach_m``), the small errors of the first values gave no path."""
+    check(TEED, solve(TEED), 3)
 
 
 def test_a_ball_at_rest_in_the_pictures_gives_the_launch_time() -> None:

@@ -102,6 +102,8 @@ class FastShot:
     along_m: float = 0.0
     #: The numbers of the ball flashes that give no light. The record has them as usual flashes.
     lost: tuple[int, ...] = ()
+    #: The ball is this much higher than a ball on the mat (m). Not with ``club``.
+    tee_m: float = 0.0
 
     def spec(self) -> ShotSpec:
         club_mps = self.ball_speed_mps / 1.4
@@ -113,7 +115,7 @@ class FastShot:
             spin_rate_rpm=4000.0,
             spin_axis_deg=0.0,
             club_speed_mps=club_mps,
-            ball_fixture_m=(0.0, 0.0, BALL_Z_M),
+            ball_fixture_m=(0.0, 0.0, BALL_Z_M + self.tee_m),
             drag=DragModel(),
         )
         return club_shot(shot, ClubOptions(), self.club_label) if self.club else shot
