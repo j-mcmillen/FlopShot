@@ -67,10 +67,8 @@ MOVEMENT_FILE_NAME = "movement.json"
 #: The identifier of a camera calibration: "cam-" and 16 hexadecimal digits in lower case
 #: (result.py). Used only with ``fullmatch``: no other character, also no line end.
 _CAM_ID_RE = re.compile(r"cam-[0-9a-f]{16}")
-#: The longest ``fixture_id`` (calibration-fixture-spec.md section 13.2), and its part that
-#: ``save_print_scale`` writes.
+#: The longest ``fixture_id`` (calibration-fixture-spec.md section 13.2).
 FIXTURE_ID_MAX = 64
-_PRINT_SCALE_ID_RE = re.compile(r"-ps\d+(\.\d+)?$")
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _SC_ID_RE = re.compile(r"^sc-(\d{4}-\d{2}-\d{2})-(\d+)$")
 
@@ -370,13 +368,20 @@ def _write_fixture(raw: bytes, root: Path | None) -> Path:
     return target
 
 
+def _print_scale_end(factor: float) -> str:
+    return f"-ps{factor:.4f}"
+
+
 def save_print_scale(factor: float, root: Path | None = None) -> Path:
     """Write the scale factor of the print (``print_scale``, spec section 13.2, issue #681) into
     ``fixture.json`` of the calibration store ``root``. The ``fixture_id`` gets the factor at its
-    end (``-ps0.9965``; none for 1.0): another size is another definition (section 13.1). Raises
-    ``ValueError`` for a factor or a file that is not valid, for a file with measured positions
-    (they do not use the factor), and when there is no file."""
-    factor = round(check_print_scale(factor), 6)
+    end (``-ps0.9965``, always 4 decimals; none for 1.0): another size is another definition
+    (section 13.1). Only the end that this function wrote for the factor in the file is removed: a
+    name of the user can look like it. Raises ``ValueError`` for a factor or a file that is not
+    valid, for a file with measured positions (they do not use the factor), when there is no file,
+    and for an identifier that is too long with the factor: a shorter one could be that of another
+    fixture."""
+    factor = round(check_print_scale(factor), 4)
     target = default_fixture_file(root)
     definition = load_fixture_definition(target)
     if definition is None:
@@ -384,12 +389,17 @@ def save_print_scale(factor: float, root: Path | None = None) -> Path:
     if definition.measured_positions_m is not None:
         raise ValueError("the fixture has measured positions, which do not use the factor")
     data = dict(definition.data)
-    base = _PRINT_SCALE_ID_RE.sub("", definition.fixture_id)
-    data.pop("print_scale", None)
+    base = definition.fixture_id
+    if data.pop("print_scale", None) is not None:
+        base = base.removesuffix(_print_scale_end(definition.print_scale)) or base
     if factor != 1.0:
         data["print_scale"] = factor
-        suffix = f"-ps{factor:g}"
-        base = base[: FIXTURE_ID_MAX - len(suffix)] + suffix
+        base += _print_scale_end(factor)
+        if len(base) > FIXTURE_ID_MAX:
+            raise ValueError(
+                f"the fixture_id is too long for the factor: {base} has {len(base)} characters, "
+                f"and {FIXTURE_ID_MAX} are permitted. Make it shorter in the fixture file."
+            )
     data["fixture_id"] = base
     FixtureDefinition.from_json(data)
     return _write_fixture((json.dumps(data, indent=2) + "\n").encode("utf-8"), root)

@@ -129,8 +129,8 @@ def test_the_store_writes_the_factor_with_a_new_fixture_id(tmp_path: Path) -> No
     path = default_fixture_file(tmp_path)
     with pytest.raises(ValueError, match="no fixture file"):
         save_print_scale(0.9965, tmp_path)
-    path.write_text(json.dumps(dict(_printed(fixture_id="x" * 64, notes="n").data)))
-    for factor, end in ((0.9965, "x-ps0.9965"), (0.997, "x-ps0.997"), (1.0, "xx")):
+    path.write_text(json.dumps(dict(_printed(fixture_id="x" * 55, notes="n").data)))
+    for factor, end in ((0.9965, "x-ps0.9965"), (0.997, "x-ps0.9970"), (1.0, "xx")):
         save_print_scale(factor, tmp_path)
         fdef = load_fixture_definition(path)
         assert fdef is not None and fdef.print_scale == factor
@@ -143,6 +143,27 @@ def test_the_store_writes_the_factor_with_a_new_fixture_id(tmp_path: Path) -> No
     path.write_text(json.dumps(DEFAULT_FIXTURE_DEFINITION))
     with pytest.raises(ValueError, match="measured positions"):
         save_print_scale(0.9965, tmp_path)
+
+
+@pytest.mark.parametrize("name", ["printer-ps5", "printer-ps0.9965", "printer-ps1.0"])
+def test_the_factor_does_not_change_the_name_of_the_user(tmp_path: Path, name: str) -> None:
+    path = default_fixture_file(tmp_path)
+    path.write_text(json.dumps(dict(_printed(fixture_id=name).data)))
+    for factor, end in ((0.9965, "-ps0.9965"), (0.998, "-ps0.9980"), (1.0, ""), (1.0, "")):
+        save_print_scale(factor, tmp_path)
+        fdef = load_fixture_definition(path)
+        assert fdef is not None and fdef.fixture_id == name + end
+
+
+def test_a_name_that_is_too_long_for_the_factor_is_refused(tmp_path: Path) -> None:
+    """A part of the name could be the identifier of another fixture."""
+    path = default_fixture_file(tmp_path)
+    path.write_text(json.dumps(dict(_printed(fixture_id="x" * 56).data)))
+    before = path.read_bytes()
+    with pytest.raises(ValueError, match="too long"):
+        save_print_scale(0.9965, tmp_path)
+    assert path.read_bytes() == before
+    save_print_scale(1.0, tmp_path)
 
 
 # --- The pass rule of the benchmark (m7) ----------------------------------------------------
