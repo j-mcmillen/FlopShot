@@ -76,6 +76,8 @@ LEVEL_WARN_DEG = 0.10
 LEVEL_FAIL_DEG = 0.15
 FIT_RMS_FAIL_PX = 0.50
 BALL_RESIDUAL_FAIL_M = 0.001
+#: The name of the reason that tells the scale factor of the print (``print_scale_reason``).
+PRINT_SCALE_REASON = "print_scale"
 SATURATED_OUTLINE_LIMIT = 0.50
 SEAT_EXCLUDE_MARGIN_PX = 2.0
 POINTING_SIGMA_FIRST_DEG = 0.4
@@ -1197,6 +1199,12 @@ def _failed_result(
     )
 
 
+def print_scale_reason(factor: float) -> str:
+    """The reason that tells the scale factor of the print, for example ``print_scale=0.9965``
+    (spec section 14.3). The only reason with a value."""
+    return f"{PRINT_SCALE_REASON}={factor:.6g}"
+
+
 def solve_fixture(
     frames_a: np.ndarray | Sequence[np.ndarray],
     frames_b: np.ndarray | Sequence[np.ndarray],
@@ -1561,6 +1569,9 @@ def solve_fixture(
 
     if fit_rms_px > FIT_RMS_FAIL_PX or ball_res_m > BALL_RESIDUAL_FAIL_M:
         fail_reasons.append("fit_residual_high")
+
+    if not_measured and fdef.print_scale != 1.0:
+        warn_reasons.append(print_scale_reason(fdef.print_scale))
 
     all_reasons = list(dict.fromkeys(fail_reasons + warn_reasons))
     status: SessionCalibrationStatus = (

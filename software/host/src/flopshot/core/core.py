@@ -1190,6 +1190,10 @@ class Core:
             self.calibration.on_lit_watch_images(lit_images)
         self.board.on_lit_watch_images(lit_images)
 
+    def on_watch_levels(self, levels: tuple[tuple[CameraId, int, float, bool], ...]) -> None:
+        """The light of the watch flashes in each camera (``FeedResult.levels``, issue #680)."""
+        self.calibration.on_watch_levels(levels)
+
     def tee_arm_prep(self) -> ArmPrep | None:
         """The settings before an arm from IDLE: those of the tee watcher, then the learned
         distance that waits (issue #546)."""

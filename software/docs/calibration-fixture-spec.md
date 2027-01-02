@@ -700,6 +700,7 @@ The part also changes with temperature. PLA expands by approximately 68 × 10⁻
 | `ball_names` | List of text | - | `["B1", "B2", "B3", "B4"]` |
 | `design_positions_m` | Object: ball name to `[X, Y, Z]` | m | The positions of section 5.1 |
 | `measured_positions_m` | Object: ball name to `[X, Y, Z]`, or `null` | m | The positions of section 12.2, in the fixture frame. `null` if the user did not measure the part. |
+| `print_scale` | Number, 0.98 to 1.02. Optional: a file without the field is valid and means 1.0 | - | The size of the printed part divided by the size of the design (section 13.4). It applies only if `measured_positions_m` is `null`. |
 | `measurement` | Object, or `null` | - | The values that the user measured. `null` if `measured_positions_m` is `null`. |
 | `measurement.date` | Text, ISO 8601 date | - | The date of the measurement |
 | `measurement.temperature_degc` | Number, or `null` | °C | The temperature of the room during the measurement |
@@ -710,7 +711,7 @@ The part also changes with temperature. PLA expands by approximately 68 × 10⁻
 | `aim_offset_deg` | Number | degrees | Angle of the sight line relative to the line `B1`-`B2`, positive to +Y. `0.0` if not measured. Information only: step 6 of section 12.2 applied it. No later step turns the aim. |
 | `notes` | Text | - | Free text |
 
-The app uses `measured_positions_m` if it is not `null`. Else it uses `design_positions_m`. The scale check then gives only the warning `fixture_not_measured` (section 14.3).
+The app uses `measured_positions_m` if it is not `null`. Else it uses `design_positions_m` × `print_scale`. The scale check then gives only the warning `fixture_not_measured` (section 14.3).
 
 ### 13.3 Example
 
@@ -749,6 +750,16 @@ The app uses `measured_positions_m` if it is not `null`. Else it uses `design_po
   "notes": "Example values from a simulated part. Not a real measurement."
 }
 ```
+
+### 13.4 Size of the print
+
+A printed part can be smaller than its design, because the material shrinks when it becomes cold. The printed fixture of the bench gave a `scale_error_ratio` of −0.32 % to −0.39 % in each session calibration (30 December 2026 and 1 January 2027, two camera calibrations). Decision of the owner (1 January 2027, issue #681): one factor for the complete part, `print_scale`. The full measurement of section 12 stays the better method.
+
+- The solver multiplies the design positions by the factor, about the origin of the fixture frame. The scale check is then relative to the scaled fixture. The ball diameter does not change: the balls are not printed. Thus the height of the centres has an error of 0.08 mm for a factor of 0.9965 (0.35 % of the ball radius). It is the same for the four balls.
+- The result keeps the warning `fixture_not_measured` and gets the reason `print_scale=<factor>`, for example `print_scale=0.9965` (section 14.3).
+- The user enters the factor on the page `Session calibration`, card "Fixture and mat", button "Size of the print..." (only for a fixture without measured positions). The app writes the field into the `fixture.json` of the calibration store and puts the factor at the end of `fixture_id` (`-ps0.9965`, always 4 decimals), because another size is another definition (section 13.1). The value 1 removes the field and the end of the identifier. The app removes only the end that it wrote for the factor in the file: a name of the user that looks like it does not change. If the identifier is longer than 64 characters with the factor, the app refuses the factor and tells it. It does not cut the name. It is also permitted to write the field into the file by hand.
+- **How to find the factor.** Measure a long dimension of the printed part with a caliper, and divide it by the dimension of the design. Example: 129.55 mm / 130.00 mm = 0.9965. Do not calculate the factor from `scale_error_ratio`: this value also contains the scale error of the camera calibration, and the factor would hide that error.
+- **Effect on the bench data.** The kept frames of the nine session calibrations of 1 January 2027 were solved again with the factor 0.9965. Eight of them have a fit (the other one is `ball_ambiguous` in the two cases). `scale_error_ratio` changed from −0.32 % to −0.39 % to values between −0.04 % and +0.03 %. `ball_residual_max_m` decreased by 0.14 mm to 0.21 mm (from 0.99 mm to 1.35 mm, to 0.79 mm to 1.14 mm). Of the eight failed results, four are then `warning` and four still fail. Thus the shrinkage is only a small part of the residual: the largest part has another cause.
 
 ## 14. What the app examines
 
@@ -864,6 +875,7 @@ All the limits are first values. The limits of the aim, the level and the distan
 | Names of the balls | All four | Step 6 passes | - | `fixture_not_found` (no order passes) or `ball_ambiguous` (two orders pass) |
 | Mirror | All four | Step 7 passes | - | `mirror` |
 | Fixture definition | - | Measured positions | `fixture_not_measured`: the app uses the design positions. It does not correct the scale. | No fixture definition: `no_fixture_definition` |
+| Size of the print | - | `print_scale` is 1.0, or the positions are measured | `print_scale=<factor>`, for example `print_scale=0.9965`: the app used the design positions × this factor (section 13.4). It comes together with `fixture_not_measured`. This is the only reason with a value. | - |
 
 Other fail reasons: `ball_missing` (fewer than four balls in one camera, or a ball image at the edge of the image), `saturated` (more than 50 % of the outline points of a ball are in saturated pixels, first value).
 

@@ -54,9 +54,11 @@ from flopshot.ui import calibration_step as cs
 from flopshot.ui import focus_step as fs
 from flopshot.ui import step_page
 from flopshot.ui.board_settings import (
+    HEIGHT_KEY,
     SPACING_KEY,
     BoardValues,
     load_board_values,
+    load_height_mm,
     load_spacing_mm,
 )
 from flopshot.ui.calibration_values import OPTICS_TEXT
@@ -78,6 +80,7 @@ TAKE = cmd.StartBoardCapture(
     optics_note="no IR filters, focus not locked",
     trigger="still",  # the default of the page (issue #665)
     camera_spacing_m=0.25,
+    camera_height_m=0.0,
 )
 #: All that a click on a button that arms sends (issue #638).
 ARM = [cmd.UserActivity(), cmd.ArmAndStartBoardCapture(TAKE)]
@@ -1364,7 +1367,63 @@ def test_the_camera_spacing_goes_to_each_calculation(rig: UiRig) -> None:
     assert page.values.spacing_spin.isEnabled()
     rig.clear_sent()
     page.calculate_button.click()
-    assert rig.fake_app.commands[-1] == cmd.EndBoardCapture(True, DEFAULT_BOARD, 0.3496)
+    assert rig.fake_app.commands[-1] == cmd.EndBoardCapture(True, DEFAULT_BOARD, 0.3496, 0.0)
+
+
+@pytest.mark.parametrize("value", [1.0, 39.0])
+def test_a_height_that_is_not_permitted_gives_a_message(rig: UiRig, value: float) -> None:
+    """Before, the field showed "not known" after the click, without a word."""
+    page = shown(rig)
+    values = page.values
+    values.height_spin.setValue(value)
+    assert values.message.isVisible()
+    values.complete()
+    assert values.height_spin.text() == "not known" and values.height_m() == 0.0
+    text = values.message.text()
+    assert values.message.isVisible() and f"{value:.0f} mm is not used" in text
+    assert "40 mm to 500 mm" in text
+    values.height_spin.setValue(94.0)
+    values.complete()
+    assert not values.message.isVisible() and values.height_mm() == 94.0
+
+
+def test_the_height_of_the_cameras_goes_to_each_calculation(rig: UiRig) -> None:
+    """Issue #679. Empty: not known. The app keeps the value, and another board does not change
+    it."""
+    page = shown(rig)
+    spin = page.values.height_spin
+    assert spin.text() == "not known" and page.values.height_m() == 0.0
+    spin.setValue(94)
+    assert load_height_mm(rig.store) == cs.ValuesCard(rig.store).height_mm() == 94.0
+    page.start_button.click()
+    take = replace(TAKE, camera_height_m=0.094)
+    assert rig.fake_app.commands[-1] == cmd.ArmAndStartBoardCapture(take)
+    rig.emit(event("start"), event("paused", can_continue=True))
+    assert spin.isEnabled()
+    spin.setValue(20)  # below the range of the core: the field tells what the click sends
+    rig.clear_sent()
+    page.calculate_button.click()
+    assert rig.fake_app.commands[-1] == cmd.EndBoardCapture(True, DEFAULT_BOARD, 0.25, 0.0)
+    assert spin.text() == "not known" and load_height_mm(rig.store) == 0.0
+
+
+@pytest.mark.parametrize("value", ["", "text", "nan", "-94", "39", "501"])
+def test_a_kept_height_that_is_not_valid_is_not_known(rig: UiRig, value: str) -> None:
+    rig.store.setValue(HEIGHT_KEY, value)
+    assert load_height_mm(rig.store) == load_height_mm(None) == 0.0
+
+
+def test_the_display_shows_the_warning_for_a_dark_camera(rig: UiRig) -> None:
+    """Issue #680: a warning, not a refusal."""
+    page = taking(rig, "move")
+    rig.emit(event("move", light_warning="Camera B is dark.", missing=("camera A: tilt",)))
+    text = page.display.missing.text()
+    assert text.startswith("Warning: Camera B is dark.\nStill missing:")
+    assert page.display.missing.isVisible()
+    rig.emit(event("move", light_warning="Camera B is dark."))
+    assert page.display.missing.text() == "Warning: Camera B is dark."
+    rig.emit(event("move"))
+    assert not page.display.missing.isVisible()
 
 
 def test_the_app_keeps_the_camera_spacing(rig: UiRig) -> None:
@@ -1426,7 +1485,7 @@ def test_the_measured_camera_spacing_after_a_refusal(rig: UiRig) -> None:
     assert not offer.button.isVisible()
     assert f'Push "{cs.CALCULATE_BUTTON}"' in offer.text.text()
     page.calculate_button.click()
-    assert rig.fake_app.commands[-1] == cmd.EndBoardCapture(True, DEFAULT_BOARD, 0.3496)
+    assert rig.fake_app.commands[-1] == cmd.EndBoardCapture(True, DEFAULT_BOARD, 0.3496, 0.0)
     rig.emit(event("calculating"))
     assert not offer.isVisible()
 

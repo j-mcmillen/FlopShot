@@ -221,6 +221,23 @@ def bent_corner_points(spec: BoardSpec = DEFAULT_BOARD, sag_m: float = 0.0) -> n
     return out
 
 
+def printed_corner_points(
+    spec: BoardSpec = DEFAULT_BOARD,
+    *,
+    scale: tuple[float, float] = (1.0, 1.0),
+    sag_m: float = 0.0,
+    faults: Mapping[int, tuple[float, float]] | None = None,
+) -> np.ndarray:
+    """The inner corners ``(N, 3)`` of a board that is not as its numbers: ``scale`` along the
+    rows and along the columns (the shrinkage of a 3D print), a bend (``bent_corner_points``) and
+    ``faults``: the movement (x, y) in metres of single corners, by their identifiers."""
+    pts = bent_corner_points(spec, sag_m).copy()
+    pts[:, :2] *= np.asarray(scale)
+    for corner, move in (faults or {}).items():
+        pts[corner, :2] += move
+    return pts
+
+
 def corner_truth(
     rig: StereoRig,
     pose: BoardPose,
@@ -228,15 +245,17 @@ def corner_truth(
     margin_px: float = 3.0,
     *,
     sag_m: float = 0.0,
+    points_m: np.ndarray | None = None,
     lenses: Mapping[str, Any] | None = None,
 ) -> dict[str, tuple[np.ndarray, np.ndarray]]:
     """The exact image positions of the corners that are in each image (with a margin):
     ``{camera: (ids, points (N, 2))}``. A board seen from its back gives no corner.
-    ``sag_m``: a bent board (``bent_corner_points``). ``lenses``: another lens for a camera
-    (an object with ``project_cam``, ``width_px`` and ``height_px``, for example
+    ``sag_m``: a bent board (``bent_corner_points``). ``points_m``: the real places of the corners
+    in the board frame, in place of ``sag_m`` (``printed_corner_points``). ``lenses``: another
+    lens for a camera (an object with ``project_cam``, ``width_px`` and ``height_px``, for example
     ``EquidistantLens``) in place of the lens of the rig; the poses stay those of the rig."""
     r, t = pose_matrix(rig, pose, spec)
-    pts_u = bent_corner_points(spec, sag_m) @ r.T + t
+    pts_u = (bent_corner_points(spec, sag_m) if points_m is None else points_m) @ r.T + t
     normal_u = r[:, 2]
     out = {}
     for cam in CAMERAS:
@@ -271,16 +290,17 @@ def truth_pictures(
     seed: int = 7,
     settings: DetectSettings = DEFAULT_DETECT,
     sag_m: float = 0.0,
+    points_m: np.ndarray | None = None,
     lenses: Mapping[str, Any] | None = None,
 ) -> list[Picture]:
     """``Picture`` items from the exact corner positions with Gaussian noise (``noise_px`` in
     x and in y). A camera that sees no corner of a pose has no detection in the picture.
-    ``sag_m`` and ``lenses``: see ``corner_truth``."""
+    ``sag_m``, ``points_m`` and ``lenses``: see ``corner_truth``."""
     rng = np.random.default_rng(seed)
     out = []
     for pose in poses:
         dets = {}
-        truth = corner_truth(rig, pose, spec, sag_m=sag_m, lenses=lenses)
+        truth = corner_truth(rig, pose, spec, sag_m=sag_m, points_m=points_m, lenses=lenses)
         for cam, (ids, xy) in truth.items():
             if ids.size == 0:
                 continue
@@ -548,6 +568,7 @@ __all__ = [
     "corner_truth",
     "exact_result",
     "pose_matrix",
+    "printed_corner_points",
     "rendered_pictures",
     "scaled_lens",
     "truth_pictures",

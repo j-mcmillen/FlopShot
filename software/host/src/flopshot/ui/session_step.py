@@ -48,6 +48,7 @@ from PySide6.QtWidgets import (
     QBoxLayout,
     QComboBox,
     QFileDialog,
+    QInputDialog,
     QLabel,
     QMessageBox,
     QVBoxLayout,
@@ -58,10 +59,12 @@ from flopshot.calibration.store import (
     default_fixture_file,
     load_fixture_definition,
     save_fixture_definition,
+    save_print_scale,
 )
 from flopshot.core import commands as cmd
 from flopshot.core.calibration import NOT_SEEN_TEXT
 from flopshot.core.watch_light import POSSIBLY_ON as STOP_DOUBT
+from flopshot.synth.objects.fixture import PRINT_SCALE_MAX, PRINT_SCALE_MIN
 from flopshot.ui import style
 from flopshot.ui.board_capture import CYCLE
 from flopshot.ui.calibration_step import (
@@ -124,6 +127,13 @@ END_BUTTON = "End the pictures"
 LEAVE_BUTTON = "Leave calibration state..."
 LOCK_BUTTON = "Lock ball gate (fixture on mat)"
 FILE_BUTTON = "Select fixture file..."
+SCALE_BUTTON = "Size of the print..."
+SCALE_QUESTION = (
+    "Measure the printed fixture with a caliper. Divide the measured length by the length of the\n"
+    "design, for example 129.55 mm / 130.00 mm = 0.9965. Enter 1 for no correction.\n"
+    "Do not use the scale check of a session calibration for this value: it also contains the\n"
+    "error of the camera calibration."
+)
 
 #: The sentences of docs/safety.md, section 2.5, word for word (do not change them only here). The
 #: other sentences of that section are in ``CAUTION_TEXT`` and in the text of step 1. The second one
@@ -983,6 +993,10 @@ class SessionStepPage(StepPage):
         self.fixture_label = text_label(name="session_fixture")
         self.file_button = push_button(FILE_BUTTON, "The app keeps a copy of the file")
         self.file_button.clicked.connect(lambda: self.select_fixture_file())
+        self.scale_button = push_button(
+            SCALE_BUTTON, "For a printed fixture without measured positions"
+        )
+        self.scale_button.clicked.connect(lambda: self.enter_print_scale())
         self.level_combo = QComboBox()
         self.level_combo.addItem("Mat not adjusted", "mat")
         self.level_combo.addItem("Mat levelled with the spirit level", "spirit_level_adjusted")
@@ -998,6 +1012,7 @@ class SessionStepPage(StepPage):
         rows = self.values_card.rows
         rows.addWidget(self.fixture_label)
         rows.addWidget(self.file_button)
+        rows.addWidget(self.scale_button)
         rows.addWidget(text_label("Level reference:"))
         rows.addWidget(self.level_combo)
         rows.addWidget(self.lock_label)
@@ -1037,6 +1052,7 @@ class SessionStepPage(StepPage):
         """The fixture definition of the store, or why the app cannot use it."""
         path = default_fixture_file(self.calibration_root())
         self.fixture_problem, self.no_fixture = "", False
+        self.print_scale: float | None = None  # None: the fixture file does not use it
         colour = GREEN
         try:
             definition = load_fixture_definition(path)
@@ -1048,15 +1064,22 @@ class SessionStepPage(StepPage):
                 self.no_fixture = True
                 text, colour = NO_FIXTURE_TEXT, RED
             elif definition.measured_positions_m is None:
+                self.print_scale = definition.print_scale
+                size = (
+                    ""
+                    if self.print_scale == 1.0
+                    else f" with the size factor {self.print_scale:g} of the print"
+                )
                 text = (
-                    f"Fixture {definition.fixture_id}: only the design positions. The result gets "
-                    "the warning fixture_not_measured."
+                    f"Fixture {definition.fixture_id}: only the design positions{size}. The result "
+                    "gets the warning fixture_not_measured."
                 )
                 colour = AMBER
             else:
                 text = f"Fixture {definition.fixture_id}: measured positions."
         self._show_fixture(text, colour)
         self.fixture_label.setToolTip(str(path))
+        self.scale_button.setVisible(self.print_scale is not None)
 
     def _show_fixture(self, text: str, colour: str) -> None:
         self.fixture_label.setText(text)
@@ -1072,11 +1095,38 @@ class SessionStepPage(StepPage):
             if not picked:
                 return False
             source = Path(picked)
-        problem = ""
         try:
             save_fixture_definition(source, self.calibration_root())
         except (OSError, ValueError) as exc:
-            problem = f"The app did not keep {source.name}: {exc}"
+            return self._fixture_written(f"The app did not keep {source.name}: {exc}")
+        return self._fixture_written("")
+
+    def enter_print_scale(self, factor: float | None = None) -> bool:
+        """Write the size factor of the printed fixture into the fixture file of the store (issue
+        #681). ``factor`` None: the user enters it. True: the app kept it."""
+        self.refresh_fixture()
+        if factor is None:
+            if self.print_scale is None:
+                return False
+            factor, entered = QInputDialog.getDouble(
+                self,
+                "Size of the print",
+                SCALE_QUESTION,
+                self.print_scale,
+                PRINT_SCALE_MIN,
+                PRINT_SCALE_MAX,
+                4,
+            )
+            if not entered:
+                return False
+        try:
+            save_print_scale(factor, self.calibration_root())
+        except (OSError, ValueError) as exc:
+            return self._fixture_written(f"The app did not keep the size of the print: {exc}")
+        return self._fixture_written("")
+
+    def _fixture_written(self, problem: str) -> bool:
+        """After a change of the fixture file: show it, and ``problem`` if there is one."""
         self.refresh_fixture()
         if problem:
             self._show_fixture(f"{problem}\n{self.fixture_label.text()}", RED)

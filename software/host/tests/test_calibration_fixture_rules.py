@@ -11,8 +11,10 @@ Also the radius range of the ball images, against the numbers of the specificati
 
 from __future__ import annotations
 
+import json
 import math
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -21,6 +23,11 @@ import pytest
 from flopshot.analysis.geometry import FOCAL_NOMINAL_PX
 from flopshot.calibration import benchmark as cal_bench
 from flopshot.calibration.fixture_solver import ball_radius_range_px, solve_fixture
+from flopshot.calibration.store import (
+    default_fixture_file,
+    load_fixture_definition,
+    save_print_scale,
+)
 from flopshot.synth.arrangement import Arrangement, place, strobe_position
 from flopshot.synth.calibration import synthetic_camera_calibration
 from flopshot.synth.geometry import SessionGeometry
@@ -60,6 +67,103 @@ def test_no_scale_correction_without_measured_positions(not_measured: dict, fact
     assert np.allclose(sc.t_unit_cam_b, wrong.t_unit_cam_b, atol=1e-9)
     # The scale error is still measured and reported (information only).
     assert sc.scale_error_ratio == pytest.approx(factor - 1.0, abs=0.0025)
+
+
+# --- The scale factor of the print (issue #681) ---------------------------------------------
+
+
+def _printed(**fields: object) -> FixtureDefinition:
+    data = dict(DEFAULT_FIXTURE_DEFINITION) | {"measured_positions_m": None, "measurement": None}
+    return FixtureDefinition.from_json(data | fields)
+
+
+def test_the_factor_makes_a_small_print_agree_with_the_cameras() -> None:
+    """A real part that is 0.35 % smaller than the design: without the factor, the scale check and
+    the residual contain the shrinkage; with it, they do not."""
+    small = _printed(print_scale=0.9965)
+    p = place(Arrangement(0.25, "toed"), 0.60)
+    st = Strobe(position_unit_m=strobe_position(p, "centre"), e_per_us_at_ref=1200.0)
+    cal = render_calibration_frames(
+        make_fixture(p.geometry, small),
+        p.rig,
+        first_us=1_000_000,
+        frames=1,
+        count=1,
+        width_us=16,
+        seed=None,
+        strobe=st,
+    )[0]
+    psf = psf_sigma_px(0.60, 0.60, F_NUMBER_SELLER)
+    frames = [[blur_and_expose(cal.electrons[c], psf, p, c, 61)] for c in ("a", "b")]
+    cc = synthetic_camera_calibration(p.rig)
+    without = solve_fixture(*frames, cc, _printed())
+    with_factor = solve_fixture(*frames, cc, small)
+    assert without.calibration.scale_error_ratio == pytest.approx(-0.0035, abs=0.001)
+    assert abs(with_factor.calibration.scale_error_ratio) < 0.001
+    assert with_factor.ball_residual_max_m < without.ball_residual_max_m - 0.0001
+    assert with_factor.calibration.status == "warning"
+    assert {"fixture_not_measured", "print_scale=0.9965"} <= set(with_factor.calibration.reasons)
+    assert not any(r.startswith("print_scale") for r in without.calibration.reasons)
+
+
+def test_measured_positions_do_not_use_the_factor() -> None:
+    plain = FixtureDefinition.from_json(DEFAULT_FIXTURE_DEFINITION)
+    both = FixtureDefinition.from_json(DEFAULT_FIXTURE_DEFINITION | {"print_scale": 0.99})
+    assert plain.print_scale == 1.0  # a file without the field is valid
+    for name, position in plain.positions_m().items():
+        assert np.array_equal(position, both.positions_m()[name])
+        assert np.allclose(
+            _printed(print_scale=0.99).positions_m()[name],
+            np.array(DEFAULT_FIXTURE_DEFINITION["design_positions_m"][name]) * 0.99,
+            atol=1e-15,
+        )
+
+
+@pytest.mark.parametrize("value", [0.979, 1.021, float("nan"), "0.9965", True, None])
+def test_a_factor_that_is_not_permitted(value: object) -> None:
+    with pytest.raises(ValueError, match="print_scale"):
+        _printed(print_scale=value)
+
+
+def test_the_store_writes_the_factor_with_a_new_fixture_id(tmp_path: Path) -> None:
+    path = default_fixture_file(tmp_path)
+    with pytest.raises(ValueError, match="no fixture file"):
+        save_print_scale(0.9965, tmp_path)
+    path.write_text(json.dumps(dict(_printed(fixture_id="x" * 55, notes="n").data)))
+    for factor, end in ((0.9965, "x-ps0.9965"), (0.997, "x-ps0.9970"), (1.0, "xx")):
+        save_print_scale(factor, tmp_path)
+        fdef = load_fixture_definition(path)
+        assert fdef is not None and fdef.print_scale == factor
+        assert fdef.fixture_id.endswith(end) and len(fdef.fixture_id) <= 64
+        assert fdef.data["notes"] == "n" and fdef.fixture_id.count("-ps") == (factor != 1.0)
+    before = path.read_bytes()
+    with pytest.raises(ValueError, match="print_scale"):
+        save_print_scale(0.9, tmp_path)
+    assert path.read_bytes() == before
+    path.write_text(json.dumps(DEFAULT_FIXTURE_DEFINITION))
+    with pytest.raises(ValueError, match="measured positions"):
+        save_print_scale(0.9965, tmp_path)
+
+
+@pytest.mark.parametrize("name", ["printer-ps5", "printer-ps0.9965", "printer-ps1.0"])
+def test_the_factor_does_not_change_the_name_of_the_user(tmp_path: Path, name: str) -> None:
+    path = default_fixture_file(tmp_path)
+    path.write_text(json.dumps(dict(_printed(fixture_id=name).data)))
+    for factor, end in ((0.9965, "-ps0.9965"), (0.998, "-ps0.9980"), (1.0, ""), (1.0, "")):
+        save_print_scale(factor, tmp_path)
+        fdef = load_fixture_definition(path)
+        assert fdef is not None and fdef.fixture_id == name + end
+
+
+def test_a_name_that_is_too_long_for_the_factor_is_refused(tmp_path: Path) -> None:
+    """A part of the name could be the identifier of another fixture."""
+    path = default_fixture_file(tmp_path)
+    path.write_text(json.dumps(dict(_printed(fixture_id="x" * 56).data)))
+    before = path.read_bytes()
+    with pytest.raises(ValueError, match="too long"):
+        save_print_scale(0.9965, tmp_path)
+    assert path.read_bytes() == before
+    save_print_scale(1.0, tmp_path)
 
 
 # --- The pass rule of the benchmark (m7) ----------------------------------------------------

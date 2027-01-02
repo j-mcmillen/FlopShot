@@ -787,6 +787,9 @@ class BoardCaptureEvent:
     #: What started the last pose: "clock", "target" (the board was in the target and still), or
     #: "still" (it was still for a longer time at another place that helps). None before it.
     pose_by: Literal["clock", "target", "still"] | None = None
+    #: One camera has much less light than the other one (issue #680): the text for the user, or "".
+    #: It does not stop the pictures.
+    light_warning: str = ""
 
 
 #: ``BoardLiveEvent.waits``.

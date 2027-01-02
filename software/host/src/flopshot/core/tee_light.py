@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from flopshot.cameras.frame_times import light_from
 from flopshot.cameras.interface import Frame
 from flopshot.core.frame_pictures import mean_level
 
@@ -64,3 +65,9 @@ def lit_frame(
         if found:
             return max(found, key=lambda k: level(k) or 0.0)
     return None
+
+
+def brightest_level(frames: Sequence[Frame], start_ns: int) -> float | None:
+    """The mean level of the brightest frame of a window without a lit frame (issue #680)."""
+    levels = [mean_level(f.payload) for f in frames if light_from(f, start_ns)]
+    return max((v for v in levels if v is not None), default=None)

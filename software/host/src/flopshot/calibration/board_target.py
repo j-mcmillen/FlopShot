@@ -27,6 +27,13 @@ not used if a board there, with the distance and the tilt of the target, is less
 from a kept picture. The test is that of the guidance, with this larger limit. It uses the nominal
 lens and only the camera of the target: if the board moved in one camera, the pose is new.
 
+**The mat** (issue #679). With the height of the cameras above the mat (``targets``), no target
+asks for a cell that a board on the mat cannot get (``CameraState.required``), and no box is below
+the mat (``_box``). For a low cell the board stands on the mat, and a nearer board has its corners
+lower in the picture. Thus ``changes`` tells "nearer" and not "down" when the lowest corners of a
+board on the mat at that distance are above the cell. A target with low cells permits distances from
+``LOW_BAND_M``, also without a known height: the app does not tell the user to move away from them.
+
 **The other camera.** A pose needs the two cameras. The boxes are at places that the other camera
 sees too, with the expected distance between the cameras (issue #658) and the nominal place where
 their axes cross (``CROSSING_M``). The boxes and the tilts to the side use that camera B sees the
@@ -52,11 +59,13 @@ from flopshot.calibration.detect import Detection, from_points
 from flopshot.calibration.guidance import (
     DEFAULT_GUIDANCE,
     NOMINAL_FOCAL_PX,
+    NOMINAL_SIZE,
     CameraState,
     Guidance,
     check_picture,
     same_pose,
 )
+from flopshot.calibration.reach import BOARD_MARGIN_M, board_margin_m, corner_cells
 from flopshot.calibration.result import CAMERAS
 from flopshot.calibration.solve import DEFAULT_BASELINE_M, DEFAULT_SETTINGS, Picture, empty_regions
 
@@ -68,11 +77,14 @@ Size = tuple[int, int]
 #: The nominal place where the axes of the cameras cross, in front of the unit.
 CROSSING_M = 0.60
 #: The size of a picture before the first one.
-DEFAULT_SIZE: Size = (1280, 800)
+DEFAULT_SIZE: Size = NOMINAL_SIZE
 
 #: The distance of a box for the coverage: the views of the two cameras are almost the same there.
 COVER_M = 0.55
 COVER_BAND_M = (0.40, 0.80)
+#: The band for cells in the lower part of the picture: from the smallest permitted distance.
+LOW_BAND_M = (0.30, 0.80)
+LOW_PART = 0.55
 #: The box can be this much away from its place in each direction, and its cells are still covered.
 COVER_TOLERANCE_PX = 60.0
 #: The distance of the box from the edge of the picture.
@@ -198,6 +210,10 @@ class BoardTarget:
     tilt_deg: float
     tilt_min_deg: float
     text: str
+    #: The height of the cameras above the mat (m), or None: not known.
+    camera_height_m: float | None = None
+    #: The lowest corners of the board on the mat are this far above it (m).
+    corner_above_mat_m: float = BOARD_MARGIN_M
 
     @property
     def key(self) -> tuple[object, ...]:
@@ -214,10 +230,24 @@ class BoardTarget:
         return (x0 + x1) / 2, (y0 + y1) / 2
 
 
+def _mat_row(size: Size, camera_height_m: float | None, above_m: float, distance_m: float) -> float:
+    """The row of a point this far above the mat (nominal lens, level cameras)."""
+    if camera_height_m is None:
+        return math.inf
+    return (size[1] - 1) / 2 + NOMINAL_FOCAL_PX * (camera_height_m - above_m) / distance_m
+
+
 def _box(
-    board: BoardSpec, size: Size, centre: tuple[float, float], distance_m: float
+    board: BoardSpec,
+    size: Size,
+    centre: tuple[float, float],
+    distance_m: float,
+    camera_height_m: float | None = None,
 ) -> tuple[float, float, float, float]:
-    """The pattern at this distance, moved into the picture."""
+    """The pattern at this distance, moved into the picture and above the mat."""
+    mat = _mat_row(size, camera_height_m, board.margin_m, distance_m)
+    half_m = board.size_m[1] / 2
+    centre = centre[0], min(centre[1], mat - NOMINAL_FOCAL_PX * half_m / distance_m)
     out = []
     for at, length_m, picture in zip(centre, board.size_m, size, strict=True):
         half = min(NOMINAL_FOCAL_PX * length_m / distance_m, picture - 2 * INSET_PX) / 2
@@ -263,17 +293,22 @@ def _cells_in(
 
 
 def _coverage(
-    camera: str, state: CameraState, board: BoardSpec, size: Size
+    camera: str,
+    state: CameraState,
+    board: BoardSpec,
+    size: Size,
+    camera_height_m: float | None = None,
 ) -> list[tuple[tuple[float, float, float, float], tuple[tuple[int, int], ...]]]:
     """A box for each empty cell, with the empty cells that it covers. The best one is first."""
     counts = np.array(state.cells)
     rows, cols = counts.shape
-    edge = {(r, c) for r in (0, rows - 1) for c in (0, cols - 1)}
-    empty = {(int(r), int(c)) for r, c in np.argwhere(counts == 0)}
+    needed = np.array(state.required) if state.required else np.ones(counts.shape, dtype=bool)
+    edge = set(corner_cells(needed))
+    empty = {(int(r), int(c)) for r, c in np.argwhere((counts == 0) & needed)}
     found = {}
     for row, col in sorted(empty):
         centre = (col + 0.5) * size[0] / cols - 0.5, (row + 0.5) * size[1] / rows - 0.5
-        box = _box(board, size, centre, COVER_M)
+        box = _box(board, size, centre, COVER_M, camera_height_m)
         cells = (_cells_in(box, board, size, (cols, rows)) & empty) | {(row, col)}
         found.setdefault(tuple(sorted(cells)), box)
     order = sorted(found, key=lambda cells: (-len(edge & set(cells)), -len(cells), cells))
@@ -328,11 +363,13 @@ def targets(
     sizes: Mapping[str, Size] | None = None,
     pictures: Sequence[Picture] = (),
     spacing_m: float = DEFAULT_BASELINE_M,
+    camera_height_m: float | None = None,
 ) -> list[BoardTarget]:
     """The targets that help the guidance now, the best one first (module text). Empty when the
     guidance is content. The numbers are all 0: ``next_target`` gives them. ``pictures``: the kept
     ones, those of ``guide``. A target at the place of one of them is not in the list.
-    ``spacing_m``: the expected distance between the cameras."""
+    ``spacing_m``: the expected distance between the cameras. ``camera_height_m``: their height
+    above the mat, the same value as for ``guide``."""
     if guide.enough:
         return []
     s = DEFAULT_SETTINGS
@@ -370,7 +407,7 @@ def targets(
             for n in range(len(PLACES)):
                 dx, dy = PLACES[(first + n) % len(PLACES)]
                 at = x + offset[0] + dx * PLACE_STEP_PX[0], y + offset[1] + dy * PLACE_STEP_PX[1]
-                boxes.append(_box(board, size, at, distance_m))
+                boxes.append(_box(board, size, at, distance_m, camera_height_m))
             found = next((b for b in boxes if free(b, PLACE_PX)), None)
             box, is_free = found or boxes[0], found is not None
         tilted = tilt != "any"
@@ -393,6 +430,8 @@ def targets(
                 tilt_deg=TILT_DEG if tilted else 0.0,
                 tilt_min_deg=limit if tilted else 0.0,
                 text=f"Camera {camera.upper()}: {text}.",
+                camera_height_m=camera_height_m,
+                corner_above_mat_m=board_margin_m(board),
             )
         )
 
@@ -401,9 +440,16 @@ def targets(
     order = sorted(CAMERAS, key=lambda c: (states[c].coverage_fraction, c))
     for c in order:
         if not states[c].coverage_done:
-            for box, cells in _coverage(c, states[c], board, size_of[c]):
-                text = f"show the board in the {_region(box, size_of[c])} of the picture"
-                add(c, "coverage", text, COVER_M, COVER_BAND_M, box=box, cells=cells)
+            size = size_of[c]
+            rows = len(states[c].cells)
+            for box, cells in _coverage(c, states[c], board, size, camera_height_m):
+                text = f"show the board in the {_region(box, size)} of the picture"
+                low = max(r for r, _ in cells) + 0.5 > LOW_PART * rows
+                mat = _mat_row(size, camera_height_m, board.margin_m, COVER_M)
+                if low and box[3] > mat - 1.0:
+                    text += f", on the mat, {COVER_M:.2f} m from the unit or nearer"
+                band = LOW_BAND_M if low else COVER_BAND_M
+                add(c, "coverage", text, COVER_M, band, box=box, cells=cells)
     for c in order:
         state = states[c]
         tilts: list[TargetTilt] = []
@@ -475,9 +521,17 @@ def changes(target: BoardTarget, sight: BoardSight, grid: tuple[int, int]) -> tu
             inside = (sight.corners_px >= first) & (sight.corners_px <= last)
             if inside.all(axis=1).any():
                 continue
+            # A board on the mat at this distance has its lowest corners above the cell.
+            mat = _mat_row(
+                (sight.width_px, sight.height_px),
+                target.camera_height_m,
+                target.corner_above_mat_m,
+                sight.distance_m or target.distance_m,
+            )
+            lower = "nearer" if mat < first[1] else "down"
             missing = [
                 code
-                for k, (less, more) in enumerate((("left", "right"), ("up", "down")))
+                for k, (less, more) in enumerate((("left", "right"), ("up", lower)))
                 for code, away in ((less, low[k] > last[k]), (more, high[k] < first[k]))
                 if away
             ]

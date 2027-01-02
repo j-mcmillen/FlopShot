@@ -125,6 +125,12 @@ def _solve_options(p: argparse.ArgumentParser) -> None:
         "250; 0: no check)",
     )
     g.add_argument(
+        "--camera-height-mm",
+        type=_positive_float,
+        help="the height of the cameras above the mat (mm): the coverage rule then asks only for "
+        "the parts of the image that a board on the mat can reach (40 to 500; default: all parts)",
+    )
+    g.add_argument(
         "--exclude",
         action="append",
         default=[],
@@ -295,7 +301,9 @@ def settings_from_args(args: argparse.Namespace) -> Any:
 
     baseline = args.baseline_mm / 1000.0 if args.baseline_mm and args.baseline_mm > 0 else None
     return CalibrationSettings(
-        distortion_model=args.distortion_model, mechanical_baseline_m=baseline
+        distortion_model=args.distortion_model,
+        mechanical_baseline_m=baseline,
+        camera_height_m=args.camera_height_mm / 1000.0 if args.camera_height_mm else None,
     )
 
 
@@ -450,6 +458,10 @@ def report_text(result: Any) -> str:
         )
         lines += _extra_lines("          (one standard deviation) ", b, _BUDGET_SHOWN)
     lines += _extra_lines("", doc, _TOP_SHOWN | {"calibration_id"})
+    for key in ("board_shape", "wrong_corners"):
+        text = _value_text((doc.get("capture") or {}).get(key))
+        if text is not None:
+            lines.append(f"{key.replace('_', ' ')}: {text}")
     for r in result.reasons:
         where = f", picture {r.picture}" if r.picture else ""
         where += f", camera {r.camera.upper()}" if r.camera else ""

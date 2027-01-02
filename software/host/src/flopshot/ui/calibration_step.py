@@ -476,6 +476,7 @@ class BoardStep(QObject):
                     resume=resume,
                     trigger=values.trigger,  # type: ignore[arg-type]
                     camera_spacing_m=values.camera_spacing_m,
+                    camera_height_m=values.camera_height_m,
                 )
             )
         )
@@ -483,8 +484,14 @@ class BoardStep(QObject):
             self.state, self.asked = "arming", True
         self.changed.emit()
 
-    def calculate(self, board: Any, camera_spacing_m: float | None = None) -> None:
-        """ "Calculate now": with the sizes of the board and the camera spacing of now."""
+    def calculate(
+        self,
+        board: Any,
+        camera_spacing_m: float | None = None,
+        camera_height_m: float | None = None,
+    ) -> None:
+        """ "Calculate now": with the sizes of the board, the camera spacing and the height of the
+        cameras of now."""
         if self.state != "idle" or self.phase in ("off", "done", "calculating"):
             return
         if self.calculate_sent:
@@ -492,7 +499,7 @@ class BoardStep(QObject):
         self.refused = ""
         self.calculate_sent = True
         self.proxy.command(cmd.UserActivity())
-        self.proxy.command(cmd.EndBoardCapture(True, board, camera_spacing_m))
+        self.proxy.command(cmd.EndBoardCapture(True, board, camera_spacing_m, camera_height_m))
         self.changed.emit()
 
     def set_pose_time(self, seconds: float) -> None:
@@ -806,7 +813,7 @@ class CalibrationStepPage(StepPage):
         """The calculation uses the optics of the start of the pictures, not those of the fields."""
         board = self.values.take_board()
         if board is not None:
-            self.step.calculate(board, self.values.spacing_m())
+            self.step.calculate(board, self.values.spacing_m(), self.values.height_m())
 
     def _pose_time(self, seconds: float) -> None:
         self.step.set_pose_time(seconds)

@@ -1,11 +1,11 @@
 """The values of the page "Camera calibration": the board with its measured sizes, the expected
-camera spacing, the mode of the pictures, the time of a pose, and the optics (issues #630, #637,
-#658 and #665).
+camera spacing, the height of the cameras above the mat, the mode of the pictures, the time of a
+pose, and the optics (issues #630, #637, #658, #665 and #679).
 
-The app keeps the board and the camera spacing (``ui/board_settings.py``); the page "Focus of the
-lenses" uses the board too. Another file is another board: its measured sizes start at "as the file"
-again, and the camera spacing stays. The other values apply until the app ends. Nothing here sends a
-command.
+The app keeps the board, the camera spacing and the height (``ui/board_settings.py``); the page
+"Focus of the lenses" uses the board too. Another file is another board: its measured sizes start at
+"as the file" again, and the camera spacing and the height stay. The other values apply until the
+app ends. Nothing here sends a command.
 
 ``SpacingOffer`` shows the camera spacing that a calibration measured, with a button that puts it
 into the field. The app never does this by itself: a wrong size of the board gives the same sign.
@@ -36,15 +36,20 @@ from flopshot.core.board_capture import POSE_MAX_S, POSE_MIN_S
 from flopshot.ui import style
 from flopshot.ui.board_mode import STILL, ModeChoice
 from flopshot.ui.board_settings import (
+    HEIGHT_MAX_MM,
+    HEIGHT_MIN_MM,
     SPACING_MAX_MM,
     SPACING_MIN_MM,
     SPACING_MM,
     BoardValues,
     KeptBoard,
     load_board_values,
+    load_height_mm,
     load_spacing_mm,
     save_board_values,
+    save_height_mm,
     save_spacing_mm,
+    valid_height_mm,
 )
 from flopshot.ui.setting_editors import prepare_editor, set_css, text_label
 from flopshot.ui.step_page import Card, push_button
@@ -59,6 +64,17 @@ SIZE_TIP = "Measure the printed board. The scale of each ball speed comes from t
 SPACING_TIP = (
     f"The distance between the two cameras of your unit: {SPACING_MM:.0f} mm, or 350 mm for "
     "enclosure version 2. The app refuses a calibration that differs from it by more than 2 %."
+)
+HEIGHT_TIP = (
+    f"Measure from the mat to the middle of the lenses: {HEIGHT_MIN_MM:.0f} mm to "
+    f"{HEIGHT_MAX_MM:.0f} mm. The app then does not ask for the parts of the picture below the "
+    "mat. 0: not known, the app asks for all the picture."
+)
+NOT_KNOWN = "not known"
+HEIGHT_TEXT = (
+    "Cameras above the mat: {value:.0f} mm is not used. Permitted: "
+    f'{HEIGHT_MIN_MM:.0f} mm to {HEIGHT_MAX_MM:.0f} mm, or 0 for not known. The app uses "not '
+    'known" now.'
 )
 AS_FILE = "as the file"
 #: ``SpacingOffer``.
@@ -79,9 +95,9 @@ OPTICS_TEXT = "A final calibration needs the IR filters installed and the focus 
 HOW_TEXT = (
     "The display tells when to HOLD STILL (two short flash sequences) and when to MOVE. No key is "
     "necessary. Show the board to the two cameras at 0.35 m to 0.8 m: in each corner of the "
-    "pictures, and tilted by 20 degrees or more up, down, left and right. The app stops when the "
-    "pictures are enough, and calculates. An arm time of 300 s is sufficient for approximately 35 "
-    "poses of 8 s."
+    "pictures that the mat permits, and tilted by 20 degrees or more up, down, left and right. The "
+    "app stops when the pictures are enough, and calculates. An arm time of 300 s is "
+    "sufficient for approximately 35 poses of 8 s."
 )
 
 
@@ -96,6 +112,8 @@ class CaptureValues:
     uncertainty: bool = True
     trigger: str = STILL
     camera_spacing_m: float = SPACING_MM / 1000.0
+    #: 0: not known.
+    camera_height_m: float = 0.0
 
 
 def board_folder() -> str:
@@ -138,6 +156,8 @@ class ValuesCard(Card):
         self.spacing_spin = self._spin(
             SPACING_MIN_MM, SPACING_MAX_MM, 1, load_spacing_mm(store), SPACING_TIP
         )
+        self.height_spin = self._spin(0.0, HEIGHT_MAX_MM, 0, load_height_mm(store), HEIGHT_TIP)
+        self.height_spin.setSpecialValueText(NOT_KNOWN)
         tip = (
             "By the time: the time from one pose to the next one, 8 s to 30 s. The other mode uses "
             "it only after a fault of the live view."
@@ -159,9 +179,10 @@ class ValuesCard(Card):
         self.uncertainty_check.setChecked(True)
         for check in (self.filters_check, self.focus_check, self.uncertainty_check):
             check.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        #: A problem to store the values.
+        #: A problem to store the values, or a height that is not permitted.
         self.message = text_label(colour=style.LEVEL_COLOURS["error"], name="values_message")
         self.message.hide()
+        self._height_problem = ""  # until the next change of the height
         self.how_label = text_label(HOW_TEXT, name="values_how")
 
         #: The fields have the values of before, and the user did not change them since the start of
@@ -173,6 +194,7 @@ class ValuesCard(Card):
         for spin in (self.square_spin, self.marker_spin):
             spin.valueChanged.connect(self._size_changed)
         self.spacing_spin.valueChanged.connect(lambda *_: self.commit())
+        self.height_spin.valueChanged.connect(self._height_changed)
         self.optics_combo.currentIndexChanged.connect(self._other_changed)
         for check in (self.filters_check, self.focus_check):
             check.toggled.connect(self._other_changed)
@@ -188,6 +210,7 @@ class ValuesCard(Card):
             ("Measured square (mm)", self.square_spin),
             ("Measured marker (mm)", self.marker_spin),
             ("Camera spacing (mm)", self.spacing_spin),
+            ("Cameras above the mat (mm)", self.height_spin),
             ("Take each picture", self.mode),
             ("Time for each pose (s)", self.pose_spin),
             ("Optics", self.optics_combo),
@@ -249,11 +272,13 @@ class ValuesCard(Card):
         try:
             save_board_values(self.store, self.board_values())
             save_spacing_mm(self.store, self.spacing_mm())
+            save_height_mm(self.store, self.height_mm())
         except Exception as exc:  # the calibration continues
             log.exception("the board values")
             problem = f"The app did not keep the values: {exc}"
-        self.message.setText(problem)
-        self.message.setVisible(bool(problem))
+        text = "\n".join(x for x in (problem, self._height_problem) if x)
+        self.message.setText(text)
+        self.message.setVisible(bool(text))
         self.changed.emit()
 
     def board_values(self) -> BoardValues:
@@ -268,10 +293,24 @@ class ValuesCard(Card):
     def spacing_m(self) -> float:
         return self.spacing_mm() / 1000.0
 
+    def _height_changed(self, *_: Any) -> None:
+        value = self.height_spin.value()
+        bad = value > 0 and not self.height_mm()
+        self._height_problem = HEIGHT_TEXT.format(value=value) if bad else ""
+        self.commit()
+
+    def height_mm(self) -> float:
+        """The height of the cameras above the mat. 0: not known, also for a value that is too
+        small."""
+        return valid_height_mm(self.height_spin.value())
+
+    def height_m(self) -> float:
+        return self.height_mm() / 1000.0
+
     def keep_file(self, keep: bool) -> None:
-        """While the core has pictures of this board, only the sizes and the camera spacing can
-        change: the core refuses a board with another layout, and the window of "Browse..." would
-        end the step."""
+        """While the core has pictures of this board, only the sizes, the camera spacing and
+        the height of the cameras can change: the core refuses a board with another layout, and the
+        window of "Browse..." would end the step."""
         self.board_edit.setEnabled(not keep)
         self.browse_button.setEnabled(not keep)
         self.how_label.setVisible(not keep)
@@ -302,9 +341,16 @@ class ValuesCard(Card):
     # ------------------------------------------------------------------ the click
 
     def complete(self) -> None:
-        """Before a click uses the camera spacing: a number that is not complete gets the last value
-        that was, thus the field shows the value that the click uses."""
+        """Before a click uses the camera spacing and the height: a number that is not
+        complete gets the last value that was, thus the field shows the value that the click
+        uses."""
         self.spacing_spin.interpretText()
+        self.height_spin.interpretText()
+        if self.height_spin.value() > 0 and not self.height_mm():
+            problem = self._height_problem
+            self.height_spin.setValue(0.0)  # it shows what the click uses: not known
+            self._height_problem = problem  # the text that tells why stays
+            self.commit()
 
     def take_board(self) -> BoardSpec | None:
         """The board with its sizes for a click, or None: it is not valid."""
@@ -328,6 +374,7 @@ class ValuesCard(Card):
             self.uncertainty_check.isChecked(),
             self.mode.trigger,
             self.spacing_m(),
+            self.height_m(),
         )
 
 

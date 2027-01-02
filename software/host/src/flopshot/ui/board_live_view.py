@@ -113,11 +113,21 @@ def sight_title(camera: str, sight: Any, now_ns: int) -> tuple[str, str]:
     return text, FOUND
 
 
+def needed_cells(state: Any) -> tuple[tuple[bool, ...], ...]:
+    """The areas that the coverage needs (``CameraState.required``). Empty there: all of them."""
+    return getattr(state, "required", ()) or tuple((True,) * len(row) for row in state.cells)
+
+
 def areas_text(coverage: Mapping[str, Any]) -> str:
     """How many areas of the picture of each camera have corners."""
     parts = []
     for camera, state in sorted(coverage.items()):
-        cells = [n for row in state.cells for n in row]
+        cells = [
+            n
+            for row, needed in zip(state.cells, needed_cells(state), strict=True)
+            for n, wanted in zip(row, needed, strict=True)
+            if wanted
+        ]
         if cells:
             done = sum(n > 0 for n in cells)
             parts.append(f"camera {camera.upper()} {done} of {len(cells)}")
@@ -137,6 +147,8 @@ class Marks:
     target: BoardTarget | None = None
     sight: Any = None
     sight_target: int | None = None
+    #: ``needed_cells``. Another area is below the mat: it gets no lines.
+    needed: tuple[tuple[bool, ...], ...] = ()
 
     @property
     def empty(self) -> bool:
@@ -241,6 +253,8 @@ class _Marker:
         fill.setAlpha(60)
         for row, counts in enumerate(cells):
             for col, count in enumerate(counts):
+                if not count and self.marks.needed and not self.marks.needed[row][col]:
+                    continue
                 left = self.width - (col + 1) * step_x  # the mirror
                 area = QRectF(left, row * step_y, step_x, step_y)
                 if count:
@@ -323,6 +337,7 @@ __all__ = [
     "box_points",
     "draw_picture",
     "live_word",
+    "needed_cells",
     "sight_title",
     "user_side",
 ]
