@@ -252,12 +252,19 @@ def test_a_dark_or_a_white_frame_fails_the_exposure(session, level, code):
     assert r.first_failed == m.EXPOSURE and fails(r) == [code, "check:ball_seen_a"]
 
 
-@pytest.mark.parametrize("name", ["saturated", "flash_not_exposed", "ball_left_picture"])
-def test_a_flag_of_the_exposure_is_a_warning(session, name):
+@pytest.mark.parametrize(
+    ("name", "group"),
+    [
+        ("saturated", m.EXPOSURE),
+        ("flash_not_exposed", m.EXPOSURE),
+        ("ball_left_picture", m.BALL_FOUND),  # the frames are good: the ball is not in them
+    ],
+)
+def test_a_flag_that_limits_no_value_is_a_warning(session, name, group):
     tr.shot_with_result(session, quality=tr.quality(tr.flag(name, value=0.2)))
     r = one(session)
     assert r.ok and warnings(r) == [f"flag:{name}"]
-    assert r.causes[0].step == m.EXPOSURE and r.causes[0].value == 0.2
+    assert r.causes[0].step == group and r.causes[0].value == 0.2
 
 
 def test_a_path_that_misses_the_ball_at_rest_fails_the_fit(session):
