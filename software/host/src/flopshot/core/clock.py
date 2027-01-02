@@ -49,14 +49,21 @@ def ns_from_s(seconds: float) -> int:
 def best_relation(old: ClockRelation | None, new: ClockRelation, now_ns: int) -> ClockRelation:
     """The relation with the smaller error now: ``new``, or ``old`` if the round trip of ``new``
     was long (the computer or the link was busy, issue #561). The error is half the round trip plus
-    the drift of the clocks since the measurement. Thus an old relation does not stay for long."""
+    the drift of the clocks since the measurement. Thus an old relation does not stay for long.
+
+    ``old`` stays only if the two relations agree within their errors. Else the clock of the app or
+    of the controller made a step: a sleep of the computer stops the app clock on some systems.
+    The round trip and the age do not show this, and only ``new`` is then correct."""
     if old is None or (old.boot, old.generation) != (new.boot, new.generation):
         return new
 
     def error_us(relation: ClockRelation) -> float:
         return clock_tolerance_us(relation.rtt_ns / 1000, relation.age_s(now_ns))
 
-    return old if error_us(old) < error_us(new) else new
+    old_us, new_us = error_us(old), error_us(new)
+    if abs(new.offset_ns - old.offset_ns) / 1000 > old_us + new_us:
+        return new
+    return old if old_us < new_us else new
 
 
 def controller_utc_us(relation: ClockRelation, controller_us: int, clock: AppClock) -> int:

@@ -120,6 +120,9 @@ def test_a_bad_clock_measurement_does_not_replace_a_good_one() -> None:
     assert best_relation(good, usual, 40 * S) is usual  # the clocks can drift 2 ms in 40 s
     late = replace(bad, measured_ns=600 * S)
     assert best_relation(good, late, 600 * S) is late  # an old one is not good any more
+    # The app clock stopped for 60 s (a sleep of the computer): the old relation only looks good.
+    step = replace(good, offset_ns=60 * S, rtt_ns=3_000_000, measured_ns=S)
+    assert best_relation(good, step, S) is step
     other = replace(bad, generation=good.generation + 1)  # the controller started again
     assert best_relation(good, other, 10 * S) is other
 

@@ -158,7 +158,7 @@ The real cameras (status 30 December 2026). There are two camera layers: the Med
 
 - The app uses one clock for all times in the app: `time.perf_counter_ns()`. This clock does not jump when Windows adjusts the system time.
 - At the start, the app records the UTC time and the `perf_counter_ns()` value together. It uses them to change each time to UTC for the files.
-- The link measures the relation between the controller clock and the app clock (controller link, section 7.2) each 10 s. The core uses the measurement with the smallest error at that time: half of its round trip, plus 50 us for each second of its age (the drift of the clocks). This is usually the newest one. A measurement with a long round trip (the computer was busy) does not replace a good one: one with 46.6 ms moved the frame times of a shot by 16 ms (issue #561).
+- The link measures the relation between the controller clock and the app clock (controller link, section 7.2) each 10 s. The core uses the measurement with the smallest error at that time: half of its round trip, plus 50 us for each second of its age (the drift of the clocks). This is usually the newest one. A measurement with a long round trip (the computer was busy) does not replace a good one: one with 46.6 ms moved the frame times of a shot by 16 ms (issue #561). But the earlier measurement stays only if the two agree within the sum of their errors. Else a clock made a step (for example the app clock stops during a sleep of the computer on Linux and macOS), and the core uses the new one.
 
 ### 5.2 Sleep of the computer (issue #428)
 
