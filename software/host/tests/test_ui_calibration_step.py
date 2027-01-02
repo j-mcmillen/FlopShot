@@ -1496,9 +1496,9 @@ def test_the_focus_step_removes_the_mark_focus_locked(rig: UiRig) -> None:
 
 
 def test_the_light_of_the_pictures_keeps_the_mark_focus_locked(rig: UiRig) -> None:
-    page = shown(rig)
+    page = lit(rig)
     page.values.focus_check.setChecked(True)
-    lit(rig)
+    rig.emit(light("on"))
     assert page.values.focus_check.isChecked()
 
 
