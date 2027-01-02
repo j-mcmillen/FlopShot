@@ -205,9 +205,10 @@ def test_no_frame_is_missing(tmp_path: Path) -> None:
     lines = club_lines(rig)
     rig.stream_frames(SHUTTERS, lines, 4.5, 5.4, cameras="a")
     rig.feed(lines, at_s=5.4)
+    rig.at(7.5)  # the record waits 2 s for a silent camera (issue #688)
     (r,) = records(rig)
     b = r.cameras["b"]
-    assert b.status == "missing" and not b.frames and b.error == st.NO_FRAMES
+    assert b.status == "missing" and not b.frames and b.error.startswith(st.NO_FRAMES)
     assert {f.reason for f in b.stream.ball_outside} <= {"no_frame", "between_exposures"}
     assert len(b.stream.ball_outside) == 8
     results = {x["name"]: x["pass"] for x in r.checks["results"]}

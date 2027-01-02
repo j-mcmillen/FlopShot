@@ -336,6 +336,9 @@ class StreamInfo:
     #: ``"frame_clock"``.
     missing_period_us: float | None = None
     missing_period_source: str | None = None
+    #: Why frames of the window are missing (issue #688): a key of ``MISSING_TEXT`` of
+    #: ``flopshot.core.stream``. None: no frame is missing, or the reason is not known.
+    missing_reason: str | None = None
     ball_outside: list[OutsideFlash] = field(default_factory=list)
     club_outside: list[OutsideFlash] = field(default_factory=list)
     #: The frames that are brighter than the slow baseline of the window (``FrameRecord.light``).
@@ -375,6 +378,7 @@ class StreamInfo:
             "frames_missing": self.frames_missing,
             "frames_missing_period_us": self.missing_period_us,
             "frames_missing_period_source": self.missing_period_source,
+            "frames_missing_reason": self.missing_reason,
             "flashes_outside": {
                 "ball": [f.to_json() for f in self.ball_outside],
                 "club": [f.to_json() for f in self.club_outside],
@@ -408,6 +412,7 @@ class StreamInfo:
             frames_missing=d.get("frames_missing"),
             missing_period_us=d.get("frames_missing_period_us"),
             missing_period_source=d.get("frames_missing_period_source"),
+            missing_reason=d.get("frames_missing_reason"),
             ball_outside=[OutsideFlash.from_json(f) for f in outside.get("ball") or []],
             club_outside=[OutsideFlash.from_json(f) for f in outside.get("club") or []],
             frames_lit=light.get("frames_lit"),
