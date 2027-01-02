@@ -49,7 +49,7 @@ int main(int argc, char **argv)
         long long est_at[EDGES_MAX], est_pass[EDGES_MAX], edge;
         float est_mps[EDGES_MAX];
         int n_est;
-        if (fscanf(f, "%u %u %u %u %u %u %u %u %u", &s.club_flash_count, &s.club_flash_period_us, &s.club_delay_us,
+        if (fscanf(f, "%u %u %u %u %u %u %d %u %u", &s.club_flash_count, &s.club_flash_period_us, &s.club_delay_us,
                    &s.ball_predict_us, &s.club_auto, &s.impact_margin_us, &s.impact_offset_mm, &s.mic_early_us,
                    &s.radar_detector) != 9) return 3;
         if (fscanf(f, "%lld %lld %f %d", &earliest, &speed_at, &speed, &n_est) != 4 || n_est > EDGES_MAX) return 4;

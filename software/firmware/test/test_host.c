@@ -552,7 +552,7 @@ static void test_settings(void)
                         "\"radar_dir_ratio\":[0.0,100.0],\"radar_direction\":[-1,1],\"radar_track_hz\":[0,10000],"
                         "\"club_flash_count\":[0,16],\"club_flash_period_us\":[421,100000],\"club_delay_us\":[0,200000],"
                         "\"ball_predict_us\":[0,500000],\"club_auto\":[0,2],"
-                        "\"impact_margin_us\":[0,50000],\"impact_offset_mm\":[0,400],"
+                        "\"impact_margin_us\":[0,50000],\"impact_offset_mm\":[-300,400],"
                         "\"mic_early_us\":[0,50000]}") != NULL);   /* 0.14.0 */
     /* The ranges of radar_pre_ms and radar_post_ms are RADAR_PRE_MS_MAX and RADAR_POST_MS_MAX (radar.h asserts
      * them against the window buffer). */
@@ -934,6 +934,7 @@ static void test_lines(void)
     r.curve = true;                  /* 0.14.0 */
     r.club_pass_us = T_MIN_PLUS;
     r.mic_early = UINT32_MAX;
+    r.club_fast = true;              /* 0.16.0 */
     r.auto_count = r.auto_period_us = UINT32_MAX;
     size_t shot_len = line_check("shot", fill_shot, &r);
     CHECK(shot_len > 3500);   /* the test really fills the record */
@@ -1069,6 +1070,7 @@ static void test_lines(void)
     CHECK(strstr(auto_buf, "\"club_speed_mps\":12.75,\"impact_pred_us\":41263333}") != NULL);
     /* 0.14.0: the two fields only with club_auto 2 (curve), each one only with its value. */
     CHECK(strstr(auto_buf, "club_pass_us") == NULL && strstr(auto_buf, "mic_early_ignored") == NULL);
+    CHECK(strstr(auto_buf, "club_fast") == NULL);
     const struct { int64_t pass, pred; uint32_t early; const char *end; } fields[] = {
         { 41259000, 41263333, 0, "\"impact_pred_us\":41263333,\"club_pass_us\":41259000,\"mic_early_ignored\":0}" },
         { 41259000, 41263333, 3, "\"impact_pred_us\":41263333,\"club_pass_us\":41259000,\"mic_early_ignored\":3}" },
@@ -1085,6 +1087,18 @@ static void test_lines(void)
         linkf_shot(&wa, &ra, 16, 1);
         jsonw_end_obj(&wa);
         CHECK(strstr(auto_buf, fields[k].end) != NULL);
+    }
+    /* 0.16.0: the mark of a swing at the end of the table. Only with the value true, and only with an estimate. */
+    for (int k = 0; k < 2; k++) {
+        ra.club_fast = true;
+        ra.club_pass_us = k == 0 ? 41259000 : INT64_MIN;
+        ra.impact_pred_us = k == 0 ? 41263333 : INT64_MIN;
+        jsonw_init(&wa, auto_buf, sizeof(auto_buf));
+        jsonw_begin_obj(&wa);
+        linkf_shot(&wa, &ra, 16, 1);
+        jsonw_end_obj(&wa);
+        CHECK((strstr(auto_buf, ",\"mic_early_ignored\":0,\"club_fast\":true}") != NULL) == (k == 0));
+        CHECK((strstr(auto_buf, "club_fast") != NULL) == (k == 0));
     }
     /* 0.12.0: the club flashes are not in flash_us and frame_flash_us. */
     CHECK(strstr(s_buf, "\"frame_flash_us\":[[41205431,41206931,41208431]]") != NULL);
@@ -3464,10 +3478,19 @@ static float curve_noise(void)               /* -1 to 1 */
 /*
  * A synthetic swing: one tone for each of the 72 bands, with the level that the model (radar_curve_table.h) has at that
  * time. A row of the model is the spectrum of a window of 10 ms that ends at its time, thus the levels are those of the row 5 ms
- * later (6 ms: each level is complete at the end of its millisecond). mps: a reference speed of the table (4 to 19); pass_ms: after the detection (the end of block CURVE_DET). sign -1:
+ * later (6 ms: each level is complete at the end of its millisecond). mps: a reference speed of the table, a whole number; pass_ms: after the detection (the end of block CURVE_DET). sign -1:
  * approaching is a negative frequency. mps 0: noise only. It is a test of the calculation (time, sides, speed), not of
  * the model: only recorded swings can test the model (radar_curve_replay.py).
  */
+static int curve_row(int mps)
+{
+    for (int v = 0; v < RCT_N_SPEED; v++) {
+        if (rct_speed[v] == (float)mps) return v;
+    }
+    CHECK(mps == 0);
+    return 0;
+}
+
 static void curve_swing(int mps, float pass_ms, float sign, float noise)
 {
     enum { N_BAND = RCT_N_POS + RCT_N_NEG, HOP = 48 };
@@ -3477,7 +3500,7 @@ static void curve_swing(int mps, float pass_ms, float sign, float noise)
     for (int b = 0; b < N_BAND; b++) phase[b] = 3.14 * (double)curve_noise();
     for (int k = 0; k < CURVE_BLOCKS * RADAR_BLOCK_FRAMES; k++) {
         if (k % HOP == 0) {                 /* the levels of the next millisecond */
-            const int v = mps > 0 ? mps - RC_SPEED_MIN_MPS : 0;
+            const int v = curve_row(mps);
             float x = ((pass_ms - ((float)k / 48.0f + 6.0f - (float)(CURVE_DET + 1) * 5.0f)) * rct_scale[v] - RCT_TAU_MIN) / RCT_TAU_STEP;
             x = x < 0.0f ? 0.0f : x > (float)(RCT_N_TAU - 1) ? (float)(RCT_N_TAU - 1) : x;
             for (int b = 0; b < N_BAND; b++) {
@@ -3558,20 +3581,22 @@ static bool curve_near(int mps, float pass_ms, float limit_ms, const char *name)
     return ok;
 }
 
-/* The time scale of each reference speed: (speed / 12 m/s) ^ 1.25 (radar_curve.h, step 6). The synthetic swings use the
+/* The time scale of each reference speed: (speed / 12 m/s) ^ 1.25 (radar_curve.h, step 6), from 16 m/s in proportion to the
+ * speed (0.16.0). The synthetic swings use the
  * table itself, so they do not find a wrong value. x^1.25 = x * sqrt(sqrt(x)). */
 static void test_curve_scale(void)
 {
     CHECK(sizeof(rct_scale) / sizeof(rct_scale[0]) == RC_N_SPEED);
     for (int v = 0; v < RC_N_SPEED; v++) {
-        const double x = (RC_SPEED_MIN_MPS + (double)v) / 12.0;
-        CHECK(fabs((double)rct_scale[v] / (x * sqrt(sqrt(x))) - 1.0) < 1e-4);
+        const double mps = (double)rct_speed[v], slow = mps < 16.0 ? mps : 16.0, x = slow / 12.0;
+        CHECK(fabs((double)rct_scale[v] / (x * sqrt(sqrt(x)) * mps / slow) - 1.0) < 1e-4);
+        CHECK(v == 0 || rct_speed[v] > rct_speed[v - 1]);
     }
 }
 
 static void test_curve_swings(void)
 {
-    static const struct { int mps; float pass_ms; } swing[] = { { 5, 140 }, { 6, 120 }, { 8, 101 }, { 10, 79.7f }, { 12, 65 }, { 14, 53.3f }, { 17, 42 } };
+    static const struct { int mps; float pass_ms; } swing[] = { { 5, 140 }, { 6, 120 }, { 8, 101 }, { 10, 79.7f }, { 12, 65 }, { 14, 53.3f }, { 17, 42 }, { 23, 31 } };
     for (size_t k = 0; k < sizeof(swing) / sizeof(swing[0]); k++) {
         curve_swing(swing[k].mps, swing[k].pass_ms, -1.0f, 1000.0f);
         curve_run(-1.0f, NULL, 0, 0, 0);
@@ -4107,13 +4132,13 @@ static void test_club_settings(void)
         { "club_flash_count", "0", "16", "17" }, { "club_flash_period_us", "432", "100000", "100001" },
         { "club_delay_us", "0", "200000", "200001" }, { "ball_predict_us", "0", "500000", "500001" },
         { "club_auto", "0", "2", "3" }, { "impact_margin_us", "0", "50000", "50001" },
-        { "impact_offset_mm", "0", "400", "401" }, { "mic_early_us", "0", "50000", "50001" },
+        { "impact_offset_mm", "-300", "400", "401" }, { "mic_early_us", "0", "50000", "50001" },
     };
     for (size_t k = 0; k < sizeof(range) / sizeof(range[0]); k++) {
         old_defaults(&s);
         const settings_t before = s;
         CHECK(settings_apply(&s, range[k].name, range[k].over) != NULL);
-        CHECK(settings_apply(&s, range[k].name, "-1") != NULL);
+        CHECK(settings_apply(&s, range[k].name, strcmp(range[k].name, "impact_offset_mm") == 0 ? "-301" : "-1") != NULL);
         CHECK(memcmp(&s, &before, sizeof(s)) == 0);
         CHECK(settings_apply(&s, range[k].name, range[k].low) == NULL);
         CHECK(settings_apply(&s, range[k].name, range[k].high) == NULL);
@@ -4714,7 +4739,7 @@ static void test_flash_select(void)
     static const struct { float mps; uint32_t count, ball_us, club_us; } want[] = {
         { 0.1f, 8, 8500, 5000 }, { 7.99f, 8, 8500, 5000 }, { 8.0f, 7, 4400, 5000 }, { 9.99f, 7, 4400, 5000 },
         { 10.0f, 8, 3500, 3500 }, { 14.99f, 8, 3500, 3500 }, { 15.0f, 8, 3500, 3500 }, { 24.99f, 8, 3500, 3500 },
-        { 25.0f, 8, 2000, 1750 }, { 60.0f, 8, 2000, 1750 },
+        { 25.0f, 8, 2000, 1750 }, { 29.99f, 8, 2000, 1750 }, { 30.0f, 8, 1500, 1500 }, { 60.0f, 8, 1500, 1500 },
     };
     for (size_t k = 0; k < sizeof(want) / sizeof(want[0]); k++) {
         const radar_flash_row_t *row = radar_flash_select(want[k].mps, 20, 16, 20);
@@ -4737,7 +4762,7 @@ static void test_flash_select(void)
     CHECK(radar_flash_select(20.0f, 20, 1, 0) == NULL);
     /* No club flashes (club_flash_count 0): the row, for each club width. The ball flashes and the speed count. */
     CHECK(radar_flash_select(5.0f, 20, 0, 20) == &t[0] && radar_flash_select(20.0f, 20, 0, 20) == &t[2] &&
-          radar_flash_select(40.0f, 20, 0, 20) == &t[3]);
+          radar_flash_select(28.0f, 20, 0, 20) == &t[3] && radar_flash_select(40.0f, 20, 0, 20) == &t[4]);
     CHECK(radar_flash_select(20.0f, 20, 0, 0) == &t[2] && radar_flash_select(20.0f, 20, 0, 41) == &t[2]);
     CHECK(radar_flash_select(20.0f, 41, 0, 20) == NULL && radar_flash_select(60.1f, 20, 0, 20) == NULL);
 }
@@ -5090,7 +5115,7 @@ static void test_curve_plan(void)
     CHECK(!club_edge_early(&p, T + 20000));
     CHECK(club_next(&p, T + 20010, false, true, T + 20000, &until) == CLUB_BALL && p.ball_period_us == 1750);
 
-    /* 12.5 m/s and 50 mm: the impact 4 ms after the pass. 21.25 m/s at the impact: 8 x 3500 us, club flashes 3500 us. */
+    /* 12.5 m/s and 50 mm: the impact 4 ms after the pass. 19.1 m/s at the impact: 8 x 3500 us, club flashes 3500 us. */
     club_begin(&p, &s, T, T + 40);
     club_curve(&p, &s, T + 60000, 12.5f, T + 40000);
     const int64_t P = T + 64000;
@@ -5118,6 +5143,15 @@ static void test_curve_plan(void)
     club_curve(&p, &s, T + 60000, 8.0f, T + 40000);
     CHECK(p.impact_us == T + 110000);
 
+    /* 0.16.0 (issue #690): the club hits the ball before it passes the radar. The time is to the nearest microsecond. */
+    const struct { int32_t mm; float mps; int64_t us; } before[] = {
+        { -110, 11.0f, -10000 }, { -110, 30.0f, -3667 }, { -32, 12.0f, -2667 }, { -35, 12.0f, -2917 }, { -300, 3.68f, -81522 },
+    };
+    for (size_t k = 0; k < sizeof(before) / sizeof(before[0]); k++) {
+        s.impact_offset_mm = before[k].mm;
+        club_curve(&p, &s, T + 90000, before[k].mps, T + 5000);
+        CHECK(p.impact_us == T + 90000 + before[k].us && p.pass_us == T + 90000 && p.predict_us == p.impact_us);
+    }
     /* flash_count and the margin: as club_auto 1. The margin moves only the start of the ball flashes. */
     s.impact_offset_mm = 50;
     s.impact_margin_us = 5000;
@@ -5564,6 +5598,37 @@ static void test_curve_record(void)
     CHECK(rec.auto_count == p.ball_count && rec.auto_period_us == p.ball_period_us && rec.auto_count > 0);
 }
 
+/* 0.16.0, issue #690: an estimate at the end of the table. The prediction is possibly late, so each edge starts the ball
+ * flashes, and the record has the mark. Also: the edge of an impact before the pass. */
+static void test_curve_fast(void)
+{
+    settings_t s;
+    curve_shot_t r;
+    curve_settings(&s);
+    s.impact_margin_us = 5000;
+    CHECK(CLUB_CURVE_FAST_MPS < RC_SPEED_RATIO * (float)RC_SPEED_MAX_MPS && CLUB_CURVE_FAST_MPS > 31.0f);
+    const int64_t edge[] = { 25000 };           /* 20 ms before the predicted impact: outside mic_early_us */
+    const curve_est_t top[] = { { 11000, 43000, RC_SPEED_RATIO * (float)RC_SPEED_MAX_MPS } };
+    r = CURVE_SHOT(&s, top, edge, INT64_MAX);
+    CHECK(r.act == CLUB_BALL && r.ball - edge[0] < 440 && r.early == 0 && r.rec.club_fast);
+    CHECK(r.rec.auto_count == 8 && r.rec.auto_period_us == 1500);
+    const curve_est_t below[] = { { 11000, 43000, 31.0f } };
+    r = CURVE_SHOT(&s, below, edge, INT64_MAX);
+    CHECK(r.act == CLUB_PREDICTED && r.early == 1 && !r.rec.club_fast && r.rec.auto_period_us == 1500);
+    /* A later estimate that is not at the end of the table takes the mark away. */
+    const curve_est_t both[] = { { 11000, 43000, RC_SPEED_RATIO * (float)RC_SPEED_MAX_MPS }, { 16000, 43000, 25.0f } };
+    r = CURVE_SHOT(&s, both, NO_EDGE, INT64_MAX);
+    CHECK(r.act == CLUB_PREDICTED && !r.rec.club_fast);
+    /* The impact 10 ms before the pass at 60 ms: the edge of the sound, 1.4 ms after it, starts the flashes. */
+    const int64_t sound[] = { 51400 };
+    const curve_est_t pass[] = { { 41000, 60000, 11.0f } };
+    s.impact_offset_mm = -110;
+    r = CURVE_SHOT(&s, pass, sound, INT64_MAX);
+    CHECK(r.act == CLUB_BALL && r.ball == 51400 && r.rec.impact_pred_us == CURVE_T + 50000);
+    r = CURVE_SHOT(&s, pass, NO_EDGE, INT64_MAX);
+    CHECK(r.act == CLUB_PREDICTED && r.ball == 55000);
+}
+
 /* Review of PR 620, finding 2: an estimate with a start after mic_wait_ms does not end the shot. */
 static void test_curve_temporary(void)
 {
@@ -5641,6 +5706,14 @@ static void test_curve_warning(void)
     club_begin(&p, &s, 0, 40);
     club_curve(&p, &s, CLUB_CURVE_PASS_MAX_MS * 1000, (float)CLUB_CURVE_CMPS_MIN / 100.0f, 11000);
     CHECK(p.predict && p.predict_us > 269000);
+    s.impact_margin_us = 0;                     /* 0.16.0: a negative distance, -110 mm: 130.109 ms */
+    s.impact_offset_mm = -110;
+    s.mic_wait_ms = 130;
+    CHECK_STR(STR0(club_wait_warning(&s)), CLUB_TEXT_CURVE_WAIT);
+    s.mic_wait_ms = 131;
+    CHECK(club_wait_warning(&s) == NULL);
+    s.impact_margin_us = 413;
+    s.impact_offset_mm = 50;
     s.club_auto = 1;                            /* the limit and the text of 0.13.0 do not change */
     s.mic_wait_ms = 140;
     CHECK_STR(STR0(club_wait_warning(&s)), CLUB_TEXT_AUTO_WAIT);
@@ -5860,6 +5933,7 @@ int main(int argc, char **argv)
     test_curve_model();
     test_curve_record();
     test_curve_temporary();
+    test_curve_fast();
     test_curve_warning();
     test_radar_measure();
     test_speed_golden();
