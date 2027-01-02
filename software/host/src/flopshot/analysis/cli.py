@@ -58,7 +58,8 @@ calibration applies to each selected record, also one that was made after the sh
 (the newest of the session that did not fail), an identifier of the session, or a file (also of
 another session). Only for the real calibration. The user is sure that the unit did not move between
 the shots and that session calibration. A record that has a result of the same versions also needs
-``--force``.
+``--force``: without it the record is not analysed, and the summary tells it (the exit status stays
+0).
 
 Exit status: 0 when each selected shot record has a result (new or already there), 1 when a
 record had an error (an exception, a record that cannot be read, a write that failed), 2 for a
@@ -242,8 +243,9 @@ def _given_calibration(choice: str, given: str, session: SessionData) -> Calibra
         CALIBRATION_REAL,
         provider,
         f"Calibration: real. The session calibration {found.session_calibration_id} (made {made} "
-        f"UTC, {found.status}, {found.distance_m:.2f} m), given by hand, for each record. It is "
-        "correct only if the unit did not move between it and the shots.",
+        f"UTC, {found.status}, {found.distance_m:.2f} m), given by hand, for each record that is "
+        "analysed in this run. It is correct only if the unit did not move between it and the "
+        "shots.",
     )
 
 
@@ -370,6 +372,8 @@ class RecordLine:
     text: str
     file: str | None = None
     run: int | None = None
+    #: The record was not analysed again, and ``--force`` would do it.
+    needs_force: bool = False
 
 
 @dataclass(slots=True)
@@ -386,6 +390,8 @@ class ReplaySummary:
     not_found: list[int] = field(default_factory=list)
     not_found_count: int = 0
     seconds: float = 0.0
+    #: ``--session-calibration`` was given.
+    given: bool = False
 
     def count(self, outcome: str) -> int:
         return sum(1 for line in self.lines if line.outcome == outcome)
@@ -413,6 +419,13 @@ class ReplaySummary:
             text += f" Not in the session: {', '.join(str(n) for n in self.not_found)}"
             more = self.not_found_count - len(self.not_found)
             text += f" and {more} more ({self.not_found_count} in all)." if more > 0 else "."
+        old = [line.number for line in self.lines if line.needs_force]
+        if self.given and old:
+            text += (
+                f" THE GIVEN SESSION CALIBRATION WAS NOT USED for {len(old)} record(s) "
+                f"({RecordSelection.of(old).text()}): they have a result already. Give --force to "
+                "add a result with it."
+            )
         return text + f" Time: {self.seconds:.1f} s."
 
 
@@ -491,7 +504,12 @@ def _analyse_one(
     decision = decide(ref.path, versions, force=force)
     notes = [f"{f.path.name} cannot be read ({f.problem})" for f in decision.unreadable]
     if not decision.write:
-        return RecordLine(ref.number, SKIPPED, "; ".join([_skip_text(decision), *notes]))
+        return RecordLine(
+            ref.number,
+            SKIPPED,
+            "; ".join([_skip_text(decision), *notes]),
+            needs_force=decision.action in (UP_TO_DATE, NOT_KNOWN),
+        )
 
     build: Callable[[int], dict[str, Any]]
     outcome = WRITTEN
@@ -614,7 +632,13 @@ def run_replay(
         choice = select_calibration(calibration, data, session_calibration)
         det = DETECTORS[detector]()
         versions = current_versions(det)
-        summary = ReplaySummary(folder.name, choice, versions, partial=len(data.partial))
+        summary = ReplaySummary(
+            folder.name,
+            choice,
+            versions,
+            partial=len(data.partial),
+            given=session_calibration is not None,
+        )
         say(choice.note)
         if choice.name == CALIBRATION_REAL and session_calibration is None:
             hint = _later_hint(data, records, calibration)

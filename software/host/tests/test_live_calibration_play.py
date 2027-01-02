@@ -320,6 +320,24 @@ def test_the_command_of_the_hint_keeps_the_good_session_calibration_of_a_record(
     assert "(1) would lose the session calibration" in capsys.readouterr().out
 
 
+def test_without_force_the_command_tells_that_the_given_calibration_was_not_used(
+    late: Played, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The records have a result of the same versions: the option alone does nothing."""
+    replay(late, tmp_path / "late", "real")
+    folder = tmp_path / "late" / late.folder.name
+    command = [str(folder), "--calibration", "real", "--session-calibration", "latest"]
+    capsys.readouterr()
+    assert analyse_cli.main(command) == 0
+    summary = capsys.readouterr().out.splitlines()[-1]
+    assert "THE GIVEN SESSION CALIBRATION WAS NOT USED for 2 record(s) (1-2)" in summary
+    assert "Give --force" in summary
+    assert not list(folder.glob("records/*/analysis_2.json"))
+    assert analyse_cli.main([*command, "--force"]) == 0
+    assert "WAS NOT USED" not in capsys.readouterr().out
+    assert len(list(folder.glob("records/*/analysis_2.json"))) == 2
+
+
 def test_a_failed_session_calibration_is_never_used_by_hand(
     late: Played, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
