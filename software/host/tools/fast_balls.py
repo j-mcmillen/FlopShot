@@ -42,6 +42,8 @@ IMAGES = (2, 3, 4)
 KEYS = ("ball_speed_mps", "vla_deg", "hla_deg")
 #: An error above this (m/s as a part of the speed, degrees) is a wrong value, whatever its status.
 WRONG = (0.03, 2.0, 3.0)
+#: A launch time with a larger error (us) has the wrong flash.
+LAUNCH_WRONG_US = 400.0
 
 
 def plan(seed: int) -> list[FastShot]:
@@ -66,6 +68,28 @@ def plan(seed: int) -> list[FastShot]:
             )
         )
     return out
+
+
+def random_plan(seed: int, count: int = 108) -> list[FastShot]:
+    """Random values, not the grid of ``plan``: the first flash is not at a multiple of a step
+    of the search, and it can come during the contact with the club. The periods are those that
+    docs/safety.md permits."""
+    rng = np.random.default_rng([6920, seed])
+    return [
+        FastShot(
+            ball_speed_mps=round(float(rng.uniform(40.0, 75.0)), 2),
+            vla_deg=round(float(rng.uniform(8.0, 30.0)), 2),
+            hla_deg=round(float(rng.uniform(-6.0, 6.0)), 2),
+            period_us=int(rng.choice([1500, 2000])),
+            first_us=round(float(rng.uniform(0.0, 2500.0))),
+            images=2 + k % 3,
+            distance_m=round(float(rng.uniform(0.55, 0.70)), 3),
+            club=bool(k // 3 % 2),
+            club_flashes=bool(k // 6 % 2),
+            seed=50_000 + 1000 * seed + k,
+        )
+        for k in range(count)
+    ]
 
 
 def name_of(s: FastShot) -> str:
@@ -94,6 +118,8 @@ def run(job: tuple[FastShot, str]) -> dict[str, object]:
         "period_us": shot.period_us,
         "first_us": shot.first_us,
         "images": shot.images,
+        "speed_group": min(SPEEDS, key=lambda v: abs(v - shot.ball_speed_mps)),
+        "first_group": min(FIRST, key=lambda v: abs(v - shot.first_us)),
         "club": shot.club,
         "club_flashes": shot.club_flashes,
     }
@@ -197,9 +223,9 @@ def line(name: str, rows: Sequence[dict[str, object]]) -> list[str]:
 def groups(rows: Sequence[dict[str, object]]) -> list[tuple[str, list[dict[str, object]]]]:
     out = [("All", list(rows))]
     for title, key, values in (
-        ("{} m/s", "speed", SPEEDS),
+        ("{} m/s", "speed_group", SPEEDS),
         ("period {} us", "period_us", PERIODS),
-        ("first flash {} us", "first_us", FIRST),
+        ("first flash {} us", "first_group", FIRST),
         ("{} images", "images", IMAGES),
     ):
         for v in values:
@@ -222,6 +248,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     parser.add_argument("work", type=Path)
     parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--random", action="store_true", help="the shots of random_plan")
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--every", type=int, default=1)
     parser.add_argument("--only", default="")
@@ -229,7 +256,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--md", action="store_true", help="print the table as Markdown")
     args = parser.parse_args(argv)
     args.work.mkdir(parents=True, exist_ok=True)
-    shots = [s for s in plan(args.seed) if args.only in name_of(s)][:: args.every]
+    shots = [
+        s for s in (random_plan if args.random else plan)(args.seed) if args.only in name_of(s)
+    ][:: args.every]
     with ProcessPoolExecutor(args.jobs) as pool:
         every = list(pool.map(run, [(s, str(args.work)) for s in shots]))
     rows = [r for r in every if r["fit"] != "impossible"]
@@ -250,6 +279,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         widths = [max(len(row[k]) for row in table) for k in range(len(HEAD))]
         for row in table:
             print("  ".join(c.ljust(w) for c, w in zip(row, widths, strict=True)))
+    good = [r for r in rows if r["fit"] == "ok" and r["launch_error_us"] is not None]
+    print(f"Launch time of the results: {len(good)} known")
+    for r in good:
+        if abs(float(r["launch_error_us"])) > LAUNCH_WRONG_US:  # type: ignore[arg-type]
+            print("LAUNCH", r["name"], r["launch_error_us"])
     print(
         "No speed:",
         dict(
