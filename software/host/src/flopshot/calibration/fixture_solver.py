@@ -167,7 +167,7 @@ MARKED_DARK_ARC_MAX_DEG = 45.0
 MARKED_CURVE_RISE_MIN = 0.02
 #: Step 6: that fit is used only if the grey level of the brightest light is this or more. The value
 #: was 180: then each fixture at 0.665 m or more failed on 1 January 2027, because camera B had 171
-#: to 173 there (issue #693). Real balls at 140 to 180 have centres that are 0.4 px or less from
+#: to 173 there (issue #693). Real balls at 140 to 180 have centres that are 0.6 px or less from
 #: those of the same balls at 190 to 220. There is no real picture with less light than 140.
 MARKED_BRIGHT_MIN_DN = 135.0
 #: Step 3: the shading fit of a piece also uses the pixels of the unsplit region up to this far
