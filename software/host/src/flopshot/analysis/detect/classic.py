@@ -267,7 +267,11 @@ DETECTOR_NAME = "classic"
 #: images move more: by up to 0.006 px in 1738 synthetic images, and one mostly hidden ball image of
 #: 1823 others by 2.7 px. 1.13.0 moves these images more than that if its start circles change by
 #: 1e-9 px to 1e-5 px.
-DETECTOR_VERSION = "1.13.1"
+#: 1.14.0 (issue #694): step 14 has a second search for a frame with fewer ball images than flashes
+#: (``dimball.find_hidden``): a ball that the club head hides in part, two images that touch, and a
+#: ball that flies away. The balls of 1.13.1 stay; a neighbour of a new image can move a little.
+#: Without a stream window nothing changes.
+DETECTOR_VERSION = "1.14.0"
 
 # --- First values (vision-design.md section 7.3) ------------------------------------------------
 

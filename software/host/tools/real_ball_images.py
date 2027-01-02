@@ -187,21 +187,27 @@ def lost_step(
     if not starts:
         return "no start circle" + (" (radius below the range)" if place.r < r_min else "")
     fits: list[dimball.DimBall] = []
-    real = dimball.fit_balls
+    names = [n for n in ("fit_balls", "fit_hidden") if hasattr(dimball, n)]
+    real = {n: getattr(dimball, n) for n in names}
 
-    def spy(*args: Any, **more: Any) -> Any:
-        got = real(*args, **more)
-        fits.extend(b for b in (got or [])[:1] if near(b.x, b.y))
-        return got
+    def spy(name: str) -> Any:
+        def call(*args: Any, **more: Any) -> Any:
+            got = real[name](*args, **more)
+            fits.extend(b for b in (got or [])[:1] if near(b.x, b.y))
+            return got
 
-    dimball.fit_balls = spy
+        return call
+
+    for n in names:
+        setattr(dimball, n, spy(n))
     try:
         known = [(b.x, b.y, b.r) for b in found.balls if not b.refined or b.brightness > 40]
         dimball.find_dim_balls(
             image, r_min, r_max, context.stream_flashes, context.camera_model, known
         )
     finally:
-        dimball.fit_balls = real
+        for n in names:
+            setattr(dimball, n, real[n])
     if not fits:
         return "no fit"
     b = min(fits, key=lambda q: q.noise_dn / q.level)
