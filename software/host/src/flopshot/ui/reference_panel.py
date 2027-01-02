@@ -42,7 +42,12 @@ FIELD_MIN_PX = 34
 #: The colour of the frame while the panel has the focus.
 FOCUS_COLOUR = "#4a90ff"
 
+#: The background of the panel while it asks for the values of a new record (issue #691).
+ASK_BACKGROUND = "#1b2f52"
+
 NOTHING_TYPED_TEXT = "Nothing typed: nothing saved."
+#: The status line of a panel that the next ball closes.
+CLOSES_TEXT = "Closes at the next ball."
 
 
 #: The space above and below the text of a field and of a button of the panel, together. The
@@ -268,6 +273,10 @@ class ReferenceFields(QWidget):
             self._mark(key, result.errors.get(key, ""), result.warnings.get(key, ""))
         return result
 
+    def collect_valid(self) -> entry.PartResult:
+        """The values that the app can save without the user (the next ball is on the tee)."""
+        return entry.collect_valid(self._starts, self.texts(), self.state, self.settings, self.ball)
+
     # ------------------------------------------------------------------ marks and focus
 
     def _mark(self, key: str, error: str = "", warning: str = "") -> None:
@@ -337,6 +346,10 @@ class ReferencePanel(QFrame):
         super().__init__(parent)
         self.setObjectName("reference_panel")
         self.number: int | None = None
+        #: The app opened the panel for a new record (``auto_open``), not the user.
+        self.asks = False
+        #: The next ball closes the panel: the gate is closed, and the tee watcher operates.
+        self._closes = False
         self._opening = False
         self._was_active = False
         self.fields = ReferenceFields()
@@ -377,7 +390,7 @@ class ReferencePanel(QFrame):
         self.fields.undo_requested.connect(self.undo_requested)
         self.undo_button.clicked.connect(lambda: self.undo_requested.emit())
         self.fields.focus_changed.connect(lambda _on: self._on_focus())
-        self.fields.edited.connect(lambda: self.set_status(""))
+        self.fields.edited.connect(self._on_edited)
         self._show_active()
 
     # ------------------------------------------------------------------ state
@@ -413,8 +426,11 @@ class ReferencePanel(QFrame):
         self.number = number
         self._show_active()
 
-    def open(self, key: str | None = None) -> None:
-        """Put the focus in the first field (or in the field ``key``)."""
+    def open(self, key: str | None = None, *, asks: bool | None = None) -> None:
+        """Put the focus in the first field (or in the field ``key``). ``asks``: True if the app
+        asks for the values of a new record, None for no change."""
+        if asks is not None:
+            self.asks = asks
         self.show()
         self._opening = True
         try:
@@ -434,6 +450,23 @@ class ReferencePanel(QFrame):
         self._show_active()
         self.set_status("")
         self.hide()
+
+    def show_closes(self, closes: bool) -> None:
+        """Tell that the next ball closes the panel, only while this is true."""
+        self._closes = closes
+        self._show_closes()
+
+    def _show_closes(self) -> None:
+        """The text has the lowest priority: it shows only in an empty status line."""
+        text, shows = self.status_label.text(), self._closes and self.asks and self.active
+        if shows and not text:
+            self.set_status(CLOSES_TEXT)
+        elif not shows and text == CLOSES_TEXT:
+            self.set_status("")
+
+    def _on_edited(self) -> None:
+        self.set_status("")
+        self._show_closes()
 
     def set_status(self, text: str, level: str = "info") -> None:
         self.status_label.setText(text)
@@ -473,22 +506,30 @@ class ReferencePanel(QFrame):
         self._was_active = active
         self._show_active()
         marked = [k for k, mark in self.fields.marks.items() if mark]
-        if active and marked and not self.status_label.text():
+        if active and marked and self.status_label.text() in ("", CLOSES_TEXT):
             level = self.fields.marks[marked[0]]
             self.set_status(self.fields.mark_text(marked[0]), level)
+        self._show_closes()
         if was_active and not active:
             self.left.emit()
 
     def _show_active(self) -> None:
         name = "-" if self.number is None else f"#{self.number:04d}"
-        if self.active:
+        background, title_css = "", ""
+        if self.active and self.asks:
+            self.title_label.setText(f"REFERENCE DATA {name}: Enter saves")
+            css = f"border: 2px solid {FOCUS_COLOUR};"
+            background = f" background-color: {ASK_BACKGROUND};"
+            title_css = f"background-color: {FOCUS_COLOUR}; color: #ffffff; border-radius: 3px;"
+        elif self.active:
             self.title_label.setText(f"Reference entry for {name}: Enter saves")
             css = f"border: 2px solid {FOCUS_COLOUR};"
         else:
             not_saved = " not saved" if self.number is not None and self.typed else ""
             self.title_label.setText(f"Reference {name}{not_saved}: D opens")
             css = f"border: 2px solid {style.NEUTRAL};"
-        self.setStyleSheet(f"QFrame#reference_panel {{ {css} border-radius: 4px; }}")
+        self.title_label.setStyleSheet(title_css)
+        self.setStyleSheet(f"QFrame#reference_panel {{ {css}{background} border-radius: 4px; }}")
 
     def texts(self) -> Mapping[str, str]:
         return self.fields.texts()

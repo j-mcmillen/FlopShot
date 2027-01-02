@@ -67,7 +67,8 @@ def sent_lines(folder: Path) -> list[str]:
 class EndToEnd:
     """The main window over an ``AppProxy`` whose factory makes the real ``CaptureApp``."""
 
-    def __init__(self, tmp_path: Path, sim: SimSetup) -> None:
+    def __init__(self, tmp_path: Path, sim: SimSetup, **core_args: Any) -> None:
+        """``core_args``: more arguments of ``CaptureApp``."""
         self.qt = qapp()
         self.sim = sim
         self.ctl = sim.server.controller
@@ -83,6 +84,7 @@ class EndToEnd:
                 listeners=listeners,
                 link_options={"reconnect_s": 0.2},
                 live_analysis=self.live_analysis,
+                **core_args,
             )
 
         self.proxy = AppProxy(factory, autostart_timer=False)

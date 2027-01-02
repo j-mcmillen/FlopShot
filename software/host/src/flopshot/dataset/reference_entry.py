@@ -268,3 +268,35 @@ def collect(
         hidden = {k: v for k, v in state.values.items() if k not in starts and k in FIELDS}
         values = {**hidden, **values}
     return EntryResult(values, errors, warnings, typed)
+
+
+@dataclass(frozen=True, slots=True)
+class PartResult:
+    """The part of an entry that the app can save without the user (``collect_valid``).
+    ``values``: all the values of the record, or None: there is nothing to save. ``refused``: the
+    field keys and the texts that are not values. ``warnings``: as in ``EntryResult``."""
+
+    values: Mapping[str, ReferenceValue] | None
+    refused: Mapping[str, str]
+    warnings: Mapping[str, str]
+
+
+def collect_valid(
+    starts: Mapping[str, EntryField],
+    texts: Mapping[str, str],
+    state: State | None,
+    settings: ReferenceSettings,
+    ball: str | None = None,
+) -> PartResult:
+    """The values of the valid texts (issue #691: the panel closes at the next ball). A field
+    with a text that is not a value, and an empty field, keep the stored value: the ball can come
+    while the user corrects a value. With no other value than the stored ones, there is nothing to
+    save."""
+    result = collect(starts, texts, state, settings, ball)
+    values = dict(result.values)
+    for key, start in starts.items():
+        if key not in values and start.stored is not None:
+            values[key] = start.stored
+    old = {} if state is None else {k: v for k, v in state.values.items() if k in FIELDS}
+    refused = {key: texts.get(key, "").strip() for key in result.errors}
+    return PartResult(values if values != old else None, refused, result.warnings)

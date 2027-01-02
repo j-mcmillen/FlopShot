@@ -1578,8 +1578,8 @@ def _tee_text(value: bool | float) -> str:
 
 class ReferenceValues(QWidget):
     """The settings of the reference data (issue #140): the form of the start-session window, with
-    one row for each field. ``read`` gives the settings in use, ``keep`` stores the settings for the
-    next sessions."""
+    one row for each field. ``read`` gives the settings in use, ``keep`` stores the changed fields
+    (their keys) for the next sessions."""
 
     changed = Signal()
 
@@ -1587,7 +1587,7 @@ class ReferenceValues(QWidget):
         self,
         page: Page,
         read: Callable[[], ReferenceSettings],
-        keep: Callable[[ReferenceSettings], None],
+        keep: Callable[[ReferenceSettings, Collection[str]], None],
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -1640,10 +1640,11 @@ class ReferenceValues(QWidget):
         if not self.form.edits() or self._when().blocked:
             return True
         settings = self.form.settings()
+        changed = {field.key for field, _old, _new in self.form.edits()}
         if not self.page.send(cmd.SetReferenceSettings(settings)):
             return False
         try:
-            self._keep(settings)
+            self._keep(settings, changed)
         except Exception as exc:
             log.exception("the reference settings were not stored")
             self.page.report("warning", f"The reference settings were not stored: {exc}")

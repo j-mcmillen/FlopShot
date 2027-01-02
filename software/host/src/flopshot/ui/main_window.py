@@ -16,8 +16,9 @@ from __future__ import annotations
 import itertools
 import logging
 import re
+import time
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
@@ -122,6 +123,7 @@ from flopshot.ui.problem_report import CLOSE_TEXT, ReportSources, open_problem_r
 from flopshot.ui.profile_window import ProfileControl
 from flopshot.ui.radar_plot import RadarPlot
 from flopshot.ui.reference_panel import NOTHING_TYPED_TEXT, ReferencePanel
+from flopshot.ui.reference_settings import with_changes
 from flopshot.ui.session_dialog import SessionDialog, params_of
 from flopshot.ui.session_end import SAME_TEXT, SAME_TIP, SessionEndBar, counts_sentence
 from flopshot.ui.session_step import SessionStep, SessionStepPage
@@ -158,7 +160,7 @@ from flopshot.ui.status import (
     seconds_left,
 )
 from flopshot.ui.step_page import StepPage
-from flopshot.ui.stop_path import StopRoute, send_stop, stop_route
+from flopshot.ui.stop_path import StopRoute, is_stop_key, send_stop, stop_route
 from flopshot.ui.tee_panel import TeePanel
 from flopshot.ui.tee_settings import (
     apply_options,
@@ -196,6 +198,20 @@ NO_SESSION_TEXT = "No session. Start a session first (menu Session)."
 END_TEXT = "End the session? The app sends stop to the controller."
 LIGHT_BLOCKED_TEXT = "the light for the pictures was on, thus no shot."
 ENDING_TEXT = "The session ends: only Esc (Stop) operates now."
+
+#: After the next ball closed the reference panel under the hands of the user, the keys of the main
+#: window rest until no key came for this time (s): an "R" for a side letter must not be the key
+#: Ready, and no text goes into another field. Esc always operates.
+KEYS_REST_S = 1.0
+KEY_AFTER_CLOSE_TEXT = (
+    "The keys do not operate: the next ball closed the reference panel while you typed. Wait "
+    "1 second, then push the key again."
+)
+
+FIELDS_CHANGED_TEXT = (
+    "The fields are now the 7 default fields. Type all to get each field. (Page Settings, "
+    "section Reference device, Fields.)"
+)
 
 #: The minimum height of the buttons (px).
 BUTTON_PX = 36
@@ -353,6 +369,12 @@ class MainWindow(QMainWindow):
         self._waiting_record: int | None = None
         #: The newest record at the last Stop: it does not open the panel automatically.
         self._no_open_until = 0
+        #: The ball gate is open, as the last ``TeeEvent`` that knows it told.
+        self._gate_open = False
+        #: The keys do not operate until this time (``time.monotonic``): the next ball closed the
+        #: reference panel while the user typed. Each key starts the time again.
+        self._keys_rest_until = 0.0
+        self._keys_rest_told = False
         self._build()
         self._build_menus()
         self._connect_events()
@@ -369,6 +391,10 @@ class MainWindow(QMainWindow):
         self._clear_session_box()
         self.update_session_state()
         self.fit_to_screen()
+        if self.prefs.fields_changed:
+            self.messages.add("warning", "reference", FIELDS_CHANGED_TEXT)
+            self.prefs.fields_changed = False
+            self.prefs.save(self.store)  # the change, and its message, come one time
 
     # ================================================================== layout
 
@@ -997,6 +1023,15 @@ class MainWindow(QMainWindow):
             if self.control_of(obj) is not None:
                 self._leave_timer.start(0)  # after the control had its click
             return False
+        if kind == QEvent.Type.MouseButtonPress and isinstance(obj, QWidget):
+            if obj.window() is self:
+                self._keys_rest_until = 0.0  # the user looks at the window: the keys operate
+            return False
+        if kind == QEvent.Type.ShortcutOverride and isinstance(obj, QWidget):
+            if self._key_rests(obj, event):
+                event.accept()  # no shortcut of a menu: the key press comes next
+                return True
+            return False
         if kind != QEvent.Type.KeyPress or not isinstance(obj, QWidget):
             return False
         assert isinstance(event, QKeyEvent)
@@ -1021,6 +1056,12 @@ class MainWindow(QMainWindow):
             return False
         if route is StopRoute.OTHER:
             return False
+        if self._key_rests(obj, event):
+            self._rest_keys()
+            if not self._keys_rest_told:
+                self._keys_rest_told = True
+                self.messages.add("info", "reference", KEY_AFTER_CLOSE_TEXT)
+            return True
         key_action = action_for_key(event.key(), event.modifiers())
         if key_action is None:
             return False
@@ -1048,6 +1089,18 @@ class MainWindow(QMainWindow):
             return True  # a held key sends its command one time
         self.do_action(key_action)
         return True
+
+    def _key_rests(self, obj: QWidget, event: QEvent) -> bool:
+        """A key of this window that must do nothing: the next ball closed the reference panel, and
+        the user did not stop to type. Esc is never such a key."""
+        return (
+            time.monotonic() < self._keys_rest_until
+            and obj.window() is self
+            and not is_stop_key(event)
+        )
+
+    def _rest_keys(self) -> None:
+        self._keys_rest_until = time.monotonic() + KEYS_REST_S
 
     def _is_other_window(self, obj: QObject) -> bool:
         """A window or a dialog of the app that is not this one. A menu, the list of a choice and a
@@ -1206,8 +1259,9 @@ class MainWindow(QMainWindow):
         if not on:
             self.messages.give_height(0)
 
-    def open_reference_panel(self, key: str | None = None) -> None:
-        """Key D: the panel for ``reference_number()``, with the focus in a field."""
+    def open_reference_panel(self, key: str | None = None, *, asks: bool = False) -> None:
+        """Key D: the panel for ``reference_number()``, with the focus in a field. ``asks``: the
+        app opens it for a new record (``auto_open``)."""
         if not self.capture_mode:
             self.messages.add("info", "reference", CAPTURE_ONLY_TEXT)
             return
@@ -1219,7 +1273,15 @@ class MainWindow(QMainWindow):
             self._waiting_record = None
         self.show_reference(number)
         self._show_reference_row(True)
-        self.reference_panel.open(key)
+        panel = self.reference_panel
+        panel.open(key, asks=asks)
+        self._show_closes(self.top_bar.tee)
+
+    def _show_closes(self, tee: Any) -> None:
+        """The text "Closes at the next ball." is true only while the tee watcher operates and the
+        ball gate is closed and known: then the next ball opens it."""
+        closed = tee is not None and tee.enabled and tee.gate == "closed" and tee.gate_known
+        self.reference_panel.show_closes(closed and self.reference_settings.auto_open)
 
     def show_reference(
         self, number: int, *, keep_typed: bool = True, texts: dict[str, str] | None = None
@@ -1290,12 +1352,76 @@ class MainWindow(QMainWindow):
 
     def save_reference(self, number: int, values: Any) -> None:
         """Enter in the panel: the values go to the record that the title of the panel shows."""
-        request, fields = next(self._reference_requests), self.reference_panel.fields
-        if self._send_reference(cmd.EnterReference(values, request, number)):
-            text = reading_text(State(VALUES, values=values), limit=len(FIELDS))
-            self._entries[request] = _Entry(number, fields.texts(), fields.typed_units(), text)
-            fields.mark_sent()
+        if self._enter_reference(number, values):
             self.leave_reference_panel()
+
+    def _enter_reference(self, number: int, values: Any, *, activity: bool = True) -> bool:
+        """Send the values of the panel. False: not sent (the panel keeps its texts)."""
+        request, fields = next(self._reference_requests), self.reference_panel.fields
+        if not self._send_reference(cmd.EnterReference(values, request, number), activity=activity):
+            return False
+        text = reading_text(State(VALUES, values=values), limit=len(FIELDS))
+        self._entries[request] = _Entry(number, fields.texts(), fields.typed_units(), text)
+        fields.mark_sent()
+        return True
+
+    def _follow_gate(self, event: Any) -> None:
+        """Find each opening of the ball gate. Only ``ball present`` of the core opens it, and the
+        core sends it only when the tee watcher found a ball at rest in the zones (design 7.3).
+        Thus each opening is a detected ball. A doubt about the gate (``gate_known``) is no
+        opening."""
+        if event.gate != "open":
+            self._gate_open = False
+        elif event.gate_known and not self._gate_open:
+            self._gate_open = True
+            self.on_ball_detected()
+
+    def on_ball_detected(self) -> None:
+        """The next ball is on the tee. With ``auto_open`` the reference panel closes, and the app
+        saves the valid values (owner decision, issue #691). Then it opens for a record that waited.
+        This is no action of the user: it sends no ``UserActivity``, thus it does not extend the
+        arm time."""
+        if not (self.reference_settings.auto_open and self.capture_mode):
+            return
+        if self.proxy.state != "running":
+            return
+        panel = self.reference_panel
+        if not panel.isHidden() and panel.number is not None:
+            if panel.typed and not self._save_valid_reference(panel.number):
+                return  # not sent: the panel keeps the texts
+            panel.reset_texts()
+            if panel.active:
+                self._keys_rest_told = False
+                self._rest_keys()
+                self.centralWidget().setFocus()
+            self._show_reference_row(False)
+        if not is_text_field(self.focusWidget()):  # else it opens after the note
+            self.open_waiting_record()
+
+    def _save_valid_reference(self, number: int) -> bool:
+        """Save the typed values that are correct, and tell each text that is not saved. False: the
+        command was not sent."""
+        part, name = self.reference_panel.fields.collect_valid(), f"#{number:04d}"
+        if part.values is not None:
+            if not self._enter_reference(number, part.values, activity=False):
+                return False
+            if part.warnings:
+                text = f"{name}: {' '.join(part.warnings.values())}"
+                self.messages.add("warning", "reference", text)
+        if part.refused:
+            texts = ", ".join(f"{FIELDS[k].title.lower()} {t!r}" for k, t in part.refused.items())
+            # Key D opens the last record: it is right only for this one, and only until a new one.
+            again = (
+                "To type it again, push D before the next shot. After it, use the shot browser."
+                if number == self.last_number
+                else "Use the shot browser to type it again."
+            )
+            text = f"Not saved for record {name}, not a value: {texts}. {again}"
+            self.messages.add("warning", "reference", text)
+        elif part.values is None:
+            text = f"{name}: the fields have no new value. The stored data did not change."
+            self.messages.add("info", "reference", text)
+        return True
 
     def send_no_reading(self, number: int | None, *, activity: bool = True) -> None:
         """Ctrl+D, or the button of the panel: "no reading" for the record."""
@@ -1337,7 +1463,7 @@ class MainWindow(QMainWindow):
             return  # the record waits until the typed text is saved, or the page Play shows
         number, self._waiting_record = self._waiting_record, None
         if number is not None and self.capture_mode and self.proxy.state == "running":
-            self.open_reference_panel()
+            self.open_reference_panel(asks=True)
 
     def record_seen(self, number: int) -> None:
         """A record has its number. A panel without a typed text goes to the newest record, so
@@ -1378,7 +1504,7 @@ class MainWindow(QMainWindow):
         if types or self.page is not Page.PLAY:
             self._waiting_record = number  # do not take the focus of the text or of the page
         elif not panel.active:  # else it is at the last record already
-            self.open_reference_panel()
+            self.open_reference_panel(asks=True)
 
     def on_mode_selected(self, mode: str) -> None:
         self.send_with_activity(lambda: cmd.SetMode(mode))
@@ -1401,10 +1527,10 @@ class MainWindow(QMainWindow):
         for name, action in self.mode_actions.items():
             action.setChecked(name == mode)
 
-    def keep_reference_settings(self, settings: ReferenceSettings) -> None:
-        """The page Settings sent new settings of the reference data: the next sessions use them
-        too."""
-        self.prefs.reference = settings
+    def keep_reference_settings(self, settings: ReferenceSettings, keys: Collection[str]) -> None:
+        """The page Settings sent new settings of the reference data: the next sessions use the
+        fields ``keys`` too, which the user changed."""
+        self.prefs.reference = with_changes(self.prefs.reference, settings, keys)
         self.prefs.save(self.store)
 
     def on_reference_settings(self, _event: Any) -> None:
@@ -1780,6 +1906,8 @@ class MainWindow(QMainWindow):
         self._references_before.clear()
         self._entries.clear()
         self._no_open_until = 0
+        self._gate_open = False
+        self._keys_rest_until = 0.0
         self.hide_reference_panel()
 
     def _clear_hit_events(self) -> None:
@@ -2051,6 +2179,8 @@ class MainWindow(QMainWindow):
         if event.flash_ok is not False:  # the next arm of the user ended the problem
             self.tee_problem = ""
         self.update_hit_state()
+        self._follow_gate(event)
+        self._show_closes(event)
 
     def on_tee_watch_problem(self, event: Any) -> None:
         """The health check of the tee watcher failed (owner decision D13). It is not a fault: no
