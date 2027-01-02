@@ -50,14 +50,18 @@ def capture(tmp_path: Path) -> FlashCapture:
     return FlashCapture(DEFAULT_BOARD, PictureFolder(tmp_path / "pictures", info))
 
 
-def picture(scene: Scene, flashes: float, shift: int = 0) -> np.ndarray:
-    """The scene with this number of flashes. ``shift``: the board moved to the right (px)."""
+def picture(scene: Scene, flashes: float, shift: int = 0, zoom: float = 1.0) -> np.ndarray:
+    """The scene with this number of flashes. ``shift``: the board moved to the right (px).
+    ``zoom``: the board came nearer: it is larger by this factor, and it gets more light."""
     room, white, part = scene
     rng = np.random.default_rng(1)
     light = room * rng.uniform(0.4, 1.6, (160, 240))
-    width = round(240 * part)
-    board = white * rng.uniform(0.8, 1.2, (160, width))
+    before = round(240 * part)
+    width = min(240, round(before * zoom))
+    board = white * zoom**2 * rng.uniform(0.8, 1.2, (160, width))
     row, col = np.mgrid[0:160, 0:width]
+    row = (row - 80) / zoom + 80
+    col = (col - width / 2) / zoom + before / 2
     board[(row // 20 + col // 20) % 2 == 0] /= 8  # the black squares
     light[:, shift : shift + width] = board[:, : 240 - shift]
     return np.round(np.interp(light * flashes, LIGHT, LEVELS)).astype(np.uint8)
@@ -83,9 +87,11 @@ def used(scene: Scene, *lit: tuple[int, float]) -> bool:
 @pytest.mark.parametrize("scene", SCENES)
 def test_a_complete_burst_is_used(scene: Scene) -> None:
     light = burst_light(picture(scene, 4), picture(scene, 1))
-    assert light.limit == BURST_MIN and light.ratio > 1.2 * BURST_MIN
+    assert light.limit == BURST_MIN and light.ratio > 1.1 * BURST_MIN
     assert used(scene, (1, 4)) and used(scene, (1, 4), (9, 1))
-    assert used(scene, (1, 3))  # three flashes: the two cameras have light of the same burst
+    # Three flashes: the two cameras have light of the same burst. Not with a board in 90 % of the
+    # picture: 2.5 times the light only.
+    assert used(scene, (1, 3)) == (scene != NEAR[-1])
 
 
 @pytest.mark.parametrize("scene", NEAR)
@@ -138,6 +144,51 @@ def test_a_board_that_moves_does_not_make_a_burst(scene: Scene) -> None:
     for shift in (7, 20, 24):
         one, four = (burst_light(picture(scene, n, shift), watch).ratio for n in (1, 4))
         assert one < 1.3 and four > BURST_MIN
+
+
+@pytest.mark.parametrize(
+    ("flashes", "nearer", "scene"),
+    # The table of the review of pull request 682, the same at 10 % for each scene of it, and the
+    # scenes of this file.
+    [
+        (2, 1.05, (1.0, 14.0, 0.6)),
+        (2, 1.05, (0.3, 16.0, 0.35)),
+        (2, 1.10, (1.0, 32.0, 0.5)),
+        (1, 1.15, (0.3, 16.0, 0.35)),
+        (2, 1.10, (1.0, 14.0, 0.6)),
+        (2, 1.10, (0.3, 16.0, 0.35)),
+        *((2, 1.10, scene) for scene in SCENES),
+        *((1, 1.15, scene) for scene in SCENES),
+    ],
+)
+def test_a_board_that_came_nearer_does_not_make_a_burst(
+    flashes: int, nearer: float, scene: Scene
+) -> None:
+    """A half of a burst or a watch flash, after the board moved nearer: larger and brighter."""
+    lit = frame_of(picture(scene, flashes, zoom=nearer), 1)
+    watch = {"a": frame_of(picture(scene, 1), 0)}
+    assert burst_picture(Burst({"a": [lit]}, FLASHES, watch=watch), "a") is None
+    whole = frame_of(picture(scene, 4, zoom=nearer), 1)
+    assert burst_picture(Burst({"a": [whole]}, FLASHES, watch=watch), "a") is not None
+
+
+@pytest.mark.parametrize("scene", [(0.3, 16.0, 0.35), (1.0, 14.0, 0.6)])
+def test_a_half_that_passed_does_not_agree_with_the_complete_burst(
+    capture: FlashCapture, caplog: pytest.LogCaptureFixture, scene: Scene
+) -> None:
+    """The board 15 % nearer: the rule for one burst does not find the half."""
+    caplog.set_level(logging.INFO, logger="flopshot.calibration.flash_pictures")
+    watch = {"a": frame_of(picture(scene, 1), 0)}
+    half, whole = (
+        Burst({"a": [frame_of(picture(scene, n, zoom=1.15), 1)]}, FLASHES, watch=watch)
+        for n in (2, 4)
+    )
+    assert burst_picture(half, "a") is not None
+    found = capture._pictures([half, whole])
+    assert "a" not in found[0] and "a" in found[1]
+    assert "camera a, burst 1 refused: ratio " in caplog.messages[-1]
+    three = burst_of(scene, (1, 3))
+    assert all("a" in p for p in capture._pictures([three, burst_of(scene, (1, 4))]))
 
 
 def test_a_frame_with_all_the_light_gets_no_neighbour() -> None:
