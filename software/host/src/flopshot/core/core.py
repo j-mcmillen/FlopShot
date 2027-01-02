@@ -2073,6 +2073,7 @@ class Core:
                     summary.cameras_used,
                     summary.flags,
                     summary.path_reason,
+                    None if summary.club is None else dict(summary.club),
                 )
             )
             self.message("info", "analysis", text)

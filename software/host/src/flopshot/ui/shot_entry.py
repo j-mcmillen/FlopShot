@@ -41,11 +41,13 @@ SPIN_KEYS = ("spin_rate_rpm", "spin_axis_deg")
 class ShotDataEntry:
     """What the main window keeps for a record of the history. ``data`` None: the analysis of
     the record runs. ``detail``: the calibration and the time of the calculation. ``missing``: the
-    known reasons of missing values, for each key (``calibration_reasons``)."""
+    known reasons of missing values, for each key (``calibration_reasons``). ``club``: the ``club``
+    object of the result (``ui/club_panel.py``)."""
 
     data: ShotData | None
     detail: str = ""
     missing: Mapping[str, str] = field(default_factory=dict)
+    club: Mapping[str, Any] | None = None
 
     @property
     def pending(self) -> bool:
@@ -87,7 +89,7 @@ def entry_of_event(event: Any) -> ShotDataEntry:
     parts = [f"{calibration} calibration"]
     if event.duration_ms is not None:
         parts.append(f"{event.duration_ms} ms")
-    return ShotDataEntry(data, ", ".join(parts))
+    return ShotDataEntry(data, ", ".join(parts), club=getattr(event, "club", None))
 
 
 def calibration_reasons(

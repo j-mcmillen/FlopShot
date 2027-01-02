@@ -1116,14 +1116,14 @@ After the session name, the box gives the mode of the session (section 10.3). In
     | +------------+ +------------+ +----------+ | .---. TEE     | [PASS]        |
     | | CLUB SPEED | | SPIN       | | SPIN AXIS| |( -o- )READY   | ok  frame_a   |
     | |  85.2  mph | | 7100   rpm | | -     deg| | '---'         | ok  frame_b   |
-    | | measured   | | estimated  | | not avail| +-------------------------------+
-    | +------------+ +------------+ +----------+ | Radar: Q and I, detector      |
-    | | SMASH FACTOR  1.47   | CARRY  -        | | value, trigger, impact,       |
-    | +----------------------------------------+ | flashes                       |
-    | Shot  Time   Club Ball speed ... Result    |                               |
-    | #0042 14:31  7i   125.3 mph  ... ok        |                               |
-    | #0041 14:30  7i   FAIL: no frame B         |                               |
-    | #0040 14:29  7i   MISSED                   |                               |
+    | | measured   | | estimated  | | not avail| +-------------------+-----------+
+    | +------------+ +------------+ +----------+ | Radar: Q and I,   | CLUB      |
+    | | SMASH FACTOR  1.47   | CARRY  -        | | detector value,   | Solid   / |
+    | +----------------------------------------+ | trigger, impact,  | 3.9°   o  |
+    | Shot  Time   Club Ball speed ... Result    | flashes           | down --   |
+    | #0042 14:31  7i   125.3 mph  ... ok        |                   |           |
+    | #0041 14:30  7i   FAIL: no frame B         |                   |           |
+    | #0040 14:29  7i   MISSED                   |                   |           |
     +--------------------------------------------+-------------------------------+
     | Club [7i]  Ball [normal]  Player [Jordan] [L Apply to #0042]  [note field] |
     +----------------------------------------------------------------------------+
@@ -1135,7 +1135,7 @@ After the session name, the box gives the mode of the session (section 10.3). In
     | The last message, and the list of the messages                             |
     +----------------------------------------------------------------------------+
 
-**The layout** (issue #576, `flopshot.ui.play_screen`). The page `Play` has two columns. The left column has 58 % of the width: the header of the record, the shot data panel and the history table. The right column has the images of the cameras, a row with the tee panel and the box "Capture checks" (each with half of the width), and the radar plot. The rows below the columns use the full width: the labels, the reference panel and the buttons. The warning of the live calibration (above the page) and the messages (below the page) are not a part of the page. The minimum size of a part does not go with the state of the app or with the texts.
+**The layout** (issue #576, `flopshot.ui.play_screen`). The page `Play` has two columns. The left column has 58 % of the width: the header of the record, the shot data panel and the history table. The right column has the images of the cameras, a row with the tee panel and the box "Capture checks" (each with half of the width), and a row with the radar plot (62 % of the width) and the club panel. The rows below the columns use the full width: the labels, the reference panel and the buttons. The warning of the live calibration (above the page) and the messages (below the page) are not a part of the page. The minimum size of a part does not go with the state of the app or with the texts.
 
 **The sizes of the letters in the left column** come from the width of the window (from 1366 to 1920 pixels) and from the height of the column. The app takes the largest sizes with which the header, the panel and the history table fit (the table with 3 rows for the smallest sizes to 6 rows for the largest sizes). The sizes are never larger than the width of the window permits. All the texts of the column get smaller together, and a wide and low window does not have smaller numbers than a narrow window with the same height. The height that remains gives more rows. When the smallest sizes do not fit, the numbers get smaller. The table keeps 3 rows while the panel has 90 % of its height or more, then it has 2 rows. The table gives the height of the numbers and the rows of the table, measured with the fonts of a Linux computer. The other fonts of a computer can change these numbers a little.
 
@@ -1197,6 +1197,16 @@ When the tee watcher found the ball still on the tee after the shot, the app set
 - A trigger that the closed ball gate blocked has a row too: "-" in place of the number, the time, the club, and "no record: " with the reason, for example "no record: there was no ball on the tee". It is not a record. A click on it selects nothing, it is not one of the last 10 records, and the keys do not use it. The table keeps the last 3 of these rows. Two events without time between them are one row: the noise of one hit can be in two counts. This row has the newest reason, as the hit state, and it is not longer than 3 s: a person who moves for a longer time gives more rows.
 - One hit has one row. When a missed-shot record comes, it takes the place of the row of its hit. A row can be the row of the hit when the key press is in its time window (from 1 s before the start of the event to 8 s after its end: the time limit of the radar data, section 8.1), and when the ball gate did not open between the event and the key press. After an open gate, the key press is for a different hit. If more than one row agrees, the record replaces the nearest row before the key press whose reason is not "there was no ball on the tee": a hit needs a ball, and the user who walks to the computer after the hit gives such a row. If all the rows have this reason, it is the nearest one before the key press. When the record is in the table before the event comes, the event gives no row.
 - The table does not take the keyboard focus, and it sends no command.
+
+**The club panel** (issue #689, `flopshot.ui.club_panel`) is a small box beside the radar plot. It shows the object `club` of the analysis result ([shot record format](shot-record-format.md), section 12.7):
+
+- The contact class "Solid" or "Topped", always with the mark "estimated".
+- The attack angle in words, for example "3.9° down", with its uncertainty and its mark. The uncertainty is only in the tooltip when the box is too narrow. An angle of the method `"last_interval"` is not the angle at the impact: the line "before impact" is then below the angle, and the tooltip tells that the angle is usually too much down.
+- A side view: the ground, the ball, the line of the club at the attack angle and the line of the ball at the vertical launch angle. The angles are the true angles, the target is at the right. A line without a value is not there.
+- Without a class but with an angle: "contact not known" and the angle. Without the two: "no club track", or "not available" for a result without the object `club` or without a sufficiently certain value. These texts are grey: they are not a fault.
+- The tooltip has the height of the club point, the methods and the limits of the values (the bright edge near the toe and the sole, the 40 shots with one 6 iron).
+
+The panel becomes dim with the other values while a newer shot is in work. It does not change the place of a shot value. In a narrow radar plot the title has smaller letters, so that the names of the markers stay visible.
 
 **The box "Capture checks"** has the record number and the verdict in its title, for example "CAPTURE CHECKS #0042 PASS": PASS (green), FAIL (red) or MISSED (orange). The captions of the images and the title of the radar plot start with the record number too. While a newer shot is in work, the verdict is grey and the title has the words "previous shot": the verdict is not the verdict of the new shot. Below it is the list of the checks (section 13). The required checks are in bold. The required checks that failed are the first rows, then the other checks that failed, then the rest in the sequence of the record. The shot browser has the same list. A text that is too long ends with "...", and its tooltip gives all of it.
 

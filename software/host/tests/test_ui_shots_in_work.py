@@ -78,7 +78,8 @@ def word(rig: UiRig) -> str:
 
 def all_dim(rig: UiRig) -> set[bool]:
     w = rig.window
-    return {p.dimmed for p in (w.shot_panel, w.capture_checks, w.image_pair, w.radar_plot)}
+    parts = (w.shot_panel, w.capture_checks, w.image_pair, w.radar_plot, w.club_panel)
+    return {p.dimmed for p in parts}
 
 
 def table_numbers(rig: UiRig) -> list[str]:

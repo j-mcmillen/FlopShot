@@ -29,6 +29,7 @@ if TYPE_CHECKING:
         MovementStatus,
         SessionCalibration,
     )
+    from flopshot.analysis.clubdelivery import ClubDelivery
     from flopshot.analysis.clubfusion import ClubFusion
     from flopshot.analysis.settings import AnalysisSettings
     from flopshot.analysis.spin import SpinMeasurement
@@ -730,6 +731,12 @@ class ClubResult:
     #: earlier or one later. The camera note has the texts.
     part: Literal["face", "heel"] | None = None
     warnings: tuple[str, ...] = ()
+    #: Issue #689, for ``flopshot.analysis.clubdelivery``: the covariance (3n x 3n, m^2) of all the
+    #: ``positions`` together (the positions of one camera have the same error of the depth, thus
+    #: they are not independent), and the ``"part_changed"`` and ``"flash_shift"`` of all the
+    #: ``positions``. ``warnings`` has them only for the positions that gave the speed.
+    positions_cov: np.ndarray | None = None
+    positions_warnings: tuple[str, ...] = ()
 
 
 # --- The output of the quality step (section 8.8) -----------------------------------------------
@@ -859,6 +866,8 @@ class AnalysisResult:
     radar: RadarValues | None = None
     #: The two sources of the club speed of the shot and the rule that joined them (section 8.6.2).
     club_fusion: ClubFusion | None = None
+    #: The attack angle, the height at the impact and the contact class (section 8.6.3, issue #689).
+    club_delivery: ClubDelivery | None = None
 
 
 def _largest_sigma(cov: np.ndarray) -> float:
