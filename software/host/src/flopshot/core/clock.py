@@ -9,11 +9,13 @@ together at the start) and changes app times to UTC text for the files. The core
 
 from __future__ import annotations
 
+from flopshot.analysis.clockflash import clock_tolerance_us
 from flopshot.link.clock import AppClock, ClockRelation, format_utc_us
 
 __all__ = [
     "AppClock",
     "ManualClock",
+    "best_relation",
     "controller_utc_text",
     "controller_utc_us",
     "delay_ms",
@@ -42,6 +44,19 @@ class ManualClock(AppClock):
 
 def ns_from_s(seconds: float) -> int:
     return round(seconds * 1e9)
+
+
+def best_relation(old: ClockRelation | None, new: ClockRelation, now_ns: int) -> ClockRelation:
+    """The relation with the smaller error now: ``new``, or ``old`` if the round trip of ``new``
+    was long (the computer or the link was busy, issue #561). The error is half the round trip plus
+    the drift of the clocks since the measurement. Thus an old relation does not stay for long."""
+    if old is None or (old.boot, old.generation) != (new.boot, new.generation):
+        return new
+
+    def error_us(relation: ClockRelation) -> float:
+        return clock_tolerance_us(relation.rtt_ns / 1000, relation.age_s(now_ns))
+
+    return old if error_us(old) < error_us(new) else new
 
 
 def controller_utc_us(relation: ClockRelation, controller_us: int, clock: AppClock) -> int:

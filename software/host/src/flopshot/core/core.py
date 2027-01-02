@@ -76,7 +76,7 @@ from flopshot.core.calibration import (
     CalibrationManager,
     movement_task_number,
 )
-from flopshot.core.clock import AppClock
+from flopshot.core.clock import AppClock, best_relation
 from flopshot.core.config import CoreConfig
 from flopshot.core.controls import CameraControls
 from flopshot.core.controls import camera_controls as camera_controls  # the tests use it here
@@ -1332,8 +1332,9 @@ class Core:
     def _set_relation(self, relation: ClockRelation | None) -> None:
         if relation is None:
             return
-        self._relations[relation.boot] = relation
-        if relation.boot == self.boot_id:
+        best = best_relation(self._relations.get(relation.boot), relation, self.now_ns())
+        self._relations[relation.boot] = best
+        if best is relation and relation.boot == self.boot_id:
             self._stale_warned = False
         self.assembly.try_complete()
 

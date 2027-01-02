@@ -11,13 +11,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from core_rig import Rig, shot_head
+from core_rig import Rig, S, relation, shot_head
 from test_core_stream import CLUB, SHUTTERS, club_lines, records, stream_rig, true_flashes
 from test_core_stream_reader import OPEN, rig_of, without_edges
 
 from flopshot.cameras.interface import Frame
 from flopshot.cameras.ring import RingLimits
-from flopshot.sim.stream import StreamShutters
+from flopshot.core.clock import best_relation
+from flopshot.link.client import ClockMeasured
 from flopshot.storage.model import ShotRecord, StreamInfo
 
 
@@ -71,7 +72,7 @@ def seen_flashes(r: ShotRecord, camera: str) -> tuple[list[int], list[int]]:
     )
 
 
-@pytest.mark.parametrize("pause_s", [0.15, 0.3, 1.5])
+@pytest.mark.parametrize("pause_s", [0.45, 0.6, 1.8])
 @pytest.mark.parametrize("reader", [None, "jpeg"])
 def test_the_record_waits_for_a_late_camera_thread(
     tmp_path: Path, pause_s: float, reader: str | None
@@ -82,8 +83,8 @@ def test_the_record_waits_for_a_late_camera_thread(
     lines = lines if reader is None else without_edges(lines)
     cameras = LateCameras(rig)
     cameras.make(shutters, lines, 3.5, 8.0, reader=reader)
-    cameras.run(5.24)
-    cameras.paused_until["a"] = 5.24 + pause_s  # the ball flashes are in the queue only
+    cameras.run(5.03)
+    cameras.paused_until["a"] = 5.03 + pause_s  # the ball flashes are in the queue only
     rig.feed(lines, at_s=5.27)
     run_to(rig, cameras, 5.3, 7.2)
     (r,) = records(rig)
@@ -107,6 +108,35 @@ def test_a_camera_in_time_gets_no_longer_wait(tmp_path: Path) -> None:
         cameras.run(radar_s + after)
         rig.at(radar_s + after)
         assert len(records(rig)) == (after > 0.37)
+
+
+def test_a_bad_clock_measurement_does_not_replace_a_good_one() -> None:
+    """Issue #561: one measurement with a round trip of 46.6 ms moved the frame times by 16 ms."""
+    good = relation(offset_ns=0, measured_ns=0)
+    bad = replace(good, offset_ns=16_000_000, rtt_ns=46_638_000, measured_ns=10 * S)
+    usual = replace(good, rtt_ns=2_000_000, measured_ns=40 * S)
+    assert best_relation(None, bad, 10 * S) is bad
+    assert best_relation(good, bad, 10 * S) is good
+    assert best_relation(good, usual, 40 * S) is usual  # the clocks can drift 2 ms in 40 s
+    late = replace(bad, measured_ns=600 * S)
+    assert best_relation(good, late, 600 * S) is late  # an old one is not good any more
+    other = replace(bad, generation=good.generation + 1)  # the controller started again
+    assert best_relation(good, other, 10 * S) is other
+
+
+def test_a_shot_after_a_bad_clock_measurement_has_its_times(tmp_path: Path) -> None:
+    rig = rig_of(tmp_path)
+    lines = without_edges(club_lines(rig, OPEN))
+    bad = replace(relation(measured_ns=3 * S), offset_ns=16_000_000, rtt_ns=46_638_000)
+    rig.clock.set_ns(3 * S)
+    rig.core.handle(ClockMeasured(3 * S, bad))
+    rig.stream_frames(OPEN, lines, 3.5, 5.6, reader="jpeg")
+    rig.feed(lines, at_s=5.6)
+    (r,) = records(rig)
+    assert r.clock.rtt_us == 200
+    for c in ("a", "b"):
+        assert r.cameras[c].stream.shutter_source == "frame_clock"
+        assert seen_flashes(r, c) == (list(range(8)), list(range(5)))
 
 
 def late_shot(rig: Rig, pause_s: float, **args: Any) -> tuple[LateCameras, list[str]]:

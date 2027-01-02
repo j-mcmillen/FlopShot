@@ -31,7 +31,8 @@ TRIGGER_WINDOW_MS: tuple[float, float] = (-20.0, 1000.0)
 STREAM_BEFORE_MS = 50.0
 STREAM_AFTER_MS = 220.0
 #: Stream mode: the longest time from the opening of the shutter to the frame on the computer.
-#: The core waits this time after the window. First value: a bench test must measure it.
+#: The core waits this time after the window, and then for a frame from after it: a camera thread
+#: can be late (issue #688). First value: a bench test must measure it.
 STREAM_DELAY_MAX_MS = 100.0
 #: Stream mode: the delay that the core uses when no flash and no earlier shot tells it (the
 #: exposure, the read-out and the USB transfer). First value: a bench test must measure it.
@@ -40,7 +41,8 @@ STREAM_DELAY_FIRST_MS = 20.0
 # ``radar_post_ms`` plus ``lockout_ms`` (shot.settings). The controller cannot trigger again
 # before that time, so a frame before it belongs to this shot (shots.window_cap_us).
 
-#: Wait for a missing frame, after the ``shot_end`` record (design section 7, step 4).
+#: Wait for a missing frame, after the ``shot_end`` record (design section 7, step 4). Stream mode:
+#: also the longest wait for a late camera thread. The queue of the camera reader has 2 s.
 FRAME_WAIT_S = 2.0
 #: A frame reaches the core queue a short time after its camera time. A window is closed
 #: (the frame is missing) only when this time after its end has passed too.
