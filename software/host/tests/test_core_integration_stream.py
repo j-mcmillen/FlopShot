@@ -20,6 +20,7 @@ from flopshot.analysis import frames as fr
 from flopshot.cameras.test_layer import ReaderFrames
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
+from flopshot.core.config import CoreConfig
 from flopshot.core.frame_pictures import grey_picture
 from flopshot.runner.simulate import make_sim_setup
 from flopshot.sim.stream import StreamShutters
@@ -34,6 +35,9 @@ SHUTTERS = StreamShutters(
 # The frames that wait for a late camera thread: 2 s, as the queue of the camera reader. With the
 # usual 8 frames (264 ms), a loaded computer lost the dark frames before the flashes (issue #684).
 KEPT_FRAMES = 61
+# The core waits this time for the frames of a late camera thread. With the usual 50 ms, a loaded
+# computer got the last frames of the window after the record was complete.
+CONFIG = CoreConfig(frame_delivery_margin_s=1.0)
 
 
 @pytest.fixture
@@ -55,7 +59,7 @@ def stream_setup(request: pytest.FixtureRequest) -> Iterator[SimSetup]:
 def test_stream_mode_records_with_the_camera_services(
     tmp_path: Path, stream_setup: SimSetup
 ) -> None:
-    app, events = start_app(tmp_path, stream_setup)
+    app, events = start_app(tmp_path, stream_setup, CONFIG)
     for service in app.services.values():
         assert service.config.mode == "stream" and service.mode == "stream"
         assert service.config.stream_frames_to_sink is False
