@@ -86,6 +86,10 @@
  * an estimate each 5 ms. When it gives none, the curve does not agree with the swing any more: in the model of a fast
  * swing, the first estimates were those of a slow swing, tens of milliseconds too late, and then none came. */
 #define CLUB_CURVE_STALE_US     8000
+/* 0.16.0: the ball flashes started before the window of such a prediction. The club was faster than the estimate. The row of
+ * the flash table is then for this distance / the time from the detection to the start (first value, a low one: the fast
+ * swings of the model have 1000 mm to 1900 mm in the speed scale of the radar). The record then has club_fast. */
+#define CLUB_FAST_PATH_MM       1000
 _Static_assert(CLUB_CURVE_FAST_CMPS == RC_SPEED_RATIO_PCT * RC_SPEED_MAX_MPS - 1, "the highest speed of the fit changed");
 _Static_assert(CLUB_CURVE_CMPS_MIN == RC_EST_MIN_CMPS,
                "the lowest speed of the fit changed: change this number, CLUB_TEXT_CURVE_WAIT and the documents");
@@ -131,6 +135,7 @@ typedef struct {
     bool impact_passed;     /* a predicted impact is in the past: no more club flashes, also if a later estimate moves it */
     /* 0.16.0 */
     int64_t est_us;         /* the time at which the estimate in use came */
+    uint32_t flash_count;   /* the setting: the largest number of ball flashes */
     bool fast;              /* the estimate in use has the highest speed of the fit: the swing is possibly faster than the table */
 } club_plan_t;
 
@@ -191,7 +196,8 @@ void club_speed(club_plan_t *p, const settings_t *s, float mps, int64_t now_us);
  */
 void club_curve(club_plan_t *p, const settings_t *s, int64_t pass_us, float mps, int64_t now_us);
 
-/* 0.14.0: true if the curve gave a predicted impact and the edge is earlier than mic_early_us before it. */
+/* 0.14.0: true if the curve gave a predicted impact and the edge is earlier than mic_early_us before it. 0.16.0: false if
+ * the last estimate is older than CLUB_CURVE_STALE_US before the edge, or at the end of the table. */
 bool club_edge_early(const club_plan_t *p, int64_t edge_us);
 
 /* After a club flash: start_us is the start in the record of the strobe module. */

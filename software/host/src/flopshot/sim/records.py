@@ -116,6 +116,9 @@ CLUB_RATIO = 1.53
 #: of the table of the curve fit. A prediction older than ``CLUB_CURVE_STALE_US`` refuses no edge.
 CLUB_CURVE_FAST_CMPS = 3127
 CLUB_CURVE_STALE_US = 8000
+#: The ball flashes started much before such a prediction: the speed for the table is this distance /
+#: the time from the detection.
+CLUB_FAST_PATH_MM = 1000
 #: radar_speed.c ``radar_flash_table``: below_mps, ball_count, ball_period_us, club_period_us.
 #: Firmware 0.16.0 (issues #690 and #643) has these rows. The simulator uses them for each protocol
 #: version; older firmware had other rows, limits and periods, and a ratio of 1.7.
@@ -544,7 +547,10 @@ class ShotRun:
             return sorted(self.club_estimates, key=lambda e: e.known_us)
         if self.club_pass_after_us is None or self.club_speed_mps is None:
             return []
-        return [Estimate(SPEED_KNOWN_US, self.club_pass_after_us, self.club_speed_mps)]
+        # The fit gives the same estimate each 5 ms, until 10 ms after the pass.
+        passed, mps = self.club_pass_after_us, self.club_speed_mps
+        last = max(SPEED_KNOWN_US, passed + 10_000)
+        return [Estimate(t, passed, mps) for t in range(SPEED_KNOWN_US, last + 1, 5000)]
 
 
 def shot_flashes_in_window(starts: Sequence[int], now_us: int) -> int:
@@ -613,7 +619,7 @@ class FlashPlan:
     pass_us: int | None = None  # protocol 10
     mic_us: int | None = None  # the microphone edge of the record
     mic_early: int = 0  # the edges that came too early
-    fast: bool = False  # firmware 0.16.0: the estimate is at the end of the table
+    fast: bool = False  # firmware 0.16.0: the swing was possibly faster
 
 
 @dataclass(slots=True)
@@ -776,6 +782,12 @@ def _curve_plan(
     auto.mic_us = edge if start is not None and edge is not None else next(iter(early_us), None)
     if start is None:
         return tuple(club), None, None, auto
+    if auto.impact_us is not None and run.trigger_us < now < auto.impact_us - int(s["mic_early_us"]):
+        # club_ball_start(): the fit did not confirm the prediction, and the club was faster.
+        mps = float(np.float32(CLUB_FAST_PATH_MM * 1000) / np.float32(now - run.trigger_us))
+        auto.fast, row = True, _flash_row(mps)
+        if row is not None and auto.speed_mps is not None and mps > auto.speed_mps:
+            auto.row = row
     ball = max(now, earliest)
     if club:
         ball = max(ball, club[-1] + width + CLUB_GAP_US)

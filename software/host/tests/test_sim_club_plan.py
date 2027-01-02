@@ -107,7 +107,7 @@ def simulated(run: ShotRun) -> str:
         plan.mic_early,
         "-" if mps is None else f"{mps:.3f}",
     ]
-    head += [after(plan.pass_us), after(plan.impact_us), plan.count, plan.period_us]
+    head += [after(plan.pass_us), after(plan.impact_us), plan.count, plan.period_us, int(plan.fast)]
     return " ".join(str(v) for v in [*head, *(after(t) for t in plan.club_us)])
 
 

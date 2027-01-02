@@ -38,6 +38,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -164,7 +165,7 @@ def main():
         train = {p.resolve(): table.load_session(p, args.min_hz) for p in args.train}
     print(
         "factor place offset mic_early margin edge | swings det est | radar m/s true, used | error of the pass used: rms, largest"
-        " | mic pred none | first flash - impact: median (range) | before the impact, > 2 ms, > 4 ms"
+        " | mic pred none | first flash - impact: median (range) | before the impact, > 2 ms, > 4 ms | period of the ball flashes: shots"
     )
     with tempfile.TemporaryDirectory() as tmp:
         plan = build_plan(Path(tmp))
@@ -215,7 +216,8 @@ def main():
                         f"{sum(len(r['rows']) > 0 for r in found)} | {np.median([r['mps'] for r in runs]) * factor:.1f} "
                         f"{np.median([u[1] for u in used] or [np.nan]):.1f} | {np.sqrt((error**2).mean()):.1f} {np.abs(error).max():.1f} | "
                         f"{start.count('mic')} {start.count('pred')} {start.count('none')} | {stats(first)} | "
-                        f"{(first < 0).sum()} {(first > 2).sum()} {(first > 4).sum()}"
+                        f"{(first < 0).sum()} {(first > 2).sum()} {(first > 4).sum()} | "
+                        + " ".join(f"{p}:{n}" for p, n in sorted(Counter(int(d[8]) for d in done if d[0] != "0").items()))
                     )
                     if args.each:
                         for r, d, h in zip(found, done, hits):

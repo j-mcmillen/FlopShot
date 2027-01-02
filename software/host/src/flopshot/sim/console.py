@@ -84,7 +84,7 @@ SHOT_FORMATS = {
     "one_club": "  club flash %2u       %d us (%+d us)",
     "club_error": "Club flash refused: %s",
     "club_speed": "Club speed (radar)   %.2f m/s",
-    "club_fast": "Club speed           at the end of the table: the swing is possibly faster",
+    "club_fast": "Club speed           too low: the swing was possibly faster",
     "mic_early": "Early mic edges      %u ignored",
     "bank": "Bank voltage before  %d.%02d V",
     "no_bank": "Bank voltage before  not measured",

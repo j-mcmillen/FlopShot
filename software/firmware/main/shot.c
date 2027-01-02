@@ -1151,7 +1151,7 @@ static int64_t club_flashes(shot_record_t *r, int64_t earliest_us, ball_start_t 
                 club_record(&p, r);
             }
         }
-        int64_t until;
+        int64_t until, ball_us;
         switch (club_next(&p, esp_timer_get_time(), (s_pend & BIT_STOP) != 0, edge, edge_us, &until)) {
         case CLUB_WAIT:
             club_wait(until);
@@ -1173,7 +1173,9 @@ static int64_t club_flashes(shot_record_t *r, int64_t earliest_us, ball_start_t 
             r->t_mic_us = edge_us;
             r->mic_seen = true;
             *start = BALL_START_MIC;
-            return club_ball_start(&p, esp_timer_get_time());
+            ball_us = club_ball_start(&p, esp_timer_get_time());
+            if (p.fast) club_record(&p, r);   /* 0.16.0: the start can change the row of the flash table */
+            return ball_us;
         case CLUB_PREDICTED:
             /* A later edge does not start the ball flashes. COLLECT still takes its time for the record. */
             *start = BALL_START_PREDICTED;
@@ -1895,7 +1897,7 @@ static int cmd_shot(int argc, char **argv)
     if (r.club_speed_mps > 0.0f) cmd_printf("Club speed (radar)   %.2f m/s\n", (double)r.club_speed_mps);
     if (r.impact_pred_us != INT64_MIN) print_time("Predicted impact", r.impact_pred_us, ref);
     if (r.club_pass_us != INT64_MIN) print_time("Club pass at radar", r.club_pass_us, ref);   /* 0.14.0 */
-    if (r.club_fast) cmd_printf("Club speed           at the end of the table: the swing is possibly faster\n");   /* 0.16.0 */
+    if (r.club_fast) cmd_printf("Club speed           too low: the swing was possibly faster\n");   /* 0.16.0 */
     if (r.mic_early > 0) cmd_printf("Early mic edges      %u ignored\n", (unsigned)r.mic_early);
     if (r.bank_mv >= 0) cmd_printf("Bank voltage before  %d.%02d V\n", r.bank_mv / 1000, (r.bank_mv % 1000) / 10);
     else cmd_printf("Bank voltage before  not measured\n");

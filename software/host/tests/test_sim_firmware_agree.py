@@ -96,6 +96,7 @@ CONSTANTS |= {
     # 0.16.0 (issue #690)
     "CLUB_CURVE_FAST_CMPS": records.CLUB_CURVE_FAST_CMPS,
     "CLUB_CURVE_STALE_US": records.CLUB_CURVE_STALE_US,
+    "CLUB_FAST_PATH_MM": records.CLUB_FAST_PATH_MM,
 }
 #: Constants of the host in a different unit: the expression of the firmware.
 EXPRESSIONS: dict[str, float] = {

@@ -99,9 +99,8 @@ def test_only_firmware_0_16_0_gets_a_negative_distance(
     """The ball is before the radar: the impact comes before the pass (issue #690)."""
     rig = make_rig(tmp_path)
     rig.core.hello = dataclasses.replace(rig.core.hello, fw=fw)
-    shots(rig, 3, mm=-123.0)
-    rig.run_jobs()
-    shot(rig, 4, mm=-123.0)
+    for number in range(1, 4):  # a start value of 50 mm
+        shot(rig, number, mm=-123.0, impact_pred_us=number * 1_000_000 - 12_000)
     rig.run_jobs()
     assert sent(rig)[0].split()[-1] == values[0]
 

@@ -5625,6 +5625,17 @@ static void test_curve_fast(void)
         r = CURVE_SHOT(&s, old, edge, INT64_MAX);
         CHECK(r.act == (k == 0 ? CLUB_PREDICTED : CLUB_BALL) && r.early == (k == 0 ? 1u : 0u));
     }
+    /* An old estimate of a slow swing: the time from the detection gives the row (1000 mm in 32 ms: 31 m/s). At 60 ms it is
+     * 16.7 m/s. A start in the window of the prediction keeps the estimate. */
+    const struct { int64_t edge; uint32_t period; bool fast; } row[] = {
+        { 32000, 1500, true }, { 60000, 2000, true }, { 90000, 3500, false },
+    };
+    for (size_t k = 0; k < 3; k++) {
+        const curve_est_t slow[] = { { 13000, 90000, 9.0f } };
+        r = curve_shot(&s, slow, 1, &row[k].edge, 1, INT64_MAX, 0);
+        CHECK(r.act == CLUB_BALL && r.ball == row[k].edge && r.rec.club_fast == row[k].fast);
+        CHECK(r.rec.auto_period_us == row[k].period && r.rec.auto_count == 8 && r.rec.club_speed_mps == 9.0f);
+    }
     s_confirm = true;
     /* A later estimate that is not at the end of the table takes the mark away. */
     const curve_est_t both[] = { { 11000, 43000, RC_SPEED_RATIO * (float)RC_SPEED_MAX_MPS }, { 16000, 43000, 25.0f } };

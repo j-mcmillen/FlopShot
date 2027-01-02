@@ -112,6 +112,7 @@ int main(int argc, char **argv)
                 r.t_mic_us = edge_us;
                 start = 1;
                 ball = club_ball_start(&p, now);
+                if (p.fast) club_record(&p, &r);
                 run = false;
                 break;
             case CLUB_PREDICTED:
@@ -142,7 +143,7 @@ int main(int argc, char **argv)
         else printf(" -");
         number(r.club_pass_us);
         number(r.impact_pred_us);
-        printf(" %u %u", (unsigned)p.ball_count, (unsigned)p.ball_period_us);
+        printf(" %u %u %d", (unsigned)p.ball_count, (unsigned)p.ball_period_us, r.club_fast);
         for (uint32_t k = 0; k < r.n_club; k++) number(r.club_flash_us[k]);
         printf("\n");
     }

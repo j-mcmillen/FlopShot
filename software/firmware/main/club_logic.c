@@ -114,6 +114,7 @@ void club_begin(club_plan_t *p, const settings_t *s, int64_t t_radar_us, int64_t
         .mic_early_us = s->mic_early_us,
         .may_predict = s->ball_predict_us > 0,
         .pass_us = INT64_MIN,
+        .flash_count = s->flash_count,
     };
 }
 
@@ -239,6 +240,16 @@ int64_t club_ball_us(const club_plan_t *p, int64_t now_us)
 int64_t club_ball_start(club_plan_t *p, int64_t now_us)
 {
     p->ball_started = true;
+    if (p->curve && p->impact_us != INT64_MIN && now_us < p->impact_us - (int64_t)p->mic_early_us && now_us > p->t_radar_us) {
+        /* 0.16.0: the fit did not confirm the prediction (club_edge_early()), and the impact came much before it. */
+        const float mps = CLUB_FAST_PATH_MM * 1000.0f / (float)(now_us - p->t_radar_us);
+        const radar_flash_row_t *row = radar_flash_select(RADAR_CLUB_RATIO * mps, p->width_us, p->count, p->width_us);
+        p->fast = true;
+        if (row != NULL && mps > p->speed_mps) {
+            p->ball_count = row->ball_count < p->flash_count ? row->ball_count : p->flash_count;
+            p->ball_period_us = row->ball_period_us;
+        }
+    }
     return club_ball_us(p, now_us);
 }
 
