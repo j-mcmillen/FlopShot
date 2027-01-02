@@ -598,11 +598,12 @@ def _session_calibration(i: SetupInputs) -> Step:
         why = sentence(getattr(live, "text", ""))
         return step(StepState.TO_DO, why or SESSION_CALIBRATION_TEXT)
     distance = f" {cal.distance_m:.2f} m" if isinstance(cal.distance_m, int | float) else ""
+    pictures = f" {text}" if (text := getattr(i.tee, "ball_pictures", "")) else ""  # issue #683
     if cal.status == "warning":
         why = " ".join(code_meaning(r) or sentence(r) for r in cal.reasons)
-        return step(StepState.DONE, f"Cal warn{distance}. {why}".rstrip())
+        return step(StepState.DONE, f"Cal warn{distance}. {why}".rstrip() + pictures)
     if cal.status == "ok":
-        return step(StepState.DONE, f"Cal ok{distance}.")
+        return step(StepState.DONE, f"Cal ok{distance}.{pictures}")
     return step(StepState.NOT_KNOWN, f"The result of {cal.session_calibration_id} is not known.")
 
 
