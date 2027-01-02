@@ -26,9 +26,18 @@ same pixel with the same light always gets the same level. Thus only the pixels 
 enough to be above the black limit of the camera. Measured with 315 frames of the bench
 (30 December 2026, watch frames of 8 to 42 grey levels): a complete burst 3.2 to 4.1, three flashes
 3.0 to 3.1, half of a burst 2.0 to 2.2, the sum of its two halves 4.1 to 4.3, and a watch flash 1.0
-or less, each one at each level. The pixels are compared in the sequence of their level, not at
-their place: the board moves between the two frames, and a bright square at the place of a dark one
-is not more light.
+or less, each one at each level.
+
+**A board that moves between the two frames** changes the pixels of the band, and the ratio with
+them. Thus three ratios are made, and the smallest one counts (``_band_ratio``). Two compare the
+pixels in the sequence of their level (the mean, and the median): a bright square at the place of a
+dark one is not more light there. But a board that is nearer is larger in the picture, and its white
+squares come into the sequence of the dark pixels: half of a burst with the board 5 % nearer had a
+mean of 2.7. The third one is the median of the ratios of the same places: the white squares come to
+less than half of them. With a board that does not move the three are almost equal. Calculated with
+the levels of the camera: half of a burst stays below the limit up to 10 % nearer in all the scenes
+of the tests. At 15 % nearer it can pass: the board then really gets 1.3 times the light of the
+flash. With a board in 90 % of the picture, three flashes of four have only 2.5 now: not used.
 
 The rules:
 
@@ -47,14 +56,16 @@ The rules:
 - If one of the two frames of a divided burst was lost, the other one can have three flashes. That
   is a good picture if it has the necessary light.
 - Without a frame of a watch flash the app cannot tell the difference, and there is no picture.
-- The light of the two bursts of a pose must agree (``LIGHT_AGREES``).
+- The light of the two bursts of a pose must agree: the mean level (``LIGHT_AGREES``) and the ratio
+  (``RATIO_AGREES``). The second rule finds a half that passed because the board moved nearer, if
+  the other burst is complete.
 - A lost frame is the usual cause of a refused burst. At the bench (1 January 2027) the app refused
   28 bursts, and the reader counted 22 lost frames in the same poses, none of them read too late by
   the app. ``Burst.lost`` tells it: it changes the text and the log line, not the rule.
 - The log file has one line with the levels and the ratio for each burst that is refused because of
-  its light, and for each burst that is used. Two kinds of line are different: that of
-  ``LIGHT_AGREES`` has only the levels of the two pictures, and that of a camera with only frames
-  from before the first flash has no number. The text of a pause tells the probable causes and
+  its light, and for each burst that is used. Two kinds of line are different: that of two bursts
+  that do not agree has only the levels or the ratios of the two pictures, and that of a camera with
+  only frames from before the first flash has no number. The text of a pause tells the probable causes and
   what to do (``NO_BURST_HELP``, or ``LOST_FRAME_HELP``).
 
 **The light of the room** is assumed to be much less than that of a watch flash (0.0 grey levels
@@ -170,6 +181,9 @@ BRIGHT_FULL = 30.0
 #: The light of the two bursts of a pose in one camera: the smaller one is this part of the larger
 #: one, or more.
 LIGHT_AGREES = 0.5
+#: The same for the ratios (``BurstLight``) of the two bursts: between half of a burst (0.5; 0.61
+#: with a board that moved nearer) and three of its four flashes (0.75).
+RATIO_AGREES = 0.68
 #: A pixel with this grey level or more does not tell its light: it is possibly at its limit.
 CLIPPED = 250
 #: The light uses each 8th pixel of each 8th row.
@@ -254,11 +268,13 @@ class Burst:
 
 @dataclass(slots=True)
 class BurstPicture:
-    """The picture of one burst in one camera. ``t_ns``: the time of its brightest frame."""
+    """The picture of one burst in one camera. ``t_ns``: the time of its brightest frame.
+    ``ratio``: its light in units of the light of a watch flash (``BurstLight``)."""
 
     image: np.ndarray
     t_ns: int
     detection: Detection | None = None
+    ratio: float = 0.0
 
     @property
     def light(self) -> float:
@@ -282,8 +298,18 @@ def burst_light(image: np.ndarray, watch: np.ndarray) -> BurstLight:
     band = (unit >= BAND[0]) & (unit < BAND[1])
     if band.mean() < BAND_PART:
         return BurstLight(watch_flashes(image, watch), burst_min(_level(watch)))
-    light = np.sort(image[::LIGHT_STEP, ::LIGHT_STEP], axis=None).astype(np.float64)
-    return BurstLight(float(light[band].mean() / unit[band].mean()), BURST_MIN)
+    return BurstLight(_band_ratio(image, watch, unit, band), BURST_MIN)
+
+
+def _band_ratio(image: np.ndarray, watch: np.ndarray, unit: np.ndarray, band: np.ndarray) -> float:
+    """The smallest of the three ratios (module text). ``unit``: the sorted pixels of the watch
+    frame. ``band``: those that count."""
+    light = np.sort(image[::LIGHT_STEP, ::LIGHT_STEP], axis=None)[band].astype(np.float64)
+    unit = unit[band]
+    at = watch[::LIGHT_STEP, ::LIGHT_STEP].astype(np.float64)
+    here = (at >= BAND[0]) & (at < BAND[1])
+    place = np.median(image[::LIGHT_STEP, ::LIGHT_STEP][here] / at[here])
+    return float(min(light.mean() / unit.mean(), np.median(light / unit), place))
 
 
 def watch_flashes(image: np.ndarray, watch: np.ndarray) -> float:
@@ -365,7 +391,7 @@ def _examine(burst: Burst, camera: str) -> _Examined:
                 return _Examined(None, TWO_BURSTS, text + more)
     except ValueError:  # a JPEG frame that is not complete
         return _Examined(None, NOT_READ)
-    return _Examined(BurstPicture(image, main.t_ns), light=text)
+    return _Examined(BurstPicture(image, main.t_ns, ratio=light.ratio), light=text)
 
 
 def burst_picture(burst: Burst, camera: str) -> BurstPicture | None:
@@ -515,6 +541,14 @@ class FlashCapture:
                         "calibration: camera %s, burst %d refused: picture level %.1f, and %.1f in "
                         "the other burst of the pose",
                         *(c, n, value, max(light)),
+                    )
+            ratios = [p[c].ratio if c in p else 0.0 for p in found]
+            for n, (pictures_of, ratio) in enumerate(zip(found, ratios, strict=True), 1):
+                if ratio < RATIO_AGREES * max(ratios) and pictures_of.pop(c, None):
+                    log.info(
+                        "calibration: camera %s, burst %d refused: ratio %.2f, and %.2f in the "
+                        "other burst of the pose",
+                        *(c, n, ratio, max(ratios)),
                     )
         for pictures_of in found:
             for c, p in pictures_of.items():
