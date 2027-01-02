@@ -13,7 +13,7 @@ from typing import Any
 
 import numpy as np
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSettings, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QWidget
 from test_calibration_calframes_e2e import SHUTTERS
@@ -38,8 +38,8 @@ from flopshot.calibration.flash_pictures import (
     START_AGAIN,
     CameraPose,
 )
-from flopshot.calibration.folder import FolderSolve
-from flopshot.calibration.result import Reason
+from flopshot.calibration.folder import FolderSolve, folder_optics
+from flopshot.calibration.result import Optics, Reason
 from flopshot.core import board_capture as core_board
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
@@ -57,11 +57,13 @@ from flopshot.ui.board_settings import (
     HEIGHT_KEY,
     SPACING_KEY,
     BoardValues,
+    OpticsValues,
     load_board_values,
     load_height_mm,
+    load_optics,
     load_spacing_mm,
 )
-from flopshot.ui.calibration_values import OPTICS_TEXT
+from flopshot.ui.calibration_values import OPTICS_TEXT, UNLOCKED_TEXT
 from flopshot.ui.fit import ElidedButton
 from flopshot.ui.hit_state import HitKind
 from flopshot.ui.main_window import Page
@@ -1322,7 +1324,10 @@ def test_the_list_shows_the_sizes_that_the_click_sends(rig: UiRig) -> None:
 
 def test_a_board_that_is_not_valid(rig: UiRig, tmp_path: Path) -> None:
     page = shown(rig)
-    for path, text in ((tmp_path / "none.json", "cannot read"), ("", "No board is selected")):
+    for path, text in (
+        (tmp_path / "none.json", "not there any more"),
+        ("", "No board is selected"),
+    ):
         page.values.board_edit.setText(str(path))
         rig.clear_sent()
         page._start()  # the field was not complete at the click
@@ -1435,6 +1440,66 @@ def test_the_app_keeps_the_camera_spacing(rig: UiRig) -> None:
     page.values.board_edit.setText("two.json")  # another board, the same unit
     page.values.commit()
     assert page.values.spacing_mm() == load_spacing_mm(rig.store) == 350.0
+
+
+def test_the_app_keeps_the_optics(rig: UiRig) -> None:
+    """Issue #616, part 2."""
+    values = shown(rig).values
+    assert load_optics(rig.store) is None and not values.optics_kept
+    values.optics_combo.setCurrentIndex(1)
+    values.filters_check.setChecked(True)
+    values.focus_check.setChecked(True)
+    store = QSettings(rig.store.fileName(), QSettings.Format.IniFormat)  # from the file
+    assert load_optics(store) == OpticsValues("final", True, True)
+    again = cs.ValuesCard(store)
+    assert again.optics() == ("final", "filters installed, focus locked")
+    assert again.optics_kept and not again.optics_problem()
+    again.board_edit.setText("two.json")  # another board, the same unit
+    again.commit()
+    assert load_optics(store) == OpticsValues("final", True, True) and again.optics_kept
+    again.filters_check.setChecked(False)
+    assert load_optics(store) == OpticsValues("final", False, True) and not again.optics_kept
+
+
+@pytest.mark.parametrize("state", ["", "text", "Final"])
+def test_a_kept_state_of_the_optics_that_is_not_valid(rig: UiRig, state: str) -> None:
+    rig.store.setValue("camera_calibration/optics", state)
+    assert load_optics(rig.store) is None
+    assert cs.ValuesCard(rig.store).optics()[0] == "provisional"
+    rig.store.setValue("camera_calibration/optics", "final")
+    rig.store.setValue("camera_calibration/focus_locked", "text")
+    assert load_optics(rig.store) == OpticsValues("final", False, False)
+
+
+def test_the_focus_step_removes_the_mark_focus_locked(rig: UiRig) -> None:
+    """The user possibly turned a lens: a final calibration needs the mark again."""
+    page = shown(rig)
+    values = page.values
+    values.optics_combo.setCurrentIndex(1)
+    values.filters_check.setChecked(True)
+    values.focus_check.setChecked(True)
+    rig.window.show_step(StepKey.FOCUS)
+    rig.window.focus_page.start_button.click()
+    rig.emit(out.FocusEvent(1, True), light("waiting"))
+    assert values.focus_check.isChecked()  # the light is not on: nobody turned a lens
+    rig.emit(light("on"))
+    assert not values.focus_check.isChecked() and values.filters_check.isChecked()
+    assert load_optics(rig.store) == OpticsValues("final", True, False)
+    rig.window.focus_page.end_button.click()
+    rig.emit(out.FocusEvent(2, False), light("off"))
+    shown(rig)
+    assert values.message.isVisible() and values.message.text() == UNLOCKED_TEXT
+    assert not page.start_button.isEnabled() and OPTICS_TEXT in page.conditions_label.text()
+    values.focus_check.setChecked(True)
+    assert not values.message.isVisible() and page.start_button.isEnabled()
+    assert load_optics(rig.store) == OpticsValues("final", True, True)
+
+
+def test_the_light_of_the_pictures_keeps_the_mark_focus_locked(rig: UiRig) -> None:
+    page = shown(rig)
+    page.values.focus_check.setChecked(True)
+    lit(rig)
+    assert page.values.focus_check.isChecked()
 
 
 @pytest.mark.parametrize("value", ["", "text", "nan", "inf", "0", "-350", "99.9", "35000"])
@@ -1564,6 +1629,52 @@ def test_a_picture_folder_does_not_get_the_kept_board(
     run()
     assert page.values.spacing_spin.text() == "350.0"
     assert seen[2]["settings"].mechanical_baseline_m == 0.35
+
+
+def test_a_picture_folder_does_not_get_the_kept_optics(
+    rig: UiRig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Else pictures of before the filters give a "final" calibration, without a word."""
+    page = shown(rig)
+    page.values.optics_combo.setCurrentIndex(1)
+    page.values.optics_kept = True  # as after a new start of the app
+    seen: list[Any] = []
+
+    def solve(_folder: Path, **kwargs: Any) -> None:
+        seen.append(kwargs["optics"])
+        raise ValueError("test")
+
+    monkeypatch.setattr("flopshot.ui.calibration_files.solve_picture_folder", solve)
+
+    def run() -> None:
+        page.folder.folder_edit.setText(str(tmp_path))
+        page.folder.confirm_check.setChecked(True)
+        page.folder.run_button.click()
+        assert page.folder.jobs is None or page.folder.jobs.wait_idle(10.0)
+
+    run()
+    assert seen == [None]  # "Focus locked" is not selected: this is for the next pictures
+    page.values.filters_check.setChecked(True)
+    run()
+    assert seen == [None] and page.folder.result_label.text() == OPTICS_TEXT
+    page.values.focus_check.setChecked(True)
+    run()
+    assert seen[1] == Optics("final", "filters installed, focus locked")
+
+
+@pytest.mark.parametrize(
+    ("info", "optics"),
+    [
+        ({"optics": {"state": "final", "note": "x"}}, Optics("final", "x")),
+        ({"optics": {"state": "provisional"}}, Optics()),
+        ({"optics": {"state": "good"}}, Optics()),
+        ({"optics": "final"}, Optics()),
+        ({"optics": None}, Optics()),
+        ({}, Optics()),
+    ],
+)
+def test_the_optics_of_a_picture_folder(info: dict[str, Any], optics: Optics) -> None:
+    assert folder_optics(info) == optics
 
 
 def test_a_picture_folder_offers_its_measured_camera_spacing(rig: UiRig, tmp_path: Path) -> None:

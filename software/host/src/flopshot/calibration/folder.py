@@ -47,6 +47,18 @@ class FolderSolve:
     stored: Path | None
 
 
+def folder_optics(info: Mapping[str, Any]) -> Any:
+    """The optics (``Optics``) of ``capture.json``. Provisional without them, or with a value that
+    is not valid: a calibration is final only when the user told it."""
+    from flopshot.calibration.result import Optics
+
+    data = info.get("optics")
+    try:
+        return Optics(str(data["state"]), str(data.get("note", "")))  # type: ignore[index, union-attr]
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return Optics()
+
+
 def solve_picture_folder(
     folder: Path,
     *,
@@ -67,13 +79,14 @@ def solve_picture_folder(
     sizes of the printed board). The rotation of each camera (0 or 180): ``rotation``, else
     ``capture.json``; a folder without the rotation in ``capture.json`` needs ``rotation``
     (ValueError: never a silent 0). ``settings``: the limits and the expected distance between
-    the cameras, else the default values. Writes ``camera_calibration_<calibration_id>.json`` into
+    the cameras, else the default values. ``optics``: else those of ``capture.json``
+    (``folder_optics``). Writes ``camera_calibration_<calibration_id>.json`` into
     the folder, and keeps a result that is not refused in the store as the active camera
     calibration. Raises ValueError for a folder that is not valid.
     """
     from flopshot.calibration.board import DEFAULT_BOARD, BoardSpec, read_board
     from flopshot.calibration.capture import capture_devices, read_capture_info, read_folder
-    from flopshot.calibration.result import Optics, write_calibration
+    from flopshot.calibration.result import write_calibration
     from flopshot.calibration.solve import DEFAULT_SETTINGS, calibrate_images
     from flopshot.cameras.rotation import check_rotation
 
@@ -115,7 +128,7 @@ def solve_picture_folder(
         images,
         spec,
         rotation=rotations,
-        optics=optics if optics is not None else Optics(),
+        optics=optics if optics is not None else folder_optics(info),
         capture=capture,
         devices=capture_devices(info),
         jackknife=jackknife,

@@ -1,12 +1,12 @@
 """The values of the camera calibration that the app keeps: the board, with its file and its
-measured sizes (issue #630), the expected camera spacing (issue #658), and the height of the cameras
-above the mat (issue #679).
+measured sizes (issue #630), the expected camera spacing (issue #658), the height of the cameras
+above the mat (issue #679), and the state of the optics (issue #616).
 
 The user gives these values one time, on the page "Camera calibration". The page "Focus of the
 lenses" only shows them and uses them. They are in the preference store. The numbers
 of the board itself stay in its file (``calibration.board.read_board``): the app reads the file
-again when it changed. The camera spacing and the height are properties of the unit, not of the
-board: another board does not change them.
+again when it changed. The camera spacing, the height and the optics are properties of the unit, not
+of the board: another board does not change them.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from flopshot.calibration.board import BoardSpec, read_board
+from flopshot.calibration.result import OPTICS_STATES
 from flopshot.calibration.solve import DEFAULT_BASELINE_M
 from flopshot.core.board_capture import HEIGHT_MAX_M, HEIGHT_MIN_M, SPACING_MAX_M, SPACING_MIN_M
 
@@ -29,6 +30,9 @@ SQUARE_KEY = "calibration_board/square_mm"
 MARKER_KEY = "calibration_board/marker_mm"
 SPACING_KEY = "camera_calibration/camera_spacing_mm"
 HEIGHT_KEY = "camera_calibration/camera_height_mm"
+OPTICS_KEY = "camera_calibration/optics"
+FILTERS_KEY = "camera_calibration/ir_filters_installed"
+FOCUS_KEY = "camera_calibration/focus_locked"
 
 #: The expected distance between the cameras (mm): the default, and the range of the core.
 SPACING_MM = DEFAULT_BASELINE_M * 1000.0
@@ -37,6 +41,10 @@ SPACING_MIN_MM, SPACING_MAX_MM = SPACING_MIN_M * 1000.0, SPACING_MAX_M * 1000.0
 HEIGHT_MIN_MM, HEIGHT_MAX_MM = HEIGHT_MIN_M * 1000.0, HEIGHT_MAX_M * 1000.0
 
 NO_BOARD_TEXT = "No board is selected."
+#: Why a kept board is not valid.
+GONE_TEXT = "the file is not there any more (moved, renamed or deleted)"
+NOT_READ_TEXT = "the app cannot read the file"
+WRONG_TEXT = "its values are wrong"
 #: Where the user gives the values.
 WHERE_TEXT = "Give the board on the page Camera calibration, field Board, with its measured sizes."
 
@@ -133,6 +141,40 @@ def save_height_mm(store: Any, height_mm: float) -> None:
     store.sync()
 
 
+@dataclass(frozen=True, slots=True)
+class OpticsValues:
+    """The list "Optics" and its two marks, as the user gave them."""
+
+    state: str = "provisional"
+    filters: bool = False
+    focus: bool = False
+
+
+def load_optics(store: Any) -> OpticsValues | None:
+    """The kept optics, or None: the app keeps none, or a state that is not known. A mark that is
+    not valid is not set: the user must then give it again."""
+    state = None if store is None else store.value(OPTICS_KEY)
+    if state is None:
+        return None
+    if state not in OPTICS_STATES:
+        log.warning("the kept state of the optics is not valid: %r", state)
+        return None
+
+    def mark(key: str) -> bool:
+        return str(store.value(key)).lower() == "true"
+
+    return OpticsValues(state, mark(FILTERS_KEY), mark(FOCUS_KEY))
+
+
+def save_optics(store: Any, values: OpticsValues) -> None:
+    if store is None or load_optics(store) == values:
+        return
+    store.setValue(OPTICS_KEY, values.state)
+    store.setValue(FILTERS_KEY, values.filters)
+    store.setValue(FOCUS_KEY, values.focus)
+    store.sync()
+
+
 def sizes_text(values: BoardValues, board: BoardSpec) -> str:
     """The board for the user, for example "board.json: 11 x 9 squares, ..."."""
 
@@ -148,7 +190,7 @@ def sizes_text(values: BoardValues, board: BoardSpec) -> str:
 
 class KeptBoard:
     """The kept board for a page. ``look`` reads the file only when the values or the file
-    changed."""
+    changed, and again after a failure to read it: another program possibly had the file open."""
 
     def __init__(self, store: Any) -> None:
         self.store = store
@@ -161,8 +203,10 @@ class KeptBoard:
         try:
             stat = os.stat(values.path) if values.path else None
             key: Any = (values, stat and (stat.st_mtime_ns, stat.st_size))
+        except FileNotFoundError:
+            key = (values, GONE_TEXT)
         except OSError:
-            key = (values, "no file")
+            key = (values, NOT_READ_TEXT)
         if key == self._seen:
             return
         self._seen, self.board = key, None
@@ -173,6 +217,10 @@ class KeptBoard:
             self.board = values.board()
             self.text = sizes_text(values, self.board)
         except (OSError, ValueError) as exc:
-            log.warning("the kept board is not valid: %s", exc)
-            why = "the app cannot read the file" if key[1] == "no file" else "its values are wrong"
-            self.text = f"The board {values.name} is not valid: {why}."
+            why = key[1] if isinstance(key[1], str) else WRONG_TEXT
+            if why == WRONG_TEXT and isinstance(exc.__cause__, OSError):  # ``read_board``
+                why, self._seen = NOT_READ_TEXT, None
+            text = f"The board {values.name} is not valid: {why}."
+            if text != self.text:  # one line, not one for each look
+                log.warning("the kept board is not valid: %s", exc)
+            self.text = text

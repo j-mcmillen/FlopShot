@@ -479,6 +479,7 @@ class MainWindow(QMainWindow):
         self.calibration_page = CalibrationStepPage(
             self.proxy, self.board_step, self.store, self.calibration_root
         )
+        self.focus_step.lenses_open.connect(self.calibration_page.values.unlock_focus)
         self.session_step = SessionStep(self.proxy, self.focus_step, self.board_step, self)
         self.session_page = SessionStepPage(self.proxy, self.session_step, self.calibration_root)
         self.step_pages: dict[StepKey, StepPage] = {

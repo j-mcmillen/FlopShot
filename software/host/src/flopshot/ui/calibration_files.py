@@ -378,7 +378,7 @@ class FolderCard(Card):
         if not folder.is_dir():
             self._tell(f"Folder not found: {folder}")
             return
-        if self.values.optics_problem():
+        if self.values.optics_problem() and not self.values.optics_kept:
             self._tell(OPTICS_TEXT)
             return
         if self.needs_confirmation() and not self.confirm_check.isChecked():
@@ -387,13 +387,13 @@ class FolderCard(Card):
             )
             return
         self.values.complete()
-        # The kept board is only for the strobe: the folder has its own one.
+        # The kept board and the kept optics are only for the strobe: the folder has its own ones.
         board = BoardValues() if self.values.is_kept else self.values.board_values()
         kwargs: dict[str, Any] = {
             "board_file": Path(board.path) if board.path else None,
             "square_mm": board.square_mm,
             "marker_mm": board.marker_mm,
-            "optics": Optics(*self.values.optics()),
+            "optics": None if self.values.optics_kept else Optics(*self.values.optics()),
             "jackknife": self.values.uncertainty_check.isChecked(),
             "calibration_root": self.root(),
             "rotation": self.rotations(),

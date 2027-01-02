@@ -2,10 +2,12 @@
 camera spacing, the height of the cameras above the mat, the mode of the pictures, the time of a
 pose, and the optics (issues #630, #637, #658, #665 and #679).
 
-The app keeps the board, the camera spacing and the height (``ui/board_settings.py``); the page
-"Focus of the lenses" uses the board too. Another file is another board: its measured sizes start at
-"as the file" again, and the camera spacing and the height stay. The other values apply until the
-app ends. Nothing here sends a command.
+The app keeps the board, the camera spacing, the height and the optics with their two marks
+(``ui/board_settings.py``, issue #616); the page "Focus of the lenses" uses the board too. Another
+file is another board: its measured sizes start at "as the file" again, and the other kept values
+stay. The focus step removes the mark "Focus locked" when its light is on (``unlock_focus``): the
+user possibly turned a lens, and must set the mark again. The mode, the time of a pose and the
+uncertainty apply until the app ends. Nothing here sends a command.
 
 ``SpacingOffer`` shows the camera spacing that a calibration measured, with a button that puts it
 into the field. The app never does this by itself: a wrong size of the board gives the same sign.
@@ -14,6 +16,7 @@ into the field. The app never does this by itself: a wrong size of the board giv
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -43,11 +46,14 @@ from flopshot.ui.board_settings import (
     SPACING_MM,
     BoardValues,
     KeptBoard,
+    OpticsValues,
     load_board_values,
     load_height_mm,
+    load_optics,
     load_spacing_mm,
     save_board_values,
     save_height_mm,
+    save_optics,
     save_spacing_mm,
     valid_height_mm,
 )
@@ -92,6 +98,9 @@ OPTICS = (
     ("Final (IR filters installed, focus locked)", "final"),
 )
 OPTICS_TEXT = "A final calibration needs the IR filters installed and the focus locked."
+UNLOCKED_TEXT = (
+    'The focus step was in use. Lock the focus of the two lenses, then select "Focus locked" again.'
+)
 HOW_TEXT = (
     "The display tells when to HOLD STILL (two short flash sequences) and when to MOVE. No key is "
     "necessary. Show the board to the two cameras at 0.35 m to 0.8 m: in each corner of the "
@@ -175,14 +184,24 @@ class ValuesCard(Card):
         self.optics_combo.setMinimumContentsLength(12)
         self.filters_check = QCheckBox("IR filters installed")
         self.focus_check = QCheckBox("Focus locked")
+        optics = load_optics(store)
+        #: The optics are those of before, and the user did not change them since the start of the
+        #: app: a folder of pictures uses its own optics then, as for ``is_kept``.
+        self.optics_kept = optics is not None
+        if optics is not None:
+            self.optics_combo.setCurrentIndex(self.optics_combo.findData(optics.state))
+            self.filters_check.setChecked(optics.filters)
+            self.focus_check.setChecked(optics.focus)
         self.uncertainty_check = QCheckBox("Calculate the uncertainty (slower)")
         self.uncertainty_check.setChecked(True)
         for check in (self.filters_check, self.focus_check, self.uncertainty_check):
             check.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        #: A problem to store the values, or a height that is not permitted.
+        #: A problem to store the values, a height that is not permitted, or a mark that the focus
+        #: step removed.
         self.message = text_label(colour=style.LEVEL_COLOURS["error"], name="values_message")
         self.message.hide()
         self._height_problem = ""  # until the next change of the height
+        self._focus_note = ""  # until the user sets the mark again
         self.how_label = text_label(HOW_TEXT, name="values_how")
 
         #: The fields have the values of before, and the user did not change them since the start of
@@ -195,9 +214,10 @@ class ValuesCard(Card):
             spin.valueChanged.connect(self._size_changed)
         self.spacing_spin.valueChanged.connect(lambda *_: self.commit())
         self.height_spin.valueChanged.connect(self._height_changed)
-        self.optics_combo.currentIndexChanged.connect(self._other_changed)
+        self.optics_combo.currentIndexChanged.connect(self._optics_changed)
         for check in (self.filters_check, self.focus_check):
-            check.toggled.connect(self._other_changed)
+            check.toggled.connect(self._optics_changed)
+        self._show_optics()
 
         grid = QGridLayout()
         grid.setHorizontalSpacing(10)
@@ -268,18 +288,25 @@ class ValuesCard(Card):
         if before and path != before:
             self.square_spin.setValue(0.0)  # another board: its measured sizes are not known
             self.marker_spin.setValue(0.0)
+        self._keep(
+            lambda: save_board_values(self.store, self.board_values()),
+            lambda: save_spacing_mm(self.store, self.spacing_mm()),
+            lambda: save_height_mm(self.store, self.height_mm()),
+        )
+        self.changed.emit()
+
+    def _keep(self, *saves: Callable[[], None]) -> None:
+        """Store values, and show the messages of the card."""
         problem = ""
         try:
-            save_board_values(self.store, self.board_values())
-            save_spacing_mm(self.store, self.spacing_mm())
-            save_height_mm(self.store, self.height_mm())
+            for save in saves:
+                save()
         except Exception as exc:  # the calibration continues
-            log.exception("the board values")
+            log.exception("the values of the calibration")
             problem = f"The app did not keep the values: {exc}"
-        text = "\n".join(x for x in (problem, self._height_problem) if x)
+        text = "\n".join(x for x in (problem, self._height_problem, self._focus_note) if x)
         self.message.setText(text)
         self.message.setVisible(bool(text))
-        self.changed.emit()
 
     def board_values(self) -> BoardValues:
         return BoardValues(
@@ -317,10 +344,36 @@ class ValuesCard(Card):
 
     # ------------------------------------------------------------------ the optics
 
-    def _other_changed(self, *_: Any) -> None:
+    def _optics_changed(self, *_: Any) -> None:
+        """The user changed the optics."""
+        self.optics_kept = False
+        if self.focus_check.isChecked():
+            self._focus_note = ""
+        self._keep_optics()
+
+    def unlock_focus(self) -> None:
+        """The light of the focus step is on: the mark "Focus locked" is not proved any more, also
+        after a new start of the app. The user sets it again."""
+        if self.focus_check.isChecked():
+            self.focus_check.blockSignals(True)  # not a change of the user
+            self.focus_check.setChecked(False)
+            self.focus_check.blockSignals(False)
+            self._focus_note = UNLOCKED_TEXT
+            self._keep_optics()
+
+    def _keep_optics(self) -> None:
+        values = OpticsValues(
+            str(self.optics_combo.currentData()),
+            self.filters_check.isChecked(),
+            self.focus_check.isChecked(),
+        )
+        self._keep(lambda: save_optics(self.store, values))
+        self._show_optics()
+        self.changed.emit()
+
+    def _show_optics(self) -> None:
         problem = bool(self.optics_problem())
         set_css(self.optics_combo, f"color: {style.WARNING};" if problem else "")
-        self.changed.emit()
 
     def optics(self) -> tuple[str, str]:
         """The state of the optics, and its note."""
