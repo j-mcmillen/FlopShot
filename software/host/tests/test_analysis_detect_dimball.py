@@ -305,6 +305,112 @@ def test_one_circle_for_two_images_is_not_a_certain_image(apart: float, level: f
         assert near / math.sqrt(2.0) < 2.0 * b.centre_sigma_px
 
 
+def real_case(
+    *balls: tuple[float, float, float, float],
+    hide: Any = (),
+    glints: bool = False,
+    seed: int = 4,
+) -> np.ndarray:
+    """A frame with the properties of the real frames of issue #694: the core of a ball image has a
+    level of about 30, the background 0 to 5 (a mat in the lower half). ``hide``: for each ball the
+    part of the diameter that a dark club head hides from the left, with a round edge. ``glints``:
+    a small bright glint on each club head, at the edge of the ball."""
+    rng = np.random.default_rng(seed)
+    image = picture(*balls, light=(0.1, -0.05), noise=0.6, seed=seed).astype(float)
+    yy, xx = np.mgrid[: SHAPE[0], : SHAPE[1]].astype(float)
+    grains = np.abs(cv2.GaussianBlur(rng.normal(0.0, 1.0, SHAPE), (0, 0), 2.0))
+    mat = np.where(yy > 480, np.minimum(12.0 * grains, 5.0), 0.0)
+    image = np.maximum(image, mat)
+    for (x, y, r, _), part in zip(balls, hide, strict=False):
+        if part <= 0.0:
+            continue
+        edge = x - r + 2.0 * r * part
+        head = np.hypot(xx - (edge - 90.0), yy - y) < 90.0
+        image[head & (np.abs(yy - y) < 1.2 * r)] = 1.0
+        if glints:
+            image[(np.abs(xx - edge + 16.0) < 11.0) & (np.abs(yy - y + 10.0) < 5.0)] = 220.0
+    image = np.clip(np.rint(cv2.GaussianBlur(image, (0, 0), 0.7)), 0, 255).astype(np.uint8)
+    return cv2.imdecode(cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 92])[1], 0)
+
+
+REAL_CASES: dict[str, tuple[list[tuple[float, float, float, float]], tuple[float, ...], bool]] = {
+    "the club hides a half": ([(700.0, 430.0, 44.0, 30.0)], (0.55,), False),
+    "the club hides a half, glint": ([(700.0, 430.0, 44.0, 24.0)], (0.55,), True),
+    "two images, one behind the club": (
+        [(700.0, 430.0, 44.0, 30.0), (880.0, 400.0, 43.0, 22.0)],
+        (0.55,),
+        False,
+    ),
+    "three images that touch": (
+        [(640.0, 440.0, 45.0, 31.0), (685.0, 415.25, 44.0, 30.0), (730.0, 390.5, 43.0, 29.0)],
+        (),
+        False,
+    ),
+    "a ball that is far away": ([(1100.0, 400.0, 37.5, 15.0)], (), False),
+}
+
+
+@pytest.mark.parametrize("name", sorted(REAL_CASES))
+def test_the_second_search_finds_the_images_of_the_real_frames(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #694: a dark club head with a glint in front of the ball, images that touch and a ball
+    that is far away. Without the second search, one image or more is not found."""
+    balls, hide, glints = REAL_CASES[name]
+    image = real_case(*balls, hide=hide, glints=glints)
+    out = match(detect(image, len(balls)).balls, balls, 8.0)
+    for (x, y, *_), b in zip(balls, out, strict=True):
+        assert math.hypot(b.x - x, b.y - y) < 3.0 * b.centre_sigma_px
+    monkeypatch.setattr(dimball, "find_hidden", lambda *args: list(args[-1]))
+    assert len(detect(image, len(balls)).balls) < len(balls)
+
+
+def test_the_second_search_needs_a_flash_without_an_image(monkeypatch: pytest.MonkeyPatch) -> None:
+    def no(*args: Any) -> Any:
+        raise AssertionError("the second search ran")
+
+    monkeypatch.setattr(dimball, "find_hidden", no)
+    image = picture((500.0, 400.0, 46.0, 25.0))
+    assert len(detect(image, 1).balls) == 1
+    with pytest.raises(AssertionError, match="second search"):
+        detect(image, 2)
+
+
+def test_a_leg_is_not_an_image_of_the_second_search() -> None:
+    """The light of a leg agrees with a sphere on a large part, but the leg continues (``beyond``).
+    Level and width of the legs of the real frames."""
+    for turn, half_width, level in ((0.3, 46.0, 32.0), (1.57, 48.0, 34.0), (2.6, 44.0, 26.0)):
+        assert detect(smooth_object("leg", turn, half_width, level)).balls == ()
+
+
+@pytest.mark.parametrize(
+    ("limit", "good", "bad"),
+    [
+        ("beside the start", {"x": 648.0}, {"x": 650.0}),
+        ("sectors", {"sectors": 0.36}, {"sectors": 0.34}),
+        ("near", {"r": 0.84 * R_MAX}, {"r": 0.86 * R_MAX}),
+        ("far", {"r": R_MIN - 1.0, "level": 19.0}, {"r": R_MIN - 1.0, "level": 21.0}),
+        (
+            "far, hidden",
+            {"r": R_MIN - 1.0, "level": 19.0},
+            {"r": 37.0, "level": 19.0, "share": 0.7},
+        ),
+        ("very far", {"r": 0.86 * R_MIN, "level": 19.0}, {"r": 0.84 * R_MIN, "level": 19.0}),
+        ("round", {"noise_dn": 1.79}, {"noise_dn": 1.81}),
+        ("round, level", {"noise_dn": 1.79}, {"noise_dn": 1.79, "level": 24.9}),
+    ],
+)
+def test_each_gate_of_the_second_search(
+    limit: str, good: dict[str, float], bad: dict[str, float]
+) -> None:
+    def passes(values: dict[str, float]) -> bool:
+        ball = dataclasses.replace(GOOD, **values)
+        return dimball.passes_hidden(ball, (640.0, 400.0, 45.0), R_MIN, R_MAX)
+
+    assert passes({})
+    assert passes(good) and not passes(bad), limit
+
+
 def test_an_outline_that_does_not_agree_makes_the_uncertainty_larger() -> None:
     """A bright club hides a small part: almost all the disc agrees with a circle that is too small,
     but the outline does not."""
