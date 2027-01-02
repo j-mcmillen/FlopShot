@@ -255,10 +255,15 @@ def test_the_coverage_rule_counts_only_the_cells_that_a_board_can_reach(rig) -> 
     assert "top left" in reason.text and "bottom" not in reason.text
 
 
-@pytest.mark.parametrize("height", [0.0, -0.1, float("nan")])
-def test_a_camera_height_that_is_not_positive_is_an_error(height) -> None:
+@pytest.mark.parametrize("height", [0.0, -0.1, float("nan"), 0.0094, 0.0399, 0.501, 94.0])
+def test_a_camera_height_outside_the_range_is_an_error(height) -> None:
     with pytest.raises(ValueError, match="camera_height_m"):
         CalibrationSettings(camera_height_m=height)
+
+
+@pytest.mark.parametrize("height", [0.04, 0.5])
+def test_the_ends_of_the_range_of_the_camera_height_are_permitted(height) -> None:
+    assert CalibrationSettings(camera_height_m=height).camera_height_m == height
 
 
 def test_the_option_of_the_command_sets_the_camera_height() -> None:
@@ -266,6 +271,10 @@ def test_the_option_of_the_command_sets_the_camera_height() -> None:
 
     args = cli.build_parser().parse_args(["solve", "x", "--camera-height-mm", "94"])
     assert cli.settings_from_args(args).camera_height_m == pytest.approx(0.094)
+    # 94 mm typed as centimetres (finding 3 of the review of pull request 682).
+    args = cli.build_parser().parse_args(["solve", "x", "--camera-height-mm", "9.4"])
+    with pytest.raises(ValueError, match="40 mm to 500 mm, not 9.4 mm"):
+        cli.settings_from_args(args)
     args = cli.build_parser().parse_args(["solve", "x"])
     assert cli.settings_from_args(args).camera_height_m is None
 

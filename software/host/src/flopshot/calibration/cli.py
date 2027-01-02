@@ -128,7 +128,7 @@ def _solve_options(p: argparse.ArgumentParser) -> None:
         "--camera-height-mm",
         type=_positive_float,
         help="the height of the cameras above the mat (mm): the coverage rule then asks only for "
-        "the parts of the image that a board on the mat can reach (default: all parts)",
+        "the parts of the image that a board on the mat can reach (40 to 500; default: all parts)",
     )
     g.add_argument(
         "--exclude",

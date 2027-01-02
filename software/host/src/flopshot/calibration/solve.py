@@ -94,6 +94,8 @@ BOARD_SHAPES: tuple[str, ...] = ("corners", "quadratic", "flat")
 DEFAULT_BOARD_SHAPE = "corners"
 #: The expected distance between the cameras (m) of a unit with the camera bar of 250 mm.
 DEFAULT_BASELINE_M = 0.25
+#: The permitted height of the cameras above the mat (m): the range of the app.
+CAMERA_HEIGHT_M = (0.040, 0.500)
 
 
 @dataclass(frozen=True, slots=True)
@@ -199,8 +201,12 @@ class CalibrationSettings:
                 f"board shape must be one of {', '.join(BOARD_SHAPES)}, not {self.board_shape!r}"
             )
         height = self.camera_height_m
-        if height is not None and not (math.isfinite(height) and height > 0):
-            raise ValueError("camera_height_m must be a positive number or None")
+        if height is not None and not CAMERA_HEIGHT_M[0] <= height <= CAMERA_HEIGHT_M[1]:
+            raise ValueError(
+                "the height of the cameras above the mat (camera_height_m) must be "
+                f"{CAMERA_HEIGHT_M[0] * 1000:.0f} mm to {CAMERA_HEIGHT_M[1] * 1000:.0f} mm, "
+                f"not {height * 1000:g} mm"
+            )
 
     def json(self) -> dict[str, Any]:
         out = asdict(self)
