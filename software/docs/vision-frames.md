@@ -176,7 +176,7 @@ The fixture solver (task V3-T4) must give a matrix with these properties. If it 
 
 The fixture +Y axis in the unit frame is column 2 of `R_unit_fixture`. It is equal to level × aim. Thus the aim and the level give the full rotation.
 
-The distance must be 0.5 m to 0.7 m (owner decision). The distance can be different in each session. A distance out of this range is a fail: the app does not use the session calibration and tells the user to move the unit (vision plan, section 4.4, step 6).
+The distance must be 0.50 m to 0.78 m from camera A (issue #693; the owner decision of 8 December 2026 was 0.5 m to 0.7 m). The distance can be different in each session. A distance out of this range is a fail: the app does not use the session calibration and tells the user to move the unit (vision plan, section 4.4, step 6).
 
 The target line goes through the reference point. The target on the screen of the simulator is far away. Thus the analysis uses a line parallel to the target line through the ball of the shot (section 7). The lateral distance between the ball and the reference point does not change the launch angles.
 
@@ -216,7 +216,7 @@ The fixture solver (task V3-T4) does these checks. The calibration fixture speci
 
 | Check | Expected for a right-handed player | Fail reason |
 | --- | --- | --- |
-| Distance `|t_unit_fixture|` | 0.5 m to 0.7 m, with a tolerance of 2 mm at each limit | `distance_out_of_range`. The app tells the user to move the unit. |
+| Distance `|t_unit_fixture|` | 0.50 m to 0.78 m, with a tolerance of 2 mm at each limit | `distance_out_of_range`. The app tells the user to move the unit. |
 | Side of the unit: the y value of the unit origin in the fixture frame, `−(R_unit_fixtureᵀ · t_unit_fixture)` | Less than 0 (the unit is on the −Y side) | `unit_side`: the unit is on the side of a left-handed player, or the fixture points away from the target. |
 | Aim: angle between column 1 of `R_unit_fixture` and the X axis of camera A | 45 degrees or less (row 1, column 1 is 0.707 or more): the target line goes to the right in the image | `fixture_direction`: the camera is turned, or the fixture points the wrong way. |
 | Level: angle between column 3 of `R_unit_fixture` and the up direction of camera A (−Y) | 60 degrees or less (row 2, column 3 is −0.5 or less): up in the scene is up in the image | `not_upright`: the camera is upside down or turned on its side. |

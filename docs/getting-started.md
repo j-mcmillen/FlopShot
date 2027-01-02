@@ -405,7 +405,7 @@ Do this only if you want the measured spin. Put the 24 dots on a ball ([ball mar
 
 ### 10.2 Put the unit in its position
 
-Put the unit on the ground, 0.5 m to 0.7 m from the ball, with its front to the ball ([enclosure, use](../hardware/enclosure/README.md#use)). Camera B must be on the side of the target. Thus the unit is for a right-handed player only. The position along the target line has a limit: see [fixture specification, section 6.1](../software/docs/calibration-fixture-spec.md#61-assumptions-for-the-cameras). The ball and the club must not hit the unit. Use a net or a screen that can stop the ball ([safety, section 6](safety.md#6-golf)).
+Put the unit on the ground with its front to the ball, 0.50 m to 0.78 m from the ball to camera A (best: 0.60 m to 0.70 m; the ball mark of enclosure version 2, 0.703 m, is correct) ([enclosure, use](../hardware/enclosure/README.md#use)). Camera B must be on the side of the target. Thus the unit is for a right-handed player only. The position along the target line has a limit: see [fixture specification, section 6.1](../software/docs/calibration-fixture-spec.md#61-assumptions-for-the-cameras). The ball and the club must not hit the unit. Use a net or a screen that can stop the ball ([safety, section 6](safety.md#6-golf)).
 
 **Result:** the unit does not move when you touch it, and the distance is in the range. Step 10.5 shows if the tee is in the two images.\
 **Status:** **not measured**.
@@ -457,7 +457,7 @@ Go to the computer and push "Start the calibration: this arms the strobe". **Thi
 
 After the pictures the app stops the strobe and shows the result. Make sure that the top bar tells "NOT ARMED"; else push Esc. Remove the fixture and put the tee back. The ball gate stays closed until the calibration state ends. Push "Leave calibration state..." on the page and answer the question. **Remove the fixture before you do this:** else the app takes a ball of the fixture for a golf ball, and with an armed strobe a trigger starts a shot. The state ends by itself only if the app saw the fixture in the watch flashes of an arm with R before you removed it.
 
-**Result:** the status is `ok` or `warning`, and the distance is between 0.5 m and 0.7 m. After you leave the calibration state, the mark of the calibration in the top bar does not show "Calibrating (gate locked)" any more.\
+**Result:** the status is `ok` or `warning`, and the distance is between 0.50 m and 0.78 m. After you leave the calibration state, the mark of the calibration in the top bar does not show "Calibrating (gate locked)" any more.\
 **Status:** the records of the app of 29 December 2026 have a session calibration (issue #533). The issue does not give its numbers. The automatic end of the calibration state: **not measured**.
 
 ### 10.7 Hit the ball

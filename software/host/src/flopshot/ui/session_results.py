@@ -19,7 +19,13 @@ from flopshot.ui import style
 FIXTURE_DISTANCE_MIN_M, FIXTURE_DISTANCE_MAX_M = 0.50, 0.78
 PERMITTED_RANGE = f"{FIXTURE_DISTANCE_MIN_M:.2f} m to {FIXTURE_DISTANCE_MAX_M:.2f} m"
 #: The range that the texts recommend: the ball images are large and bright there.
-BEST_RANGE = "0.50 m to 0.70 m"
+BEST_RANGE = "0.60 m to 0.70 m"
+#: The distance for the page (step 1). The design place of the ball on enclosure version 2 is
+#: 0.703 m from camera A: the text must not tell the user to leave it.
+DISTANCE_TEXT = (
+    f"{PERMITTED_RANGE} from camera A is permitted, {BEST_RANGE} is best. The ball mark of "
+    "enclosure version 2 (0.703 m) is correct."
+)
 
 AGAIN = "Then do the session calibration again."
 #: The start of the text of the core while it calculates (``core/calibration.py``).
@@ -44,12 +50,12 @@ CODES: dict[str, tuple[str, str]] = {
     "fixture_not_found": (
         "The four balls do not agree with the fixture file.",
         "Examine that the file is of this fixture, and that no other ball is there. If the fixture "
-        f"is more than 0.70 m from camera A, put it nearer. {AGAIN}",
+        f"is clearly more than 0.70 m from camera A, put it nearer. {AGAIN}",
     ),
     "ball_ambiguous": (
         "The app cannot tell which ball is which.",
-        "Remove each other ball. Point the fixture along the target line. If the fixture is more "
-        f"than 0.70 m from camera A, put it nearer. {AGAIN}",
+        "Remove each other ball. Point the fixture along the target line. If the fixture is "
+        f"clearly more than 0.70 m from camera A, put it nearer. {AGAIN}",
     ),
     "mirror": (
         "The balls have the opposite sequence of the fixture file.",
@@ -87,7 +93,7 @@ CODES: dict[str, tuple[str, str]] = {
     ),
     "uncertainty_high": (
         "The aim or the level is too uncertain.",
-        f"Put the fixture nearer ({BEST_RANGE}). Examine the focus and the light. {AGAIN}",
+        f"Put the fixture {BEST_RANGE} from camera A. Examine the focus and the light. {AGAIN}",
     ),
     "accuracy_below_target": (
         "The aim or the level is less accurate than the target.",

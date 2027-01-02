@@ -321,7 +321,8 @@ def test_the_button_and_the_complete_warning_are_there_before_the_click(rig: UiR
     for part in (
         "The strobe must not be armed while you put, point or move the fixture.",
         "push Stop (Esc) first",
-        "0.50 m to 0.70 m",
+        "0.50 m to 0.78 m from camera A is permitted, 0.60 m to 0.70 m is best.",
+        "The ball mark of enclosure version 2 (0.703 m) is correct.",
         "Point the fixture before you arm the strobe. Then go to the computer.",
     ):
         assert part in first.text()

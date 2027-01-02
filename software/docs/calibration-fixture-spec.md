@@ -39,7 +39,7 @@ In this document, "level" has one meaning only: the direction of the fixture +Z 
 
 A short script (not in the repository) calculated the geometry numbers of revision 2. Appendix A gives the method and the results. The numbers of revision 3 come from the camera geometry study (`python -m flopshot.synth.study`, module `flopshot.synth.study.fixture`, the method of Appendix A.2; [camera geometry study](camera-geometry-study.md), section 14).
 
-The owner made the range of the distance smaller: 0.5 m to 0.7 m (was 0.5 m to 1.0 m), because the horizontal launch angle does not meet its first target at 1.0 m. This document uses 0.5 m to 0.7 m.
+The owner made the range of the distance smaller: 0.5 m to 0.7 m (was 0.5 m to 1.0 m), because the horizontal launch angle does not meet its first target at 1.0 m. The calculations of this document use 0.5 m to 0.7 m. Since issue #693 the session calibration permits 0.50 m to 0.78 m from camera A (section 14.3).
 
 The owner decided the camera arrangement on 10 December 2026 ([critical path](../../docs/critical-path.md), section 12): camera B is 0.25 m from camera A, and each camera is turned toward the other camera (11.8 degrees in the camera geometry study, the axes cross 0.60 m in front of the centre of the baseline). The camera bar of the merged enclosure version 1 (pull request #181) has a baseline of 200 mm; the camera bar for 0.25 m is revision 2 and later ([enclosure README](../../hardware/enclosure/README.md)). Section 6.1 gives the assumptions of revision 2 (b = 100 mm, parallel cameras) and the decided arrangement. The tables of sections 5.3, 5.4 and 6 that show b = 100 mm are the calculations of revision 2. They stay for comparison.
 
@@ -286,7 +286,7 @@ The distances between the balls (design values):
 - Each camera is turned 11.8 degrees toward the other camera. The two optical axes cross 0.60 m in front of the centre of the baseline. The optical axes do not point at the fixture: the view is centred on the shot.
 - The cameras are level, 0.10 m above the mat (first value, study requirement E4).
 - The user puts the unit so that the tee (the reference point) is 0.08 m from the left edge of the common view (study assumption S3). Then camera A is 0.020 m (at 0.5 m), 0.046 m (at 0.6 m) and 0.070 m (at 0.7 m) in front of the reference point along the target line (study section 6.2).
-- The distance from camera A to the reference point is 0.5 m to 0.7 m (no change).
+- The distance from camera A to the reference point is 0.5 m to 0.7 m (no change). This is the range of the calculation; the permitted range is 0.50 m to 0.78 m (section 14.3).
 
 What the study found for the fixture in the view of the decided arrangement (study section 14.2, table `fixture_view`):
 
@@ -346,7 +346,7 @@ The limits on a grid of 0.01 m (table `fixture_limits`): the interval in which t
 - The optical axes point at the centre of the fixture, the point (65, 40, 65) mm. The shots need the view at the tee, thus the fixture is near the centre of the view.
 - The camera height above the mat is 0 m to 0.30 m.
 - **Assumption (and requirement for the setup, first value):** camera A is 0.20 m behind to 0.20 m in front of the reference point, along the target line.
-- The distance from camera A to the reference point is 0.5 m to 0.7 m.
+- The distance from camera A to the reference point is 0.5 m to 0.7 m (the range of the calculation; permitted: 0.50 m to 0.78 m, section 14.3).
 
 ### 6.2 The fixture in the common view
 
@@ -759,7 +759,7 @@ A printed part can be smaller than its design, because the material shrinks when
 - The result keeps the warning `fixture_not_measured` and gets the reason `print_scale=<factor>`, for example `print_scale=0.9965` (section 14.3).
 - The user enters the factor on the page `Session calibration`, card "Fixture and mat", button "Size of the print..." (only for a fixture without measured positions). The app writes the field into the `fixture.json` of the calibration store and puts the factor at the end of `fixture_id` (`-ps0.9965`, always 4 decimals), because another size is another definition (section 13.1). The value 1 removes the field and the end of the identifier. The app removes only the end that it wrote for the factor in the file: a name of the user that looks like it does not change. If the identifier is longer than 64 characters with the factor, the app refuses the factor and tells it. It does not cut the name. It is also permitted to write the field into the file by hand.
 - **How to find the factor.** Measure a long dimension of the printed part with a caliper, and divide it by the dimension of the design. Example: 129.55 mm / 130.00 mm = 0.9965. Do not calculate the factor from `scale_error_ratio`: this value also contains the scale error of the camera calibration, and the factor would hide that error.
-- **Effect on the bench data.** The kept frames of the nine session calibrations of 1 January 2027 were solved again with the factor 0.9965. Eight of them have a fit (the other one is `ball_ambiguous` in the two cases). `scale_error_ratio` changed from −0.32 % to −0.39 % to values between −0.04 % and +0.03 %. `ball_residual_max_m` decreased by 0.14 mm to 0.21 mm (from 0.99 mm to 1.35 mm, to 0.79 mm to 1.14 mm). Of the eight failed results, four are then `warning` and four still fail. Thus the shrinkage is only a small part of the residual: the largest part has another cause.
+- **Effect on the bench data.** The kept frames of the nine session calibrations of 1 January 2027 were solved again with the factor 0.9965. Eight of them have a fit (the other one is `ball_ambiguous` in the two cases). `scale_error_ratio` changed from −0.32 % to −0.39 % to values between −0.04 % and +0.03 %. `ball_residual_max_m` decreased by 0.14 mm to 0.21 mm (from 0.99 mm to 1.35 mm, to 0.79 mm to 1.14 mm). Of the eight failed results, four are then `warning` and four still fail. Thus the shrinkage is only a small part of the residual: the largest part has another cause. These results are from solver 0.5.0. With solver 0.6.0 (the limit of 135 for the brightest light, section 14.2, and the distance to 0.78 m; issue #693), each of the nine has the status `warning`, also the one that was `ball_ambiguous` (number of the reviewer of pull request #700).
 
 ## 14. What the app examines
 
@@ -879,7 +879,7 @@ All the limits are first values. The limits of the aim, the level and the distan
 
 Other fail reasons: `ball_missing` (fewer than four balls in one camera, or a ball image at the edge of the image), `saturated` (more than 50 % of the outline points of a ball are in saturated pixels, first value).
 
-The largest distance (issue #693, first value, a decision for the owner) was 0.70 m. On enclosure version 2 the design place of the ball is 0.703 m from camera A, and the old limit refused a correct fixture there. Synthetic pictures of that unit give the same accuracy at 0.58 m to 0.77 m: aim 0.05 to 0.09 degrees, level 0.05 to 0.08 degrees, errors 0.02 degrees or less. The uncertainty limits refuse a picture that is not accurate. The recommended range stays 0.50 m to 0.70 m: the light decreases with the distance.
+The largest distance (issue #693, first value, a decision for the owner) was 0.70 m. On enclosure version 2 the design place of the ball is 0.703 m from camera A, and the old limit refused a correct fixture there. Synthetic pictures of that unit give the same accuracy at 0.58 m to 0.77 m: aim 0.05 to 0.09 degrees, level 0.05 to 0.08 degrees, errors 0.02 degrees or less. The uncertainty limits refuse a picture that is not accurate. The recommended range is 0.60 m to 0.70 m: the light decreases with the distance. The design place at 0.703 m is correct.
 
 The tolerance of the distance (`FIXTURE_DISTANCE_TOL_M`, 2 mm, first value): a fixture that the user places at 0.50 m or 0.78 m exactly gives a fitted distance a little below or above the limit, because of the noise of the fit. Without the tolerance such a placement can fail (the tests of the solver at 0.50 m and 0.70 m need it). The value is not derived from a measured distance uncertainty. Decided (owner, 13 December 2026): keep the tolerance.
 
@@ -1015,7 +1015,7 @@ What the app does (pull request #202; the calibration frames of the command `cal
 - **The temperature changes the part.** 20 K gives 0.14 % on each dimension (section 12.3).
 - **The accuracy of section 5.4 does not include the errors of the camera calibration and of the measurement of the part.** The synthetic tests (task V3-T8) include these errors.
 - **The correction of the scale is correct near the distance of the session calibration** (section 14.3).
-- **The range is 0.5 m to 0.7 m.** A session calibration outside this range fails (section 14.3).
+- **The range is 0.50 m to 0.78 m from camera A. Best: 0.60 m to 0.70 m.** The ball mark of enclosure version 2 (0.703 m) is correct. A session calibration outside this range fails (section 14.3).
 
 ## 16. Safety
 
@@ -1030,7 +1030,7 @@ This document gives no exposure values. [The safety document](../../docs/safety.
 How the fixture design helps:
 
 - The user points the fixture before the strobe is armed. The user arms the strobe (Ready key, or the start of the session calibration, issue #614) only after the pointing.
-- The user points the fixture from behind it (the -X side). The eye looks along +X. The unit is on the -Y side, 0.5 m to 0.7 m from the fixture, and looks to +Y. Thus the eye does not look at the emitters, and is not between the unit and the fixture.
+- The user points the fixture from behind it (the -X side). The eye looks along +X. The unit is on the -Y side, 0.50 m to 0.78 m from the fixture, and looks to +Y. Thus the eye does not look at the emitters, and is not between the unit and the fixture.
 - The user can point the fixture with the camera of a phone (section 9.1). Then the eye is not near the mat.
 - The spirit level and the marks are on the top of the fixture. The user reads them from above or from behind. No feature is on the side of the fixture that is near the unit.
 - After the user arms the strobe, the user does not touch the fixture. The user goes away from the unit, to the computer. The user does not stand in front of the unit (on the +Y side, where the player stands).
