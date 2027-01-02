@@ -13,18 +13,26 @@ import numpy as np
 import pytest
 from stream_split import FlashPictures, split_record
 
-from flopshot.analysis import analyse_record, record_input
+from flopshot.analysis import analyse_record, pipeline, record_input
 from flopshot.analysis import frames as fr
 from flopshot.analysis.detect import ClassicDetector
-from flopshot.analysis.quality import BALL_BOUNCED, FLAG_NAMES, IMAGES_DISAGREE, NOT_EXPOSED_FLAG
+from flopshot.analysis.quality import (
+    BALL_BOUNCED,
+    FLAG_NAMES,
+    IMAGES_DISAGREE,
+    LEFT_PICTURE_FLAG,
+    NOT_EXPOSED_FLAG,
+    number_list,
+)
 from flopshot.analysis.result import to_json
+from flopshot.analysis.types import Flash
 from flopshot.storage.model import AppInfo
 from flopshot.storage.reader import read_session, read_shot
 from flopshot.synth.calibration import SyntheticCalibrationProvider
 from flopshot.synth.sets.build import jobs, write_job
 
 #: The flags of a result with a path of a stream window without a lost flash.
-PATH_FLAGS = (*FLAG_NAMES, BALL_BOUNCED, IMAGES_DISAGREE)
+PATH_FLAGS = (*FLAG_NAMES, BALL_BOUNCED, IMAGES_DISAGREE, LEFT_PICTURE_FLAG)
 
 
 def cut(*sizes: int, lost: tuple[int, ...] = ()) -> list[tuple[int, ...]]:
@@ -163,6 +171,7 @@ def test_a_divided_shot_gives_the_values_of_one_frame(shot: Any, name: str) -> N
         NOT_EXPOSED_FLAG,
         BALL_BOUNCED,
         IMAGES_DISAGREE,
+        LEFT_PICTURE_FLAG,
     )
     if not (lost["a"] or lost["b"]):
         assert flag is None
@@ -282,3 +291,112 @@ def test_one_frame_has_no_lists(shot: Any) -> None:
     assert not any("No frame has" in t for t in one.camera_text.values())
     for cam in ("a", "b"):
         assert all(im.obs.other_frames == () for im in one.association.moving[cam])
+
+
+# ---------------------------------------------------------------- the ball left the picture (#683)
+
+
+def flags(res: Any) -> dict[str, Any]:
+    return {f.name: f for f in res.quality.flags}
+
+
+def set_light(record: Any, camera: str, flash: int, light: bool | None) -> None:
+    (frame,) = [
+        f for f in record.cameras[camera].frames if flash in [b.flash for b in f.ball_flashes]
+    ]
+    frame.light = light
+
+
+def test_a_ball_that_leaves_the_picture(driver: Any) -> None:
+    """The ball of this shot is outside the two pictures at the flashes 6 and 7. Their frames have
+    the light of the strobe on the scene, and the detector finds nothing bright in them."""
+    inp, truth, detector, _, pictures = driver
+    groups = cut(3, 2, 1, 1, 1)
+    record = split_record(inp.record, truth, {"a": groups, "b": groups}, pictures=pictures)
+    res = analyse_record(replace(inp, record=record), detector)
+    dark = {(d.camera, d.frame) for d in res.detections if d.status == "dark"}
+    assert len(dark) == 4  # the cause of "not usable" before issue #683
+    assert res.association.not_exposed == {"a": (), "b": ()}
+    assert res.association.left_picture == {"a": (6, 7), "b": (6, 7)}
+    found = flags(res)
+    assert NOT_EXPOSED_FLAG not in found and LEFT_PICTURE_FLAG in res.quality.examined
+    assert found[LEFT_PICTURE_FLAG].value == 4
+    assert "camera A: 6, 7; camera B: 6, 7" in found[LEFT_PICTURE_FLAG].text
+    for cam in ("a", "b"):
+        text = res.camera_text[cam]
+        assert "The ball left the picture after ball flash 5 (flashes 6, 7 are outside)." in text
+        assert "No usable frame" not in text and "No ball image at" not in text
+    # The flag limits no value and changes no confidence.
+    for key in ("ball_speed_mps", "vla_deg", "hla_deg"):
+        assert res.quality.values[key].status == "measured"
+
+
+def test_a_rejected_fit_tells_no_ball_that_left(
+    driver: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The path of a rejected fit is possibly wrong: it does not tell where the ball is."""
+    inp, truth, detector, _, pictures = driver
+    groups = cut(3, 2, 1, 1, 1)
+    record = split_record(inp.record, truth, {"a": groups, "b": groups}, pictures=pictures)
+    checks, paths = pipeline.with_checks, []
+
+    def rejected(*args: Any) -> Any:
+        paths.append(checks(*args))
+        return replace(paths[-1], status="rejected", reason="image_mismatch")
+
+    monkeypatch.setattr(pipeline, "with_checks", rejected)
+    res = analyse_record(replace(inp, record=record), detector)
+    assert paths[0].ok and paths[0].outside == {"a": (6, 7), "b": (6, 7)}
+    assert res.association.left_picture == {}
+    assert LEFT_PICTURE_FLAG not in flags(res)
+    assert LEFT_PICTURE_FLAG not in res.quality.examined
+    assert not any("The ball" in t and "outside" in t for t in res.camera_text.values())
+
+
+def test_a_ball_outside_and_a_flash_in_no_frame(driver: Any) -> None:
+    """A flash that is in no frame, or in a missing frame, stays ``flash_not_exposed``."""
+    inp, truth, detector, _, pictures = driver
+    groups = {"a": [(0, 1, 2), (3, 4), (5,), (7,)], "b": cut(3, 2, 1, 1, 1)}
+    record = split_record(inp.record, truth, groups, pictures=pictures)
+    (frame,) = [f for f in record.cameras["b"].frames if [b.flash for b in f.ball_flashes] == [7]]
+    frame.status, frame.image = "missing", None
+    res = analyse_record(replace(inp, record=record), detector)
+    assert res.association.not_exposed == {"a": (6,), "b": (7,)}
+    assert res.association.left_picture == {"a": (7,), "b": (6,)}
+    assert {NOT_EXPOSED_FLAG, LEFT_PICTURE_FLAG} <= set(flags(res))
+    assert "No frame has ball flash 6." in res.camera_text["a"]
+    assert "No usable frame has ball flash 7." in res.camera_text["b"]
+
+
+@pytest.mark.parametrize("light", [True, False])
+def test_a_frame_without_a_ball_image_inside_the_path(shot: Any, light: bool) -> None:
+    """The path is in the picture at flash 7, but nothing is bright there. A frame with light is a
+    good frame; a dark one is not usable."""
+    inp, truth, detector, _, pictures = shot
+    groups = {"a": cut(3, 4, 1), "b": cut(3, 4, 1)}
+    record = split_record(inp.record, truth, groups, pictures=pictures)
+    frame = record.cameras["a"].frames[5]
+    frame.image = np.full_like(frame.image, 2)
+    set_light(record, "a", 7, light)
+    res = analyse_record(replace(inp, record=record), detector)
+    assert res.association.not_exposed == {"a": () if light else (7,), "b": ()}
+    assert (NOT_EXPOSED_FLAG in flags(res)) is not light
+    assert ("No ball image at ball flash 7" in res.camera_text["a"]) is light
+    assert ("No usable frame has ball flash 7" in res.camera_text["a"]) is not light
+    assert LEFT_PICTURE_FLAG not in flags(res)
+
+
+def test_the_note_of_a_ball_that_is_outside() -> None:
+    flashes = [Flash(0, n, n * 100, n * 100.0, 10) for n in range(8)]
+    text = pipeline._left_text
+    assert text((4, 5, 6, 7), flashes) == (
+        "The ball left the picture after ball flash 3 (flashes 4 to 7 are outside)."
+    )
+    assert text((7,), flashes) == (
+        "The ball left the picture after ball flash 6 (flash 7 is outside)."
+    )
+    assert text((2, 3), flashes) == "The ball is outside the picture at ball flashes 2, 3."
+    assert text(tuple(range(8)), flashes) == (
+        "The ball is outside the picture at ball flashes 0 to 7."
+    )
+    assert number_list((1, 4, 5, 6, 8)) == "1, 4 to 6, 8"
