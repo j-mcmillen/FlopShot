@@ -83,6 +83,8 @@ class ClubContent:
     contact_word: str
     contact_status: str = NONE
     attack_text: str = ""
+    #: Below the angle: "before impact" for an angle that is not the angle at the impact.
+    attack_note: str = ""
     attack_sigma: str = ""
     attack_mark: str = ""
     attack_status: str = NONE
@@ -92,13 +94,12 @@ class ClubContent:
 
 
 def angle_text(value: ShotValue) -> str:
-    """``3.9° down``, ``1.2° up`` or ``0.0°``: words are easier to read than a sign. An angle of the
-    last interval is not the angle at the impact: ``7.7° down, before impact``."""
+    """``3.9° down``, ``1.2° up`` or ``0.0°``: words are easier to read than a sign."""
     assert value.value is not None
     text = f"{abs(value.value):.1f}"
     zero = float(text) == 0.0
     text += "°" if zero else "° up" if value.value > 0 else "° down"
-    return f"{text}, {BEFORE_IMPACT}" if value.method == LAST_INTERVAL else text
+    return text
 
 
 def club_content(entry: ShotDataEntry | None) -> ClubContent:
@@ -141,6 +142,7 @@ def club_content(entry: ShotDataEntry | None) -> ClubContent:
         content.contact_word,
         content.contact_status,
         angle_text(attack),
+        BEFORE_IMPACT if attack.method == LAST_INTERVAL else "",
         sigma,
         mark,
         attack.status,
@@ -184,7 +186,8 @@ class ClubPanel(PaintedBox):
     def show_entry(self, entry: ShotDataEntry | None) -> None:
         self.content = content = club_content(entry)
         self.setToolTip(content.tip)
-        words = ("Club", content.contact_word, content.attack_text, content.attack_mark)
+        angle = ", ".join(w for w in (content.attack_text, content.attack_note) if w)
+        words = ("Club", content.contact_word, angle, content.attack_mark)
         self.setAccessibleName(" ".join(w for w in words if w))
         self.update()
 
@@ -239,6 +242,9 @@ class ClubPanel(PaintedBox):
                 text = content.attack_text  # the tooltip has the uncertainty
             font = self._fitted(text, line_px, width, **look)
             lines.append(_Line(text, font, STATUS_COLOURS[content.attack_status]))
+            if content.attack_note:
+                font = self._fitted(content.attack_note, line_px, width)
+                lines.append(_Line(content.attack_note, font, DETAIL_COLOUR))
             lines.append(mark(content.attack_mark, content.attack_status))
         return lines
 

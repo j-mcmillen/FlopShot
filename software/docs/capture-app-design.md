@@ -1201,7 +1201,7 @@ When the tee watcher found the ball still on the tee after the shot, the app set
 **The club panel** (issue #689, `flopshot.ui.club_panel`) is a small box beside the radar plot. It shows the object `club` of the analysis result ([shot record format](shot-record-format.md), section 12.7):
 
 - The contact class "Solid" or "Topped", always with the mark "estimated".
-- The attack angle in words, for example "3.9° down", with its uncertainty and its mark. The uncertainty is only in the tooltip when the box is too narrow. An angle of the method `"last_interval"` is not the angle at the impact: the text is then "7.7° down, before impact", and the tooltip tells that the angle is usually too much down.
+- The attack angle in words, for example "3.9° down", with its uncertainty and its mark. The uncertainty is only in the tooltip when the box is too narrow. An angle of the method `"last_interval"` is not the angle at the impact: the line "before impact" is then below the angle, and the tooltip tells that the angle is usually too much down.
 - A side view: the ground, the ball, the line of the club at the attack angle and the line of the ball at the vertical launch angle. The angles are the true angles, the target is at the right. A line without a value is not there.
 - Without a class but with an angle: "contact not known" and the angle. Without the two: "no club track", or "not available" for a result without the object `club` or without a sufficiently certain value. These texts are grey: they are not a fault.
 - The tooltip has the height of the club point, the methods and the limits of the values (the bright edge near the toe and the sole, the 40 shots with one 6 iron).

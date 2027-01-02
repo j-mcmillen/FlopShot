@@ -99,13 +99,27 @@ def test_the_contact_and_the_attack_angle_with_their_marks() -> None:
 
 def test_an_angle_of_the_last_interval_tells_that_it_is_before_the_impact() -> None:
     c = club_content(entry(club(-7.7, method="last_interval")))
-    assert c.attack_text == "7.7° down, before impact" and c.attack == -7.7
+    assert (c.attack_text, c.attack_note, c.attack) == ("7.7° down", "before impact", -7.7)
     assert "measured before the impact" in c.tip and "usually too much down" in c.tip
     assert "method: last_interval" in c.tip
-    zero = club_content(entry(club(0.0, method="last_interval")))
-    assert zero.attack_text == "0.0°, before impact"
-    assert "before" not in club_content(entry(club())).attack_text
+    assert club_content(entry(club())).attack_note == ""
     assert "before the impact" not in club_content(entry(club())).tip
+
+
+@pytest.mark.parametrize("size", [(1366, 698), (1920, 1040)])
+def test_the_window_shows_the_line_before_impact(rig: UiRig, size: tuple[int, int]) -> None:
+    start_live(rig)
+    shot_record(rig, 1)
+    rig.emit(event(club(-7.7, method="last_interval")))
+    rig.window.resize(*size)
+    process_events()
+    panel = rig.window.club_panel
+    texts = panel.texts()
+    assert texts[3].startswith("7.7° down") and len(texts) == 6
+    # Without the fonts of a computer, each letter is a wide box: the small window then cuts it.
+    assert texts[4] == "before impact" or (size[0] == 1366 and texts[4].startswith("before"))
+    assert sum(line.height for line in panel.lines()) <= panel._text_area().height()
+    assert "7.7° down, before impact" in panel.accessibleName()
 
 
 def test_an_angle_without_a_contact() -> None:
