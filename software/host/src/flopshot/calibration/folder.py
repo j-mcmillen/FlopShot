@@ -47,6 +47,19 @@ class FolderSolve:
     stored: Path | None
 
 
+def folder_optics(info: Mapping[str, Any]) -> Any:
+    """The optics (``Optics``) in ``capture.json`` (its content ``info``), or None if it has no
+    valid optics. Only for the comparison with the optics that the user gives: the calculation does
+    not use them."""
+    from flopshot.calibration.result import Optics
+
+    data = info.get("optics")
+    try:
+        return Optics(str(data["state"]), str(data.get("note", "")))  # type: ignore[index, union-attr]
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+
+
 def solve_picture_folder(
     folder: Path,
     *,

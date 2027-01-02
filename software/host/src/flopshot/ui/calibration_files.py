@@ -7,9 +7,10 @@ refused is kept and becomes the active camera calibration.
 
 The rotation of each camera (0 or 180) is an input (review I6 of pull request #201). It starts from
 ``capture.json`` of the folder, else from the rotation that the app stored for the cameras. The user
-must confirm values that do not come from ``capture.json``. Only one calculation runs at a time, and
-it goes on when the page hides. The folder field is read when the user stops typing, not at each key
-(issue #345).
+must confirm values that do not come from ``capture.json``. The optics are those of the page. When
+they differ from those of ``capture.json``, the card shows the two values, and the user must confirm
+them (issue #616). Only one calculation runs at a time, and it goes on when the page hides. The
+folder field is read when the user stops typing, not at each key (issue #345).
 
 The only command here is ``ReloadCameraCalibration``.
 """
@@ -17,7 +18,7 @@ The only command here is ``ReloadCameraCalibration``.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import replace
+from dataclasses import astuple, replace
 from pathlib import Path
 from typing import Any
 
@@ -34,7 +35,12 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
 )
 
-from flopshot.calibration.folder import FolderSolve, folder_rotations, solve_picture_folder
+from flopshot.calibration.folder import (
+    FolderSolve,
+    folder_optics,
+    folder_rotations,
+    solve_picture_folder,
+)
 from flopshot.calibration.guidance import with_camera_height
 from flopshot.calibration.result import Optics
 from flopshot.calibration.solve import DEFAULT_SETTINGS
@@ -48,7 +54,7 @@ from flopshot.core import commands as cmd
 from flopshot.ui import style
 from flopshot.ui.board_settings import BoardValues
 from flopshot.ui.browser_jobs import JobRunner
-from flopshot.ui.calibration_values import OPTICS_TEXT, SpacingOffer, ValuesCard
+from flopshot.ui.calibration_values import OPTICS_TEXT, SpacingOffer, ValuesCard, optics_text
 from flopshot.ui.setting_editors import prepare_editor, set_css, text_label
 from flopshot.ui.step_page import Card, push_button
 
@@ -59,6 +65,21 @@ ID_ROLE = int(Qt.ItemDataRole.UserRole)
 LIST_PX, REPORT_PX = 96, 180
 RUN_BUTTON = "Calculate and keep"
 ERROR = style.LEVEL_COLOURS["error"]
+#: The two marks in the note of the optics, as ``ValuesCard.optics`` writes them.
+MARKS = tuple(
+    f"{filters}, {focus}"
+    for filters in ("filters installed", "no IR filters")
+    for focus in ("focus locked", "focus not locked")
+)
+
+
+def optics_differ(page: Optics, folder: Optics | None) -> bool:
+    """The optics of the page are not those of the pictures: another state, or other marks. A
+    folder without optics is as a provisional one. A note that is not of the app (the tool
+    ``flopshot-calibrate`` takes each text) has no marks: then only the state counts."""
+    if folder is None:
+        return page.state == "final"
+    return page.state != folder.state or (folder.note in MARKS and page.note != folder.note)
 
 
 def stored_rotations(store: Any) -> dict[str, int]:
@@ -239,6 +260,9 @@ class FolderCard(Card):
         self.source_label = text_label(name="folder_source")
         self.confirm_check = QCheckBox("The rotation was the same when the pictures were taken")
         self.confirm_check.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.optics_label = text_label(name="folder_optics")
+        self.optics_check = QCheckBox("The optics of this page are correct for these pictures")
+        self.optics_check.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.run_button = push_button(RUN_BUTTON, "It does not use the strobe")
         self.run_button.clicked.connect(self.run)
         self.result_label = text_label(name="folder_result")
@@ -253,6 +277,8 @@ class FolderCard(Card):
         self.rows.addLayout(rotation_row)
         self.rows.addWidget(self.source_label)
         self.rows.addWidget(self.confirm_check)
+        self.rows.addWidget(self.optics_label)
+        self.rows.addWidget(self.optics_check)
         self.rows.addWidget(self.run_button)
         self.rows.addWidget(self.result_label)
         self.rows.addWidget(self.offer)
@@ -260,6 +286,9 @@ class FolderCard(Card):
 
         #: The rotation of capture.json of the folder, or None.
         self.folder_rotation: dict[str, int] | None = None
+        #: The optics of capture.json of the folder, or None.
+        self.folder_optics: Optics | None = None
+        self._page_optics: Optics | None = None  # those that the confirmation is for
         self._setting_rotation = False
         self._pending = False
         self._timer = QTimer(self)
@@ -268,6 +297,7 @@ class FolderCard(Card):
         self._timer.timeout.connect(self.check_folder_now)
         self.folder_edit.textChanged.connect(self._folder_text_changed)
         self.folder_edit.editingFinished.connect(self.check_folder_now)
+        values.changed.connect(self._values_changed)
         self._folder_changed("")
 
     # ------------------------------------------------------------------ the folder, the rotation
@@ -294,20 +324,24 @@ class FolderCard(Card):
             self._folder_changed(self.folder_edit.text())
 
     def _folder_changed(self, text: str) -> None:
-        """A new folder: the rotation of ``capture.json``, else the stored rotation."""
+        """A new folder: the rotation of ``capture.json``, else the stored rotation. Its optics are
+        only for the comparison."""
         from flopshot.calibration.capture import read_capture_info
 
         folder = Path(text.strip()) if text.strip() else None
-        self.folder_rotation = None
+        self.folder_rotation = self.folder_optics = None
         self.offer.show_result(None)  # it is of the folder before
         if folder is not None and folder.is_dir():
             try:
-                self.folder_rotation = folder_rotations(read_capture_info(folder))
+                info = read_capture_info(folder)
             except (OSError, ValueError):
-                self.folder_rotation = None
+                info = {}
+            self.folder_rotation = folder_rotations(info)
+            self.folder_optics = folder_optics(info)
         found = self.folder_rotation
         self._set_rotations(found if found is not None else stored_rotations(self.store))
         self._rotation_changed()
+        self._optics_changed()
 
     def rotations(self) -> dict[str, int]:
         """The rotation of each camera (after the check of a changed folder)."""
@@ -355,6 +389,40 @@ class FolderCard(Card):
         self.source_label.setText(text)
         self.confirm_check.setVisible(self._needs_confirmation())
 
+    # ------------------------------------------------------------------ the optics
+
+    def page_optics(self) -> Optics:
+        return Optics(*self.values.optics())
+
+    def needs_optics_confirmation(self) -> bool:
+        """The optics of the page are not those of ``capture.json`` of the folder."""
+        self.check_folder_now()
+        return self._needs_optics_confirmation()
+
+    def _needs_optics_confirmation(self) -> bool:
+        there = bool(self.folder_edit.text().strip())
+        return there and optics_differ(self.page_optics(), self.folder_optics)
+
+    def _values_changed(self) -> None:
+        """A value of the page changed. Only other optics need a new confirmation."""
+        if self.page_optics() != self._page_optics:
+            self._optics_changed()
+
+    def _optics_changed(self) -> None:
+        """Other optics of the page, or another folder."""
+        self._page_optics = page = self.page_optics()
+        self.optics_check.setChecked(False)
+        there = self.folder_optics
+        found = "no optics" if there is None else f"the optics {optics_text(*astuple(there))}"
+        self.optics_label.setText(
+            f"The values above have the optics {optics_text(*astuple(page))}. capture.json of the "
+            f"folder has {found}. The calculation uses the values above. Check them and confirm "
+            "below."
+        )
+        needs = self._needs_optics_confirmation()
+        self.optics_label.setVisible(needs)
+        self.optics_check.setVisible(needs)
+
     # ------------------------------------------------------------------ the calculation
 
     @property
@@ -386,6 +454,9 @@ class FolderCard(Card):
                 "Check the rotation of each camera and confirm it: " + self.source_label.text()
             )
             return
+        if self.needs_optics_confirmation() and not self.optics_check.isChecked():
+            self._tell("Check the optics and confirm them: " + self.optics_label.text())
+            return
         self.values.complete()
         # The kept board is only for the strobe: the folder has its own one.
         board = BoardValues() if self.values.is_kept else self.values.board_values()
@@ -393,7 +464,7 @@ class FolderCard(Card):
             "board_file": Path(board.path) if board.path else None,
             "square_mm": board.square_mm,
             "marker_mm": board.marker_mm,
-            "optics": Optics(*self.values.optics()),
+            "optics": self.page_optics(),
             "jackknife": self.values.uncertainty_check.isChecked(),
             "calibration_root": self.root(),
             "rotation": self.rotations(),

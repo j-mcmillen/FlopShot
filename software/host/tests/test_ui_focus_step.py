@@ -13,7 +13,7 @@ from typing import Any
 
 import numpy as np
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSettings, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QMenu, QMessageBox, QToolTip, QWidget
 from test_calibration_arms import SETS
@@ -44,7 +44,14 @@ from flopshot.synth.camcal import FastBoardRenderer, board_poses, calibration_ri
 from flopshot.ui import focus_step as fs
 from flopshot.ui import hit_state as hs
 from flopshot.ui import status
-from flopshot.ui.board_settings import BoardValues, save_board_values
+from flopshot.ui.board_settings import (
+    GONE_TEXT,
+    NOT_READ_TEXT,
+    WHERE_TEXT,
+    WRONG_TEXT,
+    BoardValues,
+    save_board_values,
+)
 from flopshot.ui.fake import tee_event
 from flopshot.ui.fit import ElidedButton
 from flopshot.ui.hit_state import HitKind
@@ -521,6 +528,7 @@ def test_the_pictures_of_the_board_block_the_start(rig: UiRig) -> None:
 
 def test_what_is_missing_blocks_the_start(rig: UiRig, tmp_path: Path) -> None:
     page = shown(rig)
+    (tmp_path / "bad.json").write_text("{}[", "utf-8")
     for event, back, text in (
         (out.LinkStatus(1, False, False, "lost"), LINK, fs.NO_LINK_TEXT),
         (out.CameraStatus(1, "b", False, None, "lost"), CAMERAS["b"], "Camera B"),
@@ -532,7 +540,16 @@ def test_what_is_missing_blocks_the_start(rig: UiRig, tmp_path: Path) -> None:
     for values, text in (
         (BoardValues(), "No board is selected."),
         (BoardValues(str(tmp_path / "none.json")), "none.json is not valid"),
-        (BoardValues(str(tmp_path / "board.json"), 10.0), "its values are wrong"),
+        (
+            BoardValues(str(tmp_path / "board.json"), 5.0, 12.9),
+            "square 5.000 mm, marker 12.900 mm. The marker must be more than 0 mm and less than "
+            "the square.",
+        ),
+        (BoardValues(str(tmp_path / "board.json"), 10.0), "square 10.000 mm, marker 13.000 mm."),
+        (
+            BoardValues(str(tmp_path / "bad.json"), 5.0, 12.9),
+            f"bad.json is not valid: {WRONG_TEXT}",
+        ),
     ):
         save_board_values(rig.store, values)
         rig.window.update_setup()
@@ -547,6 +564,74 @@ def test_what_is_missing_blocks_the_start(rig: UiRig, tmp_path: Path) -> None:
     assert "18.050 mm (measured)" in page.conditions_label.text()
     page.start_button.click()
     assert rig.fake_app.commands[1].board.square_m == pytest.approx(0.01805)
+
+
+def test_the_step_starts_with_the_kept_board_of_the_last_run(tmp_path: Path) -> None:
+    """Issue #676: a new start of the app, and no visit of the page Camera calibration."""
+    write_board(DEFAULT_BOARD, tmp_path)
+    store = QSettings(str(tmp_path / "ui.ini"), QSettings.Format.IniFormat)  # that of ``UiRig``
+    save_board_values(store, BoardValues(str(tmp_path / "board.json"), 17.93, 12.9))
+    del store
+    with UiRig(tmp_path) as rig:
+        page = shown(rig)
+        assert "17.930 mm (measured)" in page.conditions_label.text()
+        rig.clear_sent()
+        page.start_button.click()
+        sent = rig.fake_app.commands
+        assert [type(c) for c in sent] == [type(c) for c in START]
+        assert (sent[1].board.square_m, sent[1].board.marker_m) == (
+            pytest.approx(0.01793),
+            pytest.approx(0.0129),
+        )
+
+
+def test_a_focus_value_tells_that_the_lenses_are_open(rig: UiRig) -> None:
+    """The mark "Focus locked" goes also when the event of the light is not there."""
+    page = shown(rig)
+    focus_check = rig.window.calibration_page.values.focus_check
+    focus_check.setChecked(True)
+    page.start_button.click()
+    rig.emit(out.FocusEvent(1, True), light("waiting"))
+    assert focus_check.isChecked()
+    rig.emit(out.FocusEvent(2, True, {"a": reading(5.0)}))
+    assert not focus_check.isChecked()
+
+
+def test_the_text_beside_the_state_tells_that_the_board_is_missing(
+    rig: UiRig, tmp_path: Path
+) -> None:
+    """Issue #676: no board file was kept, and "see the list below" was not clear."""
+    page = shown(rig)
+    for path, text in (("", "No board is selected."), ("none.json", GONE_TEXT)):
+        save_board_values(rig.store, BoardValues(str(tmp_path / path) if path else ""))
+        rig.window.update_setup()
+        shows = page.state_label.text()
+        assert shows.startswith(fs.NO_START_TEXT) and text in shows and WHERE_TEXT in shows
+        assert page.board_button.isVisible() and not page.start_button.isEnabled()
+    rig.emit(out.LinkStatus(1, False, False, "lost"))  # more than one: the list has them
+    assert "see the list below" in page.state_label.text()
+
+
+def test_a_board_file_that_was_not_readable_is_read_again(
+    rig: UiRig, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Another program had the file open. Its time and its size did not change after that."""
+    read = Path.read_bytes
+
+    def locked(path: Path) -> bytes:
+        if path.name == "board.json":
+            raise PermissionError("locked")
+        return read(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_bytes", locked)
+        page = shown(rig)
+        rig.window.update_setup()
+        assert NOT_READ_TEXT in page.conditions_label.text()
+        assert not page.start_button.isEnabled()
+        assert sum("the kept board" in r.message for r in caplog.records) == 1
+    rig.window.update_setup()
+    assert page.start_button.isEnabled()
 
 
 # ---------------------------------------------------------------- the display

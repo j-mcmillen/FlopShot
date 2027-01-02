@@ -5,6 +5,7 @@ SAFETY: the button of this page arms the strobe while a person goes to the unit.
 
 from __future__ import annotations
 
+import json
 import threading
 from collections.abc import Callable, Iterator
 from dataclasses import replace
@@ -13,7 +14,7 @@ from typing import Any
 
 import numpy as np
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSettings, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QWidget
 from test_calibration_calframes_e2e import SHUTTERS
@@ -31,6 +32,7 @@ from test_ui_top_bar import armed, idle
 from ui_rig import UiRig, font_boxes, process_events
 
 from flopshot.calibration.board import DEFAULT_BOARD, write_board
+from flopshot.calibration.capture import CAPTURE_FORMAT
 from flopshot.calibration.flash_pictures import (
     NO_BURST,
     NO_BURST_HELP,
@@ -38,8 +40,8 @@ from flopshot.calibration.flash_pictures import (
     START_AGAIN,
     CameraPose,
 )
-from flopshot.calibration.folder import FolderSolve
-from flopshot.calibration.result import Reason
+from flopshot.calibration.folder import FolderSolve, folder_optics
+from flopshot.calibration.result import Optics, Reason
 from flopshot.core import board_capture as core_board
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
@@ -57,11 +59,14 @@ from flopshot.ui.board_settings import (
     HEIGHT_KEY,
     SPACING_KEY,
     BoardValues,
+    OpticsValues,
     load_board_values,
     load_height_mm,
+    load_optics,
     load_spacing_mm,
+    save_optics,
 )
-from flopshot.ui.calibration_values import OPTICS_TEXT
+from flopshot.ui.calibration_values import OPTICS_TEXT, UNLOCKED_TEXT
 from flopshot.ui.fit import ElidedButton
 from flopshot.ui.hit_state import HitKind
 from flopshot.ui.main_window import Page
@@ -1322,7 +1327,10 @@ def test_the_list_shows_the_sizes_that_the_click_sends(rig: UiRig) -> None:
 
 def test_a_board_that_is_not_valid(rig: UiRig, tmp_path: Path) -> None:
     page = shown(rig)
-    for path, text in ((tmp_path / "none.json", "cannot read"), ("", "No board is selected")):
+    for path, text in (
+        (tmp_path / "none.json", "not there any more"),
+        ("", "No board is selected"),
+    ):
         page.values.board_edit.setText(str(path))
         rig.clear_sent()
         page._start()  # the field was not complete at the click
@@ -1435,6 +1443,66 @@ def test_the_app_keeps_the_camera_spacing(rig: UiRig) -> None:
     page.values.board_edit.setText("two.json")  # another board, the same unit
     page.values.commit()
     assert page.values.spacing_mm() == load_spacing_mm(rig.store) == 350.0
+
+
+def test_the_app_keeps_the_optics(rig: UiRig) -> None:
+    """Issue #616, part 2."""
+    values = shown(rig).values
+    assert load_optics(rig.store) is None
+    values.optics_combo.setCurrentIndex(1)
+    values.filters_check.setChecked(True)
+    values.focus_check.setChecked(True)
+    store = QSettings(rig.store.fileName(), QSettings.Format.IniFormat)  # from the file
+    assert load_optics(store) == OpticsValues("final", True, True)
+    again = cs.ValuesCard(store)
+    assert again.optics() == ("final", "filters installed, focus locked")
+    assert not again.optics_problem()
+    again.board_edit.setText("two.json")  # another board, the same unit
+    again.commit()
+    assert load_optics(store) == OpticsValues("final", True, True)
+    again.filters_check.setChecked(False)
+    assert load_optics(store) == OpticsValues("final", False, True)
+
+
+@pytest.mark.parametrize("state", ["", "text", "Final"])
+def test_a_kept_state_of_the_optics_that_is_not_valid(rig: UiRig, state: str) -> None:
+    rig.store.setValue("camera_calibration/optics", state)
+    assert load_optics(rig.store) is None
+    assert cs.ValuesCard(rig.store).optics()[0] == "provisional"
+    rig.store.setValue("camera_calibration/optics", "final")
+    rig.store.setValue("camera_calibration/focus_locked", "text")
+    assert load_optics(rig.store) == OpticsValues("final", False, False)
+
+
+def test_the_focus_step_removes_the_mark_focus_locked(rig: UiRig) -> None:
+    """The user possibly turned a lens: a final calibration needs the mark again."""
+    page = shown(rig)
+    values = page.values
+    values.optics_combo.setCurrentIndex(1)
+    values.filters_check.setChecked(True)
+    values.focus_check.setChecked(True)
+    rig.window.show_step(StepKey.FOCUS)
+    rig.window.focus_page.start_button.click()
+    rig.emit(out.FocusEvent(1, True), light("waiting"))
+    assert values.focus_check.isChecked()  # the light is not on: nobody turned a lens
+    rig.emit(light("on"))
+    assert not values.focus_check.isChecked() and values.filters_check.isChecked()
+    assert load_optics(rig.store) == OpticsValues("final", True, False)
+    rig.window.focus_page.end_button.click()
+    rig.emit(out.FocusEvent(2, False), light("off"))
+    shown(rig)
+    assert values.message.isVisible() and values.message.text() == UNLOCKED_TEXT
+    assert not page.start_button.isEnabled() and OPTICS_TEXT in page.conditions_label.text()
+    values.focus_check.setChecked(True)
+    assert not values.message.isVisible() and page.start_button.isEnabled()
+    assert load_optics(rig.store) == OpticsValues("final", True, True)
+
+
+def test_the_light_of_the_pictures_keeps_the_mark_focus_locked(rig: UiRig) -> None:
+    page = lit(rig)
+    page.values.focus_check.setChecked(True)
+    rig.emit(light("on"))
+    assert page.values.focus_check.isChecked()
 
 
 @pytest.mark.parametrize("value", ["", "text", "nan", "inf", "0", "-350", "99.9", "35000"])
@@ -1564,6 +1632,174 @@ def test_a_picture_folder_does_not_get_the_kept_board(
     run()
     assert page.values.spacing_spin.text() == "350.0"
     assert seen[2]["settings"].mechanical_baseline_m == 0.35
+
+
+FILTERS_ONLY = "filters installed, focus not locked"
+BOTH_MARKS = "filters installed, focus locked"
+NO_MARKS = "no IR filters, focus not locked"
+
+
+class PictureFolder:
+    """The card of the folder with a folder that has ``optics`` in its ``capture.json``. ``solved``:
+    the optics of each calculation."""
+
+    def __init__(self, page: Any, folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.card, self.path, self.solved = page.folder, folder, []
+
+        def solve(_folder: Path, **kwargs: Any) -> None:
+            self.solved.append(kwargs["optics"])
+            raise ValueError("test")
+
+        monkeypatch.setattr("flopshot.ui.calibration_files.solve_picture_folder", solve)
+
+    def select(self, optics: dict[str, str] | None) -> None:
+        info: dict[str, Any] = {"format": CAPTURE_FORMAT, "rotation": {"a": 0, "b": 0}}
+        if optics is not None:
+            info["optics"] = optics
+        (self.path / "capture.json").write_text(json.dumps(info), "utf-8")
+        self.card.folder_edit.clear()
+        self.card.folder_edit.setText(str(self.path))
+
+    def run(self) -> str:
+        """The text below the button after the click."""
+        self.card.run_button.click()
+        assert self.card.jobs is None or self.card.jobs.wait_idle(10.0)
+        return str(self.card.result_label.text())
+
+
+@pytest.fixture
+def final_rig(tmp_path: Path, board_file: Path) -> Iterator[UiRig]:
+    """A new start of the app with the kept optics "Final" and the two marks."""
+    store = QSettings(str(tmp_path / "ui.ini"), QSettings.Format.IniFormat)  # that of ``UiRig``
+    save_optics(store, OpticsValues("final", True, True))
+    del store
+    with UiRig(tmp_path) as r:
+        give_board(r.window, board_file)
+        assert r.window.calibration_page.values.optics() == ("final", BOTH_MARKS)
+        yield r
+
+
+def test_a_final_folder_after_the_focus_step_gives_no_final_calibration(
+    final_rig: UiRig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of pull request 685, finding 1: the folder uses the optics of the page."""
+    page = shown(final_rig)
+    card = page.folder
+    pictures = PictureFolder(page, tmp_path, monkeypatch)
+    pictures.select({"state": "final", "note": BOTH_MARKS})
+    assert not card.optics_check.isVisible()
+    page.values.unlock_focus()  # the light of the focus step is on
+    assert card.optics_check.isVisible() and card.needs_optics_confirmation()
+    assert f"final ({FILTERS_ONLY})" in card.optics_label.text()
+    assert f"final ({BOTH_MARKS})" in card.optics_label.text()
+    card.optics_check.setChecked(True)
+    assert pictures.run() == OPTICS_TEXT and pictures.solved == []
+    page.values.optics_combo.setCurrentIndex(0)
+    assert not card.optics_check.isChecked()  # it was for other optics
+    assert pictures.run().startswith("Check the optics and confirm them") and pictures.solved == []
+    card.optics_check.setChecked(True)
+    pictures.run()
+    assert pictures.solved == [Optics("provisional", FILTERS_ONLY)]
+
+
+@pytest.mark.parametrize(
+    "optics", [{"state": "provisional", "note": NO_MARKS}, None], ids=["provisional", "none"]
+)
+def test_a_folder_does_not_become_final_without_a_confirmation(
+    final_rig: UiRig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, optics: dict[str, str] | None
+) -> None:
+    """Review of pull request 685, finding 2: the user sets "Focus locked" again for the next
+    pictures, and the folder is of before."""
+    page = shown(final_rig)
+    card = page.folder
+    pictures = PictureFolder(page, tmp_path, monkeypatch)
+    page.values.unlock_focus()
+    page.values.focus_check.setChecked(True)
+    pictures.select(optics)
+    assert card.optics_check.isVisible()
+    assert f"final ({BOTH_MARKS})" in card.optics_label.text()
+    there = "no optics" if optics is None else f"provisional ({NO_MARKS})"
+    assert there in card.optics_label.text()
+    assert pictures.run().startswith("Check the optics and confirm them") and pictures.solved == []
+    card.optics_check.setChecked(True)
+    page.values.square_spin.setValue(18.05)  # not the optics: the confirmation stays
+    assert card.optics_check.isChecked()
+    pictures.select(optics)
+    assert not card.optics_check.isChecked()  # a new folder needs a new one
+    card.optics_check.setChecked(True)
+    pictures.run()
+    assert pictures.solved == [Optics("final", BOTH_MARKS)]
+
+
+@pytest.mark.parametrize(
+    ("final", "optics"),
+    [
+        (True, {"state": "final", "note": BOTH_MARKS}),
+        (True, {"state": "final", "note": "lens 6 mm"}),  # a text of ``flopshot-calibrate``
+        (False, {"state": "provisional", "note": NO_MARKS}),
+        (False, None),
+    ],
+)
+def test_equal_optics_need_no_confirmation(
+    request: pytest.FixtureRequest,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    final: bool,
+    optics: dict[str, str] | None,
+) -> None:
+    page = shown(request.getfixturevalue("final_rig" if final else "rig"))
+    pictures = PictureFolder(page, tmp_path, monkeypatch)
+    pictures.select(optics)
+    assert not page.folder.optics_check.isVisible() and not page.folder.optics_label.isVisible()
+    pictures.run()
+    assert pictures.solved == [Optics("final", BOTH_MARKS) if final else Optics(note=NO_MARKS)]
+
+
+def test_other_marks_need_a_confirmation(
+    rig: UiRig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    page = shown(rig)
+    pictures = PictureFolder(page, tmp_path, monkeypatch)
+    pictures.select({"state": "provisional", "note": FILTERS_ONLY})
+    assert page.folder.optics_check.isVisible()
+    page.values.filters_check.setChecked(True)
+    assert not page.folder.optics_check.isVisible()
+
+
+def test_the_list_shows_the_optics_and_the_marks(rig: UiRig) -> None:
+    page = shown(rig)
+    assert f"Optics: provisional ({NO_MARKS})." in page.conditions_label.text()
+    page.values.filters_check.setChecked(True)
+    page.values.optics_combo.setCurrentIndex(1)
+    assert f"Optics: final ({FILTERS_ONLY}). {OPTICS_TEXT}" in page.conditions_label.text()
+    page.values.focus_check.setChecked(True)
+    assert f"Optics: final ({BOTH_MARKS})." in page.conditions_label.text()
+    assert OPTICS_TEXT not in page.conditions_label.text()
+
+
+def test_provisional_removes_the_text_of_the_focus_step(final_rig: UiRig) -> None:
+    values = shown(final_rig).values
+    values.unlock_focus()
+    assert values.message.text() == UNLOCKED_TEXT
+    values.optics_combo.setCurrentIndex(0)
+    assert not values.message.isVisible()
+    values.optics_combo.setCurrentIndex(1)
+    assert not values.message.isVisible()
+
+
+@pytest.mark.parametrize(
+    ("info", "optics"),
+    [
+        ({"optics": {"state": "final", "note": "x"}}, Optics("final", "x")),
+        ({"optics": {"state": "provisional"}}, Optics()),
+        ({"optics": {"state": "good"}}, None),
+        ({"optics": "final"}, None),
+        ({"optics": None}, None),
+        ({}, None),
+    ],
+)
+def test_the_optics_of_a_picture_folder(info: dict[str, Any], optics: Optics | None) -> None:
+    assert folder_optics(info) == optics
 
 
 def test_a_picture_folder_offers_its_measured_camera_spacing(rig: UiRig, tmp_path: Path) -> None:

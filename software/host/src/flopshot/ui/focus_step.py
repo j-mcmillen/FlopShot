@@ -74,6 +74,7 @@ DONE_BUTTON = "The focus is set"
 END_BUTTON = "End the focus step"
 RESET_BUTTON = "Reset best focus"
 BOARD_BUTTON = "Change the board..."
+NO_START_TEXT = "The focus step cannot start."
 
 #: Above the button (docs/safety.md, section 2.3, "The arm of a calibration step").
 CAUTION_TEXT = (
@@ -325,11 +326,13 @@ def focus_view(i: FocusInputs) -> FocusView:
         text = f"{text} {r_text(i)}".strip()
         return FocusView(word, GREY, text, conditions, AGAIN_BUTTON, ready)
     now = "The strobe is armed now. " if i.armed else ""
-    text = (
-        f"{now}{TEE_BEFORE_TEXT if i.tee_arm else BEFORE_TEXT}"
-        if ready
-        else "Something is missing: see the list below."
-    )
+    missing = [text for ok, text in conditions if not ok]
+    if ready:
+        text = f"{now}{TEE_BEFORE_TEXT if i.tee_arm else BEFORE_TEXT}"
+    elif not i.board_ok and len(missing) == 1:
+        text = f"{NO_START_TEXT} {missing[0]}"  # the user did not see it in the list (issue #676)
+    else:
+        text = "Something is missing: see the list below."
     button = AGAIN_BUTTON if i.was_done else START_BUTTON
     return FocusView(word, GREY, text, conditions, button, ready)
 
@@ -398,6 +401,8 @@ class FocusStep(QObject):
     the step is active), ending (the end is sent), or late (the core did not confirm the end)."""
 
     changed = Signal()
+    #: The light of the step is on: from now, the user possibly turns a lens (issue #616).
+    lenses_open = Signal()
 
     def __init__(self, proxy: Any, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -560,6 +565,8 @@ class FocusStep(QObject):
         elif self.held:
             self.state = "active"
             self.run.text = event.text
+            if event.cameras:
+                self.lenses_open.emit()
             for camera, reading in event.cameras.items():
                 key = camera, reading.source
                 self.best[key] = max(self.best.get(key, 0.0), reading.value)
@@ -580,6 +587,8 @@ class FocusStep(QObject):
         if self.state == "active":  # before that, the event is of the step before
             if event.state != "off":
                 self.run.lit = True
+                if event.state == "on":
+                    self.lenses_open.emit()
             elif self.run.lit:
                 self.release(event.text or ENDED_TEXT)
                 return

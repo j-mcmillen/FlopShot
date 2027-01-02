@@ -168,8 +168,13 @@ STEP_USES = {
     "phase",
     "busy",
     "active",
+    # A signal out of the focus step (issue #676): its light is on, thus the mark "Focus locked" of
+    # the page "Camera calibration" is not proved any more. It starts nothing and sends no command.
+    "lenses_open",
 }
-PAGE_USES = {"show_state", "inputs", "folder"}
+#: "unlock_focus" (issue #676) removes the mark "Focus locked" of the page "Camera calibration". It
+#: changes a value of the page only.
+PAGE_USES = {"show_state", "inputs", "folder", "unlock_focus"}
 #: What the page "Camera calibration" can do with the focus step of the other page (``self.focus``
 #: and ``focus``): it ends that step, and it never starts it.
 OTHER_USES = {"busy", "loose", "end"}
