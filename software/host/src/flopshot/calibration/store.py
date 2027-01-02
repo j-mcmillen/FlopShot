@@ -20,6 +20,7 @@ import json
 import logging
 import re
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -919,3 +920,90 @@ class RealCalibrationProvider:
     ) -> RecordCalibration:
         scal, cid = self.selection(session, record)
         return self.selected_calibration(session, record_dir, record, scal, cid)
+
+
+class SessionCalibrationChoiceError(ValueError):
+    """The session calibration that the user gave cannot be used (the reason is in the text)."""
+
+
+#: The text that selects the newest usable session calibration of the session.
+LATEST_SESSION_CALIBRATION = "latest"
+
+
+def chosen_session_calibration(session_folder: Path, choice: str) -> SessionCalibration:
+    """The session calibration that the user selects by hand (issue #693; calibration.md, section
+    10.2), also one that was made after the shots. ``choice``:
+
+    - ``"latest"``: the newest one of the session that has not the status ``"fail"``;
+    - an identifier (``sc-2027-01-01-3``): that one of the session;
+    - else the path of a session calibration file, for example of another session.
+
+    ``SessionCalibrationChoiceError`` if there is none, if the file cannot be read, or if it has
+    the status ``"fail"``: such a result is never used."""
+    if choice == LATEST_SESSION_CALIBRATION or _SC_ID_RE.match(choice):
+        stored = load_session_calibrations(session_folder)
+        if choice == LATEST_SESSION_CALIBRATION:
+            stored = [s for s in stored if s.status != "fail"]
+        else:
+            stored = [s for s in stored if s.session_calibration_id == choice]
+        if not stored:
+            what = (
+                "no session calibration that can be used (each one failed, or there is none)"
+                if choice == LATEST_SESSION_CALIBRATION
+                else f"no session calibration {choice}"
+            )
+            raise SessionCalibrationChoiceError(f"{Path(session_folder).name}: {what}")
+        found = stored[-1]
+    else:
+        path = Path(choice)
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            found = session_calibration_from_json(data)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise SessionCalibrationChoiceError(
+                f"{path.name}: cannot be read as a session calibration ({type(exc).__name__}: "
+                f"{exc})"
+            ) from exc
+    if found.status == "fail":
+        raise SessionCalibrationChoiceError(
+            f"the session calibration {found.session_calibration_id} failed "
+            f"({', '.join(found.reasons)}): it is never used"
+        )
+    return found
+
+
+class GivenCalibrationProvider(RealCalibrationProvider):
+    """``RealCalibrationProvider`` with one session calibration for each record, in place of the
+    newest one before the record. The user gives it (``flopshot-analyse
+    --session-calibration``): the unit did not move between it and the shots, and only the user
+    knows that."""
+
+    def __init__(self, given: SessionCalibration, calibration_root: Path | None = None) -> None:
+        super().__init__(calibration_root)
+        self.given = given
+
+    def selection(
+        self, session: SessionData, record: ShotRecord | None
+    ) -> tuple[SessionCalibration | None, str | None]:
+        return self.given, self.given.calibration_id
+
+    def selected_calibration(
+        self,
+        session: SessionData,
+        record_dir: Path,
+        record: ShotRecord,
+        scal: SessionCalibration | None,
+        calibration_id: str | None,
+    ) -> RecordCalibration:
+        """The movement check of the record used the session calibration of its time. Its status
+        does not tell about another session calibration."""
+        values = super().selected_calibration(session, record_dir, record, scal, calibration_id)
+        given = self.given.session_calibration_id
+        # A file of another session can have the same identifier.
+        own = any(
+            s.session_calibration_id == given and s.created_utc == self.given.created_utc
+            for s in self._session_calibrations(session)
+        )
+        if own and values.movement.session_calibration_id == given:
+            return values
+        return replace(values, movement=MovementStatus("not_run", session_calibration_id=given))

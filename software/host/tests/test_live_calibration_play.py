@@ -222,6 +222,77 @@ def test_live_with_a_failed_session_calibration_is_equal_to_the_replay(
     assert failed.modes[-2:] == [live_module.MODE_FULL, live_module.MODE_NO_SESSION]
 
 
+# ---------------------------- a session calibration that is made after the shots (issue #693)
+
+
+@pytest.fixture(scope="module")
+def late(source: Path, make_root: MakeRoot) -> Played:
+    """A failed session calibration, two shots, then a good session calibration. The unit did not
+    move."""
+    data_root = make_root("late")
+    make_store(data_root, camera_result(source))
+    steps = [Calibrate(fail=True), Shot(), Shot(), Calibrate()]
+    return play(source, data_root, steps, calibration=LIVE)
+
+
+def test_a_session_without_a_good_session_calibration_records_each_shot(late: Played) -> None:
+    """The session calibration failed: each shot still has its record with the pictures of the two
+    cameras and a live result. Only the values that need the target line are missing."""
+    records = sorted((late.folder / "records").iterdir())
+    assert [r.name for r in records] == ["0001_shot", "0002_shot"]
+    for n, record in enumerate(records, start=1):
+        assert (record / "shot.json").is_file()
+        assert list(record.glob("cam_a_*")) and list(record.glob("cam_b_*"))
+        assert late.live[n]["cameras_used"] == ["a", "b"]
+        assert late.live[n]["shot"]["ball_speed_mps"]["status"] != "none"
+        assert late.live[n]["shot"]["hla_deg"]["status"] == "none"
+    assert late.end_errors == []
+
+
+@pytest.mark.parametrize("how", ["latest", "id", "file"])
+def test_the_records_get_a_session_calibration_that_was_made_after_them(
+    base: Played, late: Played, tmp_path: Path, how: str
+) -> None:
+    """Without the option, no session calibration applies (vision design, section 11.1). With it,
+    the values are those of a session whose calibration was made before the shots."""
+    given = late.session_calibrations[1]
+    file = late.folder / "calibrations" / f"{given}.json"
+    choice = {"latest": "latest", "id": given, "file": str(file)}[how]
+    results = replay(late, tmp_path / "late", "real", "--session-calibration", choice)
+    for n in (1, 2):
+        assert results[n]["session_calibration_id"] == given
+        assert results[n]["shot"]["hla_deg"]["status"] != "none"
+        for key in ("ball_speed_mps", "vla_deg", "hla_deg"):
+            found, want = (r[n]["shot"][key]["value"] for r in (results, base.live))
+            assert found == pytest.approx(want, abs=1e-6)
+
+
+def test_the_command_tells_that_a_later_session_calibration_is_there(
+    late: Played, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    results = replay(late, tmp_path / "late", "real")
+    assert [results[n]["session_calibration_id"] for n in (1, 2)] == [None, None]
+    printed = capsys.readouterr().out
+    assert "2 shot record(s) have no session calibration" in printed
+    assert "--session-calibration latest --force" in printed
+
+
+def test_a_failed_session_calibration_is_never_used_by_hand(
+    late: Played, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    failed_id = late.session_calibrations[0]
+    assert not replay(late, tmp_path / "a", "real", "--session-calibration", failed_id)
+    assert "it is never used" in capsys.readouterr().err
+    assert not replay(late, tmp_path / "b", "real", "--session-calibration", "sc-2020-01-01-9")
+    assert "no session calibration sc-2020-01-01-9" in capsys.readouterr().err
+    assert not replay(late, tmp_path / "c", "none", "--session-calibration", "latest")
+    assert "only for --calibration real" in capsys.readouterr().err
+    other = tmp_path / "other.json"
+    other.write_text("[]", encoding="utf-8")
+    assert not replay(late, tmp_path / "d", "real", "--session-calibration", str(other))
+    assert "cannot be read as a session calibration" in capsys.readouterr().err
+
+
 # ------------------------------------------- a camera calibration that cannot be used
 
 

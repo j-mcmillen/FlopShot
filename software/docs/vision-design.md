@@ -2365,7 +2365,7 @@ A spin rate from the model has more than 3 targets (30 %) in 27 of 48 values of 
 ### 11.1 Which calibration applies
 
 - **Camera calibration.** The calibration with the `calibration_id` that the session calibration of the record names (the newest one before the record, the next rule). If there is no session calibration before the record, the calibration with the `calibration_id` of the session (task V3-T2). Thus the two calibrations agree: the aim and the level of a session calibration were calculated with the lens data of the camera calibration that it names. The analysis uses the lens data of each camera (section 8.3) and the position of camera B (`R_unit_cam_b`, `t_unit_cam_b`). With a session calibration, the analysis uses `t_unit_cam_b` of the session calibration (section 6.6).
-- **Session calibration.** The newest session calibration of the session with `created_utc` before the record. A session calibration after the record does not apply to it in the first version (owner decision).
+- **Session calibration.** The newest session calibration of the session with `created_utc` before the record. A session calibration after the record does not apply to it in the first version (owner decision). Only the user can give one for the records of a session, by hand: `flopshot-analyse --session-calibration` (issue #693; [calibration](calibration.md), section 10.2).
   - If that session calibration has the status `"fail"`, no session calibration applies to the record. The analysis does not use an older one, because the unit can have moved.
   - If it used a different `calibration_id` than the camera calibration that the analysis gets, no session calibration applies. The analysis writes a warning in the log. With the rule for the camera calibration above this does not occur for the stored calibrations.
   - When a new camera calibration becomes the calibration of the session after a session calibration, the app solves the session calibration again with the new camera calibration, if it can (owner decision of 25 December 2026, issue #411; [capture app design](capture-app-design.md), section 16.1). The result is a new session calibration, and the two rules above select it for the next records. If the app cannot do this, a warning tells the user to do the session calibration again.
@@ -2532,6 +2532,7 @@ The code is `flopshot.core.analysis` (`LiveAnalysis`). [The capture app design](
 ### 12.4 Command for recorded sessions (task V4-T6)
 
     flopshot-analyse <session folder> [--records 3-10] [--detector classic]
+                     [--session-calibration latest|<id>|<file>]
 
 The command reads the session and the records with `flopshot.storage.reader`, selects the calibrations (section 11.1) and calls `analyse_record` for each record. It ignores the `.partial` folders. It takes the session lock while it writes. It writes `analysis.json` if the record has no result, else `analysis_<n>.json`, with `origin` `"replay"` (shot record format, section 12). It writes a summary line for each record: the record number, the status of each value and the flags.
 

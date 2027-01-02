@@ -532,6 +532,27 @@ The rotation of each camera (0 or 180) is an input of the page. The values come 
   Two cameras with equal identities (the test cameras) are never "exchanged". The core gives each warning one time for each calibration, the analysis writes it one time into the log. When the first camera that connects is on the USB port of the other camera, the core links the calibration only after the second camera connected. Until then the warning and the badge tell that the app waits for the second camera before it uses the calibration.
 - The optics state of the active calibration is in the status event of the core, in the badge (for example "Cal ok 0.60 m (provisional)") and in the session tab. A provisional calibration is used for the analysis, with the mark "(provisional)" (owner decision of 13 December 2026). The infrared filters are now fitted: do a final calibration (`--optics final --filters-installed --focus-locked`). `session.json` and `analysis.json` do not record the optics state at this time.
 
+### 10.2 A session calibration that was made after the shots, or that is given by hand
+
+A session without a good session calibration still records each shot: the pictures, the radar and the sound do not need it. The live result of such a shot has the ball speed (from the two cameras and the camera calibration) but no horizontal launch angle. Thus do not stop a session at a new place because the session calibration fails. Do the shots, and do the session calibration again in the same session, before or after the shots.
+
+The automatic rule does not change: the newest session calibration **before** a shot applies to it, and none applies if that one failed ([vision design](vision-design.md), section 11.1). For the other shots, the user gives the session calibration by hand, after the session:
+
+    flopshot-analyse <session folder> --session-calibration latest --force
+
+| Value of `--session-calibration` | Session calibration |
+| --- | --- |
+| `latest` | The newest one of the session that did not fail |
+| An identifier, for example `sc-2027-01-01-3` | That one of the session |
+| A path | A session calibration file, `calibrations\sc-<day>-<n>.json`, also of another session |
+
+- It applies to each selected record. `--records` selects the records: give it if the unit moved during the session.
+- **The unit must not have moved between the shots and that session calibration.** Only the user knows this. The movement status of the record stays only if its check used the same session calibration. Else it is `"not_run"`, and the result has the quality flag `movement_not_known`.
+- A session calibration with the status `"fail"` is never used, also not by hand. Its camera calibration must be in the store of the data root of the session (section 10.1). If not, the command stops and writes nothing.
+- Records of the live analysis have a result of the same version: `--force` is then necessary. The new result is one more file, and it becomes the best result of the record.
+- Without the option, the command tells how many of the selected records have no session calibration, if the session has one that can be used.
+- The option is only for the real calibration. A played (synthetic) session needs `--calibration real`.
+
 ## 11. Light and safety
 
 **Light.** With the infrared filters the cameras see only the light near 850 nm. The room light gives almost nothing. The light for the pictures is that of the strobe of the unit: the calibration flashes for the pictures, and the watch flashes for the focus step (section 5.5). A continuous lamp is not necessary. The board must be matte (section 3.2): a glossy board reflects the strobe into the cameras. If a picture is too bright, hold the board farther away or tilt it.
