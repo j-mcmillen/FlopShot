@@ -527,12 +527,11 @@ def _left_text(left: tuple[int, ...], flashes: Sequence[Flash]) -> str:
     if before and not [n for n in numbers if n > left[0] and n not in left]:
         return (
             f"The ball left the picture after ball flash {before[-1]} "
-            f"({'flashes' if many else 'flash'} {number_list(left)} "
+            f"(flash{'es' if many else ''} {number_list(left)} "
             f"{'are' if many else 'is'} outside)."
         )
     return (
-        f"The ball is outside the picture at ball {'flashes' if many else 'flash'} "
-        f"{number_list(left)}."
+        f"The ball is outside the picture at ball flash{'es' if many else ''} {number_list(left)}."
     )
 
 

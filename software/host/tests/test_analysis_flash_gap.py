@@ -331,6 +331,28 @@ def test_a_ball_that_leaves_the_picture(driver: Any) -> None:
         assert res.quality.values[key].status == "measured"
 
 
+def test_a_rejected_fit_tells_no_ball_that_left(
+    driver: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The path of a rejected fit is possibly wrong: it does not tell where the ball is."""
+    inp, truth, detector, _, pictures = driver
+    groups = cut(3, 2, 1, 1, 1)
+    record = split_record(inp.record, truth, {"a": groups, "b": groups}, pictures=pictures)
+    checks, paths = pipeline.with_checks, []
+
+    def rejected(*args: Any) -> Any:
+        paths.append(checks(*args))
+        return replace(paths[-1], status="rejected", reason="image_mismatch")
+
+    monkeypatch.setattr(pipeline, "with_checks", rejected)
+    res = analyse_record(replace(inp, record=record), detector)
+    assert paths[0].ok and paths[0].outside == {"a": (6, 7), "b": (6, 7)}
+    assert res.association.left_picture == {}
+    assert LEFT_PICTURE_FLAG not in flags(res)
+    assert LEFT_PICTURE_FLAG not in res.quality.examined
+    assert not any("The ball" in t and "outside" in t for t in res.camera_text.values())
+
+
 def test_a_ball_outside_and_a_flash_in_no_frame(driver: Any) -> None:
     """A flash that is in no frame, or in a missing frame, stays ``flash_not_exposed``."""
     inp, truth, detector, _, pictures = driver
