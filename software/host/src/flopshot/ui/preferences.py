@@ -8,12 +8,12 @@ the file ``%APPDATA%\\FlopShot\\capture.ini``).
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from PySide6.QtCore import QSettings
 
-from flopshot.storage.reference import MODES, ReferenceSettings
+from flopshot.storage.reference import DEFAULT_FIELDS, FIELD_KEYS, MODES, ReferenceSettings
 from flopshot.ui.keys import BALL_TYPES, DEFAULT_CLUBS
 from flopshot.ui.reference_settings import settings_from_text, settings_to_text
 
@@ -83,6 +83,18 @@ def _as_list(value: Any) -> list[str]:
     return [str(v) for v in value if str(v).strip()]
 
 
+#: The store has this key when an app with the present default of the reference fields wrote it.
+FIELDS_CHOSEN_KEY = "reference_fields_chosen"
+
+
+def _new_default_fields(reference: ReferenceSettings) -> ReferenceSettings:
+    """A store of an app before issue #691: "all the fields" was the default and not a choice of
+    the user. It becomes the present default one time."""
+    if reference.fields != FIELD_KEYS or reference.ignored.get("fields"):
+        return reference
+    return replace(reference, fields=DEFAULT_FIELDS)
+
+
 @dataclass
 class Preferences:
     clubs: list[str] = field(default_factory=lambda: list(DEFAULT_CLUBS))
@@ -122,6 +134,8 @@ class Preferences:
         reference = store.value("reference")
         if reference:
             prefs.reference = settings_from_text(str(reference))
+            if not store.value(FIELDS_CHOSEN_KEY):
+                prefs.reference = _new_default_fields(prefs.reference)
         mode = str(store.value("mode") or "")
         prefs.mode = mode if mode in MODES else "capture"
         prefs.from_start = str(store.value("from_start") or "") == "1"
@@ -139,6 +153,7 @@ class Preferences:
         for key in ("location", "light", "setup"):
             store.setValue(key, getattr(self, key))
         store.setValue("reference", settings_to_text(self.reference))
+        store.setValue(FIELDS_CHOSEN_KEY, "1")
         store.setValue("mode", self.mode)
         store.setValue("from_start", "1" if self.from_start else "")
         store.sync()

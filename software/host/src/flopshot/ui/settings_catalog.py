@@ -49,7 +49,8 @@ SECTION_INTROS: dict[SectionKey, str] = {
     SectionKey.FLASHES: "The flashes of a shot, and the times between the cameras and the flashes.",
     SectionKey.OPENGOLFSIM: "The output of the shots to OpenGolfSim.",
     SectionKey.REFERENCE: (
-        "The launch monitor that you compare with, and the fields that you type (key D)."
+        "The launch monitor that you compare with, and the fields that you type: with key D, or "
+        "after each shot."
     ),
     SectionKey.PROFILE: (
         "A unit profile keeps the settings of the controller and of the cameras between the "

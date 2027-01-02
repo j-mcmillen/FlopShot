@@ -690,7 +690,7 @@ def test_the_default_settings() -> None:
         "ball": None,
         "position": {"behind_ball_m": None, "offset_right_m": None},
         "units": {"speed": "mph", "distance": "yd", "apex": "yd"},
-        "fields": list(rf.FIELD_KEYS),
+        "fields": list(rf.DEFAULT_FIELDS),
         "auto_open": False,
     }
 
@@ -759,7 +759,7 @@ def test_a_write_without_a_change_keeps_a_unit_and_a_field_that_are_not_known() 
         assert rf.reference_settings_from_json(out) == (same, problems)
     # The same if no field key is known: the app uses the default list.
     settings, _ = rf.reference_settings_from_json({"fields": ["roll", "roll", 3]})
-    assert settings.fields == rf.FIELD_KEYS
+    assert settings.fields == rf.DEFAULT_FIELDS
     assert rf.reference_settings_to_json(settings)["fields"] == ["roll"]
 
 

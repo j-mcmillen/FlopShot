@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import subprocess
 import sys
@@ -45,17 +46,30 @@ from flopshot.storage.reference import (
 )
 from flopshot.storage.session import Session
 from flopshot.ui import fake
+from flopshot.ui import main_window as main_window_module
 from flopshot.ui import opengolfsim_again as again_module
 from flopshot.ui.app import AppOptions, ask_before_played_shots, start_opengolfsim
 from flopshot.ui.fit import ElidedLabel
 from flopshot.ui.keys import Action
-from flopshot.ui.main_window import END_TEXT, ENDING_TEXT, NO_SESSION_TEXT
+from flopshot.ui.main_window import (
+    END_TEXT,
+    ENDING_TEXT,
+    KEY_AFTER_CLOSE_TEXT,
+    KEYS_REST_S,
+    NO_SESSION_TEXT,
+)
 from flopshot.ui.opengolfsim_panel import OpenGolfSimControl
 from flopshot.ui.opengolfsim_settings import OgsSettings
 from flopshot.ui.page_frame import Page
 from flopshot.ui.preferences import Preferences
-from flopshot.ui.reference_panel import NOTHING_TYPED_TEXT, ReferenceField, ReferencePanel
-from flopshot.ui.reference_settings import parse_fields
+from flopshot.ui.reference_panel import (
+    ASK_BACKGROUND,
+    CLOSES_TEXT,
+    NOTHING_TYPED_TEXT,
+    ReferenceField,
+    ReferencePanel,
+)
+from flopshot.ui.reference_settings import fields_text, parse_fields, settings_to_text
 from flopshot.ui.session_dialog import SessionDialog
 from flopshot.ui.settings_catalog import SectionKey
 from flopshot.ui.status import OPENGOLFSIM_OFF_TIP
@@ -768,6 +782,171 @@ def test_the_record_that_waited_at_the_stop_does_not_open_later(auto: UiRig) -> 
     assert auto.sent()[-1] == "Ready"
 
 
+# ---------------------------------------------------------------- the next ball (issue #691)
+
+
+def gate(rig: UiRig, state: str | None, *, known: bool = True) -> None:
+    event = fake.tee_event(enabled=True, gate=state)
+    rig.emit(dataclasses.replace(event, gate_known=known))
+
+
+def next_ball(rig: UiRig) -> None:
+    gate(rig, "closed")
+    gate(rig, "open")
+
+
+def lines(rig: UiRig) -> list[str]:
+    return rig.window.messages.entries()
+
+
+def test_the_panel_asks_after_a_shot_and_after_a_missed_shot(auto: UiRig) -> None:
+    gate(auto, "closed")
+    shot(auto, 1)
+    panel = panel_of(auto)
+    assert panel.active and auto.window.focusWidget() is field(auto, FIELDS[0])
+    assert panel.title_label.text() == "REFERENCE DATA #0001: Enter saves"
+    assert panel.status_label.text() == CLOSES_TEXT and ASK_BACKGROUND in panel.styleSheet()
+    next_ball(auto)
+    auto.emit(fake.completed(fake.make_missed_record(2)))
+    assert panel.active and panel.title_label.text().startswith("REFERENCE DATA #0002")
+    press(auto, KEY.Key_Return)
+    auto.window._keys_rest_until = 0.0  # a second later
+    press(auto, KEY.Key_D)  # the user opens it: the usual look
+    assert panel.title_label.text().startswith("Reference entry for #0002")
+    assert ASK_BACKGROUND not in panel.styleSheet()
+
+
+def test_the_next_ball_closes_the_panel_and_saves_the_valid_values(auto: UiRig) -> None:
+    gate(auto, "closed")
+    shot(auto, 1)
+    for text in ("120", "3.2R", "28x0"):
+        type_text(auto, text)
+        press(auto, KEY.Key_Tab)
+    auto.clear_sent()
+    gate(auto, "open")
+    assert not panel_of(auto).isVisible()
+    assert auto.window.focusWidget() is auto.window.centralWidget()
+    # Only the values: no UserActivity, thus the arm time does not change.
+    assert auto.sent() == ["EnterReference"]
+    command = auto.fake_app.commands[-1]
+    assert command.number == 1 and set(command.values) == {"ball_speed", "launch_direction"}
+    assert command.values["ball_speed"].value == 120.0
+    assert command.values["launch_direction"].side == "R"
+    (told,) = [line for line in lines(auto) if "Not saved for record" in line]
+    assert "#0001" in told and "spin rate '28x0'" in told and "WARNING" in told
+    gate(auto, "open")  # the same opening: nothing more
+    assert auto.sent() == ["EnterReference"]
+
+
+def test_the_next_ball_with_empty_fields_saves_nothing(auto: UiRig) -> None:
+    gate(auto, "closed")
+    shot(auto, 1)
+    before = lines(auto)
+    gate(auto, "open")
+    assert not panel_of(auto).isVisible() and auto.sent() == [] and lines(auto) == before
+
+
+def test_a_text_that_is_no_value_keeps_the_stored_value(auto: UiRig) -> None:
+    gate(auto, "closed")
+    shot(auto, 1)
+    type_text(auto, "120")
+    press(auto, KEY.Key_Return)
+    save = auto.fake_app.commands[-1]
+    answer(auto, save, values_state(ball_speed=120.0))
+    press(auto, KEY.Key_D)
+    type_text(auto, "12o")
+    auto.clear_sent()
+    gate(auto, "open")
+    assert auto.sent() == [] and "ball speed '12o'" in lines(auto)[0]
+    press(auto, KEY.Key_Escape)
+    gate(auto, "closed")
+    auto.window.open_reference_panel()
+    assert field(auto).text() == "120"
+    type_text(auto, "x")
+    press(auto, KEY.Key_Tab)
+    type_text(auto, "2")
+    auto.clear_sent()
+    gate(auto, "open")
+    values = auto.fake_app.commands[-1].values
+    assert values["ball_speed"].value == 120.0 and values["launch_direction"].value == 2.0
+
+
+def test_an_unusual_value_is_saved_with_a_warning_at_the_next_ball(auto: UiRig) -> None:
+    gate(auto, "closed")
+    shot(auto, 1)
+    type_text(auto, "1253")
+    gate(auto, "open")
+    assert auto.fake_app.commands[-1].values["ball_speed"].value == 1253.0
+    assert "#0001: Ball speed: 1253 mph is not usual" in lines(auto)[0]
+
+
+def test_values_that_were_not_written_come_back_after_the_next_ball(auto: UiRig) -> None:
+    gate(auto, "closed")
+    shot(auto, 1)
+    type_text(auto, "120")
+    gate(auto, "open")
+    command = auto.fake_app.commands[-1]
+    text = "The disk is full."
+    auto.emit(out.ReferenceChanged(1, 1, "shot", None, False, command.request, False, text))
+    panel = panel_of(auto)
+    assert panel.isVisible() and not panel.active  # the keys stay with the window
+    assert field(auto).text() == "120" and panel.typed
+
+
+def test_a_doubt_about_the_gate_is_no_ball(auto: UiRig) -> None:
+    gate(auto, "closed")
+    shot(auto, 1)
+    gate(auto, "open", known=False)
+    assert panel_of(auto).active
+    gate(auto, None)
+    assert panel_of(auto).active
+    gate(auto, "open")
+    gate(auto, "open", known=False)
+    auto.window.open_reference_panel()
+    gate(auto, "open")  # the same opening after a doubt
+    assert panel_of(auto).active
+
+
+def test_without_the_setting_the_next_ball_changes_nothing(rig: UiRig) -> None:
+    gate(rig, "closed")
+    panel = opened(rig)
+    type_text(rig, "120")
+    gate(rig, "open")
+    assert panel.active and field(rig).text() == "120" and rig.sent() == []
+
+
+def test_a_key_after_the_close_does_not_arm(auto: UiRig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The user types "3.2R" while another person puts the ball on the tee: R is no Ready."""
+    now = [100.0]
+    monkeypatch.setattr(main_window_module.time, "monotonic", lambda: now[0])
+    gate(auto, "closed")
+    shot(auto, 1)
+    type_text(auto, "3.2")
+    gate(auto, "open")
+    auto.clear_sent()
+    press(auto, KEY.Key_R)
+    assert auto.sent() == [] and KEY_AFTER_CLOSE_TEXT in lines(auto)[0]
+    press(auto, KEY.Key_Escape)  # Stop always operates
+    assert auto.sent() == ["Stop"]
+    now[0] += KEYS_REST_S
+    press(auto, KEY.Key_R)
+    assert auto.sent()[-1] == "Ready"
+
+
+def test_a_record_that_waits_at_the_next_ball_is_told(auto: UiRig) -> None:
+    gate(auto, "closed")
+    shot(auto, 1)
+    press(auto, KEY.Key_Return)
+    press(auto, KEY.Key_N)
+    type_text(auto, "wind")
+    shot(auto, 2)
+    gate(auto, "open")
+    assert auto.window.focusWidget() is auto.window.labels_bar.note_edit
+    assert "did not open for #0002" in lines(auto)[0]
+    press(auto, KEY.Key_Return)
+    assert not panel_of(auto).active
+
+
 # ---------------------------------------------------------------- the mode in the windows
 
 
@@ -1060,7 +1239,10 @@ def test_the_start_session_window_shows_all_its_texts() -> None:
 
 
 def test_the_field_list() -> None:
-    assert parse_fields(" ") == ref.FIELD_KEYS
+    assert parse_fields(" ") == ref.DEFAULT_FIELDS
+    assert parse_fields("All") == ref.FIELD_KEYS
+    for fields in (ref.DEFAULT_FIELDS, ref.FIELD_KEYS, ("carry", "apex")):
+        assert parse_fields(fields_text(fields)) == fields
     assert parse_fields("Carry,\napex,") == ("carry", "apex")
     with pytest.raises(ValueError, match="not a field"):
         parse_fields("carry; apex")
@@ -1070,7 +1252,23 @@ def test_preferences_with_a_damaged_text(tmp_path: Path) -> None:
     store = QSettings(str(tmp_path / "p.ini"), QSettings.Format.IniFormat)
     for text in ("{", "[1]", '{"fields": 3}'):
         store.setValue("reference", text)
-        assert Preferences.load(store).reference.fields == ref.FIELD_KEYS
+        assert Preferences.load(store).reference.fields == ref.DEFAULT_FIELDS
+
+
+def test_a_store_with_the_old_default_of_the_fields_gets_the_new_one(tmp_path: Path) -> None:
+    """Issue #691: before it, each store had all the fields, without a choice of the user."""
+    store = QSettings(str(tmp_path / "p.ini"), QSettings.Format.IniFormat)
+    old = ReferenceSettings(ball="rpt", fields=ref.FIELD_KEYS)
+    store.setValue("reference", settings_to_text(old))
+    prefs = Preferences.load(store)
+    assert prefs.reference == dataclasses.replace(old, fields=ref.DEFAULT_FIELDS)
+    prefs.reference = old  # now it is the choice of the user
+    prefs.save(store)
+    assert Preferences.load(store).reference == old
+    store.clear()
+    chosen = ReferenceSettings(fields=("carry", "apex"))
+    store.setValue("reference", settings_to_text(chosen))
+    assert Preferences.load(store).reference == chosen
 
 
 # ---------------------------------------------------------------- the OpenGolfSim output
@@ -1229,7 +1427,8 @@ def panel_in_a_full_window(tmp_path: Path) -> None:
         fill_with_long_texts(rig)
         rig.emit(out.ReferenceCount(1, 1000, 1000))
         panel = panel_of(rig)
-        rig.window.open_reference_panel()
+        rig.emit(out.ReferenceSettingsChanged(1, ReferenceSettings(fields=ref.FIELD_KEYS)))
+        rig.window.open_reference_panel(asks=True)  # its title is the longest one
         panel.set_status("a long text of the panel " * 10, "warning")
         process_events()
         assert panel.active and len(panel.fields.edits) == len(ref.FIELD_KEYS)

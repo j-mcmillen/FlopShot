@@ -213,3 +213,30 @@ def test_collect_gives_the_errors_and_the_warnings_of_the_fields() -> None:
     )
     assert result.typed and set(result.values) == {"ball_speed", "spin_rate"}
     assert set(result.errors) == {"carry"} and set(result.warnings) == {"ball_speed"}
+
+
+# ---------------------------------------------------------------- the valid part of an entry
+
+
+def test_the_valid_part_of_an_entry() -> None:
+    """Issue #691: the next ball closes the panel, and the app saves what is correct."""
+    settings = ReferenceSettings(fields=("ball_speed", "spin_rate", "carry"))
+    carry = ReferenceValue(140.0, "yd", "calculated")
+    apex = ReferenceValue(30.0, "yd", "calculated")  # the panel does not show it
+    state = State("values", "manual", values={"carry": carry, "apex": apex})
+
+    def part(state: State | None, **texts: str) -> entry.PartResult:
+        starts = {k: entry.entry_field(k, state, settings.units) for k in settings.fields}
+        shown = {k: start.text for k, start in starts.items()} | texts
+        return entry.collect_valid(starts, shown, state, settings)
+
+    assert part(None) == entry.PartResult(None, {}, {})
+    only_bad = part(None, ball_speed="abc")
+    assert only_bad.values is None and only_bad.refused == {"ball_speed": "abc"}
+    some = part(None, ball_speed="abc", carry="150")
+    assert some.values is not None and set(some.values) == {"carry"}
+    assert part(state).values is None  # the stored values: no change
+    kept = part(state, carry="14O", ball_speed="100")
+    assert kept.values is not None and kept.refused == {"carry": "14O"}
+    assert kept.values["carry"] == carry and kept.values["apex"] == apex
+    assert part(state, carry="").values is None  # all the fields are empty: nothing is saved

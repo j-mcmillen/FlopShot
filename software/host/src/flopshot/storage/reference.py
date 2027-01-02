@@ -89,6 +89,17 @@ _SPECS = (
 )
 FIELDS: Mapping[str, FieldSpec] = MappingProxyType({s.key: s for s in _SPECS})
 FIELD_KEYS: tuple[str, ...] = tuple(FIELDS)
+#: The fields that the user types by default: the values of the shot view of the Rapsodo MLM2PRO
+#: (issue #691). The list and its sequence are not confirmed on the device.
+DEFAULT_FIELDS: tuple[str, ...] = (
+    "ball_speed",
+    "launch_angle",
+    "launch_direction",
+    "spin_rate",
+    "spin_axis",
+    "club_speed",
+    "carry",
+)
 _SPIN_FIELDS = ("spin_rate", "spin_axis")
 
 #: The units that the app offers for each group; the first is the default. A group without a
@@ -796,7 +807,7 @@ class ReferenceSettings:
     units: Mapping[str, str] = field(
         default_factory=lambda: {group: UNITS[group][0] for group in UNIT_SETTINGS}
     )
-    fields: tuple[str, ...] = FIELD_KEYS
+    fields: tuple[str, ...] = DEFAULT_FIELDS
     auto_open: bool = False
     extra: Mapping[str, Any] = field(default_factory=dict)
     ignored: Mapping[str, Any] = field(default_factory=dict)
@@ -813,7 +824,7 @@ class ReferenceSettings:
         if units:
             kept["units"] = units
         keys = self.ignored.get("fields", ())
-        if keys and tuple(self.fields) == (_known_keys(keys) or FIELD_KEYS):
+        if keys and tuple(self.fields) == (_known_keys(keys) or DEFAULT_FIELDS):
             kept["fields"] = tuple(keys)
         object.__setattr__(self, "ignored", kept)
 

@@ -25,13 +25,22 @@ from PySide6.QtWidgets import (
 
 from flopshot.dataset.reference_entry import number_text
 from flopshot.storage import reference as ref
-from flopshot.storage.reference import FIELD_KEYS, FIELDS, UNITS, ReferenceSettings
+from flopshot.storage.reference import DEFAULT_FIELDS, FIELD_KEYS, FIELDS, UNITS, ReferenceSettings
 
 #: The ball types of the reference device: (text, value in the file).
 BALL_CHOICES: tuple[tuple[str, str | None], ...] = (
     ("Not known", None),
     ("RPT ball", ref.RPT_BALL),
     ("Other ball", "other"),
+)
+#: The text of ``fields`` for all the fields.
+ALL_FIELDS = "all"
+#: The switch ``auto_open`` (issue #691).
+ASK_TITLE = "Ask for the reference data after each shot"
+ASK_TIP = (
+    "Capture mode: the reference panel opens after each record. It closes when the tee watcher "
+    "finds the next ball and opens the ball gate: the app then saves the values that are correct, "
+    "and a message names each other text"
 )
 UNIT_TITLES = {"speed": "Speed unit", "distance": "Distance unit", "apex": "Apex unit"}
 
@@ -64,9 +73,11 @@ def _metres(title: str, text: str) -> float | None:
 
 
 def parse_fields(text: str) -> tuple[str, ...]:
-    """The field keys of the text. An empty text gives all the fields. ``ValueError`` for a
-    wrong key."""
+    """The field keys of the text. An empty text gives the default fields, "all" gives all the
+    fields. ``ValueError`` for a wrong key."""
     keys = [part.strip().lower() for part in text.replace("\n", ",").split(",") if part.strip()]
+    if keys == [ALL_FIELDS]:
+        return FIELD_KEYS
     for index, key in enumerate(keys):
         if key not in FIELDS:
             raise ValueError(
@@ -74,7 +85,14 @@ def parse_fields(text: str) -> tuple[str, ...]:
             )
         if key in keys[:index]:
             raise ValueError(f"Fields: {key!r} is there two times.")
-    return tuple(keys) or FIELD_KEYS
+    return tuple(keys) or DEFAULT_FIELDS
+
+
+def fields_text(fields: tuple[str, ...]) -> str:
+    """The text for ``parse_fields``."""
+    if fields == DEFAULT_FIELDS:
+        return ""
+    return ALL_FIELDS if fields == FIELD_KEYS else ", ".join(fields)
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,16 +144,16 @@ class ReferenceSettingsForm(QGroupBox):
             combo.setCurrentText(settings.units.get(group, UNITS[group][0]))
             combo.setToolTip(f"The unit that you type ({group})")
             self.unit_combos[group] = combo
-        fields = "" if settings.fields == FIELD_KEYS else ", ".join(settings.fields)
-        self.fields_edit = QLineEdit(fields)
-        self.fields_edit.setPlaceholderText("all the fields")
+        self.fields_edit = QLineEdit(fields_text(settings.fields))
+        self.fields_edit.setPlaceholderText(", ".join(DEFAULT_FIELDS))
         self.fields_edit.setToolTip(
-            "The fields that you type, in the sequence of the screen of the device, separated by "
-            f"commas. Empty: all the fields.\n{', '.join(FIELD_KEYS)}"
+            "The fields that you type, in the sequence of the device, with commas between them. "
+            "Empty: the default. The word all: each field.\n"
+            f"{', '.join(FIELD_KEYS)}"
         )
         # Short texts: the window fits a small screen also with very wide characters.
-        self.auto_open_box = QCheckBox("Open the panel automatically")
-        self.auto_open_box.setToolTip("Open the reference panel after each record")
+        self.auto_open_box = QCheckBox("Ask after each shot")
+        self.auto_open_box.setToolTip(f"{ASK_TITLE}. {ASK_TIP}")
         self.auto_open_box.setChecked(settings.auto_open)
         form = QFormLayout(self)
         form.addRow("Ball type (device)", self.ball_combo)
@@ -175,6 +193,9 @@ class ReferenceSettingsForm(QGroupBox):
         device = "Only for the record: the app writes it with the session."
         return (
             FormField(
+                "auto_open", ASK_TITLE, self.auto_open_box, info="Default off", help=f"{ASK_TIP}."
+            ),
+            FormField(
                 "ball",
                 "Ball type (device)",
                 self.ball_combo,
@@ -202,15 +223,8 @@ class ReferenceSettingsForm(QGroupBox):
                 "fields",
                 "Fields",
                 self.fields_edit,
-                info="Default all the fields",
+                info="Default: 7 fields of the MLM2PRO",
                 help=self.fields_edit.toolTip().replace("\n", " All: ") + ".",
-            ),
-            FormField(
-                "auto_open",
-                "Open the panel automatically",
-                self.auto_open_box,
-                info="Default off",
-                help=f"{self.auto_open_box.toolTip()}.",
             ),
             FormField("serial", "Serial number", self.serial_edit, help=device, more=True),
             FormField("app", "App version", self.app_edit, help=device, more=True),
@@ -259,8 +273,7 @@ class ReferenceSettingsForm(QGroupBox):
         self.offset_edit.setText(_number_text(settings.offset_right_m))
         for group, combo in self.unit_combos.items():
             combo.setCurrentText(settings.units.get(group, UNITS[group][0]))
-        fields = "" if settings.fields == FIELD_KEYS else ", ".join(settings.fields)
-        self.fields_edit.setText(fields)
+        self.fields_edit.setText(fields_text(settings.fields))
         self.auto_open_box.setChecked(settings.auto_open)
 
     def settings(self) -> ReferenceSettings:
