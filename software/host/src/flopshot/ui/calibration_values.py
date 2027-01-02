@@ -110,6 +110,11 @@ HOW_TEXT = (
 )
 
 
+def optics_text(state: str, note: str) -> str:
+    """For example "final (filters installed, focus locked)"."""
+    return f"{state} ({note})" if note else state
+
+
 @dataclass(frozen=True, slots=True)
 class CaptureValues:
     """The values of ``StartBoardCapture``."""
@@ -185,9 +190,6 @@ class ValuesCard(Card):
         self.filters_check = QCheckBox("IR filters installed")
         self.focus_check = QCheckBox("Focus locked")
         optics = load_optics(store)
-        #: The optics are those of before, and the user did not change them since the start of the
-        #: app: a folder of pictures uses its own optics then, as for ``is_kept``.
-        self.optics_kept = optics is not None
         if optics is not None:
             self.optics_combo.setCurrentIndex(self.optics_combo.findData(optics.state))
             self.filters_check.setChecked(optics.filters)
@@ -201,7 +203,7 @@ class ValuesCard(Card):
         self.message = text_label(colour=style.LEVEL_COLOURS["error"], name="values_message")
         self.message.hide()
         self._height_problem = ""  # until the next change of the height
-        self._focus_note = ""  # until the user sets the mark again
+        self._focus_note = ""  # until the user sets the mark again, or selects "Provisional"
         self.how_label = text_label(HOW_TEXT, name="values_how")
 
         #: The fields have the values of before, and the user did not change them since the start of
@@ -346,8 +348,7 @@ class ValuesCard(Card):
 
     def _optics_changed(self, *_: Any) -> None:
         """The user changed the optics."""
-        self.optics_kept = False
-        if self.focus_check.isChecked():
+        if self.focus_check.isChecked() or self.optics_combo.currentData() == "provisional":
             self._focus_note = ""
         self._keep_optics()
 

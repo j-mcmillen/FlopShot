@@ -45,8 +45,17 @@ NO_BOARD_TEXT = "No board is selected."
 GONE_TEXT = "the file is not there any more (moved, renamed or deleted)"
 NOT_READ_TEXT = "the app cannot read the file"
 WRONG_TEXT = "its values are wrong"
+#: The file is good, and the measured sizes are not possible.
+SIZES_TEXT = (
+    "The sizes of the board are wrong: square {square:.3f} mm, marker {marker:.3f} mm. The marker "
+    "must be more than 0 mm and less than the square. Correct the measured sizes."
+)
 #: Where the user gives the values.
 WHERE_TEXT = "Give the board on the page Camera calibration, field Board, with its measured sizes."
+
+
+class WrongSizesError(ValueError):
+    """The board file is good, but not together with the measured sizes."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,14 +72,23 @@ class BoardValues:
         return Path(self.path).name
 
     def board(self) -> BoardSpec:
-        """The board with its measured sizes. Raises ``ValueError`` or ``OSError``."""
+        """The board with its measured sizes. Raises ``WrongSizesError`` for the sizes, and another
+        ``ValueError`` or ``OSError`` for the file."""
         spec = read_board(Path(self.path))
         changes = {}
         if self.square_mm > 0:
             changes["square_m"] = self.square_mm / 1000.0
         if self.marker_mm > 0:
             changes["marker_m"] = self.marker_mm / 1000.0
-        return replace(spec, **changes) if changes else spec
+        try:
+            return replace(spec, **changes) if changes else spec
+        except ValueError as exc:
+            sizes = {"square_m": spec.square_m, "marker_m": spec.marker_m, **changes}
+            raise WrongSizesError(
+                SIZES_TEXT.format(
+                    square=sizes["square_m"] * 1000.0, marker=sizes["marker_m"] * 1000.0
+                )
+            ) from exc
 
 
 def _size(value: Any) -> float:
@@ -221,6 +239,8 @@ class KeptBoard:
             if why == WRONG_TEXT and isinstance(exc.__cause__, OSError):  # ``read_board``
                 why, self._seen = NOT_READ_TEXT, None
             text = f"The board {values.name} is not valid: {why}."
+            if isinstance(exc, WrongSizesError):
+                text = str(exc)
             if text != self.text:  # one line, not one for each look
                 log.warning("the kept board is not valid: %s", exc)
             self.text = text

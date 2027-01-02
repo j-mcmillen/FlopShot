@@ -48,6 +48,7 @@ from flopshot.ui.board_settings import (
     GONE_TEXT,
     NOT_READ_TEXT,
     WHERE_TEXT,
+    WRONG_TEXT,
     BoardValues,
     save_board_values,
 )
@@ -527,6 +528,7 @@ def test_the_pictures_of_the_board_block_the_start(rig: UiRig) -> None:
 
 def test_what_is_missing_blocks_the_start(rig: UiRig, tmp_path: Path) -> None:
     page = shown(rig)
+    (tmp_path / "bad.json").write_text("{}[", "utf-8")
     for event, back, text in (
         (out.LinkStatus(1, False, False, "lost"), LINK, fs.NO_LINK_TEXT),
         (out.CameraStatus(1, "b", False, None, "lost"), CAMERAS["b"], "Camera B"),
@@ -538,7 +540,16 @@ def test_what_is_missing_blocks_the_start(rig: UiRig, tmp_path: Path) -> None:
     for values, text in (
         (BoardValues(), "No board is selected."),
         (BoardValues(str(tmp_path / "none.json")), "none.json is not valid"),
-        (BoardValues(str(tmp_path / "board.json"), 10.0), "its values are wrong"),
+        (
+            BoardValues(str(tmp_path / "board.json"), 5.0, 12.9),
+            "square 5.000 mm, marker 12.900 mm. The marker must be more than 0 mm and less than "
+            "the square.",
+        ),
+        (BoardValues(str(tmp_path / "board.json"), 10.0), "square 10.000 mm, marker 13.000 mm."),
+        (
+            BoardValues(str(tmp_path / "bad.json"), 5.0, 12.9),
+            f"bad.json is not valid: {WRONG_TEXT}",
+        ),
     ):
         save_board_values(rig.store, values)
         rig.window.update_setup()
@@ -572,6 +583,18 @@ def test_the_step_starts_with_the_kept_board_of_the_last_run(tmp_path: Path) -> 
             pytest.approx(0.01793),
             pytest.approx(0.0129),
         )
+
+
+def test_a_focus_value_tells_that_the_lenses_are_open(rig: UiRig) -> None:
+    """The mark "Focus locked" goes also when the event of the light is not there."""
+    page = shown(rig)
+    focus_check = rig.window.calibration_page.values.focus_check
+    focus_check.setChecked(True)
+    page.start_button.click()
+    rig.emit(out.FocusEvent(1, True), light("waiting"))
+    assert focus_check.isChecked()
+    rig.emit(out.FocusEvent(2, True, {"a": reading(5.0)}))
+    assert not focus_check.isChecked()
 
 
 def test_the_text_beside_the_state_tells_that_the_board_is_missing(

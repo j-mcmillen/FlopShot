@@ -13,7 +13,7 @@ Rules:
 
 ### Added
 
-- The page Camera calibration keeps the optics and the marks "IR filters installed" and "Focus locked" for the next start of the app, as it does for the board and its measured sizes. The focus step removes the mark "Focus locked": lock the lenses, then select it again. A calculation from a folder of pictures uses the optics of the folder, until you change the optics on the page (#616).
+- The page Camera calibration keeps the optics and the marks "IR filters installed" and "Focus locked" for the next start of the app, as it does for the board and its measured sizes. The focus step removes the mark "Focus locked": lock the lenses, then select it again. A calculation from a folder of pictures uses the optics of the page. If they are different from those of the folder, the page shows the two values and you must confirm them (#616).
 - The camera calibration finds the two lenses and the position of camera B in one common calculation, with the shape of the printed board as unknowns. Single wrong corners (a fault of the print, glitter of the strobe light, a covered square) get a small weight, and their picture stays in use. The result tells how far the board is from its numbers. Pictures of 1 January 2027 that were refused now give a calibration inside the targets (#679).
 - Camera calibration: an uncertainty between the target (0.1 % speed, 0.1 degrees) and the limit (0.3 %, 0.3 degrees) gives a warning, and the calibration is used. Above the limit it is refused (#679).
 - Camera calibration: new value "Cameras above the mat (mm)" and the option `--camera-height-mm` of `flopshot-calibrate solve`. With it, the coverage rule and the guidance ask only for the places of the image that a board on the mat can get (#679).
@@ -125,7 +125,7 @@ Rules:
 
 ### Fixed
 
-- The page Focus of the lenses tells beside the state word that the board is missing, why, and where to give it. A board file that another program had open is read again without a new start of the app (#676).
+- The page Focus of the lenses tells beside the state word that the board is missing, why, and where to give it. A board file that another program had open is read again without a new start of the app. Measured sizes that are not possible have their own text, with the two sizes (#676).
 - The camera calibration no longer refuses good pictures of a board that is near the cameras ("no picture with the complete light of the burst"). The limit for the light of the flashes is smaller when the picture is bright. The text of the pause tells the probable causes and what to do, and the log file has the light levels of each refused flash sequence (#616).
 - The analysis gives a correct club speed from the radar for most real shots. Before, it gave one for 2 of 87 real records, and its ball speed was frequently wrong. The radar gives no ball speed now. A swing without the sound of an impact (for example a practice swing) gets no club speed from the radar (#627).
 - A result of OpenGolfSim that arrives together with the answer to the shot shows at once. Before, it came only with the next message of OpenGolfSim, or not at all when the connection ended before that (#601).

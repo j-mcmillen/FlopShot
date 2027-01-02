@@ -67,7 +67,12 @@ from flopshot.ui import style
 from flopshot.ui.board_capture import CYCLE, SAFETY_TEXT, PoseDisplay, ResultCard, TextRuler
 from flopshot.ui.board_mode import CONTINUE_TEXTS, STILL, TIME, PoseTimeRow
 from flopshot.ui.calibration_files import FolderCard, StoredCard
-from flopshot.ui.calibration_values import CaptureValues, SpacingOffer, ValuesCard
+from flopshot.ui.calibration_values import (
+    CaptureValues,
+    SpacingOffer,
+    ValuesCard,
+    optics_text,
+)
 from flopshot.ui.fit import LOOK_CHANGES, ElidedButton
 from flopshot.ui.focus_step import (
     AMBER,
@@ -224,6 +229,8 @@ class BoardInputs(FocusInputs):
     waiting: str = ""
     #: Of the page "Focus of the lenses": "", "busy", or "loose": its end is not confirmed.
     focus: str = ""
+    #: The state of the optics and the two marks.
+    optics: str = ""
     optics_problem: str = ""
 
 
@@ -242,7 +249,7 @@ class BoardView:
 
 
 def conditions(i: BoardInputs) -> tuple[tuple[bool, str], ...]:
-    optics = i.optics_problem or "The optics are given."
+    optics = f"Optics: {i.optics}. {i.optics_problem}".rstrip()
     found = [*base_conditions(i, FIELD_TEXT), (not i.optics_problem, optics)]
     if i.focus:
         found.append((False, FOCUS_BUSY_TEXT))
@@ -845,6 +852,7 @@ class CalibrationStepPage(StepPage):
             trigger=getattr(step.last, "trigger", TIME),
             waiting=step.last.text if getattr(step.last, "start", None) == "waiting" else "",
             focus="loose" if focus.loose else "busy" if focus.busy else "",
+            optics=optics_text(*self.values.optics()),
             optics_problem=self.values.optics_problem(),
             **state,
         )
