@@ -23,6 +23,12 @@ BOARD_MARGIN_M = 0.031
 #: in the lower part of the image permits 0.30 m, but the rule does not ask for a cell that only
 #: such a near board gets.
 MIN_DISTANCE_M = 0.4
+#: A cell is required only if the nominal lens puts corners this far below its top row (px). The
+#: real lenses of 1 January 2027 have their centre up to 48 px above the centre of the image, and
+#: their distortion moves a point near the lower corners up by 20 px to 25 px; 12 px are the margin
+#: of a target in a cell. Without it, the unit of enclosure version 2 (120 mm above the mat) asks
+#: for the lowest cells, and the board cannot get there (issue #693).
+REACH_MARGIN_PX = 85.0
 
 
 def board_margin_m(spec: BoardSpec) -> float:
@@ -46,8 +52,8 @@ def required_cells(
 
     ``camera_height_m``: the height of the cameras above the mat; None: each cell is required. A
     cell is not required when its top row is below ``principal_row + focal_px * (camera_height_m -
-    board_margin_m) / min_distance_m``: the lowest image row that a corner of a board on the mat
-    can have at the distance ``min_distance_m``. ``board_margin_m``: the function with this name
+    board_margin_m) / min_distance_m - REACH_MARGIN_PX``: the lowest image row that a corner of a
+    board on the mat can have at the distance ``min_distance_m``, with the margin for the lens. ``board_margin_m``: the function with this name
     gives it for a board. The image must be upright and the camera level.
     """
     cols, rows = grid
@@ -55,7 +61,18 @@ def required_cells(
         return np.ones((rows, cols), dtype=bool)
     lowest = principal_row + focal_px * (camera_height_m - board_margin_m) / min_distance_m
     top = np.arange(rows) * (size[1] / rows)
-    return np.repeat((top <= lowest)[:, None], cols, axis=1)
+    return np.repeat((top <= lowest - REACH_MARGIN_PX)[:, None], cols, axis=1)
+
+
+def reach_distance_m(
+    top_row: float, size: tuple[int, int], camera_height_m: float | None, board_margin_m: float
+) -> float:
+    """The largest distance (m) at which a board on the mat has corners in a cell with this top row
+    (the nominal lens, with ``REACH_MARGIN_PX``). Infinite if each distance is good."""
+    below = top_row + REACH_MARGIN_PX - (size[1] - 1) / 2.0
+    if camera_height_m is None or below <= 0.0:
+        return float("inf")
+    return NOMINAL_FOCAL_PX * (camera_height_m - board_margin_m) / below
 
 
 def corner_cells(required: np.ndarray) -> list[tuple[int, int]]:

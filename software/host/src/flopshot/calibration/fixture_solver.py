@@ -52,11 +52,16 @@ from flopshot.synth.objects.fixture import (
 if TYPE_CHECKING:
     from flopshot.calibration.presence import fixture_presence as fixture_presence
 
-SOLVER_VERSION = "0.5.0"
+SOLVER_VERSION = "0.6.0"
 FIXTURE_DISTANCE_MIN_M = 0.50
-FIXTURE_DISTANCE_MAX_M = 0.70
+#: It was 0.70 m, the range of the old unit. On enclosure version 2 (350 mm between the cameras) the
+#: fixture at the design place of the ball is 0.703 m from camera A, and that limit refused it
+#: (issue #693). Synthetic pictures of that unit give the same accuracy from 0.60 m to 0.79 m; the
+#: farthest real fixture (version 1, 0.772 m) has a fit error of 0.54 mm. The limits of the
+#: uncertainty refuse a picture that is not accurate. First value, a decision for the owner.
+FIXTURE_DISTANCE_MAX_M = 0.78
 #: Tolerance of the distance check at the two limits (calibration-fixture-spec.md section
-#: 14.3, first value; review F12 of #202): a fixture placed at 0.50 m or 0.70 m passes with
+#: 14.3, first value; review F12 of #202): a fixture placed at 0.50 m or 0.78 m passes with
 #: the fit noise of the distance. Decision for the owner.
 FIXTURE_DISTANCE_TOL_M = 0.002
 PAIR_DEPTH_MIN_M = 0.40
