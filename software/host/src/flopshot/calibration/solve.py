@@ -64,7 +64,7 @@ from flopshot.calibration.bundle import (
 )
 from flopshot.calibration.detect import DEFAULT_DETECT, Detection, DetectSettings, detect_board
 from flopshot.calibration.devices import names_text
-from flopshot.calibration.reach import required_cells
+from flopshot.calibration.reach import corner_cells, required_cells
 from flopshot.calibration.result import (
     CAMERAS,
     CalibrationResult,
@@ -1040,7 +1040,7 @@ def _lens_reasons(
                 camera=cam,
             )
         )
-    corner_empty = any(required[iy, ix] and cover[iy, ix] == 0 for iy in (0, -1) for ix in (0, -1))
+    corner_empty = any(cover[cell] == 0 for cell in corner_cells(required))
     missing = empty_regions(cover, required)
     if lens.coverage_fraction < s.min_coverage or corner_empty:
         where = ", ".join(missing) if missing else "the edges"
@@ -1050,7 +1050,8 @@ def _lens_reasons(
                 "coverage",
                 f"camera {c}: the corners cover {lens.coverage_fraction * 100:.0f} % of the "
                 f"image{'' if required.all() else ' that a board on the mat can reach'} (limit "
-                f"{s.min_coverage * 100:.0f} %, and each corner of the image): "
+                f"{s.min_coverage * 100:.0f} %, and each corner of "
+                f"{'the image' if required.all() else 'this part'}): "
                 f"show the board in the {where} of the image",
                 camera=cam,
             )

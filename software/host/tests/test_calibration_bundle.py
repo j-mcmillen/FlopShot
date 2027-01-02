@@ -12,7 +12,7 @@ import pytest
 from flopshot.calibration import bundle, solve
 from flopshot.calibration.board import DEFAULT_BOARD
 from flopshot.calibration.budget import StereoModel, effects
-from flopshot.calibration.reach import MIN_DISTANCE_M, required_cells
+from flopshot.calibration.reach import MIN_DISTANCE_M, corner_cells, required_cells
 from flopshot.calibration.solve import CalibrationSettings, Picture, calibrate, empty_regions
 from flopshot.synth.camcal import (
     board_poses,
@@ -201,6 +201,36 @@ def test_the_bench_unit_does_not_need_the_bottom_row() -> None:
     cover[4] = 0
     assert empty_regions(cover, need) == []
     assert "bottom left" in empty_regions(cover)
+
+
+@pytest.mark.parametrize(("lowest_row", "refused"), [(478.0, True), (600.0, False)])
+def test_the_lower_corners_of_the_reachable_part_are_necessary(rig, lowest_row, refused) -> None:
+    """Finding 2 of the review of pull request 682: with a camera height, no lower corner was
+    examined, and pictures without a corner in two of the five rows were accepted."""
+    pics = []
+    for p in truth_pictures(rig, board_poses(40)):
+        dets = {}
+        for cam, d in p.detections.items():
+            keep = d.corners_px[:, 1] < lowest_row
+            if np.count_nonzero(keep) >= 20:
+                dets[cam] = dataclasses.replace(d, ids=d.ids[keep], corners_px=d.corners_px[keep])
+        pics.append(Picture(p.name, dets))
+    low = CalibrationSettings(camera_height_m=0.094)
+    r = calibrate(pics, DEFAULT_BOARD, jackknife=False, settings=low)
+    assert all(lens.coverage_fraction > 0.7 for lens in r.cameras.values())
+    reasons = [x for x in r.refusals() if x.code == "coverage"]
+    assert len(reasons) == (2 if refused else 0)
+    for reason in reasons:
+        assert "each corner of this part" in reason.text and "left" in reason.text
+        assert "bottom" not in reason.text
+
+
+def test_the_corner_cells_are_those_of_the_required_part() -> None:
+    need = np.ones((5, 8), dtype=bool)
+    assert corner_cells(need) == {(0, 0), (0, 7), (4, 0), (4, 7)}
+    need[4] = False
+    assert corner_cells(need) == {(0, 0), (0, 7), (3, 0), (3, 7)}
+    assert corner_cells(np.zeros((5, 8), dtype=bool)) == set()
 
 
 def test_the_coverage_rule_counts_only_the_cells_that_a_board_can_reach(rig) -> None:

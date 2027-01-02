@@ -41,3 +41,12 @@ def required_cells(
     lowest = principal_row + focal_px * (camera_height_m - board_margin_m) / min_distance_m
     top = np.arange(rows) * (size[1] / rows)
     return np.repeat((top <= lowest)[:, None], cols, axis=1)
+
+
+def corner_cells(required: np.ndarray) -> set[tuple[int, int]]:
+    """The corners (row, column) of the part of the image that the coverage rule asks for: each of
+    them must have corners of the board. Without a camera height: the four corners of the image."""
+    rows, cols = np.flatnonzero(required.any(axis=1)), np.flatnonzero(required.any(axis=0))
+    if rows.size == 0:
+        return set()
+    return {(int(r), int(c)) for r in (rows[0], rows[-1]) for c in (cols[0], cols[-1])}
