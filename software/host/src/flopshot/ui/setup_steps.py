@@ -601,7 +601,8 @@ def _session_calibration(i: SetupInputs) -> Step:
     pictures = f" {text}" if (text := getattr(i.tee, "ball_pictures", "")) else ""  # issue #683
     if cal.status == "warning":
         why = " ".join(code_meaning(r) or sentence(r) for r in cal.reasons)
-        return step(StepState.DONE, f"Cal warn{distance}. {why}".rstrip() + pictures)
+        # The numbers of the pictures come before the reasons: a small window cuts the end.
+        return step(StepState.DONE, f"Cal warn{distance}.{pictures} {why}".rstrip())
     if cal.status == "ok":
         return step(StepState.DONE, f"Cal ok{distance}.{pictures}")
     return step(StepState.NOT_KNOWN, f"The result of {cal.session_calibration_id} is not known.")

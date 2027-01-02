@@ -490,6 +490,10 @@ def test_the_session_calibration_tells_the_number_of_the_ball_pictures() -> None
     inputs = replace(ALL_DONE, tee=event)
     got = step(StepKey.SESSION_CALIBRATION, inputs)
     assert got.state is DONE and got.text == f"Cal ok 0.60 m. {text}"
+    # The numbers come before the reasons of a warning: a small window cuts the end.
+    warning = replace(CAL, status="warning", reasons=("the level is not sure",))
+    got = step(StepKey.SESSION_CALIBRATION, replace(inputs, calibration=warning))
+    assert got.state is DONE and got.text == f"Cal warn 0.60 m. {text} The level is not sure."
     moved = replace(inputs, calibration=replace(CAL, movement="moved"))
     assert text not in step(StepKey.SESSION_CALIBRATION, moved).text
     assert step(StepKey.SESSION_CALIBRATION, replace(ALL_DONE, tee=tee())).text == "Cal ok 0.60 m."
