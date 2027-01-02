@@ -112,12 +112,12 @@ CLUB_EARLY_HOLDOFF_US = 2000
 IMPACT = (7.0, 676.0, 4.0, 60.0, 30.0, 180.0)
 #: radar_speed.h ``RADAR_CLUB_RATIO``: the speed for the table / the speed of the radar.
 CLUB_RATIO = 1.53
-#: club_logic.h (firmware 0.16.0, issue #690). An estimate with this speed or more (cm/s) is at the end
-#: of the table of the curve fit. A prediction older than ``CLUB_CURVE_STALE_US`` refuses no edge.
+#: club_logic.h (firmware 0.16.0, issue #690). An estimate with this speed or more (cm/s) is at the
+#: end of the table of the curve fit. A prediction older than ``CLUB_CURVE_STALE_US`` refuses none.
 CLUB_CURVE_FAST_CMPS = 3127
 CLUB_CURVE_STALE_US = 8000
-#: The ball flashes started much before such a prediction: the speed for the table is this distance /
-#: the time from the detection.
+#: The ball flashes started much before such a prediction: the speed for the table is this distance
+#: / the time from the detection.
 CLUB_FAST_PATH_MM = 1000
 #: radar_speed.c ``radar_flash_table``: below_mps, ball_count, ball_period_us, club_period_us.
 #: Firmware 0.16.0 (issues #690 and #643) has these rows. The simulator uses them for each protocol
@@ -782,7 +782,8 @@ def _curve_plan(
     auto.mic_us = edge if start is not None and edge is not None else next(iter(early_us), None)
     if start is None:
         return tuple(club), None, None, auto
-    if auto.impact_us is not None and run.trigger_us < now < auto.impact_us - int(s["mic_early_us"]):
+    early = int(s["mic_early_us"])
+    if auto.impact_us is not None and run.trigger_us < now < auto.impact_us - early:
         # club_ball_start(): the fit did not confirm the prediction, and the club was faster.
         mps = float(np.float32(CLUB_FAST_PATH_MM * 1000) / np.float32(now - run.trigger_us))
         auto.fast, row = True, _flash_row(mps)
