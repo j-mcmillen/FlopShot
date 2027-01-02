@@ -8,7 +8,12 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from integration_rig import SimSetup, session_folder, start_app
+from integration_rig import (
+    SimSetup,
+    session_folder,
+    start_app,
+    usual_switch_interval,  # noqa: F401
+)
 from test_calibration_calframes_e2e import turn_cameras
 
 from flopshot.analysis import frames as fr
@@ -20,10 +25,15 @@ from flopshot.runner.simulate import make_sim_setup
 from flopshot.sim.stream import StreamShutters
 from flopshot.storage.reader import read_session, read_shot
 
+pytestmark = pytest.mark.usefixtures("usual_switch_interval")
+
 # A slower camera than the real one (a quarter of the frames), so that a loaded computer keeps up.
 SHUTTERS = StreamShutters(
     period_us=33_000, exposure_us=31_200, phase_us={"a": 1000, "b": 21_000}, delay_us=40_000
 )
+# The frames that wait for a late camera thread: 2 s, as the queue of the camera reader. With the
+# usual 8 frames (264 ms), a loaded computer lost the dark frames before the flashes (issue #684).
+KEPT_FRAMES = 61
 
 
 @pytest.fixture
@@ -31,7 +41,7 @@ def stream_setup(request: pytest.FixtureRequest) -> Iterator[SimSetup]:
     """The usual frames, or those of the camera reader turned by ``param`` degrees."""
     rotation = getattr(request, "param", None)
     reader = None if rotation is None else ReaderFrames()
-    s = make_sim_setup(seed=11, stream=SHUTTERS, reader=reader)
+    s = make_sim_setup(seed=11, stream=SHUTTERS, reader=reader, kept_frames=KEPT_FRAMES)
     if rotation:
         turn_cameras(s)
     settings = s.server.controller.settings

@@ -330,6 +330,7 @@ class TestCameraLayer:
         stream_due: Callable[[int], int] | None = None,
         rotation: int = 0,
         reader: ReaderFrames | None = None,
+        kept_frames: int = STREAM_KEPT_FRAMES,
     ) -> None:
         """trigger_drop: the probability that a trigger gives no frame (0 to 1).
         trigger_jitter_s: each trigger delay is trigger_delay_s plus a random time from 0 to
@@ -338,11 +339,15 @@ class TestCameraLayer:
         that gives the time of the first frame after a time (ns, the clock of the layer).
         ``fps`` is then only the value of the settings.
         rotation: the frames are turned by this angle (0 or 180), as in the OpenCV layer.
-        reader: the stream frames are those of the camera reader (`ReaderFrames`)."""
+        reader: the stream frames are those of the camera reader (`ReaderFrames`).
+        kept_frames: with stream_due, a reader that is late by more than this many frames loses
+        the older ones."""
         if fps <= 0 or trigger_delay_s < 0:
             raise ValueError("fps must be more than 0 and the trigger delay 0 or more")
         if not 0.0 <= trigger_drop <= 1.0 or trigger_jitter_s < 0:
             raise ValueError("trigger_drop must be 0 to 1 and trigger_jitter_s 0 or more")
+        if kept_frames < 1:
+            raise ValueError("kept_frames must be 1 or more")
         self.source: ImageSource = source or SyntheticImages(blobs=[(400, 400)])
         self.fps = fps
         self.trigger_delay_s = trigger_delay_s
@@ -364,6 +369,7 @@ class TestCameraLayer:
         self._due: deque[tuple[int, int, object]] = deque()
         self._next_ns = 0  # stream mode: time of the next frame
         self._stream_due = stream_due
+        self._kept_frames = kept_frames
         self._rotation = check_rotation(rotation)
         self._reader = reader
         self._due_count = 0  # stream mode: the number of the due time, also of a lost frame
@@ -604,7 +610,7 @@ class TestCameraLayer:
         period = round(1e9 / self.fps)
         if self._stream_due is not None:
             # The reader was late: frames are lost.
-            late = self._next_ns < now - STREAM_KEPT_FRAMES * period
+            late = self._next_ns < now - self._kept_frames * period
             before = self._next_ns
             self._next_ns = self._stream_due(now if late else self._next_ns)
             if late:  # the next frame tells the loss

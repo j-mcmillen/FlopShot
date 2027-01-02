@@ -257,7 +257,9 @@ def _grid(
             values.append(float(times[i] - t0))
     if len(rows) >= 3 and any(r[2] for r in rows):
         a, b, p = np.linalg.lstsq(np.array(rows), np.array(values), rcond=None)[0]
-        return t0 + float(a), t0 + float(b), float(p)
+        # Without the rounding error of the calculation (less than 1 ns): else a flash exactly on
+        # the opening of an exposure is frequently not in it (issue #684).
+        return round(t0 + float(a), 3), round(t0 + float(b), 3), round(float(p), 6)
     return float(t0), float(times[second[0]]), period
 
 

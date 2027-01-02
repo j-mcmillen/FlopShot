@@ -678,6 +678,24 @@ def test_a_shot_without_light_stays_usable(tmp_path: Path) -> None:
         assert any(f.ball_flashes for f in r.cameras[c].frames) and results[f"frame_{c}"]
 
 
+@pytest.mark.parametrize("window_us", [100_000, 300_000])
+def test_a_flash_exactly_on_a_border_is_in_the_exposure(window_us: int) -> None:
+    """Issue #684: the calculation of the openings had a rounding error of less than 1 ns."""
+    shutters = StreamShutters(33_000, 31_200, {"a": 1000, "b": 21_000}, 40_000)
+    for trigger in range(1_155_963, 1_155_963 + 40 * 33_000, 32_999):
+        for c in ("a", "b"):
+            shutter = st.shutter_of(shutters.edges(c, trigger, trigger + window_us, 1))
+            assert shutter is not None
+            first = shutters.exposure_at(c, trigger + 33_000)
+            k0 = 1 + (trigger - shutters.phase_us[c]) // 33_000 if first is None else first
+            for k in range(k0, k0 + 3):
+                opens = shutters.open_us(c, k)
+                inside = [shutter.exposure_at(t) for t in (opens, opens + 31_200)]
+                assert inside[0] is not None and inside[0] == inside[1]
+                assert shutter.exposure_at(opens - 1) is None
+                assert shutter.exposure_at(opens + 31_201) is None
+
+
 def test_a_flash_at_the_edge_of_an_exposure() -> None:
     shutter = st.Shutter(0.0, 8290.0, 7831.0, "levels")
     assert shutter.exposure_at(7831) == 0 and shutter.exposure_at(7832) is None
