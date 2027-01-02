@@ -96,6 +96,7 @@ from flopshot.ui.focus_step import (
 )
 from flopshot.ui.page_names import page_names
 from flopshot.ui.session_results import (
+    DISTANCE_TEXT,
     SOLVES,
     code_text,
     level_text,
@@ -230,8 +231,9 @@ FIXTURE_TITLE, PICTURES_TITLE = "Put the fixture on the mat", "Take the pictures
 RESULT_TITLE, REMOVE_TITLE = "Read the result", "Remove the fixture"
 FIXTURE_STEP_TEXT = (
     "The strobe must not be armed while you put, point or move the fixture. If the strobe is "
-    "armed, push Stop (Esc) first. Put the 4-ball calibration fixture on the mat, 0.50 m to "
-    "0.70 m from the unit. Point the fixture along the target line. Look at its spirit level. "
+    "armed, push Stop (Esc) first. Put the 4-ball calibration fixture on the mat, at the "
+    f"place of the ball. {DISTANCE_TEXT} "
+    "Point the fixture along the target line. Look at its spirit level. "
     "Point the fixture before you arm the strobe. Then go to the computer. Push the start button."
 )
 #: The step 1 while the camera calibration has a problem: the start button does not operate.
@@ -896,7 +898,7 @@ class ResultCard(Card):
         moved = event.movement == "moved"
         self.show_word(f"{word} (from before)" if old else word, colour)
         self.meaning_label.setText(meaning)
-        codes = [code_text(str(code)) for code in event.reasons]
+        codes = [code_text(str(code), event.distance_m) for code in event.reasons]
         self.codes_label.setText("\n".join(codes))
         self.codes_label.setVisible(bool(codes))
         set_css(self.codes_label, f"color: {colour}; font-weight: bold;")

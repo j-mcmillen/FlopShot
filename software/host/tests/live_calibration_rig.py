@@ -395,17 +395,19 @@ def _new_session_calibration(events: Events, before: set[str]) -> out.Calibratio
 # ---------------------------------------------------------------- the replay and the comparison
 
 
-def replay(played: Played, target: Path, calibration: str) -> dict[int, dict[str, Any]]:
+def replay(
+    played: Played, target: Path, calibration: str, *extra: str
+) -> dict[int, dict[str, Any]]:
     """``flopshot-analyse --calibration <calibration>`` on a copy of the data root (the session
     and the calibration store) in ``target``. The copy has no live result and no ``truth.json``.
-    Returns record number to ``analysis.json``."""
+    ``extra``: more arguments. Returns record number to ``analysis.json``."""
     shutil.copytree(
         played.folder.parent,
         target,
         ignore=shutil.ignore_patterns("analysis*.json", "truth.json", "*.lock"),
     )
     folder = target / played.folder.name
-    analyse_cli.main([str(folder), "--calibration", calibration])
+    analyse_cli.main([str(folder), "--calibration", calibration, *extra])
     results = {}
     for path in sorted(folder.glob("records/*_shot/analysis.json")):
         obj = json.loads(path.read_text(encoding="utf-8"))

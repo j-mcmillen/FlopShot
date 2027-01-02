@@ -109,7 +109,7 @@ The sequence:
 3. The controller gives calibration frames with calibration flashes. A calibration flash gives more light than a watch flash. The firmware permits a maximum of 40 microseconds for one flash and 16 flashes in one sequence. The task V3-T9 selects the flash pattern and does the exposure calculation of [the safety document](../../docs/safety.md).
 4. The app keeps the calibration frames in a calibration record of the session.
 5. The fixture solver finds the balls and calculates their positions.
-6. The position and the direction of the fixture give the aim, the level and the distance from the unit to the ball. If the distance is not between 0.5 m and 0.7 m, the session calibration fails.
+6. The position and the direction of the fixture give the aim, the level and the distance from the unit to the ball. If the distance is not between 0.50 m and 0.78 m, the session calibration fails (issue #693; before: 0.5 m to 0.7 m).
 7. The app compares the distances between the balls with the measured dimensions of the printed part. This is a check of the scale and of the two cameras together. A small difference corrects the position of camera B relative to camera A. A large difference tells the user to do the camera calibration again.
 8. The user removes the fixture.
 

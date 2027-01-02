@@ -52,11 +52,16 @@ from flopshot.synth.objects.fixture import (
 if TYPE_CHECKING:
     from flopshot.calibration.presence import fixture_presence as fixture_presence
 
-SOLVER_VERSION = "0.5.0"
+SOLVER_VERSION = "0.6.0"
 FIXTURE_DISTANCE_MIN_M = 0.50
-FIXTURE_DISTANCE_MAX_M = 0.70
+#: It was 0.70 m, the range of the old unit. On enclosure version 2 (350 mm between the cameras) the
+#: fixture at the design place of the ball is 0.703 m from camera A, and that limit refused it
+#: (issue #693). Synthetic pictures of that unit give the same accuracy from 0.58 m to 0.77 m; the
+#: farthest real fixture (version 1, 0.772 m) has a fit error of 0.54 mm. The limits of the
+#: uncertainty refuse a picture that is not accurate. First value, a decision for the owner.
+FIXTURE_DISTANCE_MAX_M = 0.78
 #: Tolerance of the distance check at the two limits (calibration-fixture-spec.md section
-#: 14.3, first value; review F12 of #202): a fixture placed at 0.50 m or 0.70 m passes with
+#: 14.3, first value; review F12 of #202): a fixture placed at 0.50 m or 0.78 m passes with
 #: the fit noise of the distance. Decision for the owner.
 FIXTURE_DISTANCE_TOL_M = 0.002
 PAIR_DEPTH_MIN_M = 0.40
@@ -160,10 +165,11 @@ MARKED_EXPLAINED_MIN = 0.70
 MARKED_EXPLAINED_WORSE_MAX = 0.13
 MARKED_DARK_ARC_MAX_DEG = 45.0
 MARKED_CURVE_RISE_MIN = 0.02
-#: Step 6: that fit is used only if the grey level of the brightest light is this or more. In darker
-#: synthetic pictures its error is up to 10 x the uncertainty above. The real balls have 190 or
-#: more.
-MARKED_BRIGHT_MIN_DN = 180.0
+#: Step 6: that fit is used only if the grey level of the brightest light is this or more. The value
+#: was 180: then each fixture at 0.665 m or more failed on 1 January 2027, because camera B had 171
+#: to 173 there (issue #693). Real balls at 140 to 180 have centres that are 0.6 px or less from
+#: those of the same balls at 190 to 220. There is no real picture with less light than 140.
+MARKED_BRIGHT_MIN_DN = 135.0
 #: Step 3: the shading fit of a piece also uses the pixels of the unsplit region up to this far
 #: outside its start circle (px).
 SHADING_OWN_MARGIN_PX = 2.0

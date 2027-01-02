@@ -355,6 +355,24 @@ def test_the_check_of_the_path(change: dict[str, Any], problem: str) -> None:
     assert bad and any(p.startswith(problem) for p in bad)
 
 
+@pytest.mark.light
+@pytest.mark.parametrize(
+    ("change", "problem"),
+    [
+        ({"created_utc": "today"}, "session_calibration_by_hand.created_utc"),
+        ({"after_record": "yes"}, "session_calibration_by_hand.after_record"),
+        ({"other_session": None}, "session_calibration_by_hand.other_session"),
+    ],
+)
+def test_the_check_of_a_session_calibration_by_hand(change: dict[str, Any], problem: str) -> None:
+    """The optional object of issue #693."""
+    data = read_analysis_file(EXAMPLE)
+    good = {"created_utc": UTC, "after_record": None, "other_session": False}
+    assert check_analysis_object({**data, "session_calibration_by_hand": good}) == []
+    bad = check_analysis_object({**data, "session_calibration_by_hand": {**good, **change}})
+    assert bad and bad[0].startswith(problem)
+
+
 # ---------------------------------------------------------------- the users of the ball values
 
 

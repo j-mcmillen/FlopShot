@@ -321,7 +321,8 @@ def test_the_button_and_the_complete_warning_are_there_before_the_click(rig: UiR
     for part in (
         "The strobe must not be armed while you put, point or move the fixture.",
         "push Stop (Esc) first",
-        "0.50 m to 0.70 m",
+        "0.50 m to 0.78 m from camera A is permitted, 0.60 m to 0.70 m is best.",
+        "The ball mark of enclosure version 2 (0.703 m) is correct.",
         "Point the fixture before you arm the strobe. Then go to the computer.",
     ):
         assert part in first.text()
@@ -876,6 +877,12 @@ def test_each_code_of_the_solver_has_a_text() -> None:
     assert codes == set(CODES) == set(sr.CODES)
     for code, (meaning, action) in sr.CODES.items():
         assert meaning.endswith(".") and action.endswith("."), code
+
+
+def test_the_page_tells_the_distance_and_the_direction(rig: UiRig) -> None:
+    far = replace(GOOD, status="fail", reasons=("distance_out_of_range",), distance_m=0.812)
+    text = with_result(rig, far).result_card.codes_label.text()
+    assert "0.812 m from camera A: too far" in text and "nearer to the unit by 5 cm" in text
 
 
 @pytest.mark.parametrize("code", CODES)

@@ -98,7 +98,7 @@ Decisions that are made (see [the vision plan](vision-plan.md), section 3 and se
 - The method to send the shot data to OpenGolfSim: the Developer API of OpenGolfSim, on TCP port 3111. Each message is one JSON object on one line. The `shot` message has no field for the speed of the club.
 - The method of calibration: a camera calibration one time with a printed flat target, and a session calibration at the start of each session with the calibration fixture.
 - The method to measure the spin: balls with a known pattern first.
-- The types of shot: full swings and chips. Right-handed players only at this time. The unit is 0.5 m to 0.7 m from the ball (owner decision of 8 December 2026). The calibration fixture has a spirit level.
+- The types of shot: full swings and chips. Right-handed players only at this time. The unit is 0.5 m to 0.7 m from the ball (owner decision of 8 December 2026). The session calibration permits 0.50 m to 0.78 m (issue #693). The calibration fixture has a spirit level.
 
 Decisions that are open:
 

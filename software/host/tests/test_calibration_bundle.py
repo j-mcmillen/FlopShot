@@ -241,25 +241,25 @@ def test_the_region_of_the_coverage_comes_from_the_nominal_lens(rig) -> None:
     assert must == [(0, 0), (0, 7), (3, 0), (3, 7)]
     need, must = coverage_cells((1280, 800), (8, 5), None)
     assert need.all() and must == [(0, 0), (0, 7), (4, 0), (4, 7)]
-    # The default board at 94 mm: nominal limit row 636, solved camera B 641; the row starts at 640.
-    need, _ = coverage_cells((1280, 800), (8, 5), 0.094, DEFAULT_BOARD)
+    # The default board at 120 mm: nominal limit row 638, solved camera B 643; the row: 640.
+    need, _ = coverage_cells((1280, 800), (8, 5), 0.120, DEFAULT_BOARD)
     assert not need[4].any()
     solved = {"focal_px": rig.camera_b.fy_px, "principal_row": rig.camera_b.cy_px}
     margin = board_margin_m(DEFAULT_BOARD)
     other = required_cells(
-        (1280, 800), (8, 5), camera_height_m=0.094, board_margin_m=margin, **solved
+        (1280, 800), (8, 5), camera_height_m=0.120, board_margin_m=margin, **solved
     )
     assert other[4].all()
 
 
 def test_the_margin_of_the_reach_comes_from_the_board(rig) -> None:
     """Finding 4 of the review of pull request 682: the default board has smaller squares than the
-    board of the bench, thus it reaches the bottom row at a height of 105 mm."""
+    board of the bench, thus it reaches the bottom row at a height of 133 mm."""
     assert board_margin_m(DEFAULT_BOARD) == pytest.approx(0.023)
     assert board_margin_m(BoardSpec(square_m=0.024, margin_m=0.007)) == pytest.approx(
         BOARD_MARGIN_M
     )
-    lens = {"focal_px": 1362.0, "principal_row": 364.0, "camera_height_m": 0.105}
+    lens = {"focal_px": 1362.0, "principal_row": 364.0, "camera_height_m": 0.133}
     assert not required_cells((1280, 800), (8, 5), **lens)[4].any()
     margin = board_margin_m(DEFAULT_BOARD)
     assert required_cells((1280, 800), (8, 5), board_margin_m=margin, **lens)[4].all()
@@ -273,7 +273,7 @@ def test_the_margin_of_the_reach_comes_from_the_board(rig) -> None:
             if np.count_nonzero(keep) >= 20:
                 dets[cam] = dataclasses.replace(d, ids=d.ids[keep], corners_px=d.corners_px[keep])
         pics.append(Picture(p.name, dets))
-    high = CalibrationSettings(camera_height_m=0.1)
+    high = CalibrationSettings(camera_height_m=0.125)
     r = calibrate(pics, DEFAULT_BOARD, jackknife=False, settings=high)
     assert "coverage" in codes(r, "refuse")
 

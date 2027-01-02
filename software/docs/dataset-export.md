@@ -394,6 +394,8 @@ The CSV files have the rules of section 6.9.
 
 `reference_report.html`: one page without a script or a link to another file. It has the limits and the sign rules; the device, its ball type, its position and the level of each session; the counts of each session (shot records, with reference values, no reading, without reference data, false triggers and bad captures with reference values, missed shots with reference values, files with a problem, `.partial` folders, which the report ignores); the summary; for each quantity a chart of FlopShot against the reference (with the line of equal values) and a chart of the differences by club; and the table of the records. A hollow mark is a difference that does not count; a hollow mark with a broken line is a record with a report. A speed shows in m/s and in mph. The files keep m/s.
 
+`reference_offsets.csv`: three rows for each session, the constant differences of section 10.6. Columns: `session`, `synthetic`, `quantity` (`hla_offset_deg`, `vla_offset_deg`, `ball_speed_factor`), `shots` (that can count), `used`, `estimated` (those of `used` with an estimated FlopShot value), `value`, `scatter` (of one shot; for the factor relative to it), `uncertainty` (1 sigma of `value`), `low`, `high` (limits of 95 %), `wrong_records` (the records that the fit left out), `opposite` (the two devices have opposite signs). Without a result, the cells of the numbers are empty.
+
 ### 10.5 Exit status
 
 | Status | Meaning |
@@ -402,3 +404,13 @@ The CSV files have the rules of section 6.9.
 | 1 | The files are written, but a shot record with reference values has no analysis result that can be read. Also: the files cannot be written. |
 | 2 | A bad argument: also `--out` in a session folder, or two different session folders with the same name |
 | 3 | A session folder cannot be read. No file is written. |
+
+### 10.6 The constant differences of a session
+
+Issue #693, module `flopshot.dataset.reference_offsets`. The page, `reference_offsets.csv` and the output of the command give three numbers for each session: the offset of the horizontal launch angle (the aim), the offset of the vertical launch angle (the level) and the factor of the ball speed (FlopShot / reference, the scale). **The reference device is not a true value:** a difference can be an error of each of the two devices, and the aim also contains the angle between the aim line of the device and the target line of the session calibration. The report changes no value of FlopShot.
+
+- **Which shots count.** Shot records without a report, with a measured reference value and a FlopShot value, also an `"estimated"` one. This is wider than section 10.2: with a fixture that is not measured, each ball speed is `"estimated"`. A shot after a bounce on the mat (flag `ball_bounced`) does not count.
+- **The fit.** The median of the differences (for the speed: of the logarithms of the ratios) and the scale 1.4826 × MAD, not below 0.5 degrees (aim), 0.3 degrees (level) and 1 % (speed). A shot that is more than 3.5 × this scale from the median is a wrong shot and is left out. The mean of the other shots is the result. The uncertainty is their standard deviation / √n, and the limits of 95 % use Student's t. All these numbers are first values. The limits of 95 % are too narrow in two cases (simulated, pull request #700): with 6 to 8 shots and a scatter of 1.5 degrees or more, they contain the true value in only 90 % to 91 % of the sessions; with wrong shots that are all on one side and only 3 to 8 × the scatter away, in only 88 % and 50 % of the sessions in the two simulated cases.
+- **5 shots or more** must stay after the wrong shots are left out. Else there is no result.
+- **The sign.** The sign rules of the device are not confirmed (section 10.3). The report tells to examine the sign rule first if the angles of the two devices go in opposite directions: the MAD of the sums (FlopShot + reference) is less than 0.5 × the MAD of the differences (FlopShot − reference), a first value. All the shots that can count are in this check, also the wrong ones, because with opposite signs the fit does not know which shots are wrong. The offset then has no meaning. The check needs launch directions that are different from shot to shot by more than the scatter of one shot.
+- Sessions are never put together: the aim and the level are constants of one session only.

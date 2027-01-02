@@ -65,7 +65,13 @@ from flopshot.calibration.guidance import (
     check_picture,
     same_pose,
 )
-from flopshot.calibration.reach import BOARD_MARGIN_M, board_margin_m, corner_cells
+from flopshot.calibration.reach import (
+    BOARD_MARGIN_M,
+    MIN_DISTANCE_M,
+    board_margin_m,
+    corner_cells,
+    reach_distance_m,
+)
 from flopshot.calibration.result import CAMERAS
 from flopshot.calibration.solve import DEFAULT_BASELINE_M, DEFAULT_SETTINGS, Picture, empty_regions
 
@@ -298,8 +304,10 @@ def _coverage(
     board: BoardSpec,
     size: Size,
     camera_height_m: float | None = None,
-) -> list[tuple[tuple[float, float, float, float], tuple[tuple[int, int], ...]]]:
-    """A box for each empty cell, with the empty cells that it covers. The best one is first."""
+) -> list[tuple[tuple[float, float, float, float], tuple[tuple[int, int], ...], float]]:
+    """A box for each empty cell, with the empty cells that it covers and its distance. The best one
+    is first. The distance is ``COVER_M``, or less if a board on the mat gets the cell only there
+    (``reach.reach_distance_m``)."""
     counts = np.array(state.cells)
     rows, cols = counts.shape
     needed = np.array(state.required) if state.required else np.ones(counts.shape, dtype=bool)
@@ -308,11 +316,15 @@ def _coverage(
     found = {}
     for row, col in sorted(empty):
         centre = (col + 0.5) * size[0] / cols - 0.5, (row + 0.5) * size[1] / rows - 0.5
-        box = _box(board, size, centre, COVER_M, camera_height_m)
+        reach_m = reach_distance_m(
+            row * size[1] / rows, size, camera_height_m, board_margin_m(board)
+        )
+        distance_m = min(COVER_M, max(MIN_DISTANCE_M, reach_m))
+        box = _box(board, size, centre, distance_m, camera_height_m)
         cells = (_cells_in(box, board, size, (cols, rows)) & empty) | {(row, col)}
-        found.setdefault(tuple(sorted(cells)), box)
+        found.setdefault(tuple(sorted(cells)), (box, distance_m))
     order = sorted(found, key=lambda cells: (-len(edge & set(cells)), -len(cells), cells))
-    return [(found[cells], cells) for cells in order]
+    return [(found[cells][0], cells, found[cells][1]) for cells in order]
 
 
 def _region(box: tuple[float, float, float, float], size: Size) -> str:
@@ -442,14 +454,14 @@ def targets(
         if not states[c].coverage_done:
             size = size_of[c]
             rows = len(states[c].cells)
-            for box, cells in _coverage(c, states[c], board, size, camera_height_m):
+            for box, cells, distance_m in _coverage(c, states[c], board, size, camera_height_m):
                 text = f"show the board in the {_region(box, size)} of the picture"
                 low = max(r for r, _ in cells) + 0.5 > LOW_PART * rows
-                mat = _mat_row(size, camera_height_m, board.margin_m, COVER_M)
+                mat = _mat_row(size, camera_height_m, board.margin_m, distance_m)
                 if low and box[3] > mat - 1.0:
-                    text += f", on the mat, {COVER_M:.2f} m from the unit or nearer"
+                    text += f", on the mat, {distance_m:.2f} m from the unit or nearer"
                 band = LOW_BAND_M if low else COVER_BAND_M
-                add(c, "coverage", text, COVER_M, band, box=box, cells=cells)
+                add(c, "coverage", text, distance_m, band, box=box, cells=cells)
     for c in order:
         state = states[c]
         tilts: list[TargetTilt] = []

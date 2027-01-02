@@ -256,7 +256,7 @@ This is a requirement for Vision 6 (task V6-T2) and for Vision 7 (task V7-T1, is
 | `IMAGE_WIDTH_PX`, `IMAGE_HEIGHT_PX` | 1280, 800 | Interface note |
 | `GRAVITY_MPS2` | 9.81 m/s² | - |
 | `BALL_RADIUS_PX` at 0.5 m, 0.6 m and 0.7 m | Approximately 57, 47 and 41 pixels | `FOCAL_NOMINAL_PX` × `BALL_RADIUS_M` / distance |
-| Range of the distance | 0.5 m to 0.7 m (owner decision, 8 December 2026) | Section 9.9 |
+| Range of the distance | 0.5 m to 0.7 m (owner decision, 8 December 2026). The session calibration permits 0.50 m to 0.78 m (issue #693) | Section 9.9 |
 | View of one camera at 0.5 m and at 0.7 m | Approximately 0.48 m × 0.30 m and 0.67 m × 0.42 m | Image size × distance / `FOCAL_NOMINAL_PX` |
 
 ### 6.3 Flash
@@ -355,7 +355,7 @@ Tasks V3-T5 and V3-T10 give the record of the session calibration. Task V3-T4 (t
 | `R_unit_fixture` | `Mat3` | - | The rotation of the fixture frame in the unit frame ([coordinate frames](vision-frames.md), section 6.2). Column 1 is the aim. Column 3 is the level. In the file it is a list of 3 rows. |
 | `t_unit_fixture` | `Vec3` | m | The reference point of the fixture in the unit frame |
 | `t_unit_cam_b` | `Vec3` | m | The position of camera B in the unit frame that the analysis must use with this session calibration. It includes a scale correction of the fixture solver, if the solver made one. |
-| `distance_m` | float | m | `‖t_unit_fixture‖`: the distance from the origin of the unit frame to the reference point. Permitted: 0.5 m to 0.7 m. |
+| `distance_m` | float | m | `‖t_unit_fixture‖`: the distance from the origin of the unit frame to the reference point. Permitted: 0.50 m to 0.78 m (issue #693). |
 | `aim_sigma_deg`, `level_sigma_deg` | float | deg | The standard uncertainty of the aim and of the level, from the fit of the fixture solver |
 | `pointing_sigma_deg` | float | deg | The estimated error of the user who points the fixture (first value 0.4 degrees). It is an offset that is the same for all the shots of the session. |
 | `level_reference` | text or `None` | - | `"mat"` (the default: the level is the plane of the mat), `"spirit_level_adjusted"` (the user made the mat level with the spirit level of the fixture), or `None` if not known |
@@ -2365,7 +2365,7 @@ A spin rate from the model has more than 3 targets (30 %) in 27 of 48 values of 
 ### 11.1 Which calibration applies
 
 - **Camera calibration.** The calibration with the `calibration_id` that the session calibration of the record names (the newest one before the record, the next rule). If there is no session calibration before the record, the calibration with the `calibration_id` of the session (task V3-T2). Thus the two calibrations agree: the aim and the level of a session calibration were calculated with the lens data of the camera calibration that it names. The analysis uses the lens data of each camera (section 8.3) and the position of camera B (`R_unit_cam_b`, `t_unit_cam_b`). With a session calibration, the analysis uses `t_unit_cam_b` of the session calibration (section 6.6).
-- **Session calibration.** The newest session calibration of the session with `created_utc` before the record. A session calibration after the record does not apply to it in the first version (owner decision).
+- **Session calibration.** The newest session calibration of the session with `created_utc` before the record. A session calibration after the record does not apply to it in the first version (owner decision). Only the user can give one for the records of a session, by hand: `flopshot-analyse --session-calibration` (issue #693; [calibration](calibration.md), section 10.2).
   - If that session calibration has the status `"fail"`, no session calibration applies to the record. The analysis does not use an older one, because the unit can have moved.
   - If it used a different `calibration_id` than the camera calibration that the analysis gets, no session calibration applies. The analysis writes a warning in the log. With the rule for the camera calibration above this does not occur for the stored calibrations.
   - When a new camera calibration becomes the calibration of the session after a session calibration, the app solves the session calibration again with the new camera calibration, if it can (owner decision of 25 December 2026, issue #411; [capture app design](capture-app-design.md), section 16.1). The result is a new session calibration, and the two rules above select it for the next records. If the app cannot do this, a warning tells the user to do the session calibration again.
@@ -2396,7 +2396,7 @@ A session can have no session calibration, for example an early test session. Th
 
 - Uses the nominal orientation of section 8.5 (the designed mounting of the unit from the pose of camera B; without a camera calibration the `R_unit_fixture` of [the coordinate frames document](vision-frames.md), section 12), with an uncertainty of 3 degrees for the level. The aim is not known (review of task V4-T4): the HLA has the status `none`.
 - Fits without gravity (section 8.4).
-- Uses the radius range of the full permitted distance (0.5 m to 0.7 m): `ball_r_min_px` = 0.75 × `f` × `R` / 0.7 m, `ball_r_max_px` = 1.3 × `f` × `R` / 0.5 m. `f` is `fx_px` of the camera calibration, else of the default lens of section 11.4 for the frame size. With 1333.3 px (the nominal lens): 0.75 × 41 px = 30 px to 1.3 × 57 px = 74 px. Without a camera calibration, 1280 × 800 (the default lens, 1372.5 px for camera A and 1371.6 px for camera B): 0.75 × 42 px = 31 px to 1.3 × 59 px = 76 px.
+- Uses the radius range of the distance 0.5 m to 0.7 m (the factor 0.75 also covers the permitted 0.78 m): `ball_r_min_px` = 0.75 × `f` × `R` / 0.7 m, `ball_r_max_px` = 1.3 × `f` × `R` / 0.5 m. `f` is `fx_px` of the camera calibration, else of the default lens of section 11.4 for the frame size. With 1333.3 px (the nominal lens): 0.75 × 41 px = 30 px to 1.3 × 57 px = 74 px. Without a camera calibration, 1280 × 800 (the default lens, 1372.5 px for camera A and 1371.6 px for camera B): 0.75 × 42 px = 31 px to 1.3 × 59 px = 76 px.
 - Sets the flag `no_session_calibration`. VLA and SA get the best status `estimated`, the HLA `none`.
 - Calculates the ball speed, the club speed and the spin rate as usual. Without the scale uncertainty of the session calibration the ball speed gets the best status `estimated` (section 8.4, step 8).
 
@@ -2532,6 +2532,7 @@ The code is `flopshot.core.analysis` (`LiveAnalysis`). [The capture app design](
 ### 12.4 Command for recorded sessions (task V4-T6)
 
     flopshot-analyse <session folder> [--records 3-10] [--detector classic]
+                     [--session-calibration latest|<id>|<file>]
 
 The command reads the session and the records with `flopshot.storage.reader`, selects the calibrations (section 11.1) and calls `analyse_record` for each record. It ignores the `.partial` folders. It takes the session lock while it writes. It writes `analysis.json` if the record has no result, else `analysis_<n>.json`, with `origin` `"replay"` (shot record format, section 12). It writes a summary line for each record: the record number, the status of each value and the flags.
 

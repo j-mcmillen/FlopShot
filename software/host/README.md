@@ -1134,7 +1134,9 @@ The row "Time" of section 1 gives the render time of the sessions that the run d
 ### Analysis of a recorded session (flopshot-analyse)
 
     uv run flopshot-analyse <session folder> [--records 3-10] [--detector classic]
-                            [--calibration auto|real|synthetic|none] [--force] [--utc <time>] [--debug]
+                            [--calibration auto|real|synthetic|none]
+                            [--session-calibration latest|<id>|<file>]
+                            [--force] [--utc <time>] [--debug]
 
 The replay tool (task V4-T6, issue #88). The command does the analysis on each shot record of a recorded session, without the app, and adds an analysis result file to each record: `analysis.json` if the record has no result, else `analysis_<n>.json` (shot record format, section 12). The result has the origin `replay`. The design is in `../docs/vision-design.md`, section 12.4. `python -m flopshot.analysis.cli` is the same command.
 
@@ -1144,6 +1146,7 @@ The replay tool (task V4-T6, issue #88). The command does the analysis on each s
 | `--records` | Only these record numbers, for example `3-10` or `1,4,7-9`. Default: all. |
 | `--detector` | The detector of the ball images. Only `classic` (the first detector) at this time. |
 | `--calibration` | `auto` (default): `synthetic` for a session with the synthetic mark (also when its `session.json` names a camera calibration), else `real` when the session names a camera calibration or has session calibrations, else `none`. `real`: the camera calibration of the calibration store and the session calibrations of the session ([camera calibration](../docs/calibration.md), section 10.1). `synthetic`: the values of a perfect calibration from the rig and the geometry of `truth.json` of the synthetic session (never the shot data); the result has `calibration_id` and `session_calibration_id` `"synthetic"`. Only for a synthetic session. `none`: no camera calibration and no session calibration; the result has `calibration_id` `null`, no ball values and no club speed ([vision design](../docs/vision-design.md), section 11.4). OpenGolfSim never gets such a result. |
+| `--session-calibration` | One session calibration for each record, also one that was made after the shots: `latest` (the newest one of the session that did not fail), an identifier of the session, or a file, also of another session. Only if the unit did not move between it and the shots. It also replaces the good session calibration of a selected record: give `--records`. Default: the newest one before each record ([camera calibration](../docs/calibration.md), section 10.2). Frequently with `--force`: the live analysis already wrote a result. |
 | `--force` | Add a result also to a record that has a result of the same versions, or a result with versions that cannot be compared. `--force` never adds a file when a result of a newer analysis, or a file of a later `format_version`, is there (section 12.2: an older analysis writes outside the record folder); the line of the record tells why. |
 | `--utc` | The time for `created_utc` of the result files (ISO 8601). Default: the time of the computer when each result is complete. |
 | `--debug` | Show the debug messages and the traceback of each error. Without it, each error is one line: the type and the text of the error. |
@@ -1287,7 +1290,7 @@ Files in the report folder (the CSV files are UTF-8 with a byte order mark, as t
 
 The comparison of FlopShot with a second launch monitor (issue #144). First type the values of the device (section "Capture mode and the reference data") and analyse the sessions with `flopshot-analyse`. For each shot, the command compares the ball speed, the launch angles, the club speed and the spin of the best analysis result with the reference data. It gives the mean of the differences (bias) and their spread for each session, for each club, for each session and club, and for all. `python -m flopshot.dataset.reference_comparison` is the same command.
 
-The command only reads the sessions. It writes three files into the report folder: `reference_report.html` (open it in a browser: the limits, the tables and the charts), `reference_summary.csv` and `reference_shots.csv`. The default report folder is `reference-comparison` in the current folder. A folder in a session folder is refused.
+The command only reads the sessions. It writes four files into the report folder: `reference_report.html` (open it in a browser: the limits, the constant differences of each session, the tables and the charts), `reference_summary.csv`, `reference_shots.csv` and `reference_offsets.csv` (the aim offset, the level offset and the ball speed factor of each session, with their uncertainty). The default report folder is `reference-comparison` in the current folder. A folder in a session folder is refused.
 
 - The reference values are not true values, and the sign rules of the device are not confirmed on the device. Read the part "Limits" of the page before you use a number.
 - Only a pair of two measured values counts in the statistics.

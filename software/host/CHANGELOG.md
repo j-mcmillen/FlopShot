@@ -13,6 +13,9 @@ Rules:
 
 ### Added
 
+- Session calibration at a new place: the fixture can be up to 0.78 m from camera A (before 0.70 m), the bright-image limit and the coverage margin fit enclosure version 2, and the page text gives the new distances (#693).
+- `flopshot-analyse --session-calibration latest|ID|FILE` analyses records with a session calibration that was made after the shots. The result has the object `session_calibration_by_hand`, and the hint of the command names the records (#693).
+- The comparison with a reference device gives the fixed offsets of ball speed, launch angle and launch direction, and warns when the launch directions have the opposite sign (#693).
 - The page Setup tells how many ball pictures each shot gives at the present place of the ball, for a ball of 25 m/s and 12 degrees, and how far to move the ball for more of them. It shows in the step "Session calibration" when the tee watcher found a ball at rest (#683).
 - The analysis tells when the ball left the picture of a camera: a note such as "The ball left the picture after ball flash 3 (flashes 4 to 7 are outside)" and the quality flag `ball_left_picture`. The values do not change (#683).
 - The camera calibration finds the two lenses and the position of camera B in one common calculation, with the shape of the printed board as unknowns. Single wrong corners (a fault of the print, glitter of the strobe light, a covered square) get a small weight, and their picture stays in use. The result tells how far the board is from its numbers. Pictures of 1 January 2027 that were refused now give a calibration inside the targets (#679).

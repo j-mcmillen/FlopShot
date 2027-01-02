@@ -9,9 +9,23 @@ the unit moved, or the camera calibration has a problem.
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from flopshot.ui import style
+
+#: The limits of the solver (``fixture_solver.FIXTURE_DISTANCE_*``; a test compares them: an import
+#: of the solver is slow).
+FIXTURE_DISTANCE_MIN_M, FIXTURE_DISTANCE_MAX_M = 0.50, 0.78
+PERMITTED_RANGE = f"{FIXTURE_DISTANCE_MIN_M:.2f} m to {FIXTURE_DISTANCE_MAX_M:.2f} m"
+#: The range that the texts recommend: the ball images are large and bright there.
+BEST_RANGE = "0.60 m to 0.70 m"
+#: The distance for the page (step 1). The design place of the ball on enclosure version 2 is
+#: 0.703 m from camera A: the text must not tell the user to leave it.
+DISTANCE_TEXT = (
+    f"{PERMITTED_RANGE} from camera A is permitted, {BEST_RANGE} is best. The ball mark of "
+    "enclosure version 2 (0.703 m) is correct."
+)
 
 AGAIN = "Then do the session calibration again."
 #: The start of the text of the core while it calculates (``core/calibration.py``).
@@ -35,11 +49,13 @@ CODES: dict[str, tuple[str, str]] = {
     ),
     "fixture_not_found": (
         "The four balls do not agree with the fixture file.",
-        f"Examine that the file is of this fixture, and that no other ball is there. {AGAIN}",
+        "Examine that the file is of this fixture, and that no other ball is there. If the fixture "
+        f"is clearly more than 0.70 m from camera A, put it nearer. {AGAIN}",
     ),
     "ball_ambiguous": (
         "The app cannot tell which ball is which.",
-        f"Remove each other ball. Point the fixture along the target line. {AGAIN}",
+        "Remove each other ball. Point the fixture along the target line. If the fixture is "
+        f"clearly more than 0.70 m from camera A, put it nearer. {AGAIN}",
     ),
     "mirror": (
         "The balls have the opposite sequence of the fixture file.",
@@ -77,7 +93,7 @@ CODES: dict[str, tuple[str, str]] = {
     ),
     "uncertainty_high": (
         "The aim or the level is too uncertain.",
-        f"Put the fixture nearer (0.50 m to 0.70 m). Examine the focus and the light. {AGAIN}",
+        f"Put the fixture {BEST_RANGE} from camera A. Examine the focus and the light. {AGAIN}",
     ),
     "accuracy_below_target": (
         "The aim or the level is less accurate than the target.",
@@ -97,7 +113,7 @@ CODES: dict[str, tuple[str, str]] = {
         f"Turn the fixture by 180 degrees. {AGAIN}",
     ),
     "distance_out_of_range": (
-        "The fixture is not 0.50 m to 0.70 m from the unit.",
+        f"The fixture is not {PERMITTED_RANGE} from camera A.",
         f"Move the unit or the fixture. {AGAIN}",
     ),
     "fit_residual_high": (
@@ -168,9 +184,29 @@ def code_name(code: str) -> str:
     return name if equals and name == "print_scale" else code
 
 
-def code_text(code: str) -> str:
-    """What a code means and what to do. The code shows too: the documents and the log have it."""
+def distance_text(distance_m: float) -> str:
+    """What to do with a fixture that is too near or too far: the measured distance, the permitted
+    range, and the direction and the length of the movement (1 cm or more inside the limit)."""
+    far = distance_m > FIXTURE_DISTANCE_MAX_M
+    past = distance_m - FIXTURE_DISTANCE_MAX_M if far else FIXTURE_DISTANCE_MIN_M - distance_m
+    move_cm = math.ceil(round(100 * past, 3)) + 1
+    return (
+        f"The fixture is {distance_m:.3f} m from camera A: too {'far' if far else 'near'}. The "
+        f"permitted distance is {PERMITTED_RANGE}. Move the fixture "
+        f"{'nearer to' if far else 'away from'} the unit by {move_cm} cm or a "
+        f"little more. {AGAIN}"
+    )
+
+
+def code_text(code: str, distance_m: float | None = None) -> str:
+    """What a code means and what to do. The code shows too: the documents and the log have it.
+    ``distance_m``: the measured distance of the fixture, for the code that is about it."""
     name = code_name(code)
+    outside = distance_m is not None and not (
+        FIXTURE_DISTANCE_MIN_M <= distance_m <= FIXTURE_DISTANCE_MAX_M
+    )
+    if name == "distance_out_of_range" and distance_m is not None and outside:
+        return f"{distance_text(distance_m)} ({code})"
     if name not in CODES:
         return f"{code}: {UNKNOWN_CODE}"
     meaning, action = CODES[name]

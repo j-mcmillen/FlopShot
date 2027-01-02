@@ -225,7 +225,7 @@ These decisions of the owner apply to this stage (the vision plan, section 3):
 
 - The types of shot are full swings and chips. Putts are later work.
 - Right-handed players only at this time. Left-handed players are later work.
-- The unit is 0.5 m to 0.7 m from the ball. The distance can be different in each session. The owner made this range smaller on 8 December 2026 (it was 0.5 m to 1.0 m).
+- The unit is 0.5 m to 0.7 m from the ball. The distance can be different in each session. The owner made this range smaller on 8 December 2026 (it was 0.5 m to 1.0 m). Since issue #693 the session calibration permits 0.50 m to 0.78 m from camera A, because the ball mark of enclosure version 2 is at 0.703 m.
 - The camera calibration occurs one time. Do it again if the session calibration finds a large scale error, or if the cameras move in the enclosure.
 - The session calibration occurs at the start of each session, with the calibration fixture. It gives the aim, the level and the distance from the unit to the ball, and it examines the scale.
 - The calibration fixture has a spirit level. The app asks the user if the mat was made level.

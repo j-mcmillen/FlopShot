@@ -39,7 +39,7 @@ In this document, "level" has one meaning only: the direction of the fixture +Z 
 
 A short script (not in the repository) calculated the geometry numbers of revision 2. Appendix A gives the method and the results. The numbers of revision 3 come from the camera geometry study (`python -m flopshot.synth.study`, module `flopshot.synth.study.fixture`, the method of Appendix A.2; [camera geometry study](camera-geometry-study.md), section 14).
 
-The owner made the range of the distance smaller: 0.5 m to 0.7 m (was 0.5 m to 1.0 m), because the horizontal launch angle does not meet its first target at 1.0 m. This document uses 0.5 m to 0.7 m.
+The owner made the range of the distance smaller: 0.5 m to 0.7 m (was 0.5 m to 1.0 m), because the horizontal launch angle does not meet its first target at 1.0 m. The calculations of this document use 0.5 m to 0.7 m. Since issue #693 the session calibration permits 0.50 m to 0.78 m from camera A (section 14.3).
 
 The owner decided the camera arrangement on 10 December 2026 ([critical path](../../docs/critical-path.md), section 12): camera B is 0.25 m from camera A, and each camera is turned toward the other camera (11.8 degrees in the camera geometry study, the axes cross 0.60 m in front of the centre of the baseline). The camera bar of the merged enclosure version 1 (pull request #181) has a baseline of 200 mm; the camera bar for 0.25 m is revision 2 and later ([enclosure README](../../hardware/enclosure/README.md)). Section 6.1 gives the assumptions of revision 2 (b = 100 mm, parallel cameras) and the decided arrangement. The tables of sections 5.3, 5.4 and 6 that show b = 100 mm are the calculations of revision 2. They stay for comparison.
 
@@ -99,7 +99,7 @@ Put the fixture on a flat part of the mat. Push the base down lightly, so that i
 | Across the target line (Y) | ±5 mm | The user points the sight line at the target from the position of `B1`. 5 mm across the line is an aim error of 0.07 degrees for a target at 4 m. |
 | Along the target line (X) | ±100 mm | Each shot measures the position of its own ball (vision plan, section 4.3). The target frame of each shot has its origin at that ball. A position along the target line does not change the launch angles. |
 
-The distance from the unit to the reference point is used for the range check (0.5 m to 0.7 m) and to show the tee position in the images.
+The distance from the unit to the reference point is used for the range check (0.50 m to 0.78 m, section 14.3) and to show the tee position in the images.
 
 **Measured frame.** The printed part is not exactly the model. For the measurement (section 12), the frame is defined from the balls:
 
@@ -286,7 +286,7 @@ The distances between the balls (design values):
 - Each camera is turned 11.8 degrees toward the other camera. The two optical axes cross 0.60 m in front of the centre of the baseline. The optical axes do not point at the fixture: the view is centred on the shot.
 - The cameras are level, 0.10 m above the mat (first value, study requirement E4).
 - The user puts the unit so that the tee (the reference point) is 0.08 m from the left edge of the common view (study assumption S3). Then camera A is 0.020 m (at 0.5 m), 0.046 m (at 0.6 m) and 0.070 m (at 0.7 m) in front of the reference point along the target line (study section 6.2).
-- The distance from camera A to the reference point is 0.5 m to 0.7 m (no change).
+- The distance from camera A to the reference point is 0.5 m to 0.7 m (no change). This is the range of the calculation; the permitted range is 0.50 m to 0.78 m (section 14.3).
 
 What the study found for the fixture in the view of the decided arrangement (study section 14.2, table `fixture_view`):
 
@@ -346,7 +346,7 @@ The limits on a grid of 0.01 m (table `fixture_limits`): the interval in which t
 - The optical axes point at the centre of the fixture, the point (65, 40, 65) mm. The shots need the view at the tee, thus the fixture is near the centre of the view.
 - The camera height above the mat is 0 m to 0.30 m.
 - **Assumption (and requirement for the setup, first value):** camera A is 0.20 m behind to 0.20 m in front of the reference point, along the target line.
-- The distance from camera A to the reference point is 0.5 m to 0.7 m.
+- The distance from camera A to the reference point is 0.5 m to 0.7 m (the range of the calculation; permitted: 0.50 m to 0.78 m, section 14.3).
 
 ### 6.2 The fixture in the common view
 
@@ -387,7 +387,7 @@ The ball images of the near row have a radius of approximately 57 pixels at 0.5 
 - Smallest radius: 0.65 × `fx` × `R` / 0.90 m.
 - Largest radius: 1.35 × `fx` × `R` / 0.40 m.
 
-`fx` is the focal length of the camera calibration of each camera, and `R` = 21.335 mm is the ball radius. With the nominal focal length (1333.3 pixels), the range is 20.5 to 96.0 pixels. The range is wider than the ball images at 0.5 m to 0.7 m. Thus the fixture solver can also find a fixture that is outside the permitted distance, and tell it with the reason `distance_out_of_range` (section 14.3).
+`fx` is the focal length of the camera calibration of each camera, and `R` = 21.335 mm is the ball radius. With the nominal focal length (1333.3 pixels), the range is 20.5 to 96.0 pixels. The range is wider than the ball images at the permitted distances. Thus the fixture solver can also find a fixture that is outside the permitted distance, and tell it with the reason `distance_out_of_range` (section 14.3).
 
 ### 6.3 No ball hides a different ball
 
@@ -759,7 +759,7 @@ A printed part can be smaller than its design, because the material shrinks when
 - The result keeps the warning `fixture_not_measured` and gets the reason `print_scale=<factor>`, for example `print_scale=0.9965` (section 14.3).
 - The user enters the factor on the page `Session calibration`, card "Fixture and mat", button "Size of the print..." (only for a fixture without measured positions). The app writes the field into the `fixture.json` of the calibration store and puts the factor at the end of `fixture_id` (`-ps0.9965`, always 4 decimals), because another size is another definition (section 13.1). The value 1 removes the field and the end of the identifier. The app removes only the end that it wrote for the factor in the file: a name of the user that looks like it does not change. If the identifier is longer than 64 characters with the factor, the app refuses the factor and tells it. It does not cut the name. It is also permitted to write the field into the file by hand.
 - **How to find the factor.** Measure a long dimension of the printed part with a caliper, and divide it by the dimension of the design. Example: 129.55 mm / 130.00 mm = 0.9965. Do not calculate the factor from `scale_error_ratio`: this value also contains the scale error of the camera calibration, and the factor would hide that error.
-- **Effect on the bench data.** The kept frames of the nine session calibrations of 1 January 2027 were solved again with the factor 0.9965. Eight of them have a fit (the other one is `ball_ambiguous` in the two cases). `scale_error_ratio` changed from −0.32 % to −0.39 % to values between −0.04 % and +0.03 %. `ball_residual_max_m` decreased by 0.14 mm to 0.21 mm (from 0.99 mm to 1.35 mm, to 0.79 mm to 1.14 mm). Of the eight failed results, four are then `warning` and four still fail. Thus the shrinkage is only a small part of the residual: the largest part has another cause.
+- **Effect on the bench data.** The kept frames of the nine session calibrations of 1 January 2027 were solved again with the factor 0.9965. Eight of them have a fit (the other one is `ball_ambiguous` in the two cases). `scale_error_ratio` changed from −0.32 % to −0.39 % to values between −0.04 % and +0.03 %. `ball_residual_max_m` decreased by 0.14 mm to 0.21 mm (from 0.99 mm to 1.35 mm, to 0.79 mm to 1.14 mm). Of the eight failed results, four are then `warning` and four still fail. Thus the shrinkage is only a small part of the residual: the largest part has another cause. These results are from solver 0.5.0. With solver 0.6.0 (the limit of 135 for the brightest light, section 14.2, and the distance to 0.78 m; issue #693), each of the nine has the status `warning`, also the one that was `ball_ambiguous` (number of the reviewer of pull request #700).
 
 ## 14. What the app examines
 
@@ -790,7 +790,7 @@ The fixture solver does its own fit of the sphere outline for the balls of the f
    - **The fit for balls with marks.** If one of the four ball images of a camera has an outline circle, fit the four balls of this camera together (`marked_ball.fit_marked_balls`), and use the new circles in place of the outline circles. Then do step 5 and this step again for these four pairs. This is also done if the first result is `fixture_not_found` or `ball_ambiguous`: with the uncertainty of the outline circles, the limit of the RMS is frequently above 11.48 mm from approximately 0.6 m. If the second result is not good, the first result stays, with the outline circles. A ball with a circle of the shading fit keeps it.
      - The model: the sphere through the lens of the camera, as in the shading fit; the light from one position, with a soft end; the lens blur; and a free grey curve. The grey level is a smooth function (cubic spline, 14 knots) of the light. The four balls have the same light, blur and curve. Each ball has its sphere, its background (a plane) and a small difference of brightness.
      - The marks: the pixels that are more than 3 × the robust scale of the residuals from the model get no weight (Tukey). This includes the mirror images of the strobe and the objects at the outline.
-     - The circle is used only if the scale of the residuals is 8 grey levels or less, the model explains 70 % of the pixels or more, the grey curve increases by 2 % or more from half of the brightest light to the brightest light that the fit uses (synthetic discs with uniform light: 0.6 % or less; synthetic balls: 4 % or more; the real balls: 16 % or more), the grey level of the brightest light is 180 or more, the fit converges in 150 iterations, and the circle agrees with the outline circle (the limits of step 3).
+     - The circle is used only if the scale of the residuals is 8 grey levels or less, the model explains 70 % of the pixels or more, the grey curve increases by 2 % or more from half of the brightest light to the brightest light that the fit uses (synthetic discs with uniform light: 0.6 % or less; synthetic balls: 4 % or more; the real balls: 16 % or more), the grey level of the brightest light is 135 or more (180 before issue #693), the fit converges in 150 iterations, and the circle agrees with the outline circle (the limits of step 3).
      - A ball with a shadow: the shadow gets no weight, as a mark, and the sphere moves to the lit part. Its centre then has an error of 0.5 to 1.9 pixels, and neither the residuals nor the uncertainty of the fit show it. Thus the circle is also refused if the model explains a smaller part of the pixels than for the best ball of the same camera, by more than 0.13, or if the outline has a dark arc of 45 degrees or more. The outline is the ring from 0.8 × the radius to 2 pixels outside the circle, in 48 sectors. A sector is dark if more than half of its pixels are darker than the model by more than 3 × the scale. A lit object at the outline does not give such an arc: it is brighter than the model. The real balls have 0.12 or less, and an arc of 22.5 degrees or less. The outline circle stays, and the result is `uncertainty_high`.
      - The robust fit can stop at more than one minimum. Thus it is done two times: the second start is on the other side of the first result, 1.5 pixels from it or less. The fit with the smaller residuals is the result.
      - The uncertainty is √(0.12² + (3.5 × s)² + d²) pixel. d is the difference of the two results (one axis). s is the uncertainty from the fit itself: 64 times, one of the 16 sectors of one ball is left out (jackknife). All these numbers are first values.
@@ -822,7 +822,7 @@ A ball without marks has the same problem: in a synthetic picture with this grey
 - **Shadows.** The check for a shadow (step 6) was selected on 112 synthetic solves with a shadow on one ball and on the real pictures. None of these solves is accepted. Of 90 new solves with random shadows on one or two balls, 13 are accepted, with an aim or level error of 1.8 × the stated uncertainty at most. A true shadow was not examined on real pictures.
 - **Shapes that are not balls.** The fit accepts some of them, with a small uncertainty: a disc with a light gradient, a cone, a lamp dome, and an egg shape that is 5 % to 10 % longer than a ball. Four such shapes at the four correct places can give `ok` with a wrong aim. The names of step 6 refuse shapes at other places. Use only the balls of the fixture.
 - **The surface of the balls.** The model uses the law of Lambert. With a rough surface (Oren-Nayar) the result is frequently `fit_residual_high`, and the centres of an accepted result had errors of up to 7 × the stated uncertainty (its aim and level: 1.3 ×). If the surface is only a little different, the distance error is larger (3 × `distance_sigma_m`). The real balls give small residuals, thus this is possibly not a problem for them.
-- **Marks and light.** A mark that covers a large part of one ball (a grey area, a wide band) looks like a shadow: the result is frequently `uncertainty_high`. Strobes more than approximately 0.2 m apart were not examined. In a picture whose brightest ball level is below 180, the stated uncertainty was too small (up to 10 ×). Thus the fit is refused there, the outline circles stay, and the result is a failure: use more light. The same applies if approximately half of the ball or more is saturated.
+- **Marks and light.** A mark that covers a large part of one ball (a grey area, a wide band) looks like a shadow: the result is frequently `uncertainty_high`. Strobes more than approximately 0.2 m apart were not examined. In a picture whose brightest ball level is below 135 the fit is refused, the outline circles stay, and the result is a failure: use more light, or put the fixture nearer. The limit was 180, because the first version of the fit stated an uncertainty that was up to 10 × too small in dark synthetic pictures. On 1 January 2027 (enclosure version 1), camera B had a level of 171 to 173 with the fixture at 0.664 m to 0.668 m: the three tries there failed only because of this limit. With the limit 135 they pass: aim 0.080 to 0.099 degrees, level 0.068 to 0.085 degrees. The centres of real balls at 140 to 180 are 0.6 pixel or less (usually 0.3 pixel or less) from those of the same balls in other, brighter pictures, as between two bright pictures. Synthetic pictures at 79 to 245 with four grey curves gave errors of 1.4 × the stated uncertainty or less. The same applies if approximately half of the ball or more is saturated.
 - **A strobe beside a camera.** At 0.5 m and 0.55 m, the result is frequently `ball_missing`: the dark side of the ball is not in the outline.
 
 **Known limits of the ball finder** (issue #530, 28 December 2026):
@@ -867,7 +867,7 @@ All the limits are first values. The limits of the aim, the level and the distan
 | Aim (column 1 of `R_unit_fixture`) | All four. `B1`-`B2` give the tilt. The far row gives the turn about Z. | `aim_sigma_deg` 0.1 or less | `aim_sigma_deg` more than 0.1 and 0.25 or less: `accuracy_below_target` | `aim_sigma_deg` more than 0.25: `uncertainty_high` |
 | Level (column 3 of `R_unit_fixture`) | All four. `B1`-`B2` give the tilt along the target line. The far row gives the tilt across it. | `level_sigma_deg` 0.1 or less | `level_sigma_deg` more than 0.1 and 0.15 or less: `accuracy_below_target` | `level_sigma_deg` more than 0.15: `uncertainty_high` |
 | Direction (coordinate frames document, section 6.5) | All four | The three checks of that section pass | - | Aim more than 45 degrees from the X axis of camera A (row 1, column 1 of `R_unit_fixture` less than 0.707): `fixture_direction`. Level more than 60 degrees from the up direction of camera A (row 2, column 3 more than −0.5): `not_upright`. The unit is not on the -Y side: `unit_side`. |
-| Distance (`distance_m`) | The reference point from the fit (below `B1`) | 0.5 m to 0.7 m, with a tolerance of 2 mm at each limit (below) | - | Less than 0.498 m or more than 0.702 m: `distance_out_of_range`. The app tells the user to move the unit. |
+| Distance (`distance_m`) | The reference point from the fit (below `B1`) | 0.50 m to 0.78 m from camera A, with a tolerance of 2 mm at each limit (below) | - | Less than 0.498 m or more than 0.782 m: `distance_out_of_range`. The app tells the measured distance, the permitted range, and the direction and the length of the movement. |
 | Scale (`scale_error_ratio`) | All six pairs in the fit. The four pairs between the near row and the far row (`B1`-`B3`, `B1`-`B4`, `B2`-`B3`, `B2`-`B4`) give the depth scale. | \|ε\| 0.3 % or less | \|ε\| more than 0.3 % and 2 % or less: the solver corrects the position of camera B (step 12). Reason `scale_corrected`. | \|ε\| more than 2 %: `scale_error_high`. Tell the user to do the camera calibration again. |
 | Scale check possible | All four | 3 × the uncertainty of ε is 0.3 % or less | 3 × the uncertainty of ε is more than 0.3 %: `scale_check_weak`. The solver does not correct the scale. | - |
 | Position of camera B relative to camera A: epipolar distance | Each ball in the two cameras (after step 4) | RMS 0.5 pixel or less | RMS more than 0.5 pixel and 1.5 pixels or less: `epipolar_warning` | RMS more than 1.5 pixels: `epipolar_error_high`. Tell the user to do the camera calibration again. |
@@ -879,7 +879,9 @@ All the limits are first values. The limits of the aim, the level and the distan
 
 Other fail reasons: `ball_missing` (fewer than four balls in one camera, or a ball image at the edge of the image), `saturated` (more than 50 % of the outline points of a ball are in saturated pixels, first value).
 
-The tolerance of the distance (`FIXTURE_DISTANCE_TOL_M`, 2 mm, first value): a fixture that the user places at 0.50 m or 0.70 m exactly gives a fitted distance a little below or above the limit, because of the noise of the fit. Without the tolerance such a placement can fail (the tests of the solver at 0.50 m and 0.70 m need it). The value is not derived from a measured distance uncertainty. Decided (owner, 13 December 2026): keep the tolerance.
+The largest distance (issue #693, first value, a decision for the owner) was 0.70 m. On enclosure version 2 the design place of the ball is 0.703 m from camera A, and the old limit refused a correct fixture there. Synthetic pictures of that unit give the same accuracy at 0.58 m to 0.77 m: aim 0.05 to 0.09 degrees, level 0.05 to 0.08 degrees, errors 0.02 degrees or less. The uncertainty limits refuse a picture that is not accurate. The recommended range is 0.60 m to 0.70 m: the light decreases with the distance. The design place at 0.703 m is correct.
+
+The tolerance of the distance (`FIXTURE_DISTANCE_TOL_M`, 2 mm, first value): a fixture that the user places at 0.50 m or 0.78 m exactly gives a fitted distance a little below or above the limit, because of the noise of the fit. Without the tolerance such a placement can fail (the tests of the solver at 0.50 m and 0.70 m need it). The value is not derived from a measured distance uncertainty. Decided (owner, 13 December 2026): keep the tolerance.
 
 No fixture definition (owner decision of 13 December 2026): the session calibration is done as for each other fail. The app writes the calibration record (the frames, `link.txt`, `calibration.json` with `fixture_id` empty and no `fixture.json`) and the result with the status `"fail"` and the reason `no_fixture_definition`, and it gives a warning that names the path of the missing file. The ball gate does what it does for each other fail: the state "session calibration" starts when the session calibration starts (the fixture is on the mat), and ends with the presence check or with the button "Leave calibration state" (section 14.6). A fixture file that is not valid is an error of the file: the app does not start the session calibration, and the gate stays as it was.
 
@@ -902,7 +904,7 @@ What the checks cannot find:
 | `warning` | One or more warnings, no fail. The app uses the result and shows the reasons. |
 | `fail` | One or more fails. The app never uses the result. The app shows the reason and what to do. |
 
-The vision design (section 11.1) tells which session calibration applies to a record. It never uses a session calibration with `fail`. A session calibration after a record does not apply to that record in the first version.
+The vision design (section 11.1) tells which session calibration applies to a record. It never uses a session calibration with `fail`. A session calibration after a record does not apply to that record by itself. The user can give it by hand ([calibration](calibration.md), section 10.2).
 
 The vision design owns the rules of the quality flags. These are the conditions that come from the session calibration:
 
@@ -1013,7 +1015,7 @@ What the app does (pull request #202; the calibration frames of the command `cal
 - **The temperature changes the part.** 20 K gives 0.14 % on each dimension (section 12.3).
 - **The accuracy of section 5.4 does not include the errors of the camera calibration and of the measurement of the part.** The synthetic tests (task V3-T8) include these errors.
 - **The correction of the scale is correct near the distance of the session calibration** (section 14.3).
-- **The range is 0.5 m to 0.7 m.** A session calibration outside this range fails (section 14.3).
+- **The range is 0.50 m to 0.78 m from camera A. Best: 0.60 m to 0.70 m.** The ball mark of enclosure version 2 (0.703 m) is correct. A session calibration outside this range fails (section 14.3).
 
 ## 16. Safety
 
@@ -1028,7 +1030,7 @@ This document gives no exposure values. [The safety document](../../docs/safety.
 How the fixture design helps:
 
 - The user points the fixture before the strobe is armed. The user arms the strobe (Ready key, or the start of the session calibration, issue #614) only after the pointing.
-- The user points the fixture from behind it (the -X side). The eye looks along +X. The unit is on the -Y side, 0.5 m to 0.7 m from the fixture, and looks to +Y. Thus the eye does not look at the emitters, and is not between the unit and the fixture.
+- The user points the fixture from behind it (the -X side). The eye looks along +X. The unit is on the -Y side, 0.50 m to 0.78 m from the fixture, and looks to +Y. Thus the eye does not look at the emitters, and is not between the unit and the fixture.
 - The user can point the fixture with the camera of a phone (section 9.1). Then the eye is not near the mat.
 - The spirit level and the marks are on the top of the fixture. The user reads them from above or from behind. No feature is on the side of the fixture that is near the unit.
 - After the user arms the strobe, the user does not touch the fixture. The user goes away from the unit, to the computer. The user does not stand in front of the unit (on the +Y side, where the player stands).

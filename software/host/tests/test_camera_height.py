@@ -107,7 +107,9 @@ def no_bottom() -> list[Picture]:
     return shown
 
 
-@pytest.mark.parametrize(("height_m", "done"), [(0.094, True), (0.100, False), (0.105, False)])
+@pytest.mark.parametrize(
+    ("height_m", "done"), [(0.094, True), (0.120, True), (0.125, False), (0.130, False)]
+)
 def test_the_guidance_and_the_calculation_ask_for_the_same_cells(
     no_bottom: list[Picture], height_m: float, done: bool
 ) -> None:
@@ -128,10 +130,10 @@ def test_the_region_depends_on_the_board() -> None:
     """Large squares: the lowest corners are higher above the mat."""
     large = replace(DEFAULT_BOARD, square_m=0.030, marker_m=0.022)
     for board, needed in ((DEFAULT_BOARD, True), (large, False)):
-        guide = replace(DEFAULT_GUIDANCE, camera_height_m=0.100)
+        guide = replace(DEFAULT_GUIDANCE, camera_height_m=0.125)
         state = guidance([], board, guide=guide)
         assert all(state.cameras["a"].required[4]) is needed
-        (x, *_) = targets(state, board, camera_height_m=0.100)
+        (x, *_) = targets(state, board, camera_height_m=0.125)
         assert x.corner_above_mat_m == pytest.approx(board.square_m + board.margin_m)
 
 

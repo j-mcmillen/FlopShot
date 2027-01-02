@@ -2,7 +2,9 @@
 section 12.4; shot record format, sections 12.1 and 12.2).
 
     flopshot-analyse <session folder> [--records 3-10] [--detector classic]
-                     [--calibration auto|real|synthetic|none] [--force] [--utc <time>] [--debug]
+                     [--calibration auto|real|synthetic|none]
+                     [--session-calibration latest|<id>|<file>]
+                     [--force] [--utc <time>] [--debug]
 
 It does the analysis on the shot records of a recorded session, without the app, and adds an
 analysis result file to each record:
@@ -49,6 +51,15 @@ Calibration (``--calibration``).
 - ``none``: no camera calibration and no session calibration. The analysis uses the default
   lens (the measured lens of one unit, ``flopshot.analysis.default_lens``) and one camera
   (vision-design.md section 11.4); ``calibration_id`` is ``null``.
+
+Session calibration by hand (``--session-calibration``, issue #693). Without the option, the newest
+session calibration before each record applies (vision-design.md section 11.1). With it, one session
+calibration applies to each selected record, also one that was made after the shots: ``latest``
+(the newest of the session that did not fail), an identifier of the session, or a file (also of
+another session). Only for the real calibration. The user is sure that the unit did not move between
+the shots and that session calibration. A record that has a result of the same versions also needs
+``--force``: without it the record is not analysed, and the summary tells it (the exit status stays
+0). The result has the object ``session_calibration_by_hand`` (shot record format, section 12.3).
 
 Exit status: 0 when each selected shot record has a result (new or already there), 1 when a
 record had an error (an exception, a record that cannot be read, a write that failed), 2 for a
@@ -151,6 +162,10 @@ class RecordSelection:
                 out.append((lo, hi))
         return out
 
+    def text(self) -> str:
+        """The selection as a text for ``--records``, for example ``1,4,7-9``."""
+        return ",".join(str(lo) if lo == hi else f"{lo}-{hi}" for lo, hi in self.merged())
+
     def count(self) -> int:
         """How many numbers the selection has."""
         return sum(hi - lo + 1 for lo, hi in self.merged())
@@ -202,13 +217,97 @@ class CalibrationChoice:
     name: str
     provider: CalibrationProvider | None
     note: str
+    #: Only with ``--session-calibration``: ``session_calibration_by_hand`` of a record.
+    by_hand: Callable[[SessionData, ShotRecord], dict[str, Any]] | None = None
 
 
-def select_calibration(choice: str, session: SessionData) -> CalibrationChoice:
-    """The calibration source for ``--calibration`` (see the module text). ``ReplayError`` for
-    ``synthetic`` on a session without the synthetic mark."""
+def _given_calibration(choice: str, given: str, session: SessionData) -> CalibrationChoice:
+    """The real calibration with the session calibration ``given`` (``--session-calibration``).
+    ``ReplayError`` if it cannot be used, or if its camera calibration is not in the store."""
+    cal_mod = importlib.import_module("flopshot.calibration.store")
+    if choice in (CALIBRATION_SYNTHETIC, CALIBRATION_NONE) or (
+        choice == CALIBRATION_AUTO and session.info.synthetic is not None
+    ):
+        raise ReplayError("--session-calibration is only for --calibration real")
+    try:
+        found = cal_mod.chosen_session_calibration(session.folder, given)
+        provider = cal_mod.GivenCalibrationProvider(found)
+        camera = provider.stored_camera_calibration(session, found.calibration_id)
+    except ValueError as exc:
+        raise ReplayError(str(exc)) from exc
+    if camera is None:
+        raise ReplayError(
+            f"the camera calibration {found.calibration_id} of the session calibration "
+            f"{found.session_calibration_id} is not in the store"
+        )
+    made = found.created_utc.strftime("%Y-%m-%d %H:%M:%S")
+    return CalibrationChoice(
+        CALIBRATION_REAL,
+        provider,
+        f"Calibration: real. The session calibration {found.session_calibration_id} (made {made} "
+        f"UTC, {found.status}, {found.distance_m:.2f} m), given by hand, for each record that is "
+        "analysed in this run. It is correct only if the unit did not move between it and the "
+        "shots.",
+        provider.by_hand,
+    )
+
+
+def _later_hint(
+    session: SessionData, records: RecordSelection | None, calibration: str = CALIBRATION_AUTO
+) -> str | None:
+    """A line for the user if records have no session calibration that applies, but the session has
+    one that can be used. None: nothing to tell. The line has the full command with the numbers of
+    these records only: ``--session-calibration`` also replaces the good session calibration of a
+    record. ``calibration``: the ``--calibration`` of this run."""
+    cal_mod = importlib.import_module("flopshot.calibration.store")
+    stored = cal_mod.load_session_calibrations(session.folder)
+    usable = [s for s in stored if s.status != "fail"]
+    if not usable:
+        return None
+    provider = cal_mod.RealCalibrationProvider()
+    without: list[int] = []
+    own: list[int] = []
+    for ref in session.records:
+        if ref.kind != names.SHOT:
+            continue
+        try:
+            found, _ = provider.selection(session, read_shot(ref.path))
+        except (OSError, FormatError, ValueError):
+            continue
+        if found is not None and found.status != "fail":
+            own.append(ref.number)
+        elif records is None or ref.number in records:
+            without.append(ref.number)
+    if not without:
+        return None
+    numbers = RecordSelection.of(without).text()
+    real = "" if calibration == CALIBRATION_AUTO else f" --calibration {calibration}"
+    text = (
+        f"{len(without)} shot record(s) have no session calibration ({numbers}): none was made "
+        f"before them, or the newest one before them failed. {usable[-1].session_calibration_id} "
+        "can be used. If the unit did not move between it and these shots, give:\n"
+        f'    {PROG} "{session.folder}" --records {numbers}{real} '
+        "--session-calibration latest --force"
+    )
+    if own:
+        text += (
+            f"\nDo not leave out --records: {len(own)} other shot record(s) "
+            f"({RecordSelection.of(own).text()}) would lose the session calibration that was made "
+            "before them."
+        )
+    return text
+
+
+def select_calibration(
+    choice: str, session: SessionData, given: str | None = None
+) -> CalibrationChoice:
+    """The calibration source for ``--calibration`` (see the module text). ``given``: the text of
+    ``--session-calibration``. ``ReplayError`` for ``synthetic`` on a session without the
+    synthetic mark, and for a ``given`` that cannot be used."""
     if choice not in CALIBRATIONS:
         raise ValueError(f"unknown calibration {choice!r}: give {', '.join(CALIBRATIONS)}")
+    if given is not None:
+        return _given_calibration(choice, given, session)
     synthetic = session.info.synthetic is not None
     if choice == CALIBRATION_AUTO:
         if synthetic:
@@ -276,6 +375,8 @@ class RecordLine:
     text: str
     file: str | None = None
     run: int | None = None
+    #: The record was not analysed again, and ``--force`` would do it.
+    needs_force: bool = False
 
 
 @dataclass(slots=True)
@@ -292,6 +393,8 @@ class ReplaySummary:
     not_found: list[int] = field(default_factory=list)
     not_found_count: int = 0
     seconds: float = 0.0
+    #: ``--session-calibration`` was given.
+    given: bool = False
 
     def count(self, outcome: str) -> int:
         return sum(1 for line in self.lines if line.outcome == outcome)
@@ -319,6 +422,13 @@ class ReplaySummary:
             text += f" Not in the session: {', '.join(str(n) for n in self.not_found)}"
             more = self.not_found_count - len(self.not_found)
             text += f" and {more} more ({self.not_found_count} in all)." if more > 0 else "."
+        old = [line.number for line in self.lines if line.needs_force]
+        if self.given and old:
+            text += (
+                f" THE GIVEN SESSION CALIBRATION WAS NOT USED for {len(old)} record(s) "
+                f"({RecordSelection.of(old).text()}): they have a result already. Give --force to "
+                "add a result with it."
+            )
         return text + f" Time: {self.seconds:.1f} s."
 
 
@@ -397,7 +507,12 @@ def _analyse_one(
     decision = decide(ref.path, versions, force=force)
     notes = [f"{f.path.name} cannot be read ({f.problem})" for f in decision.unreadable]
     if not decision.write:
-        return RecordLine(ref.number, SKIPPED, "; ".join([_skip_text(decision), *notes]))
+        return RecordLine(
+            ref.number,
+            SKIPPED,
+            "; ".join([_skip_text(decision), *notes]),
+            needs_force=decision.action in (UP_TO_DATE, NOT_KNOWN),
+        )
 
     build: Callable[[int], dict[str, Any]]
     outcome = WRITTEN
@@ -454,7 +569,7 @@ def _analyse_one(
         else:
 
             def build(run: int) -> dict[str, Any]:
-                return to_json(
+                obj = to_json(
                     result,
                     run,
                     ORIGIN,
@@ -465,6 +580,9 @@ def _analyse_one(
                     clock=rec.clock,
                     duration_ms=duration_ms,
                 )
+                if calibration.by_hand is not None and obj["session_calibration_id"] is not None:
+                    obj["session_calibration_by_hand"] = calibration.by_hand(data, rec)
+                return obj
 
     try:
         run, path = write_analysis_file(ref.path, build, check=True)
@@ -485,12 +603,14 @@ def run_replay(
     records: RecordSelection | Iterable[int] | None = None,
     detector: str = "classic",
     calibration: str = CALIBRATION_AUTO,
+    session_calibration: str | None = None,
     force: bool = False,
     created_utc: str | None = None,
     progress: Progress | None = None,
 ) -> ReplaySummary:
     """Do the analysis on the shot records of the session ``folder`` and write the results
     (see the module text). ``records``: only these record numbers (None: all).
+    ``session_calibration``: one session calibration for each record (``--session-calibration``).
     ``created_utc``: the time in ``created_utc`` of the results (None: the computer time when
     each result is complete). ``ReplayError`` if the session cannot be used."""
     say = progress or (lambda _text: None)
@@ -515,11 +635,21 @@ def run_replay(
             data = read_session(folder)
         except (OSError, FormatError, ValueError) as exc:
             raise ReplayError(f"{folder}: cannot read the session: {exc}") from exc
-        choice = select_calibration(calibration, data)
+        choice = select_calibration(calibration, data, session_calibration)
         det = DETECTORS[detector]()
         versions = current_versions(det)
-        summary = ReplaySummary(folder.name, choice, versions, partial=len(data.partial))
+        summary = ReplaySummary(
+            folder.name,
+            choice,
+            versions,
+            partial=len(data.partial),
+            given=session_calibration is not None,
+        )
         say(choice.note)
+        if choice.name == CALIBRATION_REAL and session_calibration is None:
+            hint = _later_hint(data, records, calibration)
+            if hint is not None:
+                say(hint)
         say(
             "Analysis {analysis_version}, settings {settings_version}, detector {detector} "
             "{detector_version}.".format(**versions)
@@ -602,6 +732,15 @@ def build_parser() -> argparse.ArgumentParser:
         "no calibration, thus no ball values (auto)",
     )
     p.add_argument(
+        "--session-calibration",
+        metavar="latest|ID|FILE",
+        default=None,
+        help="use this session calibration for each record, also one that was made after the "
+        "shots: the newest usable one of the session (latest), an identifier of the session, or "
+        "a file, also of another session. Only if the unit did not move between it and the "
+        "shots, and only with the real calibration (the newest one before each record)",
+    )
+    p.add_argument(
         "--force",
         action="store_true",
         help="add a result also to a record that has a result of the same analysis, or a "
@@ -662,6 +801,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             records=args.records,
             detector=args.detector,
             calibration=args.calibration,
+            session_calibration=args.session_calibration,
             force=args.force,
             created_utc=args.utc,
             progress=lambda line: print(line, flush=True),
