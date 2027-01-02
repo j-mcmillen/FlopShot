@@ -57,7 +57,7 @@ import logging
 import math
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -107,6 +107,7 @@ from flopshot.analysis.quality import (
     club_overlap_flashes,
     examined_flags,
     flags_of,
+    number_list,
     quality,
     with_club,
     with_flags,
@@ -196,7 +197,10 @@ log = logging.getLogger(__name__)
 #: 0.21.0: radar step 2.1.0 (issue #627): no speed if the time of the impact is only a prediction,
 #: a larger uncertainty if the distance of the ball is not measured. Of two sources of the club
 #: speed that disagree, the one that stays must pass its own limit (section 8.6.2).
-ANALYSIS_VERSION = "0.21.0"
+#: 0.22.0 (issue #683): the flag ``ball_left_picture`` and its note for the ball flashes at which
+#: the path is outside the picture. A frame with light but without a ball image is no longer "not
+#: usable" (``flash_not_exposed``). The values are those of 0.21.0.
+ANALYSIS_VERSION = "0.22.0"
 
 #: The most worker threads for parallel frame detection (issue #253; owner limit <= 4).
 _DETECT_WORKERS_MAX = 4
@@ -470,29 +474,87 @@ def _flash_frames(
     return out
 
 
-def _not_exposed(
-    record: ShotRecord, cam: Camera, lists: Mapping[int, tuple[int, ...]]
-) -> tuple[tuple[int, ...], tuple[int, ...]]:
-    """The numbers of the ball flashes that give no image in ``cam``: the flashes that are in no
-    saved frame, and the flashes of the frames that the detector could not examine (``lists``: the
-    flash lists of the frames that it could, ``_flash_frames``)."""
-    outside = {f.flash for f in flashes_without_frame(record, cam, "ball")}
-    unusable = flashes_of_frames(record, cam) - outside - {n for g in lists.values() for n in g}
-    return tuple(sorted(outside)), tuple(sorted(unusable))
+@dataclass(frozen=True, slots=True)
+class _LostFlashes:
+    """The ball flashes without a ball image in one camera, by the cause (issues #515 and #683).
+    A flash is in one of the lists at most."""
+
+    #: In no saved frame.
+    no_frame: tuple[int, ...] = ()
+    #: In a frame that is missing or dark: nobody can tell if the ball is in the picture.
+    not_usable: tuple[int, ...] = ()
+    #: The path of the ball is outside the picture, or cut by its edge (``BallFit.outside``).
+    left: tuple[int, ...] = ()
+    #: In a frame with light in which nothing is bright, without a path that tells the cause.
+    no_image: tuple[int, ...] = ()
 
 
-def _not_exposed_notes(
-    notes: dict[Camera, str],
-    not_exposed: Mapping[Camera, tuple[tuple[int, ...], tuple[int, ...]]],
+def _lost_flashes(
+    record: ShotRecord, cam: Camera, detections: Sequence[FrameDetections], fit: BallFit
+) -> _LostFlashes:
+    """The ball flashes that give no ball image in ``cam``. The status ``"dark"`` of a detector
+    only tells that no region of the frame is bright: this is also the picture of a scene that the
+    strobe lights, after the ball left it (issue #683). The light of the frame
+    (``FrameRecord.light``) and the path of the ball tell the two cases apart."""
+    outside = set(fit.outside.get(cam, ())) if fit.ok else set()
+    if image_flashes(record, cam) is None:  # the frame of each flash is not known
+        return _LostFlashes(left=tuple(sorted(outside)))
+    no_frame = {f.flash for f in flashes_without_frame(record, cam, "ball")}
+    status = {d.frame: d.status for d in detections if d.camera == cam}
+    good, dim, dark = set[int](), set[int](), set[int]()
+    for frame in record.cameras[cam].frames:
+        flashes = {b.flash for b in frame.ball_flashes}
+        found = status.get(frame.frame)
+        if found == "ok":
+            good |= flashes
+        elif found == "dark":
+            (dim if frame.light else dark).update(flashes)
+    missing = flashes_of_frames(record, cam) - no_frame - good - dim - dark
+    left = outside - no_frame - missing
+    return _LostFlashes(
+        no_frame=tuple(sorted(no_frame)),
+        not_usable=tuple(sorted(missing | (dark - left))),
+        left=tuple(sorted(left)),
+        no_image=tuple(sorted(dim - left)),
+    )
+
+
+def _left_text(left: tuple[int, ...], flashes: Sequence[Flash]) -> str:
+    """The note of a camera for the flashes ``left``, of all the ball ``flashes`` of the record."""
+    numbers = sorted({f.flash for f in flashes})
+    before = [n for n in numbers if n < left[0]]
+    many = len(left) > 1
+    if before and not [n for n in numbers if n > left[0] and n not in left]:
+        return (
+            f"The ball left the picture after ball flash {before[-1]} "
+            f"({'flashes' if many else 'flash'} {number_list(left)} "
+            f"{'are' if many else 'is'} outside)."
+        )
+    return (
+        f"The ball is outside the picture at ball {'flashes' if many else 'flash'} "
+        f"{number_list(left)}."
+    )
+
+
+def _lost_notes(
+    notes: dict[Camera, str], lost: Mapping[Camera, _LostFlashes], flashes: Sequence[Flash]
 ) -> dict[Camera, str]:
-    """The notes of each camera with ball flashes that are in none of its frames, or in a frame
-    that is not usable (``_not_exposed``)."""
+    """The notes of each camera with ball flashes without a ball image (``_lost_flashes``)."""
     out = dict(notes)
-    for cam, lost in not_exposed.items():
-        for start, numbers in zip(("No frame has", "No usable frame has"), lost, strict=True):
-            if numbers:
-                text = f"{start} ball flash {', '.join(str(n) for n in numbers)}."
-                out[cam] = f"{out[cam]} {text}" if out.get(cam) else text
+    for cam, one in lost.items():
+        texts = [out.get(cam, "")]
+        if one.no_frame:
+            texts.append(f"No frame has ball flash {', '.join(map(str, one.no_frame))}.")
+        if one.not_usable:
+            texts.append(f"No usable frame has ball flash {', '.join(map(str, one.not_usable))}.")
+        if one.left:
+            texts.append(_left_text(one.left, flashes))
+        if one.no_image:
+            texts.append(
+                f"No ball image at ball flash {', '.join(map(str, one.no_image))}: "
+                "the frame has light, but nothing in it is bright."
+            )
+        out[cam] = " ".join(t for t in texts if t)
     return out
 
 
@@ -869,9 +931,6 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
     # The detections for the steps that need one flash list for the two cameras.
     joined = detections if record is None else join_ball_frames(record, detections)
     flash_frames = {} if record is None else _flash_frames(record, detections)
-    not_exposed = (
-        {} if record is None else {c: _not_exposed(record, c, v) for c, v in flash_frames.items()}
-    )
 
     # A camera without a calibration for its image size has the default lens. Without a calibration
     # there is no ball at rest, thus the club step gives no speed.
@@ -881,8 +940,15 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
     ball_fit = with_checks(flight.fit, evidence, radar, settings)
     association = flight.association
     association = _with_club_images(association, joined, flashes, settings, flash_frames)
+    lost: dict[Camera, _LostFlashes] = {}
+    if record is not None:
+        lost = {c: _lost_flashes(record, c, detections, ball_fit) for c in CAMERAS}
     association = replace(
-        association, not_exposed={c: tuple(sorted((*a, *b))) for c, (a, b) in not_exposed.items()}
+        association,
+        not_exposed={
+            c: tuple(sorted((*lost[c].no_frame, *lost[c].not_usable))) for c in flash_frames
+        },
+        left_picture={c: one.left for c, one in lost.items() if one.left},
     )
     if heads:
         # The comparison of the frames knows the flash of each head, also of the club flashes.
@@ -983,9 +1049,10 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         club=club_result,
         spin=spin,
         cameras_used=cameras_used,
-        camera_text=_not_exposed_notes(
+        camera_text=_lost_notes(
             _club_notes(_notes(notes, detections, association, positions, ball_fit), club_result),
-            not_exposed,
+            lost,
+            association.flashes,
         ),
         input_problems=tuple(problems),
         spin_measurement=measurement,

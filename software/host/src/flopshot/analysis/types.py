@@ -307,10 +307,15 @@ class Association:
     #: Issue #515. For each camera of a stream window whose flash lists the analysis uses
     #: (``frames.image_flashes``): the numbers of the ball flashes of the shot that are in no
     #: saved frame of the camera (``frames.flashes_without_frame``), or in a frame that is missing
-    #: or not usable. An empty tuple: each flash is in a usable frame.
+    #: or dark. An empty tuple: each flash is in a usable frame. A frame with light is usable, also
+    #: if no ball is in it (issue #683).
     #: A camera that is not in it: no flash lists, not known.
     #: ``analyse_record`` sets it.
     not_exposed: Mapping[Camera, tuple[int, ...]] = field(default_factory=dict)
+    #: Issue #683. For each camera: the numbers of the ball flashes at which the path of the ball
+    #: is outside the picture, or so far over its edge that the fit did not use the ball image
+    #: (``BallFit.outside``), without the flashes of ``not_exposed``. ``analyse_record`` sets it.
+    left_picture: Mapping[Camera, tuple[int, ...]] = field(default_factory=dict)
 
 
 # --- The positions of the ball (section 8.3) ----------------------------------------------
@@ -571,6 +576,11 @@ class BallFit:
     #: Each predicted ball image of the flight that is fully in the picture, in the sequence of
     #: the times. The images before the bounce are not in it.
     image_checks: tuple[ImageCheck, ...] = ()
+    #: For each camera with pictures: the numbers of the ball flashes of the flight at which the
+    #: ball is not fully in the picture and the fit has no image of it (issue #683). Empty: not
+    #: known. This is also a straight path whose launch time is not certain (``launch_us``): the
+    #: numbers of its flashes are then not certain.
+    outside: Mapping[Camera, tuple[int, ...]] = field(default_factory=dict)
 
     @property
     def ok(self) -> bool:

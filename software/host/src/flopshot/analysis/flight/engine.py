@@ -34,6 +34,9 @@ _REACH = (14.0, 9.0, 6.0, 6.0)
 _SAME_PX = 0.5
 #: A ball image this soon after the start of the free flight (s) can still be in contact.
 _CONTACT_S = 3e-4
+#: A ball image is fully in the picture if its centre is this far from the edge: a part of the
+#: radius, and px.
+FULL_MARGIN = (1.0, 2.0)
 #: Two flights whose velocities differ by less than this part are the same flight.
 _SAME_VELOCITY = 0.01
 
@@ -253,6 +256,20 @@ def _predicted(
     return out
 
 
+def not_in_picture(
+    view: View, path: Path, begin: float, flashes: Sequence[tuple[int, float]]
+) -> tuple[int, ...]:
+    """The numbers of the ``flashes`` (number, time in s) of the free flight that begins at
+    ``begin``, at which the ball is not fully in the picture of ``view`` (issue #683)."""
+    mine = [(n, t) for n, t in flashes if t > begin + _CONTACT_S]
+    if not mine:
+        return ()
+    p = path.at(np.array([t for _, t in mine]))
+    xy = shown(view, p, path.down_px)
+    full = view.inside(xy, FULL_MARGIN[0] * view.radius(p) + FULL_MARGIN[1])
+    return tuple(n for (n, _), ok in zip(mine, full, strict=True) if not ok)
+
+
 def _events_after(scene: Scene, cam: str, begin: float) -> list[Event]:
     return [e for e in scene.events.get(cam, ()) if e.t > begin + _CONTACT_S]
 
@@ -422,7 +439,7 @@ def _examine(
     """The comparison of each predicted ball image with the pictures."""
     scene, s = shot.scene, shot.settings
     out = []
-    expected = _predicted(scene, path, begin, rest, (1.0, 2.0))
+    expected = _predicted(scene, path, begin, rest, FULL_MARGIN)
     balls = shot.balls(expected, path, s.flight_check_reach_px)
     for x, got in zip(expected, balls, strict=True):
         cam, e = x.view.camera, x.event

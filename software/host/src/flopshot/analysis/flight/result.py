@@ -13,7 +13,15 @@ from dataclasses import dataclass
 import numpy as np
 
 from flopshot.analysis.calibration import SessionCalibration
-from flopshot.analysis.flight.engine import Candidate, Check, Shot, launch_shifts, quality, value
+from flopshot.analysis.flight.engine import (
+    Candidate,
+    Check,
+    Shot,
+    launch_shifts,
+    not_in_picture,
+    quality,
+    value,
+)
 from flopshot.analysis.flight.optics import View
 from flopshot.analysis.flight.path import Path, Seen
 from flopshot.analysis.flight.pictures import CAMERAS, Pictures
@@ -500,8 +508,23 @@ def build(c: Candidate, reason: FitReason | None, ctx: Context) -> FlightResult:
             else None
         ),
         image_checks=tuple(_image_check(k, path, ctx) for k in c.checks),
+        outside={} if path.straight and launch is None else _outside(c, t0, ctx),
     )
     return FlightResult(_association(ctx, at_rest, moving, tuple(pairs), before), positions, fit)
+
+
+def _outside(c: Candidate, begin: float, ctx: Context) -> dict[Camera, tuple[int, ...]]:
+    """``BallFit.outside``. An image that the edge of the picture cuts is not in it if the fit
+    used the image."""
+    flashes = [(f.flash, (f.t_us - ctx.zero_us) * 1e-6) for f in ctx.pictures.ball_flashes]
+    out: dict[Camera, tuple[int, ...]] = {}
+    for cam, view in ctx.views.items():
+        times = {x.t for x in c.seen if x.camera == cam}
+        events = ctx.shot.scene.events.get(cam, ())
+        used = {e.flash for e in events if e.kind == "ball" and e.t in times}
+        lost = not_in_picture(view, c.path, begin, flashes)
+        out[view.camera] = tuple(n for n in lost if n not in used)
+    return out
 
 
 def _image_check(k: Check, path: Path, ctx: Context) -> ImageCheck:
