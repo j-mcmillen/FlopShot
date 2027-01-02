@@ -213,3 +213,13 @@ def test_a_path_with_few_flashes_must_agree_well() -> None:
     limit = ctx.settings.flight_bounce_chi2
     poor = replace(c, path=replace(c.path, chi2=1.5 * limit * c.path.dof))
     assert judge(poor, (), ctx) == "image_mismatch"
+
+
+def test_a_flash_at_the_launch_shows_the_ball_at_rest() -> None:
+    """The first flash is at the launch, and its picture has more flashes: the same images agree
+    with a launch one flash later. Then there is no launch time, not one of the two."""
+    shot = FastShot(40.0, 16.78, 5.25, 2000, 0.0, 4, distance_m=0.583, seed=1004)
+    solution = solve(shot)
+    check(shot, solution, 3)
+    launch = solution.result.fit.launch_us
+    assert launch is None or launch == pytest.approx(LAUNCH_US, abs=60.0)

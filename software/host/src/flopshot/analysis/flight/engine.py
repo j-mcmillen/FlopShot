@@ -658,7 +658,7 @@ def _same_pictures(shot: Shot, c: Candidate, shift: float) -> bool:
         return True
     begin = c.path.t0 + shift
     return not rest_missing(shot, c, begin) and not any(
-        all(e.t > begin for e in events if f in e.frames)
+        all(e.t > begin + _FIRST_FLASH_S for e in events if f in e.frames)
         for cam, events in shot.scene.events.items()
         for f in {f for e in events for f in e.frames}
         if shot.rest_seen.get(rest_key(cam, c.rest, f)) is not None
