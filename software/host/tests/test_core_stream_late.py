@@ -170,17 +170,18 @@ def test_a_silent_camera_does_not_block_the_record(tmp_path: Path) -> None:
 
 
 def test_all_threads_stop_and_the_core_runs_first(tmp_path: Path) -> None:
-    """After a stop of 2.1 s, the limit is over at the first tick of the core. The camera threads
+    """After a stop of 2.1 s (the queue has 2.12 s), the limit is over at the first tick of the core. The camera threads
     give the frames of their queues directly after it."""
     rig = stream_rig(tmp_path)
     lines = club_lines(rig)
     cameras = LateCameras(rig)
     cameras.make(SHUTTERS, lines, 4.5, 8.0)
-    cameras.run(5.12)
+    cameras.run(5.18)
     rig.feed(lines, at_s=5.27)
-    rig.at(7.37)
+    rig.at(7.28)
     assert not records(rig)
-    run_to(rig, cameras, 7.4, 7.5)
+    cameras.run(7.28)
+    rig.at(7.33)
     (r,) = records(rig)
     for c in ("a", "b"):
         assert (r.cameras[c].status, r.cameras[c].stream.frames_missing) == ("ok", 0)
