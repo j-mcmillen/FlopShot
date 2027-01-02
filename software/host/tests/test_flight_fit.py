@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, replace
 from functools import cache
+from typing import Any
 
 import numpy as np
 import pytest
@@ -16,6 +17,7 @@ import pytest
 from flopshot.analysis import AnalysisInput, analyse_record
 from flopshot.analysis.calibration import CameraCalibration, SessionCalibration
 from flopshot.analysis.flight import FlightResult, fit_flight
+from flopshot.analysis.flight import result as flight_result
 from flopshot.analysis.flight.pictures import FlashFrames, Pictures
 from flopshot.analysis.reference import angles_of
 from flopshot.analysis.result import to_json
@@ -175,6 +177,30 @@ def test_the_microphone_selects_the_launch_time() -> None:
     assert result.fit.launch_us == pytest.approx(LAUNCH_US, abs=150.0)
     assert result.fit.launch_sigma_us is not None and result.fit.launch_sigma_us < 150.0
     assert s.values(result) == pytest.approx((70.0, 11.0, 2.0), abs=0.6)
+
+
+def test_the_flashes_outside_need_a_certain_launch_time() -> None:
+    """Issue #683: with a straight path, a launch time that is one flash wrong moves the numbers of
+    the flashes at which the ball is outside. Without a certain launch time there are none."""
+    s = shot("study", 0.7, 70.0, 11.0, 2.0)
+    without = s.fit().fit
+    assert without.ok and without.launch_us is None and without.outside == {}
+    assert s.fit(impact_us=LAUNCH_US - 300.0).fit.outside == {"a": (7,), "b": (6, 7)}
+
+
+def test_a_cut_image_that_the_fit_used_is_not_outside(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The edge of the picture of camera B cuts the ball of flash 7, but the fit has its image."""
+    cut: dict[str, tuple[int, ...]] = {}
+    examine = flight_result.not_in_picture
+
+    def spy(view: Any, *args: Any) -> tuple[int, ...]:
+        cut[view.camera] = examine(view, *args)
+        return cut[view.camera]
+
+    monkeypatch.setattr(flight_result, "not_in_picture", spy)
+    fit = shot("measured", 0.6, 50.0, 12.0, 0.0).fit(impact_us=LAUNCH_US - 300.0).fit
+    assert cut == {"a": (), "b": (7,)}
+    assert fit.ok and fit.outside == {"a": (), "b": ()}
 
 
 def test_a_left_handed_player() -> None:

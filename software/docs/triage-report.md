@@ -85,6 +85,7 @@ More rules:
 | `ball_not_found` | Ball found | Fail. Warning if the controller record is lost: then no flash number is known, and the flag does not tell that no camera shows the ball. |
 | `saturated` | Exposure | Warning |
 | `flash_not_exposed` | Exposure | Warning (a flash between two frames of a stream) |
+| `ball_left_picture` | Ball found | Warning (the cause of few ball images) |
 | `club_overlap` | Ball found | Warning |
 | `few_ball_images` | Association | Fail if the flash numbers are not certain and limit the values (only a result before analysis 0.19.0 tells this), else warning. Fail of the step "fit" if the fit has fewer than 3 positions and this is the reason why a value is not measured (section 4.2). |
 | `one_camera` | Association | Fail for the ball. Warning if it is only for the club speed, if there is no camera calibration (the analysis then always uses one camera), or if a camera does not show the ball (an earlier step has the cause). |

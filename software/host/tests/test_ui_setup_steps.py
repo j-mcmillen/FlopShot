@@ -481,3 +481,19 @@ def test_no_action_arms_stops_or_triggers() -> None:
     }
     for inputs in (SetupInputs(), ALL_DONE, replace(ALL_DONE, cameras=lost("a"))):
         assert {s.action for s in setup_steps(inputs)} <= actions
+
+
+def test_the_session_calibration_tells_the_number_of_the_ball_pictures() -> None:
+    """Issue #683: the text of the core shows after the result, and only after a good one."""
+    text = "Ball pictures for each shot (25 m/s, 12 degrees): A 4, B 3 of 8."
+    event = replace(tee(), ball_pictures=text)
+    inputs = replace(ALL_DONE, tee=event)
+    got = step(StepKey.SESSION_CALIBRATION, inputs)
+    assert got.state is DONE and got.text == f"Cal ok 0.60 m. {text}"
+    # The numbers come before the reasons of a warning: a small window cuts the end.
+    warning = replace(CAL, status="warning", reasons=("the level is not sure",))
+    got = step(StepKey.SESSION_CALIBRATION, replace(inputs, calibration=warning))
+    assert got.state is DONE and got.text == f"Cal warn 0.60 m. {text} The level is not sure."
+    moved = replace(inputs, calibration=replace(CAL, movement="moved"))
+    assert text not in step(StepKey.SESSION_CALIBRATION, moved).text
+    assert step(StepKey.SESSION_CALIBRATION, replace(ALL_DONE, tee=tee())).text == "Cal ok 0.60 m."

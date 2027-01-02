@@ -60,7 +60,7 @@ section 8.6) with its own causes (see ``with_club``).
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
 import numpy as np
@@ -537,10 +537,13 @@ FLAG_NAMES: tuple[str, ...] = (
     "club_not_found",
     "spin_few_flashes",
 )
-#: The flag of a ball flash that a camera did not expose, or whose frame is missing or not usable
+#: The flag of a ball flash that a camera did not expose, or whose frame is missing or dark
 #: (issue #515). Only a record with a
 #: stream window and with confirmed flash lists can examine it (``examined_flags``).
 NOT_EXPOSED_FLAG = "flash_not_exposed"
+#: The flag of the ball flashes at which the path of the ball is outside the picture of a camera
+#: (issue #683). Only a result with a path and a certain launch time can examine it.
+LEFT_PICTURE_FLAG = "ball_left_picture"
 
 #: A confidence of this value or more is a "good confidence" (section 10.4, first value). The
 #: condition of issue #87: on the difficult sets no value with a good confidence has an error
@@ -969,6 +972,7 @@ def flags_of(
         _not_exposed_flag(association),
         _bounce_flag(fit),
         _images_flag(fit),
+        _left_picture_flag(association),
     )
     return (*sorted(out, key=lambda f: order[f.name]), *(f for f in others if f is not None))
 
@@ -978,13 +982,17 @@ _RANK: Mapping[str, int] = {"none": 0, "estimated": 1, "measured": 2}
 
 def examined_flags(association: Association | None, fit: BallFit | None = None) -> tuple[str, ...]:
     """The flags that ``flags_of`` examined: ``FLAG_NAMES``, ``NOT_EXPOSED_FLAG`` if the
-    flash lists of a camera are known (``not_exposed``), and ``BALL_BOUNCED`` and
-    ``IMAGES_DISAGREE`` if there is a path (``BallFit.model``, issue #627)."""
+    flash lists of a camera are known (``not_exposed``), ``BALL_BOUNCED`` and
+    ``IMAGES_DISAGREE`` if there is a path (``BallFit.model``, issue #627), and
+    ``LEFT_PICTURE_FLAG`` if the path tells where the ball is at each flash (``BallFit.outside``,
+    issue #683)."""
     names = FLAG_NAMES
     if association is not None and association.not_exposed:
         names = (*names, NOT_EXPOSED_FLAG)
     if fit is not None and fit.ok and fit.model is not None:
         names = (*names, BALL_BOUNCED, IMAGES_DISAGREE)
+        if fit.outside:
+            names = (*names, LEFT_PICTURE_FLAG)
     return names
 
 
@@ -1033,6 +1041,38 @@ def _not_exposed_flag(association: Association | None) -> FlagResult | None:
         NOT_EXPOSED_FLAG,
         sum(len(v) for v in lost.values()),
         f"Ball flashes that are in no usable frame of a camera ({'; '.join(parts)}).",
+        {},
+        _factors((BS, VLA, HLA), 1.0),
+    )
+
+
+def number_list(numbers: Sequence[int]) -> str:
+    """Increasing numbers in words: ``"2"``, ``"6, 7"``, ``"1, 4 to 7"``."""
+    parts: list[str] = []
+    k = 0
+    while k < len(numbers):
+        end = k
+        while end + 1 < len(numbers) and numbers[end + 1] == numbers[end] + 1:
+            end += 1
+        if end - k >= 2:
+            parts.append(f"{numbers[k]} to {numbers[end]}")
+        else:
+            parts.extend(str(n) for n in numbers[k : end + 1])
+        k = end + 1
+    return ", ".join(parts)
+
+
+def _left_picture_flag(association: Association | None) -> FlagResult | None:
+    """The flag of the ball flashes at which the ball is outside the picture (issue #683). It
+    limits no value, as ``_not_exposed_flag``."""
+    left = {} if association is None else association.left_picture
+    parts = [f"camera {cam.upper()}: {number_list(left[cam])}" for cam in sorted(left) if left[cam]]
+    if not parts:
+        return None
+    return FlagResult(
+        LEFT_PICTURE_FLAG,
+        sum(len(v) for v in left.values()),
+        f"Ball flashes at which the ball is outside the picture of a camera ({'; '.join(parts)}).",
         {},
         _factors((BS, VLA, HLA), 1.0),
     )
@@ -1098,12 +1138,14 @@ __all__ = [
     "GOOD_CONFIDENCE",
     "FlagResult",
     "LAUNCH_KEY",
+    "LEFT_PICTURE_FLAG",
     "LIMITS",
     "RADAR_DISAGREES",
     "Limit",
     "causes_of",
     "club_overlap_flashes",
     "flags_of",
+    "number_list",
     "with_flags",
     "examined_flags",
     "quality",

@@ -13,7 +13,7 @@ import pytest
 from test_sim_calframes import Rig
 
 from flopshot.cameras.opencv_layer import STREAM_READ_AHEAD
-from flopshot.cameras.test_layer import STREAM_KEPT_FRAMES
+from flopshot.cameras.test_layer import STREAM_KEPT_FRAMES, TestCameraLayer
 from flopshot.core.checks import check_flashes_in_exposure
 from flopshot.runner.simulate import make_sim_setup
 from flopshot.sim.records import SHUTTER_TIMEOUT_TEXT
@@ -109,3 +109,22 @@ def test_a_late_controller_thread_loses_no_light() -> None:
 
 def test_the_test_camera_keeps_the_late_frames_of_the_real_layer() -> None:
     assert STREAM_KEPT_FRAMES == STREAM_READ_AHEAD
+
+
+@pytest.mark.parametrize(("kept", "count"), [(8, 2), (61, 13)])
+def test_a_late_camera_thread_loses_only_the_frames_that_do_not_wait(kept: int, count: int) -> None:
+    """Issue #684: the camera thread stops for 12 periods between two reads."""
+    period = 33_000_000
+    now = [0]
+    layer = TestCameraLayer(
+        fps=1e9 / period,
+        clock=lambda: now[0],
+        stream_due=lambda after: (after // period + 1) * period,
+        kept_frames=kept,
+    )
+    layer.open()
+    times = []
+    for now[0] in (period, 13 * period):
+        while (frame := layer.read(0.0)) is not None:
+            times.append(frame.t_ns // period)
+    assert times == list(range(1, count + 1))

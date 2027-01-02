@@ -300,7 +300,7 @@ The fields of section 5.4 in a frame of a stream window:
 
 Rules:
 
-- A flash is in an exposure if its middle (`start_us` + half of the flash width) is not before `open_us` and not after `close_us`.
+- A flash is in an exposure if its middle (`start_us` + half of the flash width) is not before `open_us` and not after `close_us`. With shutter edges, the app permits a difference of 0.001 us, because the calculation of the exposures has a rounding error.
 - Each ball flash and each club flash is one time in each camera: in one frame, or in `flashes_outside`. Exception: with `shutter.source` `"none"`, all the lists are empty. The app then does not know the flashes of a frame, and it does not guess. With `"flashes"`, all the flashes are in saved frames and `flashes_outside` is empty.
 - The record has the first 16 edges of the shutter signal (approximately 66 ms). The app calculates the later exposures from the period.
 - **The flash times without shutter edges** (issue #533, `flopshot.analysis.streamflash`). With `camera_sync` `delay`, the controller does not record the shutter edges. The app then finds the number of flashes in each frame:
@@ -1633,8 +1633,11 @@ The names of the quality flags are in the table below, in the sequence of the vi
 | `flash_not_exposed` | `ball_speed_mps`, `vla_deg`, `hla_deg` |
 | `ball_bounced` | `ball_speed_mps`, `vla_deg`, `hla_deg`, `spin_rate_rpm`, `spin_axis_deg` |
 | `ball_images_disagree` | `ball_speed_mps`, `vla_deg`, `hla_deg` |
+| `ball_left_picture` | `ball_speed_mps`, `vla_deg`, `hla_deg` |
 
-The three names from `mic_disagrees` to `club_not_found` are additions of task V4-T5 (issue #87). `spin_few_flashes` is an addition of issue #307 (`analysis_version` 0.10.0): an older analysis did not examine it. `flash_not_exposed` is an addition of issue #515 (`analysis_version` 0.15.0): a ball flash is in no saved frame of a camera in stream mode (`flashes_outside`, section 5.7), or its frame is missing or not usable. It changes no status and no confidence. It is in `examined` only for a record with a stream window whose `frame_delay_source` is `"light"` in one camera or in the two cameras. The `text` of the flag and `cameras.<x>.text` have the flash numbers. **Old names.** Issue #627 (`analysis_version` 0.19.0) removed `radius_contradiction` and `launch_outside_window` (from 0.4.0) and `path_misses_rest` (from 0.18.0): the flight fit rejects such a path itself. A file of an older analysis can have them; a reader accepts them. An analysis before `analysis_version` 0.4.0 examined no flag: `examined` and `flags` are empty.
+The three names from `mic_disagrees` to `club_not_found` are additions of task V4-T5 (issue #87). `spin_few_flashes` is an addition of issue #307 (`analysis_version` 0.10.0): an older analysis did not examine it. `flash_not_exposed` is an addition of issue #515 (`analysis_version` 0.15.0): a ball flash is in no saved frame of a camera in stream mode (`flashes_outside`, section 5.7), or its frame is missing or dark. It changes no status and no confidence. It is in `examined` only for a record with a stream window whose `frame_delay_source` is `"light"` in one camera or in the two cameras. The `text` of the flag and `cameras.<x>.text` have the flash numbers. **Old names.** Issue #627 (`analysis_version` 0.19.0) removed `radius_contradiction` and `launch_outside_window` (from 0.4.0) and `path_misses_rest` (from 0.18.0): the flight fit rejects such a path itself. A file of an older analysis can have them; a reader accepts them. An analysis before `analysis_version` 0.4.0 examined no flag: `examined` and `flags` are empty.
+
+**`ball_left_picture`** (issue #683, `analysis_version` 0.22.0). At these ball flashes the ball is outside the picture of a camera. It changes no status and no confidence. It is in `examined` only if the analysis has a ball path with certain flash numbers. Before this version, these flashes were frequently in `flash_not_exposed`.
 
 **`ball_bounced` and `ball_images_disagree`** (issue #627). Only a result of the flight fit examines them. With `ball_bounced` the ball values and a measured spin are those of the flight after the bounce, `"estimated"` at best; the spin model gives no value, and `comparison.radar_ball_difference` is `null`. The vision design gives the rules (section 8.8).
 

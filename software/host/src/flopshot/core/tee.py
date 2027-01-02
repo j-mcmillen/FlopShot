@@ -111,6 +111,7 @@ from flopshot.cameras.rotation import zone_rotation_text
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core.arm import NOT_SENT_ERRORS, TAG_GATE_CLOSE, TAG_GATE_OPEN, ArmNotSent
+from flopshot.core.ball_pictures import BallPictures
 from flopshot.core.blocked import TRIG_GATE_TEXT, BlockedTriggers, Moment
 from flopshot.core.frame_pictures import grey_picture, mean_level
 from flopshot.core.jobs import JobDone, JobRunner, Jobs
@@ -576,6 +577,7 @@ class TeeManager:
         self._block_run: WatchRun | None = None  # the newest watch run of the ``start`` records
 
         # TeeEvent
+        self._ball_pictures = BallPictures(core)
         self._event_key: tuple[Any, ...] | None = None
         self._event_ns: int | None = None
         self._event_dirty = False
@@ -2920,6 +2922,7 @@ class TeeManager:
             not (self._gate_unknown or self._gate_old),
             self.kept,
             self.saved_config if self._config_known else None,
+            self._ball_pictures.text(self._status_of_run(), self.config.image_sizes),
         )
         if key == self._event_key:
             self._event_dirty = False

@@ -8,22 +8,38 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from integration_rig import SimSetup, session_folder, start_app
+from integration_rig import (
+    SimSetup,
+    session_folder,
+    start_app,
+    usual_switch_interval,  # noqa: F401
+)
 from test_calibration_calframes_e2e import turn_cameras
 
 from flopshot.analysis import frames as fr
 from flopshot.cameras.test_layer import ReaderFrames
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
+from flopshot.core.config import CoreConfig
 from flopshot.core.frame_pictures import grey_picture
 from flopshot.runner.simulate import make_sim_setup
 from flopshot.sim.stream import StreamShutters
 from flopshot.storage.reader import read_session, read_shot
 
+pytestmark = pytest.mark.usefixtures("usual_switch_interval")
+
 # A slower camera than the real one (a quarter of the frames), so that a loaded computer keeps up.
 SHUTTERS = StreamShutters(
     period_us=33_000, exposure_us=31_200, phase_us={"a": 1000, "b": 21_000}, delay_us=40_000
 )
+# The frames that wait for a late camera thread: 2 s, as the queue of the camera reader. With the
+# usual 8 frames (264 ms), a loaded computer lost the dark frames before the flashes (issue #684).
+KEPT_FRAMES = 61
+# The core waits this time for the frames of a late camera thread. This covers a known limit of the
+# app (issue #688), not only a loaded computer: the core completes the result by the time only. With
+# the usual 50 ms, a camera thread that is late loses the last frames of the window, although they
+# wait in the queue.
+CONFIG = CoreConfig(frame_delivery_margin_s=1.0)
 
 
 @pytest.fixture
@@ -31,7 +47,7 @@ def stream_setup(request: pytest.FixtureRequest) -> Iterator[SimSetup]:
     """The usual frames, or those of the camera reader turned by ``param`` degrees."""
     rotation = getattr(request, "param", None)
     reader = None if rotation is None else ReaderFrames()
-    s = make_sim_setup(seed=11, stream=SHUTTERS, reader=reader)
+    s = make_sim_setup(seed=11, stream=SHUTTERS, reader=reader, kept_frames=KEPT_FRAMES)
     if rotation:
         turn_cameras(s)
     settings = s.server.controller.settings
@@ -45,7 +61,7 @@ def stream_setup(request: pytest.FixtureRequest) -> Iterator[SimSetup]:
 def test_stream_mode_records_with_the_camera_services(
     tmp_path: Path, stream_setup: SimSetup
 ) -> None:
-    app, events = start_app(tmp_path, stream_setup)
+    app, events = start_app(tmp_path, stream_setup, CONFIG)
     for service in app.services.values():
         assert service.config.mode == "stream" and service.mode == "stream"
         assert service.config.stream_frames_to_sink is False
@@ -78,6 +94,7 @@ def test_stream_mode_records_with_the_camera_services(
             assert cam.stream is not None and cam.stream.shutter_source == "edges"
             assert cam.stream.reference == "trigger_us"  # a manual trigger
             assert cam.stream.delay_source == "light"
+            assert (cam.stream.frames_missing, cam.status, cam.error) == (0, "ok", None)
             # Each flash is in the frame that shows it, and in no other frame.
             scenes = stream_setup.stream_scenes
             assert scenes is not None
