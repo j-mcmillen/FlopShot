@@ -727,7 +727,11 @@ def find_hidden(
             if i < first:
                 if not passes(new[i], smallest, r_max):
                     return
-            elif not passes_hidden(new[i], start, r_min, r_max) or new[i].beyond > BEYOND_MAX:
+            elif (
+                not passes_hidden(new[i], start, r_min, r_max)
+                or new[i].beyond > BEYOND_MAX
+                or any(_near((new[i].x, new[i].y), q, KNOWN_FRACTION * q[2]) for q in known)
+            ):
                 return
         if len(_overlap([new.get(i, b) for i, b in enumerate(out)])) < len(out):
             return
