@@ -120,9 +120,9 @@ def pictures_text(
 ) -> str:
     """The line for the user. The numbers come first: a small window cuts the end. ``better``: the
     places in one direction, the nearest one first. The text gives the gain of each and does not
-    tell the user to move: the radar can limit the move. ``curve``: the controller predicts the
-    impact from the radar curve. Its distance from the radar to the impact (``impact_offset_mm``)
-    belongs to the place of the ball."""
+    tell the user to move. ``curve``: the controller predicts the impact from the radar curve. Its
+    distance from the radar to the impact (``impact_offset_mm``) belongs to the place of the ball.
+    The cameras do not know that distance, thus the text says that the radar can limit the move."""
     text = (
         f"Ball pictures ({shot.name}, {shot.speed_mps:g} m/s, {shot.angle_deg:g} degrees): "
         f"A {now['a']}, B {now['b']} of {of}."
@@ -133,10 +133,13 @@ def pictures_text(
     gains = "; ".join(
         f"{abs(p.move_m):.2f} m gives A {p.counts['a']}, B {p.counts['b']}" for p in better
     )
-    return (
-        f"{text} A move {way} the flight direction: {gains}. After a move, set the tee zones"
-        f"{' and the distance from the radar to the impact' if curve else ''} again."
-    )
+    text = f"{text} A move {way} the flight direction: {gains}."
+    if curve:
+        return (
+            f"{text} The radar can limit the move. After it, set the tee zones and the distance "
+            "from the radar to the impact again."
+        )
+    return f"{text} After a move, set the tee zones again."
 
 
 def _curve(settings: Mapping[str, Any]) -> bool:

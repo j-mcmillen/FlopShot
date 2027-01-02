@@ -224,8 +224,10 @@ def test_the_words() -> None:
     # Two places, and the radar curve: its distance belongs to the place of the ball.
     step = view.BetterPlace(-0.10, {"a": 5, "b": 4})
     text = bp.pictures_text(chip, now, 8, [step, better], curve=True)  # type: ignore[arg-type]
-    assert "direction: 0.10 m gives A 5, B 4; 0.18 m gives A 6, B 5. After" in text
-    assert text.endswith("set the tee zones and the distance from the radar to the impact again.")
+    assert "direction: 0.10 m gives A 5, B 4; 0.18 m gives A 6, B 5. The radar" in text
+    assert "The radar can limit the move. After it, set the tee zones and the distance" in text
+    assert text.endswith("from the radar to the impact again.")
+    assert "radar" not in bp.pictures_text(chip, now, 8, curve=True)  # type: ignore[arg-type]
 
 
 def status(at: dict[Any, tuple[float, float, float]], state: str = "placed") -> TeeStatus:
@@ -309,6 +311,20 @@ def test_one_place_of_version_2_is_good_for_all_the_shot_types(height: float) ->
             for p in (here, moved)
         )
         assert all(new[c][0, 0] > old[c][0, 0] and new[c][0, 0] >= 3 for c in "ab"), name
+
+
+def test_the_recommended_place_of_version_2_still_gives_a_move() -> None:
+    """net-session.md, section 3.3: at 0.10 m the text gives one more move, which the radar does not
+    permit. Thus the text names the radar."""
+    camera, session, ball = version_2()
+    unit = view.scene_of(camera, session)
+    assert unit is not None
+    core = fake_core(camera_calibration=camera, session_calibration=session)
+    moved = ball - 0.10 * unit.r_unit_fixture[:, 0]
+    texts = dict(bp.BallPictures(core).texts(status(circles(unit, moved)), {}))
+    for name in ("chip", "iron", "driver"):
+        assert "A move against the flight direction: 0.1" in texts[name]
+        assert "The radar can limit the move." in texts[name]
 
 
 def test_the_first_step_is_only_for_a_large_move_with_a_gain(scene: view.Scene) -> None:
