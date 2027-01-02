@@ -99,7 +99,7 @@ Put the fixture on a flat part of the mat. Push the base down lightly, so that i
 | Across the target line (Y) | ±5 mm | The user points the sight line at the target from the position of `B1`. 5 mm across the line is an aim error of 0.07 degrees for a target at 4 m. |
 | Along the target line (X) | ±100 mm | Each shot measures the position of its own ball (vision plan, section 4.3). The target frame of each shot has its origin at that ball. A position along the target line does not change the launch angles. |
 
-The distance from the unit to the reference point is used for the range check (0.5 m to 0.7 m) and to show the tee position in the images.
+The distance from the unit to the reference point is used for the range check (0.50 m to 0.78 m, section 14.3) and to show the tee position in the images.
 
 **Measured frame.** The printed part is not exactly the model. For the measurement (section 12), the frame is defined from the balls:
 
@@ -387,7 +387,7 @@ The ball images of the near row have a radius of approximately 57 pixels at 0.5 
 - Smallest radius: 0.65 × `fx` × `R` / 0.90 m.
 - Largest radius: 1.35 × `fx` × `R` / 0.40 m.
 
-`fx` is the focal length of the camera calibration of each camera, and `R` = 21.335 mm is the ball radius. With the nominal focal length (1333.3 pixels), the range is 20.5 to 96.0 pixels. The range is wider than the ball images at 0.5 m to 0.7 m. Thus the fixture solver can also find a fixture that is outside the permitted distance, and tell it with the reason `distance_out_of_range` (section 14.3).
+`fx` is the focal length of the camera calibration of each camera, and `R` = 21.335 mm is the ball radius. With the nominal focal length (1333.3 pixels), the range is 20.5 to 96.0 pixels. The range is wider than the ball images at the permitted distances. Thus the fixture solver can also find a fixture that is outside the permitted distance, and tell it with the reason `distance_out_of_range` (section 14.3).
 
 ### 6.3 No ball hides a different ball
 

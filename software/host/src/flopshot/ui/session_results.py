@@ -186,7 +186,7 @@ def distance_text(distance_m: float) -> str:
     return (
         f"The fixture is {distance_m:.3f} m from camera A: too {'far' if far else 'near'}. The "
         f"permitted distance is {PERMITTED_RANGE}. Move the fixture "
-        f"{'nearer to' if far else 'away from'} the unit by {math.ceil(100 * past) + 1} cm or a "
+        f"{'nearer to' if far else 'away from'} the unit by {math.ceil(round(100 * past, 3)) + 1} cm or a "
         f"little more. {AGAIN}"
     )
 
@@ -195,7 +195,10 @@ def code_text(code: str, distance_m: float | None = None) -> str:
     """What a code means and what to do. The code shows too: the documents and the log have it.
     ``distance_m``: the measured distance of the fixture, for the code that is about it."""
     name = code_name(code)
-    if name == "distance_out_of_range" and distance_m is not None:
+    outside = distance_m is not None and not (
+        FIXTURE_DISTANCE_MIN_M <= distance_m <= FIXTURE_DISTANCE_MAX_M
+    )
+    if name == "distance_out_of_range" and distance_m is not None and outside:
         return f"{distance_text(distance_m)} ({code})"
     if name not in CODES:
         return f"{code}: {UNKNOWN_CODE}"

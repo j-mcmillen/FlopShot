@@ -878,6 +878,12 @@ def test_each_code_of_the_solver_has_a_text() -> None:
         assert meaning.endswith(".") and action.endswith("."), code
 
 
+def test_the_page_tells_the_distance_and_the_direction(rig: UiRig) -> None:
+    far = replace(GOOD, status="fail", reasons=("distance_out_of_range",), distance_m=0.812)
+    text = with_result(rig, far).result_card.codes_label.text()
+    assert "0.812 m from camera A: too far" in text and "nearer to the unit by 5 cm" in text
+
+
 @pytest.mark.parametrize("code", CODES)
 def test_the_page_tells_what_a_code_means_and_what_to_do(rig: UiRig, code: str) -> None:
     status = "warning" if code in sr.WARNED else "fail"
