@@ -25,8 +25,9 @@
  *  6. Hypotheses: pass time (RC_T0_MIN_MS to RC_T0_MAX_MS after the detection, in steps of 2 ms) x reference speed
  *     (rct_speed: 4 to 34 m/s). The row of the model is (pass time - time of the step) x (speed / 12)^1.25: a slow
  *     swing is longer. Above 16 m/s the scale goes on in proportion to the speed: NO RECORDED SWING IS THAT FAST, and
- *     these rows are a model (the recorded swings, played faster). Each step multiplies the cost of each hypothesis by RC_FORGET and adds the squared distance. A
- *     time out of the table costs RC_OUTSIDE x the sum of the squares of the slice.
+ *     these rows are a model (the recorded swings, played faster). Each step multiplies the cost of each hypothesis by
+ *     RC_FORGET and adds the squared distance. A time out of the table costs RC_OUTSIDE x the sum of the squares of the
+ *     slice.
  *  7. The smallest cost, with a parabola through its neighbours, gives the pass time and the speed.
  *
  * The slices of the last 30 ms are always kept. A detection starts the comparison with 6 of them (each second one, with

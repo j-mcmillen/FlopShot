@@ -95,10 +95,10 @@ typedef struct {
 #define RADAR_SETTING_REFUSAL     "change the radar detector settings while the strobe is disarmed."
 /* 0.12.0: the reason of the refusal of a club flash setting outside IDLE. */
 #define CLUB_SETTING_REFUSAL      "change the club flash settings while the strobe is disarmed."
-/* 0.15.0: the reason of the refusal of impact_offset_mm during a shot. */
 /* 0.16.0 (issue #690): the range of impact_offset_mm. Before: 0 to 400. */
 #define IMPACT_OFFSET_MIN_MM      (-300)
 #define IMPACT_OFFSET_MAX_MM      400
+/* 0.15.0: the reason of the refusal of impact_offset_mm during a shot. */
 #define OFFSET_SETTING_REFUSAL    "change impact_offset_mm while no shot is in progress."
 
 /* Pure functions (no hardware, no lock): settings_logic.c. */

@@ -3594,6 +3594,49 @@ static void test_curve_scale(void)
     }
 }
 
+/* 0.16.0: the pass times that each reference speed has, and the limits of best(). The test writes the costs: all are the
+ * same, but one is the smallest. The input has no signal, so the block only calls forget() and best(). */
+static void test_curve_limits(void)
+{
+    static const int32_t zero[RADAR_BLOCK_FRAMES];
+    for (int v = 0; v < RC_N_SPEED; v++) {
+        const float mps = rct_speed[v];
+        int first = -1, last = -1;
+        for (int t = 0; t < RC_N_T0; t++) {
+            const float pass = 9.0f + 2.0f * (float)t;
+            /* More than 300 mm in the scale of the radar. Up to 16 m/s 25 ms or more, above it 99 ms or less. */
+            if (mps * pass > 300.01f && (mps < 16.5f ? pass >= 25.0f : pass <= 99.0f)) {
+                first = first < 0 ? t : first;
+                last = t;
+            }
+        }
+        CHECK(first >= 0 && last > first + 2);
+        const struct { int t; bool valid; } low[] = {
+            { first, false }, { first + 1, true }, { last - 1, true }, { last, false },
+        };
+        for (size_t k = 0; k < 4; k++) {
+            radar_curve_est_t e;
+            radar_curve_init(&s_curve);
+            radar_curve_start(&s_curve);
+            s_curve.steps = 10;
+            s_curve.cost_none = 1.0f;
+            for (int a = 0; a < RC_N_SPEED; a++) {
+                for (int t = 0; t < RC_N_T0; t++) s_curve.cost[a][t] = 1.0f;
+            }
+            /* A pass time that this speed does not have never wins. */
+            for (int t = 0; t < RC_N_T0; t++) {
+                if (t < first || t > last) s_curve.cost[v][t] = 0.01f;
+            }
+            s_curve.cost[v][low[k].t] = 0.1f;
+            CHECK(radar_curve_block(&s_curve, zero, zero, -1.0f, NULL, 0, &e) == low[k].valid);
+            CHECK(fabsf(e.score - 0.9f) < 1e-4f);
+            CHECK(!low[k].valid || fabsf(e.speed_mps - RC_SPEED_RATIO * mps) < 1e-4f);
+            /* The neighbours of the smallest cost are equal, but for the pass time beside a limit. */
+            CHECK(!low[k].valid || fabsf(e.pass_ms - (9.0f + 2.0f * (float)low[k].t)) < 1e-3f);
+        }
+    }
+}
+
 static void test_curve_swings(void)
 {
     static const struct { int mps; float pass_ms; } swing[] = { { 5, 140 }, { 6, 120 }, { 8, 101 }, { 10, 79.7f }, { 12, 65 }, { 14, 53.3f }, { 17, 42 }, { 23, 31 } };
@@ -5636,6 +5679,24 @@ static void test_curve_fast(void)
         CHECK(r.act == CLUB_BALL && r.ball == row[k].edge && r.rec.club_fast == row[k].fast);
         CHECK(r.rec.auto_period_us == row[k].period && r.rec.auto_count == 8 && r.rec.club_speed_mps == 9.0f);
     }
+    /* An edge soon after the detection: 1000 mm in 20 ms is 76.5 m/s for the club, more than the table has. The last row. */
+    const int64_t soon[] = { 20000, 25000, 26000 };
+    for (size_t k = 0; k < 3; k++) {
+        const curve_est_t slow[] = { { 11000, 90000, 3.7f } };      /* its row: 8500 us */
+        r = curve_shot(&s, slow, 1, &soon[k], 1, INT64_MAX, 0);
+        CHECK(r.act == CLUB_BALL && r.ball == soon[k] && r.rec.club_fast);
+        CHECK(r.rec.auto_period_us == 1500 && r.rec.auto_count == 8);
+    }
+    /* flash_count stays the largest number of ball flashes, also with the row of the time from the detection. */
+    s.flash_count = 3;
+    const curve_est_t slow[] = { { 13000, 90000, 9.0f } };
+    r = CURVE_SHOT(&s, slow, ((const int64_t[]){ 32000 }), INT64_MAX);
+    CHECK(r.act == CLUB_BALL && r.rec.auto_count == 3 && r.rec.auto_period_us == 1500);
+    s.flash_count = 8;
+    /* 1000 mm in 70 ms is 14.3 m/s (3500 us): less than the estimate of 20 m/s (1500 us). The row of the estimate stays. */
+    const curve_est_t quick[] = { { 13000, 90000, 20.0f } };
+    r = CURVE_SHOT(&s, quick, ((const int64_t[]){ 70000 }), INT64_MAX);
+    CHECK(r.act == CLUB_BALL && r.rec.club_fast && r.rec.auto_count == 8 && r.rec.auto_period_us == 1500);
     s_confirm = true;
     /* A later estimate that is not at the end of the table takes the mark away. */
     const curve_est_t both[] = { { 11000, 43000, RC_SPEED_RATIO * (float)RC_SPEED_MAX_MPS }, { 16000, 43000, 25.0f } };
@@ -5734,6 +5795,10 @@ static void test_curve_warning(void)
     CHECK_STR(STR0(club_wait_warning(&s)), CLUB_TEXT_CURVE_WAIT);
     s.mic_wait_ms = 131;
     CHECK(club_wait_warning(&s) == NULL);
+    s.impact_margin_us = 891;                   /* -29891.3 us, rounded up: -29891 us. 131 ms is sufficient */
+    CHECK(club_wait_warning(&s) == NULL);
+    s.impact_margin_us = 892;
+    CHECK_STR(STR0(club_wait_warning(&s)), CLUB_TEXT_CURVE_WAIT);
     s.impact_margin_us = 413;
     s.impact_offset_mm = 50;
     s.club_auto = 1;                            /* the limit and the text of 0.13.0 do not change */
@@ -5926,6 +5991,7 @@ int main(int argc, char **argv)
     test_radar_run();
     test_radar_run_direct();
     test_curve_scale();
+    test_curve_limits();
     test_curve_swings();
     test_curve_flashes();
     test_curve_lost();

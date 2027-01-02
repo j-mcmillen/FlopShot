@@ -786,7 +786,8 @@ def _curve_plan(
     if auto.impact_us is not None and run.trigger_us < now < auto.impact_us - early:
         # club_ball_start(): the fit did not confirm the prediction, and the club was faster.
         mps = float(np.float32(CLUB_FAST_PATH_MM * 1000) / np.float32(now - run.trigger_us))
-        auto.fast, row = True, _flash_row(mps)
+        # A start soon after the detection gives a speed above the table: then the last row.
+        auto.fast, row = True, _flash_row(mps) or FLASH_TABLE[-1]
         if row is not None and auto.speed_mps is not None and mps > auto.speed_mps:
             auto.row = row
     ball = max(now, earliest)

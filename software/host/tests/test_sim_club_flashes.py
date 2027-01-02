@@ -720,6 +720,15 @@ def test_a_prediction_that_the_fit_does_not_confirm_refuses_no_edge(age: int, st
     assert r["ball_start"] == start
 
 
+@pytest.mark.parametrize(
+    ("edge_us", "pattern"), [(20_000, (8, 1500)), (26_000, (8, 1500)), (60_000, (8, 2000))]
+)
+def test_the_time_to_an_early_start_gives_the_row(edge_us: int, pattern: tuple[int, int]) -> None:
+    """Firmware 0.16.0 (issue #690): also if the time gives a speed above the table (20 ms)."""
+    r = curve_shot(estimates=(records.Estimate(11_000, 120_000, 3.7),), edge_us=edge_us)
+    assert r["ball_start"] == "mic" and r["club_fast"] is True and flash(r) == pattern
+
+
 @pytest.mark.parametrize("mps", [31.26, 31.28])
 def test_an_estimate_at_the_end_of_the_table_refuses_no_edge(mps: float) -> None:
     """Firmware 0.16.0 (issue #690): the swing is possibly faster, and the prediction late."""

@@ -243,7 +243,9 @@ int64_t club_ball_start(club_plan_t *p, int64_t now_us)
     if (p->curve && p->impact_us != INT64_MIN && now_us < p->impact_us - (int64_t)p->mic_early_us && now_us > p->t_radar_us) {
         /* 0.16.0: the fit did not confirm the prediction (club_edge_early()), and the impact came much before it. */
         const float mps = CLUB_FAST_PATH_MM * 1000.0f / (float)(now_us - p->t_radar_us);
-        const radar_flash_row_t *row = radar_flash_select(RADAR_CLUB_RATIO * mps, p->width_us, p->count, p->width_us);
+        /* A start less than 25.5 ms after the detection gives a speed above the table: then the last row. */
+        const float top = radar_flash_table[RADAR_FLASH_ROWS - 1].below_mps, club = RADAR_CLUB_RATIO * mps;
+        const radar_flash_row_t *row = radar_flash_select(club < top ? club : top, p->width_us, p->count, p->width_us);
         p->fast = true;
         if (row != NULL && mps > p->speed_mps) {
             p->ball_count = row->ball_count < p->flash_count ? row->ball_count : p->flash_count;
