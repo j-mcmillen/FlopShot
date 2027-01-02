@@ -243,6 +243,36 @@ def test_the_record_names_the_frames_that_left_the_ring(tmp_path: Path) -> None:
     assert r.cameras["a"].stream.missing_reason == "ring"
 
 
+def test_a_first_frame_inside_the_window_is_no_loss_of_the_ring(tmp_path: Path) -> None:
+    """The camera connected again during the window, and its frames go on with the number 500. No
+    frame of the window left the ring: the reason is not known."""
+    rig = stream_rig(tmp_path)
+    lines = club_lines(rig)
+    rig._seq.update(a=500, b=500)
+    rig.stream_frames(SHUTTERS, lines, 5.05, 5.6)
+    rig.feed(lines, at_s=5.6)
+    (r,) = records(rig)
+    for c in ("a", "b"):
+        cam = r.cameras[c]
+        assert cam.status == "partial" and cam.stream.missing_reason is None
+        assert cam.error.endswith("frames of the window are missing")
+
+
+def test_the_record_names_the_frames_that_left_between_two_looks(tmp_path: Path) -> None:
+    """The core stops in the window for longer than the time of the ring."""
+    rig = stream_rig(tmp_path, ring=RingLimits(stream_keep_s=0.1))
+    lines = club_lines(rig)
+    rig.stream_frames(SHUTTERS, lines, 4.9, 5.05)
+    rig.feed(lines, at_s=5.05)
+    rig.stream_frames(SHUTTERS, lines, 5.05, 5.25)
+    rig.at(5.25)  # the frames before 5.15 s left
+    rig.stream_frames(SHUTTERS, lines, 5.25, 5.45)
+    rig.at(5.3)
+    rig.at(5.46)
+    (r,) = records(rig)
+    assert r.cameras["a"].stream.missing_reason == "ring"
+
+
 @pytest.mark.parametrize("end_s", [5.28, 5.68])
 def test_the_end_of_the_session_does_not_wait(tmp_path: Path, end_s: float) -> None:
     """Also after the end of the window, when the record waits for a late camera thread."""

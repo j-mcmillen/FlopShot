@@ -182,6 +182,9 @@ class FakeFrames:
     def reconnect(self, camera: CameraId) -> None:
         self.reconnects.append(camera)
 
+    def left_ns(self, camera: CameraId) -> int | None:
+        return self.rings[camera].left_ns()
+
     def latest(self, camera: CameraId) -> Frame | None:
         return self.rings[camera].latest()
 

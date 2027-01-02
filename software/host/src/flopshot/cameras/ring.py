@@ -78,6 +78,7 @@ class FrameRing:
         self._lock = threading.Lock()
         self.dropped = 0  # stream-mode frames that left the ring
         self.expired = 0  # trigger-mode frames that left the ring without a take
+        self._left_ns: int | None = None
 
     # ----- camera thread --------------------------------------------------------------------
 
@@ -145,6 +146,7 @@ class FrameRing:
 
     def _leave(self, entry: _Entry, out: list[Frame]) -> None:
         self._bytes -= entry.frame.nbytes
+        self._left_ns = max(entry.frame.t_ns, self._left_ns or 0)
         if entry.report:
             self.expired += 1
             out.append(entry.frame)
@@ -199,6 +201,11 @@ class FrameRing:
                 self._bytes -= frame.nbytes
                 return frame
         return None
+
+    def left_ns(self) -> int | None:
+        """The time of the newest frame that left the ring without a take. None: no frame did."""
+        with self._lock:
+            return self._left_ns
 
     def latest(self) -> Frame | None:
         with self._lock:

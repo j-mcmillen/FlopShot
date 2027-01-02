@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from itertools import pairwise
 from typing import Any
 
 from flopshot.analysis.clockflash import SOURCE as FRAME_CLOCK
@@ -104,8 +105,8 @@ class StreamTake:
 
     frames: dict[int, Frame] = field(default_factory=dict)  # by sequence number
     measured: set[int] = field(default_factory=set)  # the frames with a level (``mean_level``)
-    #: At the first look, the ring had a frame from before the window: its start is complete.
-    from_start: bool | None = None
+    #: A frame of the window left the ring before a look could keep it.
+    left: bool = False
     #: The camera gave a frame after the window: all the frames of the window are in the ring.
     passed: bool = False
     #: The first look at or after the time limit (app clock).
@@ -404,13 +405,14 @@ def fill_stream(
     delay_max_us = config.stream_delay_max_ms * 1000
     end_ns = relation.to_app_ns(info.to_us + round(delay_max_us))
     start_ns = relation.to_app_ns(info.from_us)
-    if take.from_start is None:
-        take.from_start = bool(frames.between(camera, 0, start_ns))
     if not take.passed:  # before ``between``: the camera thread can add frames between the two
         latest = frames.latest(camera)
         take.passed = latest is not None and latest.t_ns > end_ns
     for frame in frames.between(camera, start_ns, end_ns):
         take.frames[frame.sequence] = frame
+    left_ns = frames.left_ns(camera)
+    if left_ns is not None and start_ns <= left_ns <= end_ns:
+        take.left = take.left or all(f.t_ns != left_ns for f in take.frames.values())
     # The result needs the level of each frame. A JPEG frame needs a decode (about 1 ms): some at
     # each call, so that the core thread does not do all of them at the end of the window.
     waiting = [f for f in take.frames.values() if isinstance(f.payload, bytes)]
@@ -461,10 +463,11 @@ def fill_stream(
         if unfinished is None and not early:  # early: the relation of the clocks is wrong
             unfinished = "reader_late"
     loss = None
-    if any(f.lost_before for f in kept):
-        loss = "reader_lost"
-    elif not take.from_start and kept and kept[0].sequence > 0:
+    # The service numbers its frames without a gap: a gap is a frame that left between two looks.
+    if take.left or any(b.sequence - a.sequence > 1 for a, b in pairwise(kept)):
         loss = "ring"
+    elif any(f.lost_before for f in kept):
+        loss = "reader_lost"
     result.tell_missing(take.passed, unfinished or loss)
     by_clock = result.info.shutter_source == FRAME_CLOCK or all(is_clocked(f) for f in kept)
     if (
