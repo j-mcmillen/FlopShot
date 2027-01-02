@@ -1498,6 +1498,8 @@ The uncertainty uses the covariance of all the club points together (`positions_
 | Bad hits (less than 0.9) with a height | 11: median 34.1 mm; 9 are `"topped"` |
 
 The same records gave the limit, thus the last two lines are not an independent check.
+
+**The limit of 25 mm, derived again with these heights.** The first value came from heights that a straight line gave. With the heights of this method and the same 40 records, each limit between 24 mm and 26 mm gives the best separation: 9 of 11 bad hits found, 2 of 29 good hits wrong. 20 mm finds 9 with 5 wrong, 22 mm finds 9 with 3 wrong, 27 mm finds 8 with 1 wrong, and 29 mm finds 7 with 0 wrong. Thus the default stays 25 mm.
 ### 8.7 Step 7: spin
 
 | Item | Value |
