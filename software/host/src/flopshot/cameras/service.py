@@ -343,6 +343,9 @@ class CameraService:
     def take_first_between(self, t0_ns: int, t1_ns: int) -> Frame | None:
         return self.ring.take_first_between(t0_ns, t1_ns)
 
+    def left_ns(self) -> int | None:
+        return self.ring.left_ns()
+
     def latest(self) -> Frame | None:
         return self.ring.latest()
 

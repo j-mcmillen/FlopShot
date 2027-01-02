@@ -3,9 +3,12 @@ writer (issue #512): the flashes of each shot are in different frames of the tes
 
 from __future__ import annotations
 
+import random
+import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from integration_rig import (
@@ -20,7 +23,6 @@ from flopshot.analysis import frames as fr
 from flopshot.cameras.test_layer import ReaderFrames
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
-from flopshot.core.config import CoreConfig
 from flopshot.core.frame_pictures import grey_picture
 from flopshot.runner.simulate import make_sim_setup
 from flopshot.sim.stream import StreamShutters
@@ -35,11 +37,6 @@ SHUTTERS = StreamShutters(
 # The frames that wait for a late camera thread: 2 s, as the queue of the camera reader. With the
 # usual 8 frames (264 ms), a loaded computer lost the dark frames before the flashes (issue #684).
 KEPT_FRAMES = 61
-# The core waits this time for the frames of a late camera thread. This covers a known limit of the
-# app (issue #688), not only a loaded computer: the core completes the result by the time only. With
-# the usual 50 ms, a camera thread that is late loses the last frames of the window, although they
-# wait in the queue.
-CONFIG = CoreConfig(frame_delivery_margin_s=1.0)
 
 
 @pytest.fixture
@@ -57,19 +54,24 @@ def stream_setup(request: pytest.FixtureRequest) -> Iterator[SimSetup]:
     s.close()
 
 
+def wait_for_delay(s: SimSetup) -> None:
+    """The app sets ``camera_sync`` ``delay`` after the start of the session."""
+    deadline = time.monotonic() + 5.0
+    while s.server.controller.settings["camera_sync"] != "delay":
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+
+
 @pytest.mark.parametrize("stream_setup", [None, 180], indirect=True)
 def test_stream_mode_records_with_the_camera_services(
     tmp_path: Path, stream_setup: SimSetup
 ) -> None:
-    app, events = start_app(tmp_path, stream_setup, CONFIG)
+    app, events = start_app(tmp_path, stream_setup)
     for service in app.services.values():
         assert service.config.mode == "stream" and service.mode == "stream"
         assert service.config.stream_frames_to_sink is False
     settings = stream_setup.server.controller.settings
-    deadline = time.monotonic() + 5.0
-    while settings["camera_sync"] != "delay":
-        assert time.monotonic() < deadline
-        time.sleep(0.01)
+    wait_for_delay(stream_setup)
     stream_setup.server.controller.test_ready()
     time.sleep(0.4)  # the rings fill
     n = 3
@@ -113,3 +115,44 @@ def test_stream_mode_records_with_the_camera_services(
             background = fr.background_frame(r, c)
             assert background is not None and background.close_us <= head["flash_us"][0]
             assert background.level == pytest.approx(scene.DARK, abs=0.05)
+
+
+def test_a_late_camera_thread_loses_no_frame(tmp_path: Path, stream_setup: SimSetup) -> None:
+    """Issue #688: the camera threads stop for up to 0.7 s around each shot. The record of the shot
+    waits for the frames, which are in the queue of the camera reader."""
+    rng = random.Random(688)
+    pause_s = {c: 0.0 for c in ("a", "b")}
+    lock = threading.Lock()
+    for c, layer in stream_setup.layers.items():
+
+        def read(timeout_s: float, c: str = c, usual: Any = layer.read) -> Any:
+            with lock:
+                wait_s, pause_s[c] = pause_s[c], 0.0
+            time.sleep(wait_s)
+            return usual(timeout_s)
+
+        layer.read = read  # type: ignore[method-assign]
+    app, events = start_app(tmp_path, stream_setup)
+    wait_for_delay(stream_setup)
+    stream_setup.server.controller.test_ready()
+    time.sleep(0.4)  # the rings fill
+    n = 5
+    for k in range(n):
+        app.command(cmd.ManualTrigger())
+        time.sleep(0.1)
+        with lock:
+            pause_s.update(a=rng.uniform(0.5, 0.7), b=rng.uniform(0.3, 0.7))
+        events.wait(out.RecordCompleted, k + 1, pred=lambda e: e.kind == "shot")
+        time.sleep(0.3)
+    app.end()
+    folders = sorted((session_folder(tmp_path) / "records").iterdir())
+    assert len(folders) == n
+    for folder in folders:
+        r = read_shot(folder)
+        for c in ("a", "b"):
+            cam = r.cameras[c]
+            assert cam.stream is not None
+            assert (cam.stream.frames_missing, cam.status, cam.error) == (0, "ok", None)
+            seen = {b.flash for f in cam.frames for b in f.ball_flashes}
+            assert seen | {f.flash for f in cam.stream.ball_outside} == set(range(8))
+            assert {f.reason for f in cam.stream.ball_outside} <= {"between_exposures"}

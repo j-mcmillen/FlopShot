@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from itertools import pairwise
 from typing import Any
 
 from flopshot.analysis.clockflash import SOURCE as FRAME_CLOCK
@@ -65,6 +66,10 @@ PERIOD_SEARCH_NS = 2_000_000_000
 
 #: The number of frames of each camera that one call of ``fill_stream`` decodes for their level.
 LEVELS_EACH_CALL = 8
+#: The time limit for the frames of a stream window counts also while all the threads stop. If the
+#: core runs first after that, the frames still wait in the queue of the camera reader. Thus a late
+#: camera thread gets this time more, from the first look after the limit (issue #688).
+LATE_GRACE_NS = 100_000_000
 NO_RELATION = "no clock relation for this controller start-up"
 
 
@@ -100,6 +105,12 @@ class StreamTake:
 
     frames: dict[int, Frame] = field(default_factory=dict)  # by sequence number
     measured: set[int] = field(default_factory=set)  # the frames with a level (``mean_level``)
+    #: A frame of the window left the ring before a look could keep it.
+    left: bool = False
+    #: The camera gave a frame after the window: all the frames of the window are in the ring.
+    passed: bool = False
+    #: The first look at or after the time limit (app clock).
+    limit_ns: int | None = None
     result: StreamResult | None = None
 
 
@@ -123,6 +134,8 @@ class OpenShot:
     stream: dict[CameraId, StreamTake] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
     trigger_estimated: bool = False
+    #: The session ends: the record does not wait for frames (also if ``shot_end`` closed the shot).
+    session_ended: bool = False
 
     @property
     def closed(self) -> bool:
@@ -370,10 +383,15 @@ def fill_stream(
     margin_ns: int,
     memory: Mapping[CameraId, CameraMemory],
 ) -> None:
-    """Keep the frames of the stream window of a camera; make the result when all of them can
-    have arrived (or at the deadline).
+    """Keep the frames of the stream window of a camera; make the result when all of them are
+    there, or at the deadline (2 s after ``shot_end``, plus ``LATE_GRACE_NS``).
 
     The ring drops its oldest frames first. Thus the frames are kept from the first call on.
+
+    The time alone does not tell that the frames are there: the thread of the camera can be late
+    (issue #688). But it gives the frames in their sequence. Thus a frame from after the window
+    shows that no frame of the window can still come. A camera that is not connected, or that is
+    not in stream mode now, gives no such frame: the result does not wait for it.
     """
     take = open_shot.stream.setdefault(camera, StreamTake())
     if take.result is not None:
@@ -386,16 +404,33 @@ def fill_stream(
         return
     delay_max_us = config.stream_delay_max_ms * 1000
     end_ns = relation.to_app_ns(info.to_us + round(delay_max_us))
-    for frame in frames.between(camera, relation.to_app_ns(info.from_us), end_ns):
+    start_ns = relation.to_app_ns(info.from_us)
+    if not take.passed:  # before ``between``: the camera thread can add frames between the two
+        latest = frames.latest(camera)
+        take.passed = latest is not None and latest.t_ns > end_ns
+    for frame in frames.between(camera, start_ns, end_ns):
         take.frames[frame.sequence] = frame
+    left_ns = frames.left_ns(camera)
+    if left_ns is not None and start_ns <= left_ns <= end_ns:
+        take.left = take.left or all(f.t_ns != left_ns for f in take.frames.values())
     # The result needs the level of each frame. A JPEG frame needs a decode (about 1 ms): some at
     # each call, so that the core thread does not do all of them at the end of the window.
     waiting = [f for f in take.frames.values() if isinstance(f.payload, bytes)]
     for frame in [f for f in waiting if f.sequence not in take.measured][:LEVELS_EACH_CALL]:
         mean_level(frame.payload)
         take.measured.add(frame.sequence)
-    if now_ns < end_ns + margin_ns and not at_deadline:
-        return
+    early = now_ns < end_ns + margin_ns
+    gone = None
+    if not frames.connected(camera):
+        gone = "disconnected"
+    elif frames.mode(camera) != "stream":
+        gone = "mode_changed"
+    if not open_shot.session_ended:
+        if at_deadline:
+            take.limit_ns = now_ns if take.limit_ns is None else take.limit_ns
+            at_deadline = now_ns >= take.limit_ns + LATE_GRACE_NS
+        if not at_deadline and (early or not (take.passed or gone)):
+            return
     # By number: a frame with only its time of arrival has a time after that of the next frames.
     kept = sorted(take.frames.values(), key=lambda f: f.sequence)
     record = None if open_shot.shot is None else open_shot.shot.raw
@@ -422,6 +457,18 @@ def fill_stream(
         delay_max_us=delay_max_us,
         tolerance_us=clock_tolerance_us(relation.rtt_ns / 1000, relation.age_s(now_ns)),
     )
+    unfinished = None
+    if not take.passed:
+        unfinished = gone or ("session_end" if open_shot.session_ended else None)
+        if unfinished is None and not early:  # early: the relation of the clocks is wrong
+            unfinished = "reader_late"
+    loss = None
+    # The service numbers its frames without a gap: a gap is a frame that left between two looks.
+    if take.left or any(b.sequence - a.sequence > 1 for a, b in pairwise(kept)):
+        loss = "ring"
+    elif any(f.lost_before for f in kept):
+        loss = "reader_lost"
+    result.tell_missing(take.passed, unfinished or loss)
     by_clock = result.info.shutter_source == FRAME_CLOCK or all(is_clocked(f) for f in kept)
     if (
         result.info.delay_source == "light"

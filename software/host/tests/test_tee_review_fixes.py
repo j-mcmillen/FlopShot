@@ -432,7 +432,8 @@ def test_stream_mode_lit_is_false(tmp_path: Path) -> None:
     assert t.core.tee.gate == "open"
     t.state(gate="open", watch=False)
     t.rig.feed(_shot_lines(t, tt), at_s=tt + 0.2)
-    t.tick(tt + 3.0)
+    for after in (3.0, 3.1):  # the record waits 0.1 s more after its limit (issue #688)
+        t.tick(tt + after)
     rec = t.rig.writer.records[-1]
     assert rec.tee is not None and rec.tee.lit is False
     assert t.tee_events()[-1].lit is False

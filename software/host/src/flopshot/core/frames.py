@@ -64,6 +64,10 @@ class FrameSource(Protocol):
         """Ask the service to open the camera now (design 12). Does not wait."""
         ...
 
+    def left_ns(self, camera: CameraId) -> int | None:
+        """The time of the newest frame that left the ring and that nobody took (None: none)."""
+        ...
+
     def latest(self, camera: CameraId) -> Frame | None:
         """The newest frame in the ring (the setup preview). It stays in the ring."""
         ...
@@ -141,6 +145,10 @@ class ServiceFrames:
             raise ValueError(f"camera {camera.upper()} has no camera service")
         service.reconnect_now()
 
+    def left_ns(self, camera: CameraId) -> int | None:
+        service = self._services.get(camera)
+        return None if service is None else service.left_ns()
+
     def latest(self, camera: CameraId) -> Frame | None:
         service = self._services.get(camera)
         return None if service is None else service.latest()
@@ -188,6 +196,9 @@ class NoCameras:
 
     def reconnect(self, camera: CameraId) -> None:
         raise ValueError("no cameras in this session")
+
+    def left_ns(self, camera: CameraId) -> int | None:
+        return None
 
     def latest(self, camera: CameraId) -> Frame | None:
         return None
