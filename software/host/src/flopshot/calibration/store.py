@@ -930,6 +930,36 @@ class SessionCalibrationChoiceError(ValueError):
 LATEST_SESSION_CALIBRATION = "latest"
 
 
+#: The largest error of ``R x R^T`` against the unit matrix in ``_value_problem``.
+ROTATION_TOL = 1e-4
+
+
+def _value_problem(scal: SessionCalibration) -> str | None:
+    """Why the numbers of a session calibration cannot be used, or None: each number must be
+    finite (Python reads ``NaN`` and ``Infinity`` in JSON), and ``R_unit_fixture`` must be a
+    rotation."""
+    rotation = np.asarray(scal.R_unit_fixture)
+    numbers: dict[str, Any] = {
+        "R_unit_fixture": rotation,
+        "t_unit_fixture": scal.t_unit_fixture,
+        "t_unit_cam_b": scal.t_unit_cam_b,
+        "distance_m": scal.distance_m,
+        "aim_sigma_deg": scal.aim_sigma_deg,
+        "level_sigma_deg": scal.level_sigma_deg,
+        "pointing_sigma_deg": scal.pointing_sigma_deg,
+        "scale_error_ratio": scal.scale_error_ratio,
+    }
+    if scal.scale_error_ratio_sigma is not None:
+        numbers["scale_error_ratio_sigma"] = scal.scale_error_ratio_sigma
+    bad = [name for name, value in numbers.items() if not np.all(np.isfinite(value))]
+    if bad:
+        return f"not a finite number: {', '.join(bad)}"
+    error = float(np.max(np.abs(rotation @ rotation.T - np.eye(3))))
+    if error > ROTATION_TOL or np.linalg.det(rotation) < 0.0:
+        return "R_unit_fixture is not a rotation"
+    return None
+
+
 def chosen_session_calibration(session_folder: Path, choice: str) -> SessionCalibration:
     """The session calibration that the user selects by hand (issue #693; calibration.md, section
     10.2), also one that was made after the shots. ``choice``:
@@ -938,8 +968,9 @@ def chosen_session_calibration(session_folder: Path, choice: str) -> SessionCali
     - an identifier (``sc-2027-01-01-3``): that one of the session;
     - else the path of a session calibration file, for example of another session.
 
-    ``SessionCalibrationChoiceError`` if there is none, if the file cannot be read, or if it has
-    the status ``"fail"``: such a result is never used."""
+    ``SessionCalibrationChoiceError`` if there is none, if the file cannot be read, if it has the
+    status ``"fail"`` (such a result is never used), or if its numbers cannot be used
+    (``_value_problem``)."""
     if choice == LATEST_SESSION_CALIBRATION or _SC_ID_RE.match(choice):
         stored = load_session_calibrations(session_folder)
         if choice == LATEST_SESSION_CALIBRATION:
@@ -968,6 +999,11 @@ def chosen_session_calibration(session_folder: Path, choice: str) -> SessionCali
         raise SessionCalibrationChoiceError(
             f"the session calibration {found.session_calibration_id} failed "
             f"({', '.join(found.reasons)}): it is never used"
+        )
+    problem = _value_problem(found)
+    if problem is not None:
+        raise SessionCalibrationChoiceError(
+            f"the session calibration {found.session_calibration_id} cannot be used ({problem})"
         )
     return found
 

@@ -40,9 +40,11 @@ from live_calibration_rig import (
 
 from flopshot.analysis import cli as analyse_cli
 from flopshot.calibration.store import (
+    SessionCalibrationChoiceError,
     active_camera_calibration_id,
     calibration_root_for,
     camera_calibration_file,
+    chosen_session_calibration,
     load_session_calibrations,
 )
 from flopshot.core import analysis as live_module
@@ -352,6 +354,29 @@ def test_a_failed_session_calibration_is_never_used_by_hand(
     other.write_text("[]", encoding="utf-8")
     assert not replay(late, tmp_path / "d", "real", "--session-calibration", str(other))
     assert "cannot be read as a session calibration" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "text"),
+    [
+        ("t_unit_fixture", [float("nan"), 0.0, 0.6], "not a finite number: t_unit_fixture"),
+        ("aim_sigma_deg", float("inf"), "not a finite number: aim_sigma_deg"),
+        ("R_unit_fixture", [[float("nan")] * 3] * 3, "not a finite number: R_unit_fixture"),
+        ("R_unit_fixture", [[2, 0, 0], [0, 1, 0], [0, 0, 1]], "is not a rotation"),
+        ("R_unit_fixture", [[-1, 0, 0], [0, 1, 0], [0, 0, 1]], "is not a rotation"),
+    ],
+)
+def test_a_session_calibration_with_bad_numbers_is_refused_by_hand(
+    late: Played, tmp_path: Path, key: str, value: object, text: str
+) -> None:
+    """Python reads and writes NaN and Infinity in JSON, thus a file can have them."""
+    good = late.folder / "calibrations" / f"{late.session_calibrations[1]}.json"
+    data = json.loads(good.read_text(encoding="utf-8"))
+    bad = tmp_path / "bad.json"
+    bad.write_text(json.dumps({**data, key: value}), encoding="utf-8")
+    assert chosen_session_calibration(late.folder, str(good)).status != "fail"
+    with pytest.raises(SessionCalibrationChoiceError, match=text):
+        chosen_session_calibration(late.folder, str(bad))
 
 
 @pytest.fixture(scope="module")
