@@ -36,8 +36,9 @@ from dataclasses import dataclass
 #: the values ``flight_*`` of the flight fit (section 8.2, issue #627). 0.14.0: the values of the
 #: associate step, of the position step and of the old fit are removed: the flight fit replaces
 #: these steps. The values that stay did not change. 0.15.0: ``club_fusion_z_max`` is new (section
-#: 8.6.2, issue #627).
-SETTINGS_VERSION = "0.15.0"
+#: 8.6.2, issue #627). 0.16.0: the values of the attack angle, of the height of the club at the
+#: impact and of the contact class (section 8.6.3, issue #689).
+SETTINGS_VERSION = "0.16.0"
 
 
 @dataclass(frozen=True, slots=True)
@@ -159,6 +160,22 @@ class AnalysisSettings:
     #: of 14.4 us and 16.9 us over the sets club-cover and two-images (section 8.6 step 7).
     impact_before_launch_us: float = 195.0
     impact_before_launch_sigma_us: float = 17.0
+
+    # --- The attack angle and the contact (section 8.6.3, issue #689) ---
+    #: The standard uncertainty of an attack angle of the last interval (degrees): the club turns
+    #: up until the impact, and two points do not tell how much. 23 real shots with 3 points: the
+    #: angle changes by 2.3 degrees (median) from one flash interval to the next.
+    club_attack_curve_sigma_deg: float = 3.0
+    #: The longest time from the last club point to the impact for a calculation at the impact time.
+    club_impact_gap_max_ms: float = 9.0
+    #: The place of the club point at the impact along the target line, behind and in front of the
+    #: centre of the ball at rest (mm). Outside this range there is no height.
+    club_impact_behind_max_mm: float = 60.0
+    club_impact_ahead_max_mm: float = 10.0
+    #: A club point that is this much or more above the centre of the ball at the impact is a topped
+    #: shot (mm). An estimate: from 40 shots with a foam ball and one 6 iron, without a reference
+    #: device. Of the 11 bad hits it found 9, and it was wrong for 1 of the 29 good hits.
+    club_topped_height_mm: float = 25.0
 
     # --- Step 8: the quality flags (section 10.1, task V4-T5) ---
     #: ``few_ball_images``: the fit uses fewer positions than this value.

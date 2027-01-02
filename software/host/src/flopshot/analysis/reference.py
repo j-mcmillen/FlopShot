@@ -26,6 +26,8 @@ Only this step uses the aim and the level (with the direction of gravity in step
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
+from typing import Literal
 
 import numpy as np
 
@@ -72,6 +74,47 @@ def _gradients(v_target: np.ndarray) -> tuple[np.ndarray, np.ndarray | None]:
     return g_vla, g_hla
 
 
+@dataclass(frozen=True, slots=True, eq=False)
+class Orientation:
+    """The orientation of the target frame that applies (step 1 of the module text).
+    ``aim_sigma_deg`` and ``level_sigma_deg``: ``None`` if not known."""
+
+    r_unit_fixture: np.ndarray
+    source: Literal["session_calibration", "nominal"]
+    aim_sigma_deg: float | None
+    level_sigma_deg: float | None
+    session_calibration_id: str | None
+
+
+def orientation(
+    session_calibration: SessionCalibration | None,
+    settings: AnalysisSettings,
+    nominal: np.ndarray | None = None,
+) -> Orientation:
+    """The orientation of the session calibration that applies, else the nominal one. ``nominal``:
+    as for ``reference``."""
+    if applies(session_calibration) and session_calibration is not None:
+        return Orientation(
+            np.asarray(session_calibration.R_unit_fixture, dtype=np.float64),
+            "session_calibration",
+            _sigma(session_calibration.aim_sigma_deg),
+            _sigma(session_calibration.level_sigma_deg),
+            session_calibration.session_calibration_id,
+        )
+    r = NOMINAL_R_UNIT_FIXTURE
+    if nominal is not None:
+        given = np.asarray(nominal, dtype=np.float64)
+        if given.shape == (3, 3) and np.all(np.isfinite(given)):
+            r = given
+    return Orientation(
+        r,
+        "nominal",
+        _sigma(settings.nominal_aim_sigma_deg),
+        _sigma(settings.nominal_level_sigma_deg),
+        None,
+    )
+
+
 def reference(
     fit: BallFit,
     session_calibration: SessionCalibration | None,
@@ -93,22 +136,8 @@ def reference(
     cov = np.asarray(fit.v_unit_cov, dtype=np.float64).reshape(3, 3)
     if not (np.all(np.isfinite(v)) and np.all(np.isfinite(cov))) or not np.any(v != 0.0):
         return None
-    if applies(session_calibration) and session_calibration is not None:
-        r = np.asarray(session_calibration.R_unit_fixture, dtype=np.float64)
-        source = "session_calibration"
-        aim = _sigma(session_calibration.aim_sigma_deg)
-        level = _sigma(session_calibration.level_sigma_deg)
-        sid: str | None = session_calibration.session_calibration_id
-    else:
-        r = NOMINAL_R_UNIT_FIXTURE
-        if nominal is not None:
-            given = np.asarray(nominal, dtype=np.float64)
-            if given.shape == (3, 3) and np.all(np.isfinite(given)):
-                r = given
-        source = "nominal"
-        aim = _sigma(settings.nominal_aim_sigma_deg)
-        level = _sigma(settings.nominal_level_sigma_deg)
-        sid = None
+    frame = orientation(session_calibration, settings, nominal)
+    r, aim, level = frame.r_unit_fixture, frame.aim_sigma_deg, frame.level_sigma_deg
     vt = r.T @ v
     ct = r.T @ cov @ r
     ct = 0.5 * (ct + ct.T)
@@ -129,11 +158,11 @@ def reference(
         vla_sigma_deg=vla_sigma,
         hla_deg=hla,
         hla_sigma_deg=hla_sigma,
-        orientation_source=source,  # type: ignore[arg-type]
-        session_calibration_id=sid,
+        orientation_source=frame.source,
+        session_calibration_id=frame.session_calibration_id,
         vla_fit_sigma_deg=vla_fit,
         hla_fit_sigma_deg=hla_fit,
     )
 
 
-__all__ = ["angles_of", "applies", "reference"]
+__all__ = ["Orientation", "angles_of", "applies", "orientation", "reference"]

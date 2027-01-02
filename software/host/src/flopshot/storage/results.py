@@ -92,6 +92,9 @@ IMAGE_CHECK_STATES = ("agrees", "off", "not_measured")
 """The values of ``status``, ``model`` and ``image_checks[].state`` of ``ball_path`` (12.6)."""
 CLUB_RULES = ("merged", "images", "radar", "disagree", "none")
 """The values of ``rule`` of ``club_speed_sources`` (section 12.7)."""
+CLUB_VALUE_KEYS = ("attack_angle_deg", "height_at_impact_mm")
+CLUB_CONTACTS = ("solid", "topped")
+"""The value objects of ``club`` and the values of its ``contact`` (section 12.7)."""
 LEVEL_REFERENCES = ("mat", "spirit_level_adjusted")
 """The values of ``level_reference`` that are not ``null`` (section 12.3)."""
 NOT_NEGATIVE_KEYS = ("ball_speed_mps", "club_speed_mps", "spin_rate_rpm")
@@ -516,6 +519,26 @@ def _check_club_sources(c: _Checker, data: Mapping[str, Any]) -> None:
         c.text(one, "method", f"{where}{key}.")
 
 
+def _check_club(c: _Checker, data: Mapping[str, Any]) -> None:
+    """The optional object ``club`` (section 12.7, issue #689). A file without it is valid."""
+    if "club" not in data:
+        return
+    club = c.obj(data["club"], "club")
+    if club is None:
+        return
+    statuses = {
+        key: _check_value_object(c, club[key], f"club.{key}", key, radar=False)
+        for key in CLUB_VALUE_KEYS
+        if c.has(club, key, "club.")
+    }
+    c.one_of(club, "contact", "club.", (*CLUB_CONTACTS, None))
+    if statuses.get("height_at_impact_mm") == "none" and club.get("contact") is not None:
+        c.bad("club.contact", 'must be null when club.height_at_impact_mm has the status "none"')
+    if c.has(club, "points", "club.") and not (_is_int(club["points"]) and club["points"] >= 0):
+        c.bad("club.points", "must be a whole number, 0 or more")
+    c.text(club, "reason", "club.", null=True)
+
+
 def _check_quality(c: _Checker, data: Mapping[str, Any]) -> None:
     q = c.obj(data.get("quality"), "quality") if c.has(data, "quality", "") else None
     if q is None:
@@ -608,6 +631,7 @@ def check_analysis_object(data: Any) -> list[str]:
     _check_ball_at_rest(c, obj)
     _check_ball_path(c, obj)
     _check_club_sources(c, obj)
+    _check_club(c, obj)
 
     statuses: dict[str, str] = {}
     shot = c.obj(obj.get("shot"), "shot") if c.has(obj, "shot", "") else None

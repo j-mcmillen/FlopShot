@@ -332,6 +332,21 @@ def club_speed_sources(fusion: Any) -> dict[str, Any] | None:
     }
 
 
+def club_delivery(delivery: Any) -> dict[str, Any] | None:
+    """``club`` (section 12.7) from the ``ClubDelivery`` (issue #689). ``None`` without one: the
+    object then does not have the field."""
+    if delivery is None:
+        return None
+    height = value_object(delivery.height_at_impact)
+    return {
+        "attack_angle_deg": value_object(delivery.attack_angle),
+        "height_at_impact_mm": height,
+        "contact": None if height["status"] == "none" else delivery.contact,
+        "points": int(delivery.points),
+        "reason": None if delivery.reason is None else str(delivery.reason),
+    }
+
+
 def _flag_value(value: Any) -> Any:
     if value is None or isinstance(value, str):
         return value
@@ -460,6 +475,7 @@ def to_json(
     level = result.level_reference
     path = ball_path(result.fit)
     sources = club_speed_sources(getattr(result, "club_fusion", None))
+    delivery = club_delivery(getattr(result, "club_delivery", None))
     return {
         **head,
         "calibration_id": None if result.calibration_id is None else str(result.calibration_id),
@@ -486,6 +502,7 @@ def to_json(
             "radar_club_difference": _num(getattr(result.club, "radar_club_difference", None)),
         },
         **({} if sources is None else {"club_speed_sources": sources}),
+        **({} if delivery is None else {"club": delivery}),
         "quality": _quality(result),
     }
 
@@ -539,6 +556,7 @@ def failed_json(
 __all__ = [
     "NO_VALUE_ERROR",
     "ball_path",
+    "club_delivery",
     "club_speed_sources",
     "RESULT_FAILED",
     "RESULT_OK",

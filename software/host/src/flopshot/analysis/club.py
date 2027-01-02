@@ -665,6 +665,17 @@ class _Model:
             return None
         return jac @ np.diag(self.sigmas[idx] ** 2) @ jac.T
 
+    def points_cov(self) -> np.ndarray | None:
+        """The covariance of all the points together (3n x 3n, m^2): the depth parameters are the
+        same for all the points."""
+
+        def f(x: np.ndarray) -> np.ndarray | None:
+            points = self.points(x)
+            return None if points is None else np.concatenate(points)
+
+        jac = _jacobian(f, self.x0, self.steps)
+        return None if jac is None else jac @ np.diag(self.sigmas**2) @ jac.T
+
 
 def _other_speed(
     model: _Model,
@@ -994,6 +1005,8 @@ def club(
         + "".join(f" Warning: {WARNING_TEXT[w]}." for w in warnings),
         part=part,
         warnings=tuple(warnings),
+        velocity_points=used,
+        positions_cov=model.points_cov(),
     )
 
 

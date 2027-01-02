@@ -88,6 +88,7 @@ TOP_FIELDS = [
     "radar",
     "comparison",
     "club_speed_sources",
+    "club",
     "quality",
 ]
 
