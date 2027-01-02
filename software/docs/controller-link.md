@@ -1322,7 +1322,7 @@ The rules of section 13.1 apply, with these changes:
 1. The measurement uses the radar data from 10 ms to 30 ms after the detection. The speed is known approximately 31 ms after the detection (30 ms and the time of the detector, calculated from the measured step time of 0.6 ms to 1.0 ms). **No club flash comes before it.** A shorter `club_delay_us` or `ball_predict_us` applies only from this time.
 2. **A microphone edge before the speed is known** starts the ball flashes immediately, with `flash_count` and `flash_period_us`. The shot has no club flash, and the two new fields are `null`.
 3. When the speed is known, the firmware calculates the predicted time of the impact: 7 ms + 676 / speed (m/s) ms after the detection ([radar test bench](radar-detector-bench.md), section 10). It is valid from 30 ms to 180 ms.
-4. A table gives the periods. Its input is 1.53 x the speed of the radar, because the club is faster at the impact than the radar speed. The recorded chips gave this factor, with a standard deviation of 9 %. **Nobody measured it for a full swing** (radar test bench, section 10.4). Firmware 0.13.0 to 0.15.1 used 1.7, a rough first value.
+4. A table gives the periods. Its input is 1.53 x the speed of the radar, because the club is faster at the impact than the radar speed. The recorded chips gave this factor, with a standard deviation of 9 %. **Nobody measured it for a full swing, and it is probably not the same there** (radar test bench, sections 10.4 and 11.7). Firmware 0.13.0 to 0.15.1 used 1.7, a rough first value.
 
 | 1.53 x radar speed | Radar speed | Ball flashes | Period of the club flashes |
 | --- | --- | --- | --- |
@@ -1541,8 +1541,10 @@ Section 15.2 refuses a microphone edge that comes more than `mic_early_us` befor
 1. The last estimate came more than 8 ms before the edge. The fit gives an estimate each 5 ms while the curve agrees with the swing. With no new estimate, the prediction is not confirmed.
 2. The estimate has the highest speed of the fit. The swing was possibly faster, and the prediction is then late.
 
-In case 1, if the start is before the window of the prediction, the speed for the table of section 14.2 is the larger one of `club_speed_mps` and 1000 mm / (time from the detection to the start).
+In case 1, if the start is before the window of the prediction, the speed for the table of section 14.2 is the larger one of `club_speed_mps` and 1000 mm / (time from the detection to the start). If this is more than the table has (a start less than 25.5 ms after the detection), the last row of the table applies.
+
+These rules do not prevent a start that is too early: the ball flashes start at the predicted time also if the fit does not confirm the prediction any more ([radar test bench](radar-detector-bench.md), section 11.7).
 
 ### 17.4 The field `club_fast`
 
-The `shot` record has `"club_fast":true` after `mic_early_ignored` if the swing was possibly faster than `club_speed_mps`: the estimate is at the end of the table, or the ball flashes started before the window of a prediction that was not confirmed. `club_pass_us`, `club_speed_mps` and `impact_pred_us` are then probably not correct: do not calculate an offset distance from them. In all other cases the field is absent, also if `club_pass_us` is absent.
+The `shot` record has `"club_fast":true` after `mic_early_ignored` if the swing was possibly faster than `club_speed_mps`: the estimate is at the end of the table, or the ball flashes started before the window of a prediction that was not confirmed. `club_pass_us`, `club_speed_mps` and `impact_pred_us` are then probably not correct: do not calculate an offset distance from them. **A shot without the field is not always correct:** a full swing that the fit takes for a slow one, with an edge in the window of the prediction, has no mark (radar test bench, section 11.7). In all other cases the field is absent, also if `club_pass_us` is absent.
