@@ -76,6 +76,9 @@
  * section 2). mic_wait_ms must hold the latest impact: 160 ms + impact_offset_mm / (3.68 m/s) + impact_margin_us. */
 #define CLUB_CURVE_PASS_MAX_MS  160
 #define CLUB_CURVE_CMPS_MIN     368      /* cm/s. The assertion compares it with the constants of the fit */
+/* 0.16.0 (issue #690): an estimate with this speed or more is at the end of the fit: the swing is possibly faster, and the
+ * prediction then possibly late. The record tells it (club_fast), and each microphone edge starts the ball flashes. */
+#define CLUB_CURVE_FAST_MPS     RC_EST_FAST_MPS
 _Static_assert(CLUB_CURVE_CMPS_MIN == RC_EST_MIN_CMPS,
                "the lowest speed of the fit changed: change this number, CLUB_TEXT_CURVE_WAIT and the documents");
 _Static_assert((float)CLUB_CURVE_PASS_MAX_MS >= RC_T0_MAX_MS && RC_END_MS >= RC_T0_MAX_MS + RC_AFTER_PASS_MS,
@@ -118,6 +121,8 @@ typedef struct {
     bool ball_started;      /* club_ball_start(): the estimate does not change any more */
     /* 0.15.0 */
     bool impact_passed;     /* a predicted impact is in the past: no more club flashes, also if a later estimate moves it */
+    /* 0.16.0 */
+    bool fast;              /* the estimate in use has the highest speed of the fit: the swing is possibly faster than the table */
 } club_plan_t;
 
 typedef enum {

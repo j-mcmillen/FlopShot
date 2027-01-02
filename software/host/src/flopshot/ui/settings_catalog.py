@@ -293,7 +293,8 @@ CONTROLLER_TEXTS: dict[str, SettingText] = {
         "Club: distance from the radar to the impact",
         "Only with the radar curve. The way of the club from the place where it passes the radar "
         "to the ball, in the scale of the radar speed. It is approximately 50 mm at the normal "
-        "place of the unit. The app can learn it. Your value starts the learning again.",
+        "place of the unit. Negative (firmware 0.16.0): the club hits the ball before it passes "
+        "the radar. The app can learn it. Your value starts the learning again.",
         _F,
         Applies.NEXT_SHOT,  # an older controller: controller_applies()
     ),

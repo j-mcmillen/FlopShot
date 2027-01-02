@@ -78,7 +78,8 @@ typedef struct {
     uint32_t impact_margin_us;
     /* 0.14.0 (radar-impact-prediction.md section 3, issue #546): only with club_auto 2 (the radar curve). mic_early_us
      * changes only in IDLE, as the club flash settings. 0.15.0: impact_offset_mm also between two shots of an arm. */
-    uint32_t impact_offset_mm;    /* from the pass at the radar to the impact, in the speed scale of the radar */
+    int32_t impact_offset_mm;     /* from the pass at the radar to the impact, in the speed scale of the radar. 0.16.0:
+                                   * negative: the club hits the ball before it passes the radar */
     uint32_t mic_early_us;        /* a microphone edge earlier than this before the predicted impact does not start the
                                    * ball flashes */
 } settings_t;
@@ -95,6 +96,9 @@ typedef struct {
 /* 0.12.0: the reason of the refusal of a club flash setting outside IDLE. */
 #define CLUB_SETTING_REFUSAL      "change the club flash settings while the strobe is disarmed."
 /* 0.15.0: the reason of the refusal of impact_offset_mm during a shot. */
+/* 0.16.0 (issue #690): the range of impact_offset_mm. Before: 0 to 400. */
+#define IMPACT_OFFSET_MIN_MM      (-300)
+#define IMPACT_OFFSET_MAX_MM      400
 #define OFFSET_SETTING_REFUSAL    "change impact_offset_mm while no shot is in progress."
 
 /* Pure functions (no hardware, no lock): settings_logic.c. */

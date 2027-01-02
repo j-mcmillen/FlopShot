@@ -47,10 +47,15 @@
 #define RC_DECIM              4
 #define RC_WINDOW             120         /* samples of 12 kHz */
 #define RC_STEP_MS            2.5f
-#define RC_T0_MIN_MS          25.0f
+#define RC_T0_MIN_MS          9.0f
 #define RC_T0_STEP_MS         2.0f
-#define RC_N_T0               68
+#define RC_N_T0               76
 #define RC_T0_MAX_MS          (RC_T0_MIN_MS + RC_T0_STEP_MS * (RC_N_T0 - 1))    /* 159 ms */
+/* 0.16.0 (issue #690): the pass times of a reference speed are a part of the RC_N_T0. A slow swing has no pass before
+ * 25 ms, and a fast swing none after 99 ms. This also keeps the work small: 1298 hypotheses in place of 22 x 76. */
+#define RC_SLOW_MAX_MPS       16.5f       /* above it: a fast reference speed */
+#define RC_SLOW_FIRST         8           /* 25 ms */
+#define RC_FAST_LAST          45          /* 99 ms */
 #define RC_FORGET             0.9f
 #define RC_OUTSIDE            1.3f
 #define RC_MIN_STEPS          4           /* no estimate before 10 ms after the detection */
@@ -60,13 +65,16 @@
 #define RC_SPEED_RATIO_PCT    92          /* radar_speed_get() / reference speed, in %: the median of the recorded shots */
 #define RC_SPEED_RATIO        ((float)RC_SPEED_RATIO_PCT / 100.0f)
 #define RC_SPEED_MIN_MPS      4           /* the lowest reference speed, m/s. radar_curve.c compares it with the table */
+#define RC_SPEED_MAX_MPS      34          /* the highest one (0.15.1: 19) */
+/* 0.16.0: a valid estimate with this speed or more (31.28 m/s) is at the end of the table: the swing is possibly faster. */
+#define RC_EST_FAST_MPS       (RC_SPEED_RATIO * (float)RC_SPEED_MAX_MPS - 0.01f)
 /* The lowest speed of a valid estimate, in cm/s (3.68 m/s). club_logic.h uses it for the limit of mic_wait_ms. */
 #define RC_EST_MIN_CMPS       (RC_SPEED_RATIO_PCT * RC_SPEED_MIN_MPS)
 
 /* The sizes of the table. radar_curve.c compares them with radar_curve_table.h. */
 #define RC_N_POS              39
 #define RC_N_NEG              33
-#define RC_N_SPEED            16
+#define RC_N_SPEED            22
 #define RC_RANK               10
 
 #define RC_OUT                (RADAR_BLOCK_FRAMES / RC_DECIM)                   /* 60 samples of 12 kHz in a block */

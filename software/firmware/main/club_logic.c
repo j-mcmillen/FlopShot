@@ -9,6 +9,12 @@ static int64_t later(int64_t a, int64_t b)
     return a > b ? a : b;
 }
 
+/* a / b rounded up, b > 0. The division of C rounds a negative result up. */
+static int64_t ceil_div(int64_t a, int64_t b)
+{
+    return a > 0 ? (a + b - 1) / b : a / b;
+}
+
 /* The planned start of the next club flash. It stays on the schedule, but R3 comes first. */
 static int64_t next_flash_us(const club_plan_t *p)
 {
@@ -55,7 +61,7 @@ bool club_curve_applies(const settings_t *s)
 
 bool club_edge_early(const club_plan_t *p, int64_t edge_us)
 {
-    return p->curve && p->impact_us != INT64_MIN && edge_us < p->impact_us - (int64_t)p->mic_early_us;
+    return p->curve && !p->fast && p->impact_us != INT64_MIN && edge_us < p->impact_us - (int64_t)p->mic_early_us;
 }
 
 bool club_predicts(const settings_t *s)
@@ -67,7 +73,7 @@ const char *club_wait_warning(const settings_t *s)
 {
     if (club_curve_applies(s)) {
         int64_t latest_us = (int64_t)CLUB_CURVE_PASS_MAX_MS * 1000
-                            + ((int64_t)s->impact_offset_mm * 100000 + CLUB_CURVE_CMPS_MIN - 1) / CLUB_CURVE_CMPS_MIN
+                            + ceil_div((int64_t)s->impact_offset_mm * 100000, CLUB_CURVE_CMPS_MIN)
                             + (int64_t)s->impact_margin_us;
         if ((int64_t)s->mic_wait_ms * 1000 < latest_us) {
             return CLUB_TEXT_CURVE_WAIT;
@@ -152,9 +158,10 @@ void club_curve(club_plan_t *p, const settings_t *s, int64_t pass_us, float mps,
     p->speed_wait = false;
     p->speed_mps = mps;
     p->pass_us = pass_us;
+    p->fast = mps >= CLUB_CURVE_FAST_MPS;
     /* mm / (m/s) = ms. The limit prevents an overflow; the fit gives 3.68 m/s or more (CLUB_CURVE_CMPS_MIN). */
     const float offset_us = (float)s->impact_offset_mm * 1000.0f / (mps > 0.1f ? mps : 0.1f);
-    p->impact_us = pass_us + (int64_t)(offset_us + 0.5f);
+    p->impact_us = pass_us + (int64_t)(offset_us + (offset_us < 0.0f ? -0.5f : 0.5f));   /* to the nearest microsecond */
     p->period_us = row->club_period_us;
     p->ball_count = row->ball_count < s->flash_count ? row->ball_count : s->flash_count;
     p->ball_period_us = row->ball_period_us;
@@ -237,6 +244,7 @@ void club_record(const club_plan_t *p, shot_record_t *r)
 {
     r->club_speed_mps = p->speed_mps;
     r->club_pass_us = p->pass_us;
+    r->club_fast = p->fast;
     r->impact_pred_us = p->impact_us;
     if (p->impact_us != INT64_MIN) {
         r->auto_count = p->ball_count;

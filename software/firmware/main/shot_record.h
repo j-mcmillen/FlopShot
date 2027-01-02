@@ -61,6 +61,7 @@ typedef struct {
      * curve: the one in use when the ball flashes started, or the last one if there were no ball flashes. */
     bool curve;                         /* the radar started this shot with club_auto 2 and detector v1 */
     int64_t club_pass_us;               /* the pass time of this estimate, or INT64_MIN */
+    bool club_fast;                     /* 0.16.0: this estimate has the highest speed of the fit (CLUB_CURVE_FAST_MPS) */
     uint32_t mic_early;                 /* microphone edges that came too early to start the ball flashes. If no other
                                          * edge came, t_mic_us is the first of them */
     int64_t t_mic_early_us;             /* the first of them, or INT64_MIN */

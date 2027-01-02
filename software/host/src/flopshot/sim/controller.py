@@ -162,7 +162,7 @@ from flopshot.sim.stream import StreamShutters
 if TYPE_CHECKING:
     from flopshot.sim.play import SessionPlayer
 
-FW_VERSION = "0.15.1-sim"
+FW_VERSION = "0.16.0-sim"
 PROTO = 11
 #: The firmware version of the protocol 10 simulator (``proto=10``: firmware 0.14.0).
 FW_VERSION_10 = "0.14.0-sim"

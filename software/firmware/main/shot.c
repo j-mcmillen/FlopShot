@@ -1895,6 +1895,7 @@ static int cmd_shot(int argc, char **argv)
     if (r.club_speed_mps > 0.0f) cmd_printf("Club speed (radar)   %.2f m/s\n", (double)r.club_speed_mps);
     if (r.impact_pred_us != INT64_MIN) print_time("Predicted impact", r.impact_pred_us, ref);
     if (r.club_pass_us != INT64_MIN) print_time("Club pass at radar", r.club_pass_us, ref);   /* 0.14.0 */
+    if (r.club_fast) cmd_printf("Club speed           at the end of the table: the swing is possibly faster\n");   /* 0.16.0 */
     if (r.mic_early > 0) cmd_printf("Early mic edges      %u ignored\n", (unsigned)r.mic_early);
     if (r.bank_mv >= 0) cmd_printf("Bank voltage before  %d.%02d V\n", r.bank_mv / 1000, (r.bank_mv % 1000) / 10);
     else cmd_printf("Bank voltage before  not measured\n");

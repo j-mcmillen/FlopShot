@@ -1,5 +1,5 @@
 /*
- * FlopShot controller firmware 0.15.1: the capture pipeline with controller link protocol version 11.
+ * FlopShot controller firmware 0.16.0: the capture pipeline with controller link protocol version 11.
  *
  * This build puts the board pins in their safe condition, reports the controller board, gives a console
  * (cmdline.c: requests with a number and ack records), operates the strobe (strobe.c), and runs the shot
@@ -22,6 +22,8 @@
  * 0.15.0 improves the trigger (issue #625): the microphone corrects the start in impact_margin_us, slow chips, and
  * impact_offset_mm changes between two shots of an arm. It did not run on hardware.
  * 0.15.1 changes the table of the flash periods (issue #643): radar_speed.c. It did not run on hardware.
+ * 0.16.0 is for full swings (issue #690): faster reference speeds in the radar curve, a flash table with 1500 us for a full
+ * swing, and a negative impact_offset_mm. No full swing was recorded: the fast part is a model.
  * It never starts Wi-Fi or Bluetooth (the radar module is approximately 10 mm from the antenna).
  * Rule R15 of version 0.10.0 ran on a rev N board on 27 December 2026 (README.md, section "Status").
  */
@@ -56,7 +58,7 @@
 #include "cmdreq.h"
 
 #define FW_NAME    "FlopShot firmware"
-#define FW_VERSION "0.15.1"
+#define FW_VERSION "0.16.0"
 
 /* 0.9.0: the parts whose start failed (link_part_bit()). app_main() writes it before it starts the console; after
  * that, only the console task reads it (cmd_info()). */

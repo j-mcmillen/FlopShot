@@ -9,7 +9,7 @@
 #include <stdio.h>
 #include "club_logic.h"
 
-#define EDGES_MAX 16
+#define EDGES_MAX 48
 
 static int64_t s_edges[EDGES_MAX];
 static int s_n_edges;
