@@ -30,6 +30,21 @@ SLOW_4 = FastShot(42.0, 14.0, 1.0, 1500, 1000.0, 4, seed=15)
 #: The first flash comes during the contact with the club.
 CONTACT = FastShot(55.0, 22.5, -3.3, 2000, 0.0, 4, club=True, club_flashes=False, seed=57)
 
+CONTACT_V2 = FastShot(
+    ball_speed_mps=66.0,
+    vla_deg=21.28,
+    hla_deg=3.4,
+    period_us=2000,
+    first_us=41,
+    images=0,
+    distance_m=0.677,
+    club=True,
+    club_flashes=False,
+    seed=52076,
+    unit="v2",
+    along_m=-0.002,
+)
+
 
 @cache
 def made(shot: FastShot) -> MadeShot:
@@ -126,6 +141,28 @@ def test_two_flashes_give_an_estimated_speed_and_measured_angles() -> None:
     assert values["vla_deg"].status == "measured"
     (flag,) = [f for f in result.quality.flags if f.name == "few_ball_images"]
     assert "two flashes" in flag.text
+
+
+def test_two_flashes_without_a_ball_at_rest_do_not_give_a_measured_speed() -> None:
+    """Nothing shows if the club touched the ball at the first flash. Also if the two images are
+    in different pictures, where no other flash spacing is possible."""
+    result = analyse(replace(AWAY_2, seed=12))
+    assert result.fit is not None and result.fit.ok
+    assert result.fit.checks.contact_possible and not result.fit.checks.spacing_from_dark
+    for key in ("ball_speed_mps", "hla_deg"):
+        assert result.quality.values[key].status == "estimated", key
+
+
+def test_a_contact_that_the_residuals_do_not_show_is_in_the_uncertainty() -> None:
+    """Enclosure version 2: with the first flash the speed is 0.7 % too low, and its images add less
+    than the limit to the squared residuals. The speed was ``measured`` with an error of 3 standard
+    uncertainties."""
+    result = analyse(CONTACT_V2)
+    value = result.quality.values["ball_speed_mps"]
+    assert result.fit is not None and result.fit.ok and result.fit.n_positions == 3
+    assert value.value is not None and value.uncertainty is not None
+    assert value.status == "estimated"
+    assert abs(value.value - CONTACT_V2.ball_speed_mps) < 2.0 * value.uncertainty
 
 
 def test_three_flashes_give_a_measured_speed() -> None:

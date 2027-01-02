@@ -466,6 +466,8 @@ def build(c: Candidate, reason: FitReason | None, ctx: Context) -> FlightResult:
     cov_fit = velocity_cov(start, s)
     # A turn of the cameras relative to each other (about the vertical axis) turns the path in the
     # horizontal plane. The vertical turn shows its usual size.
+    if c.doubt is not None:
+        cov_fit = cov_fit + np.outer(c.doubt, c.doubt)
     side = np.cross(v0, ctx.shot.scene.up)
     cov_fit = cov_fit + math.radians(s.flight_turn_sigma_deg) ** 2 * np.outer(side, side)
     mean = float(np.mean([k.event.t for k in good])) if good else t0
@@ -493,6 +495,9 @@ def build(c: Candidate, reason: FitReason | None, ctx: Context) -> FlightResult:
         ),
         launch_lead_us=None if launch_us is None or first is None else first - launch_us,
         spacing_from_dark=spacing == "dark",
+        contact_possible=ctx.pictures.stream
+        and c.rest is None
+        and len(c.flashes(ctx.views, s.flight_agree_px)) <= 2,
     )
     fit = BallFit(
         t0_us=ctx.zero_us + 1e6 * t0,

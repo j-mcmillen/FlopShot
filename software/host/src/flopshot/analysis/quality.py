@@ -106,6 +106,9 @@ _RADAR_TWO_TEXT = (
 BALL_BOUNCED = "ball_bounced"
 IMAGES_DISAGREE = "ball_images_disagree"
 FEW_BALL_IMAGES = "few_ball_images"
+#: ``FitChecks.contact_possible``: the values that the contact with the club can change, and a text.
+_CONTACT = ("ball_speed_mps", "hla_deg")
+CONTACT_TEXT = "The club possibly touched the ball at the first flash: no picture tells it."
 #: ``FitChecks.spacing_from_dark``.
 TWO_FLASHES_TEXT = "The ball speed comes from two flashes: it is correct if each flash gave light."
 BOUNCE_TEXT = (
@@ -217,6 +220,8 @@ def causes_of(
         add(IMAGES_DISAGREE, (*_BALL, LAUNCH_KEY), _images_text(fit, off, hidden))
     if c.spacing_from_dark:
         add(FEW_BALL_IMAGES, _TIME, TWO_FLASHES_TEXT)
+    if c.contact_possible:
+        add(FEW_BALL_IMAGES, _CONTACT, CONTACT_TEXT)
     if c.mic_contradiction:
         add("mic_disagrees", _TIME, "The launch time disagrees with the microphone.")
     if _radar_removes_speed(fit):
@@ -762,8 +767,12 @@ def flags_of(
                 FEW_BALL_IMAGES,
                 n_positions,
                 f"The fit uses {n_positions} ball positions."
-                + (f" {TWO_FLASHES_TEXT}" if fit.checks.spacing_from_dark else ""),
-                _limits((BS,), "estimated") if fit.checks.spacing_from_dark else {},
+                + (f" {TWO_FLASHES_TEXT}" if fit.checks.spacing_from_dark else "")
+                + (f" {CONTACT_TEXT}" if fit.checks.contact_possible else ""),
+                {
+                    **(_limits((BS,), "estimated") if fit.checks.spacing_from_dark else {}),
+                    **(_limits(_CONTACT, "estimated") if fit.checks.contact_possible else {}),
+                },
                 _factors((BS, VLA, HLA, SR, SA), 0.9),
             )
         )

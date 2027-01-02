@@ -103,6 +103,8 @@ class Candidate:
     rest_sure: bool = True
     #: The number of the pictures that do not show the ball at rest, but must (``rest_missing``).
     rest_missing: int = 0
+    #: How much the velocity (m/s) changes without the first flash (``_with_contact``).
+    doubt: np.ndarray | None = None
 
     def missing(self) -> int:
         """The number of the flashes whose ball image is in no camera, at dark places."""
@@ -800,25 +802,32 @@ def fit_paths(
         more = list(_later(shot, best, prior_of))
         out.extend(c for c in more if quality(c) < 0.5 * quality(best))
     out = choose(out, possible, s)
-    later = _after_contact(shot, out[0], prior_of)
-    return out if later is None else [later, *out[1:]]
+    return [_with_contact(shot, out[0], prior_of), *out[1:]]
 
 
-def _after_contact(shot: Shot, c: Candidate, prior_of: PriorOf) -> Candidate | None:
-    """``c`` without its first flash, if the club was possibly still at the ball then (issue #692),
-    else ``None``. Only for a flight without a ball at rest in stream mode: there the first flash
-    can come during the contact, when the ball is not on the line of its free flight. The images of
-    that flash then increase the squared residuals much more than the others."""
+def _with_contact(shot: Shot, c: Candidate, prior_of: PriorOf) -> Candidate:
+    """``c`` after the examination of its first flash (issue #692). Only for a flight without a ball
+    at rest in stream mode: there the first flash can come during the contact with the club, when the
+    ball is not on the line of its free flight. The fit without that flash tells it:
+
+    - the images of that flash add much to the squared residuals: the fit without it is the result;
+    - else the difference between the two velocities is ``Candidate.doubt``."""
     if c.rest is not None or not shot.scene.stream:
-        return None
+        return c
     times = sorted(_times(c))
     if len(times) < 3:
-        return None
+        return c
     start = Found(c.path.moved(times[1]), None, c.score)
     new = _refine(shot, start, prior_of, (), after=times[0])
-    if new is None or len(_times(new)) < len(times) - 1 or new.count("off") > c.count("off"):
-        return None
-    return new if c.path.chi2 - new.path.chi2 > _CONTACT_CHI2 else None
+    if new is None:
+        return c
+    if (
+        _times(new) == set(times[1:])
+        and new.count("off") <= c.count("off")
+        and c.path.chi2 - new.path.chi2 > _CONTACT_CHI2
+    ):
+        return new
+    return replace(c, doubt=new.path.speed_at(times[1]) - c.path.speed_at(times[1]))
 
 
 def _times(c: Candidate) -> set[float]:
