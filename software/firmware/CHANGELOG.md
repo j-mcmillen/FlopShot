@@ -13,6 +13,7 @@ Each pull request that changes the behaviour of the firmware adds a line here. A
 - New optional field `club_fast` in the `shot` record, only with the value `true`: the swing was possibly faster than `club_speed_mps` (#690).
 - **The table of the flash periods has a row for a full swing: from 30 m/s club speed 8 ball flashes, 1500 us apart.** From 25 m/s to 30 m/s it is 2000 us as before (#690, #643).
 - The club speed for the table is 1.53 x the radar speed (before: 1.7). The rows start at 5.2, 6.5, 16.3 and 19.6 m/s on the radar (#690).
+- A ball start less than 25.5 ms after the detection gets the last row of the flash table (#690).
 
 ## [0.15.1] - not in `main` yet
 
