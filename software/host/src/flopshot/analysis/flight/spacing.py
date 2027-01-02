@@ -8,6 +8,11 @@ light of the ball at rest can exclude the other pairs: it tells how many flashes
 launch. In stream mode only the pictures exclude them: on the real records of 30 December 2026 the
 light gave a wrong number of flashes for about half of the balls at rest.
 
+In stream mode, the pictures that show the ball at rest also exclude pairs (issue #692): if all the
+flashes of such a picture come after the launch that a pair needs, the pair is not possible. A dark
+place between the two images excludes nothing: a lost ball image also gives a dark place, and the
+speed is then double the true speed.
+
 A flight after a bounce has no known start, thus two flashes are never sufficient.
 """
 
@@ -16,10 +21,13 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 
-from flopshot.analysis.flight.engine import Candidate, Check
+from flopshot.analysis.flight.engine import Candidate, Check, Shot, rest_before
 from flopshot.analysis.flight.pictures import CAMERAS, FlashFrames, Pictures
 from flopshot.analysis.settings import AnalysisSettings
 from flopshot.analysis.types import BallImage, BallObservation, Camera
+
+#: The possible error of the launch time that another pair of flashes gives (s).
+_LAUNCH_ERROR_S = 5e-4
 
 
 def _count_range(
@@ -37,6 +45,7 @@ def _count_range(
 
 def spacing_is_certain(
     c: Candidate,
+    shot: Shot,
     launches: Sequence[float],
     at_rest: Mapping[Camera, BallImage | None],
     moving: Mapping[Camera, tuple[BallImage, ...]],
@@ -102,6 +111,8 @@ def spacing_is_certain(
     # One picture with all the flashes shows the ball at rest: a flash was before the launch.
     seen = c.rest is not None and not pictures.stream
     first_flash = min((f.t_us for f in every.values()), default=zero_us)
+    # In a stream window, each picture that shows the ball at rest has such a flash.
+    shown = pictures.stream and c.rest is not None and c.rest_sure
 
     if limits and launches and not any(light_permits(t) for t in launches):
         return False
@@ -110,9 +121,11 @@ def spacing_is_certain(
             other = (g.t_us - f.t_us) * 1e-6
             if other <= 0.0 or abs(other / gap - 1.0) < s.flight_spacing_same:
                 continue
-            if not launches or not (limits or seen):
+            if not launches or not (limits or seen or shown):
                 return False
             start = (f.t_us - zero_us) * 1e-6 - (times[0] - launches[0]) * other / gap
+            if shown and not rest_before(shot, c, start + _LAUNCH_ERROR_S):
+                continue
             if seen and start < (first_flash - zero_us) * 1e-6:
                 continue
             if light_permits(start):

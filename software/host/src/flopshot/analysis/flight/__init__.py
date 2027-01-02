@@ -217,7 +217,9 @@ def solve_shot(
     maps = {key: m for key, (m, _, _) in zip(keys, made, strict=True)}
     peaks = {key: p for key, (_, p, _) in zip(keys, made, strict=True)}
     soft = {key: b for key, (_, _, b) in zip(keys, made, strict=True)}
-    scene = Scene(views, maps, events, -GRAVITY_MPS2 * up, r_fix[:, 0], up, s, tee, peaks)
+    scene = Scene(
+        views, maps, events, -GRAVITY_MPS2 * up, r_fix[:, 0], up, s, tee, peaks, pictures.stream
+    )
     shot = Shot(scene, pictures.images, s, soft)
     impact_s = None if impact_us is None else (impact_us - zero) * 1e-6
     ctx = Context(shot, pictures, zero, r_fix, session, scale_sigma_ratio, s, impact_s)

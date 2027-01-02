@@ -1207,6 +1207,12 @@ Exit status: 0; 1 when a record had an error; 2 for a bad argument; 3 when the e
 
 The script analyses the recorded shots one after the other in the two worker processes of the live analysis, and prints the seconds of each step for each shot, then the median, the largest time and the share of each step (issue #418). `detect` is the time that the shot waits for the detector after the flight fit, because the two run at the same time. The script only reads the sessions. Close the other programs first. The [capture app design](../docs/capture-app-design.md), section 7.1, has the measured times.
 
+### Fast balls with few ball images
+
+    uv run python tools/fast_balls.py <work folder> [--unit v1|v2] [--seed 1] [--random] [--jobs 4] [--csv <file>] [--md] [--every N] [--only <text>]
+
+The script makes synthetic shots of 40 m/s to 75 m/s with few ball images (stream mode, `flopshot.synth.fast`): `--unit v2` is enclosure version 2, and `v1` is the unit with 250 mm and only 2 to 4 ball images in each camera. It runs the complete analysis on each of them and compares the result with the truth (issue #692). It renders the shots into the work folder one time (approximately 10 to 20 minutes for the 216 shots of a seed); the next run with the same folder needs 2 to 3 minutes. Thus run it before and after a change of the flight fit. Use one seed for the development and another one for the numbers that you report. `WRONG` and `LAUNCH` lines tell the shots with a wrong value or a wrong launch time. The results are in [the benchmark of fast balls](../docs/vision-benchmark-fast-balls.md).
+
 ### Compare the balls of two versions of the detector
 
     uv run python tools/compare_detector.py <folder>... [--old <revision>] [--calibration auto|real|synthetic|none]

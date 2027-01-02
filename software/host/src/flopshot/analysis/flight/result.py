@@ -14,12 +14,15 @@ import numpy as np
 
 from flopshot.analysis.calibration import SessionCalibration
 from flopshot.analysis.flight.engine import (
+    BOUNCE_SIGMA_S,
     Candidate,
     Check,
     Shot,
+    before_bounce,
     launch_shifts,
     not_in_picture,
     quality,
+    unused_between,
     value,
 )
 from flopshot.analysis.flight.optics import View
@@ -108,6 +111,14 @@ def not_a_hit(c: Candidate, ctx: Context) -> FitReason | None:
     return None
 
 
+def images_poor(c: Candidate, ctx: Context) -> bool:
+    """True if the path of a stream window has few flashes and does not pass its images well: a
+    wrong flash can also give such a path, thus its values are ``estimated`` only."""
+    s = ctx.settings
+    few = len(c.flashes(ctx.views, s.flight_agree_px)) <= s.flight_few_flashes
+    return few and ctx.pictures.stream and quality(c) > s.flight_bounce_chi2
+
+
 def judge(c: Candidate, others: Sequence[Candidate], ctx: Context) -> FitReason | None:
     """Why the path is not a result, or ``None``: it is one."""
     s = ctx.settings
@@ -127,10 +138,18 @@ def judge(c: Candidate, others: Sequence[Candidate], ctx: Context) -> FitReason 
         return "left_view" if len(c.checks) <= s.flight_images_min else "few_images"
     if off > max(s.flight_off_max, s.flight_off_part * len(c.checks)):
         return "image_mismatch"
+    if unused_between(ctx.shot, c) is not None:
+        return "image_mismatch"
     if off + lost > s.flight_lost_part * len(c.checks) or quality(c) > s.flight_chi2_max:
         return "image_mismatch"
-    if c.missing():
+    if c.missing() or c.rest_missing:
         return "image_mismatch"
+    if c.rest is not None and not c.path.straight:
+        # The images of a flight after a bounce are after the bounce. Images of the club head can
+        # give a flat "flight" that is at the mat only after most of them (issue #692).
+        after = [k for k in c.checks if k.state == "agrees" and k.event.t > c.begin - 1e-3]
+        if len(after) < s.flight_images_min:
+            return "few_images"
     if _speed_sigma(c.path, v, s) > s.flight_speed_sigma_max * speed:
         return "few_images"
     best = value(c, s)
@@ -349,21 +368,18 @@ def _launch(c: Candidate, ctx: Context) -> tuple[float | None, float | None]:
     if path.straight:
         more = max(1.0, path.chi2 / path.dof) * s.flight_sigma_factor**2
         # The images can agree with more than one launch time (one picture with all the flashes).
-        # The time of the impact, if it is known, selected one of them.
-        if ctx.impact_s is None and launch_shifts(ctx.shot.scene, c):
+        # The time of the impact, if it is known, selected one of them. And if the ball at rest is
+        # possibly an image in flight, the launch was before it.
+        if not c.rest_sure:
+            return None, None
+        if ctx.impact_s is None and launch_shifts(ctx.shot, c):
             return None, None
         return path.t0, math.sqrt(max(float(path.cov[6, 6]) * more, 0.0))
     if not math.isfinite(c.begin):
         return None, None
     # Before the bounce the ball had a larger horizontal speed: a bounce takes a part of it.
-    up = ctx.shot.scene.up
-    v = path.speed_at(c.begin)
-    v = v - (v @ up) * up
-    d = path.at(c.begin) - path.rest
-    d = d - (d @ up) * up
-    time = float(np.linalg.norm(d)) / max(float(np.linalg.norm(v)), 1.0)
-    kept = s.flight_bounce_speed_kept
-    return c.begin - time * kept, math.hypot(time * (1.0 - kept), 3e-4)
+    time, kept = before_bounce(ctx.shot.scene, c), s.flight_bounce_speed_kept
+    return c.begin - time * kept, math.hypot(time * (1.0 - kept), BOUNCE_SIGMA_S)
 
 
 def build(c: Candidate, reason: FitReason | None, ctx: Context) -> FlightResult:
@@ -383,10 +399,10 @@ def build(c: Candidate, reason: FitReason | None, ctx: Context) -> FlightResult:
     if reason is None:
         launches = [] if launch is None else [launch]
         if path.straight and c.rest is not None:
-            launches = [path.t0, *(path.t0 + d for d in launch_shifts(ctx.shot.scene, c))]
+            launches = [path.t0, *(path.t0 + d for d in launch_shifts(ctx.shot, c))]
         flashes = len(c.flashes(ctx.views, s.flight_agree_px))
         if not spacing_is_certain(
-            c, launches, at_rest, moving, ctx.pictures, ctx.zero_us, s, flashes
+            c, ctx.shot, launches, at_rest, moving, ctx.pictures, ctx.zero_us, s, flashes
         ):
             reason = "few_images"
     by_flash: dict[tuple[str, int, int], list[Check]] = {}
@@ -449,6 +465,8 @@ def build(c: Candidate, reason: FitReason | None, ctx: Context) -> FlightResult:
     cov_fit = velocity_cov(start, s)
     # A turn of the cameras relative to each other (about the vertical axis) turns the path in the
     # horizontal plane. The vertical turn shows its usual size.
+    if c.doubt is not None:
+        cov_fit = cov_fit + np.outer(c.doubt, c.doubt)
     side = np.cross(v0, ctx.shot.scene.up)
     cov_fit = cov_fit + math.radians(s.flight_turn_sigma_deg) ** 2 * np.outer(side, side)
     mean = float(np.mean([k.event.t for k in good])) if good else t0
@@ -475,6 +493,10 @@ def build(c: Candidate, reason: FitReason | None, ctx: Context) -> FlightResult:
             else sum(1 for f in ctx.pictures.ball_flashes if launch_us < f.t_us < first)
         ),
         launch_lead_us=None if launch_us is None or first is None else first - launch_us,
+        images_poor=images_poor(c, ctx),
+        contact_possible=ctx.pictures.stream
+        and c.rest is None
+        and len(c.flashes(ctx.views, s.flight_agree_px)) <= 2,
     )
     fit = BallFit(
         t0_us=ctx.zero_us + 1e6 * t0,

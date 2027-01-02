@@ -16,8 +16,9 @@ import pytest
 
 from flopshot.analysis import AnalysisInput, analyse_record
 from flopshot.analysis.calibration import CameraCalibration, SessionCalibration
-from flopshot.analysis.flight import FlightResult, fit_flight
+from flopshot.analysis.flight import FlightResult, fit_flight, solve_shot
 from flopshot.analysis.flight import result as flight_result
+from flopshot.analysis.flight.engine import rest_missing
 from flopshot.analysis.flight.pictures import FlashFrames, Pictures
 from flopshot.analysis.reference import angles_of
 from flopshot.analysis.result import to_json
@@ -213,9 +214,13 @@ def test_a_left_handed_player() -> None:
 
 
 @cache
-def bounce_shot(speed: float, vla: float, hla: float, ahead_m: float) -> Shot:
+def bounce_shot(
+    speed: float, vla: float, hla: float, ahead_m: float, flash_before: bool = False
+) -> Shot:
     """A ball that leaves the mat ``ahead_m`` before the ball at rest: one picture has the ball at
-    rest, and one has 7 flashes with the flight after the bounce."""
+    rest, and one has 7 flashes with the flight after the bounce. ``flash_before``: one more picture
+    with a flash 2 ms before the bounce. The ball is then between its place at rest and the
+    bounce."""
     prof = profiles.PROFILES["study"]
     rig, geometry = profiles.unit(prof, 0.6)
     spec = ShotSpec(
@@ -232,15 +237,17 @@ def bounce_shot(speed: float, vla: float, hla: float, ahead_m: float) -> Shot:
     renderer = Renderer(rig)
     first = FlashPattern(int(LAUNCH_US) - 9000, 1, 3000)
     later = FlashPattern(int(LAUNCH_US) + 1000, 7, 3000)
+    views = [(still, first), (spec, later)]
+    if flash_before:
+        rolls = replace(still, ball_fixture_m=(0.6 * ahead_m, 0.0, BALL_Z_M))
+        views.insert(1, (rolls, FlashPattern(int(LAUNCH_US) - 2000, 1, 3000)))
     images = {}
-    for frame, (what, pattern) in enumerate(((still, first), (spec, later))):
+    for frame, (what, pattern) in enumerate(views):
         made = render_shot(what, geometry, rig, pattern, seed=3, renderer=renderer, tee=False)
         images["a", frame], images["b", frame] = made.images["a"], made.images["b"]
-    times = [first.flashes()[0], *later.flashes()]
-    flashes = tuple(Flash(0, k, f.start_us, f.t_us, f.width_us) for k, f in enumerate(times))
-    lists = tuple(
-        FlashFrames("ball", 0, k, f.t_us, (0 if k == 0 else 1,)) for k, f in enumerate(flashes)
-    )
+    times = [(f, frame) for frame, (_, pattern) in enumerate(views) for f in pattern.flashes()]
+    flashes = tuple(Flash(0, k, f.start_us, f.t_us, f.width_us) for k, (f, _) in enumerate(times))
+    lists = tuple(FlashFrames("ball", 0, k, f.t_us, (frame,)) for k, (f, frame) in enumerate(times))
     return Shot(
         Pictures(images, {"a": lists, "b": lists}, stream=True, ball_flashes=flashes),
         synthetic_camera_calibration(rig),
@@ -258,6 +265,19 @@ def test_a_bounce_gives_the_flight_after_it() -> None:
     assert fit.t0_us == fit.bounce_us
     # The impact of the club was before the bounce.
     assert fit.launch_us is not None and fit.launch_us < fit.bounce_us
+
+
+def test_a_flash_between_the_launch_and_the_bounce() -> None:
+    """The picture of that flash is dark at the place of the ball at rest: the ball left it. That is
+    usual before a bounce, and it does not reject the flight (issue #692)."""
+    s = bounce_shot(14.0, 30.0, 2.0, 0.08, flash_before=True)
+    solution = solve_shot(s.pictures, s.cameras, s.session, scale_sigma_ratio=0.0)
+    result, best, ctx = solution.result, solution.candidates[0], solution.context
+    assert (result.fit.status, result.fit.model) == ("ok", "bounce"), result.fit.reason
+    assert s.values(result) == pytest.approx((14.0, 30.0, 2.0), abs=1.0)
+    # The place is dark before the bounce. Only a flash before the earliest launch counts.
+    assert ctx is not None and best.rest_missing == 0
+    assert rest_missing(ctx.shot, best, best.begin) == 2
 
 
 def test_a_record_with_a_bounce_from_the_pictures_to_the_output() -> None:

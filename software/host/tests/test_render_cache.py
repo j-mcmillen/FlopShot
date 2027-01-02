@@ -654,6 +654,8 @@ def test_each_module_of_the_renderer_is_a_pixel_module_or_is_known_as_not_one() 
         # cache does not keep (the pictures of the ray tracer go through ``target``).
         "flopshot.synth.camcal",
         "flopshot.synth.cli",
+        # The parameters of the fast shots and their records: it calls the renderer.
+        "flopshot.synth.fast",
         # The blur of the lens on a frame that is already rendered: after the cache.
         "flopshot.synth.lens_blur",
         "flopshot.synth.measured",

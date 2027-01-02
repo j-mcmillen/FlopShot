@@ -36,8 +36,10 @@ from dataclasses import dataclass
 #: the values ``flight_*`` of the flight fit (section 8.2, issue #627). 0.14.0: the values of the
 #: associate step, of the position step and of the old fit are removed: the flight fit replaces
 #: these steps. The values that stay did not change. 0.15.0: ``club_fusion_z_max`` is new (section
-#: 8.6.2, issue #627).
-SETTINGS_VERSION = "0.15.0"
+#: 8.6.2, issue #627). 0.17.0: ``flight_starts_away``, ``flight_fits_away`` and
+#: ``flight_few_flashes`` are new, and ``flight_tee_reach_m`` is 0.40 m, before 0.20 m (sections 8.2
+#: and 8.4, issue #692).
+SETTINGS_VERSION = "0.17.0"
 
 
 @dataclass(frozen=True, slots=True)
@@ -223,8 +225,9 @@ class AnalysisSettings:
     flight_rest_sure: float = 0.7
     flight_rests_max: int = 3
     #: The ball at rest is this near to the place of the session calibration (m): on the mat, and
-    #: in height.
-    flight_tee_reach_m: float = 0.20
+    #: in height. The path of a ball on a tee of 40 mm with a launch of 8 degrees is at the height
+    #: of the mat 0.28 m behind the tee (issue #692).
+    flight_tee_reach_m: float = 0.40
     flight_tee_height_m: float = 0.06
     #: The grid of the launch time: its start before the first flash (s) and its step (s).
     flight_launch_early_s: float = 0.006
@@ -262,6 +265,10 @@ class AnalysisSettings:
     flight_grow_search: float = -0.09
     #: The number of starts of each model that the fit examines.
     flight_fits_max: int = 5
+    #: The same two numbers for the flights without a ball at rest, if no picture surely shows the
+    #: ball at rest (stream mode, issue #692): the club head can make better first scores.
+    flight_starts_away: int = 6
+    flight_fits_away: int = 15
     #: The choice between a straight path and a bounce. A straight path with a mean squared residual
     #: below this, and without an image that does not agree, passes its images.
     flight_bounce_chi2: float = 4.0
@@ -279,6 +286,9 @@ class AnalysisSettings:
     flight_off_part: float = 0.2
     flight_lost_part: float = 0.35
     flight_chi2_max: float = 12.0
+    #: A path of a stream window with this number of flashes or fewer must pass its images as a
+    #: straight path does (``flight_bounce_chi2``), else its values are ``estimated`` only.
+    flight_few_flashes: int = 3
     #: The largest relative uncertainty of the ball speed.
     flight_speed_sigma_max: float = 0.08
     #: Another path with the same number of images, a value that is less by at most this, and a

@@ -493,6 +493,13 @@ class FitChecks:
     flashes_skipped: int | None = None
     #: The time from ``launch_us`` to the first position of the fit (us).
     launch_lead_us: float | None = None
+    #: True: a path of a stream window with 3 flashes or fewer and a mean squared residual of more
+    #: than ``flight_bounce_chi2`` (issue #692). The ball values are then ``estimated``.
+    images_poor: bool = False
+    #: True: the path has two flashes only, and no picture shows the ball at rest (stream mode,
+    #: issue #692). The first flash can come during the contact with the club, and nothing shows it.
+    #: The ball speed and the HLA are then ``estimated``.
+    contact_possible: bool = False
     #: ``launch_us`` less the launch time from the microphone (the impact time plus
     #: ``contact_half_us``), in us.
     mic_launch_difference_us: float | None = None

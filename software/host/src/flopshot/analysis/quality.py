@@ -105,6 +105,12 @@ _RADAR_TWO_TEXT = (
 #: The flight fit (issue #627): the names of the two causes and of their flags.
 BALL_BOUNCED = "ball_bounced"
 IMAGES_DISAGREE = "ball_images_disagree"
+FEW_BALL_IMAGES = "few_ball_images"
+#: ``FitChecks.contact_possible``: the values that the contact with the club can change, and a text.
+_CONTACT = ("ball_speed_mps", "hla_deg")
+CONTACT_TEXT = "The club possibly touched the ball at the first flash: no picture tells it."
+#: ``FitChecks.images_poor``.
+POOR_TEXT = "There are few ball images, and they do not agree well with the ball path."
 BOUNCE_TEXT = (
     "The ball touched the mat after the impact. The values are for the flight after the bounce."
 )
@@ -171,6 +177,8 @@ def bad_images(fit: BallFit | None) -> tuple[int, int]:
 def _images_text(fit: BallFit, off: int, hidden: int) -> str:
     n = len(fit.image_checks)
     parts = []
+    if fit.checks.images_poor:
+        parts.append(POOR_TEXT)
     if off:
         parts.append(f"{off} of {n} ball images are not on the ball path.")
     if hidden:
@@ -210,8 +218,10 @@ def causes_of(
     if _bounced(fit):
         add(BALL_BOUNCED, (*_BALL, LAUNCH_KEY, "spin_rate_rpm", "spin_axis_deg"), BOUNCE_TEXT)
     off, hidden = bad_images(fit)
-    if off or hidden:
+    if off or hidden or c.images_poor:
         add(IMAGES_DISAGREE, (*_BALL, LAUNCH_KEY), _images_text(fit, off, hidden))
+    if c.contact_possible:
+        add(FEW_BALL_IMAGES, _CONTACT, CONTACT_TEXT)
     if c.mic_contradiction:
         add("mic_disagrees", _TIME, "The launch time disagrees with the microphone.")
     if _radar_removes_speed(fit):
@@ -754,10 +764,11 @@ def flags_of(
     if fit_ok and n_positions < settings.flag_positions_min:
         out.append(
             FlagResult(
-                "few_ball_images",
+                FEW_BALL_IMAGES,
                 n_positions,
-                f"The fit uses {n_positions} ball positions.",
-                {},
+                f"The fit uses {n_positions} ball positions."
+                + (f" {CONTACT_TEXT}" if fit.checks.contact_possible else ""),
+                _limits(_CONTACT, "estimated") if fit.checks.contact_possible else {},
                 _factors((BS, VLA, HLA, SR, SA), 0.9),
             )
         )
@@ -1015,7 +1026,7 @@ def _images_flag(fit: BallFit | None) -> FlagResult | None:
     """The flag of the ball images that do not agree with the path of the flight fit (issue
     #627). Its value is the number of these images. The factor gives the mark "low confidence"."""
     off, hidden = bad_images(fit)
-    if fit is None or not fit.ok or not (off or hidden):
+    if fit is None or not fit.ok or not (off or hidden or fit.checks.images_poor):
         return None
     return FlagResult(
         IMAGES_DISAGREE,
