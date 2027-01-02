@@ -148,6 +148,10 @@ def radar_series(record: Any) -> RadarSeries:
     return series
 
 
+#: The space at the left and at the right of the title.
+TITLE_MARGIN_PX = 24
+
+
 class _Title(pg.LabelItem):
     """A title that does not make the plots wider than the widget: only its end is cut."""
 
@@ -206,7 +210,19 @@ class RadarPlot(pg.GraphicsLayoutWidget):
 
     def _show_title(self) -> None:
         mark = f" ({PREVIOUS_TEXT})" if self.dimmed and self._name else ""
-        self.title.setText(f"{self._name}{mark}  {self._text}".strip())
+        text = f"{self._name}{mark}  {self._text}".strip()
+        # The title has the names of the markers. In a narrow plot (beside the club panel) it gets
+        # smaller letters before its end is cut.
+        size = self.title.item.font().pointSizeF()
+        for percent in range(100, 65, -5):
+            self.title.setText(text, size=f"{size * percent / 100:.2f}pt")
+            if self.title.itemRect().width() <= self.width() - TITLE_MARGIN_PX:
+                break
+
+    def resizeEvent(self, event: Any) -> None:  # noqa: N802 (Qt name)
+        super().resizeEvent(event)
+        if event is not None and hasattr(self, "dimmed"):  # not during the start of the base class
+            self._show_title()
 
     def clear_plot(self, text: str = "", name: str = "") -> None:
         self._name, self._text = name, text

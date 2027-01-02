@@ -46,12 +46,35 @@ from flopshot.synth.sets import DEFAULT_PROFILE
 APP = AppInfo.current()
 
 
+#: The object ``club`` (issue #689) of a shot without a club track.
+CLUB = {
+    "attack_angle_deg": {
+        "value": None,
+        "status": "none",
+        "method": None,
+        "confidence": None,
+        "uncertainty": None,
+    },
+    "height_at_impact_mm": {
+        "value": None,
+        "status": "none",
+        "method": None,
+        "confidence": None,
+        "uncertainty": None,
+    },
+    "contact": None,
+    "points": 0,
+    "reason": "no_club_track",
+}
+
+
 def _example() -> dict[str, Any]:
-    """The example ``analysis.json`` with the origin ``"live"``."""
+    """The example ``analysis.json`` with the origin ``"live"`` and with an object ``club``."""
     obj = json.loads(
         (EXAMPLE / "records" / "0001_shot" / "analysis.json").read_text(encoding="utf-8")
     )
     obj["origin"] = "live"
+    obj["club"] = copy.deepcopy(CLUB)
     return obj
 
 
@@ -347,6 +370,7 @@ def test_the_output_gets_the_record_only_when_its_analysis_json_is_on_the_disk(
         assert event.result == _example()["result"]
         assert event.shot == _example()["shot"]
         assert event.cameras_used == tuple(_example()["cameras_used"])  # issue #91
+        assert event.club == CLUB  # issue #689
         flags = [f["name"] for f in _example()["quality"]["flags"]]
         assert event.flags == tuple(flags) and event.path_reason is None  # issue #627
         assert event.text.startswith("record 1 analysis (analysis.json): ")

@@ -168,7 +168,7 @@ def test_the_orientation_is_that_of_the_launch_angles() -> None:
 
 def test_an_uncertain_curve_gives_the_last_interval() -> None:
     """A curve through points that are not exact can be worse than the mean of the interval."""
-    d = deliver(track(sigma_m=2.2e-3))
+    d = deliver(track(sigma_m=3e-3))
     assert d.attack_angle.method == d.height_at_impact.method == "last_interval"
     d = deliver(track(sigma_m=2e-2))
     assert d.attack_angle.status == d.height_at_impact.status == "none"

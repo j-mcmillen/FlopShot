@@ -379,8 +379,8 @@ def test_the_failed_object_after_an_exception_agrees_with_the_format() -> None:
         duration_ms=5,
     )
     assert check_analysis_object(obj) == []
-    # The steps did not run: there is no "ball_path" and no "club_speed_sources".
-    missing = ("ball_path", "club_speed_sources")
+    # The steps did not run: there is no "ball_path", "club_speed_sources" or "club".
+    missing = ("ball_path", "club_speed_sources", "club")
     assert list(obj) == [name for name in TOP_FIELDS if name not in missing]
     assert obj["result"] == "failed" and obj["error"] == "RuntimeError: boom"
     assert obj["run"] == 2 and obj["record"] == 7

@@ -78,6 +78,7 @@ from flopshot.ui.bridge import AppProxy
 from flopshot.ui.calibration_step import BoardStep, CalibrationStepPage
 from flopshot.ui.calibration_warning import CalibrationWarningBar, calibration_warning
 from flopshot.ui.camera_step import CameraStepPage
+from flopshot.ui.club_panel import ClubPanel
 from flopshot.ui.connection_step import ConnectionInputs, ConnectionStepPage
 from flopshot.ui.fault_window import FaultWindow
 from flopshot.ui.firmware_panel import FirmwareUpdateControl
@@ -187,6 +188,8 @@ ROW_SPACING_PX = 3
 LEFT_PART, COLUMN_SPACING_PX = 58, 8
 #: The width of the tee panel in its row, in parts of 100. The capture checks have the rest.
 TEE_PART = 50
+#: The width of the radar plot in its row, in parts of 100. The club panel has the rest.
+RADAR_PART = 62
 
 #: A text of the core about the tee zone of one camera (core/tee.py): the page Setup shows it while
 #: the core does not use the zone.
@@ -419,13 +422,21 @@ class MainWindow(QMainWindow):
         tee_row.setSpacing(COLUMN_SPACING_PX)
         tee_row.addWidget(self.tee_panel, TEE_PART)
         tee_row.addWidget(self.capture_checks, 100 - TEE_PART)
-        # The right column: the images, this row and the radar plot. The user can move the borders
-        # between them.
+        # One row: the radar plot at the left, the club panel at the right.
+        self.club_panel = ClubPanel()
+        self.radar_row = QWidget()
+        radar_row = QHBoxLayout(self.radar_row)
+        radar_row.setContentsMargins(0, 0, 0, 0)
+        radar_row.setSpacing(COLUMN_SPACING_PX)
+        radar_row.addWidget(self.radar_plot, RADAR_PART)
+        radar_row.addWidget(self.club_panel, 100 - RADAR_PART)
+        # The right column: the images and these two rows. The user can move the borders between
+        # them.
         self.right_column = QSplitter(Qt.Orientation.Vertical)
         for widget, stretch in (
             (self.image_pair, 36),
             (self.tee_row, 28),
-            (self.radar_plot, 36),
+            (self.radar_row, 36),
         ):
             self.right_column.addWidget(widget)
             self.right_column.setStretchFactor(self.right_column.count() - 1, stretch)
@@ -1765,6 +1776,7 @@ class MainWindow(QMainWindow):
         self.shown_number = None
         self.shot_data.clear()
         self.shot_panel.clear()
+        self.club_panel.show_entry(None)
         self.history.clear_records()
         self.shot_header.clear()
         self.capture_checks.show_verdict(None)
@@ -2303,6 +2315,7 @@ class MainWindow(QMainWindow):
         entry = self.shot_data.get(number, no_data_entry(""))
         summary = self.history.summary(number)
         self.shot_panel.show_entry(number, entry, None if summary is None else summary.ball)
+        self.club_panel.show_entry(entry)
         self.shot_header.show_entry(entry)
 
     def _show_shot_in_work(self) -> None:
@@ -2319,7 +2332,13 @@ class MainWindow(QMainWindow):
         receiving = max((n for n, p in coming.items() if p == "receiving"), default=None)
         text = "" if receiving is None else f"Shot #{receiving:04d}: receiving the data"
         header.set_activity(text)
-        for part in (self.shot_panel, self.image_pair, self.capture_checks, self.radar_plot):
+        for part in (
+            self.shot_panel,
+            self.image_pair,
+            self.capture_checks,
+            self.radar_plot,
+            self.club_panel,
+        ):
             part.set_dimmed(newer)
 
     def on_labels_changed(self, event: Any) -> None:

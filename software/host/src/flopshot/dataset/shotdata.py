@@ -208,7 +208,12 @@ def shot_value(key: str, obj: Any) -> ShotValue:
     """The ``ShotValue`` of the value object ``obj`` of ``key`` (section 12.4). An object that
     is not a mapping, an unknown status or a value that is not a finite number gives the status
     ``"none"``."""
-    info = _INFO[key]
+    return value_of(_INFO[key], obj)
+
+
+def value_of(info: KeyInfo, obj: Any) -> ShotValue:
+    """``shot_value`` for a value object that is not one of the shot data keys (``club``, section
+    12.7)."""
     if not isinstance(obj, Mapping):
         return ShotValue(info, None, NONE, None, None, None)
     status = obj.get("status")

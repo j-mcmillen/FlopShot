@@ -180,7 +180,7 @@ def uncertainty_text(value: ShotValue) -> str:
     return f"± {text}"
 
 
-def _symbol(status: str) -> MarkSymbol:
+def value_symbol(status: str) -> MarkSymbol:
     if status == MEASURED:
         return "check"
     return "about" if status == ESTIMATED else ""
@@ -208,7 +208,7 @@ def value_content(name: str, value: ShotValue, reason: str = "") -> TileContent:
         sigma,
         value.status,
         value.low_confidence,
-        _symbol(value.status),
+        value_symbol(value.status),
         tip,
         value.second_text,
     )
@@ -286,7 +286,7 @@ def draw_mark(painter: QPainter, symbol: MarkSymbol, rect: QRectF, colour: QColo
     painter.restore()
 
 
-class _Painted(QWidget):
+class PaintedBox(QWidget):
     """A box of the panel that draws its texts. It never takes the focus of the keyboard."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -333,7 +333,7 @@ class FootLayout:
         return DETAIL_GAP.join(t for t in (" ".join(self.mark), self.detail) if t)
 
 
-class ShotTile(_Painted):
+class ShotTile(PaintedBox):
     """One of the six main values."""
 
     def __init__(self, key: str, content: TileContent, parent: QWidget | None = None) -> None:
@@ -540,7 +540,7 @@ class ShotTile(_Painted):
             painter.drawText(QRect(inner.x(), y, inner.width(), height), right, foot.detail)
 
 
-class SmallTile(_Painted):
+class SmallTile(PaintedBox):
     """The smash factor or the carry: the name, and below it the number with the mark beside it."""
 
     def __init__(self, key: str, content: TileContent, parent: QWidget | None = None) -> None:
@@ -624,7 +624,7 @@ class SmallTile(_Painted):
             y += height
 
 
-class ReasonBox(_Painted):
+class ReasonBox(PaintedBox):
     """A record without any value: the result, and the reason in large letters."""
 
     HEAD_PX, REASON_PX = (30, 42), (20, 28)
