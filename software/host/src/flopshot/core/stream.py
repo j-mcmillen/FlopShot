@@ -69,6 +69,10 @@ EDGE_TOLERANCE_US = 60.0
 EDGE_TOLERANCE_RATIO = 0.02
 #: This part of the edges must agree with the period grid.
 EDGES_GOOD_MIN = 0.75
+#: A flash that is less than this before the opening or after the closing of an exposure is in it
+#: (us). The least squares fit of the edges has a rounding error below 1 ns: without the tolerance,
+#: a flash exactly on a border is frequently not in the exposure (issue #684).
+BORDER_TOLERANCE_US = 0.001
 #: A frame time can be this much earlier than the smallest delay (the clocks, the reader).
 ARRIVAL_TOLERANCE_US = 500.0
 #: The error of the relation of the clocks, for "a frame cannot arrive before its exposure ends".
@@ -117,8 +121,8 @@ class Shutter:
 
     def exposure_at(self, t_us: float) -> int | None:
         """The number of the exposure that contains ``t_us``, or None (the shutter is closed)."""
-        k = math.floor((t_us - self.first_open_us) / self.period_us)
-        return k if t_us <= self.close_us(k) else None
+        k = math.floor((t_us - self.first_open_us + BORDER_TOLERANCE_US) / self.period_us)
+        return k if t_us <= self.close_us(k) + BORDER_TOLERANCE_US else None
 
 
 @dataclass(slots=True)

@@ -34,6 +34,7 @@ import numpy as np
 
 from flopshot.cameras.interface import CameraMode
 from flopshot.cameras.test_layer import (
+    STREAM_KEPT_FRAMES,
     ReaderFrames,
     SyntheticImages,
     TeeScene,
@@ -90,6 +91,7 @@ def make_sim_setup(
     stream: StreamShutters | None = None,
     calibration_images: Mapping[str, np.ndarray] | None = None,
     reader: ReaderFrames | None = None,
+    kept_frames: int = STREAM_KEPT_FRAMES,
     **sim_args: Any,
 ) -> SimSetup:
     """A started simulated controller on a free TCP port and two test cameras.
@@ -98,11 +100,13 @@ def make_sim_setup(
     ``tee_scene``). ``stream``: the cameras are in stream mode (not with the two others).
     ``calibration_images``: with ``stream``, the picture of each camera that the calibration
     flashes light (``StreamScene``). ``reader``: with ``stream``, the frames are those of the
-    camera reader (``ReaderFrames``; this function sets its ``lead_ns``)."""
+    camera reader (``ReaderFrames``; this function sets its ``lead_ns``). ``kept_frames``: with
+    ``stream``, the frames that wait for a late camera thread (``TestCameraLayer``)."""
     if stream is not None:
         if player is not None or tee_scene:
             raise ValueError("give stream, a player or a tee scene, not two of them")
-        return _stream_setup(stream, seed, port, calibration_images or {}, reader, sim_args)
+        images = calibration_images or {}
+        return _stream_setup(stream, seed, port, images, reader, kept_frames, sim_args)
     scenes: dict[str, TeeScene] | None = None
     if player is not None:
         if tee_scene:
@@ -137,6 +141,7 @@ def _stream_setup(
     port: int,
     calibration_images: Mapping[str, np.ndarray],
     reader: ReaderFrames | None,
+    kept_frames: int,
     sim_args: dict[str, Any],
 ) -> SimSetup:
     """The set-up with two cameras in stream mode."""
@@ -186,6 +191,7 @@ def _stream_setup(
             exposure=exposure,
             stream_due=due(c),
             reader=reader,
+            kept_frames=kept_frames,
         )
         for c in ("a", "b")
     }

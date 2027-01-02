@@ -300,7 +300,7 @@ The fields of section 5.4 in a frame of a stream window:
 
 Rules:
 
-- A flash is in an exposure if its middle (`start_us` + half of the flash width) is not before `open_us` and not after `close_us`.
+- A flash is in an exposure if its middle (`start_us` + half of the flash width) is not before `open_us` and not after `close_us`. With shutter edges, the app permits a difference of 0.001 us, because the calculation of the exposures has a rounding error.
 - Each ball flash and each club flash is one time in each camera: in one frame, or in `flashes_outside`. Exception: with `shutter.source` `"none"`, all the lists are empty. The app then does not know the flashes of a frame, and it does not guess. With `"flashes"`, all the flashes are in saved frames and `flashes_outside` is empty.
 - The record has the first 16 edges of the shutter signal (approximately 66 ms). The app calculates the later exposures from the period.
 - **The flash times without shutter edges** (issue #533, `flopshot.analysis.streamflash`). With `camera_sync` `delay`, the controller does not record the shutter edges. The app then finds the number of flashes in each frame:
