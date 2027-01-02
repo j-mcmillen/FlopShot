@@ -1342,7 +1342,7 @@ Cases that fail:
 | `radar_ball_difference` | float or `None` | - | (`ball_speed_mps` of the fit − radar ball speed) / radar ball speed |
 
 Additions of task V6-T2 (in the memory only, not in `analysis.json`): `impact_sigma_us` (the standard uncertainty of `impact_us`), `camera` (the camera of `"ball_depth"`), `v_unit_mps` (the velocity of the club point, unit frame), `positions` (one `ClubPosition` for each club point of the method: the flash, the time, the image point of each camera, `p_unit_m`, `p_unit_cov` and the method), `images_before` (the club images before the impact of step 3 in each camera with a ball at rest), `reason` (why there is no club speed, see "Cases that fail"), `text`, and `club_images` (the club images of the association in each camera: the club observations with a confidence of `club_confidence_min` or more; added by the review of task V6-T2). Issue #514 added `part` and `warnings` (only for a stream window, section 8.6.1).
-Additions of issue #689 (in the memory only): `velocity_points` (the number of the last points that gave `v_unit_mps`) and `positions_cov` (the covariance of all the `positions` together, section 8.6.3).
+Additions of issue #689 (in the memory only): `positions_cov` (the covariance of all the `positions` together) and `positions_warnings` (the warnings `part_changed` and `flash_shift` of all the `positions`; `warnings` has them only for the points that gave the speed), section 8.6.3.
 
 Method (tasks V6-T1 and V6-T2; `flopshot.analysis.club`, the values are in `AnalysisSettings`):
 

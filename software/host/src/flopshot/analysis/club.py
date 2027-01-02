@@ -677,6 +677,25 @@ class _Model:
         return None if jac is None else jac @ np.diag(self.sigmas**2) @ jac.T
 
 
+def _point_warnings(
+    heads: Sequence[ClubHead],
+    part: Part,
+    before: Sequence[Flash | HeadFlash],
+    flashes: Sequence[int],
+) -> tuple[str, ...]:
+    """The warnings of the points of ``flashes`` (indices of ``before``): a head from the first of
+    these flashes on without the ``part``, and a flash of a point that is not certain."""
+    after = {f for f in before[flashes[0] :] if isinstance(f, HeadFlash)}
+    near = [h for h in heads if h.flash in after and h.parts]
+    out = []
+    if any(part not in h.parts for h in near):
+        out.append("part_changed")
+    used = {before[j] for j in flashes}
+    if any(h.flash in used and not h.flash_certain for h in near):
+        out.append("flash_shift")
+    return tuple(out)
+
+
 def _other_speed(
     model: _Model,
     parts: Mapping[Part, Mapping[Camera, Mapping[int, tuple[float, float]]]],
@@ -940,6 +959,7 @@ def club(
         var += (scale * speed) ** 2
     part = None
     warnings: list[str] = []
+    positions_warnings: tuple[str, ...] = ()
     if known and heads:
         part = both if model.method == "stereo" else part_of[model.cams[0]]
         assert part is not None
@@ -950,14 +970,9 @@ def club(
                 var += (other - speed) ** 2
                 if abs(other - speed) > _PARTS_DIFFERENCE * speed:
                     warnings.append("parts_disagree")
-        first = flashes[-3 if fit3 else -2]
-        after = {f for f in before[first:] if isinstance(f, HeadFlash)}
-        near = [h for c in model.cams for h in heads[c] if h.flash in after and h.parts]
-        if any(part not in h.parts for h in near):
-            warnings.append("part_changed")
-        used_flashes = {before[j] for j in flashes[-3 if fit3 else -2 :]}
-        if any(h.flash in used_flashes and not h.flash_certain for h in near):
-            warnings.append("flash_shift")
+        seen = [h for c in model.cams for h in heads[c]]
+        warnings += _point_warnings(seen, part, before, flashes[-3 if fit3 else -2 :])
+        positions_warnings = _point_warnings(seen, part, before, flashes)
     sigma = math.sqrt(max(var, 0.0))
     if not math.isfinite(sigma):
         return fail("non_finite", found)
@@ -1005,8 +1020,8 @@ def club(
         + "".join(f" Warning: {WARNING_TEXT[w]}." for w in warnings),
         part=part,
         warnings=tuple(warnings),
-        velocity_points=used,
         positions_cov=model.points_cov(),
+        positions_warnings=positions_warnings,
     )
 
 

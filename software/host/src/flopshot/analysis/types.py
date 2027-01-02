@@ -731,12 +731,12 @@ class ClubResult:
     #: earlier or one later. The camera note has the texts.
     part: Literal["face", "heel"] | None = None
     warnings: tuple[str, ...] = ()
-    #: Issue #689, for ``flopshot.analysis.clubdelivery``: the number of the last positions that
-    #: gave ``v_unit_mps`` (2 or 3), and the covariance (3n x 3n, m^2) of all the ``positions``
-    #: together. The positions of one camera have the same error of the depth, thus they are not
-    #: independent.
-    velocity_points: int = 0
+    #: Issue #689, for ``flopshot.analysis.clubdelivery``: the covariance (3n x 3n, m^2) of all the
+    #: ``positions`` together (the positions of one camera have the same error of the depth, thus
+    #: they are not independent), and the ``"part_changed"`` and ``"flash_shift"`` of all the
+    #: ``positions``. ``warnings`` has them only for the positions that gave the speed.
     positions_cov: np.ndarray | None = None
+    positions_warnings: tuple[str, ...] = ()
 
 
 # --- The output of the quality step (section 8.8) -----------------------------------------------

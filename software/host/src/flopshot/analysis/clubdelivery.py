@@ -7,17 +7,22 @@ section 8.6.3, issue #689). Input: the ``ClubResult`` of the club step (after
 
    - ``"curve"``: 3 points or more, and the impact is at most ``club_impact_gap_max_ms`` after the
      last point. Each axis is a quadratic in the time (a constant acceleration): through 3 points,
-     or the least-squares fit of more points. The velocity is the one at the impact time.
+     or the least-squares fit of more points. The velocity is the one at the impact time. With 4
+     points or more, the residuals check the curve: when their chi-square is larger than the degrees
+     of freedom, the uncertainty of the curve is multiplied by the square root of the ratio.
    - ``"last_interval"``: the other cases, and a curve whose attack angle is too uncertain for a
-     value. The velocity is ``ClubResult.v_unit_mps``, the mean of the last interval. The club turns
-     up before the impact, thus this value is too low (too much down) by an amount that is not
-     known: ``club_attack_curve_sigma_deg`` is in its uncertainty.
+     value. The velocity is the mean between the last 2 points. The club turns up before the impact,
+     thus this angle is usually too low (too much down). It is not corrected. Its uncertainty
+     contains one of two terms: ``club_attack_turn_sigma_deg_per_ms`` x the time from the centre of
+     the interval to the impact, or the fixed ``club_attack_curve_sigma_deg`` without an impact time
+     after the last point.
 2. **The attack angle** in the target frame: the formula, the orientation and the uncertainty of the
    level are those of the vertical launch angle (``reference``). Negative: the club moves down.
 3. **The height**: the club point at the impact time minus the centre of the ball at rest, along the
    vertical axis of the target frame. It needs the impact time at most ``club_impact_gap_max_ms``
    after the last point, and a place along the target line between ``club_impact_behind_max_mm``
-   behind the centre of the ball and ``club_impact_ahead_max_mm`` in front of it.
+   behind the centre of the ball and ``club_impact_ahead_max_mm`` in front of it. On the straight
+   line of ``"last_interval"`` the same turn rate gives the uncertainty from the curve.
 4. **The contact class**: ``"topped"`` with a height of ``club_topped_height_mm`` or more, else
    ``"solid"``. Always an estimate.
 
@@ -66,8 +71,9 @@ class ClubDelivery:
     #: The number of the club points before the impact.
     points: int = 0
     #: Why the height is missing, or the two values: a reason of ``ClubResult``, ``no_impact_time``,
-    #: ``impact_too_late`` (too long after the last point), ``not_at_ball`` (the place along the
-    #: target line), ``level_not_known`` or ``not_certain``. ``None`` with a height.
+    #: ``impact_before_point`` (the impact time is before the last point), ``impact_too_late`` (too
+    #: long after the last point), ``not_at_ball`` (the place along the target line),
+    #: ``level_not_known`` or ``not_certain``. ``None`` with a height.
     reason: str | None = None
 
 
@@ -90,11 +96,10 @@ def _weights(times_s: np.ndarray, degree: int) -> tuple[np.ndarray, np.ndarray]:
     return inverse[0], inverse[1] / unit
 
 
-def _last_interval(times_s: np.ndarray, used: int, at_s: float | None) -> _Track:
-    """The mean velocity of the last ``used`` points, and the place from the last point on."""
-    _, slope = _weights(times_s[-used:], 1)
+def _last_interval(times_s: np.ndarray, at_s: float | None) -> _Track:
+    """The mean velocity between the last 2 points, and the place from the last point on."""
     velocity = np.zeros(times_s.size)
-    velocity[-used:] = slope
+    velocity[-2:] = np.array([-1.0, 1.0]) / (times_s[-1] - times_s[-2])
     place = None
     if at_s is not None:
         place = velocity * (at_s - times_s[-1])
@@ -105,6 +110,23 @@ def _last_interval(times_s: np.ndarray, used: int, at_s: float | None) -> _Track
 def _curve(times_s: np.ndarray, at_s: float) -> _Track:
     place, velocity = _weights(times_s - at_s, 2)
     return _Track(METHOD_CURVE, velocity, place)
+
+
+def _misfit(points: np.ndarray, cov: np.ndarray, times_s: np.ndarray, measured: int) -> float:
+    """The factor (1 or more) for the uncertainty of the curve: the square root of chi-square /
+    degrees of freedom of the residuals, when that is above 1. ``measured``: how many coordinates of
+    a point the images give (3 from two cameras; 2 from one camera, whose points are all on the
+    plane). A curve through 3 points has no residuals: 1."""
+    free = times_s.size - 3
+    if free < 1:
+        return 1.0
+    # The sums of the points that are zero for each quadratic: the residuals without the fit.
+    design = np.vander(times_s / float(np.ptp(times_s)), 3, increasing=True)
+    null = np.linalg.qr(design, mode="complete")[0][:, 3:]
+    jac = np.kron(null.T, np.eye(3))
+    rest = (null.T @ points).ravel()
+    inverse = np.linalg.pinv(jac @ cov @ jac.T, rcond=1e-9, hermitian=True)
+    return math.sqrt(max(float(rest @ inverse @ rest) / (measured * free), 1.0))
 
 
 def _sum(points: np.ndarray, cov: np.ndarray, weights: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -176,25 +198,45 @@ def club_delivery(
     if level is None:
         return ClubDelivery(points=count, reason="level_not_known")
 
+    # ``impact``: a time for a calculation at the impact. ``after``: from the last point to an
+    # impact time that is not before it, also if that is too long for a calculation.
     impact: float | None = None
+    after: float | None = None
     reason: str | None = None
     if club.impact_us is None:
         reason = "no_impact_time"
     else:
         impact = (club.impact_us - start_us) * 1e-6
-        if not 0.0 <= impact - times[-1] <= settings.club_impact_gap_max_ms * 1e-3:
+        after = impact - times[-1]
+        if not after >= 0.0:
+            impact, after, reason = None, None, "impact_before_point"
+        elif not after <= settings.club_impact_gap_max_ms * 1e-3:
             impact, reason = None, "impact_too_late"
 
-    # A value of one camera, of the nominal orientation or with a warning is an estimate.
-    sure = club.method == "stereo" and frame.source == "session_calibration" and not club.warnings
-    used = min(max(club.velocity_points, 2), count)
-    tracks = [_last_interval(times, used, impact)]
+    # The turn of the club between the centre of the last interval and the impact. With the time,
+    # the rate gives it; without the time, the fixed value. Never the two: it is the same effect.
+    interval = float(times[-1] - times[-2])
+    rate = settings.club_attack_turn_sigma_deg_per_ms
+    if after is None:
+        turn_deg = settings.club_attack_curve_sigma_deg
+    else:
+        turn_deg = rate * 1e3 * (after + 0.5 * interval)
+
+    # A value of one camera, of the nominal orientation or with a warning is an estimate. The curve
+    # uses all the points, the speed of the club step only the last ones.
+    stereo = club.method == "stereo"
+    warned = bool(club.warnings or club.positions_warnings)
+    sure = stereo and frame.source == "session_calibration" and not warned
+    tracks = [_last_interval(times, impact)]
+    curve_cov = cov
     if count >= 3 and impact is not None:
         tracks.insert(0, _curve(times, impact))
+        curve_cov = cov * _misfit(points, cov, times, 3 if stereo else 2) ** 2
     for track in tracks:
         raw = track.method == METHOD_LAST_INTERVAL
-        v, v_cov = _sum(points, cov, track.velocity_weights)
-        extra = (level, settings.club_attack_curve_sigma_deg) if raw else (level,)
+        points_cov = cov if raw else curve_cov
+        v, v_cov = _sum(points, points_cov, track.velocity_weights)
+        extra = (level, turn_deg) if raw else (level,)
         angle = _attack(v, v_cov, r, extra)
         best: ValueStatus = "measured" if sure and not raw else "estimated"
         attack = ShotValue(ATTACK_KEY)
@@ -207,7 +249,7 @@ def club_delivery(
     if at_rest is None or at_rest.p_unit_m is None:
         return ClubDelivery(attack, points=count, reason="no_ball_at_rest")
 
-    place, place_cov = _sum(points, cov, track.place_weights)
+    place, place_cov = _sum(points, points_cov, track.place_weights)
     along, across, up = r.T @ (place - np.asarray(at_rest.p_unit_m, dtype=np.float64))
     if not (
         -settings.club_impact_behind_max_mm <= 1e3 * along <= settings.club_impact_ahead_max_mm
@@ -221,8 +263,11 @@ def club_delivery(
         abs(float(vertical @ v)) * (club.impact_sigma_us or 0.0) * 1e-6,
     ]
     if track.method == METHOD_LAST_INTERVAL:
-        turn = math.radians(settings.club_attack_curve_sigma_deg)
-        terms.append(turn * float(np.linalg.norm(v)) * (impact - times[-1]))
+        # A velocity that turns at the rate w: the path leaves the line through the last 2 points by
+        # w x speed x dt x (dt + interval) / 2 at the time dt after the last point.
+        dt = float(impact - times[-1])
+        turn_rate = math.radians(rate) * 1e3
+        terms.append(0.5 * turn_rate * float(np.linalg.norm(v)) * dt * (dt + interval))
     height = shot_value(
         HEIGHT_KEY,
         1e3 * float(up),

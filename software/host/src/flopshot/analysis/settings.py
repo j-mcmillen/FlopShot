@@ -162,9 +162,13 @@ class AnalysisSettings:
     impact_before_launch_sigma_us: float = 17.0
 
     # --- The attack angle and the contact (section 8.6.3, issue #689) ---
-    #: The standard uncertainty of an attack angle of the last interval (degrees): the club turns
-    #: up until the impact, and two points do not tell how much. 23 real shots with 3 points: the
-    #: angle changes by 2.3 degrees (median) from one flash interval to the next.
+    #: The club turns up until the impact, and two points do not tell how much. The standard
+    #: uncertainty of the turn rate (degrees for each ms), for the attack angle of the last interval
+    #: (x the time from the centre of the interval to the impact) and for the height on its straight
+    #: line. First value: the rate on 26 real curves is 0.48 (median).
+    club_attack_turn_sigma_deg_per_ms: float = 0.5
+    #: The same uncertainty of the attack angle (degrees) when there is no impact time after the
+    #: last point. It takes the place of the turn rate, the two are never added.
     club_attack_curve_sigma_deg: float = 3.0
     #: The longest time from the last club point to the impact for a calculation at the impact time.
     club_impact_gap_max_ms: float = 9.0

@@ -47,6 +47,13 @@ ATTACK = KeyInfo("attack_angle_deg", "Attack angle", "ATTACK", "°", 1)
 HEIGHT = KeyInfo("height_at_impact_mm", "Height of the club", "HEIGHT", "mm", 0)
 CONTACTS = {"solid": "Solid", "topped": "Topped"}
 
+#: ``method`` of an angle that is not the angle at the impact (shot record format, section 12.4).
+LAST_INTERVAL = "last_interval"
+BEFORE_IMPACT = "before impact"
+BEFORE_IMPACT_TIP = (
+    "The attack angle is measured before the impact, between the last two club points. The club "
+    "still turns up until the impact: the angle is usually too much down."
+)
 NO_TRACK_TEXT = "no club track"
 NO_CONTACT_TEXT = "contact not known"
 CONTACT_TIP = (
@@ -85,12 +92,13 @@ class ClubContent:
 
 
 def angle_text(value: ShotValue) -> str:
-    """``3.9° down``, ``1.2° up`` or ``0.0°``: words are easier to read than a sign."""
+    """``3.9° down``, ``1.2° up`` or ``0.0°``: words are easier to read than a sign. An angle of the
+    last interval is not the angle at the impact: ``7.7° down, before impact``."""
     assert value.value is not None
-    number = f"{abs(value.value):.1f}"
-    if float(number) == 0.0:
-        return f"{number}°"
-    return f"{number}° {'up' if value.value > 0 else 'down'}"
+    text = f"{abs(value.value):.1f}"
+    zero = float(text) == 0.0
+    text += "°" if zero else "° up" if value.value > 0 else "° down"
+    return f"{text}, {BEFORE_IMPACT}" if value.method == LAST_INTERVAL else text
 
 
 def club_content(entry: ShotDataEntry | None) -> ClubContent:
@@ -125,6 +133,8 @@ def club_content(entry: ShotDataEntry | None) -> ClubContent:
         return content
     sigma, mark = uncertainty_text(attack), ", ".join(attack.marks)
     tips.append(f"{ATTACK.label}: {angle_text(attack)}, {mark} (method: {attack.method})")
+    if attack.method == LAST_INTERVAL:
+        tips.append(BEFORE_IMPACT_TIP)
     if sigma:
         tips.append(f"Uncertainty (1 sigma): {sigma} deg")
     return ClubContent(

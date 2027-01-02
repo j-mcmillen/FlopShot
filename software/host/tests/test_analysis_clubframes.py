@@ -327,6 +327,24 @@ def test_flashes_that_are_not_certain_have_a_sign_in_the_club_result() -> None:
     assert result.club_speed_mps is not None and result.warnings == ("flash_shift",)
 
 
+def test_the_warnings_of_all_the_positions_do_not_change_the_speed() -> None:
+    """Issue #689: the speed has the last points, the curve of the attack angle has all of them."""
+    flashes = [club_flash(n) for n in range(5)]
+    (x0, y0), (x1, y1) = face(club_flash(1).t_us), face(club_flash(3).t_us)
+    faces = [(x0 + n / 4 * (x1 - x0), y0 + n / 4 * (y1 - y0)) for n in range(5)]
+    good = [at(f, face=p) for f, p in zip(flashes, faces, strict=True)]
+    plain = club_result(good)
+    assert len(plain.positions) == 5
+    assert plain.warnings == plain.positions_warnings == ()
+    first = club_result([replace(good[0], flash_certain=False), *good[1:]])
+    assert first.warnings == () and first.positions_warnings == ("flash_shift",)
+    assert first.club_speed_mps == plain.club_speed_mps and first.text == plain.text
+    other = club_result([good[0], at(flashes[1], heel=faces[1]), *good[2:]])
+    assert other.warnings == () and other.positions_warnings == ("part_changed",)
+    last = club_result([*good[:-1], replace(good[-1], flash_certain=False)])
+    assert last.warnings == last.positions_warnings == ("flash_shift",)
+
+
 def test_a_camera_without_a_stream_window_keeps_its_club_images() -> None:
     """Camera B has a stream window without a club, camera A one frame for its trigger."""
     flashes = [

@@ -45,10 +45,11 @@ def club(
     *,
     points: int = 3,
     confidence: float = 0.9,
+    method: str = "curve",
 ) -> dict[str, Any]:
     def obj(number: float | None, sigma: float) -> dict[str, Any]:
         status = "none" if number is None else "estimated"
-        return value(number, status, confidence, "curve", sigma)
+        return value(number, status, confidence, method, sigma)
 
     return {
         "attack_angle_deg": obj(attack, 3.4),
@@ -94,6 +95,17 @@ def test_the_contact_and_the_attack_angle_with_their_marks() -> None:
     assert (c.contact_word, c.attack_text) == ("Topped", "1.2° up")
     assert c.attack_mark == "estimated, low confidence"
     assert club_content(entry(club(-0.04))).attack_text == "0.0°"
+
+
+def test_an_angle_of_the_last_interval_tells_that_it_is_before_the_impact() -> None:
+    c = club_content(entry(club(-7.7, method="last_interval")))
+    assert c.attack_text == "7.7° down, before impact" and c.attack == -7.7
+    assert "measured before the impact" in c.tip and "usually too much down" in c.tip
+    assert "method: last_interval" in c.tip
+    zero = club_content(entry(club(0.0, method="last_interval")))
+    assert zero.attack_text == "0.0°, before impact"
+    assert "before" not in club_content(entry(club())).attack_text
+    assert "before the impact" not in club_content(entry(club())).tip
 
 
 def test_an_angle_without_a_contact() -> None:
