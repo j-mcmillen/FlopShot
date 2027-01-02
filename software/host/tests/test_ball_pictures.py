@@ -3,6 +3,7 @@ vision-design.md section 8.11): the functions of ``analysis/view.py`` and the te
 
 from __future__ import annotations
 
+import logging
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -36,17 +37,31 @@ def circles(scene: view.Scene, ball: np.ndarray) -> dict[Any, tuple[float, float
     return {c: tuple(float(x) for x in v.circles(ball[None])[0]) for c, v in scene.views.items()}
 
 
+def away_from_unit(scene: view.Scene, angle_deg: float) -> view.Scene:
+    """The scene with a target line that is turned away from the unit (+Y of the fixture frame)."""
+    c, s = np.cos(np.radians(angle_deg)), np.sin(np.radians(angle_deg))
+    turned = scene.r_unit_fixture @ np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
+    return replace(scene, r_unit_fixture=turned)
+
+
 def test_the_numbers_of_the_real_shots(scene: view.Scene) -> None:
-    """The records of 1 January 2027 have 4 images in camera A and 3 in camera B. The launch angle
-    of these shots is not an input of the test: with 30 degrees, the movement in the pictures is
-    nearest to the measured one (113 to 139 px and 151 to 179 px for each flash)."""
+    """The records of 1 January 2027 have 4 images in camera A and 3 in camera B. These shots went
+    4 to 15 degrees away from the unit, thus the ball moved fewer pixels for each flash (113 to
+    139 px and 151 to 179 px) than along the target line. The test turns the target line by 10
+    degrees. The fastest shot is at the limit: the synthetic unit gives one image less in B."""
     at = {c: v.project(BALL) for c, v in scene.views.items()}
     assert 716 <= at["a"][0] <= 732 and 764 <= at["b"][0] <= 786
-    p = view.flight(scene, BALL, np.array(PATTERN.times_s()[:3]), 25.0, 30.0)
+    real = away_from_unit(scene, 10.0)
+    assert real.r_unit_fixture[2, 0] > scene.r_unit_fixture[2, 0]  # +Z: away from the cameras
+    p = view.flight(real, BALL, np.array(PATTERN.times_s()[:3]), 25.0, 12.0)
     steps = {c: float(np.diff(v.project(p)[:, 0]).mean()) for c, v in scene.views.items()}
     assert 113 <= steps["a"] <= 139 and 151 <= steps["b"] <= 179
-    counts = view.flash_counts(scene, BALL, PATTERN.times_s(), SPEEDS, [30.0])
-    assert counts["a"][:, 0].tolist() == [4] * 7 and counts["b"][:, 0].tolist() == [3] * 7
+    counts = view.flash_counts(real, BALL, PATTERN.times_s(), SPEEDS, [12.0])
+    assert counts["a"][:, 0].tolist() == [4] * 7
+    assert counts["b"][:, 0].tolist() == [3] * 6 + [2]
+    along = view.flash_counts(scene, BALL, PATTERN.times_s(), SPEEDS, [12.0])
+    assert along["a"][:, 0].tolist() == [4] * 3 + [3] * 4
+    assert along["b"][:, 0].tolist() == [3] * 4 + [2] * 3
 
 
 def test_the_reference_shot_at_the_real_place(scene: view.Scene) -> None:
@@ -63,6 +78,84 @@ def test_the_reference_shot_at_the_real_place(scene: view.Scene) -> None:
     before = moved - view.CLUB_SIDE_M * scene.r_unit_fixture[:, 0]
     assert all(view.in_picture(v, before) for v in scene.views.values())
     assert view.better_place(scene, moved, times, 25.0, 12.0) is None
+    # The advice is 0.03 m into the range of the best places: an error of the user of 0.03 m keeps
+    # the count, and no new advice comes.
+    for error_m in (-0.03, -0.01, 0.01, 0.03):
+        near = moved + error_m * scene.r_unit_fixture[:, 0]
+        again = view.flash_counts(scene, near, times, [25.0], [12.0])
+        assert {c: int(n[0, 0]) for c, n in again.items()} == better.counts
+        assert view.better_place(scene, near, times, 25.0, 12.0) is None
+    edge = moved + 0.04 * scene.r_unit_fixture[:, 0]
+    again = view.flash_counts(scene, edge, times, [25.0], [12.0])
+    assert {c: int(n[0, 0]) for c, n in again.items()} != better.counts
+
+
+@pytest.mark.parametrize(
+    ("good", "move_m"),
+    [
+        (range(-20, -11), -0.15),  # 0.08 m long: 0.03 m into it
+        (range(-16, -11), -0.14),  # 0.04 m long: its middle
+        (range(-12, -11), -0.12),
+        (range(5, 20), 0.08),
+        (range(-2, 0), None),  # its middle is less than 0.03 m away
+        (range(-3, -2), -0.03),
+    ],
+)
+def test_the_place_in_the_range_of_the_best_count(
+    scene: view.Scene, monkeypatch: pytest.MonkeyPatch, good: range, move_m: float | None
+) -> None:
+    """The moves (0.01 m) of ``good`` have one flash in the pictures, the other ones have none."""
+    ahead = scene.r_unit_fixture[:, 0]
+
+    def in_picture(_: Any, p: np.ndarray) -> np.ndarray:
+        if p.ndim == 2:  # the ball at rest and the side of the club
+            return np.ones(len(p), dtype=bool)
+        moves = np.rint((p[:, 0] - BALL) @ ahead / view.MOVE_STEP_M)
+        return np.isin(moves, list(good))[:, None]
+
+    monkeypatch.setattr(view, "in_picture", in_picture)
+    monkeypatch.setattr(view, "DISTANCE_MAX_M", 2.0)
+    monkeypatch.setattr(view, "DISTANCE_MIN_M", 0.0)
+    better = view.better_place(scene, BALL, [0.0], 25.0, 12.0)
+    assert (None if better is None else better.move_m) == (
+        None if move_m is None else pytest.approx(move_m)
+    )
+
+
+@pytest.mark.parametrize(
+    ("ball", "limit"),
+    [
+        ((0.2, 0.073, 0.5), 0.5),  # each better place is nearer: not below 0.5 m
+        ((0.1, 0.073, 0.45), None),  # already too near: no place that is nearer
+        ((-0.1, 0.073, 0.7), 0.7),  # already too far: no place that is farther
+    ],
+)
+def test_a_better_place_has_the_distance_of_the_setup(
+    scene: view.Scene, monkeypatch: pytest.MonkeyPatch, ball: Any, limit: float | None
+) -> None:
+    start, times = np.array(ball), PATTERN.times_s()
+    now = float(np.linalg.norm(start))
+
+    def distance() -> float | None:
+        found = view.better_place(scene, start, times, 25.0, 12.0)
+        if found is None:
+            return None
+        return float(np.linalg.norm(start + found.move_m * scene.r_unit_fixture[:, 0]))
+
+    got = distance()
+    if limit is None:
+        assert got is None
+    else:
+        assert got is not None and min(0.5, now) <= got <= max(0.7, now)
+    monkeypatch.setattr(view, "DISTANCE_MIN_M", 0.0)
+    monkeypatch.setattr(view, "DISTANCE_MAX_M", 2.0)
+    free = distance()
+    assert free is not None and not min(0.5, now) <= free <= max(0.7, now)
+
+
+def test_the_flight_has_gravity(scene: view.Scene) -> None:
+    (p,) = view.flight(scene, BALL, np.array([0.1]), 0.0, 0.0)
+    assert p - BALL == pytest.approx(-0.5 * 9.81 * 0.01 * scene.r_unit_fixture[:, 2], abs=1e-4)
 
 
 def test_a_slow_ball_and_a_short_period_give_more_flashes(scene: view.Scene) -> None:
@@ -189,8 +282,45 @@ def test_no_text_for_another_image_size_or_one_camera(scene: view.Scene) -> None
     assert bp.BallPictures(fake_core()).text(status({"a": here["a"]}), {}) == ""
 
 
-def test_a_fault_of_the_text_does_not_reach_the_tee_watcher() -> None:
-    assert bp.BallPictures(SimpleNamespace()).text(None, {}) == ""  # type: ignore[arg-type]
+@pytest.mark.parametrize("changes", [{"status": "fail"}, {"calibration_id": "cal-2"}])
+def test_no_text_with_a_session_calibration_that_does_not_apply(
+    scene: view.Scene, changes: dict[str, Any]
+) -> None:
+    session = replace(calibrations()[1], **changes)
+    texts = bp.BallPictures(fake_core(session_calibration=session))
+    assert texts.text(status(circles(scene, BALL)), {}) == ""
+
+
+def test_a_small_difference_of_the_circles_is_the_same_ball(
+    scene: view.Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[Any] = []
+    position = view.ball_position
+    monkeypatch.setattr(view, "ball_position", lambda *a: calls.append(a) or position(*a))
+    texts, here = bp.BallPictures(fake_core()), circles(scene, BALL)
+    for shift, count in ((0.0, 1), (1.9, 1), (2.1, 2)):
+        texts.text(status({c: (x + shift, y, r) for c, (x, y, r) in here.items()}), {})
+        assert len(calls) == count
+
+
+def test_a_fault_of_the_text_does_not_reach_the_tee_watcher(
+    scene: view.Scene, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The tee watcher asks at each tick: the log has the same fault one time."""
+    texts, now = bp.BallPictures(fake_core()), status(circles(scene, BALL))
+
+    def fault(*_: Any) -> Any:
+        raise TypeError("no distance")
+
+    with caplog.at_level(logging.ERROR, logger=bp.__name__), monkeypatch.context() as patch:
+        patch.setattr(bp, "flash_pattern", fault)
+        assert [texts.text(now, {}) for _ in range(5)] == [""] * 5
+        assert len(caplog.records) == 1
+        patch.setattr(bp, "_circles", lambda _: 1 / 0)
+        patch.setattr(bp, "flash_pattern", lambda *_: PATTERN)
+        assert [texts.text(now, {}) for _ in range(5)] == [""] * 5
+        assert len(caplog.records) == 2  # another fault
+    assert "A 4, B 3 of 8" in texts.text(now, {})
 
 
 def test_the_tee_event_has_the_text(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

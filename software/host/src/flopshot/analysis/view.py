@@ -30,6 +30,11 @@ CLUB_SIDE_M = 0.08
 #: The steps of the search for a better place (m), and its largest move.
 MOVE_STEP_M = 0.01
 MOVE_MAX_M = 0.40
+#: The advice goes this far (m) into the range of moves with the most flashes: a small error of the
+#: user then does not put the ball out of the range.
+MOVE_INTO_M = 0.03
+#: A shorter move than this (m) gives no advice.
+MOVE_MIN_M = 0.03
 #: The two lines of sight to one ball meet: the largest difference of an image from it (px).
 MISS_MAX_PX = 6.0
 _ANGLE_MIN_RAD = np.radians(2.0)
@@ -122,8 +127,10 @@ def better_place(
     scene: Scene, ball: np.ndarray, times_s: Sequence[float], speed_mps: float, angle_deg: float
 ) -> BetterPlace | None:
     """The place on the target line through the ball with the most flashes in the pictures: first
-    for the camera with fewer, then for the two together, then the shortest move. None: no place
-    is better than the present one.
+    for the camera with fewer, then for the two together. Of the nearest range of such places, it
+    is the place ``MOVE_INTO_M`` into the range, or the middle of a range that is shorter than two
+    times that. None: no place is better than the present one, or the move is shorter than
+    ``MOVE_MIN_M``.
 
     A place is permitted if the ball and the point ``CLUB_SIDE_M`` before it are in the two
     pictures, and if its distance is that of the setup (``DISTANCE_MIN_M`` to ``DISTANCE_MAX_M``),
@@ -148,6 +155,16 @@ def better_place(
         default=n,
     )
     if tuple(value[best]) <= tuple(value[n]):
+        return None
+    way, last = (1 if best > n else -1), best
+    while (
+        0 <= last + way < len(moves)
+        and good[last + way]
+        and tuple(value[last + way]) == tuple(value[best])
+    ):
+        last += way
+    best += way * min(round(MOVE_INTO_M / MOVE_STEP_M), abs(last - best) // 2)
+    if abs(best - n) < round(MOVE_MIN_M / MOVE_STEP_M):
         return None
     return BetterPlace(
         float(moves[best]), {c: int(x) for c, x in zip(scene.views, both[:, best], strict=True)}

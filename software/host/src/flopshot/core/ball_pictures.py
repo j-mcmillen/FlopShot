@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import math
 import re
+import traceback
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -115,14 +116,20 @@ class BallPictures:
         self._key: tuple[Any, ...] | None = None
         self._ball: np.ndarray | None = None
         self._text = ""
+        self._fault: tuple[Any, ...] | None = None  # the last fault in the log
 
     def text(self, status: TeeStatus | None, sizes: Mapping[Any, tuple[int, int]]) -> str:
         """The text, or "": not known. ``sizes``: the image size of each tee zone. A fault of this
-        text never stops the tee watcher."""
+        text never stops the tee watcher, and the log gets the same fault only one time: the tee
+        watcher asks many times each second."""
         try:
             return self._update(status, sizes)
-        except Exception:
-            log.exception("the number of the ball pictures cannot be calculated")
+        except Exception as error:
+            place = traceback.extract_tb(error.__traceback__)[-1]
+            fault = (type(error), place.filename, place.lineno)
+            if fault != self._fault:
+                self._fault = fault
+                log.exception("the number of the ball pictures cannot be calculated")
             return ""
 
     def _update(self, status: TeeStatus | None, sizes: Mapping[Any, tuple[int, int]]) -> str:
