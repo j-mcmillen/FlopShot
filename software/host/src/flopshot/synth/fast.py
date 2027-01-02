@@ -28,6 +28,7 @@ from typing import Any
 import numpy as np
 
 from flopshot.analysis.calibration import CameraCalibration, SessionCalibration
+from flopshot.storage.fields import FLASH_KEY
 from flopshot.storage.model import (
     AppInfo,
     CameraRecord,
@@ -253,7 +254,7 @@ def make(shot: FastShot, *, scale: float = 1.0) -> MadeShot | None:
         controller_record={
             "flash_us": [f.start_us for f in ball],
             "club_flash_us": [f.start_us for f in club],
-            "flash": {"width_us": WIDTH_US},
+            FLASH_KEY: {"width_us": WIDTH_US},
         },
         cameras=cameras,
         labels=Labels(),
