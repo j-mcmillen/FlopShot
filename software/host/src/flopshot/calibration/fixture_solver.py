@@ -56,7 +56,7 @@ SOLVER_VERSION = "0.6.0"
 FIXTURE_DISTANCE_MIN_M = 0.50
 #: It was 0.70 m, the range of the old unit. On enclosure version 2 (350 mm between the cameras) the
 #: fixture at the design place of the ball is 0.703 m from camera A, and that limit refused it
-#: (issue #693). Synthetic pictures of that unit give the same accuracy from 0.60 m to 0.79 m; the
+#: (issue #693). Synthetic pictures of that unit give the same accuracy from 0.58 m to 0.77 m; the
 #: farthest real fixture (version 1, 0.772 m) has a fit error of 0.54 mm. The limits of the
 #: uncertainty refuse a picture that is not accurate. First value, a decision for the owner.
 FIXTURE_DISTANCE_MAX_M = 0.78

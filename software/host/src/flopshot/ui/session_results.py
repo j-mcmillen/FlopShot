@@ -43,12 +43,13 @@ CODES: dict[str, tuple[str, str]] = {
     ),
     "fixture_not_found": (
         "The four balls do not agree with the fixture file.",
-        f"Examine that the file is of this fixture, and that no other ball is there. {AGAIN}",
+        "Examine that the file is of this fixture, and that no other ball is there. If the fixture "
+        f"is more than 0.70 m from camera A, put it nearer. {AGAIN}",
     ),
     "ball_ambiguous": (
         "The app cannot tell which ball is which.",
-        "Remove each other ball. Point the fixture along the target line. If the fixture is more than "
-        f"0.70 m from camera A, put it nearer. {AGAIN}",
+        "Remove each other ball. Point the fixture along the target line. If the fixture is more "
+        f"than 0.70 m from camera A, put it nearer. {AGAIN}",
     ),
     "mirror": (
         "The balls have the opposite sequence of the fixture file.",

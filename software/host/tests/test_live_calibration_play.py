@@ -293,6 +293,31 @@ def test_a_failed_session_calibration_is_never_used_by_hand(
     assert "cannot be read as a session calibration" in capsys.readouterr().err
 
 
+@pytest.fixture(scope="module")
+def all_late(source: Path, make_root: MakeRoot) -> Played:
+    """No calibration at all for two shots. Then the camera calibration and the session calibration
+    of the same unit."""
+    data_root = make_root("all-late")
+    make_store(data_root, None)
+    steps = [Shot(), Shot(), StoreCamera(camera_result(source)), Calibrate()]
+    return play(source, data_root, steps, calibration=LIVE)
+
+
+def test_the_records_get_the_two_calibrations_that_were_made_after_them(
+    source: Path, base: Played, all_late: Played, tmp_path: Path
+) -> None:
+    """The safety net of a session at a new place: also the camera calibration came after the shots.
+    The values are those of a session that had the two calibrations before."""
+    assert [all_late.live[n]["calibration_id"] for n in (1, 2)] == [None, None]
+    results = replay(all_late, tmp_path / "late", "real", "--session-calibration", "latest")
+    for n in (1, 2):
+        assert results[n]["calibration_id"] == camera_result(source).calibration_id
+        assert results[n]["session_calibration_id"] == all_late.session_calibrations[0]
+        for key in ("ball_speed_mps", "vla_deg", "hla_deg"):
+            found, want = (r[n]["shot"][key]["value"] for r in (results, base.live))
+            assert found == pytest.approx(want, abs=1e-6)
+
+
 # ------------------------------------------- a camera calibration that cannot be used
 
 

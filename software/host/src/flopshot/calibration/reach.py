@@ -53,7 +53,8 @@ def required_cells(
     ``camera_height_m``: the height of the cameras above the mat; None: each cell is required. A
     cell is not required when its top row is below ``principal_row + focal_px * (camera_height_m -
     board_margin_m) / min_distance_m - REACH_MARGIN_PX``: the lowest image row that a corner of a
-    board on the mat can have at the distance ``min_distance_m``, with the margin for the lens. ``board_margin_m``: the function with this name
+    board on the mat can have at the distance ``min_distance_m``, with the margin for the
+    lens. ``board_margin_m``: the function with this name
     gives it for a board. The image must be upright and the camera level.
     """
     cols, rows = grid

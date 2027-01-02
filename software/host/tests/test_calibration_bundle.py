@@ -259,7 +259,7 @@ def test_the_margin_of_the_reach_comes_from_the_board(rig) -> None:
     assert board_margin_m(BoardSpec(square_m=0.024, margin_m=0.007)) == pytest.approx(
         BOARD_MARGIN_M
     )
-    lens = {"focal_px": 1362.0, "principal_row": 364.0, "camera_height_m": 0.105}
+    lens = {"focal_px": 1362.0, "principal_row": 364.0, "camera_height_m": 0.133}
     assert not required_cells((1280, 800), (8, 5), **lens)[4].any()
     margin = board_margin_m(DEFAULT_BOARD)
     assert required_cells((1280, 800), (8, 5), board_margin_m=margin, **lens)[4].all()
@@ -273,7 +273,7 @@ def test_the_margin_of_the_reach_comes_from_the_board(rig) -> None:
             if np.count_nonzero(keep) >= 20:
                 dets[cam] = dataclasses.replace(d, ids=d.ids[keep], corners_px=d.corners_px[keep])
         pics.append(Picture(p.name, dets))
-    high = CalibrationSettings(camera_height_m=0.1)
+    high = CalibrationSettings(camera_height_m=0.125)
     r = calibrate(pics, DEFAULT_BOARD, jackknife=False, settings=high)
     assert "coverage" in codes(r, "refuse")
 

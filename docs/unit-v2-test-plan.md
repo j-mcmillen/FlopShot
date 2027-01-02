@@ -42,7 +42,7 @@ Use an app version that has the field "Camera spacing (mm)" on the page "Camera 
 
 1. Let the unit operate for 15 minutes first, so that its temperature is stable (the time is a judgement).
 2. Make sure that the 850 nm filters are on the two lenses. Then set the focus. Do not touch the lenses after that.
-3. On the page "Camera calibration", set "Camera spacing (mm)" to 350. Set "Optics" to "Final (IR filters installed, focus locked)" and set the two check boxes. Make sure that the sizes of the board are the measured sizes.
+3. On the page "Camera calibration", set "Camera spacing (mm)" to 350, and the height of the cameras above the mat to the measured value (120 mm with a mat of 26 mm). Without the height, the app asks for places that a board on the mat cannot get, and the pictures have no end. Set "Optics" to "Final (IR filters installed, focus locked)" and set the two check boxes. Make sure that the sizes of the board are the measured sizes.
 4. Take the pictures of the board until the page tells that they are enough. The app then calculates and uses the result. The boxes that show where to hold the board are possibly not in the centre: the app expects that the directions of view cross at 0.60 m, and in this unit they cross at approximately 0.79 m (calculated). This has no effect on the result.
 5. Make sure that this calibration is active, and write down its values.
 
