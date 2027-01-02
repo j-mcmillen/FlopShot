@@ -22,8 +22,11 @@ The method for one quantity (``fit_constant``):
    the scatter / sqrt(n) is the standard uncertainty. The limits of 95 % use Student's t.
 
 The sign rules of the reference device are not confirmed on the device. If the values of an angle go
-in opposite directions in the two devices (correlation below ``-OPPOSITE``), the row tells it: then
-the offset has no meaning.
+in opposite directions in the two devices, the row tells it: then the offset has no meaning. The
+test: the sum of the two values of a shot changes much less from shot to shot than their difference
+(the MAD of the sums is below ``OPPOSITE`` x the MAD of the differences). All the shots are in this
+test: with opposite signs, step 2 does not know which shots are wrong. A few wrong shots change a
+MAD only a little, but they change a correlation much.
 
 With fewer than ``MIN_SHOTS`` shots, there is no result: one wrong shot cannot be found.
 """
@@ -55,8 +58,9 @@ CUT = 3.5
 #: Step 2: the smallest scale: degrees, degrees, and a relative difference (first values). With
 #: few shots that agree by chance, the MAD is too small and good shots do not count.
 FLOORS = {HLA_OFFSET: 0.5, VLA_OFFSET: 0.3, SPEED_FACTOR: 0.01}
-#: The size of a negative correlation that tells of a wrong sign rule (first value).
-OPPOSITE = 0.6
+#: The largest MAD of the sums, as a part of the MAD of the differences, that tells of a wrong sign
+#: rule (first value).
+OPPOSITE = 0.5
 
 _T95 = (
     12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228,
@@ -68,6 +72,12 @@ _T95 = (
 def student_t95(dof: int) -> float:
     """The factor of the two limits of 95 % for ``dof`` degrees of freedom (1 or more)."""
     return _T95[dof - 1] if dof <= len(_T95) else 1.96 + 2.5 / dof
+
+
+def _mad(values: Sequence[float]) -> float:
+    """The median of the distances from the median."""
+    middle = statistics.median(values)
+    return statistics.median(abs(v - middle) for v in values)
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,8 +97,7 @@ def fit_constant(values: Sequence[float], floor: float) -> Constant | None:
     if len(values) < MIN_SHOTS:
         return None
     middle = statistics.median(values)
-    mad = statistics.median(abs(v - middle) for v in values)
-    limit = CUT * max(1.4826 * mad, floor)
+    limit = CUT * max(1.4826 * _mad(values), floor)
     used = tuple(abs(v - middle) <= limit for v in values)
     kept = [v for v, on in zip(values, used, strict=True) if on]
     if len(kept) < MIN_SHOTS:
@@ -154,17 +163,24 @@ def _difference(shot: ReferenceShot, quantity: str) -> tuple[float, bool] | None
     return (value, p.reason == ESTIMATED) if math.isfinite(value) else None
 
 
+def opposite_signs(own: Sequence[float], other: Sequence[float]) -> bool:
+    """True if the angles of the two devices go in opposite directions (see the module text). False
+    for fewer than ``MIN_SHOTS`` shots."""
+    if len(own) < MIN_SHOTS:
+        return False
+    sums = [a + b for a, b in zip(own, other, strict=True)]
+    differences = [a - b for a, b in zip(own, other, strict=True)]
+    return _mad(sums) < OPPOSITE * _mad(differences)
+
+
 def _opposite(shots: Sequence[ReferenceShot], quantity: str) -> bool:
-    """True if the angles of the two devices go in opposite directions."""
-    if quantity == SPEED_FACTOR or len(shots) < MIN_SHOTS:
+    """``opposite_signs`` for one quantity of a session. The ball speed has no sign."""
+    if quantity == SPEED_FACTOR:
         return False
     i = KEY_NAMES.index(QUANTITIES[quantity])
-    try:
-        own = [s.pairs[i].flopshot or 0.0 for s in shots]
-        other = [s.pairs[i].reference or 0.0 for s in shots]
-        return statistics.correlation(own, other) < -OPPOSITE
-    except statistics.StatisticsError:  # all the values of a device are equal
-        return False
+    pairs = [(s.pairs[i].flopshot, s.pairs[i].reference) for s in shots]
+    both = [(a, b) for a, b in pairs if a is not None and b is not None]
+    return opposite_signs([a for a, _ in both], [b for _, b in both])
 
 
 def session_offsets(session: ReferenceSession) -> list[OffsetRow]:

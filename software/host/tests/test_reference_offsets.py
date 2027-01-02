@@ -123,6 +123,30 @@ def test_a_wrong_sign_of_the_device_is_told(tmp_path: Path) -> None:
     assert "WARNING" in off.line(found[off.HLA_OFFSET])
 
 
+@pytest.mark.parametrize("wrong", [(4,), (2, 7, 11)])
+def test_wrong_shots_do_not_hide_a_wrong_sign(tmp_path: Path, wrong: tuple[int, ...]) -> None:
+    """A correlation of all the shots (-0.20 and -0.16 here) does not find this."""
+    found = rows(made_session(tmp_path, sign=-1.0, wrong=wrong, seed=4))
+    assert found[off.HLA_OFFSET].opposite and not found[off.VLA_OFFSET].opposite
+    assert "WARNING" in off.line(found[off.HLA_OFFSET])
+
+
+@pytest.mark.parametrize("wrong", [0, 1, 3])
+@pytest.mark.parametrize("span", [3.0, 6.0])
+def test_how_frequently_the_sign_warning_is_correct(span: float, wrong: int) -> None:
+    """Many sessions of 14 shots, scatter of 0.6 degrees, wrong shots at -25 degrees: the warning
+    comes for opposite signs, and not for equal signs."""
+    rng = random.Random(5)
+    told = {1.0: 0, -1.0: 0}
+    runs = 400
+    for _ in range(runs):
+        true = [rng.uniform(-span, span) for _ in range(14)]
+        own = [v + AIM + rng.gauss(0, 0.6) - (25.0 if n < wrong else 0) for n, v in enumerate(true)]
+        for sign in told:
+            told[sign] += off.opposite_signs(own, [sign * v for v in true])
+    assert told[-1.0] >= 0.95 * runs and told[1.0] <= 0.01 * runs
+
+
 def test_the_floor_keeps_good_shots_that_agree_by_chance() -> None:
     """Without the floor, the MAD of these values is 0 and the two last ones do not count."""
     fit = off.fit_constant([1.0, 1.0, 1.0, 1.0, 1.4, 0.7], 0.5)
