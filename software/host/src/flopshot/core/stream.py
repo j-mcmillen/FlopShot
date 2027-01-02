@@ -104,8 +104,9 @@ NO_FRAMES = "no frame of the stream window is in the camera ring"
 #: Why frames of the window are missing (``StreamInfo.missing_reason``, issue #688).
 MISSING_TEXT = {
     "reader_late": "the camera thread was late, or the camera gave no more frames",
-    "disconnected": "the camera is not connected",
-    "session_end": "the session ended before the end of the window",
+    "disconnected": "the camera was not connected when the app completed the record",
+    "mode_changed": "the camera was not in stream mode when the app completed the record",
+    "session_end": "the session ended before all the frames were there",
     "reader_lost": "the camera reader lost them",
     "ring": "they left the memory of the camera service before the app read them",
 }
@@ -163,21 +164,20 @@ class StreamResult:
         outside = self.info.ball_outside + self.info.club_outside
         return any(f.reason == NO_SAVED_FRAME for f in outside)
 
-    def tell_missing(self, unfinished: str | None, loss: str | None) -> None:
-        """Put the reason of the missing frames into the record. ``unfinished``: why the camera
-        gave no frame after the window (None: it did, thus no frame can still come). ``loss``:
-        what is known about the frames that did not come."""
+    def tell_missing(self, passed: bool, reason: str | None) -> None:
+        """Put the reason of the missing frames into the record: a key of ``MISSING_TEXT``, or None
+        (not known). ``passed``: the camera gave a frame from after the window."""
         info = self.info
         missing = not self.frames or bool(info.frames_missing)
-        if not missing and unfinished is not None and info.shutter_source in ("none", "flashes"):
+        if not missing and not passed and info.shutter_source in ("none", "flashes"):
             # The number is only an estimate here: it does not show a loss of the last frame.
             self.problem = "the last frames of the window can be missing"
             missing = True
         if not missing:
             return
-        info.missing_reason = unfinished or loss
-        if info.missing_reason not in (None, "disconnected"):  # the record tells that one itself
-            self.problem = f"{self.problem}: {MISSING_TEXT[info.missing_reason]}"
+        info.missing_reason = reason
+        if reason is not None:
+            self.problem = f"{self.problem}: {MISSING_TEXT[reason]}"
 
     @property
     def light_problem(self) -> str | None:

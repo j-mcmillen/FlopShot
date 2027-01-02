@@ -11,13 +11,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from core_rig import Rig, S, relation, shot_head
+from core_rig import BOOT, Rig, S, relation, shot_head
 from test_core_stream import CLUB, SHUTTERS, club_lines, records, stream_rig, true_flashes
 from test_core_stream_reader import OPEN, rig_of, without_edges
 
 from flopshot.cameras.interface import Frame
 from flopshot.cameras.ring import RingLimits
 from flopshot.core.clock import best_relation
+from flopshot.core.stream import MISSING_TEXT
 from flopshot.link.client import ClockMeasured
 from flopshot.storage.model import ShotRecord, StreamInfo
 
@@ -142,12 +143,13 @@ def test_a_shot_after_a_bad_clock_measurement_has_its_times(tmp_path: Path) -> N
         assert seen_flashes(r, c) == (list(range(8)), list(range(5)))
 
 
-def late_shot(rig: Rig, pause_s: float, **args: Any) -> tuple[LateCameras, list[str]]:
+def late_shot(rig: Rig, pause_s: float, late: str = "a") -> tuple[LateCameras, list[str]]:
     lines = club_lines(rig)
     cameras = LateCameras(rig)
-    cameras.make(SHUTTERS, lines, 4.5, 8.0, **args)
+    cameras.make(SHUTTERS, lines, 4.5, 8.0)
     cameras.run(5.05)
-    cameras.paused_until["a"] = 5.05 + pause_s
+    for c in late:
+        cameras.paused_until[c] = 5.05 + pause_s
     rig.feed(lines, at_s=5.27)
     return cameras, lines
 
@@ -170,8 +172,8 @@ def test_a_silent_camera_does_not_block_the_record(tmp_path: Path) -> None:
 
 
 def test_all_threads_stop_and_the_core_runs_first(tmp_path: Path) -> None:
-    """After a stop of 2.1 s (the queue has 2.12 s), the limit is over at the first tick of the core. The camera threads
-    give the frames of their queues directly after it."""
+    """After a stop of 2.1 s (the queue has 2.12 s), the limit is over at the first tick of the
+    core. The camera threads give the frames of their queues directly after it."""
     rig = stream_rig(tmp_path)
     lines = club_lines(rig)
     cameras = LateCameras(rig)
@@ -196,6 +198,27 @@ def test_a_camera_that_is_gone_is_not_waited_for(tmp_path: Path) -> None:
     a = r.cameras["a"]
     assert a.stream.missing_reason == "disconnected" and a.status == "partial"
     assert a.error.startswith("camera A is not connected; ")
+    assert a.error.endswith(MISSING_TEXT["disconnected"])
+
+
+@pytest.mark.parametrize("reason", ["disconnected", "mode_changed"])
+def test_the_error_has_the_reason_when_the_camera_is_back(tmp_path: Path, reason: str) -> None:
+    """Camera A is away from 5.3 s to 5.9 s while the record waits for camera B."""
+    rig = stream_rig(tmp_path)
+    cameras, _ = late_shot(rig, 60.0, "ab")
+    cameras.paused_until["b"] = 6.2
+    if reason == "disconnected":
+        rig.frames.is_connected["a"] = False
+    else:
+        rig.frames.modes["a"] = "trigger"
+    run_to(rig, cameras, 5.3, 5.85)
+    rig.frames.is_connected["a"], rig.frames.modes["a"] = True, "stream"
+    run_to(rig, cameras, 5.9, 6.3)
+    (r,) = records(rig)
+    a, b = r.cameras["a"], r.cameras["b"]
+    assert a.stream.missing_reason == reason and a.status == "partial"
+    assert a.error.endswith(f"frames of the window are missing: {MISSING_TEXT[reason]}")
+    assert (b.status, b.stream.missing_reason) == ("ok", None)
 
 
 def test_the_record_names_the_loss_of_the_reader(tmp_path: Path) -> None:
@@ -220,15 +243,30 @@ def test_the_record_names_the_frames_that_left_the_ring(tmp_path: Path) -> None:
     assert r.cameras["a"].stream.missing_reason == "ring"
 
 
-def test_the_end_of_the_session_does_not_wait(tmp_path: Path) -> None:
+@pytest.mark.parametrize("end_s", [5.28, 5.68])
+def test_the_end_of_the_session_does_not_wait(tmp_path: Path, end_s: float) -> None:
+    """Also after the end of the window, when the record waits for a late camera thread."""
     rig = stream_rig(tmp_path)
     cameras, _ = late_shot(rig, 60.0)
-    cameras.run(5.28)
+    run_to(rig, cameras, 5.28, end_s)
     rig.core.assembly.close_all("session_end", force=True)
     (r,) = records(rig)
     a, b = r.cameras["a"], r.cameras["b"]
     assert a.stream.missing_reason == "session_end" and a.status == "partial"
     assert (b.status, b.stream.missing_reason) == ("ok", None)  # its window is complete
+
+
+def test_a_window_that_is_not_over_is_no_end_of_the_session(tmp_path: Path) -> None:
+    """A wrong relation of the clocks puts the window 60 s later: the reason is not known."""
+    rig = stream_rig(tmp_path)
+    lines = club_lines(rig)
+    rig.core._relations[BOOT] = relation(offset_ns=60 * S)
+    rig.feed(lines, at_s=5.27)
+    for t in (7.3, 7.45):
+        rig.at(t)
+    (r,) = records(rig)
+    for c in ("a", "b"):
+        assert (r.cameras[c].status, r.cameras[c].stream.missing_reason) == ("missing", None)
 
 
 def test_50_shots_with_random_pauses_lose_no_lit_frame(tmp_path: Path) -> None:

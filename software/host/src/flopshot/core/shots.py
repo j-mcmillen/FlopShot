@@ -66,8 +66,8 @@ PERIOD_SEARCH_NS = 2_000_000_000
 #: The number of frames of each camera that one call of ``fill_stream`` decodes for their level.
 LEVELS_EACH_CALL = 8
 #: The time limit for the frames of a stream window counts also while all the threads stop. If the
-#: core runs first after that, the frames still wait in the queue of the camera reader. Thus a camera
-#: thread that is late gets this time more, from the first look after the limit (issue #688).
+#: core runs first after that, the frames still wait in the queue of the camera reader. Thus a late
+#: camera thread gets this time more, from the first look after the limit (issue #688).
 LATE_GRACE_NS = 100_000_000
 NO_RELATION = "no clock relation for this controller start-up"
 
@@ -418,7 +418,11 @@ def fill_stream(
         mean_level(frame.payload)
         take.measured.add(frame.sequence)
     early = now_ns < end_ns + margin_ns
-    gone = not frames.connected(camera) or frames.mode(camera) != "stream"
+    gone = None
+    if not frames.connected(camera):
+        gone = "disconnected"
+    elif frames.mode(camera) != "stream":
+        gone = "mode_changed"
     if not open_shot.session_ended:
         if at_deadline:
             take.limit_ns = now_ns if take.limit_ns is None else take.limit_ns
@@ -453,13 +457,15 @@ def fill_stream(
     )
     unfinished = None
     if not take.passed:
-        unfinished = "session_end" if early else "disconnected" if gone else "reader_late"
+        unfinished = gone or ("session_end" if open_shot.session_ended else None)
+        if unfinished is None and not early:  # early: the relation of the clocks is wrong
+            unfinished = "reader_late"
     loss = None
     if any(f.lost_before for f in kept):
         loss = "reader_lost"
     elif not take.from_start and kept and kept[0].sequence > 0:
         loss = "ring"
-    result.tell_missing(unfinished, loss)
+    result.tell_missing(take.passed, unfinished or loss)
     by_clock = result.info.shutter_source == FRAME_CLOCK or all(is_clocked(f) for f in kept)
     if (
         result.info.delay_source == "light"
