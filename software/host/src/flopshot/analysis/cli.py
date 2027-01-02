@@ -161,6 +161,10 @@ class RecordSelection:
                 out.append((lo, hi))
         return out
 
+    def text(self) -> str:
+        """The selection as a text for ``--records``, for example ``1,4,7-9``."""
+        return ",".join(str(lo) if lo == hi else f"{lo}-{hi}" for lo, hi in self.merged())
+
     def count(self) -> int:
         """How many numbers the selection has."""
         return sum(hi - lo + 1 for lo, hi in self.merged())
@@ -243,31 +247,50 @@ def _given_calibration(choice: str, given: str, session: SessionData) -> Calibra
     )
 
 
-def _later_hint(session: SessionData, records: RecordSelection | None) -> str | None:
+def _later_hint(
+    session: SessionData, records: RecordSelection | None, calibration: str = CALIBRATION_AUTO
+) -> str | None:
     """A line for the user if records have no session calibration that applies, but the session has
-    one that can be used. None: nothing to tell."""
+    one that can be used. None: nothing to tell. The line has the full command with the numbers of
+    these records only: ``--session-calibration`` also replaces the good session calibration of a
+    record. ``calibration``: the ``--calibration`` of this run."""
     cal_mod = importlib.import_module("flopshot.calibration.store")
     stored = cal_mod.load_session_calibrations(session.folder)
     usable = [s for s in stored if s.status != "fail"]
     if not usable:
         return None
     provider = cal_mod.RealCalibrationProvider()
-    without = 0
+    without: list[int] = []
+    own: list[int] = []
     for ref in session.records:
-        if ref.kind != names.SHOT or (records is not None and ref.number not in records):
+        if ref.kind != names.SHOT:
             continue
         try:
             found, _ = provider.selection(session, read_shot(ref.path))
         except (OSError, FormatError, ValueError):
             continue
-        without += found is None or found.status == "fail"
+        if found is not None and found.status != "fail":
+            own.append(ref.number)
+        elif records is None or ref.number in records:
+            without.append(ref.number)
     if not without:
         return None
-    return (
-        f"{without} shot record(s) have no session calibration: none was made before them, or the "
-        f"newest one before them failed. {usable[-1].session_calibration_id} can be used. If the "
-        "unit did not move between it and the shots, give --session-calibration latest --force."
+    numbers = RecordSelection.of(without).text()
+    real = "" if calibration == CALIBRATION_AUTO else f" --calibration {calibration}"
+    text = (
+        f"{len(without)} shot record(s) have no session calibration ({numbers}): none was made "
+        f"before them, or the newest one before them failed. {usable[-1].session_calibration_id} "
+        "can be used. If the unit did not move between it and these shots, give:\n"
+        f'    {PROG} "{session.folder}" --records {numbers}{real} '
+        "--session-calibration latest --force"
     )
+    if own:
+        text += (
+            f"\nDo not leave out --records: {len(own)} other shot record(s) "
+            f"({RecordSelection.of(own).text()}) would lose the session calibration that was made "
+            "before them."
+        )
+    return text
 
 
 def select_calibration(
@@ -594,7 +617,7 @@ def run_replay(
         summary = ReplaySummary(folder.name, choice, versions, partial=len(data.partial))
         say(choice.note)
         if choice.name == CALIBRATION_REAL and session_calibration is None:
-            hint = _later_hint(data, records)
+            hint = _later_hint(data, records, calibration)
             if hint is not None:
                 say(hint)
         say(

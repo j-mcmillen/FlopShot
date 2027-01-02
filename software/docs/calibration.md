@@ -538,7 +538,7 @@ A session without a good session calibration still records each shot: the pictur
 
 The automatic rule does not change: the newest session calibration **before** a shot applies to it, and none applies if that one failed ([vision design](vision-design.md), section 11.1). For the other shots, the user gives the session calibration by hand, after the session:
 
-    flopshot-analyse <session folder> --session-calibration latest --force
+    flopshot-analyse <session folder> --records <numbers> --session-calibration latest --force
 
 | Value of `--session-calibration` | Session calibration |
 | --- | --- |
@@ -546,11 +546,11 @@ The automatic rule does not change: the newest session calibration **before** a 
 | An identifier, for example `sc-2027-01-01-3` | That one of the session |
 | A path | A session calibration file, `calibrations\sc-<day>-<n>.json`, also of another session |
 
-- It applies to each selected record. `--records` selects the records: give it if the unit moved during the session.
+- It applies to each selected record, **also to a record that has its own good session calibration before it**: the new result then replaces that one as the best result. Thus give the numbers of the records with `--records`, for example `--records 1-4,7`. Without `--records`, all the records get the given session calibration.
 - **The unit must not have moved between the shots and that session calibration.** Only the user knows this. The movement status of the record stays only if its check used the same session calibration. Else it is `"not_run"`, and the result has the quality flag `movement_not_known`.
 - A session calibration with the status `"fail"` is never used, also not by hand. Its camera calibration must be in the store of the data root of the session (section 10.1). If not, the command stops and writes nothing.
 - Records of the live analysis have a result of the same version: `--force` is then necessary. The new result is one more file, and it becomes the best result of the record.
-- Without the option, the command tells how many of the selected records have no session calibration, if the session has one that can be used.
+- Without the option, the command tells which of the selected records have no session calibration, if the session has one that can be used. It gives the full command with the numbers of these records, and the number of the other records that would lose their own session calibration without `--records`.
 - The option is only for the real calibration. A played (synthetic) session needs `--calibration real`.
 
 **If also the camera calibration fails or is not there** (issue #693). The shots are still recorded, and the live values come from the nominal lens. Do not stop the session and do not move the unit. After the last shot, with the same session open and no change of the unit, a camera, a lens or the focus:
@@ -559,7 +559,7 @@ The automatic rule does not change: the newest session calibration **before** a 
 2. Do the session calibration with the fixture. It uses the new camera calibration. This step needs the fixture in front of the unit at its place: **do it before you move the unit**. If step 1 failed again, no session calibration is possible. Then the records get only the camera calibration of a later day, and only if the cameras did not move in the enclosure: the ball speed and no horizontal launch angle.
 3. Give the two to the records. The session calibration names its camera calibration, thus one option is sufficient:
 
-        flopshot-analyse <session folder> --session-calibration latest --force
+        flopshot-analyse <session folder> --records <numbers> --session-calibration latest --force
 
 If the app was closed between the shots and the calibrations, the session calibration is in the folder of another session. Give its file: `--session-calibration <other session folder>\calibrations\sc-<day>-<n>.json`.
 

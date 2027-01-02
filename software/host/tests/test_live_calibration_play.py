@@ -17,6 +17,7 @@ The other tests examine the rig, the stored files and the replay side.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from pathlib import Path
 
@@ -37,6 +38,7 @@ from live_calibration_rig import (
     replay,
 )
 
+from flopshot.analysis import cli as analyse_cli
 from flopshot.calibration.store import (
     active_camera_calibration_id,
     calibration_root_for,
@@ -273,8 +275,49 @@ def test_the_command_tells_that_a_later_session_calibration_is_there(
     results = replay(late, tmp_path / "late", "real")
     assert [results[n]["session_calibration_id"] for n in (1, 2)] == [None, None]
     printed = capsys.readouterr().out
-    assert "2 shot record(s) have no session calibration" in printed
-    assert "--session-calibration latest --force" in printed
+    assert "2 shot record(s) have no session calibration (1-2)" in printed
+    folder = tmp_path / "late" / late.folder.name
+    assert (
+        f'flopshot-analyse "{folder}" --records 1-2 --calibration real '
+        "--session-calibration latest --force"
+    ) in printed
+    assert "would lose" not in printed
+
+
+@pytest.fixture(scope="module")
+def mixed(source: Path, make_root: MakeRoot) -> Played:
+    """A good session calibration, a shot, a failed one, a shot, then one of a unit that is turned
+    by 1 degree."""
+    data_root = make_root("mixed")
+    make_store(data_root, camera_result(source))
+    steps = [Calibrate(), Shot(), Calibrate(fail=True), Shot(), Calibrate(turn_deg=1.0)]
+    return play(source, data_root, steps, calibration=LIVE)
+
+
+def _hint_arguments(printed: str) -> list[str]:
+    """The arguments of the command in the output, without the session folder."""
+    (line,) = [row for row in printed.splitlines() if row.strip().startswith("flopshot-analyse")]
+    return line.split('" ', 1)[1].split()
+
+
+def test_the_command_of_the_hint_keeps_the_good_session_calibration_of_a_record(
+    mixed: Played, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Record 1 has its own good session calibration: the command of the hint does not change it."""
+    replay(mixed, tmp_path / "first", "real")
+    printed = capsys.readouterr().out
+    assert "1 shot record(s) have no session calibration (2)" in printed
+    assert "1 other shot record(s) (1) would lose the session calibration" in printed
+    arguments = _hint_arguments(printed)
+    folder = tmp_path / "first" / mixed.folder.name
+    assert analyse_cli.main([str(folder), *arguments]) == 0
+    assert not list(folder.glob("records/0001_shot/analysis_2.json"))
+    (path,) = folder.glob("records/0002_shot/analysis_2.json")
+    new = json.loads(path.read_text(encoding="utf-8"))
+    assert new["session_calibration_id"] == mixed.session_calibrations[2]
+    # Also when the user selected only the record without one.
+    replay(mixed, tmp_path / "second", "real", "--records", "2")
+    assert "(1) would lose the session calibration" in capsys.readouterr().out
 
 
 def test_a_failed_session_calibration_is_never_used_by_hand(
