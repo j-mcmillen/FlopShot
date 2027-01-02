@@ -12,7 +12,7 @@ from typing import Any
 import numpy as np
 import pytest
 from test_tee_core import _armed_and_watching
-from view_rig import BALL, calibrations
+from view_rig import BALL, calibrations, version_2
 
 from flopshot.analysis import view
 from flopshot.core import ball_pictures as bp
@@ -213,19 +213,19 @@ def test_the_words() -> None:
     now = {"a": 4, "b": 3}
     chip = bp.SHOT_TYPES["chip"]
     start = "Ball pictures (chip, 25 m/s, 12 degrees): A 4, B 3 of 8."
-    assert bp.pictures_text(chip, now, 8, None) == start  # type: ignore[arg-type]
+    assert bp.pictures_text(chip, now, 8) == start  # type: ignore[arg-type]
     better = view.BetterPlace(-0.18, {"a": 6, "b": 5})
-    assert bp.pictures_text(chip, now, 8, better) == (  # type: ignore[arg-type]
-        f"{start} Move the ball 0.18 m against the flight direction: A 6, B 5. "
-        "Then set the tee zones again."
+    assert bp.pictures_text(chip, now, 8, [better]) == (  # type: ignore[arg-type]
+        f"{start} A move against the flight direction: 0.18 m gives A 6, B 5. "
+        "After a move, set the tee zones again."
     )
     other = replace(better, move_m=0.1)
-    assert "0.10 m in the flight direction" in bp.pictures_text(chip, now, 8, other)  # type: ignore[arg-type]
-    # The radar curve: its distance belongs to the place of the ball.
-    text = bp.pictures_text(chip, now, 8, better, curve=True)  # type: ignore[arg-type]
-    assert text.endswith(
-        "Then set the tee zones and the distance from the radar to the impact again."
-    )
+    assert "A move in the flight direction: 0.10 m" in bp.pictures_text(chip, now, 8, [other])  # type: ignore[arg-type]
+    # Two places, and the radar curve: its distance belongs to the place of the ball.
+    step = view.BetterPlace(-0.10, {"a": 5, "b": 4})
+    text = bp.pictures_text(chip, now, 8, [step, better], curve=True)  # type: ignore[arg-type]
+    assert "direction: 0.10 m gives A 5, B 4; 0.18 m gives A 6, B 5. After" in text
+    assert text.endswith("set the tee zones and the distance from the radar to the impact again.")
 
 
 def status(at: dict[Any, tuple[float, float, float]], state: str = "placed") -> TeeStatus:
@@ -273,21 +273,56 @@ def test_each_shot_type_has_its_text(scene: view.Scene) -> None:
         assert "the distance from the radar to the impact again" in text  # club_auto 2
 
 
-def test_one_place_is_good_for_all_the_shot_types(scene: view.Scene) -> None:
-    """net-session.md: 0.25 m against the flight from the place of 1 January 2027, on the mat or on
-    a tee peg. Each type has more pictures there in each camera, and each has 3 or more."""
-    ahead, up = scene.r_unit_fixture[:, 0], scene.r_unit_fixture[:, 2]
+def test_the_advice_is_that_of_the_active_calibration() -> None:
+    """Enclosure version 2 has another distance between the cameras and other turns: the texts come
+    from its calibrations."""
+    camera, session, ball = version_2()
+    unit = view.scene_of(camera, session)
+    assert unit is not None
+    core = fake_core(camera_calibration=camera, session_calibration=session)
+    texts = dict(bp.BallPictures(core).texts(status(circles(unit, ball)), {}))
+    assert list(texts) == list(bp.SHOT_TYPES)
+    # The ball on the design mark, 0.10 m against the flight, and the best place.
+    for name, now, step in (
+        ("chip", "A 4, B 4", "A 6, B 5"),
+        ("wedge", "A 5, B 4", "A 6, B 6"),
+        ("iron", "A 3, B 3", "A 4, B 4"),
+        ("driver", "A 2, B 2", "A 3, B 3"),
+    ):
+        assert (
+            f": {now} of 8. A move against the flight direction: 0.10 m gives {step}; 0.2"
+            in (texts[name])
+        )
+
+
+@pytest.mark.parametrize("height", [0.0, 0.045])  # on the mat, on a tee peg
+def test_one_place_of_version_2_is_good_for_all_the_shot_types(height: float) -> None:
+    """net-session.md: 0.10 m against the flight, each type has 3 ball pictures or more in each
+    camera. On the design mark, a driver has 2."""
+    camera, session, ball = version_2()
+    unit = view.scene_of(camera, session)
+    assert unit is not None
+    here = ball + height * unit.r_unit_fixture[:, 2]
+    moved = here - 0.10 * unit.r_unit_fixture[:, 0]
     for name, shot in bp.SHOT_TYPES.items():
-        period = 3500 if name == "chip" else 2000
-        times = [(SOUND_US + k * period) * 1e-6 for k in range(8)]
-        for height in (0.0, 0.045):
-            here = BALL + height * up
-            old, new = (
-                view.flash_counts(scene, p, times, [shot.speed_mps], [shot.angle_deg])
-                for p in (here, here - 0.25 * ahead)
-            )
-            assert all(new[c][0, 0] > old[c][0, 0] for c in "ab")
-            assert all(new[c][0, 0] >= 3 for c in "ab")
+        times = [(2000 + k * (3500 if name == "chip" else 2000)) * 1e-6 for k in range(8)]
+        old, new = (
+            view.flash_counts(unit, p, times, [shot.speed_mps], [shot.angle_deg])
+            for p in (here, moved)
+        )
+        assert all(new[c][0, 0] > old[c][0, 0] and new[c][0, 0] >= 3 for c in "ab"), name
+
+
+def test_the_first_step_is_only_for_a_large_move_with_a_gain(scene: view.Scene) -> None:
+    times = PATTERN.times_s()
+    far = view.BetterPlace(-0.21, {"a": 6, "b": 5})
+    step = view.first_step(scene, BALL, times, 25.0, 12.0, far)
+    assert step is not None and step.move_m == -0.10
+    assert sum(step.counts.values()) > 4 + 3
+    near = replace(far, move_m=-0.14)
+    assert view.first_step(scene, BALL, times, 25.0, 12.0, near) is None
+    wrong_way = replace(far, move_m=0.21)
+    assert view.first_step(scene, BALL, times, 25.0, 12.0, wrong_way) is None
 
 
 def test_the_text_of_a_ball_at_rest(scene: view.Scene) -> None:
@@ -300,7 +335,7 @@ def test_the_text_of_a_ball_at_rest(scene: view.Scene) -> None:
     assert "A 4, B 3 of 8" in text and "against the flight" in text
     assert texts.text(None, {}) == text  # the ball is hit: the text stays
     moved = circles(scene, BALL - 0.18 * scene.r_unit_fixture[:, 0])
-    assert "Move" not in (good := texts.text(status(moved), {})) and good != text
+    assert "move" not in (good := texts.text(status(moved), {})) and good != text
     # A new session calibration: nothing is known until the next ball.
     core.calibration.session_calibration = replace(
         core.calibration.session_calibration, session_calibration_id="session-2"

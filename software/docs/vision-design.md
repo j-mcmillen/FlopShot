@@ -1830,24 +1830,26 @@ This is not a step of the analysis of a record. The module `flopshot.analysis.vi
 
 **Check with the real records** (1 January 2027, the real calibrations, and the measured speed and launch angle of each shot). With the measured HLA, the function gives the real number of images in the two cameras for each of 10 direct shots. Along the target line, it gives one image less in 3 of them. The text for the user is for a flight along the target line: a shot away from the unit can give one image more.
 
-**Full swings** (calculated on 2 January 2027 with the real calibrations; no real full swing exists). The same functions with the median place of the ball of 22 records of 1 January 2027, 8 flashes, the first one 2 ms after the launch. Each cell: camera A / camera B. The move is against the flight direction.
+**Full swings with enclosure version 2** (calculated on 2 January 2027 from the design values of [the unit study](unit-geometry-study.md), section 2, with the lenses of the camera calibration of 2 January; nobody built or tried this unit). 8 flashes, the first one 2 ms after the launch, flight along the target line. Each cell: camera A / camera B. "Mark": the ball in front of the middle, 670 mm from the lenses. The moves are against the flight direction.
 
-| Shot (speed, launch angle) | Period | No move | 0.10 m | 0.15 m | 0.20 m | 0.25 m | 0.30 m |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| Driver (70 m/s, 11 degrees) | 2000 us | 2 / 1 | 2 / 2 | 3 / 2 | 3 / 3 | 4 / 3 | 4 / 3 |
-| | 1500 us | 2 / 1 | 3 / 2 | 4 / 3 | 4 / 3 | 5 / 4 | 5 / 4 |
-| 7-iron (54 m/s, 17 degrees) | 2000 us | 2 / 2 | 3 / 3 | 4 / 3 | 4 / 4 | 5 / 4 | 5 / 5 |
-| | 1500 us | 3 / 2 | 4 / 3 | 5 / 4 | 6 / 5 | 6 / 5 | 7 / 6 |
-| Wedge (40 m/s, 28 degrees) | 2000 us | 4 / 3 | 5 / 4 | 6 / 5 | 7 / 6 | 7 / 6 | 7 / 6 |
-| | 1500 us | 5 / 4 | 7 / 5 | 8 / 6 | 8 / 7 | 8 / 7 | 8 / 7 |
-| Chip (25 m/s, 12 degrees) | 3500 us | 4 / 3 | 5 / 4 | 5 / 4 | 6 / 5 | 6 / 6 | 7 / 6 |
-| | 2000 us | 6 / 4 | 8 / 6 | 8 / 7 | 8 / 8 | 8 / 8 | 8 / 8 |
+| Shot (speed, launch angle) | Period | Mark | 0.05 m | 0.10 m | 0.15 m | 0.20 m |
+| --- | --- | --- | --- | --- | --- | --- |
+| Driver (70 m/s, 11 degrees) | 2000 us | 2 / 2 | 2 / 2 | 3 / 3 | 3 / 3 | 4 / 3 |
+| | 1500 us | 3 / 2 | 3 / 3 | 4 / 3 | 4 / 4 | 5 / 4 |
+| 7-iron (54 m/s, 17 degrees) | 2000 us | 3 / 3 | 3 / 3 | 4 / 4 | 4 / 4 | 5 / 5 |
+| | 1500 us | 4 / 3 | 4 / 4 | 5 / 5 | 6 / 5 | 6 / 6 |
+| Wedge (40 m/s, 28 degrees) | 2000 us | 5 / 4 | 5 / 5 | 6 / 6 | 7 / 6 | 8 / 7 |
+| | 1500 us | 6 / 5 | 7 / 6 | 8 / 7 | 8 / 8 | 8 / 8 |
+| Chip (25 m/s, 12 degrees) | 3500 us | 4 / 4 | 5 / 4 | 5 / 5 | 6 / 5 | 6 / 6 |
+| | 2000 us | 7 / 6 | 8 / 7 | 8 / 8 | 8 / 8 | 8 / 8 |
 
-- **One place for all the shots: 0.25 m.** The permitted range ends at 0.27 m: farther away, the point 0.08 m before the ball is out of the picture of camera A.
-- A ball that is 45 mm higher (a tee peg) has the same counts, except the wedge: 5 / 4 at 0.25 m with 2000 us, because it leaves at the top edge. The other shots leave at the right edge.
-- A launch direction of 6 degrees to each side changes a count by one image at most at 0.25 m with 2000 us (3500 us for the chip).
-- With 1000 us, the images of a wedge and of a chip touch or overlap: the distance between two images is 0.9 and 0.5 ball diameters. With 2000 us it is 1.6 and 1.1.
-- In the pictures the ball is 0.68 m to 0.82 m from the cameras.
+- The point 0.08 m before the ball leaves the picture of camera A at a move of 0.24 m to 0.26 m.
+- A ball that is 45 mm higher (a tee peg) has the same counts, except the wedge: 6 / 5 in place of 6 / 6 at 0.10 m with 2000 us.
+- Launch directions of 6 degrees to each side, a turn of a camera that is wrong by 1 degree, a distance between the cameras that is wrong by 5 mm and a tilt that is wrong by 1 degree each change a count by one image at most.
+- The ball is 0.67 m to 0.87 m from the cameras in the pictures. With the design focus (F2.0, 0.58 m), the blur is 0.8 px at 0.70 m and 1.5 px at 0.87 m.
+- **The radar limits the move** ([run sheet of the net session](net-session.md), section 3.3): this calculation does not contain it.
+
+**The unit of 1 January 2027** (enclosure version 1, the real calibrations, first flash 2 ms after the launch, 2000 us, for the chip 3500 us). From the place of the real shots: driver 2 / 1, 7-iron 2 / 2, wedge 4 / 3, chip 4 / 3. With a move of 0.25 m against the flight: 4 / 3, 5 / 4, 7 / 6 and 6 / 6. These numbers do not apply to version 2.
 
 ## 9. Error model
 

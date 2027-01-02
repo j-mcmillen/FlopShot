@@ -13,7 +13,7 @@ import logging
 import math
 import re
 import traceback
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -115,22 +115,26 @@ def pictures_text(
     shot: ShotType,
     now: Mapping[Camera, int],
     of: int,
-    better: view.BetterPlace | None,
+    better: Sequence[view.BetterPlace] = (),
     curve: bool = False,
 ) -> str:
-    """The line for the user. The numbers come first: a small window cuts the end. ``curve``: the
-    controller predicts the impact from the radar curve. Its distance from the radar to the impact
-    (``impact_offset_mm``) belongs to the place of the ball."""
+    """The line for the user. The numbers come first: a small window cuts the end. ``better``: the
+    places in one direction, the nearest one first. The text gives the gain of each and does not
+    tell the user to move: the radar can limit the move. ``curve``: the controller predicts the
+    impact from the radar curve. Its distance from the radar to the impact (``impact_offset_mm``)
+    belongs to the place of the ball."""
     text = (
         f"Ball pictures ({shot.name}, {shot.speed_mps:g} m/s, {shot.angle_deg:g} degrees): "
         f"A {now['a']}, B {now['b']} of {of}."
     )
-    if better is None:
+    if not better:
         return text
-    way = "against" if better.move_m < 0 else "in"
+    way = "against" if better[0].move_m < 0 else "in"
+    gains = "; ".join(
+        f"{abs(p.move_m):.2f} m gives A {p.counts['a']}, B {p.counts['b']}" for p in better
+    )
     return (
-        f"{text} Move the ball {abs(better.move_m):.2f} m {way} the flight direction: "
-        f"A {better.counts['a']}, B {better.counts['b']}. Then set the tee zones"
+        f"{text} A move {way} the flight direction: {gains}. After a move, set the tee zones"
         f"{' and the distance from the radar to the impact' if curve else ''} again."
     )
 
@@ -209,8 +213,11 @@ class BallPictures:
             times, speed, angle = pattern.times_s(), shot.speed_mps, shot.angle_deg
             counts = view.flash_counts(scene, place, times, [speed], [angle])
             now: dict[Camera, int] = {c: int(n[0, 0]) for c, n in counts.items()}
-            better = view.better_place(scene, place, times, speed, angle)
-            texts.append((name, pictures_text(shot, now, pattern.count, better, curve)))
+            places = []
+            if (better := view.better_place(scene, place, times, speed, angle)) is not None:
+                step = view.first_step(scene, place, times, speed, angle, better)
+                places = [better] if step is None else [step, better]
+            texts.append((name, pictures_text(shot, now, pattern.count, places, curve)))
         self._texts = tuple(texts)
         return self._texts
 
