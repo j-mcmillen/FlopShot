@@ -56,9 +56,9 @@ TRAVEL_MS = 1.4  # the edge after the launch in the pictures: 1.2 ms to 1.6 ms (
 MIC_FALSE_MS = 5.0
 #: The estimate is known this time after the end of its block: the step time of the radar task.
 KNOWN_US = 2000
-#: The command `set` of each value that is not a default: the names of club_plan_loop.c in sequence.
+#: The settings of the shot plan, the names of club_plan_loop.c in sequence: the defaults.
 PLAN = {
-    "flash_count": 8, "flash_width_us": 12, "flash_period_us": 4400, "mic_enable": 1,
+    "flash_count": 8, "flash_width_us": 12, "flash_period_us": 1750, "mic_enable": 1,
     "mic_wait_ms": 200, "club_flash_count": 4, "club_flash_period_us": 5000, "club_delay_us": 30000,
     "ball_predict_us": 62000, "club_auto": 2, "impact_margin_us": 5000, "impact_offset_mm": 50,
     "mic_early_us": 7000, "radar_detector": 1,

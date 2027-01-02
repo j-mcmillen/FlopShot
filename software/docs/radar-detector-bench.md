@@ -593,3 +593,59 @@ The estimate in use at a start by an edge is not the last one: without the edge,
 - **Early estimates of slow chips can be wrong.** 19:57, record 10: the estimate 15 ms after the detection gives a pass at 29 ms in place of approximately 117 ms, and the next one is correct. 19:57, record 6: from 15 to 40 ms after the detection the estimates give a pass at 34 to 43 ms in place of 68 ms. The correct one comes at 45 ms, some milliseconds before the ball flashes would have started. At 16 ms of notice, the largest error of this session is 87.5 ms.
 
 **Time on the controller: an estimate, not a measurement.** The hypotheses are 1088 (before: 754), 1.44 times as many. The work of the first two blocks after a detection goes from approximately 443 000 to 560 000 cycles. Thus the longest step goes from 2.28 ms (measured) to approximately 2.8 ms, and from 2.62 ms to approximately 3.1 ms with a `dump` at the same time: 1.2 times. The limit is 5 ms. The table has approximately 8 KB more and the state 1.3 KB more, in the internal RAM. The use of the stack does not change. Read the real step time with the command `radar` before you use this version.
+
+### 11.7 Fast swings (0.16.0, issue #690)
+
+**NO FULL SWING IS RECORDED. This section is a model.** `radar_fast_replay.py` takes the recorded swings with a microphone edge (47 swings of four sessions of 30 December with sufficient data before the trigger) and divides the time of the I and Q samples by a factor. All speeds are then multiplied by the factor. The C code of the detector, of the fit and of the shot plan operates on the result. The sound of the impact comes 1.4 ms after it. A person who swings harder does not make the same movement, and the ball and the follow-through are also different. Thus these numbers show faults of the software. They do not show the quality for a real full swing.
+
+For each session, the table of the fit comes only from the other sessions (the numbers of 0.15.1 use its table, which contains the sessions: they are a little too good). The place is the recorded one and `impact_offset_mm` is 45. The median distance in the sessions is 32 mm to 36 mm, and 103 mm in the session 18:03, where the unit was farther away. `impact_margin_us` is 5000 and `mic_early_us` 7000. "Radar" is the median radar speed: x 1.53 it is the club speed (17, 25, 33, 42 and 50 m/s). The detector found 46 of the 47 swings with a factor of 1.0, and all with the others.
+
+| Factor | Radar | 0.15.1: start by the edge / by the prediction | 0.15.1: first flash more than 2 ms after the impact | 0.16.0: edge / prediction | 0.16.0: more than 2 ms |
+| --- | --- | --- | --- | --- | --- |
+| 1.0 | 10.9 m/s | 40 / 6 | 0 | 40 / 6 | 0 |
+| 1.5 | 16.3 m/s | 43 / 4 | 3 | 47 / 0 | 0 |
+| 2.0 | 21.7 m/s | 30 / 17 | 17 | 47 / 0 | 0 |
+| 2.5 | 27.2 m/s | 20 / 27 | 27 | 46 / 1 | 1 |
+| 3.0 | 32.6 m/s | 22 / 25 | 22 | 47 / 0 | 0 |
+
+- **The fault of 0.15.1.** The fit does not know a speed above 17.5 m/s. Its first estimates are those of a slow swing with a pass tens of milliseconds too late. The controller then refused the edge of the impact as too early, and the ball flashes started at the wrong prediction: up to 109 ms after the impact.
+- **With an edge, the first flash of 0.16.0 is 1.4 ms after the impact**: the travel time of the sound in the model.
+- **With no edge, the prediction is not sufficient for a full swing.** The first flash comes 6 ms to 9 ms after the impact (median, with the margin of 5 ms), and for a factor of 2.5 or more up to 117 ms after it. With a factor of 2.5, the first estimate of 27 of the 47 swings has a pass error of more than 10 ms, and 4 swings have no estimate.
+- **The pass time**, RMS error of the estimate in use: factor 1.0 2.7 ms, 1.5 2.2 ms (0.15.1: 5.5 ms), 2.0 14 ms (0.15.1: 38 ms; most of it comes from a few shots). Above a factor of 2.0 the fit is not usable alone.
+- **The period of the ball flashes.** Of the swings with 19.6 m/s or more on the radar, 27 of 30 (factor 2.0), 31 of 40 (2.5) and 26 of 41 (3.0) get 1500 us. In 1, 7 and 9 of them, the edge comes before the first estimate: these get `flash_count` and `flash_period_us` of the settings (default 1750 us). The others get 2000 us, and one gets 3500 us. With a factor of 1.0, no swing gets 1500 us or 2000 us.
+
+**The place of the ball.** The same swings, but with the impact earlier, as with a ball that is against the flight from its recorded place. `impact_offset_mm` has the correct value for the place. Number of shots with the first flash before the impact / more than 2 ms after it, of 47, with an edge at the impact:
+
+| Distance from the pass to the impact | `mic_early_us` / `impact_margin_us` | 1.0 | 1.5 | 2.0 | 2.5 | 3.0 |
+| --- | --- | --- | --- | --- | --- | --- |
+| +100 mm | 7000 / 5000 | 5 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| +35 mm | 7000 / 5000 | 4 / 0 | 0 / 0 | 0 / 0 | 0 / 1 | 0 / 0 |
+| 0 mm | 7000 / 5000 | 4 / 1 | 1 / 0 | 0 / 1 | 0 / 1 | 0 / 0 |
+| -32 mm | 7000 / 5000 | 6 / 1 | 2 / 1 | 0 / 1 | 0 / 2 | 0 / 0 |
+| -60 mm | 7000 / 5000 | 6 / 1 | 2 / 1 | 0 / 1 | 0 / 2 | 0 / 0 |
+| -110 mm | 7000 / 5000 | 7 / 1 | 2 / 1 | 1 / 1 | 0 / 1 | 0 / 0 |
+| +35 mm | 15000 / 8000 | 1 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| -32 mm | 15000 / 8000 | 1 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| **+35 mm, but the setting is 0** | 15000 / 8000 | 6 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| **-32 mm, but the setting is 0** | 15000 / 8000 | 0 / 0 | 0 / 1 | 0 / 0 | 0 / 0 | 0 / 0 |
+
+- With +35 mm and +45 mm, all 4 starts before the impact with a factor of 1.0 are of the session 18:03 (0.6 ms to 3.7 ms). Its true distance is approximately 70 mm more than that of the other sessions, and the table uses one value for all.
+- **With `mic_early_us` 15000 and `impact_margin_us` 8000, a setting of 0 operates for +35 mm and for -32 mm.** These are good values for the first shots at a new place. The price: with no edge, the ball flashes start 3 ms later, and a false sound up to 15 ms before the impact starts them.
+- **A false sound** 20 ms before the impact (in the recorded time; the factor divides it, so it is 10 ms before it with a factor of 2.0): with the correct distance and 7000 / 5000, 4 of 47 starts are before the impact with a factor of 1.0, and 13 of 47 with 2.0. With a setting of 0 and 15000 / 8000, such a sound starts the flashes in 37 to 47 of the 47 swings for a factor of 2.0 or more. This run has another phase of the detector than the tables above.
+
+**A correction of the fit for all swings.** Reference speed x pass time must be 300 mm or more: the recorded swings have 439 mm or more. Without this limit, 2 slow chips (6 m/s) at the place -110 mm get their flashes 84 ms and 98 ms before the impact. One chip (factor 1.3, -110 mm) still has this fault: 70 ms too early. The hypotheses are 1191 (before: 1088).
+
+**The recorded chips did not become worse.** The impact in use at the start of the ball flashes minus the microphone edge (`radar_curve_replay.py`, each session not in its own table, `--min-hz 1050`, offset distance 50 mm), mean / RMS / largest in ms:
+
+| Session | 0.15.1, with edge | 0.16.0, with edge | 0.15.1, no edge | 0.16.0, no edge |
+| --- | --- | --- | --- | --- |
+| 30 December 17:39 (13) | +1.0 / 2.3 / 4.8 | +0.8 / 2.1 / 4.9 | +0.7 / 1.9 / 4.6 | +0.5 / 1.5 / 2.2 |
+| 30 December 18:18 (10) | +0.3 / 1.0 / 1.9 | +0.1 / 1.1 / 1.9 | +0.1 / 0.9 / 1.8 | +0.1 / 1.2 / 2.4 |
+| 30 December 19:57 (16) | +0.5 / 2.9 / 5.2 | +0.5 / 3.0 / 5.3 | +0.7 / 3.8 / 12.5 | +0.4 / 2.9 / 7.5 |
+| All six sessions (68) | +0.3 / 4.4 / 14.2 | +0.2 / 4.3 / 14.2 | +0.2 / 4.4 / 14.2 | +0.0 / 4.3 / 14.2 |
+
+"All six sessions" contains the moved unit (18:03) with the wrong distance of 50 mm, and 29 December.
+
+**The limit of the sample rate.** The fit has samples of 12 kHz. 161 Hz is 1 m/s, thus 6 kHz is 37.3 m/s, and the low-pass filter starts to remove the signal at 33 m/s to 34 m/s. The detector uses 48 kHz and `radar_max_hz` 10000 (62 m/s): it found all the fast swings. A driver of 47 m/s has approximately 31 m/s on the radar: the fit is at its limit there, and the microphone is the start.
+
+**Time on the controller: an estimate, not a measurement.** 1191 hypotheses in place of 1088: approximately 3.0 ms for the longest step, 3.3 ms with a `dump`. The limit is 5 ms. Read the real step time with the command `radar`.

@@ -54,7 +54,7 @@
 #define RC_T0_MAX_MS          (RC_T0_MIN_MS + RC_T0_STEP_MS * (RC_N_T0 - 1))    /* 159 ms */
 /* 0.16.0 (issue #690): the pass times of a reference speed are a part of the RC_N_T0. A slow swing has no pass before
  * 25 ms, and a fast swing none after 99 ms. Reference speed x pass time is RC_PASS_MIN_MM or more: the recorded swings have
- * 430 mm or more, and without this limit a slow chip got its first estimate 100 ms too early (6 m/s, a pass after 29 ms).
+ * 439 mm or more, and without this limit a slow chip got its first estimate 100 ms too early (6 m/s, a pass after 29 ms).
  * This also keeps the work small: fewer than 1300 hypotheses in place of 22 x 76. */
 #define RC_PASS_MIN_MM        300
 #define RC_SLOW_MAX_MPS       16.5f       /* above it: a fast reference speed */
