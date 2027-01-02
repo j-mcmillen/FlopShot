@@ -436,8 +436,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         for s in args.sessions
         for r in sorted((s / "records").glob("*_shot"))
     ]
-    with ProcessPoolExecutor(max(1, args.jobs)) as pool:
-        reports = list(pool.map(report_record, jobs))
+    if args.jobs <= 1:
+        reports = [report_record(job) for job in jobs]
+    else:
+        with ProcessPoolExecutor(args.jobs) as pool:
+            reports = list(pool.map(report_record, jobs))
     print(f"detector {ClassicDetector.version}, {len(reports)} records")
     print("\n".join(table(reports)))
     lost = Counter(
