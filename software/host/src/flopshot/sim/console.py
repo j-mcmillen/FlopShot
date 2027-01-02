@@ -84,6 +84,7 @@ SHOT_FORMATS = {
     "one_club": "  club flash %2u       %d us (%+d us)",
     "club_error": "Club flash refused: %s",
     "club_speed": "Club speed (radar)   %.2f m/s",
+    "club_fast": "Club speed           at the end of the table: the swing is possibly faster",
     "mic_early": "Early mic edges      %u ignored",
     "bank": "Bank voltage before  %d.%02d V",
     "no_bank": "Bank voltage before  not measured",
@@ -307,6 +308,8 @@ def shot_lines(state: str, ignored: int, record: Mapping[str, Any] | None) -> li
         lines.append(time("impact_pred_us", record["impact_pred_us"]))
     if record.get("club_pass_us") is not None:  # firmware 0.14.0: with club_auto 2
         lines.append(time("club_pass_us", record["club_pass_us"]))
+    if record.get("club_fast"):  # firmware 0.16.0
+        lines.append(f["club_fast"])
     if record.get("mic_early_ignored"):
         lines.append(f["mic_early"] % record["mic_early_ignored"])
     mv = record.get("bank_mv")

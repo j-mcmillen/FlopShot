@@ -61,7 +61,8 @@ bool club_curve_applies(const settings_t *s)
 
 bool club_edge_early(const club_plan_t *p, int64_t edge_us)
 {
-    return p->curve && !p->fast && p->impact_us != INT64_MIN && edge_us < p->impact_us - (int64_t)p->mic_early_us;
+    return p->curve && !p->fast && p->impact_us != INT64_MIN && edge_us <= p->est_us + CLUB_CURVE_STALE_US &&
+           edge_us < p->impact_us - (int64_t)p->mic_early_us;
 }
 
 bool club_predicts(const settings_t *s)
@@ -158,7 +159,8 @@ void club_curve(club_plan_t *p, const settings_t *s, int64_t pass_us, float mps,
     p->speed_wait = false;
     p->speed_mps = mps;
     p->pass_us = pass_us;
-    p->fast = mps >= CLUB_CURVE_FAST_MPS;
+    p->est_us = now_us;
+    p->fast = mps >= CLUB_CURVE_FAST_CMPS / 100.0f;
     /* mm / (m/s) = ms. The limit prevents an overflow; the fit gives 3.68 m/s or more (CLUB_CURVE_CMPS_MIN). */
     const float offset_us = (float)s->impact_offset_mm * 1000.0f / (mps > 0.1f ? mps : 0.1f);
     p->impact_us = pass_us + (int64_t)(offset_us + (offset_us < 0.0f ? -0.5f : 0.5f));   /* to the nearest microsecond */

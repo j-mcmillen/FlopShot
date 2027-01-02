@@ -377,7 +377,7 @@ def test_the_edge_has_priority(
     assert (r["club_speed_mps"] is None) is (r["impact_pred_us"] is None) is (club == 0)
 
 
-@pytest.mark.parametrize("mps", [None, 35.0])
+@pytest.mark.parametrize("mps", [None, 39.3])
 def test_with_no_value_the_settings_give_the_times(mps: float | None) -> None:
     r = auto_shot("club_delay_us 40000", mps=mps)
     assert after_radar(r, "club_flash_us") == [40_000 + 5000 * k for k in range(4)]
@@ -389,13 +389,15 @@ def test_with_no_value_the_settings_give_the_times(mps: float | None) -> None:
 
 @pytest.mark.parametrize(
     ("mps", "pattern", "club_us"),
-    [  # 1.7 x the radar speed: 9.35, 10.2, 17, 24.99, 25.16, 27.2 m/s (issue #643)
+    [  # 1.53 x the radar speed: 8.42, 9.95, 10.1, 15.3, 24.9, 25.1, 29.99, 30.01 m/s (issue #690)
         (5.5, (7, 4400), 5000),
-        (6.0, (8, 3500), 3500),
+        (6.5, (7, 4400), 5000),
+        (6.6, (8, 3500), 3500),
         (10.0, (8, 3500), 3500),
-        (14.7, (8, 3500), 3500),
-        (14.8, (8, 2000), 1750),
-        (16.0, (8, 2000), 1750),
+        (16.3, (8, 3500), 3500),
+        (16.4, (8, 2000), 1750),
+        (19.6, (8, 2000), 1750),
+        (19.62, (8, 1500), 1500),
     ],
 )
 def test_the_rows_of_the_table(mps: float, pattern: tuple[int, int], club_us: int) -> None:

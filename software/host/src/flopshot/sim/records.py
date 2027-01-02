@@ -112,9 +112,10 @@ CLUB_EARLY_HOLDOFF_US = 2000
 IMPACT = (7.0, 676.0, 4.0, 60.0, 30.0, 180.0)
 #: radar_speed.h ``RADAR_CLUB_RATIO``: the speed for the table / the speed of the radar.
 CLUB_RATIO = 1.53
-#: club_logic.h ``CLUB_CURVE_FAST_MPS`` (firmware 0.16.0, issue #690): an estimate with this speed or
-#: more is at the end of the table of the curve fit.
-CURVE_FAST_MPS = 0.92 * 34 - 0.01
+#: club_logic.h (firmware 0.16.0, issue #690). An estimate with this speed or more (cm/s) is at the end
+#: of the table of the curve fit. A prediction older than ``CLUB_CURVE_STALE_US`` refuses no edge.
+CLUB_CURVE_FAST_CMPS = 3127
+CLUB_CURVE_STALE_US = 8000
 #: radar_speed.c ``radar_flash_table``: below_mps, ball_count, ball_period_us, club_period_us.
 #: Firmware 0.16.0 (issues #690 and #643) has these rows. The simulator uses them for each protocol
 #: version; older firmware had other rows, limits and periods, and a ratio of 1.7.
@@ -665,7 +666,7 @@ def _curve_values(run: ShotRun, estimate: Estimate) -> _Auto | None:
     way_us = np.float32(int(run.settings["impact_offset_mm"]) * 1000) / np.float32(mps)
     passed = run.trigger_us + estimate.pass_us
     half = np.float32(-0.5 if way_us < 0 else 0.5)
-    fast = bool(np.float32(mps) >= np.float32(CURVE_FAST_MPS))
+    fast = bool(np.float32(mps) >= np.float32(CLUB_CURVE_FAST_CMPS / 100))
     return _Auto(mps, passed + int(way_us + half), row, passed, fast=fast)
 
 
@@ -700,20 +701,26 @@ def _curve_plan(
     club: list[int] = []
     early_us: list[int] = []  # the edges that came too early
     start: str | None = None
+    came = 0  # the time of the estimate in use
     passed = False  # firmware 0.15.0: a predicted impact is in the past, no more club flashes
     while True:
         over = auto.impact_us is not None and now >= auto.impact_us
         while estimates and run.trigger_us + estimates[0].known_us <= now:
             values = _curve_values(run, estimates.pop(0))
             if values is not None:
-                auto, waiting, passed = values, False, passed or over
+                auto, waiting, passed, came = values, False, passed or over, now
         impact = auto.impact_us
         if impact is not None:
             at = impact + margin
             predicted = at if s["ball_predict_us"] and at <= deadline else None
         edge = edges[0] if edges and edges[0] <= now else None
         window = None if impact is None or auto.fast else impact - int(s["mic_early_us"])
-        if edge is not None and window is not None and edge < window:
+        if (
+            edge is not None
+            and window is not None
+            and edge < window
+            and edge <= came + CLUB_CURVE_STALE_US
+        ):
             early_us.append(edge)
             edges = [t for t in edges if t >= now + CLUB_EARLY_HOLDOFF_US]
             continue

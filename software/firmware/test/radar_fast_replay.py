@@ -21,7 +21,8 @@ software/host/tests/club_plan_loop.c). The tool only reads the records.
   radar speed. The club then hits it earlier: by distance / radar speed. 155 is the moved place (0.25 m,
   1.7 m of the club for 1 m of the radar). The samples do not change: in a real swing at this place the
   club is slower after the impact, and the radar also sees the ball. The model does not have this.
-- --offset-mm: impact_offset_mm, one for each place.
+- --offset-mm: impact_offset_mm, one for each place. --mic-early-us and --margin-us: one for all the
+  places, or one for each place.
 - --early-edge-ms: one false microphone edge more, this time before the impact (divided by the factor).
 
 For each factor, each place, and for the shots with and with no edge at the impact: the shots with a
@@ -153,8 +154,8 @@ def main():
     ap.add_argument("--offset-mm", nargs="+", type=int, default=[45, -110])
     ap.add_argument("--phase", nargs="+", type=int, default=[0, 120])
     ap.add_argument("--min-hz", type=float, default=1050)
-    ap.add_argument("--margin-us", type=int, default=5000)
-    ap.add_argument("--mic-early-us", nargs="+", type=int, default=[7000, 7000])
+    ap.add_argument("--margin-us", nargs="+", type=int, default=[5000])
+    ap.add_argument("--mic-early-us", nargs="+", type=int, default=[7000])
     ap.add_argument("--early-edge-ms", type=float)
     ap.add_argument("--each", action="store_true")
     args = ap.parse_args()
@@ -162,7 +163,7 @@ def main():
     if args.train:
         train = {p.resolve(): table.load_session(p, args.min_hz) for p in args.train}
     print(
-        "factor place edge | swings det est | radar m/s true, used | error of the pass used: rms, largest"
+        "factor place offset mic_early margin edge | swings det est | radar m/s true, used | error of the pass used: rms, largest"
         " | mic pred none | first flash - impact: median (range) | before the impact, > 2 ms, > 4 ms"
     )
     with tempfile.TemporaryDirectory() as tmp:
@@ -191,10 +192,11 @@ def main():
                         rows = fit.replay(shot["program"], one)
                         run |= {"rows": [r for r in rows if r[1] == 1], "zero": zero - det, "impact": impact - det}
                     runs.append(run)
-            for place, offset, early in zip(args.place_mm, args.offset_mm, args.mic_early_us * len(args.place_mm)):
+            n = len(args.place_mm)
+            for place, offset, early, margin in zip(args.place_mm, args.offset_mm, args.mic_early_us * n, args.margin_us * n):
                 for edge in (True, False):
                     found = [r for r in runs if r["det"] is not None]
-                    settings = PLAN | {"impact_offset_mm": offset, "mic_early_us": early, "impact_margin_us": args.margin_us}
+                    settings = PLAN | {"impact_offset_mm": offset, "mic_early_us": early, "impact_margin_us": margin}
                     cases, hits = [], []
                     for r in found:
                         hit = r["impact"] - place / (r["mps"] * factor)
@@ -209,7 +211,7 @@ def main():
                     error = np.array([u[0] for u in used] or [np.nan])
                     first = np.array([float(d[1]) / 1000 - h for d, h in zip(done, hits) if d[1] != "-"])
                     print(
-                        f"{factor:4.1f} {place:5.0f} {'yes' if edge else 'no ':3} | {len(runs)} {len(found)} "
+                        f"{factor:4.1f} {place:5.0f} {offset:5d} {early:5d} {margin:5d} {'yes' if edge else 'no ':3} | {len(runs)} {len(found)} "
                         f"{sum(len(r['rows']) > 0 for r in found)} | {np.median([r['mps'] for r in runs]) * factor:.1f} "
                         f"{np.median([u[1] for u in used] or [np.nan]):.1f} | {np.sqrt((error**2).mean()):.1f} {np.abs(error).max():.1f} | "
                         f"{start.count('mic')} {start.count('pred')} {start.count('none')} | {stats(first)} | "

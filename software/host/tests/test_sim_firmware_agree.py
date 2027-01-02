@@ -93,6 +93,9 @@ CONSTANTS |= {
     "CLUB_EARLY_HOLDOFF_US": records.CLUB_EARLY_HOLDOFF_US,
     "CLUB_SPEED_WAIT_US": records.CLUB_SPEED_WAIT_US,
     "RADAR_CLUB_RATIO": records.CLUB_RATIO,
+    # 0.16.0 (issue #690)
+    "CLUB_CURVE_FAST_CMPS": records.CLUB_CURVE_FAST_CMPS,
+    "CLUB_CURVE_STALE_US": records.CLUB_CURVE_STALE_US,
 }
 #: Constants of the host in a different unit: the expression of the firmware.
 EXPRESSIONS: dict[str, float] = {
@@ -563,7 +566,7 @@ def _changed(file: str, old: str, new: str) -> FirmwareSource:
          "STROBE_GAP_MIN_US + CLUB_GAP_MARGIN_US"),
         ("club_logic.h", "CLUB_AUTO_WAIT_MS    140", "CLUB_AUTO_WAIT_MS    150",
          "CLUB_AUTO_WAIT_MS"),
-        ("radar_speed.h", "RADAR_CLUB_RATIO   1.7f", "RADAR_CLUB_RATIO   1.6f",
+        ("radar_speed.h", "RADAR_CLUB_RATIO   1.53f", "RADAR_CLUB_RATIO   1.6f",
          "RADAR_CLUB_RATIO"),
         ("radar_speed.c", "{ 25.0f, 8, 3500, 3500 }", "{ 25.0f, 8, 3400, 3500 }", "flash table"),
         ("radar_speed.c", "p->b = 676.0f;", "p->b = 700.0f;", "impact time"),

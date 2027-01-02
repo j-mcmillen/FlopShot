@@ -3602,7 +3602,9 @@ static void test_curve_swings(void)
         curve_run(-1.0f, NULL, 0, 0, 0);
         CHECK(curve_near(swing[k].mps, swing[k].pass_ms, 2.0f, "synthetic"));
         /* the first estimate 10 ms after the detection, one for each block, and the end 10 ms after the pass */
-        CHECK(!s_sw.est[CURVE_DET + 1].valid && s_sw.est[CURVE_DET + 2].valid && s_sw.n_est == s_sw.last - CURVE_DET - 1);
+        CHECK(!s_sw.est[CURVE_DET + 1].valid && s_sw.est[CURVE_DET + 2].valid);
+        /* 5 m/s: the score and the pass time are near their limits (RC_MIN_SCORE, 159 ms), some blocks give no estimate */
+        CHECK(swing[k].mps == 5 ? s_sw.n_est >= 20 : s_sw.n_est == s_sw.last - CURVE_DET - 1);
         const float end = (float)(s_sw.last - CURVE_DET) * 5.0f - s_sw.est[s_sw.last].pass_ms;
         CHECK(end < RC_AFTER_PASS_MS + 5.0f && !radar_curve_running(&s_curve));
         CHECK(end >= (swing[k].mps == 5 ? 0.0f : RC_AFTER_PASS_MS));   /* 5 m/s: the score is too low at 10 ms, the end is RC_END_MS */
@@ -5232,6 +5234,7 @@ typedef struct {
 
 /* A model of club_flashes() in shot.c, with the hold-off of mic.c. The times are after the detection. It examines R3 and
  * R15 for each flash. late_us: the task wakes this much later. stop: the time of 'stop', INT64_MAX: none. */
+static bool s_confirm = true;      /* the fit gives the same estimate again each 5 ms (0.16.0: CLUB_CURVE_STALE_US) */
 static curve_shot_t curve_shot(const settings_t *s, const curve_est_t *est, size_t n_est, const int64_t *edges,
                                size_t n_edge, int64_t stop, int64_t late_us)
 {
@@ -5252,6 +5255,7 @@ static curve_shot_t curve_shot(const settings_t *s, const curve_est_t *est, size
         const bool edge = m < n_edge && T + edges[m] <= now;
         const int64_t edge_us = edge ? T + edges[m] : INT64_MIN;
         const bool stopped = now >= T && stop != INT64_MAX && now >= T + stop;
+        if (s_confirm && e > 0) p.est_us = now;
         if (edge && !stopped && club_edge_early(&p, edge_us)) {
             r.early++;
             m++;
@@ -5374,9 +5378,9 @@ static void test_curve_shot(void)
         r = CURVE_SHOT(&s, small, NO_EDGE, INT64_MAX);
         CHECK(r.club == 4 && r.club_us[1] == 53500 && r.club_us[2] == 57600 && r.club_us[3] == 61100 && r.ball == 64600);
         /* Another row of the table: the club period changes from 3500 us to 1750 us. */
-        const curve_est_t faster[] = { { 40000, 60000, 12.5f }, { 52500, 56000, 16.0f } };
+        const curve_est_t faster[] = { { 40000, 60000, 12.5f }, { 52500, 56000, 18.0f } };
         r = CURVE_SHOT(&s, faster, NO_EDGE, INT64_MAX);
-        CHECK(r.club == 4 && r.ball == 59125 && r.club_us[1] == 59125 - 3 * 1750 && r.club_us[3] == 59125 - 1750);
+        CHECK(r.club == 4 && r.ball == 58778 && r.club_us[1] == 58778 - 3 * 1750 && r.club_us[3] == 58778 - 1750);
     }
 
     /* Early edge, then the true edge: 7 ms is the window. */
@@ -5606,15 +5610,22 @@ static void test_curve_fast(void)
     curve_shot_t r;
     curve_settings(&s);
     s.impact_margin_us = 5000;
-    CHECK(CLUB_CURVE_FAST_MPS < RC_SPEED_RATIO * (float)RC_SPEED_MAX_MPS && CLUB_CURVE_FAST_MPS > 31.0f);
     const int64_t edge[] = { 25000 };           /* 20 ms before the predicted impact: outside mic_early_us */
-    const curve_est_t top[] = { { 11000, 43000, RC_SPEED_RATIO * (float)RC_SPEED_MAX_MPS } };
+    const curve_est_t top[] = { { 20000, 43000, RC_SPEED_RATIO * (float)RC_SPEED_MAX_MPS } };
     r = CURVE_SHOT(&s, top, edge, INT64_MAX);
     CHECK(r.act == CLUB_BALL && r.ball - edge[0] < 440 && r.early == 0 && r.rec.club_fast);
     CHECK(r.rec.auto_count == 8 && r.rec.auto_period_us == 1500);
-    const curve_est_t below[] = { { 11000, 43000, 31.0f } };
+    const curve_est_t below[] = { { 20000, 43000, 31.0f } };
     r = CURVE_SHOT(&s, below, edge, INT64_MAX);
     CHECK(r.act == CLUB_PREDICTED && r.early == 1 && !r.rec.club_fast && r.rec.auto_period_us == 1500);
+    /* The fit does not confirm the prediction any more: no estimate for more than 8 ms. Then each edge starts the flashes. */
+    s_confirm = false;
+    for (int k = 0; k < 2; k++) {
+        const curve_est_t old[] = { { k == 0 ? 17000 : 16900, 43000, 31.0f } };
+        r = CURVE_SHOT(&s, old, edge, INT64_MAX);
+        CHECK(r.act == (k == 0 ? CLUB_PREDICTED : CLUB_BALL) && r.early == (k == 0 ? 1u : 0u));
+    }
+    s_confirm = true;
     /* A later estimate that is not at the end of the table takes the mark away. */
     const curve_est_t both[] = { { 11000, 43000, RC_SPEED_RATIO * (float)RC_SPEED_MAX_MPS }, { 16000, 43000, 25.0f } };
     r = CURVE_SHOT(&s, both, NO_EDGE, INT64_MAX);

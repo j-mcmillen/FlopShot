@@ -24,7 +24,7 @@
 _Static_assert(RCT_N_POS == RC_N_POS && RCT_N_NEG == RC_N_NEG && RCT_N_SPEED == RC_N_SPEED && RCT_RANK == RC_RANK,
                "radar_curve.h must have the sizes of the table");
 _Static_assert((int)RCT_SPEED_MIN == RC_SPEED_MIN_MPS, "RC_EST_MIN_CMPS needs the lowest reference speed of the table");
-_Static_assert((int)RCT_SPEED_MAX == RC_SPEED_MAX_MPS, "RC_EST_FAST_MPS needs the highest reference speed of the table");
+_Static_assert((int)RCT_SPEED_MAX == RC_SPEED_MAX_MPS, "the highest reference speed of the table changed");
 _Static_assert(RC_SLOW_FIRST + 2 < RC_N_T0 && RC_FAST_LAST + 1 < RC_N_T0, "the pass times of a speed are a part of all");
 _Static_assert(RC_RANK == 10, "distance() has 10 products");
 _Static_assert(RADAR_BLOCK_FRAMES % (2 * RC_DECIM) == 0 && RC_WINDOW == 2 * RC_OUT && RC_TAPS % 2 == 0,
@@ -85,7 +85,10 @@ static radar_curve_slice_t *next_slice(radar_curve_t *c)
 /* The pass times of the reference speed v: from the first one to the one before the end. */
 static inline size_t first_t0(size_t v)
 {
-    return rct_speed[v] > RC_SLOW_MAX_MPS ? 0 : RC_SLOW_FIRST;
+    const size_t slow = rct_speed[v] > RC_SLOW_MAX_MPS ? 0 : RC_SLOW_FIRST;
+    const float early = ((float)RC_PASS_MIN_MM / rct_speed[v] - RC_T0_MIN_MS) / RC_T0_STEP_MS;
+    const size_t far = early > 0.0f ? (size_t)early + 1 : 0;
+    return far > slow ? far : slow;
 }
 
 static inline size_t end_t0(size_t v)

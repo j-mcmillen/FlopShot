@@ -33,6 +33,9 @@
  *   time, fewer club flashes come. The ball flashes always have priority.
  * - club_edge_early(): a microphone edge earlier than mic_early_us before the predicted impact does not start the ball
  *   flashes. shot.c counts it and listens again, so that the next edge can start them.
+ *   0.16.0 (issue #690): this applies only while the fit confirms the prediction (CLUB_CURVE_STALE_US), and not if the
+ *   estimate is at the end of the table (CLUB_CURVE_FAST_CMPS).
+ * - impact_offset_mm can be negative (0.16.0): the club hits the ball before it passes the radar.
  * - With no estimate until the end of the wait (CLUB_CURVE_WAIT_US), the settings of 0.12.0 apply. An estimate that comes
  *   later still replaces them, if the ball flashes did not start.
  * - An estimate can be temporary. If its predicted start is after mic_wait_ms, the shot does not end before the end of
@@ -78,7 +81,12 @@
 #define CLUB_CURVE_CMPS_MIN     368      /* cm/s. The assertion compares it with the constants of the fit */
 /* 0.16.0 (issue #690): an estimate with this speed or more is at the end of the fit: the swing is possibly faster, and the
  * prediction then possibly late. The record tells it (club_fast), and each microphone edge starts the ball flashes. */
-#define CLUB_CURVE_FAST_MPS     RC_EST_FAST_MPS
+#define CLUB_CURVE_FAST_CMPS    3127     /* cm/s. The assertion compares it with the constants of the fit */
+/* 0.16.0 (issue #690): a prediction with no new estimate for this time does not refuse an edge (first value). The fit gives
+ * an estimate each 5 ms. When it gives none, the curve does not agree with the swing any more: in the model of a fast
+ * swing, the first estimates were those of a slow swing, tens of milliseconds too late, and then none came. */
+#define CLUB_CURVE_STALE_US     8000
+_Static_assert(CLUB_CURVE_FAST_CMPS == RC_SPEED_RATIO_PCT * RC_SPEED_MAX_MPS - 1, "the highest speed of the fit changed");
 _Static_assert(CLUB_CURVE_CMPS_MIN == RC_EST_MIN_CMPS,
                "the lowest speed of the fit changed: change this number, CLUB_TEXT_CURVE_WAIT and the documents");
 _Static_assert((float)CLUB_CURVE_PASS_MAX_MS >= RC_T0_MAX_MS && RC_END_MS >= RC_T0_MAX_MS + RC_AFTER_PASS_MS,
@@ -122,6 +130,7 @@ typedef struct {
     /* 0.15.0 */
     bool impact_passed;     /* a predicted impact is in the past: no more club flashes, also if a later estimate moves it */
     /* 0.16.0 */
+    int64_t est_us;         /* the time at which the estimate in use came */
     bool fast;              /* the estimate in use has the highest speed of the fit: the swing is possibly faster than the table */
 } club_plan_t;
 

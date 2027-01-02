@@ -1,4 +1,4 @@
-"""The simulated controller: a model of firmware 0.15.1 (protocol version 11), of firmware 0.14.0
+"""The simulated controller: a model of firmware 0.16.0 (protocol version 11), of firmware 0.14.0
 (protocol version 10) with ``proto=10``, of firmware 0.13.0
 (protocol version 9) with ``proto=9``, of firmware 0.12.0
 (protocol version 8) with ``proto=8``, of firmware 0.11.0 (protocol version 7) with ``proto=7``,
@@ -419,7 +419,7 @@ class SimController:
         ``cameras`` only): the controller time of its camera trigger, its index from 0 and
         the number of the command (the fields ``frame`` and ``cal`` of the record).
 
-        ``proto``: 11 (firmware 0.15.1, the default), 10 (firmware 0.14.0: no
+        ``proto``: 11 (firmware 0.16.0, the default), 10 (firmware 0.14.0: no
         ``set impact_offset_mm`` while the strobe is armed), 9 (firmware 0.13.0: also no
         ``club_auto`` 2), 8
         (firmware 0.12.0: also no ``club_auto``), 7
