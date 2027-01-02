@@ -126,6 +126,8 @@ Rules:
 
 ### Fixed
 
+- Stream mode: the last frames of a shot are no longer lost when a camera thread is late. The record waits for a frame from after the window, 2.1 s at most, and the new field `frames_missing_reason` tells why frames are missing (#688).
+- A bad measurement of the controller clock (a long round trip) no longer replaces a good one (#561).
 - A camera frame with light but without a ball is no longer named "no usable frame" in the text of a shot (#683).
 - The camera calibration no longer refuses good pictures of a board that is near the cameras ("no picture with the complete light of the burst"). The limit for the light of the flashes is smaller when the picture is bright. The text of the pause tells the probable causes and what to do, and the log file has the light levels of each refused flash sequence (#616).
 - The analysis gives a correct club speed from the radar for most real shots. Before, it gave one for 2 of 87 real records, and its ball speed was frequently wrong. The radar gives no ball speed now. A swing without the sound of an impact (for example a practice swing) gets no club speed from the radar (#627).
