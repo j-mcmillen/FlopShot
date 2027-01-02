@@ -81,7 +81,17 @@ COMPARISON_KEYS = {
 """The keys of ``comparison`` and the key of ``shot`` and ``radar`` that each compares (12.7)."""
 STATUSES = ("measured", "estimated", "none")
 """The value status (section 12.4)."""
-METHODS = ("stereo", "radius", "ball_depth", "pattern", "model", "radar", "fusion")
+METHODS = (
+    "stereo",
+    "radius",
+    "ball_depth",
+    "pattern",
+    "model",
+    "radar",
+    "fusion",
+    "curve",
+    "last_interval",
+)
 """The names of ``method`` that this version knows (section 12.4). A reader that does not know a
 name uses the status only: the check accepts any text."""
 RESULTS = ("ok", "partial", "failed")

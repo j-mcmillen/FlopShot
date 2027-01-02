@@ -1362,6 +1362,7 @@ These limits use the unit that Windows Explorer shows as GB: 1 GB = 1024 x 1024 
 | 2 | 2026-12 | The times and the flash lists of the camera reader (issue #603). New optional fields `frame_time_utc` and `frame_time_source` of a frame (sections 5.4 and 6.5); `frame_utc` stays the time of arrival. New value `"frame_clock"` of `shutter.source`, `frame_delay_source` and `frames_missing_period_source`, and new values `"border_flash"` and `"frame_times"` of `shutter.reason` (section 5.7). `level` of a JPEG frame comes from a picture of 1/8 of the size. No change of `format_version` (section 10): an old reader uses the flash lists of the frames as before. |
 | 1 | 2026-12 | The flight fit of the ball (issue #627). Only `analysis.json`: the new optional object `ball_path` and the new flags `ball_bounced` and `ball_images_disagree` (section 12.6). With `ball_bounced`, `radar_ball_difference` is `null` (section 12.7). No change of `format_version` (section 10): a file without `ball_path` stays valid. |
 | 1 | 2026-12 | The club speed from the images and the radar (issue #627). Only `analysis.json`: the new optional object `club_speed_sources` and the new value `"fusion"` of `method`; `shot.club_speed_mps` can have the methods `"fusion"` and `"radar"` (sections 12.4, 12.5 and 12.7). `radar_club_difference` compares the two inputs. No change of `format_version` (section 10). |
+| 1 | 2027-01 | The attack angle, the height at the impact and the contact class of the club (issue #689). Only `analysis.json`: the new optional object `club` and the new values `"curve"` and `"last_interval"` of `method` (sections 12.3, 12.4 and 12.7). `shot` does not change. No change of `format_version` (section 10): a file without `club` stays valid. |
 
 ## 12. Analysis result (`analysis.json`)
 
@@ -1462,6 +1463,7 @@ One function has this rule: `flopshot.storage.results.best_result`. The index, t
 | `radar` | object | The values from the side radar, apart from the values from the images (section 12.7) |
 | `comparison` | object | The differences between the images and the radar (section 12.7) |
 | `club_speed_sources` | object | Optional (issue #627): the speeds of the images and of the radar that gave `shot.club_speed_mps`, and the rule (section 12.7). A file of an earlier analysis does not have it. |
+| `club` | object | Optional (issue #689): the attack angle of the club, its height at the impact and the contact class (section 12.7). A file of an earlier analysis and a file of a failed analysis do not have it. |
 | `quality` | object | The quality flags (section 12.6) |
 
 Values of `result`:
@@ -1507,6 +1509,8 @@ The names of `method` (one list for the file and for the vision design):
 | `"model"` | From other values and a model, not from a measurement. The spin model of task V4-T8 gives the spin rate from the club of the labels, the ball speed and the vertical launch angle. A value from a model is always `"estimated"`. | `spin_rate_rpm` |
 | `"radar"` | From the side radar data, with the correction for the direction of the radar | `radar.club_speed_mps`, `radar.ball_speed_mps`; `club_speed_mps` if only the radar gave a speed or if the radar is the better source of two that disagree |
 | `"fusion"` | The mean of the images and the radar, each with a weight from its uncertainty (issue #627, section 12.7) | `club_speed_mps` |
+| `"curve"` | From the curve through 3 club points or more, at the time of the impact (issue #689, section 12.7) | `club.attack_angle_deg`, `club.height_at_impact_mm` |
+| `"last_interval"` | From the last club points before the impact, without the curve (issue #689, section 12.7) | `club.attack_angle_deg`, `club.height_at_impact_mm` |
 
 A reader that does not know a value of `method` uses the status only.
 
@@ -1676,6 +1680,27 @@ Fields of `club_speed_sources` (issue #627; the [vision design](vision-design.md
 
 The object gives the sources before the limits of the status. Thus `shot.club_speed_mps` can have the status `"none"` while a source has a speed with a large uncertainty.
 
+Fields of `club` (issue #689; the [vision design](vision-design.md), section 8.6.3, gives the rules and the limits):
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `attack_angle_deg` | value object | The angle of the movement of the club at the impact, above the horizontal plane, in degrees. Negative: the club moves down. |
+| `height_at_impact_mm` | value object | The height of the club point above the centre of the ball at the impact, in mm. Negative: below the centre. The club point is a bright edge near the toe and the sole, not the centre of the face. `"estimated"` at best. |
+| `contact` | text | `"solid"` or `"topped"`, always an estimate from the height. `null` without a height. |
+| `points` | integer | The number of the club points before the impact |
+| `reason` | text | Why the height, or the two values, are missing, for example `"few_club_images"`, `"no_ball_at_rest"`, `"no_impact_time"`, `"impact_too_late"`, `"not_at_ball"`, `"level_not_known"` or `"not_certain"`. `null` with a height. |
+
+These values are not shot data keys: they are not in `shot`, in the data set index or in the OpenGolfSim output. Example:
+
+```json
+"club": {
+  "attack_angle_deg": {"value": -3.9, "uncertainty": 3.4, "status": "estimated", "confidence": 0.6, "method": "curve"},
+  "height_at_impact_mm": {"value": 8.8, "uncertainty": 4.1, "status": "estimated", "confidence": 0.6, "method": "curve"},
+  "contact": "solid",
+  "points": 3,
+  "reason": null
+}
+```
 ### 12.8 Result from one camera only
 
 If fewer than 2 flashes give a ball position in the two cameras, the analysis uses the method with one camera (`"radius"`). The radius of the ball image gives the distance to the camera. This distance is less accurate than a distance from two cameras.
