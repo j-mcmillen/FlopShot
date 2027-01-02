@@ -278,7 +278,7 @@ In stream mode, the camera service keeps the frames for 4 s. With frames of 1 MB
 
 The stream window of a shot (`flopshot.core.stream`, issue #512; the fields are in the shot record format, section 5.7):
 
-1. The window is complete when the frame of its last exposure can have arrived: 220 ms plus 100 ms (`STREAM_DELAY_MAX_MS`) after the radar detection. With the default settings, the next shot cannot start before 600 ms after the trigger (`radar_post_ms` + `lockout_ms`). The core then makes the result.
+1. The window is complete when the frame of its last exposure can have arrived: 220 ms plus 100 ms (`STREAM_DELAY_MAX_MS`) after the radar detection. With the default settings, the next shot cannot start before 600 ms after the trigger (`radar_post_ms` + `lockout_ms`). The core makes the result 50 ms after the window is complete (`frame_delivery_margin_s`), thus 370 ms after the radar detection.
 2. The shutter edges of the `shot` record give the period and the exposures of each camera. The direction of an edge is not used, because it is frequently wrong (issue #503).
 3. The arrival times of the frames and the period give the delay of the camera, but only up to a whole number of periods. The light gives the number: the frames that are brighter than the slow baseline of the window are the exposures with a flash (the light of the room can change slowly). If the light does not tell it, the core uses the delay of an earlier shot of the session, else 20 ms. The record tells the source of the delay and the number of the frames whose light does not agree.
 4. Each flash goes to the frame whose exposure contains it, or into the list of the flashes that are in no frame.

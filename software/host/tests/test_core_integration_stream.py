@@ -35,8 +35,10 @@ SHUTTERS = StreamShutters(
 # The frames that wait for a late camera thread: 2 s, as the queue of the camera reader. With the
 # usual 8 frames (264 ms), a loaded computer lost the dark frames before the flashes (issue #684).
 KEPT_FRAMES = 61
-# The core waits this time for the frames of a late camera thread. With the usual 50 ms, a loaded
-# computer got the last frames of the window after the record was complete.
+# The core waits this time for the frames of a late camera thread. This covers a known limit of the
+# app (issue #688), not only a loaded computer: the core completes the result by the time only. With
+# the usual 50 ms, a camera thread that is late loses the last frames of the window, although they
+# wait in the queue.
 CONFIG = CoreConfig(frame_delivery_margin_s=1.0)
 
 
@@ -92,6 +94,7 @@ def test_stream_mode_records_with_the_camera_services(
             assert cam.stream is not None and cam.stream.shutter_source == "edges"
             assert cam.stream.reference == "trigger_us"  # a manual trigger
             assert cam.stream.delay_source == "light"
+            assert (cam.stream.frames_missing, cam.status, cam.error) == (0, "ok", None)
             # Each flash is in the frame that shows it, and in no other frame.
             scenes = stream_setup.stream_scenes
             assert scenes is not None
