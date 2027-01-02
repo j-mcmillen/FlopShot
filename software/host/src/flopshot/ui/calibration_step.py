@@ -828,6 +828,11 @@ class CalibrationStepPage(StepPage):
 
     # ------------------------------------------------------------------ the state
 
+    def unlock_focus(self) -> None:
+        """The light of the focus step is on: the mark "Focus locked" goes away. This changes a
+        value of the page only: it sends no command."""
+        self.values.unlock_focus()
+
     def inputs(self, state: Mapping[str, Any]) -> BoardInputs:
         """``state``: what the main window knows."""
         step = self.step
