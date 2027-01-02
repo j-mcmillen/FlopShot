@@ -59,7 +59,7 @@ calibration applies to each selected record, also one that was made after the sh
 another session). Only for the real calibration. The user is sure that the unit did not move between
 the shots and that session calibration. A record that has a result of the same versions also needs
 ``--force``: without it the record is not analysed, and the summary tells it (the exit status stays
-0).
+0). The result has the object ``session_calibration_by_hand`` (shot record format, section 12.3).
 
 Exit status: 0 when each selected shot record has a result (new or already there), 1 when a
 record had an error (an exception, a record that cannot be read, a write that failed), 2 for a
@@ -217,6 +217,8 @@ class CalibrationChoice:
     name: str
     provider: CalibrationProvider | None
     note: str
+    #: Only with ``--session-calibration``: ``session_calibration_by_hand`` of a record.
+    by_hand: Callable[[SessionData, ShotRecord], dict[str, Any]] | None = None
 
 
 def _given_calibration(choice: str, given: str, session: SessionData) -> CalibrationChoice:
@@ -246,6 +248,7 @@ def _given_calibration(choice: str, given: str, session: SessionData) -> Calibra
         f"UTC, {found.status}, {found.distance_m:.2f} m), given by hand, for each record that is "
         "analysed in this run. It is correct only if the unit did not move between it and the "
         "shots.",
+        provider.by_hand,
     )
 
 
@@ -566,7 +569,7 @@ def _analyse_one(
         else:
 
             def build(run: int) -> dict[str, Any]:
-                return to_json(
+                obj = to_json(
                     result,
                     run,
                     ORIGIN,
@@ -577,6 +580,9 @@ def _analyse_one(
                     clock=rec.clock,
                     duration_ms=duration_ms,
                 )
+                if calibration.by_hand is not None and obj["session_calibration_id"] is not None:
+                    obj["session_calibration_by_hand"] = calibration.by_hand(data, rec)
+                return obj
 
     try:
         run, path = write_analysis_file(ref.path, build, check=True)

@@ -1018,6 +1018,25 @@ class GivenCalibrationProvider(RealCalibrationProvider):
         super().__init__(calibration_root)
         self.given = given
 
+    def _of_session(self, session: SessionData) -> bool:
+        """The given session calibration is one of ``session``. A file of another session can have
+        the same identifier, thus the time must be equal too."""
+        return any(
+            s.session_calibration_id == self.given.session_calibration_id
+            and s.created_utc == self.given.created_utc
+            for s in self._session_calibrations(session)
+        )
+
+    def by_hand(self, session: SessionData, record: ShotRecord) -> dict[str, Any]:
+        """``session_calibration_by_hand`` of the result of ``record`` (shot record format,
+        section 12.3)."""
+        utc = self._record_utc(record)
+        return {
+            "created_utc": _dt_to_iso(self.given.created_utc),
+            "after_record": None if utc is None else self.given.created_utc > utc,
+            "other_session": not self._of_session(session),
+        }
+
     def selection(
         self, session: SessionData, record: ShotRecord | None
     ) -> tuple[SessionCalibration | None, str | None]:
@@ -1035,11 +1054,6 @@ class GivenCalibrationProvider(RealCalibrationProvider):
         does not tell about another session calibration."""
         values = super().selected_calibration(session, record_dir, record, scal, calibration_id)
         given = self.given.session_calibration_id
-        # A file of another session can have the same identifier.
-        own = any(
-            s.session_calibration_id == given and s.created_utc == self.given.created_utc
-            for s in self._session_calibrations(session)
-        )
-        if own and values.movement.session_calibration_id == given:
+        if self._of_session(session) and values.movement.session_calibration_id == given:
             return values
         return replace(values, movement=MovementStatus("not_run", session_calibration_id=given))

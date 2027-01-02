@@ -516,6 +516,23 @@ def _check_club_sources(c: _Checker, data: Mapping[str, Any]) -> None:
         c.text(one, "method", f"{where}{key}.")
 
 
+def _check_by_hand(c: _Checker, data: Mapping[str, Any]) -> None:
+    """The optional object ``session_calibration_by_hand`` (section 12.3, issue #693). A file
+    without it is valid."""
+    if "session_calibration_by_hand" not in data:
+        return
+    where = "session_calibration_by_hand"
+    given = c.obj(data[where], where)
+    if given is None:
+        return
+    if data.get("session_calibration_id") is None:
+        c.bad(where, "must not be there when session_calibration_id is null")
+    if c.has(given, "created_utc", f"{where}.") and not _is_utc(given["created_utc"]):
+        c.bad(f"{where}.created_utc", "must be a real UTC time (ISO 8601 with Z, section 4.2)")
+    c.one_of(given, "after_record", f"{where}.", (True, False, None))
+    c.one_of(given, "other_session", f"{where}.", (True, False))
+
+
 def _check_quality(c: _Checker, data: Mapping[str, Any]) -> None:
     q = c.obj(data.get("quality"), "quality") if c.has(data, "quality", "") else None
     if q is None:
@@ -599,6 +616,7 @@ def check_analysis_object(data: Any) -> list[str]:
         c.text(obj, key, "")
     c.text(obj, "calibration_id", "", null=True)
     c.text(obj, "session_calibration_id", "", null=True)
+    _check_by_hand(c, obj)
     c.one_of(obj, "level_reference", "", (*LEVEL_REFERENCES, None))
     c.number(obj, "pointing_sigma_deg", "", null=True, low=0.0)
     c.one_of(obj, "result", "", RESULTS)

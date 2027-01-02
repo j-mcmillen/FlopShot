@@ -265,10 +265,31 @@ def test_the_records_get_a_session_calibration_that_was_made_after_them(
     results = replay(late, tmp_path / "late", "real", "--session-calibration", choice)
     for n in (1, 2):
         assert results[n]["session_calibration_id"] == given
+        by_hand = results[n]["session_calibration_by_hand"]
+        assert by_hand["created_utc"] == json.loads(file.read_text("utf-8"))["created_utc"]
+        assert (by_hand["after_record"], by_hand["other_session"]) == (True, False)
         assert results[n]["shot"]["hla_deg"]["status"] != "none"
         for key in ("ball_speed_mps", "vla_deg", "hla_deg"):
             found, want = (r[n]["shot"][key]["value"] for r in (results, base.live))
             assert found == pytest.approx(want, abs=1e-6)
+
+
+def test_the_result_tells_who_selected_the_session_calibration(
+    base: Played, late: Played, tmp_path: Path
+) -> None:
+    """One before the shots, by the automatic rule and by hand. Then a file of another session."""
+    for result in replay(base, tmp_path / "auto", "real").values():
+        assert "session_calibration_by_hand" not in result
+    for result in replay(
+        base, tmp_path / "hand", "real", "--session-calibration", "latest"
+    ).values():
+        by_hand = result["session_calibration_by_hand"]
+        assert (by_hand["after_record"], by_hand["other_session"]) == (False, False)
+    file = base.folder / "calibrations" / f"{base.session_calibrations[0]}.json"
+    for result in replay(
+        late, tmp_path / "other", "real", "--session-calibration", str(file)
+    ).values():
+        assert result["session_calibration_by_hand"]["other_session"] is True
 
 
 def test_the_command_tells_that_a_later_session_calibration_is_there(
