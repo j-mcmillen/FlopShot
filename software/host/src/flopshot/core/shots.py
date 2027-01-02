@@ -65,6 +65,10 @@ PERIOD_SEARCH_NS = 2_000_000_000
 
 #: The number of frames of each camera that one call of ``fill_stream`` decodes for their level.
 LEVELS_EACH_CALL = 8
+#: The time limit for the frames of a stream window counts also while all the threads stop. If the
+#: core runs first after that, the frames still wait in the queue of the camera reader. Thus a camera
+#: thread that is late gets this time more, from the first look after the limit (issue #688).
+LATE_GRACE_NS = 100_000_000
 NO_RELATION = "no clock relation for this controller start-up"
 
 
@@ -104,6 +108,8 @@ class StreamTake:
     from_start: bool | None = None
     #: The camera gave a frame after the window: all the frames of the window are in the ring.
     passed: bool = False
+    #: The first look at or after the time limit (app clock).
+    limit_ns: int | None = None
     result: StreamResult | None = None
 
 
@@ -127,6 +133,8 @@ class OpenShot:
     stream: dict[CameraId, StreamTake] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
     trigger_estimated: bool = False
+    #: The session ends: the record does not wait for frames (also if ``shot_end`` closed the shot).
+    session_ended: bool = False
 
     @property
     def closed(self) -> bool:
@@ -375,7 +383,7 @@ def fill_stream(
     memory: Mapping[CameraId, CameraMemory],
 ) -> None:
     """Keep the frames of the stream window of a camera; make the result when all of them are
-    there, or at the deadline (2 s after ``shot_end``).
+    there, or at the deadline (2 s after ``shot_end``, plus ``LATE_GRACE_NS``).
 
     The ring drops its oldest frames first. Thus the frames are kept from the first call on.
 
@@ -411,8 +419,12 @@ def fill_stream(
         take.measured.add(frame.sequence)
     early = now_ns < end_ns + margin_ns
     gone = not frames.connected(camera) or frames.mode(camera) != "stream"
-    if not at_deadline and (early or not (take.passed or gone)):
-        return
+    if not open_shot.session_ended:
+        if at_deadline:
+            take.limit_ns = now_ns if take.limit_ns is None else take.limit_ns
+            at_deadline = now_ns >= take.limit_ns + LATE_GRACE_NS
+        if not at_deadline and (early or not (take.passed or gone)):
+            return
     # By number: a frame with only its time of arrival has a time after that of the next frames.
     kept = sorted(take.frames.values(), key=lambda f: f.sequence)
     record = None if open_shot.shot is None else open_shot.shot.raw

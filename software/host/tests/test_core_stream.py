@@ -205,7 +205,8 @@ def test_no_frame_is_missing(tmp_path: Path) -> None:
     lines = club_lines(rig)
     rig.stream_frames(SHUTTERS, lines, 4.5, 5.4, cameras="a")
     rig.feed(lines, at_s=5.4)
-    rig.at(7.5)  # the record waits 2 s for a silent camera (issue #688)
+    for t in (7.5, 7.6):  # the record waits 2.1 s for a silent camera (issue #688)
+        rig.at(t)
     (r,) = records(rig)
     b = r.cameras["b"]
     assert b.status == "missing" and not b.frames and b.error.startswith(st.NO_FRAMES)

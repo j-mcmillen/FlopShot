@@ -168,6 +168,7 @@ class ShotAssembly:
         assert open_shot.end_ns is not None
         if reason == CLOSED_SESSION_END:
             open_shot.deadline_ns = now_ns
+            open_shot.session_ended = True
         else:
             open_shot.deadline_ns = open_shot.end_ns + round(cfg.frame_wait_s * 1e9)
         make_slots(open_shot, self.host.radar_pre_ms())
@@ -196,6 +197,7 @@ class ShotAssembly:
             self.close(open_shot, reason, now)
             if force:
                 open_shot.deadline_ns = now
+                open_shot.session_ended = True  # only the end of the session does this
         self.try_complete(now)
 
     # ------------------------------------------------------------------ matching

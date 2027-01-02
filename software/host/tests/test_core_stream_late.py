@@ -156,8 +156,8 @@ def test_a_silent_camera_does_not_block_the_record(tmp_path: Path) -> None:
     rig = stream_rig(tmp_path)
     cameras, _ = late_shot(rig, 60.0)
     run_to(rig, cameras, 5.3, 7.2)
-    assert not records(rig)  # 2 s after ``shot_end``
-    run_to(rig, cameras, 7.25, 7.35)
+    assert not records(rig)  # 2 s after ``shot_end``, and 0.1 s
+    run_to(rig, cameras, 7.25, 7.45)
     (r,) = records(rig)
     a, b = r.cameras["a"], r.cameras["b"]
     assert a.status == "partial" and a.stream.missing_reason == "reader_late"
@@ -167,6 +167,23 @@ def test_a_silent_camera_does_not_block_the_record(tmp_path: Path) -> None:
     # The record has the new field also on the disk.
     assert StreamInfo.from_json(a.stream.to_json()) == a.stream
     assert a.stream.to_json()["frames_missing_reason"] == "reader_late"
+
+
+def test_all_threads_stop_and_the_core_runs_first(tmp_path: Path) -> None:
+    """After a stop of 2.1 s, the limit is over at the first tick of the core. The camera threads
+    give the frames of their queues directly after it."""
+    rig = stream_rig(tmp_path)
+    lines = club_lines(rig)
+    cameras = LateCameras(rig)
+    cameras.make(SHUTTERS, lines, 4.5, 8.0)
+    cameras.run(5.12)
+    rig.feed(lines, at_s=5.27)
+    rig.at(7.37)
+    assert not records(rig)
+    run_to(rig, cameras, 7.4, 7.5)
+    (r,) = records(rig)
+    for c in ("a", "b"):
+        assert (r.cameras[c].status, r.cameras[c].stream.frames_missing) == ("ok", 0)
 
 
 def test_a_camera_that_is_gone_is_not_waited_for(tmp_path: Path) -> None:
