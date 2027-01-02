@@ -76,6 +76,7 @@ from flopshot.analysis.calibration import (
 )
 from flopshot.analysis.checks import with_checks
 from flopshot.analysis.club import club, club_differences, club_part_notes
+from flopshot.analysis.clubdelivery import club_delivery
 from flopshot.analysis.clubframes import ClubHead, record_club_heads, with_club_heads
 from flopshot.analysis.clubframes import club_images as club_head_images
 from flopshot.analysis.clubfusion import fuse_club
@@ -200,9 +201,11 @@ log = logging.getLogger(__name__)
 #: 0.22.0 (issue #683): the flag ``ball_left_picture`` and its note for the ball flashes at which
 #: the path is outside the picture. A frame with light but without a ball image is no longer "not
 #: usable" (``flash_not_exposed``). The values are those of 0.21.0.
+#: 0.23.0 (issue #689): the attack angle of the club, its height at the impact and the contact class
+#: (``flopshot.analysis.clubdelivery``). The other values are those of 0.22.0.
 #: 0.24.0 (issue #694): detector 1.14.0, more dim ball images of a stream window: ``ball_images``
-#: and the note of a camera can change. The values of the shot are those of 0.22.0. (A different
-#: change has the number 0.23.0.)
+#: and the note of a camera can change. The values of the shot are those of 0.22.0.
+
 ANALYSIS_VERSION = "0.24.0"
 
 #: The most worker threads for parallel frame detection (issue #253; owner limit <= 4).
@@ -1060,6 +1063,9 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         spin_measurement=measurement,
         radar=radar,
         club_fusion=fuse_club(club_result, radar, settings),
+        club_delivery=club_delivery(
+            club_result, positions.at_rest, session_cal, settings, nominal=nominal
+        ),
     )
 
 

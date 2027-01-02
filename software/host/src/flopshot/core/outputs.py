@@ -368,7 +368,7 @@ class AnalysisWritten:
     ``cameras_used`` of the file (one name: a result from one camera), None when no file was
     written or when the file does not give it. ``flags``: the names of the quality flags that
     apply. ``path_reason``: ``ball_path.reason`` of the file, why there are no ball values (issue
-    #627), or None.
+    #627), or None. ``club``: the ``club`` object of the file (issue #689), or None.
     """
 
     t_ns: int
@@ -383,6 +383,7 @@ class AnalysisWritten:
     cameras_used: tuple[str, ...] | None = None
     flags: tuple[str, ...] = ()
     path_reason: str | None = None
+    club: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)

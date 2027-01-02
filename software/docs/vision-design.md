@@ -62,7 +62,8 @@ Each assumption has a number (A1, A2, ...). Section 15 lists them.
 | - | 31 December 2026 | Issue #627, without a new revision number: the flight fit replaces the steps associate, position and fit for the ball, without another method if it gives no result (sections 4.1, 8.2, 8.3, 8.4, 8.8, 10.1, 11.4 and 12.1). New: the flight after a bounce, the comparison of each ball image with the path, the reasons in words. Removed: the reasons of an ambiguous association, the check of the rival assignments, the fields and causes `spacing_*`, the flags `radius_contradiction`, `launch_outside_window` and `path_misses_rest`, and the ball values without a camera calibration. Analysis version 0.19.0, settings version 0.14.0. |
 | - | 31 December 2026 | Issue #627 (the radar), without a new revision number: radar step 2.0.0 (section 8.10), a correct club speed and no ball speed; the club speed of the shot is the fusion of the images and the radar (new section 8.6.2; sections 8.6, 10.1, 10.2 and 12.7). Analysis version 0.20.0, settings version 0.15.0. After the review of the pull request: radar step 2.1.0, no club speed if the time of the impact is only the prediction of the firmware (section 8.10), and a larger uncertainty if the distance of the ball is not measured; of two sources that disagree, the one that stays must pass its own limit (section 8.6.2); analysis version 0.21.0. |
 | - | 2 January 2027 | Issue #683, without a new revision number: the analysis tells the ball flashes at which the ball is outside the picture (the flag `ball_left_picture`, sections 6.3, 8.2, 8.8 and 10.1). A frame with light but without a ball image is no longer "not usable". New section 8.11: the number of the ball pictures before the shots. Analysis version 0.22.0. The values are those of 0.21.0. |
-| - | 2 January 2027 | Issue #694, without a new revision number: detector 1.14.0, the second search for dim ball images of a stream window (section 7.3, step 14, "The second search"), and what the real frames tell about the saturated ball (#318) and about the uncertainty of the ball at rest (#320). The values of the ball do not change: the flight fit does not use the detector. `ball_images` and the note of a camera can change: analysis version 0.24.0 (a different change has the number 0.23.0). |
+| - | 2 January 2027 | Issue #689, without a new revision number: the attack angle of the club, the height of the club point at the impact and the contact class (new section 8.6.3; sections 8.6, 8.9, 10.2, 12.1 and 12.2). Analysis version 0.23.0, settings version 0.16.0. The six values of `shot` are those of 0.22.0. |
+| - | 2 January 2027 | Issue #694, without a new revision number: detector 1.14.0, the second search for dim ball images of a stream window (section 7.3, step 14, "The second search"), and what the real frames tell about the saturated ball (#318) and about the uncertainty of the ball at rest (#320). The values of the ball do not change: the flight fit does not use the detector. `ball_images` and the note of a camera can change: analysis version 0.24.0. |
 
 Two reviewers examine this document.
 
@@ -1402,6 +1403,7 @@ Cases that fail:
 | `radar_ball_difference` | float or `None` | - | (`ball_speed_mps` of the fit − radar ball speed) / radar ball speed |
 
 Additions of task V6-T2 (in the memory only, not in `analysis.json`): `impact_sigma_us` (the standard uncertainty of `impact_us`), `camera` (the camera of `"ball_depth"`), `v_unit_mps` (the velocity of the club point, unit frame), `positions` (one `ClubPosition` for each club point of the method: the flash, the time, the image point of each camera, `p_unit_m`, `p_unit_cov` and the method), `images_before` (the club images before the impact of step 3 in each camera with a ball at rest), `reason` (why there is no club speed, see "Cases that fail"), `text`, and `club_images` (the club images of the association in each camera: the club observations with a confidence of `club_confidence_min` or more; added by the review of task V6-T2). Issue #514 added `part` and `warnings` (only for a stream window, section 8.6.1).
+Additions of issue #689 (in the memory only): `positions_cov` (the covariance of all the `positions` together) and `positions_warnings` (the warnings `part_changed` and `flash_shift` of all the `positions`; `warnings` has them only for the points that gave the speed), section 8.6.3.
 
 Method (tasks V6-T1 and V6-T2; `flopshot.analysis.club`, the values are in `AnalysisSettings`):
 
@@ -1521,6 +1523,64 @@ Consequences:
 - All the club speeds of the 87 records are `estimated`: the calibration does not give the uncertainty of its scale, or the uncertainty is above 1.5 %.
 - The two sources do not have the same scale on all the speeds. On the 29 pairs with a good speed from the images, the slope of the radar speed against the image speed is 0.76: relative to the images, the radar reads more for a slow swing than for a fast one (section 8.10, "Limits"). The mean of the two contains this difference.
 - There is no reference launch monitor for these records. The numbers tell how well two sources agree, not how correct the fusion is.
+
+#### 8.6.3 The attack angle, the height at the impact and the contact class (issue #689)
+
+Module `flopshot/analysis/clubdelivery.py`, function `club_delivery`. Input: the `ClubResult` after `club_differences`, the ball at rest and the session calibration. Output: `ClubDelivery`, the object `club` of `analysis.json` ([shot record format](shot-record-format.md), section 12.7). The six values of `shot`, the benchmark and the OpenGolfSim output do not use it (owner decision of 2 January 2027).
+
+Method (the limits are in `AnalysisSettings`):
+
+1. **The velocity of the club at the impact.** The club is still turning up when it comes to the ball. Thus the direction between two club points is too much down.
+   - `"curve"`: with 3 club points or more before the impact and an impact time at most `club_impact_gap_max_ms` (9 ms) after the last point, each axis is a quadratic in the time (through 3 points, or the least-squares fit of more). The velocity is the one at the impact time.
+   - **The check of the curve.** With 4 points or more, the residuals of the points against the curve give a chi-square (with the covariance of the residuals). When it is larger than the degrees of freedom, the uncertainty that the curve gets from the points is multiplied by sqrt(chi-square / degrees of freedom). The degrees of freedom are 3 for each point above 3 with two cameras, and 2 with one camera (all its points are on one plane). A curve of exactly 3 points goes through its points: there are no residuals, and nothing checks it against the model. A wrong point, or a club that does not have a constant acceleration, then gives a wrong angle with an uncertainty that is too small, and no sign of it.
+   - `"last_interval"`: in the other cases, the velocity is the mean between the last 2 points. The club speed can use 3 points (section 8.6), this velocity does not. The value is not corrected: it is usually too much down, and the play screen tells it. The turn until the impact is in the uncertainty, with one of two values, never the two together, because it is the same effect: with an impact time, `club_attack_turn_sigma_deg_per_ms` (0.5° for each ms; the median rate on 26 real curves is 0.48, measured by the reviewer) x the time from the centre of the interval to the impact, also when the impact is more than 9 ms after the last point; without an impact time, or with one before the last point, the fixed `club_attack_curve_sigma_deg` (3.0°). The value is `estimated` at best. Long before the impact (more than 10 ms from the centre of the interval) its uncertainty is above 5°, and there is no value.
+   - A curve with an uncertainty of the attack angle above the limit of an `estimated` value (5°) is not used: `"last_interval"` applies.
+2. **The attack angle** is the angle of this velocity above the horizontal plane of the target frame: the formula, the orientation (session calibration, else nominal) and the uncertainty of the level are those of the vertical launch angle (section 8.5). Negative: the club moves down.
+3. **The height at the impact** is the club point at the impact time minus the centre of the ball at rest, along the vertical axis of the target frame, in mm. Positive: above the centre. It needs an impact time at most 9 ms after the last point, and a place along the target line between 60 mm behind the centre of the ball (`club_impact_behind_max_mm`) and 10 mm in front of it (`club_impact_ahead_max_mm`). Without that, the club point did not come to the ball, and there is no height. An impact time before the last point gives no height and the reason `impact_before_point`.
+4. **The contact class**: `"topped"` with a height of `club_topped_height_mm` (30 mm) or more, else `"solid"`. Without a height there is no class.
+
+The uncertainty uses the covariance of all the club points together (`positions_cov`), because the points of one camera have the same error of the depth. The height also contains the uncertainty of the ball at rest, of the impact time and of the level. With `"last_interval"` it contains the curve of the path: a velocity v that turns at the rate w leaves the straight line through the last 2 points by w x v x dt x (dt + T) / 2 at the time dt after the last point, where T is the time between the 2 points and w is the value of `club_attack_turn_sigma_deg_per_ms`. Status: the attack angle is `measured` only with the method `stereo`, a session calibration, no warning of the club step for one of the points (`warnings` and `positions_warnings`) and the method `"curve"`, within the limit of section 10.2. The height and the class are always `estimated`. The quality flags do not change these values.
+
+**Limits:**
+
+- The club point is a bright edge near the toe and the sole of the club. It is not the centre of the face. Another club, or another light, can give another edge, thus another height.
+- The limit of 30 mm comes from 40 shots with a foam ball and one 6 iron, without a reference device. For another club it is not examined.
+- The club path, the face angle and the dynamic loft are not measured.
+
+**Result on 88 real records** (30 December 2026 and 1 January 2027, measured by the fix agent; no reference device):
+
+| Item | Result |
+| --- | --- |
+| Records with a velocity of the club | 62: 40 with two cameras, 22 with one camera |
+| Attack angle, method `"curve"` | 15 records, median −4.3°, quartiles −6.3° and −3.6° |
+| Attack angle, method `"last_interval"` | 38 records, median −7.1°, quartiles −10.1° and −5.4° |
+| Height at the impact | 40 records: 31 `"solid"`, 9 `"topped"`; 13 with the method `"curve"`, 27 with `"last_interval"` |
+| Good hits (ball speed / club speed 0.9 or more) with a height | 29: median 10.4 mm, standard deviation 8.1 mm; none is `"topped"` |
+| Bad hits (less than 0.9) with a height | 11: median 35.1 mm; 9 are `"topped"` |
+
+The same records gave the limit, thus the last two lines are not an independent check.
+
+**The rule for the limit of 30 mm.** For each limit from 18 mm to 32 mm, count the faults on the 40 records with a height: the bad hits that are not `"topped"`, plus the good hits that are. The default is the limit with the fewest faults. When a range of limits has the same count, it is the middle of the range, rounded to a whole mm. A bad hit has ball speed / club speed below 0.9.
+
+| Limit (mm) | Bad hits found, of 11 | Good hits wrong, of 29 | Faults, of 40 |
+| --- | --- | --- | --- |
+| 18 | 10 | 6 | 7 |
+| 19 | 10 | 5 | 6 |
+| 20 | 9 | 5 | 7 |
+| 21 | 9 | 4 | 6 |
+| 22 | 9 | 3 | 5 |
+| 23 | 9 | 3 | 5 |
+| 24 | 9 | 2 | 4 |
+| 25 | 9 | 2 | 4 |
+| 26 | 9 | 2 | 4 |
+| 27 | 9 | 1 | 3 |
+| 28 | 9 | 1 | 3 |
+| 29 | 9 | 0 | 2 |
+| 30 | 9 | 0 | 2 |
+| 31 | 9 | 0 | 2 |
+| 32 | 8 | 0 | 3 |
+
+The limits 29 mm to 31 mm have the fewest faults, thus the default is 30 mm. The first default was 25 mm. It came from heights for which a line through the last 3 points was possible. The line through the last 2 points changed the heights of `"last_interval"`, and two bad hits at 26 mm and 27 mm are now above 31 mm.
 
 ### 8.7 Step 7: spin
 
@@ -1765,6 +1825,7 @@ The vision design owns the rules (the status, the flags, the confidence). Sectio
 | `shot.<key>` (`value`, `uncertainty`, `status`, `confidence`, `method`) | `Quality.values[key]` (`ShotValue`) |
 | `radar.<key>` | `RadarValues` (section 8.6; section 8.10 gives the method). Status `measured` (a value) or `none` (no value), confidence `null`. |
 | `comparison.radar_ball_difference`, `comparison.radar_club_difference` | `ClubResult` |
+| `club` (`attack_angle_deg`, `height_at_impact_mm`, `contact`, `points`, `reason`), issue #689 | `ClubDelivery` (section 8.6.3) |
 | `times.flash_us` | The `Flash.start_us` values that the positions used |
 | `times.impact_us`, `times.launch_us`, `times.mic_difference_us` | `ClubResult.impact_us`, `BallFit.launch_us`, `ClubResult.mic_difference_us` |
 | `times.impact_utc`, `times.duration_ms` | The caller (the clock relation of the record, and the time of the calculation) |
@@ -2368,6 +2429,8 @@ Each value has two limits of the standard uncertainty (first values). The target
 | `spin_rate_rpm` | 5 % | 50 % (a spin from the model has a large uncertainty) |
 | `spin_axis_deg` | 1.5° | 10° |
 
+The values of the object `club` (section 8.6.3) have their own limits: the attack angle has those of `vla_deg`, and a height with an uncertainty above 20 mm has the status `none`.
+
 The estimated limits of the angles (5 degrees) let a shot without a session calibration give an `estimated` VLA from the nominal orientation (3 degrees, section 8.5). Its HLA has the status `none`: the aim of the nominal orientation is not known (section 8.5, review of task V4-T4).
 
 ### 10.3 Status of each value
@@ -2522,6 +2585,7 @@ There are no ball values since analysis 0.19.0 (issue #627): the flight fit need
         default_lens.py    the default lens without a camera calibration (section 11.4)
         reference.py       step 5
         club.py            step 6: club, club_differences (section 8.6, task V6-T2)
+        clubdelivery.py    the attack angle, the height at the impact and the contact class (section 8.6.3)
         radar.py           radar_input, record_track: the club speed from the radar samples (section 8.10)
         pattern.py         the marking pattern as data (section 8.7.1, step 2)
         patterns/          dot-pattern-a1.json: the copy of the pattern file of the jig (section 8.7.1, step 2)
@@ -2568,6 +2632,7 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
 | `quality` | `Quality` | The flags, the six values and `result` (section 8.8) |
 | `ball_at_rest` | `BallAtRest` or `None` | Section 8.3 |
 | `detections`, `association`, `positions`, `fit`, `angles`, `club`, `spin` | The output of each step | In the memory only, for the debug view and the benchmark. The result file does not keep them (section 8.9). |
+| `club_delivery` | `ClubDelivery` or `None` | Section 8.6.3 |
 | `cameras_used` | tuple of text | `("a", "b")` for the method `stereo`, the one camera for the method `radius`, empty without positions (addition of task V4-T4; section 8.9) |
 | `camera_text` | dict of camera to text | `cameras.<x>.text` of `analysis.json`: why a camera gave no position, and why the fit failed. Empty text if the camera gave positions. |
 | `spin_measurement` | `SpinMeasurement` or `None` | The measured spin of a marked ball (section 8.7.1): the orientation of each image with its reason, the reason of a shot without a measured spin, and the selection of the turns. `None` for a ball that is not marked. In the memory only. Added by Vision 8. |

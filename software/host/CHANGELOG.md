@@ -13,6 +13,7 @@ Rules:
 
 ### Added
 
+- The page Play has a small club panel beside the radar plot: the contact ("Solid" or "Topped", an estimate), the attack angle of the club at the impact (or "before impact", when the images do not give the angle at the impact), and a side view with the lines of the club and the ball. The values are in the new object `club` of `analysis.json`; the shot values and the OpenGolfSim output do not change. The limit for "Topped" comes from 40 foam-ball shots with one 6 iron (#689).
 - The page Setup tells how many ball pictures each shot gives at the present place of the ball, for a ball of 25 m/s and 12 degrees, and how far to move the ball for more of them. It shows in the step "Session calibration" when the tee watcher found a ball at rest (#683).
 - The analysis tells when the ball left the picture of a camera: a note such as "The ball left the picture after ball flash 3 (flashes 4 to 7 are outside)" and the quality flag `ball_left_picture`. The values do not change (#683).
 - The camera calibration finds the two lenses and the position of camera B in one common calculation, with the shape of the printed board as unknowns. Single wrong corners (a fault of the print, glitter of the strobe light, a covered square) get a small weight, and their picture stays in use. The result tells how far the board is from its numbers. Pictures of 1 January 2027 that were refused now give a calibration inside the targets (#679).
