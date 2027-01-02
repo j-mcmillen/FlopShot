@@ -1116,14 +1116,14 @@ After the session name, the box gives the mode of the session (section 10.3). In
     | +------------+ +------------+ +----------+ | .---. TEE     | [PASS]        |
     | | CLUB SPEED | | SPIN       | | SPIN AXIS| |( -o- )READY   | ok  frame_a   |
     | |  85.2  mph | | 7100   rpm | | -     deg| | '---'         | ok  frame_b   |
-    | | measured   | | estimated  | | not avail| +-------------------------------+
-    | +------------+ +------------+ +----------+ | Radar: Q and I, detector      |
-    | | SMASH FACTOR  1.47   | CARRY  -        | | value, trigger, impact,       |
-    | +----------------------------------------+ | flashes                       |
-    | Shot  Time   Club Ball speed ... Result    |                               |
-    | #0042 14:31  7i   125.3 mph  ... ok        |                               |
-    | #0041 14:30  7i   FAIL: no frame B         |                               |
-    | #0040 14:29  7i   MISSED                   |                               |
+    | | measured   | | estimated  | | not avail| +-------------------+-----------+
+    | +------------+ +------------+ +----------+ | Radar: Q and I,   | CLUB      |
+    | | SMASH FACTOR  1.47   | CARRY  -        | | detector value,   | Solid   / |
+    | +----------------------------------------+ | trigger, impact,  | 3.9°   o  |
+    | Shot  Time   Club Ball speed ... Result    | flashes           | down --   |
+    | #0042 14:31  7i   125.3 mph  ... ok        |                   |           |
+    | #0041 14:30  7i   FAIL: no frame B         |                   |           |
+    | #0040 14:29  7i   MISSED                   |                   |           |
     +--------------------------------------------+-------------------------------+
     | Club [7i]  Ball [normal]  Player [Jordan] [L Apply to #0042]  [note field] |
     +----------------------------------------------------------------------------+
@@ -1201,12 +1201,13 @@ When the tee watcher found the ball still on the tee after the shot, the app set
 **The club panel** (issue #689, `flopshot.ui.club_panel`) is a small box beside the radar plot. It shows the object `club` of the analysis result ([shot record format](shot-record-format.md), section 12.7):
 
 - The contact class "Solid" or "Topped", always with the mark "estimated".
-- The attack angle in words, for example "3.9° down", with its uncertainty and its mark. The uncertainty is only in the tooltip when the box is too narrow.
+- The attack angle in words, for example "3.9° down", with its uncertainty and its mark. The uncertainty is only in the tooltip when the box is too narrow. An angle of the method `"last_interval"` is not the angle at the impact: the text is then "7.7° down, before impact", and the tooltip tells that the angle is usually too much down.
 - A side view: the ground, the ball, the line of the club at the attack angle and the line of the ball at the vertical launch angle. The angles are the true angles, the target is at the right. A line without a value is not there.
 - Without a class but with an angle: "contact not known" and the angle. Without the two: "no club track", or "not available" for a result without the object `club` or without a sufficiently certain value. These texts are grey: they are not a fault.
 - The tooltip has the height of the club point, the methods and the limits of the values (the bright edge near the toe and the sole, the 40 shots with one 6 iron).
 
 The panel becomes dim with the other values while a newer shot is in work. It does not change the place of a shot value. In a narrow radar plot the title has smaller letters, so that the names of the markers stay visible.
+
 **The box "Capture checks"** has the record number and the verdict in its title, for example "CAPTURE CHECKS #0042 PASS": PASS (green), FAIL (red) or MISSED (orange). The captions of the images and the title of the radar plot start with the record number too. While a newer shot is in work, the verdict is grey and the title has the words "previous shot": the verdict is not the verdict of the new shot. Below it is the list of the checks (section 13). The required checks are in bold. The required checks that failed are the first rows, then the other checks that failed, then the rest in the sequence of the record. The shot browser has the same list. A text that is too long ends with "...", and its tooltip gives all of it.
 
 **The warning of the live calibration** (issue #411, owner decisions of 24 and 25 December 2026). The live analysis can have no camera calibration, or a calibration that is not complete. Without a camera calibration no shot goes to OpenGolfSim; without a session calibration only, the shots go (section 16.1). In the two cases the main window shows a warning that stays. It is not only a message. The window gets the state from the event `LiveCalibrationStatus` of the core. The warning shows while the two conditions are true:

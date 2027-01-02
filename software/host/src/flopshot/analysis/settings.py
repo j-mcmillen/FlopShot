@@ -178,8 +178,9 @@ class AnalysisSettings:
     club_impact_ahead_max_mm: float = 10.0
     #: A club point that is this much or more above the centre of the ball at the impact is a topped
     #: shot (mm). An estimate: from 40 shots with a foam ball and one 6 iron, without a reference
-    #: device. Of the 11 bad hits it found 9, and it was wrong for 1 of the 29 good hits.
-    club_topped_height_mm: float = 25.0
+    #: device. The middle of the limits with the fewest faults (29 mm to 31 mm): of the 11 bad hits
+    #: it finds 9, and it is wrong for none of the 29 good hits. The same shots gave the limit.
+    club_topped_height_mm: float = 30.0
 
     # --- Step 8: the quality flags (section 10.1, task V4-T5) ---
     #: ``few_ball_images``: the fit uses fewer positions than this value.

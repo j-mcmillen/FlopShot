@@ -1510,7 +1510,7 @@ The names of `method` (one list for the file and for the vision design):
 | `"radar"` | From the side radar data, with the correction for the direction of the radar | `radar.club_speed_mps`, `radar.ball_speed_mps`; `club_speed_mps` if only the radar gave a speed or if the radar is the better source of two that disagree |
 | `"fusion"` | The mean of the images and the radar, each with a weight from its uncertainty (issue #627, section 12.7) | `club_speed_mps` |
 | `"curve"` | From the curve through 3 club points or more, at the time of the impact (issue #689, section 12.7) | `club.attack_angle_deg`, `club.height_at_impact_mm` |
-| `"last_interval"` | From the last club points before the impact, without the curve (issue #689, section 12.7) | `club.attack_angle_deg`, `club.height_at_impact_mm` |
+| `"last_interval"` | From the last 2 club points before the impact, without the curve: an attack angle is the angle before the impact, usually too much down (issue #689, section 12.7) | `club.attack_angle_deg`, `club.height_at_impact_mm` |
 
 A reader that does not know a value of `method` uses the status only.
 
@@ -1684,11 +1684,11 @@ Fields of `club` (issue #689; the [vision design](vision-design.md), section 8.6
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `attack_angle_deg` | value object | The angle of the movement of the club at the impact, above the horizontal plane, in degrees. Negative: the club moves down. |
+| `attack_angle_deg` | value object | The angle of the movement of the club at the impact, above the horizontal plane, in degrees. Negative: the club moves down. With the method `"last_interval"` it is the angle between the last 2 club points, before the impact. It can have the status `"none"` while there is a height. |
 | `height_at_impact_mm` | value object | The height of the club point above the centre of the ball at the impact, in mm. Negative: below the centre. The club point is a bright edge near the toe and the sole, not the centre of the face. `"estimated"` at best. |
 | `contact` | text | `"solid"` or `"topped"`, always an estimate from the height. `null` without a height. |
 | `points` | integer | The number of the club points before the impact |
-| `reason` | text | Why the height, or the two values, are missing, for example `"few_club_images"`, `"no_ball_at_rest"`, `"no_impact_time"`, `"impact_too_late"`, `"not_at_ball"`, `"level_not_known"` or `"not_certain"`. `null` with a height. |
+| `reason` | text | Why the height, or the two values, are missing, for example `"few_club_images"`, `"no_ball_at_rest"`, `"no_impact_time"`, `"impact_before_point"` (the impact time is before the last club point), `"impact_too_late"` (the impact is too long after the last club point), `"not_at_ball"`, `"level_not_known"` or `"not_certain"`. `null` with a height. |
 
 These values are not shot data keys: they are not in `shot`, in the data set index or in the OpenGolfSim output. Example:
 
@@ -1701,6 +1701,7 @@ These values are not shot data keys: they are not in `shot`, in the data set ind
   "reason": null
 }
 ```
+
 ### 12.8 Result from one camera only
 
 If fewer than 2 flashes give a ball position in the two cameras, the analysis uses the method with one camera (`"radius"`). The radius of the ball image gives the distance to the camera. This distance is less accurate than a distance from two cameras.

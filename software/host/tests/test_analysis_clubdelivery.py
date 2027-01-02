@@ -255,16 +255,16 @@ def test_the_rules_of_the_height(gap_ms: float, along: float, reason: str | None
 
 
 def test_the_limit_of_a_topped_shot() -> None:
-    assert deliver(track(height=24.0)).contact == "solid"
-    assert deliver(track(height=26.0)).contact == "topped"
-    assert deliver(track(height=26.0), club_topped_height_mm=30.0).contact == "solid"
-    assert deliver(track(height=26.0)).height_at_impact.status == "estimated"
+    assert deliver(track(height=29.0)).contact == "solid"
+    assert deliver(track(height=31.0)).contact == "topped"
+    assert deliver(track(height=31.0), club_topped_height_mm=35.0).contact == "solid"
+    assert deliver(track(height=31.0)).height_at_impact.status == "estimated"
     # A height that is exactly the limit is topped.
-    exact = deliver(track(height=26.0)).height_at_impact.value
+    exact = deliver(track(height=31.0)).height_at_impact.value
     assert exact is not None
-    assert deliver(track(height=26.0), club_topped_height_mm=exact).contact == "topped"
+    assert deliver(track(height=31.0), club_topped_height_mm=exact).contact == "topped"
     above = math.nextafter(exact, math.inf)
-    assert deliver(track(height=26.0), club_topped_height_mm=above).contact == "solid"
+    assert deliver(track(height=31.0), club_topped_height_mm=above).contact == "solid"
 
 
 def test_the_orientation_is_that_of_the_launch_angles() -> None:

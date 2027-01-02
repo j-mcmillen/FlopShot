@@ -1471,35 +1471,57 @@ Method (the limits are in `AnalysisSettings`):
 
 1. **The velocity of the club at the impact.** The club is still turning up when it comes to the ball. Thus the direction between two club points is too much down.
    - `"curve"`: with 3 club points or more before the impact and an impact time at most `club_impact_gap_max_ms` (9 ms) after the last point, each axis is a quadratic in the time (through 3 points, or the least-squares fit of more). The velocity is the one at the impact time.
-   - `"last_interval"`: in the other cases, the velocity is `v_unit_mps`, the mean of the last interval. The remaining turn is not known: `club_attack_curve_sigma_deg` (3.0°) adds to the uncertainty, and the value is `estimated`. The value is not corrected: it is usually too much down.
+   - **The check of the curve.** With 4 points or more, the residuals of the points against the curve give a chi-square (with the covariance of the residuals). When it is larger than the degrees of freedom, the uncertainty that the curve gets from the points is multiplied by sqrt(chi-square / degrees of freedom). The degrees of freedom are 3 for each point above 3 with two cameras, and 2 with one camera (all its points are on one plane). A curve of exactly 3 points goes through its points: there are no residuals, and nothing checks it against the model. A wrong point, or a club that does not have a constant acceleration, then gives a wrong angle with an uncertainty that is too small, and no sign of it.
+   - `"last_interval"`: in the other cases, the velocity is the mean between the last 2 points. The club speed can use 3 points (section 8.6), this velocity does not. The value is not corrected: it is usually too much down, and the play screen tells it. The turn until the impact is in the uncertainty, with one of two values, never the two together, because it is the same effect: with an impact time, `club_attack_turn_sigma_deg_per_ms` (0.5° for each ms; the median rate on 26 real curves is 0.48, measured by the reviewer) x the time from the centre of the interval to the impact, also when the impact is more than 9 ms after the last point; without an impact time, or with one before the last point, the fixed `club_attack_curve_sigma_deg` (3.0°). The value is `estimated` at best. Long before the impact (more than 10 ms from the centre of the interval) its uncertainty is above 5°, and there is no value.
    - A curve with an uncertainty of the attack angle above the limit of an `estimated` value (5°) is not used: `"last_interval"` applies.
 2. **The attack angle** is the angle of this velocity above the horizontal plane of the target frame: the formula, the orientation (session calibration, else nominal) and the uncertainty of the level are those of the vertical launch angle (section 8.5). Negative: the club moves down.
-3. **The height at the impact** is the club point at the impact time minus the centre of the ball at rest, along the vertical axis of the target frame, in mm. Positive: above the centre. It needs an impact time at most 9 ms after the last point, and a place along the target line between 60 mm behind the centre of the ball (`club_impact_behind_max_mm`) and 10 mm in front of it (`club_impact_ahead_max_mm`). Without that, the club point did not come to the ball, and there is no height.
-4. **The contact class**: `"topped"` with a height of `club_topped_height_mm` (25 mm) or more, else `"solid"`. Without a height there is no class.
+3. **The height at the impact** is the club point at the impact time minus the centre of the ball at rest, along the vertical axis of the target frame, in mm. Positive: above the centre. It needs an impact time at most 9 ms after the last point, and a place along the target line between 60 mm behind the centre of the ball (`club_impact_behind_max_mm`) and 10 mm in front of it (`club_impact_ahead_max_mm`). Without that, the club point did not come to the ball, and there is no height. An impact time before the last point gives no height and the reason `impact_before_point`.
+4. **The contact class**: `"topped"` with a height of `club_topped_height_mm` (30 mm) or more, else `"solid"`. Without a height there is no class.
 
-The uncertainty uses the covariance of all the club points together (`positions_cov`), because the points of one camera have the same error of the depth. The height also contains the uncertainty of the ball at rest, of the impact time and of the level. Status: the attack angle is `measured` only with the method `stereo`, a session calibration, no warning of the club step and the method `"curve"`, within the limit of section 10.2. The height and the class are always `estimated`. The quality flags do not change these values.
+The uncertainty uses the covariance of all the club points together (`positions_cov`), because the points of one camera have the same error of the depth. The height also contains the uncertainty of the ball at rest, of the impact time and of the level. With `"last_interval"` it contains the curve of the path: a velocity v that turns at the rate w leaves the straight line through the last 2 points by w x v x dt x (dt + T) / 2 at the time dt after the last point, where T is the time between the 2 points and w is the value of `club_attack_turn_sigma_deg_per_ms`. Status: the attack angle is `measured` only with the method `stereo`, a session calibration, no warning of the club step for one of the points (`warnings` and `positions_warnings`) and the method `"curve"`, within the limit of section 10.2. The height and the class are always `estimated`. The quality flags do not change these values.
 
 **Limits:**
 
 - The club point is a bright edge near the toe and the sole of the club. It is not the centre of the face. Another club, or another light, can give another edge, thus another height.
-- The limit of 25 mm comes from 40 shots with a foam ball and one 6 iron, without a reference device. For another club it is not examined.
+- The limit of 30 mm comes from 40 shots with a foam ball and one 6 iron, without a reference device. For another club it is not examined.
 - The club path, the face angle and the dynamic loft are not measured.
 
-**Result on 88 real records** (29 December 2026 to 1 January 2027, measured by the build agent; no reference device):
+**Result on 88 real records** (30 December 2026 and 1 January 2027, measured by the fix agent; no reference device):
 
 | Item | Result |
 | --- | --- |
 | Records with a velocity of the club | 62: 40 with two cameras, 22 with one camera |
-| Attack angle of the last interval, without the correction, 62 records | Median −7.9°, quartiles −9.3° and −6.1° |
 | Attack angle, method `"curve"` | 15 records, median −4.3°, quartiles −6.3° and −3.6° |
-| Attack angle, method `"last_interval"` | 46 records, median −7.7°, quartiles −10.7° and −6.1° |
-| Height at the impact | 40 records: 29 `"solid"`, 11 `"topped"` |
-| Good hits (ball speed / club speed 0.9 or more) with a height | 29: median 8.7 mm, standard deviation 8.7 mm; 2 are `"topped"` (wrong) |
-| Bad hits (less than 0.9) with a height | 11: median 34.1 mm; 9 are `"topped"` |
+| Attack angle, method `"last_interval"` | 38 records, median −7.1°, quartiles −10.1° and −5.4° |
+| Height at the impact | 40 records: 31 `"solid"`, 9 `"topped"`; 13 with the method `"curve"`, 27 with `"last_interval"` |
+| Good hits (ball speed / club speed 0.9 or more) with a height | 29: median 10.4 mm, standard deviation 8.1 mm; none is `"topped"` |
+| Bad hits (less than 0.9) with a height | 11: median 35.1 mm; 9 are `"topped"` |
 
 The same records gave the limit, thus the last two lines are not an independent check.
 
-**The limit of 25 mm, derived again with these heights.** The first value came from heights that a straight line gave. With the heights of this method and the same 40 records, each limit between 24 mm and 26 mm gives the best separation: 9 of 11 bad hits found, 2 of 29 good hits wrong. 20 mm finds 9 with 5 wrong, 22 mm finds 9 with 3 wrong, 27 mm finds 8 with 1 wrong, and 29 mm finds 7 with 0 wrong. Thus the default stays 25 mm.
+**The rule for the limit of 30 mm.** For each limit from 18 mm to 32 mm, count the faults on the 40 records with a height: the bad hits that are not `"topped"`, plus the good hits that are. The default is the limit with the fewest faults. When a range of limits has the same count, it is the middle of the range, rounded to a whole mm. A bad hit has ball speed / club speed below 0.9.
+
+| Limit (mm) | Bad hits found, of 11 | Good hits wrong, of 29 | Faults, of 40 |
+| --- | --- | --- | --- |
+| 18 | 10 | 6 | 7 |
+| 19 | 10 | 5 | 6 |
+| 20 | 9 | 5 | 7 |
+| 21 | 9 | 4 | 6 |
+| 22 | 9 | 3 | 5 |
+| 23 | 9 | 3 | 5 |
+| 24 | 9 | 2 | 4 |
+| 25 | 9 | 2 | 4 |
+| 26 | 9 | 2 | 4 |
+| 27 | 9 | 1 | 3 |
+| 28 | 9 | 1 | 3 |
+| 29 | 9 | 0 | 2 |
+| 30 | 9 | 0 | 2 |
+| 31 | 9 | 0 | 2 |
+| 32 | 8 | 0 | 3 |
+
+The limits 29 mm to 31 mm have the fewest faults, thus the default is 30 mm. The first default was 25 mm. It came from heights for which a line through the last 3 points was possible. The line through the last 2 points changed the heights of `"last_interval"`, and two bad hits at 26 mm and 27 mm are now above 31 mm.
+
+
 ### 8.7 Step 7: spin
 
 | Item | Value |
@@ -2348,6 +2370,7 @@ Each value has two limits of the standard uncertainty (first values). The target
 | `spin_axis_deg` | 1.5° | 10° |
 
 The values of the object `club` (section 8.6.3) have their own limits: the attack angle has those of `vla_deg`, and a height with an uncertainty above 20 mm has the status `none`.
+
 The estimated limits of the angles (5 degrees) let a shot without a session calibration give an `estimated` VLA from the nominal orientation (3 degrees, section 8.5). Its HLA has the status `none`: the aim of the nominal orientation is not known (section 8.5, review of task V4-T4).
 
 ### 10.3 Status of each value
