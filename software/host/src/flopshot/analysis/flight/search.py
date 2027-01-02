@@ -25,6 +25,10 @@ from flopshot.analysis.flight.path import Path, shown
 from flopshot.analysis.flight.score import ScoreMap
 from flopshot.analysis.settings import AnalysisSettings
 
+#: Two flashes are farther apart than this (s). The controller permits 421 us or more (controller
+#: link, section 7.7).
+FLASH_GAP_S = 4e-4
+
 
 @dataclass(frozen=True, slots=True)
 class Event:
@@ -80,6 +84,8 @@ class Scene:
     tee: np.ndarray | None = None
     #: The peaks of ``maps``. Those that are not given are calculated.
     peaks: dict[tuple[str, int], np.ndarray] = field(default_factory=dict)
+    #: True for a stream window (``Pictures.stream``).
+    stream: bool = False
 
     def __post_init__(self) -> None:
         s = self.settings
@@ -327,6 +333,23 @@ class Scene:
         i, j = np.nonzero(ok)
         return p[i, j], a[i, 3] + b[j, 3]
 
+    def can_be_away(self, rests: Sequence[Rest]) -> bool:
+        """True if no camera shows a ball at rest in two pictures (stream mode, issue #692): each
+        place of ``rests`` is then possibly the first image of the ball in flight. That is usual
+        for a shot without a flash before the impact."""
+        if not self.stream:
+            return False
+        for rest in rests:
+            for cam in rest.cameras:
+                view = self.views[cam]
+                xy, r = view.project(rest.p), self.size(view, rest.p)
+                frames = sorted({f for e in self.events.get(cam, ()) for f in e.frames})[:2]
+                maps = [self.maps[cam, f] for f in frames if (cam, f) in self.maps]
+                looks = [float(np.nan_to_num(m.look(xy, r))) for m in maps]
+                if len(looks) == 2 and min(looks) >= self.settings.flight_rest_sure:
+                    return False
+        return True
+
     def stereo_places(self) -> tuple[np.ndarray, np.ndarray]:
         """The times (n,) and the positions (n, 3) of all the pairs of places of one flash."""
         if "a" not in self.views or "b" not in self.views:
@@ -425,7 +448,7 @@ class Scene:
         t, p = self.stereo_places()
         if not len(t):
             return []
-        i, j = np.nonzero(t[None, :] > t[:, None] + 1e-3)
+        i, j = np.nonzero(t[None, :] > t[:, None] + FLASH_GAP_S)
         pairs = [(t[i], p[i], t[j], p[j])]
         for rest in rests:
             pairs.extend(self._with_one_camera(t, p, rest))
@@ -445,7 +468,8 @@ class Scene:
             return []
         out: list[Found] = []
         places: list[Rest | None] = list(rests)
-        if not rests or rests[0].score < s.flight_rest_sure:
+        away = self.can_be_away(rests)
+        if not rests or rests[0].score < s.flight_rest_sure or away:
             # The ball was possibly away before the first picture.
             places.append(None)
         for rest in places:
@@ -459,9 +483,12 @@ class Scene:
                 off = down - floor
                 ahead = off @ self.ahead
                 across = np.abs(off @ np.cross(self.ahead, self.up))
+                # A ball on a tee is higher than ``tee``: its path comes to that height behind the
+                # tee.
+                behind = 0.02 if rest is not None else s.flight_tee_reach_m
                 ok = (
                     np.isfinite(begin)
-                    & (ahead > -0.02)
+                    & (ahead > -behind)
                     & (ahead < s.flight_bounce_reach_m)
                     & (across < 0.5 * np.maximum(ahead, 0.0) + 0.03)
                 )
@@ -470,7 +497,8 @@ class Scene:
             # Without the ball at rest in the score: the time of the impact is not known here.
             # An image near the mat can be before the bounce: it does not count.
             total = self.score(start[ok], v[ok], t0[ok], None, begin[ok] + 1e-3)
-            for k in _different(total, v[ok], begin[ok], s.flight_starts_max):
+            most = s.flight_starts_away if away and rest is None else s.flight_starts_max
+            for k in _different(total, v[ok], begin[ok], most):
                 path = Path(
                     False,
                     float(t0[ok][k]),
@@ -500,7 +528,7 @@ class Scene:
             return out
         for cam, view in self.views.items():
             for e in self.events.get(cam, ()):
-                late = t < e.t - 1e-3
+                late = t < e.t - FLASH_GAP_S
                 for f in e.frames:
                     place = self.peaks.get((cam, f))
                     if place is None or not len(place) or not late.any():

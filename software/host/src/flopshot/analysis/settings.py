@@ -262,6 +262,10 @@ class AnalysisSettings:
     flight_grow_search: float = -0.09
     #: The number of starts of each model that the fit examines.
     flight_fits_max: int = 5
+    #: The same two numbers for the flights without a ball at rest, if no picture surely shows the
+    #: ball at rest (stream mode, issue #692): the club head can make better first scores.
+    flight_starts_away: int = 6
+    flight_fits_away: int = 12
     #: The choice between a straight path and a bounce. A straight path with a mean squared residual
     #: below this, and without an image that does not agree, passes its images.
     flight_bounce_chi2: float = 4.0

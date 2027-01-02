@@ -105,6 +105,9 @@ _RADAR_TWO_TEXT = (
 #: The flight fit (issue #627): the names of the two causes and of their flags.
 BALL_BOUNCED = "ball_bounced"
 IMAGES_DISAGREE = "ball_images_disagree"
+FEW_BALL_IMAGES = "few_ball_images"
+#: ``FitChecks.spacing_from_dark``.
+TWO_FLASHES_TEXT = "The ball speed comes from two flashes: it is correct if each flash gave light."
 BOUNCE_TEXT = (
     "The ball touched the mat after the impact. The values are for the flight after the bounce."
 )
@@ -212,6 +215,8 @@ def causes_of(
     off, hidden = bad_images(fit)
     if off or hidden:
         add(IMAGES_DISAGREE, (*_BALL, LAUNCH_KEY), _images_text(fit, off, hidden))
+    if c.spacing_from_dark:
+        add(FEW_BALL_IMAGES, _TIME, TWO_FLASHES_TEXT)
     if c.mic_contradiction:
         add("mic_disagrees", _TIME, "The launch time disagrees with the microphone.")
     if _radar_removes_speed(fit):
@@ -754,10 +759,11 @@ def flags_of(
     if fit_ok and n_positions < settings.flag_positions_min:
         out.append(
             FlagResult(
-                "few_ball_images",
+                FEW_BALL_IMAGES,
                 n_positions,
-                f"The fit uses {n_positions} ball positions.",
-                {},
+                f"The fit uses {n_positions} ball positions."
+                + (f" {TWO_FLASHES_TEXT}" if fit.checks.spacing_from_dark else ""),
+                _limits((BS,), "estimated") if fit.checks.spacing_from_dark else {},
                 _factors((BS, VLA, HLA, SR, SA), 0.9),
             )
         )

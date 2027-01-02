@@ -493,6 +493,9 @@ class FitChecks:
     flashes_skipped: int | None = None
     #: The time from ``launch_us`` to the first position of the fit (us).
     launch_lead_us: float | None = None
+    #: True: the path has two flashes only, and only the dark place between its images tells that
+    #: no ball image between them is lost (issue #692). The ball speed is then ``estimated``.
+    spacing_from_dark: bool = False
     #: ``launch_us`` less the launch time from the microphone (the impact time plus
     #: ``contact_half_us``), in us.
     mic_launch_difference_us: float | None = None

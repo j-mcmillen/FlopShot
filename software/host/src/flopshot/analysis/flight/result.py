@@ -26,7 +26,7 @@ from flopshot.analysis.flight.optics import View
 from flopshot.analysis.flight.path import Path, Seen
 from flopshot.analysis.flight.pictures import CAMERAS, Pictures
 from flopshot.analysis.flight.search import Rest
-from flopshot.analysis.flight.spacing import spacing_is_certain
+from flopshot.analysis.flight.spacing import spacing_evidence
 from flopshot.analysis.settings import AnalysisSettings
 from flopshot.analysis.types import (
     Association,
@@ -349,7 +349,10 @@ def _launch(c: Candidate, ctx: Context) -> tuple[float | None, float | None]:
     if path.straight:
         more = max(1.0, path.chi2 / path.dof) * s.flight_sigma_factor**2
         # The images can agree with more than one launch time (one picture with all the flashes).
-        # The time of the impact, if it is known, selected one of them.
+        # The time of the impact, if it is known, selected one of them. And if the ball at rest is
+        # possibly an image in flight, the launch was before it.
+        if not c.rest_sure:
+            return None, None
         if ctx.impact_s is None and launch_shifts(ctx.shot.scene, c):
             return None, None
         return path.t0, math.sqrt(max(float(path.cov[6, 6]) * more, 0.0))
@@ -380,14 +383,16 @@ def build(c: Candidate, reason: FitReason | None, ctx: Context) -> FlightResult:
     moving: dict[Camera, tuple[BallImage, ...]] = {
         cam: tuple(_ball_image(k, path, ctx) for k in good if k.camera == cam) for cam in CAMERAS
     }
+    spacing = None
     if reason is None:
         launches = [] if launch is None else [launch]
         if path.straight and c.rest is not None:
             launches = [path.t0, *(path.t0 + d for d in launch_shifts(ctx.shot.scene, c))]
         flashes = len(c.flashes(ctx.views, s.flight_agree_px))
-        if not spacing_is_certain(
-            c, launches, at_rest, moving, ctx.pictures, ctx.zero_us, s, flashes
-        ):
+        spacing = spacing_evidence(
+            c, ctx.shot, launches, at_rest, moving, ctx.pictures, ctx.zero_us, s, flashes
+        )
+        if spacing is None:
             reason = "few_images"
     by_flash: dict[tuple[str, int, int], list[Check]] = {}
     for k in good:
@@ -475,6 +480,7 @@ def build(c: Candidate, reason: FitReason | None, ctx: Context) -> FlightResult:
             else sum(1 for f in ctx.pictures.ball_flashes if launch_us < f.t_us < first)
         ),
         launch_lead_us=None if launch_us is None or first is None else first - launch_us,
+        spacing_from_dark=spacing == "dark",
     )
     fit = BallFit(
         t0_us=ctx.zero_us + 1e6 * t0,
