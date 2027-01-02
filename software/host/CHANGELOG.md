@@ -64,6 +64,7 @@ Rules:
 
 ### Changed
 
+- Detector 1.14.0: in stream mode the detector finds more of the dim ball images: a ball that the club head hides in part, images that touch, and a ball that is farther away. The values of the ball do not change, because the flight fit measures the pictures itself. The number of ball images and the note of a camera in `analysis.json` can change: analysis version 0.24.0 (#694).
 - While the pictures of the board, the focus step or the frames of a session calibration run, the app does not look for the ball on the tee, and it examines each picture of the board faster. It looks for the ball again when they stop, thus the gate can open at once after the calibration (#675).
 - The pages of the camera calibration, the focus and the session calibration change their widgets only after a change: the window needs 3 to 5 times less time during the pictures of the board, and the list "Still missing" does not jump any more (#675).
 - Stream cameras: the app takes all the frames that wait in one call and keeps up to 2 s of them, thus a busy app loses fewer frames. The log tells if lost frames were read too late by the app or were lost before it (#675).

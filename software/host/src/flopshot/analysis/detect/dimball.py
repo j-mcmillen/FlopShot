@@ -29,6 +29,11 @@ Method:
 3. The gates (``passes``): the radius, the level, the noise, the part of the light of the disc and
    the part of the outline that agree. When all the images of the frame are known, a smaller limit
    of the noise (``like_a_ball``) removes objects that are round but not a sphere.
+4. The second search (``find_hidden``, issue #694), only if the frame then has fewer ball images
+   than flashes. The first run of a fit in part 2 uses all the pixels, or those that agree with the
+   light of all of them. If a dark club head hides a half of the ball, or if the light of a second
+   image that is not known is in the disc, this light is wrong. Here the start is the light that
+   the largest number of the pixels have in common (``common_light``).
 
 The uncertainty is the sum of the fit, of the model (``MODEL_*_FRACTION``; the largest part for a
 full image), of the hidden part of the disc, of the part of the outline that does not agree and of
@@ -127,6 +132,8 @@ SHARE_MIN = 0.4
 SECTORS_MIN = 0.25
 SECTOR_BINS = 48
 SECTOR_RING_PX = 10.0
+#: The angle bins of ``DimBall.beyond``: its ring is thin, thus a bin is larger.
+BEYOND_BINS = 24
 #: The uncertainty of the model (relative to the radius), and the factor of the uncertainty of the
 #: fit: the noise of a compressed image is the same for the pixels of a block.
 MODEL_CENTRE_FRACTION = 0.02
@@ -145,6 +152,39 @@ AGAINST_RADIUS_FRACTION = 0.15
 #: Two images of one frame that overlap much (``_overlap``), relative to the radius.
 SAME_FRACTION = 0.6
 OVERLAP_FRACTION = 0.1
+#: The second search (part 4). The radius of a ball that flies away from the cameras: this part of
+#: the smallest radius of the context. The places of the start circles: two circles nearer than this
+#: part of the radius are one place.
+FAR_RADIUS_FRACTION = 0.85
+PLACE_FRACTION = 0.2
+#: Part 4: the disc of the pixels that give the light of a start circle (relative to the radius),
+#: the width of the window of the light (the largest light / the smallest one), the smallest part
+#: of these pixels in the window, and the smallest light (grey levels, with the black level).
+LIGHT_DISC_FRACTION = 0.85
+LIGHT_WINDOW = 1.25
+LIGHT_PART_MIN = 0.25
+#: Part 4: the first pixels of the fit: a residual below this part of the grey level of the model.
+LIGHT_AGREE_FRACTION = 0.15
+#: Part 4, the gates: the largest move of the circle from its start (relative to the radius), and
+#: the smallest part of the sectors.
+MOVE_FRACTION_MAX = 0.2
+SECTORS_MIN_HIDDEN = 0.35
+#: Part 4: the largest noise of an image with this level or more (grey levels) whose outline agrees
+#: on this part or more: a shoe or a leg is not round on all sides. An ellipsoid with a level of 20
+#: has a noise of 0.078.
+ROUND_LEVEL_MIN_DN = 25.0
+ROUND_SECTORS_MIN = 0.85
+ROUND_NOISE_LEVEL_MAX = 0.072
+#: Part 4: the largest radius relative to the largest one of the context: a ball that flies away is
+#: not much larger than the ball at rest (1 / 1.3 = 0.77 of the largest radius).
+NEAR_RADIUS_FRACTION = 0.85
+#: Part 4: the largest part of the outline where the object continues outside it (``beyond``),
+#: at the end of the search: a leg continues on one side or more.
+BEYOND_MAX = 0.21
+#: Part 4: an image with a radius below the range of the context is far away: nothing hides much of
+#: it, and its level is not more than this (grey levels).
+FAR_SHARE_MIN = 0.8
+FAR_LEVEL_MAX_DN = 20.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,6 +208,9 @@ class DimBall:
     #: The part of the outline where the pixels do not agree with the model (0 to 1). A sector
     #: without a pixel of the fit is not in ``sectors`` and not in this part.
     against: float = 0.0
+    #: The part of the outline where the object continues outside it: the pixels there are brighter
+    #: than the model (0 to 1). Only the second search (part 4) uses it.
+    beyond: float = 0.0
 
 
 def light_of(pixels: np.ndarray) -> np.ndarray:
@@ -320,6 +363,60 @@ def fit_balls(
     return best
 
 
+def common_light(prob: _Problem, circle: tuple[float, float, float]) -> tuple[float, float]:
+    """Part 4: the light of the ball image in the circle, if a part of the disc is hidden or has the
+    light of a second image: the light that the largest number of its pixels have in common, with
+    the light from the camera. And the part of the pixels that have it (0 to 1)."""
+    x, y, r = circle
+    q = np.array([*shading.start_sphere(prob.lens, x, y, r), 0.0, 0.0, 1.0])
+    if not np.all(np.abs(q) < dimfit.PARAMETER_MAX):
+        return 0.0, 0.0
+    shade = dimfit.sphere_part(prob.pixels, q).shade
+    use = np.hypot(prob.x - x, prob.y - y) < LIGHT_DISC_FRACTION * r
+    use &= shade > 0.2
+    n = int(np.count_nonzero(use))
+    if n < PIXELS_MIN:
+        return 0.0, 0.0
+    light = prob.grey[use] + BLACK_DN - (prob.pixels.background - prob.pixels.hidden)[use]
+    light = np.sort(np.where(prob.grey[use] > 0, light, 0.0) / shade[use])
+    last = np.searchsorted(light, LIGHT_WINDOW * light, side="right")
+    count = np.where(light >= LEVEL_MIN_DN, last - np.arange(n), 0)
+    k = int(np.argmax(count))
+    return float(np.median(light[k : max(int(last[k]), k + 1)])), float(count[k]) / n
+
+
+def fit_hidden(
+    image: np.ndarray,
+    starts: Sequence[tuple[float, float, float]],
+    flash_count: int,
+    camera_model: CameraModel | None,
+) -> list[DimBall] | None:
+    """Part 4: the fit of ``fit_balls`` from the pixels that have the same light: a club head that
+    hides a part of the ball, and the light of an image that is not known, are not in the first run.
+    The circles of ``starts`` stay for the first light."""
+    lens = shading.Lens.of(camera_model, image.shape)
+    prob = _Problem(image, lens, starts, flash_count)
+    if prob.grey.size < PIXELS_MIN:
+        return None
+    rows = []
+    for circle in starts:
+        light, part = common_light(prob, circle)
+        if part < LIGHT_PART_MIN and not rows:
+            return None
+        rows.append([*shading.start_sphere(lens, *circle), 0.0, 0.0, max(light, BLACK_DN + 5.0)])
+    p = np.array(rows)
+    if not np.all(np.abs(p) < dimfit.PARAMETER_MAX):
+        return None
+    res = dimfit._residuals(prob.pixels, [dimfit.sphere_part(prob.pixels, q) for q in p])
+    for _ in range(2):
+        use = np.abs(res) < np.maximum(AGREE_MIN_DN, LIGHT_AGREE_FRACTION * (res + prob.grey))
+        if np.count_nonzero(use) < PIXELS_MIN:
+            return None
+        p, res, _ = dimfit.minimise(prob.pixels, p, use, move=False)
+    use = np.abs(res) < np.maximum(AGREE_MIN_DN, LIGHT_AGREE_FRACTION * (res + prob.grey))
+    return _fit_from(prob, p, use) if np.count_nonzero(use) >= PIXELS_MIN else None
+
+
 def _explained(balls: Sequence[DimBall]) -> float:
     """The light that the ball images explain (grey levels x pixels)."""
     return sum(b.share * b.brightness * b.r * b.r for b in balls)
@@ -392,6 +489,11 @@ def _describe(
     good_in, bad_in = part(inside)
     good_out, bad_out = part(~inside)
     good, bad = good_in & good_out, bad_in | bad_out
+    outer = (d > r + 1.0) & (d < r + FIT_OUTSIDE_PX)
+    turn = np.arctan2(dy[outer], dx[outer]) / (2.0 * math.pi) + 0.5
+    sector = np.floor(turn * BEYOND_BINS).astype(np.intp) % BEYOND_BINS
+    brighter = np.bincount(sector[~agree[outer] & (res[outer] < 0.0)], minlength=BEYOND_BINS)
+    beyond = brighter >= 0.5 * np.maximum(np.bincount(sector, minlength=BEYOND_BINS), 1)
     noise = _noise(res[disc])
     var = FIT_SIGMA_FACTOR**2 * max(noise, 0.3) ** 2 * inverse
     against = float(np.count_nonzero(bad)) / SECTOR_BINS
@@ -419,6 +521,7 @@ def _describe(
         sectors=float(np.count_nonzero(good)) / SECTOR_BINS,
         noise_dn=noise,
         against=against,
+        beyond=float(np.count_nonzero(beyond)) / BEYOND_BINS,
     )
 
 
@@ -530,6 +633,158 @@ def start_circles(
     return out
 
 
+def passes_hidden(
+    ball: DimBall, start: tuple[float, float, float], r_min: float, r_max: float
+) -> bool:
+    """Part 4, the gates. ``r_min``: of the context."""
+    if not passes(ball, FAR_RADIUS_FRACTION * r_min, NEAR_RADIUS_FRACTION * r_max):
+        return False
+    if ball.r < r_min and (ball.share < FAR_SHARE_MIN or ball.level > FAR_LEVEL_MAX_DN):
+        return False
+    around = (
+        ball.level >= ROUND_LEVEL_MIN_DN
+        and ball.sectors >= ROUND_SECTORS_MIN
+        and ball.noise_dn <= ROUND_NOISE_LEVEL_MAX * ball.level
+    )
+    return (
+        (around or like_a_ball(ball))
+        and ball.sectors >= SECTORS_MIN_HIDDEN
+        and _near(start, (ball.x, ball.y), MOVE_FRACTION_MAX * start[2])
+    )
+
+
+def find_hidden(
+    image: np.ndarray,
+    r_min: float,
+    r_max: float,
+    flash_count: int,
+    camera_model: CameraModel | None,
+    known: Sequence[tuple[float, float, float]],
+    balls: Sequence[DimBall],
+) -> list[DimBall]:
+    """Part 4, the second search, for a frame with fewer ball images than flashes: ``balls`` and
+    the images that the first search does not find. These are a ball that a club head hides in part,
+    two images that touch (the fit of one of them alone does not agree, thus the other one was never
+    known), and a ball that flies away (``FAR_RADIUS_FRACTION``).
+
+    An accepted image that continues outside its circle (``beyond``) stays in the search, because
+    its neighbour is possibly not known yet. It is not in the result and it uses no flash."""
+    out = list(balls)
+    first = len(balls)
+    room = max(1, flash_count) - len(known) - first
+    #: For each image of ``out``: its circles, the last one is the one of ``out``, each with the
+    #: other new images (their index) that were in the same fit.
+    circles_of: list[list[tuple[DimBall, frozenset[int]]]] = [[(b, frozenset())] for b in balls]
+    places: list[tuple[float, float, float]] = []
+    smallest = FAR_RADIUS_FRACTION * r_min
+    for c in start_circles(image, r_min, r_max):
+        if (
+            all(not _near(c, k, PLACE_FRACTION * k[2]) for k in places)
+            and _contrast(image, *c) >= START_CONTRAST_DN
+        ):
+            places.append(c)
+
+    def good() -> list[int]:
+        """The new images that pass the gate ``BEYOND_MAX``, not more than the free flashes."""
+        return [k for k in range(first, len(out)) if out[k].beyond <= BEYOND_MAX][:room]
+
+    def result() -> list[DimBall]:
+        """The images of the first search and the good new ones. A fit with an image that is not in
+        the result does not count for its neighbour: that one gets its circle from before."""
+        kept = good()
+        got = []
+        for k in (*range(first), *kept):
+            usable = [b for b, others in circles_of[k] if others <= set(kept)]
+            if k >= first:
+                usable = [b for b in usable if b.beyond <= BEYOND_MAX]
+            got.append(usable[-1] if usable else out[k])
+        return got
+
+    def store(k: int, ball: DimBall, others: Sequence[int]) -> None:
+        circles_of[k].append((ball, frozenset(i for i in others if i >= first and i != k)))
+        out[k] = ball
+
+    def fit_group(k: int) -> None:
+        """The image ``k`` continues outside its circle. Fit it again with all the images of its
+        group: also with the neighbours of its neighbours, which were not in its fit. The group
+        counts only if each new image in it then passes all the gates."""
+        group = [k]
+        for i in group:
+            group += [
+                j
+                for j, b in enumerate(out)
+                if j not in group and _near((b.x, b.y), (out[i].x, out[i].y), b.r + out[i].r)
+            ]
+        if len(group) < 3:
+            return
+        starts = [(out[i].x, out[i].y, out[i].r) for i in group]
+        old = [q for q in known if any(_near(c, q, c[2] + q[2]) for c in starts)]
+        fit = fit_hidden(image, [*starts, *old], flash_count, camera_model)
+        if fit is None:
+            return
+        new = dict(zip(group, fit, strict=False))
+        for i, start in zip(group, starts, strict=True):
+            if i < first:
+                if not passes(new[i], smallest, r_max):
+                    return
+            elif (
+                not passes_hidden(new[i], start, r_min, r_max)
+                or new[i].beyond > BEYOND_MAX
+                or any(_near((new[i].x, new[i].y), q, KNOWN_FRACTION * q[2]) for q in known)
+            ):
+                return
+        if len(_overlap([new.get(i, b) for i, b in enumerate(out)])) < len(out):
+            return
+        for i in group:
+            if i >= first or like_a_ball(new[i]):
+                store(i, new[i], group)
+
+    tried: set[tuple[int, int]] = set()
+    again = True
+    while again:
+        again = False
+        for i, start in enumerate(places):
+            if len(good()) >= room:
+                return result()
+            circles = [(b.x, b.y, b.r) for b in out]
+            if any(_near(start, k, KNOWN_FRACTION * k[2]) for k in (*circles, *known)):
+                continue
+            touch = [k for k, c in enumerate(circles) if _near(start, c, start[2] + c[2])]
+            old = [k for k in known if _near(start, k, start[2] + k[2])]
+            if (i, len(out) if touch else 0) in tried:
+                continue
+            tried.add((i, len(out) if touch else 0))
+            fit = fit_hidden(
+                image, [start, *(circles[k] for k in touch), *old], flash_count, camera_model
+            )
+            if fit is None:
+                continue
+            new = fit[0]
+            if (
+                not passes_hidden(new, start, r_min, r_max)
+                or not all(passes(b, smallest, r_max) for b in fit[1 : 1 + len(touch)])
+                or any(_near((new.x, new.y), k, KNOWN_FRACTION * k[2]) for k in known)
+            ):
+                continue
+            # The common fit is better for the neighbour too, if it is still like a ball.
+            better = {
+                k: b for k, b in zip(touch, fit[1 : 1 + len(touch)], strict=True) if like_a_ball(b)
+            }
+            after = [*(better.get(k, b) for k, b in enumerate(out)), new]
+            if len(_overlap(after)) < len(after):  # the new image would replace a known one
+                continue
+            group = [*touch, len(out)]
+            out.append(new)
+            circles_of.append([(new, frozenset(k for k in touch if k >= first))])
+            for k, b in better.items():
+                store(k, b, group)
+            again = True
+    for k in range(first, len(out)):
+        if out[k].beyond > BEYOND_MAX and len(good()) < room:
+            fit_group(k)
+    return result()
+
+
 def find_dim_balls(
     image: np.ndarray,
     r_min: float,
@@ -587,4 +842,7 @@ def find_dim_balls(
     for start, before in failed:
         if room() and any(_near(start, (b.x, b.y), start[2] + b.r) for b in balls[before:]):
             add(start)
-    return _overlap([b for b in balls if like_a_ball(b)])
+    balls = [b for b in balls if like_a_ball(b)]
+    if room():
+        balls = find_hidden(image, r_min, r_max, flash_count, camera_model, known, balls)
+    return _overlap(balls)

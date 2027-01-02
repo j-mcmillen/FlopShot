@@ -1221,6 +1221,18 @@ An error also has the exit status 2. If the old code is the same as the code in 
 
 It writes nothing into the sessions. It compares the times only if the two versions used their compiled kernels. For the old code, build them one time in a second checkout of the old revision: the output gives the commands. Real shots are the important ones: the synthetic frames of the tests do not have the light and the compression of a real camera.
 
+### The ball images that the detector finds in real shots
+
+    uv run python tools/real_ball_images.py <session folder>... [--jobs 4] [--calibrations <folder>] [--list] [--rest] [--json <file>]
+
+The script counts, for the stored shots of stream mode, the ball images that are in the picture, those that are visible and those that the detector finds, for each session and camera (issue #694). For a visible image that the detector does not find, it names the step that loses it. The places of the ball come from the fitted flight path, which does not use the detector, and from a search in the difference of the lit frames; they are an estimate, not a truth. The text at the start of the script gives the limits: the type `search` also has glints and shoes. `--rest` compares the spread of the ball at rest between the frames of a shot with the stated uncertainty, for all the images and for the images with a radius uncertainty of 1.3 px or more and below it. It only reads the sessions and prints only numbers.
+
+### False ball images of round objects
+
+    uv run python tools/false_ball_objects.py [--count 100] [--seed 99] [--flashes 2] [--jobs 4]
+
+The script makes synthetic pictures of objects that are round but not a ball (an ellipsoid, a shoe with a strap, a box, a leg, cylinders, a soft spot). It prints how many of them give a ball image, with and without the second search of the detector (issue #694). Use it before and after a change of a limit. The rates are not those of a real room.
+
 ### Stored detections
 
 The detect step (the balls and the club in each frame) uses the largest part of the processor time of an analysis. An evaluation of a later step (club, spin) needs the same detections again each time. `StoredDetector` (`flopshot.analysis.detectstore`, issue #582) keeps them on the disk. Only the evaluation tool uses it. The live analysis, `flopshot-analyse` and the official benchmarks always calculate.

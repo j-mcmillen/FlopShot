@@ -203,7 +203,10 @@ log = logging.getLogger(__name__)
 #: usable" (``flash_not_exposed``). The values are those of 0.21.0.
 #: 0.23.0 (issue #689): the attack angle of the club, its height at the impact and the contact class
 #: (``flopshot.analysis.clubdelivery``). The other values are those of 0.22.0.
-ANALYSIS_VERSION = "0.23.0"
+#: 0.24.0 (issue #694): detector 1.14.0, more dim ball images of a stream window: ``ball_images``
+#: and the note of a camera can change. The values of the shot are those of 0.22.0.
+
+ANALYSIS_VERSION = "0.24.0"
 
 #: The most worker threads for parallel frame detection (issue #253; owner limit <= 4).
 _DETECT_WORKERS_MAX = 4
