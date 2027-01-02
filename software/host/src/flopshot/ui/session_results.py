@@ -183,10 +183,11 @@ def distance_text(distance_m: float) -> str:
     range, and the direction and the length of the movement (1 cm or more inside the limit)."""
     far = distance_m > FIXTURE_DISTANCE_MAX_M
     past = distance_m - FIXTURE_DISTANCE_MAX_M if far else FIXTURE_DISTANCE_MIN_M - distance_m
+    move_cm = math.ceil(round(100 * past, 3)) + 1
     return (
         f"The fixture is {distance_m:.3f} m from camera A: too {'far' if far else 'near'}. The "
         f"permitted distance is {PERMITTED_RANGE}. Move the fixture "
-        f"{'nearer to' if far else 'away from'} the unit by {math.ceil(round(100 * past, 3)) + 1} cm or a "
+        f"{'nearer to' if far else 'away from'} the unit by {move_cm} cm or a "
         f"little more. {AGAIN}"
     )
 
