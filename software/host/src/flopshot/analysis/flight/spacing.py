@@ -8,10 +8,10 @@ light of the ball at rest can exclude the other pairs: it tells how many flashes
 launch. In stream mode only the pictures exclude them: on the real records of 30 December 2026 the
 light gave a wrong number of flashes for about half of the balls at rest.
 
-In stream mode, a dark place is also evidence (issue #692): another pair needs a ball image at each
-flash between its two flashes, and after them while the ball is in the picture. If the two cameras
-show the two images and that place is dark, the ball was not there. This is correct if each flash of
-the record gave light: the ball speed is then ``estimated`` only (``FitChecks.spacing_from_dark``).
+In stream mode, the pictures that show the ball at rest also exclude pairs (issue #692): if all the
+flashes of such a picture come after the launch that a pair needs, the pair is not possible. A dark
+place between the two images excludes nothing: a lost ball image also gives a dark place, and the
+speed is then double the true speed.
 
 A flight after a bounce has no known start, thus two flashes are never sufficient.
 """
@@ -20,21 +20,14 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from typing import Literal
 
-import numpy as np
-
-from flopshot.analysis.flight.engine import FULL_MARGIN, Candidate, Check, Shot
-from flopshot.analysis.flight.path import shown
+from flopshot.analysis.flight.engine import Candidate, Check, Shot, rest_before
 from flopshot.analysis.flight.pictures import CAMERAS, FlashFrames, Pictures
 from flopshot.analysis.settings import AnalysisSettings
 from flopshot.analysis.types import BallImage, BallObservation, Camera
 
-#: A place without a ball image (``_no_ball_at``): the middle of the ball, as a part of its radius;
-#: the distance from the centre of another ball image that has no light of it; the smallest part of
-#: the middle that no other ball image covers; and how far after the second image the place can be
-#: (the time between the two images is 1).
-_MIDDLE, _BESIDE, _OPEN_PART, _FAR = 0.7, 1.15, 0.15, 3.0
+#: The possible error of the launch time that another pair of flashes gives (s).
+_LAUNCH_ERROR_S = 5e-4
 
 
 def _count_range(
@@ -50,61 +43,7 @@ def _count_range(
     return ratio - 0.5, math.inf if full else ratio + 0.5
 
 
-def _open_level(
-    shot: Shot, cam: str, xy: np.ndarray, r: float, frame: int, balls: Sequence[np.ndarray]
-) -> float | None:
-    """The grey level (median) of the middle of a ball image at ``xy`` in the picture ``frame``,
-    without the part that the ball images ``balls`` (their centres) cover. ``None``: they cover
-    almost all of it."""
-    soft = shot.picture(cam, frame)
-    if soft is None:
-        return None
-    half = _MIDDLE * r
-    x0, x1 = max(0, math.ceil(xy[0] - half)), math.floor(xy[0] + half) + 1
-    y0, y1 = max(0, math.ceil(xy[1] - half)), math.floor(xy[1] + half) + 1
-    part = soft[y0:y1, x0:x1]
-    yy, xx = np.ogrid[y0 : y0 + part.shape[0], x0 : x0 + part.shape[1]]
-    place = (xx - xy[0]) ** 2 + (yy - xy[1]) ** 2 <= half**2
-    free = place.copy()
-    for ball in balls:
-        free &= (xx - ball[0]) ** 2 + (yy - ball[1]) ** 2 > (_BESIDE * r) ** 2
-    if np.count_nonzero(free) < _OPEN_PART * np.count_nonzero(place):
-        return None
-    return float(np.median(part[free]))
-
-
-def _no_ball_at(
-    c: Candidate, shot: Shot, images: tuple[list[Check], list[Check]], part: float, f: FlashFrames
-) -> bool:
-    """True if the flash ``f`` shows that no ball was at the ``part`` of the way from the first
-    image (0) to the second one (1; more: after it): the two cameras have the two images, and in a
-    camera or more the place is fully in the picture and dark. No camera shows light there."""
-    s, path = shot.settings, c.path
-    if any({k.camera for k in checks} != set(CAMERAS) for checks in images):
-        return False
-    a, b = (path.at(checks[0].event.t) for checks in images)
-    p = a + part * (b - a)
-    dark = False
-    for cam in CAMERAS:
-        view = shot.scene.views[cam]
-        mine = [k for checks in images for k in checks if k.camera == cam]
-        events = [e for e in shot.scene.events[cam] if e.key == (f.kind, f.group, f.flash)]
-        r = float(view.radius(p))
-        xy = shown(view, p, path.down_px)
-        if not events or not bool(view.inside(xy, FULL_MARGIN[0] * r + FULL_MARGIN[1])):
-            continue
-        usual = min(
-            shot.level(cam, k.xy, float(view.radius(path.at(k.event.t))), (k.frame,)) for k in mine
-        )
-        for frame in events[0].frames:
-            level = _open_level(shot, cam, xy, r, frame, [k.xy for k in mine if k.frame == frame])
-            if level is None or level >= s.flight_dark_part * usual:
-                return False
-        dark = True
-    return dark
-
-
-def spacing_evidence(
+def spacing_is_certain(
     c: Candidate,
     shot: Shot,
     launches: Sequence[float],
@@ -114,20 +53,19 @@ def spacing_evidence(
     zero_us: float,
     s: AnalysisSettings,
     flashes: int,
-) -> Literal["certain", "dark"] | None:
-    """``None`` if the path has only two flashes and it is a flight after a bounce, or another pair
-    of flashes, with another time between them, can explain the images. ``"dark"``: only the dark
-    place between the images excludes another pair. ``launches``: the launch
+) -> bool:
+    """False if the path has only two flashes and it is a flight after a bounce, or another pair of
+    flashes, with another time between them, can explain the images. ``launches``: the launch
     times of the path (s) that the images permit. ``flashes``: the number of the flashes of the
     path, also with the images that the edge of a picture cuts (``Candidate.flashes``)."""
     if flashes > 2:
-        return "certain"
+        return True
     used = [k for k in c.checks if k.state == "agrees" and k.used]
     times = sorted({k.event.t for k in used})
     if len(times) != 2:
-        return "certain"
+        return True
     if c.rest is not None and not c.path.straight:
-        return None
+        return False
     images: tuple[list[Check], list[Check]] = (
         [k for k in used if k.event.t == times[0]],
         [k for k in used if k.event.t == times[1]],
@@ -173,37 +111,26 @@ def spacing_evidence(
     # One picture with all the flashes shows the ball at rest: a flash was before the launch.
     seen = c.rest is not None and not pictures.stream
     first_flash = min((f.t_us for f in every.values()), default=zero_us)
-
-    def dark_place(f: FlashFrames, g: FlashFrames) -> bool:
-        """The pair ``f``, ``g`` needs one more ball image between the two images or after them,
-        and there is none."""
-        if not pictures.stream or pictures.not_sure:
-            return False
-        return any(
-            _no_ball_at(c, shot, images, (h.t_us - f.t_us) / (g.t_us - f.t_us), h)
-            for h in every.values()
-            if h.t_us > f.t_us and h is not g and (h.t_us - f.t_us) < _FAR * (g.t_us - f.t_us)
-        )
+    # In a stream window, each picture that shows the ball at rest has such a flash.
+    shown = pictures.stream and c.rest is not None and c.rest_sure
 
     if limits and launches and not any(light_permits(t) for t in launches):
-        return None
-    dark = False
+        return False
     for f in first:
         for g in second:
             other = (g.t_us - f.t_us) * 1e-6
             if other <= 0.0 or abs(other / gap - 1.0) < s.flight_spacing_same:
                 continue
-            if dark_place(f, g):
-                dark = True
-                continue
-            if not launches or not (limits or seen):
-                return None
+            if not launches or not (limits or seen or shown):
+                return False
             start = (f.t_us - zero_us) * 1e-6 - (times[0] - launches[0]) * other / gap
+            if shown and not rest_before(shot, c, start + _LAUNCH_ERROR_S):
+                continue
             if seen and start < (first_flash - zero_us) * 1e-6:
                 continue
             if light_permits(start):
-                return None
-    return "dark" if dark else "certain"
+                return False
+    return True
 
 
-__all__ = ["spacing_evidence"]
+__all__ = ["spacing_is_certain"]

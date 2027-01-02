@@ -14,9 +14,11 @@ import numpy as np
 
 from flopshot.analysis.calibration import SessionCalibration
 from flopshot.analysis.flight.engine import (
+    BOUNCE_SIGMA_S,
     Candidate,
     Check,
     Shot,
+    before_bounce,
     launch_shifts,
     not_in_picture,
     quality,
@@ -27,7 +29,7 @@ from flopshot.analysis.flight.optics import View
 from flopshot.analysis.flight.path import Path, Seen
 from flopshot.analysis.flight.pictures import CAMERAS, Pictures
 from flopshot.analysis.flight.search import Rest
-from flopshot.analysis.flight.spacing import spacing_evidence
+from flopshot.analysis.flight.spacing import spacing_is_certain
 from flopshot.analysis.settings import AnalysisSettings
 from flopshot.analysis.types import (
     Association,
@@ -109,6 +111,14 @@ def not_a_hit(c: Candidate, ctx: Context) -> FitReason | None:
     return None
 
 
+def images_poor(c: Candidate, ctx: Context) -> bool:
+    """True if the path of a stream window has few flashes and does not pass its images well: a
+    wrong flash can also give such a path, thus its values are ``estimated`` only."""
+    s = ctx.settings
+    few = len(c.flashes(ctx.views, s.flight_agree_px)) <= s.flight_few_flashes
+    return few and ctx.pictures.stream and quality(c) > s.flight_bounce_chi2
+
+
 def judge(c: Candidate, others: Sequence[Candidate], ctx: Context) -> FitReason | None:
     """Why the path is not a result, or ``None``: it is one."""
     s = ctx.settings
@@ -128,9 +138,6 @@ def judge(c: Candidate, others: Sequence[Candidate], ctx: Context) -> FitReason 
         return "left_view" if len(c.checks) <= s.flight_images_min else "few_images"
     if off > max(s.flight_off_max, s.flight_off_part * len(c.checks)):
         return "image_mismatch"
-    few = len(c.flashes(ctx.views, s.flight_agree_px)) <= s.flight_few_flashes
-    if few and ctx.pictures.stream and quality(c) > s.flight_bounce_chi2:
-        return "image_mismatch"  # few images must agree well: a wrong flash can also give a path
     if unused_between(ctx.shot, c) is not None:
         return "image_mismatch"
     if off + lost > s.flight_lost_part * len(c.checks) or quality(c) > s.flight_chi2_max:
@@ -371,14 +378,8 @@ def _launch(c: Candidate, ctx: Context) -> tuple[float | None, float | None]:
     if not math.isfinite(c.begin):
         return None, None
     # Before the bounce the ball had a larger horizontal speed: a bounce takes a part of it.
-    up = ctx.shot.scene.up
-    v = path.speed_at(c.begin)
-    v = v - (v @ up) * up
-    d = path.at(c.begin) - path.rest
-    d = d - (d @ up) * up
-    time = float(np.linalg.norm(d)) / max(float(np.linalg.norm(v)), 1.0)
-    kept = s.flight_bounce_speed_kept
-    return c.begin - time * kept, math.hypot(time * (1.0 - kept), 3e-4)
+    time, kept = before_bounce(ctx.shot.scene, c), s.flight_bounce_speed_kept
+    return c.begin - time * kept, math.hypot(time * (1.0 - kept), BOUNCE_SIGMA_S)
 
 
 def build(c: Candidate, reason: FitReason | None, ctx: Context) -> FlightResult:
@@ -395,16 +396,14 @@ def build(c: Candidate, reason: FitReason | None, ctx: Context) -> FlightResult:
     moving: dict[Camera, tuple[BallImage, ...]] = {
         cam: tuple(_ball_image(k, path, ctx) for k in good if k.camera == cam) for cam in CAMERAS
     }
-    spacing = None
     if reason is None:
         launches = [] if launch is None else [launch]
         if path.straight and c.rest is not None:
             launches = [path.t0, *(path.t0 + d for d in launch_shifts(ctx.shot, c))]
         flashes = len(c.flashes(ctx.views, s.flight_agree_px))
-        spacing = spacing_evidence(
+        if not spacing_is_certain(
             c, ctx.shot, launches, at_rest, moving, ctx.pictures, ctx.zero_us, s, flashes
-        )
-        if spacing is None:
+        ):
             reason = "few_images"
     by_flash: dict[tuple[str, int, int], list[Check]] = {}
     for k in good:
@@ -494,7 +493,7 @@ def build(c: Candidate, reason: FitReason | None, ctx: Context) -> FlightResult:
             else sum(1 for f in ctx.pictures.ball_flashes if launch_us < f.t_us < first)
         ),
         launch_lead_us=None if launch_us is None or first is None else first - launch_us,
-        spacing_from_dark=spacing == "dark",
+        images_poor=images_poor(c, ctx),
         contact_possible=ctx.pictures.stream
         and c.rest is None
         and len(c.flashes(ctx.views, s.flight_agree_px)) <= 2,

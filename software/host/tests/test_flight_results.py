@@ -194,6 +194,16 @@ def test_images_that_disagree_give_estimated_values(shot, states: str, text: str
     assert res.quality.values[BS].confidence < ql.GOOD_CONFIDENCE
 
 
+def test_few_images_that_agree_poorly_give_estimated_values(shot) -> None:  # noqa: F811
+    """Issue #692: a path with 3 flashes or fewer and large residuals."""
+    fit = straight(shot[2])
+    res = result_of(shot, replace(fit, checks=replace(fit.checks, images_poor=True)))
+    assert [statuses(res)[k] for k in (BS, VLA, HLA)] == ["estimated"] * 3
+    (flag,) = res.quality.flags
+    assert (flag.name, flag.value, flag.text) == (ql.IMAGES_DISAGREE, 0, ql.POOR_TEXT)
+    assert flag.keys == (BS, VLA, HLA) and res.quality.launch_status == "estimated"
+
+
 def test_a_bounce_gives_estimated_values_and_no_model_spin(shot) -> None:  # noqa: F811
     res = result_of(shot, bounce(shot[2]))
     want = {BS: "estimated", VLA: "estimated", HLA: "estimated", CS: "none", SR: "none", SA: "none"}

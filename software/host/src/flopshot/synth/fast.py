@@ -100,6 +100,8 @@ class FastShot:
     unit: Literal["v1", "v2"] = "v1"
     #: ``"v2"``: the ball is this far from the middle of the unit, toward the target (m).
     along_m: float = 0.0
+    #: The numbers of the ball flashes that give no light. The record has them as usual flashes.
+    lost: tuple[int, ...] = ()
 
     def spec(self) -> ShotSpec:
         club_mps = self.ball_speed_mps / 1.4
@@ -243,8 +245,9 @@ def make(shot: FastShot, *, scale: float = 1.0) -> MadeShot | None:
             start = opened + k * FRAME_US
             mine = [f for f in ball if start <= f.t_us < start + FRAME_US]
             clubs = [f for f in club if start <= f.t_us < start + FRAME_US]
+            lit = [f for f in mine if f.flash not in shot.lost]
             light = renderer.render_electrons(
-                scene, cam, tuple(replace(f, frame=0) for f in (*clubs, *mine))
+                scene, cam, tuple(replace(f, frame=0) for f in (*clubs, *lit))
             )
             image = expose(light, rig.sensor(cam), camera_rng(1000 * shot.seed + k, cam))
             frames.append(

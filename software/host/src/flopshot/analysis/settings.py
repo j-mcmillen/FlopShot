@@ -36,9 +36,9 @@ from dataclasses import dataclass
 #: the values ``flight_*`` of the flight fit (section 8.2, issue #627). 0.14.0: the values of the
 #: associate step, of the position step and of the old fit are removed: the flight fit replaces
 #: these steps. The values that stay did not change. 0.15.0: ``club_fusion_z_max`` is new (section
-#: 8.6.2, issue #627). 0.16.0: ``flight_starts_away``, ``flight_fits_away`` and
+#: 8.6.2, issue #627). 0.17.0: ``flight_starts_away``, ``flight_fits_away`` and
 #: ``flight_few_flashes`` are new (sections 8.2 and 8.4, issue #692).
-SETTINGS_VERSION = "0.16.0"
+SETTINGS_VERSION = "0.17.0"
 
 
 @dataclass(frozen=True, slots=True)
@@ -285,7 +285,7 @@ class AnalysisSettings:
     flight_lost_part: float = 0.35
     flight_chi2_max: float = 12.0
     #: A path of a stream window with this number of flashes or fewer must pass its images as a
-    #: straight path does (``flight_bounce_chi2``).
+    #: straight path does (``flight_bounce_chi2``), else its values are ``estimated`` only.
     flight_few_flashes: int = 3
     #: The largest relative uncertainty of the ball speed.
     flight_speed_sigma_max: float = 0.08

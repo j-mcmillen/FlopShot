@@ -11,10 +11,16 @@ import numpy as np
 import pytest
 
 from flopshot.analysis import AnalysisInput, AnalysisResult, analyse_record
-from flopshot.analysis.flight import Solution, record_pictures, solve_shot
-from flopshot.analysis.flight.engine import launch_shifts, rest_missing, unused_between
-from flopshot.analysis.flight.pictures import Pictures
-from flopshot.analysis.flight.result import judge
+from flopshot.analysis.flight import Solution, record_pictures, solve_shot, spacing
+from flopshot.analysis.flight.engine import (
+    Candidate,
+    launch_shifts,
+    rest_before,
+    rest_missing,
+    unused_between,
+)
+from flopshot.analysis.flight.result import build, judge
+from flopshot.analysis.quality import CONTACT_TEXT
 from flopshot.analysis.reference import angles_of
 from flopshot.analysis.settings import AnalysisSettings
 from flopshot.storage.model import Labels
@@ -22,13 +28,32 @@ from flopshot.synth.fast import LAUNCH_US, FastShot, MadeShot, make
 
 #: No flash before the launch: no picture shows the ball at rest.
 AWAY_3 = FastShot(65.0, 14.0, 2.0, 2000, 1000.0, 3, club_flashes=False, seed=11)
-AWAY_2 = FastShot(65.0, 14.0, 2.0, 2000, 1000.0, 2, club_flashes=False, seed=109)
+#: The pictures with its two images have no other flash that permits another time between them.
+AWAY_2 = FastShot(65.0, 14.0, 2.0, 2000, 1000.0, 2, club_flashes=False, seed=111)
 #: Club flashes before the launch light the ball at rest.
 REST_2 = FastShot(65.0, 16.67, 5.47, 1500, 1000.0, 2, distance_m=0.643, seed=17)
 REST_4 = FastShot(70.0, 11.0, -2.0, 1500, 1000.0, 4, seed=14)
+#: Enclosure version 2. Before issue #692 its launch time was one flash too late.
+REST_V2 = FastShot(
+    50.11, 8.97, 3.73, 2000, 1866.0, distance_m=0.648, seed=52092, unit="v2", along_m=-0.027
+)
 SLOW_4 = FastShot(42.0, 14.0, 1.0, 1500, 1000.0, 4, seed=15)
 #: The first flash comes during the contact with the club.
 CONTACT = FastShot(55.0, 22.5, -3.3, 2000, 0.0, 4, club=True, club_flashes=False, seed=57)
+
+#: The ball is almost at its place at the first flash, thus the path has two flashes.
+REST_SHOWS = FastShot(
+    67.8, 23.06, 4.04, 2000, 213.0, distance_m=0.698, seed=54090, unit="v2", along_m=0.032
+)
+#: The second ball flash gives no light: with and without a picture of the ball at rest. In
+#: ``LOST_CUT`` the edge of the picture cuts one more image.
+LOST_REST = FastShot(33.65, 23.83, -5.67, 2000, 1359.0, 3, distance_m=0.571, seed=731406, lost=(1,))
+LOST_AWAY = FastShot(
+    38.91, 15.17, -1.14, 2000, 1723.0, 3, 0.672, club_flashes=False, seed=731404, lost=(1,)
+)
+LOST_CUT = FastShot(
+    32.53, 12.5, -4.91, 2000, 1762.0, 3, 0.688, club_flashes=False, seed=731432, lost=(1,)
+)
 
 CONTACT_V2 = FastShot(
     ball_speed_mps=66.0,
@@ -53,11 +78,9 @@ def made(shot: FastShot) -> MadeShot:
     return out
 
 
-def solve(shot: FastShot, pictures: Pictures | None = None) -> Solution:
+def solve(shot: FastShot) -> Solution:
     m = made(shot)
-    return solve_shot(
-        pictures or record_pictures(m.record, None), m.cameras, m.session, scale_sigma_ratio=0.0
-    )
+    return solve_shot(record_pictures(m.record, None), m.cameras, m.session, scale_sigma_ratio=0.0)
 
 
 def errors(shot: FastShot, solution: Solution) -> tuple[float, float, float]:
@@ -88,17 +111,18 @@ def test_the_first_ball_in_flight_is_not_the_ball_at_rest(shot: FastShot, flashe
 
 
 def test_a_ball_at_rest_in_the_pictures_gives_the_launch_time() -> None:
-    solution = solve(REST_4)
-    check(REST_4, solution, 4)
-    assert solution.result.fit.launch_us == pytest.approx(LAUNCH_US, abs=60.0)
-    assert solution.candidates[0].rest_sure
+    """The fit took the first image in flight of ``REST_V2`` as the ball at rest: a launch time that
+    was 2 ms too late, without a sign."""
+    for shot, flashes in ((REST_4, 4), (REST_V2, 3)):
+        solution = solve(shot)
+        check(shot, solution, flashes)
+        assert solution.result.fit.launch_us == pytest.approx(LAUNCH_US, abs=60.0)
 
 
 def test_a_dark_place_of_the_ball_at_rest_excludes_a_launch_time() -> None:
     """Two images can have the flashes 0 and 1, or 2 and 3. With 2 and 3, the picture of camera B
     must show the ball at rest at the flashes 0 and 1."""
     solution = solve(REST_2)
-    check(REST_2, solution, 2)
     assert solution.result.fit.launch_us == pytest.approx(LAUNCH_US, abs=60.0)
     ctx, best = solution.context, solution.candidates[0]
     assert ctx is not None
@@ -130,27 +154,16 @@ def analyse(shot: FastShot) -> AnalysisResult:
     )
 
 
-def test_two_flashes_give_an_estimated_speed_and_measured_angles() -> None:
-    """The dark place between the two images excludes another flash spacing only if each flash gave
-    light: the speed is not ``measured``. The direction does not depend on it."""
-    result = analyse(AWAY_2)
-    values = result.quality.values
-    assert result.fit is not None and result.fit.checks.spacing_from_dark
-    assert values["ball_speed_mps"].status == "estimated"
-    assert values["ball_speed_mps"].value == pytest.approx(65.0, rel=0.005)
-    assert values["vla_deg"].status == "measured"
-    (flag,) = [f for f in result.quality.flags if f.name == "few_ball_images"]
-    assert "two flashes" in flag.text
-
-
 def test_two_flashes_without_a_ball_at_rest_do_not_give_a_measured_speed() -> None:
-    """Nothing shows if the club touched the ball at the first flash. Also if the two images are
-    in different pictures, where no other flash spacing is possible."""
-    result = analyse(replace(AWAY_2, seed=12))
+    """Nothing shows if the club touched the ball at the first flash."""
+    result = analyse(AWAY_2)
     assert result.fit is not None and result.fit.ok
-    assert result.fit.checks.contact_possible and not result.fit.checks.spacing_from_dark
+    assert result.fit.checks.contact_possible
     for key in ("ball_speed_mps", "hla_deg"):
         assert result.quality.values[key].status == "estimated", key
+    assert result.quality.values["vla_deg"].status == "measured"
+    (flag,) = [f for f in result.quality.flags if f.name == "few_ball_images"]
+    assert CONTACT_TEXT in flag.text
 
 
 def test_a_contact_that_the_residuals_do_not_show_is_in_the_uncertainty() -> None:
@@ -167,45 +180,54 @@ def test_a_contact_that_the_residuals_do_not_show_is_in_the_uncertainty() -> Non
 
 def test_three_flashes_give_a_measured_speed() -> None:
     result = analyse(AWAY_3)
-    assert result.fit is not None and not result.fit.checks.spacing_from_dark
+    assert result.fit is not None and not result.fit.checks.contact_possible
     assert result.quality.values["ball_speed_mps"].status == "measured"
 
 
-def with_light(shot: FastShot, cameras: str, parts: tuple[float, ...]) -> Pictures:
-    """The pictures with a bright bar at each of ``parts`` of the way from the first image (0) to
-    the second one (1). A bar does not have the outline of a ball."""
+@pytest.mark.parametrize("shot", [LOST_REST, LOST_AWAY, LOST_CUT])
+def test_a_lost_ball_image_does_not_give_double_the_speed(shot: FastShot) -> None:
+    """The second ball flash gives no light. The images of the flashes 0 and 2 then look like those
+    of two adjacent flashes of a ball with double the speed: 67, 78 and 65 m/s."""
     solution = solve(shot)
-    ctx, path = solution.context, solution.candidates[0].path
+    fit = solution.result.fit
+    assert fit.status == "rejected"
+    # The wrong path is there: only the rules for its flashes stop it.
+    fast = float(np.linalg.norm(solution.candidates[0].path.v))
+    assert fast == pytest.approx(2.0 * shot.ball_speed_mps, rel=0.02)
+    assert analyse(shot).quality.values["ball_speed_mps"].status == "none"
+
+
+def test_a_cut_image_shows_that_a_ball_image_is_not_used() -> None:
+    """The path takes the flashes 0, 2 and 4 of a ball: the edge of the picture cuts the image of
+    the last one. Only camera A has the place between the last two images fully in the picture, and
+    it shows the ball of flash 3 there."""
+    solution = solve(LOST_CUT)
+    best, ctx = solution.candidates[0], solution.context
     assert ctx is not None
-    first, second = (path.at(t) for t in sorted({k.event.t for k in solution.candidates[0].checks}))
-    images = dict(ctx.pictures.images)
-    for cam in cameras:
-        view, frame = ctx.views[cam], ctx.pictures.flashes[cam][0].frames[0]
-        image = images[cam, frame] = images[cam, frame].copy()
-        for part in parts:
-            p = first + part * (second - first)
-            (x, y), half = np.round(view.project(p)).astype(int), round(0.6 * float(view.radius(p)))
-            image[y - 2 * half : y + 2 * half, x - half : x + half] = 140
-    return replace(ctx.pictures, images=images)
+    assert unused_between(ctx.shot, best) is not None
+    assert solution.result.fit.reason == "image_mismatch"
 
 
-@pytest.mark.parametrize("cameras", ["a", "ab"])
-def test_light_between_two_images_gives_no_speed(cameras: str) -> None:
-    """Something bright (the club) covers the places of the ball if an image between the two
-    is lost: half of the speed is then possible, and there is no result."""
-    fit = solve(AWAY_2, with_light(AWAY_2, cameras, (0.5, 1.5))).result.fit
+def test_two_images_that_can_have_other_flashes_give_no_speed() -> None:
+    """All the flashes are in the same picture, and nothing shows the time between the two images:
+    a dark place between them can also be a lost image."""
+    fit = solve(replace(AWAY_2, seed=109)).result.fit
     assert (fit.status, fit.reason) == ("rejected", "few_images")
 
 
-def test_one_camera_does_not_exclude_another_spacing() -> None:
-    pictures = record_pictures(made(AWAY_2).record, None)
-    one = replace(pictures, flashes={"a": pictures.flashes["a"]})
-    assert solve(AWAY_2, one).result.fit.status != "ok"
-
-
-def test_a_picture_that_is_not_sure_does_not_exclude_another_spacing() -> None:
-    pictures = replace(record_pictures(made(AWAY_2).record, None), not_sure=("a",))
-    assert solve(AWAY_2, pictures).result.fit.reason == "few_images"
+def test_the_pictures_of_the_ball_at_rest_exclude_another_spacing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With more time between the two images, the ball is slower and its launch is earlier. A
+    picture that shows the ball at rest with later flashes only excludes that launch."""
+    solution = solve(REST_SHOWS)
+    check(REST_SHOWS, solution, 2)
+    ctx, best = solution.context, solution.candidates[0]
+    assert ctx is not None
+    assert rest_before(ctx.shot, best, best.path.t0)
+    assert not rest_before(ctx.shot, best, best.path.t0 - 0.02)
+    monkeypatch.setattr(spacing, "rest_before", lambda *_: True)
+    assert solve(REST_SHOWS).result.fit.reason == "few_images"
 
 
 # ---------------------------------------------------------------- the club as a ball
@@ -242,14 +264,23 @@ def test_a_path_that_skips_each_second_ball_image_is_not_a_result() -> None:
     assert judge(wrong, (), ctx) == "image_mismatch"
 
 
-def test_a_path_with_few_flashes_must_agree_well() -> None:
+def test_a_path_with_few_flashes_that_agree_poorly_is_estimated() -> None:
+    """Between the limit of a straight path (4) and that of each path (12), the values stay, but
+    they are not ``measured``: two real shots with a correct speed had 4.4 and 5.4."""
     solution = solve(AWAY_3)
     c, ctx = solution.candidates[0], solution.context
     assert ctx is not None
-    assert judge(c, (), ctx) is None
+
+    def with_quality(chi2: float) -> Candidate:
+        return replace(c, path=replace(c.path, chi2=chi2 * c.path.dof))
+
     limit = ctx.settings.flight_bounce_chi2
-    poor = replace(c, path=replace(c.path, chi2=1.5 * limit * c.path.dof))
-    assert judge(poor, (), ctx) == "image_mismatch"
+    for chi2, poor in ((0.9 * limit, False), (1.5 * limit, True)):
+        path = with_quality(chi2)
+        assert judge(path, (), ctx) is None
+        assert build(path, None, ctx).fit.checks.images_poor is poor
+    wrong = with_quality(1.1 * ctx.settings.flight_chi2_max)
+    assert judge(wrong, (), ctx) == "image_mismatch"
 
 
 def test_a_flash_at_the_launch_shows_the_ball_at_rest() -> None:

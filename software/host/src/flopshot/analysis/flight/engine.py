@@ -37,6 +37,8 @@ _SAME_PX = 0.5
 _CONTACT_S = 3e-4
 #: Two times that differ by less than this (s) are the time of the same flash.
 _SAME_TIME_S = 5e-5
+#: The smallest uncertainty (s) of the launch time of a flight after a bounce.
+BOUNCE_SIGMA_S = 3e-4
 #: A launch time this near to a flash (s) is possibly the time of that flash (``rest_is_sure``).
 _FIRST_FLASH_S = 1e-4
 #: A flight through the image of the "ball at rest" is not correct if that image adds more than
@@ -458,7 +460,24 @@ def _refine(
         found.score,
         rest_is_sure(shot, path, begin, found.rest),
     )
-    return replace(made, rest_missing=rest_missing(shot, made, begin))
+    return replace(made, rest_missing=rest_missing(shot, made, _first_launch(scene, made, begin)))
+
+
+def before_bounce(scene: Scene, c: Candidate) -> float:
+    """The time (s) from the launch to the bounce at ``c.begin``, for a ball with the horizontal
+    speed that it has after the bounce. Before the bounce it was faster: the true time is less."""
+    path, up = c.path, scene.up
+    v, d = path.speed_at(c.begin), path.at(c.begin) - path.rest
+    v, d = v - (v @ up) * up, d - (d @ up) * up
+    return float(np.linalg.norm(d)) / max(float(np.linalg.norm(v)), 1.0)
+
+
+def _first_launch(scene: Scene, c: Candidate, begin: float) -> float:
+    """The earliest launch time (s) of a path that begins at ``begin``. Before a bounce the ball is
+    away from its place at rest: a dark place there is then usual."""
+    if c.path.straight or c.rest is None:
+        return begin
+    return c.begin - before_bounce(scene, c) - BOUNCE_SIGMA_S if math.isfinite(c.begin) else begin
 
 
 def rest_is_sure(shot: Shot, path: Path, begin: float, rest: Rest | None) -> bool:
@@ -659,8 +678,16 @@ def _same_pictures(shot: Shot, c: Candidate, shift: float) -> bool:
     if c.rest is None:
         return True
     begin = c.path.t0 + shift
-    return not rest_missing(shot, c, begin) and not any(
-        all(e.t > begin + _FIRST_FLASH_S for e in events if f in e.frames)
+    return not rest_missing(shot, c, begin) and rest_before(shot, c, begin + _FIRST_FLASH_S)
+
+
+def rest_before(shot: Shot, c: Candidate, begin: float) -> bool:
+    """True if the pictures that show the ball at rest permit a launch at ``begin`` (s): each of
+    them has a flash before it."""
+    if c.rest is None:
+        return True
+    return not any(
+        all(e.t > begin for e in events if f in e.frames)
         for cam, events in shot.scene.events.items()
         for f in {f for e in events for f in e.frames}
         if shot.rest_seen.get(rest_key(cam, c.rest, f)) is not None
@@ -705,16 +732,18 @@ def at_impact(shot: Shot, c: Candidate, prior_of: PriorOf, impact_s: float) -> C
 def unused_between(shot: Shot, c: Candidate) -> tuple[float, float] | None:
     """The times of two flashes of the path, one after the other, with a ball image in the middle
     between their images that the path does not use; ``None``: there are none (issue #692). The path
-    then takes only each second ball image, and its speed is two times the true speed. Only in
-    stream mode, and only if the images are so far apart that a ball between them is visible."""
+    then takes only each second ball image, and its speed is two times the true speed. Each camera
+    that has the place fully in the picture must show the image. An image of the path that the edge
+    of a picture cuts counts as well (``Candidate.flashes``). Only in stream mode, and only if the
+    images are so far apart that a ball between them is visible."""
     scene, s, path = shot.scene, shot.settings, c.path
     if not scene.stream:
         return None
-    for t, u in itertools.pairwise(sorted(_times(c))):
+    for t, u in itertools.pairwise(c.flashes(scene.views, s.flight_agree_px)):
         p = 0.5 * (path.at(t) + path.at(u))
         if np.linalg.norm(path.at(u) - path.at(t)) < _BETWEEN_M:
             continue
-        seen = 0
+        seen: list[bool] = []
         for cam, view in scene.views.items():
             events = [e for e in scene.events.get(cam, ()) if e.t in (t, u)]
             frames = tuple(sorted({f for e in events for f in e.frames}))
@@ -723,9 +752,12 @@ def unused_between(shot: Shot, c: Candidate) -> tuple[float, float] | None:
                 continue
             x = Expected(view, replace(events[0], frames=frames), p, xy, float(view.radius(p)))
             (got,) = shot.balls([x], path, s.flight_check_reach_px)
-            if got is not None and got[1].seen >= _BETWEEN_SEEN:
-                seen += float(np.hypot(*got[1].move)) <= s.flight_agree_px
-        if seen == len(scene.views):
+            seen.append(
+                got is not None
+                and got[1].seen >= _BETWEEN_SEEN
+                and float(np.hypot(*got[1].move)) <= s.flight_agree_px
+            )
+        if seen and all(seen):
             return t, u
     return None
 
